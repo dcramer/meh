@@ -603,3 +603,27 @@ async fn what_you_wrote_goes_next_after_a_stop_with_a_full_disk() {
     bench.is_settled().await;
     assert_eq!(bench.how_often_it_heard("two"), 1);
 }
+
+#[tokio::test]
+async fn a_prompt_dropped_on_a_usage_limit_goes_again_once_the_pause_ends() {
+    let bench = Bench::new();
+    bench.fake.0.lock().unwrap().is_slow = true;
+    let thread = bench.thread("one").await;
+    bench.is_settled().await;
+    let handover = {
+        let mut script = bench.fake.0.lock().unwrap();
+        script.is_slow = false;
+        script.unnamed.pop().unwrap()
+    };
+    bench
+        .fake
+        .durable(DurableOutput::Event(EventKind::TurnStarted));
+    bench.fake.durable(DurableOutput::Event(limit_is_reached()));
+    bench.fake.durable(DurableOutput::Dropped(handover));
+    bench
+        .fake
+        .durable(DurableOutput::Event(finished(TurnEnd::Interrupted)));
+    bench.is_settled().await;
+    assert_eq!(bench.how_often_it_heard("one"), 2);
+    assert_eq!(bench.worker.summary(thread).unwrap().waits_for_you, None);
+}

@@ -36,6 +36,7 @@ pub struct Translator {
     calls: HashMap<String, Map<String, Value>>,
     used: Usage,
     pace: Pace,
+    end: Result<TurnEnd, RpcError>,
 }
 
 impl Translator {
@@ -46,6 +47,7 @@ impl Translator {
             calls: HashMap::new(),
             used: Usage::default(),
             pace: Pace::default(),
+            end: Ok(TurnEnd::Finished),
         }
     }
 
@@ -104,6 +106,14 @@ impl Translator {
         } else {
             vec![]
         };
+        let text = if self.said.is_none() {
+            text.trim_start_matches(['\r', '\n'])
+        } else {
+            text
+        };
+        if text.is_empty() {
+            return outputs;
+        }
         let said = self.said.get_or_insert_with(|| Said {
             by: by.map(str::to_owned),
             id: MessageId::made_at(now_ms),
@@ -119,7 +129,8 @@ impl Translator {
 
     pub fn finish_message(&mut self) -> Vec<Output> {
         let said = self.said.take().filter(|said| !said.text.trim().is_empty());
-        let said = said.map(|Said { id, text, .. }| {
+        let said = said.map(|Said { id, mut text, .. }| {
+            text.truncate(text.trim_end_matches(['\r', '\n']).len());
             Output::Event(EventKind::AgentMessage {
                 id,
                 content: vec![Block::text(text)],
@@ -134,7 +145,17 @@ impl Translator {
         outputs
     }
 
-    pub fn count(&mut self, reply: &Value) {
+    pub fn reply(&mut self, reply: Result<Value, RpcError>) {
+        let end = reply.map(|reply| {
+            self.count(&reply);
+            ended(reply["stopReason"].as_str())
+        });
+        if matches!(self.end, Ok(TurnEnd::Finished | TurnEnd::Interrupted)) {
+            self.end = end;
+        }
+    }
+
+    fn count(&mut self, reply: &Value) {
         let count = |key: &str| reply["usage"][key].as_u64().unwrap_or(0);
         let (input, output) = (count("inputTokens"), count("outputTokens"));
         let (cached, thought) = (count("cachedReadTokens"), count("thoughtTokens"));
@@ -155,20 +176,16 @@ impl Translator {
         });
     }
 
-    pub fn finish(
-        &mut self,
-        reply: Result<Value, RpcError>,
-        was_stopped: bool,
-        now_ms: u64,
-    ) -> Vec<Output> {
+    pub fn finish(&mut self, was_stopped: bool, now_ms: u64) -> Vec<Output> {
         let mut outputs = self.finish_message();
         outputs.extend(self.leave_calls());
-        let was_cut_off = was_stopped || reply.is_err();
+        let end = std::mem::replace(&mut self.end, Ok(TurnEnd::Finished));
+        let was_cut_off = was_stopped || end.is_err();
         outputs.extend(told(self.pace.ends(was_cut_off, now_ms)));
         let usage = std::mem::take(&mut self.used);
-        let end = match reply {
+        let end = match end {
             _ if was_stopped => TurnEnd::Interrupted,
-            Ok(reply) => ended(reply["stopReason"].as_str()),
+            Ok(end) => end,
             Err(RpcError::Refused(SIGN_IN_NEEDED, ..)) => {
                 outputs.push(Output::SignedOut);
                 TurnEnd::Interrupted
@@ -491,8 +508,9 @@ mod tests {
         let thought = json!({"sessionUpdate": "agent_thought_chunk", "content": {}});
         assert_eq!(texts(agent.update(&thought, NOW)), ["I'll look."]);
         agent.update(&chunk("One.", Some("a")), NOW);
-        let next = agent.update(&chunk("Two.", Some("b")), NOW);
+        let next = agent.update(&chunk("\n\n", Some("b")), NOW);
         assert_eq!(texts(next), ["One."]);
+        agent.update(&chunk("Two.", Some("b")), NOW);
         let usage = json!({"sessionUpdate": "usage_update", "used": 1, "size": 2});
         assert_eq!(texts(agent.update(&usage, NOW)), ["Two."]);
         assert!(agent.update(&usage, NOW).is_empty());
@@ -528,6 +546,34 @@ mod tests {
             .iter()
             .filter(|kind| matches!(kind, EventKind::Responded(_)));
         assert_eq!(all.count(), 1);
+    }
+
+    #[test]
+    fn only_newlines_at_the_edges_of_a_message_are_trimmed() {
+        let mut agent = translator();
+        assert!(agent.update(&chunk("\n\n", None), NOW).is_empty());
+        let first = agent.update(&chunk("\n\n    code", None), NOW);
+        let [Output::Live(Live::Text { message, append })] = first.as_slice() else {
+            panic!("{first:?}")
+        };
+        assert_eq!(append, "    code");
+        for text in ["\n\n", "More.  \nNext.\r\n"] {
+            assert_eq!(
+                agent.update(&chunk(text, None), NOW),
+                [Output::Live(Live::Text {
+                    message: *message,
+                    append: text.to_owned(),
+                })]
+            );
+        }
+        let usage = json!({"sessionUpdate": "usage_update"});
+        assert_eq!(
+            agent.update(&usage, NOW),
+            [Output::Event(EventKind::AgentMessage {
+                id: *message,
+                content: vec![Block::text("    code\n\nMore.  \nNext.")],
+            })]
+        );
     }
 
     #[test]
@@ -610,8 +656,8 @@ mod tests {
             let mut agent = translator();
             let usage = json!({"inputTokens": 100, "outputTokens": 20, "thoughtTokens": 5,
                 "cachedReadTokens": 60, "totalTokens": total});
-            agent.count(&json!({"usage": usage}));
-            let last = events(agent.finish(Ok(json!({"stopReason": "end_turn"})), false, NOW));
+            agent.reply(Ok(json!({"stopReason": "end_turn", "usage": usage})));
+            let last = events(agent.finish(false, NOW));
             match last.last() {
                 Some(EventKind::TurnFinished { end, usage, .. }) => {
                     assert_eq!(*end, TurnEnd::Finished);
@@ -625,10 +671,35 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_survives_later_replies_but_only_in_its_turn() {
+        let mut agent = translator();
+        for (reason, expected) in [
+            (
+                "refusal",
+                TurnEnd::Failed {
+                    error: "The model refused to go on".into(),
+                },
+            ),
+            ("cancelled", TurnEnd::Finished),
+        ] {
+            agent.reply(Ok(json!({"stopReason": reason})));
+            agent.reply(Ok(
+                json!({"stopReason": "end_turn", "usage": {"inputTokens": 7}}),
+            ));
+            assert!(matches!(
+                &events(agent.finish(false, NOW))[..],
+                [EventKind::TurnFinished { end, usage, .. }] if *end == expected && usage.all.input == 7
+            ));
+        }
+    }
+
+    #[test]
     fn a_limit_with_a_reset_time_pauses_and_one_without_fails() {
         let end = |said: &str| {
             let error = RpcError::Refused(-32603, said.to_owned(), Value::Null);
-            events(translator().finish(Err(error), false, NOW))
+            let mut agent = translator();
+            agent.reply(Err(error));
+            events(agent.finish(false, NOW))
         };
         let quota = "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your \
                      subscription to increase your limits. Resets in 47h1m5s.";
@@ -662,7 +733,9 @@ mod tests {
             "Authentication required".into(),
             Value::Null,
         );
-        let outputs = translator().finish(Err(error), false, NOW);
+        let mut agent = translator();
+        agent.reply(Err(error));
+        let outputs = agent.finish(false, NOW);
         assert_eq!(outputs[0], Output::SignedOut);
         assert!(matches!(
             &outputs[1],
@@ -679,7 +752,8 @@ mod tests {
         let call = json!({"sessionUpdate": "tool_call", "toolCallId": "1", "title": "x",
             "kind": "execute", "status": "in_progress", "rawInput": {"CommandLine": "sleep 9"}});
         agent.update(&call, NOW);
-        let ended = events(agent.finish(Ok(json!({"stopReason": "cancelled"})), true, NOW));
+        agent.reply(Ok(json!({"stopReason": "cancelled"})));
+        let ended = events(agent.finish(true, NOW));
         assert!(matches!(&ended[0], EventKind::Step(step) if step.status == StepStatus::Failed));
         assert_eq!(ended.len(), 2);
     }
@@ -739,12 +813,12 @@ mod tests {
                     continue;
                 }
                 let reply = odd::conversation(&replies, &mut dice).swap_remove(0);
-                agent.count(&reply);
                 let reply = match reply["error"].as_str() {
                     Some(why) => Err(RpcError::Refused(1, why.to_owned(), Value::Null)),
                     None => Ok(reply),
                 };
-                odd::can_be_passed_on(&agent.finish(reply, false, NOW));
+                agent.reply(reply);
+                odd::can_be_passed_on(&agent.finish(false, NOW));
             }
         }
     }

@@ -238,7 +238,10 @@ impl Actor {
             return;
         }
         let mut local = self.next_local();
-        if local.began_with.as_ref() == Some(&handover) && !local.hold.is_stopping() {
+        if local.began_with.as_ref() == Some(&handover)
+            && !local.hold.is_stopping()
+            && !self.is_put_off()
+        {
             local.hold.set(WaitsForYou::Failed);
         }
         self.happened(Change {

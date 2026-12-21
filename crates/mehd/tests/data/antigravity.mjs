@@ -40,7 +40,7 @@ const methods = {
   },
   'session/prompt'({ sessionId, prompt }) {
     const said = open.get(sessionId);
-    said.push(prompt.map((part) => part.text ?? '').join('\n'));
+    said.push(prompt.map((part) => part.text ?? '').join(''));
     fs.appendFileSync(join(home, 'heard.jsonl'), `${JSON.stringify(said)}\n`);
     said.push('Done.');
     fs.mkdirSync(conversations, { recursive: true });

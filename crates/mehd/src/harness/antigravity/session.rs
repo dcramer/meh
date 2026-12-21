@@ -500,7 +500,11 @@ impl Pump {
                             let heard = works(update).then(|| state.hears_the_next());
                             (heard.flatten(), is_asked.then_some(state.asked_ms))
                         };
-                        self.tell(heard.into_iter().collect());
+                        if let Some(heard) = heard {
+                            let mut outputs = self.translator.finish_message();
+                            outputs.push(heard);
+                            self.tell(outputs);
+                        }
                         if let Some(asked_ms) = asked_ms {
                             self.translator.begins(asked_ms);
                         }
@@ -519,14 +523,14 @@ impl Pump {
             }
             state.was_stopped
         };
-        let error = "Antigravity stopped unexpectedly".to_owned();
         if was_stopped {
-            let gone = Err(RpcError::Refused(INTERNAL, error, Value::Null));
-            let outputs = self.translator.finish(gone, was_stopped, now_ms());
+            let outputs = self.translator.finish(was_stopped, now_ms());
             return self.tell(outputs);
         }
         let mut outputs = self.translator.is_gone(now_ms());
-        outputs.push(Output::CutOff(error));
+        outputs.push(Output::CutOff(
+            "Antigravity stopped unexpectedly".to_owned(),
+        ));
         self.tell(outputs);
     }
 
@@ -543,33 +547,37 @@ impl Pump {
             return;
         };
         let asked = state.asked.remove(at);
-        if let Ok(reply) = &result {
-            self.translator.count(reply);
-        }
-        let is_busy = matches!(result, Err(RpcError::Refused(INTERNAL, ..)));
-        let is_dropped = is_busy && !asked.is_first && !asked.is_heard;
-        let before = state.takes_no_more;
-        state.takes_no_more |= is_dropped;
-        if state.takes_no_more != before {
-            self.tell(vec![Output::Capabilities(Capabilities {
-                steer: CAPABILITIES.steer && !state.takes_no_more,
+        let mut outputs = self.translator.finish_message();
+        let is_busy = !asked.is_first
+            && !asked.is_heard
+            && matches!(result, Err(RpcError::Refused(INTERNAL, ..)));
+        if is_busy && !state.takes_no_more {
+            state.takes_no_more = true;
+            outputs.push(Output::Capabilities(Capabilities {
+                steer: false,
                 ..CAPABILITIES
-            })]);
+            }));
         }
-        if is_dropped {
-            self.tell(vec![Output::Dropped(asked.handover)]);
-        } else if !asked.is_heard {
-            self.tell(vec![heard(asked.handover)]);
+        let settled = (!asked.is_heard).then(|| match &result {
+            Ok(_) => heard(asked.handover),
+            Err(_) => Output::Dropped(asked.handover),
+        });
+        if !is_busy {
+            self.translator.reply(result);
         }
-        if !state.asked.is_empty() {
-            return;
+        if state.asked.is_empty() {
+            if std::mem::take(&mut state.takes_no_more) {
+                outputs.push(Output::Capabilities(CAPABILITIES));
+            }
+            let mut end = self.translator.finish(state.was_stopped, now_ms());
+            if let Some(settled) = settled {
+                let at = end.len().saturating_sub(1);
+                end.insert(at, settled);
+            }
+            outputs.extend(end);
+        } else {
+            outputs.extend(settled);
         }
-        let was_capped = state.takes_no_more;
-        state.takes_no_more = false;
-        if was_capped {
-            self.tell(vec![Output::Capabilities(CAPABILITIES)]);
-        }
-        let outputs = self.translator.finish(result, state.was_stopped, now_ms());
         self.tell(outputs);
     }
 
@@ -656,31 +664,44 @@ impl LiveAgent for Antigravity {
 }
 
 fn input(content: &[Block]) -> Vec<Value> {
-    let part = |block: &Block| match block {
-        Block::Text { text } => Some(json!({"type": "text", "text": text})),
-        Block::Image {
-            mime,
-            data: Data::Base64(data),
-            ..
-        } => Some(json!({"type": "image", "mimeType": mime, "data": data})),
-        Block::Audio {
-            mime,
-            data: Data::Base64(data),
-        } => Some(json!({"type": "audio", "mimeType": mime, "data": data})),
-        Block::ResourceLink { uri, name, .. } => {
-            Some(json!({"type": "resource_link", "uri": uri, "name": name}))
-        }
-        Block::Resource {
-            uri,
-            mime,
-            data: Data::Text(text),
-        } => {
-            let resource = json!({"uri": uri, "mimeType": mime, "text": text});
-            Some(json!({"type": "resource", "resource": resource}))
-        }
-        _ => None,
-    };
-    content.iter().filter_map(part).collect()
+    let mut blocks = content.iter().peekable();
+    let mut prompt = vec![];
+    while let Some(block) = blocks.next() {
+        let part = match block {
+            Block::Text { text } => {
+                let mut joined = text.clone();
+                while let Some(Block::Text { text }) = blocks.peek() {
+                    joined.push_str("\n\n");
+                    joined.push_str(text);
+                    blocks.next();
+                }
+                json!({"type": "text", "text": joined})
+            }
+            Block::Image {
+                mime,
+                data: Data::Base64(data),
+                ..
+            } => json!({"type": "image", "mimeType": mime, "data": data}),
+            Block::Audio {
+                mime,
+                data: Data::Base64(data),
+            } => json!({"type": "audio", "mimeType": mime, "data": data}),
+            Block::ResourceLink { uri, name, .. } => {
+                json!({"type": "resource_link", "uri": uri, "name": name})
+            }
+            Block::Resource {
+                uri,
+                mime,
+                data: Data::Text(text),
+            } => {
+                let resource = json!({"uri": uri, "mimeType": mime, "text": text});
+                json!({"type": "resource", "resource": resource})
+            }
+            _ => continue,
+        };
+        prompt.push(part);
+    }
+    prompt
 }
 
 const PLUGIN: &str = "config/plugins/meh";
@@ -866,6 +887,41 @@ mod tests {
         }
     }
 
+    #[test]
+    fn adjacent_texts_are_paragraphs_and_attachments_stay_between_them() {
+        let image = json!({"type": "image", "mimeType": "image/png", "data": "aQ=="});
+        let audio = json!({"type": "audio", "mimeType": "audio/wav", "data": "YQ=="});
+        let link = json!({"type": "resource_link", "uri": "file:///a", "name": "a"});
+        let resource = json!({"type": "resource", "resource": {
+            "uri": "file:///b", "mimeType": "text/plain", "text": "File contents"
+        }});
+        let blocks = [
+            Block::text("One"),
+            Block::text("Two"),
+            Block::text("Three"),
+            Block::from_mcp(&image).unwrap(),
+            Block::text("Four"),
+            Block::from_mcp(&audio).unwrap(),
+            Block::from_mcp(&link).unwrap(),
+            Block::from_mcp(&resource).unwrap(),
+            Block::text("Five"),
+            Block::text("Six"),
+        ];
+        let text = |text: &str| json!({"type": "text", "text": text});
+        assert_eq!(
+            input(&blocks),
+            [
+                text("One\n\nTwo\n\nThree"),
+                image,
+                text("Four"),
+                audio,
+                link,
+                resource,
+                text("Five\n\nSix"),
+            ]
+        );
+    }
+
     #[tokio::test]
     async fn a_new_thread_gets_mehs_server_and_your_model_and_nothing_more() {
         let (mut agy, reader, writer) = wires();
@@ -983,9 +1039,12 @@ mod tests {
         assert_eq!(second["params"]["prompt"][0]["text"], "And test it.");
         let usage = |input: u64| json!({"stopReason": "end_turn", "usage": {"inputTokens": input}});
         agy.answer(&first, usage(10)).await;
-        agy.writes(" Still me.").await;
+        assert_eq!(hears_next(&mut outputs).await, heard(HANDOVER.to_owned()));
+        assert_eq!(text(&next(&mut outputs).await), "Fixing.");
+        agy.writes("\n\nStill me.").await;
+        assert_eq!(hears_next(&mut outputs).await, heard(LATER.to_owned()));
         agy.answer(&second, usage(5)).await;
-        assert_eq!(text(&next(&mut outputs).await), "Fixing. Still me.");
+        assert_eq!(text(&next(&mut outputs).await), "Still me.");
         match next(&mut outputs).await {
             EventKind::TurnFinished { end, usage, .. } => {
                 assert_eq!((end, usage.all.input), (TurnEnd::Finished, 15));
@@ -993,6 +1052,27 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(session.steer(HANDOVER, &says("too late")).is_err());
+    }
+
+    #[tokio::test]
+    async fn words_still_buffered_when_work_begins_land_before_the_delivery() {
+        let (session, mut outputs, mut agy) = started().await;
+        agy.writes("From before.").await;
+        assert_eq!(text_of_live(outputs.recv().await), "From before.");
+        session
+            .send(HANDOVER, &says("Fix it."), &choice("", None))
+            .await
+            .unwrap();
+        let asked = agy.hears("session/prompt").await;
+        assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
+        agy.writes("Fixing.").await;
+        let Some(Output::Event(message)) = outputs.recv().await else {
+            panic!("expected the earlier message before delivery")
+        };
+        assert_eq!(text(&message), "From before.");
+        assert_eq!(outputs.recv().await, Some(heard(HANDOVER.to_owned())));
+        agy.answer(&asked, json!({"stopReason": "end_turn"})).await;
+        assert_eq!(text(&next(&mut outputs).await), "Fixing.");
     }
 
     #[tokio::test]
@@ -1071,6 +1151,74 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[tokio::test]
+    async fn a_rejected_prompt_is_handed_back_and_a_later_success_doesnt_hide_the_error() {
+        for rejected in [HANDOVER, LATER] {
+            let (session, mut outputs, mut agy) = started().await;
+            session
+                .send(HANDOVER, &says("Fix it."), &choice("", None))
+                .await
+                .unwrap();
+            session.steer(LATER, &says("And test it.")).unwrap();
+            let first = agy.hears("session/prompt").await;
+            let second = agy.hears("session/prompt").await;
+            let (refused, taken, accepted) = if rejected == HANDOVER {
+                (first, second, LATER)
+            } else {
+                (second, first, HANDOVER)
+            };
+            agy.refuse(&refused, rpc::INVALID_PARAMS, "bad prompt")
+                .await;
+            agy.answer(&taken, json!({"stopReason": "end_turn"})).await;
+            assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
+            assert_eq!(outputs.recv().await, Some(Output::Dropped(rejected.into())));
+            assert_eq!(outputs.recv().await, Some(heard(accepted.into())));
+            assert!(matches!(
+                outputs.recv().await,
+                Some(Output::Event(EventKind::TurnFinished {
+                    end: TurnEnd::Failed { error }, ..
+                })) if error == "bad prompt"
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_limit_or_sign_out_pauses_before_handing_back_the_prompt() {
+        for (code, why, is_sign_out) in [
+            (SIGN_IN_NEEDED, "Authentication required", true),
+            (INTERNAL, "RESOURCE_EXHAUSTED. Resets in 10m.", false),
+        ] {
+            let (session, mut outputs, mut agy) = started().await;
+            session
+                .send(HANDOVER, &says("Fix it."), &choice("", None))
+                .await
+                .unwrap();
+            let first = agy.hears("session/prompt").await;
+            agy.refuse(&first, code, why).await;
+            assert_eq!(next(&mut outputs).await, EventKind::TurnStarted);
+            let pause = outputs.recv().await;
+            if is_sign_out {
+                assert_eq!(pause, Some(Output::SignedOut));
+            } else {
+                assert!(matches!(
+                    pause,
+                    Some(Output::Event(EventKind::Paused {
+                        auto_resume: true,
+                        ..
+                    }))
+                ));
+            }
+            assert_eq!(outputs.recv().await, Some(Output::Dropped(HANDOVER.into())));
+            assert!(matches!(
+                outputs.recv().await,
+                Some(Output::Event(EventKind::TurnFinished {
+                    end: TurnEnd::Interrupted,
+                    ..
+                }))
+            ));
+        }
     }
 
     #[tokio::test]

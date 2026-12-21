@@ -123,7 +123,8 @@ impl Antigravity {
                 }
             }
             Does::Fails => {
-                let asked = self.asked.remove(0);
+                let at = self.dice.random_range(0..self.asked.len());
+                let asked = self.asked.remove(at);
                 self.agy.refuse(&asked, 1, "it broke").await;
             }
             Does::Dies => {}

@@ -42,6 +42,7 @@ use tokio::{
 };
 
 const ENDS_WITHIN: Duration = Duration::from_secs(5);
+const DRAINS_WITHIN: Duration = Duration::from_millis(250);
 const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
 const TAKES_A_MESSAGE_WITHIN: Duration = Duration::from_secs(60);
 
@@ -96,6 +97,7 @@ struct SessionEntry {
     has_skills: bool,
     agent: Arc<dyn LiveAgent>,
     state: Mutex<SessionState>,
+    drained: Notify,
 }
 
 struct ScriptEntry {
@@ -1204,6 +1206,7 @@ impl Engine {
                     has_skills,
                     agent: Arc::from(agent),
                     state: Mutex::new(SessionState::of(session_id.clone(), capabilities)),
+                    drained: Notify::new(),
                 };
                 self.has_started(entry, outputs);
                 RunnerReply::StartSession(StartOutcome::Started {
@@ -1241,8 +1244,10 @@ impl Engine {
         entry: Arc<SessionEntry>,
         mut raw: mpsc::UnboundedReceiver<Output>,
     ) {
-        let mut ended = false;
-        while let Some(output) = raw.recv().await {
+        let error = loop {
+            let Some(output) = raw.recv().await else {
+                break None;
+            };
             match output {
                 Output::Live(live) => {
                     self.push_ephemeral(&entry.run_id, entry.thread, EphemeralOutput::Live(live));
@@ -1284,15 +1289,11 @@ impl Engine {
                 Output::Dropped(handover) => {
                     self.push_durable(&entry, DurableOutput::Dropped(handover))
                 }
-                Output::CutOff(error) => {
-                    ended = true;
-                    self.push_durable(&entry, DurableOutput::Ended { error: Some(error) });
-                }
+                Output::CutOff(error) => break Some(error),
             }
-        }
-        if !ended {
-            self.push_durable(&entry, DurableOutput::Ended { error: None });
-        }
+        };
+        self.push_durable(&entry, DurableOutput::Ended { error });
+        entry.drained.notify_waiters();
     }
 
     fn push_ephemeral(&self, run_id: &str, thread: ThreadId, output: EphemeralOutput) {
@@ -1522,19 +1523,29 @@ impl Engine {
         }
     }
 
-    fn dismiss_session(&self, run_id: &str) -> Option<Arc<SessionEntry>> {
-        let entry = {
+    async fn close_and_dismiss(&self, entry: &SessionEntry) -> Result<(), String> {
+        let result = timeout(ENDS_WITHIN, entry.agent.close())
+            .await
+            .unwrap_or(Ok(()));
+        let drained = entry.drained.notified();
+        tokio::pin!(drained);
+        drained.as_mut().enable();
+        if !entry.state.lock().unwrap().ended {
+            let _ = timeout(DRAINS_WITHIN, drained).await;
+        }
+        {
             let mut sessions = self.sessions.lock().unwrap();
-            let entry = sessions.remove(run_id)?;
+            if sessions.remove(&entry.run_id).is_none() {
+                return result;
+            }
             entry.state.lock().unwrap().dismissed = true;
             let mut doors = self.doors.lock().unwrap();
-            if doors.get(&entry.thread).is_some_and(|id| id == run_id) {
+            if doors.get(&entry.thread) == Some(&entry.run_id) {
                 doors.remove(&entry.thread);
             }
-            entry
-        };
+        }
         self.push_using_paths();
-        Some(entry)
+        result
     }
 
     async fn close_session(&self, run_id: &str, when: CloseWhen) -> RunnerReply {
@@ -1554,13 +1565,11 @@ impl Engine {
             };
         }
         processes::remember_whose_is_what().await;
-        let result = timeout(ENDS_WITHIN, entry.agent.close()).await;
-        self.dismiss_session(run_id);
-        match result {
-            Ok(Ok(())) | Err(_) => RunnerReply::Close {
+        match self.close_and_dismiss(&entry).await {
+            Ok(()) => RunnerReply::Close {
                 outcome: CloseOutcome::Closed,
             },
-            Ok(Err(message)) => RunnerReply::Error { message },
+            Err(message) => RunnerReply::Error { message },
         }
     }
 
@@ -1572,14 +1581,14 @@ impl Engine {
         stop_all: bool,
         program_match: Option<ProgramMatch>,
     ) -> RunnerReply {
-        let Some(entry) = self.dismiss_session(run_id) else {
+        let Some(entry) = self.sessions.lock().unwrap().get(run_id).cloned() else {
             return RunnerReply::Ok;
         };
         processes::remember_whose_is_what().await;
         if interrupt_if_read && !(has_unread && entry.agent.may_begin_what_it_hasnt_read()) {
             let _ = timeout(ENDS_WITHIN, entry.agent.interrupt()).await;
         }
-        let _ = timeout(ENDS_WITHIN, entry.agent.close()).await;
+        let _ = self.close_and_dismiss(&entry).await;
         if stop_all {
             scripts::stop_processes(&[entry.thread], None).await;
         } else {
@@ -1740,9 +1749,12 @@ mod tests {
     use std::future::pending;
     use tokio::net::UnixStream;
 
-    struct NeverAnswers;
+    enum Agent {
+        NeverAnswers,
+        Closes(Arc<Notify>),
+    }
 
-    impl LiveAgent for NeverAnswers {
+    impl LiveAgent for Agent {
         fn session(&self) -> String {
             "session".to_owned()
         }
@@ -1761,10 +1773,19 @@ mod tests {
             Box::pin(pending())
         }
         fn interrupt(&self) -> Reply<'_, ()> {
-            Box::pin(pending())
+            match self {
+                Self::NeverAnswers => Box::pin(pending()),
+                Self::Closes(_) => Box::pin(async { Ok(()) }),
+            }
         }
         fn close(&self) -> Reply<'_, ()> {
-            Box::pin(pending())
+            match self {
+                Self::NeverAnswers => Box::pin(pending()),
+                Self::Closes(closed) => Box::pin(async move {
+                    closed.notify_one();
+                    Ok(())
+                }),
+            }
         }
         fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()> {
             match task {
@@ -1795,7 +1816,7 @@ mod tests {
             }
         }
 
-        fn runs(&self, run_id: &str) -> mpsc::UnboundedSender<Output> {
+        fn runs(&self, run_id: &str, agent: Agent) -> mpsc::UnboundedSender<Output> {
             let (say, outputs) = mpsc::unbounded_channel();
             let entry = SessionEntry {
                 run_id: run_id.to_owned(),
@@ -1807,30 +1828,36 @@ mod tests {
                 tools: Value::Null,
                 instructions: String::new(),
                 has_skills: false,
-                agent: Arc::new(NeverAnswers),
+                agent: Arc::new(agent),
                 state: Mutex::new(SessionState::of(
                     "session".into(),
                     super::super::Capabilities::default(),
                 )),
+                drained: Notify::new(),
             };
             self.engine.has_started(entry, outputs);
             say
         }
 
-        fn is_attached(&self, answers: impl Fn() -> Value + Send + Sync + 'static) -> Connection {
+        fn is_attached(
+            &self,
+            answers: impl Fn() -> Value + Send + Sync + 'static,
+            pushed: impl Fn(Value) + Send + Sync + 'static,
+        ) -> Connection {
             let (ours, theirs) = UnixStream::pair().unwrap();
-            let connect = |stream, answers: Arc<dyn Fn() -> Value + Send + Sync>| {
-                Connection::spawn(
-                    stream,
-                    Arc::new(move |_, _| {
-                        let answer = answers();
-                        Box::pin(async move { answer })
-                    }),
-                    Arc::new(|_| {}),
-                )
-            };
-            let mehd = connect(theirs, Arc::new(answers));
-            let conn = connect(ours, Arc::new(|| Value::Null));
+            let mehd = Connection::spawn(
+                theirs,
+                Arc::new(move |_, _| {
+                    let answer = answers();
+                    Box::pin(async move { answer })
+                }),
+                Arc::new(pushed),
+            );
+            let conn = Connection::spawn(
+                ours,
+                Arc::new(|_, _| Box::pin(async { Value::Null })),
+                Arc::new(|_| {}),
+            );
             let request = AttachRequest {
                 protocol_version: super::super::PROTOCOL_VERSION,
                 mehd_version: Version::own(),
@@ -1844,7 +1871,7 @@ mod tests {
     #[tokio::test]
     async fn whatever_an_agent_calls_a_thread_only_a_title_goes_on() {
         let bench = Bench::new();
-        let say = bench.runs("run");
+        let say = bench.runs("run", Agent::NeverAnswers);
         let entry = bench.engine.sessions.lock().unwrap()["run"].clone();
         for said in [
             "",
@@ -1867,10 +1894,73 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn the_last_message_reaches_mehd_before_the_runner_forgets_the_session() {
+        for ending in [true, false] {
+            let bench = Bench::new();
+            let closed = Arc::new(Notify::new());
+            let say = bench.runs("run", Agent::Closes(closed.clone()));
+            let (push, mut pushed) = mpsc::unbounded_channel();
+            let _mehd = bench.is_attached(
+                || Value::Null,
+                move |body| push.send(serde_json::from_value(body).unwrap()).unwrap(),
+            );
+            let message = EventKind::AgentMessage {
+                id: MessageId::made_at(2),
+                content: vec![Block::text("Almost done.")],
+            };
+            let error = (!ending).then(|| "Agent stopped".to_owned());
+            let finish = async {
+                if ending {
+                    let reply = bench
+                        .engine
+                        .end_session("run", true, false, false, None)
+                        .await;
+                    assert!(matches!(reply, RunnerReply::Ok));
+                } else {
+                    let reply = bench.engine.close_session("run", CloseWhen::Always).await;
+                    assert!(matches!(
+                        reply,
+                        RunnerReply::Close {
+                            outcome: CloseOutcome::Closed
+                        }
+                    ));
+                }
+            };
+            let flush = async {
+                closed.notified().await;
+                say.send(Output::Event(message.clone())).unwrap();
+                if let Some(error) = &error {
+                    say.send(Output::CutOff(error.clone())).unwrap();
+                }
+                drop(say);
+            };
+            soon(async { tokio::join!(finish, flush) }).await;
+            assert!(bench.engine.is_empty());
+            for (seq, output) in [
+                (1, DurableOutput::Event(message)),
+                (2, DurableOutput::Ended { error }),
+            ] {
+                assert_eq!(
+                    soon(pushed.recv()).await,
+                    Some(RunnerPush::SessionOutput {
+                        run_id: "run".into(),
+                        thread: bench.thread,
+                        output: SessionOutput::Durable(NumberedOutput { seq, output }),
+                    })
+                );
+            }
+            assert!(matches!(
+                soon(pushed.recv()).await,
+                Some(RunnerPush::UsingPaths { .. })
+            ));
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn an_agent_that_never_answers_can_still_be_stopped_and_closed() {
         let bench = Bench::new();
-        let _say = bench.runs("run");
+        let _say = bench.runs("run", Agent::NeverAnswers);
         let engine = &bench.engine;
         let choice = ModelChoice {
             model: "m".into(),
@@ -1898,8 +1988,11 @@ mod tests {
                 outcome: InterruptOutcome::MustEnd
             }
         ));
+        let closed = engine.close_session("run", CloseWhen::Always);
         assert!(matches!(
-            engine.close_session("run", CloseWhen::Always).await,
+            timeout(ENDS_WITHIN + Duration::from_secs(1), closed)
+                .await
+                .unwrap(),
             RunnerReply::Close {
                 outcome: CloseOutcome::Closed
             }
@@ -1910,7 +2003,7 @@ mod tests {
     #[tokio::test]
     async fn a_runner_told_to_go_does_once_a_start_was_given_up() {
         let bench = Bench::new();
-        let mehd = bench.is_attached(|| Value::Null);
+        let mehd = bench.is_attached(|| Value::Null, |_| {});
         bench.engine.starting.fetch_add(1, Ordering::SeqCst);
         let starts = StartingGuard(bench.engine.clone());
         let order = serde_json::to_value(RunnerRequest::ShutdownIfEmpty).unwrap();
@@ -1929,7 +2022,7 @@ mod tests {
     #[tokio::test]
     async fn an_answer_meh_cant_read_fails_the_call_instead_of_hanging_it() {
         let bench = Bench::new();
-        let _mehd = bench.is_attached(|| json!({"kind": "from another version"}));
+        let _mehd = bench.is_attached(|| json!({"kind": "from another version"}), |_| {});
         let asked = bench.engine.host_call(bench.thread, "t".into(), json!({}));
         assert_eq!(soon(asked).await["isError"], true);
         assert_eq!(bench.engine.pending_call_count(), 0);
@@ -1938,7 +2031,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn calls_that_are_given_up_never_hold_up_the_rest() {
         let bench = Bench::new();
-        let _mehd = bench.is_attached(|| Value::Null);
+        let _mehd = bench.is_attached(|| Value::Null, |_| {});
         let mut all = tokio::task::JoinSet::new();
         for at in 0..8 {
             let (engine, thread) = (bench.engine.clone(), bench.thread);
