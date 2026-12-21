@@ -288,6 +288,7 @@ function keepTime() {
   }, since === null ? MINUTES_CHANGE_MS : 1000 - ((Date.now() - since) % 1000));
 }
 function tick() {
+  if (!summary) return;
   drawHeld();
   conversation.tick(clock());
   going.tick(clock());

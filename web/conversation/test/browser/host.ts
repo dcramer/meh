@@ -18,7 +18,7 @@ export async function start() {
     throw error;
   });
 
-  async function open(name: string, options: { before?: string; theme?: keyof typeof looks; width?: number; height?: number; platform?: Platform; edit?: (scene: Scene) => void } = {}) {
+  async function open(name: string, options: { before?: string; theme?: keyof typeof looks; width?: number; height?: number; platform?: Platform; isOneBlock?: boolean; edit?: (scene: Scene) => void } = {}) {
     const tab = await chrome.tab();
     if (options.platform === "mobile") await tab.isTouched();
     await tab.size(options.width ?? 1000, options.height ?? 900);
@@ -39,9 +39,9 @@ export async function start() {
     scene.events = scene.events.map(inBrief);
     const app = appOn(options.platform ?? "desktop", server.frames);
     const begins: Tell = { tell: "start", token: TOKEN, host: app, look: looks[options.theme ?? "meh_dark"], pace: 1, names };
-    await tab.run(`Object.assign(window.steps, ${JSON.stringify(steps)});
-      meh.hear(${JSON.stringify(begins)});
-      meh.hear({ tell: "pullRequest", thread: ${JSON.stringify(scene.thread)}, card: ${JSON.stringify(scene.card ?? null)} });
+    await tab.run(`Object.assign(window.steps, ${JSON.stringify(steps)}); meh.hear(${JSON.stringify(begins)});`);
+    if (options.isOneBlock) return { tab, scene, server };
+    await tab.run(`meh.hear({ tell: "pullRequest", thread: ${JSON.stringify(scene.thread)}, card: ${JSON.stringify(scene.card ?? null)} });
       meh.hear({ tell: "screens", thread: ${JSON.stringify(scene.thread)}, open: ${JSON.stringify(scene.open ?? [])} });
       meh.hear({ tell: "subthreads", thread: ${JSON.stringify(scene.thread)}, now: ${JSON.stringify(scene.subthreads ?? {})} });
       meh.hear({ tell: "held", thread: ${JSON.stringify(scene.thread)}, held: ${JSON.stringify(scene.held ?? null)} });
