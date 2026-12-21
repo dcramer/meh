@@ -707,6 +707,31 @@ struct Column: Equatable, Sendable {{
     )
 }
 
+fn column_for_kotlin() -> String {
+    let made = |Column { margin, bleed }: Column| format!("ReadingColumn({margin}.dp, {bleed}.dp)");
+    format!(
+        "import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+data class ReadingColumn(val margin: Dp, val bleed: Dp) {{
+    val besideGround get() = margin - bleed
+
+    companion object {{
+        val reading = {}.dp
+        val narrow = {}
+        val wide = {}
+
+        fun within(width: Dp) = if (width <= {}.dp) narrow else wide
+    }}
+}}
+",
+        Column::READING,
+        made(Column::NARROW),
+        made(Column::WIDE),
+        Column::NARROW_UP_TO,
+    )
+}
+
 fn corners_for_the_page() -> String {
     let of = |on: &str, corners: Corners| {
         let Corners {
@@ -742,6 +767,33 @@ enum Rounded {{
     )
 }
 
+fn corners_for_kotlin() -> String {
+    let Corners {
+        control,
+        card,
+        popup,
+        frame,
+    } = Corners::PHONE;
+    format!(
+        "import androidx.compose.ui.unit.dp
+
+object Rounded {{
+    val control = {control}.dp
+    val card = {card}.dp
+    val popup = {popup}.dp
+    val frame = {frame}.dp
+}}
+"
+    )
+}
+
+fn kotlin_is_up_to_date(file: &str, content: &str) {
+    is_up_to_date(
+        &format!("../../android/app/src/main/java/tools/meh/phone/{file}"),
+        &format!("package tools.meh.phone\n\n{content}"),
+    );
+}
+
 fn is_up_to_date(file: &str, content: &str) {
     if std::env::var_os("MEH_WRITE_TYPES").is_some() {
         std::fs::write(file, content).unwrap();
@@ -773,10 +825,12 @@ fn the_page_checks_its_types_against_what_rust_sends() {
 fn every_app_lines_up_with_the_pages_column() {
     is_up_to_date(COLUMN_FOR_THE_PAGE, &column_for_the_page());
     is_up_to_date(COLUMN_FOR_SWIFT, &column_for_swift());
+    kotlin_is_up_to_date("Column.kt", &column_for_kotlin());
 }
 
 #[test]
-fn the_page_and_the_iphone_app_are_as_round() {
+fn the_page_and_the_mobile_apps_are_as_round() {
     is_up_to_date(CORNERS_FOR_THE_PAGE, &corners_for_the_page());
     is_up_to_date(CORNERS_FOR_SWIFT, &corners_for_swift());
+    kotlin_is_up_to_date("Rounded.kt", &corners_for_kotlin());
 }

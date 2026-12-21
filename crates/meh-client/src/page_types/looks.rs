@@ -1,4 +1,4 @@
-use super::is_up_to_date;
+use super::{is_up_to_date, kotlin_is_up_to_date};
 use crate::look::{Look, Theme};
 use std::collections::BTreeMap;
 
@@ -35,7 +35,7 @@ fn looks_for_a_check() -> String {
     looks + "\n"
 }
 
-fn in_swift(name: &str) -> String {
+fn camel_case(name: &str) -> String {
     let mut words = name.split('_');
     let first = words.next().unwrap_or_default().to_owned();
     words.fold(first, |all, word| {
@@ -44,29 +44,30 @@ fn in_swift(name: &str) -> String {
     })
 }
 
+fn colours(look: &Look) -> BTreeMap<String, String> {
+    let colours = serde_json::to_value(look.colours).unwrap();
+    serde_json::from_value(colours).unwrap()
+}
+
 fn looks_for_swift() -> String {
-    let colours = |look: &Look| -> BTreeMap<String, String> {
-        let colours = serde_json::to_value(look.colours).unwrap();
-        serde_json::from_value(colours).unwrap()
-    };
     let lines = |line: &dyn Fn(Theme) -> String| Theme::ALL.map(line).concat();
     let cases = lines(&|theme| {
         let slug = slug(theme);
-        format!("    case {} = \"{slug}\"\n", in_swift(&slug))
+        format!("    case {} = \"{slug}\"\n", camel_case(&slug))
     });
     let names = lines(&|theme| {
         format!(
             "        case .{}: \"{}\"\n",
-            in_swift(&slug(theme)),
+            camel_case(&slug(theme)),
             theme.name()
         )
     });
     let fields: String = colours(&Look::of(Theme::System, true))
         .keys()
-        .map(|name| format!("    let {}: Color\n", in_swift(name)))
+        .map(|name| format!("    let {}: Color\n", camel_case(name)))
         .collect();
     let picks: String = every_look()
-        .map(|(theme, _)| in_swift(&slug(theme)))
+        .map(|(theme, _)| camel_case(&slug(theme)))
         .map(|name| format!("        case .{name}: {name}\n"))
         .collect();
     let looks: String = every_look()
@@ -75,12 +76,12 @@ fn looks_for_swift() -> String {
                 .iter()
                 .map(|(name, colour)| {
                     let hex = colour.trim_start_matches('#');
-                    format!("        {}: Color(hex: 0x{hex})", in_swift(name))
+                    format!("        {}: Color(hex: 0x{hex})", camel_case(name))
                 })
                 .collect();
             format!(
                 "\n    static let {} = Look(\n        isDark: {},\n{}\n    )\n",
-                in_swift(&slug(theme)),
+                camel_case(&slug(theme)),
                 look.is_dark,
                 colours.join(",\n")
             )
@@ -112,9 +113,70 @@ struct Look: Equatable, Sendable {{
     )
 }
 
+fn looks_for_kotlin() -> String {
+    let cases = Theme::ALL
+        .map(|theme| {
+            let slug = slug(theme);
+            let name = camel_case(&slug);
+            format!("    {name}(\"{slug}\", \"{}\")", theme.name())
+        })
+        .join(",\n");
+    let fields: String = colours(&Look::of(Theme::System, true))
+        .keys()
+        .map(|name| format!("    val {}: Color,\n", camel_case(name)))
+        .collect();
+    let looks: String = every_look()
+        .map(|(theme, look)| {
+            let colours: String = colours(&look)
+                .iter()
+                .map(|(name, colour)| {
+                    let hex = colour.trim_start_matches('#');
+                    format!("            {} = Color(0xff{hex}),\n", camel_case(name))
+                })
+                .collect();
+            format!(
+                "\n        val {} = Look(\n            isDark = {},\n{colours}        )\n",
+                camel_case(&slug(theme)),
+                look.is_dark
+            )
+        })
+        .collect();
+    let picks: String = every_look()
+        .map(|(theme, _)| camel_case(&slug(theme)))
+        .map(|name| format!("            Theme.{name} -> {name}\n"))
+        .collect();
+    format!(
+        "import androidx.compose.ui.graphics.Color
+
+enum class Theme(val slug: String, val label: String) {{
+{cases};
+
+    companion object {{
+        fun from(slug: String?) = when (slug) {{
+            \"dark\" -> mehDark
+            \"light\" -> mehLight
+            else -> entries.firstOrNull {{ it.slug == slug }} ?: system
+        }}
+    }}
+}}
+
+data class Look(
+    val isDark: Boolean,
+{fields}) {{
+    companion object {{
+        fun of(theme: Theme, systemIsDark: Boolean) = when (theme) {{
+            Theme.system -> if (systemIsDark) mehDark else mehLight
+{picks}        }}
+{looks}    }}
+}}
+"
+    )
+}
+
 #[test]
 fn every_app_has_the_same_colours() {
     is_up_to_date(FOR_THE_PAGE, &looks_for_the_page());
     is_up_to_date(FOR_A_CHECK, &looks_for_a_check());
     is_up_to_date(FOR_SWIFT, &looks_for_swift());
+    kotlin_is_up_to_date("Theme.kt", &looks_for_kotlin());
 }
