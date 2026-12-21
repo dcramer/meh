@@ -35,8 +35,12 @@ From this repository on 21 December 2026, with 141 issues open.
 **Tried on 21 December.** An agent with only the skill looked at the 46 open issues from #380 up, and changed nothing.
 It found the fixed ones and the duplicates above, and also #382, #385, #407, #411 and #422. It left #388 and #391 open,
 which are still wrong. It took 4 minutes and 257,000 tokens. It had no verdict for an issue whose parts end differently,
-and wasn't told to read the commits, which is how it found most fixes. Both are in the skill now. The new wording hasn't
-been tried, and neither has closing anything.
+and wasn't told to read the commits, which is how it found most fixes. Both are in the skill now.
+
+**The first full run, the same day.** Three agents with the new wording read the other 91, in 4 minutes and with 895,000
+tokens. They found six to close and three finished specs, and the person agreed to all nine. With the nine from the
+first try that's 18 closed, and 121 open. Two closings failed after their comment was posted. Someone else was closing
+and narrowing issues at the same time.
 
 ## Maintenance
 

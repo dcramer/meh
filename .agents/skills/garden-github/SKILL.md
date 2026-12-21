@@ -102,6 +102,9 @@ For each one they agreed to:
    gh issue close 12 --duplicate-of 34 --comment "Same cause as #34, which has more on it."
    ```
 
+If a close fails, see if its comment got through before you try again: GitHub can take one and refuse the other. At the
+end, list the state of all of them.
+
 The issues are public. A comment is one to three sentences on what's true now, with the commit or issue that shows it.
 Never quote or link a thread, or name a person, their devices or their folders. Say "Decided: …" and the reason.
 
