@@ -10,7 +10,7 @@ use crate::gateway::{
 use meh_link::{
     api::{WorkerInfo, updates::Updating},
     concern::Concern,
-    release::Version,
+    release::{MAY_BE_BEHIND, Version},
 };
 use meh_proto::id::DeviceId;
 use std::{
@@ -18,7 +18,6 @@ use std::{
     time::Duration,
 };
 
-const MAY_BE_BEHIND: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 const TO_CATCH_UP: Duration = Duration::from_secs(60 * 60);
 
 fn ms(time: Duration) -> u64 {

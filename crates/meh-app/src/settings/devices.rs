@@ -49,6 +49,8 @@ use meh_proto::id::DeviceId;
 use std::{collections::BTreeSet, time::Instant};
 
 const UNINSTALL: &str = "meh setup uninstall";
+const HOUR: u64 = 60 * 60;
+const DAY: u64 = 24 * HOUR;
 
 pub enum Check {
     Looking,
@@ -315,7 +317,10 @@ impl Shell {
         let is_looking = matches!(self.fields.check, Some(Check::Looking));
         let said = match &self.fields.check {
             None if is_own_build => "Your devices get mehd from this app.".to_owned(),
-            None => "meh checks every 6 hours anyway.".to_owned(),
+            None => format!(
+                "meh checks every {} hours anyway.",
+                release::LOOK.as_secs() / HOUR
+            ),
             Some(Check::Looking) => "Looking".to_owned(),
             Some(Check::Done(words)) => words.clone(),
         };
@@ -326,6 +331,10 @@ impl Shell {
         let switch = ui::switch("updates", "Update automatically", on, cx).on_click(cx.listener(
             move |shell, _, _, cx| shell.change(Change::AutomaticUpdates { on: !on }, cx),
         ));
+        let behind = format!(
+            "A device {} days behind takes no new work until it's updated.",
+            release::MAY_BE_BEHIND.as_secs() / DAY
+        );
         let (words, button) = self.app_update(cx);
         let own = words.map(|words| {
             let row = Row::new("This app").detail(words);
@@ -342,7 +351,7 @@ impl Shell {
                         "meh's extensions, and each device. You built this app, so updating it is on you."
                     }
                     true => "This app, meh's extensions, and each device.",
-                    false => "A device 14 days behind takes no new work until it's updated.",
+                    false => behind.as_str(),
                 })
                 .control(switch),
         ];

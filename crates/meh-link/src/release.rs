@@ -21,6 +21,7 @@ pub const KEYS: Option<&str> = option_env!("MEH_RELEASE_KEYS");
 pub const TAKES_ANY: bool = KEYS.is_none() || option_env!("MEH_DEV_BUILD").is_some();
 const RELEASES: &str = "https://meh.tools/releases";
 pub const LOOK: Duration = Duration::from_secs(6 * 60 * 60);
+pub const MAY_BE_BEHIND: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 const LARGEST_DOWNLOAD: u64 = 1024 * 1024 * 1024;
 pub const STAYS_UP: Duration = Duration::from_secs(10);
 
