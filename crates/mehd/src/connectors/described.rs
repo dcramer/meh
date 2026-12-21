@@ -1,13 +1,19 @@
-use crate::mcp::Hidden;
+use crate::mcp::{
+    Hidden,
+    skills::{Served, each_with_a_name},
+};
 use meh_link::{
-    api::tools::{Claim, ConnectorTool, ConnectorTools, Kind, Parameter},
+    api::{
+        connector_skills::ListedSkill,
+        tools::{Claim, ConnectorTool, ConnectorTools, Kind, Parameter},
+    },
     icons::sum_of,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-const WAY: u32 = 1;
+const WAY: u32 = 2;
 const MOST_TOOLS: usize = 1000;
 const MOST_TAKEN: usize = 50;
 const MOST_REQUIRED: usize = 200;
@@ -22,6 +28,10 @@ const MOST_STEPS_TO_A_KIND: usize = 4;
 const MOST_TEXT: usize = 1024 * 1024;
 const MOST_WORK: usize = 8 * 1024 * 1024;
 const A_LOOK: usize = 100;
+const MOST_SKILLS: usize = 500;
+const MOST_TEXT_OF_SKILLS: usize = 512 * 1024;
+const LONGEST_ABOUT_A_SKILL: usize = 1024;
+const PART_OF_A_SUM: usize = 12;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Described {
@@ -31,8 +41,8 @@ pub struct Described {
 }
 
 impl Described {
-    pub fn new(definitions: &[Value], hidden: &Hidden) -> Self {
-        Reader::new(hidden).describe(definitions)
+    pub fn new(definitions: &[Value], skills: &[Served], hidden: &Hidden) -> Self {
+        Reader::new(hidden).describe(definitions, skills)
     }
 
     pub fn is_current(&self) -> bool {
@@ -59,7 +69,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn describe(&mut self, definitions: &[Value]) -> Described {
+    fn describe(&mut self, definitions: &[Value], skills: &[Served]) -> Described {
         let named = definitions.iter().filter(|it| it["name"].is_string());
         let named: Vec<_> = named.collect();
         let mut left = MOST_TEXT;
@@ -81,13 +91,35 @@ impl<'a> Reader<'a> {
         });
         let tools: Vec<_> = tools.collect();
         let left_out = named.len() - tools.len();
-        let sum = sum_of(&serde_json::to_vec(&(&tools, left_out)).unwrap_or_default());
+        let skills = self.skills(skills);
+        let sum = sum_of(&serde_json::to_vec(&(&tools, left_out, &skills)).unwrap_or_default());
         let is = ConnectorTools {
             sum,
             tools,
             left_out,
+            skills,
         };
         Described { way: WAY, is }
+    }
+
+    fn skills(&mut self, all: &[Served]) -> Vec<ListedSkill> {
+        let mut left = MOST_TEXT_OF_SKILLS;
+        let all = each_with_a_name(&all[..all.len().min(MOST_SKILLS)]);
+        let all = all.into_iter().filter_map(|(name, its)| {
+            let files = its.files().unwrap_or_default().into_iter();
+            let files = files.map(|file| (file.path, part_of(&file.is.digest).to_owned()));
+            let skill = ListedSkill {
+                uri: its.uri.clone(),
+                name,
+                about: self.kept_of(its.about(), LONGEST_ABOUT_A_SKILL),
+                sum: its.sum(),
+                files: files.collect(),
+            };
+            let size = serde_json::to_vec(&skill).map_or(usize::MAX, |its| its.len());
+            left = left.checked_sub(size)?;
+            Some(skill)
+        });
+        all.collect()
     }
 
     fn tool(&mut self, definition: &Value) -> ConnectorTool {
@@ -238,6 +270,11 @@ impl<'a> Reader<'a> {
     }
 }
 
+fn part_of(digest: &str) -> &str {
+    let sum = digest.rsplit(':').next().unwrap_or_default();
+    &sum[..sum.len().min(PART_OF_A_SUM)]
+}
+
 fn claims(annotations: &Value) -> Claim {
     let says = |hint: &str| annotations[hint].as_bool();
     match (says("readOnlyHint"), says("destructiveHint")) {
@@ -254,7 +291,7 @@ mod tests {
     use serde_json::json;
 
     fn described(definitions: &[Value]) -> ConnectorTools {
-        Described::new(definitions, &Hidden::default()).is
+        Described::new(definitions, &[], &Hidden::default()).is
     }
 
     fn one(definition: &Value) -> ConnectorTool {
@@ -412,7 +449,7 @@ mod tests {
                 [schema, branches].map(|schema| json!({"name": "a", "inputSchema": schema}));
             let hidden = Hidden::new([&"sk-12345678".to_owned()], None);
             let mut reader = Reader::new(&hidden);
-            assert!(reader.describe(&tools).is.tools[0].is_shortened);
+            assert!(reader.describe(&tools, &[]).is.tools[0].is_shortened);
             reader.work
         };
         assert_eq!(work(1_000), work(20_000));
@@ -425,7 +462,7 @@ mod tests {
         let hidden = Hidden::new([&key], None);
         let tool = json!({"name": "find", "description": key.repeat(4)});
         let mut reader = Reader::new(&hidden);
-        let tools = reader.describe(&vec![tool; MOST_TOOLS]).is.tools;
+        let tools = reader.describe(&vec![tool; MOST_TOOLS], &[]).is.tools;
         assert_eq!(tools.len(), MOST_TOOLS);
         assert!(!tools[0].about.is_empty());
         let last = tools.last().unwrap();
@@ -449,6 +486,7 @@ mod tests {
                     across(LONGEST_NAME): {"default": key},
                 }},
             })],
+            &[],
             &Hidden::new([&key], None),
         );
         let told = serde_json::to_string(&its).unwrap();
@@ -496,9 +534,10 @@ mod tests {
                 "annotations": {"readOnlyHint": true},
                 "inputSchema": {"properties": {"a": {"type": "string", "enum": ["b"]}}},
             })],
+            &[],
             &Hidden::default(),
         );
         assert!(its.is_current());
-        assert_eq!((WAY, &its.is.sum[..16]), (1, "23cb67d7280cd8a8"));
+        assert_eq!((WAY, &its.is.sum[..16]), (2, "57da87cdf9a2c31e"));
     }
 }

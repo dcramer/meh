@@ -59,6 +59,7 @@ meh-video = { path = "crates/meh-video" }
 meh-version = { path = "crates/meh-version" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
+serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
 thiserror = "2"
 rand = "0.10"
 mdns-sd = { version = "0.23", default-features = false, features = ["async"] }

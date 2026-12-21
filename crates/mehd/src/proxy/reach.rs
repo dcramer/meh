@@ -1,7 +1,7 @@
 use super::At;
 use crate::{
     desk::Desk,
-    mcp::{Answer, Client, Listed, Refusal, Token},
+    mcp::{Answer, Client, Listed, Refusal, Token, skills},
     runner::Runtime,
 };
 use meh_link::api::mcp::AskConnector;
@@ -42,12 +42,21 @@ impl Reach {
     pub async fn list_tools(&self, runtime: &dyn Runtime) -> Result<Listed, Refusal> {
         match self {
             Self::Ours(client) => client.list_tools().await,
-            Self::Runner { slot, tools, .. } => {
+            Self::Runner { slot, hello, tools } => {
                 let listed = runtime.local_server_list_tools(slot).await?;
                 *tools.lock().unwrap() = Some(listed.clone());
+                let mut its = skills::Listing::of(hello);
+                while let Some(params) = its.asks() {
+                    its.hears(
+                        runtime
+                            .local_server_request(slot, skills::LIST, params)
+                            .await,
+                    );
+                }
                 Ok(Listed {
                     tools: listed,
                     fresh_for_ms: None,
+                    skills: its.found(),
                 })
             }
             Self::Gateways => Err("gateways are learned on the gateway".into()),
@@ -125,13 +134,22 @@ async fn ask(desk: &Desk, thread: ThreadId, at: &At, method: &str, params: Value
     way.connector(asked, method, params).await
 }
 
-pub async fn learn(desk: &Desk, thread: ThreadId, at: &At) -> Result<(Value, Vec<Value>), Refusal> {
+pub async fn learn(desk: &Desk, thread: ThreadId, at: &At) -> Result<(Value, Listed), Refusal> {
     let (hello, mut listed) = tokio::try_join!(
         ask(desk, thread, at, "initialize", json!({})),
         ask(desk, thread, at, "tools/list", json!({})),
     )?;
-    match listed["tools"].take() {
-        Value::Array(tools) => Ok((hello, tools)),
-        _ => Err("the gateway didn't say which tools it has".into()),
+    let Value::Array(tools) = listed["tools"].take() else {
+        return Err("the gateway didn't say which tools it has".into());
+    };
+    let mut its = skills::Listing::of(&hello);
+    while let Some(params) = its.asks() {
+        its.hears(ask(desk, thread, at, skills::LIST, params).await);
     }
+    let listed = Listed {
+        tools,
+        fresh_for_ms: None,
+        skills: its.found(),
+    };
+    Ok((hello, listed))
 }

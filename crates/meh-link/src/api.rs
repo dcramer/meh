@@ -1,6 +1,7 @@
 pub mod agents;
 pub mod ask;
 pub mod calls;
+pub mod connector_skills;
 pub mod connectors;
 pub mod devices;
 pub mod door;
@@ -34,6 +35,7 @@ pub mod work;
 
 pub use agents::{AgentFailure, AgentVersion, AgentsThere, NextAgent, OwnSignIn};
 pub use ask::Ask;
+pub use connector_skills::OffSkill;
 pub use connectors::{ConnectorUse, ConnectorsThere};
 pub use devices::{AppInfo, InWsl, WorkerInfo};
 pub use endpoint::Endpoint;
@@ -203,6 +205,8 @@ pub struct WantSkills {
 #[serde(default)]
 pub struct SkillsThere {
     pub skills: Vec<Skill>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub off: Vec<OffSkill>,
     pub is_all: bool,
     pub is_looking: bool,
 }

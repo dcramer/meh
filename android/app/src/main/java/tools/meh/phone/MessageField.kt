@@ -124,8 +124,10 @@ fun MessageField(
     val drawing = remember(words, look.quiet) { shown(words, markers, look.quiet) }
     val cursor = value.selection.takeIf { focused && it.collapsed }?.start
     var menu by remember(words, cursor, project) { mutableStateOf<JSONObject?>(null) }
-    var chosen by remember(menu) { mutableIntStateOf(menu?.optInt("likely", -1) ?: -1) }
-    val choices = menu?.rows("choices").orEmpty()
+    val offered = menu?.rows("choices").orEmpty()
+    val choices = offered.filter { it.obj("review") == null }
+    val likely = if (offered.firstOrNull() == choices.firstOrNull()) menu?.optInt("likely", -1) ?: -1 else -1
+    var chosen by remember(menu) { mutableIntStateOf(likely) }
 
     DisposableEffect(gateway, draft) {
         val speech = gateway.speech

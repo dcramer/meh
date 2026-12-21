@@ -1,4 +1,4 @@
-use super::{State, servers, serving};
+use super::{State, servers, serving, skills};
 use crate::{
     gateway::{View, shared::sign_ins},
     mcp::shortened,
@@ -201,6 +201,7 @@ impl<'a> Known<'a> {
                 Whose::Connector(_) => vec![],
                 Whose::Extension(id) => self.connectors_beside(id, server),
             },
+            skills: skills::shown(&self.index.state, &self.state.skills, whose),
             way_in,
         }
     }

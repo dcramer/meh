@@ -18,6 +18,7 @@ use meh_client::{
     blocks::{self, Clip},
     board::{Board, Changed, Happened, Notice, Problem},
     compose::Start,
+    connectors::ToReview,
     conversation::{Around, Came, Conversation, NotShown, Own, View, Waiting, Wants},
     copies::{Copies, Limits},
     fence::Fence,
@@ -229,6 +230,16 @@ enum Ask {
         text: String,
         cursor: usize,
     },
+    ReviewSkill {
+        skill: ToReview,
+    },
+    TurnSkillOn {
+        skill: ToReview,
+        sum: String,
+    },
+    LeaveSkillOff {
+        skill: ToReview,
+    },
     Usage {
         on: bool,
     },
@@ -370,6 +381,7 @@ impl Ask {
             | Self::Compose { .. }
             | Self::Jump { .. }
             | Self::Skills { .. }
+            | Self::ReviewSkill { .. }
             | Self::Usage { .. }
             | Self::History { .. }
             | Self::OlderHistory
@@ -397,6 +409,8 @@ impl Ask {
             | Self::CopyMessage
             | Self::Watch { .. }
             | Self::UseScreen { .. }
+            | Self::TurnSkillOn { .. }
+            | Self::LeaveSkillOff { .. }
             | Self::RenameProfile { .. }
             | Self::GroupProfile { .. }
             | Self::RemoveProfile { .. }
@@ -1740,12 +1754,22 @@ impl Actor {
                 };
                 let thread = thread.map(|thread| Whose::Thread { thread });
                 let of = thread.or_else(|| project.and_then(new));
-                let (menu, want) = skills::read(&mut self.offers, of, &text, cursor);
+                let (menu, want) =
+                    skills::read(&mut self.offers, &self.board.index, of, &text, cursor);
                 self.reply(id, Ok(menu));
                 if let Some(want) = want {
                     self.look_for_skills(&link, want);
                 }
             }
+            Ask::ReviewSkill { skill } => {
+                let asked = link.ask(skill.reads());
+                self.asking(id, async move {
+                    let is = asked.await?;
+                    Ok(skills::review(&skill, &is))
+                });
+            }
+            Ask::TurnSkillOn { skill, sum } => self.asking(id, link.ask(skill.turns_on(sum))),
+            Ask::LeaveSkillOff { skill } => self.asking(id, link.ask(skill.turns_off())),
             Ask::Usage { on } => {
                 (self.shows_usage, self.dirty) = (on, true);
                 self.ask_usage();

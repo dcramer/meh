@@ -29,9 +29,13 @@ impl Shell {
     pub(super) fn wants_its_account(&self, id: &str, cx: &App) -> Option<Div> {
         let id = self.settings_of(id, cx)?;
         let it = connectors::row_of(&self.hub.read(cx).index, id.into())?;
-        let words = ui::quiet(it.wants_sign_in?, cx).flex_none();
-        let has_expired = !it.was_never_signed_in && it.waits_for_you();
-        let mark = has_expired.then(|| needs_you(cx));
+        let has_expired = !it.was_never_signed_in && it.waits_for_a_sign_in();
+        let (words, is_waiting) = match (it.wants_sign_in, it.skills.changed()) {
+            (Some(words), _) => (words.to_owned(), has_expired),
+            (None, changed) => (changed?.words, true),
+        };
+        let words = ui::quiet(words, cx).flex_none();
+        let mark = is_waiting.then(|| needs_you(cx));
         Some(
             div()
                 .flex()
@@ -133,12 +137,16 @@ impl Shell {
                 .render(cx)
         });
         let last: Vec<_> = tools.into_iter().chain(commands).chain(also).collect();
+        let changed = self.what_changed(&it, cx);
+        let skills = self.its_skills(&it, window, cx);
         let mut content = vec![head.render()];
+        content.extend(changed);
         content.extend(account);
         content.extend(self.render_its_view(id, window, cx));
         content.extend(self.where_threads_go(id, cx));
         content.extend(self.how_it_goes(&it, cx));
         content.extend((!last.is_empty()).then(|| group(last)));
+        content.extend(skills);
         content.extend(self.what_it_brings(&it, cx));
         content.extend(self.recent_calls(&it, cx));
         content

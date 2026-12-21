@@ -1,4 +1,5 @@
 pub mod advanced;
+mod agreed_skill;
 pub mod setting;
 mod used_by;
 mod whose;
@@ -10,6 +11,7 @@ use crate::{
     known::known,
     pairing::{Bytes, DeviceKind, Fingerprint, Introduction},
 };
+pub use agreed_skill::{AgreedSkill, AgreedSkills};
 use meh_proto::{
     extension::{ExtensionId, Kept, Notes},
     hlc::Stamp,
@@ -445,6 +447,8 @@ pub struct State {
     pub destinations: BTreeMap<ExtensionId, Destination>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skills: BTreeMap<String, Skills>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub agreed_skills: AgreedSkills,
     #[serde(default)]
     pub install: Option<Uuid>,
 }

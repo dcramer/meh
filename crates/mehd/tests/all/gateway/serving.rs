@@ -1,3 +1,5 @@
+mod skills;
+
 use super::{Asks, Net, Remote, change, remote_in, sets_key, until};
 use axum::{
     Json, Router,
@@ -34,6 +36,7 @@ const CONNECTORS: &str = "connectors";
 struct Service {
     port: u16,
     heard: Arc<Mutex<Vec<Value>>>,
+    skill: Arc<Mutex<BTreeMap<String, String>>>,
 }
 
 impl Service {
@@ -63,6 +66,9 @@ impl Service {
         let mut chart = tool("chart");
         chart["_meta"] = draws;
         let address = |uri: &str| json!({"uri": uri, "name": "one"});
+        if let Some(result) = self.has_skills(&asked) {
+            return json!({"jsonrpc": "2.0", "id": asked["id"], "result": result});
+        }
         let result = match asked["method"].as_str().unwrap() {
             "initialize" => json!({"protocolVersion": "2025-06-18",
                 "capabilities": {"tools": {}, "resources": {}, "prompts": {}},

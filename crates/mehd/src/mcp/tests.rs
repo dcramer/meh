@@ -1,4 +1,4 @@
-use super::*;
+use super::{skills::SKILLS, *};
 use axum::{
     Json, Router,
     extract::State,
@@ -315,7 +315,7 @@ async fn every_request_to_a_newer_program_says_who_asks() {
         assert_eq!(meta[format!("{META}/clientInfo")]["name"], "meh");
         assert_eq!(
             meta[format!("{META}/clientCapabilities")],
-            json!({"extensions": {APPS: {"mimeTypes": [PAGE]}}})
+            json!({"extensions": {APPS: {"mimeTypes": [PAGE]}, SKILLS: {}}})
         );
     }
 }

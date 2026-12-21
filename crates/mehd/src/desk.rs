@@ -1531,11 +1531,11 @@ impl Desk {
         Ok(found.ok_or("it isn't set up there any more")?.secrets.0)
     }
 
-    async fn look_at_connector(&self, id: ConnectorId, lent: Lent) -> Result<ConnectorUse, String> {
+    fn set_up_by_itself(&self, id: ConnectorId, lent: &Lent) -> Result<proxy::Setup, String> {
         let found = self.state().connectors.get(&id).cloned();
         let connector = found.ok_or("that connector was removed")?;
         let serving = Serving::connector(id, &connector);
-        let (secrets, token) = secrets_for(&serving, &lent)?;
+        let (secrets, token) = secrets_for(&serving, lent)?;
         let folder = match connector.is_for.project() {
             Some(project) => {
                 let held = self.0.held.lock().unwrap();
@@ -1544,13 +1544,23 @@ impl Desk {
             }
             None => self.0.user.clone(),
         };
-        let setup = proxy::Setup {
+        Ok(proxy::Setup {
             serving,
             secrets,
             token,
             folder,
             port: None,
-        };
+        })
+    }
+
+    async fn sheet_of_skill(&self, asked: order::SheetOfSkill) -> Result<String, String> {
+        let setup = self.set_up_by_itself(asked.connector, &asked.lent)?;
+        let read = self.0.proxy.sheet(self, &setup, &asked.uri, &asked.sum);
+        read.await
+    }
+
+    async fn look_at_connector(&self, id: ConnectorId, lent: Lent) -> Result<ConnectorUse, String> {
+        let setup = self.set_up_by_itself(id, &lent)?;
         let used = self.0.proxy.look(self, &setup).await;
         self.tell_connectors();
         used
@@ -1781,6 +1791,7 @@ impl Session {
             What::LookAtConnector(look) => {
                 answer(look, |its| desk.look_at_connector(its.connector, its.lent)).await
             }
+            What::SheetOfSkill(sheet) => answer(sheet, |its| desk.sheet_of_skill(its)).await,
             What::CallsOfConnector(calls) => answer_now(calls, |its| {
                 worker.calls_of(its.connector.into(), its.most).map_err(say)
             }),
@@ -2098,6 +2109,7 @@ mod tests {
         let listed = Listed {
             tools: vec![tool],
             fresh_for_ms: None,
+            skills: None,
         };
         let connectors = desk.connectors();
         connectors.learn(&serving, &hello, listed, &Hidden::default());

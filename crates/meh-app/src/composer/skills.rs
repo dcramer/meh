@@ -1,9 +1,12 @@
 use crate::{
-    over::{Kind, Line, NOTHING, Over},
+    over::{Kind, Line, NOTHING, Over, Tail, then},
     shell::{At, Shell},
 };
 use gpui_kit::*;
-use meh_client::skills::{Choice, Menu, Offers};
+use meh_client::{
+    connectors::ToReview,
+    skills::{Choice, Menu, Offers},
+};
 use meh_link::api::{SkillsThere, WantSkills, Whose};
 use meh_proto::skills::being_named;
 use std::ops::Range;
@@ -47,14 +50,26 @@ impl Shell {
             return vec![];
         };
         let place = menu.place;
+        let some_are_off = menu.choices.iter().any(|choice| choice.off.is_some());
+        let index = &self.hub.read(cx).index;
         let line = |choice: Choice| {
             let (place, written) = (place.clone(), choice.written);
+            let off = choice.off.map(|off| ToReview::of(index, &off));
+            let tail = off.as_ref().map(|off| match off.has_changed {
+                true => Tail::HasChanged,
+                false => Tail::TurnsOn,
+            });
+            let write = then(move |shell: &mut Self, window, cx| {
+                shell.write_skill(place.clone(), &written, window, cx);
+            });
             Line {
                 detail: choice.about.clone(),
                 about: choice.about,
                 quiet_start: choice.from.len(),
-                ..Line::new(choice.name, move |shell, window, cx| {
-                    shell.write_skill(place.clone(), &written, window, cx);
+                tail: tail.or(some_are_off.then_some(Tail::Room)),
+                ..Line::new(choice.name, move |shell, window, cx| match &off {
+                    Some(off) => shell.review_skill(off.clone(), write.clone(), window, cx),
+                    None => write(shell, window, cx),
                 })
             }
         };

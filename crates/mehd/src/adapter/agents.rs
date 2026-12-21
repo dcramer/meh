@@ -12,6 +12,7 @@ use crate::{
 };
 use meh_link::release::Version;
 use meh_proto::{
+    content::Block,
     id::{ProfileId, ThreadId},
     profile::Harness,
     quota::Reading,
@@ -252,6 +253,10 @@ impl Catalog for Agents {
             let known = tokio::time::timeout(ANSWERS_WITHIN, self.ask_its_session(asks)).await;
             known.unwrap_or_else(|_| Err("it took too long to answer".to_owned()))
         })
+    }
+
+    fn about_skills(&self, thread: ThreadId, said: &[Block]) -> Option<String> {
+        self.setup.about_skills(thread, said)
     }
 
     fn skills<'a>(&'a self, looks: &'a Looks) -> Reply<'a, Vec<Skill>> {

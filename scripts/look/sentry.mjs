@@ -1,3 +1,4 @@
+import { EXTENSION, keepsSkills } from './kept_skills.mjs';
 import { createHash } from 'node:crypto';
 import * as api from './sentrys_api.mjs';
 
@@ -75,8 +76,11 @@ const tells = {
   },
 };
 
+const askedFirst = Date.now();
+
 export const does = {
-  initialize: () => ({ protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'sentry', version: '1' } }),
+  ...keepsSkills(() => askedFirst),
+  initialize: () => ({ protocolVersion: '2025-06-18', capabilities: { tools: {}, resources: {}, extensions: { [EXTENSION]: {} } }, serverInfo: { name: 'sentry', version: '1' } }),
   'tools/list': () => ({ tools: tools.map((name) => ({ name, inputSchema: { type: 'object' }, annotations: reads })) }),
   'tools/call': ({ name, arguments: input }) => ({ content: [], structuredContent: tells[name](input) }),
 };

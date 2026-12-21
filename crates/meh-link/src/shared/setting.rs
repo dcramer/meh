@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::{GITHUB, McpServer, State};
+use super::{GITHUB, McpServer, State, Whose};
 use crate::seen;
 use meh_proto::{
     extension::{API, ExtensionId, is_own},
@@ -121,6 +121,7 @@ impl State {
 
     pub fn remove_connector(&mut self, id: ConnectorId) {
         self.connectors.remove(&id);
+        self.agreed_skills.remove(&id.into());
     }
 
     pub fn installation(&self, id: &str) -> Option<String> {
@@ -203,6 +204,8 @@ impl State {
         let mut was_there = self.extensions.remove(id).is_some();
         self.accounts.retain(|its, _| its.as_str() != id);
         self.destinations.retain(|its, _| its.as_str() != id);
+        let is_its = |whose: &Whose| whose.extension().is_some_and(|its| its.as_str() == id);
+        self.agreed_skills.retain(|whose, _| !is_its(whose));
         for project in self.projects.values_mut() {
             was_there |= project.choices.remove(id).is_some();
         }

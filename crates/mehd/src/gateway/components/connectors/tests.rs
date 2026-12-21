@@ -54,6 +54,7 @@ fn finds(about: &str) -> ConnectorTools {
         sum: format!("sum of {about}"),
         tools: vec![tool],
         left_out: 3,
+        skills: vec![],
     }
 }
 

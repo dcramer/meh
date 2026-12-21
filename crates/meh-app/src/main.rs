@@ -43,6 +43,7 @@ mod settings;
 mod setup;
 mod shell;
 mod sidebar;
+mod skill_review;
 mod speech;
 mod terminal;
 mod tips;

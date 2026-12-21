@@ -129,7 +129,7 @@ fn who_can(view: &View, connector: ConnectorId, needs_a_secret: bool) -> Vec<Dev
     own.or_else(other).copied().into_iter().collect()
 }
 
-fn lent(view: &View, connector: ConnectorId) -> Result<Lent> {
+pub(super) fn lent(view: &View, connector: ConnectorId) -> Result<Lent> {
     let its = view.index().state.connectors.get(&connector);
     let its = its.ok_or_else(was_removed)?;
     if !its.server.is_on_the_device() {

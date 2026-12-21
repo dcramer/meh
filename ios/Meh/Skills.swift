@@ -7,9 +7,27 @@ struct SkillChoice: Codable, Sendable {
     let from: String
     let written: String
     let isTyped: Bool
+    let review: SkillToReview?
+
+    private var standing: String {
+        guard let review else { return "" }
+        return review.hasChanged ? "off, since it changed" : "not turned on yet"
+    }
 
     var said: String {
-        [name, about].filter { !$0.isEmpty }.joined(separator: ", ")
+        [name, standing, about].filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+}
+
+struct SkillToReview: Codable, Sendable {
+    let connector: String
+    let uri: String
+    let name: String
+    let from: String
+    let hasChanged: Bool
+
+    var asked: [String: Any] {
+        ["connector": connector, "uri": uri, "name": name, "from": from, "has_changed": hasChanged]
     }
 }
 
@@ -42,6 +60,7 @@ final class SkillPicker {
     var composer: CGRect = .zero
     private(set) var menu: SkillMenu?
     private(set) var chosen: Int?
+    var reviewing: Reviewing?
     @ObservationIgnored weak var field: UITextView?
     @ObservationIgnored private(set) var typing: Typing?
     @ObservationIgnored private var left: Name?
@@ -49,6 +68,19 @@ final class SkillPicker {
     private struct Name: Equatable {
         let draft: String
         let start: Int
+    }
+
+    struct Reviewing: Identifiable {
+        let id = UUID()
+        let skill: SkillToReview
+        fileprivate let written: Written
+    }
+
+    fileprivate struct Written {
+        let text: String
+        let start: Int
+        let end: Int
+        let words: String
     }
 
     struct Typing: Equatable {
@@ -90,10 +122,23 @@ final class SkillPicker {
 
     func pick(_ choice: SkillChoice) {
         guard let menu, let typing, let field, field.text == typing.text else { return }
-        let at = { (bytes: Int) in typing.text.utf8.index(typing.text.startIndex, offsetBy: bytes) }
+        let written = Written(text: typing.text, start: menu.start, end: menu.end, words: choice.written)
         leave()
-        field.selectedRange = NSRange(at(menu.start)..<at(menu.end), in: typing.text)
-        field.insertText(choice.written)
+        guard let skill = choice.review else { return write(written) }
+        reviewing = Reviewing(skill: skill, written: written)
+    }
+
+    func isOn(_ reviewed: Reviewing) {
+        reviewing = nil
+        focus()
+        write(reviewed.written)
+    }
+
+    private func write(_ written: Written) {
+        guard let field, field.text == written.text else { return }
+        let at = { (bytes: Int) in written.text.utf8.index(written.text.startIndex, offsetBy: bytes) }
+        field.selectedRange = NSRange(at(written.start)..<at(written.end), in: written.text)
+        field.insertText(written.words)
     }
 
     func focus() { field?.becomeFirstResponder() }
@@ -142,6 +187,8 @@ private struct SkillList: View {
     let pick: (SkillChoice) -> Void
     @Environment(\.look) private var look
 
+    private var hasMarks: Bool { menu.choices.contains { $0.review != nil } }
+
     private var height: CGFloat {
         let rows = min(CGFloat(menu.choices.count), Self.mostRows) * Size.row + Self.around * 2
         return min(rows, room)
@@ -152,7 +199,7 @@ private struct SkillList: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(Array(menu.choices.enumerated()), id: \.offset) { at, choice in
-                        SkillRow(choice: choice, isChosen: at == chosen) { pick(choice) }
+                        SkillRow(choice: choice, isChosen: at == chosen, hasMarks: hasMarks) { pick(choice) }
                     }
                 }
                 .padding(Self.around)
@@ -175,8 +222,18 @@ private struct SkillList: View {
 private struct SkillRow: View {
     let choice: SkillChoice
     let isChosen: Bool
+    let hasMarks: Bool
     let action: () -> Void
     @Environment(\.look) private var look
+
+    @ViewBuilder
+    private var mark: some View {
+        switch choice.review?.hasChanged {
+        case .some(true): Circle().fill(look.needsYou).frame(width: 8, height: 8)
+        case .some(false): Icon(name: "plus", size: 14).foregroundStyle(look.quiet)
+        case .none: Color.clear
+        }
+    }
 
     var body: some View {
         Button(action: action) {
@@ -190,6 +247,7 @@ private struct SkillRow: View {
                     .font(.note)
                     .foregroundStyle(isChosen ? look.quiet : look.faint)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if hasMarks { mark.frame(width: 14, height: 14).layoutPriority(2) }
             }
             .lineLimit(1)
             .padding(.horizontal, 9)
@@ -237,6 +295,9 @@ private struct OffersSkills: ViewModifier {
                     .frame(height: room, alignment: .bottom)
                     .offset(x: picker.composer.minX)
                 }
+            }
+            .sheet(item: Bindable(picker).reviewing) { reviewing in
+                SkillReview(skill: reviewing.skill) { picker.isOn(reviewing) }
             }
             .coordinateSpace(.named(Self.space))
             .task(id: typing) { await picker.read(typing, from: gateway) }

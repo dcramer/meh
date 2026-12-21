@@ -6,7 +6,7 @@ use crate::{
     desk::Desk,
     desk::extensions::FOR,
     log_error,
-    mcp::{self, Answer, Cause, Client, Hidden, Listed, Place, Refusal, Run, Token, Words},
+    mcp::{self, Answer, Cause, Client, Hidden, Place, Refusal, Run, Token, Words},
     processes, rpc,
     runner::{
         LocalServerSpec, Runtime, ServerInventory, StartedLocalServer,
@@ -51,6 +51,7 @@ mod checks;
 mod instructions;
 pub mod names;
 mod reach;
+pub mod skills;
 mod together;
 
 pub use crate::mcp::same_place_only;
@@ -265,6 +266,7 @@ pub struct Proxy {
     attached: Mutex<HashMap<String, ServerInventory>>,
     said: Mutex<HashMap<(ThreadId, String), String>>,
     locked_out: Mutex<HashSet<(ThreadId, String)>>,
+    changed_skills: Mutex<HashSet<(ThreadId, String)>>,
     shown: Mutex<HashMap<(ThreadId, String), Arc<Shown>>>,
     together: Mutex<HashMap<ThreadId, together::Started>>,
     working: Mutex<Vec<(ThreadId, AbortHandle)>>,
@@ -484,6 +486,20 @@ impl Proxy {
         self.checks.check(desk, setup).await
     }
 
+    pub async fn sheet(
+        &self,
+        desk: &Desk,
+        setup: &Setup,
+        uri: &str,
+        sum: &str,
+    ) -> Result<String, String> {
+        let read = checks::sheet(desk, setup, uri, sum).await;
+        if read.is_err() {
+            let _ = self.look(desk, setup).await;
+        }
+        read
+    }
+
     fn works<T: Send + 'static>(
         &self,
         thread: ThreadId,
@@ -521,10 +537,9 @@ impl Proxy {
             .lock()
             .unwrap()
             .retain(|(its, _), _| *its != thread);
-        self.locked_out
-            .lock()
-            .unwrap()
-            .retain(|(its, _)| *its != thread);
+        for told in [&self.locked_out, &self.changed_skills] {
+            told.lock().unwrap().retain(|(its, _)| *its != thread);
+        }
         let desk = desk.clone();
         tokio::spawn(async move {
             let _ = desk.runtime().stop_thread_servers(thread).await;
@@ -1115,13 +1130,8 @@ impl Server {
 
     async fn learn(&self, desk: &Desk, thread: ThreadId) -> Result<Learned, Refusal> {
         if matches!(self.reach, Reach::Gateways) {
-            let (hello, tools) = reach::learn(desk, thread, &At::of(&self.serving)).await?;
-            let fresh_for_ms = None;
-            let listed = Listed {
-                tools,
-                fresh_for_ms,
-            };
-            return Ok(Learned::new(&self.serving, &hello, listed));
+            let (hello, listed) = reach::learn(desk, thread, &At::of(&self.serving)).await?;
+            return Ok(Learned::new(&self.serving, &hello, listed, None));
         }
         let listed = timeout(checks::LONGEST, self.reach.list_tools(desk.runtime())).await;
         let too_long = |_| Err(Refusal::took_too_long(self.words.so_far()));

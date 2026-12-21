@@ -8,6 +8,7 @@ mod older;
 mod requests;
 mod servers;
 mod serving;
+mod skills;
 mod state;
 mod store;
 #[cfg(test)]
@@ -45,6 +46,7 @@ pub struct State {
     pub(in crate::gateway) keys: keys::Keys,
     icons: icons::Icons,
     services: serving::Services,
+    skills: skills::Listed,
     asking: tools::Asking,
 }
 
@@ -80,6 +82,7 @@ pub fn show(view: &mut View) {
         let sum = Some(sum);
         view.show(News::ConnectorTools { connector, sum });
     }
+    skills::learned_before(view);
     follow(view);
     trying::whats_unknown(view);
 }
@@ -131,7 +134,7 @@ pub fn tools_described(
     let sum = Some(its.sum.clone());
     step.show(News::ConnectorTools { connector, sum });
     step.change(move |state: &mut State| drop(state.tools.insert(connector, its)));
-    Ok(())
+    skills::learn(step, connector.into(), &tools.skills)
 }
 
 pub fn forget(step: &mut Step) -> Result<()> {
@@ -146,9 +149,13 @@ pub fn forget(step: &mut Step) -> Result<()> {
         store::forget_tools(step.tx(), connector)?;
         let sum = None;
         step.show(News::ConnectorTools { connector, sum });
-        step.change(move |state: &mut State| drop(state.tools.remove(&connector)));
+        step.change(move |state: &mut State| {
+            state.tools.remove(&connector);
+            state.skills.remove(&connector.into());
+        });
     }
     serving::forget(step)?;
+    skills::forget(step);
     keys::forget(step)?;
     icons::forget(step)
 }

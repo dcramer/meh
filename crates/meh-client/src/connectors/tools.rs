@@ -206,6 +206,7 @@ mod tests {
             sum,
             tools,
             left_out,
+            skills: vec![],
         }
         .into()
     }

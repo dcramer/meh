@@ -1,4 +1,4 @@
-use super::endpoint::endpoint;
+use super::{connector_skills::ListedSkill, endpoint::endpoint};
 use crate::shared::Whose;
 use serde::{Deserialize, Serialize};
 
@@ -9,6 +9,8 @@ pub struct ConnectorTools {
     pub tools: Vec<ConnectorTool>,
     #[serde(skip_serializing_if = "is_none_of_them")]
     pub left_out: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<ListedSkill>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

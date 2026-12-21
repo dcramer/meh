@@ -428,6 +428,7 @@ impl Actor {
         if going.said.iter().any(|item| self.may_be_known(item, going)) {
             along.push(MESSAGE_MAY_BE_KNOWN.to_owned());
         }
+        along.extend(self.shared.catalog.about_skills(self.thread, &content));
         content.extend(joined(along).as_deref().map(note));
         Ok(content)
     }

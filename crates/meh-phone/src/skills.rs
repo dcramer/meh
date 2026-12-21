@@ -1,11 +1,15 @@
-use meh_client::skills::{Menu, Offers};
-use meh_link::api::{WantSkills, Whose};
+use meh_client::{
+    connectors::ToReview,
+    skills::{Menu, Offers},
+};
+use meh_link::api::{Index, WantSkills, Whose, connector_skills::SkillToReview};
 use meh_proto::skills::being_named;
 use serde_json::{Value, json};
 use std::ops::Range;
 
 pub fn read(
     offers: &mut Offers,
+    index: &Index,
     of: Option<Whose>,
     text: &str,
     cursor: usize,
@@ -17,12 +21,24 @@ pub fn read(
     let want = offers.follow(naming);
     let menu = named.map(|((place, _), of)| {
         let menu = offers.menu(&of, text, cursor);
-        shown(place, menu.as_ref())
+        shown(index, place, menu.as_ref())
     });
     (menu.unwrap_or_default(), want)
 }
 
-fn shown(place: Range<usize>, menu: Option<&Menu>) -> Value {
+pub fn review(of: &ToReview, is: &SkillToReview) -> Value {
+    let files = ToReview::files(&is.files).into_iter();
+    let files = files.map(|(path, since)| json!({"path": path, "since": since}));
+    json!({
+        "title": of.title(),
+        "about": of.about(),
+        "sum": is.sum,
+        "sheet": is.sheet.trim_end(),
+        "files": files.collect::<Vec<_>>(),
+    })
+}
+
+fn shown(index: &Index, place: Range<usize>, menu: Option<&Menu>) -> Value {
     let choices = menu.iter().flat_map(|menu| {
         menu.choices.iter().map(|choice| {
             json!({
@@ -31,6 +47,7 @@ fn shown(place: Range<usize>, menu: Option<&Menu>) -> Value {
                 "from": choice.from,
                 "written": choice.written,
                 "is_typed": choice.is_typed,
+                "review": choice.off.as_ref().map(|off| ToReview::of(index, off)),
             })
         })
     });
@@ -47,7 +64,10 @@ fn shown(place: Range<usize>, menu: Option<&Menu>) -> Value {
 mod tests {
     use super::*;
     use meh_link::api::SkillsThere;
-    use meh_proto::{id::ThreadId, skills::Skill};
+    use meh_proto::{
+        id::{ConnectorId, ThreadId},
+        skills::Skill,
+    };
 
     fn whose() -> Whose {
         let thread = ThreadId::made_at(1);
@@ -63,6 +83,7 @@ mod tests {
             ..Skill::default()
         };
         let there = SkillsThere {
+            off: vec![],
             skills: ["ship", "ship-it"].map(skill).into(),
             ..SkillsThere::default()
         };
@@ -72,7 +93,7 @@ mod tests {
 
     fn read_at(text: &str, cursor: usize) -> Value {
         let of = whose();
-        read(&mut offers(&of), Some(of), text, cursor).0
+        read(&mut offers(&of), &Index::default(), Some(of), text, cursor).0
     }
 
     fn names(menu: &Value) -> Vec<&str> {
@@ -86,7 +107,7 @@ mod tests {
         let menu = read_at("Then $ship-", 11);
         let choice = json!({
             "name": "acme-skills:ship-it", "about": "What ship-it is for.", "from": "acme-skills:",
-            "written": "$acme-skills:ship-it ", "is_typed": false,
+            "written": "$acme-skills:ship-it ", "is_typed": false, "review": null,
         });
         assert_eq!(
             menu,
@@ -97,6 +118,36 @@ mod tests {
         let menu = read_at("/ship", 5);
         let typed = [0, 1].map(|at| menu["choices"][at]["is_typed"].clone());
         assert_eq!(typed, [json!(true), json!(false)]);
+    }
+
+    #[test]
+    fn one_thats_off_comes_with_what_to_review_first() {
+        let (of, mut offers) = (whose(), Offers::default());
+        let asked = offers.follow(Some((of.clone(), 0))).expect("a question");
+        let connector = ConnectorId::made_at(1);
+        let there = json!({"skills": [], "is_all": true, "off": [{
+            "connector": connector, "uri": "skill://triage/SKILL.md",
+            "name": "tickets:triage", "has_changed": true,
+        }]});
+        offers.hear(asked, serde_json::from_value(there).expect("skills"));
+        let (menu, _) = read(&mut offers, &Index::default(), Some(of), "$", 1);
+        let off = &menu["choices"][0];
+        assert_eq!(off["written"], "$tickets:triage ");
+        assert_eq!(off["review"]["has_changed"], true);
+        let of: ToReview = serde_json::from_value(off["review"].clone()).expect("a skill");
+        let is = json!({"sum": "a", "sheet": "Sort it.\n", "files": [
+            {"path": "SKILL.md"}, {"path": "a.sh", "since_last_time": "new"},
+        ]});
+        let is = serde_json::from_value(is).expect("what's in it");
+        assert_eq!(
+            review(&of, &is),
+            json!({
+                "title": "Turn on triage again?",
+                "about": "It's from tickets. Agents do what it says, and run what's in it, without asking.",
+                "sum": "a", "sheet": "Sort it.",
+                "files": [{"path": "SKILL.md", "since": null}, {"path": "a.sh", "since": "New"}],
+            })
+        );
     }
 
     #[test]
@@ -126,7 +177,13 @@ mod tests {
         assert_eq!(menu, nothing);
         assert_eq!(read_at("/ship it", 8), Value::Null);
         let (one, another) = (whose(), whose());
-        let (elsewhere, want) = read(&mut offers(&one), Some(another.clone()), "/", 1);
+        let (elsewhere, want) = read(
+            &mut offers(&one),
+            &Index::default(),
+            Some(another.clone()),
+            "/",
+            1,
+        );
         assert_eq!(names(&elsewhere), [""; 0]);
         assert_eq!(want.expect("a question").of, another);
     }

@@ -51,6 +51,7 @@ const PROJECT: &str = "project";
 const PROFILE: &str = "profile";
 const CONNECTOR: &str = "connector";
 const SKILLS: &str = "skills";
+const AGREED_SKILLS: &str = "agreed_skills";
 const EXTENSION: &str = "extension";
 const ACCOUNT: &str = "account";
 const DESTINATION: &str = "destination";
@@ -239,6 +240,7 @@ impl Settings {
             PROFILE => put(&mut state.profiles, id, json),
             CONNECTOR => put(&mut state.connectors, id, json),
             SKILLS => put(&mut state.skills, id, json),
+            AGREED_SKILLS => put(&mut state.agreed_skills, id, json),
             EXTENSION => {
                 let Extension { off, package, gone } = parse(json).ok()?;
                 if package.as_ref().is_some_and(|kept| kept.mark.is_empty()) {
@@ -492,6 +494,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         .chain(of(PROFILE, &state.profiles, json))
         .chain(of(CONNECTOR, &state.connectors, json))
         .chain(of(SKILLS, &state.skills, json))
+        .chain(of(AGREED_SKILLS, &state.agreed_skills, json))
         .chain(of(EXTENSION, &extensions(state), json))
         .chain(of(ACCOUNT, &state.accounts, json))
         .chain(of(DESTINATION, &state.destinations, json))

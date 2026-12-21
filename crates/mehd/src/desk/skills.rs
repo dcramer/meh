@@ -1,3 +1,4 @@
+mod served;
 mod uncommitted;
 
 use self::uncommitted::UNCOMMITTED;
@@ -37,6 +38,7 @@ pub struct Skills {
     folder: PathBuf,
     known: Mutex<Known>,
     laying: tokio::sync::Mutex<()>,
+    began_with: Mutex<BTreeMap<ThreadId, BTreeSet<String>>>,
 }
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -119,6 +121,7 @@ impl Skills {
             folder: home.0.join("skills/ready"),
             known: Mutex::new(known),
             laying: tokio::sync::Mutex::default(),
+            began_with: Mutex::default(),
         }
     }
 
@@ -195,12 +198,16 @@ impl Desk {
     }
 
     pub(super) async fn forget_skills(&self) -> io::Result<()> {
+        self.forget_served()?;
         self.0.skills.forget_unused().await
     }
 
     pub async fn skills(&self, thread: ThreadId) -> Vec<PathBuf> {
         match self.0.worker.project(thread) {
-            Ok(project) => self.packs(project).await,
+            Ok(project) => {
+                self.begins_with_whats_on(thread, project);
+                self.packs(project).await
+            }
             Err(_) => vec![],
         }
     }
@@ -214,6 +221,14 @@ impl Desk {
                 Ok(folder) => ready.push(folder),
                 Err(error) => tracing::warn!(
                     "exception.message" = %error, "a thread starts without some of its skills"
+                ),
+            }
+        }
+        for folder in self.connector_skills(project).await {
+            match folder {
+                Ok(folder) => ready.push(folder),
+                Err(error) => tracing::warn!(
+                    "exception.message" = %error, "a thread starts without a connector's skills"
                 ),
             }
         }
@@ -236,7 +251,8 @@ impl Desk {
         let known = self.0.skills.known.lock().unwrap();
         let picked = known.wanted.get(&project).into_iter().flatten();
         let picked = picked.map(|its| pack_name(&its.repository));
-        let picked: BTreeSet<_> = picked.collect();
+        let from_connectors = self.given(project).into_iter().map(|its| its.label);
+        let picked: BTreeSet<_> = picked.chain(from_connectors).collect();
         let copied = self.copied(project).into_iter().filter_map(|file| {
             let skill = Path::new(&file)
                 .parent()
@@ -320,7 +336,8 @@ impl Desk {
     }
 
     pub(super) async fn list_skills(&self, of: for_worker::Skills) -> Result<Vec<Skill>, String> {
-        let is_only_here = self.is_only_here(of.project);
+        let (project, has_begun) = (of.project, of.thread.is_some());
+        let is_only_here = self.is_only_here(project);
         let list = async {
             let its_agents = match of.thread {
                 Some(thread) => self.0.worker.skills(thread).await,
@@ -332,7 +349,10 @@ impl Desk {
             }
         };
         let listed = tokio::time::timeout(LIST, list).await;
-        let listed = listed.map_err(|_| "the agent took too long to list its skills")??;
+        let mut listed = listed.map_err(|_| "the agent took too long to list its skills")??;
+        if has_begun {
+            self.only_whats_on(project, &mut listed);
+        }
         let mut names = BTreeSet::new();
         let first = listed
             .into_iter()

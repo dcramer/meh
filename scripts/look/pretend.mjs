@@ -22,7 +22,7 @@ export function fix(folder) {
 export function skills(folder, packs = []) {
   const isIn = (all, from = '') => fs.readdirSync(all).map((name) => {
     const text = fs.readFileSync(join(all, name, 'SKILL.md'), 'utf8');
-    return { name: `${from}${name}`, about: /^description: (.+)$/m.exec(text)[1] };
+    return { name: `${from}${name}`, about: /^description: "?(.+?)"?$/m.exec(text)[1] };
   });
   const own = join(folder, '.agents/skills');
   const given = packs.flatMap((pack) => {

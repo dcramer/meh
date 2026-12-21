@@ -28,7 +28,7 @@ Each request needs one scope. `Role::scopes` in `gateway/shared/access.rs` is th
 | Scope | For |
 | --- | --- |
 | **`read`** | Threads and the files in their folders, the index, what was used, what an agent has open |
-| **`operate`** | Starting and answering threads, using what an agent has open, and a new project. Nothing that loses work for good |
+| **`operate`** | Starting and answering threads, using what an agent has open, a new project, and turning on a connector's skill. Nothing that loses work for good |
 | **`profiles`** | Adding, signing in to, renaming, grouping and removing profiles |
 | **`admin`** | Everything else: devices, keys, settings, files |
 | **`work`** | Running threads, over `/link/`, and calling their connectors, over `/mcp` |

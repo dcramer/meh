@@ -83,6 +83,10 @@ pub trait OnDevice: Sync {
         None
     }
 
+    fn plugins_in(&self, _folder: &Path) -> Vec<String> {
+        vec![]
+    }
+
     fn sign_in(&self) -> &'static [&'static str];
     fn sign_out(&self) -> &'static str;
     fn seems_signed_in(&self) -> bool;

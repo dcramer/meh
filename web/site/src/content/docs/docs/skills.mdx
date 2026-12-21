@@ -25,7 +25,7 @@ A skill can make an agent run commands as you, so who can change one matters.
 
 <Route
   stops={[
-    { name: "A skill changes", text: "On its repository's default branch", say: "You can push there", isLong: true },
+    { name: "A repository's skill changes", text: "On its repository's default branch", say: "You can push there", isLong: true },
     { name: "Agents get it" },
   ]}
   turns={[{ from: 0, to: 1, is: "you", name: "You can't", text: "The old one stays until you click Update" }]}
@@ -34,6 +34,8 @@ A skill can make an agent run commands as you, so who can change one matters.
 
 meh only knows what you can push to once you [sign in to GitHub](/docs/pull-requests/#signing-in). Until then every repository counts
 as someone else's.
+
+A [connector](/docs/mcp/)'s skills are on its own page. When one changes, it's off until you look at it again.
 
 ## What meh takes
 

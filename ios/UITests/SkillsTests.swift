@@ -104,6 +104,24 @@ final class SkillsTests: XCTestCase {
         }
     }
 
+    func testASkillThatsOffIsReviewedBeforeItsInTheMessage() {
+        let phone = Phone(paired: true)
+        phone.openThread(Self.thread)
+        let message = typing("$hand", in: phone)
+        phone.shown(phone.named("tickets:handover"), "a skill of a connector that isn't on")
+        phone.shoot("skills-off")
+        phone.tap("tickets:handover")
+        phone.shown(phone.named("What it says"), "what's in the skill")
+        phone.shoot("skills-review")
+        phone.tap("Turn on")
+        phone.gone(phone.named("What it says"), "the review, once it's on")
+        let isWritten = NSPredicate(format: "value CONTAINS 'handover '")
+        let written = XCTNSPredicateExpectation(predicate: isWritten, object: message)
+        XCTAssertEqual(XCTWaiter.wait(for: [written], timeout: 10), .completed, "it says \(message.value ?? "nothing")")
+        phone.shoot("skills-turned-on")
+        clear(message)
+    }
+
     func testTheListGoesWhenNothingMatchesOrTheCursorLeaves() throws {
         try needsKeys()
         let phone = Phone(paired: true)

@@ -575,6 +575,7 @@ impl Mock {
                     })
                     .collect();
                 reply(&SkillsThere {
+                    off: vec![],
                     skills,
                     is_all: true,
                     is_looking: false,

@@ -3,6 +3,7 @@ speaks=$1
 heard=$2
 tools='{"name":"find","inputSchema":{"type":"object"}},{"name":"ask","inputSchema":{"type":"object"}},{"name":"slow","inputSchema":{"type":"object"}},{"name":"grow","inputSchema":{"type":"object"}}'
 can='{"tools":{"listChanged":true},"resources":{"subscribe":true},"completions":{},"logging":{},"experimental":{"a/b":{}}}'
+tidy='{"uri":"skill://tidy/SKILL.md","frontmatter":{"name":"tidy","description":"Tidies notes"},"resources":[{"uri":"skill://tidy/SKILL.md","digest":"sha256:e13b804920e51dbd5e0532baed57c803e364d34cb5ba910c4076db5cd6a42938","size":56}]}'
 listening=
 broken=
 who='"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"pretend","version":"1"}},'
@@ -16,6 +17,10 @@ fi
 if [ "$speaks" = blabs ]; then
   tools=$tools',{"name":"close","inputSchema":{"type":"object"}}'
   tools=$tools',{"name":"chart","description":"Draws as '$NOTES_KEY'","inputSchema":{"type":"object"},"_meta":{"ui":{"resourceUri":"ui://chart"}}}'
+fi
+
+if [ "$speaks" = skilled ]; then
+  can='{"tools":{},"resources":{},"extensions":{"io.modelcontextprotocol/skills":{}}}'
 fi
 
 echo "$$" >> "$heard.starts"
@@ -87,6 +92,9 @@ while IFS= read -r line; do
     old-new-*'"server/discover"'*) refuse '{"code":-32601,"message":"Method not found"}' ;;
     new-old-*) refuse '{"code":-32022,"message":"Unsupported protocol version","data":{"supported":["2026-07-28"]}}' ;;
     later-*) refuse '{"code":-32022,"message":"Unsupported protocol version","data":{"supported":["2030-01-01"]}}' ;;
+    skilled-*'"skills/list"'*) answer '"skills":['"$tidy"']' ;;
+    skilled-*'"skills/get"'*) answer '"skill":'"$tidy" ;;
+    skilled-*'"resources/read"'*) answer '"contents":[{"uri":"skill://tidy/SKILL.md","text":"---\nname: tidy\ndescription: Tidies notes\n---\nTidy them.\n"}]' ;;
     *'"server/discover"'*) answer '"supportedVersions":["2026-07-28","2025-06-18"],"instructions":"Look first.","capabilities":'"$can"',"ttlMs":0,"cacheScope":"private"' ;;
     *'"initialize"'*) answer '"protocolVersion":"2025-06-18","instructions":"Look first.","capabilities":'"$can"',"serverInfo":{"name":"pretend","version":"1"}' ;;
     *'"subscriptions/listen"'*)

@@ -1,0 +1,285 @@
+#[cfg(test)]
+mod tests;
+
+use super::{State, serving, trying, was_removed};
+use crate::{
+    gateway::{
+        Gateway, GatewayError, Keep, Result, Step, View,
+        shared::{access::Caller, sign_ins},
+    },
+    mcp::shortened,
+};
+use meh_link::{
+    answer::read,
+    api::{
+        connector_skills::{
+            ConnectorSkill, Difference, FileToReview, GetConnectorSkill, ListedSkill,
+            SkillToReview, Standing, TurnConnectorSkill,
+        },
+        order::SheetOfSkill,
+    },
+    place, seen,
+    shared::{AgreedSkill, State as Settings, Whose},
+};
+use meh_proto::id::ConnectorId;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+    time::Duration,
+};
+
+const ANSWERS_WITHIN: Duration = Duration::from_secs(2 * 60);
+const LONGEST_SHEET: usize = 256 * 1024;
+const NOT_LISTED: &str = "its connector doesn't have that skill any more";
+const CHANGED_SINCE: &str = "it changed just now. Look at it again";
+const HAS_NO_SUM: &str = "its files can change at any time, so nobody can say yes to them";
+
+pub(super) type Listed = BTreeMap<Whose, Arc<Vec<ListedSkill>>>;
+
+pub(super) fn learned_before(view: &mut View) {
+    let settings = &view.index().state;
+    let all = serving::everyone(settings).filter_map(|whose| {
+        let its = super::requests::tools_there(view, whose).ok()?;
+        Some((whose, Arc::new(its.skills)))
+    });
+    let all: Listed = all.collect();
+    view.mine_mut::<State>().skills = all;
+}
+
+pub(super) fn learn(step: &mut Step, whose: Whose, listed: &[ListedSkill]) -> Result<()> {
+    let is_new = |uri: &str, agreed: &AgreedSkill| {
+        let its = listed.iter().find(|its| its.uri == uri);
+        agreed.is_on() && its.is_some_and(|its| !agreed.covers(its.sum.as_deref()))
+    };
+    let agreed = step.settings().agreed_skills_of(whose);
+    let changed = agreed.filter(|(uri, agreed)| is_new(uri, agreed));
+    let changed: BTreeMap<_, _> = changed
+        .map(|(uri, agreed)| (uri.to_owned(), agreed.name.clone()))
+        .collect();
+    if !changed.is_empty() {
+        let now_ms = step.now_ms();
+        let connector = sign_ins::name(step.settings(), whose)?;
+        for skill in changed.values() {
+            step.log(format!("turned {skill} from {connector} off: it changed"));
+        }
+        step.edit(|state| {
+            let its = state.agreed_skills.entry(whose).or_default().iter_mut();
+            for (_, agreed) in its.filter(|(uri, _)| changed.contains_key(*uri)) {
+                agreed.changed_ms = Some(now_ms);
+            }
+            Ok(())
+        })?;
+    }
+    let listed = Arc::new(listed.to_vec());
+    step.change(move |state: &mut State| drop(state.skills.insert(whose, listed)));
+    Ok(())
+}
+
+pub(super) fn forget(step: &mut Step) {
+    let there: BTreeSet<_> = serving::everyone(step.settings())
+        .chain(step.unread())
+        .collect();
+    step.change(move |state: &mut State| state.skills.retain(|whose, _| there.contains(whose)));
+}
+
+pub(super) fn shown(settings: &Settings, listed: &Listed, whose: Whose) -> Vec<ConnectorSkill> {
+    let agreed: BTreeMap<_, _> = settings.agreed_skills_of(whose).collect();
+    let listed = listed.get(&whose).map_or(&[][..], |its| &its[..]);
+    let names: BTreeSet<_> = listed.iter().map(|its| &*its.uri).collect();
+    let there = listed.iter().map(|its| {
+        let agreed = agreed.get(&*its.uri);
+        ConnectorSkill {
+            uri: its.uri.clone(),
+            name: agreed.map_or(&its.name, |its| &its.name).clone(),
+            about: its.about.clone(),
+            standing: standing(agreed.copied(), its.sum.is_some()),
+        }
+    });
+    let gone = agreed.iter().filter(|(uri, _)| !names.contains(*uri));
+    let gone = gone.map(|(uri, its)| ConnectorSkill {
+        uri: (*uri).to_owned(),
+        name: its.name.clone(),
+        about: its.about.clone(),
+        standing: standing(Some(its), true),
+    });
+    let mut all: Vec<_> = there.chain(gone).collect();
+    all.sort_by(|a, b| a.name.cmp(&b.name));
+    all
+}
+
+fn standing(agreed: Option<&AgreedSkill>, is_fixed: bool) -> Standing {
+    match agreed.map(|its| its.changed_ms) {
+        Some(Some(since_ms)) => Standing::Changed { since_ms },
+        Some(None) => Standing::On,
+        None if is_fixed => Standing::Off,
+        None => Standing::CantBeUsed,
+    }
+}
+
+fn listed(view: &View, whose: Whose, uri: &str) -> Result<ListedSkill> {
+    let its = view.mine::<State>().skills.get(&whose);
+    let its = its.and_then(|all| all.iter().find(|its| its.uri == uri));
+    its.cloned()
+        .ok_or_else(|| GatewayError::Worker(NOT_LISTED.into()))
+}
+
+pub(super) async fn get_connector_skill(
+    gateway: Gateway,
+    caller: Caller,
+    asked: GetConnectorSkill,
+) -> Result<SkillToReview> {
+    let GetConnectorSkill {
+        connector: whose,
+        uri,
+    } = asked;
+    let its = gateway.with(|core| listed(&core.view(), whose, &uri))?;
+    let sum = its
+        .sum
+        .clone()
+        .ok_or_else(|| GatewayError::Worker(HAS_NO_SUM.into()))?;
+    let is_a_service =
+        gateway.with(|core| serving::of(&core.view().index().state, whose).is_some());
+    let sheet = match (is_a_service, whose) {
+        (false, Whose::Connector(id)) => on_a_device(&gateway, &caller, id, &uri, &sum).await?,
+        _ => serving::sheet_of(&gateway, whose, &uri, &sum).await?,
+    };
+    gateway.with(|core| {
+        let view = core.view();
+        let now = listed(&view, whose, &uri)?;
+        if now.sum.as_ref() != Some(&sum) {
+            return Err(GatewayError::Worker(CHANGED_SINCE.into()));
+        }
+        let agreed = view.index().state.agreed_skills.get(&whose);
+        let agreed = agreed.and_then(|its| its.get(&uri));
+        Ok(SkillToReview {
+            files: files(&now, agreed),
+            name: now.name,
+            about: now.about,
+            sum,
+            sheet: shortened(&seen::lines(&sheet), LONGEST_SHEET),
+        })
+    })
+}
+
+fn files(now: &ListedSkill, agreed: Option<&AgreedSkill>) -> Vec<FileToReview> {
+    let before = agreed.map(|its| &its.files);
+    let since = |path: &String, sum: &String| match before.map(|its| its.get(path)) {
+        None => Difference::Nothing,
+        Some(None) => Difference::New,
+        Some(Some(was)) if was == sum => Difference::Nothing,
+        Some(Some(_)) => Difference::Changed,
+    };
+    let there = now.files.iter().map(|(path, sum)| FileToReview {
+        path: path.clone(),
+        since_last_time: since(path, sum),
+    });
+    let gone = before.into_iter().flatten();
+    let gone = gone.filter(|(path, _)| !now.files.contains_key(*path));
+    let gone = gone.map(|(path, _)| FileToReview {
+        path: path.clone(),
+        since_last_time: Difference::Gone,
+    });
+    there.chain(gone).collect()
+}
+
+async fn on_a_device(
+    gateway: &Gateway,
+    caller: &Caller,
+    connector: ConnectorId,
+    uri: &str,
+    sum: &str,
+) -> Result<String> {
+    let (worker, lent) = gateway.with(|core| {
+        let view = core.view();
+        let looked = place::looked_at_its_tools(view.index(), connector);
+        let mut looked = looked.into_iter().map(|(worker, _)| worker);
+        let online = view.linked();
+        let worker = looked.find(|worker| online.contains(worker));
+        let nobody = "no device that could use it is online";
+        let worker = worker.ok_or_else(|| GatewayError::Worker(nobody.into()))?;
+        Result::Ok((worker, trying::lent(&view, connector)?))
+    })?;
+    let what = SheetOfSkill {
+        connector,
+        uri: uri.to_owned(),
+        sum: sum.to_owned(),
+        lent,
+    };
+    let said = gateway.ask_device(caller, worker, None, what.into(), ANSWERS_WITHIN);
+    Ok(read::<SheetOfSkill>(said.await?)?)
+}
+
+pub(super) async fn turn_connector_skill(
+    gateway: Gateway,
+    caller: Caller,
+    asked: TurnConnectorSkill,
+) -> Result<()> {
+    let TurnConnectorSkill {
+        connector: whose,
+        uri,
+        agreed_to,
+    } = asked;
+    gateway.with(|core| {
+        core.act(&caller, Keep::ForSure, |step| match agreed_to {
+            Some(sum) => turns_on(step, whose, uri, sum),
+            None => turns_off(step, whose, &uri),
+        })
+    })
+}
+
+fn turns_on(step: &mut Step, whose: Whose, uri: String, sum: String) -> Result<()> {
+    let connector = sign_ins::name(step.settings(), whose)?;
+    let listed = step.mine::<State>().skills.get(&whose);
+    let its = listed.and_then(|all| all.iter().find(|its| its.uri == uri));
+    let its = its.ok_or_else(|| GatewayError::Worker(NOT_LISTED.into()))?;
+    if its.sum.as_ref() != Some(&sum) {
+        return Err(GatewayError::Worker(CHANGED_SINCE.into()));
+    }
+    let its = its.clone();
+    let has_versions = serving::of(step.settings(), whose).is_none();
+    step.log(format!("turned {} from {connector} on", its.name));
+    step.edit(|state| {
+        let all = state.agreed_skills.entry(whose).or_default();
+        let before = all.remove(&uri);
+        let name = before.as_ref().map_or(its.name, |its| its.name.clone());
+        all.retain(|_, other| other.name != name);
+        let mut sums = before.map(|its| its.sums).unwrap_or_default();
+        if !has_versions {
+            sums.clear();
+        }
+        sums.insert(sum);
+        let agreed = AgreedSkill {
+            name,
+            about: its.about,
+            sums,
+            files: its.files,
+            changed_ms: None,
+        };
+        all.insert(uri, agreed);
+        Ok(())
+    })
+}
+
+fn turns_off(step: &mut Step, whose: Whose, uri: &str) -> Result<()> {
+    let connector = sign_ins::name(step.settings(), whose)?;
+    let agreed = step.settings().agreed_skills.get(&whose);
+    let Some(agreed) = agreed.and_then(|its| its.get(uri)) else {
+        return Ok(());
+    };
+    step.log(format!("turned {} from {connector} off", agreed.name));
+    step.edit(|state| {
+        if let Some(its) = state.agreed_skills.get_mut(&whose) {
+            its.remove(uri);
+        }
+        state.agreed_skills.retain(|_, its| !its.is_empty());
+        Ok(())
+    })
+}
+
+pub(super) fn is_there(settings: &Settings, whose: Whose) -> Result<()> {
+    let is_there = match whose {
+        Whose::Connector(id) => settings.connectors.contains_key(&id),
+        Whose::Extension(_) => serving::of(settings, whose).is_some(),
+    };
+    is_there.then_some(()).ok_or_else(was_removed)
+}

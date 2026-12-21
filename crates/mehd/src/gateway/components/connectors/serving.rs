@@ -16,7 +16,7 @@ use crate::{
         base::{Tx, db::json},
         shared::{api::once, sign_ins},
     },
-    mcp::{self, Address, Answer, Client, Hidden, Listed, Place, Refusal, Room},
+    mcp::{self, Address, Answer, Client, Hidden, Listed, Place, Refusal, Room, skills},
     now_ms, rpc,
     store::connector_calls::{self, Called},
 };
@@ -180,7 +180,7 @@ pub(super) fn described(view: &View, whose: Whose) -> Result<ConnectorTools> {
     let learned = learned.ok_or_else(|| GatewayError::Worker(NOBODY_LOOKED.into()))?;
     let (secrets, token) = secrets_of(view, &its).unwrap_or_default();
     let hidden = Hidden::new(secrets.values(), token.as_ref());
-    let is = Described::new(&learned.tools, &hidden).is;
+    let is = Described::new(&learned.tools, &learned.skills, &hidden).is;
     Ok(match whose {
         Whose::Connector(_) => is,
         Whose::Extension(_) => ConnectorTools {
@@ -445,24 +445,39 @@ impl<'a> Reached<'a> {
     }
 
     fn learns(&self, hello: &Value, listed: Listed) -> Arc<Learned> {
-        if let Source::Connector(id) = self.serving.source {
-            let described = Described::new(&listed.tools, &self.hidden());
-            let mark = self.serving.server.mark();
-            let saved = self.gateway.with(|core| {
-                core.save(While::ItsTheGateway, Keep::Soon, |step| {
-                    tools_described(step, id, mark, &described.is)
-                })
-            });
-            if let Err(error) = saved {
-                tracing::warn!("exception.message" = %error, "couldn't keep what a connector's tools do");
-            }
+        let before = self.known.learned.as_deref();
+        let learned = Arc::new(Learned::new(&self.serving, hello, listed, before));
+        let described = Described::new(&learned.tools, &learned.skills, &self.hidden()).is;
+        let mark = self.serving.server.mark();
+        let saved = self.gateway.with(|core| {
+            core.save(While::ItsTheGateway, Keep::Soon, |step| {
+                match self.serving.source {
+                    Source::Connector(id) => tools_described(step, id, mark, &described),
+                    Source::Service { id, .. } => {
+                        super::skills::learn(step, id.into(), &described.skills)
+                    }
+                    Source::Extension { .. } => Ok(()),
+                }
+            })
+        });
+        if let Err(error) = saved {
+            tracing::warn!("exception.message" = %error, "couldn't keep what a connector's tools do");
         }
-        let learned = Arc::new(Learned::new(&self.serving, hello, listed));
         knows(&self.gateway, &self.serving, |its| {
             its.learned = Some(learned.clone());
             its.tried = Tried::listed(now_ms());
         });
         learned
+    }
+
+    fn looks_again_if_new(&self, entry: &Value) {
+        let listed = self.known.learned.iter().flat_map(|its| &its.skills);
+        let now = skills::Served::read(entry.clone()).ok();
+        let is_known = now.is_some_and(|now| listed.clone().any(|its| *its == now));
+        if let (false, Some(whose)) = (is_known, self.serving.whose()) {
+            self.gateway
+                .with(|core| trying::looks_later(&mut core.view(), whose));
+        }
     }
 
     async fn learned(&self) -> LookedUp {
@@ -512,15 +527,46 @@ pub(super) fn called(
     });
 }
 
-pub(super) async fn look_again(gateway: &Gateway, whose: Whose) -> Result<()> {
-    let finds = |view: &View| {
-        let settings = &view.index().state;
-        let its = of(settings, whose).ok_or_else(|| was_removed().to_string())?;
-        match is_on(settings, whose) {
-            true => Ok(its),
-            false => Err(IS_OFF.to_owned()),
+fn finds_for_itself(view: &View, whose: Whose) -> std::result::Result<Serving, String> {
+    let settings = &view.index().state;
+    let its = of(settings, whose).ok_or_else(|| was_removed().to_string())?;
+    match is_on(settings, whose) {
+        true => Ok(its),
+        false => Err(IS_OFF.to_owned()),
+    }
+}
+
+pub(super) async fn sheet_of(
+    gateway: &Gateway,
+    whose: Whose,
+    uri: &str,
+    sum: &str,
+) -> Result<String> {
+    let finds = |view: &View| finds_for_itself(view, whose);
+    let reads = async {
+        let reached = Reached::with(gateway, &finds).await?;
+        let known = reached.learned().await?;
+        let its = known.skills.iter().find(|its| its.uri == uri);
+        let its = its.filter(|its| its.sum().as_deref() == Some(sum));
+        let its = its.ok_or("its connector lists another one now. Look at it again")?;
+        let answer = reached
+            .request("resources/read", json!({"uri": uri}))
+            .await?;
+        match its.sheet_from(&answer) {
+            Ok(sheet) => Ok(reached.hidden().out_of(&sheet)),
+            Err(why) => {
+                reached.look(|_| true).await?;
+                Err(format!("{why}. Look at it again").into())
+            }
         }
     };
+    let read = timeout(LONGEST_LOOK, unless_its_over(gateway, &finds, reads)).await;
+    let read = read.unwrap_or_else(|_| Err(Refusal::took_too_long(String::new())));
+    read.map_err(|why| GatewayError::Worker(why.message.into()))
+}
+
+pub(super) async fn look_again(gateway: &Gateway, whose: Whose) -> Result<()> {
+    let finds = |view: &View| finds_for_itself(view, whose);
     let looks = async { Reached::with(gateway, &finds).await?.look(|_| true).await };
     let looked = unless_its_over(gateway, &finds, looks).await;
     looked
@@ -629,7 +675,13 @@ async fn answers(
     match method {
         "initialize" => Ok(reached.learned().await?.hello.clone()),
         "tools/list" => Ok(json!({"tools": reached.learned().await?.tools})),
+        skills::LIST => Ok(json!({"skills": reached.learned().await?.skills})),
         "tools/call" => reached.call(thread, params).await,
+        skills::GET => {
+            let answer = reached.request(method, params).await?;
+            reached.looks_again_if_new(&answer["skill"]);
+            Ok(answer)
+        }
         method if mcp::is_passed_on(method) => reached.request(method, params).await,
         _ => Err(Refusal {
             code: rpc::NO_METHOD,

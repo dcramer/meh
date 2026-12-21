@@ -1,5 +1,6 @@
 use super::{
     APPS, Cause, Link, PAGE, Place, Refusal, STOPPED, TOO_LONG, Trouble, hidden::Hidden, mirrored,
+    skills::SKILLS,
 };
 use crate::rpc;
 use reqwest::header::{HeaderMap, HeaderValue};
@@ -223,7 +224,7 @@ fn is_only_said_by_newer_servers(code: i64) -> bool {
 }
 
 fn capabilities() -> Value {
-    json!({"extensions": {APPS: {"mimeTypes": [PAGE]}}})
+    json!({"extensions": {APPS: {"mimeTypes": [PAGE]}, SKILLS: {}}})
 }
 
 fn who_we_are() -> Value {

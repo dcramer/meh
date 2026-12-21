@@ -24,6 +24,13 @@ pub struct Server {
 
 type Read = (McpServer, BTreeMap<String, String>);
 
+pub fn plugins(all: &Value, is_on: impl Fn(&Value) -> bool) -> Vec<String> {
+    let all = all.as_object().into_iter().flatten();
+    let on = all.filter(|(_, its)| is_on(its));
+    let names = on.map(|(name, _)| name.split('@').next().unwrap_or(name));
+    names.map(str::to_owned).collect()
+}
+
 pub fn all(servers: &Value, read: fn(&Value) -> Option<Read>) -> Vec<Server> {
     let named: BTreeMap<_, _> = servers.as_object().into_iter().flatten().collect();
     let read = |(name, entry): (&String, &Value)| {

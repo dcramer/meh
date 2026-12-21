@@ -79,7 +79,9 @@ impl Shell {
                 connectors.any(|connector| connector.waits_for_you())
             }
             Page::Devices => self.a_device_needs_you(cx),
-            Page::Extensions => !extensions::work_nowhere(index).is_empty(),
+            Page::Extensions => {
+                !extensions::work_nowhere(index).is_empty() || connectors::a_skill_changed(index)
+            }
             _ => false,
         }
     }

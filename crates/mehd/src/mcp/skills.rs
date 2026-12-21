@@ -1,0 +1,547 @@
+use super::{LARGEST_ANSWER, Refusal, TOO_LARGE};
+use crate::packs::{is_a_name, is_a_sum, stays_inside, sum_of};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use percent_encoding::percent_decode_str;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
+
+pub const SKILLS: &str = "io.modelcontextprotocol/skills";
+pub const LIST: &str = "skills/list";
+pub const GET: &str = "skills/get";
+pub const SHEET: &str = "SKILL.md";
+
+const MOST_PAGES: usize = 100;
+const MOST_FILES: usize = 512;
+const MOST_BYTES: u64 = 16 * 1024 * 1024;
+const LONGEST_NAME: usize = 64;
+const SUM: usize = 6;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Served {
+    pub uri: String,
+    pub frontmatter: Map<String, Value>,
+    pub resources: Resources,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Resources {
+    Fixed(Vec<Resource>),
+    Changing(Changing),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Changing {
+    Dynamic,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Resource {
+    pub uri: String,
+    pub digest: String,
+    pub size: u64,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct File<'a> {
+    pub path: String,
+    pub is: &'a Resource,
+}
+
+impl Resource {
+    pub fn read_from(&self, answer: &Value) -> Result<Vec<u8>, String> {
+        let all = answer["contents"].as_array().map_or(&[][..], Vec::as_slice);
+        let its = all.iter().find(|content| content["uri"] == *self.uri);
+        let its = its.or(all.first().filter(|_| all.len() == 1));
+        let its = its.ok_or("the server sent no such file")?;
+        let content = match (its["text"].as_str(), its["blob"].as_str()) {
+            (Some(text), _) => text.as_bytes().to_vec(),
+            (None, Some(blob)) => STANDARD.decode(blob).map_err(|_| "it can't be read")?,
+            (None, None) => return Err("the server sent an empty answer".to_owned()),
+        };
+        self.check(&content)?;
+        Ok(content)
+    }
+
+    pub fn check(&self, content: &[u8]) -> Result<(), String> {
+        let is_it = content.len() as u64 == self.size
+            && self.digest.strip_prefix("sha256:") == Some(&*sum_of(content));
+        is_it
+            .then_some(())
+            .ok_or_else(|| "it isn't what the server listed".to_owned())
+    }
+}
+
+impl Served {
+    pub fn read(entry: Value) -> Result<Self, String> {
+        let its: Self =
+            serde_json::from_value(entry).map_err(|error| format!("it can't be read: {error}"))?;
+        let name = its.name();
+        if !is_a_name(name) {
+            return Err("it has no name that fits a folder".to_owned());
+        }
+        let (_, last) = its.root()?.rsplit_once(['/', ':']).unwrap_or_default();
+        if last != name {
+            return Err(format!("{} doesn't end with its name", its.uri));
+        }
+        if its.about().is_empty() {
+            return Err("it doesn't say what it's for".to_owned());
+        }
+        its.check_files()?;
+        Ok(its)
+    }
+
+    fn check_files(&self) -> Result<(), String> {
+        let Resources::Fixed(all) = &self.resources else {
+            return Ok(());
+        };
+        let bytes = all
+            .iter()
+            .try_fold(0u64, |sum, file| sum.checked_add(file.size));
+        if all.len() > MOST_FILES || bytes.is_none_or(|bytes| bytes > MOST_BYTES) {
+            return Err(format!(
+                "it has more than {MOST_FILES} files or {} MB",
+                MOST_BYTES >> 20
+            ));
+        }
+        let has_a_sum = |file: &Resource| file.digest.strip_prefix("sha256:").is_some_and(is_a_sum);
+        if !all.iter().all(has_a_sum) {
+            return Err("a file has no SHA-256".to_owned());
+        }
+        let files = self.files()?;
+        let paths: BTreeMap<_, _> = files.iter().map(|file| (&file.path, ())).collect();
+        if paths.len() != files.len() {
+            return Err("a file is listed twice".to_owned());
+        }
+        match files.iter().any(|file| file.is.uri == self.uri) {
+            true => Ok(()),
+            false => Err(format!("{SHEET} isn't among its files")),
+        }
+    }
+
+    fn said(&self, key: &str) -> &str {
+        self.frontmatter
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    }
+
+    pub fn name(&self) -> &str {
+        self.said("name")
+    }
+
+    pub fn about(&self) -> &str {
+        self.said("description").trim()
+    }
+
+    fn root(&self) -> Result<&str, String> {
+        let root = self.uri.strip_suffix(SHEET);
+        let root = root.and_then(|root| root.strip_suffix('/'));
+        root.ok_or_else(|| format!("{} isn't a {SHEET}", self.uri))
+    }
+
+    pub fn files(&self) -> Result<Vec<File<'_>>, String> {
+        let Resources::Fixed(all) = &self.resources else {
+            return Ok(vec![]);
+        };
+        let root = self.root()?;
+        let files = all.iter().map(|is| {
+            let path = is
+                .uri
+                .strip_prefix(root)
+                .and_then(|path| path.strip_prefix('/'));
+            let path = path.and_then(|path| percent_decode_str(path).decode_utf8().ok());
+            let path = path.filter(|path| stays_inside(path));
+            let path = path.ok_or_else(|| format!("{} isn't in its folder", is.uri))?;
+            Ok(File {
+                path: path.into_owned(),
+                is,
+            })
+        });
+        files.collect()
+    }
+
+    pub fn sum(&self) -> Option<String> {
+        let Resources::Fixed(all) = &self.resources else {
+            return None;
+        };
+        let mut all: Vec<_> = all.iter().collect();
+        all.sort();
+        let what = (&self.uri, &self.frontmatter, all);
+        Some(sum_of(&serde_json::to_vec(&what).ok()?))
+    }
+
+    pub fn sheet(&self) -> Option<&Resource> {
+        let Resources::Fixed(all) = &self.resources else {
+            return None;
+        };
+        all.iter().find(|file| file.uri == self.uri)
+    }
+
+    pub fn sheet_from(&self, answer: &Value) -> Result<String, String> {
+        let sheet = self.sheet().ok_or("its files aren't fixed")?;
+        let sheet = String::from_utf8(sheet.read_from(answer)?).map_err(|_| "it isn't text")?;
+        self.check_sheet(&sheet)?;
+        Ok(sheet)
+    }
+
+    pub fn check_sheet(&self, sheet: &str) -> Result<(), String> {
+        let differs = || format!("its {SHEET} says something else than the server's list");
+        let sheet = sheet.trim_start_matches('\u{feff}');
+        let mut lines = sheet.split_inclusive('\n');
+        if lines.next().map(str::trim_end) != Some("---") {
+            return Err(differs());
+        }
+        let header: String = lines.take_while(|line| line.trim_end() != "---").collect();
+        let header: Value = serde_saphyr::from_str(&header).map_err(|_| differs())?;
+        match is_the_same(&header, &Value::Object(self.frontmatter.clone())) {
+            true => Ok(()),
+            false => Err(differs()),
+        }
+    }
+
+    fn whole_path(&self) -> String {
+        let root = self.root().unwrap_or_default();
+        let path = root.split_once(':').map_or(root, |(_, path)| path);
+        let parts = path.split('/').filter(|part| !part.is_empty());
+        parts.collect::<Vec<_>>().join("-")
+    }
+}
+
+fn is_the_same(written: &Value, listed: &Value) -> bool {
+    match (written, listed) {
+        (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| is_the_same(a, b))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            let has = |(key, a): (&String, &Value)| b.get(key).is_some_and(|b| is_the_same(a, b));
+            a.len() == b.len() && a.iter().all(has)
+        }
+        _ => written == listed,
+    }
+}
+
+pub fn each_with_a_name(all: &[Served]) -> BTreeMap<String, &Served> {
+    let mut named = BTreeMap::new();
+    for its in all {
+        let is_shared = all
+            .iter()
+            .filter(|other| other.name() == its.name())
+            .count()
+            > 1;
+        let whole = match is_shared {
+            true => its.whole_path(),
+            false => its.name().to_owned(),
+        };
+        let is_free = |name: &str| {
+            let is_anothers = is_shared && all.iter().any(|other| other.name() == name);
+            is_a_name(name) && !is_anothers && !named.contains_key(name)
+        };
+        let name = match is_free(&whole) {
+            true => whole,
+            false => {
+                let sum = &sum_of(its.uri.as_bytes())[..SUM];
+                format!("{:.1$}-{sum}", its.name(), LONGEST_NAME - SUM - 1)
+            }
+        };
+        named.insert(name, its);
+    }
+    named
+}
+
+pub fn is_a_program(content: &[u8]) -> bool {
+    content.starts_with(b"#!")
+}
+
+pub fn are_served(hello: &Value) -> bool {
+    hello["capabilities"]["extensions"][SKILLS].is_object()
+}
+
+pub struct Listing {
+    all: Vec<Value>,
+    size: usize,
+    pages: usize,
+    next: Option<Value>,
+    has_failed: bool,
+}
+
+impl Listing {
+    pub fn of(hello: &Value) -> Self {
+        Self {
+            all: vec![],
+            size: 0,
+            pages: 0,
+            next: are_served(hello).then(|| json!({})),
+            has_failed: false,
+        }
+    }
+
+    pub fn asks(&mut self) -> Option<Value> {
+        self.next.take()
+    }
+
+    pub fn hears(&mut self, answer: Result<Value, Refusal>) {
+        let read = answer.and_then(|page| self.reads(page));
+        if let Err(why) = read {
+            tracing::warn!("exception.message" = %why.message, "a connector didn't list its skills");
+            self.has_failed = true;
+        }
+    }
+
+    fn reads(&mut self, mut page: Value) -> Result<(), Refusal> {
+        if let Value::Array(more) = page["skills"].take() {
+            self.size += more
+                .iter()
+                .map(|entry| entry.to_string().len())
+                .sum::<usize>();
+            self.all.extend(more);
+        }
+        if self.size > LARGEST_ANSWER {
+            return Err(TOO_LARGE.into());
+        }
+        self.pages += 1;
+        let next = page["nextCursor"].take();
+        let goes_on = next.is_string() && self.pages < MOST_PAGES;
+        self.next = goes_on.then(|| json!({"cursor": next}));
+        Ok(())
+    }
+
+    pub fn found(self) -> Option<Vec<Served>> {
+        (!self.has_failed).then(|| those_that_fit(self.all))
+    }
+}
+
+fn those_that_fit(all: Vec<Value>) -> Vec<Served> {
+    let mut fit: BTreeMap<String, Served> = BTreeMap::new();
+    for entry in all {
+        match Served::read(entry) {
+            Ok(its) => drop(fit.insert(its.uri.clone(), its)),
+            Err(why) => tracing::warn!(
+                target: meh_telemetry::OTHERS,
+                "a connector's skill is left out: {why}"
+            ),
+        }
+    }
+    fit.into_values().collect()
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    pub const REFUNDS: &str = "---\nname: refunds\ndescription: \"Refunds: how to\"\n\
+                               metadata:\n  version: 1.0\n---\nRead `more/a b.md`.";
+
+    #[derive(Clone, Default)]
+    pub struct Files(Arc<Mutex<BTreeMap<String, String>>>);
+
+    impl Files {
+        pub fn with_refunds() -> Self {
+            let its = Self::default();
+            its.put("skill://refunds/SKILL.md", REFUNDS);
+            its.put("skill://refunds/more/a%20b.md", "More.");
+            its
+        }
+
+        pub fn put(&self, uri: &str, content: &str) {
+            let mut all = self.0.lock().unwrap();
+            all.insert(uri.to_owned(), content.to_owned());
+        }
+
+        fn entry(&self) -> Value {
+            let all = self.0.lock().unwrap();
+            let mut its = refunds("skill://refunds");
+            its["resources"] = all.iter().map(|(uri, it)| resource(uri, it)).collect();
+            its
+        }
+
+        pub fn answer(&self, asked: &Value) -> Option<Value> {
+            let uri = asked["params"]["uri"].as_str().unwrap_or_default();
+            Some(match asked["method"].as_str()? {
+                "initialize" => json!({"protocolVersion": "2025-06-18", "capabilities": {
+                    "tools": {}, "resources": {}, "extensions": {SKILLS: {}}},
+                    "serverInfo": {"name": "tracker", "version": "1"}}),
+                "tools/list" => json!({"tools": []}),
+                LIST => json!({"skills": [self.entry()]}),
+                GET => json!({"skill": self.entry()}),
+                "resources/read" => json!({"contents": [
+                    {"uri": uri, "text": self.0.lock().unwrap().get(uri)?}]}),
+                _ => return None,
+            })
+        }
+    }
+
+    pub fn resource(uri: &str, content: &str) -> Value {
+        json!({"uri": uri, "digest": format!("sha256:{}", sum_of(content.as_bytes())),
+            "size": content.len()})
+    }
+
+    pub fn refunds(root: &str) -> Value {
+        json!({
+            "uri": format!("{root}/SKILL.md"),
+            "frontmatter": {"name": "refunds", "description": "Refunds: how to",
+                "metadata": {"version": 1}},
+            "resources": [
+                resource(&format!("{root}/SKILL.md"), REFUNDS),
+                resource(&format!("{root}/more/a%20b.md"), "More."),
+            ],
+        })
+    }
+
+    fn read(root: &str) -> Served {
+        Served::read(refunds(root)).unwrap()
+    }
+
+    #[test]
+    fn a_skill_is_known_by_what_its_server_lists() {
+        for root in [
+            "skill://refunds",
+            "skill://acme/billing/refunds",
+            "github://acme/skills/refunds",
+        ] {
+            let its = read(root);
+            assert_eq!((its.name(), its.about()), ("refunds", "Refunds: how to"));
+            let paths = its.files().unwrap().into_iter().map(|file| file.path);
+            assert_eq!(paths.collect::<Vec<_>>(), ["SKILL.md", "more/a b.md"]);
+            assert_eq!(serde_json::to_value(&its).unwrap(), refunds(root));
+        }
+        let mut dynamic = refunds("skill://refunds");
+        dynamic["resources"] = json!("dynamic");
+        let dynamic = Served::read(dynamic).unwrap();
+        assert!(dynamic.sum().is_none());
+    }
+
+    #[test]
+    fn one_that_breaks_the_rules_is_left_out() {
+        let root = "skill://refunds";
+        let sheet = || resource(&format!("{root}/SKILL.md"), REFUNDS);
+        let with = |resources: Value| {
+            let mut its = refunds(root);
+            its["resources"] = resources;
+            its
+        };
+        let mut large = sheet();
+        large["size"] = json!(MOST_BYTES + 1);
+        let mut unsigned = sheet();
+        unsigned["digest"] = json!("sha256:abc");
+        let files = (0..MOST_FILES).map(|n| resource(&format!("{root}/{n}"), ""));
+        let mut missing = refunds(root);
+        missing.as_object_mut().unwrap().remove("resources");
+        for broken in [
+            missing,
+            with(json!("later")),
+            with(json!([])),
+            with(json!([large])),
+            with(json!([unsigned])),
+            with(json!([sheet(), sheet()])),
+            with(json!([sheet(), resource("skill://refunds/../out", "")])),
+            with(json!([sheet(), resource("skill://refunds/%2e%2e/out", "")])),
+            with(json!([
+                sheet(),
+                resource("skill://refunds//etc/passwd", "")
+            ])),
+            with(json!([sheet(), resource("skill://others/SKILL.md", "")])),
+            with(files.chain([sheet()]).collect()),
+            refunds("skill://another"),
+            json!({"uri": "skill://refunds/SKILL.md"}),
+        ] {
+            assert!(Served::read(broken.clone()).is_err(), "{broken}");
+        }
+    }
+
+    #[test]
+    fn a_file_is_only_used_if_its_the_one_that_was_listed() {
+        let its = read("skill://refunds");
+        let sheet = its.files().unwrap()[0].is;
+        assert!(sheet.check(REFUNDS.as_bytes()).is_ok());
+        assert!(
+            sheet
+                .check(REFUNDS.replace("Read", "Rm -").as_bytes())
+                .is_err()
+        );
+        assert!(its.check_sheet(REFUNDS).is_ok());
+        for other in [
+            REFUNDS.replace("how to", "all of them"),
+            REFUNDS.replace("---\nRead", "allowed-tools: Bash\n---\nRead"),
+            "Refund it.".to_owned(),
+        ] {
+            assert!(its.check_sheet(&other).is_err(), "{other}");
+        }
+    }
+
+    #[test]
+    fn what_was_agreed_to_ends_when_any_of_it_changes() {
+        let its = read("skill://refunds");
+        let mut moved = refunds("skill://refunds");
+        moved["resources"].as_array_mut().unwrap().reverse();
+        assert_eq!(Served::read(moved).unwrap().sum(), its.sum());
+        let changes: [fn(&mut Value); 3] = [
+            |its| its["resources"][1] = resource("skill://refunds/more/a%20b.md", "Else."),
+            |its| drop(its["resources"].as_array_mut().unwrap().pop()),
+            |its| its["frontmatter"]["license"] = json!("MIT"),
+        ];
+        for change in changes {
+            let mut changed = refunds("skill://refunds");
+            change(&mut changed);
+            assert_ne!(Served::read(changed).unwrap().sum(), its.sum());
+        }
+    }
+
+    #[test]
+    fn two_with_one_name_are_told_apart_by_where_they_are() {
+        let names = |roots: &[&str]| {
+            let all: Vec<_> = roots.iter().map(|root| read(root)).collect();
+            each_with_a_name(&all).into_keys().collect::<Vec<_>>()
+        };
+        assert_eq!(names(&["skill://acme/refunds"]), ["refunds"]);
+        assert_eq!(
+            names(&[
+                "skill://acme/billing/refunds",
+                "skill://acme/support/refunds"
+            ]),
+            ["acme-billing-refunds", "acme-support-refunds"]
+        );
+        let long = format!("skill://{}/refunds", "a".repeat(80));
+        let all = names(&[
+            "skill://refunds",
+            &long,
+            "skill://a/b/refunds",
+            "skill://a-b/refunds",
+        ]);
+        assert_eq!(all.len(), 4, "{all:?}");
+        assert!(
+            all.iter().all(|name| is_a_name(name) && name != "refunds"),
+            "{all:?}"
+        );
+    }
+
+    #[test]
+    fn a_server_is_only_asked_if_it_says_it_has_skills() {
+        let mut none = Listing::of(&json!({"capabilities": {"resources": {}}}));
+        assert_eq!((none.asks(), none.found()), (None, Some(vec![])));
+
+        let hello = json!({"capabilities": {"extensions": {SKILLS: {}}}});
+        let mut its = Listing::of(&hello);
+        assert_eq!(its.asks(), Some(json!({})));
+        its.hears(Ok(
+            json!({"skills": [refunds("skill://refunds"), {}], "nextCursor": "2"}),
+        ));
+        assert_eq!(its.asks(), Some(json!({"cursor": "2"})));
+        its.hears(Ok(json!({"skills": [refunds("skill://more/refunds")]})));
+        assert_eq!(its.asks(), None);
+        assert_eq!(
+            its.found().unwrap().len(),
+            2,
+            "what can't be read is left out"
+        );
+
+        let mut down = Listing::of(&hello);
+        down.asks();
+        down.hears(Err("down".into()));
+        assert_eq!((down.asks(), down.found()), (None, None));
+    }
+}

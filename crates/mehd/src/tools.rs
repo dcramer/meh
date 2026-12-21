@@ -654,6 +654,10 @@ impl SessionSetup for Arc<Tools> {
         }
     }
 
+    fn about_skills(&self, thread: ThreadId, said: &[Block]) -> Option<String> {
+        self.desk().ok()?.about_skills(thread, said)
+    }
+
     fn skills(&self, thread: ThreadId) -> Work<Vec<PathBuf>> {
         let desk = self.desk().cloned();
         Box::pin(async move {

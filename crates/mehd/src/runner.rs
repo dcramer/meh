@@ -96,6 +96,9 @@ pub trait SessionSetup: HostCall {
     fn skills(&self, _thread: ThreadId) -> Work<Vec<PathBuf>> {
         Box::pin(async { vec![] })
     }
+    fn about_skills(&self, _thread: ThreadId, _said: &[Block]) -> Option<String> {
+        None
+    }
 }
 
 pub trait Session: Send + Sync {

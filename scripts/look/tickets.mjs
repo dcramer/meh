@@ -1,4 +1,8 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { EXTENSION, keepsSkills } from './kept_skills.mjs';
 import { MODES } from './tools.mjs';
 
 const tool = (name, description, ...fields) => ({
@@ -45,14 +49,26 @@ document.getElementById("open").onclick = async () => {
 ask("ui/initialize", {}).then(({ hostContext }) => { document.documentElement.style.colorScheme = hostContext.theme; tell({ method: "ui/notifications/initialized" }); size() });
 </script>`;
 
+const STARTED = join(homedir(), '.tickets-started');
+const started = () => {
+  try {
+    return Number(readFileSync(STARTED, 'utf8'));
+  } catch {
+    writeFileSync(STARTED, String(Date.now()));
+    return Date.now();
+  }
+};
+const skills = keepsSkills(started);
+
 export const answers = {
+  ...skills,
   initialize: ({ protocolVersion }) => ({
     protocolVersion,
-    capabilities: { tools: {}, resources: {} },
+    capabilities: { tools: {}, resources: {}, ...(!mode && { extensions: { [EXTENSION]: {} } }) },
     serverInfo: { name: 'tickets', version: '1.0.0' },
   }),
   'tools/list': () => ({ tools }),
-  'resources/read': ({ uri }) => ({ contents: [{ uri, mimeType: 'text/html;profile=mcp-app', text: board }] }),
+  'resources/read': ({ uri }) => skills['resources/read']({ uri }) ?? ({ contents: [{ uri, mimeType: 'text/html;profile=mcp-app', text: board }] }),
   'tools/call': ({ name, arguments: { number, reason } = {} }) => {
     if (reason !== 'No') return { content: [{ type: 'text', text: `${name} worked, for pretend.` }] };
     return { isError: true, content: [{ type: 'text', text: `You don't have permission to close ticket ${number}. Ask an admin of the project` }] };

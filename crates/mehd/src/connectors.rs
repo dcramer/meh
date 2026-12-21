@@ -1,10 +1,11 @@
 pub mod calling;
 pub mod described;
+pub mod given;
 pub mod tried;
 
 use crate::{
     log_error,
-    mcp::{BEARER, Era, Hidden, Listed, Refusal, Token},
+    mcp::{BEARER, Era, Hidden, Listed, Refusal, Token, skills::Served},
     now_ms,
     secrets::{connector_secret, server_secrets, sign_in},
     store::connector_calls::Called,
@@ -258,6 +259,8 @@ impl Serving {
 pub struct Learned {
     pub hello: Value,
     pub tools: Vec<Value>,
+    #[serde(default)]
+    pub skills: Vec<Served>,
     looked_ms: u64,
     #[serde(default)]
     fresh_for_ms: Option<u64>,
@@ -285,10 +288,12 @@ impl Spoke {
 }
 
 impl Learned {
-    pub fn new(serving: &Serving, hello: &Value, listed: Listed) -> Self {
+    pub fn new(serving: &Serving, hello: &Value, listed: Listed, before: Option<&Self>) -> Self {
+        let as_before = || before.map(|before| before.skills.clone());
         Self {
             hello: hello.clone(),
             tools: listed.tools,
+            skills: listed.skills.or_else(as_before).unwrap_or_default(),
             looked_ms: now_ms(),
             fresh_for_ms: listed.fresh_for_ms.filter(|_| serving.is_remote()),
             tokens: OnceLock::new(),
@@ -380,7 +385,7 @@ impl Connectors {
         let Some(learned) = learned else {
             return false;
         };
-        let described = Described::new(&learned.tools, hidden);
+        let described = Described::new(&learned.tools, &learned.skills, hidden);
         let mut kept = self.kept.lock().unwrap();
         let key = serving.key();
         let looked_since =
@@ -431,9 +436,10 @@ impl Connectors {
     ) -> Learned {
         self.tried.listed_its_tools(serving);
         let is_a_connector = matches!(serving.source, Source::Connector(_));
-        let described = is_a_connector.then(|| Described::new(&listed.tools, hidden));
+        let learned = Learned::new(serving, hello, listed, self.learned(serving).as_ref());
+        let described =
+            is_a_connector.then(|| Described::new(&learned.tools, &learned.skills, hidden));
         let mut kept = self.kept.lock().unwrap();
-        let learned = Learned::new(serving, hello, listed);
         kept.learned.insert(serving.key(), learned.clone());
         if let Some(described) = described {
             kept.described.insert(serving.key(), described);
@@ -544,6 +550,7 @@ mod tests {
         Listed {
             tools: vec![json!({"name": "find"})],
             fresh_for_ms: None,
+            skills: None,
         }
     }
 
@@ -663,6 +670,7 @@ mod tests {
         let listed = Listed {
             tools,
             fresh_for_ms,
+            skills: None,
         };
         connectors.learn(&serving, &json!({}), listed, &hidden);
         let described = connectors.described(&serving).unwrap();
@@ -685,13 +693,13 @@ mod tests {
             worker.set_setting(KEPT, &kept).unwrap();
             Connectors::new(worker.clone())
         };
-        let again = set(1);
+        let again = set(2);
         assert_eq!(
             again.described(&serving).unwrap().tools[0].about,
             "as saved"
         );
         assert!(!again.has_to_describe(&serving));
-        let newer = set(0);
+        let newer = set(1);
         assert_eq!(newer.described(&serving), None);
         assert!(newer.has_saved_what_to_describe(&serving));
         let looked_ms = newer.use_of(&serving).looked_ms;

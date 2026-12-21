@@ -4,6 +4,7 @@ use super::{
     keys::{remove_connector_key, set_connector_key},
     offers::get_offers,
     serving,
+    skills::{get_connector_skill, is_there, turn_connector_skill},
     state::Known,
     tools_of,
     trying::{again, try_connector},
@@ -44,6 +45,8 @@ pub fn routes() -> Routes {
         .on(get_connector)
         .on(get_connector_calls)
         .on(get_connector_tools)
+        .on(get_connector_skill)
+        .on(turn_connector_skill)
         .on(add_connector)
         .on(get_offers)
         .on(set_connector_key)
@@ -70,7 +73,7 @@ pub async fn get_connector(
     let id = asked.connector;
     gateway.with(|core| {
         let mut view = core.view();
-        is_there(&view, id)?;
+        is_there(&view.index().state, id)?;
         serving::counts_again(&mut view)?;
         Ok(Known::of(&view).page(id))
     })
@@ -81,26 +84,18 @@ pub async fn get_connector_tools(
     _: Caller,
     GetConnectorTools { connector }: GetConnectorTools,
 ) -> Result<ConnectorTools> {
-    gateway.with(|core| {
-        let view = core.view();
-        match connector {
-            Whose::Connector(id) => tools_of(&view, id),
-            Whose::Extension(_) => serving::described(&view, connector),
-        }
-    })
+    gateway.with(|core| tools_there(&core.view(), connector))
 }
 
-fn is_there(view: &View, whose: Whose) -> Result<()> {
-    let settings = &view.index().state;
-    let is_there = match whose {
-        Whose::Connector(id) => settings.connectors.contains_key(&id),
-        Whose::Extension(_) => serving::of(settings, whose).is_some(),
-    };
-    is_there.then_some(()).ok_or_else(was_removed)
+pub(super) fn tools_there(view: &View, whose: Whose) -> Result<ConnectorTools> {
+    match whose {
+        Whose::Connector(id) => tools_of(view, id),
+        Whose::Extension(_) => serving::described(view, whose),
+    }
 }
 
 fn who_called(view: &View, connector: ConnectorId) -> Result<Vec<DeviceId>> {
-    is_there(view, connector.into())?;
+    is_there(&view.index().state, connector.into())?;
     let workers = view.index().workers.iter();
     let called = workers.filter(|(_, info)| {
         let its = info.connectors.used.get(&connector);

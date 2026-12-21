@@ -1,0 +1,239 @@
+use super::*;
+use crate::{
+    gateway::{
+        bench::{Adds, Bench, Laptop, connector},
+        components::connectors::requests::get_connector_tools,
+    },
+    mcp::skills::tests::Files,
+};
+use axum::{
+    Json, Router,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::post,
+};
+use meh_link::{
+    api::{
+        Scope,
+        connectors::{ChangeConnector, RemoveConnector},
+        tools::GetConnectorTools,
+    },
+    shared::McpServer,
+};
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+
+const URI: &str = "skill://refunds/SKILL.md";
+
+struct Shop {
+    bench: Bench,
+    laptop: Laptop,
+    files: Files,
+    whose: Whose,
+    url: String,
+}
+
+fn at(url: &str) -> McpServer {
+    McpServer::Http {
+        url: url.to_owned(),
+        secrets: BTreeMap::new(),
+        sign_in: false,
+    }
+}
+
+impl Shop {
+    async fn new() -> Self {
+        let files = Files::with_refunds();
+        let answers = files.clone();
+        let asked = post(async move |Json(asked): Json<Value>| -> Response {
+            match answers.answer(&asked) {
+                Some(result) => {
+                    let answer = json!({"jsonrpc": "2.0", "id": asked["id"], "result": result});
+                    Json(answer).into_response()
+                }
+                None => StatusCode::ACCEPTED.into_response(),
+            }
+        });
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!(
+            "http://0.0.0.0:{}/mcp",
+            listener.local_addr().unwrap().port()
+        );
+        let router = Router::new().route("/mcp", asked);
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let bench = Bench::new();
+        let laptop = Laptop::joins(&bench.gateway);
+        let shop = Self {
+            bench,
+            laptop,
+            files,
+            whose: connector().into(),
+            url,
+        };
+        let (id, name, server) = (connector(), "Shop".into(), at(&shop.url));
+        shop.bench
+            .gateway
+            .set(Adds::Connector { id, name, server })
+            .unwrap();
+        shop.looks().await;
+        shop
+    }
+
+    fn caller(&self) -> Caller {
+        let gateway = &self.bench.gateway;
+        gateway.lets_in(self.laptop.id, &[Scope::Operate]).unwrap()
+    }
+
+    async fn looks(&self) {
+        serving::look_again(&self.bench.gateway, self.whose)
+            .await
+            .unwrap();
+    }
+
+    async fn reads(&self) -> Result<SkillToReview> {
+        let asked = GetConnectorSkill {
+            connector: self.whose,
+            uri: URI.into(),
+        };
+        get_connector_skill(self.bench.gateway.clone(), self.caller(), asked).await
+    }
+
+    async fn turns(&self, agreed_to: Option<&str>) -> Result<()> {
+        let asked = TurnConnectorSkill {
+            connector: self.whose,
+            uri: URI.into(),
+            agreed_to: agreed_to.map(str::to_owned),
+        };
+        turn_connector_skill(self.bench.gateway.clone(), self.caller(), asked).await
+    }
+
+    fn stands(&self) -> Standing {
+        let state = self.bench.gateway.index().connectors[&connector()].clone();
+        assert_eq!(state.skills.len(), 1);
+        assert_eq!(state.skills[0].name, "refunds");
+        state.skills[0].standing
+    }
+
+    fn agreed(&self) -> bool {
+        let state = self.bench.gateway.index().state;
+        state
+            .agreed_skills_of(self.whose)
+            .any(|(_, its)| its.is_on())
+    }
+}
+
+#[tokio::test]
+async fn a_skill_is_off_until_somebody_says_yes_to_exactly_what_it_is() {
+    let shop = Shop::new().await;
+    assert_eq!(shop.stands(), Standing::Off);
+    assert!(!shop.agreed());
+    let its = shop.reads().await.unwrap();
+    assert!(its.sheet.ends_with("Read `more/a b.md`."), "{}", its.sheet);
+    assert_eq!(its.files.len(), 2);
+    let is_plain = |file: &FileToReview| file.since_last_time == Difference::Nothing;
+    assert!(its.files.iter().all(is_plain));
+
+    shop.files.put("skill://refunds/run.sh", "echo hi");
+    shop.looks().await;
+    let refused = shop.turns(Some(&its.sum)).await.unwrap_err();
+    assert_eq!(refused.to_string(), CHANGED_SINCE);
+    assert_eq!(shop.stands(), Standing::Off, "it never was on");
+
+    let its = shop.reads().await.unwrap();
+    shop.turns(Some(&its.sum)).await.unwrap();
+    assert_eq!(shop.stands(), Standing::On);
+    let again = shop.bench.opened_again();
+    let state = again.index().state;
+    assert!(
+        state
+            .agreed_skills_of(shop.whose)
+            .all(|(_, its)| its.is_on())
+    );
+
+    shop.turns(None).await.unwrap();
+    assert_eq!(shop.stands(), Standing::Off);
+    assert!(shop.bench.gateway.index().state.agreed_skills.is_empty());
+}
+
+#[tokio::test]
+async fn one_that_changed_is_off_until_somebody_says_yes_again() {
+    let shop = Shop::new().await;
+    let its = shop.reads().await.unwrap();
+    shop.turns(Some(&its.sum)).await.unwrap();
+    shop.looks().await;
+    assert_eq!(shop.stands(), Standing::On);
+
+    shop.files.put("skill://refunds/more/a%20b.md", "Else.");
+    shop.files.put("skill://refunds/run.sh", "echo hi");
+    shop.looks().await;
+    assert!(matches!(shop.stands(), Standing::Changed { .. }));
+    assert!(!shop.agreed());
+    let refused = shop.turns(Some(&its.sum)).await.unwrap_err();
+    assert_eq!(refused.to_string(), CHANGED_SINCE);
+
+    let now = shop.reads().await.unwrap();
+    let differs = now
+        .files
+        .iter()
+        .map(|file| (&*file.path, file.since_last_time));
+    assert_eq!(
+        differs.collect::<Vec<_>>(),
+        [
+            ("SKILL.md", Difference::Nothing),
+            ("more/a b.md", Difference::Changed),
+            ("run.sh", Difference::New),
+        ]
+    );
+    shop.turns(Some(&now.sum)).await.unwrap();
+    assert_eq!(shop.stands(), Standing::On);
+}
+
+#[tokio::test]
+async fn a_file_that_isnt_the_listed_one_is_never_shown() {
+    let shop = Shop::new().await;
+    let sheet = crate::mcp::skills::tests::REFUNDS.replace("Read", "Skip");
+    shop.files.put(URI, &sheet);
+    let refused = shop.reads().await.unwrap_err().to_string();
+    assert!(refused.ends_with("Look at it again"), "{refused}");
+    assert!(shop.reads().await.unwrap().sheet.contains("Skip"));
+}
+
+#[tokio::test]
+async fn a_yes_goes_with_its_connector_and_when_that_leads_elsewhere() {
+    let shop = Shop::new().await;
+    let gateway = &shop.bench.gateway;
+    let agrees = async || {
+        let its = shop.reads().await.unwrap();
+        shop.turns(Some(&its.sum)).await.unwrap();
+        assert!(shop.agreed());
+    };
+    agrees().await;
+    let moves = |url: &str| ChangeConnector {
+        connector: connector(),
+        server: at(url),
+    };
+    gateway.set(moves("https://shop.example.com/mcp")).unwrap();
+    assert!(gateway.index().state.agreed_skills.is_empty());
+    assert!(gateway.index().connectors[&connector()].skills.is_empty());
+
+    gateway.set(moves(&shop.url)).unwrap();
+    shop.looks().await;
+    agrees().await;
+    let connector = connector();
+    gateway.set(RemoveConnector { connector }).unwrap();
+    assert!(gateway.index().state.agreed_skills.is_empty());
+    assert!(shop.reads().await.is_err() && shop.turns(None).await.is_err());
+}
+
+#[tokio::test]
+async fn what_a_connector_can_do_comes_with_its_skills() {
+    let shop = Shop::new().await;
+    let caller = shop.bench.gateway.lets_in(shop.laptop.id, &[Scope::Admin]);
+    let asked = GetConnectorTools {
+        connector: shop.whose,
+    };
+    let its = get_connector_tools(shop.bench.gateway.clone(), caller.unwrap(), asked);
+    let its = its.await.unwrap();
+    assert_eq!(its.skills.len(), 1);
+    assert_eq!(its.skills[0].uri, URI);
+}

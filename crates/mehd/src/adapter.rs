@@ -13,6 +13,7 @@ use crate::{
 };
 use meh_link::release::Version;
 use meh_proto::{
+    content::Block,
     event::{EventKind, Live, ModelChoice},
     id::{ProfileId, ThreadId},
     profile::{Account, Harness, Model},
@@ -157,6 +158,9 @@ pub trait Catalog: Send + Sync {
     }
     fn ask<'a>(&'a self, _: &'a Asks) -> Reply<'a, Known> {
         Box::pin(async { Err("this agent can't say what it heard".to_owned()) })
+    }
+    fn about_skills(&self, _: ThreadId, _: &[Block]) -> Option<String> {
+        None
     }
     fn harness(&self, _: ProfileId) -> Option<Harness> {
         None

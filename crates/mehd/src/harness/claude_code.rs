@@ -94,6 +94,16 @@ impl super::OnDevice for OnDevice {
         })
     }
 
+    fn plugins_in(&self, folder: &Path) -> Vec<String> {
+        let files = ["settings.json", "settings.local.json"].into_iter();
+        let all = files.flat_map(|file| {
+            let its = std::fs::read(folder.join(file)).unwrap_or_default();
+            let its: Value = serde_json::from_slice(&its).unwrap_or_default();
+            servers::plugins(&its["enabledPlugins"], |its| its == true)
+        });
+        all.collect()
+    }
+
     fn sign_in(&self) -> &'static [&'static str] {
         &["auth", "login"]
     }

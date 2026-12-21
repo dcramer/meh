@@ -1,5 +1,6 @@
 pub mod calls;
 mod page;
+mod skills;
 mod source;
 pub mod tools;
 mod way_in;
@@ -23,6 +24,7 @@ use meh_proto::{
     id::{ConnectorId, DeviceId, ProjectId},
 };
 pub use page::{FailedOn, failed_on, scopes, used};
+pub use skills::{Files, Skill, Skills, ToReview, a_skill_changed};
 pub use source::{Source, by_source};
 pub use way_in::{Act, WayIn};
 use way_in::{CANT_SIGN_IN, cant_sign_in, in_the_menu, way_in};
@@ -47,12 +49,17 @@ pub struct Row {
     pub has_answered: bool,
     pub is_being_tried: bool,
     pub page: String,
+    pub skills: Skills,
 }
 
 const EXPIRED: &str = "Expired";
 
 impl Row {
     pub fn waits_for_you(&self) -> bool {
+        self.waits_for_a_sign_in() || self.skills.changed().is_some()
+    }
+
+    pub fn waits_for_a_sign_in(&self) -> bool {
         self.wants_sign_in.is_some() && self.way_in.needs_you
     }
 
@@ -174,6 +181,7 @@ fn drawn(index: &Index, id: Whose, connector: &Connector, account: Option<&Accou
         site: state.site,
         known_as: state.known_as,
         page: state.page,
+        skills: Skills::of(id, &connector.name, state.skills),
         way_in,
     }
 }
@@ -327,6 +335,7 @@ impl JustAdded {
             has_answered: false,
             is_being_tried: true,
             page: String::new(),
+            skills: Skills::default(),
         })
     }
 }

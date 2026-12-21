@@ -78,6 +78,12 @@ impl super::OnDevice for OnDevice {
         })
     }
 
+    fn plugins_in(&self, folder: &Path) -> Vec<String> {
+        let its = std::fs::read_to_string(folder.join("config.toml")).unwrap_or_default();
+        let its: Value = toml::from_str(&its).unwrap_or_default();
+        servers::plugins(&its["plugins"], |its| its["enabled"] != false)
+    }
+
     fn sign_in(&self) -> &'static [&'static str] {
         &["login", "--device-auth"]
     }

@@ -1,4 +1,4 @@
-use super::{State, tools_described};
+use super::{State, state::show_each, tools_described};
 use crate::gateway::{
     Gateway, GatewayError, Keep, Result, Step, View, While,
     base::work::{Did, Every, Job, Next},
@@ -131,7 +131,9 @@ async fn describe(gateway: Gateway, connector: ConnectorId) -> Did {
                 }
             }
         }
-        ask_for_new_tools(&mut core.view());
+        let mut view = core.view();
+        show_each(&mut view);
+        ask_for_new_tools(&mut view);
     });
     Ok(Next::Never)
 }

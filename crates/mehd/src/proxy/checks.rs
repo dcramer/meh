@@ -1,10 +1,11 @@
-use super::{Server, Setup, didnt_work};
+use super::{At, Server, Setup, didnt_work};
 use crate::{
     desk::Desk,
     mcp::{Refusal, Run},
     process::Programs,
 };
 use meh_link::api::ConnectorUse;
+use serde_json::json;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -121,6 +122,39 @@ async fn look(desk: &Desk, setup: &Setup, run: &Run) -> Checked {
     });
     looked?;
     Ok(desk.connectors().use_of(&setup.serving))
+}
+
+pub async fn sheet(desk: &Desk, setup: &Setup, uri: &str, sum: &str) -> Result<String, String> {
+    let known = desk.connectors().learned(&setup.serving);
+    let all = known.map(|known| known.skills).unwrap_or_default();
+    let its = all.into_iter().find(|its| its.uri == uri);
+    let its = its.filter(|its| its.sum().as_deref() == Some(sum));
+    let its = its.ok_or("its connector lists another one now. Look at it again")?;
+    let run = setup.run();
+    let reading = async {
+        let (thread, at) = (crate::new_thread(), At::of(&setup.serving));
+        let server = Server::start_direct(desk, thread, setup, &run).await?;
+        let asked = json!({"uri": uri});
+        let asked = server
+            .reach
+            .request(desk, thread, &at, "resources/read", asked);
+        let answer = server.heard(desk, asked.await);
+        let sheet = match answer {
+            Ok(answer) => match its.sheet_from(&answer) {
+                Ok(sheet) => Ok(sheet),
+                Err(why) => {
+                    let _ = server.learn(desk, thread).await;
+                    Err(format!("{why}. Look at it again").into())
+                }
+            },
+            Err(why) => Err(why),
+        };
+        server.reach.end_direct().await;
+        sheet
+    };
+    let sheet = timeout(LONGEST, reading).await;
+    let sheet = sheet.map_err(|_| "it took too long to answer")??;
+    Ok(run.words.hidden().out_of(&sheet))
 }
 
 #[cfg(test)]

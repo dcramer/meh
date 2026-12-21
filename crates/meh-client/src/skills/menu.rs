@@ -1,4 +1,4 @@
-use meh_link::api::SkillsThere;
+use meh_link::api::{OffSkill, SkillsThere};
 use meh_link::find::score;
 use meh_proto::skills::{Skill, being_named, called, short};
 use std::{cmp::Reverse, ops::Range};
@@ -17,6 +17,7 @@ pub struct Choice {
     pub from: String,
     pub written: String,
     pub is_typed: bool,
+    pub off: Option<OffSkill>,
 }
 
 impl Choice {
@@ -39,7 +40,7 @@ impl Menu {
         let (place, typed) = being_named(text, cursor)?;
         let sign = text[place.start..].chars().next()?;
         let space = if text.len() == cursor { " " } else { "" };
-        let read = |skill: &Skill| {
+        let read = |skill: &Skill, off: Option<&OffSkill>| {
             let short = short(&skill.name);
             let score = score(typed, short, &skill.name)?;
             let choice = Choice {
@@ -47,16 +48,34 @@ impl Menu {
                 about: skill.about.clone(),
                 from: skill.name[..skill.name.len() - short.len()].to_owned(),
                 written: format!("{sign}{}{space}", skill.name),
-                is_typed: called(typed, all) == Some(skill),
+                is_typed: off.is_none() && called(typed, all) == Some(skill),
+                off: off.cloned(),
             };
             Some((score, choice))
         };
-        let mut found: Vec<_> = all.iter().filter_map(read).collect();
+        let on = all.iter().filter_map(|skill| read(skill, None));
+        let off = there.off.iter().filter_map(|off| {
+            let skill = Skill {
+                name: off.name.clone(),
+                about: off.about.clone(),
+                ..Skill::default()
+            };
+            read(&skill, Some(off))
+        });
+        let mut found: Vec<_> = on.chain(off).collect();
         found.sort_by_cached_key(|(score, choice)| {
             let is_it = choice.short() == typed || choice.name == typed;
             let name = choice.short().to_lowercase();
             let starts = choice.starts_with(typed);
-            (!is_it, !starts, Reverse(*score), name, choice.from.clone())
+            let is_off = choice.off.is_some();
+            (
+                !is_it,
+                !starts,
+                is_off,
+                Reverse(*score),
+                name,
+                choice.from.clone(),
+            )
         });
         (!found.is_empty()).then(|| Self {
             place,
@@ -78,9 +97,11 @@ impl Menu {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_proto::id::ConnectorId;
 
     fn there(skills: impl Into<Vec<Skill>>) -> SkillsThere {
         SkillsThere {
+            off: vec![],
             skills: skills.into(),
             is_all: true,
             is_looking: false,
@@ -124,6 +145,36 @@ mod tests {
     }
 
     #[test]
+    fn a_skill_thats_off_comes_after_the_others_and_is_never_just_sent() {
+        let off = |name: &str| OffSkill {
+            connector: ConnectorId::made_at(1).into(),
+            uri: format!("skill://{name}"),
+            name: name.to_owned(),
+            about: String::new(),
+            has_changed: false,
+        };
+        let there = SkillsThere {
+            off: vec![off("sentry:debug"), off("sentry:look")],
+            ..all()
+        };
+        let menu = |text: &str| Menu::read(text, text.len(), &there).unwrap();
+        let choices = menu("/").choices;
+        let written: Vec<_> = choices.iter().map(|its| &*its.written).collect();
+        let on = [
+            "/look ",
+            "/dana:look ",
+            "/acme-skills:ship ",
+            "/acme-skills:ship-it ",
+        ];
+        assert_eq!(written[..4], on);
+        assert_eq!(written[4..], ["/sentry:debug ", "/sentry:look "]);
+        assert!(choices[3].off.is_none() && choices[4].off.is_some());
+        let named = menu("/debug");
+        assert_eq!(named.likely(), Some(0));
+        assert!(!named.choices[0].is_typed, "you say yes to it first");
+    }
+
+    #[test]
     fn a_name_in_the_middle_gets_no_second_space() {
         let menu = Menu::read("use $sh now", 7, &all()).unwrap();
         let choice = &menu.choices[0];
@@ -162,6 +213,7 @@ mod tests {
             ..Skill::default()
         }];
         let given = SkillsThere {
+            off: vec![],
             is_all: false,
             ..there(given)
         };

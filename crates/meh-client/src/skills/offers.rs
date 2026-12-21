@@ -64,6 +64,7 @@ mod tests {
             ..Skill::default()
         };
         SkillsThere {
+            off: vec![],
             skills: vec![skill],
             is_all: !is_looking,
             is_looking,

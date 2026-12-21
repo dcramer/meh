@@ -200,7 +200,7 @@ fn was_removed(whose: Whose) -> GatewayError {
     GatewayError::Worker(format!("that {what} was removed").into())
 }
 
-fn name(settings: &shared::State, whose: Whose) -> Result<String> {
+pub fn name(settings: &shared::State, whose: Whose) -> Result<String> {
     let name = match whose {
         Whose::Connector(id) => settings.connectors.get(&id).map(|its| its.name.clone()),
         Whose::Extension(id) => {

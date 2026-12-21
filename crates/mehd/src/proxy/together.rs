@@ -1,7 +1,7 @@
 use super::{
     At, Proxy, ToolCall, agents_side, as_objects,
     instructions::{self, Said},
-    is_for, names,
+    is_for, names, skills,
 };
 use crate::{
     connectors::{Learned, Source},
@@ -88,7 +88,8 @@ impl Together {
         let instructions = instructions::together(&said.collect::<Vec<_>>());
         let mut capabilities = Map::from_iter([("tools".to_owned(), json!({}))]);
         let (mut parts, mut tools) = (vec![], vec![]);
-        let (mut taken, mut schemes) = (BTreeSet::new(), BTreeSet::new());
+        let mut taken = BTreeSet::from([skills::TOOL.to_owned()]);
+        let mut schemes = BTreeSet::new();
         for (part, (prefix, at, its)) in all.into_iter().enumerate() {
             let can = its.hello["capabilities"].clone();
             for (what, how) in can.as_object().into_iter().flatten() {
@@ -130,7 +131,9 @@ impl Together {
             is["name"] = json!(tool.name);
             is
         });
-        json!({"tools": tools.collect::<Vec<_>>()})
+        let have_skills = self.parts.iter().any(|part| skills::are_in(&part.can));
+        let own = have_skills.then(skills::tool);
+        json!({"tools": tools.chain(own).collect::<Vec<_>>()})
     }
 
     fn called(&self, name: &Value) -> Result<Called<'_>, Refusal> {
@@ -291,6 +294,9 @@ impl Proxy {
         match method {
             "initialize" => Ok(agents_side::greeting(&params, &its.hello, CONNECTORS)),
             "tools/list" => Ok(its.tools()),
+            "tools/call" if params["name"] == skills::TOOL => {
+                self.read_skill(desk, thread, &params).await
+            }
             "tools/call" => {
                 let Called { part, name, tool } = its.called(&params["name"])?;
                 params["name"] = name;
@@ -485,9 +491,13 @@ mod tests {
             let listed = Listed {
                 tools: vec![],
                 fresh_for_ms: None,
+                skills: None,
             };
             let hello = json!({"capabilities": {"prompts": {}}});
-            (At::of(&serving), Learned::new(&serving, &hello, listed))
+            (
+                At::of(&serving),
+                Learned::new(&serving, &hello, listed, None),
+            )
         });
         Together::of(began.collect(), &mut Names::new())
     }

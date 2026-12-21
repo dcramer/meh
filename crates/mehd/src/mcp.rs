@@ -12,6 +12,7 @@ mod hidden;
 mod http;
 mod last_words;
 mod mirrored;
+pub mod skills;
 mod stdio;
 #[cfg(test)]
 mod tests;
@@ -28,13 +29,14 @@ pub use stdio::{Program, Run, Start};
 const APPS: &str = "io.modelcontextprotocol/ui";
 pub const PAGE: &str = "text/html;profile=mcp-app";
 
-const PASSED_ON: [&str; 6] = [
+const PASSED_ON: [&str; 7] = [
     "resources/list",
     "resources/templates/list",
     "resources/read",
     "prompts/list",
     "prompts/get",
     "completion/complete",
+    skills::GET,
 ];
 
 const LARGEST_ANSWER: usize = 32 * 1024 * 1024;
@@ -234,6 +236,7 @@ impl Link {
 pub struct Listed {
     pub tools: Vec<Value>,
     pub fresh_for_ms: Option<u64>,
+    pub skills: Option<Vec<skills::Served>>,
 }
 
 pub struct Client {
@@ -349,8 +352,14 @@ impl Client {
     pub async fn list_tools(&self) -> Result<Listed, Refusal> {
         let mut unseen = UnseenChange(self.tools_changed().then_some(self));
         self.set_tools_changed(false);
-        let listed = self.list_every_page().await?;
+        let mut listed = self.list_every_page().await?;
         unseen.0 = None;
+        let mut its = skills::Listing::of(&self.hello);
+        while let Some(params) = its.asks() {
+            let answer = self.ask(skills::LIST, params).await;
+            its.hears(answer.map_err(|why| why.for_whoever_asked(&self.hidden)));
+        }
+        listed.skills = its.found();
         Ok(listed)
     }
 
@@ -403,6 +412,7 @@ impl Client {
         Ok(Listed {
             tools,
             fresh_for_ms,
+            skills: None,
         })
     }
 

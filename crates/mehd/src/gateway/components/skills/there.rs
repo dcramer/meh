@@ -3,6 +3,7 @@ use super::{
     brought::{self, By},
 };
 use crate::{
+    connectors::given,
     gateway::{
         Gateway, GatewayError, Keep, Result, View, While, base::work::Failed,
         shared::access::Caller,
@@ -23,7 +24,10 @@ use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     skills::{Skill, pack_name},
 };
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 const AGAIN_AFTER: Duration = Duration::from_secs(60);
 const AGAIN_AFTER_IT_FAILED: Duration = Duration::from_secs(5);
@@ -121,7 +125,10 @@ fn given(index: &Index, project: ProjectId) -> Vec<Skill> {
                 ..Skill::default()
             })
     });
-    given.collect()
+    let from_connectors = given::given(&index.state, project, &BTreeSet::new()).into_iter();
+    given
+        .chain(from_connectors.map(|its| its.shown()))
+        .collect()
 }
 
 struct Asked {
@@ -216,6 +223,7 @@ fn now(view: &mut View, asked: &Asked) -> SkillsThere {
     });
     let key = asked.asks.map(|of| of.key(given));
     SkillsThere {
+        off: given::that_are_off(view.index(), asked.of.project),
         skills,
         is_all,
         is_looking: key.is_some_and(|key| view.work(|work| work.joins(&key).is_some())),

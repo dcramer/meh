@@ -1,5 +1,6 @@
 use super::{
     Hidden,
+    connector_skills::ConnectorSkill,
     endpoint::{Means, endpoint},
     settings::found_for,
 };
@@ -61,6 +62,7 @@ pub struct ConnectorState {
     pub page: String,
     pub called_ms: Option<u64>,
     pub also: Vec<ConnectorId>,
+    pub skills: Vec<ConnectorSkill>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -445,7 +447,11 @@ endpoint!(ChangeConnector: PUT "/v2/connectors/{connector}/server" (connector), 
 impl Setting for ChangeConnector {
     fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
         let connector = there(&mut state.connectors, &self.connector, "connector")?;
+        let leads_elsewhere = connector.server.mark() != self.server.mark();
         connector.server = self.server.clone();
+        if leads_elsewhere {
+            state.agreed_skills.remove(&self.connector.into());
+        }
         Ok(())
     }
 

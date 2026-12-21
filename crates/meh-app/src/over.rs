@@ -6,9 +6,11 @@ use crate::{
     names::{self, Named as _},
     notifications,
     panel::Permissions,
+    rows::needs_you,
     settings::themes,
     setup::Setup,
     shell::{At, Shell},
+    skill_review::Reading,
     ui::{self, Ring as _, Weight, sentence},
 };
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
@@ -69,6 +71,34 @@ pub enum Sits {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tail {
+    Room,
+    TurnsOn,
+    HasChanged,
+}
+
+impl Tail {
+    fn says(self) -> Option<&'static str> {
+        match self {
+            Self::Room => None,
+            Self::TurnsOn => Some("Not turned on yet"),
+            Self::HasChanged => Some("Off, since it changed"),
+        }
+    }
+
+    fn draw(self, cx: &App) -> AnyElement {
+        match self {
+            Self::Room => Empty.into_any_element(),
+            Self::TurnsOn => {
+                let icon = ui::icon("plus").size(px(14.));
+                icon.text_color(look(cx).quiet).into_any_element()
+            }
+            Self::HasChanged => needs_you(cx).into_any_element(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Shape {
     Short,
     Tall,
@@ -97,6 +127,7 @@ pub struct Line {
     pub about: String,
     pub also: String,
     pub key: Option<char>,
+    pub tail: Option<Tail>,
     pub sits: Sits,
     pub inside: Vec<Line>,
     pub then: Option<Then>,
@@ -252,6 +283,7 @@ pub struct Dialog {
     pub title: String,
     pub text: String,
     permissions: Vec<Permissions>,
+    pub skill: Option<Reading>,
     pub commands: Vec<(String, String)>,
     scroll: ScrollHandle,
     pub field: Option<Entity<InputState>>,
@@ -266,6 +298,18 @@ pub struct Dialog {
 }
 
 impl Dialog {
+    fn is_ready(&self) -> bool {
+        !self.waits && self.skill.as_ref().is_none_or(Reading::is_done)
+    }
+
+    pub fn also_does(&mut self, name: &'static str, run: Then) {
+        self.other = Other::Does { name, run };
+    }
+
+    pub fn opened(&self) -> usize {
+        self.opened
+    }
+
     fn just_opened(&self) -> bool {
         let opened = self.read_first;
         opened.is_some_and(|opened| opened.elapsed() < TOO_SOON_TO_HAVE_READ)
@@ -278,11 +322,15 @@ pub struct Also {
     pub on: Rc<Cell<bool>>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Other {
     Nothing,
     Cancel,
     Keep,
+    Does {
+        name: &'static str,
+        run: Then,
+    },
     Page {
         name: &'static str,
         url: &'static str,
@@ -645,6 +693,7 @@ impl Shell {
             title: title.into(),
             text: text.into(),
             permissions: vec![],
+            skill: None,
             commands,
             scroll: ScrollHandle::new(),
             field: None,
@@ -776,6 +825,7 @@ impl Shell {
             title: title.into(),
             text: String::new(),
             permissions: vec![],
+            skill: None,
             commands: vec![],
             scroll: ScrollHandle::new(),
             field: Some(field),
@@ -922,7 +972,10 @@ impl Shell {
             .field
             .as_ref()
             .map(|field| field.read(cx).value().trim().to_owned());
-        if dialog.waits || dialog.just_opened() || typed.as_ref().is_some_and(String::is_empty) {
+        if !dialog.is_ready()
+            || dialog.just_opened()
+            || typed.as_ref().is_some_and(String::is_empty)
+        {
             return;
         }
         let Some(Over::Dialog(mut dialog)) = self.over.take() else {
@@ -1374,6 +1427,8 @@ impl Shell {
             Some(icon.text_color(look.quiet).into_any_element())
         } else if line.theme.is_some() {
             Some(Empty.into_any_element())
+        } else if let Some(tail) = line.tail {
+            Some(tail.draw(cx))
         } else {
             line.key.map(|key| {
                 let hint = div().text_size(px(12.)).text_color(look.beside(chosen));
@@ -1390,6 +1445,9 @@ impl Shell {
         };
         ui::item(id, chosen, cx)
             .named(line.title.clone())
+            .when_some(line.tail.and_then(Tail::says), |row, says| {
+                row.aria_description(says)
+            })
             .relative()
             .flex_none()
             .when(opens, |row| {
@@ -1489,9 +1547,10 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let look = look(cx);
-        let (width, around) = match dialog.permissions.is_empty() {
-            true => (px(400.), px(400.)),
-            false => (px(480.), px(364.)),
+        let (width, around) = match (&dialog.skill, dialog.permissions.is_empty()) {
+            (Some(_), _) => (px(560.), px(380.)),
+            (None, true) => (px(400.), px(400.)),
+            (None, false) => (px(480.), px(364.)),
         };
         let details_height = (window.viewport_size().height - around).clamp(px(140.), px(460.));
         let box_ = ui::popup(cx)
@@ -1543,6 +1602,10 @@ impl Shell {
                     ))
                 },
             )
+            .children(dialog.skill.as_ref().map(|skill| {
+                let all = skill.render(cx);
+                scrolling("skill", all, &dialog.scroll, details_height, px(14.))
+            }))
             .when_some(dialog.field.as_ref(), |popup, field| {
                 let input = ui::input(field).disabled(dialog.waits);
                 popup.child(names::field(dialog.title.clone(), input).py(px(4.)))
@@ -1583,8 +1646,16 @@ impl Shell {
                     .justify_end()
                     .gap(px(8.))
                     .pt(px(8.))
-                    .children(match dialog.other {
+                    .children(match dialog.other.clone() {
                         Other::Nothing => None,
+                        Other::Does { name, run } => {
+                            Some(ui::button("other", name, Weight::Plain, cx).on_click(
+                                cx.listener(move |shell, _, window, cx| {
+                                    shell.dismiss(window, cx);
+                                    run(shell, window, cx);
+                                }),
+                            ))
+                        }
                         Other::Cancel => {
                             let leave = if dialog.waits { "Close" } else { "Cancel" };
                             Some(ui::button("cancel", leave, Weight::Plain, cx).on_click(
@@ -1607,8 +1678,8 @@ impl Shell {
                     })
                     .child(
                         ui::button("agree", dialog.button.clone(), Weight::Main, cx)
-                            .when(dialog.waits, |button| button.opacity(0.5))
-                            .children(names::off(dialog.waits))
+                            .when(!dialog.is_ready(), |button| button.opacity(0.5))
+                            .children(names::off(!dialog.is_ready()))
                             .children(ui::working(dialog.waits, Weight::Main, cx))
                             .on_click(cx.listener(|shell, _, window, cx| shell.agree(window, cx))),
                     ),
