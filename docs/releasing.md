@@ -213,6 +213,16 @@ Assuming you have `AuthKey_<key ID>.p8`, its key ID and issuer ID:
    - Install Xcode, `brew install xcodegen`, and `rustup target add aarch64-apple-ios`.
    - With the `.p8` key, Xcode makes the certificate it needs in the team that has the app.
    - Run `./dev ios testflight`.
+   - **Inviting external TestFlight testers** (uses the same `.p8` key from `~/meh_secrets.env` / `git config`):
+
+     ```sh
+     ./dev ios invite person@example.com [another@example.com ...]
+     ./dev ios invite --list
+     ```
+
+     Testers are added to the **`Beta`** external group (`--group <name>` picks another). You can also add testers in
+     **App Store Connect > meh.tools > TestFlight > Beta > +**. For Apple Beta App Review, demo mode works without a
+     gateway by tapping **Paste a link instead** on the pairing screen and entering `meh://demo`.
 
 4. **For signed and notarized macOS builds (`./dev package mac --sign`):**
    - The `.p8` key handles notarization, but `codesign` still needs a **Developer ID Application** certificate and its

@@ -26,6 +26,7 @@ usage() {
 ./dev ios device                 build it for the iPhone connected to this Mac, install it and open it
 ./dev ios testflight             build the iPhone app for the App Store, signed by Xcode's account, and upload
                                  it to TestFlight. Its build number is the count of commits
+./dev ios invite <email ...>     add one or more testers to the external TestFlight group (default: Beta; --list shows who's in it)
 ./dev ios uitest [Test ...]      run the XCUITests, which swipe, turn the iPad, fold the Duo and run Apple's
                                  accessibility audit, against a fresh throwaway gateway. Pass one or more classes
                                  or methods, such as LayoutTests or ThreadTests/testAThreadIsRenamedPinnedAndArchived
@@ -449,6 +450,13 @@ PLIST
 npx sentry@4.8.0 auth login, then run:
 SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh $release/Meh.xcarchive/dSYMs"
     fi
+    ;;
+  invite)
+    key_dir=$(mktemp -d)
+    trap 'rm -rf "$key_dir"' EXIT
+    apple_key "$key_dir"
+    [ -n "${key_id:-}" ] || fail "set up the App Store Connect .p8 key first (docs/releasing.md)"
+    APPLE_KEY_ID="$key_id" APPLE_ISSUER="$issuer" APPLE_KEY_PATH="$key" node scripts/ios-invite.mjs "$@"
     ;;
   uitest)
     if [ "${1:-}" = --on ]; then
