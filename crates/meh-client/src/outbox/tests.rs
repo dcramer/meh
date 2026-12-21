@@ -130,7 +130,7 @@ impl Trial {
     }
 
     fn next(&mut self, now_ms: u64) -> Vec<Errand> {
-        self.outbox.next(&self.bench.index, now_ms)
+        self.outbox.next(&self.bench.index, now_ms, |_, _| false)
     }
 
     fn only(&mut self, now_ms: u64) -> Errand {

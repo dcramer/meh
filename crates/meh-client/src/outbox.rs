@@ -616,7 +616,22 @@ impl Outbox {
         all.map(Unsent::thread).collect()
     }
 
-    pub fn next(&mut self, index: &Index, now_ms: u64) -> Vec<Errand> {
+    pub fn is_to_send(&self, thread: ThreadId, before_ms: u64) -> bool {
+        self.all.iter().any(|unsent| {
+            unsent.thread() == thread
+                && unsent.at_ms <= before_ms
+                && unsent.is_waiting()
+                && !unsent.is_held()
+                && !unsent.is_taken_away()
+        })
+    }
+
+    pub fn next(
+        &mut self,
+        index: &Index,
+        now_ms: u64,
+        is_held_up: impl Fn(ThreadId, u64) -> bool,
+    ) -> Vec<Errand> {
         self.all.retain(|unsent| {
             let arrived = unsent.now.arrived_ms;
             arrived.is_none_or(|at| now_ms.saturating_sub(at) < SHOWN_ONCE_ARRIVED_MS)
@@ -651,7 +666,8 @@ impl Outbox {
                 unsent.belongs_in(index) && unsent.is_reachable(index) && will_be_answered
             };
             let is_free = !unsent.now.is_going && unsent.now.next_ms <= now_ms;
-            if !(is_its_turn && is_free && can_go) {
+            let is_held_up = is_held_up(unsent.thread(), unsent.at_ms);
+            if !(is_its_turn && is_free && can_go) || is_held_up {
                 continue;
             }
             unsent.now.had_gone_before = unsent.may_be_there;

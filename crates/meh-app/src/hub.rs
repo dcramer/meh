@@ -4,9 +4,9 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    answers::{self, Answer, Answers},
+    answers::Answer,
     asks::{self, About, Ask},
-    board::{Board, Happened, Notice, Problem},
+    board::{Board, Happened, Notice, Problem, Stores},
     cache::{Cache, Shelf, pack, unpack},
     changes::Change,
     compose,
@@ -18,7 +18,6 @@ use meh_client::{
     look::Theme,
     mock::{Mock, Pacing, Scenario},
     notifications,
-    outbox::{self, Outbox},
     reach::Reach,
     settings::Wanted,
     to_thread::ToThread,
@@ -176,9 +175,7 @@ impl Hub {
         let cache = Cache::open(&folder.0.join("cache"), VERSION)?;
         let updates = AppUpdates::new(Updater::new(&folder));
         let speech = cx.new(|cx| Speech::new(&folder, network.handle(), cx));
-        let waiting = Outbox::open(outbox::folder(&folder.0));
-        let going = Answers::open(answers::file(&folder.0), meh_client::now_ms());
-        let (board, mut happened) = Board::new(waiting, going);
+        let (board, mut happened) = Board::new(Stores::open(&folder.0));
         let hub = cx.new(|_| Self {
             folder,
             mock: None,
@@ -263,7 +260,7 @@ impl Hub {
         let cache = Cache::memory();
         let updates = AppUpdates::new(None);
         let speech = cx.new(|cx| Speech::new(&folder, network.handle(), cx));
-        let (board, mut happened) = Board::new(Outbox::memory(), Answers::memory());
+        let (board, mut happened) = Board::new(Stores::memory());
         let link = mock.link(network.handle());
         let mut following = link.follow();
         let hub = cx.new(|_| Self {
@@ -366,7 +363,7 @@ impl Hub {
         self.loads = Reports::on_disk(&cache);
         self.kept_index = cache.shelf("index", INDEX_BYTES);
         self.cache = cache;
-        self.board.swap_stores(Outbox::memory(), Answers::memory());
+        self.board.swap_stores(Stores::memory());
         let link = mock.link(self.network.handle());
         let mut following = link.follow();
         self.board.connects(link);
@@ -390,12 +387,6 @@ impl Hub {
         gateway.zip(self.gone_since).is_some_and(|(id, since)| {
             meh_client::devices::is_restarting(&self.board.index, id, since.elapsed())
         })
-    }
-
-    pub fn cut_off(&self) -> Option<String> {
-        let name = self.gateway_name();
-        (self.status != Status::Online)
-            .then(|| format!("Can't reach {name}. Your answer is still here, so try again later."))
     }
 
     pub fn remember(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Prefs)) {
@@ -734,7 +725,7 @@ impl Hub {
     fn show_kept_index(&mut self) {
         let kept = self.kept_index.get("index");
         if let Some(kept) = kept.and_then(|kept| unpack(&kept)) {
-            self.board.index.beneath(|index| *index = kept);
+            self.board.knew(kept);
             self.limit_copies();
         }
     }
@@ -762,6 +753,7 @@ impl Hub {
 
     pub fn finish_keeping(&mut self) {
         self.keep_index();
+        self.board.finish_keeping();
         self.cache.flush();
     }
 

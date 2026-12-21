@@ -1,8 +1,4 @@
-use crate::{
-    link::{Asked, Link},
-    settings::Wanted,
-    to_thread::ToThread,
-};
+use crate::{queue::Lane, settings::Wanted, to_thread::ToThread};
 use meh_link::{
     api::{
         Index, Listed, States, SuggestionAct, There, family,
@@ -18,12 +14,15 @@ use meh_proto::{
     id::{DeviceId, ThreadId},
     thread::Summary,
 };
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    mem::discriminant,
     ops::Deref,
 };
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Change {
     Thread(ToThread),
     Settings(Wanted),
@@ -33,25 +32,64 @@ pub enum Change {
 }
 
 impl Change {
-    pub fn is_safe_twice(&self) -> bool {
+    pub fn lane(&self) -> Lane {
         match self {
-            Self::Thread(told) => {
-                use ToThread::{AnswerQuestion, BeginEdit, StopThread};
-                !matches!(told, StopThread(_) | AnswerQuestion(_) | BeginEdit(_))
-            }
-            Self::ReadNotifications(_) | Self::ClearNotifications(_) => true,
-            Self::SeeNotifications(_) | Self::Settings(_) => false,
+            Self::Thread(told) => Lane::Thread(told.thread()),
+            Self::Settings(_) => Lane::Settings,
+            Self::SeeNotifications(_)
+            | Self::ReadNotifications(_)
+            | Self::ClearNotifications(_) => Lane::Notifications,
         }
     }
 
-    #[expect(clippy::disallowed_methods, reason = "it's shown already")]
-    pub fn sends_again(self, link: &Link) -> Option<Asked<()>> {
+    pub fn waits(&self) -> bool {
         match self {
-            its if !its.is_safe_twice() => None,
-            Self::Thread(told) => Some(told.send(link)),
-            Self::ReadNotifications(asked) => Some(link.set(asked)),
-            Self::ClearNotifications(asked) => Some(link.set(asked)),
-            Self::SeeNotifications(_) | Self::Settings(_) => None,
+            Self::Thread(told) => told.waits(),
+            Self::Settings(_) | Self::ReadNotifications(_) | Self::ClearNotifications(_) => true,
+            Self::SeeNotifications(_) => false,
+        }
+    }
+
+    pub fn is_safe_twice(&self) -> bool {
+        use ToThread::{AnswerQuestion, BeginEdit, StopThread};
+        match self {
+            Self::Thread(told) => !matches!(told, StopThread(_) | AnswerQuestion(_) | BeginEdit(_)),
+            Self::SeeNotifications(_) => false,
+            _ => true,
+        }
+    }
+
+    pub fn is_quiet(&self) -> bool {
+        matches!(
+            self,
+            Self::Thread(ToThread::ReadThread(_)) | Self::SeeNotifications(_)
+        )
+    }
+
+    pub fn puts_away(&self) -> bool {
+        use ToThread::{ArchiveAndDrop, ArchiveThread, DeleteThread};
+        matches!(
+            self,
+            Self::Thread(ArchiveThread(_) | ArchiveAndDrop(_) | DeleteThread(_))
+        )
+    }
+
+    pub fn decides_about_messages(&self) -> bool {
+        use ToThread::{ChooseModel, RestoreThread};
+        self.puts_away() || matches!(self, Self::Thread(ChooseModel(_) | RestoreThread(_)))
+    }
+
+    pub fn is_like(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Thread(one), Self::Thread(other)) => discriminant(one) == discriminant(other),
+            _ => false,
+        }
+    }
+
+    pub fn whatever_it_was(self) -> Self {
+        match self {
+            Self::Thread(told) => Self::Thread(told.whatever_it_was()),
+            other => other,
         }
     }
 }
@@ -138,10 +176,6 @@ impl Shown {
         self.waiting
             .retain(|waiting| real.lay(index, &waiting.change, waiting.at_ms));
         learned
-    }
-
-    pub fn still_waits(&self, number: u64) -> bool {
-        self.waiting.iter().any(|waiting| waiting.number == number)
     }
 
     pub fn forget(&mut self, number: u64) -> bool {
@@ -676,7 +710,14 @@ mod tests {
         let mut app = App::new(bench);
         assert_eq!(app.tell(pin(thread, false)), None);
         assert_eq!(app.tell(RestoreThread { thread }), None);
-        assert_eq!(app.tell(ChooseModel { thread, choice }), None);
+        assert_eq!(
+            app.tell(ChooseModel {
+                thread,
+                choice,
+                was: None
+            }),
+            None
+        );
         assert_eq!(app.tell(StopThread { thread }), None);
         assert_eq!(app.tell(pin(ThreadId::made_at(99), true)), None);
     }
@@ -806,7 +847,12 @@ mod tests {
         let thread = bench.thread("a", |_| {});
         let mut app = App::new(bench);
         let title = " Fix the race ".to_owned();
-        app.tell(RenameThread { thread, title }).unwrap();
+        app.tell(RenameThread {
+            thread,
+            title,
+            was: None,
+        })
+        .unwrap();
         assert_eq!(app.sees(thread).title, "Fix the race");
         let choice = ModelChoice {
             model: "another".into(),
@@ -815,6 +861,7 @@ mod tests {
         let chosen = ChooseModel {
             thread,
             choice: choice.clone(),
+            was: None,
         };
         let number = app.tell(chosen).unwrap();
         assert_eq!(app.sees(thread).choice, choice);

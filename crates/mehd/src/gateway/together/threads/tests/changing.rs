@@ -21,13 +21,21 @@ impl Home {
 
     fn renames(&self, title: &str) -> impl Future<Output = Result<()>> + Send + use<> {
         let (thread, title) = (self.start.id, title.into());
-        let asked = RenameThread { thread, title };
+        let asked = RenameThread {
+            thread,
+            title,
+            was: None,
+        };
         rename_thread(self.gateway.clone(), self.someone(), asked)
     }
 
     fn chooses(&self, its: &str) -> impl Future<Output = Result<()>> + Send + use<> {
         let (thread, choice) = (self.start.id, model(its));
-        let asked = ChooseModel { thread, choice };
+        let asked = ChooseModel {
+            thread,
+            choice,
+            was: None,
+        };
         choose_model(self.gateway.clone(), self.someone(), asked)
     }
 
@@ -170,4 +178,39 @@ async fn a_thread_cant_be_called_nothing() {
     home.is_off();
     home.renames("  ").await.unwrap_err();
     assert_eq!(home.still_owed(), 0);
+}
+
+#[tokio::test]
+async fn a_change_that_waited_doesnt_undo_a_newer_one() {
+    let home = Home::new();
+    home.lists_as(Some(1));
+    home.lists();
+    home.is_off();
+    at_once(home.renames("Theirs")).unwrap();
+    at_once(home.chooses("theirs")).unwrap();
+    let renames = |was: &str, title: &str| {
+        let asked = RenameThread {
+            thread: home.start.id,
+            title: title.into(),
+            was: Some(was.into()),
+        };
+        at_once(rename_thread(home.gateway.clone(), home.someone(), asked))
+    };
+    let chooses = |was: &str, its: &str| {
+        let asked = ChooseModel {
+            thread: home.start.id,
+            choice: model(its),
+            was: Some(model(was)),
+        };
+        at_once(choose_model(home.gateway.clone(), home.someone(), asked))
+    };
+    let why = renames("Before", "Mine").unwrap_err().to_string();
+    assert_eq!(why, "it was renamed since");
+    let why = chooses("before", "mine").unwrap_err().to_string();
+    assert_eq!(why, "it was given another model since");
+    renames("Before", "Theirs").expect("it has that name already");
+    renames("Theirs", "Mine").expect("nobody else changed it");
+    chooses("theirs", "mine").expect("nobody else changed it");
+    let its = home.listed().summary;
+    assert_eq!((&*its.title, its.choice), ("Mine", model("mine")));
 }

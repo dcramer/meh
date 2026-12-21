@@ -4,11 +4,12 @@ mod atlas;
 use atlas::{ASKS, Atlas, TAKES_LONG};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_client::{
-    answers::{self, Answers},
-    board::{self, Board, Changed, Happened},
+    answers,
+    board::{self, Board, Changed, Happened, Stores},
     link::{Following, Link, Told},
     now_ms,
     outbox::{self, Before, Gone, NotSent, Notice, Outbox, Outcome, To, is_starting},
+    queue,
     said::Said,
     to_thread::ToThread,
 };
@@ -19,7 +20,7 @@ use meh_link::{
         settings::{Change, Named},
         threads::{
             AnswerQuestion, ArchiveThread, DeleteThread, GetBlob, PinThread, RemoveMessage,
-            RestoreThread, SendMessage,
+            RenameThread, RestoreThread, SendMessage,
         },
     },
     client::Paired,
@@ -121,7 +122,7 @@ impl<'a> App<'a> {
                 self.outbox
                     .tidy(&self.index, &BTreeSet::new(), gateway, now),
             );
-            for errand in self.outbox.next(&self.index, now) {
+            for errand in self.outbox.next(&self.index, now, |_, _| false) {
                 let (id, link) = (errand.id, self.link.clone());
                 let going = async move { (id, errand.run(link).await) };
                 self.going.spawn_on(going, self.atlas.handle());
@@ -643,12 +644,11 @@ struct Driven<'a> {
 
 impl<'a> Driven<'a> {
     fn open(atlas: &'a Atlas, link: Link, home: &Path) -> Self {
-        Self::open_with(atlas, link, home, Outbox::open(outbox::folder(home)))
+        Self::open_with(atlas, link, Stores::open(home))
     }
 
-    fn open_with(atlas: &'a Atlas, link: Link, home: &Path, outbox: Outbox) -> Self {
-        let answers = Answers::open(answers::file(home), now_ms());
-        let (mut board, happened) = Board::new(outbox, answers);
+    fn open_with(atlas: &'a Atlas, link: Link, stores: Stores) -> Self {
+        let (mut board, happened) = Board::new(stores);
         let news = link.follow();
         board.connects(link);
         Self {
@@ -659,6 +659,19 @@ impl<'a> Driven<'a> {
             is_online: false,
             said: vec![],
         }
+    }
+
+    fn quits_and_opens(self, home: &Path) -> Self {
+        let paired = self.board.link.as_ref().unwrap().paired().clone();
+        let atlas = self.atlas;
+        drop(self);
+        let key = DeviceKey::load_or_create(&home.join("app.key")).unwrap();
+        Self::open(atlas, atlas.link_to(paired, key), home)
+    }
+
+    fn is_cut_off(&mut self) {
+        self.atlas.cut_off();
+        self.until("it's offline", |it| !it.is_online);
     }
 
     #[track_caller]
@@ -709,9 +722,7 @@ fn an_answer_whose_reply_was_lost_is_found_in_its_thread() {
         driven.until("it arrives", |_| atlas.answers(thread) == ["Yes"]);
         assert!(answers::file(&home).exists(), "its words are kept");
         if quits {
-            let paired = driven.board.link.as_ref().unwrap().paired().clone();
-            let key = DeviceKey::load_or_create(&home.join("app.key")).unwrap();
-            driven = Driven::open(&atlas, atlas.link_to(paired, key), &home);
+            driven = driven.quits_and_opens(&home);
         }
         atlas.is_back();
         driven.until("it's found", |it| !it.said.is_empty());
@@ -721,6 +732,25 @@ fn an_answer_whose_reply_was_lost_is_found_in_its_thread() {
         assert_eq!((answer.question, answer.is_back), (question, false));
         assert!(!answers::file(&home).exists());
         assert_eq!(atlas.answers(thread), ["Yes"]);
+    }
+}
+
+#[test]
+fn an_answer_given_offline_arrives_once_after_a_quit() {
+    for typed in [Some("Yes".to_owned()), None] {
+        let atlas = Atlas::new();
+        let (mut driven, home, thread, question) = asked(&atlas);
+        driven.is_cut_off();
+        assert!(driven.board.answer(yes(thread, question), typed));
+        let mut driven = driven.quits_and_opens(&home);
+        assert!(driven.board.answering(thread).unwrap().waits.is_some());
+        assert_eq!(atlas.answers(thread), [""; 0]);
+        atlas.is_back();
+        driven.until("it arrives", |it| !it.said.is_empty());
+        let said = &driven.said[..];
+        assert!(matches!(said, [board::Notice::Answered(_)]), "{said:?}");
+        assert_eq!(atlas.answers(thread), ["Yes"]);
+        assert!(!answers::file(&home).exists());
     }
 }
 
@@ -822,7 +852,11 @@ fn what_another_outbox_left_is_taken_over_and_never_sent_twice() {
         };
         outbox.take_over(before).unwrap();
     }
-    let mut driven = Driven::open_with(&atlas, link, &home, outbox);
+    let stores = Stores {
+        outbox,
+        ..Stores::open(&home)
+    };
+    let mut driven = Driven::open_with(&atlas, link, stores);
     driven.until("only one is left", |it| {
         let rows = it.board.unsent(thread);
         rows.len() == 1 && rows[0].not_sent.is_some()
@@ -1030,11 +1064,13 @@ fn a_change_to_a_thread_whose_reply_was_lost_stays_and_nobody_says_it_failed() {
         pinned: true,
     });
     driven.board.tell(archive(thread));
-    driven.until("they arrive", |_| has_both(&atlas.index()));
+    let is_pinned = |index: &Index| index.threads[&thread].summary.pinned;
+    driven.until("the first arrives", |_| is_pinned(&atlas.index()));
     driven.until("it's offline", |it| !it.is_online);
+    assert!(!has_both(&atlas.index()), "the next one waits its turn");
     assert!(has_both(&driven.board.index), "it still shows them");
     atlas.is_back();
-    driven.until("it's online", |it| it.is_online);
+    driven.until("they arrive", |_| has_both(&atlas.index()));
     atlas.passes(LONG_ENOUGH_TO_SEND_IT_AGAIN);
     driven.until("it goes on", |_| true);
     assert!(has_both(&driven.board.index));
@@ -1053,10 +1089,82 @@ fn changes_whose_requests_were_lost_go_again_in_order() {
     driven.until("it's offline", |it| !it.is_online);
     assert!(is_archived(&driven.board.index) && !is_archived(&atlas.index()));
     atlas.is_back();
-    driven.until("it arrives", |_| is_archived(&atlas.index()));
-    atlas.passes(LONG_ENOUGH_TO_SEND_IT_AGAIN);
-    driven.until("it goes on", |_| true);
+    let is_archive = |kind: &&EventKind| matches!(kind, EventKind::Archived { .. });
+    driven.until("all of it arrives", |_| {
+        atlas.log(thread).iter().filter(is_archive).count() == 2
+    });
     assert!(is_archived(&atlas.index()) && is_archived(&driven.board.index));
+    assert_eq!(driven.said, []);
+}
+
+fn rename(thread: ThreadId, title: &str) -> RenameThread {
+    RenameThread {
+        thread,
+        title: title.into(),
+        was: None,
+    }
+}
+
+#[test]
+fn what_you_changed_offline_arrives_after_a_quit() {
+    let atlas = Atlas::new();
+    let (app, thread) = with_a_thread(&atlas);
+    let App { link, home, .. } = app;
+    let mut driven = Driven::open(&atlas, link, &home);
+    driven.until("it's online", |it| {
+        it.board.index.threads.contains_key(&thread)
+    });
+    let knew = Index::clone(&driven.board.index);
+    driven.is_cut_off();
+    driven.board.tell(rename(thread, "Mine"));
+    driven.board.tell(archive(thread));
+    driven.board.change(named(&atlas, "web"));
+    let mut driven = driven.quits_and_opens(&home);
+    driven.board.knew(knew);
+    let is_changed = |index: &Index| {
+        let summary = &index.threads[&thread].summary;
+        let is_named = its_name(&atlas, index).as_deref() == Some("web");
+        summary.title == "Mine" && summary.archived.is_some() && is_named
+    };
+    assert!(is_changed(&driven.board.index), "it shows before it's back");
+    assert!(!is_changed(&atlas.index()));
+    atlas.is_back();
+    driven.until("it arrives", |_| is_changed(&atlas.index()));
+    driven.until("nothing is left", |it| {
+        it.board.finish_keeping();
+        !queue::file(&home).exists()
+    });
+    assert_eq!(driven.said, []);
+}
+
+#[test]
+fn a_name_that_waited_doesnt_undo_a_newer_one() {
+    let atlas = Atlas::new();
+    let (mut driven, thread) = with_a_thread_at_a_board(&atlas);
+    driven.is_cut_off();
+    driven.board.tell(rename(thread, "Mine"));
+    atlas.hears(rename(thread, "Theirs"));
+    atlas.is_back();
+    let why = why_it_was_undone(&mut driven);
+    assert_eq!(why, "it was renamed since");
+    assert_eq!(atlas.index().threads[&thread].summary.title, "Theirs");
+    let title = |it: &Driven| it.board.index.threads[&thread].summary.title.clone();
+    driven.until("it shows theirs", |it| title(it) == "Theirs");
+}
+
+#[test]
+fn a_thread_is_archived_after_what_you_wrote_in_it() {
+    let atlas = Atlas::new();
+    let (mut driven, thread) = with_a_thread_at_a_board(&atlas);
+    driven.is_cut_off();
+    let content = vec![Block::text("Then the docs")];
+    driven.board.write(thread, content).unwrap();
+    atlas.passes(Duration::from_secs(1));
+    driven.board.tell(archive(thread));
+    atlas.is_back();
+    let is_archived = |index: &Index| index.threads[&thread].summary.archived.is_some();
+    driven.until("it's archived", |_| is_archived(&atlas.index()));
+    assert_eq!(atlas.told(thread).len(), 2);
     assert_eq!(driven.said, []);
 }
 

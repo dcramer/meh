@@ -51,6 +51,7 @@ pub enum AppReply {
 pub struct Answering {
     pub question: QuestionId,
     pub text: String,
+    pub waits: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]

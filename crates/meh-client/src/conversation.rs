@@ -1,5 +1,4 @@
 use crate::{
-    answers::Answer,
     asking::Asking,
     blocks::{self, decode},
     board::{Board, Changed, Ended},
@@ -94,15 +93,6 @@ pub enum Waiting {
     Loading,
     Offline,
     Gone,
-}
-
-impl From<&Answer> for Answering {
-    fn from(answer: &Answer) -> Self {
-        Self {
-            question: answer.question,
-            text: answer.text.clone(),
-        }
-    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -636,7 +626,7 @@ impl<V: View> Conversation<V> {
     }
 
     fn show_answering(&mut self, thread: ThreadId, board: &Board) {
-        let answering = board.answers().on_its_way(thread).map(Answering::from);
+        let answering = board.answering(thread);
         let asks = self.read(|copy| copy.summary.question).flatten();
         let is_still_here = self
             .answering

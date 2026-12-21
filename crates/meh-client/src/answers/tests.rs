@@ -15,7 +15,7 @@ impl Home {
     }
 
     fn open(&self) -> Answers {
-        Answers::open(file(&self.0), NOW)
+        Answers::open(file(&self.0))
     }
 }
 
@@ -46,6 +46,23 @@ fn says(thread: ThreadId, question: QuestionId, text: &str) -> Writing {
     }
 }
 
+fn sends(answers: &mut Answers, now_ms: u64) -> Option<u64> {
+    let mut going = answers.next(gateway(), now_ms);
+    assert!(going.len() < 2, "{going:?}");
+    going.pop().map(|(number, _)| number)
+}
+
+fn goes(answers: &mut Answers, writing: Writing) -> u64 {
+    answers.add(writing, NOW);
+    sends(answers, NOW).expect("it goes")
+}
+
+fn unreachable() -> ClientError {
+    ClientError::Unreachable {
+        address: "atlas".into(),
+    }
+}
+
 fn went(answers: &mut Answers, number: u64, error: ClientError) -> Option<Notice> {
     answers.went(number, Err(error), ToString::to_string, NOW)
 }
@@ -62,33 +79,63 @@ fn looks(answers: &mut Answers, now_ms: u64) -> Vec<Look> {
 }
 
 #[test]
-fn one_that_never_got_there_is_back_at_once() {
+fn one_that_never_got_there_waits_and_goes_again_when_the_gateway_is_back() {
     let home = Home::new();
     let mut answers = home.open();
-    let number = answers.add(says(ThreadId::made_at(1), question(1), "Yes"), NOW);
-    let unreachable = ClientError::Unreachable {
-        address: "atlas".into(),
-    };
-    let notice = went(&mut answers, number, unreachable);
+    let number = goes(&mut answers, says(ThreadId::made_at(1), question(1), "Yes"));
+    assert_eq!(went(&mut answers, number, unreachable()), None);
+    assert!(answers.is_going(question(1)) && file(&home.0).exists());
+    assert_eq!(answers.gives_back(LATER), [], "it can wait");
+    assert_eq!(sends(&mut answers, NOW), None, "it rests");
+    answers.is_back(NOW);
+    assert_eq!(sends(&mut answers, NOW), Some(number));
+}
+
+#[test]
+fn one_for_the_wrong_gateway_is_back_at_once() {
+    let home = Home::new();
+    let mut answers = home.open();
+    let number = goes(&mut answers, says(ThreadId::made_at(1), question(1), "Yes"));
+    let address = "atlas".into();
+    let notice = went(&mut answers, number, ClientError::WrongGateway { address });
     let Some(Notice::Back(answer, Why::Failed { is_certain, .. })) = notice else {
         panic!("{notice:?}");
     };
     assert_eq!((answer.typed.as_deref(), is_certain), (Some("Yes"), true));
-    assert!(!answers.is_going(question(1)) && !answers.waits(true));
+    assert!(!answers.is_going(question(1)) && !answers.is_waiting());
     assert!(!file(&home.0).exists());
 }
 
 #[test]
+fn one_that_was_lost_on_the_way_goes_again_while_its_still_asked() {
+    let home = Home::new();
+    let mut answers = home.open();
+    let number = goes(&mut answers, says(ThreadId::made_at(1), question(1), "Yes"));
+    went(&mut answers, number, ClientError::Lost);
+    assert_eq!(sends(&mut answers, NOW), None, "it looks first");
+    assert_eq!(looks(&mut answers, NOW).len(), 1);
+    assert_eq!(answers.looked(number, Ok(Found::Nothing), NOW), None);
+    let later = NOW + TRIES_AFTER_MS[0];
+    assert_eq!(sends(&mut answers, later), Some(number));
+    assert_eq!(went(&mut answers, number, refused()), None);
+    looks(&mut answers, later);
+    let notice = answers.looked(number, Ok(Found::Its), later);
+    assert!(matches!(notice, Some(Notice::Arrived(_))), "{notice:?}");
+}
+
+#[test]
 fn one_nobody_heard_back_about_is_looked_for_before_its_words_are_back() {
-    for (found, arrived) in [
-        (Found::Its, true),
-        (Found::Nothing, false),
-        (Found::Another, false),
+    for (found, error, arrived) in [
+        (Found::Its, ClientError::Lost, true),
+        (Found::Its, refused(), true),
+        (Found::Nothing, refused(), false),
+        (Found::Another, refused(), false),
+        (Found::Another, ClientError::Lost, false),
     ] {
-        for error in [ClientError::Lost, refused()] {
+        {
             let home = Home::new();
             let mut answers = home.open();
-            let number = answers.add(says(ThreadId::made_at(1), question(1), "Yes"), NOW);
+            let number = goes(&mut answers, says(ThreadId::made_at(1), question(1), "Yes"));
             assert_eq!(went(&mut answers, number, error), None);
             assert!(answers.is_going(question(1)), "it isn't known yet");
             assert_eq!(looks(&mut answers, NOW).len(), 1);
@@ -104,7 +151,7 @@ fn one_nobody_heard_back_about_is_looked_for_before_its_words_are_back() {
 fn words_are_back_after_a_while_and_leave_once_it_shows_that_they_arrived() {
     let home = Home::new();
     let mut answers = home.open();
-    let number = answers.add(says(ThreadId::made_at(1), question(1), "Yes"), NOW);
+    let number = goes(&mut answers, says(ThreadId::made_at(1), question(1), "Yes"));
     went(&mut answers, number, ClientError::Lost);
     assert_eq!(answers.gives_back(LATER - 1), []);
     let back = answers.gives_back(LATER);
@@ -113,7 +160,7 @@ fn words_are_back_after_a_while_and_leave_once_it_shows_that_they_arrived() {
     };
     assert!(!is_certain);
     assert_eq!(answers.gives_back(LATER), [], "it's said once");
-    assert!(!answers.is_going(question(1)) && answers.waits(true) && !answers.waits(false));
+    assert!(!answers.is_going(question(1)) && answers.is_waiting());
 
     let mut answers = home.open();
     assert_eq!(
@@ -139,16 +186,14 @@ fn one_that_arrives_after_its_words_were_back_takes_them_along() {
         let mut bench = Bench::new();
         let asks = |summary: &mut meh_proto::thread::Summary| summary.question = Some(question(1));
         let thread = bench.thread("a", asks);
-        let number = answers.add(says(thread, question(1), "Yes"), NOW);
+        let number = goes(&mut answers, says(thread, question(1), "Yes"));
         went(&mut answers, number, ClientError::Lost);
         answers.tidy(&bench.index, &BTreeSet::new(), gateway(), NOW);
         assert_eq!(looks(&mut answers, NOW).len(), 1);
-        let notice = answers.looked(number, Ok(Found::Nothing), NOW);
-        let Some(Notice::Back(_, Why::Failed { is_certain, .. })) = notice else {
-            panic!("{notice:?}");
-        };
-        assert!(!is_certain, "its worker may still be busy");
-        assert_eq!(looks(&mut answers, NOW + TRIES_AFTER_MS[0]).len(), 1);
+        let lost = Err(ClientError::Lost);
+        assert_eq!(answers.looked(number, lost, NOW), None);
+        assert_eq!(answers.gives_back(LATER).len(), 1);
+        assert_eq!(looks(&mut answers, LATER).len(), 1);
 
         let listed = bench.index.threads.get_mut(&thread).unwrap();
         listed.summary.question = None;
@@ -157,7 +202,7 @@ fn one_that_arrives_after_its_words_were_back_takes_them_along() {
         assert_eq!(looks(&mut answers, NOW).len(), 1, "that began before");
         let notice = answers.looked(number, Ok(found), NOW);
         assert_eq!(matches!(notice, Some(Notice::Arrived(_))), was_taken);
-        assert!(!answers.waits(true));
+        assert!(!answers.is_waiting());
         assert!(!file(&home.0).exists());
     }
 }
@@ -166,7 +211,7 @@ fn one_that_arrives_after_its_words_were_back_takes_them_along() {
 fn it_looks_less_and_less_often_until_the_gateway_is_back() {
     let home = Home::new();
     let mut answers = home.open();
-    let number = answers.add(says(ThreadId::made_at(1), question(1), "Yes"), NOW);
+    let number = goes(&mut answers, says(ThreadId::made_at(1), question(1), "Yes"));
     went(&mut answers, number, ClientError::Lost);
     let mut now = NOW;
     for wait in TRIES_AFTER_MS {
@@ -177,7 +222,7 @@ fn it_looks_less_and_less_often_until_the_gateway_is_back() {
     }
     looks(&mut answers, now);
     answers.looked(number, Err(ClientError::Lost), now);
-    answers.is_back();
+    answers.is_back(now);
     assert_eq!(looks(&mut answers, now).len(), 1);
 }
 
@@ -186,20 +231,23 @@ fn an_answer_outlives_the_app_with_its_words() {
     let home = Home::new();
     let mut answers = home.open();
     let thread = ThreadId::made_at(1);
-    answers.add(says(thread, question(1), "Yes"), NOW);
+    goes(&mut answers, says(thread, question(1), "Yes"));
     let tapped = Writing {
         typed: None,
         ..says(thread, question(2), "No")
     };
-    answers.add(tapped, NOW);
+    goes(&mut answers, tapped);
     let mut answers = home.open();
-    assert!(answers.is_going(question(1)));
-    assert!(
-        !answers.is_going(question(2)),
-        "a choice has no words to lose"
+    assert!(answers.is_going(question(1)) && answers.is_going(question(2)));
+    assert_eq!(
+        answers.gives_back(LATER),
+        [],
+        "it may never have been online"
     );
+    answers.is_back(NOW);
     let back = answers.gives_back(LATER);
-    assert!(matches!(&back[..], [Notice::Back(_, Why::Closed)]));
+    let closed = |notice: &Notice| matches!(notice, Notice::Back(_, Why::Closed));
+    assert!(back.len() == 2 && back.iter().all(closed), "{back:?}");
 }
 
 #[test]
@@ -207,8 +255,8 @@ fn what_becomes_of_one_answer_leaves_the_next_alone() {
     let home = Home::new();
     let mut answers = home.open();
     let thread = ThreadId::made_at(1);
-    let first = answers.add(says(thread, question(1), "Yes"), NOW);
-    let second = answers.add(says(thread, question(2), "No"), NOW);
+    let first = goes(&mut answers, says(thread, question(1), "Yes"));
+    let second = goes(&mut answers, says(thread, question(2), "No"));
     let notice = answers.went(first, Ok(()), ToString::to_string, NOW);
     assert!(matches!(notice, Some(Notice::Arrived(it)) if it.question == question(1)));
     assert!(answers.is_going(question(2)));
@@ -216,10 +264,8 @@ fn what_becomes_of_one_answer_leaves_the_next_alone() {
         home.open().is_going(question(2)),
         "its words are still kept"
     );
-    let error = ClientError::Unreachable {
-        address: "atlas".into(),
-    };
-    let notice = went(&mut answers, second, error);
+    let address = "atlas".into();
+    let notice = went(&mut answers, second, ClientError::WrongGateway { address });
     assert!(matches!(notice, Some(Notice::Back(it, _)) if it.text == "No"));
 }
 
@@ -230,7 +276,7 @@ fn one_that_arrived_is_on_its_way_until_the_list_says_so() {
     let mut bench = Bench::new();
     let asks = |summary: &mut meh_proto::thread::Summary| summary.question = Some(question(1));
     let thread = bench.thread("a", asks);
-    let number = answers.add(says(thread, question(1), "Yes"), NOW);
+    let number = goes(&mut answers, says(thread, question(1), "Yes"));
     answers.went(number, Ok(()), ToString::to_string, NOW);
     assert!(!file(&home.0).exists());
     answers.tidy(&bench.index, &BTreeSet::new(), gateway(), NOW);
@@ -247,7 +293,7 @@ fn an_answer_moves_with_its_thread_and_goes_when_thats_deleted() {
     let mut answers = home.open();
     let mut bench = Bench::new();
     let thread = bench.thread("a", |_| {});
-    let number = answers.add(says(thread, question(1), "Yes"), NOW);
+    let number = goes(&mut answers, says(thread, question(1), "Yes"));
     went(&mut answers, number, ClientError::Lost);
     let other = DeviceId::made_at(9);
     assert_eq!(answers.looks(other, own(), NOW).len(), 0);

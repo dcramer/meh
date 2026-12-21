@@ -786,7 +786,7 @@ mod tests {
         let code = meh_link::api::ErrorCode::UnknownRequest;
         let message = "no such request".into();
         let error = name_an_older_gateway(ClientError::Refused { code, message }, &maximus());
-        assert!(crate::settings::is_an_older_gateways(&error), "{error}");
+        assert!(crate::queue::is_an_older_gateways(&error), "{error}");
     }
 
     #[test]

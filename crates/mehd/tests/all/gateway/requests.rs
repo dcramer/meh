@@ -78,8 +78,20 @@ async fn what_an_app_changes_about_a_thread_and_its_usage_come_back() {
     };
     let (title, pinned) = (title.to_owned(), true);
     let (named, chosen) = (title.clone(), choice.clone());
-    app.ask(RenameThread { thread, title }).await.unwrap();
-    app.ask(ChooseModel { thread, choice }).await.unwrap();
+    app.ask(RenameThread {
+        thread,
+        title,
+        was: None,
+    })
+    .await
+    .unwrap();
+    app.ask(ChooseModel {
+        thread,
+        choice,
+        was: None,
+    })
+    .await
+    .unwrap();
     app.ask(PinThread { thread, pinned }).await.unwrap();
     let is_all = |it: &Summary| it.title == named && it.choice == chosen && it.pinned;
     let summary = async || remote.net.gateway.index().threads[&thread].summary.clone();
@@ -126,7 +138,11 @@ async fn the_gateway_hears_what_a_threads_branch_is_called_now() {
     let title = "Fix the race".to_owned();
     remote
         .app
-        .ask(RenameThread { thread, title })
+        .ask(RenameThread {
+            thread,
+            title,
+            was: None,
+        })
         .await
         .unwrap();
     meh_testing::until(branch, is("-fix-the-race")).await;

@@ -6,10 +6,8 @@ use axum::{
     routing::{get, post, put},
 };
 use meh_client::{
-    answers::Answers,
-    board::{Board, Notice},
+    board::{Board, Notice, Stores},
     link::{Following, Link, Told},
-    outbox::Outbox,
 };
 use meh_link::{
     api::{
@@ -474,8 +472,7 @@ async fn an_older_gateway_is_named_when_a_setting_changes_and_can_still_be_updat
         let gateway = Gateway::open(false).await;
         let link = gateway.link(&[&gateway.address]);
         let folder = meh_testing::Folder::new();
-        let answers = Answers::open(folder.join("answers.json"), 1);
-        let (mut board, mut happened) = Board::new(Outbox::open(folder.join("outbox")), answers);
+        let (mut board, mut happened) = Board::new(Stores::open(&folder));
         board.connects(link.clone());
         let mut index = Index::default();
         let atlas = link.paired().gateway;

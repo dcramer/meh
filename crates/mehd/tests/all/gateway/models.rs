@@ -189,7 +189,16 @@ async fn a_model_a_device_doesnt_have_is_refused_there() {
     assert!(gateway.index().threads.is_empty());
 
     let thread = remote.start("Hello").await;
-    let choose = async |thread, choice| remote.app.ask(ChooseModel { thread, choice }).await;
+    let choose = async |thread, choice| {
+        remote
+            .app
+            .ask(ChooseModel {
+                thread,
+                choice,
+                was: None,
+            })
+            .await
+    };
     let refused = choose(thread, choice).await;
     is_no_model(refused.unwrap_err());
     let has_it = ModelChoice {

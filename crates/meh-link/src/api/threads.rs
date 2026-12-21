@@ -467,6 +467,8 @@ asks_a_thread!(
 pub struct ChooseModel {
     pub thread: ThreadId,
     pub choice: ModelChoice,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<ModelChoice>,
 }
 
 asks_a_thread!(
@@ -478,6 +480,8 @@ asks_a_thread!(
 pub struct RenameThread {
     pub thread: ThreadId,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<String>,
 }
 
 asks_a_thread!(

@@ -610,6 +610,7 @@ fn tells() -> String {
             answer: Some(&Answering {
                 question: id(1),
                 text: "text".into(),
+                waits: Some("text".into()),
             }),
         },
         Tells::Reply { text: "text" },

@@ -40,6 +40,7 @@ pub mod outbox;
 pub mod pleasantries;
 pub mod printed;
 pub mod pull_request;
+pub mod queue;
 pub mod reach;
 pub mod said;
 pub mod search;

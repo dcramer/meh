@@ -27,6 +27,7 @@ pub use self::{
 };
 use crate::{
     edge::Edge,
+    hub::Status,
     large::Large,
     launching::shown_once_drawn,
     look::{Look, look},
@@ -558,7 +559,7 @@ impl Shell {
         let hub = self.hub.read(cx);
         let worker = hub.index.threads.get(&thread).map(|listed| listed.worker);
         let is_online = worker.is_some_and(|id| hub.index.device(id).is_online());
-        let there = hub.cut_off().is_none() && is_online;
+        let there = hub.status == Status::Online && is_online;
         if self.side.there.replace(there) == Some(false) && there {
             return self.side_back(window, cx);
         }

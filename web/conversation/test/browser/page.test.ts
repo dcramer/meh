@@ -38,6 +38,9 @@ test("a number shows what Enter sends, and the answer is your message when the l
   const sending = (answer: object | null) => tab.run(`meh.hear({ tell: "answering", answer: ${JSON.stringify(answer)} })`);
   await sending({ question: "q1", text: "Keep the macros on 0.8 for now" });
   assert.match(await says(), /Sending your answer\./);
+  await sending({ question: "q1", text: "Keep the macros on 0.8 for now", waits: "Waiting for atlas" });
+  assert.match(await says(), /Waiting for atlas\./);
+  assert.doesNotMatch(await says(), /Sending/);
   assert.deepEqual(await chosen(), []);
   await sending(null);
   assert.equal(await tab.run("return document.querySelectorAll('.option:disabled').length"), 0);

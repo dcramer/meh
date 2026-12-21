@@ -3,17 +3,19 @@ mod beside;
 use crate::{
     answers::{self, Answer, Answers, Found, Why, Writing},
     changes::{Change, Shown},
-    link::{Asked, Link, needs_a_newer_mehd},
+    link::{Link, needs_a_newer_mehd},
     now_ms,
     outbox::{self, Errand, Gone, Outbox, Outcome, Row, To, Unsent},
+    queue::{self, By, Queue, Waiting, Went, is_an_older_gateways},
     said::Said,
-    settings::{By, Queue, Waiting, Wanted, Went, is_an_older_gateways},
+    settings::Wanted,
+    tells::Answering,
     to_thread::ToThread,
 };
 use beside::Beside;
 use meh_link::{
     api::{
-        Endpoint, ErrorCode, News, StartThread,
+        ErrorCode, Index, News, StartThread,
         notifications::{ClearNotifications, ReadNotifications, SeeNotifications},
         read_with,
         threads::{AnswerQuestion, GetThread, ReadThread, ThreadsFound},
@@ -26,7 +28,7 @@ use meh_proto::{
     id::{DeviceId, EditId, MessageId, ProjectId, ThreadId},
 };
 use serde::Serialize;
-use std::{collections::BTreeSet, time::Duration};
+use std::{collections::BTreeSet, path::Path, time::Duration};
 use tokio::sync::{
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     oneshot,
@@ -39,17 +41,39 @@ const LOOKS_AT_WHAT_WAITS_EVERY: Duration = Duration::from_secs(1);
 
 pub use beside::Brought;
 
+pub struct Stores {
+    pub outbox: Outbox,
+    pub answers: Answers,
+    pub queue: Queue,
+}
+
+impl Stores {
+    pub fn open(home: &Path) -> Self {
+        Self {
+            outbox: Outbox::open(outbox::folder(home)),
+            answers: Answers::open(answers::file(home)),
+            queue: Queue::open(queue::file(home)),
+        }
+    }
+
+    pub fn memory() -> Self {
+        Self {
+            outbox: Outbox::memory(),
+            answers: Answers::memory(),
+            queue: Queue::memory(),
+        }
+    }
+}
+
 pub struct Board {
     pub index: Shown,
     pub link: Option<Link>,
     outbox: Outbox,
-    settings: Queue,
+    queue: Queue,
     is_online: bool,
     is_looking: bool,
     happens: UnboundedSender<Happened>,
-    times_back: u64,
     unread_again: Vec<u64>,
-    not_known: Vec<NotKnown>,
     answers: Answers,
     has_changed: bool,
     beside: Beside,
@@ -59,8 +83,7 @@ pub struct Board {
 pub struct Happened(What);
 
 enum What {
-    Answered(Answered),
-    SettingWent(u64, Result<(), ClientError>),
+    ChangeWent(u64, Result<(), ClientError>),
     NoNewsOf(u64),
     Went(MessageId, Outcome),
     AnswerWent(u64, Result<(), ClientError>),
@@ -69,21 +92,6 @@ enum What {
     Came(ThreadId, Result<ThreadsFound, ClientError>),
     AsksAgain(ThreadId),
     Notice(Notice),
-}
-
-struct NotKnown {
-    change: Change,
-    failed: String,
-    shown: Option<u64>,
-}
-
-struct Answered {
-    change: Change,
-    failed: String,
-    shown: Option<u64>,
-    times_back: u64,
-    may_go_again: bool,
-    answer: Result<(), ClientError>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -96,14 +104,13 @@ pub enum Ended {
 }
 
 impl Ended {
-    fn of(answer: &Result<(), ClientError>) -> Self {
-        match answer {
-            Ok(()) => Self::Done,
-            Err(ClientError::Refused {
+    fn of(error: &ClientError) -> Self {
+        match error {
+            ClientError::Refused {
                 code: ErrorCode::Taken,
                 ..
-            }) => Self::Taken,
-            Err(_) => Self::Refused,
+            } => Self::Taken,
+            _ => Self::Refused,
         }
     }
 }
@@ -142,19 +149,22 @@ pub enum Changed {
 }
 
 impl Board {
-    pub fn new(outbox: Outbox, answers: Answers) -> (Self, UnboundedReceiver<Happened>) {
+    pub fn new(stores: Stores) -> (Self, UnboundedReceiver<Happened>) {
         let (happens, happened) = unbounded_channel();
+        let Stores {
+            outbox,
+            answers,
+            queue,
+        } = stores;
         let board = Self {
             index: Shown::default(),
             link: None,
             outbox,
-            settings: Queue::default(),
+            queue,
             is_online: false,
             is_looking: false,
             happens,
-            times_back: 0,
             unread_again: vec![],
-            not_known: vec![],
             answers,
             has_changed: false,
             beside: Beside::default(),
@@ -192,24 +202,24 @@ impl Board {
     }
 
     pub fn has_an_older_gateway(&self) -> bool {
-        self.settings.is_for_an_older_gateway()
+        self.queue.is_for_an_older_gateway()
     }
 
     fn wants(&mut self, wanted: Wanted, by: By) {
-        if self.link.is_none() || !self.settings.takes(by) {
+        if self.link.is_none() || !self.queue.takes(by) {
             return;
         }
-        self.has_changed = true;
         let wanted = self.as_someone_saw(wanted);
-        let change = Change::Settings(wanted.clone());
+        self.waits(Change::Settings(wanted), by, None);
+    }
+
+    fn waits(&mut self, change: Change, by: By, hears: Option<oneshot::Sender<Ended>>) {
+        self.has_changed = true;
         let failed = change.didnt_happen(&self.index);
-        let shown = self.index.add(change, now_ms());
-        self.settings.add(Waiting {
-            wanted,
-            by,
-            failed,
-            shown,
-        });
+        let mut waiting = Waiting::new(change.clone(), by, failed, now_ms());
+        waiting.shown = self.index.add(change, waiting.at_ms);
+        waiting.hears = hears;
+        self.queue.add(waiting);
         self.send_what_waits();
     }
 
@@ -222,23 +232,26 @@ impl Board {
         }
     }
 
-    fn send_a_setting(&mut self, link: &Link) {
-        if let Some((number, wanted)) = self.settings.send_next() {
-            let (asked, happens) = (wanted.send(link), self.happens.clone());
+    fn send_changes(&mut self, link: &Link) {
+        let (outbox, answers) = (&self.outbox, &self.answers);
+        let waits =
+            |thread, before_ms| outbox.is_to_send(thread, before_ms) || answers.is_to_send(thread);
+        for (number, change) in self.queue.next(self.is_online, waits) {
+            let (asked, happens) = (queue::send(change, link), self.happens.clone());
             let going = async move {
-                let went = What::SettingWent(number, asked.await);
+                let went = What::ChangeWent(number, asked.await);
                 let _ = happens.send(Happened(went));
             };
             link.spawn(going.in_current_span());
         }
     }
 
-    fn setting_went(&mut self, number: u64, answer: Result<(), ClientError>) -> Vec<Notice> {
-        let went = self.settings.went(number, answer);
-        self.send_what_waits();
-        match went {
+    fn change_went(&mut self, number: u64, answer: Result<(), ClientError>) -> Vec<Notice> {
+        let went = self.queue.went(number, answer);
+        let said = match went {
             Went::Waits => vec![],
-            Went::Saved(waiting) => {
+            Went::Done(mut waiting) => {
+                waiting.is_heard(Ended::Done);
                 if let (Some(shown), Some(link)) = (waiting.shown, &self.link) {
                     let happens = self.happens.clone();
                     link.spawn(async move {
@@ -248,23 +261,46 @@ impl Board {
                 }
                 vec![]
             }
-            Went::Refused(waiting, error) => {
-                self.has_changed = true;
-                if let Some(shown) = waiting.shown {
-                    self.index.forget(shown);
-                }
-                let is_quiet = waiting.by == By::Itself && is_an_older_gateways(&error);
-                let problem = (!is_quiet).then(|| {
-                    Notice::Problem(Problem {
-                        what: waiting.failed,
-                        why: self.why(&error),
-                        again: Some(Change::Settings(waiting.wanted)),
-                    })
-                });
-                let back = std::iter::once(Notice::SettingsAreBack);
-                back.chain(problem).collect()
-            }
+            Went::Refused(waiting, error) => self.was_undone(waiting, &error),
+        };
+        self.send_what_waits();
+        said
+    }
+
+    fn was_undone(&mut self, mut waiting: Waiting, error: &ClientError) -> Vec<Notice> {
+        self.has_changed = true;
+        let ended = Ended::of(error);
+        waiting.is_heard(ended);
+        let Waiting {
+            change,
+            by,
+            failed,
+            shown,
+            ..
+        } = waiting;
+        if let Change::Thread(ToThread::StopThread(asked)) = &change {
+            self.stopping.remove(&asked.thread);
         }
+        if change.is_quiet() {
+            self.unread_again.extend(shown);
+            return vec![];
+        }
+        let was_there = shown.is_some_and(|it| self.index.forget(it));
+        let is_a_setting = matches!(change, Change::Settings(_));
+        let is_told = match &change {
+            Change::Settings(_) => by == By::Someone || !is_an_older_gateways(error),
+            Change::Thread(ToThread::BeginEdit(_)) => ended != Ended::Taken,
+            _ => was_there || shown.is_none(),
+        };
+        let problem = is_told.then(|| {
+            Notice::Problem(Problem {
+                what: failed,
+                why: self.why(error),
+                again: Some(change.whatever_it_was()),
+            })
+        });
+        let back = is_a_setting.then_some(Notice::SettingsAreBack);
+        back.into_iter().chain(problem).collect()
     }
 
     pub fn tell(&mut self, told: impl Into<ToThread>) {
@@ -285,48 +321,42 @@ impl Board {
             }
             told => told,
         };
-        if let Some(link) = self.link.clone() {
-            if matches!(&told, ToThread::StopThread(_)) {
-                let thread = told.thread();
-                self.stopping.insert(thread);
-                self.outbox.stopped(thread);
-            }
-            if self.outbox.put_away(&told, &self.index, now_ms()) {
-                return self.send_what_waits();
-            }
-            let asked = told.clone().send(&link);
-            self.show_early(&link, asked, Change::Thread(told), hears);
+        if self.link.is_none() {
+            return;
         }
+        let thread = told.thread();
+        if matches!(&told, ToThread::StopThread(_)) {
+            self.stopping.insert(thread);
+            self.outbox.stopped(thread);
+        }
+        if self.outbox.put_away(&told, &self.index, now_ms()) {
+            return self.send_what_waits();
+        }
+        let told = match self.index.threads.get(&thread) {
+            Some(listed) => told.seen_in(&listed.summary),
+            None => told,
+        };
+        self.waits(Change::Thread(told), By::Someone, hears);
     }
 
-    #[expect(clippy::disallowed_methods, reason = "this is what shows it")]
     pub fn answer(&mut self, asked: AnswerQuestion, typed: Option<String>) -> bool {
         let (thread, question) = (asked.thread, asked.question);
-        let Some(link) = self
-            .link
-            .clone()
-            .filter(|_| !self.answers.is_going(question))
-        else {
+        let gateway = self.link.as_ref().map(|link| link.paired().gateway);
+        let Some(gateway) = gateway.filter(|_| !self.answers.is_going(question)) else {
             return false;
         };
         let listed = self.index.threads.get(&thread);
         let writing = Writing {
-            gateway: link.paired().gateway,
+            gateway,
             thread,
             question,
             after: listed.map_or(0, |listed| listed.summary.seq),
-            text: asked.answer.clone(),
+            text: asked.answer,
             typed,
         };
-        let number = self.answers.add(writing, now_ms());
-        let asked = link.set(asked);
-        let happens = self.happens.clone();
-        let going = async move {
-            let went = What::AnswerWent(number, asked.await);
-            let _ = happens.send(Happened(went));
-        };
-        link.spawn(going.in_current_span());
+        self.answers.add(writing, now_ms());
         self.has_changed = true;
+        self.send_what_waits();
         true
     }
 
@@ -334,17 +364,26 @@ impl Board {
         &self.answers
     }
 
+    #[expect(clippy::disallowed_methods, reason = "it's shown already")]
     fn settle_answers(&mut self, link: &Link, not_known: &BTreeSet<ThreadId>) {
+        if !self.is_online {
+            return;
+        }
         let now = now_ms();
         for notice in self.answers.gives_back(now) {
             let notice = self.about_an_answer(notice);
             self.notice(notice);
         }
-        if !self.is_online {
-            return;
-        }
         let (own, gateway) = (link.paired().device, link.paired().gateway);
         self.answers.tidy(&self.index, not_known, gateway, now);
+        for (number, asked) in self.answers.next(gateway, now) {
+            let (asked, happens) = (link.set(asked), self.happens.clone());
+            let going = async move {
+                let went = What::AnswerWent(number, asked.await);
+                let _ = happens.send(Happened(went));
+            };
+            link.spawn(going.in_current_span());
+        }
         for look in self.answers.looks(gateway, own, now) {
             let (number, happens) = (look.number, self.happens.clone());
             let looking = look.run(link.clone());
@@ -383,23 +422,22 @@ impl Board {
         Notice::NotAnswered(answer, problem)
     }
 
-    fn ask_early<E: Endpoint + Clone>(&mut self, wanted: E, change: impl FnOnce(E) -> Change) {
-        if let Some(link) = self.link.clone() {
-            let asked = link.ask(wanted.clone());
-            self.show_early(&link, asked, change(wanted), None);
+    fn notifications_change(&mut self, change: Change) {
+        if self.link.is_some() {
+            self.waits(change, By::Someone, None);
         }
     }
 
     pub fn see_notifications(&mut self) {
-        self.ask_early(SeeNotifications {}, Change::SeeNotifications);
+        self.notifications_change(Change::SeeNotifications(SeeNotifications {}));
     }
 
     pub fn read_notifications(&mut self, ids: Vec<String>) {
-        self.ask_early(ReadNotifications { ids }, Change::ReadNotifications);
+        self.notifications_change(Change::ReadNotifications(ReadNotifications { ids }));
     }
 
     pub fn clear_notifications(&mut self, ids: Vec<String>) {
-        self.ask_early(ClearNotifications { ids }, Change::ClearNotifications);
+        self.notifications_change(Change::ClearNotifications(ClearNotifications { ids }));
     }
 
     pub fn read(&mut self, thread: ThreadId) -> bool {
@@ -424,6 +462,11 @@ impl Board {
         }
     }
 
+    pub fn knew(&mut self, index: Index) {
+        self.index.beneath(|known| *known = index);
+        self.queue.shows_again(&mut self.index);
+    }
+
     pub fn connects(&mut self, link: Link) {
         (self.link, self.is_online) = (Some(link), false);
         self.send_what_waits();
@@ -432,13 +475,12 @@ impl Board {
     pub fn hears(&mut self, news: News) {
         self.is_online = true;
         if matches!(news, News::All { .. }) {
-            self.times_back += 1;
             for number in std::mem::take(&mut self.unread_again) {
                 self.index.forget(number);
             }
             self.outbox.is_back();
-            self.settings.is_back();
-            self.answers.is_back();
+            self.queue.is_back();
+            self.answers.is_back(now_ms());
         }
         let now = now_ms();
         match &news {
@@ -458,7 +500,7 @@ impl Board {
         let beside = &mut self.beside;
         self.index.beneath(|index| beside.hears(index, news));
         if is_back {
-            self.sends_again();
+            self.queue.shows_again(&mut self.index);
         }
         self.stopping.retain(|thread| {
             self.index
@@ -487,6 +529,7 @@ impl Board {
 
     fn bring_whats_needed(&mut self) {
         let waits = self.outbox.threads().chain(self.answers.threads());
+        let waits = waits.chain(self.queue.threads());
         let (waits, beside) = (waits.collect(), &mut self.beside);
         self.index.beneath(|index| beside.needs(index, waits));
         let Some(link) = self.link.clone().filter(|_| self.is_online) else {
@@ -511,15 +554,15 @@ impl Board {
             self.outbox.was_refused_by(link.paired().gateway);
             self.answers.was_refused_by(link.paired().gateway);
         }
+        self.queue.forget_all();
         self.send_what_waits();
     }
 
     pub fn starts_over(&mut self) {
         self.index.start_over();
         self.beside.start_over();
-        self.settings.start_over();
+        self.queue.forget_all();
         self.unread_again.clear();
-        self.not_known.clear();
         self.stopping.clear();
     }
 
@@ -534,11 +577,17 @@ impl Board {
         self.answers.forget_all();
     }
 
-    pub fn swap_stores(&mut self, outbox: Outbox, answers: Answers) {
+    pub fn swap_stores(&mut self, stores: Stores) {
         (self.link, self.is_online) = (None, false);
-        self.starts_over();
-        self.outbox = outbox;
-        self.answers = answers;
+        self.index.start_over();
+        self.beside.start_over();
+        self.unread_again.clear();
+        self.stopping.clear();
+        (self.outbox, self.answers, self.queue) = (stores.outbox, stores.answers, stores.queue);
+    }
+
+    pub fn finish_keeping(&self) {
+        self.queue.flush();
     }
 
     pub fn write(&mut self, thread: ThreadId, content: Vec<Block>) -> Option<MessageId> {
@@ -567,6 +616,15 @@ impl Board {
         let gateway = self.gateway_name();
         self.outbox
             .rows(thread, &self.index, &gateway, self.is_online)
+    }
+
+    pub fn answering(&self, thread: ThreadId) -> Option<Answering> {
+        let answer = self.answers.on_its_way(thread)?;
+        Some(Answering {
+            question: answer.question,
+            text: answer.text.clone(),
+            waits: (!self.is_online).then(|| format!("Waiting for {}", self.gateway_name())),
+        })
     }
 
     pub fn not_sent(&self) -> BTreeSet<ThreadId> {
@@ -665,12 +723,14 @@ impl Board {
                 };
                 self.notice(Notice::Problem(Problem::once(what, why)));
             }
-            for errand in self.outbox.next(&self.index, now) {
+            let queue = &self.queue;
+            let holds_up = |thread, at_ms| queue.holds_up(thread, at_ms);
+            for errand in self.outbox.next(&self.index, now, holds_up) {
                 self.send_one(errand, &link);
             }
-            self.send_a_setting(&link);
         }
         if let Some(link) = self.link.clone() {
+            self.send_changes(&link);
             self.settle_answers(&link, &not_known);
             self.look_again_soon(&link);
         }
@@ -691,9 +751,9 @@ impl Board {
     }
 
     fn look_again_soon(&mut self, link: &Link) {
-        let is_waiting = self.outbox.is_waiting() || self.settings.is_waiting();
-        let waits = self.is_online && is_waiting;
-        if self.is_looking || !(waits || self.answers.waits(self.is_online)) {
+        let is_waiting =
+            self.outbox.is_waiting() || self.queue.is_waiting() || self.answers.is_waiting();
+        if self.is_looking || !self.is_online || !is_waiting {
             return;
         }
         self.is_looking = true;
@@ -724,78 +784,14 @@ impl Board {
         notice.into_iter().collect()
     }
 
-    fn show_early<T: Send + 'static>(
-        &mut self,
-        link: &Link,
-        asked: Asked<T>,
-        change: Change,
-        hears: Option<oneshot::Sender<Ended>>,
-    ) {
-        self.has_changed = true;
-        let failed = change.didnt_happen(&self.index);
-        let shown = self.index.add(change.clone(), now_ms());
-        let may_go_again = hears.is_none() && change.is_safe_twice();
-        let (happens, times_back) = (self.happens.clone(), self.times_back);
-        link.spawn(async move {
-            let answer = asked.await.map(drop);
-            if let Some(hears) = hears {
-                let _ = hears.send(Ended::of(&answer));
-            }
-            if answer.is_ok() && shown.is_some() {
-                tokio::time::sleep(NEWS_FOLLOWS_WITHIN).await;
-            }
-            let _ = happens.send(Happened(What::Answered(Answered {
-                change,
-                failed,
-                shown,
-                times_back,
-                may_go_again,
-                answer,
-            })));
-        });
-    }
-
-    fn sends_again(&mut self) {
-        let all = std::mem::take(&mut self.not_known).into_iter();
-        let is_missing = |its: &NotKnown| its.shown.is_none_or(|it| self.index.still_waits(it));
-        let all: Vec<_> = all.filter(is_missing).collect();
-        let Some(link) = self.link.clone().filter(|_| !all.is_empty()) else {
-            return;
-        };
-        let (happens, times_back) = (self.happens.clone(), self.times_back);
-        let there = link.clone();
-        link.spawn(async move {
-            for NotKnown {
-                change,
-                failed,
-                shown,
-            } in all
-            {
-                let Some(asked) = change.clone().sends_again(&there) else {
-                    continue;
-                };
-                let answer = asked.await;
-                let _ = happens.send(Happened(What::Answered(Answered {
-                    change,
-                    failed,
-                    shown,
-                    times_back,
-                    may_go_again: true,
-                    answer,
-                })));
-            }
-        });
-    }
-
     pub fn happened(&mut self, Happened(what): Happened) -> Vec<Notice> {
-        self.has_changed |= matches!(what, What::Answered(_) | What::Went(..));
+        self.has_changed |= matches!(what, What::ChangeWent(..) | What::Went(..));
         match what {
-            What::Answered(answered) => self.answered(answered),
-            What::SettingWent(number, answer) => self.setting_went(number, answer),
+            What::ChangeWent(number, answer) => self.change_went(number, answer),
             What::NoNewsOf(shown) => {
                 if self.index.forget(shown) {
                     self.has_changed = true;
-                    tracing::warn!("a setting was changed, but no news of it came");
+                    tracing::warn!("a change was made, but no news of it came");
                 }
                 vec![]
             }
@@ -833,7 +829,7 @@ impl Board {
             What::Notice(notice) => vec![notice],
             What::Looks => {
                 self.is_looking = false;
-                self.settings.goes_on();
+                self.queue.goes_on();
                 self.send_what_waits();
                 vec![]
             }
@@ -844,62 +840,6 @@ impl Board {
         let notice = notice.map(|notice| self.about_an_answer(notice));
         self.send_what_waits();
         notice.into_iter().collect()
-    }
-
-    fn answered(&mut self, answered: Answered) -> Vec<Notice> {
-        let Answered {
-            change,
-            failed,
-            shown,
-            times_back,
-            may_go_again,
-            answer,
-        } = answered;
-        if answer.is_err()
-            && let Change::Thread(ToThread::StopThread(asked)) = &change
-        {
-            self.stopping.remove(&asked.thread);
-        }
-        let is_reading = matches!(
-            change,
-            Change::Thread(ToThread::ReadThread(_)) | Change::SeeNotifications(_)
-        );
-        if is_reading && answer.is_err() {
-            match shown {
-                Some(shown) if times_back < self.times_back => drop(self.index.forget(shown)),
-                shown => self.unread_again.extend(shown),
-            }
-            return vec![];
-        }
-        let is_shown_by_its_page = matches!(&change, Change::Thread(ToThread::BeginEdit(_)))
-            && Ended::of(&answer) == Ended::Taken;
-        if is_shown_by_its_page {
-            return vec![];
-        }
-        let is_not_known = may_go_again && matches!(answer, Err(ClientError::Lost));
-        if is_not_known && times_back == self.times_back {
-            self.not_known.push(NotKnown {
-                change,
-                failed,
-                shown,
-            });
-            return vec![];
-        }
-        let was_there = shown.is_some_and(|it| self.index.forget(it));
-        if was_there && answer.is_ok() {
-            tracing::warn!("a change was made, but no news of it came");
-        }
-        let problem = answer
-            .err()
-            .filter(|_| was_there || shown.is_none())
-            .map(|error| {
-                Notice::Problem(Problem {
-                    what: failed,
-                    why: self.why(&error),
-                    again: Some(change),
-                })
-            });
-        problem.into_iter().collect()
     }
 }
 
@@ -953,7 +893,7 @@ pub(crate) mod tests {
     }
 
     pub fn board(bench: Bench) -> (Board, UnboundedReceiver<Happened>) {
-        let (mut board, happened) = Board::new(Outbox::memory(), Answers::memory());
+        let (mut board, happened) = Board::new(Stores::memory());
         board.index.beneath(|index| *index = bench.index);
         board.link = Some(link());
         (board, happened)
@@ -984,65 +924,72 @@ pub(crate) mod tests {
         assert_eq!(why(ErrorCode::Refused), "no");
     }
 
+    fn refused() -> Result<(), ClientError> {
+        let (code, message) = (ErrorCode::Refused, "it can't be pinned".into());
+        Err(ClientError::Refused { code, message })
+    }
+
+    fn its_back(board: &mut Board) {
+        let index = Box::new(board.index.beneath(|index| index.clone()));
+        board.hears(News::All { index });
+    }
+
     #[tokio::test]
-    async fn what_didnt_get_through_is_put_back_and_can_be_tried_again() {
+    async fn what_the_gateway_refuses_is_put_back_and_can_be_tried_again() {
         let mut bench = Bench::new();
         let thread = bench.thread("Fix the race", |_| {});
-        let (mut board, mut happened) = board(bench);
+        let (mut board, _happened) = board(bench);
         board.tell(pin(thread));
         assert!(board.index.threads[&thread].summary.pinned, "it shows");
-        let notices = board.happened(happened.recv().await.unwrap());
+        let notices = board.change_went(1, refused());
         assert!(!board.index.threads[&thread].summary.pinned);
         let problem = Problem {
             what: "Couldn't pin “Fix the race”".into(),
-            why: "can't reach atlas".into(),
+            why: "it can't be pinned".into(),
             again: Some(Change::Thread(pin(thread).into())),
         };
         assert_eq!(notices, [Notice::Problem(problem)]);
     }
 
     #[tokio::test]
-    async fn reading_shows_at_once_and_nobody_hears_that_it_failed() {
+    async fn what_never_got_there_stays_and_nobody_hears_of_it() {
         let mut bench = Bench::new();
         let thread = bench.thread("a", |summary| summary.unread = Some(3));
         let (mut board, mut happened) = board(bench);
+        its_back(&mut board);
         assert!(board.read(thread));
         assert!(!board.read(thread), "it's read");
+        board.tell(pin(thread));
         assert_eq!(board.happened(happened.recv().await.unwrap()), []);
-        assert_eq!(board.index.threads[&thread].summary.unread, None);
-        let index = board.index.beneath(|index| index.clone());
-        board.hears(News::All {
-            index: Box::new(index),
-        });
-        assert!(board.read(thread), "it can go again");
+        its_back(&mut board);
+        let summary = &board.index.threads[&thread].summary;
+        assert!(summary.pinned && summary.unread.is_none());
     }
 
     #[tokio::test]
-    async fn a_read_that_fails_after_the_gateway_is_back_can_go_again_at_once() {
+    async fn a_read_thats_refused_stays_until_the_gateway_is_back_and_nobody_hears_of_it() {
         let mut bench = Bench::new();
         let thread = bench.thread("a", |summary| summary.unread = Some(3));
-        let (mut board, mut happened) = board(bench);
-        board.read(thread);
-        let index = Box::new(board.index.beneath(|index| index.clone()));
-        board.hears(News::All { index });
-        assert_eq!(board.index.threads[&thread].summary.unread, None);
-        assert_eq!(board.happened(happened.recv().await.unwrap()), []);
+        let (mut board, _happened) = board(bench);
         assert!(board.read(thread));
+        assert_eq!(board.change_went(1, refused()), []);
+        assert_eq!(board.index.threads[&thread].summary.unread, None);
+        its_back(&mut board);
+        assert!(board.read(thread), "it can go again");
     }
 
     #[tokio::test]
     async fn an_answer_from_before_it_started_over_changes_nothing() {
         let mut bench = Bench::new();
         let thread = bench.thread("a", |summary| summary.unread = Some(3));
-        let (mut board, mut happened) = board(bench);
+        let (mut board, _happened) = board(bench);
         let index = board.index.beneath(|index| index.clone());
         board.read(thread);
         board.starts_over();
         board.index.beneath(|it| *it = index);
         board.tell(pin(thread));
-        board.happened(happened.recv().await.unwrap());
-        let index = Box::new(board.index.beneath(|index| index.clone()));
-        board.hears(News::All { index });
+        assert_eq!(board.change_went(1, refused()), []);
+        its_back(&mut board);
         assert!(board.index.threads[&thread].summary.pinned);
     }
 
@@ -1050,44 +997,35 @@ pub(crate) mod tests {
     async fn what_the_news_already_showed_isnt_said_to_have_failed() {
         let mut bench = Bench::new();
         let thread = bench.thread("a", |_| {});
-        let (mut board, mut happened) = board(bench);
+        let (mut board, _happened) = board(bench);
         board.tell(pin(thread));
         board.index.beneath(|index| {
             index.threads.get_mut(&thread).unwrap().summary.pinned = true;
         });
-        assert_eq!(board.happened(happened.recv().await.unwrap()), []);
+        assert_eq!(board.change_went(1, refused()), []);
         assert!(board.index.threads[&thread].summary.pinned);
     }
 
     #[tokio::test]
-    async fn an_answer_is_on_its_way_until_it_says_what_became_of_it() {
+    async fn an_answer_is_on_its_way_until_the_gateway_has_it() {
         let question = QuestionId::made_at(5);
         let mut bench = Bench::new();
         let thread = bench.thread("a", |summary| summary.question = Some(question));
         let (mut board, mut happened) = board(bench);
         board.has_changed();
-        for typed in [Some("Yes".to_owned()), None] {
-            assert!(board.answer(answer(thread, question, "Yes"), typed.clone()));
-            assert!(board.has_changed() && !board.has_changed());
-            let asks = board.index.threads[&thread].summary.question;
-            assert_eq!(asks, Some(question), "it asks until the agent has it");
-            assert!(board.answers().is_going(question));
-            assert!(
-                !board.answer(answer(thread, question, "No"), None),
-                "one at a time"
-            );
-            let notices = board.happened(happened.recv().await.unwrap());
-            let [Notice::NotAnswered(answer, problem)] = &notices[..] else {
-                panic!("{notices:?}");
-            };
-            assert_eq!((answer.question, &answer.typed), (question, &typed));
-            assert_eq!(problem.why, "can't reach atlas");
-            assert_eq!(
-                problem.again.is_some(),
-                typed.is_none(),
-                "its words are back"
-            );
-            assert!(!board.answers().is_going(question));
-        }
+        assert!(board.answer(answer(thread, question, "Yes"), None));
+        assert!(board.has_changed() && !board.has_changed());
+        let waits = |board: &Board| board.answering(thread).unwrap().waits;
+        assert_eq!(waits(&board).as_deref(), Some("Waiting for atlas"));
+        assert!(
+            !board.answer(answer(thread, question, "No"), None),
+            "one at a time"
+        );
+        its_back(&mut board);
+        assert_eq!(waits(&board), None);
+        assert_eq!(board.happened(happened.recv().await.unwrap()), []);
+        let asks = board.index.threads[&thread].summary.question;
+        assert_eq!(asks, Some(question), "it asks until the agent has it");
+        assert!(board.answers().is_going(question));
     }
 }

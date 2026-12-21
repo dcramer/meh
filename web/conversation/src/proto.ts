@@ -1,6 +1,6 @@
 export type About = "edit" | "message" | "place" | "stop";
 
-export type Answering = { question: Id, text: string };
+export type Answering = { question: Id, text: string, waits: string | null };
 
 export type AppReply = { "result": unknown } | { "error": string };
 

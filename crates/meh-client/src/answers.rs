@@ -1,6 +1,9 @@
-use crate::link::Link;
+use crate::{link::Link, queue::isnt_decided};
 use meh_link::{
-    api::{Index, threads::ListEvents},
+    api::{
+        Index,
+        threads::{AnswerQuestion, ListEvents},
+    },
     client::ClientError,
     keys::replace_private,
 };
@@ -39,18 +42,30 @@ pub struct Answer {
     #[serde(skip)]
     number: u64,
     #[serde(skip)]
+    unsure_since_ms: Option<u64>,
+    #[serde(skip)]
+    tries: usize,
+    #[serde(skip)]
+    next_ms: u64,
+    #[serde(skip)]
     now: Now,
+}
+
+impl Answer {
+    fn rests(&mut self, now_ms: u64) {
+        let last = TRIES_AFTER_MS.len() - 1;
+        self.next_ms = now_ms + TRIES_AFTER_MS[self.tries.min(last)];
+        self.tries += 1;
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 enum Now {
     #[default]
+    Waits,
     Going,
     Unsure {
         why: Why,
-        since_ms: u64,
-        tries: usize,
-        next_ms: u64,
         is_looking: bool,
         is_over: bool,
         is_last: bool,
@@ -151,7 +166,7 @@ impl Answers {
         }
     }
 
-    pub fn open(file: PathBuf, now_ms: u64) -> Self {
+    pub fn open(file: PathBuf) -> Self {
         let kept = fs::read(&file).ok();
         let kept = kept.and_then(|bytes| serde_json::from_slice::<Vec<Answer>>(&bytes).ok());
         let mut answers = Self {
@@ -163,12 +178,12 @@ impl Answers {
         for answer in &mut answers.all {
             answers.numbers += 1;
             answer.number = answers.numbers;
-            answer.now = unsure(Why::Closed, now_ms);
+            answer.now = unsure(Why::Closed);
         }
         answers
     }
 
-    pub fn add(&mut self, writing: Writing, now_ms: u64) -> u64 {
+    pub fn add(&mut self, writing: Writing, now_ms: u64) {
         let Writing {
             gateway,
             thread,
@@ -189,10 +204,34 @@ impl Answers {
             after,
             at_ms: now_ms,
             number: self.numbers,
-            now: Now::Going,
+            unsure_since_ms: None,
+            tries: 0,
+            next_ms: 0,
+            now: Now::Waits,
         });
         self.keep();
-        self.numbers
+    }
+
+    pub fn next(&mut self, gateway: DeviceId, now_ms: u64) -> Vec<(u64, AnswerQuestion)> {
+        let is_next = |answer: &&mut Answer| {
+            answer.gateway == gateway && answer.now == Now::Waits && answer.next_ms <= now_ms
+        };
+        let its = self.all.iter_mut().filter(is_next);
+        its.map(|answer| {
+            answer.now = Now::Going;
+            let asked = AnswerQuestion {
+                thread: answer.thread,
+                question: answer.question,
+                answer: answer.text.clone(),
+            };
+            (answer.number, asked)
+        })
+        .collect()
+    }
+
+    pub fn is_to_send(&self, thread: ThreadId) -> bool {
+        self.on_its_way(thread)
+            .is_some_and(|answer| answer.now != Now::Arrived)
     }
 
     pub fn on_its_way(&self, thread: ThreadId) -> Option<&Answer> {
@@ -205,10 +244,9 @@ impl Answers {
         all.any(|answer| answer.question == question && !answer.is_back)
     }
 
-    pub fn waits(&self, is_online: bool) -> bool {
-        let unsure = |answer: &Answer| matches!(answer.now, Now::Unsure { .. });
-        let mut all = self.all.iter().filter(|answer| unsure(answer));
-        all.any(|answer| is_online || !answer.is_back)
+    pub fn is_waiting(&self) -> bool {
+        let mut all = self.all.iter();
+        all.any(|answer| matches!(answer.now, Now::Waits | Now::Unsure { .. }))
     }
 
     pub fn went(
@@ -222,6 +260,11 @@ impl Answers {
         let Err(error) = answer else {
             return Some(self.arrived(at));
         };
+        if isnt_decided(&error) {
+            self.all[at].now = Now::Waits;
+            self.all[at].rests(now_ms);
+            return None;
+        }
         let wasnt_sent = never_got_there(&error);
         let was_refused = matches!(&error, ClientError::Refused { code, .. } if code.is_certain());
         let why = Why::Failed {
@@ -231,7 +274,9 @@ impl Answers {
         if wasnt_sent {
             return Some(self.goes_back(at, why));
         }
-        self.all[at].now = unsure(why, now_ms);
+        self.all[at].now = unsure(why);
+        self.all[at].next_ms = now_ms;
+        self.all[at].unsure_since_ms.get_or_insert(now_ms);
         None
     }
 
@@ -240,7 +285,6 @@ impl Answers {
         its.filter(|answer| answer.gateway == gateway)
             .filter_map(|answer| {
                 let Now::Unsure {
-                    next_ms,
                     is_looking,
                     is_over,
                     is_last,
@@ -249,7 +293,7 @@ impl Answers {
                 else {
                     return None;
                 };
-                if *is_looking || *next_ms > now_ms {
+                if *is_looking || answer.next_ms > now_ms {
                     return None;
                 }
                 (*is_looking, *is_last) = (true, *is_over);
@@ -272,15 +316,13 @@ impl Answers {
         now_ms: u64,
     ) -> Option<Notice> {
         let at = self.at(number)?;
+        let answer = &mut self.all[at];
         let Now::Unsure {
             why,
-            tries,
-            next_ms,
             is_looking,
             is_over,
             is_last,
-            ..
-        } = &mut self.all[at].now
+        } = &mut answer.now
         else {
             return None;
         };
@@ -304,14 +346,16 @@ impl Answers {
             },
             unknown => {
                 *is_looking = false;
-                *next_ms = if *is_over && !*is_last {
-                    now_ms
-                } else {
-                    now_ms + TRIES_AFTER_MS[(*tries).min(TRIES_AFTER_MS.len() - 1)]
-                };
-                *tries += 1;
-                let is_back = unknown.is_ok() && !*is_over;
-                return is_back.then(|| self.comes_back(at)).flatten();
+                let began_before = *is_over && !*is_last;
+                let goes_again = unknown.is_ok() && !*is_over && !answer.is_back;
+                match began_before {
+                    true => answer.next_ms = now_ms,
+                    false => answer.rests(now_ms),
+                }
+                if goes_again {
+                    answer.now = Now::Waits;
+                }
+                return None;
             }
         };
         if self.all[at].is_back {
@@ -323,11 +367,9 @@ impl Answers {
     }
 
     pub fn gives_back(&mut self, now_ms: u64) -> Vec<Notice> {
-        let has_waited = |answer: &Answer| match answer.now {
-            Now::Unsure { since_ms, .. } => {
-                now_ms.saturating_sub(since_ms) >= LOOKS_BEFORE_IT_GIVES_BACK_MS
-            }
-            _ => false,
+        let has_waited = |answer: &Answer| {
+            let since_ms = answer.unsure_since_ms.unwrap_or(now_ms);
+            now_ms.saturating_sub(since_ms) >= LOOKS_BEFORE_IT_GIVES_BACK_MS
         };
         let waited = (0..self.all.len()).filter(|at| has_waited(&self.all[*at]));
         let waited: Vec<_> = waited.collect();
@@ -350,11 +392,11 @@ impl Answers {
         Some(notice)
     }
 
-    pub fn is_back(&mut self) {
+    pub fn is_back(&mut self, now_ms: u64) {
         for answer in &mut self.all {
-            if let Now::Unsure { tries, next_ms, .. } = &mut answer.now {
-                (*tries, *next_ms) = (0, 0);
-            }
+            (answer.tries, answer.next_ms) = (0, 0);
+            let is_unsure = matches!(answer.now, Now::Unsure { .. });
+            answer.unsure_since_ms = is_unsure.then_some(now_ms);
         }
     }
 
@@ -384,14 +426,12 @@ impl Answers {
         for answer in &mut self.all {
             let listed = index.threads.get(&answer.thread);
             let asks = listed.and_then(|listed| listed.summary.question);
-            if let Now::Unsure {
-                is_over, next_ms, ..
-            } = &mut answer.now
+            if let Now::Unsure { is_over, .. } = &mut answer.now
                 && !*is_over
                 && listed.is_some()
                 && asks != Some(answer.question)
             {
-                (*is_over, *next_ms) = (true, 0);
+                (*is_over, answer.next_ms) = (true, 0);
             }
             if answer.gateway != gateway && index.threads.contains_key(&answer.thread) {
                 (answer.gateway, has_moved) = (gateway, true);
@@ -441,16 +481,16 @@ impl Answers {
             return;
         };
         let its = self.all.iter();
-        let words: Vec<_> = its
-            .filter(|answer| answer.typed.is_some() && answer.now != Now::Arrived)
-            .collect();
-        let kept = if words.is_empty() {
+        let has_words = |answer: &&Answer| answer.typed.is_some() || !answer.is_back;
+        let its = its.filter(|answer| answer.now != Now::Arrived);
+        let its: Vec<_> = its.filter(has_words).collect();
+        let kept = if its.is_empty() {
             match fs::remove_file(file) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
                 _ => Ok(()),
             }
         } else {
-            let bytes = serde_json::to_vec(&words).map_err(std::io::Error::other);
+            let bytes = serde_json::to_vec(&its).map_err(std::io::Error::other);
             bytes.and_then(|bytes| replace_private(file, &bytes))
         };
         self.is_kept = kept.is_ok();
@@ -460,12 +500,9 @@ impl Answers {
     }
 }
 
-fn unsure(why: Why, now_ms: u64) -> Now {
+fn unsure(why: Why) -> Now {
     Now::Unsure {
         why,
-        since_ms: now_ms,
-        tries: 0,
-        next_ms: 0,
         is_looking: false,
         is_over: false,
         is_last: false,
@@ -475,10 +512,8 @@ fn unsure(why: Why, now_ms: u64) -> Now {
 fn never_got_there(error: &ClientError) -> bool {
     matches!(
         error,
-        ClientError::Unreachable { .. }
-            | ClientError::WrongGateway { .. }
+        ClientError::WrongGateway { .. }
             | ClientError::TooOld
-            | ClientError::Moved(_)
             | ClientError::Pairing(_)
             | ClientError::Tls(_)
     )

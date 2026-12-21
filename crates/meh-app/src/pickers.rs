@@ -310,7 +310,14 @@ impl Shell {
         match self.at {
             At::Thread(thread) => {
                 if self.choice(cx).as_ref() != Some(&choice) {
-                    self.tell(ChooseModel { thread, choice }, cx);
+                    self.tell(
+                        ChooseModel {
+                            thread,
+                            choice,
+                            was: None,
+                        },
+                        cx,
+                    );
                 }
             }
             At::New(_) => self.start_with(|start| start.pick_model(choice), window, cx),

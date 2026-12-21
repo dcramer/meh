@@ -24,7 +24,7 @@ struct Bench {
     page: Conversation<Page>,
     board: Board,
     _came: UnboundedReceiver<Came>,
-    happened: UnboundedReceiver<Happened>,
+    _happened: UnboundedReceiver<Happened>,
 }
 
 fn bench(threads: Threads) -> Bench {
@@ -46,7 +46,7 @@ fn bench(threads: Threads) -> Bench {
         page,
         board,
         _came: came,
-        happened,
+        _happened: happened,
     };
     bench.is_in(around());
     bench
@@ -318,7 +318,8 @@ async fn an_answer_goes_through_the_page_once() {
     let typed = "1".into();
     let wants = bench.says(answer.clone());
     assert_eq!(wants, Some(Wants::Answers { question, typed }));
-    let going = json!({"tell": "answering", "answer": {"question": question, "text": "Yes"}});
+    let waits = json!({"question": question, "text": "Yes", "waits": "Waiting for atlas"});
+    let going = json!({"tell": "answering", "answer": waits});
     assert_eq!(bench.told("answering"), std::slice::from_ref(&going));
     assert!(bench.page.reply(&bench.board, "1").is_err());
     assert_eq!(bench.told("reply"), [] as [String; 0]);
@@ -339,26 +340,6 @@ async fn a_choice_leaves_what_was_typed_alone() {
     let tapped = json!({"call": "answer", "question": question, "text": "Yes"});
     assert_eq!(bench.says(tapped), None);
     assert!(bench.board.answers().is_going(question));
-}
-
-#[tokio::test]
-async fn an_answer_that_didnt_get_there_can_be_given_again() {
-    let question = QuestionId::made_at(5);
-    let mut threads = Threads::new();
-    let thread = threads.thread("a", |summary| summary.question = Some(question));
-    let mut bench = bench(threads);
-    bench.ready();
-    bench.shows(thread, vec![skips(1, 1)]);
-    let tapped = json!({"call": "answer", "question": question, "text": "Yes"});
-    bench.says(tapped);
-    bench.told_all();
-    let happened = bench.happened.recv().await.expect("it failed");
-    bench.board.happened(happened);
-    bench.page.shows(&bench.board);
-    assert_eq!(
-        bench.told("answering"),
-        [json!({"tell": "answering", "answer": null})]
-    );
 }
 
 #[tokio::test]

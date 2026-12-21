@@ -5,11 +5,13 @@ use meh_link::api::threads::{
     LeaveEdit, LetTrialRun, MarkUnread, MoveMessage, PinThread, ReadThread, RemoveMessage,
     RenameThread, RestoreThread, SendPaused, StopTask, StopThread, StopTrial,
 };
-use meh_proto::id::ThreadId;
+use meh_proto::{id::ThreadId, thread::Summary};
+use serde::{Deserialize, Serialize};
 
 macro_rules! to_thread {
     ($($request:ident),* $(,)?) => {
-        #[derive(Clone, Debug, PartialEq)]
+        #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+        #[serde(rename_all = "snake_case")]
         pub enum ToThread {
             $($request($request)),*
         }
@@ -72,3 +74,60 @@ to_thread!(
     LetTrialRun,
     StopTrial,
 );
+
+impl ToThread {
+    pub fn waits(&self) -> bool {
+        match self {
+            Self::ChooseModel(_)
+            | Self::RenameThread(_)
+            | Self::PinThread(_)
+            | Self::KeepThread(_)
+            | Self::ReadThread(_)
+            | Self::MarkUnread(_)
+            | Self::ArchiveThread(_)
+            | Self::ArchiveAndDrop(_)
+            | Self::RestoreThread(_)
+            | Self::DeleteThread(_)
+            | Self::DropFolder(_)
+            | Self::KeepNote(_)
+            | Self::LetTrialRun(_)
+            | Self::StopTrial(_)
+            | Self::LeaveEdit(_) => true,
+            Self::EditMessage(_)
+            | Self::RemoveMessage(_)
+            | Self::BeginEdit(_)
+            | Self::SendPaused(_)
+            | Self::MoveMessage(_)
+            | Self::StopThread(_)
+            | Self::StopTask(_)
+            | Self::CancelWait(_)
+            | Self::AnswerQuestion(_)
+            | Self::ActOnSuggestion(_)
+            | Self::DontResume(_) => false,
+        }
+    }
+
+    pub fn seen_in(self, summary: &Summary) -> Self {
+        match self {
+            Self::RenameThread(asked) => RenameThread {
+                was: Some(summary.title.clone()),
+                ..asked
+            }
+            .into(),
+            Self::ChooseModel(asked) => ChooseModel {
+                was: Some(summary.choice.clone()),
+                ..asked
+            }
+            .into(),
+            other => other,
+        }
+    }
+
+    pub fn whatever_it_was(self) -> Self {
+        match self {
+            Self::RenameThread(asked) => RenameThread { was: None, ..asked }.into(),
+            Self::ChooseModel(asked) => ChooseModel { was: None, ..asked }.into(),
+            other => other,
+        }
+    }
+}

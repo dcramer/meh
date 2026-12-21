@@ -219,7 +219,7 @@ export const tells: Tell[] = [
   {"tell":"screens","thread":"00000000000000000000000001","open":[{"by":"text","id":"text"}]},
   {"tell":"covered","covered":true},
   {"tell":"choose","number":1},
-  {"tell":"answering","answer":{"question":"00000000000000000000000001","text":"text"}},
+  {"tell":"answering","answer":{"question":"00000000000000000000000001","text":"text","waits":"text"}},
   {"tell":"reply","text":"text"},
   {"tell":"find","seq":1,"words":["text"]},
   {"tell":"settled","about":"message","message":"00000000000000000000000001","ended":"taken"},

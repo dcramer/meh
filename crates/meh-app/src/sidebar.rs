@@ -742,7 +742,14 @@ impl Shell {
                     &rename,
                     "Rename",
                     move |shell, title, _, cx| {
-                        shell.tell(RenameThread { thread, title }, cx);
+                        shell.tell(
+                            RenameThread {
+                                thread,
+                                title,
+                                was: None,
+                            },
+                            cx,
+                        );
                     },
                     window,
                     cx,

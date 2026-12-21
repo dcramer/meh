@@ -1,5 +1,8 @@
 use super::*;
-use crate::{answers::Answers, board::Board, outbox::Outbox, usage::each_day_kept};
+use crate::{
+    board::{Board, Stores},
+    usage::each_day_kept,
+};
 use meh_link::{
     api::{
         agents::Presence,
@@ -60,7 +63,7 @@ async fn board_drives_a_mock_gateway_for_pin_rename_start_and_answer() {
     let mock = Mock::new(Scenario::Typical, Pacing::Instant);
     let link = mock.link(runtime.clone());
     let mut following = link.follow();
-    let (mut board, _happened) = Board::new(Outbox::memory(), Answers::memory());
+    let (mut board, _happened) = Board::new(Stores::memory());
     board.connects(link.clone());
 
     let Told::News(initial) = soon(following.news.recv()).await.unwrap() else {

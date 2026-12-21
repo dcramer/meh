@@ -27,6 +27,7 @@ use meh_link::{
 use meh_proto::{
     gist,
     id::{DeviceId, ThreadId},
+    thread::Summary,
 };
 use std::time::Duration;
 
@@ -40,20 +41,49 @@ pub async fn rename_thread(gateway: Gateway, caller: Caller, asked: RenameThread
     if gist::given(&asked.title).is_none() {
         return Err(Failure::from(WorkerError::Empty).into());
     }
+    gateway.with(|core| {
+        let title = asked.title.trim();
+        isnt_decided_since(&core.view(), asked.thread, "renamed", |now| {
+            let is_new = asked.was.as_ref().is_some_and(|was| *was != now.title);
+            is_new && now.title != title
+        })
+    })?;
     changes(gateway, caller, asked.thread, asked.command()).await
 }
 
 pub async fn choose_model(gateway: Gateway, caller: Caller, asked: ChooseModel) -> Result<()> {
-    let ChooseModel { thread, choice } = asked;
+    let ChooseModel {
+        thread,
+        choice,
+        was,
+    } = asked;
     let choice = gateway.with(|core| {
         let view = core.view();
         let index = view.index();
         let device = where_it_runs(&view, thread)?;
         let profile = index.threads[&thread].summary.profile;
         place::takes_model(index, device, profile, &choice.model).map_err(Failure::from)?;
-        Result::Ok(agents::resolved(index, device, profile, choice))
+        let choice = agents::resolved(index, device, profile, choice);
+        isnt_decided_since(&view, thread, "given another model", |now| {
+            let is_new = was.as_ref().is_some_and(|was| *was != now.choice);
+            is_new && now.choice != choice
+        })?;
+        Result::Ok(choice)
     })?;
     changes(gateway, caller, thread, ThreadCommand::Choose { choice }).await
+}
+
+fn isnt_decided_since(
+    view: &View,
+    thread: ThreadId,
+    what: &str,
+    is_new: impl FnOnce(&Summary) -> bool,
+) -> Result<()> {
+    let listed = view.index().threads.get(&thread);
+    match listed.is_some_and(|listed| is_new(&listed.summary)) {
+        true => Err(Failure::from(format!("it was {what} since")).into()),
+        false => Ok(()),
+    }
 }
 
 pub async fn mark_unread(gateway: Gateway, caller: Caller, asked: MarkUnread) -> Result<()> {

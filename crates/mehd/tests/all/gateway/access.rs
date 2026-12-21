@@ -189,7 +189,14 @@ async fn a_phone_reads_starts_and_answers_threads() {
     is_refused(phone.ask(drops).await);
 
     let title = "mine".to_owned();
-    phone.ask(RenameThread { thread, title }).await.unwrap();
+    phone
+        .ask(RenameThread {
+            thread,
+            title,
+            was: None,
+        })
+        .await
+        .unwrap();
     phone.ask(ArchiveThread { thread }).await.unwrap();
     phone.ask(RestoreThread { thread }).await.unwrap();
 }

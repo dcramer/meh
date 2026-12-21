@@ -3,7 +3,7 @@ import { el, icon } from "./dom.ts";
 import { standOut } from "./headline.ts";
 import type { ItemOf, Placed } from "./items.ts";
 import { MarkdownView, type Send, drawSaid } from "./markdown-view.ts";
-import type { Id } from "./proto.ts";
+import type { Answering, Id } from "./proto.ts";
 import { looksSecret } from "./secret.ts";
 
 export class QuestionCard {
@@ -16,7 +16,7 @@ export class QuestionCard {
   #chosen = -1;
   #agent = "";
   #options: { button: HTMLButtonElement; about: HTMLElement }[];
-  #sent = el("p", { class: "hint", hidden: true }, "Sending your answer.");
+  #sent = el("p", { class: "hint", hidden: true });
   #warning = el("div", { class: "warning", hidden: true });
 
   constructor(asked: ItemOf<"question">, agent: string, send: Send, open: (page: Placed) => void, changed: () => void) {
@@ -104,19 +104,21 @@ export class QuestionCard {
     this.#send({ call: "answer", question: this.id, text, typed });
   }
 
-  sending(text: string | null) {
-    this.el.classList.toggle("sending", text !== null);
-    for (const { button } of this.#options) button.disabled = text !== null;
-    this.#label(text);
+  sending(answer: Answering | null) {
+    this.el.classList.toggle("sending", answer !== null);
+    for (const { button } of this.#options) button.disabled = answer !== null;
+    this.#label(answer);
   }
 
-  #label(sending: string | null) {
-    const sent = sending === null ? -1 : this.choices.indexOf(sending);
+  #label(sending: Answering | null) {
+    const sent = sending === null ? -1 : this.choices.indexOf(sending.text);
+    const goes = sending?.waits ? `${sending.waits}.` : "Sending your answer.";
+    this.#sent.textContent = goes;
     this.#sent.hidden = sending === null || sent >= 0;
     for (const [i, { button, about }] of this.#options.entries()) {
       const chosen = sending === null && i === this.#chosen;
       button.classList.toggle("chosen", chosen);
-      about.textContent = i === sent ? "Sending your answer." : chosen ? "Enter sends this" : i === this.#pick ? `${this.#agent}'s pick` : "";
+      about.textContent = i === sent ? goes : chosen ? "Enter sends this" : i === this.#pick ? `${this.#agent}'s pick` : "";
     }
   }
 }

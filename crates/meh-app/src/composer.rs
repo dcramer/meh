@@ -356,9 +356,6 @@ impl Shell {
             return;
         };
         let is_answer = listed.summary.question.is_some() && self.composer.attached.is_empty();
-        if let Some(words) = hub.cut_off().filter(|_| is_answer) {
-            return self.cant(words, cx);
-        }
         if is_answer && !sidebar::is_online(&hub.index, listed) {
             let name = hub.device_name(listed.worker);
             let is = devices::in_a_word(hub.index.device(listed.worker).is).to_lowercase();

@@ -15,10 +15,10 @@ use crate::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use jiff::tz::TimeZone;
 use meh_client::{
-    answers::{self, Answer, Answers},
+    answers::Answer,
     attached::{self, File},
     blocks::{self, Clip},
-    board::{Board, Changed, Happened, Notice, Problem},
+    board::{Board, Changed, Happened, Notice, Problem, Stores},
     compose::Start,
     connectors::ToReview,
     conversation::{Around, Came, Conversation, NotShown, Own, View, Waiting, Wants},
@@ -444,8 +444,18 @@ impl Does {
         match self {
             Self::Stop => StopThread { thread }.into(),
             Self::Pin { pinned } => PinThread { thread, pinned }.into(),
-            Self::Choose { choice } => ChooseModel { thread, choice }.into(),
-            Self::Rename { title } => RenameThread { thread, title }.into(),
+            Self::Choose { choice } => ChooseModel {
+                thread,
+                choice,
+                was: None,
+            }
+            .into(),
+            Self::Rename { title } => RenameThread {
+                thread,
+                title,
+                was: None,
+            }
+            .into(),
             Self::Unread => MarkUnread { thread }.into(),
             Self::Archive => ArchiveThread { thread }.into(),
             Self::Restore => RestoreThread { thread }.into(),
@@ -481,16 +491,15 @@ impl Phone {
         let network = Network::start()?;
         let (asks, heard) = unbounded_channel();
         let (done, finished) = unbounded_channel();
-        let mut outbox = Outbox::open(outbox::folder(&home));
-        let (drafts, moved) = drafts_of(&home, &mut outbox);
+        let mut stores = Stores::open(&home);
+        let (drafts, moved) = drafts_of(&home, &mut stores.outbox);
         if let Err(error) = moved {
             let text = format!("Couldn't bring over messages that were waiting: {error}");
             ear(json!({"heard": "trouble", "text": text}).to_string());
         }
         let copies = Copies::new(COPIES);
         let fence = Arc::new(Mutex::new(Fence::raise()));
-        let going = Answers::open(answers::file(&home), now_ms());
-        let (board, happened) = Board::new(outbox, going);
+        let (board, happened) = Board::new(stores);
         let speech = Speech::start(&home, ear.clone(), &network.handle());
         let (page, came) = page(ear.clone(), copies.clone());
         let actor = Actor {
@@ -1326,7 +1335,7 @@ impl Actor {
         self.leaves_its_gateway();
         self.drafts = Drafts::default();
         self.lock = Lock::memory();
-        self.board.swap_stores(Outbox::memory(), Answers::memory());
+        self.board.swap_stores(Stores::memory());
         let link = mock.link(self.runtime.clone());
         self.news = Some(link.follow());
         self.board.connects(link);
@@ -1339,11 +1348,10 @@ impl Actor {
     fn exit_mock(&mut self, id: Option<u64>) {
         self.mock = None;
         self.leaves_its_gateway();
-        let mut outbox = Outbox::open(outbox::folder(&self.home));
-        let (drafts, _) = drafts_of(&self.home, &mut outbox);
+        let mut stores = Stores::open(&self.home);
+        let (drafts, _) = drafts_of(&self.home, &mut stores.outbox);
         self.drafts = drafts;
-        let going = Answers::open(answers::file(&self.home), now_ms());
-        self.board.swap_stores(outbox, going);
+        self.board.swap_stores(stores);
         self.lock = Lock::load(lock::file(&self.home));
         self.tell_drafts();
         self.set_standing(Standing::Unpaired);
@@ -2546,10 +2554,7 @@ mod tests {
         .expect("paired");
         let link = Link::new(paired, key, runtime.handle().clone()).expect("a link");
         let copies = Copies::new(COPIES);
-        let (mut board, happened) = Board::new(
-            Outbox::open(outbox::folder(&home)),
-            Answers::open(answers::file(&home), now_ms()),
-        );
+        let (mut board, happened) = Board::new(Stores::open(&home));
         let news = Some(link.follow());
         board.connects(link);
         board.hears(News::All {
@@ -2961,6 +2966,7 @@ mod tests {
             thread,
             json!({"call": "sendNow", "message": id}),
         );
+        bench.happens();
         bench.page_comes();
         let settled = bench.last_told("settled");
         assert_eq!(settled["ended"], "refused");
@@ -3283,7 +3289,7 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_leaves_the_composer_once_the_page_sends_it_and_is_back_if_it_failed() {
+    fn an_answer_leaves_the_composer_once_the_page_sends_it_and_is_back_if_its_refused() {
         let mut bench = bench();
         let question = QuestionId::made_at(1);
         let thread = bench.thread(Some(question));
@@ -3301,7 +3307,8 @@ mod tests {
             json!({"call": "answer", "question": question, "text": "Yes", "typed": "Yes"});
         says(&mut bench, thread, answers);
         assert_eq!((bench.typed(&key), on_disk(&bench)), (None, None));
-        let its = std::fs::read_to_string(answers::file(&bench.home)).expect("it's kept");
+        let its =
+            std::fs::read_to_string(meh_client::answers::file(&bench.home)).expect("it's kept");
         assert!(its.contains("Yes"));
         let take = json!({"heard": "take", "key": key, "words": "Yes"});
         assert!(bench.heard().contains(&take));
@@ -3309,6 +3316,8 @@ mod tests {
         bench.say(thread, "And this");
         assert!(!bench.heard().iter().any(replies), "one at a time");
         bench.happens();
+        assert_eq!(bench.typed(&key), Some("And this"), "it can wait");
+        bench.cant_answer(thread);
         assert_eq!(bench.typed(&key), Some("Yes\n\nAnd this"));
         assert_eq!(on_disk(&bench).as_deref(), Some("Yes\n\nAnd this"));
         let heard = bench.heard();
@@ -3327,7 +3336,7 @@ mod tests {
         bench.ask(json!({"ask": "draft", "key": key, "text": "And this"}));
         let mut answer = bench.actor.board.answers().on_its_way(thread).cloned();
         let answer = answer.as_mut().expect("it's on its way");
-        bench.happens();
+        bench.cant_answer(thread);
         assert_eq!(bench.typed(&key), Some("Yes\n\nAnd this"));
         answer.is_back = true;
         bench.actor.answered(answer);
@@ -3615,6 +3624,17 @@ mod tests {
             self.actor.settle();
         }
 
+        fn cant_answer(&mut self, thread: ThreadId) {
+            let answer = self.actor.board.answers().on_its_way(thread).cloned();
+            let problem = Problem {
+                what: "Couldn't answer".into(),
+                why: "it was answered already".into(),
+                again: None,
+            };
+            let answer = answer.expect("it's on its way");
+            self.actor.not_answered(&answer, &problem);
+        }
+
         fn page_comes(&mut self) {
             let came = meh_testing::soon(self.came.recv());
             let came = self._runtime.block_on(came).expect("it runs");
@@ -3659,15 +3679,15 @@ mod tests {
     }
 
     #[test]
-    fn reading_a_notification_shows_at_once_and_is_undone_if_that_failed() {
+    fn reading_a_notification_shows_at_once_and_stays_when_the_gateway_is_away() {
         let mut bench = bench();
         told_it_finished(&mut bench);
         assert_eq!(viewed(&mut bench)["unread"][0]["icon"], "circle-check");
         bench.ask(json!({"ask": "read_notifications", "ids": ["one"]}));
         assert_eq!(viewed(&mut bench)["unread"], json!([]));
         bench.happens();
-        let unread = &viewed(&mut bench)["unread"];
-        assert_eq!(unread[0]["id"], "one", "nothing could be reached");
+        bench.flush();
+        assert!(bench.actor.board.index.notifications.unread.is_empty());
     }
 
     #[test]
@@ -3686,7 +3706,7 @@ mod tests {
     }
 
     #[test]
-    fn an_archived_thread_goes_at_once_and_comes_back_if_that_fails() {
+    fn an_archived_thread_goes_at_once_and_stays_when_the_gateway_is_away() {
         let mut bench = bench();
         let thread = showing(&mut bench, &json!([]));
         bench.heard();
@@ -3700,9 +3720,8 @@ mod tests {
         bench.ask(json!({"ask": "tell", "thread": thread, "command": {"do": "archive"}}));
         assert!(is_archived(&bench));
         bench.happens();
-        assert!(!is_archived(&bench));
-        let trouble = bench.trouble();
-        assert!(trouble.starts_with("Couldn't archive"), "{trouble}");
+        assert!(is_archived(&bench));
+        assert!(!bench.heard().iter().any(|said| said["heard"] == "trouble"));
     }
 
     #[test]
@@ -3956,7 +3975,7 @@ mod tests {
         assert_eq!(bench.typed(&key), None);
         bench.ask(answers(thread, question, "No"));
         assert_eq!(bench.typed(&key), Some("No"), "one at a time");
-        bench.happens();
+        bench.cant_answer(thread);
         assert_eq!(bench.typed(&key), Some("Yes\n\nNo"));
     }
 

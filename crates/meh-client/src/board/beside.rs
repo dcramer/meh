@@ -1,4 +1,4 @@
-use crate::settings::is_an_older_gateways;
+use crate::queue::is_an_older_gateways;
 use meh_link::{
     api::{ErrorCode, Index, Listed, News, Threads, family},
     client::ClientError,

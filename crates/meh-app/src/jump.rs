@@ -16,8 +16,8 @@ use gpui_kit::{
 use meh_client::{
     link::Link,
     opening::{Opening, Screen},
+    queue::is_an_older_gateways,
     search::{Found, Is, Looking, Typed, groups},
-    settings::is_an_older_gateways,
     sidebar::Place,
 };
 use meh_link::{
