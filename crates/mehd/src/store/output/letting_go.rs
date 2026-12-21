@@ -26,6 +26,7 @@ pub struct LettingGo {
     pub(super) looked: Option<Instant>,
     due: Due,
     threads: Vec<ThreadId>,
+    pub(super) cant_be_forgotten: BTreeSet<ThreadId>,
 }
 
 #[derive(Debug, Default)]

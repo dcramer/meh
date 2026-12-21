@@ -184,6 +184,14 @@ impl Output {
         )))
     }
 
+    pub fn threads(&self) -> Result<Vec<ThreadId>> {
+        let all = "SELECT thread FROM printed UNION SELECT thread FROM files";
+        let mut all = self.db()?.prepare(all)?;
+        let all = all.query_map([], |row| row.get::<_, String>(0))?;
+        let all = all.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(all.iter().filter_map(|id| id.parse().ok()).collect())
+    }
+
     pub fn forget_after(&self, thread: ThreadId, last: u64) -> Result<()> {
         self.change(|tx| forget_from(tx, thread, last + 1))
     }
@@ -260,6 +268,14 @@ fn is_damaged(error: &MigrateError) -> bool {
 fn code_of(error: &Failure) -> Option<ErrorCode> {
     let error = error.downcast_ref::<rusqlite::Error>()?;
     error.sqlite_error_code()
+}
+
+fn may_pass(error: &Failure) -> bool {
+    use ErrorCode::{CannotOpen, DatabaseBusy, DatabaseLocked, DiskFull, SystemIoFailure};
+    matches!(
+        code_of(error),
+        Some(CannotOpen | DatabaseBusy | DatabaseLocked | DiskFull | SystemIoFailure)
+    )
 }
 
 fn is_full(error: &Failure) -> bool {

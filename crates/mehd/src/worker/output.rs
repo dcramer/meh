@@ -61,6 +61,7 @@ impl Worker {
         let threads = self
             .with_store(|store| {
                 store.forget_whats_damaged();
+                store.forget_what_has_no_thread()?;
                 store.threads_with_output()
             })
             .await?;

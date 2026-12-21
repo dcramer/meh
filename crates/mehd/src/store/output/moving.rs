@@ -1,4 +1,5 @@
 use super::{
+    may_pass,
     packing::{Packed, Printed, pack},
     put_file, put_printed,
 };
@@ -338,18 +339,39 @@ impl Store {
         Ok(())
     }
 
+    pub fn forget_what_has_no_thread(&self) -> Result<()> {
+        for thread in self.output.threads().map_err(StoreError::Output)? {
+            if !exists(&self.db, thread)? {
+                to_forget(&self.db, thread)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn forget_some_of_deleted(&mut self) -> Result<bool> {
+        if !self.is_settled {
+            return Ok(false);
+        }
         let deleted: BTreeSet<ThreadId> = self.setting(DELETED)?;
-        let Some(thread) = deleted.first().copied().filter(|_| self.is_settled) else {
+        let fails = &mut self.letting_go.cant_be_forgotten;
+        let Some(thread) = deleted.into_iter().find(|its| !fails.contains(its)) else {
             return Ok(false);
         };
         if !exists(&self.db, thread)? {
             let part = self.output.some_of(thread, None);
-            let part = part.map_err(StoreError::Output)?;
-            if !part.is_nothing() {
-                let forgotten = self.output.forget_some(thread, &part);
-                forgotten.map_err(StoreError::Output)?;
-                return Ok(true);
+            let forgotten = part.and_then(|part| {
+                let has_some = !part.is_nothing();
+                self.output.forget_some(thread, &part).map(|()| has_some)
+            });
+            match forgotten {
+                Ok(true) => return Ok(true),
+                Ok(false) => {}
+                Err(error) if may_pass(&error) => return Err(StoreError::Output(error)),
+                Err(error) => {
+                    meh_telemetry::report!(error, "left the output of a deleted thread");
+                    fails.insert(thread);
+                    return Ok(true);
+                }
             }
         }
         is_forgotten(&self.db, thread)?;
