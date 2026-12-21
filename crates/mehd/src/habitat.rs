@@ -21,7 +21,7 @@ use std::{
 };
 pub use taken::{NotTaken, Taken, read_up_to};
 pub use worktree::{
-    Leaving, Look, OnUnsaved, Worktree, delete_whats_left, has_any_of, slug, start_chat,
+    Leaving, Look, OnUnsaved, Worktree, delete, delete_whats_left, has_any_of, slug, start_chat,
 };
 #[cfg(test)]
 pub(crate) use worktree::{
@@ -33,6 +33,7 @@ type Reply<'a, T> = adapter::Reply<'a, T, WorkerError>;
 
 pub trait Habitat: Send + Sync {
     fn is_there(&self) -> bool;
+    fn is_away(&self) -> bool;
     fn runs_in(&self) -> PathBuf;
     fn opened(&self) -> Result<PathBuf, WorkerError>;
     fn ask(&self, question: Question) -> Reply<'_, Value>;

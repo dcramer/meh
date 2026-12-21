@@ -118,6 +118,10 @@ impl InRoom {
         Ok(its)
     }
 
+    pub fn closes(&self) {
+        self.opened.lock().unwrap().take();
+    }
+
     fn own_sign_in(&self, opened: &Opened) -> Option<(&'static str, PathBuf)> {
         let lodger = opened.door.lodger();
         let GetsToItsModels::Itself(own) = lodger.models else {
@@ -259,6 +263,18 @@ impl Starts for InRoom {
         let file = runner_pid_file(&self.room.sockets(), id);
         fs::read_to_string(file).ok()?.trim().parse().ok()
     }
+
+    fn is_for_one(&self) -> bool {
+        true
+    }
+
+    fn clears(&self) -> Reply<'_, ()> {
+        Box::pin(async {
+            self.grounds.wall.ends(&self.room).await?;
+            self.closes();
+            delete(&self.room.sockets()).map_err(said)
+        })
+    }
 }
 
 impl ItsRoom for InRoom {
@@ -270,16 +286,8 @@ impl ItsRoom for InRoom {
         self.door().map(drop)
     }
 
-    fn closes(&self) {
-        self.opened.lock().unwrap().take();
-    }
-
     fn path(&self, given: String) -> String {
         self.grounds.wall.path(&self.room, given)
-    }
-
-    fn ends(&self) -> Reply<'_, ()> {
-        self.grounds.wall.ends(&self.room)
     }
 
     fn fits(self: Arc<Self>, spec: StartSession) -> Reply<'static, StartSession> {

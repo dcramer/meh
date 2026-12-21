@@ -6,6 +6,7 @@ use crate::{
     private,
     runner::relay,
 };
+use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 use serde::Deserialize;
 use std::{
     ffi::{OsStr, OsString},
@@ -14,12 +15,17 @@ use std::{
     process::Stdio,
     time::Duration,
 };
-use tokio::{io::AsyncReadExt, process::Command, time::timeout};
+use tokio::{
+    io::AsyncReadExt,
+    process::Command,
+    time::{sleep, timeout},
+};
 
 const PROGRAM: &str = "bwrap";
 const SETS: &str = "--setenv";
 const TEMPORARY: &str = "/tmp";
 const WITHIN: Duration = Duration::from_secs(10);
+const BETWEEN_LOOKS: Duration = Duration::from_millis(20);
 const LONGEST_INFO: u64 = 4096;
 const OF_THE_SYSTEM: [&str; 3] = ["/opt/google", "/home/linuxbrew/.linuxbrew", "/nix/store"];
 const OF_ETC: [&str; 20] = [
@@ -140,6 +146,20 @@ fn arguments(behind: &Behind, home: &Path) -> Vec<OsString> {
     its.0
 }
 
+fn left_in(room: &Room) -> Vec<Pid> {
+    let all = fs::read_dir(room.sockets()).into_iter().flatten().flatten();
+    let its_first = |file: PathBuf| {
+        let id = file.file_name()?.to_str()?.strip_prefix("r-")?;
+        let id = id.strip_suffix(".pid")?;
+        let pid: i32 = fs::read_to_string(&file).ok()?.trim().parse().ok()?;
+        let command = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        let mut words = command.split(|byte| *byte == 0);
+        let is_it = words.any(|word| word == id.as_bytes());
+        is_it.then(|| Pid::from_raw(pid)).flatten()
+    };
+    all.filter_map(|entry| its_first(entry.path())).collect()
+}
+
 pub struct Bubblewrap {
     pub home: PathBuf,
 }
@@ -231,7 +251,19 @@ impl Wall for Bubblewrap {
         Box::pin(self.raises(behind, runs))
     }
 
-    fn ends<'a>(&'a self, _: &'a Room) -> Reply<'a, ()> {
-        Box::pin(async { Ok(()) })
+    fn ends<'a>(&'a self, room: &'a Room) -> Reply<'a, ()> {
+        Box::pin(async {
+            let left = left_in(room);
+            for pid in &left {
+                let _ = kill_process(*pid, Signal::KILL);
+            }
+            let ends = async {
+                while left.iter().any(|pid| test_kill_process(*pid).is_ok()) {
+                    sleep(BETWEEN_LOOKS).await;
+                }
+            };
+            let ended = timeout(WITHIN, ends).await;
+            ended.map_err(|_| "a sandbox doesn't end".to_owned())
+        })
     }
 }

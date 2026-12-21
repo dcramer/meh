@@ -30,14 +30,8 @@ impl ItsRoom for CantStart {
         Ok(())
     }
 
-    fn closes(&self) {}
-
     fn path(&self, given: String) -> String {
         given
-    }
-
-    fn ends(&self) -> Reply<'_, ()> {
-        Box::pin(async { Ok(()) })
     }
 
     fn fits(self: Arc<Self>, spec: StartSession) -> Reply<'static, StartSession> {
@@ -66,8 +60,8 @@ impl Rooms for OneRoom {
         Box::pin(async { Ok(()) })
     }
 
-    fn made(&self) -> Vec<ThreadId> {
-        vec![self.thread]
+    fn made(&self) -> BTreeSet<ThreadId> {
+        [self.thread].into()
     }
 
     fn room_of(&self, thread: ThreadId) -> Result<Option<Arc<dyn ItsRoom>>, String> {
@@ -77,6 +71,8 @@ impl Rooms for OneRoom {
         let room = || Arc::new(CantStart(self.sockets.clone())) as Arc<dyn ItsRoom>;
         Ok((thread == self.thread).then(room))
     }
+
+    fn leaves(&self, _: ThreadId) {}
 }
 
 type Asked = Arc<Mutex<Vec<Value>>>;

@@ -29,9 +29,10 @@ pub enum Inside {
     BringIn { packed: Packed, name: String },
     CopyIn { from: PathBuf, files: Vec<String> },
     Push { commit: String },
-    Rename { to: String },
+    Rename { from: String, to: String },
     Save { on_unsaved: OnUnsaved },
     Restore { git: PathBuf },
+    Forget { git: PathBuf },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,12 +59,13 @@ impl Asked {
                 json!(copied.map_err(|error| WorkerError::Agent(error.to_string()))?)
             }
             Inside::Push { commit } => json!(inside::push(&tree, &commit)?),
-            Inside::Rename { to } => {
-                git(&tree.path, ["branch", "-m", "--", &tree.branch, &to])?;
+            Inside::Rename { from, to } => {
+                git(&tree.path, ["branch", "-m", "--", &from, &to])?;
                 Value::Null
             }
             Inside::Save { on_unsaved } => json!(save(&tree, on_unsaved)?),
             Inside::Restore { git } => json!(inside::restore(&git, &tree)?),
+            Inside::Forget { git } => json!(inside::forget(&git, &tree)?),
         })
     }
 }

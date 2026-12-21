@@ -164,10 +164,13 @@ fn answer<T>(asked: thread::ScopedJoinHandle<'_, Result<T>>) -> Result<T> {
     asked.join().unwrap_or_else(|panic| resume_unwind(panic))
 }
 
+const NOR_THREADS: &str = "--exclude=meh/*";
+
 fn unpushed(tree: &Worktree) -> Result<u32> {
     let range = format!("{}..HEAD", tree.base);
     let but = format!("--exclude={DEVICES}/*");
-    let ask = ["rev-list", "--count", &range, "--not", &but, "--remotes"];
+    let ask = ["rev-list", "--count", &range, "--not", &but];
+    let ask = ask.into_iter().chain([NOR_THREADS, "--remotes"]);
     let count = git(&tree.path, ask)?;
     let odd = |_| GitError::Git(format!("odd count: {count}"));
     count.parse().map_err(odd)

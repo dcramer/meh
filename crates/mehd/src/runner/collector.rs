@@ -9,6 +9,7 @@ use std::{
     os::unix::process::CommandExt,
     process::{Child, Command, Stdio},
 };
+use tokio::signal::unix::{SignalKind, signal};
 
 pub fn start(args: &RunnerArgs) -> io::Result<u32> {
     if !cfg!(target_os = "linux") {
@@ -41,9 +42,25 @@ pub fn collect(args: &RunnerArgs) -> io::Result<()> {
 
 pub fn hold_room(args: &RunnerArgs) -> io::Result<()> {
     let its_socket = Stdio::inherit();
+    std::thread::spawn(ends_when_told);
     let runner = spawn(args, Some("--on-stdin"), its_socket, Stdio::null())?;
     Pid::from_raw(runner.id().cast_signed()).and_then(collect_until_it_ends);
     Ok(())
+}
+
+fn ends_when_told() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .build();
+    let told = runtime.and_then(|runtime| {
+        runtime.block_on(async {
+            signal(SignalKind::terminate())?.recv().await;
+            Ok(())
+        })
+    });
+    if told.is_ok() {
+        std::process::exit(0);
+    }
 }
 
 pub fn collect_what_has_ended() {

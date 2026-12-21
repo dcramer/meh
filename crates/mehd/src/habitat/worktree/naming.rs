@@ -101,6 +101,10 @@ fn rename(repo: &Path, tree: &Worktree, to: String) -> Result<Option<String>> {
     Ok(Some(to))
 }
 
+pub fn is_named_after(title: &str, was: &str, now: &str) -> bool {
+    named(was, title).is_some_and(|named| named == now)
+}
+
 pub fn free_name(repo: &Path, now: &str, title: &str) -> Result<Option<String>> {
     let Some(to) = named(now, title) else {
         return Ok(None);

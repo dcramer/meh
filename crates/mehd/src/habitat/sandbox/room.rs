@@ -1,11 +1,12 @@
 use crate::{
-    habitat::{Question, worktree::delete},
+    habitat::{Look, Question, worktree::delete},
     private::remove,
 };
 use meh_proto::id::ThreadId;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
+    collections::BTreeSet,
     fs, io,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
@@ -14,7 +15,17 @@ use std::{
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Room(PathBuf);
 
-pub type LastSaid = Vec<(Question, Value)>;
+#[derive(Serialize, Deserialize)]
+pub struct LastSaid {
+    pub answers: Vec<(Question, Value)>,
+    pub look: Look,
+}
+
+pub fn threads_in(rooms: &Path) -> BTreeSet<ThreadId> {
+    let all = fs::read_dir(rooms).into_iter().flatten().flatten();
+    all.filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+        .collect()
+}
 
 impl Room {
     pub fn of(rooms: &Path, thread: ThreadId) -> Self {

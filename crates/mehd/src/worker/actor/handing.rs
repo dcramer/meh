@@ -150,7 +150,7 @@ impl Actor {
 
     pub(super) async fn start(&mut self, items: Vec<Item>, counts: bool) {
         self.stop_cleaning().await;
-        if self.local.removed {
+        if self.local.removed || self.habitat().is_away() {
             return self.unpack();
         }
         if self.unsaved.is_some() || self.begin_setup() {

@@ -17,6 +17,14 @@ pub struct New<'a> {
 pub trait Starts: Send + Sync {
     fn start<'a>(&'a self, new: New<'a>) -> Reply<'a, u32>;
     fn pid_of(&self, id: &str, said: u32, peer: Option<u32>) -> Option<u32>;
+
+    fn is_for_one(&self) -> bool {
+        false
+    }
+
+    fn clears(&self) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 pub struct OnHost {

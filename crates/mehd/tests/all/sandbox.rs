@@ -51,7 +51,7 @@ impl HostCall for Nobody {
 }
 
 struct Sandboxed {
-    folder: meh_testing::Folder,
+    folder: Arc<meh_testing::Folder>,
     thread: ThreadId,
     room: Room,
     work: PathBuf,
@@ -134,7 +134,7 @@ impl Sandboxed {
     }
 
     fn with(internet: Internet) -> Self {
-        let folder = meh_testing::Folder::new();
+        let folder = Arc::new(meh_testing::Folder::new());
         let thread = ThreadId::made_at(1);
         let room = Room::of(&folder.join("rooms"), thread);
         room.make().unwrap();
@@ -178,16 +178,27 @@ impl Sandboxed {
         format!("{}{}", said, done.err().unwrap_or_default())
     }
 
+    fn runners_there(&self) -> Vec<String> {
+        let all = fs::read_dir(self.room.sockets()).into_iter().flatten();
+        let names = all.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        names
+            .filter(|name| name.starts_with("r-") && name.ends_with(".sock"))
+            .collect()
+    }
+
     async fn leaves_one_running(&self) -> Vec<u32> {
         self.leaves_running(ALONE).await
     }
 
     async fn leaves_running(&self, with: &str) -> Vec<u32> {
+        self.runs("true").await.unwrap();
+        let before = who_works_in(&self.work);
         let leaves = format!("{with} sh -c 'echo > left; exec sleep 986' > /dev/null 2>&1 &");
         self.runs(&leaves).await.unwrap();
         let left = self.work.join("left");
         meh_testing::until(|| async { left.exists() }, |there| *there).await;
-        let its = who_works_in(&self.work);
+        let mut its = who_works_in(&self.work);
+        its.retain(|pid| !before.contains(pid));
         assert!(!its.is_empty());
         its
     }
@@ -330,13 +341,7 @@ async fn it_sees_no_other_process_and_ends_with_all_it_started() {
 async fn what_a_thread_left_running_can_be_stopped_while_its_room_stays() {
     may_make_one().await;
     let its = Sandboxed::new();
-    its.runs("true").await.unwrap();
-    let before = who_works_in(&its.work);
     let left = its.leaves_running("nohup").await;
-    let left: Vec<_> = left
-        .into_iter()
-        .filter(|pid| !before.contains(pid))
-        .collect();
     let runtime = its.runners.runtime();
     runtime.stop_processes(&[its.thread], None).await.unwrap();
     all_end(&left).await;
@@ -384,6 +389,61 @@ async fn the_next_mehd_finds_the_room_and_what_runs_in_it() {
     assert_eq!(done, Ok(()));
     assert_eq!(fs::read_to_string(its.work.join("said")).unwrap(), "went\n");
     next.shutdown_all().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a system that may make a sandbox"]
+async fn a_room_doesnt_rest_while_something_runs_in_it() {
+    may_make_one().await;
+    let its = Sandboxed::new();
+    let left = its.leaves_one_running().await;
+    assert!(!its.runners.rests().await);
+    assert!(left.iter().all(|pid| runs(*pid)));
+    let runtime = its.runners.runtime();
+    runtime.stop_processes(&[its.thread], None).await.unwrap();
+    all_end(&left).await;
+    assert!(its.runners.rests().await);
+    assert!(!its.runners.is_running());
+    assert_eq!(its.runners_there(), Vec::<String>::new());
+    assert_eq!(its.says("echo awake").await, "awake\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a system that may make a sandbox"]
+async fn an_update_never_makes_a_second_one_for_the_same_room() {
+    may_make_one().await;
+    let its = Sandboxed::new();
+    let left = its.leaves_one_running().await;
+    let older = its.runners_there();
+    assert_eq!(older.len(), 1);
+    its.runners.prepare_detach().await;
+    its.runners.close_connections();
+    its.its.closes();
+
+    let newer: Version = "999.0.0".parse().unwrap();
+    let again = its.again(Internet::nowhere());
+    let next = Runners::started_by(again.clone(), again.sockets(), Arc::new(Nobody), newer);
+    next.attach_all(false).await.unwrap();
+    next.begin_all(BTreeMap::new(), BTreeMap::new()).await;
+    let its = Sandboxed {
+        runners: next,
+        its: again,
+        folder: its.folder.clone(),
+        room: its.room.clone(),
+        work: its.work.clone(),
+        thread: its.thread,
+    };
+    assert_eq!(its.says("echo same").await, "same\n");
+    assert_eq!(its.runners_there(), older, "it goes on in the older one");
+    assert!(left.iter().all(|pid| runs(*pid)));
+
+    let runtime = its.runners.runtime();
+    runtime.stop_processes(&[its.thread], None).await.unwrap();
+    all_end(&left).await;
+    assert_eq!(its.says("echo new").await, "new\n");
+    let newer = its.runners_there();
+    assert_eq!(newer.len(), 1);
+    assert_ne!(newer, older, "the older one made way");
 }
 
 type Keys = Arc<Mutex<Vec<String>>>;

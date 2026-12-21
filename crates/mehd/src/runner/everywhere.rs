@@ -34,16 +34,15 @@ const NOT_ITS_OWN: &str = "that's another thread";
 pub trait ItsRoom: Starts {
     fn sockets(&self) -> PathBuf;
     fn opens(&self) -> Result<(), String>;
-    fn closes(&self);
     fn path(&self, given: String) -> String;
-    fn ends(&self) -> Reply<'_, ()>;
     fn fits(self: Arc<Self>, spec: StartSession) -> Reply<'static, StartSession>;
 }
 
 pub trait Rooms: Send + Sync {
     fn check(&self) -> Reply<'_, ()>;
-    fn made(&self) -> Vec<ThreadId>;
+    fn made(&self) -> BTreeSet<ThreadId>;
     fn room_of(&self, thread: ThreadId) -> Result<Option<Arc<dyn ItsRoom>>, String>;
+    fn leaves(&self, thread: ThreadId);
 }
 
 struct OnlyFor {
@@ -269,10 +268,12 @@ impl Everywhere {
                     continue;
                 }
             };
-            if !runners.is_running()
-                && let Err(error) = room.ends().await
-            {
-                tracing::warn!(%thread, "exception.message" = %error, "couldn't end what a sandbox left");
+            if !runners.is_running() {
+                self.in_rooms.lock().unwrap().remove(&thread);
+                if let Err(error) = room.clears().await {
+                    tracing::warn!(%thread, "exception.message" = %error, "couldn't end what a sandbox left");
+                }
+                continue;
             }
             its.keep_only(thread);
             attached.sessions.remove(&thread);
@@ -402,9 +403,9 @@ impl Runtime for Arc<Everywhere> {
                 runners.end_all().await?;
             }
             if let Some(room) = self.rooms.room_of(thread)? {
-                room.ends().await?;
-                room.closes();
+                room.clears().await?;
             }
+            self.rooms.leaves(thread);
             Ok(())
         })
     }

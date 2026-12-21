@@ -37,6 +37,7 @@ enum Chore {
     ForgetSnapshots,
     NoteWhatCameBack,
     CleanChats,
+    CleanRooms,
     CleanFiles,
     TidyExtensions,
     ForgetSkills,
@@ -50,12 +51,13 @@ impl Chore {
         Self::FindStale,
         Self::MeasureFolders,
     ];
-    const SLOW: [Self; 8] = [
+    const SLOW: [Self; 9] = [
         Self::CleanWorktrees,
         Self::DeleteWhatsLeft,
         Self::ForgetSnapshots,
         Self::NoteWhatCameBack,
         Self::CleanChats,
+        Self::CleanRooms,
         Self::CleanFiles,
         Self::TidyExtensions,
         Self::ForgetSkills,
@@ -85,6 +87,7 @@ impl Chore {
             Self::ForgetSnapshots => "couldn't delete old snapshots",
             Self::NoteWhatCameBack => "couldn't note what came back",
             Self::CleanChats => "couldn't clean up after chats",
+            Self::CleanRooms => "couldn't clean up old sandboxes",
             Self::CleanFiles => "couldn't clean up old files",
             Self::TidyExtensions => "couldn't clean up after extensions",
             Self::ForgetSkills => "couldn't clean up old skills",
@@ -145,6 +148,7 @@ impl Janitor {
             Chore::ForgetSnapshots => desk.forget_snapshots(&mut self.due).await,
             Chore::NoteWhatCameBack => desk.note_what_came_back(),
             Chore::CleanChats => desk.clean_chats().await,
+            Chore::CleanRooms => desk.clean_rooms().await,
             Chore::CleanFiles => desk.clean_files().await,
             Chore::TidyExtensions => desk.tidy_extensions(&mut self.extensions).await,
             Chore::ForgetSkills => Ok(desk.forget_skills().await?),

@@ -47,6 +47,10 @@ pub fn save(tree: &Worktree, on_unsaved: OnUnsaved) -> Result<bool> {
     is_saved(&tree.path, tree, on_unsaved, false)
 }
 
+pub fn forget(own: &Path, tree: &Worktree) -> Result<()> {
+    git(own, ["update-ref", "-d", &uncommitted(&tree.branch)]).map(drop)
+}
+
 pub fn restore(own: &Path, tree: &Worktree) -> Result<()> {
     let is_coming_back = own.join(IS_COMING_BACK);
     let link = tree.path.join(".git");

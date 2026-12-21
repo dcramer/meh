@@ -57,6 +57,9 @@ const AFTER_ATTACH_LINK_WAIT: Duration = Duration::from_secs(5);
 const SPAWN_TIMEOUT: Duration = Duration::from_secs(10);
 const DETACH_WAIT: Duration = Duration::from_secs(15);
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
+const ENDS_WITHIN: Duration = Duration::from_secs(5);
+const REAPS_WITHIN: Duration = Duration::from_secs(10);
+const HELD_BY_THE_STATE: usize = 1;
 const KILL_GRACE: Duration = Duration::from_secs(2);
 const SCREENS_WAIT: Duration = Duration::from_secs(25);
 
@@ -604,11 +607,12 @@ impl Runners {
     }
 
     fn sets_aside_what_nobody_uses(&self) -> Option<Arc<ConnectedRunner>> {
-        const HELD_HERE_AND_IN_THE_STATE: usize = 2;
         let mut state = self.state.lock().unwrap();
-        let own = state.own_runner.clone()?;
+        let is_for_one = self.starts.is_for_one();
+        let any = || state.runners.keys().next().filter(|_| is_for_one).cloned();
+        let own = state.own_runner.clone().or_else(any)?;
         let runner = state.runners.get(&own)?.clone();
-        let is_free = Arc::strong_count(&runner) == HELD_HERE_AND_IN_THE_STATE;
+        let is_free = Arc::strong_count(&runner) == HELD_BY_THE_STATE + 1;
         is_free.then(|| {
             state.own_runner = None;
             runner
@@ -620,6 +624,16 @@ impl Runners {
         let Some(runner) = self.sets_aside_what_nobody_uses() else {
             return false;
         };
+        let ends = self.ends_if_empty(&runner).await;
+        if !ends {
+            self.state.lock().unwrap().own_runner = Some(runner.id.clone());
+        } else if let Err(error) = self.starts.clears().await {
+            tracing::warn!("exception.message" = %error, "couldn't clear what a runner left");
+        }
+        ends
+    }
+
+    async fn ends_if_empty(&self, runner: &ConnectedRunner) -> bool {
         let asked = RunnerRequest::ShutdownIfEmpty;
         let asked = runner.conn.request::<RunnerRequest, RunnerReply>(&asked);
         let said = tokio::time::timeout(SHUTDOWN_WAIT, asked).await;
@@ -627,11 +641,42 @@ impl Runners {
         if ends {
             runner.conn.close();
             self.on_runner_closed(&runner.id);
-            spawn_reap_if_child(runner.pid);
-        } else {
-            self.state.lock().unwrap().own_runner = Some(runner.id.clone());
+            if !self.has_ended(runner.pid, ENDS_WITHIN).await {
+                end_pid(runner.pid).await;
+            }
         }
         ends
+    }
+
+    async fn has_ended(&self, pid: u32, within: Duration) -> bool {
+        let ends = async {
+            while process_alive(pid) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let ended = tokio::time::timeout(within, ends).await.is_ok();
+        if ended {
+            let mut state = self.state.lock().unwrap();
+            state.spawned_pids.retain(|spawned| *spawned != pid);
+        }
+        ended
+    }
+
+    async fn makes_way(&self) -> Result<Option<Arc<ConnectedRunner>>, String> {
+        let older = {
+            let state = self.state.lock().unwrap();
+            let mut all = state.runners.values();
+            let older = all.find(|runner| !runner.conn.is_closed());
+            older.map(|older| (Arc::strong_count(older) > HELD_BY_THE_STATE, older.clone()))
+        };
+        if let Some((is_in_use, older)) = older
+            && (is_in_use || !self.ends_if_empty(&older).await)
+        {
+            self.state.lock().unwrap().own_runner = Some(older.id.clone());
+            return Ok(Some(older));
+        }
+        self.starts.clears().await?;
+        Ok(None)
     }
 
     pub fn runtime(self: &Arc<Self>) -> Arc<dyn Runtime> {
@@ -712,25 +757,28 @@ impl Runners {
         let weak = Arc::downgrade(self);
         tokio::spawn(async move {
             conn.closed().await;
-            if let Some(runners) = weak.upgrade() {
-                runners.on_runner_closed(&id);
+            let Some(runners) = weak.upgrade() else {
+                return;
+            };
+            if let Some(pid) = runners.on_runner_closed(&id) {
+                runners.has_ended(pid, REAPS_WITHIN).await;
             }
         });
     }
 
-    fn on_runner_closed(&self, runner_id: &str) {
+    fn on_runner_closed(&self, runner_id: &str) -> Option<u32> {
         let closed_terminals: Vec<String>;
         let mut screens_changed = false;
         let removed_pid;
         {
             let mut state = self.state.lock().unwrap();
-            removed_pid = state.runners.remove(runner_id).map(|r| r.pid).unwrap_or(0);
+            removed_pid = state.runners.remove(runner_id).map(|runner| runner.pid);
             state.using_paths.remove(runner_id);
             if state.own_runner.as_deref() == Some(runner_id) {
                 state.own_runner = None;
             }
             if state.detaching {
-                return;
+                return None;
             }
             state
                 .sessions
@@ -770,7 +818,7 @@ impl Runners {
         for id in closed_terminals {
             let _ = self.terminal_output_tx.send((id, 0, Bytes(vec![])));
         }
-        spawn_reap_if_child(removed_pid);
+        removed_pid
     }
 
     async fn handle_host_request(&self, body: Value) -> Value {
@@ -1033,6 +1081,11 @@ impl Runners {
         if let Some(runner) = self.current_own_runner() {
             return Ok(runner);
         }
+        if self.starts.is_for_one()
+            && let Some(older) = self.makes_way().await?
+        {
+            return Ok(older);
+        }
         let runner_id = format!("{:08x}", rand::random::<u32>());
         let sock_path = runner_socket(&self.run_dir, &runner_id);
         let agent_path = agent_socket(&self.run_dir, &runner_id);
@@ -1153,7 +1206,12 @@ impl Runners {
         let state = self.state.lock().unwrap();
         let id = state.own_runner.as_ref()?;
         let runner = state.runners.get(id)?;
-        (!runner.conn.is_closed()).then(|| runner.clone())
+        let makes_way = self.starts.is_for_one() && runner.version < self.own_version;
+        (!runner.conn.is_closed() && !makes_way).then(|| runner.clone())
+    }
+
+    fn may_drain(&self, runner_id: &str) -> bool {
+        !self.starts.is_for_one() && self.is_old(runner_id)
     }
 
     async fn each_does(&self, order: RunnerRequest) -> bool {
@@ -1166,7 +1224,7 @@ impl Runners {
     }
 
     fn spawn_drain_check(&self, runner_id: String) {
-        if !self.is_old(&runner_id) {
+        if !self.may_drain(&runner_id) {
             return;
         }
         let Some(runner) = self.state.lock().unwrap().runners.get(&runner_id).cloned() else {

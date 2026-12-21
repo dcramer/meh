@@ -1,4 +1,8 @@
-use crate::{desk::Desk, worker::WorkerError};
+use crate::{
+    desk::Desk,
+    habitat::{delete, sandbox::room::threads_in},
+    worker::WorkerError,
+};
 use meh_thread::STAYS_ARCHIVED_MS;
 use std::{collections::HashSet, path::Path, time::Duration};
 
@@ -38,6 +42,25 @@ impl Desk {
     }
 }
 
+impl Desk {
+    pub async fn clean_rooms(&self) -> Result<(), WorkerError> {
+        let rooms = self.home().rooms();
+        let there = rooms.clone();
+        let there = meh_telemetry::blocking(move || threads_in(&there)).await?;
+        let known = self.worker().look_up(|reads| reads.these(&there))?;
+        let used: HashSet<_> = known
+            .into_iter()
+            .map(|(thread, ..)| rooms.join(thread.to_string()))
+            .collect();
+        let clean = move || {
+            remove_unused(&rooms, |one| {
+                (!used.contains(one)).then_some(MAY_BE_STARTING)
+            })
+        };
+        Ok(meh_telemetry::blocking(clean).await??)
+    }
+}
+
 fn remove_unused(
     folder: &Path,
     goes_after: impl Fn(&Path) -> Option<Duration>,
@@ -54,7 +77,7 @@ fn remove_unused(
         let made = one.metadata()?.modified()?;
         let is_new = made.elapsed().is_ok_and(|age| age < after);
         if !is_new {
-            std::fs::remove_dir_all(one.path())?;
+            delete(&one.path())?;
         }
     }
     Ok(())

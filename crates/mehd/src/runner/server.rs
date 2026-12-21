@@ -115,12 +115,12 @@ pub async fn run(args: RunnerArgs) -> Result<Leaves, Box<dyn std::error::Error +
         relay::is_dialled_from(door.with_file_name(relay::DIALLED));
         relay::leads_to(door).await?;
     }
-    let listener = match args.part {
-        Part::RunsOnStdin => handed_on_stdin()?,
-        _ => listens_at(&home, &args.id)?,
+    let hears = match args.part {
+        Part::RunsOnStdin => Hears::InARoom(handed_on_stdin()?),
+        _ => Hears::OnTheHost(listens_at(&home, &args.id)?),
     };
     let leaves = serve_on(
-        listener,
+        hears,
         &home,
         args.id,
         args.program,
@@ -165,11 +165,25 @@ where
     F: std::future::Future<Output = ()>,
 {
     let listener = listens_at(home, &id)?;
-    serve_on(listener, home, id, program, version, detached_timeout, stop).await
+    serve_on(
+        Hears::OnTheHost(listener),
+        home,
+        id,
+        program,
+        version,
+        detached_timeout,
+        stop,
+    )
+    .await
+}
+
+enum Hears {
+    OnTheHost(UnixListener),
+    InARoom(UnixListener),
 }
 
 async fn serve_on<F>(
-    listener: UnixListener,
+    hears: Hears,
     home: &Home,
     id: String,
     program: PathBuf,
@@ -183,6 +197,13 @@ where
     let run_dir = make_run_dir(home)?;
     let door = Door::at(agent_socket(&run_dir, &id), program);
     let engine = Engine::new(id.clone(), version, run_dir.clone(), door.clone());
+    let listener = match hears {
+        Hears::OnTheHost(listener) => listener,
+        Hears::InARoom(listener) => {
+            engine.is_the_last_in_a_room();
+            listener
+        }
+    };
     door.open(Some(engine.agent_door()), engine.token_owner())
         .await?;
 

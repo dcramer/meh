@@ -69,6 +69,10 @@ impl Habitat for Host {
         self.tree.path.is_dir()
     }
 
+    fn is_away(&self) -> bool {
+        false
+    }
+
     fn runs_in(&self) -> PathBuf {
         self.tree.path.clone()
     }

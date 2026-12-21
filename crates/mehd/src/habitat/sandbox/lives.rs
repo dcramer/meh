@@ -2,7 +2,7 @@ use super::{
     asked::{Asked, Inside, Saved},
     clone, commits,
     objects::Packed,
-    room::Room,
+    room::{LastSaid, Room},
     store,
 };
 use crate::{
@@ -76,7 +76,7 @@ impl NewSandbox {
             }
             tracing::warn!("exception.message" = %error, "a sandbox starts from what's known");
         }
-        room.make().map_err(agent)?;
+        room.remove().and_then(|()| room.make()).map_err(agent)?;
         let made = clone::create(&clone::New {
             store: &store,
             repo: &new.repo,
@@ -106,6 +106,25 @@ impl Sandbox {
 
     fn is_awake(&self) -> bool {
         self.runtime.rooms_awake().contains(&self.thread)
+    }
+
+    fn has_last_said(&self) -> Option<LastSaid> {
+        match self.is_awake() {
+            true => None,
+            false => self.lodging.room.has_last_said(),
+        }
+    }
+
+    async fn says_its_last(&self) -> Outcome<LastSaid> {
+        let look = self.inside(Inside::Look).await?;
+        let mut answers = vec![];
+        for question in ASKED_WHILE_IT_RESTS {
+            let asked = Inside::Question {
+                question: question.clone(),
+            };
+            answers.push((question, self.inside(asked).await?));
+        }
+        Ok(LastSaid { answers, look })
     }
 
     async fn in_repo<T, E>(
@@ -169,28 +188,41 @@ impl Sandbox {
     async fn name(&self, title: &str) -> Outcome<Option<String>> {
         let question = Question::Folder(InFolder::Branch);
         let now: Option<String> = self.inside(Inside::Question { question }).await?;
-        let question = Question::IsUntouched;
-        let is_untouched: bool = self.inside(Inside::Question { question }).await?;
-        if now.as_ref() != Some(&self.tree.branch) || !is_untouched {
-            return Ok(None);
-        }
-        let title = title.to_owned();
-        let named =
-            self.in_repo(move |repo, its| worktree::free_name(repo, &its.tree.branch, &title));
-        let Some(to) = named.await? else {
-            return Ok(None);
+        let own = &self.tree.branch;
+        let to = match now {
+            Some(now) if now == *own => {
+                let question = Question::IsUntouched;
+                let is_untouched: bool = self.inside(Inside::Question { question }).await?;
+                if !is_untouched {
+                    return Ok(None);
+                }
+                let title = title.to_owned();
+                let named = self
+                    .in_repo(move |repo, its| worktree::free_name(repo, &its.tree.branch, &title));
+                let Some(to) = named.await? else {
+                    return Ok(None);
+                };
+                self.renames_inside(own, &to).await?;
+                to
+            }
+            Some(now) if worktree::is_named_after(title, own, &now) => now,
+            _ => return Ok(None),
         };
         let renamed = to.clone();
-        self.in_repo(move |repo, its| clone::rename(repo, &its.tree.branch, &renamed))
-            .await?;
-        let inside: Outcome<Value> = self.inside(Inside::Rename { to: to.clone() }).await;
-        if let Err(error) = inside {
-            let back = to.clone();
-            self.in_repo(move |repo, its| clone::rename(repo, &back, &its.tree.branch))
-                .await?;
+        let done = self.in_repo(move |repo, its| clone::rename(repo, &its.tree.branch, &renamed));
+        if let Err(error) = done.await {
+            self.renames_inside(&to, own).await?;
             return Err(error);
         }
         Ok(Some(to))
+    }
+
+    async fn renames_inside(&self, from: &str, to: &str) -> Outcome<()> {
+        let rename = Inside::Rename {
+            from: from.to_owned(),
+            to: to.to_owned(),
+        };
+        self.inside(rename).await
     }
 
     async fn save(&self, on_unsaved: OnUnsaved) -> Outcome<bool> {
@@ -223,6 +255,10 @@ impl Habitat for Sandbox {
         self.tree.path.join(".git").symlink_metadata().is_ok()
     }
 
+    fn is_away(&self) -> bool {
+        !self.is_there()
+    }
+
     fn runs_in(&self) -> PathBuf {
         self.tree.path.clone()
     }
@@ -233,10 +269,9 @@ impl Habitat for Sandbox {
 
     fn ask(&self, question: Question) -> Reply<'_, Value> {
         Box::pin(async move {
-            if !self.is_awake()
-                && let Some(said) = self.lodging.room.has_last_said()
-                && let Some((_, answer)) = said.into_iter().find(|(asked, _)| *asked == question)
-            {
+            let said = self.has_last_said().into_iter();
+            let mut answers = said.flat_map(|said| said.answers);
+            if let Some((_, answer)) = answers.find(|(asked, _)| *asked == question) {
                 return Ok(answer);
             }
             self.inside(Inside::Question { question }).await
@@ -252,9 +287,12 @@ impl Habitat for Sandbox {
 
     fn look(&self) -> Reply<'_, Look> {
         Box::pin(async move {
-            match self.is_there() {
-                true => self.inside(Inside::Look).await,
-                false => Ok(Look::NOTHING_IS_THERE),
+            if !self.is_there() {
+                return Ok(Look::NOTHING_IS_THERE);
+            }
+            match self.has_last_said() {
+                Some(said) => Ok(said.look),
+                None => self.inside(Inside::Look).await,
             }
         })
     }
@@ -364,21 +402,15 @@ impl Habitat for Sandbox {
             if !self.is_awake() {
                 return Ok(false);
             }
-            let mut said = vec![];
             if self.is_there() {
-                for question in ASKED_WHILE_IT_RESTS {
-                    let asked = Inside::Question {
-                        question: question.clone(),
-                    };
-                    said.push((question, self.inside(asked).await?));
-                }
+                let said = self.says_its_last().await?;
+                self.lodging.room.keeps_what_it_said(&said).map_err(agent)?;
             }
-            self.lodging.room.keeps_what_it_said(&said).map_err(agent)?;
             let rests = self.runtime.rest_room(self.thread).await;
-            let rests = rests.map_err(WorkerError::Agent)?;
-            if !rests {
+            if !matches!(rests, Ok(true)) {
                 self.lodging.room.wakes().map_err(agent)?;
             }
+            let rests = rests.map_err(WorkerError::Agent)?;
             Ok(rests)
         })
     }
@@ -416,7 +448,14 @@ impl Habitat for Sandbox {
     fn forget(&self) -> Reply<'_, ()> {
         Box::pin(async move {
             self.in_repo(|repo, its| worktree::forget(repo, &its.tree))
-                .await
+                .await?;
+            let git = self.lodging.room.git();
+            if !git.exists() {
+                return Ok(());
+            }
+            let () = self.inside(Inside::Forget { git }).await?;
+            let ended = self.runtime.end_room(self.thread).await;
+            ended.map_err(WorkerError::Agent)
         })
     }
 

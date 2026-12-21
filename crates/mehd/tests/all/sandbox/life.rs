@@ -194,6 +194,18 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
     assert!(!habitat.changes().await.unwrap().is_empty());
     assert_eq!(runtime.rooms_awake(), [its.sandbox.thread]);
 
+    assert!(habitat.rests().await.unwrap());
+    let look = habitat.look().await.unwrap();
+    assert!(look.unsaved.unpushed > 0 && !look.unsaved.uncommitted);
+    assert!(runtime.rooms_awake().is_empty(), "looking didn't wake it");
+    let run = its
+        ._folder
+        .join("rooms")
+        .join(its.sandbox.thread.to_string())
+        .join("out/run");
+    assert!(!run.exists(), "a resting sandbox leaves no sockets");
+
+    habitat.changes().await.unwrap();
     fs::write(its.at().join("half"), "done\n").unwrap();
     assert!(habitat.look().await.unwrap().unsaved.uncommitted);
     assert!(!its.is_put_away(OnUnsaved::Keep).await);
@@ -201,6 +213,7 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
     assert!(its.is_put_away(OnUnsaved::Save).await);
     assert!(!its.at().exists());
     assert!(!habitat.has_nothing_saved().await.unwrap());
+    assert!(habitat.is_away());
 
     habitat.restore().await.unwrap();
     assert_eq!(fs::read_to_string(its.at().join("half")).unwrap(), "done\n");

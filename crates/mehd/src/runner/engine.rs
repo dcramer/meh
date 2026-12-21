@@ -214,6 +214,7 @@ pub struct Engine {
     pending_calls: Mutex<HashMap<CallId, PendingCall>>,
     screen_watches: Mutex<HashMap<String, AbortHandle>>,
     starting: AtomicUsize,
+    ends_its_room: AtomicBool,
     attached_changed: Notify,
     goes_once_empty: AtomicBool,
     something_ended: Notify,
@@ -307,6 +308,7 @@ impl Engine {
                 pending_calls: Mutex::default(),
                 screen_watches: Mutex::default(),
                 starting: AtomicUsize::new(0),
+                ends_its_room: AtomicBool::new(false),
                 attached_changed: Notify::new(),
                 goes_once_empty: AtomicBool::new(false),
                 something_ended: Notify::new(),
@@ -563,7 +565,8 @@ impl Engine {
                 RunnerReply::Ok
             }
             RunnerRequest::ShutdownIfEmpty => {
-                self.goes_once_empty.store(true, Ordering::SeqCst);
+                let is_remembered = !self.ends_its_room.load(Ordering::SeqCst);
+                self.goes_once_empty.store(is_remembered, Ordering::SeqCst);
                 let may_go = self.may_go().await;
                 if may_go {
                     let _ = self.shutdown_tx.send(Some(Leaves::WhatThreadsLeft));
@@ -898,7 +901,9 @@ impl Engine {
             self.services.stop_all_servers().await;
             let only_we_know =
                 meh_telemetry::blocking(processes::only_this_one_knows_whose_something_is);
-            !only_we_know.await.unwrap_or(false) && self.is_empty()
+            !only_we_know.await.unwrap_or(false)
+                && !self.would_take_others_along().await
+                && self.is_empty()
         }
     }
 
@@ -909,6 +914,18 @@ impl Engine {
                 return;
             }
         }
+    }
+
+    pub fn is_the_last_in_a_room(&self) {
+        self.ends_its_room.store(true, Ordering::SeqCst);
+    }
+
+    async fn would_take_others_along(&self) -> bool {
+        let ends_all = self.ends_its_room.load(Ordering::SeqCst);
+        ends_all
+            && scripts::uses()
+                .await
+                .is_ok_and(|uses| !uses.memory.is_empty())
     }
 
     fn is_empty(&self) -> bool {

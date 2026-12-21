@@ -1,6 +1,6 @@
 use super::{
     door::{Keeper, Lodger},
-    room::Room,
+    room::{Room, threads_in},
     starting::{Grounds, InRoom},
 };
 use crate::{
@@ -10,8 +10,7 @@ use crate::{
 };
 use meh_proto::id::ThreadId;
 use std::{
-    collections::HashMap,
-    fs,
+    collections::{BTreeSet, HashMap},
     sync::{Arc, Mutex},
 };
 
@@ -65,18 +64,16 @@ impl Rooms for OnDevice {
         self.grounds.wall.check()
     }
 
-    fn made(&self) -> Vec<ThreadId> {
-        let all = fs::read_dir(self.grounds.home.rooms())
-            .into_iter()
-            .flatten();
-        let names = all.flatten().map(|entry| entry.file_name());
-        names
-            .filter_map(|name| name.to_str()?.parse().ok())
-            .collect()
+    fn made(&self) -> BTreeSet<ThreadId> {
+        threads_in(&self.grounds.home.rooms())
     }
 
     fn room_of(&self, thread: ThreadId) -> Result<Option<Arc<dyn ItsRoom>>, String> {
         let place = self.place_of(thread)?;
         Ok(place.map(|room| room as Arc<dyn ItsRoom>))
+    }
+
+    fn leaves(&self, thread: ThreadId) {
+        self.known.lock().unwrap().remove(&thread);
     }
 }

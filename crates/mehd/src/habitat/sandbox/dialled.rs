@@ -127,8 +127,9 @@ mod tests {
             let waits = bind_unix(&at).unwrap();
             (DialledIn::leads(outside, port, waits).unwrap(), from)
         };
-        let (_nobody_waits, from) = leads().await;
+        let (nobody_waits, from) = leads().await;
         assert!(!is_up(from).await, "its runner rests");
+        drop(nobody_waits);
         relay::is_dialled_from(at.clone());
         for _ in 0..2 {
             let (_its, from) = leads().await;

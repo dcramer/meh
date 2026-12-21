@@ -14,7 +14,7 @@ use crate::{
     repository::one_at_a_time,
 };
 use naming::{is_taken, new_names};
-pub(super) use put_away::{delete, is_saved, keep, move_aside};
+pub(super) use put_away::{is_saved, keep, move_aside};
 pub(super) use snapshot::bring_back;
 use std::{
     collections::HashSet,
@@ -31,10 +31,10 @@ pub(crate) use submodules::tests::Project;
 pub use changes::{changes, diff};
 pub use chat::{commit_all, start_chat, start_chat_over};
 pub use look::{Look, OnUnsaved, last_worked_in_ms, look};
-pub use naming::{free_name, name_branch, slug};
+pub use naming::{free_name, is_named_after, name_branch, slug};
 pub use put_away::{
-    Leaving, comes_back_at, delete_whats_left, discard, drop_branch_merged_at, forget, put_away,
-    restore,
+    Leaving, comes_back_at, delete, delete_whats_left, discard, drop_branch_merged_at, forget,
+    put_away, restore,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
