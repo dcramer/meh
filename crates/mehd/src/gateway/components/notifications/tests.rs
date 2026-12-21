@@ -47,20 +47,35 @@ fn a_page_says_where_the_next_one_starts_and_the_last_one_says_nothing() {
 #[test]
 fn whats_older_than_a_month_goes_and_so_does_what_comes_after_the_newest() {
     let day_ms = 24 * HOUR_MS;
-    let bench = having(&[("old", day_ms), ("new", 20 * day_ms)]);
+    let ago = |days| crate::now_ms() - days * day_ms;
+    let bench = having(&[("old", ago(31)), ("new", ago(12))]);
     let mut core = bench.gateway.core();
-    let now_ms = 32 * day_ms;
-    assert!(may_have_old(&mut core.view(), now_ms));
-    core.save(While::ItsTheGateway, Keep::Soon, |step| {
-        drop_old(step, now_ms)
-    })
-    .unwrap();
-    assert!(
-        !may_have_old(&mut core.view(), now_ms),
-        "it looks once an hour"
-    );
+    core.save(While::ItsTheGateway, Keep::Soon, drop_old)
+        .unwrap();
     drop(core);
     assert_eq!(page_of(&bench, None), (vec!["new".into()], None));
+
+    let bench = Bench::new();
+    let unread = |days| {
+        let mut row = read_at(&format!("{days}"), ago(days));
+        row.is.read_ms = None;
+        row
+    };
+    let puts = |step: &mut Step| {
+        store::put(step.tx(), &unread(31))?;
+        Ok(store::put(step.tx(), &unread(12))?)
+    };
+    let mut core = bench.gateway.core();
+    core.save(While::ItsTheGateway, Keep::Soon, puts).unwrap();
+    drop(core);
+    let again = bench.opened_again();
+    let unread = || again.index().notifications.unread.len();
+    assert_eq!(unread(), 2);
+    let mut core = again.core();
+    core.save(While::ItsTheGateway, Keep::Soon, drop_old)
+        .unwrap();
+    drop(core);
+    assert_eq!(unread(), 1);
 
     let bench = having(&[("a", 1), ("b", 2), ("c", 3)]);
     let mut core = bench.gateway.core();

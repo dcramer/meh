@@ -22,6 +22,7 @@ pub enum Kind {
     Deletions,
     Archiving,
     Changes,
+    Tidying,
     Unknown,
 }
 
@@ -46,6 +47,7 @@ impl Kind {
             Self::Deletions => "deletions",
             Self::Archiving => "archiving",
             Self::Changes => "changes",
+            Self::Tidying => "tidying",
             Self::Unknown => "",
         }
     }

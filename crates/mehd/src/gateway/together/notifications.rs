@@ -1,14 +1,11 @@
 use super::threads::{Unheard, hear, read};
-use crate::{
-    gateway::{
-        Core, Gateway, Keep, Result, Step, While,
-        components::{
-            notifications::{self, Due},
-            wanted_sign_ins,
-        },
-        shared::{access::Caller, api::Routes},
+use crate::gateway::{
+    Core, Gateway, Keep, Result, Step, While,
+    components::{
+        notifications::{self, Due},
+        wanted_sign_ins,
     },
-    log_error,
+    shared::{access::Caller, api::Routes},
 };
 use meh_link::api::{
     News,
@@ -67,12 +64,6 @@ pub fn tick(core: &mut Core, now_ms: u64) {
         return;
     }
     notifications::show_what_came(&mut view, now_ms);
-    if notifications::may_have_old(&mut view, now_ms) {
-        let dropped = core.save(While::ItsTheGateway, Keep::Soon, |step| {
-            notifications::drop_old(step, now_ms)
-        });
-        log_error("couldn't clear old notifications", dropped);
-    }
     ring(core, now_ms);
     ring_for_sign_ins(core, now_ms);
 }

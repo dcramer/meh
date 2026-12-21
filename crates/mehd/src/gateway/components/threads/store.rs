@@ -186,6 +186,16 @@ pub fn trail(db: &Connection, thread: ThreadId) -> Stored<Option<Trail>> {
     Ok(kept.into_iter().next())
 }
 
+pub fn with_a_trail(db: &Connection) -> Stored<Vec<ThreadId>> {
+    let all = "SELECT thread FROM trails";
+    those_read(db, "trails", all, [], |(thread,): (String,)| id(&thread))
+}
+
+pub fn drop_trail(tx: &Tx, thread: ThreadId) -> Stored<()> {
+    tx.execute("DELETE FROM trails WHERE thread = ?1", [thread.to_string()])?;
+    Ok(())
+}
+
 pub fn put(tx: &Tx, thread: ThreadId, listed: &Listed) -> Stored<()> {
     let put = "INSERT INTO threads (id, listed) VALUES (?1, ?2)
                ON CONFLICT (id) DO UPDATE SET listed = excluded.listed";

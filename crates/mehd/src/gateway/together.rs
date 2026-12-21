@@ -13,4 +13,5 @@ pub mod reports;
 pub mod requests;
 pub mod start;
 pub mod threads;
+pub mod tidying;
 pub mod work;

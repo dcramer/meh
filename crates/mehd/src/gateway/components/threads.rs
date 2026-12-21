@@ -45,7 +45,7 @@ pub use owed::{has_no_such_thread, hears_it, runs, tells_each, wakes};
 pub use reading::get_blob;
 #[cfg(test)]
 pub use reading::read_trail;
-pub use reading::{PAGE, keeps_trail, list_events};
+pub use reading::{PAGE, drop_old_trails, keeps_trail, list_events};
 pub use requests::routes;
 pub use screens::hand_on;
 pub use starts::{OneAtATime, Starts, are_deleted, didnt_start, goes_to};

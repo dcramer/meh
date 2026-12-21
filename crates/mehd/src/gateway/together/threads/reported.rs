@@ -38,7 +38,7 @@ pub fn left_a_trail(
     thread: ThreadId,
     trail: &Trail,
 ) -> Result<()> {
-    if is_elsewhere(core, thread, worker) || !core.view().index().threads.contains_key(&thread) {
+    if is_elsewhere(core, thread, worker) || !core.view().is_listed(thread) {
         return Ok(());
     }
     core.save(While::ItMoves, Keep::Soon, |step| {
@@ -215,7 +215,7 @@ pub fn says_hello(
     has: BTreeMap<ThreadId, (ProjectId, Summary)>,
 ) -> Result<Vec<ThreadId>> {
     let mut went_wrong = WentWrong::default();
-    let went_on = went_on_since(core.view().index(), &has);
+    let mut went_on = went_on_since(core.view().index(), &has);
     for thread in threads::threads_of(core.view().index(), worker) {
         if !has.contains_key(&thread) {
             went_wrong.unless(isnt_there_now(core, worker, thread));
@@ -252,5 +252,6 @@ pub fn says_hello(
     catches_up(&mut view, worker);
     github::catch_up(&mut view, worker);
     threads::says_whats_there(&mut view, worker);
+    went_on.retain(|thread| view.is_listed(*thread));
     went_wrong.or_not().map(|()| went_on)
 }

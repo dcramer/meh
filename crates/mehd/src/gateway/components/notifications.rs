@@ -49,7 +49,6 @@ pub struct State {
     unread: BTreeMap<ThreadId, Row>,
     put_back: BTreeSet<ThreadId>,
     used: BTreeMap<DeviceId, u64>,
-    dropped_old_ms: Option<u64>,
     is_failing: bool,
 }
 
@@ -322,22 +321,14 @@ fn page(view: &View, after: Option<&str>, limit: usize) -> Result<NotificationPa
     })
 }
 
-pub fn may_have_old(view: &mut View, now_ms: u64) -> bool {
-    let last = &mut view.mine_mut::<State>().dropped_old_ms;
-    let is_due = last.is_none_or(|last| now_ms.abs_diff(last) >= HOUR_MS);
-    if is_due {
-        *last = Some(now_ms);
-    }
-    is_due
-}
-
 pub fn starts_to_fail(view: &mut View, is_failing: bool) -> bool {
     let was_failing = std::mem::replace(&mut view.mine_mut::<State>().is_failing, is_failing);
     is_failing && !was_failing
 }
 
-pub fn drop_old(step: &mut Step, now_ms: u64) -> Result<()> {
-    store::drop_old(step.tx(), now_ms.saturating_sub(KEEP_MS), MOST)?;
+pub fn drop_old(step: &mut Step) -> Result<()> {
+    let before_ms = step.now_ms().saturating_sub(KEEP_MS);
+    store::drop_old(step.tx(), before_ms, MOST)?;
     let left = store::unread(step.tx())?;
     let left: BTreeSet<_> = left.into_iter().map(|row| row.is.thread).collect();
     let unread = step.mine::<State>().unread.keys();

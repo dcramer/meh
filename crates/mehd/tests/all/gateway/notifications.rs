@@ -270,7 +270,7 @@ async fn what_you_archive_yourself_isnt_news() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn notifications_are_there_after_a_restart_and_go_after_a_month() {
+async fn notifications_are_there_after_a_restart() {
     let remote = remote().await;
     remote.ready().await;
     let thread = remote.finished("one").await;
@@ -290,10 +290,6 @@ async fn notifications_are_there_after_a_restart_and_go_after_a_month() {
         kept = restarted.index().notifications;
     }
     assert!(kept.unread.contains_key(&thread));
-
-    gateway.tick(now_ms() + 31 * 24 * 60 * MINUTE);
-    assert!(remote.unread().is_empty());
-    assert_eq!(remote.all().await, []);
 }
 
 async fn finished_rings(news: &mut Stream<News>) -> (String, Vec<ThreadId>) {

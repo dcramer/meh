@@ -39,7 +39,8 @@ fn most(of: Kind) -> Option<usize> {
         | Kind::Deletions
         | Kind::HeldMessages
         | Kind::Archiving
-        | Kind::Changes => None,
+        | Kind::Changes
+        | Kind::Tidying => None,
     }
 }
 

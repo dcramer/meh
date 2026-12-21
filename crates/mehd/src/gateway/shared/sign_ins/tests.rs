@@ -631,7 +631,8 @@ async fn one_that_cant_be_renewed_is_shown_to_have_run_out_by_itself() {
     assert_eq!(office.lent(), None);
     let work = &office.bench.gateway.core().work;
     let next = work.rests(now_ms());
-    assert_eq!(next, None, "nothing's left to look at");
+    let longest = Some(Duration::from_secs(60));
+    assert_eq!(next, longest, "nothing's left to look at soon");
 }
 
 #[tokio::test]

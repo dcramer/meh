@@ -1,8 +1,9 @@
 use super::{held, store};
 use crate::gateway::{
-    Gateway, GatewayError, Result, Step,
+    Gateway, GatewayError, Keep, Result, Step, While,
     shared::{access::Caller, api::asks_about},
 };
+use crate::log_error;
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
@@ -23,6 +24,7 @@ use std::ops::Bound::{Excluded, Unbounded};
 pub const PAGE: usize = 200;
 const TURNS: usize = 20;
 const MOST_TURNS: usize = 100;
+const TRAILS_DROPPED_AT_ONCE: usize = 200;
 
 pub fn turns_at_once(asked: usize) -> usize {
     asked.clamp(1, MOST_TURNS)
@@ -101,6 +103,16 @@ pub fn keeps_trail(step: &Step, thread: ThreadId, trail: &Trail) -> Result<()> {
     Ok(store::put_trail(step.tx(), thread, trail)?)
 }
 
+pub fn drop_old_trails(step: &Step) -> Result<bool> {
+    let all = store::with_a_trail(step.tx())?.into_iter();
+    let old = all.filter(|thread| !step.is_listed(*thread));
+    let old: Vec<_> = old.take(TRAILS_DROPPED_AT_ONCE).collect();
+    for thread in &old {
+        store::drop_trail(step.tx(), *thread)?;
+    }
+    Ok(old.len() == TRAILS_DROPPED_AT_ONCE)
+}
+
 pub async fn read_trail(gateway: Gateway, caller: Caller, asked: ReadTrail) -> Result<Trail> {
     let thread = asked.thread;
     let (kept, newest) = gateway.with(|core| {
@@ -115,7 +127,19 @@ pub async fn read_trail(gateway: Gateway, caller: Caller, asked: ReadTrail) -> R
     match asks_about(&gateway, &caller, thread, order::Trail { thread }).await {
         Err(GatewayError::Worker(_)) => Ok(kept.unwrap_or_default()),
         Err(error) if error.is_off() => Ok(kept.unwrap_or_default()),
-        now => now,
+        Ok(now) => {
+            if kept.is_none() {
+                let kept = gateway.with(|core| match core.view().is_listed(thread) {
+                    true => core.save(While::ItsTheGateway, Keep::Soon, |step| {
+                        keeps_trail(step, thread, &now)
+                    }),
+                    false => Ok(()),
+                });
+                log_error("couldn't keep the trail of a thread", kept);
+            }
+            Ok(now)
+        }
+        failed => failed,
     }
 }
 

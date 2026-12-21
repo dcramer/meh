@@ -221,7 +221,7 @@ pub struct Replaced {
 }
 
 pub struct Step<'a> {
-    index: &'a Index,
+    board: &'a Board,
     parts: &'a Components,
     tx: Tx<'a>,
     now_ms: u64,
@@ -240,7 +240,11 @@ pub struct Step<'a> {
 
 impl<'a> Step<'a> {
     pub fn index(&self) -> &'a Index {
-        self.index
+        self.board
+    }
+
+    pub fn is_listed(&self, thread: ThreadId) -> bool {
+        self.board.is_listed(thread)
     }
 
     pub fn now_ms(&self) -> u64 {
@@ -421,6 +425,10 @@ pub struct View<'a> {
 impl View<'_> {
     pub fn index(&self) -> &Index {
         self.board
+    }
+
+    pub fn is_listed(&self, thread: ThreadId) -> bool {
+        self.board.is_listed(thread)
     }
 
     pub fn parts(&self) -> &Components {
@@ -650,7 +658,7 @@ impl Core {
             let tx = store.begin(keep)?;
             let before = tx.total_changes();
             let mut step = Step {
-                index,
+                board: index,
                 parts,
                 tx,
                 now_ms,

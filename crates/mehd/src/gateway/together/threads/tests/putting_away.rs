@@ -1,7 +1,10 @@
 use super::{super::follow_their_pull_requests, *};
 use crate::gateway::{
     Core,
-    together::threads::{archive_and_drop, archive_thread, restore_thread, searches},
+    together::{
+        threads::{archive_and_drop, archive_thread, restore_thread, searches},
+        tidying::tidies,
+    },
 };
 use meh_link::api::{
     News, PutAway,
@@ -557,4 +560,49 @@ async fn a_thread_one_device_says_is_gone_isnt_deleted_from_another() {
     home.says(&home.far, thread, home.its());
     assert!(home.is_listed(thread));
     assert!(home.bench.still_to_delete(home.far.id).is_empty());
+}
+
+#[tokio::test]
+async fn a_trail_goes_once_apps_no_longer_list_its_thread() {
+    let mut home = Home::new();
+    home.lists();
+    home.says(&home.near, child(), home.its());
+    let thread = home.start.id;
+    let gateway = home.gateway.clone();
+    let kept = || {
+        let all = |db: &Connection| {
+            let count = "SELECT count(*) FROM trails";
+            Ok(db.query_row(count, [], |row| row.get::<_, u32>(0))?)
+        };
+        gateway.core().store.read(all).unwrap()
+    };
+    let leaves_a_trail = |home: &Home| {
+        let trail = Box::default();
+        let report = Report::Trail { thread, trail };
+        home.near.reports(&home.gateway, report);
+    };
+    let was_archived = |home: &Home, days: u64| {
+        let mut its = home.its();
+        its.archived = Some(Archived::ByHand);
+        its.archived_at_ms = Some(crate::now_ms() - days * 24 * 60 * 60_000);
+        home.says(&home.near, thread, its);
+    };
+    leaves_a_trail(&home);
+    was_archived(&home, 29);
+    tidies(home.gateway.clone()).await.unwrap();
+    assert_eq!(kept(), 1);
+    was_archived(&home, 31);
+    tidies(home.gateway.clone()).await.unwrap();
+    assert_eq!(kept(), 0);
+    leaves_a_trail(&home);
+    assert_eq!(kept(), 0, "it isn't kept again");
+
+    home.says(&home.near, thread, home.its());
+    let read = threads::read_trail(home.gateway.clone(), home.someone(), ReadTrail { thread });
+    let read = tokio::spawn(read);
+    let asks = |what: &What| matches!(what, What::Trail(_));
+    let order = home.near.is_asked(asks).await;
+    home.near.answers(&home.gateway, order, &Trail::default());
+    soon(read).await.unwrap().unwrap();
+    assert_eq!(kept(), 1, "it's restored, and someone read it");
 }
