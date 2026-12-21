@@ -194,10 +194,8 @@ fn a_service_in_wsl_has_the_windows_folders_of_a_new_session() {
             ("MEH_PRETEND", "desk"),
             ("WSL_DISTRO_NAME", "Ubuntu 24"),
         ];
-        let started = std::time::Instant::now();
         let answer = place.run_with("mehd path", &wsl).json();
         assert_eq!(answer["problem"], Value::Null);
-        assert!(started.elapsed() < std::time::Duration::from_secs(8));
         answer["path"].as_str().unwrap().to_owned()
     };
     program("systemctl", &format!("echo 'PATH={services}'"));

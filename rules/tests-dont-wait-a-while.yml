@@ -62,3 +62,29 @@ rule:
     - { kind: call_expression, has: { field: function, regex: '(^|\.)(setTimeout|sleep)$' } }
     - { kind: string, regex: 'setTimeout' }
     - { kind: template_string, regex: 'setTimeout' }
+---
+id: tests-have-no-stopwatch
+language: rust
+severity: error
+message: >-
+  How long it took says how busy the computer is. Let what hangs hang for far longer than a test may take, so that a
+  test which waits for it never passes, or measure on a clock that stands still with start_paused or quickly.
+files: ['**/tests/**/*.rs', '**/tests.rs']
+rule:
+  any:
+    - { kind: call_expression, has: { field: function, regex: '\.elapsed$', not: { regex: 'UNIX_EPOCH' } } }
+    - { kind: macro_invocation, regex: '\.elapsed\(\)', not: { regex: 'UNIX_EPOCH' } }
+  not:
+    any:
+      - inside:
+          kind: function_item
+          stopBy: end
+          follows: { kind: attribute_item, regex: '"a measurement"' }
+      - inside:
+          kind: function_item
+          stopBy: end
+          follows: { kind: attribute_item, regex: 'start_paused = true' }
+      - inside:
+          kind: call_expression
+          stopBy: end
+          has: { field: function, regex: '(^|::)quickly$' }

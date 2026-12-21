@@ -162,12 +162,10 @@ async fn drawing_opens_no_page_and_no_terminal() {
 #[tokio::test]
 async fn an_endless_loop_is_stopped_and_it_works_again() {
     let it = toy("draws += 1; if (!at) for (;;); return ui.text(`${draws}`);");
-    let start = Instant::now();
     assert_eq!(
         draw(&it).await,
         Err("It took too long, so meh stopped it.".into())
     );
-    eprintln!("stopped after {:?}", start.elapsed());
     let at = json!({"fine": true});
     let again = it.panel(&thread(), &Call::Panel { at }, nothing).await;
     assert_eq!(again.map(|it| it.view), Ok(text("1")));

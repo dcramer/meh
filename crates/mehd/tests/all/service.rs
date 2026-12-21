@@ -1,10 +1,6 @@
 use crate::place::Place;
 use serde_json::json;
-use std::{
-    os::unix::fs::PermissionsExt,
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::{os::unix::fs::PermissionsExt, path::PathBuf};
 
 const ANSWERS: &str = "[ \"$*\" != '--user show-environment' ] || exit 0";
 const WITHOUT_A_MANAGER: &str = "✗ neither systemd nor launchd runs for this user, so it won't start by itself. After each restart, run: meh start";
@@ -141,10 +137,8 @@ fn doctor_says_what_to_do_without_systemd() {
 #[test]
 fn doctor_doesnt_wait_for_a_systemd_that_hangs() {
     let place = set_up();
-    pretend(&place, "systemctl", "exec sleep 20");
-    let asked = Instant::now();
+    pretend(&place, "systemctl", "exec sleep 600");
     doctor_says(&place, NO_ANSWER);
-    assert!(asked.elapsed() < Duration::from_secs(15));
 }
 
 #[test]
