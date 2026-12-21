@@ -39,7 +39,7 @@ test("while it works you see quietly what it said, what it does now and how much
   await tell(finished);
   assert.equal(await now(), undefined);
   assert.deepEqual([await shown("It counts per IP."), await size()], [true, "15px"]);
-  assert.match(await clock(), /^Worked for 2m \d\ds\s+\d\d:\d\d$/);
+  assert.match(await clock(), /^Worked for 2m \d\ds$/);
   assert.equal(await tab.run("return document.querySelector('.made').innerText.replace(/\\s+/g, ' ')"), "login.ts +24 −2 Open changes");
   const top = await tab.run<number>("window.line = document.querySelector('.fold .act'); return line.getBoundingClientRect().top");
   await tab.run(`line.click(); ${frame}`);
@@ -64,7 +64,7 @@ test("the answer to a steer stays in place while the next update arrives", async
   assert.equal(await tab.run("return direct.isConnected && !direct.matches('.aside, .past')"), true);
   await steer("again");
   assert.deepEqual((await messages()).slice(-3), ["The login tests.", "Running.", "Checking results."]);
-  await tab.run(`direct.previousElementSibling.querySelector(".copy").click()`);
+  await tab.run(`direct.previousElementSibling.querySelector(".stamped > .stamp > .copy").click()`);
   assert.ok((await calls(tab)).some((call) => call.call === "copy" && call.text === "The login tests."));
   await tell(said("another", "Also signup."));
   await tell(said("progress2", "Almost done."));
@@ -119,7 +119,7 @@ test("what's running opens to its command, and closes like any other step", asyn
   assert.equal(await tab.run("return document.querySelectorAll('.output').length"), 0);
 });
 
-test("while it works, what it says takes the place of what it did, and nothing above that moves", async () => {
+test("while it works, what it says comes after what it did, and nothing above that moves", async () => {
   for (const width of [1000, 360]) {
     const { tab, scene } = await host.open("running", { width, height: 3000 });
     const tell = teller(tab, scene);
@@ -135,7 +135,7 @@ test("while it works, what it says takes the place of what it did, and nothing a
       const [before, line] = [await above(), await top(".now-line")];
       await tell(said(`n${i}`, Array(length).fill("One more thing.").join(" ")));
       assert.deepEqual((await above()).slice(0, before.length), before, `${length} at ${width}`);
-      assert.equal(await top(".agent"), line, `${length} at ${width}`);
+      assert.equal(await top(".agent"), line + 18, `${length} at ${width}`);
     }
     const before = await above();
     await tab.run(`meh.hear({ tell: "live", live: { live: "text", message: "z", append: "It's in.\\n\\nIt counts" } })`);
@@ -181,14 +181,14 @@ const TEXT_EDGE = `
   };
   const seen = (all) => [...document.querySelectorAll(all)].filter((node) => node.offsetParent);`;
 
-test("everything you read starts on one edge or behind a mark that does, and what's behind it sticks out as far as the composer", async () => {
+test("everything you read starts on one edge or behind a mark that does, and what's behind it goes from there to the composer's end", async () => {
   for (const [name, more] of [["finished", unfold], ["queue", unfold], ["everything", ""], ["failure", `${unfold} document.querySelectorAll(".step-line").forEach((b) => b.click());`]] as const) {
     const { tab } = await host.open(name, { height: 5000 });
     await tab.run(`${more} ${frame}`);
     const found = await tab.run<{ texts: Record<string, number>; grounds: Record<string, number[]>; buttons: number[] }>(`${TEXT_EDGE}
       const texts = {}, grounds = {};
       for (const node of seen(".agent .md > p:not(:has(> code)), .act, .did > .step-line, .entry.line > :last-child, .agent .codebox, .card figcaption, .app figcaption")) {
-        if (node.textContent.trim()) texts[node.className + " " + node.textContent.trim().slice(0, 30)] = first(node) - (node.closest(".line:has(> .mark)") ? 22 : 0);
+        if (node.textContent.trim()) texts[node.className + " " + node.textContent.trim().slice(0, 30)] = first(node) - (node.closest(".line:has(> .mark)") ? 22 : 0) - (node.closest(".codebox, .card, .app") ? 12 : 0);
       }
       for (const node of seen(".agent .codebox, .card, .app, .plan, .made > .pr, .did > .steps > li > .output > .code")) {
         const { left, right } = node.getBoundingClientRect();
@@ -198,7 +198,7 @@ test("everything you read starts on one edge or behind a mark that does, and wha
       return { texts, grounds, buttons };`);
     assert.ok(Object.keys(found.texts).length > 2, name);
     assert.deepEqual(Object.entries(found.texts).filter(([, left]) => left !== 0), [], name);
-    assert.deepEqual(Object.entries(found.grounds).filter(([, sides]) => sides.some((side) => side !== 12)), [], name);
+    assert.deepEqual(Object.entries(found.grounds).filter(([, sides]) => sides[0] !== 0 || sides[1] !== 12), [], name);
     assert.deepEqual(found.buttons.filter((left) => left !== 0), [], name);
   }
 });
@@ -1227,9 +1227,9 @@ test("why a thread hasn't started keeps its distance from the task it was given"
   assert.equal(await tab.run(`return Math.round(document.querySelector(".held").getBoundingClientRect().top - document.querySelector(".turn:last-child > .task > .what").getBoundingClientRect().bottom)`), 24);
 });
 
-test("the line above an answer copies it, with the keyboard too", async () => {
+test("what is above an answer copies it, with the keyboard too", async () => {
   const { tab } = await host.open("finished");
-  await tab.run("window.copy = document.querySelector('.fold .copy'); copy.click()");
+  await tab.run("window.copy = document.querySelector('.stamped .copy'); copy.click()");
   const copied = (await calls(tab)).flatMap((call) => (call.call === "copy" ? [call.text] : []));
   assert.match(copied[0]!, /^Refresh is now single-flight/);
   const looks = "return [copy.title, copy.querySelector('.icon').getAttribute('class')]";
@@ -1312,17 +1312,18 @@ test("a time and copy button have room of their own", async () => {
 });
 
 test("a time and copy button come with the answer, and not before", async () => {
-  const stamps = "return [...document.querySelectorAll('.fold .stamp')].map((stamp) => stamp.checkVisibility())";
+  const stamps = "return [...document.querySelectorAll('.stamped .stamp')].map((stamp) => stamp.checkVisibility())";
   const { tab: working } = await host.open("running");
-  assert.equal((await working.run<boolean[]>(stamps)).at(-1), false);
+  assert.deepEqual(await working.run<boolean[]>(stamps), []);
   const { tab: done } = await host.open("finished");
-  assert.equal((await done.run<boolean[]>(stamps)).at(-1), true);
+  assert.deepEqual(await done.run<boolean[]>(stamps), [true]);
+  assert.match(await done.run<string>("return document.querySelector('.stamped').nextElementSibling.innerText"), /^Refresh is now single-flight/);
 });
 
 test("a time and copy button show only in the turn you point at, or with the keyboard, and move nothing", async () => {
   const { tab } = await host.open("onItsOwn");
   await tab.run(atRest);
-  const shown = "return [...document.querySelectorAll('.fold .stamp:not([hidden])')].map((stamp) => stamp.checkVisibility({ opacityProperty: true }))";
+  const shown = "return [...document.querySelectorAll('.stamped .stamp')].map((stamp) => stamp.checkVisibility({ opacityProperty: true }))";
   const places = "return [...document.querySelectorAll('.entry')].map((entry) => entry.getBoundingClientRect().top)";
   const before = await tab.run<number[]>(places);
   assert.deepEqual(await tab.run(shown), [false, false, false]);
@@ -1332,20 +1333,24 @@ test("a time and copy button show only in the turn you point at, or with the key
   await tab.pointAt(".turn:last-child .now-line");
   await tab.until(`return (() => { ${shown} })().join() === "false,false,false"`);
   await tab.send("Emulation.setFocusEmulationEnabled", { enabled: true });
-  await tab.run("document.querySelector('.stamp:not([hidden]) .copy').focus({ focusVisible: true })");
+  await tab.run("document.querySelector('.stamped .copy').focus({ focusVisible: true })");
   await tab.until(`return (() => { ${shown} })().join() === "true,false,false"`);
 });
 
-test("what belongs together is close, and everything else is evenly apart", async () => {
+test("a quiet line is close to what is above it, and everything else is evenly apart", async () => {
   const gaps = (tab: Tab) => tab.run<string[]>(`${atRest}
     const shown = (entry) => (entry.querySelector(":scope > .what") ?? entry.firstElementChild).getBoundingClientRect();
     const is = ({ classList }) => ["you", "theirs", "fold", "made", "now-line", "agent"].find((name) => classList.contains(name)) ?? "other";
-    const all = [...document.querySelectorAll(".log .entry:not(.bare)")];
+    const all = [...document.querySelectorAll(".log .entry:not(.stamped)")];
     return all.slice(1).map((entry, i) => is(all[i]) + " " + is(entry) + " " + Math.round(shown(entry).top - shown(all[i]).bottom));`);
   const { tab: alone } = await host.open("onItsOwn");
-  assert.deepEqual([...new Set(await gaps(alone))].sort(), ["agent agent 24", "agent fold 24", "agent made 10", "fold agent 6", "fold now-line 6", "made fold 24", "you agent 24"]);
+  assert.deepEqual([...new Set(await gaps(alone))].sort(), ["agent agent 24", "agent fold 6", "agent made 10", "fold agent 24", "fold now-line 6", "made fold 10", "you agent 24"]);
+  for (const [scene, last] of [["cutOff", "fold other 6"], ["paused", "agent other 6"]] as const) {
+    const { tab } = await host.open(scene);
+    assert.equal((await gaps(tab)).at(-1), last);
+  }
   const { tab: asked } = await host.open("timers");
-  assert.deepEqual([...new Set(await gaps(asked))].sort(), ["agent fold 24", "fold you 24", "you agent 24"]);
+  assert.deepEqual([...new Set(await gaps(asked))].sort(), ["agent fold 10", "fold you 24", "you agent 24"]);
 });
 
 test("a timer that woke it is on the line that says how long it worked", async () => {

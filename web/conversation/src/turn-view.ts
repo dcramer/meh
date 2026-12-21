@@ -34,6 +34,7 @@ export class TurnView {
   #context: ViewContext;
   #items = new Map<string, Drawn>();
   #folds = new Map<string, Fold>();
+  #stamps = new Map<string, AnswerStamp>();
   #now: NowLine | null = null;
   #made: HTMLElement | null = null;
   #rev = -1;
@@ -127,15 +128,26 @@ export class TurnView {
     const isOver = !!all.length && all.every((stretch) => stretch.settled);
     const folds = new Set<string>();
     const isLine = (node?: HTMLElement) => !!node?.classList.contains("line");
-    const begins = new Set(nodes.filter((node, i) => !isLine(node) || !isLine(nodes[i - 1])));
+    const isMessage = (node?: HTMLElement) => !!node?.matches(".you, .theirs");
+    const begins = new Set(nodes.filter((node, i) => !isLine(node) || isMessage(nodes[i - 1])));
+    const trail = (node: HTMLElement) => {
+      if (isMessage(nodes.at(-1))) begins.add(node);
+      nodes.push(node);
+    };
     let isAway = false;
     let asks: HTMLElement | null = null;
-    for (const stretch of all) {
+    for (const [i, stretch] of all.entries()) {
       const key = `work ${stretch.key}`;
       const open = opened.has(key);
-      const at = nodes.length;
-      if (saysItWorked(turn, stretch) || stretch.answer) {
-        nodes.push(this.#fold(key, stretch, open, stretch === all[0] ? woken : null));
+      let begun = false;
+      const add = (node: HTMLElement) => {
+        if (!begun) begins.add(node);
+        begun = true;
+        nodes.push(node);
+      };
+      if (saysItWorked(turn, stretch)) {
+        const fold = this.#fold(key, stretch, open, i === 0 ? woken : null);
+        trail(fold);
         folds.add(key);
       }
       for (const item of stretch.items) {
@@ -153,9 +165,10 @@ export class TurnView {
         const node = this.#item(item, news);
         node.classList.toggle("past", isWork && open && !stays);
         node.classList.toggle("aside", item.is === "said" && item !== stretch.answer);
-        nodes.push(node);
+        if (item === stretch.answer) add(this.#stamp(stretch.answer));
+        if (isWork || isLine(node)) trail(node);
+        else add(node);
       }
-      if (nodes[at] && !isLine(nodes[at - 1])) begins.add(nodes[at]);
     }
     if (isOver && !lastWord(turn, all)) nodes.push(...this.#drawMade(news));
     const plan = all.at(-1)?.plan;
@@ -171,7 +184,7 @@ export class TurnView {
       nodes.push(this.#now.el);
     }
     if (asks) {
-      if (!nodes.at(-1)?.classList.contains("fold")) begins.add(asks);
+      begins.add(asks);
       nodes.push(asks);
     }
     for (const node of nodes) node.classList.toggle("begins", begins.has(node));
@@ -191,6 +204,11 @@ export class TurnView {
       fold.el.remove();
       this.#folds.delete(key);
     }
+    for (const [key, { el }] of this.#stamps) {
+      if (keep.has(el)) continue;
+      el.remove();
+      this.#stamps.delete(key);
+    }
     for (const node of [this.#now?.el, this.#made]) if (node && !keep.has(node)) node.remove();
     let at = this.el.firstElementChild;
     for (const node of nodes) {
@@ -207,6 +225,13 @@ export class TurnView {
     }
     fold.show(this.turn, stretch, open, woken);
     return fold.el;
+  }
+
+  #stamp(answer: NonNullable<Stretch["answer"]>): HTMLElement {
+    let stamp = this.#stamps.get(answer.key);
+    if (!stamp) this.#stamps.set(answer.key, (stamp = new AnswerStamp(this.#context.send)));
+    stamp.show(answer);
+    return stamp.el;
   }
 
   #fetch(fold: Fold) {
@@ -249,6 +274,7 @@ export class TurnView {
     }
     drawn?.view.el.remove();
     const view = this.#create(item);
+    if (isBoxed(item)) view.el.classList.add("boxed");
     this.#items.set(item.key, { view, rev: item.rev });
     if (view.placed) this.#fresh.push(view);
     if (news && (item.is === "question" || item.is === "reply" || answersOf(item))) arrive(view.el);
@@ -310,7 +336,22 @@ function close(item: Item, opened: Set<string>) {
   for (const { id } of item.steps) opened.delete(`step ${id}`);
 }
 
+const isBoxed = ({ is }: Item) => ["plan", "gallery", "card", "screen", "subthreads", "suggestions", "question"].includes(is);
 const isAnswered = (item: Item) => item.is === "question" && item.state === "answered";
+
+class AnswerStamp {
+  readonly el: HTMLElement;
+  #stamp: Stamp;
+
+  constructor(send: ViewContext["send"]) {
+    this.#stamp = new Stamp(send);
+    this.el = el("div", { class: "entry stamped" }, this.#stamp.el);
+  }
+
+  show({ at, content }: NonNullable<Stretch["answer"]>) {
+    this.#stamp.show(at, textsOf(content).join("\n\n"));
+  }
+}
 
 class Fold {
   readonly el: HTMLElement;
@@ -320,21 +361,16 @@ class Fold {
   #shown = "";
   #of: { turn: Turn; stretch: Stretch; woken: ItemOf<"waited"> | null } | null = null;
   #button: HTMLButtonElement;
-  #stamp: Stamp;
 
   constructor(context: ViewContext, toggle: () => void, near: () => void) {
     this.#context = context;
     this.#button = el("button", { class: "act", onclick: toggle }, this.#said, icon("opens"));
     this.#button.addEventListener("pointerenter", near);
-    this.#stamp = new Stamp(context.send);
-    this.el = el("div", { class: "entry fold" }, this.#button, this.#stamp.el);
+    this.el = el("div", { class: "entry fold" }, this.#button);
   }
 
   show(turn: Turn, stretch: Stretch, open: boolean, woken: ItemOf<"waited"> | null) {
     this.#of = { turn, stretch, woken };
-    const isBare = !saysItWorked(turn, stretch);
-    this.el.classList.toggle("bare", isBare);
-    this.#button.hidden = isBare;
     const canOpen = stretch.work.size > 0;
     this.#button.disabled = !canOpen;
     if (canOpen) this.#button.setAttribute("aria-expanded", String(open));
@@ -344,9 +380,6 @@ class Fold {
       this.#mark.replaceChildren(drawMark(woken ?? wokenBy(turn)));
       this.el.prepend(this.#mark);
     } else this.#mark.remove();
-    const { answer } = stretch;
-    this.#stamp.el.hidden = !answer;
-    if (answer) this.#stamp.show(answer.at, textsOf(answer.content).join("\n\n"));
     this.tick(clock());
   }
 

@@ -143,7 +143,8 @@ the same screen size.
 ## Layout
 
 - **In a conversation, everything starts on one edge,** and so does what you type. A mark is on that edge with its words 22
-  further in. Only a card's ground hangs outside it. On mobile, what you type is 8 further in, clear of the round corner.
+  further in. A card starts on it too, and ends where your messages do. Only the message box, and a question or queue on
+  it, hangs outside it. On mobile, what you type is 8 further in, clear of the round corner.
 - **What shows when you point has room kept for it.** Nothing moves or gets covered.
 - **There's no title bar.** The top row is what you drag, and [`titlebar.rs`](crates/meh-app/src/titlebar.rs) keeps room for
   the window's buttons.

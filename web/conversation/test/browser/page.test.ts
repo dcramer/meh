@@ -185,7 +185,7 @@ test("cards, the queue and a question end where the composer does, beside a scro
   }
 });
 
-test("every mark is on the edge everything starts on, and its words are as far in", async () => {
+test("every mark is on the edge everything starts on or inside its card, and its words are as far in", async () => {
   const marks = { queue: [".plan", ".now-line", ".tray"], handedOut: [".subthreads", ".going"], heard: [".from"], waiting: [".waits"], background: [".going"], paused: [".log > .turn > .line"] };
   for (const [scene, places] of Object.entries(marks)) {
     for (const width of [1000, 360]) {
@@ -197,7 +197,8 @@ test("every mark is on the edge everything starts on, and its words are as far i
           return [...document.querySelectorAll(${JSON.stringify(`${place} .mark`)})].filter((mark) => mark.offsetWidth)
             .map((mark) => [mark, mark.parentElement.querySelector(".mark ~ :not(.grip)")].map((one) => Math.round(one.getBoundingClientRect().left - edge)));`);
         assert.ok(from.length, `${place} in ${scene} has a mark`);
-        for (const one of from) assert.deepEqual(one, [0, 22], `${place} in ${scene} at ${width}`);
+        const inside = [".plan", ".subthreads", ".going"].includes(place) ? (width === 360 ? 10 : 12) : 0;
+        for (const one of from) assert.deepEqual(one, [inside, inside + 22], `${place} in ${scene} at ${width}`);
       }
       await tab.close();
     }

@@ -86,7 +86,7 @@ export const blobs: Record<string, { mime: string; body: string }> = {
 const BENCH_APP = `<!doctype html><meta charset="utf-8"><style>
 :root{color-scheme:light dark}body{margin:0;font:13px system-ui;padding:14px 12px;color:light-dark(#1b1c1e,#f1efeb);background:light-dark(#fff,#191a1d)}
 div.row{display:grid;grid-template-columns:56px 1fr 40px;gap:10px;align-items:center;margin-bottom:10px}i{display:block;height:8px;border-radius:2px;background:light-dark(#76777c,#8a8c92)}
-button{font:inherit;padding:4px 10px;margin-right:6px}</style><div id="rows"></div><button id="again">Run it again</button><button id="docs">Docs</button><button id="say">Ask about it</button><p id="out"></p>
+button{font:inherit;padding:4px 10px;margin-right:6px}p:empty{display:none}</style><div id="rows"></div><button id="again">Run it again</button><button id="docs">Docs</button><button id="say">Ask about it</button><p id="out"></p>
 <script>
 let next=1;const waiting=new Map();
 const send=(m)=>parent.postMessage({jsonrpc:"2.0",...m},"*");
