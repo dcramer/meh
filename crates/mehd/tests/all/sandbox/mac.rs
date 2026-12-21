@@ -1,6 +1,9 @@
 use super::{Sandboxed, all_end, may_make_one, who_works_in};
 use meh_proto::id::ThreadId;
-use mehd::{internet::Internet, runner::everywhere::ItsRoom};
+use mehd::{
+    internet::Internet,
+    runner::{everywhere::ItsRoom, starting::Starts},
+};
 use rustix::process::{Pid, Signal, kill_process};
 use std::{
     fs,
@@ -112,7 +115,7 @@ async fn the_next_mehd_ends_what_a_room_left_even_if_nothing_guards_it() {
 
     let next = its.again(Internet::nowhere());
     assert_eq!(links_into(&its).len(), 2);
-    next.ends().await.unwrap();
+    next.clears().await.unwrap();
     all_end(&left).await;
     assert!(links_into(&its).is_empty());
     let kept = fs::read_dir(its.room.wall()).unwrap().flatten();
