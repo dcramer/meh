@@ -453,6 +453,46 @@ fn responses_that_add_up_to_more_than_the_turn_arent_counted() {
 }
 
 #[test]
+fn a_tool_that_ran_a_command_says_which_also_when_it_was_stopped() {
+    let runs = |id: &str, kind: StepKind, subject: &str, status| {
+        let EventKind::Step(step) = step(id, status, None) else {
+            panic!()
+        };
+        EventKind::Step(Step {
+            kind,
+            subject: subject.into(),
+            ..step
+        })
+    };
+    let script = "cd x && cargo test | tail && git push";
+    let spans = traced(
+        Ended::Interrupted,
+        &[],
+        vec![
+            (1000, EventKind::TurnStarted),
+            (2000, runs("a", StepKind::Run, "", RUNNING)),
+            (3000, runs("a", StepKind::Run, script, DONE)),
+            (4000, runs("b", StepKind::Search, "git push", DONE)),
+            (5000, runs("c", StepKind::Run, "./dev test", RUNNING)),
+            (9000, finished()),
+        ],
+    );
+    let [ran, looked, stopped] = named(&spans, "execute_tool Bash")[..] else {
+        panic!("{spans:#?}")
+    };
+    let text = |span, name| says_of(span, name).cloned();
+    assert_eq!(text(ran, "meh.command"), Some("cargo test".into()));
+    assert_eq!(text(ran, "process.executable.name"), Some("cargo".into()));
+    assert_eq!(
+        json_of(ran, "meh.commands"),
+        json!(["cargo test", "git push"])
+    );
+    assert_eq!(text(looked, "meh.command"), None);
+    assert_eq!(text(stopped, "meh.command"), Some("./dev test".into()));
+    assert_eq!(text(stopped, "process.executable.name"), Some("dev".into()));
+}
+
+#[test]
 fn a_helper_is_an_agent_below_the_tool_that_started_it() {
     let spans = traced(
         Ended::Finished,

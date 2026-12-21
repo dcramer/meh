@@ -1,3 +1,4 @@
+mod command;
 #[cfg(test)]
 pub(super) mod tests;
 mod tokens;
@@ -7,10 +8,11 @@ use super::span::{
     CACHE_WRITTEN, Kind, Link, ROOT, Said, Span, SpanId, Trace, USAGE_OF, first_turn_of, span_of,
     trace_of,
 };
+use command::commands_in;
 use meh_link::api::usage::TurnUsed;
 use meh_proto::{
     content::Block,
-    event::{CutOff, Event, EventKind, Response, Step, StepStatus, TurnEnd, Usage},
+    event::{CutOff, Event, EventKind, Response, Step, StepKind, StepStatus, TurnEnd, Usage},
     id::{MessageId, QuestionId, ThreadId},
     tally::Tally,
 };
@@ -57,6 +59,7 @@ pub(super) struct Turn {
     meh_tools: usize,
     tools: BTreeMap<String, Span>,
     subjects: BTreeMap<String, String>,
+    scripts: BTreeMap<String, String>,
     helpers: BTreeMap<String, Helper>,
     links: Vec<Link>,
     why: Option<String>,
@@ -132,6 +135,7 @@ impl Turn {
             meh_tools: 0,
             tools: BTreeMap::new(),
             subjects: BTreeMap::new(),
+            scripts: BTreeMap::new(),
             helpers: BTreeMap::new(),
             links: vec![],
             why: None,
@@ -406,13 +410,17 @@ impl Turn {
             }
             self.tools.insert(step.id.clone(), span);
         }
+        let is_cut = step.brief.is_some_and(|brief| brief.is_cut);
+        if step.kind == StepKind::Run && !is_cut {
+            self.scripts.insert(step.id.clone(), step.subject.clone());
+        }
         if step.status == StepStatus::Running {
             return;
         }
         let Some(mut span) = self.tools.remove(&step.id) else {
             return;
         };
-        span.end_ms = at_ms;
+        self.tool_ends(&step.id, &mut span, at_ms);
         span.says("gen_ai.tool.call.arguments", arguments(step));
         span.says_if("gen_ai.tool.call.result", result(step));
         if step.status == StepStatus::Failed {
@@ -422,6 +430,19 @@ impl Turn {
         if parent.is_none() && self.is_running && !self.is_using_a_tool() {
             self.may_respond(at_ms);
         }
+    }
+
+    fn tool_ends(&mut self, id: &str, span: &mut Span, at_ms: u64) {
+        span.end_ms = at_ms;
+        let script = self.scripts.remove(id).unwrap_or_default();
+        let commands = commands_in(&script);
+        let Some(first) = commands.first() else {
+            return;
+        };
+        span.says("process.executable.name", first.program.as_str());
+        span.says("meh.command", first.name.as_str());
+        let all: Vec<_> = commands.iter().map(|ran| ran.name.as_str()).collect();
+        span.says("meh.commands", json!(all));
     }
 
     fn used_meh(&mut self, kind: &EventKind, at_ms: u64) {
@@ -451,8 +472,8 @@ impl Turn {
     }
 
     fn stops(&mut self, why: &'static str, at_ms: u64) {
-        for mut tool in std::mem::take(&mut self.tools).into_values() {
-            tool.end_ms = at_ms;
+        for (id, mut tool) in std::mem::take(&mut self.tools) {
+            self.tool_ends(&id, &mut tool, at_ms);
             tool.fails(why, None);
             self.done.push(tool);
         }
@@ -480,8 +501,8 @@ impl Turn {
         match error {
             Some(error) => self.stops(error, ended_ms),
             None => {
-                for mut tool in std::mem::take(&mut self.tools).into_values() {
-                    tool.end_ms = ended_ms;
+                for (id, mut tool) in std::mem::take(&mut self.tools) {
+                    self.tool_ends(&id, &mut tool, ended_ms);
                     self.done.push(tool);
                 }
                 self.ends_chat(ended_ms);
