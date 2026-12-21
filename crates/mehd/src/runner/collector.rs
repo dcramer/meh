@@ -70,7 +70,11 @@ fn spawn(args: &RunnerArgs, flag: Option<&str>, hears: Stdio, says: Stdio) -> io
         .arg("--id")
         .arg(&args.id)
         .arg("--program")
-        .arg(&args.program)
+        .arg(&args.program);
+    if let Some(door) = &args.door {
+        command.arg("--door").arg(door);
+    }
+    command
         .stdin(hears)
         .stdout(says)
         .stderr(Stdio::inherit())

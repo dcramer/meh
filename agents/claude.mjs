@@ -150,12 +150,14 @@ const OTHER_WAYS_TO_PAY = [
 
 const ANTHROPICS_OWN_ADDRESS = 'https://api.anthropic.com';
 
+const addressOf = ({ env }) => env?.ANTHROPIC_BASE_URL ?? ANTHROPICS_OWN_ADDRESS;
+
 const keepsToOneAccount = ({ as_it_is, on_plan }) => !as_it_is || on_plan;
 
 function paying(params) {
   const { as_it_is, api_key } = params;
   const env = Object.fromEntries(OTHER_WAYS_TO_PAY.map((name) => [name, '']));
-  env.ANTHROPIC_BASE_URL = ANTHROPICS_OWN_ADDRESS;
+  env.ANTHROPIC_BASE_URL = addressOf(params);
   if (!as_it_is) env.CLAUDE_CODE_OAUTH_TOKEN = '';
   if (api_key) env.ANTHROPIC_API_KEY = api_key;
   return env;

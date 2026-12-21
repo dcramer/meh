@@ -1,25 +1,42 @@
 mod life;
 
 use crate::runner_updates::runs;
-use meh_link::release::Version;
-use meh_proto::id::ThreadId;
+use axum::{Router, http::HeaderMap};
+use meh_link::{
+    listen::encrypt,
+    release::Version,
+    sites::Sites,
+    tls::{self, GatewayCertificate},
+};
+use meh_proto::{
+    event::ModelChoice,
+    id::{ProfileId, ThreadId},
+    profile::{Account, Harness},
+};
 use mehd::{
-    adapter::Work,
+    adapter::{Reply, Work},
     habitat::sandbox::{
+        Grounds, InRoom, Landlord,
+        door::{Keeper, Lodger, Refused},
         room::Room,
-        starting::InRoom,
-        wall::{Behind, Bubblewrap, Wall, toolchains},
+        wall::{Bubblewrap, Wall, of_this_system},
     },
-    runner::{CallContext, HostCall, ScriptKind, StartScript, client::Runners},
+    harness::model_service::gets_to_its_models,
+    home::Home,
+    internet::Internet,
+    runner::{
+        CallContext, HostCall, ProgramSpec, ScriptKind, SignInSpec, StartScript, StartSession,
+        client::Runners, everywhere::ItsRoom,
+    },
 };
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
     fs,
     io::Write as _,
-    net::TcpListener,
+    net::{Ipv4Addr, SocketAddr, TcpListener},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 struct Nobody;
@@ -35,6 +52,7 @@ struct Sandboxed {
     thread: ThreadId,
     room: Room,
     work: PathBuf,
+    its: Arc<InRoom>,
     runners: Arc<Runners>,
 }
 
@@ -44,49 +62,91 @@ impl Drop for Sandboxed {
     }
 }
 
-fn runners(room: &Room, work: &Path) -> Arc<Runners> {
-    let program = PathBuf::from(env!("CARGO_BIN_EXE_mehd"));
-    let home = PathBuf::from(std::env::var("HOME").unwrap());
-    let mut reads = toolchains(&home);
-    reads.push(program.clone());
-    let own = room.home().display().to_string();
-    let environment = [
-        ("PATH", "/usr/bin:/bin"),
-        ("HOME", &own),
-        ("LANG", "C.UTF-8"),
-    ];
-    let environment = environment.map(|(key, value)| (key.to_owned(), value.to_owned()));
-    let starts = InRoom {
-        wall: Arc::new(Bubblewrap { home }),
-        behind: Behind {
-            room: room.clone(),
-            work: work.to_owned(),
-            reads,
-            writes: vec![],
-            environment: BTreeMap::from(environment),
-        },
-        program,
-    };
-    let host = Arc::new(Nobody);
-    Runners::started_by(Arc::new(starts), room.sockets(), host, Version::own())
+const REAL: &str = "sk-the-real-one";
+
+pub struct Owner;
+
+impl Keeper for Owner {
+    fn sites(&self) -> Sites {
+        Sites::usual()
+    }
+
+    fn branch(&self, _: ThreadId) -> Option<String> {
+        Some("meh/own".to_owned())
+    }
+
+    fn model_key(&self, _: ThreadId, _: ProfileId) -> Reply<'_, String> {
+        Box::pin(async { Ok(REAL.to_owned()) })
+    }
+
+    fn refused(&self, _: ThreadId, _: Refused) {}
+}
+
+impl Landlord for Owner {
+    fn lodger(&self, thread: ThreadId) -> Result<Lodger, String> {
+        let account = Account::key(REAL);
+        Ok(Lodger {
+            thread,
+            profile: ProfileId::made_at(1),
+            repository: "acme/api".to_owned(),
+            models: gets_to_its_models(Harness::Codex, &account).unwrap(),
+        })
+    }
+}
+
+pub fn grounds(home: Home, internet: Internet) -> Grounds {
+    let person = PathBuf::from(std::env::var("HOME").unwrap());
+    Grounds {
+        home,
+        program: PathBuf::from(env!("CARGO_BIN_EXE_mehd")),
+        wall: of_this_system(person.clone()),
+        person,
+        landlord: Arc::new(Owner),
+        internet,
+    }
+}
+
+fn in_room(
+    folder: &Path,
+    thread: ThreadId,
+    room: &Room,
+    work: &Path,
+    internet: Internet,
+) -> Arc<InRoom> {
+    let grounds = Arc::new(grounds(Home(folder.join("meh")), internet));
+    Arc::new(InRoom::new(grounds, thread, room.clone(), work.to_owned()))
+}
+
+fn runners(its: &Arc<InRoom>) -> Arc<Runners> {
+    Runners::started_by(its.clone(), its.sockets(), Arc::new(Nobody), Version::own())
 }
 
 impl Sandboxed {
     fn new() -> Self {
+        Self::with(Internet::nowhere())
+    }
+
+    fn with(internet: Internet) -> Self {
         let folder = meh_testing::Folder::new();
         let thread = ThreadId::made_at(1);
         let room = Room::of(&folder.join("rooms"), thread);
         room.make().unwrap();
         let work = folder.join("work");
         fs::create_dir_all(&work).unwrap();
-        let runners = runners(&room, &work);
+        let its = in_room(&folder, thread, &room, &work, internet);
+        let runners = runners(&its);
         Self {
             folder,
             thread,
             room,
             work,
+            its,
             runners,
         }
+    }
+
+    fn again(&self, internet: Internet) -> Arc<InRoom> {
+        in_room(&self.folder, self.thread, &self.room, &self.work, internet)
     }
 
     async fn runs(&self, script: &str) -> Result<(), String> {
@@ -236,7 +296,9 @@ async fn the_next_mehd_finds_the_room_and_what_runs_in_it() {
     its.runners.prepare_detach().await;
     its.runners.close_connections();
 
-    let next = runners(&its.room, &its.work);
+    its.its.closes();
+    let again = its.again(Internet::nowhere());
+    let next = runners(&again);
     let mut attached = next.attach_all(false).await.unwrap();
     let mut found = attached.scripts.remove(&its.thread).unwrap();
     next.begin_all(BTreeMap::new(), BTreeMap::new()).await;
@@ -246,4 +308,140 @@ async fn the_next_mehd_finds_the_room_and_what_runs_in_it() {
     assert_eq!(done, Ok(()));
     assert_eq!(fs::read_to_string(its.work.join("said")).unwrap(), "went\n");
     next.shutdown_all().await;
+}
+
+type Keys = Arc<Mutex<Vec<String>>>;
+
+async fn a_company() -> (SocketAddr, Keys) {
+    let heard = Keys::default();
+    let hears = heard.clone();
+    let answers = move |headers: HeaderMap| {
+        let key = headers.get("authorization");
+        let key = key.map(|key| key.to_str().unwrap().to_owned());
+        hears.lock().unwrap().extend(key);
+        async { "answered" }
+    };
+    let config = GatewayCertificate::generate().unwrap();
+    let config = Arc::new(config.server_config().unwrap());
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await;
+    let listener = encrypt(listener.unwrap(), config.into(), None).unwrap();
+    let at = listener.address;
+    let router = Router::new().fallback(answers);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    (at, heard)
+}
+
+fn leads_to(at: SocketAddr) -> Internet {
+    let trusting = tls::internet()
+        .http1_only()
+        .tls_danger_accept_invalid_certs(true);
+    Internet::pretend(at, trusting)
+}
+
+fn a_session(its: &Sandboxed) -> StartSession {
+    StartSession {
+        told: Default::default(),
+        thread: its.thread,
+        harness: Harness::Codex,
+        program: ProgramSpec {
+            path: "/codex".into(),
+            version: None,
+        },
+        sidecar: None,
+        sign_in: SignInSpec {
+            api_key: Some(REAL.to_owned()),
+            ..SignInSpec::default()
+        },
+        folder: its.work.clone(),
+        title: None,
+        resume: None,
+        counted: Default::default(),
+        has_no_plans: false,
+        choice: ModelChoice {
+            model: "m".into(),
+            effort: None,
+        },
+        port: None,
+        path: None,
+        instructions: String::new(),
+        tools: Value::Null,
+        servers: vec![],
+        skills: vec![],
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs bubblewrap"]
+async fn an_agent_asks_its_models_with_a_placeholder_also_after_mehd_restarts() {
+    may_make_one().await;
+    let (at, heard) = a_company().await;
+    let its = Sandboxed::with(leads_to(at));
+    let fits = its.its.clone().fits(a_session(&its)).await.unwrap();
+    let placeholder = fits.sign_in.api_key.unwrap();
+    assert!(!format!("{:?}", fits.told).contains(REAL));
+    let ask = format!(
+        "curl -s -d '{{}}' -H 'authorization: Bearer {placeholder}' \
+         http://api.openai.com/v1/responses"
+    );
+    assert_eq!(its.says(&ask).await, "answered");
+    assert_eq!(*heard.lock().unwrap(), [format!("Bearer {REAL}")]);
+    let everywhere = "env; cat /proc/*/environ; grep -rs sk-the-real \"$HOME/..\"";
+    assert!(!its.says(everywhere).await.contains(REAL));
+
+    its.its.closes();
+    let again = its.again(leads_to(at));
+    again.opens().unwrap();
+    assert_eq!(its.says(&ask).await, "answered");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs bubblewrap"]
+async fn only_listed_sites_are_let_through_the_door() {
+    may_make_one().await;
+    let (at, _) = a_company().await;
+    let its = Sandboxed::with(leads_to(at));
+    let status = |url: &str| format!("curl -sk -o /dev/null -w '%{{http_connect}}' {url}");
+    assert_eq!(its.says(&status("https://index.crates.io")).await, "200");
+    for elsewhere in ["https://evil.example", "https://api.openai.com"] {
+        let said = its.says(&status(elsewhere)).await;
+        assert!(said.starts_with("403"), "{elsewhere}: {said}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs bubblewrap"]
+async fn whats_attached_to_a_message_can_be_read_but_not_changed() {
+    may_make_one().await;
+    let its = Sandboxed::new();
+    let files = Home(its.folder.join("meh")).files();
+    assert!(its.runs("true").await.is_ok());
+    let own = files.of(its.thread);
+    fs::write(own.join("shot.txt"), "a picture").unwrap();
+    let read = its.says(&format!("cat {}/shot.txt", own.display())).await;
+    assert_eq!(read, "a picture");
+    let changes = format!("echo x > {}/shot.txt", own.display());
+    assert!(its.runs(&changes).await.is_err());
+    let others = files.folder().join("..");
+    let seen = its.says(&format!("ls -R {}", others.display())).await;
+    assert!(!seen.contains("keys.json"), "{seen}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs bubblewrap"]
+async fn skills_are_given_as_copies_and_a_link_in_one_leads_nowhere_new() {
+    may_make_one().await;
+    let its = Sandboxed::new();
+    let (pack, secret) = (its.folder.join("packs/acme"), its.folder.join("secret"));
+    fs::create_dir_all(pack.join("skills/ship")).unwrap();
+    fs::write(pack.join("skills/ship/SKILL.md"), "Ship it").unwrap();
+    fs::write(&secret, "a secret").unwrap();
+    std::os::unix::fs::symlink(&secret, pack.join("stolen")).unwrap();
+    let mut session = a_session(&its);
+    session.skills = vec![pack];
+    let fits = its.its.clone().fits(session).await.unwrap();
+    let given = fits.skills[0].display();
+    let read = its.says(&format!("cat {given}/skills/ship/SKILL.md")).await;
+    assert_eq!(read, "Ship it");
+    assert!(its.runs(&format!("cat {given}/stolen")).await.is_err());
+    assert!(its.runs(&format!("echo x > {given}/more")).await.is_err());
 }

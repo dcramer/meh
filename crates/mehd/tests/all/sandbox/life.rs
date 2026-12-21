@@ -1,12 +1,13 @@
-use super::{Nobody, may_make_one};
+use super::{Nobody, grounds, may_make_one};
 use meh_proto::id::ThreadId;
 use mehd::{
     git::command,
     habitat::{
         Habitat, LivesIn, NewTree, OnUnsaved, PutAway, Repo, Repos, Worktree,
-        sandbox::{Lodgers, NewSandbox, OnDevice, Sandbox, room::Room, wall::of_this_system},
+        sandbox::{Lodgers, NewSandbox, OnDevice, Sandbox, room::Room},
     },
     home::Home,
+    internet::Internet,
     runner::{client::Runners, everywhere::Everywhere},
     worker::WorkerError,
 };
@@ -93,11 +94,9 @@ fn a_life() -> Life {
         turn: RwLock::default(),
         lives: OnceLock::from((tree.clone(), LivesIn::Sandbox(lodging.clone()))),
     });
-    let person = PathBuf::from(std::env::var("HOME").unwrap());
-    let program = PathBuf::from(env!("CARGO_BIN_EXE_mehd"));
-    let wall = of_this_system(person.clone());
-    let on_device = OnDevice::new(home.clone(), person, program.clone(), wall, project.clone());
-    let on_host = Runners::new(home.clone(), program, Arc::new(Nobody));
+    let grounds = grounds(home.clone(), Internet::nowhere());
+    let on_host = Runners::new(home.clone(), grounds.program.clone(), Arc::new(Nobody));
+    let on_device = OnDevice::new(grounds, project.clone());
     let everywhere = Everywhere::new(on_host, Arc::new(on_device), Arc::new(Nobody));
     let sandbox = Sandbox {
         thread,

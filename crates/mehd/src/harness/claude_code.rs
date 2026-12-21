@@ -6,7 +6,7 @@ use self::session::Sidecar;
 use super::{
     KeyCheck, LiveEnv, LiveHarness, LiveStart, OneShotShop, Probes as ProbesTrait, SignOfASignIn,
     Source, folder_from, given_in,
-    model_service::{GetsToItsModels, KeyIn, ModelService, Told},
+    model_service::{GetsToItsModels, KeyIn, ModelService, OwnSignIn, Told},
     servers::{self, Known, OwnSettings},
 };
 use crate::{
@@ -67,7 +67,10 @@ static PACKAGE: Package = Package {
 };
 
 const ITS_API: &str = "api.anthropic.com";
-const REACHED_BY_ITSELF: [&str; 2] = [ITS_API, "platform.claude.com"];
+static OWN_SIGN_IN: OwnSignIn = OwnSignIn {
+    hosts: &[ITS_API, "platform.claude.com"],
+    kept_where: "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+};
 static MODELS: ModelService = ModelService {
     host: ITS_API,
     beside_it: &[],
@@ -100,7 +103,7 @@ impl super::OnDevice for OnDevice {
 
     fn gets_to_its_models(&self, account: &Account) -> Option<GetsToItsModels> {
         match account {
-            Account::Subscription { .. } => Some(GetsToItsModels::Itself(&REACHED_BY_ITSELF)),
+            Account::Subscription { .. } => Some(GetsToItsModels::Itself(&OWN_SIGN_IN)),
             Account::ApiKey { .. } => Some(GetsToItsModels::ThroughMeh {
                 service: &MODELS,
                 told: |tells| Told {

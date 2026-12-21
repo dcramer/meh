@@ -1,6 +1,7 @@
 use crate::{
     commands::{AskToRun, Run},
     habitat::sandbox::Asked,
+    harness::model_service::Told,
     processes::Uses,
     screens::Used,
 };
@@ -158,6 +159,8 @@ pub struct StartSession {
     pub sidecar: Option<SidecarSpec>,
     #[serde(default)]
     pub sign_in: SignInSpec,
+    #[serde(default, skip_serializing_if = "Told::is_nothing")]
+    pub told: Told,
     pub folder: PathBuf,
     #[serde(default)]
     pub title: Option<String>,
@@ -820,6 +823,7 @@ mod tests {
     fn start_session_and_outcomes_round_trip_with_defaults() {
         let start = StartSession {
             thread: ThreadId::made_at(7),
+            told: Default::default(),
             harness: Harness::Codex,
             program: ProgramSpec {
                 path: PathBuf::from("/opt/agents/codex"),
@@ -875,6 +879,7 @@ mod tests {
         let decoded: StartSession = serde_json::from_value(minimal).unwrap();
         assert_eq!(decoded.program.version, None);
         assert_eq!(decoded.sign_in, SignInSpec::default());
+        assert_eq!(decoded.told, Told::default());
         assert!(decoded.servers.is_empty());
         assert!(decoded.skills.is_empty());
 
@@ -1113,6 +1118,7 @@ mod tests {
             &RunnerRequest::StartSession {
                 spec: Box::new(StartSession {
                     thread,
+                    told: Default::default(),
                     harness: Harness::ClaudeCode,
                     program: ProgramSpec {
                         path: PathBuf::from("/opt/claude"),

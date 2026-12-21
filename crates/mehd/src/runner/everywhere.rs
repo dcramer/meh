@@ -29,15 +29,17 @@ use tokio::{
 const MOST_UNREAD: usize = 1024;
 const NOT_ITS_OWN: &str = "that's another thread";
 
-pub struct ItsRoom {
-    pub starts: Arc<dyn Starts>,
-    pub sockets: PathBuf,
+pub trait ItsRoom: Starts {
+    fn sockets(&self) -> PathBuf;
+    fn opens(&self) -> Result<(), String>;
+    fn closes(&self);
+    fn fits(self: Arc<Self>, spec: StartSession) -> Reply<'static, StartSession>;
 }
 
 pub trait Rooms: Send + Sync {
     fn check(&self) -> Reply<'_, ()>;
     fn made(&self) -> Vec<ThreadId>;
-    fn room_of(&self, thread: ThreadId) -> Result<Option<ItsRoom>, String>;
+    fn room_of(&self, thread: ThreadId) -> Result<Option<Arc<dyn ItsRoom>>, String>;
 }
 
 struct OnlyFor {
@@ -112,6 +114,10 @@ impl Attached {
         self.servers.extend(more.servers);
         self.pending_calls.extend(more.pending_calls);
     }
+}
+
+fn opened(room: Option<Arc<dyn ItsRoom>>) -> Result<(), String> {
+    room.map_or(Ok(()), |room| room.opens())
 }
 
 pub fn terminal_of(thread: ThreadId) -> String {
@@ -192,7 +198,7 @@ impl Everywhere {
             thread,
             host: self.host.clone(),
         });
-        let runners = Runners::started_by(room.starts, room.sockets, host, Version::own());
+        let runners = Runners::started_by(room.clone(), room.sockets(), host, Version::own());
         self.passes_on(&runners, Some(thread));
         all.insert(thread, runners.clone());
         Ok(runners)
@@ -253,7 +259,10 @@ impl Everywhere {
 
     pub async fn begin_all(&self, acked: BTreeMap<RunId, u64>, tokens: BTreeMap<String, String>) {
         self.on_host.begin_all(acked.clone(), tokens).await;
-        for (_, runners) in self.in_rooms() {
+        for (thread, runners) in self.in_rooms() {
+            if let Err(error) = self.rooms.room_of(thread).and_then(opened) {
+                tracing::warn!(%thread, "exception.message" = %error, "couldn't open a sandbox's door");
+            }
             runners.begin_all(acked.clone(), BTreeMap::new()).await;
         }
     }
@@ -286,6 +295,10 @@ impl Runtime for Arc<Everywhere> {
         program_match: Option<ProgramMatch>,
     ) -> Reply<'_, StartResult> {
         Box::pin(async move {
+            let spec = match self.rooms.room_of(spec.thread)? {
+                Some(room) => room.fits(spec).await?,
+                None => spec,
+            };
             let its = self.of(spec.thread)?;
             its.start_session(spec, program_match).await
         })
@@ -320,6 +333,10 @@ impl Runtime for Arc<Everywhere> {
         })
     }
 
+    fn has_room(&self, thread: ThreadId) -> Result<bool, String> {
+        Ok(self.rooms.room_of(thread)?.is_some())
+    }
+
     fn can_make_rooms(&self) -> Reply<'_, ()> {
         self.rooms.check()
     }
@@ -336,10 +353,13 @@ impl Runtime for Arc<Everywhere> {
     fn end_room(&self, thread: ThreadId) -> Reply<'_, ()> {
         Box::pin(async move {
             let runners = self.in_rooms.lock().unwrap().remove(&thread);
-            match runners {
-                Some(runners) => runners.end_all().await,
-                None => Ok(()),
+            if let Some(runners) = runners {
+                runners.end_all().await?;
             }
+            if let Some(room) = self.rooms.room_of(thread)? {
+                room.closes();
+            }
+            Ok(())
         })
     }
 

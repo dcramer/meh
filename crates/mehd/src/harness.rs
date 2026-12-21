@@ -110,6 +110,9 @@ pub trait OnDevice: Sync {
     fn gets_to_its_models(&self, _: &Account) -> Option<GetsToItsModels> {
         None
     }
+    fn models_file(&self, _: &SignInSpec, _: Option<Version>) -> Option<PathBuf> {
+        None
+    }
 
     fn shows_plans_with(&self) -> Option<&'static str> {
         None

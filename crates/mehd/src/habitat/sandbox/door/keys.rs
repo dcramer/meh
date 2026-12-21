@@ -1,0 +1,56 @@
+use crate::private;
+use serde::{Deserialize, Serialize};
+use std::{fs, io, path::Path};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Keys {
+    pub(super) placeholder: String,
+    pub(super) secret: String,
+}
+
+fn made_up() -> String {
+    format!("{:032x}", rand::random::<u128>())
+}
+
+impl Keys {
+    pub fn made() -> Self {
+        Self {
+            placeholder: format!("meh-{}", made_up()),
+            secret: made_up(),
+        }
+    }
+
+    pub fn kept_in(file: &Path) -> io::Result<Self> {
+        match fs::read(file) {
+            Ok(kept) => {
+                if let Ok(keys) = serde_json::from_slice(&kept) {
+                    return Ok(keys);
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        let keys = Self::made();
+        private::make_empty(file)?;
+        fs::write(file, serde_json::to_vec(&keys)?)?;
+        Ok(keys)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_room_keeps_its_keys_so_an_agent_goes_on_when_mehd_restarts() {
+        let folder = meh_testing::Folder::new();
+        let file = folder.join("keys.json");
+        let keys = Keys::kept_in(&file).unwrap();
+        assert_eq!(Keys::kept_in(&file).unwrap(), keys);
+        let mode = fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        fs::write(&file, "half").unwrap();
+        assert_ne!(Keys::kept_in(&file).unwrap(), keys);
+    }
+}

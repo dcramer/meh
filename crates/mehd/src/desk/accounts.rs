@@ -304,7 +304,7 @@ impl Desk {
         self.match_up(&mut held);
     }
 
-    fn lent_to(&self, id: ProfileId, profile: &Profile) -> Option<String> {
+    pub(super) fn lent_to(&self, id: ProfileId, profile: &Profile) -> Option<String> {
         let lent = &self.0.lent.lock().unwrap().0;
         let by_an_older_gateway = || {
             let mut names = lent.keys();

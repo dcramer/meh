@@ -2,6 +2,7 @@ use super::on_device;
 use crate::processes::Environment;
 use axum::http::{HeaderMap, HeaderName, Method, Uri, header::AUTHORIZATION};
 use meh_proto::profile::{Account, Harness};
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub enum KeyIn {
@@ -75,15 +76,27 @@ pub struct ToTell<'a> {
     pub models_file: Option<&'a Path>,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Told {
     pub environment: Environment,
     pub settings: Vec<String>,
 }
 
+pub struct OwnSignIn {
+    pub hosts: &'static [&'static str],
+    pub kept_where: &'static str,
+}
+
+impl Told {
+    pub fn is_nothing(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum GetsToItsModels {
-    Itself(&'static [&'static str]),
+    Itself(&'static OwnSignIn),
     ThroughMeh {
         service: &'static ModelService,
         told: fn(&ToTell<'_>) -> Told,

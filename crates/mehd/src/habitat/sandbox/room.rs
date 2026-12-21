@@ -59,6 +59,22 @@ impl Room {
         self.outside().join("doors")
     }
 
+    pub fn keys(&self) -> PathBuf {
+        self.outside().join("keys.json")
+    }
+
+    pub fn skills(&self) -> PathBuf {
+        self.given().join("skills")
+    }
+
+    pub fn models(&self) -> PathBuf {
+        self.given().join("models.json")
+    }
+
+    pub fn agent(&self) -> PathBuf {
+        self.home().join("agent")
+    }
+
     pub fn given(&self) -> PathBuf {
         self.outside().join("given")
     }
@@ -85,6 +101,7 @@ impl Room {
             self.inside(),
             self.outside(),
             self.home(),
+            self.agent(),
             self.runner(),
             self.cache(),
             self.temporary(),

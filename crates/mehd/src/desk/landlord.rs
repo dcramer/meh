@@ -1,0 +1,97 @@
+use super::Desk;
+use crate::{
+    adapter::Reply,
+    habitat::{
+        LivesIn,
+        sandbox::{
+            Landlord,
+            door::{Keeper, Lodger, Refused},
+        },
+    },
+    harness::model_service::{GetsToItsModels, gets_to_its_models},
+    way::Way,
+    words::say,
+};
+use meh_link::sites::Sites;
+use meh_proto::id::{ProfileId, ThreadId};
+use std::sync::{Arc, OnceLock};
+
+const NOT_STARTED: &str = "meh is still starting";
+
+impl Desk {
+    pub(super) fn gets_to_its_models(&self, id: ProfileId) -> Result<GetsToItsModels, String> {
+        let held = self.0.held.lock().unwrap();
+        let profile = held.state.profiles.get(&id).ok_or("no such profile")?;
+        gets_to_its_models(profile.harness, &profile.account).ok_or_else(|| {
+            let agent = profile.harness.name();
+            format!("{agent} can't work in a sandbox yet with this account")
+        })
+    }
+
+    fn lodger(&self, thread: ThreadId) -> Result<Lodger, String> {
+        let local = self.0.worker.local(thread).map_err(say)?;
+        let LivesIn::Sandbox(lodging) = local.lives_in else {
+            return Err("that thread has no sandbox".to_owned());
+        };
+        let profile = self.0.worker.summary(thread).map_err(say)?.profile;
+        Ok(Lodger {
+            thread,
+            profile,
+            repository: lodging.repository,
+            models: self.gets_to_its_models(profile)?,
+        })
+    }
+
+    fn model_key(&self, id: ProfileId) -> Result<String, String> {
+        let profile = self.0.held.lock().unwrap().state.profiles.get(&id).cloned();
+        let key = profile.and_then(|profile| self.lent_to(id, &profile));
+        key.ok_or_else(|| "this device has no sign-in for that profile".to_owned())
+    }
+}
+
+#[derive(Default)]
+pub struct Desks {
+    desk: OnceLock<Desk>,
+}
+
+impl Desks {
+    pub fn new() -> Arc<Self> {
+        Arc::default()
+    }
+
+    pub fn connect(&self, desk: Desk) {
+        let _ = self.desk.set(desk);
+    }
+}
+
+impl Keeper for Desks {
+    fn sites(&self) -> Sites {
+        Sites::usual()
+    }
+
+    fn way(&self) -> Option<Way> {
+        self.desk.get()?.way()
+    }
+
+    fn branch(&self, room: ThreadId) -> Option<String> {
+        let local = self.desk.get()?.worker().local(room).ok()?;
+        Some(local.worktree.branch)
+    }
+
+    fn model_key(&self, _: ThreadId, profile: ProfileId) -> Reply<'_, String> {
+        let desk = self.desk.get().ok_or_else(|| NOT_STARTED.to_owned());
+        let key = desk.and_then(|desk| desk.model_key(profile));
+        Box::pin(async { key })
+    }
+
+    fn refused(&self, room: ThreadId, refused: Refused) {
+        let Refused { host, port, why } = refused;
+        tracing::info!(thread = %room, "server.address" = host, "server.port" = port, %why, "a sandbox was kept in");
+    }
+}
+
+impl Landlord for Desks {
+    fn lodger(&self, thread: ThreadId) -> Result<Lodger, String> {
+        self.desk.get().ok_or(NOT_STARTED)?.lodger(thread)
+    }
+}

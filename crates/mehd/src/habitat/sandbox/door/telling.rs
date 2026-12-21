@@ -2,6 +2,7 @@ use super::{RoomDoor, decisions::GITHUB};
 use crate::{
     commands::{PAST_THE_DOOR, proxies},
     harness::model_service::{GetsToItsModels, ToTell, Told},
+    processes::Environment,
 };
 use std::path::Path;
 
@@ -26,29 +27,31 @@ impl RoomDoor {
         format!("http://{secret}127.0.0.1:{port}")
     }
 
-    pub fn tells(&self, port: u16, models_file: Option<&Path>) -> Told {
-        let mut told = match self.inside.room.models {
+    pub fn tells(&self, models_file: Option<&Path>) -> Told {
+        match self.inside.lodger.models {
             GetsToItsModels::Itself(_) => Told::default(),
             GetsToItsModels::ThroughMeh { told, .. } => told(&ToTell {
                 placeholder: self.placeholder(),
                 models_file,
             }),
-        };
+        }
+    }
+
+    pub fn environment(&self, port: u16) -> Environment {
+        let mut environment = Environment::new();
         let proxy = self.proxy(port);
         let all = proxies().map(|name| (name, &*proxy));
         let all = all.chain(PAST_THE_DOOR.map(|name| (name, ITSELF)));
         for (name, value) in all.chain(USED_BY_SOME) {
-            told.environment.insert(name.to_owned(), value.to_owned());
+            environment.insert(name.to_owned(), value.to_owned());
         }
         let count = WAYS_TO_WRITE_GITHUB.len().to_string();
-        told.environment.insert("GIT_CONFIG_COUNT".into(), count);
+        environment.insert("GIT_CONFIG_COUNT".into(), count);
         for (at, way) in WAYS_TO_WRITE_GITHUB.iter().enumerate() {
             let instead = format!("url.http://{GITHUB}/.insteadOf");
-            told.environment
-                .insert(format!("GIT_CONFIG_KEY_{at}"), instead);
-            told.environment
-                .insert(format!("GIT_CONFIG_VALUE_{at}"), (*way).to_owned());
+            environment.insert(format!("GIT_CONFIG_KEY_{at}"), instead);
+            environment.insert(format!("GIT_CONFIG_VALUE_{at}"), (*way).to_owned());
         }
-        told
+        environment
     }
 }

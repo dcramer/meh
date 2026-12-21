@@ -1006,6 +1006,7 @@ mod tests {
     ) -> (Claude, mpsc::UnboundedReceiver<Output>) {
         let spec = StartSession {
             thread: ThreadId::made_at(1),
+            told: Default::default(),
             harness: Harness::ClaudeCode,
             program: crate::runner::ProgramSpec::default(),
             sidecar: None,

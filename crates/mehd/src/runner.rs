@@ -2,6 +2,7 @@ pub mod client;
 pub mod collector;
 pub mod engine;
 pub mod everywhere;
+pub mod relay;
 pub mod scripts;
 pub mod server;
 pub mod services;
@@ -238,6 +239,9 @@ pub trait Runtime: Send + Sync {
         threads: &'a [ThreadId],
         program_match: Option<ProgramMatch>,
     ) -> Reply<'a, ()>;
+    fn has_room(&self, _thread: ThreadId) -> Result<bool, String> {
+        Ok(false)
+    }
     fn can_make_rooms(&self) -> Reply<'_, ()> {
         Box::pin(async { Err("this device can't make sandboxes".to_owned()) })
     }

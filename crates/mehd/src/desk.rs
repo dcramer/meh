@@ -10,6 +10,7 @@ mod found_servers;
 mod guarded;
 mod janitor;
 mod known_folders;
+pub mod landlord;
 mod last_used;
 mod left;
 mod limits;
@@ -855,7 +856,7 @@ impl Desk {
         std::fs::create_dir_all(&root).map_err(say)?;
         let sandbox = match lives_in {
             LivesIn::Host => None,
-            LivesIn::Sandbox(_) => Some(self.new_sandbox(start.id, &repo).await?),
+            LivesIn::Sandbox(_) => Some(self.new_sandbox(start.id, start.profile, &repo).await?),
         };
         if let Some(parcel) = &parcel {
             let links = self.receive(start.id, parcel).await?;
@@ -885,7 +886,13 @@ impl Desk {
         Ok(thread)
     }
 
-    async fn new_sandbox(&self, thread: ThreadId, repo: &Path) -> Result<NewSandbox, String> {
+    async fn new_sandbox(
+        &self,
+        thread: ThreadId,
+        profile: ProfileId,
+        repo: &Path,
+    ) -> Result<NewSandbox, String> {
+        self.gets_to_its_models(profile)?;
         self.0.runtime.can_make_rooms().await?;
         let home = &self.0.home;
         Ok(NewSandbox {

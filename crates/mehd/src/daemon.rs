@@ -3,14 +3,15 @@ use crate::{
     announcing::Announcing,
     aside::Aside,
     config::{Config, Hosted, Role},
-    desk::{Desk, models::Retries},
+    desk::{Desk, landlord::Desks, models::Retries},
     doctor,
     door::{Door, Owner},
     gateway::{Gateway, http, updates},
-    habitat::sandbox::{OnDevice, wall},
+    habitat::sandbox::{Grounds, OnDevice, wall},
     harness::on_device,
     home::{Home, home_folder},
     install::{self, Installer},
+    internet::Internet,
     link, load, log_error,
     moving::{self, moving_out, stepping_in},
     now_ms,
@@ -80,9 +81,17 @@ impl Daemon {
         let mut store = Store::open(&home.0.join("threads.db"))?;
         let host = Arc::new(tools.clone());
         let on_host = Runners::new(home.clone(), program.clone(), host.clone());
-        let wall = wall::of_this_system(home_folder());
+        let landlord = Desks::new();
+        let grounds = Grounds {
+            home: home.clone(),
+            person: home_folder(),
+            program,
+            wall: wall::of_this_system(home_folder()),
+            landlord: landlord.clone(),
+            internet: Internet::that_can_switch_protocols(),
+        };
         let lodgers = Arc::new(Aside::new(store.reader()?.ok_or("threads have no file")?));
-        let rooms = OnDevice::new(home.clone(), home_folder(), program, wall, lodgers);
+        let rooms = OnDevice::new(grounds, lodgers);
         let runners = Everywhere::new(on_host, Arc::new(rooms), host);
         let mut attached = runners.attach_all(threads_restored).await?;
         if threads_restored {
@@ -135,6 +144,7 @@ impl Daemon {
         )?;
         desk.attach_servers(live_servers);
         tools.connect(desk.clone());
+        landlord.connect(desk.clone());
         runners.begin_all(store_acked, desk.chatgpt_tokens()).await;
 
         let hosts = matches!(config.role, Role::Gateway { .. });

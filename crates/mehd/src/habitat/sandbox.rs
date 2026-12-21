@@ -10,10 +10,11 @@ mod objects;
 mod on_device;
 mod refused;
 pub mod room;
-pub mod starting;
+mod starting;
 mod store;
 pub mod wall;
 
 pub use asked::Asked;
 pub use lives::{Lodging, NewSandbox, Sandbox};
-pub use on_device::{Lodgers, OnDevice};
+pub use on_device::{Landlord, Lodgers, OnDevice};
+pub use starting::{Grounds, InRoom};

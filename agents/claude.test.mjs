@@ -232,6 +232,13 @@ test('settings on the device or in the repository cannot send an account to anot
   }
 });
 
+test('in a sandbox an account goes to the address meh gave it', async () => {
+  const inside = { ANTHROPIC_BASE_URL: 'http://api.anthropic.com' };
+  const { settings } = await given(everyWay, { api_key: 'placeholder', env: inside });
+  assert.equal(settings.env.ANTHROPIC_BASE_URL, inside.ANTHROPIC_BASE_URL);
+  assert.equal(settings.env.ANTHROPIC_API_KEY, 'placeholder');
+});
+
 test('looking for skills in a repository runs none of its hooks and is as careful with the account', async () => {
   const { skills } = await asked(everyWay, 'skills_in', { as_it_is: true, on_plan: true, folder: '/work/api', skills: ['/skills/acme'], within_ms: 5000 });
   assert.deepEqual(skills.map(({ name }) => name), ['acme-skills:ship'], "not Claude Code's own");

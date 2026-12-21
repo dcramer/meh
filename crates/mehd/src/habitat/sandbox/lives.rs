@@ -33,6 +33,7 @@ use std::{
 pub struct Lodging {
     pub room: Room,
     pub store: PathBuf,
+    pub repository: String,
 }
 
 #[derive(Clone)]
@@ -84,7 +85,12 @@ impl NewSandbox {
         let tree = made.inspect_err(|_| {
             let _ = room.remove();
         })?;
-        Ok((tree, Lodging { room, store }))
+        let lodging = Lodging {
+            room,
+            store,
+            repository,
+        };
+        Ok((tree, lodging))
     }
 }
 

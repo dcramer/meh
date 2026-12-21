@@ -1,4 +1,5 @@
 use super::*;
+use crate::harness::model_service::Told;
 use axum::{
     extract::Request as Asked,
     http::{HeaderMap, header::AUTHORIZATION},
@@ -26,7 +27,7 @@ struct Company {
 }
 
 impl Company {
-    async fn opens(&self, room: Room) -> Opened {
+    async fn opens(&self, lodger: Lodger) -> Opened {
         let its = self.clone();
         let answers = async move |mut asked: Asked| {
             let what = format!("{} {}", asked.method(), asked.uri());
@@ -50,7 +51,7 @@ impl Company {
             says.unwrap_or_else(|| "hello".into_response())
         };
         let at = serves_over_tls(Router::new().fallback(answers)).await;
-        opens(room, leads_to(at), Kept::default()).await
+        opens(lodger, leads_to(at), Kept::default()).await
     }
 
     fn says(&self, answer: impl IntoResponse) {
@@ -62,7 +63,7 @@ impl Company {
     }
 }
 
-fn on_a_plan() -> Room {
+fn on_a_plan() -> Lodger {
     let account = Account::ChatGpt {
         id: "oaiapp_1".to_owned(),
         email: None,
@@ -97,7 +98,7 @@ async fn the_placeholder_is_swapped_and_the_real_one_never_comes_in() {
     ] {
         let company = Company::default();
         let opened = company.opens(room).await;
-        let service = match opened.door.inside.room.models {
+        let service = match opened.door.inside.lodger.models {
             GetsToItsModels::ThroughMeh { service, .. } => service,
             GetsToItsModels::Itself(_) => panic!("meh handles this one"),
         };
@@ -130,9 +131,9 @@ async fn the_placeholder_is_swapped_and_the_real_one_never_comes_in() {
         }
         assert!(!format!("{headers:?}").contains(opened.door.placeholder()));
         let asked = opened.kept.asked_for_a_key.lock().unwrap().clone();
-        let Room {
+        let Lodger {
             thread, profile, ..
-        } = opened.door.inside.room;
+        } = opened.door.inside.lodger;
         assert_eq!(asked, [(thread, profile)]);
     }
 }
@@ -292,7 +293,7 @@ async fn two_lengths_are_never_passed_on_as_two() {
 async fn each_agent_is_told_the_placeholder_and_never_a_real_key() {
     let company = Company::default();
     let claude = company.opens(with_a_key(Harness::ClaudeCode)).await;
-    let told = claude.door.tells(4000, None);
+    let told = claude.door.tells(None);
     let own = claude.door.placeholder();
     assert_eq!(
         told.environment["ANTHROPIC_BASE_URL"],
@@ -302,7 +303,7 @@ async fn each_agent_is_told_the_placeholder_and_never_a_real_key() {
     assert_eq!(told.settings, Vec::<String>::new());
 
     let codex = company.opens(with_a_key(Harness::Codex)).await;
-    let told = codex.door.tells(4000, None);
+    let told = codex.door.tells(None);
     assert_eq!(
         told.settings,
         ["-c", "openai_base_url=\"http://api.openai.com/v1\""]
@@ -310,7 +311,7 @@ async fn each_agent_is_told_the_placeholder_and_never_a_real_key() {
 
     let plan = company.opens(on_a_plan()).await;
     let models = std::path::Path::new("/room/models.json");
-    let told = plan.door.tells(4000, Some(models));
+    let told = plan.door.tells(Some(models));
     let provider = &told.settings[3];
     assert!(
         provider.contains("base_url=\"http://api.openai.com/v1\""),
@@ -324,8 +325,8 @@ async fn each_agent_is_told_the_placeholder_and_never_a_real_key() {
     assert_eq!(told.environment["MEH_MODELS_KEY"], plan.door.placeholder());
 
     let own = company.opens(with_a_subscription()).await;
-    let told = own.door.tells(4000, None).environment;
-    assert!(!told.keys().any(|name| name.starts_with("ANTHROPIC_")));
+    assert_eq!(own.door.tells(None), Told::default());
+    let told = own.door.environment(4000);
     assert_eq!(told["https_proxy"], own.door.proxy(4000));
     assert_eq!(told["NO_PROXY"], "localhost,127.0.0.1,::1");
 }

@@ -70,6 +70,7 @@ fn read_runner(args: &[OsString]) -> Option<RunnerArgs> {
     let mut home = None;
     let mut id = None;
     let mut program = None;
+    let mut door = None;
     let mut part = Part::Runs;
     let mut i = 2;
     while i < args.len() {
@@ -84,6 +85,10 @@ fn read_runner(args: &[OsString]) -> Option<RunnerArgs> {
             }
             Some("--program") if i + 1 < args.len() => {
                 program = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            Some("--door") if i + 1 < args.len() => {
+                door = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
             }
             Some("--detach") => {
@@ -109,6 +114,7 @@ fn read_runner(args: &[OsString]) -> Option<RunnerArgs> {
         home: home?,
         id: id?,
         program: program?,
+        door,
         part,
     })
 }

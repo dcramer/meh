@@ -82,10 +82,10 @@ impl Inside {
     pub fn decides(&self, host: &str, port: u16, wants: &Wants<'_>) -> Result<(), Refused> {
         let why = match wants {
             Wants::Tunnel => self.why_not_there(host, port),
-            Wants::Repository(name) => (!name.eq_ignore_ascii_case(&self.room.repository))
+            Wants::Repository(name) => (!name.eq_ignore_ascii_case(&self.lodger.repository))
                 .then(|| Why::AnotherRepository((*name).to_owned())),
             Wants::ToPush(names) => {
-                let own = self.keeper.branch(self.room.thread);
+                let own = self.keeper.branch(self.lodger.thread);
                 let own = own.map(|branch| format!("refs/heads/{branch}"));
                 let mut names = names.iter();
                 let other = names.find(|name| Some(*name) != own.as_ref());
@@ -107,8 +107,8 @@ impl Inside {
         if !is_a_name(host) {
             return Some(Why::NotAName);
         }
-        if let GetsToItsModels::Itself(hosts) = self.room.models
-            && hosts.contains(&host)
+        if let GetsToItsModels::Itself(own) = self.lodger.models
+            && own.hosts.contains(&host)
         {
             return (port != ENCRYPTED).then_some(Why::AnotherPort);
         }
@@ -135,7 +135,7 @@ impl Inside {
             before.len() < MOST_REMEMBERED && before.insert(refused.clone())
         };
         if is_news {
-            self.keeper.refused(self.room.thread, refused.clone());
+            self.keeper.refused(self.lodger.thread, refused.clone());
         }
         refused
     }

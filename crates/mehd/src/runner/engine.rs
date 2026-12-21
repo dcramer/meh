@@ -1146,6 +1146,7 @@ impl Engine {
         };
 
         let mut environment = self.door.environment(thread, spec.port);
+        environment.extend(spec.told.environment.clone());
         if let Some(path) = &spec.path {
             environment.insert("PATH".to_owned(), path.clone());
         }

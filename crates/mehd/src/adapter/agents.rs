@@ -48,6 +48,7 @@ impl Programs {
     }
 }
 
+const ONLY_ON_THE_HOST: &str = "a session in a sandbox can't be asked yet";
 const ANSWERS_WITHIN: Duration = Duration::from_secs(120);
 
 pub struct Agents {
@@ -113,6 +114,9 @@ impl Agents {
     }
 
     async fn ask_its_session(&self, asks: &Asks) -> Result<Known, String> {
+        if self.runtime.has_room(asks.thread)? {
+            return Err(ONLY_ON_THE_HOST.to_owned());
+        }
         let (harness, sign_in) = self.profile(asks.profile)?;
         let matcher = self.shop.programs.installer.program_match(harness);
         self.runtime.stop_processes(&[asks.thread], matcher).await?;
@@ -186,6 +190,7 @@ impl Agents {
         let servers = self.setup.servers(launch.thread);
         let spec = StartSession {
             thread: launch.thread,
+            told: Default::default(),
             harness,
             program: ProgramSpec {
                 path: program.path.clone(),
@@ -260,8 +265,18 @@ impl Catalog for Agents {
         Box::pin(self.prepare_launch(launch))
     }
 
-    fn why_session_gone(&self, profile: ProfileId, session: String) -> Reply<'_, NotStarted> {
-        Box::pin(self.is_really_gone(profile, session))
+    fn why_session_gone(
+        &self,
+        thread: ThreadId,
+        profile: ProfileId,
+        session: String,
+    ) -> Reply<'_, NotStarted> {
+        Box::pin(async move {
+            match self.runtime.has_room(thread)? {
+                true => Ok(NotStarted::SessionGone),
+                false => self.is_really_gone(profile, session).await,
+            }
+        })
     }
 
     fn is_outdated(&self, harness: Harness, running: Option<Version>) -> bool {

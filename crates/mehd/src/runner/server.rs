@@ -1,4 +1,4 @@
-use super::{engine::Engine, transport::Connection};
+use super::{engine::Engine, relay, transport::Connection};
 use crate::{
     door::{self, Door},
     home::Home,
@@ -29,6 +29,7 @@ pub struct RunnerArgs {
     pub home: PathBuf,
     pub id: String,
     pub program: PathBuf,
+    pub door: Option<PathBuf>,
     pub part: Part,
 }
 
@@ -110,6 +111,9 @@ pub async fn run(args: RunnerArgs) -> Result<Leaves, Box<dyn std::error::Error +
             _ = interrupt.recv() => {}
         }
     };
+    if let Some(door) = args.door {
+        relay::leads_to(door).await?;
+    }
     let listener = match args.part {
         Part::RunsOnStdin => handed_on_stdin()?,
         _ => listens_at(&home, &args.id)?,

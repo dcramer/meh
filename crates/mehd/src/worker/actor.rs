@@ -15,6 +15,7 @@ mod writing;
 
 use super::{Ask, Command, Result, Shared, Update, WorkerError, plans, slots::Slot};
 use crate::{
+    habitat::LivesIn,
     log_error, now_ms,
     panics::{Panics, panicked},
     runner::{
@@ -932,7 +933,9 @@ impl Actor {
             .extend(self.summary.as_stored().running.then(stopped));
         self.happened(ends);
         self.habitat().discard().await?;
-        if let Some(session) = self.local.session.clone() {
+        if self.local.lives_in == LivesIn::Host
+            && let Some(session) = self.local.session.clone()
+        {
             let (catalog, profile) = (self.shared.catalog.clone(), self.summary.profile);
             meh_telemetry::blocking(move || catalog.forget(profile, &session)).await?;
         }

@@ -6,6 +6,7 @@ use super::{Desk, last_used};
 use crate::{
     adapter::Looks,
     git::GitError,
+    habitat::LivesIn,
     home::Home,
     log_error,
     packs::{Pack, about::shortened, is_a_sum, sum_of},
@@ -312,7 +313,11 @@ impl Desk {
     }
 
     async fn its_folder(&self, of: &for_worker::Skills) -> Result<PathBuf, String> {
-        let its = |thread| self.0.worker.habitat(thread).ok();
+        let its = |thread| {
+            let local = self.0.worker.local(thread).ok()?;
+            let is_on_the_host = local.lives_in == LivesIn::Host;
+            is_on_the_host.then(|| self.0.worker.habitat_of(thread, &local))
+        };
         match of.thread.and_then(its) {
             Some(habitat) if habitat.is_there() => habitat.opened().map_err(say),
             Some(habitat) => {

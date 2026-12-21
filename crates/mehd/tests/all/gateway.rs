@@ -218,6 +218,7 @@ impl Session for Echo {
 fn prepare_echo(launch: Launch) -> Reply<'static, Prepared, NotStarted> {
     let spec = StartSession {
         thread: launch.thread,
+        told: Default::default(),
         harness: Harness::Codex,
         program: ProgramSpec::default(),
         sidecar: None,

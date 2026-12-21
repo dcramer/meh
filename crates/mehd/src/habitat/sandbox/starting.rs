@@ -1,45 +1,242 @@
-use super::wall::{Behind, Runs, Wall};
+use super::{
+    door::{Keys, RoomDoor},
+    on_device::Landlord,
+    room::Room,
+    wall::{Behind, Runs, Wall, toolchains},
+};
 use crate::{
     adapter::Reply,
+    habitat::worktree::delete,
+    harness::{model_service::GetsToItsModels, on_device},
+    home::Home,
+    internet::Internet,
+    processes::Environment,
     runner::{
+        SignInSpec, StartSession,
+        everywhere::ItsRoom,
         server::runner_pid_file,
         starting::{New, Starts},
     },
+    search_path,
 };
-use std::{fs, os::unix::net::UnixListener, path::PathBuf, sync::Arc};
+use meh_proto::id::ThreadId;
+use std::{
+    fs, io,
+    os::unix::{
+        fs::{PermissionsExt, symlink},
+        net::UnixListener,
+    },
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+
+const PLAIN_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+const LANGUAGE: &str = "C.UTF-8";
+const ONLY_YOU: u32 = 0o700;
+
+pub struct Grounds {
+    pub home: Home,
+    pub person: PathBuf,
+    pub program: PathBuf,
+    pub wall: Arc<dyn Wall>,
+    pub landlord: Arc<dyn Landlord>,
+    pub internet: Internet,
+}
+
+struct Opened {
+    door: RoomDoor,
+    port: u16,
+    relays_to: Option<PathBuf>,
+}
 
 pub struct InRoom {
-    pub wall: Arc<dyn Wall>,
-    pub behind: Behind,
-    pub program: PathBuf,
+    grounds: Arc<Grounds>,
+    thread: ThreadId,
+    room: Room,
+    work: PathBuf,
+    opened: Mutex<Option<Arc<Opened>>>,
+}
+
+fn said(error: io::Error) -> String {
+    error.to_string()
+}
+
+fn copy_all(from: &Path, to: &Path) -> io::Result<()> {
+    let kind = fs::symlink_metadata(from)?.file_type();
+    if kind.is_symlink() {
+        return symlink(fs::read_link(from)?, to);
+    }
+    if !kind.is_dir() {
+        return fs::copy(from, to).map(drop);
+    }
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        copy_all(&entry.path(), &to.join(entry.file_name()))?;
+    }
+    Ok(())
 }
 
 impl InRoom {
+    pub fn new(grounds: Arc<Grounds>, thread: ThreadId, room: Room, work: PathBuf) -> Self {
+        Self {
+            grounds,
+            thread,
+            room,
+            work,
+            opened: Mutex::default(),
+        }
+    }
+
+    fn door(&self) -> Result<Arc<Opened>, String> {
+        let mut opened = self.opened.lock().unwrap();
+        if let Some(opened) = &*opened {
+            return Ok(opened.clone());
+        }
+        let landlord = &self.grounds.landlord;
+        let lodger = landlord.lodger(self.thread)?;
+        self.room.make().map_err(said)?;
+        let keys = Keys::kept_in(&self.room.keys()).map_err(said)?;
+        let way = self.grounds.wall.opens(&self.room).map_err(said)?;
+        let internet = self.grounds.internet.clone();
+        let door = RoomDoor::open(way.listens, lodger, keys, landlord.clone(), internet);
+        let its = Arc::new(Opened {
+            door,
+            port: way.port,
+            relays_to: way.relays_to,
+        });
+        *opened = Some(its.clone());
+        Ok(its)
+    }
+
+    fn own_sign_in(&self, opened: &Opened) -> Option<(&'static str, PathBuf)> {
+        let lodger = opened.door.lodger();
+        let GetsToItsModels::Itself(own) = lodger.models else {
+            return None;
+        };
+        let all = self.grounds.home.sign_ins_of_sandboxes();
+        Some((own.kept_where, all.join(lodger.profile.to_string())))
+    }
+
+    fn environment(&self, opened: &Opened) -> Environment {
+        let own = |path: &Path| path.display().to_string();
+        let path = search_path::latest().map_or_else(|| PLAIN_PATH.to_owned(), |(_, path)| path);
+        let mut all = opened.door.environment(opened.port);
+        let its = [
+            ("PATH", path),
+            ("HOME", own(&self.room.home())),
+            ("TMPDIR", own(&self.room.temporary())),
+            ("XDG_CACHE_HOME", own(&self.room.cache())),
+            ("LANG", LANGUAGE.to_owned()),
+        ];
+        all.extend(its.map(|(name, value)| (name.to_owned(), value)));
+        all
+    }
+
+    fn behind(&self, opened: &Opened) -> io::Result<Behind> {
+        let grounds = &self.grounds;
+        let files = grounds.home.files().of(self.thread);
+        fs::create_dir_all(&files)?;
+        let mut reads = toolchains(&grounds.person);
+        reads.extend([
+            grounds.program.clone(),
+            grounds.home.0.join("agents"),
+            grounds.home.stores(),
+            files,
+        ]);
+        reads.retain(|path| path.exists());
+        let mut writes = vec![];
+        if let Some((_, folder)) = self.own_sign_in(opened) {
+            fs::create_dir_all(&folder)?;
+            fs::set_permissions(&folder, fs::Permissions::from_mode(ONLY_YOU))?;
+            writes.push(folder);
+        }
+        Ok(Behind {
+            room: self.room.clone(),
+            work: self.work.clone(),
+            reads,
+            writes,
+            environment: self.environment(opened),
+        })
+    }
+
     async fn starts(&self, new: New<'_>) -> Result<u32, String> {
-        let room = &self.behind.room;
-        let said = |error: std::io::Error| error.to_string();
-        room.make().map_err(said)?;
-        fs::create_dir_all(&self.behind.work).map_err(said)?;
+        let opened = self.door()?;
+        self.room.make().map_err(said)?;
+        fs::create_dir_all(&self.work).map_err(said)?;
+        let behind = self.behind(&opened).map_err(said)?;
         let listener = UnixListener::bind(&new.socket).map_err(said)?;
-        let command = [
-            self.program.clone().into(),
+        let (wall, program) = (&self.grounds.wall, &self.grounds.program);
+        let mut command = vec![
+            program.clone().into(),
             "runner".into(),
             "--home".into(),
-            room.runner().into(),
+            self.room.runner().into(),
             "--id".into(),
             new.id.into(),
             "--program".into(),
-            self.program.clone().into(),
-            self.wall.first_part().into(),
+            program.clone().into(),
+            wall.first_part().into(),
         ];
+        if let Some(door) = &opened.relays_to {
+            command.extend(["--door".into(), door.into()]);
+        }
         let runs = Runs {
-            command: command.into(),
+            command,
             listens_on: listener.into(),
         };
-        let raised = self.wall.raise(&self.behind, runs).await?;
-        let file = runner_pid_file(&room.sockets(), new.id);
+        let raised = wall.raise(&behind, runs).await?;
+        let file = runner_pid_file(&self.room.sockets(), new.id);
         fs::write(file, raised.first.to_string()).map_err(said)?;
         Ok(raised.first)
+    }
+
+    fn gives_skills(&self, packs: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
+        let given = self.room.skills();
+        delete(&given)?;
+        let mut all = vec![];
+        for (at, pack) in packs.iter().enumerate() {
+            let name = pack.file_name().unwrap_or_default();
+            let to = given.join(at.to_string()).join(name);
+            fs::create_dir_all(given.join(at.to_string()))?;
+            copy_all(&pack.canonicalize()?, &to)?;
+            all.push(to);
+        }
+        Ok(all)
+    }
+
+    fn gives_models(&self, spec: &StartSession) -> io::Result<Option<PathBuf>> {
+        let its = on_device(spec.harness);
+        let Some(known) = its.models_file(&spec.sign_in, spec.program.version) else {
+            return Ok(None);
+        };
+        let to = self.room.models();
+        match fs::copy(known, &to) {
+            Ok(_) => Ok(Some(to)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn fit_in(&self, mut spec: StartSession) -> Result<StartSession, String> {
+        let opened = self.door()?;
+        spec.skills = self.gives_skills(&spec.skills).map_err(said)?;
+        let models = self.gives_models(&spec).map_err(said)?;
+        spec.told = opened.door.tells(models.as_deref());
+        if let Some((name, folder)) = self.own_sign_in(&opened) {
+            let folder = folder.display().to_string();
+            spec.told.environment.insert(name.to_owned(), folder);
+        }
+        let has_a_key = spec.sign_in.api_key.is_some();
+        spec.sign_in = SignInSpec {
+            home: Some(self.room.agent()),
+            api_key: has_a_key.then(|| opened.door.placeholder().to_owned()),
+            plan: spec.sign_in.plan,
+            cloud: None,
+            as_it_is: false,
+            on_plan: spec.sign_in.on_plan,
+        };
+        Ok(spec)
     }
 }
 
@@ -49,7 +246,28 @@ impl Starts for InRoom {
     }
 
     fn pid_of(&self, id: &str, _said: u32, _peer: Option<u32>) -> Option<u32> {
-        let file = runner_pid_file(&self.behind.room.sockets(), id);
+        let file = runner_pid_file(&self.room.sockets(), id);
         fs::read_to_string(file).ok()?.trim().parse().ok()
+    }
+}
+
+impl ItsRoom for InRoom {
+    fn sockets(&self) -> PathBuf {
+        self.room.sockets()
+    }
+
+    fn opens(&self) -> Result<(), String> {
+        self.door().map(drop)
+    }
+
+    fn closes(&self) {
+        self.opened.lock().unwrap().take();
+    }
+
+    fn fits(self: Arc<Self>, spec: StartSession) -> Reply<'static, StartSession> {
+        Box::pin(async move {
+            let fits = meh_telemetry::blocking(move || self.fit_in(spec)).await;
+            fits.map_err(|error| error.to_string())?
+        })
     }
 }

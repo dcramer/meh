@@ -192,6 +192,7 @@ impl Catalog for Crowd {
     fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
         let spec = StartSession {
             thread: launch.thread,
+            told: Default::default(),
             harness: Harness::ALL[0],
             program: ProgramSpec::default(),
             sidecar: None,

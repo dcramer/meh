@@ -81,8 +81,8 @@ struct Opened {
     kept: Arc<Kept>,
 }
 
-fn room(of: Harness, account: &Account) -> Room {
-    Room {
+fn room(of: Harness, account: &Account) -> Lodger {
+    Lodger {
         thread: ThreadId::made_at(1),
         profile: ProfileId::made_at(2),
         repository: "acme/api".to_owned(),
@@ -90,11 +90,11 @@ fn room(of: Harness, account: &Account) -> Room {
     }
 }
 
-fn with_a_key(of: Harness) -> Room {
+fn with_a_key(of: Harness) -> Lodger {
     room(of, &Account::key(REAL))
 }
 
-fn with_a_subscription() -> Room {
+fn with_a_subscription() -> Lodger {
     let person = Account::Subscription {
         email: None,
         plan: None,
@@ -102,11 +102,17 @@ fn with_a_subscription() -> Room {
     room(Harness::ClaudeCode, &person)
 }
 
-async fn opens(room: Room, internet: Internet, kept: Kept) -> Opened {
+async fn opens(lodger: Lodger, internet: Internet, kept: Kept) -> Opened {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let kept = Arc::new(kept);
-    let door = RoomDoor::open(Listens::OnAPort(listener), room, kept.clone(), internet);
+    let door = RoomDoor::open(
+        Listens::OnAPort(listener),
+        lodger,
+        Keys::made(),
+        kept.clone(),
+        internet,
+    );
     Opened { door, port, kept }
 }
 
@@ -132,7 +138,7 @@ fn leads_to(at: SocketAddr) -> Internet {
 
 impl Opened {
     fn environment(&self) -> Environment {
-        self.door.tells(self.port, None).environment
+        self.door.environment(self.port)
     }
 
     fn proof(&self) -> String {

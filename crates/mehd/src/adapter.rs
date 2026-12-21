@@ -150,7 +150,12 @@ pub struct Looks {
 
 pub trait Catalog: Send + Sync {
     fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted>;
-    fn why_session_gone(&self, _profile: ProfileId, _session: String) -> Reply<'_, NotStarted> {
+    fn why_session_gone(
+        &self,
+        _thread: ThreadId,
+        _profile: ProfileId,
+        _session: String,
+    ) -> Reply<'_, NotStarted> {
         Box::pin(async { Ok(NotStarted::SessionGone) })
     }
     fn is_outdated(&self, _harness: Harness, _running: Option<Version>) -> bool {

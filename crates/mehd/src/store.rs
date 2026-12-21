@@ -1263,6 +1263,7 @@ pub mod tests {
         let lodging = Lodging {
             room: Room::of(&folder.join("rooms"), thread),
             store: folder.join("stores/acme/api.git"),
+            repository: "acme/api".to_owned(),
         };
         local.lives_in = LivesIn::Sandbox(lodging);
         let change = Change {

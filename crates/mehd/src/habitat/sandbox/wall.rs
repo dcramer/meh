@@ -6,9 +6,9 @@ mod opens;
 pub use bubblewrap::Bubblewrap;
 pub use opens::toolchains;
 
-use super::room::Room;
+use super::{door::Listens, room::Room};
 use crate::{adapter::Reply, processes::Environment};
-use std::{ffi::OsString, os::fd::OwnedFd, path::PathBuf, sync::Arc};
+use std::{ffi::OsString, io, os::fd::OwnedFd, path::PathBuf, sync::Arc};
 
 pub struct Behind {
     pub room: Room,
@@ -21,6 +21,12 @@ pub struct Behind {
 pub struct Runs {
     pub command: Vec<OsString>,
     pub listens_on: OwnedFd,
+}
+
+pub struct WayOut {
+    pub listens: Listens,
+    pub port: u16,
+    pub relays_to: Option<PathBuf>,
 }
 
 pub struct Raised {
@@ -54,6 +60,10 @@ impl Wall for NoWall {
         Box::pin(async { Err(NONE_YET.to_owned()) })
     }
 
+    fn opens(&self, _: &Room) -> io::Result<WayOut> {
+        Err(io::Error::other(NONE_YET))
+    }
+
     fn raise<'a>(&'a self, _: &'a Behind, _: Runs) -> Reply<'a, Raised> {
         Box::pin(async { Err(NONE_YET.to_owned()) })
     }
@@ -62,5 +72,6 @@ impl Wall for NoWall {
 pub trait Wall: Send + Sync {
     fn first_part(&self) -> &'static str;
     fn check(&self) -> Reply<'_, ()>;
+    fn opens(&self, room: &Room) -> io::Result<WayOut>;
     fn raise<'a>(&'a self, behind: &'a Behind, runs: Runs) -> Reply<'a, Raised>;
 }

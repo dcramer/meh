@@ -36,7 +36,7 @@ impl Inside {
         if let Err(refused) = self.decides(GITHUB, ENCRYPTED, &wants) {
             return refused.answer();
         }
-        let mut errand = Errand::to(self.room.repository.clone(), &rest, parts, body);
+        let mut errand = Errand::to(self.lodger.repository.clone(), &rest, parts, body);
         if !is_from_git(&errand) {
             return no(Why::NotGit);
         }

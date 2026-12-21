@@ -49,7 +49,7 @@ async fn a_site_on_the_list_is_reached_and_another_isnt() {
         port: 443,
         why: Why::NotListed,
     };
-    assert_eq!(refused, [(opened.door.inside.room.thread, once)]);
+    assert_eq!(refused, [(opened.door.inside.lodger.thread, once)]);
 }
 
 #[tokio::test]
@@ -298,7 +298,13 @@ async fn a_socket_says_whose_it_is_so_it_needs_no_secret() {
     let listens = Listens::OnASocket(UnixListener::bind(&at).unwrap());
     let internet = leads_to(a_site().await);
     let room = with_a_key(Harness::Codex);
-    let door = RoomDoor::open(listens, room, Arc::new(Kept::default()), internet);
+    let door = RoomDoor::open(
+        listens,
+        room,
+        Keys::made(),
+        Arc::new(Kept::default()),
+        internet,
+    );
     assert_eq!(door.proxy(4000), "http://127.0.0.1:4000");
     let mut stream = tokio::net::UnixStream::connect(&at).await.unwrap();
     let asks = format!("CONNECT {LISTED}:443 HTTP/1.1\r\n\r\n");

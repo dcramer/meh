@@ -19,7 +19,23 @@ impl HostCall for Heard {
     }
 }
 
-struct CantStart;
+struct CantStart(PathBuf);
+
+impl ItsRoom for CantStart {
+    fn sockets(&self) -> PathBuf {
+        self.0.clone()
+    }
+
+    fn opens(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn closes(&self) {}
+
+    fn fits(self: Arc<Self>, spec: StartSession) -> Reply<'static, StartSession> {
+        Box::pin(async { Ok(spec) })
+    }
+}
 
 impl Starts for CantStart {
     fn start<'a>(&'a self, _: New<'a>) -> Reply<'a, u32> {
@@ -46,14 +62,12 @@ impl Rooms for OneRoom {
         vec![self.thread]
     }
 
-    fn room_of(&self, thread: ThreadId) -> Result<Option<ItsRoom>, String> {
+    fn room_of(&self, thread: ThreadId) -> Result<Option<Arc<dyn ItsRoom>>, String> {
         if thread == self.lost {
             return Err("nobody knows where it lives".to_owned());
         }
-        Ok((thread == self.thread).then(|| ItsRoom {
-            starts: Arc::new(CantStart),
-            sockets: self.sockets.clone(),
-        }))
+        let room = || Arc::new(CantStart(self.sockets.clone())) as Arc<dyn ItsRoom>;
+        Ok((thread == self.thread).then(room))
     }
 }
 

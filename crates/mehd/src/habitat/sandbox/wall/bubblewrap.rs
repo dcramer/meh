@@ -1,9 +1,15 @@
-use super::{Behind, Raised, Runs, Wall};
-use crate::adapter::Reply;
+use super::{Behind, Raised, Runs, Wall, WayOut};
+use crate::{
+    adapter::Reply,
+    door::bind_unix,
+    habitat::sandbox::{door::Listens, room::Room},
+    private,
+    runner::relay,
+};
 use serde::Deserialize;
 use std::{
     ffi::{OsStr, OsString},
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
@@ -196,6 +202,16 @@ impl Wall for Bubblewrap {
                 true => Ok(()),
                 false => Err(format!("bubblewrap may not make one: {}", why.trim())),
             }
+        })
+    }
+
+    fn opens(&self, room: &Room) -> io::Result<WayOut> {
+        let at = room.doors().join("out.sock");
+        private::remove(&at)?;
+        Ok(WayOut {
+            listens: Listens::OnASocket(bind_unix(&at)?),
+            port: relay::PORT,
+            relays_to: Some(at),
         })
     }
 

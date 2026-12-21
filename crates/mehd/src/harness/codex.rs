@@ -121,6 +121,11 @@ impl super::OnDevice for OnDevice {
         })
     }
 
+    fn models_file(&self, sign_in: &SignInSpec, version: Option<Version>) -> Option<PathBuf> {
+        let home = sign_in.plan.as_ref().and(sign_in.home.as_ref())?;
+        Some(plan::models_file(home, &named(version)))
+    }
+
     fn home_variable(&self) -> Option<&'static str> {
         Some(HOME)
     }
@@ -236,6 +241,10 @@ fn has_another_way_in(config: &str) -> bool {
 
 type Spare = (Process, Peer, mpsc::UnboundedReceiver<Incoming>);
 
+fn named(version: Option<Version>) -> String {
+    version.map_or_else(|| "0.0.0".to_owned(), |version| version.to_string())
+}
+
 async fn plan_settings(
     codex: &ProgramSpec,
     sign_in: &SignInSpec,
@@ -247,8 +256,7 @@ async fn plan_settings(
     let (Some(of), Some(home)) = (&sign_in.plan, &sign_in.home) else {
         return Ok(vec![]);
     };
-    let version = codex.version.map(|version| version.to_string());
-    let version = version.unwrap_or_else(|| "0.0.0".to_owned());
+    let version = named(codex.version);
     let token = plan::token_command(program, socket, &of.name);
     plan::prepare(&codex.path, &of.api, &token, home, &version, path, checking).await?;
     Ok(plan::settings(
@@ -426,17 +434,14 @@ impl LiveHarness for Live {
             };
             let path = spec.path.as_deref();
             let mut more = self.vouch(&spec.program, &spec.sign_in, &meh, path).await?;
-            more.extend(
-                plan_settings(
-                    &spec.program,
-                    &spec.sign_in,
-                    &env.program,
-                    &env.agent_socket,
-                    path,
-                    false,
-                )
-                .await?,
-            );
+            more.extend(match spec.told.is_nothing() {
+                false => spec.told.settings,
+                true => {
+                    let (program, socket) = (&env.program, &env.agent_socket);
+                    plan_settings(&spec.program, &spec.sign_in, program, socket, path, false)
+                        .await?
+                }
+            });
             let mut process = session::spawn(
                 &spec.program.path,
                 &spec.sign_in,

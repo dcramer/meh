@@ -97,6 +97,7 @@ impl Catalog for Office {
     fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
         let spec = StartSession {
             thread: launch.thread,
+            told: Default::default(),
             harness: Harness::ClaudeCode,
             program: ProgramSpec::default(),
             sidecar: None,

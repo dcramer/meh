@@ -1,5 +1,6 @@
 mod decisions;
 mod git;
+mod keys;
 mod models;
 mod telling;
 #[cfg(test)]
@@ -30,6 +31,7 @@ use decisions::{GITHUB, Wants};
 pub use decisions::{Refused, Why};
 use hyper::{body::Incoming, server::conn::http1, service::service_fn, upgrade::OnUpgrade};
 use hyper_util::rt::{TokioIo, TokioTimer};
+pub use keys::Keys;
 use meh_link::sites::Sites;
 use meh_proto::id::{ProfileId, ThreadId};
 use std::{
@@ -60,7 +62,9 @@ const ENCRYPTED: u16 = 443;
 
 pub trait Keeper: Send + Sync {
     fn sites(&self) -> Sites;
-    fn way(&self) -> Option<Way>;
+    fn way(&self) -> Option<Way> {
+        None
+    }
     fn branch(&self, room: ThreadId) -> Option<String>;
     fn model_key(&self, room: ThreadId, profile: ProfileId) -> Reply<'_, String>;
     fn refused(&self, room: ThreadId, refused: Refused);
@@ -78,7 +82,7 @@ pub trait Keeper: Send + Sync {
     }
 }
 
-pub struct Room {
+pub struct Lodger {
     pub thread: ThreadId,
     pub profile: ProfileId,
     pub repository: String,
@@ -118,7 +122,7 @@ impl Drop for RoomDoor {
 }
 
 struct Inside {
-    room: Room,
+    lodger: Lodger,
     keeper: Arc<dyn Keeper>,
     internet: Internet,
     secret: Option<String>,
@@ -143,10 +147,6 @@ struct Target {
 enum Handler {
     Git,
     Models(&'static ModelService),
-}
-
-fn made_up() -> String {
-    format!("{:032x}", rand::random::<u128>())
 }
 
 fn is_it(one: &[u8], other: &str) -> bool {
@@ -212,17 +212,23 @@ impl Target {
 }
 
 impl RoomDoor {
-    pub fn open(listens: Listens, room: Room, keeper: Arc<dyn Keeper>, internet: Internet) -> Self {
+    pub fn open(
+        listens: Listens,
+        lodger: Lodger,
+        keys: Keys,
+        keeper: Arc<dyn Keeper>,
+        internet: Internet,
+    ) -> Self {
         let secret = match listens {
             Listens::OnASocket(_) => None,
-            Listens::OnAPort(_) => Some(made_up()),
+            Listens::OnAPort(_) => Some(keys.secret),
         };
         let inside = Arc::new(Inside {
-            room,
+            lodger,
             keeper,
             internet,
             secret,
-            placeholder: format!("meh-{}", made_up()),
+            placeholder: keys.placeholder,
             refused: Mutex::default(),
         });
         let serving = tokio::spawn(inside.clone().lets_out(listens));
@@ -230,6 +236,10 @@ impl RoomDoor {
             inside,
             serving: serving.abort_handle(),
         }
+    }
+
+    pub fn lodger(&self) -> &Lodger {
+        &self.inside.lodger
     }
 
     pub fn placeholder(&self) -> &str {
@@ -351,7 +361,7 @@ impl Inside {
     }
 
     fn handles(&self, to: &Target) -> Option<Handler> {
-        let models = match &self.room.models {
+        let models = match &self.lodger.models {
             GetsToItsModels::ThroughMeh { service, .. } => Some(*service),
             GetsToItsModels::Itself(_) => None,
         };

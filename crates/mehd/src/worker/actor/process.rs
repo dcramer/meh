@@ -115,7 +115,7 @@ async fn start_one(
         }),
         Ok(StartResult::NotSignedIn) => Ok(PreparedStart::NotSignedIn),
         Ok(StartResult::SessionGone) => match resume {
-            Some(session) => Err(catalog.why_session_gone(profile, session).await?),
+            Some(session) => Err(catalog.why_session_gone(thread, profile, session).await?),
             None => Err(NotStarted::SessionGone),
         },
         Ok(StartResult::Failed(error)) => Err(NotStarted::Because(error)),
