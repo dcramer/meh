@@ -334,15 +334,16 @@ async fn a_device_shows_its_update_while_the_app_still_sends_anothers() {
     assert_eq!((group.own.is(), mac.is()), (arriving(0), arriving(0)));
     part(&group.app, &darwin, 0).await.unwrap();
     assert_eq!((group.own.is(), mac.is()), (arriving(0), arriving(50)));
-    let going = |device, percent| Underway {
+    let going = |device| Underway {
         of: Of::Device { device },
-        is: Stage::Going {
-            percent: Some(percent),
-        },
+        is: Stage::Going,
     };
-    let index = group.app.ask(GetIndex {}).await.unwrap();
-    let first_the_gateway = [going(group.own.id, 0), going(mac.id, 50)];
-    assert_eq!(index.underway, first_the_gateway);
+    let mut index = group.app.ask(GetIndex {}).await.unwrap();
+    let mut both = vec![going(group.own.id), going(mac.id)];
+    for rows in [&mut index.underway, &mut both] {
+        rows.sort_by(|one, other| one.of.cmp(&other.of));
+    }
+    assert_eq!(index.underway, both);
 }
 
 #[tokio::test(flavor = "multi_thread")]

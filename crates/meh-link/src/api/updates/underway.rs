@@ -1,4 +1,3 @@
-use super::Percent;
 use meh_proto::id::DeviceId;
 use serde::{Deserialize, Serialize};
 
@@ -8,14 +7,8 @@ pub enum Of {
     Device {
         device: DeviceId,
     },
-    Agent {
-        agent: String,
-    },
     Extension {
         extension: String,
-    },
-    Skills {
-        repository: String,
     },
     #[default]
     #[serde(other)]
@@ -26,16 +19,10 @@ pub enum Of {
 #[serde(tag = "stage", rename_all = "snake_case")]
 pub enum Stage {
     Waits,
-    Going {
-        #[serde(default)]
-        percent: Option<Percent>,
-    },
+    Going,
     Checking,
     Done,
-    Failed {
-        #[serde(default)]
-        why: String,
-    },
+    Failed,
     #[default]
     #[serde(other)]
     Unknown,
@@ -50,7 +37,7 @@ pub struct Underway {
 
 impl Stage {
     pub fn goes_on(&self) -> bool {
-        matches!(self, Self::Waits | Self::Going { .. } | Self::Checking)
+        matches!(self, Self::Waits | Self::Going | Self::Checking)
     }
 }
 
@@ -63,16 +50,15 @@ mod tests {
     fn what_a_newer_gateway_updates_doesnt_hide_the_rest() {
         let said = json!([
             {"of": {"kind": "theme", "theme": "x"}, "is": {"stage": "going"}},
-            {"of": {"kind": "agent", "agent": "Codex"}, "is": {"stage": "resting", "until": 4}},
-            {"of": {"kind": "agent", "agent": "Codex"}, "is": {"stage": "going"}},
+            {"of": {"kind": "extension", "extension": "x"}, "is": {"stage": "resting", "until": 4}},
+            {"of": {"kind": "extension", "extension": "x"}, "is": {"stage": "going", "percent": 4}},
         ]);
         let said: Vec<Underway> = serde_json::from_value(said).unwrap();
-        let codex = || Of::Agent {
-            agent: "Codex".into(),
+        let x = || Of::Extension {
+            extension: "x".into(),
         };
         assert_eq!(said[0].of, Of::Unknown);
-        assert_eq!((&said[1].of, &said[1].is), (&codex(), &Stage::Unknown));
-        let going = Stage::Going { percent: None };
-        assert_eq!((&said[2].of, &said[2].is), (&codex(), &going));
+        assert_eq!((&said[1].of, &said[1].is), (&x(), &Stage::Unknown));
+        assert_eq!((&said[2].of, &said[2].is), (&x(), &Stage::Going));
     }
 }

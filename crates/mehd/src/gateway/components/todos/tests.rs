@@ -315,11 +315,9 @@ fn a_device_that_needs_an_update_is_left_out_while_it_gets_one_and_says_if_it_fa
     let outdated = home.about_atlas(Concern::Outdated);
     let failed_update = home.atlas.id;
     assert_eq!(home.asks_about(&[Concern::Outdated]), [(outdated, false)]);
-    let going = Stage::Going { percent: Some(4) };
-    assert_eq!(home.is_updating(going), []);
-    let failed = Stage::Failed { why: "full".into() };
+    assert_eq!(home.is_updating(Stage::Going), []);
     let failed_update = What::FailedUpdate { failed_update };
-    assert_eq!(home.is_updating(failed), [(failed_update, false)]);
+    assert_eq!(home.is_updating(Stage::Failed), [(failed_update, false)]);
     assert_eq!(home.is_updating(Stage::Done), [(outdated, false)]);
 }
 
@@ -329,8 +327,8 @@ fn an_update_that_was_put_off_stays_so_while_it_goes_on_or_fails() {
     let outdated = home.about_atlas(Concern::Outdated);
     home.asks_about(&[Concern::Outdated]);
     home.puts_off_what(home.laptop.id, outdated).unwrap();
-    home.is_updating(Stage::Going { percent: None });
-    home.is_updating(Stage::Failed { why: "full".into() });
+    home.is_updating(Stage::Going);
+    home.is_updating(Stage::Failed);
     assert_eq!(home.is_updating(Stage::Done), [(outdated, true)]);
 }
 

@@ -159,7 +159,7 @@ fn index_with_everything() -> Index {
                        "again": {"when": "within_a_day"}, "at_ms": 1},
                 "can": {"do": "update"},
             }},
-            "underway": [{"of": {"kind": "agent", "agent": agent}, "is": {"stage": "waits"}}],
+            "underway": [{"of": {"kind": "device", "device": &worker}, "is": {"stage": "waits"}}],
             "newest_agents": {agent: {"version": "1.0"}},
             "icons": {"X": {"sum": "A1"}},
             "connector_tools": {&connector: "A1"},

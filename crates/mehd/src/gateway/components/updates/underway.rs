@@ -1,11 +1,7 @@
-use meh_link::{
-    api::{
-        Index,
-        agents::AgentUpdate,
-        devices::{DeviceIs, DeviceState},
-        updates::{Of, Stage, Underway, UpdateState, Updates, Updating},
-    },
-    release::Version,
+use meh_link::api::{
+    Index,
+    devices::{DeviceIs, DeviceState},
+    updates::{Of, Stage, Underway, UpdateState, Updates, Updating},
 };
 use meh_proto::id::DeviceId;
 use std::{
@@ -17,64 +13,30 @@ const DONE_STAYS_MS: u64 = 5 * 1000;
 
 #[derive(Default)]
 pub struct Following {
-    had: Option<Has>,
+    had: Option<BTreeMap<String, String>>,
     trials: BTreeMap<DeviceId, String>,
     done: BTreeSet<Of>,
     clears_ms: Option<u64>,
 }
 
-struct Has {
-    agents: BTreeMap<(DeviceId, String), Option<Version>>,
-    extensions: BTreeMap<String, String>,
-    skills: BTreeMap<String, u64>,
+fn extensions(index: &Index) -> BTreeMap<String, String> {
+    let extensions = index.state.extensions.iter();
+    extensions
+        .map(|(id, kept)| (id.clone(), kept.mark.clone()))
+        .collect()
 }
 
-impl Has {
-    fn now(index: &Index) -> Self {
-        let agents = index.workers.iter().flat_map(|(id, info)| {
-            let versions = info.agents.versions.iter();
-            versions.map(|(name, its)| ((*id, name.clone()), its.version.parse().ok()))
-        });
-        let extensions = index.state.extensions.iter();
-        let skills = index.skills.iter();
-        Self {
-            agents: agents.collect(),
-            extensions: extensions
-                .map(|(id, kept)| (id.clone(), kept.mark.clone()))
-                .collect(),
-            skills: skills
-                .map(|(repository, its)| (repository.clone(), its.updated_ms))
-                .collect(),
-        }
-    }
-
-    fn newer_than(&self, had: &Self, index: &Index) -> Vec<Of> {
-        let agents = self.agents.iter().filter(|(which, version)| {
-            let had = had.agents.get(which).copied().flatten();
-            had.is_some_and(|had| version.is_some_and(|version| version > had))
-        });
-        let is_from_meh = |id: &str| {
-            let kept = index.state.extensions.get(id);
-            kept.is_some_and(|kept| kept.release.is_some())
-        };
-        let extensions = self.extensions.iter().filter(|(id, mark)| {
-            is_from_meh(id) && had.extensions.get(*id).is_some_and(|had| had != *mark)
-        });
-        let skills = self.skills.iter().filter(|(repository, updated_ms)| {
-            let had = had.skills.get(*repository).filter(|had| **had > 0);
-            had.is_some_and(|had| had < updated_ms)
-        });
-        let agents = agents.map(|((_, agent), _)| Of::Agent {
-            agent: agent.clone(),
-        });
-        let extensions = extensions.map(|(extension, _)| Of::Extension {
-            extension: extension.clone(),
-        });
-        let skills = skills.map(|(repository, _)| Of::Skills {
-            repository: repository.clone(),
-        });
-        agents.chain(extensions).chain(skills).collect()
-    }
+fn changed_extensions(had: &BTreeMap<String, String>, index: &Index) -> Vec<Of> {
+    let is_from_meh = |id: &str| {
+        let kept = index.state.extensions.get(id);
+        kept.is_some_and(|kept| kept.release.is_some())
+    };
+    let changed = extensions(index)
+        .into_iter()
+        .filter(|(id, mark)| is_from_meh(id) && had.get(id).is_some_and(|had| had != mark));
+    changed
+        .map(|(extension, _)| Of::Extension { extension })
+        .collect()
 }
 
 fn device(update: &UpdateState, its: &DeviceState) -> Option<Stage> {
@@ -83,49 +45,26 @@ fn device(update: &UpdateState, its: &DeviceState) -> Option<Stage> {
     }
     match &update.is {
         Updating::Waits { again_ms: None, .. } => Some(Stage::Waits),
-        Updating::Arriving { percent, .. } | Updating::Sending { percent, .. } => {
-            Some(Stage::Going {
-                percent: Some(*percent),
-            })
-        }
-        Updating::Installs { .. } | Updating::Restarting { .. } => {
-            Some(Stage::Going { percent: None })
-        }
+        Updating::Arriving { .. }
+        | Updating::Sending { .. }
+        | Updating::Installs { .. }
+        | Updating::Restarting { .. } => Some(Stage::Going),
         Updating::Proving => Some(Stage::Checking),
-        failed if failed.needs_a_look() => Some(Stage::Failed {
-            why: failed.why_it_failed().unwrap_or_default(),
-        }),
+        failed if failed.needs_a_look() => Some(Stage::Failed),
         _ => None,
     }
 }
 
-fn agents(index: &Index) -> BTreeSet<String> {
-    let devices = index.workers.keys().map(|id| index.device(*id));
-    let going = devices.flat_map(|its| {
-        let agents = its.agents.iter();
-        let going = agents.filter(|(_, its)| its.behind == Some(AgentUpdate::Downloads));
-        going.map(|(name, _)| name.clone()).collect::<Vec<_>>()
-    });
-    going.collect()
-}
-
 impl Following {
-    pub fn follow(
-        &mut self,
-        index: &Index,
-        updates: &Updates,
-        gateway: DeviceId,
-        now_ms: u64,
-    ) -> Vec<Underway> {
+    pub fn follow(&mut self, index: &Index, updates: &Updates, now_ms: u64) -> Vec<Underway> {
         if self.clears_ms.is_some_and(|at| at <= now_ms) {
             self.done.clear();
         }
         let mut done = self.passed(index, updates);
-        let has = Has::now(index);
         if let Some(had) = &self.had {
-            done.extend(has.newer_than(had, index));
+            done.extend(changed_extensions(had, index));
         }
-        self.had = Some(has);
+        self.had = Some(extensions(index));
         let mut rows = now(index, updates);
         let is_news = !done.is_empty();
         self.done.extend(done);
@@ -142,7 +81,6 @@ impl Following {
             of: of.clone(),
             is: Stage::Done,
         }));
-        rows.sort_by_cached_key(|row| place(index, gateway, &row.of));
         rows
     }
 
@@ -172,8 +110,7 @@ fn is_there(index: &Index, of: &Of) -> bool {
     match of {
         Of::Device { device } => index.workers.contains_key(device),
         Of::Extension { extension } => index.state.extensions.contains_key(extension),
-        Of::Skills { repository } => index.skills.contains_key(repository),
-        Of::Agent { .. } | Of::Unknown => true,
+        Of::Unknown => true,
     }
 }
 
@@ -185,23 +122,7 @@ fn now(index: &Index, updates: &Updates) -> Vec<Underway> {
             is,
         })
     });
-    let agents = agents(index).into_iter().map(|agent| Underway {
-        of: Of::Agent { agent },
-        is: Stage::Going { percent: None },
-    });
-    devices.chain(agents).collect()
-}
-
-fn place(index: &Index, gateway: DeviceId, of: &Of) -> (u8, String, Of) {
-    let (at, name) = match of {
-        Of::Device { device } if *device == gateway => (0, String::new()),
-        Of::Device { device } => (1, index.state.device_name(*device).to_lowercase()),
-        Of::Agent { .. } => (2, String::new()),
-        Of::Extension { .. } => (3, String::new()),
-        Of::Skills { .. } => (4, String::new()),
-        Of::Unknown => (5, String::new()),
-    };
-    (at, name, of.clone())
+    devices.collect()
 }
 
 #[cfg(test)]
@@ -209,7 +130,7 @@ mod tests {
     use super::*;
     use meh_link::{
         api::{
-            AgentVersion, KnownSkills, NewestAgent, NextAgent, WorkerInfo,
+            WorkerInfo,
             updates::{Again, Failing},
         },
         keys::DeviceKey,
@@ -226,6 +147,11 @@ mod tests {
         following: Following,
         gateway: DeviceId,
         now_ms: u64,
+    }
+
+    fn by_what(mut rows: Vec<(Of, Stage)>) -> Vec<(Of, Stage)> {
+        rows.sort_by(|one, other| one.0.cmp(&other.0));
+        rows
     }
 
     impl Group {
@@ -265,16 +191,6 @@ mod tests {
             self.updates.insert(id, update);
         }
 
-        fn has(&mut self, id: DeviceId, codex: &str, next: Option<NextAgent>) {
-            let its = AgentVersion {
-                version: codex.into(),
-                next,
-                ..AgentVersion::default()
-            };
-            let versions = &mut self.at(id).agents.versions;
-            versions.insert("Codex".into(), its);
-        }
-
         fn keeps(&mut self, code: &str, release: Option<&str>) {
             let package = Package {
                 release: release.map(str::to_owned),
@@ -284,24 +200,16 @@ mod tests {
             self.index.state.extensions.insert("own:toy".into(), kept);
         }
 
-        fn has_skills(&mut self, updated_ms: u64) {
-            let its = KnownSkills {
-                updated_ms,
-                ..KnownSkills::default()
-            };
-            self.index.skills.insert("acme/skills".into(), its);
-        }
-
         fn shows(&mut self) -> Vec<(Of, Stage)> {
             let Self {
                 index,
                 updates,
                 following,
-                gateway,
                 now_ms,
+                ..
             } = self;
-            let rows = following.follow(index, updates, *gateway, *now_ms);
-            rows.into_iter().map(|row| (row.of, row.is)).collect()
+            let rows = following.follow(index, updates, *now_ms);
+            by_what(rows.into_iter().map(|row| (row.of, row.is)).collect())
         }
 
         fn after(&mut self, seconds: u64) -> Vec<(Of, Stage)> {
@@ -312,12 +220,6 @@ mod tests {
 
     fn device(device: DeviceId) -> Of {
         Of::Device { device }
-    }
-
-    fn codex() -> Of {
-        Of::Agent {
-            agent: "Codex".into(),
-        }
     }
 
     fn arriving(percent: u8) -> Updating {
@@ -349,10 +251,8 @@ mod tests {
         }
     }
 
-    const TURNS: Stage = Stage::Going { percent: None };
-
     #[test]
-    fn devices_go_in_one_order_and_stay_until_the_last_is_done() {
+    fn devices_stay_until_the_last_is_done() {
         let mut group = Group::new();
         let gateway = group.gateway;
         let forge = group.adds(DeviceId::made_at(3), "Forge");
@@ -361,28 +261,29 @@ mod tests {
         group.is(gateway, arriving(0));
         group.is(attic, arriving(40));
         group.is(forge, waits(None));
-        let going = |percent| Stage::Going {
-            percent: Some(percent),
-        };
-        assert_eq!(
-            group.shows(),
-            [
-                (device(gateway), going(0)),
-                (device(attic), going(40)),
+        let all = |attic_is| {
+            by_what(vec![
+                (device(gateway), Stage::Going),
+                (device(attic), attic_is),
                 (device(forge), Stage::Waits),
-            ]
-        );
+            ])
+        };
+        assert_eq!(group.shows(), all(Stage::Going));
         group.is(attic, Updating::Proving);
-        assert_eq!(group.shows()[1], (device(attic), Stage::Checking));
+        assert_eq!(group.shows(), all(Stage::Checking));
         group.updates.remove(&attic);
-        assert_eq!(group.shows()[1], (device(attic), Stage::Done));
-        assert_eq!(group.after(60).len(), 3, "the others still go on");
+        assert_eq!(group.shows(), all(Stage::Done));
+        assert_eq!(group.after(60), all(Stage::Done), "the others still go on");
         for id in [gateway, forge] {
             group.is(id, Updating::Proving);
         }
         group.shows();
         group.updates.clear();
-        let all_done = [gateway, attic, forge].map(|id| (device(id), Stage::Done));
+        let all_done = by_what(
+            [gateway, attic, forge]
+                .map(|id| (device(id), Stage::Done))
+                .into(),
+        );
         assert_eq!(group.shows(), all_done);
         let clears = group.following.clears_in(group.now_ms);
         assert_eq!(clears, Some(Duration::from_secs(5)));
@@ -400,16 +301,11 @@ mod tests {
         group.shows();
         group.at(id).update.release = "0.4.3".into();
         group.is(id, failed(None));
-        let why = "the disk is full".to_owned();
-        let failed = [(device(id), Stage::Failed { why })];
+        let failed = [(device(id), Stage::Failed)];
         assert_eq!(group.shows(), failed);
         assert_eq!(group.after(3600), failed, "it's still so");
         group.is(id, failed_by(Failing::RolledBack, Some(Again::WithinADay)));
-        let shown = group.shows();
-        assert!(
-            matches!(&shown[..], [(_, Stage::Failed { .. })]),
-            "{shown:?}"
-        );
+        assert_eq!(group.shows(), failed);
         group.updates.clear();
         assert_eq!(group.shows(), []);
     }
@@ -444,63 +340,24 @@ mod tests {
                 .collect();
         };
         gateway_says(&mut group, true);
-        assert_eq!(group.shows(), [(device(id), TURNS)]);
+        assert_eq!(group.shows(), [(device(id), Stage::Going)]);
         let waits = group.after(5 * 60);
-        assert_eq!(waits, [(device(id), TURNS)], "until it gives up");
+        assert_eq!(waits, [(device(id), Stage::Going)], "until it gives up");
         gateway_says(&mut group, false);
         assert_eq!(group.shows(), [], "the gateway gave up on it");
     }
 
     #[test]
-    fn an_agent_is_one_row_for_every_device() {
-        let mut group = Group::new();
-        let (first, second) = (group.gateway, group.adds(DeviceId::made_at(1), "forge"));
-        let next = |by_ms, problem: Option<&str>| {
-            Some(NextAgent {
-                version: "0.179.0".into(),
-                by_ms,
-                problem: problem.map(str::to_owned),
-            })
-        };
-        let newest = NewestAgent {
-            version: "0.179.0".into(),
-            ..NewestAgent::default()
-        };
-        group.index.newest_agents.insert("Codex".into(), newest);
-        group.has(first, "0.178.0", next(None, None));
-        group.has(second, "0.178.0", next(None, None));
-        assert_eq!(group.shows(), [(codex(), TURNS)]);
-        group.has(first, "0.179.0", None);
-        assert_eq!(group.shows(), [(codex(), TURNS)]);
-        group.has(second, "0.178.0", next(Some(NOW), None));
-        assert_eq!(group.shows(), [], "it waits for a turn to end");
-        group.has(second, "0.178.0", next(None, Some("it's offline")));
-        assert_eq!(group.shows(), [], "it tries again by itself");
-        group.has(second, "0.179.0", None);
-        assert_eq!(group.shows(), [(codex(), Stage::Done)]);
-        group.has(second, "0.178.0", None);
-        assert_eq!(group.after(5), [], "an older one is no update");
-    }
-
-    #[test]
-    fn extensions_and_skills_say_when_they_changed_but_not_when_theyre_added() {
+    fn an_extension_says_when_it_changed_but_not_when_its_added() {
         let mut group = Group::new();
         group.shows();
         group.keeps("1", Some("0.4.3"));
-        group.has_skills(0);
-        assert_eq!(group.shows(), []);
-        group.has_skills(NOW);
-        assert_eq!(group.shows(), [], "they've come for the first time");
+        assert_eq!(group.shows(), [], "it's come for the first time");
         group.keeps("2", Some("0.4.4"));
-        group.has_skills(NOW + 1);
         let toy = Of::Extension {
             extension: "own:toy".into(),
         };
-        let skills = Of::Skills {
-            repository: "acme/skills".into(),
-        };
-        let both = [(toy, Stage::Done), (skills, Stage::Done)];
-        assert_eq!(group.shows(), both);
+        assert_eq!(group.shows(), [(toy, Stage::Done)]);
         group.keeps("mine", None);
         assert_eq!(group.after(5), [], "someone replaced it");
         group.keeps("mine", Some("0.4.4"));
@@ -510,10 +367,7 @@ mod tests {
     #[test]
     fn a_gateway_that_starts_doesnt_call_what_it_has_updated() {
         let mut group = Group::new();
-        let id = group.gateway;
-        group.has(id, "0.178.0", None);
         group.keeps("1", Some("0.4.3"));
-        group.has_skills(NOW);
         assert_eq!(group.shows(), []);
     }
 }

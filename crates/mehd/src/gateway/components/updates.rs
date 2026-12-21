@@ -108,7 +108,7 @@ fn states(view: &View) -> Updates {
 pub fn show(view: &mut View) {
     let updates = states(view);
     let mut following = std::mem::take(&mut view.mine_mut::<State>().following);
-    let underway = following.follow(view.index(), &updates, view.own(), now_ms());
+    let underway = following.follow(view.index(), &updates, now_ms());
     view.mine_mut::<State>().following = following;
     let index = view.index();
     if index.updates.as_ref() != Some(&updates) || index.underway != underway {

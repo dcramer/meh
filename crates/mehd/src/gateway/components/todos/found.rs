@@ -144,7 +144,7 @@ fn of_the_devices_themselves(index: &Index, found: &mut Found) {
         };
         if its.is.goes_on() {
             is_updating.insert(device);
-        } else if let Stage::Failed { .. } = its.is {
+        } else if its.is == Stage::Failed {
             is_updating.insert(device);
             let failed_update = device;
             found

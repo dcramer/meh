@@ -13,7 +13,6 @@ use meh_link::api::{
     skills::{
         CheckSkills, GetProjectSkills, GetSkill, GetSkillFile, GetThreadSkills, On, UpdateSkills,
     },
-    updates::{Of, Stage, Underway},
     work::{Key, Kind},
 };
 use meh_proto::skills::Picked;
@@ -503,14 +502,6 @@ async fn a_client_can_check_now_and_sees_when_skills_were_checked_and_updated() 
     app.ask(update).await.unwrap();
     let is_updated = |index: &Index| known(index).unwrap().updated_ms > first.updated_ms;
     until(&mut news, &mut index, is_updated).await;
-    let done = Underway {
-        of: Of::Skills {
-            repository: "acme/skills".into(),
-        },
-        is: Stage::Done,
-    };
-    let is_done = |index: &Index| index.underway == [done.clone()];
-    until(&mut news, &mut index, is_done).await;
 
     let phone = access::phone(&remote.net, app).await;
     for (by, why) in [(&phone, "a phone can't"), (&remote.client, "only a client")] {
