@@ -78,10 +78,12 @@ test("the plan stays at the end while the agent works through it, and goes once 
   const { tab, scene } = await host.open("queue");
   const tell = teller(tab, scene);
   const plan = (last: "doing" | "done"): EventKind => ({ kind: "plan", items: [{ text: "Make a list", status: "done" }, { text: "Search it", status: last }] });
-  const order = () => tab.run<string[]>("return [...document.querySelectorAll('.turn:last-child > *')].slice(-3).map((node) => node.querySelector('.plan') ? 'plan' : node.matches('.aside') ? 'words' : node.matches('.now-line') ? 'now' : node.querySelector('.md')?.innerText.trim() ?? '')");
+  const order = () => tab.run<string[]>("return [...document.querySelectorAll('.turn:last-child > *')].slice(-3).map((node) => node.querySelector('.plan') ? 'plan' : node.matches('.aside') ? 'words' : node.matches('.now-line') ? 'now' : node.matches('.fold') ? 'work' : node.innerText.trim())");
   await tab.run("window.plan = document.querySelector('.plan')");
-  assert.deepEqual(await order(), ["plan", "words", "now"]);
-  await tell(said("m8", "Next is the search."));
+  assert.deepEqual(await order(), ["work", "plan", "now"]);
+  await tell(said("m8", "The placeholder says that now."));
+  assert.deepEqual(await order(), ["The placeholder says that now.", "plan", "now"]);
+  await tell(said("m9", "Next is the search."));
   assert.deepEqual(await order(), ["plan", "words", "now"]);
   await tell(plan("doing"));
   assert.equal(await tab.run("return plan.isConnected && plan.children.length"), 2);
