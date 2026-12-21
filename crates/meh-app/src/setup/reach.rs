@@ -14,7 +14,10 @@ use meh_desktop::{
     setup::{self, Joining},
     ssh::{self, Doing, Goal, Kind, News, Question, Reached, SshError},
 };
-use meh_link::{client, pairing::Code};
+use meh_link::{
+    client,
+    pairing::{Code, DeviceKind},
+};
 
 pub struct Reaching {
     host: String,
@@ -157,7 +160,7 @@ impl Shell {
         };
         let gateway = link.paired().gateway;
         self.ask_either(
-            link.new_code(),
+            link.new_code_for(DeviceKind::Computer),
             window,
             cx,
             move |shell, new, window, cx| {

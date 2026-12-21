@@ -86,6 +86,19 @@ impl View {
             Self::Failed(_) | Self::Systems | Self::Adding => false,
         }
     }
+
+    fn lets_in(&self) -> Option<DeviceKind> {
+        match self {
+            Self::Phone => Some(DeviceKind::Phone),
+            Self::Start | Self::Computer | Self::Link => None,
+            Self::Server
+            | Self::Command
+            | Self::NothingYet
+            | Self::Failed(_)
+            | Self::Systems
+            | Self::Adding => Some(DeviceKind::Computer),
+        }
+    }
 }
 
 pub struct Failed {
@@ -308,12 +321,14 @@ impl Shell {
             return;
         };
         new.code = None;
-        let asked = match new.view {
-            View::Phone => link.new_code_for(DeviceKind::Phone),
-            _ => link.new_code(),
+        let only = new.view.lets_in();
+        let asked = match only {
+            Some(kind) => link.new_code_for(kind),
+            None => link.new_code(),
         };
         self.ask_either(asked, window, cx, move |shell, code, _, cx| {
-            let Some(new) = shell.new_device(id) else {
+            let new = shell.new_device(id);
+            let Some(new) = new.filter(|new| new.view.lets_in() == only) else {
                 return;
             };
             match code {
@@ -475,7 +490,7 @@ impl Shell {
         };
         let gateway = link.paired().gateway;
         self.ask_either(
-            link.new_code(),
+            link.new_code_for(DeviceKind::Computer),
             window,
             cx,
             move |shell, code, window, cx| {

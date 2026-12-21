@@ -70,25 +70,33 @@ async fn only_who_manages_the_gateway_changes_settings_but_anyone_can_leave() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_code_for_a_phone_lets_nothing_else_in() {
+async fn a_code_for_one_kind_of_device_lets_nothing_else_in() {
     let net = Net::new().await;
     let laptop = net.join("laptop", DeviceKind::App).await;
-    let made = phone_code(&laptop).await;
-    let code = made.code.0.parse().unwrap();
-    let before = net.gateway.index().state.devices;
-    for kind in [DeviceKind::App, DeviceKind::Script, DeviceKind::Computer] {
-        let introduction = Introduction {
-            id: DeviceId::made_at(1),
-            key: DeviceKey::generate().public(),
-            name: "thief".into(),
-            kind,
-        };
-        let refused = client::pair(&net.address, &code, false, introduction).await;
-        let why = refusal(refused.map(|_| ()));
-        assert!(why.contains("another kind of device"), "{why}");
+    let all = [
+        DeviceKind::App,
+        DeviceKind::Script,
+        DeviceKind::Computer,
+        DeviceKind::Phone,
+    ];
+    for only in [DeviceKind::Phone, DeviceKind::Computer] {
+        let made = laptop.ask(MakeCode { kind: Some(only) }).await.unwrap();
+        let code = made.code.0.parse().unwrap();
+        let before = net.gateway.index().state.devices;
+        for kind in all.into_iter().filter(|kind| *kind != only) {
+            let introduction = Introduction {
+                id: DeviceId::made_at(1),
+                key: DeviceKey::generate().public(),
+                name: "thief".into(),
+                kind,
+            };
+            let refused = client::pair(&net.address, &code, false, introduction).await;
+            let why = refusal(refused.map(|_| ()));
+            assert!(why.contains("another kind of device"), "{why}");
+        }
+        assert_eq!(net.gateway.index().state.devices, before);
+        net.join_with(made, "the right one", only).await;
     }
-    assert_eq!(net.gateway.index().state.devices, before);
-    net.join_with(made, "phone", DeviceKind::Phone).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
