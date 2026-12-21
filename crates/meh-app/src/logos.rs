@@ -14,7 +14,7 @@ macro_rules! logos {
     };
 }
 
-const LOGOS: [(&str, &[u8]); 12] = logos![
+const LOGOS: [(&str, &[u8]); 13] = logos![
     "agent-antigravity",
     "agent-claude",
     "agent-codex",
@@ -27,6 +27,7 @@ const LOGOS: [(&str, &[u8]); 12] = logos![
     "system-linux",
     "system-mac",
     "system-windows",
+    "updating",
 ];
 
 pub struct Assets;

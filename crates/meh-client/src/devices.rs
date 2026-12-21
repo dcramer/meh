@@ -73,7 +73,7 @@ pub fn what_it_waits_for(index: &Index, update: &UpdateState, now: u64) -> Strin
     }
 }
 
-const RESTARTS_WITHIN: Duration = Duration::from_secs(30);
+pub const RESTARTS_WITHIN: Duration = Duration::from_secs(30);
 
 pub fn is_restarting(index: &Index, id: DeviceId, gone_for: Duration) -> bool {
     let is_restarting = |update: UpdateState| matches!(update.is, Updating::Restarting { .. });

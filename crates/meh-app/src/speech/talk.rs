@@ -195,7 +195,7 @@ impl Shell {
                 .bg(look.raise_3)
                 .child(match talk.is_over {
                     false => speech.read(cx).meter.clone().into_any_element(),
-                    true => ui::spinner("writing", &look),
+                    true => ui::spinner(&look),
                 }),
         };
         let button = button

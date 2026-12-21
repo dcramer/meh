@@ -685,7 +685,7 @@ impl Shell {
         let row = match its.trouble.clone() {
             Some(trouble) => Some(self.couldnt_draw(trouble, view.is_none(), cx)),
             None if view.is_none() => {
-                let row = Row::new("Loading").lead(ui::spinner("loading-its-settings", &look(cx)));
+                let row = Row::new("Loading").lead(ui::spinner(&look(cx)));
                 Some(row.render(cx))
             }
             None => None,

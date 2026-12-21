@@ -1,4 +1,5 @@
 mod todos;
+mod underway;
 
 use crate::{
     look::look,
@@ -136,25 +137,31 @@ impl Shell {
         let hub = self.hub.read(cx);
         let news = notifications::news(&hub.index, hub.device);
         let is_open = matches!(self.over, Some(Over::Notifications(_)));
+        let is_updating = self.is_updating(cx);
         let says = match news {
             Some(State::NeedsYou) => "Notifications, needs you",
             Some(_) => "Notifications, new",
+            None if is_updating => "Notifications, updating",
             None => "Notifications",
+        };
+        let (mark, edge) = match news {
+            Some(state) => (Some(ui::mark(state, false, &look, cx)), 3.),
+            None => (is_updating.then(|| underway::ring(&look)), 1.),
         };
         ui::icon_button("bell", "bell", says, &self.holes, cx)
             .relative()
             .when(is_open || self.at == At::Notifications, |bell| {
                 bell.bg(look.pick)
             })
-            .children(news.map(|state| {
+            .children(mark.map(|mark| {
                 div()
                     .absolute()
-                    .top(px(3.))
-                    .right(px(3.))
+                    .top(px(edge))
+                    .right(px(edge))
                     .p(px(1.5))
                     .rounded_full()
                     .bg(look.rail)
-                    .child(ui::mark(state, false, &look, cx))
+                    .child(mark)
             }))
             .child(self.spots.record("bell".into()))
             .on_click(cx.listener(|shell, _, window, cx| shell.show_unread(window, cx)))
@@ -181,7 +188,7 @@ impl Shell {
 
     pub fn step_notification(&mut self, by: isize, cx: &mut Context<Self>) {
         let lines = self.unread_lines(cx);
-        let has_todos = self.has_todos(cx);
+        let above = usize::from(self.has_todos(cx)) + usize::from(!self.underway(cx).is_empty());
         let Some(Over::Notifications(popover)) = &mut self.over else {
             return;
         };
@@ -194,7 +201,7 @@ impl Shell {
         };
         if let Some((at, line)) = next.and_then(|at| Some((at, lines.get(at)?))) {
             popover.chosen = Some(line.thread);
-            popover.scroll.scroll_to_item(at + usize::from(has_todos));
+            popover.scroll.scroll_to_item(at + above);
             cx.notify();
         }
     }
@@ -232,7 +239,8 @@ impl Shell {
             })
             .collect();
         let todos = self.render_todos(cx);
-        let is_empty = rows.is_empty() && todos.is_none();
+        let underway = self.render_underway(cx);
+        let is_empty = rows.is_empty() && todos.is_none() && underway.is_none();
         let most = TALLEST.min(window.viewport_size().height * 0.7);
         let rows = div()
             .id("unread")
@@ -242,6 +250,7 @@ impl Shell {
             .overflow_y_scroll()
             .track_scroll(&popover.scroll)
             .children(todos)
+            .children(underway)
             .children(rows)
             .when(is_empty, |rows| {
                 let words = self.hub.read(cx).nothing_new();

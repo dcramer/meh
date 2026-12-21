@@ -11,7 +11,7 @@ use meh_client::{
     compose,
     copies::{Copies, Limits},
     crowd::Crowd,
-    devices,
+    devices::{self, RESTARTS_WITHIN},
     link::{Asked, Link, Network, Told},
     look::Theme,
     mock::{Mock, Pacing, Scenario},
@@ -361,8 +361,16 @@ impl Hub {
     pub fn is_gateway_updating(&self) -> bool {
         let gateway = self.board.link.as_ref().map(|link| link.paired().gateway);
         gateway.zip(self.gone_since).is_some_and(|(id, since)| {
-            meh_client::devices::is_restarting(&self.board.index, id, since.elapsed())
+            devices::is_restarting(&self.board.index, id, since.elapsed())
         })
+    }
+
+    fn draws_once_it_should_be_back(cx: &mut Context<Self>) {
+        cx.spawn(async move |hub, cx| {
+            cx.background_executor().timer(RESTARTS_WITHIN).await;
+            let _ = hub.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
     }
 
     pub fn remember(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Prefs)) {
@@ -612,7 +620,10 @@ impl Hub {
             }
             Told::Offline(_) if self.starting => {}
             Told::Offline(why) => {
-                self.gone_since.get_or_insert_with(Instant::now);
+                if self.gone_since.is_none() {
+                    self.gone_since = Some(Instant::now());
+                    Self::draws_once_it_should_be_back(cx);
+                }
                 if self.status == Status::Online {
                     meh_telemetry::happened("lose the gateway").tell();
                 }

@@ -12,6 +12,8 @@ pub const USUAL: Duration = Duration::from_millis(200);
 pub const SLOW: Duration = Duration::from_millis(480);
 pub const STEP: Duration = Duration::from_millis(40);
 const FLASH: Duration = Duration::from_millis(2400);
+const TURN: Duration = Duration::from_millis(1600);
+const FRAMES_A_SECOND: f32 = 30.;
 const DIMMEST: f32 = 0.3;
 const IN_TURN: usize = 6;
 pub const RISE: f32 = 6.;
@@ -123,8 +125,12 @@ pub fn ripple(dot: AnyElement, colour: Rgba, id: impl Into<ElementId>, cx: &App)
         .into_any_element()
 }
 
+pub fn turn(icon: Svg) -> Svg {
+    let turning = TimedTransformation::rotation(TURN, Transformation::default());
+    icon.with_timed_transformation(turning.with_max_fps(FRAMES_A_SECOND))
+}
+
 pub fn flash(icon: Svg, cx: &App) -> Svg {
-    const FRAMES_A_SECOND: f32 = 30.;
     let flash = TimedTransformation::new(paced(FLASH, cx))
         .to(Transformation::default().with_alpha(DIMMEST))
         .with_alpha_easing(gpui_kit::Easing::EaseInOut)

@@ -90,8 +90,7 @@ impl Shell {
         let id = SharedString::from(format!("pick-{key}"));
         let (label, detail) = (its.label.clone(), its.detail.clone());
         let clicked = self.view_now();
-        let waiting =
-            is_slow.then(|| ui::spinner(SharedString::from(format!("{id}-waits")), &look(cx)));
+        let waiting = is_slow.then(|| ui::spinner(&look(cx)));
         let select = ui::select(id.clone(), waiting, words.clone(), &self.spots, cx)
             .aria_label(format!("{label}: {words}"))
             .when(self.waits_in_view(), |select| select.opacity(0.6))

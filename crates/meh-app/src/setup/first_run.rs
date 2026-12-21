@@ -288,7 +288,7 @@ impl Shell {
         }
         if setup.systems.is_none() {
             let looking = plain_row("looking", "This PC", "Looking for WSL", cx)
-                .child(ui::spinner("looking-mark", &look(cx)));
+                .child(ui::spinner(&look(cx)));
             rows.push(looking);
         }
         if wsl::is_here() && setup.systems.as_ref().is_some_and(Vec::is_empty) {
@@ -403,7 +403,7 @@ impl Shell {
                     true => "Has meh already. Connecting to it",
                     false => "Setting it up",
                 });
-                plain_row(id, title, doing.to_owned(), cx).child(ui::spinner("setting-up", &look))
+                plain_row(id, title, doing.to_owned(), cx).child(ui::spinner(&look))
             }
             _ => answer(id, title, detail, setup.waiting, cx)
                 .when(setup.waiting, |row| row.opacity(0.5))
@@ -675,7 +675,7 @@ impl Shell {
                 .when(is_next, |row| row.bg(look.raise_2))
                 .when(waiting && !is_chosen, |row| row.opacity(0.5))
                 .when(!is_chosen, |row| row.children(used))
-                .when(is_chosen, |row| row.child(ui::spinner("adding", &look)))
+                .when(is_chosen, |row| row.child(ui::spinner(&look)))
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.take_offer(offer.clone(), window, cx)
                 }))
@@ -698,7 +698,7 @@ impl Shell {
                 let cancel = ui::button("stop-github", "Cancel", Weight::Plain, cx)
                     .on_click(cx.listener(move |shell, _, _, cx| shell.stop_waiting_for(its, cx)))
                     .named("Stop signing in to GitHub");
-                let spinner = ui::spinner("signing-in", &look(cx));
+                let spinner = ui::spinner(&look(cx));
                 led_by(Some(spinner), "github", title, words, cx).child(cancel)
             }
             None => {

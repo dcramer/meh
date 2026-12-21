@@ -378,7 +378,7 @@ impl Shell {
             .detail(words)
             .refused(is == Shown::Failed);
         if is == Shown::Going || self.fields.asked_agents {
-            return row.control(ui::spinner("updating-agents", &look(cx)));
+            return row.control(ui::spinner(&look(cx)));
         }
         let label = match is {
             Shown::Failed => "Try again",

@@ -368,7 +368,7 @@ impl Shell {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(ui::spinner("moving", &look))
+                .child(ui::spinner(&look))
                 .child(text(words, cx));
             return (title, vec![line.into_any_element()]);
         }

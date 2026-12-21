@@ -181,7 +181,7 @@ impl Shell {
             let cancel = ui::button("cancel-sign-in", "Cancel", Weight::Plain, cx).on_click(
                 cx.listener(move |shell, _, _, cx| shell.stop_waiting_for(connector, cx)),
             );
-            let mark = ui::spinner("signing-in", &look(cx)).into_any_element();
+            let mark = ui::spinner(&look(cx)).into_any_element();
             return line(&row.key, mark, IN_THE_BROWSER.to_owned(), None, cancel);
         }
         let logo = self.render_logo(&row.logo, cx);

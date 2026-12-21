@@ -245,7 +245,7 @@ impl Shell {
             let is_chosen = waiting && commits == commit.is_some();
             answer(("commit", at), title, detail, waiting, cx)
                 .when(waiting && !is_chosen, |row| row.opacity(0.5))
-                .when(is_chosen, |row| row.child(ui::spinner("making", &look)))
+                .when(is_chosen, |row| row.child(ui::spinner(&look)))
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.make_project(commit.clone(), window, cx)
                 }))

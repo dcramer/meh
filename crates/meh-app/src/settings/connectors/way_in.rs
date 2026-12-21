@@ -46,7 +46,7 @@ impl Shell {
                 true => Row::new(way.words.clone()).detail(words),
                 false => Row::new(words),
             };
-            let row = row.lead(ui::spinner("signing-in", &look(cx)));
+            let row = row.lead(ui::spinner(&look(cx)));
             return row.control(cancel).render(cx);
         }
         let is_leaving = its.signing_out.contains(&id) && way.acts.contains(&Act::SignOut);

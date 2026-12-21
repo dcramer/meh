@@ -472,7 +472,7 @@ impl Shell {
             .map(|project| ui::tip_in_list(project, &self.holes));
         let is_archiving = self.archiving.is_wanted(thread);
         let mark = if is_archiving {
-            ui::spinner(format!("archiving-{key}"), &look)
+            ui::spinner(&look)
         } else if is_pin && row.state == State::Quiet {
             ui::icon("pin")
                 .size(px(12.))

@@ -203,7 +203,7 @@ impl Shell {
     pub(super) fn standing(&self, it: &Connector, cx: &App) -> Option<(AnyElement, SharedString)> {
         let its = &self.fields.connectors;
         let key = |what: &str| SharedString::from(format!("{what}-{}", it.id));
-        let spinner = || ui::spinner(key("busy"), &look(cx));
+        let spinner = || ui::spinner(&look(cx));
         let problem = its.problems_of(it).into_iter().next();
         Some(match (it.wants_sign_in, problem) {
             _ if let Some(words) = its.how_far_it_is(it.id) => (spinner(), words.into()),

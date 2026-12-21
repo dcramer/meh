@@ -34,7 +34,7 @@ impl Shell {
             return Some(section_with("Devices", div().children(checking), rows));
         }
         let row = match is_tried {
-            true => Row::new("Checking").lead(ui::spinner("checking", &look(cx))),
+            true => Row::new("Checking").lead(ui::spinner(&look(cx))),
             false => failed(it.problem_everywhere.clone()?, cx),
         };
         Some(group([row.render(cx)]))

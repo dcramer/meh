@@ -20,11 +20,11 @@ const ACTION: Pixels = px(66.);
 pub const ON_A_PAGE: Pixels = px(52.);
 pub const IN_A_DIALOG: Pixels = px(46.);
 
-pub fn mark(mark: Mark, id: impl Into<ElementId>, cx: &App) -> Option<AnyElement> {
+pub fn mark(mark: Mark, cx: &App) -> Option<AnyElement> {
     match mark {
         Mark::Nothing => None,
         Mark::NeedsYou => Some(needs_you(cx).into_any_element()),
-        Mark::Working => Some(ui::spinner(id, &look(cx))),
+        Mark::Working => Some(ui::spinner(&look(cx))),
     }
 }
 
@@ -43,11 +43,7 @@ pub fn said(
         .max_w(LONGEST)
         .items_center()
         .gap(px(7.))
-        .children(mark(
-            says.mark,
-            SharedString::from(format!("mark-{id}")),
-            cx,
-        ))
+        .children(mark(says.mark, cx))
         .child(ui::quiet(words.clone(), cx).min_w_0().truncate())
         .tooltip(ui::tip(words, holes))
 }
@@ -215,10 +211,7 @@ impl Shell {
                 .size(px(28.))
                 .items_center()
                 .justify_center()
-                .child(ui::spinner(
-                    SharedString::from(format!("checking-{on}")),
-                    &look(cx),
-                ))
+                .child(ui::spinner(&look(cx)))
                 .into_any_element(),
             Does::CheckAgain => {
                 let icon = ui::icon("refresh-cw").text_color(look(cx).quiet);

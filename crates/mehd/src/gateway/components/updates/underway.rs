@@ -122,7 +122,12 @@ fn now(index: &Index, updates: &Updates) -> Vec<Underway> {
             is,
         })
     });
-    devices.collect()
+    let mut rows: Vec<_> = devices.collect();
+    let is_going = rows
+        .iter()
+        .any(|row| matches!(row.is, Stage::Going | Stage::Checking));
+    rows.retain(|row| is_going || row.is != Stage::Waits);
+    rows
 }
 
 #[cfg(test)]
@@ -290,6 +295,29 @@ mod tests {
         assert_eq!(group.after(4), all_done);
         assert_eq!(group.after(1), []);
         assert_eq!(group.following.clears_in(group.now_ms), None);
+    }
+
+    #[test]
+    fn whats_next_isnt_there_while_what_it_waits_for_rests() {
+        let mut group = Group::new();
+        let gateway = group.gateway;
+        let forge = group.adds(DeviceId::made_at(3), "Forge");
+        let attic = group.adds(DeviceId::made_at(7), "attic");
+        group.is(attic, Updating::Proving);
+        group.is(gateway, arriving(40));
+        group.is(forge, waits(None));
+        group.shows();
+        group.updates.remove(&attic);
+        group.is(gateway, waits(Some(NOW + 60_000)));
+        let done = [(device(attic), Stage::Done)];
+        assert_eq!(group.shows(), done);
+        assert_eq!(group.after(5), []);
+        group.is(gateway, arriving(0));
+        let again = by_what(vec![
+            (device(gateway), Stage::Going),
+            (device(forge), Stage::Waits),
+        ]);
+        assert_eq!(group.shows(), again);
     }
 
     #[test]

@@ -269,7 +269,7 @@ impl Shell {
         let back = up.map(|up| self.back_to(up, cx));
         let view = view.map(|view| self.render_view(&view, id.to_string(), window, cx));
         let waits = self.fields.its_view.is_slow_to_open().then(|| {
-            let spinner = ui::spinner("page-waits", &look(cx));
+            let spinner = ui::spinner(&look(cx));
             div()
                 .absolute()
                 .top(px(8.))

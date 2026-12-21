@@ -602,7 +602,7 @@ impl Shell {
         let its = connectors::row_of(index, whose)?;
         let host = account.signs_in_at().to_owned();
         if let Some(words) = self.fields.connectors.how_far_it_is(whose) {
-            let ring = ui::spinner("signing-in", &look(cx));
+            let ring = ui::spinner(&look(cx));
             let cancel = ui::button("cancel-sign-in", "Cancel", Weight::Plain, cx)
                 .on_click(cx.listener(move |shell, _, _, cx| shell.stop_waiting_for(whose, cx)));
             let line = two_lines(ring, words, "", cx).child(cancel);
@@ -636,7 +636,7 @@ impl Shell {
         let hub = self.hub.read(cx);
         let name = hub.device_name(device);
         let state = hub.index.extension(id.as_str());
-        let ring = |cx: &App| ui::spinner("waits", &look(cx));
+        let ring = |cx: &App| ui::spinner(&look(cx));
         let status = |lead: AnyElement, text: String, cx: &App| {
             let line = div().flex().flex_none().items_center().gap(px(7.));
             let line = line.min_h(px(36.)).child(lead);
@@ -677,7 +677,7 @@ impl Shell {
         let line = match &its.at_it {
             Some((thread, says)) => {
                 let thread = *thread;
-                let lead = mark(says.mark, "agent", cx).unwrap_or_else(icon);
+                let lead = mark(says.mark, cx).unwrap_or_else(icon);
                 let about = format!("In a thread on {name}");
                 let open = ui::button("open-agent", "Open", Weight::Main, cx);
                 let open = open.on_click(cx.listener(move |shell, _, window, cx| {
