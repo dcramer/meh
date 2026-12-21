@@ -2,7 +2,12 @@ package tools.meh.phone
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.*
 import java.io.File
 import java.util.TimeZone
@@ -76,6 +81,17 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         private set
     var name by mutableStateOf("")
         private set
+    var gatewayAddress by mutableStateOf<String?>(null)
+        private set
+    var lastHeardMs by mutableStateOf<Long?>(null)
+        private set
+    var outboxWaiting by mutableIntStateOf(0)
+        private set
+    var networkLabel by mutableStateOf("Online")
+        private set
+    val isNetworkSatisfied get() = networkLabel != "Offline"
+    val hasReachabilityIssue get() = standing == "offline" || standing == "too_old"
+    val canLookAgain get() = standing == "connecting" || standing == "online" || standing == "offline"
     var start by mutableStateOf<JSONObject?>(null)
         private set
     var models by mutableStateOf(JSONObject())
@@ -99,7 +115,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var pageAsked: ((JSONObject) -> Unit)? = null
     @Volatile var frame: ((Long, ByteArray, Boolean, Boolean, Int, Int) -> Unit)? = null
     private var pendingLink: Uri? = null
-    private var sleep: Job? = null
+    internal val delivery = BackgroundDelivery(this, testing)
     private var saving: Job? = null
     private val unsaved = mutableSetOf<String>()
     private var asked = 0L
@@ -117,7 +133,41 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             val instant = extras?.getBoolean("MehMockInstant", shot != null) == true
             demo(mock, instant)
         }
+        watchNetwork()
     }
+
+    private fun watchNetwork() {
+        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return
+        var current = manager.activeNetwork
+        fun update(network: Network?, path: NetworkCapabilities?) {
+            val label = when {
+                path == null || !path.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) -> "Offline"
+                path.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+                path.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Cellular"
+                path.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+                else -> "Online"
+            }
+            val changed = current != network || networkLabel != label
+            current = network
+            networkLabel = label
+            if (isNetworkSatisfied && path != null) {
+                speech.network(!path.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+                if (changed && canLookAgain && delivery.awake) lookAgain()
+            }
+        }
+        update(current, manager.getNetworkCapabilities(current))
+        manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                update(network, capabilities)
+            }
+
+            override fun onLost(network: Network) {
+                if (network == current) update(null, null)
+            }
+        }, Handler(Looper.getMainLooper()))
+    }
+
+    fun lookAgain() = ask("look_again")
 
     private fun demo(scenario: String, instant: Boolean = false) {
         isDemo = true
@@ -151,22 +201,24 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     }
 
     fun front() {
-        sleep?.cancel()
+        delivery.front()
         ask("zone", "name" to TimeZone.getDefault().id)
         lock.front()
         speech.front()
     }
 
-    fun back() {
-        lock.back()
-        speech.back()
+    fun pause() {
+        lock.pause()
         ask("in_back")
         keepDrafts()
+    }
+
+    fun back() {
+        if (!delivery.present) return
+        lock.back()
+        speech.back()
         ask("leaving")
-        sleep = scope.launch {
-            delay(20_000)
-            ask("falls_asleep")
-        }
+        delivery.back()
     }
 
     fun raiseFence() = Native.raiseFence(phone)
@@ -228,7 +280,13 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 you = event.str("you")
                 name = event.str("gateway")
                 why = event.str("why")
+                gatewayAddress = event.str("address").ifEmpty { null }
+                outboxWaiting = event.optInt("outbox_waiting")
+                if (!event.isNull("last_heard_ms")) lastHeardMs = event.getLong("last_heard_ms")
                 if (standing == "unpaired" || standing == "removed") {
+                    gatewayAddress = null
+                    lastHeardMs = null
+                    outboxWaiting = 0
                     if (previous != "starting") isDemo = false
                     notifications.clear()
                     speech.cancel()
@@ -246,6 +304,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                     panel = null
                     hasQueue = false
                 }
+                delivery.standing()
                 pendingLink?.let { pendingLink = null; link(it) }
             }
             "view" -> {

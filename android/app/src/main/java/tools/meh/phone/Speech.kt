@@ -5,9 +5,6 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
@@ -48,32 +45,19 @@ class Speech(private val gateway: Gateway) {
     private var recording: Job? = null
     private val microphone = Mutex()
     private var inFront = false
-    private var watching = false
 
     private fun does(action: String, vararg args: Pair<String, Any?>) {
         if (gateway.phone != 0L) Native.speech(gateway.phone, json("does" to action, *args).toString())
     }
 
-    private fun watchNetwork() {
-        val manager = gateway.context.getSystemService(ConnectivityManager::class.java) ?: return
-        manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return
-                val costs = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-                gateway.scope.launch {
-                    if (costs != networkCosts) {
-                        networkCosts = costs
-                        does("network", "costs" to costs)
-                    }
-                }
-            }
-        })
-        watching = true
+    fun network(costs: Boolean) {
+        if (costs == networkCosts) return
+        networkCosts = costs
+        does("network", "costs" to costs)
     }
 
     fun front() {
         inFront = true
-        if (!watching) watchNetwork()
         does("front")
     }
 

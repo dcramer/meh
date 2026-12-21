@@ -14,8 +14,9 @@ usage() {
   cat << 'USAGE'
 ./dev android build                  build a debug APK for the emulator
   --abi arm64-v8a                    build for a phone instead
+./dev android lint                   check the debug app
 ./dev android shot <screen> <look>   build it, render a screen to target/android-shots and quit.
-                                     Use pair, sidebar, jump, thread, new, settings, themes, usage,
+                                     Use pair, sidebar, jump, reachability, thread, new, settings, themes, usage,
                                      profiles, profile, devices, device, notifications, speech, about,
                                      live, changes, files, lock, locked, milestone2 or all.
                                      The look is dark, light or both
@@ -106,6 +107,10 @@ case "$command" in
       build "$2"
     fi
     ;;
+  lint)
+    [ $# = 0 ] || fail 'lint takes no options'
+    android/gradlew -p android :app:lintDebug
+    ;;
   shot)
     [ $# -ge 2 ] || fail 'shot takes a screen and a look'
     core="pair sidebar thread new"
@@ -113,7 +118,7 @@ case "$command" in
     case "$1" in
       all) screens="$core $more" ;;
       milestone2) screens=$more ;;
-      jump | panel) screens=$1 ;;
+      jump | panel | reachability) screens=$1 ;;
       *" "* | '') fail "give one screen" ;;
       *)
         case " $core $more " in
@@ -130,6 +135,7 @@ case "$command" in
     shift 2
     size=''
     scenario=typical
+    if [ "$screens" = reachability ]; then scenario=offline; fi
     count=$#
     while [ "$count" -gt 0 ]; do
       [ "$count" -ge 2 ] || fail "$1 needs words after it"

@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -110,7 +111,7 @@ class PhoneLock(private val gateway: Gateway) {
     fun front() {
         if (gateway.phone == 0L) return
         returning?.cancel()
-        returning = gateway.scope.launch {
+        returning = gateway.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             gateway.request(json("ask" to "in_front"))
             secure = keyguard.isDeviceSecure
             away = false
@@ -118,8 +119,11 @@ class PhoneLock(private val gateway: Gateway) {
         }
     }
 
-    fun back() {
+    fun pause() {
         returning?.cancel()
+    }
+
+    fun back() {
         away = true
         if (!checking) gateway.notifications.cancelAnswer()
         automatic = !checking

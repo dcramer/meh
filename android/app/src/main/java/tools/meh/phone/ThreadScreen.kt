@@ -30,13 +30,9 @@ fun ThreadScreen(gateway: Gateway, thread: String, trail: Trail, showSidebar: ((
     val livesAway = if (info != null && !info.bool("is_there")) {
         "${info.str("worker_name")} is ${info.str("worker_state").lowercase()}, and this conversation lives there"
     } else null
-    val away = when {
-        gateway.standing == "offline" -> "Can't reach ${gateway.name.ifEmpty { "your gateway" }}"
-        waiting != "offline" && livesAway != null -> "$livesAway."
-        else -> null
-    }
+    val away = if (waiting != "offline" && livesAway != null) "$livesAway." else null
     val asking = info?.bool("question") == true || gateway.hasQueue
-    val joined = asking && waiting == "no" && trouble == null && next == null && away == null
+    val joined = asking && waiting == "no" && trouble == null && next == null
     LaunchedEffect(thread, joined) { gateway.ask("join", "on" to joined) }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(look.ink)) {

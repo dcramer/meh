@@ -37,6 +37,7 @@ fun Sidebar(gateway: Gateway, trail: Trail, hide: (() -> Unit)? = null) {
     val look = LocalLook.current
     val focus = LocalFocusManager.current
     var looking by remember { mutableStateOf(gateway.shot == "jump") }
+    var showsReachability by remember { mutableStateOf(gateway.shot == "reachability") }
     var query by remember { mutableStateOf(if (looking) gateway.typed.orEmpty() else "") }
     val typed = query.trim()
     val groups = gateway.found?.takeIf { it.str("typed") == typed }?.rows("groups").orEmpty()
@@ -134,12 +135,18 @@ fun Sidebar(gateway: Gateway, trail: Trail, hide: (() -> Unit)? = null) {
                 Text(line, Modifier.padding(9.dp), style = Type.threadTitle, color = look.quiet)
             }
         }
-        TroubleLine(gateway)
         if (!looking) {
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Box(Modifier.weight(1f)) {
                     SidebarAction("settings", "Settings", trail.place is Place.Settings,
                         gateway.state.rows("profiles").any { !it.isNull("needs") }) { go(Place.Settings()) }
+                }
+                if (gateway.hasReachabilityIssue) {
+                    ReachabilityButton(gateway.outboxWaiting, showsReachability) { showsReachability = true }
                 }
                 Box(Modifier.offset(x = 7.dp), contentAlignment = Alignment.Center) {
                     val active = trail.place == Place.Notifications
@@ -150,13 +157,10 @@ fun Sidebar(gateway: Gateway, trail: Trail, hide: (() -> Unit)? = null) {
                         else -> "Notifications, new"
                     }
                     IconButton("bell", label, active) { go(Place.Notifications) }
-                    if (news.isNotEmpty()) Box(
-                        Modifier.offset(x = 7.dp, y = (-7).dp).size(11.dp)
-                            .background(if (active) look.pick else look.rail, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) { StateMark(news) }
+                    if (news.isNotEmpty()) SidebarMark(news, active)
                 }
             }
+            if (showsReachability) ReachabilitySheet(gateway) { showsReachability = false }
         }
     }
 }
@@ -256,20 +260,34 @@ private fun Result(row: JSONObject, choose: () -> Unit) {
 }
 
 @Composable
-private fun TroubleLine(gateway: Gateway) {
+private fun SidebarMark(state: String, active: Boolean) {
     val look = LocalLook.current
-    val name = gateway.name.ifEmpty { "your gateway" }
-    val words = when (gateway.standing) {
-        "offline" -> "Can't reach $name"
-        "connecting" -> "Connecting to $name"
-        "too_old" -> gateway.why
-        else -> return
-    }
-    Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon("unplug")
-        Column {
-            Text(words, color = look.text, style = Type.control)
-            if (gateway.standing == "offline") Text(gateway.why, color = look.quiet, style = Type.note)
+    Box(
+        Modifier.offset(x = 7.dp, y = (-7).dp).size(11.dp)
+            .background(if (active) look.pick else look.rail, CircleShape),
+        contentAlignment = Alignment.Center
+    ) { StateMark(state) }
+}
+
+@Composable
+private fun ReachabilityButton(waiting: Int, active: Boolean, action: () -> Unit) {
+    val look = LocalLook.current
+    Row(
+        Modifier.offset(x = 7.dp).pick(active, look).press(action = action)
+            .clearAndSetSemantics {
+                contentDescription = if (waiting > 0) "Gateway unreachable, $waiting waiting" else "Gateway unreachable"
+                selected = active
+            }
+            .sizeIn(minWidth = Size.row, minHeight = Size.row).padding(horizontal = if (waiting > 0) 8.dp else 0.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon("unplug", color = if (active) look.text else look.quiet)
+            SidebarMark("failed", active)
+        }
+        if (waiting > 0) {
+            Text(waiting.toString(), style = Type.besideTitle.copy(fontFeatureSettings = "tnum"), color = look.quiet)
         }
     }
 }

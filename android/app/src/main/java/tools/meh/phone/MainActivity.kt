@@ -80,7 +80,7 @@ class MainActivity : FragmentActivity() {
                             LockOffer(gateway)
                             ShotReady(gateway, online && gateway.shot == "lock")
                         }
-                        gateway.state.has("threads") -> pages.SaveableStateProvider(gateway.you) {
+                        gateway.state.has("threads") || gateway.hasReachabilityIssue -> pages.SaveableStateProvider(gateway.you) {
                             if (lock.active) NotificationAccess(gateway)
                             PageActions(gateway)
                             Shell(gateway)
@@ -101,9 +101,14 @@ class MainActivity : FragmentActivity() {
         intent.data?.let(gateway::link)
     }
 
-    override fun onStart() {
-        super.onStart()
+    override fun onResume() {
+        super.onResume()
         gateway.front()
+    }
+
+    override fun onPause() {
+        gateway.pause()
+        super.onPause()
     }
 
     override fun onStop() {

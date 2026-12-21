@@ -27,7 +27,7 @@ val LocalCovered = staticCompositionLocalOf { false }
 @Composable
 fun Shell(gateway: Gateway) {
     val trail = rememberSaveable(saver = Trail.saver) {
-        Trail(Place.first(gateway), gateway.shot in listOf(null, "sidebar", "jump"))
+        Trail(Place.first(gateway), gateway.shot in listOf(null, "sidebar", "jump", "reachability"))
     }
     val focus = LocalFocusManager.current
     LaunchedEffect(gateway.state, trail.place) {
@@ -108,7 +108,8 @@ fun Shell(gateway: Gateway) {
         "thread", "sidebar" -> trail.thread?.let { gateway.loaded && gateway.pageWaiting[it] == "no" } ?: true
         else -> true
     }
-    ShotReady(gateway, ready && gateway.standing == "online")
+    val offline = gateway.hasReachabilityIssue && gateway.shot in listOf("sidebar", "reachability")
+    ShotReady(gateway, offline || ready && gateway.standing == "online")
 }
 
 @Composable
