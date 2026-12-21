@@ -183,6 +183,25 @@ async fn board_drives_a_mock_gateway_for_pin_rename_start_and_answer() {
 }
 
 #[tokio::test]
+async fn skills_have_their_full_names_as_the_gateway_gives_them() {
+    let link = Mock::new(Scenario::Typical, Pacing::Instant).link(Handle::current());
+    let index = link.index().await.unwrap();
+    let (&thread, _) = index.threads.iter().next().unwrap();
+    let there = link
+        .ask(GetThreadSkills {
+            thread,
+            wait: false,
+        })
+        .await;
+    let names = there.unwrap().skills.into_iter().map(|skill| skill.name);
+    let names: Vec<_> = names.collect();
+    assert_eq!(
+        names,
+        ["acme-skills:review-pr", "acme-skills:release-notes"]
+    );
+}
+
+#[tokio::test]
 async fn mock_serves_search_usage_load_notifications_blobs_and_settings() {
     let runtime = Handle::current();
     let mock = Mock::new(Scenario::Typical, Pacing::Instant);

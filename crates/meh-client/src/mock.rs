@@ -61,7 +61,7 @@ use meh_proto::{
     id::{DeviceId, MessageId, ThreadId},
     outline::{Turn, outline},
     pr::{PrCard, PrId},
-    skills::Skill,
+    skills::{Skill, full_name},
     thread::Summary,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -566,10 +566,10 @@ impl Mock {
                 let skills = world
                     .index
                     .skills
-                    .values()
-                    .flat_map(|known| known.skills.iter())
-                    .map(|skill| Skill {
-                        name: skill.name.clone(),
+                    .iter()
+                    .flat_map(|(from, known)| known.skills.iter().map(move |skill| (from, skill)))
+                    .map(|(from, skill)| Skill {
+                        name: full_name(from, &skill.name),
                         about: skill.about.clone(),
                         ..Skill::default()
                     })

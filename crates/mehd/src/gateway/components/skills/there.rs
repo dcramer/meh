@@ -22,7 +22,7 @@ use meh_link::{
 };
 use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
-    skills::{Skill, pack_name},
+    skills::{Skill, full_name},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -120,7 +120,7 @@ fn given(index: &Index, project: ProjectId) -> Vec<Skill> {
         let its = known.into_iter().flat_map(|known| &known.skills);
         its.filter(|skill| picked.has(&skill.name))
             .map(|skill| Skill {
-                name: format!("{}:{}", pack_name(repository), skill.name),
+                name: full_name(repository, &skill.name),
                 about: skill.about.clone(),
                 ..Skill::default()
             })
