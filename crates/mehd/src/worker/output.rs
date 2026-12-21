@@ -91,12 +91,8 @@ impl Worker {
             self.with_store(move |store| store.moves(&ready)).await?;
             return Ok(Did::Some);
         }
-        if let Some(small) = self.with_store(|store| store.could_be_smaller()).await?
-            && self.hold_turns()
-        {
-            let made = self.make_smaller(small).await;
-            self.let_turns();
-            made?;
+        if let Some(small) = self.with_store(|store| store.could_be_smaller()).await? {
+            self.make_smaller(small).await?;
         }
         Ok(Did::Nothing)
     }

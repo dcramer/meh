@@ -42,7 +42,7 @@ fn printed_before(bench: &Bench, thread: ThreadId, text: &str, times: u64) {
 }
 
 #[tokio::test]
-async fn old_output_moves_while_an_agent_works_and_threads_are_small_once_it_rests() {
+async fn old_output_moves_and_threads_get_small_while_an_agent_works() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
@@ -58,14 +58,15 @@ async fn old_output_moves_while_an_agent_works_and_threads_are_small_once_it_res
             .len()
     };
     let full = size();
-    let (worker, turns) = (bench.worker.clone(), bench.worker.clone());
+    let worker = bench.worker.clone();
     worker.settle_output().await.unwrap();
     let mut pieces = 0;
     while worker.keep_some_output_apart().await.unwrap() == Did::Some {
         pieces += 1;
     }
     assert!(pieces > 50, "{pieces}");
-    assert!(size() >= full, "an agent works, so it has to wait");
+    assert!(size() * 5 < full, "{} of {full}", size());
+    assert!(!worker.hold_turns(), "the agent still works");
     let opened = worker.opened_after(thread, 200, 1).unwrap().remove(0);
     let EventKind::Step(step) = opened.kind else {
         panic!("{opened:?}");
@@ -74,11 +75,6 @@ async fn old_output_moves_while_an_agent_works_and_threads_are_small_once_it_res
 
     bench.runs("cargo test").await;
     bench.finish().await;
-    assert_eq!(worker.keep_some_output_apart().await.unwrap(), Did::Nothing);
-    let size = std::fs::metadata(bench.dir.join("threads.db")).unwrap();
-    assert!(size.len() * 5 < full, "{} of {full}", size.len());
-    assert!(turns.hold_turns(), "it let them go again");
-    turns.let_turns();
     bench.tell(thread, "two").await;
     bench.started().await;
 }
