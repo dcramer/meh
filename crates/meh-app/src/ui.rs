@@ -13,7 +13,7 @@ use gpui_kit::{
     *,
 };
 pub use meh_client::words::sentence;
-use meh_client::{look::Colours, pull_request::Drawn};
+use meh_client::{harness::agent_icon, look::Colours, pull_request::Drawn};
 use meh_proto::{profile::Harness, thread::State};
 use std::{
     cell::{Cell, RefCell},
@@ -224,9 +224,7 @@ const TAG_SIDES: f32 = 7.;
 pub const AGENT: Pixels = px(15.);
 
 pub fn agent(harness: Harness, look: &Look) -> Svg {
-    icon(&logos::agent(harness))
-        .size(AGENT)
-        .text_color(look.code)
+    icon(&agent_icon(harness)).size(AGENT).text_color(look.code)
 }
 
 pub fn meter(left: f64, width: f32, old: bool, look: &Look) -> Div {

@@ -1,0 +1,131 @@
+import SwiftUI
+
+struct Composer: View {
+    enum Way: String {
+        case talking
+        case typing
+    }
+
+    struct Stop {
+        let hasQueue: Bool
+        let isOff: Bool
+        let act: () -> Void
+    }
+
+    static let way = "composes"
+
+    let draft: String
+    let prompt: String
+    var most: Int?
+    let skills: SkillPicker
+    let canSend: Bool
+    var stop: Stop?
+    let send: () -> Void
+    @AppStorage(Self.way) private var way = Way.talking
+    @State private var isOverX = false
+    @State private var asksForSpeech = false
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.column) private var column
+    @Environment(\.bottomLine) private var bottomLine
+    @Environment(\.look) private var look
+
+    private var speech: Speech { gateway.speech }
+    private var words: String { gateway.drafts[draft, default: ""] }
+    private var isTalking: Bool { speech.talks(in: draft) }
+    private var isTyping: Bool { way == .typing }
+    private var isOff: Bool { !canSend || !gateway.canSend(draft) }
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            if !isTyping, !words.isBlank {
+                YourWords(words: words, most: most, correct: correct).padding(.bottom, 14)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                AttachedRow(draft: draft)
+                HStack(alignment: .bottom, spacing: 8) {
+                    left
+                    if isTyping {
+                        TypeBox(draft: draft, prompt: prompt, most: most, skills: skills) { sendOrStop }
+                            .transition(.opacity)
+                    } else {
+                        TalkButton(
+                            draft: draft, isOff: isOff, canSend: canSend, isOverX: $isOverX,
+                            asksForSpeech: $asksForSpeech, send: send
+                        )
+                        .transition(.opacity)
+                        if !isTalking { right }
+                    }
+                }
+                .coordinateSpace(.named(TalkButton.row))
+            }
+            .accessibilityElement(children: .contain)
+            .named("Message box")
+            .belowSkills(skills)
+        }
+        .padding(.horizontal, column.besideGround)
+        .padding(.top, 6)
+        .padding(.bottom, bottomLine ?? column.besideGround)
+        .follows(way)
+        .follows(isTalking)
+        .offersSpeech($asksForSpeech)
+        .onChange(of: draft) { left, _ in speech.leave(left) }
+        .onChange(of: speech.cursor) { putCursor() }
+        .onDisappear { speech.leave(draft) }
+    }
+
+    @ViewBuilder
+    private var left: some View {
+        if isTyping {
+            RoundButton(icon: "mic", name: "Talk", action: talk)
+        } else if isTalking {
+            RoundButton(icon: "x", name: "Throw away", isMain: isOverX, action: speech.throwAway)
+        } else {
+            RoundButton(icon: "keyboard", name: "Type", action: type)
+        }
+    }
+
+    @ViewBuilder
+    private var right: some View {
+        if !gateway.isEmpty(draft) {
+            SendButton(isOff: isOff, action: sendAll)
+        } else if let stop {
+            StopButton(hasQueue: stop.hasQueue, isOff: stop.isOff, action: stop.act)
+        }
+    }
+
+    @ViewBuilder
+    private var sendOrStop: some View {
+        if let stop, gateway.isEmpty(draft) {
+            StopButton(size: Size.row, isMain: true, hasQueue: stop.hasQueue, isOff: stop.isOff, action: stop.act)
+        } else {
+            SendButton(size: Size.row, isOff: isOff, action: sendAll)
+        }
+    }
+
+    private func sendAll() { speech.send(draft, send) }
+
+    private func type() {
+        way = .typing
+        skills.focus()
+    }
+
+    private func correct() {
+        speech.keep(draft)
+        type()
+    }
+
+    private func talk() {
+        Keyboard.dismiss()
+        way = .talking
+        if speech.model == .here { speech.tap(in: draft) } else { asksForSpeech = true }
+    }
+
+    private func putCursor() {
+        guard let cursor = speech.cursor, cursor.draft == draft else { return }
+        skills.putCursor(at: cursor.at, in: words)
+    }
+}
+
+extension String {
+    var isBlank: Bool { allSatisfy(\.isWhitespace) }
+}

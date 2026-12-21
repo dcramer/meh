@@ -136,5 +136,8 @@ final class ComposerTests: XCTestCase {
         phone.openThread("Explain what calc does")
         XCTAssertEqual(phone.named("Message").value as? String, "Half a thought", "the draft survives a kill")
         phone.shoot("draft-after-kill")
+        phone.named("Message").tap()
+        phone.named("Message").typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Half a thought".count))
+        sleep(1)
     }
 }

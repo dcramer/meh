@@ -166,7 +166,7 @@ the same screen size.
 ## Shapes
 
 The bigger the thing, the rounder: a button 6, a card 8, a popup 10, a page in a conversation 12. The mobile apps are rounder:
-10, 14, 20, and 26 for the message box, and their round buttons are circles.
+10, 14, 20, and 26 for a page beside another. What's at the bottom is a circle or a pill.
 
 A small action everyone knows is an icon, with its name in a tooltip: open, copy, save, zoom, close. Anything else says what it
 does in words.

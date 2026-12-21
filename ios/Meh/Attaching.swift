@@ -147,7 +147,6 @@ struct AttachedRow: View {
                 HStack(spacing: 6) {
                     ForEach(all) { card($0) }
                 }
-                .padding([.horizontal, .top], Rounded.frame - Rounded.card)
             }
             .scrollIndicators(.hidden)
         }

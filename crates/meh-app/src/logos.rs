@@ -1,8 +1,8 @@
 use crate::hub::Hub;
 use gpui_kit::{AssetSource, Result, SharedString, assets::AllAssets};
-use meh_client::system::{System, device_icon};
+use meh_client::system::{System, device_icon, place_icon};
 use meh_link::shared::Where;
-use meh_proto::{id::DeviceId, profile::Harness};
+use meh_proto::id::DeviceId;
 use std::borrow::Cow;
 
 macro_rules! logos {
@@ -46,16 +46,8 @@ impl AssetSource for Assets {
     }
 }
 
-pub fn agent(harness: Harness) -> String {
-    format!("agent-{}", harness.slug())
-}
-
 pub fn place(hub: &Hub, on: &Where) -> &'static str {
-    match on {
-        Where::Anywhere => "globe",
-        Where::Tag { .. } => "tag",
-        Where::Computer { id } => device(hub, *id),
-    }
+    place_icon(on, |id| device(hub, id))
 }
 
 pub fn device(hub: &Hub, id: DeviceId) -> &'static str {
@@ -69,11 +61,13 @@ pub fn device(hub: &Hub, id: DeviceId) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_client::harness::agent_icon;
+    use meh_proto::profile::Harness;
     use std::prelude::v1::test;
 
     #[test]
     fn every_agent_and_system_has_a_logo() {
-        let agents = Harness::ALL.map(agent);
+        let agents = Harness::ALL.map(agent_icon);
         let systems = System::ALL.map(|system| system.icon().to_owned());
         for name in agents.into_iter().chain(systems) {
             let path = format!("icons/{name}.svg");

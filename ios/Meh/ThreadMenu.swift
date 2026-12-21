@@ -4,6 +4,7 @@ struct ThreadMenu: View {
     let thread: String
     @Environment(Gateway.self) private var gateway
     @Environment(Acts.self) private var acts
+    @Environment(Choosing.self) private var choosing
 
     var body: some View {
         if let info = gateway.threads[thread] {
@@ -15,6 +16,15 @@ struct ThreadMenu: View {
                 .named(info.pinned ? "Unpin" : "Pin")
             Button("Rename") { acts.askToRename(thread) }
                 .named("Rename")
+            if let model = gateway.models[thread] {
+                Button {
+                    choosing.openModel(of: thread)
+                } label: {
+                    Text(model.name)
+                    Text(model.says)
+                }
+                .named(model.name)
+            }
             Divider()
             if info.archived {
                 Button("Restore") { acts.restore(thread) }

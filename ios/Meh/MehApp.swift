@@ -67,6 +67,7 @@ struct Root: View {
     @AppStorage("theme") private var chosen = Theme.system
     @State private var host: PageHost?
     @State private var acts: Acts?
+    @State private var choosing = Choosing()
     @State private var trail = Trail(isAtThreads: Shot.asked?.screen.sidebarOut ?? true)
     @State private var placed = false
 
@@ -85,6 +86,7 @@ struct Root: View {
                     LockOffer()
                 } else if let host, let acts, placed, gateway.lock.hasOpened {
                     Shell(host: host, acts: acts, listHidden: !(shot?.screen.sidebarOut ?? true), trail: $trail)
+                        .overlay { ChoiceMenu(choosing: choosing, acts: acts) }
                 } else {
                     look.ink.ignoresSafeArea()
                 }
@@ -93,6 +95,7 @@ struct Root: View {
         .environment(\.scenePhase, gateway.lock.isUp ? .inactive : phase)
         .background { LockCover(lock: gateway.lock, look: look) }
         .environment(\.look, look)
+        .environment(choosing)
         .tint(look.text)
         .preferredColorScheme(theme == .system ? shot?.scheme : look.isDark ? .dark : .light)
         .onChange(of: look) { tellLook(look) }

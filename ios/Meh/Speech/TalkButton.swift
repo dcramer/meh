@@ -1,8 +1,15 @@
 import SwiftUI
 
 struct TalkButton: View {
+    static let row = "bottom row"
+    private static let slack: CGFloat = 12
+
     let draft: String
-    let skills: SkillPicker
+    let isOff: Bool
+    let canSend: Bool
+    @Binding var isOverX: Bool
+    @Binding var asksForSpeech: Bool
+    let send: () -> Void
     @GestureState private var isTouched = false
     @State private var pressed: Date?
     @Environment(Gateway.self) private var gateway
@@ -12,119 +19,128 @@ struct TalkButton: View {
     private var talk: Speech.Talk? { speech.talk.flatMap { $0.draft == draft ? $0 : nil } }
 
     var body: some View {
-        HStack(spacing: 0) {
-            if let talk, !talk.isOver {
-                IconButton(icon: "x", name: "Throw away", action: speech.throwAway)
+        ZStack(alignment: .trailing) {
+            Capsule()
+                .fill(talk == nil ? look.raise2 : look.raise)
+                .overlay { inside.allowsHitTesting(false) }
+                .contentShape(Capsule())
+                .opacity(pressed != nil && talk == nil ? 0.7 : 1)
+                .gesture(hold)
+                .accessibilityElement()
+                .accessibilityLabel(name)
+                .accessibilityValue(speech.progress.map { "Downloading, \($0)%" } ?? "")
+                .accessibilityHint(talk == nil ? "Hold it to send when you let go" : "")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(.default, tap)
+                .named(name)
+            if talk != nil {
+                SendButton(size: Size.row, isOff: isOff) { speech.send(draft, send) }
+                    .padding(.trailing, (Size.talk - Size.row) / 2)
+                    .transition(.opacity)
             }
-            if speech.model == .here || talk != nil { button } else { GetSpeechButton() }
         }
-        .onChange(of: draft) { left, _ in speech.leave(left) }
-        .onChange(of: speech.cursor) { putCursor() }
-        .onDisappear { speech.leave(draft) }
-    }
-
-    private var button: some View {
-        ZStack {
-            if let talk {
-                if talk.isOver { Spinner() } else { Meter(levels: speech.levels) }
-            } else {
-                Icon(name: "mic").foregroundStyle(look.quiet)
-            }
-        }
-        .frame(width: Size.round, height: Size.round)
-        .background(talk == nil ? .clear : look.raise3, in: Circle())
-        .frame(width: Size.row, height: Size.row)
-        .contentShape(Rectangle())
-        .opacity(pressed != nil && talk == nil ? 0.7 : 1)
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .updating($isTouched) { _, isTouched, _ in isTouched = true }
-                .onChanged { touch in press(at: touch.time) }
-                .onEnded { touch in letGo(at: touch.time) }
-        )
+        .frame(height: Size.talk)
         .onChange(of: isTouched) {
-            if !isTouched { Task { letGo(at: .now) } }
+            if !isTouched { Task { loseTouch() } }
         }
-        .accessibilityElement()
-        .accessibilityLabel(name)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction {
-            speech.press(in: draft)
-            speech.letGo(after: 0)
-            skills.focus()
+        .onChange(of: draft) { loseTouch() }
+        .onDisappear { isOverX = false }
+    }
+
+    @ViewBuilder
+    private var inside: some View {
+        if let talk {
+            Group {
+                if talk.isOver { Spinner() } else { Meter(levels: speech.levels) }
+            }
+            .padding(.horizontal, Size.talk)
+        } else {
+            HStack(spacing: 9) {
+                Icon(name: "mic", size: 20).overlay { ring }
+                Text("Talk").font(.talk)
+            }
+            .foregroundStyle(look.text)
         }
-        .named(name)
     }
 
-    private func putCursor() {
-        guard let cursor = speech.cursor, cursor.draft == draft else { return }
-        skills.putCursor(at: cursor.at, in: gateway.drafts[draft, default: ""])
+    @ViewBuilder
+    private var ring: some View {
+        if let progress = speech.progress {
+            Circle()
+                .trim(from: 0, to: Double(progress) / 100)
+                .stroke(look.quiet, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .frame(width: 32, height: 32)
+                .follows(progress)
+        }
     }
 
-    private func press(at time: Date) {
-        guard pressed == nil else { return }
-        pressed = time
-        speech.press(in: draft)
-        skills.focus()
+    private var hold: some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.row))
+            .updating($isTouched) { _, isTouched, _ in isTouched = true }
+            .onChanged { touch in
+                if pressed == nil {
+                    pressed = touch.time
+                    speech.press(in: draft)
+                }
+                isOverX = isX(touch.location)
+            }
+            .onEnded { touch in letGo(at: touch) }
     }
 
-    private func letGo(at time: Date) {
+    private func isX(_ point: CGPoint) -> Bool {
+        talk != nil && CGRect(x: 0, y: 0, width: Size.talk, height: Size.talk)
+            .insetBy(dx: -Self.slack, dy: -Self.slack).contains(point)
+    }
+
+    private func letGo(at touch: DragGesture.Value) {
         guard let since = pressed else { return }
-        pressed = nil
-        speech.letGo(after: time.timeIntervalSince(since))
+        (pressed, isOverX) = (nil, false)
+        if isX(touch.location) {
+            speech.throwAway()
+        } else if speech.model != .here {
+            asksForSpeech = true
+        } else {
+            speech.letGo(after: touch.time.timeIntervalSince(since), canSend ? send : nil)
+        }
+    }
+
+    private func loseTouch() {
+        guard pressed != nil else { return }
+        (pressed, isOverX) = (nil, false)
+        speech.losesTouch()
+    }
+
+    private func tap() {
+        if speech.model == .here { speech.tap(in: draft) } else { asksForSpeech = true }
     }
 
     private var name: String {
-        guard let talk else { return "Hold to talk" }
+        guard let talk else { return "Talk" }
         return talk.isOver ? "Writing it down" : "Stop listening"
     }
 }
 
-private struct GetSpeechButton: View {
-    @State private var isAsking = false
+extension View {
+    func offersSpeech(_ isAsking: Binding<Bool>) -> some View { modifier(OffersSpeech(isAsking: isAsking)) }
+}
+
+private struct OffersSpeech: ViewModifier {
+    @Binding var isAsking: Bool
     @Environment(Gateway.self) private var gateway
-    @Environment(\.look) private var look
 
     private var speech: Speech { gateway.speech }
 
-    var body: some View {
-        Button {
-            isAsking = true
-        } label: {
-            mark.frame(width: Size.row, height: Size.row).contentShape(Rectangle())
-        }
-        .buttonStyle(Press())
-        .accessibilityLabel("Speech to text")
-        .accessibilityValue(progress.map { "Downloading, \($0)%" } ?? "")
-        .named("Set up speech to text")
-        .confirmationDialog(title, isPresented: $isAsking, titleVisibility: .visible) {
-            choices
-        } message: {
-            Text(about)
-        }
-        .onChange(of: speech.model) {
-            if speech.model == .here { isAsking = false }
-        }
-    }
-
-    private var mark: some View {
-        ZStack {
-            if let progress {
-                Circle().stroke(look.line, lineWidth: 2)
-                Circle()
-                    .trim(from: 0, to: Double(progress) / 100)
-                    .stroke(look.text, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .animation(Motion.usual, value: progress)
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(title, isPresented: $isAsking, titleVisibility: .visible) {
+                choices
+            } message: {
+                Text(about)
             }
-            Icon(name: "mic", size: progress == nil ? 16 : 11)
-                .foregroundStyle(speech.model == .waits ? look.faint : look.quiet)
-        }
-        .frame(width: 24, height: 24)
-    }
-
-    private var progress: Int? {
-        if case .getting(let percent) = speech.model { percent } else { nil }
+            .onChange(of: speech.model) {
+                if speech.model == .here { isAsking = false }
+            }
     }
 
     private var title: String {
@@ -172,12 +188,12 @@ private struct Meter: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 3) {
             ForEach(levels.indices, id: \.self) { nth in
-                Capsule().fill(look.text).frame(width: 2, height: 3 + 11 * levels[nth])
+                Capsule().fill(look.text).frame(width: 3, height: 4 + 22 * levels[nth])
             }
         }
-        .animation(Motion.quick, value: levels)
+        .follows(levels, Motion.quick)
     }
 }
 
@@ -187,7 +203,7 @@ private struct Spinner: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Icon(name: "loader-circle", size: 13)
+        Icon(name: "loader-circle", size: 20)
             .foregroundStyle(look.quiet)
             .rotationEffect(.degrees(isTurned ? 360 : 0))
             .animation(.linear(duration: 1.6).repeatForever(autoreverses: false), value: isTurned)
@@ -240,11 +256,11 @@ struct SpeechRow: View {
         case .off where speech.engine == .apple:
             "Runs on this \(Platform.device). iOS downloads the model."
         case .here where speech.engine == .apple:
-            "Hold the microphone to talk. The model is part of iOS."
+            "Talk instead of typing. The model is part of iOS."
         case .off, .failed: "Runs on this \(Platform.device). \(speech.size)."
         case .waits: "Waits for Wi-Fi."
         case .getting(let percent): "Downloading, \(percent)%"
-        case .here: "Hold the microphone to talk. \(speech.size)."
+        case .here: "Talk instead of typing. \(speech.size)."
         }
     }
 

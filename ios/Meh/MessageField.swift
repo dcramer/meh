@@ -3,6 +3,8 @@ import MehPhone
 import SwiftUI
 
 struct MessageField: View {
+    static let line = WritingView.face.lineHeight.rounded(.up)
+
     let draft: String
     let prompt: String
     let most: Int?
@@ -81,7 +83,7 @@ private final class WritingView: UITextView {
         let label: String
     }
 
-    private static let face = UIFont(name: "Geist-Regular", size: Size.body) ?? .systemFont(ofSize: Size.body)
+    fileprivate static let face = UIFont(name: "Geist-Regular", size: Size.body) ?? .systemFont(ofSize: Size.body)
     private static let tabularFace: UIFont = {
         let descriptor = face.fontDescriptor.addingAttributes([
             .featureSettings: [[
@@ -104,7 +106,7 @@ private final class WritingView: UITextView {
     private var groundInk = UIColor.systemBackground
     var attach: ([UIImage]) -> Void = { _ in }
     weak var skills: SkillPicker?
-    private var measured: (width: CGFloat, height: CGFloat)?
+    private var measured: [CGFloat: CGFloat] = [:]
 
     var prompt = "" {
         didSet { asking.text = prompt }
@@ -189,10 +191,15 @@ private final class WritingView: UITextView {
     }
 
     func wantedHeight(in width: CGFloat) -> CGFloat {
-        if let measured, measured.width == width { return measured.height }
+        if let height = measured[width] { return height }
         let height = sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        measured = (width, height)
+        measured[width] = height
         return height
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { skills?.isThere(self) }
     }
 
     override func layoutSubviews() {
@@ -222,7 +229,7 @@ private final class WritingView: UITextView {
     }
 
     func wordsChanged() {
-        measured = nil
+        measured = [:]
         asking.isHidden = !text.isEmpty
         styleLists()
         invalidateIntrinsicContentSize()

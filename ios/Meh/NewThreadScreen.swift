@@ -5,6 +5,7 @@ struct NewThreadScreen: View {
     let started: (String) -> Void
     @AppStorage(Self.lastProject) private var lastProject = ""
     @State private var project: String?
+    @State private var hasComposed = false
     @State private var starting = false
     @State private var trouble: String?
     @State private var skills = SkillPicker()
@@ -12,9 +13,24 @@ struct NewThreadScreen: View {
     @Environment(\.hasSideButtons) private var hasSideButtons
     @Environment(\.hasKeyboard) private var hasKeyboard
     @Environment(Gateway.self) private var gateway
+    @Environment(Acts.self) private var acts
+    @Environment(Choosing.self) private var choosing
     @Environment(\.look) private var look
 
     var body: some View {
+        ZStack {
+            page
+            if choosing.showsAll, let list = choosing.current(from: gateway), let all = list.all {
+                AllChoices(list: list.name, all: all, pick: { choosing.pick($0, gateway, acts) }, back: choosing.back)
+                    .transition(.move(edge: .bottom))
+            }
+        }
+        .follows(choosing.showsAll)
+        .onChange(of: choosing.picked) { trouble = nil }
+        .onDisappear(perform: choosing.close)
+    }
+
+    private var page: some View {
         VStack(spacing: 0) {
             title
             VStack(spacing: 0) {
@@ -37,8 +53,11 @@ struct NewThreadScreen: View {
         .frame(maxWidth: .infinity)
         .background(look.ink)
         .onChange(of: chosen?.id, initial: true) {
-            if let project = chosen?.id { gateway.tell(["ask": "compose", "project": project]) }
+            guard let its = chosen?.id, !hasComposed || gateway.start?.project != its else { return }
+            hasComposed = true
+            gateway.tell(["ask": "compose", "project": its])
         }
+        .onChange(of: gateway.start?.project) { if let its = gateway.start?.project { project = its } }
         .onAppear {
             if let words = Shot.asked?.typed { gateway.type(words, in: Gateway.newThread) }
         }
@@ -63,19 +82,20 @@ struct NewThreadScreen: View {
     @ViewBuilder
     private var place: some View {
         if !gateway.projects.isEmpty {
-            PlaceMenu(project: chosen, choices: choices) {
-                trouble = nil
-                project = $0
-            } pickDevice: {
-                pick(["ask": "run_on", "device": $0 ?? NSNull()])
-            }
+            StartingAt(name: chosen?.name ?? "Choose a project", title: choices?.title, hasChoices: hasChoices)
         }
+    }
+
+    private var hasChoices: Bool { choices?.lists.isEmpty == false }
+
+    private var showsGreeting: Bool {
+        !hasKeyboard && text.isBlank && !gateway.speech.talks(in: Gateway.newThread) && !choosing.isOpen
     }
 
     private var greeting: some View {
         ZStack {
             Color.clear
-            if !hasKeyboard {
+            if showsGreeting {
                 ViewThatFits(in: .vertical) {
                     VStack(spacing: 14) {
                         Icon(name: "meh-face", size: 46).foregroundStyle(look.quiet)
@@ -92,6 +112,7 @@ struct NewThreadScreen: View {
                 }
             }
         }
+        .follows(showsGreeting)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         .onTapGesture { Keyboard.dismiss() }
@@ -116,20 +137,12 @@ struct NewThreadScreen: View {
     }
 
     private var composer: some View {
-        MessageBox(
-            draft: Gateway.newThread, prompt: "What should we work on?", skills: skills, models: choices?.models,
-            choose: { pick(["ask": "use_model", "profile": $0, "choice": $1.said]) }
+        Composer(
+            draft: Gateway.newThread, prompt: "What should we work on?", skills: skills,
+            canSend: chosen != nil && !starting
         ) {
-            SendButton(isOff: chosen == nil || !gateway.canSend(Gateway.newThread) || starting) {
-                guard let project = chosen?.id else { return }
-                gateway.speech.send(Gateway.newThread) { start(in: project) }
-            }
+            if let project = chosen?.id { start(in: project) }
         }
-    }
-
-    private func pick(_ ask: [String: Any]) {
-        trouble = nil
-        gateway.tell(ask)
     }
 
     private var choices: StartChoices? {
@@ -163,6 +176,61 @@ struct NewThreadScreen: View {
                 trouble = error.localizedDescription
             }
             starting = false
+        }
+    }
+}
+
+private struct StartingAt: View {
+    private static let top: CGFloat = 26
+    private static let under: CGFloat = 19
+
+    let name: String
+    let title: StartTitle?
+    let hasChoices: Bool
+    @Environment(Choosing.self) private var choosing
+    @Environment(\.hasSideButtons) private var hasSideButtons
+    @Environment(\.look) private var look
+
+    private var under: [StartUnder] { title?.under ?? [] }
+
+    var body: some View {
+        Button(action: choosing.open) {
+            VStack(alignment: .leading, spacing: hasSideButtons ? 0 : 1) {
+                if hasSideButtons {
+                    heading.onTopLine(height: under.isEmpty ? Size.row : Self.top)
+                } else {
+                    heading
+                }
+                if !under.isEmpty {
+                    HStack(spacing: 12) {
+                        ForEach(under, id: \.name) { one in
+                            HStack(spacing: 6) {
+                                ChoiceMarkView(mark: one.mark, size: 14)
+                                Text(one.name)
+                            }
+                        }
+                    }
+                    .font(.besideTitle)
+                    .foregroundStyle(look.quiet)
+                    .frame(height: hasSideButtons ? Self.under : nil)
+                }
+            }
+            .lineLimit(1)
+            .frame(minHeight: hasSideButtons ? nil : Size.bar)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(Press())
+        .disabled(!hasChoices)
+        .accessibilityLabel(title?.said ?? name)
+        .accessibilityAddTraits(.isHeader)
+        .named("Project")
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { choosing.title = $0 }
+    }
+
+    private var heading: some View {
+        HStack(spacing: 7) {
+            Text(title?.name ?? name).font(.barTitle).foregroundStyle(look.text)
+            if hasChoices { Icon(name: "chevron-down", size: 13).foregroundStyle(look.quiet) }
         }
     }
 }

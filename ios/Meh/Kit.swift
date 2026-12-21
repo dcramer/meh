@@ -30,12 +30,26 @@ extension View {
         accessibilityIdentifier(name)
     }
 
+    func follows<Value: Equatable>(_ value: Value, _ animation: Animation? = Motion.usual) -> some View {
+        modifier(Follows(value: value, animation: animation))
+    }
+
     func nativeStackRoot(depth: Int) -> some View {
         modifier(NativeStackRoot(depth: depth))
     }
 
     func nativePushDestination() -> some View {
         toolbar(.hidden, for: .navigationBar)
+    }
+}
+
+private struct Follows<Value: Equatable>: ViewModifier {
+    let value: Value
+    let animation: Animation?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.animation(reduceMotion ? nil : animation, value: value)
     }
 }
 
@@ -251,44 +265,63 @@ struct FailedLine: View {
     }
 }
 
-struct SendButton: View {
-    let isOff: Bool
-    let action: () -> Void
+struct RoundStyle: ButtonStyle {
+    var size = Size.talk
+    var isMain = false
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.look) private var look
 
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(!isEnabled ? look.faint : isMain ? look.ink : look.text)
+            .frame(width: size, height: size)
+            .background(!isMain ? look.raise : isEnabled ? look.text : look.raise3, in: Circle())
+            .contentShape(Circle())
+            .opacity(configuration.isPressed ? 0.7 : 1)
+            .animation(Motion.quick, value: configuration.isPressed)
+    }
+}
+
+struct RoundButton: View {
+    let icon: String
+    let name: String
+    var isMain = false
+    let action: () -> Void
+
     var body: some View {
-        Button(action: action) {
-            Icon(name: "arrow-up")
-                .foregroundStyle(isOff ? look.faint : look.ink)
-                .frame(width: Size.round, height: Size.round)
-                .background(isOff ? look.raise3 : look.text, in: Circle())
-                .frame(width: Size.row, height: Size.row)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(Press())
-        .disabled(isOff)
-        .accessibilityLabel("Send")
-        .named("Send")
+        Button(action: action) { Icon(name: icon, size: 21) }
+            .buttonStyle(RoundStyle(isMain: isMain))
+            .accessibilityLabel(name)
+            .named(name)
+    }
+}
+
+struct SendButton: View {
+    var size = Size.talk
+    let isOff: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Icon(name: "arrow-up", size: 20) }
+            .buttonStyle(RoundStyle(size: size, isMain: true))
+            .disabled(isOff)
+            .accessibilityLabel("Send")
+            .named("Send")
     }
 }
 
 struct StopButton: View {
+    var size = Size.talk
+    var isMain = false
     let hasQueue: Bool
     let isOff: Bool
     let action: () -> Void
-    @Environment(\.look) private var look
 
     var body: some View {
         Button(action: action) {
-            RoundedRectangle(cornerRadius: 2)
-                .fill(isOff ? look.faint : look.ink)
-                .frame(width: 11, height: 11)
-                .frame(width: Size.round, height: Size.round)
-                .background(isOff ? look.raise3 : look.text, in: Circle())
-                .frame(width: Size.row, height: Size.row)
-                .contentShape(Rectangle())
+            RoundedRectangle(cornerRadius: 2).frame(width: 13, height: 13)
         }
-        .buttonStyle(Press())
+        .buttonStyle(RoundStyle(size: size, isMain: isMain))
         .disabled(isOff)
         .accessibilityLabel(hasQueue ? "Stop and send what's waiting" : "Stop")
         .named("Stop")
@@ -382,21 +415,6 @@ struct Switch: View {
             .background(isOn ? look.text : look.raise3, in: Capsule())
             .animation(Motion.usual, value: isOn)
             .accessibilityHidden(true)
-    }
-}
-
-struct Pick: View {
-    let name: String
-    let about: String
-    let isOn: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Toggle(isOn: Binding(get: { isOn }, set: { _ in action() })) {
-            Text(name)
-            if !about.isEmpty { Text(about) }
-        }
-        .named(name)
     }
 }
 

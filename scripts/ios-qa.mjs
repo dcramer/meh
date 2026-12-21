@@ -32,7 +32,7 @@ function launch({ paired, look = 'dark' }) {
   try { simctl('terminate', udid, bundle); } catch {}
   try { simctl('spawn', udid, 'defaults', 'delete', bundle, 'theme'); } catch {}
   const home = join(homes, String(launches));
-  const args = ['-MehDrive', folder, '-MehHome', home];
+  const args = ['-MehDrive', folder, '-MehHome', home, '-composes', 'typing'];
   if (paired) args.push('-MehPair', invitation);
   simctl('launch', udid, bundle, ...args);
 }

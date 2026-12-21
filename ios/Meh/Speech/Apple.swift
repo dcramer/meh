@@ -64,7 +64,12 @@ struct AppleModel: Sendable {
     }
 }
 
-final class AppleTalk: Sendable {
+protocol Following: Sendable {
+    func end()
+    func throwAway()
+}
+
+final class AppleTalk: Following {
     private let transcriber: SpeechTranscriber
     private let analyzer: SpeechAnalyzer
     private let inputs: AsyncStream<AnalyzerInput>

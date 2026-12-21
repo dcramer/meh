@@ -12,6 +12,7 @@ struct ThreadScreen: View {
     @State private var skills = SkillPicker()
     @Environment(Gateway.self) private var gateway
     @Environment(Acts.self) private var acts
+    @Environment(Choosing.self) private var choosing
     @Environment(\.column) private var column
     @Environment(\.look) private var look
     @Environment(\.hasSideButtons) private var hasSideButtons
@@ -47,12 +48,13 @@ struct ThreadScreen: View {
             .offersSkills(skills, in: thread)
         }
         .background(look.ink)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { choosing.pane = $0 }
+        .onDisappear { choosing.pane = nil }
         .onAppear { host.setGround(look) }
         .task(id: thread) {
             await sayForShot()
             await openForShot()
         }
-        .onChange(of: isJoined, initial: true) { gateway.tell(["ask": "join", "on": isJoined]) }
         .onChange(of: look) { host.setGround(look) }
         .onChange(of: gateway.dragged) { Keyboard.dismiss() }
         .onChange(of: thread) { stopping = false }
@@ -66,12 +68,6 @@ struct ThreadScreen: View {
             let title = gateway.threads[next]?.title
         else { return nil }
         return (next, title)
-    }
-
-    private var isJoined: Bool {
-        let isAsking = info?.question == true || gateway.hasQueue
-        return isAsking && gateway.pageWaiting[thread] == "no" && gateway.trouble == nil && next == nil
-            && gateway.speech.trouble == nil
     }
 
     private var away: String? {
@@ -139,16 +135,11 @@ struct ThreadScreen: View {
     }
 
     private var composer: some View {
-        MessageBox(
-            draft: thread, prompt: placeholder, most: 6, skills: skills, models: gateway.models[thread],
-            isJoined: isJoined, choose: { acts.choose($1, in: thread) }
-        ) {
-            if info?.stoppable == true && !gateway.canSend(thread) && !sending {
-                StopButton(hasQueue: gateway.hasQueue, isOff: justSent || stopping) { stop() }
-            } else {
-                SendButton(isOff: !gateway.canSend(thread) || sending) { gateway.speech.send(thread, send) }
-            }
-        }
+        Composer(
+            draft: thread, prompt: placeholder, most: 6, skills: skills, canSend: !sending,
+            stop: info?.stoppable == true && !sending
+                ? .init(hasQueue: gateway.hasQueue, isOff: justSent || stopping, act: stop) : nil,
+            send: send)
     }
 
     private func openForShot() async {

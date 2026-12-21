@@ -35,7 +35,10 @@ final class Speech {
         var sends: (() -> Void)?
     }
 
-    var model: Model { engine == .apple ? apples : ours }
+    var model: Model { PretendTalk.says != nil ? .here : engine == .apple ? apples : ours }
+    var progress: Int? {
+        if case .getting(let percent) = model { percent } else { nil }
+    }
     var engine: Engine { apple == nil ? .nemotron : picked }
     var canPick: Bool { apple != nil }
     private var apple: AppleModel?
@@ -53,13 +56,13 @@ final class Speech {
     @ObservationIgnored private weak var gateway: Gateway?
     @ObservationIgnored private var phone: OpaquePointer?
     @ObservationIgnored private var microphone: Microphone?
-    @ObservationIgnored private var appleTalk: AppleTalk?
+    @ObservationIgnored private var following: (any Following)?
     @ObservationIgnored private var getsApple: Task<Void, Never>?
     @ObservationIgnored private var isHeld = false
     @ObservationIgnored private var talks = 0
     @ObservationIgnored private let network = NWPathMonitor()
 
-    static let silence: [Double] = [0, 0, 0, 0]
+    static let silence = [Double](repeating: 0, count: 23)
     private static let aTap: TimeInterval = 0.7
     private static let longest = Duration.seconds(5 * 60)
     private static let lastWord = Duration.milliseconds(200)
@@ -168,10 +171,10 @@ final class Speech {
 
     func back() {
         end()
-        if let microphone, let appleTalk {
+        if let microphone, let following {
             Task {
                 await microphone.stopped()
-                appleTalk.end()
+                following.end()
             }
         } else {
             microphone?.stop()
@@ -185,7 +188,7 @@ final class Speech {
         if talk != nil { return stop() }
         guard model == .here else { return }
         trouble = nil
-        guard Microphone.pretended == nil else { return listen(in: draft, isHeld: true) }
+        guard Microphone.pretended == nil, PretendTalk.says == nil else { return listen(in: draft, isHeld: true) }
         switch AVAudioApplication.shared.recordPermission {
         case .granted: listen(in: draft, isHeld: true)
         case .undetermined:
@@ -196,10 +199,20 @@ final class Speech {
         }
     }
 
-    func letGo(after held: TimeInterval) {
-        guard isHeld else { return }
+    func letGo(after held: TimeInterval, _ sends: (() -> Void)?) {
+        guard isHeld, let draft = talk?.draft else { return }
         isHeld = false
-        if held >= Self.aTap { stop() }
+        guard held >= Self.aTap else { return }
+        if let sends { send(draft, sends) } else { stop() }
+    }
+
+    func tap(in draft: String) {
+        press(in: draft)
+        isHeld = false
+    }
+
+    func losesTouch() {
+        if isHeld { stop() }
     }
 
     func stop() {
@@ -209,7 +222,7 @@ final class Speech {
             guard talk?.number == number else { return }
             await microphone?.stopped()
             guard talk?.number == number else { return }
-            if let appleTalk { appleTalk.end() } else { does(["does": "stop"]) }
+            if let following { following.end() } else { does(["does": "stop"]) }
         }
     }
 
@@ -220,6 +233,12 @@ final class Speech {
     func send(_ draft: String, _ sends: @escaping () -> Void) {
         guard talks(in: draft) else { return sends() }
         talk?.sends = sends
+        stop()
+    }
+
+    func keep(_ draft: String) {
+        guard talks(in: draft) else { return }
+        talk?.sends = nil
         stop()
     }
 
@@ -249,11 +268,7 @@ final class Speech {
         } else if let text = said["text"] as? String {
             if !text.isEmpty || talk.written != nil { write(text) }
             finish()
-            if let sends = talk.sends, gateway?.isEmpty(talk.draft) == false {
-                sends()
-            } else if text.isEmpty {
-                trouble = "meh didn't hear any words."
-            }
+            if text.isEmpty { trouble = "meh didn't hear any words." } else { talk.sends?() }
         } else if let why = said["failed"] as? String {
             trouble = why
             finish()
@@ -271,6 +286,10 @@ final class Speech {
         talk = Talk(number: number, draft: draft, selected: selected)
         cursor = Spot(draft: draft, at: selected?.upperBound ?? typed.utf8.count)
         UIApplication.shared.isIdleTimerDisabled = true
+        if let words = PretendTalk.says {
+            following = PretendTalk(words) { said in self.hear(said.merging(["talk": number]) { $1 }) }
+            return
+        }
         let hears: Microphone.Hears
         if engine == .apple, let apple {
             let appleTalk = listen(with: apple, number)
@@ -294,7 +313,7 @@ final class Speech {
             Task { @MainActor in self.hear(said.merging(["talk": number]) { $1 }) }
         }
         let talk = AppleTalk(apple) { level in tell(["level": level]) }
-        appleTalk = talk
+        following = talk
         Task {
             do {
                 let text = try await talk.follow { soFar in tell(["so_far": soFar]) }
@@ -327,12 +346,12 @@ final class Speech {
         end()
         microphone?.stop()
         talk = nil
-        appleTalk = nil
+        following = nil
     }
 
     private func giveUp() {
         guard talk != nil else { return }
-        appleTalk?.throwAway()
+        following?.throwAway()
         finish()
         does(["does": "cancel"])
     }

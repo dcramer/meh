@@ -2,6 +2,7 @@ use crate::{
     drafts::{self, Drafts},
     load,
     lock::{self, Choice, Lock, Moment},
+    menu::Pick,
     models::Models,
     naming::name_to_pair_with,
     panel, profiles,
@@ -166,9 +167,6 @@ enum Ask {
         thread: ThreadId,
     },
     Close,
-    Join {
-        on: bool,
-    },
     PageSaid {
         said: Value,
     },
@@ -185,13 +183,12 @@ enum Ask {
     Compose {
         project: ProjectId,
     },
-    RunOn {
-        #[serde(default)]
-        device: Option<DeviceId>,
+    Pick {
+        pick: Pick,
     },
-    UseModel {
-        profile: ProfileId,
-        choice: ModelChoice,
+    FindChoices {
+        list: String,
+        typed: String,
     },
     Start {
         project: ProjectId,
@@ -383,9 +380,9 @@ impl Ask {
             | Self::Open { .. }
             | Self::OpenLink { .. }
             | Self::Close
-            | Self::Join { .. }
             | Self::Panel { .. }
             | Self::Compose { .. }
+            | Self::FindChoices { .. }
             | Self::Jump { .. }
             | Self::Skills { .. }
             | Self::ReviewSkill { .. }
@@ -409,8 +406,7 @@ impl Ask {
             | Self::Answer { .. }
             | Self::Tell { .. }
             | Self::BeforeArchiving { .. }
-            | Self::RunOn { .. }
-            | Self::UseModel { .. }
+            | Self::Pick { .. }
             | Self::SeeNotifications
             | Self::ReadNotifications { .. }
             | Self::ClearNotifications { .. }
@@ -574,16 +570,14 @@ impl Phone {
     }
 }
 
+const ABOVE_THE_COMPOSER: f32 = 8.;
+
 struct ToApp(Ear);
 
 impl View for ToApp {
     fn run(&self, script: &str) {
         (self.0)(json!({"heard": "page", "js": script}).to_string());
     }
-}
-
-fn room_above(is_joined: bool) -> f32 {
-    if is_joined { 0. } else { 8. }
 }
 
 fn page(ear: Ear, copies: Copies) -> (Conversation<ToApp>, UnboundedReceiver<Came>) {
@@ -600,7 +594,7 @@ fn page(ear: Ear, copies: Copies) -> (Conversation<ToApp>, UnboundedReceiver<Cam
         traces: false,
     };
     let (mut page, came) = Conversation::new(ToApp(ear), own, copies);
-    page.set_inset(room_above(false), false);
+    page.set_inset(ABOVE_THE_COMPOSER, false);
     (page, came)
 }
 
@@ -1723,10 +1717,6 @@ impl Actor {
                 self.page.copy_message();
                 self.reply(id, Ok(Value::Null));
             }
-            Ask::Join { on } => {
-                self.page.set_inset(room_above(on), on);
-                self.reply(id, Ok(Value::Null));
-            }
             Ask::Say {
                 thread,
                 text,
@@ -1755,15 +1745,14 @@ impl Actor {
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
-            Ask::RunOn { device } => {
-                self.starting.run_on(device);
+            Ask::Pick { pick } => {
+                self.starting.pick(&self.board.index, pick);
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
-            Ask::UseModel { profile, choice } => {
-                self.starting.use_model(profile, choice);
-                self.dirty = true;
-                self.reply(id, Ok(Value::Null));
+            Ask::FindChoices { list, typed } => {
+                let found = self.starting.find(&self.board.index, &list, &typed);
+                self.reply(id, Ok(json!(found)));
             }
             Ask::Answer {
                 thread,
@@ -3065,9 +3054,10 @@ mod tests {
         });
         set_online(&mut bench, false);
         bench.ask(json!({"ask": "compose", "project": project}));
-        bench.ask(json!({"ask": "run_on"}));
+        bench.ask(json!({"ask": "pick", "pick": {"kind": "device"}}));
         let early = json!({"model": "early"});
-        bench.ask(json!({"ask": "use_model", "profile": of, "choice": early}));
+        let pick = json!({"kind": "model", "profile": of, "choice": early});
+        bench.ask(json!({"ask": "pick", "pick": pick}));
         bench.ask(json!({"ask": "draft", "key": "new", "text": "Fix it"}));
         bench.heard();
         let start = json!({"ask": "start", "project": project, "text": "Fix it"});
@@ -3094,7 +3084,8 @@ mod tests {
         bench.flush();
         let heard = bench.heard();
         let start = heard.iter().find(|said| said["heard"] == "start");
-        assert_eq!(start.expect("choices")["models"]["name"], "Early");
+        let title = &start.expect("choices")["title"];
+        assert_eq!(title["said"], "api, Anywhere, Early");
     }
 
     #[test]

@@ -157,6 +157,10 @@ const ANTIGRAVITY: About = About {
     limits_elsewhere: "Antigravity on other devices uses the same limits, and shows up here after this profile's next reply.",
 };
 
+pub fn agent_icon(harness: Harness) -> String {
+    format!("agent-{}", harness.slug())
+}
+
 pub fn about(of: Harness) -> &'static About {
     match of {
         Harness::ClaudeCode => &CLAUDE_CODE,

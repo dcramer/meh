@@ -167,6 +167,8 @@ final class LayoutTests: XCTestCase {
             phone.shown(message, "the new thread at \(angle)")
             XCTAssertEqual(message.value as? String, "Something new", "what you typed in a new thread, at \(angle)")
         }
+        message.tap()
+        message.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Something new".count))
         phone.tap("Threads")
         phone.shown(jump, "the list, one step back from a new thread")
         phone.openThread("Explain what calc does")
@@ -252,6 +254,7 @@ final class LayoutTests: XCTestCase {
         phone.shown(keyboard, "the keyboard, in a thread")
         isBesideTheButtons(phone, ["Threads", "Changes and files", "More"], "a thread, while typing")
         phone.tap("Threads")
+        phone.gone(keyboard, "the keyboard, in the list")
         phone.tap("New thread")
         phone.shown(phone.named("Greeting"), "the greeting")
         XCTAssertFalse(phone.named("New thread").exists, "a button to the page you're on")

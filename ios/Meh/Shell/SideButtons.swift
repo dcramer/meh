@@ -15,6 +15,7 @@ struct SideButtons: View {
     let isLooking: Bool
     let act: (Act) -> Void
     @Environment(Gateway.self) private var gateway
+    @Environment(Choosing.self) private var choosing
     @Environment(\.look) private var look
 
     private var isList: Bool { side.shown == [.threads] }
@@ -59,6 +60,12 @@ struct SideButtons: View {
             }
         }
         .frame(width: Self.slot, height: height)
+        .opacity(choosing.showsAll ? 0 : 1)
+        .allowsHitTesting(!choosing.showsAll)
+        .accessibilityHidden(choosing.showsAll)
+        .follows(choosing.showsAll)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { choosing.sideButtons = $0 }
+        .onDisappear { choosing.sideButtons = nil }
     }
 
     @ViewBuilder

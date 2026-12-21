@@ -5,13 +5,16 @@ final class ThreadTests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.hinge?.angle = 0
     }
 
     func testAThreadRunsOnTheDeviceYouPick() {
         let phone = Phone(paired: true)
         phone.startThread(in: "calc")
         phone.tap("Project")
-        phone.see(phone.choice("studio"), "the second device")
+        phone.shoot("menu")
+        phone.choice("Device").tap()
+        phone.choice("studio")
         phone.shoot("devices")
         phone.pick("studio")
         phone.see(phone.named("Notice"), "that it clones calc there first")
@@ -25,35 +28,83 @@ final class ThreadTests: XCTestCase {
     func testAModelIsPickedForANewThreadAndForOneThatRuns() {
         let phone = Phone(paired: true)
         phone.tap("New thread")
-        phone.tap("Model")
-        phone.see(phone.named("More models"), "that there are more")
+        phone.tap("Project")
+        phone.choice("Model").tap()
+        phone.choice("More models")
         phone.shoot("models")
         phone.pick("Sonnet 5.5")
-        phone.tap("Model")
-        phone.pick("Effort")
-        phone.shoot("efforts")
-        phone.pick("Extra high")
+        phone.tap("Project")
+        phone.pick("Extra high", in: "Model", "Effort")
+        let picked = NSPredicate(format: "identifier == 'Project' AND label CONTAINS 'Sonnet 5.5, extra high effort'")
+        phone.see(phone.app.buttons.matching(picked).firstMatch, "the model and the effort you picked")
         phone.shoot("model-picked")
         phone.send("quick: say which model you are")
         phone.see(phone.page(saying: "say which model"), "the thread it started")
+        phone.see(phone.page(saying: "how it's done now"), "the answer")
+        phone.gone(phone.named("Stop"), "Stop, once the agent finished")
+        phone.tap("More")
         phone.tap("Model")
-        phone.see(phone.named("Opus 5.5"), "the thread's models")
+        phone.choice("Effort")
+        XCTAssertFalse(phone.named("Profile").exists, "a thread stays with its profile")
         phone.shoot("thread-model")
         phone.pick("Opus 5.5")
         phone.see(phone.page(saying: "Switched to Opus 5.5, extra high effort."), "that it switched")
         phone.shoot("model-switched")
     }
 
-    func testAnotherProfilesModelIsPickedInOneStep() {
+    func testAProfileBringsItsOwnModel() {
         let phone = Phone(paired: true, mock: "typical")
         phone.tap("New thread")
-        let model = phone.see(phone.named("Model"), "the model")
-        XCTAssertEqual(model.label, "Model Claude Pro, high effort")
-        model.tap()
-        phone.pick("Codex Pro")
-        let picked = NSPredicate(format: "identifier == 'Model' AND label == 'Model Codex Pro, high effort'")
-        phone.see(phone.app.buttons.matching(picked).firstMatch, "the other profile's model, with the same effort")
+        let place = phone.see(phone.named("Project"), "where it starts")
+        XCTAssertTrue(place.label.contains("Claude Pro"), place.label)
+        place.tap()
+        phone.choice("Model").tap()
+        phone.choice("Profile").tap()
+        phone.choice("Work Codex")
+        phone.shoot("profiles")
+        phone.choice("Back").tap()
+        phone.pick("Work Codex", in: "Profile")
+        let picked = NSPredicate(format: "identifier == 'Project' AND label CONTAINS 'Codex Pro'")
+        phone.see(phone.app.buttons.matching(picked).firstMatch, "the other profile's own model")
         phone.shoot("profile-picked")
+        place.tap()
+        phone.choice("Model")
+        phone.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).tap()
+        phone.gone(phone.named("Close the menu"), "the menu, once you tap beside it")
+    }
+
+    func testOfManyDevicesTheMenuShowsFiveAndAScreenHasThemAll() {
+        let phone = Phone(paired: true, mock: "crowd")
+        phone.tap("New thread")
+        phone.tap("Project")
+        phone.choice("Device").tap()
+        let all = phone.choice("All devices")
+        let (head, end) = (phone.choice("Back").frame, all.frame)
+        let card = CGRect(x: end.minX, y: head.maxY, width: end.width, height: end.minY - head.maxY)
+        let rows = phone.app.buttons.allElementsBoundByIndex.filter { $0.isHittable && card.contains($0.frame) }
+        XCTAssertEqual(rows.count, 5, "\(rows.map(\.identifier))")
+        phone.shoot("many-devices")
+        all.tap()
+        let search = phone.shown(phone.app.textFields["Search devices"], "the search")
+        XCTAssertFalse(phone.app.keyboards.firstMatch.exists, "the keyboard waits until you tap the search")
+        phone.shoot("all-devices")
+        let back = phone.choice("Back").frame
+        if XCUIDevice.shared.hinge != nil {
+            XCTAssertEqual(phone.window.maxY - back.maxY, 16, accuracy: 0.5, "the full screen ends off a Duo's bottom line")
+        }
+        phone.choice("Back").tap()
+        phone.choice("All devices").tap()
+        phone.shown(search, "the search").tap()
+        phone.shown(phone.app.keyboards.firstMatch, "the keyboard, once you tap the search")
+        search.typeText("stu")
+        sleep(1)
+        let found = phone.app.buttons.allElementsBoundByIndex.filter { $0.isHittable && $0.frame.maxY < search.frame.minY && $0.frame.minX >= back.minX }
+        XCTAssertEqual(found.map(\.identifier), ["studio"], "what the search finds")
+        phone.shoot("all-devices-search")
+        phone.pick("studio")
+        let picked = NSPredicate(format: "identifier == 'Project' AND label CONTAINS ', studio,'")
+        phone.see(phone.app.buttons.matching(picked).firstMatch, "the device you picked, on the page")
+        XCTAssertFalse(search.isHittable, "picking left the full screen open")
     }
 
     func testHoldingAMessageCopiesAllOfIt() {

@@ -64,6 +64,7 @@ final class SkillPicker {
     @ObservationIgnored weak var field: UITextView?
     @ObservationIgnored private(set) var typing: Typing?
     @ObservationIgnored private var left: Name?
+    @ObservationIgnored private var focusesNext = false
 
     private struct Name: Equatable {
         let draft: String
@@ -141,7 +142,15 @@ final class SkillPicker {
         field.insertText(written.words)
     }
 
-    func focus() { field?.becomeFirstResponder() }
+    func focus() {
+        if let field, field.window != nil { field.becomeFirstResponder() } else { focusesNext = true }
+    }
+
+    func isThere(_ field: UITextView) {
+        guard focusesNext else { return }
+        focusesNext = false
+        Task { field.becomeFirstResponder() }
+    }
 
     func putCursor(at bytes: Int, in text: String) {
         guard let field, let at = text.utf8.index(text.startIndex, offsetBy: bytes, limitedBy: text.endIndex)

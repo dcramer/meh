@@ -1,6 +1,6 @@
 use meh_client::{
     compose, devices,
-    harness::{By, about},
+    harness::{By, about, agent_icon},
     system::{System, device_icon},
     words,
 };
@@ -60,7 +60,7 @@ pub fn agent_choices() -> Vec<Value> {
                 "harness": harness.slug(),
                 "name": harness.name(),
                 "short_name": harness.short_name(),
-                "icon": format!("agent-{}", harness.slug()),
+                "icon": agent_icon(harness),
                 "key_title": info.key.title,
                 "key_placeholder": info.key.starts,
                 "site_name": info.site.name,
@@ -115,7 +115,7 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
         "name": profile.name,
         "agent": profile.harness.short_name(),
         "harness": profile.harness.slug(),
-        "icon": format!("agent-{}", profile.harness.slug()),
+        "icon": agent_icon(profile.harness),
         "account": words::account(profile.harness, &profile.account),
         "group": profile.group,
         "needs": needs_sign_in.then_some(needs),

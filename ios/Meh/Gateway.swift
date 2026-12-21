@@ -160,23 +160,6 @@ struct AgentSignInState: Codable, Equatable, Sendable {
     let complaint: String?
 }
 
-struct StartPlace: Codable, Identifiable, Equatable, Sendable {
-    let device: String?
-    let name: String
-    let about: String
-    let refused: Bool
-    let chosen: Bool
-    var id: String { device ?? "anywhere" }
-}
-
-struct StartChoices: Codable, Equatable, Sendable {
-    let project: String
-    let places: [StartPlace]
-    let runsOn: String?
-    let models: Models?
-    let notice: String?
-}
-
 private struct ViewHeard: Codable {
     let synced: Bool
     let greeting: String
@@ -294,7 +277,7 @@ final class Gateway {
     var panelOpen: OpenPanel?
     private var openScreens: OpenScreens?
     private(set) var start: StartChoices?
-    private(set) var models: [String: Models] = [:]
+    private(set) var models: [String: ChoiceList] = [:]
     private(set) var news: RowState?
     private(set) var unread: [NotificationLine] = []
     private(set) var history: NotificationHistory?

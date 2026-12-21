@@ -38,6 +38,16 @@ pub fn profile_for_chats(index: &Index) -> Option<ProfileId> {
     profiles.find(|profile| state.chats_of(*profile).is_some())
 }
 
+pub fn each<T: PartialEq>(index: &Index, of: impl Fn(&Listed) -> T) -> Vec<T> {
+    let mut used = vec![];
+    for one in yours(index).map(of) {
+        if !used.contains(&one) {
+            used.push(one);
+        }
+    }
+    used
+}
+
 pub fn choice(index: &Index, project: ProjectId, profile: ProfileId) -> Option<ModelChoice> {
     let with_it = || yours(index).filter(|listed| listed.summary.profile == profile);
     let here = with_it().find(|listed| listed.project == project);
@@ -128,6 +138,9 @@ mod tests {
         );
         assert_eq!(of(choice(&bench.index, api, a)).as_deref(), Some("small"));
         assert_eq!(of(choice(&bench.index, web, b)).as_deref(), Some("big"));
+        let used = each(&bench.index, |its| its.summary.profile);
+        assert_eq!(used, [a, b], "each once, the last one first");
+        assert_eq!(each(&bench.index, |its| its.project), [web, api]);
 
         let its = bench.index.state.profiles.get_mut(&b).unwrap();
         its.group = Some("Work".into());

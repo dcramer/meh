@@ -1,4 +1,4 @@
-use meh_link::{api::Index, pairing::DeviceKind};
+use meh_link::{api::Index, pairing::DeviceKind, shared::Where};
 use meh_proto::id::DeviceId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +42,14 @@ impl System {
 pub fn device_icon(index: &Index, device: DeviceId, runs: Option<System>) -> &'static str {
     let kind = index.state.devices.get(&device).map(|device| device.kind);
     drawn(kind, runs)
+}
+
+pub fn place_icon(on: &Where, device: impl FnOnce(DeviceId) -> &'static str) -> &'static str {
+    match on {
+        Where::Anywhere => "globe",
+        Where::Tag { .. } => "tag",
+        Where::Computer { id } => device(*id),
+    }
 }
 
 fn drawn(kind: Option<DeviceKind>, runs: Option<System>) -> &'static str {
