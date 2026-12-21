@@ -22,6 +22,7 @@ use meh_proto::{
     ui::{Glance, Tab as Plugin},
 };
 use serde_json::Value;
+use std::fmt::Display;
 
 pub fn icon_of(plugin: &Plugin) -> &str {
     if plugin.icon.is_empty() {
@@ -261,7 +262,7 @@ fn note(words: String, look: &Look) -> Div {
         .child(words)
 }
 
-fn added_and_removed((added, removed): (u32, u32), look: &Look) -> Div {
+pub fn added_and_removed((added, removed): (impl Display, impl Display), look: &Look) -> Div {
     div()
         .flex()
         .flex_none()

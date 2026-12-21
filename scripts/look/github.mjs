@@ -92,23 +92,33 @@ export function answers({ host, pathname, searchParams }, { method, headers }, b
   return { status: 404 };
 }
 
+const MANY = ['deploy', 'e2e (1)', 'e2e (2)', 'e2e (3)', 'e2e (4)', 'types', 'Socket Security: Project Report', 'Socket Security: Pull Request Alerts'];
+const SAID = [
+  ['src/add.js', 2, 'This keeps the text but drops the focus. Can `add` hold **both**?'],
+  ['test/integration/with/a/long/path/add.test.js', 118, 'Wait for the bar, not for 500 ms.'],
+  ['src/add.js', 9, `<!-- a bot -->\n### Three things\n\n${['It never stops', 'It never says why', 'It never starts'].map((it) => `- ${it}. ${'And that goes on for a while. '.repeat(4)}`).join('\n')}\n\n\`\`\`js\nadd(1, 2)\n\`\`\``],
+];
+
 export async function serve() {
   const prs = new Map();
 
   const seconds = (pr) => (Date.now() - pr.opened) / 1000;
   const check = (pr, name, takes, conclusion = 'SUCCESS') => {
     const isDone = seconds(pr) > takes;
-    return { __typename: 'CheckRun', name, status: isDone ? 'COMPLETED' : 'IN_PROGRESS', conclusion: isDone ? conclusion : null, detailsUrl: null };
+    const at = (after) => new Date(pr.opened + after * 1000).toISOString();
+    return { __typename: 'CheckRun', name, status: isDone ? 'COMPLETED' : 'IN_PROGRESS', conclusion: isDone ? conclusion : null, detailsUrl: `https://github.com/${repository}/actions/runs/${name.length}`, startedAt: at(0), completedAt: isDone ? at(takes) : null };
   };
   const isQueued = ({ queued, is }) => Boolean(queued) && !(is('drops') && Date.now() - queued > 10_000);
   const read = ({ number, title, isDraft, state, branch, comments, ...rest }) => {
-    const nodes = [check(rest, 'lint', 5), check(rest, 'test', 15, rest.is('red') ? 'FAILURE' : 'SUCCESS')];
+    const nodes = [check(rest, 'lint', 5), check(rest, 'test', 15, rest.is('red') ? 'FAILURE' : 'SUCCESS'), ...(rest.is('many') ? MANY.map((name, at) => check(rest, name, at + 1, at ? 'SUCCESS' : 'SKIPPED')) : [])];
     return {
       id: `PR_${number}`, number, title, isDraft, state, headRefName: branch, headRefOid: 'a'.repeat(40),
       url: `https://github.com/${repository}/pull/${number}`,
       mergeable: !rest.is('conflicts') ? 'MERGEABLE' : seconds(rest) > 10 ? 'CONFLICTING' : 'UNKNOWN',
       mergeStateStatus: rest.is('behind') ? 'BEHIND' : rest.is('review') ? 'BLOCKED' : 'CLEAN',
-      reviewDecision: rest.is('review') ? 'REVIEW_REQUIRED' : null,
+      reviewDecision: rest.is('review') ? 'REVIEW_REQUIRED' : rest.is('comments') ? 'CHANGES_REQUESTED' : null,
+      latestReviews: { nodes: rest.is('comments') ? [{ id: 'r1', state: 'CHANGES_REQUESTED', body: '', author: { login: 'maria' } }] : rest.is('approved') ? [{ id: 'r1', state: 'APPROVED', body: '', author: { login: 'maria' } }] : [] },
+      reviewThreads: { nodes: rest.is('comments') ? SAID.map(([path, line, body], at) => ({ isResolved: false, comments: { nodes: [{ id: `t${at}`, body, path, line, author: { login: at === 2 ? 'a-bot-with-a-long-name' : 'maria' } }] } })) : [] },
       baseRefName: 'main', isMergeQueueEnabled: rest.is('queue') || rest.is('drops'), viewerCanEnableAutoMerge: rest.is('review'),
       autoMergeRequest: rest.goesInLater ? { enabledBy: { login: 'dana' } } : null,
       isInMergeQueue: isQueued(rest), mergeQueueEntry: isQueued(rest) ? { position: 2, enqueuer: { login: 'dana' } } : null,

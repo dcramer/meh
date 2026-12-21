@@ -48,6 +48,7 @@ tower-service.workspace = true
 url.workspace = true
 percent-encoding.workspace = true
 serde-saphyr.workspace = true
+jiff.workspace = true
 
 [dev-dependencies]
 meh-client.workspace = true

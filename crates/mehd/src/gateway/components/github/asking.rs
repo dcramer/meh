@@ -324,7 +324,7 @@ const FIELDS: &str = "id url title isDraft state headRefName headRefOid mergeabl
 
 const CHECKS: &str = "nodes {
         __typename
-        ... on CheckRun { name status conclusion detailsUrl startedAt
+        ... on CheckRun { name status conclusion detailsUrl startedAt completedAt
             checkSuite { workflowRun { event workflow { name } } } }
         ... on StatusContext { context state targetUrl }
     } pageInfo { hasNextPage endCursor }";
@@ -498,6 +498,7 @@ fn check(node: &Value) -> Option<Check> {
             name: text(&node["context"]),
             state,
             url,
+            took_ms: None,
         });
     }
     let state = match (node["status"].as_str()?, node["conclusion"].as_str()) {
@@ -511,7 +512,14 @@ fn check(node: &Value) -> Option<Check> {
         name: text(&node["name"]),
         state,
         url,
+        took_ms: took_ms(node),
     })
+}
+
+fn took_ms(check: &Value) -> Option<u64> {
+    let at = |when: &str| check[when].as_str()?.parse::<jiff::Timestamp>().ok();
+    let (began, ended) = (at("startedAt")?, at("completedAt")?);
+    u64::try_from(ended.as_millisecond() - began.as_millisecond()).ok()
 }
 
 #[cfg(test)]
@@ -537,9 +545,11 @@ mod tests {
             "comments": {"nodes": [{"id": "c2", "body": "Nice", "author": {"login": "maria"}}]},
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {"nodes": [
                 {"__typename": "CheckRun", "name": "build", "status": "COMPLETED",
-                 "conclusion": "SUCCESS", "detailsUrl": "https://x"},
+                 "conclusion": "SUCCESS", "detailsUrl": "https://x",
+                 "startedAt": "2026-12-15T10:00:00Z", "completedAt": "2026-12-15T10:04:12Z"},
                 {"__typename": "CheckRun", "name": "test", "status": "IN_PROGRESS",
-                 "conclusion": null, "detailsUrl": null},
+                 "conclusion": null, "detailsUrl": null,
+                 "startedAt": "2026-12-15T10:00:00Z", "completedAt": null},
                 {"__typename": "StatusContext", "context": "ci/old", "state": "ERROR",
                  "targetUrl": null},
             ]}}}}]},
@@ -551,6 +561,8 @@ mod tests {
             states,
             [CheckState::Passed, CheckState::Running, CheckState::Failed]
         );
+        let took: Vec<_> = pr.checks.iter().map(|check| check.took_ms).collect();
+        assert_eq!(took, [Some(252_000), None, None]);
         assert_eq!(pr.checks_state(), Checks::Failing);
         assert_eq!(pr.reviews.len(), 1, "a dismissed review no longer counts");
         assert_eq!(pr.comments[0].author, "ghost");

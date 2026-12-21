@@ -8,6 +8,7 @@ mod numbers;
 mod overview;
 mod permissions;
 mod pick;
+mod pull_request;
 mod remembered;
 mod strip;
 mod surface;
@@ -145,6 +146,7 @@ pub struct Side {
     waiting: bool,
     fields: InputsInView,
     prints: BTreeSet<String>,
+    turned: BTreeSet<String>,
     details_scroll: ScrollHandle,
     doing: Option<Button>,
     heard: Heard,
@@ -1360,6 +1362,7 @@ impl Shell {
             }
             _ if let Some(Key::Screen { by, id }) = &at => self.render_screen(by, id, cx),
             (Some(View::Terminal { .. }), _) => self.render_terminal(cx),
+            (Some(View::PullRequest(its)), _) => self.render_pull_request_view(&its, window, cx),
             (Some(view @ View::Graph { .. }), _) => div()
                 .size_full()
                 .px(px(8.))
@@ -1545,7 +1548,7 @@ impl Shell {
                             let its = self.render_typed(typed, &key, window, cx);
                             its.into_any_element()
                         }
-                        None => self.render_view_button(button, key, cx),
+                        None => self.render_view_button(button, key, cx).into_any_element(),
                     }
                 }))
                 .into_any_element(),
@@ -1596,7 +1599,7 @@ impl Shell {
                 }))
                 .into_any_element(),
             View::Page { .. } => ui::quiet("Nothing is running.", cx).into_any_element(),
-            View::Terminal { .. } => div().into_any_element(),
+            View::Terminal { .. } | View::PullRequest(_) => div().into_any_element(),
             View::Unknown => ui::quiet("Update meh to see this.", cx).into_any_element(),
         }
     }
@@ -1694,7 +1697,7 @@ impl Shell {
         button: &Button,
         key: String,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Stateful<Div> {
         let weight = if button.primary {
             Weight::Main
         } else {
@@ -1724,7 +1727,6 @@ impl Shell {
                 }
             }
         }))
-        .into_any_element()
     }
 
     fn leads_to(&self, row: &Row, cx: &App) -> Leads {

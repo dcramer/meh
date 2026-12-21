@@ -746,6 +746,11 @@ impl Field {
         }
     }
 
+    pub fn ends_with(self, its: impl IntoElement) -> Self {
+        let input = self.input.suffix(its);
+        Self { input, ..self }
+    }
+
     pub fn cleanable(self) -> Self {
         let input = self.input.cleanable(true);
         Self { input, ..self }

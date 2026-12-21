@@ -65,6 +65,7 @@ fn checked(state: CheckState, pr: PrDetail) -> PrDetail {
         name: "test".into(),
         state,
         url: None,
+        took_ms: None,
     };
     PrDetail {
         checks: vec![check],

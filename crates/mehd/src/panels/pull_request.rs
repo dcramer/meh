@@ -10,10 +10,13 @@ use meh_proto::{
     event::{PrState, PrStatus},
     known::Known,
     pr::{
-        CheckState, Comment, Dropped, Mergeable, PULL_REQUEST_PANEL, PrChange, PrDetail, Verdict,
-        all_passed,
+        Check, CheckState, Comment, Dropped, Mergeable, PULL_REQUEST_PANEL, PrChange, PrDetail,
+        Review, Verdict,
     },
-    ui::{Button, EXTENSION_PAGE, Glance, Icon, Row, Shown, Tab, View},
+    ui::{
+        Button, CheckRow, EXTENSION_PAGE, Gate, Glance, PullRequestView, Said, Shown, Standing,
+        Tab, View,
+    },
 };
 use meh_thread::{FIND_OUT_WHY, ONLY_ITS_OWN, RESOLVE};
 use serde::{Deserialize, Serialize};
@@ -144,7 +147,10 @@ fn to_merge(pr: &PrDetail) -> Button {
             format!("{but}Add #{} to the merge queue?", pr.number),
         ),
         false => (
-            pr.merges_by.label(),
+            match pr.status().needs_a_fix() {
+                true => "Merge anyway",
+                false => pr.merges_by.label(),
+            },
             format!("{but}Merge #{} into {}?", pr.number, pr.goes_into()),
         ),
     };
@@ -274,24 +280,22 @@ async fn overview(context: &Context<'_>) -> Result<View, Failure> {
     let stays = summary.pinned || summary.restored || summary.archived.is_some();
     let goes = !stays && desk.goes_by_itself(thread).await?;
     let rules = goes.then(Archiving::default);
-    let trouble = trouble.map(|text| View::Quiet { text });
-    let shown = pull_request(&pr, rules.as_ref());
-    Ok(View::Column {
-        children: trouble.into_iter().chain(shown).collect(),
-    })
+    let view = PullRequestView {
+        trouble,
+        ..pull_request(&pr, rules.as_ref())
+    };
+    Ok(View::PullRequest(Box::new(view)))
 }
 
-fn archives(after_ms: Option<u64>, what: &str) -> String {
+fn archives(after_ms: Option<u64>) -> Option<String> {
     const HOUR: u64 = 60 * 60 * 1000;
-    let Some(after) = after_ms else {
-        return String::new();
-    };
+    let after = after_ms?;
     let after = match after / HOUR {
         0 => "shortly".to_owned(),
         hours @ 1..24 => plural(hours as usize, "hour"),
         hours => plural(hours as usize / 24, "day"),
     };
-    format!("Archives {after} after {what}.")
+    Some(format!("Archives {after} after"))
 }
 
 fn headline(pr: &PrDetail) -> String {
@@ -330,168 +334,189 @@ fn nth(position: u64) -> String {
     format!("{position}{ending}")
 }
 
-fn details(pr: &PrDetail, rules: Option<&Archiving>) -> String {
-    let about_the_status = match pr.status() {
-        PrStatus::Merged => return archives(rules.and_then(|it| it.merged_after_ms), "merging"),
-        PrStatus::Closed => return archives(rules.and_then(|it| it.closed_after_ms), "closing"),
-        PrStatus::Dropped => pr
-            .merging
-            .dropped
-            .and_then(Dropped::why)
-            .map(whole_sentence),
+fn note(pr: &PrDetail) -> String {
+    let merging = &pr.merging;
+    let note = match pr.status() {
+        PrStatus::Queued => Some(headline(pr)),
         PrStatus::MergesItself => {
-            let who = pr.merging.set_by.as_ref();
-            who.map(|who| format!("{who} turned on auto-merge."))
+            let who = merging.set_by.as_ref();
+            who.map(|who| format!("{who} turned on auto-merge"))
         }
-        PrStatus::Queued => {
-            let queued = pr.merging.queued.as_ref();
-            queued.map(|queued| format!("Added by {}.", queued.by))
-        }
-        PrStatus::Blocked => Some(format!("{} asks for more than it has.", pr.goes_into())),
-        PrStatus::Behind => Some("It has to be up to date before it can merge.".to_owned()),
+        PrStatus::Dropped => merging.dropped.and_then(Dropped::why).map(whole_sentence),
         _ => None,
     };
-    let all = [
-        about_the_status,
-        about_the_checks(pr).filter(|_| pr.status() != PrStatus::Dropped),
-        about_the_reviews(pr),
-        about_the_comments(pr),
-    ];
-    all.into_iter().flatten().collect::<Vec<_>>().join(" ")
+    note.unwrap_or_default()
 }
 
-fn about_the_checks(pr: &PrDetail) -> Option<String> {
-    let of = |state| {
-        pr.checks
-            .iter()
-            .filter(|check| check.state == state)
-            .count()
+fn gates(pr: &PrDetail, rules: Option<&Archiving>) -> Vec<Gate> {
+    let into = pr.goes_into();
+    let ended = |name: &str, stands, after_ms: Option<u64>, or: String| {
+        let checks = (!pr.checks.is_empty()).then(|| about_the_checks(pr));
+        let how = Gate::new(name, stands, archives(after_ms).unwrap_or(or));
+        [Some(how), checks].into_iter().flatten().collect()
     };
-    let all = pr.checks.len() - of(CheckState::Skipped);
-    Some(match (of(CheckState::Passed), all) {
-        (_, 0) => return None,
-        (passed, all) if passed == all => all_passed(all),
-        (passed, all) => format!("{passed} of {} passed.", plural(all, "check")),
-    })
+    match pr.state {
+        PrState::Merged => {
+            let after = rules.and_then(|it| it.merged_after_ms);
+            ended("Merged", Standing::Passed, after, format!("Into {into}"))
+        }
+        PrState::Closed => {
+            let after = rules.and_then(|it| it.closed_after_ms);
+            ended("Closed", Standing::Nothing, after, "Not merged".into())
+        }
+        PrState::Open | PrState::Draft => {
+            vec![
+                about_the_checks(pr),
+                about_the_reviews(pr),
+                about_the_branch(pr),
+            ]
+        }
+    }
 }
 
-fn about_the_reviews(pr: &PrDetail) -> Option<String> {
+fn about_the_checks(pr: &PrDetail) -> Gate {
+    let of = |state| -> Vec<&Check> {
+        let checks = pr.checks.iter();
+        checks.filter(|check| check.state == state).collect()
+    };
+    let [failed, running, passed, skipped] = [
+        CheckState::Failed,
+        CheckState::Running,
+        CheckState::Passed,
+        CheckState::Skipped,
+    ]
+    .map(of);
+    let all = failed.len() + running.len() + passed.len();
+    let passes = format!("{} passed", passed.len());
+    let skips = format!("{} skipped", skipped.len());
+    let (stands, says) = match (failed.len(), running.len(), all) {
+        (0, 0, 0) if skipped.is_empty() => (Standing::Nothing, "None".to_owned()),
+        (0, 0, 0) => (Standing::Nothing, skips.clone()),
+        (0, 0, _) => (Standing::Passed, passes.clone()),
+        (0, _, _) => (
+            Standing::Running,
+            format!("{} of {all} passed", passed.len()),
+        ),
+        (failed, ..) => (Standing::Failed, format!("{failed} of {all} failed")),
+    };
+    let rest_says = match (passed.len(), skipped.len()) {
+        (_, 0) => passes,
+        (0, _) => skips,
+        _ => format!("{passes}, {skips}"),
+    };
+    let row = |check: &Check| CheckRow {
+        name: check.name.clone(),
+        stands: check.state.into(),
+        took_ms: check.took_ms,
+        url: check.url.clone(),
+    };
+    let rows = |some: [Vec<&Check>; 2]| some.into_iter().flatten().map(row).collect();
+    Gate {
+        is_open: stands == Standing::Failed && pr.is_open(),
+        first: rows([failed, running]),
+        rest: rows([passed, skipped]),
+        rest_says,
+        ..Gate::new("Checks", stands, says)
+    }
+}
+
+fn about_the_reviews(pr: &PrDetail) -> Gate {
     let by = |verdict| {
         let its = pr.reviews.iter().filter(|review| review.verdict == verdict);
         let names: Vec<_> = its.map(|review| review.author.as_str()).collect();
         (!names.is_empty()).then(|| names.join(" and "))
     };
-    if pr.changes_requested {
-        let names = by(Verdict::ChangesRequested)?;
-        return Some(format!("{names} asked for changes."));
+    let approved = by(Verdict::Approved);
+    let (stands, says) = match approved {
+        _ if pr.changes_requested => {
+            let who = by(Verdict::ChangesRequested);
+            let who = who.unwrap_or_else(|| "Somebody".to_owned());
+            (Standing::Failed, format!("{who} asked for changes"))
+        }
+        Some(who) if pr.merging.needs_review => {
+            (Standing::Waits, format!("{who} approved, needs another"))
+        }
+        Some(who) => (Standing::Passed, format!("{who} approved")),
+        None if pr.merging.needs_review => (Standing::Waits, "Waiting for one".to_owned()),
+        None => (Standing::Nothing, "None yet".to_owned()),
+    };
+    Gate::new("Review", stands, says)
+}
+
+fn about_the_branch(pr: &PrDetail) -> Gate {
+    let into = pr.goes_into();
+    let (stands, says) = match pr.mergeable {
+        _ if pr.has_conflicts() => (Standing::Failed, format!("Conflicts with {into}")),
+        _ if pr.status() == PrStatus::Dropped => {
+            (Standing::Failed, "Dropped from the merge queue".to_owned())
+        }
+        Mergeable::Unknown => (Standing::Running, format!("Comparing with {into}")),
+        _ if pr.merging.is_behind => (Standing::Nothing, format!("Behind {into}")),
+        _ if pr.status() == PrStatus::Blocked => {
+            (Standing::Nothing, format!("Blocked by {into}'s rules"))
+        }
+        _ => (Standing::Passed, format!("No conflicts with {into}")),
+    };
+    Gate::new("Branch", stands, says)
+}
+
+fn said_in_review(review: &Review) -> Option<Said> {
+    let about = match review.verdict {
+        Verdict::Approved => "approved",
+        Verdict::ChangesRequested => "asked for changes",
+        Verdict::Commented => "",
+    };
+    (!review.body.is_empty()).then(|| Said {
+        id: review.id.clone(),
+        author: review.author.clone(),
+        about: about.to_owned(),
+        body: review.body.clone(),
+        fix: None,
+    })
+}
+
+fn said(comment: &Comment) -> Said {
+    let about = match (&comment.path, comment.line) {
+        (Some(path), Some(line)) => format!("{path}:{line}"),
+        (Some(path), None) => path.clone(),
+        (None, _) => String::new(),
+    };
+    let does = Tell::Fix {
+        comment: comment.id.clone(),
+    };
+    Said {
+        id: comment.id.clone(),
+        author: comment.author.clone(),
+        about,
+        body: comment.body.clone(),
+        fix: Some(Button::new("Fix", json!(does))),
     }
-    by(Verdict::Approved).map(|names| format!("Approved by {names}."))
 }
 
-fn about_the_comments(pr: &PrDetail) -> Option<String> {
-    let comments = pr.comments.iter();
-    let open = comments.filter(|it| it.path.is_some() && !it.resolved);
-    let open = open.count();
-    (open > 0).then(|| format!("{}.", plural(open, "open comment")))
-}
-
-fn pull_request(pr: &PrDetail, rules: Option<&Archiving>) -> Vec<View> {
-    let mut views = vec![
-        View::Heading {
-            text: format!("Pull request #{}", pr.number),
-        },
-        View::Text { text: headline(pr) },
-    ];
-    let details = Some(details(pr, rules)).filter(|text| !text.is_empty());
-    views.extend(details.map(|text| View::Quiet { text }));
+fn pull_request(pr: &PrDetail, rules: Option<&Archiving>) -> PullRequestView {
     let mut buttons = steps(pr);
     if pr.state == PrState::Open && !pr.yours {
         buttons.push(Button::new("Approve", json!(PrChange::Approve)));
     }
-    buttons.push(Button::link("Open on GitHub", &pr.url));
-    views.push(View::Buttons { buttons });
-
-    let open = matches!(pr.state, PrState::Draft | PrState::Open);
-    if !pr.checks.is_empty() {
-        views.push(View::Heading {
-            text: "Checks".to_owned(),
-        });
-        let rows = pr.checks.iter().map(|check| Row {
-            icon: Some(match check.state {
-                CheckState::Passed => Icon::Passed,
-                CheckState::Failed => Icon::Failed,
-                CheckState::Running => Icon::Running,
-                CheckState::Skipped => Icon::Skipped,
-            }),
-            title: check.name.clone(),
-            buttons: check
-                .url
-                .iter()
-                .map(|url| Button::link("Details", url))
-                .collect(),
-            ..Row::default()
-        });
-        views.push(View::rows(rows.collect()));
+    let comments = || {
+        let reviews = pr.reviews.iter().filter_map(said_in_review);
+        let comments = pr.comments.iter().filter(|it| !it.resolved).map(said);
+        reviews.chain(comments).collect()
+    };
+    let to_comment = PrChange::Comment {
+        text: String::new(),
+    };
+    PullRequestView {
+        is: pr.short(),
+        title: pr.title.clone(),
+        size: pr.size,
+        trouble: None,
+        gates: gates(pr, rules),
+        buttons,
+        note: note(pr),
+        comments: pr.is_open().then(comments).unwrap_or_default(),
+        to_comment: pr.is_open().then(|| json!(to_comment)),
     }
-
-    let reviews = pr.reviews.iter().filter_map(|review| {
-        let said = match review.verdict {
-            Verdict::Approved => "approved",
-            Verdict::ChangesRequested => "asked for changes",
-            Verdict::Commented if review.body.is_empty() => return None,
-            Verdict::Commented => "commented",
-        };
-        let body = Some(review.body.clone()).filter(|body| !body.is_empty());
-        let title = format!("{} {said}", review.author);
-        Some(Row {
-            icon: Some(Icon::Person),
-            title,
-            body,
-            ..Row::default()
-        })
-    });
-    let comments = pr
-        .comments
-        .iter()
-        .filter(|comment| !comment.resolved)
-        .map(|comment| {
-            let title = match (&comment.path, comment.line) {
-                (Some(path), Some(line)) => format!("{} on {path}, line {line}", comment.author),
-                (Some(path), None) => format!("{} on {path}", comment.author),
-                _ => comment.author.clone(),
-            };
-            let fix = Button::new(
-                "Ask the agent to fix",
-                json!(Tell::Fix {
-                    comment: comment.id.clone()
-                }),
-            );
-            let (icon, body) = (Some(Icon::Person), Some(comment.body.clone()));
-            Row {
-                icon,
-                title,
-                body,
-                buttons: if open { vec![fix] } else { vec![] },
-                ..Row::default()
-            }
-        });
-    let rows: Vec<_> = reviews.chain(comments).collect();
-    if !rows.is_empty() {
-        views.push(View::Heading {
-            text: "Reviews".to_owned(),
-        });
-        views.push(View::rows(rows));
-    }
-    if open {
-        views.push(View::Input {
-            placeholder: format!("Comment on #{}", pr.number),
-            button: "Comment".to_owned(),
-            action: json!(PrChange::Comment {
-                text: String::new()
-            }),
-        });
-    }
-    views
 }
 
 #[cfg(test)]
@@ -555,6 +580,7 @@ mod tests {
                 name: "test".into(),
                 state: CheckState::Failed,
                 url: None,
+                took_ms: None,
             }],
             reviews: vec![],
             comments: vec![],
@@ -569,18 +595,109 @@ mod tests {
         }
     }
 
+    fn says(gates: &[Gate]) -> Vec<(Standing, String)> {
+        let says = |it: &Gate| (it.stands, format!("{}: {}", it.name, it.says));
+        gates.iter().map(says).collect()
+    }
+
     #[test]
-    fn it_says_when_a_merged_thread_goes() {
-        let hour = 60 * 60 * 1000;
-        assert_eq!(
-            archives(Some(hour), "merging"),
-            "Archives 1 hour after merging."
-        );
-        assert_eq!(
-            archives(Some(72 * hour), "closing"),
-            "Archives 3 days after closing."
-        );
-        assert_eq!(archives(None, "merging"), "");
+    fn once_its_over_theres_only_when_the_thread_goes_and_its_checks() {
+        let rules = Archiving::default();
+        let shown = |state, rules| {
+            let shown = pull_request(&with(|it| it.state = state), rules);
+            assert!(shown.buttons.is_empty() && shown.comments.is_empty());
+            assert_eq!(shown.to_comment, None);
+            says(&shown.gates)
+        };
+        let checks = (Standing::Passed, "Checks: 1 passed".to_owned());
+        for (state, rules, stands, first) in [
+            (
+                PrState::Merged,
+                Some(&rules),
+                Standing::Passed,
+                "Merged: Archives 1 hour after",
+            ),
+            (PrState::Merged, None, Standing::Passed, "Merged: Into main"),
+            (
+                PrState::Closed,
+                Some(&rules),
+                Standing::Nothing,
+                "Closed: Archives 3 days after",
+            ),
+            (
+                PrState::Closed,
+                None,
+                Standing::Nothing,
+                "Closed: Not merged",
+            ),
+        ] {
+            assert_eq!(
+                shown(state, rules),
+                [(stands, first.to_owned()), checks.clone()]
+            );
+        }
+        let failed =
+            with(|it| (it.state, it.checks[0].state) = (PrState::Merged, CheckState::Failed));
+        assert!(!gates(&failed, None)[1].is_open, "nothing's left to fix");
+        assert!(about_the_checks(&open()).is_open);
+        let without = with(|it| (it.state, it.checks) = (PrState::Merged, vec![]));
+        assert_eq!(gates(&without, None).len(), 1);
+    }
+
+    #[test]
+    fn checks_that_need_a_look_come_first_and_the_rest_are_one_line() {
+        use CheckState::{Failed, Passed, Running, Skipped};
+        let of = |states: &[CheckState]| {
+            let check = |(at, state): (usize, &CheckState)| Check {
+                name: at.to_string(),
+                state: *state,
+                url: None,
+                took_ms: None,
+            };
+            let checks = states.iter().enumerate().map(check).collect();
+            about_the_checks(&with(|it| it.checks = checks))
+        };
+        let names = |rows: &[CheckRow]| rows.iter().map(|it| it.name.as_str()).collect::<String>();
+        for (states, stands, says, first, rest, rest_says) in [
+            (
+                &[Passed, Running, Skipped, Failed, Passed][..],
+                Standing::Failed,
+                "1 of 4 failed",
+                "31",
+                "042",
+                "2 passed, 1 skipped",
+            ),
+            (
+                &[Passed, Running],
+                Standing::Running,
+                "1 of 2 passed",
+                "1",
+                "0",
+                "1 passed",
+            ),
+            (
+                &[Passed, Skipped],
+                Standing::Passed,
+                "1 passed",
+                "",
+                "01",
+                "1 passed, 1 skipped",
+            ),
+            (
+                &[Skipped],
+                Standing::Nothing,
+                "1 skipped",
+                "",
+                "0",
+                "1 skipped",
+            ),
+            (&[], Standing::Nothing, "None", "", "", "0 passed"),
+        ] {
+            let gate = of(states);
+            assert_eq!((gate.stands, &*gate.says), (stands, says));
+            assert_eq!((&*names(&gate.first), &*names(&gate.rest)), (first, rest));
+            assert_eq!(gate.rest_says, rest_says);
+        }
     }
 
     fn passed() -> PrDetail {
@@ -603,10 +720,7 @@ mod tests {
 
     #[test]
     fn it_offers_only_what_github_would_do() {
-        let shown = |pr: &PrDetail| {
-            let views = pull_request(pr, Some(&Archiving::default()));
-            serde_json::to_string(&views).unwrap()
-        };
+        let shown = |pr: &PrDetail| serde_json::to_string(&pull_request(pr, None)).unwrap();
         let mut pr = open();
         let theirs = shown(&pr);
         assert!(theirs.contains("Approve") && theirs.contains("Ask the agent to fix"));
@@ -617,37 +731,86 @@ mod tests {
         assert!(!shown(&pr).contains("Ask the agent to fix"));
     }
 
+    #[test]
+    fn what_was_said_is_there_until_its_resolved() {
+        let comment = |id: &str, path: Option<&str>, resolved| Comment {
+            id: id.into(),
+            author: "jo".into(),
+            body: "Bound it?".into(),
+            path: path.map(str::to_owned),
+            line: path.map(|_| 52),
+            resolved,
+        };
+        let review = |id: &str, body: &str| Review {
+            id: id.into(),
+            author: "maria".into(),
+            verdict: Verdict::ChangesRequested,
+            body: body.into(),
+        };
+        let pr = with(|it| {
+            it.reviews = vec![review("r1", "Nearly"), review("r2", "")];
+            it.comments = vec![
+                comment("c1", Some("a.rs"), false),
+                comment("c2", Some("a.rs"), true),
+                comment("c3", None, false),
+            ];
+        });
+        let said = pull_request(&pr, None).comments;
+        let said: Vec<_> = said
+            .iter()
+            .map(|it| (&*it.id, &*it.about, it.fix.is_some()))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("r1", "asked for changes", false),
+                ("c1", "a.rs:52", true),
+                ("c3", "", true)
+            ]
+        );
+    }
+
     #[rustfmt::skip]
     #[test]
-    fn each_status_says_what_it_is_and_offers_whats_left_to_do() {
+    fn each_status_says_whats_in_the_way_and_offers_whats_left_to_do() {
+        use Standing::{Failed, Nothing, Passed, Running, Waits};
         const FIX: &str = "*Ask the agent to fix";
+        const MERGE: &str = "Merge anyway";
         let runs = |it: &mut PrDetail| it.checks[0].state = CheckState::Running;
         let can_wait = |it: &mut PrDetail| (it.mergeable, it.merging.can_wait) = (Mergeable::Blocked, true);
-        for (pr, says, details, offers) in [
-            (with(|it| it.mergeable = Mergeable::Conflicts), "Conflicts with main", "The check passed.", &[FIX][..]),
-            (open(), "test failed", "0 of 1 check passed.", &[FIX, "Merge"]),
-            (with(|it| it.changes_requested = true), "Changes requested", "The check passed.", &[FIX, "Merge"]),
-            (with(|it| (it.merging.has_queue, it.merging.dropped) = (true, Some(Dropped::ChecksFailed))), "Dropped from the merge queue", "Its checks failed there.", &[FIX, "Add to merge queue"]),
-            (with(|it| it.state = PrState::Draft), "Draft", "The check passed.", &["*Mark ready for review"]),
-            (with(|it| { runs(it); can_wait(it); }), "Checks are running", "0 of 1 check passed.", &["Merge when ready"]),
-            (with(runs), "Checks are running", "0 of 1 check passed.", &["Merge"]),
-            (with(|it| { can_wait(it); it.merging.needs_review = true; }), "Waiting for review", "The check passed.", &["Merge when ready"]),
-            (with(|it| it.mergeable = Mergeable::Blocked), "Blocked by branch rules", "main asks for more than it has. The check passed.", &[]),
-            (with(|it| it.mergeable = Mergeable::Unknown), "Open", "The check passed.", &["Merge"]),
-            (with(|it| { runs(it); it.merging.set_by = Some("maria".into()); }), "Merges when checks pass", "maria turned on auto-merge. 0 of 1 check passed.", &["Turn off auto-merge"]),
-            (with(|it| (it.merging.set_by, it.merging.needs_review) = (Some("maria".into()), true)), "Merges once it's approved", "maria turned on auto-merge. The check passed.", &["Turn off auto-merge"]),
-            (with(|it| it.merging.queued = queued(2)), "2nd in the merge queue", "Added by maria. The check passed.", &["Take out of the queue"]),
-            (passed(), "Ready to merge", "The check passed.", &["*Merge"]),
-            (with(|it| it.merging.has_queue = true), "Ready for the merge queue", "The check passed.", &["*Add to merge queue"]),
-            (with(|it| it.merging.is_behind = true), "Behind main", "It has to be up to date before it can merge. The check passed.", &["*Update branch"]),
-            (with(|it| it.state = PrState::Merged), "Merged", "", &[]),
-            (with(|it| it.state = PrState::Closed), "Closed", "", &[]),
+        let review = |it: &mut PrDetail, verdict| it.reviews = vec![Review { id: "1".into(), author: "maria".into(), verdict, body: String::new() }];
+        let tests = (Passed, "1 passed");
+        let none = (Nothing, "None yet");
+        let clean = (Passed, "No conflicts with main");
+        let waits = (Waits, "Waiting for one");
+        for (pr, status, [checks, reviews, branch], note, offers) in [
+            (with(|it| it.mergeable = Mergeable::Conflicts), "Conflicts with main", [tests, none, (Failed, "Conflicts with main")], "", &[FIX][..]),
+            (with(|it| it.checks[0].state = CheckState::Failed), "test failed", [(Failed, "1 of 1 failed"), none, clean], "", &[FIX, MERGE]),
+            (with(|it| { it.changes_requested = true; review(it, Verdict::ChangesRequested); }), "Changes requested", [tests, (Failed, "maria asked for changes"), clean], "", &[FIX, MERGE]),
+            (with(|it| (it.merging.has_queue, it.merging.dropped) = (true, Some(Dropped::ChecksFailed))), "Dropped from the merge queue", [tests, none, (Failed, "Dropped from the merge queue")], "Its checks failed there.", &[FIX, "Add to merge queue"]),
+            (with(|it| it.state = PrState::Draft), "Draft", [tests, none, clean], "", &["*Mark ready for review"]),
+            (with(|it| { runs(it); can_wait(it); }), "Checks are running", [(Running, "0 of 1 passed"), none, clean], "", &["Merge when ready"]),
+            (with(runs), "Checks are running", [(Running, "0 of 1 passed"), none, clean], "", &["Merge"]),
+            (with(|it| { can_wait(it); it.merging.needs_review = true; }), "Waiting for review", [tests, waits, clean], "", &["Merge when ready"]),
+            (with(|it| { can_wait(it); it.merging.needs_review = true; review(it, Verdict::Approved); }), "Waiting for review", [tests, (Waits, "maria approved, needs another"), clean], "", &["Merge when ready"]),
+            (with(|it| it.mergeable = Mergeable::Blocked), "Blocked by branch rules", [tests, none, (Nothing, "Blocked by main's rules")], "", &[]),
+            (with(|it| it.mergeable = Mergeable::Unknown), "Open", [tests, none, (Running, "Comparing with main")], "", &["Merge"]),
+            (with(|it| { runs(it); it.merging.set_by = Some("maria".into()); }), "Merges when checks pass", [(Running, "0 of 1 passed"), none, clean], "maria turned on auto-merge", &["Turn off auto-merge"]),
+            (with(|it| (it.merging.set_by, it.merging.needs_review) = (Some("maria".into()), true)), "Merges once it's approved", [tests, waits, clean], "maria turned on auto-merge", &["Turn off auto-merge"]),
+            (with(|it| it.merging.queued = queued(2)), "2nd in the merge queue", [tests, none, clean], "2nd in the merge queue", &["Take out of the queue"]),
+            (with(|it| review(it, Verdict::Approved)), "Ready to merge", [tests, (Passed, "maria approved"), clean], "", &["*Merge"]),
+            (with(|it| it.merging.has_queue = true), "Ready for the merge queue", [tests, none, clean], "", &["*Add to merge queue"]),
+            (with(|it| it.merging.is_behind = true), "Behind main", [tests, none, (Nothing, "Behind main")], "", &["*Update branch"]),
         ] {
-            let offered = steps(&pr).into_iter();
-            let offered: Vec<_> = offered.map(|it| format!("{}{}", if it.primary { "*" } else { "" }, it.label)).collect();
-            assert_eq!((headline(&pr).as_str(), &*super::details(&pr, None)), (says, details));
-            assert_eq!(offered, offers, "{says}");
+            let shown = pull_request(&PrDetail { yours: true, ..pr.clone() }, None);
+            let offered: Vec<_> = shown.buttons.iter().map(|it| format!("{}{}", if it.primary { "*" } else { "" }, it.label)).collect();
+            let stand: Vec<_> = shown.gates.iter().map(|it| (it.stands, &*it.says)).collect();
+            assert_eq!((headline(&pr).as_str(), &*shown.note), (status, note));
+            assert_eq!(stand, [checks, reviews, branch], "{status}");
+            assert_eq!(offered, offers, "{status}");
         }
+        assert_eq!(headline(&with(|it| it.state = PrState::Merged)), "Merged");
+        assert_eq!(headline(&with(|it| it.state = PrState::Closed)), "Closed");
     }
 
     #[test]
@@ -679,6 +842,7 @@ mod tests {
             name: name.into(),
             state,
             url: None,
+            took_ms: None,
         };
         let mut pr = open();
         pr.checks = vec![

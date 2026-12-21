@@ -3824,6 +3824,7 @@ fn pull_request(test: CheckState) -> PrDetail {
             name: "test".into(),
             state: test,
             url: None,
+            took_ms: None,
         }],
         reviews: vec![],
         comments: vec![],

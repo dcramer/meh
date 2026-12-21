@@ -139,6 +139,8 @@ pub struct Check {
     pub name: String,
     pub state: CheckState,
     pub url: Option<String>,
+    #[serde(default)]
+    pub took_ms: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -287,7 +289,7 @@ pub struct PrDetail {
     pub merging: Merging,
 }
 
-pub fn all_passed(checks: usize) -> String {
+fn all_passed(checks: usize) -> String {
     match checks {
         1 => "The check passed.".to_owned(),
         2 => "Both checks passed.".to_owned(),
@@ -576,6 +578,7 @@ mod tests {
             name: name.into(),
             state,
             url: None,
+            took_ms: None,
         }
     }
 

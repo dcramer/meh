@@ -5961,6 +5961,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "image",
+ "jiff 1.1.1",
  "landlock",
  "libc",
  "mdns-sd",

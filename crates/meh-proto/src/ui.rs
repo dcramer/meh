@@ -1,3 +1,7 @@
+mod pull_request;
+
+pub use self::pull_request::{CheckRow, Gate, PullRequestView, Said, Standing};
+
 use crate::id::ThreadId;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -92,6 +96,7 @@ pub enum View {
         head: Vec<String>,
         rows: Vec<Vec<String>>,
     },
+    PullRequest(Box<PullRequestView>),
     Terminal {
         terminal: String,
     },
@@ -221,7 +226,7 @@ pub enum Does {
 impl View {
     pub fn is_only_for_meh(&self) -> bool {
         match self {
-            Self::Page { .. } | Self::Terminal { .. } => true,
+            Self::Page { .. } | Self::Terminal { .. } | Self::PullRequest(_) => true,
             Self::Column { children } => children.iter().any(Self::is_only_for_meh),
             _ => false,
         }

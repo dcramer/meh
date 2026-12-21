@@ -19,6 +19,7 @@ pub(super) struct Typed {
     initial: String,
     button: String,
     is_main: bool,
+    is_sent_from_inside: bool,
     confirm: Option<String>,
     sends: Sends,
 }
@@ -65,8 +66,16 @@ impl Typed {
             initial: String::new(),
             button: button.to_owned(),
             is_main: false,
+            is_sent_from_inside: false,
             confirm: None,
             sends: Sends::ItsText(action.clone()),
+        }
+    }
+
+    pub(super) fn sent_from_inside(label: &str, action: &Value) -> Self {
+        Self {
+            is_sent_from_inside: true,
+            ..Self::comment(label, "Comment", action)
         }
     }
 
@@ -80,6 +89,7 @@ impl Typed {
             initial: initial.clone(),
             button: button.label.clone(),
             is_main: button.primary,
+            is_sent_from_inside: false,
             confirm: button.confirm.clone(),
             sends: Sends::TextAnd(action.clone()),
         })
@@ -133,12 +143,20 @@ impl Shell {
         };
         let id = SharedString::from(format!("send-{key}"));
         let input = ui::input(&field).aria_label(typed.label.clone());
-        let input = names::field(typed.label.clone(), input);
-        let send = ui::button(id, typed.button.clone(), weight, cx)
+        let (label, is_inside) = (typed.label.clone(), typed.is_sent_from_inside);
+        let send = match is_inside {
+            true => ui::icon_button(id, "arrow-up", typed.button.clone(), &self.holes, cx),
+            false => ui::button(id, typed.button.clone(), weight, cx),
+        };
+        let send = send
             .when(self.waits_in_view(), |button| button.opacity(0.6))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.send_typed(&its, &typed, &clicked, window, cx);
             }));
+        if is_inside {
+            return names::field(label, input.ends_with(send));
+        }
+        let input = names::field(label, input);
         div()
             .w_full()
             .flex()
