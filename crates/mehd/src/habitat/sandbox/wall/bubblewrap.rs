@@ -17,6 +17,8 @@ use std::{
 use tokio::{io::AsyncReadExt, process::Command, time::timeout};
 
 const PROGRAM: &str = "bwrap";
+const SETS: &str = "--setenv";
+const TEMPORARY: &str = "/tmp";
 const WITHIN: Duration = Duration::from_secs(10);
 const LONGEST_INFO: u64 = 4096;
 const OF_THE_SYSTEM: [&str; 3] = ["/opt/google", "/home/linuxbrew/.linuxbrew", "/nix/store"];
@@ -113,7 +115,8 @@ fn arguments(behind: &Behind, home: &Path) -> Vec<OsString> {
     its.add(["--hostname".as_ref(), "sandbox".as_ref()]);
     its.add(["--info-fd".as_ref(), "1".as_ref()]);
     its.system();
-    its.empty("/tmp".as_ref());
+    let temporary = behind.room.temporary();
+    its.add(["--bind".as_ref(), temporary.as_ref(), TEMPORARY.as_ref()]);
     its.empty(home);
     for path in &behind.reads {
         its.reads(path);
@@ -128,8 +131,9 @@ fn arguments(behind: &Behind, home: &Path) -> Vec<OsString> {
         its.add(["--ro-bind".as_ref(), path.as_ref(), path.as_ref()]);
     }
     for (key, value) in &behind.environment {
-        its.add(["--setenv".as_ref(), key.as_ref(), value.as_ref()]);
+        its.add([SETS.as_ref(), key.as_ref(), value.as_ref()]);
     }
+    its.add([SETS.as_ref(), "TMPDIR".as_ref(), TEMPORARY.as_ref()]);
     its.add(["--chdir".as_ref(), behind.work.as_ref()]);
     its.add(["--remount-ro".as_ref(), "/".as_ref()]);
     its.flag("--");
