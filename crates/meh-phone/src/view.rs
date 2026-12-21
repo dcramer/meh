@@ -197,6 +197,7 @@ pub fn build(
                 "online": its.is_online() || *id == own,
                 "worker": device.kind == DeviceKind::Computer,
                 "state": devices::in_a_word(its.is),
+                "tags": meh_link::place::tags(index, *id),
                 "agents": agents(&|is| is == Presence::Here),
                 "installing_agents": agents(&Presence::is_on_its_way),
                 "system": worker.map(|it| it.system.clone()).or(app.map(|it| it.system.clone())).unwrap_or_default(),

@@ -622,10 +622,16 @@ impl Link {
                 };
                 self.runtime.spawn(follow).abort_handle()
             }
-            Peer::Fake(_) => self
-                .runtime
-                .spawn(async move { out.closed().await })
-                .abort_handle(),
+            Peer::Fake(fake) => {
+                let first = fake.frame(&asked);
+                let follow = async move {
+                    if let Some(frame) = first {
+                        let _ = out.send(frame).await;
+                    }
+                    out.closed().await;
+                };
+                self.runtime.spawn(follow).abort_handle()
+            }
         };
         Frames { frames, task }
     }

@@ -263,6 +263,13 @@ struct DeviceScreen: View {
                                 }
                             }
                         }
+                        if let tags = device.tags, !tags.isEmpty {
+                            RowGroup(title: "Tags") {
+                                ForEach(tags, id: \.self) { tag in
+                                    Panel { Text(tag).font(.code).foregroundStyle(look.text) }
+                                }
+                            }
+                        }
                     }
                     .padding(.horizontal, column.margin)
                     .padding(.vertical, Layout.margin)

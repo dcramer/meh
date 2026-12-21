@@ -96,6 +96,7 @@ struct DeviceInfo: Codable, Identifiable, Sendable {
     let worker: Bool
     let agents: [String]
     let installingAgents: [String]
+    let tags: [String]?
     let system: String
     let release: String
 }

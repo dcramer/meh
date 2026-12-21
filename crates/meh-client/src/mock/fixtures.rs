@@ -695,6 +695,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
         },
     );
     fail_log.push(now.saturating_sub(53 * MINUTE), EventKind::TurnStarted);
+    fail_log.push(now.saturating_sub(53 * MINUTE), super::screen::preview());
     fail_log.push(
         now.saturating_sub(52 * MINUTE),
         EventKind::Step(Step {

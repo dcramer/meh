@@ -1,6 +1,9 @@
 use super::{Result, Since, Told};
 use meh_link::{
-    api::{ErrorCode, ThreadNews, endpoint::File, terminals::TerminalNews, threads::SearchThreads},
+    api::{
+        ErrorCode, Frame, ThreadNews, endpoint::File, screen::FollowScreen,
+        terminals::TerminalNews, threads::SearchThreads,
+    },
     client::{ClientError, Paired},
     search::Results,
 };
@@ -28,6 +31,8 @@ pub trait Fake: Send + Sync {
     fn follow(&self) -> UnboundedReceiver<Told>;
 
     fn follow_thread(&self, thread: ThreadId, since: Since) -> UnboundedReceiver<ThreadNews>;
+
+    fn frame(&self, asked: &FollowScreen) -> Option<Frame>;
 
     fn search(&self, search: &SearchThreads) -> UnboundedReceiver<Result<Results>>;
 

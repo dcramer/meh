@@ -1,5 +1,7 @@
 mod agent;
 mod fixtures;
+mod folder;
+mod screen;
 #[cfg(test)]
 mod tests;
 
@@ -38,9 +40,10 @@ use meh_link::{
             ActOnSuggestion, AnswerQuestion, ArchiveAndDrop, ArchiveThread, BeginEdit, CancelWait,
             ChooseModel, DeleteThread, DontResume, DropFolder, EditMessage, EventList, GetBlob,
             GetThread, KeepNote, KeepThread, LeaveEdit, LetTrialRun, ListEvents, ListPanels,
-            ListScreens, ListTurns, ListUnsaved, MarkUnread, MoveMessage, PinThread, ReadThread,
-            ReadTurn, RemoveMessage, RenameThread, RestoreThread, SearchThreads, SearchTitles,
-            SendMessage, SendPaused, StartedThread, StopTask, StopThread, StopTrial, ThreadsFound,
+            ListScreens, ListTurns, ListUnsaved, LookInFolder, MarkUnread, MoveMessage, PinThread,
+            ReadThread, ReadTurn, RemoveMessage, RenameThread, RestoreThread, SearchThreads,
+            SearchTitles, SendMessage, SendPaused, StartedThread, StopTask, StopThread, StopTrial,
+            ThreadsFound,
         },
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
     },
@@ -603,7 +606,12 @@ impl Mock {
         match name {
             ListPanels::NAME => reply(&Vec::<meh_proto::ui::Tab>::new()),
             ListUnsaved::NAME => reply(&Vec::<meh_link::api::UnsavedFolder>::new()),
-            ListScreens::NAME => reply(&meh_link::api::Open::default()),
+            ListScreens::NAME => reply(&screen::open(self.lock().log(thread)?)),
+            meh_link::api::threads::UseScreen::NAME => reply(&None::<String>),
+            LookInFolder::NAME => {
+                let LookInFolder { look, .. } = parse(body)?;
+                reply(&folder::see(self.lock().log(thread)?, &look))
+            }
             ListTurns::NAME => {
                 let ListTurns { before, limit, .. } = parse(body)?;
                 let limit = limit.unwrap_or(crate::copies::TURNS_AT_FIRST);
@@ -816,11 +824,18 @@ impl Mock {
 }
 
 impl Fake for Mock {
+    fn frame(&self, asked: &meh_link::api::screen::FollowScreen) -> Option<meh_link::api::Frame> {
+        screen::frame(self.lock().log(asked.thread).ok()?, asked)
+    }
+
     fn paired(&self) -> &Paired {
         &self.0.paired
     }
 
     fn ask(&self, name: &'static str, body: Value) -> BoxFuture<Result<Value, ClientError>> {
+        if name == ListScreens::NAME && body["after"] == screen::AT {
+            return Box::pin(std::future::pending());
+        }
         let answer = self.handle_ask(name, body);
         Box::pin(async move { answer })
     }
