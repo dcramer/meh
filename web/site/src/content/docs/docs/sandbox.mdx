@@ -68,7 +68,7 @@ The agent gets a placeholder. It works only from its own sandbox, so there's not
 />
 
 **A Claude subscription is the exception.** Only Claude Code may handle that sign-in, so it's in the sandbox, and a tricked agent could
-send it to a site you allow. You still sign in once per device, not once per thread.
+send it to a site you allow. All sandboxes on a device share one sign-in, so you never sign in per thread.
 
 ## Its work comes home
 
@@ -98,3 +98,6 @@ When a thread is put away, its files go. Its commits, stashes and what it hadn't
 Anything that needs the rest of your device: Docker, the iOS Simulator, and extensions such as the [browser](/docs/browser/). At first
 also Antigravity, Git LFS, submodules, and projects that aren't on GitHub. Such a thread doesn't start, and says why. It never runs
 outside the sandbox instead.
+
+**On a Mac, tests that open a port of their own choosing fail.** A Mac has one `localhost` for everything on it, so each sandbox gets a
+single port there. On Linux each has a `localhost` of its own.
