@@ -6,12 +6,15 @@ use super::{
 use crate::habitat::sandbox::wall::Behind;
 use std::{
     fmt::Write as _,
-    path::{Path, PathBuf},
+    fs,
+    iter::successors,
+    path::{Component, Path, PathBuf},
 };
 
 const ALWAYS: &str = include_str!("always.sb");
 const READ: &str = "file-read* file-map-executable";
 const WRITE: &str = "file-read* file-write* file-map-executable";
+const MOST_LINKS: usize = 32;
 
 pub struct Its<'a> {
     pub names: &'a [String],
@@ -27,10 +30,31 @@ fn quoted(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
+fn past_its_first_link(path: &Path) -> Option<PathBuf> {
+    let mut really = PathBuf::new();
+    let mut parts = path.components();
+    while let Some(part) = parts.next() {
+        really.push(part);
+        if let Ok(to) = fs::read_link(&really) {
+            really.pop();
+            for part in to.components() {
+                match part {
+                    Component::ParentDir => drop(really.pop()),
+                    part => really.push(part),
+                }
+            }
+            really.extend(parts);
+            return Some(really);
+        }
+    }
+    None
+}
+
 fn every_name_of(path: &Path) -> Vec<String> {
-    let really = path.canonicalize().ok();
-    let mut all = vec![path.to_owned()];
-    all.extend(really.filter(|really| really != path));
+    let on_the_way = successors(Some(path.to_owned()), |its| past_its_first_link(its));
+    let mut all: Vec<_> = on_the_way.take(MOST_LINKS).collect();
+    all.extend(path.canonicalize().ok());
+    all.dedup();
     all.iter()
         .filter_map(|path| path.to_str())
         .map(quoted)

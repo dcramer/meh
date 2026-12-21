@@ -1,7 +1,11 @@
-use super::{Sandboxed, all_end, may_make_one, who_works_in};
+use super::{Sandboxed, all_end, grounds, may_make_one, runners, who_works_in};
 use meh_proto::id::ThreadId;
 use mehd::{
-    habitat::sandbox::away_from_the_keychain,
+    habitat::{
+        Lodging,
+        sandbox::{Grounds, InRoom, away_from_the_keychain},
+    },
+    home::Home,
     internet::Internet,
     runner::{everywhere::ItsRoom, starting::Starts},
 };
@@ -9,8 +13,10 @@ use rustix::process::{Pid, Signal, kill_process};
 use std::{
     fs,
     net::{Ipv4Addr, TcpListener, UdpSocket},
-    path::PathBuf,
+    os::unix::fs::symlink,
+    path::{Path, PathBuf},
     process::Command,
+    sync::Arc,
 };
 
 const LISTENS: &str = "import socket
@@ -159,6 +165,32 @@ async fn swift_runs_macros_also_when_xcode_starts_it_without_a_temporary_folder(
         let builds = format!("{swift} -o its main.swift && ./its && rm its");
         assert_eq!(its.says(&builds).await, "went well\n", "{swift}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_room_starts_also_if_mehd_is_a_link_that_leads_over_another() {
+    if !may_make_one().await {
+        return;
+    }
+    let its = Sandboxed::new();
+    let built = Path::new(env!("CARGO_BIN_EXE_mehd")).parent().unwrap();
+    symlink(built, its.folder.join("built")).unwrap();
+    let program = its.folder.join("mehd");
+    symlink("built/mehd", &program).unwrap();
+    let grounds = Grounds {
+        program,
+        ..grounds(Home(its.folder.join("meh")), Internet::nowhere())
+    };
+    let lodging = Lodging {
+        room: its.room.clone(),
+        store: its.folder.join("store"),
+        repository: "acme/api".to_owned(),
+    };
+    let room = InRoom::new(Arc::new(grounds), its.thread, lodging, its.work.clone());
+    let runners = runners(&Arc::new(room));
+    let script = runners.runtime().start_script(its.script("true")).await;
+    (&mut script.unwrap().done).await.unwrap();
+    runners.shutdown_all().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
