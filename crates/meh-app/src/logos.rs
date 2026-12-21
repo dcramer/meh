@@ -14,10 +14,11 @@ macro_rules! logos {
     };
 }
 
-const LOGOS: [(&str, &[u8]); 11] = logos![
+const LOGOS: [(&str, &[u8]); 12] = logos![
     "agent-antigravity",
     "agent-claude",
     "agent-codex",
+    "bent-line",
     "dot",
     "meh-face",
     "ring",

@@ -35,9 +35,8 @@ struct Sidebar: View {
         case page
     }
 
-    nonisolated private static let toIcon: CGFloat = 7
-    nonisolated fileprivate static let middleOfIcon = toIcon + Size.icon / 2
-    fileprivate static let toWords = toIcon + Size.icon + 8
+    fileprivate static let toIcon: CGFloat = 7
+    private static let middleOfIcon = toIcon + Size.icon / 2
     private static let face: CGFloat = 18
 
     let place: Place
@@ -205,8 +204,7 @@ struct Sidebar: View {
             .font(.sans(Size.besideTitle, .semibold))
             .foregroundStyle(look.quiet)
             .lineLimit(1)
-            .padding(.leading, Self.toWords)
-            .padding(.trailing, Self.toIcon)
+            .padding(.horizontal, Self.toIcon)
             .frame(height: Size.project)
             .accessibilityAddTraits(.isHeader)
     }
@@ -524,8 +522,7 @@ private struct Line: View {
 }
 
 private struct RowView: View {
-    private static let aroundWords: CGFloat = 7
-    private static let indent: CGFloat = 14
+    private static let indent: CGFloat = 20
 
     let row: SidebarRow
     let isPin: Bool
@@ -539,17 +536,24 @@ private struct RowView: View {
     private var height: CGFloat { isTop ? Size.thread : Size.subthread }
     private var around: CGFloat { isTop ? 4 : 1 }
     private var below: CGFloat { isTop && row.goesOn ? 0 : around }
-    private var toWords: CGFloat { Sidebar.toWords + Self.indent * CGFloat(max(row.depth - 1, 0)) }
+    private var toWords: CGFloat { Sidebar.toIcon + Self.indent * CGFloat(row.depth) }
 
     var body: some View {
         let rest = isTop ? look.thread : look.quiet
         Button(action: action) {
             HStack(spacing: 6) {
-                Text(row.title)
-                    .font(.sans(Size.threadTitle, row.forYou ? .semibold : .regular))
-                    .foregroundStyle(isOpen || row.forYou ? look.text : rest)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 0) {
+                    Text(row.title)
+                        .font(.sans(Size.threadTitle, row.forYou ? .semibold : .regular))
+                        .foregroundStyle(isOpen || row.forYou ? look.text : rest)
+                        .lineLimit(1)
+                    if row.canFold {
+                        Color.clear
+                            .frame(width: FoldButton.width, height: 1)
+                            .anchorPreference(key: ArrowPlace.self, value: .center) { $0 }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if let project = row.beside {
                     Beside(words: project).frame(maxWidth: 96, alignment: .trailing).fixedSize(horizontal: true, vertical: false)
                 }
@@ -574,37 +578,54 @@ private struct RowView: View {
             .background {
                 RoundedRectangle(cornerRadius: Rounded.control)
                     .fill(isOpen ? look.pick : .clear)
-                    .padding(.leading, isTop ? 0 : toWords - Self.aroundWords)
+            }
+            .overlay(alignment: .leading) {
+                if !isTop {
+                    Icon(name: "bent-line")
+                        .foregroundStyle(look.branch)
+                        .padding(.leading, toWords - Self.indent + 1)
+                }
             }
             .padding(.top, around)
             .padding(.bottom, below)
-            .background { FamilyLine(isTop: isTop, goesOn: row.goesOn, middle: height / 2).stroke(look.branch, lineWidth: 1) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .contextMenu { ThreadMenu(thread: row.thread) }
         .accessibilityLabel(row.said)
         .named(row.title)
-        .overlay(alignment: .topLeading) {
-            if row.canFold { FoldButton(row: row, action: fold) }
+        .overlayPreferenceValue(ArrowPlace.self) { place in
+            GeometryReader { row in
+                if let place { FoldButton(row: self.row, action: fold).position(row[place]) }
+            }
         }
         .padding(.bottom, isLast ? Size.belowFamily : 0)
     }
 }
 
+private struct ArrowPlace: PreferenceKey {
+    static let defaultValue: Anchor<CGPoint>? = nil
+
+    static func reduce(value: inout Anchor<CGPoint>?, nextValue: () -> Anchor<CGPoint>?) {
+        value = value ?? nextValue()
+    }
+}
+
 private struct FoldButton: View {
+    static let width: CGFloat = 28
+    private static let arrow: CGFloat = 14
+
     let row: SidebarRow
     let action: () -> Void
     @Environment(\.look) private var look
 
     var body: some View {
         Button(action: action) {
-            Icon(name: "chevron-down", size: FamilyLine.arrow)
+            Icon(name: "chevron-down", size: Self.arrow)
                 .rotationEffect(.degrees(row.folded ? -90 : 0))
                 .animation(Motion.quick, value: row.folded)
                 .foregroundStyle(look.faint)
-                .frame(width: Sidebar.middleOfIcon * 2, height: Size.thread)
-                .padding(.trailing, 6)
+                .frame(width: Self.width, height: Size.thread)
                 .contentShape(Rectangle())
         }
         .buttonStyle(Press())
@@ -624,24 +645,6 @@ private struct Beside: View {
             .monospacedDigit()
             .foregroundStyle(look.faint)
             .lineLimit(1)
-    }
-}
-
-private struct FamilyLine: Shape {
-    static let arrow: CGFloat = 14
-    private static let below: CGFloat = 3
-
-    let isTop: Bool
-    let goesOn: Bool
-    let middle: CGFloat
-
-    func path(in row: CGRect) -> Path {
-        var path = Path()
-        guard goesOn || !isTop else { return path }
-        let x = row.minX + Sidebar.middleOfIcon
-        path.move(to: CGPoint(x: x, y: isTop ? row.minY + middle + Self.arrow / 2 + Self.below : row.minY))
-        path.addLine(to: CGPoint(x: x, y: goesOn ? row.maxY + Size.betweenThreads : row.minY + middle + Self.arrow / 2))
-        return path
     }
 }
 
