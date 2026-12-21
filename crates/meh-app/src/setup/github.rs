@@ -1,7 +1,7 @@
 use super::{Setup, Step};
 use crate::{
     shell::Shell,
-    ui::{self, Weight, busy, field, text},
+    ui::{self, Hangs as _, Weight, busy, field, text},
 };
 use gpui_kit::*;
 use meh_desktop::browser::Door;
@@ -119,6 +119,7 @@ impl Shell {
             } => {
                 let page = page.clone();
                 let open = ui::button("open-page", "Open the page again", Weight::Quiet, cx)
+                    .hangs_left()
                     .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&page)))
                     .into_any_element();
                 let words = "Sign in on the page that just opened in your browser. meh takes it from there.";

@@ -1,12 +1,13 @@
 use super::fit::{Act, Entry};
 use crate::{
     emblem::{self, emblem},
-    look::look,
+    look::{button_ground, look},
     motion,
     rows::{Row, needs_you},
     shell::{At, Shell},
     ui::{self, Weight},
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::connectors::{self, Row as Connector, Shown};
 use meh_link::api::connectors::RemoveConnector;
@@ -297,8 +298,9 @@ impl Shell {
             true => ui::icon_button(key, icon, words, &self.holes, cx),
             false => ui::button(key, words, Weight::Plain, cx),
         };
-        let on_a_lit_row = look(cx).raise_3;
-        let button = button.relative().children(spot).bg(on_a_lit_row);
+        let ground = button_ground(&look(cx));
+        let button = button.relative().children(spot);
+        let button = button.when(is_an_icon, |icon| icon.bg(ground));
         button.on_click(cx.listener(move |shell, event: &ClickEvent, window, cx| {
             cx.stop_propagation();
             if event.click_count() > 1 {

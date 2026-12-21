@@ -1,6 +1,6 @@
 use crate::{
     groups::Grouped,
-    look::look,
+    look::{button_ground, look},
     names,
     over::{Line, then},
     rows::{Head, Row, failed, group, needs_you, section, section_with},
@@ -96,7 +96,7 @@ impl Shell {
             return vec![];
         };
         let more = ui::more("skills", &self.spots, &self.holes, cx)
-            .bg(look(cx).raise_2)
+            .bg(button_ground(&look(cx)))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 let at = shell.spots.menu("skills");
                 shell.show_skills_menu(id, at, window, cx)

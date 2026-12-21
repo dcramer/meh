@@ -6,7 +6,7 @@ use crate::{
         first_run::{answer, chevron, group},
     },
     shell::Shell,
-    ui::{self, Weight, sentence, text},
+    ui::{self, Hangs as _, Weight, sentence, text},
 };
 use gpui_kit::*;
 use meh_client::{devices, link, words};
@@ -506,6 +506,7 @@ impl Shell {
             true => ui::button("dont-replace", "Back", Weight::Plain, cx)
                 .on_click(cx.listener(|shell, _, _, cx| shell.ask_next(Asks::WhatToUse, cx))),
             false => ui::button("start-fresh", "Start fresh instead", Weight::Quiet, cx)
+                .hangs_left()
                 .text_color(look(cx).quiet)
                 .on_click(cx.listener(|shell, _, _, cx| shell.ask_next(Asks::AboutOld, cx))),
         };

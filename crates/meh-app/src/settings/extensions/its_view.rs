@@ -369,7 +369,7 @@ impl Shell {
     ) -> AnyElement {
         let is_trying = self.fields.its_view.drawing.is_some();
         let back = (is_all_there_is && at.is_some()).then(|| {
-            ui::button("draw-first", "Back", Weight::Quiet, cx).on_click(
+            ui::button("draw-first", "Back", Weight::Plain, cx).on_click(
                 cx.listener(|shell, _, window, cx| shell.look_in_its_settings(None, window, cx)),
             )
         });

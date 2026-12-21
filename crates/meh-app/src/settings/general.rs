@@ -286,9 +286,9 @@ impl Shell {
     }
 
     fn render_about(&self, cx: &mut Context<Self>) -> AnyElement {
-        let changelog = ui::button("changelog", "Changelog", Weight::Quiet, cx)
+        let changelog = ui::button("changelog", "Changelog", Weight::Plain, cx)
             .on_click(|_, _, cx| cx.open_url(CHANGELOG));
-        let credits = ui::button("credits", "Credits", Weight::Quiet, cx)
+        let credits = ui::button("credits", "Credits", Weight::Plain, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.go(At::Credits, window, cx)));
         let (update, button) = self.app_update(cx);
         let version =
@@ -296,8 +296,7 @@ impl Shell {
                 .detail(update.unwrap_or_else(|| {
                     concat!("Open source, ", env!("CARGO_PKG_LICENSE")).to_owned()
                 }))
-                .control(changelog)
-                .control(credits)
+                .control(div().flex().gap(px(8.)).child(changelog).child(credits))
                 .show_some(button);
         section("About", [version.render(cx)])
     }

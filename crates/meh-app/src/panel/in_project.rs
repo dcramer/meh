@@ -3,7 +3,7 @@ use crate::{
     hub::Status,
     look::look,
     shell::{At, Shell},
-    ui::{self, sentence},
+    ui::{self, Hangs as _, sentence},
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::*;
@@ -185,7 +185,7 @@ impl Shell {
             let back = ui::button("page-back", "Back", ui::Weight::Quiet, cx)
                 .flex_row_reverse()
                 .justify_end()
-                .px(px(6.))
+                .hangs_left()
                 .text_color(quiet)
                 .child(ui::icon("arrow-left").text_color(quiet))
                 .on_click(cx.listener(move |shell, _, window, cx| {
@@ -194,7 +194,7 @@ impl Shell {
             div()
                 .flex()
                 .flex_none()
-                .px(px(AROUND - 6.))
+                .px(px(AROUND))
                 .pb(px(6.))
                 .child(back)
         });

@@ -13,7 +13,7 @@ mod way_in;
 
 use crate::{
     emblem::{self, emblem},
-    look::look,
+    look::{button_ground, look},
     over::{Answer, Line, Wait, then},
     rows::{Head, group},
     settings::search::Search,
@@ -229,7 +229,7 @@ impl Shell {
         };
         let it = connectors::row(index, id, connector);
         let more = ui::more("connector", &self.spots, &self.holes, cx)
-            .bg(look(cx).raise_2)
+            .bg(button_ground(&look(cx)))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 let at = shell.spots.menu("connector");
                 shell.show_connector_menu(id, at, window, cx)

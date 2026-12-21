@@ -3,7 +3,7 @@ use crate::{
     setup::{Setup, Step, terminal_box},
     shell::Shell,
     terminal::Terminal,
-    ui::{self, Weight, busy, field, text},
+    ui::{self, Hangs as _, Weight, busy, field, text},
 };
 use gpui_kit::*;
 use meh_client::harness::{Site, about};
@@ -150,7 +150,8 @@ impl Shell {
                 content.push(terminal_box(handoff.terminal.clone()));
             }
             if let Some(page) = handoff.page.clone().filter(|_| !handoff.sent) {
-                let again = ui::button("open-page", "Open the page again", Weight::Quiet, cx);
+                let again =
+                    ui::button("open-page", "Open the page again", Weight::Quiet, cx).hangs_left();
                 let again = again.on_click(cx.listener(move |_, _, _, cx| cx.open_url(&page)));
                 left = Some(again.into_any_element());
                 if handoff.code.is_none() {
@@ -164,6 +165,7 @@ impl Shell {
                     "Show the terminal"
                 };
                 let show = ui::button("terminal", label, Weight::Quiet, cx)
+                    .hangs_left()
                     .text_color(look(cx).quiet)
                     .on_click(cx.listener(|shell, _, _, cx| {
                         if let Some(handoff) = shell.handoff() {

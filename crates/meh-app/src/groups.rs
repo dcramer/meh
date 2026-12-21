@@ -1,5 +1,4 @@
 use crate::{
-    look::look,
     over::{Line, below},
     rows::Row,
     shell::{At, Shell},
@@ -172,7 +171,6 @@ impl Shell {
             cx.notify();
         });
         let select = ui::select("new-used-by", None, words.clone(), &self.spots, cx)
-            .bg(look(cx).raise_3)
             .aria_label(format!("Used by: {words}"))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.show_who_uses_it("new-used-by", &now, &pick, window, cx);
@@ -195,7 +193,6 @@ impl Shell {
             cx.notify();
         });
         let select = ui::select("new-group", None, words.clone(), &self.spots, cx)
-            .bg(look(cx).raise_3)
             .aria_label(format!("Group: {words}"))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 let at = shell.spots.menu("new-group");

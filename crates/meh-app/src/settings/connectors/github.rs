@@ -4,13 +4,14 @@ use super::{
 };
 use crate::{
     emblem,
-    look::look,
+    look::{button_ground, look},
     names::Named as _,
     over::{Answer, then},
     rows::{Head, Row, group, needs_you, section_with},
     shell::{At, Shell},
     ui::{self, Weight},
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     connectors::{GITHUB, GITHUBS_SITE, GitHub, Row as Connector},
@@ -87,7 +88,7 @@ impl Shell {
             false => ui::button("github", "Sign in", Weight::Plain, cx),
         };
         button
-            .bg(look(cx).raise_3)
+            .when(is_an_icon, |icon| icon.bg(button_ground(&look(cx))))
             .on_click(cx.listener(|shell, _, window, cx| {
                 cx.stop_propagation();
                 shell.sign_in_to_github(window, cx)

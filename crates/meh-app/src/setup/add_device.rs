@@ -7,7 +7,7 @@ use crate::{
     rows::{self, Row, group},
     setup::{Agents, Pick, Setup, Step, first_run::own_name, online},
     shell::{At, Shell},
-    ui::{self, Weight, busy, done, failed, field, sentence, text},
+    ui::{self, Hangs as _, Weight, busy, done, failed, field, sentence, text},
 };
 use gpui_kit::{component::scroll::ScrollableElement as _, prelude::FluentBuilder as _, *};
 use meh_client::{
@@ -748,6 +748,7 @@ impl Shell {
                 let mut content = vec![text(words, cx).into_any_element()];
                 content.extend(self.render_command(new, cx));
                 let stuck = ui::button("stuck", "Nothing happening?", Weight::Quiet, cx)
+                    .hangs_left()
                     .text_color(look(cx).quiet)
                     .on_click(cx.listener(|shell, _, window, cx| {
                         shell.show_view(View::NothingYet, window, cx)
@@ -789,7 +790,7 @@ impl Shell {
             cx,
         )];
         content.extend(self.render_here(cx));
-        content.push(self.foot(Some(ui::get_tailscale(cx)), vec![], cx));
+        content.push(self.foot(None, vec![ui::get_tailscale(cx).into_any_element()], cx));
         content
     }
 
@@ -857,6 +858,7 @@ impl Shell {
         let mut content = vec![boxes.into_any_element(), state];
         content.extend(self.why_tailscale(cx));
         let link = ui::button("link", "Copy a link instead", Weight::Quiet, cx)
+            .hangs_left()
             .text_color(look(cx).quiet)
             .on_click(cx.listener(|shell, _, window, cx| shell.show_view(View::Link, window, cx)));
         let back = self.view_button("by-name", "Back", || View::Start, cx);
@@ -902,6 +904,7 @@ impl Shell {
         ));
         content.extend(is_shut_in.then(|| self.render_here(cx)).flatten());
         let command = ui::button("command", "Use a command instead", Weight::Quiet, cx)
+            .hangs_left()
             .text_color(look(cx).quiet)
             .on_click(
                 cx.listener(|shell, _, window, cx| shell.show_view(View::Command, window, cx)),
@@ -957,8 +960,7 @@ impl Shell {
             waits_to_pair(cx),
         ];
         content.extend(self.why_tailscale(cx));
-        let copy = div().flex().child(copy).into_any_element();
-        content.push(self.foot(Some(copy), vec![back], cx));
+        content.push(self.foot(Some(copy.into_any_element()), vec![back], cx));
         content
     }
 
@@ -1285,6 +1287,7 @@ impl Shell {
         );
         let is_back = self.setup.as_ref().is_some_and(|setup| setup.is_back);
         let another = ui::button("another", "Add another", Weight::Quiet, cx)
+            .hangs_left()
             .text_color(look(cx).quiet)
             .on_click(cx.listener(|shell, _, window, cx| shell.add_computer(window, cx)));
         let another = (!is_back).then(|| another.into_any_element());

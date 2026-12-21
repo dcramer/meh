@@ -3,7 +3,7 @@ use crate::{
     look::look,
     over::{Line, Sits, below, then},
     shell::{At, Shell},
-    ui,
+    ui::{self, Hangs as _},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -290,7 +290,7 @@ impl Shell {
                         .items_center()
                         .justify_between()
                         .child(format!("Using {} plan", elsewhere.on))
-                        .child(manage.text_size(px(12.))),
+                        .child(manage.hangs_right().text_size(px(12.))),
                 )
             })
             .when(running, |notes| {

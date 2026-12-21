@@ -2,7 +2,7 @@ mod agent;
 
 use crate::{
     groups::Grouped,
-    look::look,
+    look::{button_ground, look},
     names::Named as _,
     over::{Line, then},
     rows::{Head, Row, chevron, group, needs_you, panel, section},
@@ -171,7 +171,7 @@ impl Shell {
             group([row.control(button).render(cx)])
         });
         let more = ui::more("profile", &self.spots, &self.holes, cx)
-            .bg(look(cx).raise_2)
+            .bg(button_ground(&look(cx)))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 let at = shell.spots.menu("profile");
                 shell.show_profile_menu(id, at, window, cx)

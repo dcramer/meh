@@ -9,7 +9,7 @@ use crate::{
     setup::{Pick, Setup, Step, Whose, let_in::place_name, like_ssh::Place, online, stage::Stage},
     shell::{GAP, Shell, logo},
     titlebar,
-    ui::{self, Ring as _, Weight, busy, field, heading, sentence, text, trouble_line},
+    ui::{self, Hangs as _, Ring as _, Weight, busy, field, heading, sentence, text, trouble_line},
     zoom,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -490,6 +490,7 @@ impl Shell {
             false => "Use a command",
         };
         let other = ui::button("by-hand", other, Weight::Quiet, cx)
+            .hangs_right()
             .text_color(look(cx).quiet)
             .when(waiting, |button| button.opacity(0.5))
             .children(names::off(waiting))
@@ -525,7 +526,7 @@ impl Shell {
 
     fn later_button(&self, waiting: bool, cx: &Context<Self>) -> Stateful<Div> {
         ui::button("later", "I'll do this later", Weight::Quiet, cx)
-            .flex_none()
+            .hangs_right()
             .text_color(look(cx).quiet)
             .when(waiting, |button| button.opacity(0.5))
             .children(names::off(waiting))

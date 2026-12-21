@@ -1,6 +1,6 @@
 use crate::{
     groups::Grouped,
-    look::look,
+    look::{button_ground, look},
     over::{Line, then},
     rows::{Head, Row, group, section},
     settings::search::Search,
@@ -100,7 +100,7 @@ impl Shell {
                 .into_any_element()
         };
         let more = ui::more("project", &self.spots, &self.holes, cx)
-            .bg(look(cx).raise_2)
+            .bg(button_ground(&look(cx)))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 let at = shell.spots.menu("project");
                 shell.show_project_menu(id, at, window, cx)

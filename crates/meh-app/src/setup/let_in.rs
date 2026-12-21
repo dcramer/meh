@@ -2,7 +2,7 @@ use crate::{
     look::{MONO, look},
     setup::{Pick, Setup, Step, first_run::own_name},
     shell::Shell,
-    ui::{self, Weight, busy, heading, sentence, text, trouble_line},
+    ui::{self, Hangs as _, Weight, busy, heading, sentence, text, trouble_line},
 };
 use gpui_kit::*;
 use meh_desktop::{
@@ -218,6 +218,7 @@ impl Shell {
             text("There, choose Settings, Devices, Add device, Computer.", cx).into_any_element()
         });
         let stuck = ui::button("stuck", "Can't get to it?", Weight::Quiet, cx)
+            .hangs_right()
             .text_color(look(cx).quiet)
             .on_click(cx.listener(|shell, _, window, cx| shell.reach_ones_own(window, cx)));
         let foot = div()

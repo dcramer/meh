@@ -71,6 +71,23 @@ impl Look {
     }
 }
 
+const ON_ANY_GROUND: f32 = 0.14;
+const POINTED_AT: f32 = 0.19;
+
+pub fn button_ground(on: &Colours<Rgba>) -> Rgba {
+    Rgba {
+        a: ON_ANY_GROUND,
+        ..on.text
+    }
+}
+
+pub fn button_pointed_at(on: &Colours<Rgba>) -> Rgba {
+    Rgba {
+        a: POINTED_AT,
+        ..on.text
+    }
+}
+
 pub fn mix(from: Rgba, to: Rgba, at: f32) -> Rgba {
     let between = |from: f32, to: f32| from + (to - from) * at.clamp(0., 1.);
     Rgba {
@@ -132,4 +149,51 @@ pub fn apply(theme: Theme, cx: &mut App) {
         colors.popover = look.raise.into();
         colors.popover_foreground = look.text.into();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Look, Theme, button_ground, button_pointed_at, look};
+    use gpui_kit::Rgba;
+    use meh_client::look::Colour;
+
+    fn seen(over: Rgba, ground: Rgba) -> Colour {
+        let part = |over_it: f32, under: f32| {
+            let part = over_it * over.a + under * (1. - over.a);
+            (part * 255.).round() as u32
+        };
+        let (r, g, b) = (
+            part(over.r, ground.r),
+            part(over.g, ground.g),
+            part(over.b, ground.b),
+        );
+        Colour(r << 16 | g << 8 | b)
+    }
+
+    #[test]
+    fn a_button_can_be_told_from_all_it_is_on_and_read_there() {
+        for theme in Theme::ALL {
+            for system_is_dark in [false, true] {
+                let look = Look::from(look::Look::of(theme, system_is_dark));
+                let grounds = [look.ink, look.panel, look.raise, look.pop, look.raise_2];
+                let paper = look.other_way_round();
+                let all = grounds.map(|ground| (*look, ground));
+                for (its, ground) in all.into_iter().chain([(paper, paper.ink)]) {
+                    let name = theme.name();
+                    let under = seen(ground, ground);
+                    let button = seen(button_ground(&its), ground);
+                    let pointed_at = seen(button_pointed_at(&its), ground);
+                    let found = button.contrast(under);
+                    assert!(found >= 1.18, "{name}: {found} on {under}");
+                    let found = pointed_at.contrast(button);
+                    assert!(found >= 1.06, "{name}: {found} when pointed at");
+                    let words = seen(its.text, ground);
+                    for (on, least) in [(button, 4.5), (pointed_at, 4.)] {
+                        let found = words.contrast(on);
+                        assert!(found >= least, "{name}: words are {found} on {on}");
+                    }
+                }
+            }
+        }
+    }
 }

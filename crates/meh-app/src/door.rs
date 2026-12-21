@@ -7,7 +7,7 @@ use crate::{
     setup::Step,
     shell::Shell,
     toasts,
-    ui::{self, Ring as _},
+    ui::{self, Ring as _, Weight},
 };
 use gpui_kit::{
     component::input::{InputEvent, InputState},
@@ -148,25 +148,9 @@ impl Shell {
             Some(_) => format!("Code on {name}"),
             None => format!("Let {name} in?"),
         };
-        let button = |id: &'static str, words: &'static str, is_main: bool| {
-            div()
-                .id((id, device.as_u128() as u64))
-                .role(Role::Button)
-                .named(format!("{words}: {name}"))
-                .tab_index(0)
-                .flex()
-                .items_center()
-                .h(px(28.))
-                .px(px(12.))
-                .rounded(px(6.))
-                .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
-                .ring(paper.focus)
-                .map(|button| match is_main {
-                    true => button.bg(look.ink).text_color(look.text),
-                    false => button.bg(paper.raise_3).hover(|style| style.bg(paper.pick)),
-                })
-                .child(words)
+        let button = |id: &'static str, words: &'static str, weight: Weight| {
+            let id = (id, device.as_u128() as u64);
+            ui::button_on(&paper, id, format!("{words}: {name}"), words, weight)
         };
         let content = match letting {
             Some(letting) => {
@@ -183,12 +167,12 @@ impl Shell {
             }
             None => {
                 let gets = div().text_color(paper.quiet).child(WHAT_IT_GETS);
-                let approve = button("approve", "Approve", true).on_click(cx.listener(
+                let approve = button("approve", "Approve", Weight::Main).on_click(cx.listener(
                     move |shell, _, _, cx| {
                         shell.hub.update(cx, |hub, cx| hub.approve(device, cx));
                     },
                 ));
-                let not_mine = button("not-mine", "Not mine", false).on_click(cx.listener(
+                let not_mine = button("not-mine", "Not mine", Weight::Plain).on_click(cx.listener(
                     move |shell, _, _, cx| {
                         shell.hub.update(cx, |hub, _| hub.turn_away(device));
                     },

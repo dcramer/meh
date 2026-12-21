@@ -7,7 +7,7 @@ use crate::{
         standing_here,
     },
     shell::Shell,
-    ui::{self, Weight, busy, heading},
+    ui::{self, Hangs as _, Weight, busy, heading},
 };
 use gpui_kit::*;
 use meh_client::link::Following;
@@ -230,7 +230,7 @@ impl Shell {
             (Asks::IfItsThis, _) => vec![
                 heading("Already use one of these?").into_any_element(),
                 self.nearby_rows(nearby, cx),
-                div().flex().child(fresh).into_any_element(),
+                div().flex().child(fresh.hangs_left()).into_any_element(),
             ],
             (Asks::IfThereIsOne, _) => {
                 let yes = match &nearby[..] {

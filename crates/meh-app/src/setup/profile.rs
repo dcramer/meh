@@ -4,7 +4,7 @@ use crate::{
     rows::{Row, group, segment, segments},
     setup::{Setup, Step, handoff::Handoff, listen},
     shell::{At, Shell},
-    ui::{self, Weight, busy, failed, field, text},
+    ui::{self, Hangs as _, Weight, busy, failed, field, text},
 };
 use gpui_kit::{component::input::InputState, *};
 use meh_client::{
@@ -716,6 +716,7 @@ impl Shell {
                     return (title, vec![opening, self.foot(None, vec![], cx)]);
                 };
                 let open = ui::button("open-chatgpt", "Open the page again", Weight::Quiet, cx)
+                    .hangs_left()
                     .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
                     .into_any_element();
                 let words = "Sign in on the page that just opened in your browser. meh takes it from there.";
@@ -753,8 +754,6 @@ impl Shell {
         let can = adding.again.is_none() && !matches!(adding.stage, Stage::Kind);
         can.then(|| {
             ui::button("accounts", "Back", Weight::Quiet, cx)
-                .h(px(28.))
-                .px(px(10.))
                 .on_click(
                     cx.listener(|shell, _, window, cx| shell.pick_an_account_again(window, cx)),
                 )

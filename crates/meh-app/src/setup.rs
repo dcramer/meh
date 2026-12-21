@@ -1300,15 +1300,13 @@ impl Shell {
 
     pub fn foot(
         &self,
-        words: Option<AnyElement>,
+        aside: Option<AnyElement>,
         buttons: Vec<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let closable = self.setup.as_ref().is_some_and(Setup::closable);
         let cancel = closable.then(|| {
             ui::button("close-setup", "Cancel", Weight::Quiet, cx)
-                .h(px(28.))
-                .px(px(10.))
                 .text_color(look(cx).quiet)
                 .on_click(cx.listener(|shell, _, window, cx| shell.close_setup(window, cx)))
         });
@@ -1320,7 +1318,7 @@ impl Shell {
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(div().flex_1().min_w_0().pr(px(12.)).children(words))
+            .child(div().flex().flex_1().min_w_0().pr(px(12.)).children(aside))
             .children(cancel)
             .children(back)
             .children(buttons)

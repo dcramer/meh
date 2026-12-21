@@ -8,7 +8,7 @@ use crate::{
     groups::Grouped,
     hub::HubEvent,
     logos,
-    look::look,
+    look::{button_ground, look},
     names::Named as _,
     over::{Line, then},
     rows::{Head, Row, failed, group, panel, section},
@@ -392,7 +392,7 @@ impl Shell {
             about.push(format!("{cores} and {} of memory", load.memory_in_all()));
         }
         let more = ui::more("device", &self.spots, &self.holes, cx)
-            .bg(look(cx).raise_2)
+            .bg(button_ground(&look(cx)))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 let at = shell.spots.menu("device");
                 shell.show_device_menu(id, at, window, cx)
@@ -689,7 +689,7 @@ impl Shell {
                     .size(px(15.))
                     .rounded(px(4.))
                     .cursor_pointer()
-                    .hover(|style| style.bg(look(cx).raise_2))
+                    .hover(|style| style.bg(button_ground(&look(cx))))
                     .ring(look(cx).focus)
                     .child(ui::icon("x").size(px(11.)).text_color(look(cx).quiet))
                     .on_click(cx.listener(move |shell, _, _, cx| {

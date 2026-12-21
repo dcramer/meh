@@ -252,27 +252,18 @@ impl Shell {
                 .on_click(cx.listener(move |shell, _, _, cx| close(shell, cx)))
         });
         let again = toast.again.clone().map(|again| {
-            div()
-                .id(("again", id))
-                .role(Role::Button)
-                .named("Try again")
-                .tab_index(0)
-                .flex()
-                .items_center()
-                .h(px(26.))
-                .px(px(10.))
-                .mt(px(8.))
-                .rounded(px(6.))
-                .bg(paper.raise_3)
-                .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
-                .hover(|style| style.bg(paper.pick))
-                .ring(paper.focus)
-                .child("Try again")
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    close(shell, cx);
-                    again(shell, window, cx);
-                }))
+            ui::button_on(
+                &paper,
+                ("again", id),
+                "Try again",
+                "Try again",
+                Weight::Plain,
+            )
+            .mt(px(8.))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                close(shell, cx);
+                again(shell, window, cx);
+            }))
         });
         let (icon, colour) = match toast.kind {
             Kind::Failed => ("x", paper.failed),

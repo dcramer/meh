@@ -1,6 +1,6 @@
 use crate::{
     logos,
-    look::{Look, MONO, look, mix},
+    look::{Look, MONO, button_ground, button_pointed_at, look, mix},
     motion::{self, News},
     names::{self, Named as _},
 };
@@ -12,8 +12,8 @@ use gpui_kit::{
     },
     *,
 };
-use meh_client::pull_request::Drawn;
 pub use meh_client::words::sentence;
+use meh_client::{look::Colours, pull_request::Drawn};
 use meh_proto::{profile::Harness, thread::State};
 use std::{
     cell::{Cell, RefCell},
@@ -217,7 +217,8 @@ pub fn turning(icon: Svg, id: impl Into<ElementId>, colour: Rgba) -> AnyElement 
         .into_any_element()
 }
 
-const PLAIN_SIDES: f32 = 11.;
+const BUTTON_SIDES: f32 = 11.;
+const BUTTON_EDGE: f32 = 1.;
 const TAG_SIDES: f32 = 7.;
 
 pub const AGENT: Pixels = px(15.);
@@ -244,7 +245,7 @@ pub trait Ring: StatefulInteractiveElement + Styled + Sized {
             .focus_visible(move |style| style.border_color(color))
     }
 
-    fn ring_outside(self, look: &Look) -> Self {
+    fn ring_outside(self, look: &Colours<Rgba>) -> Self {
         let edge = |color: Rgba, spread: f32| {
             BoxShadow::new(px(0.), px(0.), color.into()).spread_radius(px(spread))
         };
@@ -309,8 +310,19 @@ pub fn button_named(
     weight: Weight,
     cx: &App,
 ) -> Stateful<Div> {
-    let look = look(cx);
+    button_on(&look(cx), id, name, label, weight)
+}
+
+pub fn button_on(
+    look: &Colours<Rgba>,
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    weight: Weight,
+) -> Stateful<Div> {
     let label = label.into();
+    let (ground, pointed_at) = (button_ground(look), button_pointed_at(look));
+    let words = look.text;
     let base = div()
         .id(id.into())
         .role(Role::Button)
@@ -328,26 +340,37 @@ pub fn button_named(
         .child(div().min_w_0().truncate().child(label));
     match weight {
         Weight::Main => base
-            .ring_outside(&look)
-            .px(px(12.))
+            .ring_outside(look)
+            .px(px(BUTTON_SIDES + BUTTON_EDGE))
             .bg(look.text)
             .text_color(look.ink)
             .font_weight(FontWeight::SEMIBOLD)
             .hover(|style| style.opacity(0.9)),
         Weight::Plain => base
             .ring(look.focus)
-            .px(px(PLAIN_SIDES))
-            .bg(look.raise_2)
-            .text_color(look.text)
-            .hover(|style| style.bg(look.raise_3)),
+            .px(px(BUTTON_SIDES))
+            .bg(ground)
+            .text_color(words)
+            .hover(|style| style.bg(pointed_at)),
         Weight::Quiet => base
             .ring(look.focus)
-            .h(px(24.))
-            .px(px(3.))
-            .text_color(look.text)
-            .hover(|style| style.bg(look.raise_2)),
+            .px(px(BUTTON_SIDES))
+            .text_color(words)
+            .hover(|style| style.bg(ground)),
     }
 }
+
+pub trait Hangs: Styled + Sized {
+    fn hangs_left(self) -> Self {
+        self.ml(px(-BUTTON_SIDES - BUTTON_EDGE))
+    }
+
+    fn hangs_right(self) -> Self {
+        self.mr(px(-BUTTON_SIDES - BUTTON_EDGE))
+    }
+}
+
+impl Hangs for Stateful<Div> {}
 
 pub fn select(
     id: impl Into<ElementId>,
@@ -372,10 +395,10 @@ pub fn select(
         .h(px(28.))
         .px(px(8.))
         .rounded(px(6.))
-        .bg(look.raise_2)
+        .bg(button_ground(&look))
         .text_size(CONTROL)
         .cursor_pointer()
-        .hover(|style| style.bg(look.raise_3))
+        .hover(|style| style.bg(button_pointed_at(&look)))
         .active(|style| style.opacity(PRESSED))
         .ring(look.focus)
         .children(lead)
@@ -462,7 +485,7 @@ pub fn icon_button_with(
         .rounded(px(6.))
         .text_color(look.quiet)
         .cursor_pointer()
-        .hover(|style| style.bg(look.raise_2).text_color(look.text))
+        .hover(|style| style.bg(button_ground(&look)).text_color(look.text))
         .active(|style| style.opacity(PRESSED))
         .ring(look.focus)
         .tooltip(tip(label, holes))
@@ -644,10 +667,9 @@ pub fn gets(words: &'static str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-pub fn get_tailscale(cx: &App) -> AnyElement {
-    let get = button("tailscale", "Get Tailscale", Weight::Quiet, cx)
-        .on_click(|_, _, cx| cx.open_url(meh_client::reach::TAILSCALE));
-    div().flex().child(get).into_any_element()
+pub fn get_tailscale(cx: &App) -> Stateful<Div> {
+    button("tailscale", "Get Tailscale", Weight::Plain, cx)
+        .on_click(|_, _, cx| cx.open_url(meh_client::reach::TAILSCALE))
 }
 
 #[derive(IntoElement)]
@@ -776,7 +798,7 @@ pub fn width_of(words: &str, size: Pixels, weight: FontWeight, window: &Window) 
 }
 
 pub fn button_width(label: &str, window: &Window) -> f32 {
-    width_of(label, CONTROL, FontWeight::NORMAL, window) + PLAIN_SIDES * 2.
+    width_of(label, CONTROL, FontWeight::NORMAL, window) + BUTTON_SIDES * 2.
 }
 
 pub fn tag_width(word: &str, window: &Window) -> f32 {

@@ -39,7 +39,7 @@ use crate::{
     shell::{At, Shell},
     terminal::Terminal,
     titlebar,
-    ui::{self, Ring as _, Weight, mono, sentence},
+    ui::{self, Hangs as _, Ring as _, Weight, mono, sentence},
     web::Web,
     zoom,
 };
@@ -1309,11 +1309,11 @@ impl Shell {
                 cx,
             ));
         let up = deep.then(|| {
-            div().flex().flex_none().px(px(10.)).pb(px(6.)).child(
+            div().flex().flex_none().px(px(16.)).pb(px(6.)).child(
                 ui::button("tool-back", "Back", Weight::Quiet, cx)
                     .flex_row_reverse()
                     .justify_end()
-                    .px(px(6.))
+                    .hangs_left()
                     .text_color(look.quiet)
                     .child(ui::icon("arrow-left").text_color(look.quiet))
                     .on_click(cx.listener(|shell, _, window, cx| {
