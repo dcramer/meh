@@ -1,6 +1,6 @@
 use crate::{to_thread::ToThread, words::sentence};
 use meh_link::{
-    api::{Index, Listed, StartThread},
+    api::{HeldMessage, Index, Listed, StartThread},
     place,
     shared::Where,
 };
@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use shelf::Shelf;
 use std::{
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
+    hash::{DefaultHasher, Hash as _, Hasher as _},
     path::{Path, PathBuf},
 };
 
@@ -640,8 +641,11 @@ impl Outbox {
             }
             let is_its_turn = unsent.owed.is_some() || before.insert(unsent.thread());
             let age = now_ms.saturating_sub(unsent.at_ms);
+            let gateway_holds = index.holds_messages && unsent.starts().is_none();
             let can_go = if unsent.owed.is_some() {
-                is_there(index, unsent.thread()) && unsent.is_reachable(index)
+                is_there(index, unsent.thread()) && (gateway_holds || unsent.is_reachable(index))
+            } else if gateway_holds {
+                unsent.belongs_in(index)
             } else {
                 let will_be_answered = unsent.will_be_answered(index, now_ms);
                 unsent.belongs_in(index) && unsent.is_reachable(index) && will_be_answered
@@ -858,16 +862,59 @@ impl Outbox {
             .threads
             .get(&thread)
             .is_some_and(|listed| will_queue(&listed.status));
-        let all = self.all.iter().filter(|unsent| !unsent.is_taken_away());
+        let mut rows = Vec::new();
+        let mut seen_ids = BTreeSet::new();
+        if let Some(held) = index.held_messages.get(&thread) {
+            let worker = index.threads.get(&thread).map(|listed| listed.worker);
+            let worker_name = worker
+                .and_then(|id| index.state.devices.get(&id))
+                .map(|device| device.name.as_str());
+            let worker_online = worker.is_some_and(|id| index.device(id).is_online());
+            for message in held {
+                seen_ids.insert(message.id);
+                let waits = if message.not_sent.is_some() {
+                    None
+                } else if !is_online {
+                    Some(format!("Waiting for {gateway}"))
+                } else if !worker_online {
+                    Some(format!(
+                        "Waiting for {}",
+                        worker_name.unwrap_or("its device")
+                    ))
+                } else {
+                    None
+                };
+                rows.push(Row {
+                    id: message.id,
+                    at_ms: message.at_ms,
+                    queued: false,
+                    starts: false,
+                    goes_back: false,
+                    busy: is_online
+                        && worker_online
+                        && message.edits.is_empty()
+                        && message.not_sent.is_none(),
+                    waits,
+                    not_sent: message.not_sent.clone(),
+                    held: !message.edits.is_empty(),
+                    version: held_version(message),
+                });
+            }
+        }
+        let all = self
+            .all
+            .iter()
+            .filter(|unsent| !unsent.is_taken_away() && !seen_ids.contains(&unsent.id));
         let its = all.filter(|unsent| unsent.thread() == thread);
-        its.map(|unsent| {
+        rows.extend(its.map(|unsent| {
             let is_away =
                 |id: &DeviceId| index.workers.contains_key(id) && !index.device(*id).is_online();
             let device = unsent.worker(index);
             let device = device.filter(|id| is_away(id) || !unsent.can_be_taken(index));
             let device = device.and_then(|id| index.state.devices.get(&id));
+            let gateway_holds = index.holds_messages && unsent.starts().is_none();
             let who = match device {
-                Some(device) if is_online => Some(&*device.name),
+                Some(device) if is_online && !gateway_holds => Some(&*device.name),
                 _ => (!is_online || !unsent.now.is_new).then_some(gateway),
             };
             Row {
@@ -884,8 +931,8 @@ impl Outbox {
                 held: unsent.is_held(),
                 version: unsent.now.version,
             }
-        })
-        .collect()
+        }));
+        rows
     }
 
     pub fn was_refused_by(&mut self, gateway: DeviceId) {
@@ -897,6 +944,16 @@ impl Outbox {
         self.all.clear();
         self.shelf.forget_all_but(&self.all);
     }
+}
+
+fn held_version(message: &HeldMessage) -> u32 {
+    let mut hasher = DefaultHasher::new();
+    serde_json::to_string(&message.content)
+        .unwrap_or_default()
+        .hash(&mut hasher);
+    message.edits.hash(&mut hasher);
+    message.not_sent.hash(&mut hasher);
+    hasher.finish() as u32
 }
 
 fn keep(shelf: &Shelf, unsent: &mut Unsent) {

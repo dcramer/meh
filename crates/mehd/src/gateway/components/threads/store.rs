@@ -2,12 +2,12 @@ use crate::gateway::base::{
     Tx,
     db::{Stored, id, json, parse, those_read},
 };
-use meh_link::api::Listed;
+use meh_link::api::{HeldMessage, Listed};
 use meh_proto::{
-    id::{DeviceId, ThreadId},
+    id::{DeviceId, MessageId, ThreadId},
     thread::Trail,
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 
 pub const DELETIONS_BY_WORKER: &str = "CREATE TABLE deletions_by_worker (
          thread TEXT NOT NULL,
@@ -22,6 +22,43 @@ pub const TRAILS: &str = "CREATE TABLE trails (
          thread TEXT PRIMARY KEY REFERENCES threads (id) ON DELETE CASCADE,
          trail TEXT NOT NULL
      ) STRICT, WITHOUT ROWID;";
+
+pub const HELD_MESSAGES: &str = "CREATE TABLE held_messages (
+         id TEXT PRIMARY KEY,
+         thread TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+         at_ms INTEGER NOT NULL,
+         message TEXT NOT NULL
+     ) STRICT, WITHOUT ROWID;
+     CREATE INDEX held_messages_by_thread ON held_messages (thread, at_ms, id);";
+
+pub fn put_held(tx: &Tx, message: &HeldMessage) -> Stored<()> {
+    let put = "INSERT INTO held_messages (id, thread, at_ms, message) VALUES (?1, ?2, ?3, ?4)
+               ON CONFLICT (id) DO UPDATE SET message = excluded.message";
+    tx.execute(
+        put,
+        params![
+            message.id.to_string(),
+            message.thread.to_string(),
+            message.at_ms as i64,
+            json(message),
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn forget_held(tx: &Tx, message: MessageId) -> Stored<()> {
+    tx.execute(
+        "DELETE FROM held_messages WHERE id = ?1",
+        [message.to_string()],
+    )?;
+    Ok(())
+}
+
+pub fn held_messages(db: &Connection) -> Stored<Vec<HeldMessage>> {
+    let all = "SELECT message FROM held_messages ORDER BY at_ms, id";
+    let read = |(message,): (String,)| parse(&message);
+    those_read(db, "held_messages", all, [], read)
+}
 
 pub fn put_trail(tx: &Tx, thread: ThreadId, trail: &Trail) -> Stored<()> {
     let put = "INSERT INTO trails (thread, trail) VALUES (?1, ?2)

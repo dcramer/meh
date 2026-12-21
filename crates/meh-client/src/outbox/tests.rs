@@ -1479,3 +1479,46 @@ fn what_its_thread_may_hold_is_let_go_there_once_you_send_it() {
         assert!(!trial.outbox.holds(id));
     }
 }
+
+#[test]
+fn a_message_goes_to_a_gateway_that_holds_messages_even_while_the_worker_is_offline() {
+    let mut trial = Trial::new();
+    let thread = trial.thread();
+    trial.bench.index.holds_messages = true;
+    let worker = trial.bench.index.threads[&thread].worker;
+    trial.bench.index.state.devices.insert(
+        worker,
+        Device::new(
+            "MacBookPro".into(),
+            DeviceKind::Computer,
+            DeviceKey::generate().public(),
+        ),
+    );
+    trial.bench.index.workers.get_mut(&worker).unwrap().online = false;
+
+    let id = trial.say(thread, "Send while worker sleeps");
+    let errand = trial.only(WRITTEN);
+    assert_eq!(errand.id, id);
+    trial.outbox.went(id, arrived(), WRITTEN);
+    assert_eq!(trial.outbox.waiting(trial.gateway()), 0);
+    assert_eq!(trial.files(), [""; 0]);
+
+    trial.bench.index.held_messages.insert(
+        thread,
+        vec![HeldMessage {
+            id,
+            thread,
+            at_ms: WRITTEN,
+            content: vec![Block::text("Send while worker sleeps")],
+            seen: None,
+            edits: BTreeSet::new(),
+            not_sent: None,
+        }],
+    );
+    let rows = trial
+        .outbox
+        .rows(thread, &trial.bench.index, "maximus", true);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, id);
+    assert_eq!(rows[0].waits.as_deref(), Some("Waiting for MacBookPro"));
+}

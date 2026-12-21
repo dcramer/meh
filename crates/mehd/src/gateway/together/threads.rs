@@ -1,4 +1,5 @@
 mod deleting;
+pub mod delivering;
 mod marking;
 mod reported;
 mod searching;

@@ -39,7 +39,7 @@ use std::{cell::Cell, collections::BTreeMap, fs, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 33] = [
+const STEPS: [Step; 34] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -133,6 +133,7 @@ const STEPS: [Step; 33] = [
     Step::Sql(devices::measured::CPU_AND_OWN),
     Step::Sql(usage::RESTS),
     Step::Code(sign_ins::githubs_own_is_its_extensions),
+    Step::Sql(threads::HELD_MESSAGES),
 ];
 const SECRETS: [(&str, &str); 2] = [("secrets", "true"), ("ending", "true")];
 const KEYS: [(&str, &str); 3] = [SECRETS[0], SECRETS[1], members::RECEIPT_KEYS];

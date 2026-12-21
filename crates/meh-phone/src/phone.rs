@@ -1120,7 +1120,7 @@ impl Actor {
         }
         let showing = sidebar::Showing {
             open: self.page.thread(),
-            unsent: self.board.outbox().not_sent(),
+            unsent: self.board.not_sent(),
             ..sidebar::Showing::default()
         };
         if !self.has_synced

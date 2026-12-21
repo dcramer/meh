@@ -49,7 +49,7 @@ pub use screen::{
     Button, Choice, Frame, Held, Input, MouseButton, MouseIs, OnScreen, Open, Picture,
 };
 pub use states::States;
-pub use threads::{Line, Pushed, There, ThreadsThere, UnsavedFolder};
+pub use threads::{HeldMessage, Line, Pushed, There, ThreadsThere, UnsavedFolder};
 pub use updates::{AskedUpdate, NewVersion, UpdateThere};
 
 use crate::{
@@ -146,6 +146,10 @@ pub struct Index {
     pub waiting: Vec<members::Waiting>,
     #[serde(default)]
     pub may_answer: BTreeSet<DeviceId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub holds_messages: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub held_messages: BTreeMap<ThreadId, Vec<HeldMessage>>,
 }
 
 pub type NewestAgents = BTreeMap<String, NewestAgent>;
@@ -366,7 +370,14 @@ impl Index {
                 self.quotas.retain(|id, _| profiles.contains_key(id));
             }
             News::Thread { thread, listed } => drop(self.threads.insert(thread, *listed)),
-            News::ThreadGone { thread } => drop(self.threads.remove(&thread)),
+            News::ThreadGone { thread } => {
+                self.threads.remove(&thread);
+                self.held_messages.remove(&thread);
+            }
+            News::HeldMessages { thread, messages } => match messages.is_empty() {
+                true => drop(self.held_messages.remove(&thread)),
+                false => drop(self.held_messages.insert(thread, messages)),
+            },
             News::LeftTheList { threads } => {
                 self.threads.retain(|id, _| !threads.contains(id));
             }
@@ -461,6 +472,10 @@ pub enum News {
     },
     ThreadGone {
         thread: ThreadId,
+    },
+    HeldMessages {
+        thread: ThreadId,
+        messages: Vec<HeldMessage>,
     },
     LeftTheList {
         threads: Vec<ThreadId>,
@@ -842,6 +857,10 @@ pub enum Report {
     },
     ThreadGone {
         thread: ThreadId,
+    },
+    HeldMessages {
+        thread: ThreadId,
+        messages: Vec<HeldMessage>,
     },
     Trail {
         thread: ThreadId,

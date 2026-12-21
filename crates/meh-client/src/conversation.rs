@@ -663,7 +663,10 @@ impl<V: View> Conversation<V> {
         if let Some(asking) = self.asking.take_if(isnt_going) {
             asking.failed("not_sent");
         }
-        let is_new = self.lock().sending.update(thread, rows, board.outbox());
+        let is_new = self
+            .lock()
+            .sending
+            .update(thread, rows, board.outbox(), &board.index);
         if is_new && self.shown {
             self.tell_sending(thread);
         }
@@ -1292,7 +1295,12 @@ impl<V: View> Conversation<V> {
 
     fn asks_for(&mut self, thread: ThreadId, said: &Said, edit: Option<EditId>, board: &mut Board) {
         let about = said.about();
-        let told = said.tells(thread, self.lock().events(), edit);
+        let held = board
+            .index
+            .held_messages
+            .get(&thread)
+            .map_or(&[][..], Vec::as_slice);
+        let told = said.tells(thread, self.lock().events(), held, edit);
         let Some((told, link)) = told.zip(self.link()) else {
             return self.settled(about, Ended::Refused);
         };

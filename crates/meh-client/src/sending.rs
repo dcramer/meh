@@ -2,6 +2,7 @@ use crate::{
     blocks::decode,
     outbox::{Item, Outbox, Row},
 };
+use meh_link::api::Index;
 use meh_proto::{
     content::{Block, Data},
     id::{BlobId, MessageId, ThreadId},
@@ -24,7 +25,13 @@ pub struct Sending {
 }
 
 impl Sending {
-    pub fn update(&mut self, thread: ThreadId, rows: Vec<Row>, outbox: &Outbox) -> bool {
+    pub fn update(
+        &mut self,
+        thread: ThreadId,
+        rows: Vec<Row>,
+        outbox: &Outbox,
+        index: &Index,
+    ) -> bool {
         if self.thread == Some(thread) && self.rows == rows {
             return false;
         }
@@ -33,7 +40,17 @@ impl Sending {
             let kept = before.remove(&row.id);
             let kept = kept.filter(|message| message.version == row.version);
             let message = kept.or_else(|| {
-                let content = &outbox.get(row.id)?.content;
+                let content = outbox
+                    .get(row.id)
+                    .map(|unsent| &unsent.content)
+                    .or_else(|| {
+                        index
+                            .held_messages
+                            .get(&thread)?
+                            .iter()
+                            .find(|msg| msg.id == row.id)
+                            .map(|msg| &msg.content)
+                    })?;
                 let (content, lifted) = lift(content, crate::now_ms());
                 Some(Message {
                     version: row.version,

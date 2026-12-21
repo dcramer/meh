@@ -1,6 +1,6 @@
 use super::{
-    begin_edit, delete_thread, edit_message, mark_unread, read_thread, remove_message, sends,
-    starts,
+    begin_edit, delete_thread, edit_message, leave_edit, mark_unread, read_thread, remove_message,
+    send_message, sends, starts,
 };
 use crate::gateway::{
     Gateway, GatewayError, Result,
@@ -16,8 +16,8 @@ use meh_link::{
         WorkerInfo, order,
         parcels::Parcel,
         threads::{
-            BeginEdit, DeleteThread, EditMessage, FollowThread, Held, Line, MarkUnread, ReadThread,
-            ReadTrail, RemoveMessage, There,
+            BeginEdit, DeleteThread, EditMessage, FollowThread, Held, LeaveEdit, Line, MarkUnread,
+            ReadThread, ReadTrail, RemoveMessage, SendMessage, There,
         },
     },
     shared::{Profile, Project, Where},
@@ -779,4 +779,224 @@ async fn a_trail_is_there_when_its_device_is_off_and_asked_for_only_when_its_old
     left(&home.near, 0);
     home.gateway.unlink(home.near.id, home.near.link);
     assert_eq!(reads(&home).await.unwrap().unwrap(), trail(0));
+}
+
+#[tokio::test]
+async fn a_message_to_an_offline_worker_is_held_by_the_gateway_and_delivered_when_it_returns() {
+    let mut home = Home::new();
+    let work = tokio::spawn(home.gateway.clone().works());
+    home.lists();
+    let thread = home.start.id;
+    let first = MessageId::made_at(10);
+    let second = MessageId::made_at(11);
+    let edit = EditId::made_at(12);
+    home.gateway.unlink(home.near.id, home.near.link);
+
+    send_message(
+        home.gateway.clone(),
+        home.someone(),
+        SendMessage {
+            thread,
+            id: first,
+            content: vec![Block::text("First")],
+            seen: Some(1),
+        },
+    )
+    .await
+    .unwrap();
+    send_message(
+        home.gateway.clone(),
+        home.someone(),
+        SendMessage {
+            thread,
+            id: second,
+            content: vec![Block::text("Second")],
+            seen: Some(1),
+        },
+    )
+    .await
+    .unwrap();
+
+    let index = home.gateway.index();
+    assert!(index.holds_messages);
+    let held = &index.held_messages[&thread];
+    assert_eq!(held.len(), 2);
+    assert_eq!((held[0].id, held[1].id), (first, second));
+
+    begin_edit(
+        home.gateway.clone(),
+        home.someone(),
+        BeginEdit {
+            thread,
+            message: first,
+            edit,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        home.gateway.index().held_messages[&thread][0]
+            .edits
+            .contains(&edit)
+    );
+
+    edit_message(
+        home.gateway.clone(),
+        home.someone(),
+        EditMessage {
+            thread,
+            message: first,
+            content: vec![Block::text("First edited")],
+            edit: Some(edit),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        home.gateway.index().held_messages[&thread][0]
+            .edits
+            .is_empty()
+    );
+
+    remove_message(
+        home.gateway.clone(),
+        home.someone(),
+        RemoveMessage {
+            thread,
+            message: second,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(home.gateway.index().held_messages[&thread].len(), 1);
+
+    leave_edit(
+        home.gateway.clone(),
+        home.someone(),
+        LeaveEdit {
+            thread,
+            message: first,
+            edit,
+        },
+    )
+    .await
+    .unwrap();
+
+    home.near.comes_back(&home.gateway);
+    let mut info = WorkerInfo {
+        online: true,
+        ..WorkerInfo::default()
+    };
+    info.threads.hears_once = true;
+    info.threads.knows_edits = true;
+    let hello = Report::Hello {
+        info,
+        threads: [(thread, (home.start.project, summary(home.start.profile)))].into(),
+        projects: Default::default(),
+        profiles: Default::default(),
+    };
+    home.near.reports(&home.gateway, hello);
+
+    let mut news = home.gateway.with(|core| core.index.hear());
+    let delivered = home
+        .near
+        .is_asked(|what| {
+            let What::Thread(order::Thread {
+                command: ForThread::ThreadCommand(ThreadCommand::Send { id, content, .. }),
+                ..
+            }) = what
+            else {
+                return false;
+            };
+            *id == Some(first) && content == &[Block::text("First edited")]
+        })
+        .await;
+    home.near.answers(&home.gateway, delivered, &None::<Value>);
+
+    soon(async {
+        while home.gateway.index().held_messages.contains_key(&thread) {
+            let _ = news.recv().await;
+        }
+    })
+    .await;
+    let db = Connection::open(home.bench.database()).unwrap();
+    let count: i64 = db
+        .query_row("SELECT count(*) FROM held_messages", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+    work.abort();
+}
+
+#[tokio::test]
+async fn a_held_message_refused_by_the_worker_is_marked_not_sent_and_holds_the_next() {
+    let mut home = Home::new();
+    let work = tokio::spawn(home.gateway.clone().works());
+    home.lists();
+    let thread = home.start.id;
+    let first = MessageId::made_at(20);
+    let second = MessageId::made_at(21);
+    home.gateway.unlink(home.near.id, home.near.link);
+
+    for (id, words) in [(first, "First"), (second, "Second")] {
+        send_message(
+            home.gateway.clone(),
+            home.someone(),
+            SendMessage {
+                thread,
+                id,
+                content: vec![Block::text(words)],
+                seen: Some(1),
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    home.near.comes_back(&home.gateway);
+    let mut info = WorkerInfo {
+        online: true,
+        ..WorkerInfo::default()
+    };
+    info.threads.hears_once = true;
+    let hello = Report::Hello {
+        info,
+        threads: [(thread, (home.start.project, summary(home.start.profile)))].into(),
+        projects: Default::default(),
+        profiles: Default::default(),
+    };
+    home.near.reports(&home.gateway, hello);
+
+    let mut news = home.gateway.with(|core| core.index.hear());
+    let order = home.near.is_asked(message(first)).await;
+    home.near.reports(
+        &home.gateway,
+        Report::Answer {
+            order,
+            result: Err(Failure::new(FailureKind::MovedOn, "moved on")),
+        },
+    );
+
+    soon(async {
+        while !home
+            .gateway
+            .index()
+            .held_messages
+            .get(&thread)
+            .is_some_and(|list| list.len() == 2 && list[0].not_sent.is_some())
+        {
+            let _ = news.recv().await;
+        }
+    })
+    .await;
+    let held = &home.gateway.index().held_messages[&thread];
+    assert_eq!(
+        held[0].not_sent.as_deref(),
+        Some("There's a newer message.")
+    );
+    assert_eq!(
+        held[1].not_sent.as_deref(),
+        Some("The one before it wasn't sent.")
+    );
+    assert!(home.near.wasnt_asked(message(second)));
+    work.abort();
 }

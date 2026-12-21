@@ -145,6 +145,7 @@ pub fn owed_reads(view: &View, on: DeviceId) -> Vec<(ThreadId, u64)> {
 pub fn forget(step: &mut Step, thread: ThreadId) -> Result<()> {
     store::forget(step.tx(), thread)?;
     owes_no_read(step, thread)?;
+    super::held::forget_thread(step, thread);
     step.show(News::ThreadGone { thread });
     Ok(())
 }

@@ -431,6 +431,20 @@ impl Board {
             self.settings.is_back();
             self.answers.is_back();
         }
+        let now = now_ms();
+        match &news {
+            News::All { index } => {
+                for message in index.held_messages.values().flatten() {
+                    self.outbox.has_arrived(message.id, now);
+                }
+            }
+            News::HeldMessages { messages, .. } => {
+                for message in messages {
+                    self.outbox.has_arrived(message.id, now);
+                }
+            }
+            _ => {}
+        }
         let beside = &mut self.beside;
         self.index.beneath(|index| beside.hears(index, news));
         self.stopping.retain(|thread| {
@@ -541,6 +555,16 @@ impl Board {
             .rows(thread, &self.index, &gateway, self.is_online)
     }
 
+    pub fn not_sent(&self) -> BTreeSet<ThreadId> {
+        let mut all = self.outbox.not_sent();
+        for (thread, messages) in &self.index.held_messages {
+            if messages.iter().any(|msg| msg.not_sent.is_some()) {
+                all.insert(*thread);
+            }
+        }
+        all
+    }
+
     pub fn outbox(&self) -> &Outbox {
         &self.outbox
     }
@@ -587,7 +611,7 @@ impl Board {
             _ => outbox.remove(id, now),
         }
         if may_be_there && matches!(said, Said::BeginEdit { .. } | Said::LeaveEdit { .. }) {
-            let told = said.tells(thread, &[], edit);
+            let told = said.tells(thread, &[], &[], edit);
             told.into_iter().for_each(|told| self.tell(told));
         }
         self.send_what_waits();

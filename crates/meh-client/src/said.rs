@@ -1,6 +1,6 @@
 use crate::{blocks::reworded, to_thread::ToThread};
 use meh_link::api::{
-    SuggestionAct,
+    HeldMessage, SuggestionAct,
     threads::{
         ActOnSuggestion, BeginEdit, CancelWait, DontResume, EditMessage, LeaveEdit, MoveMessage,
         RemoveMessage, SendPaused, StopTask, StopThread,
@@ -264,13 +264,19 @@ impl Said {
         &self,
         thread: ThreadId,
         events: &[Event],
+        held: &[HeldMessage],
         edit: Option<EditId>,
     ) -> Option<ToThread> {
         Some(match self {
             Self::DontResume => DontResume { thread }.into(),
             Self::StopAndSend => StopThread { thread }.into(),
             Self::EditMessage { message, text } => {
-                let (message, content) = (*message, reworded(queued(events, *message)?, text));
+                let existing = queued(events, *message).or_else(|| {
+                    held.iter()
+                        .find(|msg| msg.id == *message)
+                        .map(|msg| msg.content.as_slice())
+                })?;
+                let (message, content) = (*message, reworded(existing, text));
                 match content.is_empty() {
                     true => RemoveMessage { thread, message }.into(),
                     false => EditMessage {
@@ -473,7 +479,7 @@ mod tests {
         ];
         let edits = |message, text: &str| {
             let text = text.to_owned();
-            Said::EditMessage { message, text }.tells(thread, &events, None)
+            Said::EditMessage { message, text }.tells(thread, &events, &[], None)
         };
         let content = vec![picture(), Block::text("Look here")];
         let edit = |content| {
@@ -496,7 +502,7 @@ mod tests {
         let (thread, message) = (ThreadId::made_at(1), MessageId::made_at(1));
         let events = [event(1, sent(message, vec![Block::text("Look")]))];
         let text = " ".to_owned();
-        let told = Said::EditMessage { message, text }.tells(thread, &events, None);
+        let told = Said::EditMessage { message, text }.tells(thread, &events, &[], None);
         assert_eq!(told, Some(RemoveMessage { thread, message }.into()));
     }
 

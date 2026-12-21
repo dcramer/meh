@@ -26,7 +26,11 @@ impl Board {
     pub fn new(index: Index) -> Self {
         let (news, _) = broadcast::channel(NEWS_HELD);
         let states = Some(States::of(&index, now_ms()));
-        let index = Index { states, ..index };
+        let index = Index {
+            states,
+            holds_messages: true,
+            ..index
+        };
         Self {
             for_apps: ForApps::of(&index, now_ms()),
             index,

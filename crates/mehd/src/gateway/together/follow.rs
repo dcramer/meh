@@ -1,4 +1,4 @@
-use super::lending;
+use super::{lending, threads as its_threads};
 use crate::gateway::{
     Components, View,
     components::{agents, connectors, exports, extensions, github, skills, threads, updates},
@@ -72,6 +72,7 @@ pub fn follow(view: &mut View) {
     extensions::follow(view);
     github(view);
     threads::follow(view);
+    its_threads::delivering::follow(view);
     updates::follow(view);
     updates::changed(view);
     lending::lend(view);

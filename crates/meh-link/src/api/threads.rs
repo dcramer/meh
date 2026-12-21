@@ -275,6 +275,20 @@ pub struct SearchTitles {
 endpoint!(SearchTitles: GET "/v2/search/titles" (), Read => ThreadsFound);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HeldMessage {
+    pub id: MessageId,
+    pub thread: ThreadId,
+    pub at_ms: u64,
+    pub content: Vec<Block>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<u64>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub edits: BTreeSet<EditId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_sent: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SendMessage {
     pub thread: ThreadId,
     pub id: MessageId,

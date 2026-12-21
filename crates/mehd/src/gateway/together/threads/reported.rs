@@ -1,5 +1,6 @@
 use super::{
     deleting::{has_to_go, went},
+    delivering,
     marking::hears_what_it_missed,
     was_left,
 };
@@ -215,6 +216,7 @@ pub fn says_hello(
     archives_along(core, |_, child| child.worker == worker);
     let mut view = core.view();
     hears_what_it_missed(&mut view, worker);
+    delivering::poke(&mut view, worker);
     github::catch_up(&mut view, worker);
     threads::says_whats_there(&mut view, worker);
     went_wrong.or_not()

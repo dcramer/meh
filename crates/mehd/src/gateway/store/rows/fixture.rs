@@ -5,15 +5,16 @@ use crate::{
 };
 use crate::{gateway::base::kept::KeptKind, now_ms};
 use meh_link::{
-    api::Listed,
+    api::{HeldMessage, Listed},
     keys::DeviceKey,
     pairing::DeviceKind,
     release::Version,
     shared::{Connector, Device, For, McpServer, Profile, Project, Skills, State},
 };
 use meh_proto::{
+    content::Block,
     extension,
-    id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness},
     skills::Picked,
 };
@@ -234,6 +235,20 @@ fn threads(db: &Connection, its: &Those) {
     add(db, "threads", json!({"id": its.thread, "listed": listed}));
     let trail = json!({"seq": 5, "answer": "It works now."});
     add(db, "trails", json!({"thread": its.thread, "trail": trail}));
+    let held = HeldMessage {
+        id: MessageId::made_at(its.number + 6),
+        thread: its.thread,
+        at_ms: 6,
+        content: vec![Block::text("Wait for me")],
+        seen: None,
+        edits: Default::default(),
+        not_sent: None,
+    };
+    add(
+        db,
+        "held_messages",
+        json!({"id": held.id, "thread": its.thread, "at_ms": 6, "message": held}),
+    );
     let call = json!({
         "connector": its.connector, "thread": its.thread, "tool": "find", "at_ms": 5,
         "took_ms": 1,

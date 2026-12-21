@@ -18,6 +18,7 @@ pub enum Kind {
     ConnectorTools,
     NewestAgents,
     Exports,
+    HeldMessages,
     Unknown,
 }
 
@@ -38,6 +39,7 @@ impl Kind {
             Self::ConnectorTools => "connector_tools",
             Self::NewestAgents => "newest_agents",
             Self::Exports => "exports",
+            Self::HeldMessages => "held_messages",
             Self::Unknown => "",
         }
     }
