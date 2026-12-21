@@ -1,6 +1,6 @@
-use crate::{to_thread::ToThread, words::sentence};
+use crate::to_thread::ToThread;
 use meh_link::{
-    api::{HeldMessage, Index, Listed, StartThread},
+    api::{HeldMessage, Index, Listed, NotSent, StartThread},
     place,
     shared::Where,
 };
@@ -48,33 +48,6 @@ pub enum To {
         seen: u64,
     },
     NewThread(Box<StartThread>),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum NotSent {
-    #[serde(rename = "too_late")]
-    LeftOver,
-    Archived,
-    Asked,
-    MovedOn,
-    Held,
-    Alone,
-    Refused(String),
-}
-
-impl NotSent {
-    pub fn why(&self) -> String {
-        match self {
-            Self::LeftOver => "An older version of meh didn't send it.".into(),
-            Self::Archived => "This thread was archived.".into(),
-            Self::Asked => "There's a question first.".into(),
-            Self::MovedOn => "There's a newer message.".into(),
-            Self::Held => "The one before it wasn't sent.".into(),
-            Self::Alone => "The one before it was removed.".into(),
-            Self::Refused(why) => sentence(why),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -311,7 +284,14 @@ impl Outbox {
                 unsent.not_sent = Some(NotSent::LeftOver);
             }
             unsent.may_be_there |= match &unsent.not_sent {
-                None | Some(NotSent::Held | NotSent::Alone | NotSent::LeftOver) => true,
+                None
+                | Some(
+                    NotSent::Held
+                    | NotSent::Alone
+                    | NotSent::LeftOver
+                    | NotSent::Taken
+                    | NotSent::WriterRemoved,
+                ) => true,
                 Some(
                     NotSent::Archived | NotSent::Asked | NotSent::MovedOn | NotSent::Refused(_),
                 ) => false,
@@ -888,8 +868,15 @@ impl Outbox {
             let worker_online = worker.is_some_and(|id| index.device(id).is_online());
             for message in held {
                 seen_ids.insert(message.id);
+                let is_out = |by: &DeviceId| {
+                    let its = index.state.devices.get(by);
+                    its.filter(|its| its.suspended.is_some())
+                };
+                let writer = message.by.as_ref().and_then(is_out);
                 let waits = if message.not_sent.is_some() {
                     None
+                } else if let Some(writer) = writer.filter(|_| is_online) {
+                    Some(format!("Waiting for {}", writer.name))
                 } else if !is_online {
                     Some(format!("Waiting for {gateway}"))
                 } else if !worker_online {
@@ -908,6 +895,7 @@ impl Outbox {
                     goes_back: false,
                     busy: is_online
                         && worker_online
+                        && writer.is_none()
                         && message.edits.is_empty()
                         && message.not_sent.is_none(),
                     waits,

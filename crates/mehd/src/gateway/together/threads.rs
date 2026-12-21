@@ -67,6 +67,7 @@ pub fn follow(view: &mut View) {
     for device in threads::who_took_over(view) {
         catches_up(view, device);
     }
+    delivering::follow(view);
 }
 
 pub fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {

@@ -1,4 +1,5 @@
 mod changing;
+mod delivering;
 mod putting_away;
 mod waiting;
 
@@ -274,6 +275,7 @@ fn say(id: MessageId, seen: Option<u64>) -> ThreadCommand {
         content: vec![Block::text("Look again")],
         from: None,
         seen,
+        saw: Default::default(),
     }
 }
 
@@ -340,6 +342,7 @@ async fn files_only_go_to_a_device_that_takes_them() {
         content: vec![Block::text("Look")],
         from: None,
         seen: None,
+        saw: Default::default(),
     };
     let told = sends(&home.gateway, None, its, said, parcel());
     assert_eq!(kind(told.await), FailureKind::TooOld);
@@ -522,6 +525,7 @@ async fn an_agents_message_is_sent_again_as_the_same_when_the_link_drops() {
         content: vec![Block::text("Look again")],
         from: None,
         seen: None,
+        saw: Default::default(),
     };
     let sending = home.sends(None, command);
     home.near.is_asked(message(id)).await;
@@ -920,6 +924,20 @@ async fn a_message_to_an_offline_worker_is_held_by_the_gateway_and_delivered_whe
         })
         .await;
     home.near.answers(&home.gateway, delivered, &None::<Value>);
+    let edited = home
+        .near
+        .is_asked(|what| {
+            let What::Thread(order::Thread {
+                command: ForThread::ThreadCommand(ThreadCommand::Edit { message, .. }),
+                ..
+            }) = what
+            else {
+                return false;
+            };
+            *message == first
+        })
+        .await;
+    home.near.answers(&home.gateway, edited, &None::<Value>);
 
     soon(async {
         while home.gateway.index().held_messages.contains_key(&thread) {

@@ -90,6 +90,7 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
                     content,
                     from,
                     seen,
+                    saw,
                 } => {
                     let id = id.unwrap_or_else(|| MessageId::made_at(now_ms()));
                     let send = ThreadCommand::Send {
@@ -97,6 +98,7 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
                         content,
                         from,
                         seen,
+                        saw,
                     };
                     sends(gateway, None, thread, send, parcel).await
                 }

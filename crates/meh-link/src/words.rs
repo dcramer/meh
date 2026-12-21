@@ -1,0 +1,28 @@
+pub fn sentence(why: &str) -> String {
+    let why = why.trim_end_matches('.');
+    let end = if why.ends_with(['?', '!']) { "" } else { "." };
+    let is_a_host = |word: &str| word.trim_end_matches([',', ':']).contains('.');
+    if why.split(' ').next().is_some_and(is_a_host) {
+        return format!("{why}{end}");
+    }
+    let mut letters = why.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().collect::<String>() + letters.as_str() + end
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reason_reads_as_a_sentence_and_a_host_stays_as_its_written() {
+        assert_eq!(sentence("sign in again"), "Sign in again.");
+        assert_eq!(sentence("It ended. Why?"), "It ended. Why?");
+        assert_eq!(
+            sentence("us.acme.dev answered 503"),
+            "us.acme.dev answered 503."
+        );
+        assert_eq!(sentence(""), "");
+    }
+}

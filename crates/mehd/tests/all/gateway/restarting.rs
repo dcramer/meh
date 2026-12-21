@@ -135,5 +135,25 @@ async fn a_message_to_a_device_that_stays_away_waits_on_the_gateway() {
     gateway.tick(gone + 6 * 60_000 + 1);
     assert!(!is_restarting());
     remote.send(thread, NEXT).await.unwrap();
-    assert_eq!(gateway.index().held_messages[&thread].len(), 1);
+    let phone = remote.net.join("phone", DeviceKind::Phone).await;
+    let last = SendMessage {
+        content: vec![Block::text(NEW)],
+        ..next_for(thread)
+    };
+    phone.ask(last).await.unwrap();
+    assert_eq!(gateway.index().held_messages[&thread].len(), 2);
+
+    remote.net.works();
+    let desk = remote.comes_back();
+    meh_testing::until(async || said(&desk, thread), |said| said.len() == 3).await;
+    assert_eq!(said(&desk, thread), [FIRST, NEXT, NEW]);
+    let all = desk.worker().after(thread, 0, 1000).unwrap();
+    let by = all.into_iter().filter_map(|event| match event.kind {
+        EventKind::UserMessage { device, .. } => Some(device),
+        _ => None,
+    });
+    let [laptop, phone] = [&remote.app, &phone].map(|its| Some(its.paired().device));
+    assert_eq!(by.collect::<Vec<_>>(), [laptop, laptop, phone]);
+    let held = async || gateway.index().held_messages.get(&thread).cloned();
+    meh_testing::until(held, Option::is_none).await;
 }

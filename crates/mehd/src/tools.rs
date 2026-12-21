@@ -250,6 +250,7 @@ impl Tools {
                         content: vec![words],
                         from,
                         seen: None,
+                        saw: Default::default(),
                     };
                     let asked = ask::Thread {
                         thread: to,

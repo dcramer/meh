@@ -165,7 +165,10 @@ async fn a_message_that_waited_is_refused_once_the_thread_went_on_without_it() {
     let (mut bench, thread) = idle().await;
     let seen = bench.worker.summary(thread).unwrap().seq;
     let waited = |id, seen| Said {
-        seen: Some(seen),
+        seen: Some(HadSeen {
+            upto: seen,
+            ..HadSeen::default()
+        }),
         ..message(id, "waited")
     };
     bench.worker.hear(thread, waited(1, seen)).await.unwrap();

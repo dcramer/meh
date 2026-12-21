@@ -60,6 +60,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
         });
         let command = ThreadCommand::Send {
             seen: None,
+            saw: Default::default(),
             id: None,
             content: vec![Block::text("hello")],
             from,

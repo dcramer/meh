@@ -23,11 +23,23 @@ pub fn hears_it<F>(
 ) where
     F: Future<Output = Did> + Send + 'static,
 {
+    let key = Key::new(of, on.to_string());
+    wakes(view, key, on, move |gateway| does(gateway, on));
+}
+
+pub fn wakes<F>(
+    view: &mut View,
+    key: Key,
+    on: DeviceId,
+    does: impl Fn(Gateway) -> F + Send + Sync + 'static,
+) where
+    F: Future<Output = Did> + Send + 'static,
+{
     if !view.is_linked(on) {
         return;
     }
     let job = Job {
-        key: Key::new(of, on.to_string()),
+        key,
         every: Every::ONLY_WHEN_ASKED,
         last_ms: None,
         limit: LONGEST_RUN,
@@ -35,7 +47,7 @@ pub fn hears_it<F>(
     };
     view.work(|work| {
         let key = job.key.clone();
-        work.want(job, move |gateway, _| does(gateway, on));
+        work.want(job, move |gateway, _| does(gateway));
         work.again(&key);
     });
 }

@@ -4,7 +4,7 @@ use super::{
     endpoint::{File, Live, Means, endpoint},
     for_thread,
 };
-use crate::{answer::Request, search::Results};
+use crate::{answer::Request, search::Results, words::sentence};
 use meh_proto::{
     content::Block,
     event::{Event, ModelChoice},
@@ -287,6 +287,37 @@ pub struct SearchTitles {
 
 endpoint!(SearchTitles: GET "/v2/search/titles" (), Read => ThreadsFound);
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotSent {
+    #[serde(rename = "too_late")]
+    LeftOver,
+    Archived,
+    Asked,
+    MovedOn,
+    Taken,
+    Held,
+    Alone,
+    WriterRemoved,
+    Refused(String),
+}
+
+impl NotSent {
+    pub fn why(&self) -> String {
+        match self {
+            Self::LeftOver => "An older version of meh didn't send it.".into(),
+            Self::Archived => "This thread was archived.".into(),
+            Self::Asked => "There's a question first.".into(),
+            Self::MovedOn => "There's a newer message.".into(),
+            Self::Taken => "It got this before you changed it.".into(),
+            Self::Held => "The one before it wasn't sent.".into(),
+            Self::Alone => "The one before it was removed.".into(),
+            Self::WriterRemoved => "The device it's from was removed.".into(),
+            Self::Refused(why) => sentence(why),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HeldMessage {
     pub id: MessageId,
@@ -294,15 +325,31 @@ pub struct HeldMessage {
     pub at_ms: u64,
     pub content: Vec<Block>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<DeviceId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<u64>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub edits: BTreeSet<EditId>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub paused_there: BTreeSet<EditId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_sent: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub may_be_there: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<NotSent>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub saw: BTreeSet<MessageId>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_reworded: bool,
+}
+
+impl HeldMessage {
+    pub fn isnt_sent(&mut self, why: NotSent) {
+        (self.not_sent, self.why) = (Some(why.why()), Some(why));
+    }
+
+    pub fn may_go(&mut self) {
+        (self.not_sent, self.why) = (None, None);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -319,7 +366,7 @@ asks_a_thread!(
     ThreadCommand: |it| {
         let (id, from) = (Some(it.id), None);
         let (content, seen) = (it.content, it.seen);
-        ThreadCommand::Send { id, content, from, seen }
+        ThreadCommand::Send { id, content, from, seen, saw: BTreeSet::new() }
     },
     at most WITH_FILES
 );

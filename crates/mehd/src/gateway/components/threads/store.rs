@@ -32,6 +32,18 @@ pub const HELD_MESSAGES: &str = "CREATE TABLE held_messages (
      ) STRICT, WITHOUT ROWID;
      CREATE INDEX held_messages_by_thread ON held_messages (thread, at_ms, id);";
 
+pub const WHY_NOT_SENT: &str = "UPDATE held_messages
+     SET message = json_set(message, '$.why', json(CASE message ->> '$.not_sent'
+         WHEN 'This thread was archived.' THEN '\"archived\"'
+         WHEN 'There''s a question first.' THEN '\"asked\"'
+         WHEN 'There''s a newer message.' THEN '\"moved_on\"'
+         WHEN 'It got this before you changed it.' THEN '\"taken\"'
+         WHEN 'The one before it wasn''t sent.' THEN '\"held\"'
+         WHEN 'The one before it was removed.' THEN '\"alone\"'
+         ELSE json_object('refused', message ->> '$.not_sent')
+     END))
+     WHERE iif(json_valid(message), json_type(message, '$.not_sent'), NULL) = 'text';";
+
 pub fn put_held(tx: &Tx, message: &HeldMessage) -> Stored<()> {
     let put = "INSERT INTO held_messages (id, thread, at_ms, message) VALUES (?1, ?2, ?3, ?4)
                ON CONFLICT (id) DO UPDATE SET message = excluded.message";

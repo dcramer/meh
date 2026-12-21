@@ -32,7 +32,7 @@ use meh_proto::{
     tally::Tally,
     thread::{ApplyError, Summary},
 };
-use meh_thread::{Edits, Hold, ItsPullRequest, Question, TooLate};
+use meh_thread::{Edits, HadSeen, Hold, ItsPullRequest, Question, TooLate};
 pub use output::moving::MadeSmall;
 use output::{Output, Printed, letting_go::LettingGo, moving};
 pub use reads::{Reader, Reads};
@@ -494,7 +494,7 @@ impl Store {
     pub fn too_late(
         &self,
         thread: ThreadId,
-        seen: u64,
+        seen: &HadSeen,
         writer: DeviceId,
         open: Option<QuestionId>,
     ) -> Result<Option<TooLate>> {
@@ -503,13 +503,13 @@ impl Store {
              AND body ->> '$.kind' IN ('user_message', 'archived', 'restored', 'asked')
              ORDER BY seq",
         )?;
-        let seen = i64::try_from(seen).unwrap_or(i64::MAX);
+        let upto = i64::try_from(seen.upto).unwrap_or(i64::MAX);
         let row = |row: &rusqlite::Row<'_>| row.get::<_, String>(0);
-        let rows = query.query_map(params![thread.to_string(), seen], row)?;
+        let rows = query.query_map(params![thread.to_string(), upto], row)?;
         let since: Vec<Event> = rows
             .map(|body| Ok(serde_json::from_str(&body?)?))
             .collect::<Result<_>>()?;
-        Ok(meh_thread::too_late(&since, writer, open))
+        Ok(meh_thread::too_late(&since, writer, &seen.messages, open))
     }
 
     pub fn opened_after(&self, thread: ThreadId, after: u64, limit: usize) -> Result<Vec<Event>> {

@@ -1,5 +1,6 @@
 use crate::harness;
 use meh_link::api::{Index, agents::EVERY_DEVICE_TAKES, profiles::Room};
+pub use meh_link::words::sentence;
 pub use meh_proto::words::{all, clock, local, tokens, when};
 use meh_proto::{
     event::ModelChoice,
@@ -224,19 +225,6 @@ pub fn start_of_day(ms: u64) -> u64 {
 
 pub const DAY_MS: u64 = DAY;
 
-pub fn sentence(why: &str) -> String {
-    let why = why.trim_end_matches('.');
-    let end = if why.ends_with(['?', '!']) { "" } else { "." };
-    let is_a_host = |word: &str| word.trim_end_matches([',', ':']).contains('.');
-    if why.split(' ').next().is_some_and(is_a_host) {
-        return format!("{why}{end}");
-    }
-    let mut letters = why.chars();
-    letters.next().map_or_else(String::new, |first| {
-        first.to_uppercase().collect::<String>() + letters.as_str() + end
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,17 +279,6 @@ mod tests {
     fn time_spent_is_as_exact_as_its_short() {
         let all = [40, 8 * 60, 72 * 60, 50 * 3600 + 59].map(|seconds| spent(seconds * 1000));
         assert_eq!(all, ["40s", "8m", "1h 12m", "2d 2h"]);
-    }
-
-    #[test]
-    fn a_reason_reads_as_a_sentence_and_a_host_stays_as_its_written() {
-        assert_eq!(sentence("sign in again"), "Sign in again.");
-        assert_eq!(sentence("It ended. Why?"), "It ended. Why?");
-        assert_eq!(
-            sentence("us.acme.dev answered 503"),
-            "us.acme.dev answered 503."
-        );
-        assert_eq!(sentence(""), "");
     }
 
     #[test]

@@ -227,7 +227,10 @@ impl Gateway {
             self.audit(&mut self.core(), by.device(), &did, goes_on);
         }
         let name = || self.core().device_name(device);
-        match self.reaches(by, device, what, within).await {
+        match self
+            .reaches(by.map(Caller::device), device, what, within)
+            .await
+        {
             Reached::Answered(answer) => answer,
             Reached::Not => Err(GatewayError::Offline(name())),
             Reached::Lost => Err(GatewayError::CutOff(name())),
@@ -236,12 +239,12 @@ impl Gateway {
 
     pub(super) async fn reaches(
         &self,
-        by: Option<&Caller>,
+        by: Option<DeviceId>,
         device: DeviceId,
         what: What,
         within: Duration,
     ) -> Reached {
-        let sent = self.core().send(device, by.map(Caller::device), what);
+        let sent = self.core().send(device, by, what);
         let Ok(wait) = sent else {
             return Reached::Not;
         };

@@ -8,7 +8,7 @@ use crate::gateway::{
     base::kept::{KeptKind, keep},
 };
 use meh_link::api::{Listed, ThreadCommand};
-use meh_proto::id::{DeviceId, ThreadId};
+use meh_proto::id::{DeviceId, MessageId, ThreadId};
 use serde::{Deserialize, Serialize};
 use std::mem::discriminant;
 
@@ -90,6 +90,12 @@ fn waits(step: &mut Step, thread: ThreadId, changed: Changed) -> Result<()> {
     all.retain(|its| !changed.is_instead_of(its));
     all.push(changed);
     keeps(step, thread, all)
+}
+
+pub fn is_taken_back(view: &View, thread: ThreadId, message: MessageId) -> bool {
+    let its = view.mine::<State>().listing.changed.get(&thread);
+    let mut its = its.into_iter().flatten();
+    its.any(|its| its.to == ThreadCommand::Remove { message })
 }
 
 pub(super) fn owes(step: &mut Step, thread: ThreadId, to: ThreadCommand) -> Result<()> {

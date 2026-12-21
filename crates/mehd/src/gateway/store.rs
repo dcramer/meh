@@ -39,7 +39,7 @@ use std::{cell::Cell, collections::BTreeMap, fs, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 37] = [
+const STEPS: [Step; 38] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -137,6 +137,7 @@ const STEPS: [Step; 37] = [
     Step::Sql(skills::NOTHING_PERSONAL),
     Step::Sql(skills::NOTHING_FROM_CONNECTORS),
     Step::Sql(connectors::FROM_SETTINGS),
+    Step::Sql(threads::WHY_NOT_SENT),
 ];
 const SECRETS: [(&str, &str); 2] = [("secrets", "true"), ("ending", "true")];
 const KEYS: [(&str, &str); 3] = [SECRETS[0], SECRETS[1], members::RECEIPT_KEYS];
@@ -351,7 +352,7 @@ mod tests {
     };
     use meh_link::{
         api::{
-            WorkerInfo,
+            NotSent, WorkerInfo,
             calls::{Call, Did},
         },
         release::Version,
@@ -376,7 +377,7 @@ mod tests {
                 "981e08df", "36ae1914", "e94281ae", "bcfebf7e", "bcfebf7e", "bcfebf7e", "2be21c49",
                 "2be21c49", "2be21c49", "b6a7d7d5", "4be12ec0", "d910017c", "ff3d9c40", "ff3d9c40",
                 "0b649f18", "a12db7f8", "5e2c5fdf", "7c60f701", "7c60f701", "14cfdf0b", "14cfdf0b",
-                "14cfdf0b", "05d7c02e",
+                "14cfdf0b", "05d7c02e", "05d7c02e",
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -453,6 +454,44 @@ mod tests {
             let its: String = db.query_row(its, [], |row| row.get(0)).unwrap();
             assert_eq!(its, goes_to.join(" "));
         }
+    }
+
+    #[test]
+    fn why_an_older_gateway_didnt_send_a_message_still_reads_the_same() {
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db, None, &STEPS[..37]).unwrap();
+        db.execute("INSERT INTO threads VALUES ('one', '{}')", [])
+            .unwrap();
+        let whys = [
+            "This thread was archived.",
+            "There's a question first.",
+            "There's a newer message.",
+            "The one before it wasn't sent.",
+            "The one before it was removed.",
+            "It got this before you changed it.",
+            "It says \"no\".",
+        ];
+        let add = "INSERT INTO held_messages VALUES (?1, 'one', 1, ?2)";
+        for why in whys {
+            let message = json!({"id": why, "not_sent": why}).to_string();
+            db.execute(add, [why, &message]).unwrap();
+        }
+        let others = ["{", r#"{"seen":5}"#, r#"{"not_sent":null}"#];
+        for other in others {
+            db.execute(add, [other, other]).unwrap();
+        }
+        migrate(&mut db, None, &STEPS).unwrap();
+        let message = |id: &str| -> String {
+            let its = "SELECT message FROM held_messages WHERE id = ?1";
+            db.query_row(its, [id], |row| row.get(0)).unwrap()
+        };
+        for why in whys {
+            let message: Value = serde_json::from_str(&message(why)).unwrap();
+            let now: NotSent = serde_json::from_value(message["why"].clone()).unwrap();
+            assert_eq!(now.why(), why);
+            assert_eq!(matches!(now, NotSent::Refused(_)), why == whys[6]);
+        }
+        assert_eq!(others.map(message), others);
     }
 
     #[test]

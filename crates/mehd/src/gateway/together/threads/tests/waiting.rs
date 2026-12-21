@@ -105,35 +105,6 @@ async fn each_change_to_a_message_that_waits_is_one_save_and_there_after_a_resta
 }
 
 #[tokio::test]
-async fn what_you_change_while_a_message_is_delivered_goes_after_it() {
-    for removes in [false, true] {
-        let mut home = Home::new();
-        home.lists();
-        home.works();
-        home.is_off();
-        home.writes(None).await.unwrap();
-        home.comes_back_with(&[(home.start.id, home.its())]);
-        let delivering = home.near.is_asked(message(*WRITTEN)).await;
-        let (changing, command) = match removes {
-            true => (
-                home.removes(*WRITTEN),
-                ThreadCommand::Remove { message: *WRITTEN },
-            ),
-            false => (
-                tokio::spawn(home.edits("Better")),
-                with_words("Better", Some(*EDIT)),
-            ),
-        };
-        meh_testing::comes_to_rest().await;
-        home.near.answers(&home.gateway, delivering, &None::<Value>);
-        let changes = home.near.is_asked(is_told(command)).await;
-        home.near.answers(&home.gateway, changes, &None::<Value>);
-        soon(changing).await.unwrap().unwrap();
-        assert!(home.held().is_empty());
-    }
-}
-
-#[tokio::test]
 async fn a_device_that_takes_a_thread_over_hears_all_that_waits_for_it() {
     for is_removed in [false, true] {
         let mut home = Home::new();

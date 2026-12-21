@@ -38,7 +38,7 @@ use meh_proto::{
     thread::{Summary, WaitsForYou},
 };
 use meh_thread::{
-    Arrival, Fact, Question, State, What, arrives, had_nothing_for_you, look_again_at,
+    Arrival, Fact, HadSeen, Question, State, What, arrives, had_nothing_for_you, look_again_at,
 };
 use process::{Next, Process};
 use std::{
@@ -679,12 +679,12 @@ impl Actor {
         Ok(store.with(|store| store.knows(self.thread, id))?)
     }
 
-    fn is_in_time(&self, writer: Option<DeviceId>, seen: Option<u64>) -> Result<()> {
+    fn is_in_time(&self, writer: Option<DeviceId>, seen: Option<HadSeen>) -> Result<()> {
         let Some((writer, seen)) = writer.zip(seen) else {
             return Ok(());
         };
         let (store, open) = (&self.shared.store, self.summary.question);
-        let why = store.with(|store| store.too_late(self.thread, seen, writer, open))?;
+        let why = store.with(|store| store.too_late(self.thread, &seen, writer, open))?;
         why.map_or(Ok(()), |why| Err(WorkerError::TooLate(why)))
     }
 

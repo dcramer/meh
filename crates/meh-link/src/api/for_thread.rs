@@ -12,6 +12,7 @@ use meh_proto::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, strum::IntoStaticStr)]
 #[serde(tag = "do", rename_all = "snake_case")]
@@ -25,6 +26,8 @@ pub enum ThreadCommand {
         from: Option<Sender>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seen: Option<u64>,
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        saw: BTreeSet<MessageId>,
     },
     Edit {
         message: MessageId,

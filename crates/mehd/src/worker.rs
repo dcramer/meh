@@ -49,7 +49,7 @@ use meh_proto::{
     quota::Reading,
     thread::{Summary, WaitsForYou},
 };
-use meh_thread::{Fact, ItsPullRequest, MOST_WAITS, Others, TooLate, would_end};
+use meh_thread::{Fact, HadSeen, ItsPullRequest, MOST_WAITS, Others, TooLate, would_end};
 use slots::{Room, Slots};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -196,7 +196,7 @@ pub struct Said {
     pub content: Vec<Block>,
     pub device: Option<DeviceId>,
     pub from: Option<Sender>,
-    pub seen: Option<u64>,
+    pub seen: Option<HadSeen>,
 }
 
 impl Said {
@@ -230,7 +230,7 @@ enum Command {
         content: Vec<Block>,
         device: Option<DeviceId>,
         from: Option<Sender>,
-        seen: Option<u64>,
+        seen: Option<HadSeen>,
         traceparent: Option<String>,
     },
     Edit {

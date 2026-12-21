@@ -91,7 +91,7 @@ fn lists_as(core: &mut Core, said: Said) -> Result<()> {
     })?;
     has_changed(core, thread, before.as_ref(), &now);
     if is_settled {
-        delivering::delivers_there(&mut core.view(), now.worker);
+        delivering::delivers(&mut core.view(), thread);
     }
     Ok(())
 }

@@ -251,8 +251,11 @@ fn threads(db: &Connection, its: &Those) {
         content: vec![Block::text("Wait for me")],
         seen: None,
         edits: Default::default(),
+        by: Some(its.device),
+        saw: Default::default(),
+        paused_there: Default::default(),
         not_sent: None,
-        may_be_there: false,
+        why: None,
         is_reworded: false,
     };
     add(

@@ -14,7 +14,9 @@ mod store;
 mod terminals;
 
 pub use archiving::{Wanted, has_done, is_wanted, wanted_on, wants};
-pub use changing::{Changed, changes, changes_on, did_change, still_changes, waits_with};
+pub use changing::{
+    Changed, changes, changes_on, did_change, is_taken_back, still_changes, waits_with,
+};
 pub use deleting::{
     Due, delete, deletes_there, has_deleted, has_to_delete, is_to_delete, with_all_below,
 };
@@ -22,22 +24,23 @@ pub use deleting::{
 pub use following::follow_thread;
 pub use following::has_news;
 pub use held::{
-    begin_edit, delivered, edit, goes, has_held, has_to_change_first, hold, is_held, leave_edit,
-    next_for_worker, refused, remove, send_paused,
+    Written, begin_edit, edit, forget_writers, has_held, has_to_change_first, held, hold,
+    is_as_wanted, is_paused, leave_edit, next_to_go, next_to_pause, remove, seen_by_now,
+    send_paused, was_refused, with_held,
 };
 pub use listing::{
     Left, Listing, Said, device_is, forget, is_listed, is_read, join, left, owed_reads,
     owes_no_read, threads_of, whats_new, when_device_is, who_took_over,
     with_news_of_their_pull_request,
 };
-pub use owed::{has_no_such_thread, hears_it, tells_each};
+pub use owed::{has_no_such_thread, hears_it, tells_each, wakes};
 #[cfg(test)]
 pub use reading::read_trail;
 pub use reading::{PAGE, keeps_trail, list_events};
 pub use requests::routes;
 pub use screens::hand_on;
 pub use starts::{OneAtATime, Starts, are_deleted, didnt_start, goes_to};
-pub use store::{DELETIONS_BY_WORKER, HELD_MESSAGES, TRAILS, held_messages};
+pub use store::{DELETIONS_BY_WORKER, HELD_MESSAGES, TRAILS, WHY_NOT_SENT, held_messages};
 pub use terminals::has_output;
 
 use crate::gateway::{Result, Step, View, base::Tx};
@@ -74,6 +77,7 @@ pub fn forget_device(step: &mut Step, device: DeviceId) -> Result<Vec<Left>> {
 
 pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<()> {
     starts::replace_device(step, old, new)?;
+    held::replace_writer(step, old, new)?;
     listing::replace_device(step, old, new)
 }
 

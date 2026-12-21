@@ -52,7 +52,7 @@ pub use screen::{
     Button, Choice, Frame, Held, Input, MouseButton, MouseIs, OnScreen, Open, Picture,
 };
 pub use states::States;
-pub use threads::{HeldMessage, Left, Line, Pushed, There, ThreadsThere, UnsavedFolder};
+pub use threads::{HeldMessage, Left, Line, NotSent, Pushed, There, ThreadsThere, UnsavedFolder};
 pub use updates::{AskedUpdate, NewVersion, UpdateThere};
 
 use crate::{
@@ -913,10 +913,6 @@ pub enum Report {
     ThreadGone {
         thread: ThreadId,
     },
-    HeldMessages {
-        thread: ThreadId,
-        messages: Vec<HeldMessage>,
-    },
     Trail {
         thread: ThreadId,
         trail: Box<Trail>,
@@ -1254,6 +1250,7 @@ mod tests {
             command,
             ThreadCommand::Send {
                 seen: None,
+                saw: BTreeSet::new(),
                 id: None,
                 content,
                 from: None

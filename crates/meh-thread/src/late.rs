@@ -1,7 +1,14 @@
 use meh_proto::{
     event::{Event, EventKind},
-    id::{DeviceId, QuestionId},
+    id::{DeviceId, MessageId, QuestionId},
 };
+use std::collections::BTreeSet;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HadSeen {
+    pub upto: u64,
+    pub messages: BTreeSet<MessageId>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TooLate {
@@ -13,6 +20,7 @@ pub enum TooLate {
 pub fn too_late<'a>(
     since: impl IntoIterator<Item = &'a Event>,
     writer: DeviceId,
+    saw: &BTreeSet<MessageId>,
     open: Option<QuestionId>,
 ) -> Option<TooLate> {
     let (mut archived, mut moved_on, mut asked) = (false, false, false);
@@ -20,7 +28,7 @@ pub fn too_late<'a>(
         match &event.kind {
             EventKind::Archived { .. } => archived = true,
             EventKind::Restored => archived = false,
-            EventKind::UserMessage { device, .. } => {
+            EventKind::UserMessage { id, device, .. } if !saw.contains(id) => {
                 moved_on |= device.is_some_and(|device| device != writer);
             }
             EventKind::Asked { id, .. } => asked |= Some(*id) == open,
@@ -76,7 +84,7 @@ mod tests {
     fn only_what_its_writer_couldnt_know_makes_it_too_late() {
         let (here, elsewhere) = (DeviceId::made_at(1), DeviceId::made_at(2));
         let question = QuestionId::made_at(3);
-        let late = |since: &[Event]| too_late(since, here, Some(question));
+        let late = |since: &[Event]| too_late(since, here, &BTreeSet::new(), Some(question));
         assert_eq!(late(&[]), None);
         assert_eq!(late(&[said(None)]), None, "a thread wrote that");
         assert_eq!(late(&[said(Some(here))]), None);
@@ -85,6 +93,17 @@ mod tests {
         assert_eq!(late(&[asked(QuestionId::made_at(4))]), None, "answered");
         assert_eq!(late(&[archived()]), Some(TooLate::Archived));
         assert_eq!(late(&[archived(), event(EventKind::Restored)]), None);
+        let it = BTreeSet::from([MessageId::made_at(9)]);
+        let since = [said(Some(elsewhere))];
+        let EventKind::UserMessage { id, .. } = since[0].kind else {
+            unreachable!()
+        };
+        assert_eq!(too_late(&since, here, &it, None), Some(TooLate::MovedOn));
+        assert_eq!(
+            too_late(&since, here, &[id].into(), None),
+            None,
+            "it saw that"
+        );
         let all = [asked(question), said(Some(elsewhere)), archived()];
         assert_eq!(late(&all), Some(TooLate::Archived));
     }

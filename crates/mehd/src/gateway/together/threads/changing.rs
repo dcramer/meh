@@ -162,10 +162,7 @@ fn did_change(core: &mut Core, thread: ThreadId, changed: &Changed) -> Result<()
     core.save(While::ItsTheGateway, Keep::ForSure, |step| {
         threads::did_change(step, thread, changed)
     })?;
-    let mut view = core.view();
-    if let Ok(device) = where_it_runs(&view, thread) {
-        delivering::delivers_there(&mut view, device);
-    }
+    delivering::delivers(&mut core.view(), thread);
     Ok(())
 }
 

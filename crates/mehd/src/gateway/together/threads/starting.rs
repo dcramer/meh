@@ -123,7 +123,15 @@ pub async fn starts(
         extension: placed.extension.take(),
         parcel,
     };
-    let passed = passes_once_its_back(gateway, by, device, order.into(), within, |_| true).await;
+    let passed = passes_once_its_back(
+        gateway,
+        by.map(Caller::device),
+        device,
+        order.into(),
+        within,
+        |_| true,
+    )
+    .await;
     gateway.with(|core| ended(core, thread, &placed, &passed));
     read::<order::Start>(passed.answer?)?;
     Ok(device)

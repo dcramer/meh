@@ -1,8 +1,8 @@
-use super::{NotSent, Owed, To};
+use super::{Owed, To};
 use crate::{link::Link, to_thread::ToThread};
 use meh_link::{
     api::{
-        ErrorCode,
+        ErrorCode, NotSent,
         threads::{ArchiveThread, DeleteThread, EditMessage, RemoveMessage, SendMessage},
     },
     client::ClientError,

@@ -36,6 +36,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
     projects::forget_devices(step, devices)?;
     usage::forget(step, profiles)?;
     wanted_sign_ins::forget(step, devices, profiles)?;
+    threads::forget_writers(step, devices)?;
     for device in devices {
         connectors::forget_device(step, *device);
         sign_ins::forget_device(step, *device);

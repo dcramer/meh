@@ -14,7 +14,7 @@ pub use edits::Edits;
 pub use facts::{Decided, Fact, Known, decides};
 pub use for_nobody::{NOBODY_ASKED, NOTHING_FOR_YOU, had_nothing_for_you};
 pub use hold::{Hold, now_waits_for_you, waits_for_you};
-pub use late::{TooLate, too_late};
+pub use late::{HadSeen, TooLate, too_late};
 pub use letting_go::{Due, makes_room, may_let_go, may_make_room};
 pub use next::{
     Account, Arrival, Coming, Item, Next, State, Thread, Told, What, arrives, coming, next,

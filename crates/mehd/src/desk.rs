@@ -89,7 +89,7 @@ use meh_proto::{
     profile::{Account, Harness},
     thread::{Doing, Summary},
 };
-use meh_thread::TooLate;
+use meh_thread::{HadSeen, TooLate};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -1062,6 +1062,7 @@ impl Desk {
                 content,
                 from,
                 seen,
+                saw,
             } => {
                 let state = self.state();
                 if !self.runs_threads(&state) && !worker.knows(thread, id)? {
@@ -1077,7 +1078,10 @@ impl Desk {
                     content,
                     device,
                     from,
-                    seen,
+                    seen: seen.map(|upto| HadSeen {
+                        upto,
+                        messages: saw,
+                    }),
                 };
                 worker.hear(thread, said).await?;
                 if device.is_none() {

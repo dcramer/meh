@@ -197,6 +197,7 @@ async fn what_cant_go_is_said_and_nothing_is_sent() {
             title: "Parent".into(),
         }),
         seen: None,
+        saw: Default::default(),
     };
     let sent = office.own.ask(ask::Thread {
         thread: child,

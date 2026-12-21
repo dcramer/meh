@@ -9,14 +9,14 @@ use meh_client::{
     known::Is,
     link::{Following, Link, Told},
     now_ms,
-    outbox::{self, Before, Gone, NotSent, Notice, Outbox, Outcome, To, is_starting},
+    outbox::{self, Before, Gone, Notice, Outbox, Outcome, To, is_starting},
     queue,
     said::Said,
     to_thread::ToThread,
 };
 use meh_link::{
     api::{
-        Index, News, StartThread,
+        Index, News, NotSent, StartThread,
         members::{ResumeDevice, SuspendDevice},
         settings::{Change, Named},
         threads::{

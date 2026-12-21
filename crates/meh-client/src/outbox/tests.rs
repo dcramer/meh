@@ -1513,7 +1513,10 @@ fn a_message_goes_to_a_gateway_that_holds_messages_even_while_the_worker_is_offl
             seen: None,
             edits: BTreeSet::new(),
             not_sent: None,
-            may_be_there: false,
+            by: None,
+            why: None,
+            saw: BTreeSet::new(),
+            paused_there: BTreeSet::new(),
             is_reworded: false,
         }],
     );
@@ -1523,4 +1526,16 @@ fn a_message_goes_to_a_gateway_that_holds_messages_even_while_the_worker_is_offl
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, id);
     assert_eq!(rows[0].waits.as_deref(), Some("Waiting for MacBookPro"));
+
+    let index = &mut trial.bench.index;
+    index.workers.get_mut(&worker).unwrap().online = true;
+    let its = index.held_messages.get_mut(&thread).unwrap();
+    its[0].by = Some(worker);
+    let device = index.state.devices.get_mut(&worker).unwrap();
+    device.suspended = Some(device.suspended_at(WRITTEN));
+    let rows = trial
+        .outbox
+        .rows(thread, &trial.bench.index, "maximus", true);
+    assert_eq!(rows[0].waits.as_deref(), Some("Waiting for MacBookPro"));
+    assert!(!rows[0].busy);
 }
