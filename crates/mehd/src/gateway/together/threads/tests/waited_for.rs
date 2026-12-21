@@ -215,6 +215,16 @@ async fn one_that_nobody_knows_is_deleted_only_once_every_device_was_heard() {
 }
 
 #[tokio::test]
+async fn one_on_a_device_thats_heard_for_the_first_time_isnt_deleted_before_its_listed() {
+    let mut its = Waiting::on(Home::new());
+    let new = Worker::joins(&its.home.gateway, 9);
+    its.begins(1, &[CHILD]);
+    assert_eq!(its.heard(), []);
+    its.home.has(&new, &[(thread(CHILD), its.child(true, 5))]);
+    its.is_told(1, &[(CHILD, Some((new.id, true)))]);
+}
+
+#[tokio::test]
 async fn an_older_device_isnt_told() {
     let mut home = Home::new();
     home.is_older = true;

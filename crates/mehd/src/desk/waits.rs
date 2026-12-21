@@ -177,11 +177,16 @@ impl Desk {
     }
 
     async fn bring_facts(&self) -> Result<bool, WorkerError> {
+        let told: Vec<_> = self.0.others.borrow().keys().copied().collect();
         let open = self.worker().look_up(|reads| reads.open_and_kept())?;
         let open: BTreeMap<_, _> = open.into_iter().map(|(id, its, _)| (id, its)).collect();
         let github_is_off = self.uses_github().is_err();
-        self.0.others.send_if_modified(|told| {
-            told.retain(|thread, _| open.get(thread).is_some_and(waits_for_others));
+        self.0.others.send_if_modified(|others| {
+            for thread in told {
+                if !open.get(&thread).is_some_and(waits_for_others) {
+                    others.remove(&thread);
+                }
+            }
             false
         });
         let mut looks_again = false;

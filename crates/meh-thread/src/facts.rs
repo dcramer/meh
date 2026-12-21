@@ -17,6 +17,7 @@ pub enum Fact {
         outdated: Option<String>,
     },
     Looked {
+        at_ms: u64,
         waits: Vec<WaitId>,
         outdated: Option<String>,
     },

@@ -147,7 +147,10 @@ impl Desk {
         }
         self.take_pr(thread, pr).await?;
         match looked_for {
-            Some(waits) => self.tell_that_it_looked(thread, waits.clone()).await,
+            Some(waits) => {
+                let waits = waits.clone();
+                self.tell_that_it_looked(thread, waits, pr.as_of_ms).await
+            }
             None => Ok(()),
         }
     }
@@ -191,13 +194,18 @@ impl Desk {
         &self,
         thread: ThreadId,
         waits: Vec<WaitId>,
+        at_ms: u64,
     ) -> Result<(), WorkerError> {
         let _one_at_a_time = self.0.heard_prs.lock().await;
         let Some(its) = self.worker().pull_request(thread)? else {
             return Ok(());
         };
         let outdated = self.worker().outdated(thread, &its.known).await?;
-        let looked = Fact::Looked { waits, outdated };
+        let looked = Fact::Looked {
+            at_ms,
+            waits,
+            outdated,
+        };
         self.worker().know(thread, looked).await
     }
 }

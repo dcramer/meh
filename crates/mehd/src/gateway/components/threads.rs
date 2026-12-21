@@ -55,7 +55,7 @@ pub use store::{
     held_messages, keeps_held_files_apart, kept_starting,
 };
 pub use terminals::has_output;
-pub use waited_for::{has_heard_from_all, tells_of_others};
+pub use waited_for::{are_being_listed, has_heard_from_all, tells_of_others};
 pub use waiting_starts::{
     all_starting, begun_on, has_begun, holds_start, is_starting, next_to_start, start_goes,
     start_never_went, starting,
@@ -73,6 +73,7 @@ use waited_for::Told;
 #[derive(Default)]
 pub struct State {
     pub starts: Starts,
+    are_being_listed: bool,
     pub sending: OneAtATime,
     pub listing: Listing,
     took_over: BTreeSet<DeviceId>,

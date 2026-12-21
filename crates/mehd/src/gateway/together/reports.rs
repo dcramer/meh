@@ -57,8 +57,11 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
                 used: used.collect(),
                 profiles,
             };
-            said_of_itself(core, worker, info, brought, Keep::ForSure)?;
-            let left = says_hello(core, worker, threads)?;
+            threads::are_being_listed(&mut core.view(), true);
+            let said = said_of_itself(core, worker, info, brought, Keep::ForSure);
+            let left = said.and_then(|()| says_hello(core, worker, threads));
+            threads::are_being_listed(&mut core.view(), false);
+            let left = left?;
             if !left.is_empty() {
                 tokio::spawn(asks_for_trails(gateway.clone(), worker, left));
             }

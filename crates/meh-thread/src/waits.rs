@@ -137,15 +137,15 @@ pub(crate) fn over(
     fact: Option<&Fact>,
     now_ms: u64,
 ) -> Vec<Over> {
-    let looked_for = match fact {
-        Some(Fact::Looked { waits, .. }) => waits.as_slice(),
-        _ => &[],
+    let (looked_ms, looked_for) = match fact {
+        Some(Fact::Looked { at_ms, waits, .. }) => (*at_ms, waits.as_slice()),
+        _ => (0, &[][..]),
     };
     let others = |wait: &Wait| match fact {
         Some(Fact::Others { waits, are }) if waits.contains(&wait.id) => Some(are),
         _ => None,
     };
-    let its = its_pull_request(waits, &unheard, known, is_current, looked_for, now_ms);
+    let its = its_pull_request(waits, &unheard, known, is_current, looked_for, looked_ms);
     let is_told = |wait: &Wait| its.iter().any(|over| over.waits.contains(wait));
     let all = unheard.clone();
     let rest = waits.iter().filter(|wait| !is_told(wait));
@@ -205,7 +205,7 @@ fn its_pull_request(
     known: Option<&PrDetail>,
     is_current: bool,
     looked_for: &[WaitId],
-    now_ms: u64,
+    looked_ms: u64,
 ) -> Option<Over> {
     let pr = known?;
     let its = unheard.iter().filter_map(|item| match &item.is {
@@ -225,7 +225,7 @@ fn its_pull_request(
         let was_looked_for = looked_for.contains(&wait.id);
         let is_new = was_looked_for || has_a_result;
         let has_ended = is_new && !pr.is_open();
-        let never_come = was_looked_for && now_ms >= wait.id.created_ms() + NO_CHECKS_MS;
+        let never_come = was_looked_for && looked_ms >= wait.id.created_ms() + NO_CHECKS_MS;
         match wait.what {
             Awaited::Checks => {
                 has_ended || (is_new && (has_results || cannot_run)) || (has_none && never_come)

@@ -72,13 +72,7 @@ impl Desk {
                 if why == Archived::Empty && !self.nothing_to_keep(thread).await.unwrap_or(false) {
                     continue;
                 }
-                let busy = |id: ThreadId| {
-                    let summary = self.worker().summary(id);
-                    self.is_open(id)
-                        || summary.is_ok_and(|it| keeps_its_family(&it))
-                        || self.worker().holds_a_message(id).unwrap_or(true)
-                };
-                if !busy(thread) && !self.family(thread)?.into_iter().any(busy) {
+                if !self.has_a_busy_family(thread)? {
                     leave.push((thread, why));
                 }
             }
@@ -89,12 +83,23 @@ impl Desk {
                 continue;
             };
             for (thread, why) in leave {
-                if goes_by_itself(&all, thread) && !has_family_to_stay_for(&all, thread) {
+                let goes = goes_by_itself(&all, thread) && !has_family_to_stay_for(&all, thread);
+                if goes && !self.has_a_busy_family(thread)? {
                     self.archive(thread, why).await?;
                 }
             }
         }
         Ok(())
+    }
+
+    fn has_a_busy_family(&self, thread: ThreadId) -> Result<bool, WorkerError> {
+        let is_busy = |id: ThreadId| {
+            let summary = self.worker().summary(id);
+            self.is_open(id)
+                || summary.is_ok_and(|it| keeps_its_family(&it))
+                || self.worker().holds_a_message(id).unwrap_or(true)
+        };
+        Ok(is_busy(thread) || self.family(thread)?.into_iter().any(is_busy))
     }
 
     pub async fn goes_by_itself(&self, thread: ThreadId) -> Result<bool, Failure> {

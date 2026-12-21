@@ -156,6 +156,7 @@ fn decided(
             Some(Fact::PullRequest { pr, outdated })
         }
         Then::Looked | Then::LookedOutdated => Some(Fact::Looked {
+            at_ms: now_ms,
             waits: waits.iter().map(|wait| wait.id).collect(),
             outdated: matches!(then, Then::LookedOutdated).then(|| known.head.clone()),
         }),
@@ -433,6 +434,7 @@ fn checks_still_fail_only_when_nothing_more_can_come() {
             now_ms: SOON,
         };
         let fact = Fact::Looked {
+            at_ms: SOON,
             waits: vec![],
             outdated: outdated.map(str::to_owned),
         };
@@ -630,9 +632,25 @@ fn each_wait_for_a_thread_that_asked_ends() {
 }
 
 #[test]
+fn an_early_look_that_arrives_late_doesnt_say_that_checks_never_come() {
+    for (at_ms, is_over) in [(NO_CHECKS_COME - 1, false), (NO_CHECKS_COME, true)] {
+        let waits = vec![wait(Awaited::Checks)];
+        let fact = Fact::Looked {
+            at_ms,
+            waits: vec![waits[0].id],
+            outdated: None,
+        };
+        let known = pr(json!({}));
+        let decided = decided_with(waits, &[], &known, Some(fact), NO_CHECKS_COME + 1);
+        assert_eq!(!decided.over.is_empty(), is_over, "looked at {at_ms}");
+    }
+}
+
+#[test]
 fn a_newer_fact_takes_the_place_of_what_it_covers() {
     let ids = [1, 2].map(WaitId::made_at);
     let looked = |waits: &[WaitId]| Fact::Looked {
+        at_ms: SOON,
         waits: waits.to_vec(),
         outdated: None,
     };

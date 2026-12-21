@@ -253,6 +253,5 @@ pub fn says_hello(
     github::catch_up(&mut view, worker);
     threads::says_whats_there(&mut view, worker);
     went_on.retain(|thread| view.is_listed(*thread));
-    threads::tells_of_others(&mut view);
     went_wrong.or_not().map(|()| went_on)
 }

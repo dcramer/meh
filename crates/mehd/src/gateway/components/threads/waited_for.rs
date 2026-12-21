@@ -76,7 +76,15 @@ fn all_of_others(
     all
 }
 
+pub fn are_being_listed(view: &mut View, still: bool) {
+    view.mine_mut::<State>().are_being_listed = still;
+    tells_of_others(view);
+}
+
 pub fn tells_of_others(view: &mut View) {
+    if view.mine::<State>().are_being_listed {
+        return;
+    }
     let index = view.index();
     let hears = |device| {
         let info = index.workers.get(&device);

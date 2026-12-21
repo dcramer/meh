@@ -226,8 +226,10 @@ impl Home {
 
     fn has(&self, on: &Worker, threads: &[(ThreadId, Summary)]) {
         let its = threads.iter().cloned();
+        let index = self.gateway.index();
+        let info = index.workers.get(&on.id);
         let hello = Report::Hello {
-            info: self.gateway.index().workers[&on.id].clone(),
+            info: info.cloned().unwrap_or_default(),
             threads: its
                 .map(|(id, its)| (id, (self.start.project, its)))
                 .collect(),
