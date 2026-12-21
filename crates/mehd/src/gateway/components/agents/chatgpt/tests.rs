@@ -168,7 +168,7 @@ impl Pretend {
             known => known,
         };
         let state = &asked["state"];
-        format!("{REDIRECT}?code=c0de&state={state}&client_id={client}")
+        format!("{REDIRECT}?code=the-code&state={state}&client_id={client}")
     }
 
     fn renewals(&self) -> Vec<String> {
@@ -375,7 +375,7 @@ async fn a_new_account_becomes_a_profile_once_however_often_its_finished() {
     });
     let shown = format!("{shown} {:?}", office.bench.audited());
     assert!(shown.contains("person-1@acme.dev"), "it shows something");
-    for hidden in ["access-1", "refresh-1", "c0de"] {
+    for hidden in ["access-1", "refresh-1", "the-code"] {
         assert!(!shown.contains(hidden), "{hidden}");
     }
 }

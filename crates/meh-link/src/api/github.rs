@@ -141,8 +141,8 @@ mod tests {
     #[test]
     fn where_github_sent_you_back_to_is_told_but_never_shown() {
         let asked = FinishGitHubSignIn {
-            back: Hidden("http://127.0.0.1/?code=c0de".into()),
+            back: Hidden("http://127.0.0.1/?code=the-code".into()),
         };
-        assert!(!format!("{asked:?}").contains("c0de"));
+        assert!(!format!("{asked:?}").contains("the-code"));
     }
 }

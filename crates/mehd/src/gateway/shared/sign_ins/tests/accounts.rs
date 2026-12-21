@@ -121,7 +121,10 @@ impl Shop {
         let state = url.query_pairs().find(|(name, _)| name == "state");
         let asked = FinishSignIn {
             connector: self.whose,
-            back: Hidden(format!("{REDIRECT}?code=c0de&state={}", state.unwrap().1)),
+            back: Hidden(format!(
+                "{REDIRECT}?code=the-code&state={}",
+                state.unwrap().1
+            )),
         };
         let gateway = self.office.bench.gateway.clone();
         let finishes = finish(gateway, self.office.caller(), asked, |_, _, _| ());

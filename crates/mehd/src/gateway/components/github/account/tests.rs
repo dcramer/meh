@@ -42,7 +42,7 @@ async fn begins(bench: &Bench) -> String {
     let started = start(bench.gateway.clone(), you(bench), asked).await;
     let url = url::Url::parse(&started.unwrap().url).unwrap();
     let state = url.query_pairs().find(|(name, _)| name == "state").unwrap();
-    format!("{REDIRECT}?code=c0de&state={}", state.1)
+    format!("{REDIRECT}?code=the-code&state={}", state.1)
 }
 
 async fn finishes_with(bench: &Bench, back: &str) -> Result<()> {
@@ -494,7 +494,7 @@ async fn finishing_twice_with_the_same_answer_signs_in_once() {
     assert_eq!(github.seen.lock().unwrap().codes, 1);
     let account = bench.gateway.index().github.clone();
     assert_eq!(account.who.as_deref(), Some("dana"));
-    let other = finishes_with(&bench, &back.replace("c0de", "other")).await;
+    let other = finishes_with(&bench, &back.replace("the-code", "other")).await;
     let other = other.unwrap_err().to_string();
     assert!(other.contains("isn't open any more"), "{other}");
     leaves(&bench).await;

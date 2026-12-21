@@ -223,7 +223,7 @@ impl GitHub {
                 return says_no("redirect_uri_mismatch");
             }
             let proof = URL_SAFE_NO_PAD.encode(Sha256::digest(&sent["code_verifier"]));
-            if sent["code"] != "c0de" || proof != how.challenge {
+            if sent["code"] != "the-code" || proof != how.challenge {
                 return says_no("bad_verification_code");
             }
             scope = "repo,workflow";
@@ -542,7 +542,7 @@ async fn finish(app: &Client, state: &str, answer: &str) -> Result<(), ClientErr
 
 async fn sign_in(github: &GitHub, app: &Client, news: &mut Stream<News>, index: &mut Index) {
     let asked = begin(github, app).await;
-    finish(app, &asked["state"], "code=c0de").await.unwrap();
+    finish(app, &asked["state"], "code=the-code").await.unwrap();
     until(news, index, |index| index.github.is_signed_in()).await;
 }
 
@@ -661,7 +661,7 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
     let sent = sent.map(|name| asked[name].as_str());
     assert_eq!(sent, ["meh-app", BACK, "repo workflow", "S256"]);
     for (is_ours, answer, why) in [
-        (false, "code=c0de", "another sign-in"),
+        (false, "code=the-code", "another sign-in"),
         (true, "error=access_denied", "you said no"),
         (true, "code=old", "too long"),
     ] {
@@ -669,7 +669,7 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
         let state = if is_ours { state } else { "made-up".into() };
         let said = refusal(finish(app, &state, answer).await);
         assert!(said.contains(why), "{said}");
-        let again = refusal(finish(app, &state, "code=c0de").await);
+        let again = refusal(finish(app, &state, "code=the-code").await);
         assert!(again.contains("isn't open any more"), "{again}");
         assert!(gateway.github_token().is_none());
     }

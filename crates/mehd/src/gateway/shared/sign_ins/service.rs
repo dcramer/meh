@@ -1169,7 +1169,7 @@ mod tests {
         assert_eq!(who["application_type"], "native");
         assert_eq!(who["redirect_uris"], json!([REDIRECT]));
 
-        let back = format!("{REDIRECT}?code=c0de&state={}", asks["state"]);
+        let back = format!("{REDIRECT}?code=the-code&state={}", asks["state"]);
         let mut session = sign_ins.finish(whose(), attempt, &back).await.unwrap();
         assert_eq!(session.who.as_deref(), Some("dana@acme.dev"));
         assert_eq!(session.access(), Some("access-1"));
@@ -1191,7 +1191,7 @@ mod tests {
         let sign_ins = Services::default();
         let address = format!("{}/mcp", server.at);
         let (_, attempt) = sign_ins.begin_at(&address, REDIRECT.into()).await.unwrap();
-        let back = format!("{REDIRECT}?code=c0de&state={}", attempt.state);
+        let back = format!("{REDIRECT}?code=the-code&state={}", attempt.state);
         sign_ins.finish(whose(), attempt, &back).await.unwrap()
     }
 
@@ -1340,7 +1340,7 @@ mod tests {
             let address = format!("{}/mcp", server.at);
             let begun = sign_ins.begin_at(&address, REDIRECT.into()).await;
             let (_, attempt) = begun.map_err(|error| format!("{what}: {error}")).unwrap();
-            let back = format!("{REDIRECT}?code=c0de&state={}", attempt.state);
+            let back = format!("{REDIRECT}?code=the-code&state={}", attempt.state);
             let session = sign_ins.finish(whose(), attempt, &back).await.unwrap();
             sign_ins.revoke(whose(), &session, Ends::All).await.unwrap();
         }
@@ -1436,7 +1436,7 @@ mod tests {
         let address = format!("{}/mcp", server.at);
         let (url, attempt) = sign_ins.begin_at(&address, REDIRECT.into()).await.unwrap();
         assert!(!url.contains("offline_access"));
-        let back = format!("{REDIRECT}?code=c0de&state={}", attempt.state);
+        let back = format!("{REDIRECT}?code=the-code&state={}", attempt.state);
         let session = sign_ins.finish(whose(), attempt, &back).await.unwrap();
         assert_eq!(session.client.revocation_endpoint, None);
 

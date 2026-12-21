@@ -3318,7 +3318,7 @@ async fn start_signing_in_to(app: &Client, id: ConnectorId) -> Result<String, Cl
     let state = url.query_pairs().find(|(name, _)| name == "state");
     let state = state.unwrap().1;
     Ok(format!(
-        "http://127.0.0.1:5000/auth/callback?code=c0de&state={state}"
+        "http://127.0.0.1:5000/auth/callback?code=the-code&state={state}"
     ))
 }
 

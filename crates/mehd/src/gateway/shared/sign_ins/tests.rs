@@ -203,7 +203,7 @@ impl Office {
         let started = start(self.bench.gateway.clone(), self.caller(), asked).await;
         let url = url::Url::parse(&started.unwrap().url).unwrap();
         let state = url.query_pairs().find(|(name, _)| name == "state");
-        format!("{REDIRECT}?code=c0de&state={}", state.unwrap().1)
+        format!("{REDIRECT}?code=the-code&state={}", state.unwrap().1)
     }
 
     fn finishes(&self, back: &str) -> tokio::task::JoinHandle<Result<()>> {

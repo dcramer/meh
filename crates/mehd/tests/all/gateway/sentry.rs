@@ -116,7 +116,7 @@ impl Sentry {
         scopes.sort_unstable();
         assert_eq!(scopes, SCOPES);
         self.seen.lock().unwrap().challenge = asked["code_challenge"].clone();
-        format!("{BACK}?code=c0de&state={}", asked["state"])
+        format!("{BACK}?code=the-code&state={}", asked["state"])
     }
 
     async fn answers(self, request: Request) -> Response {
