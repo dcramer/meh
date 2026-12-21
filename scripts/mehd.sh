@@ -67,10 +67,16 @@ fi
 # shellcheck disable=SC2086
 [ -z "$with_zig" ] || cargo zigbuild --locked $release -p mehd $with_zig
 
+most=$(sed -n 's/^pub const MOST: u64 = \(.*\);$/\1/p' crates/meh-link/src/build.rs)
+[ -n "$most" ] || fail "crates/meh-link/src/build.rs doesn't say how big mehd may be"
+most=$(($most))
+names_too=--names-too
+[ -z "$release" ] || names_too=''
 mkdir -p "$to"
 for kind in $kinds; do
   built=${CARGO_TARGET_DIR:-target}/$(target_of "$kind")/$([ -n "$release" ] && echo release || echo debug)/mehd
-  scripts/symbols.sh "$built" "$to/mehd-$kind"
+  # shellcheck disable=SC2086
+  scripts/symbols.sh $names_too "$built" "$to/mehd-$kind"
   case "$kind" in
     darwin-*)
       scripts/mac-sign.sh tools.meh.mehd "$to/mehd-$kind"
@@ -83,4 +89,6 @@ for kind in $kinds; do
       fi
       ;;
   esac
+  size=$(($(wc -c < "$to/mehd-$kind")))
+  [ "$size" -le "$most" ] || fail "mehd-$kind is $size bytes, and no device takes more than $most"
 done

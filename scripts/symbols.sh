@@ -5,6 +5,8 @@ cd "$(dirname "$0")/.."
 
 fail() { echo "$*" >&2; exit 1; }
 
+without=debug
+if [ "${1:-}" = --names-too ]; then without=all; shift; fi
 [ $# = 2 ] || fail "say which program was built, and where to put it without its debug info"
 built=$1
 to=$2
@@ -25,11 +27,11 @@ case "$(uname -s)-$name" in
     cp "$built" "$symbols/$name"
     libraries=$(rustc --print sysroot)/lib
     LD_LIBRARY_PATH=$libraries DYLD_LIBRARY_PATH=$libraries \
-      "$(rustc --print target-libdir)/../bin/rust-objcopy" --strip-debug "$built" "$to"
+      "$(rustc --print target-libdir)/../bin/rust-objcopy" --strip-$without "$built" "$to"
     ;;
   *)
     dsymutil -o "$symbols/$name.dSYM" "$built"
     cp "$built" "$to"
-    strip -S "$to"
+    if [ "$without" = all ]; then strip "$to"; else strip -S "$to"; fi
     ;;
 esac

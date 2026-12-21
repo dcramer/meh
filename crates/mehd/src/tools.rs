@@ -836,7 +836,7 @@ async fn offer(
     }
     let all = known_computers(desk, thread).await?;
     if !all.iter().any(|computer| computer.streams_files) {
-        let why = "the gateway needs an update before files can go to another device";
+        let why = "files can't go to another device yet. Update meh on the gateway first, then on this device and the other one";
         return Err(Problem::refused(why));
     }
     Ok(Some(desk.offer(thread, files).await?))

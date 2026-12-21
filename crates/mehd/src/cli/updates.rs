@@ -16,7 +16,7 @@ use meh_link::{
             Again, Failing, LookForRelease, UpdateDevices, UpdateItself, UpdateState, Updating,
         },
     },
-    release::{KEYS, name as version_name},
+    release::{KEYS, Version, name as version_name},
 };
 use meh_proto::id::DeviceId;
 use serde_json::json;
@@ -232,7 +232,8 @@ fn list(reach: &Reach, known: &[Known], out: Out) -> Result<()> {
         let name = reach.device_name(*id);
         let next = update.as_ref();
         let next = next.and_then(|it| say(&it.is, |id| reach.device_name(id), now_ms()));
-        let next = next.unwrap_or_else(|| "nothing newer that it knows of".to_owned());
+        let gateway = reach.index.workers.get(&reach.gateway());
+        let next = next.unwrap_or_else(|| why_nothing_is_newer(info, gateway));
         rows.push(vec![name.clone(), version_name(&info.update.release), next]);
         data.push(json!({
             "device": id, "name": name, "release": info.update.release, "online": its.is_online(),
@@ -242,20 +243,44 @@ fn list(reach: &Reach, known: &[Known], out: Out) -> Result<()> {
     out.table(&rows);
     out.data(&data);
     let is_none = known.iter().all(|it| it.update.is_none());
-    if is_none && KEYS.is_none() {
+    let takes_yours = !known.iter().any(|it| only_takes_releases(&it.info));
+    if is_none && KEYS.is_none() && takes_yours {
         out.say(
             "You built this one, so it doesn't look for updates. An app you built with a newer mehd can update it.",
         );
-    } else if is_none {
+    } else if is_none && KEYS.is_some() {
         out.say("Your gateway checks every few hours, and it just did.");
     }
     Ok(())
 }
 
+fn only_takes_releases(info: &WorkerInfo) -> bool {
+    info.update.build.as_ref().is_some_and(|it| !it.takes_any)
+}
+
+fn why_nothing_is_newer(info: &WorkerInfo, gateway: Option<&WorkerInfo>) -> String {
+    let nothing = "nothing newer that it knows of";
+    if !only_takes_releases(info) {
+        return nothing.to_owned();
+    }
+    let runs = |info: &WorkerInfo| info.update.release.parse::<Version>().ok();
+    let Some(gateway) = gateway else {
+        return format!("{nothing}. It only takes signed releases");
+    };
+    let its = runs(gateway);
+    match its.is_some_and(|its| !its.is_release()) && its > runs(info) {
+        true => format!(
+            "only takes signed releases, and your gateway runs {}",
+            version_name(&gateway.update.release)
+        ),
+        false => nothing.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::api::devices::DeviceIs;
+    use meh_link::{api::devices::DeviceIs, build::Running};
 
     #[test]
     fn whats_given_up_there_isnt_asked_for_again_also_while_its_off() {
@@ -297,6 +322,38 @@ mod tests {
             assert!(!could_start(&known(online, Failing::RolledBack)));
             assert!(could_start(&known(online, Failing::NotSent)));
         }
+    }
+
+    #[test]
+    fn a_device_that_only_takes_releases_says_so_beside_a_gateway_with_your_own_build() {
+        let runs = |release: &str, takes_any| {
+            let mut info = WorkerInfo::default();
+            info.update.release = release.into();
+            info.update.build = Some(Running {
+                file: "mehd-darwin-arm64".into(),
+                takes_any,
+                ..Running::default()
+            });
+            info
+        };
+        let nothing = "nothing newer that it knows of";
+        let own_build = runs("0.1.1-dev.7", true);
+        let said = |release, takes_any, gateway: Option<WorkerInfo>| {
+            why_nothing_is_newer(&runs(release, takes_any), gateway.as_ref())
+        };
+        assert_eq!(
+            said("0.1.0", false, Some(own_build.clone())),
+            "only takes signed releases, and your gateway runs build 7"
+        );
+        assert_eq!(said("0.1.0", true, Some(own_build.clone())), nothing);
+        assert_eq!(said("0.1.1", false, Some(own_build)), nothing);
+        assert_eq!(said("0.1.0", false, Some(runs("0.1.1", false))), nothing);
+        assert_eq!(said("0.1.0", true, None), nothing);
+        assert_eq!(
+            said("0.1.0", false, None),
+            "nothing newer that it knows of. It only takes signed releases",
+            "a device that only runs threads doesn't hear about its gateway"
+        );
     }
 
     #[test]

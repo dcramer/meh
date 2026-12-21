@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -139,6 +139,14 @@ test("a device gets the kind it needs, whatever this computer is", async () => {
     const isSigned = (await readFile(join(there, ".local/bin/mehd"), "utf8")).endsWith("# signed as tools.meh.mehd\n");
     assert.equal(isSigned, kind.startsWith("Darwin"), kind);
   }
+});
+
+test("one that's bigger than a device takes stops the build", async () => {
+  await truncate(join(folder, "target/x86_64-unknown-linux-musl/release/mehd"), 256 * 1024 * 1024 + 1);
+  const { ok, said } = await send(["atlas"]);
+  assert.ok(!ok, said);
+  assert.match(said, /^mehd-linux-x64 is 268435457 bytes, and no device takes more than 268435456$/m);
+  assert.deepEqual(await readdir(there), []);
 });
 
 test("a new device and a gateway both end with a link", async () => {

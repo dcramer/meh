@@ -22,7 +22,7 @@ use meh_link::{
         AskedUpdate, for_worker, order,
         updates::{BuildTaken, GiveBuildPart, OfferBuilds, Offered, Percent, UpdateDevices},
     },
-    build::{Build, PART, unpack},
+    build::{Build, MOST, PART, unpack},
     release::name,
 };
 use meh_proto::id::DeviceId;
@@ -298,6 +298,9 @@ pub async fn offer(gateway: Gateway, caller: Caller, offer: OfferBuilds) -> Resu
         asked_for: device,
     } = offer;
     builds.retain(is_whole);
+    for Build { file, size, .. } in builds.iter().filter(|build| build.size > MOST) {
+        tracing::warn!(%file, size, "an app brought a mehd that's too big for any device");
+    }
     let itself = gateway.with(|core| core.view().mine::<State>().itself.clone());
     let learned = builds.iter().map(|build| {
         itself.learn_from(build)?;
