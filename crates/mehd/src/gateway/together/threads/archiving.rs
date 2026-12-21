@@ -18,7 +18,7 @@ use crate::{
 use meh_link::{
     answer::{Failure, read},
     api::{
-        PutAway, ThreadCommand, UnsavedFolder, family, order,
+        PutAway, ThreadCommand, UnsavedFolder, family,
         threads::{ArchiveAndDrop, ArchiveThread, RestoreThread},
         work::Kind,
     },
@@ -28,10 +28,7 @@ use meh_proto::{
     id::{DeviceId, ThreadId},
 };
 use meh_thread::TooLate;
-use std::{collections::BTreeSet, time::Duration};
-
-const ARCHIVES_WITHIN: Duration = Duration::from_secs(15 * 60);
-const RESTORES_WITHIN: Duration = Duration::from_secs(2 * 60);
+use std::collections::BTreeSet;
 
 pub async fn archive_thread(
     gateway: Gateway,
@@ -65,10 +62,8 @@ async fn archives(
         wants(core, While::ItsTheGateway, along)?;
         Result::Ok((device, wanted))
     })?;
-    let drop_folders = folders.clone();
-    let command = ThreadCommand::Archive { drop_folders };
-    let what = order::Thread::new(thread, command).into();
-    let told = tells(&gateway, &caller, device, what, ARCHIVES_WITHIN).await;
+    let (what, within) = archived.order(thread, folders.clone());
+    let told = tells(&gateway, &caller, device, what, within).await;
     if let Err(GatewayError::Offline(_) | GatewayError::CutOff(_)) = told {
         gateway.with(|core| wants(core, While::ItsTheGateway, vec![(thread, archived)]))?;
         return Ok(PutAway {
@@ -129,7 +124,7 @@ async fn does_whats_wanted(gateway: Gateway, on: DeviceId) -> Did {
     let owed = gateway.with(|core| threads::wanted_on(&core.view(), on));
     let order = |thread, wanted: &Wanted| {
         let now = gateway.with(|core| threads::is_wanted(&core.view(), thread));
-        (now == Some(*wanted)).then(|| wanted.order(thread))
+        (now == Some(*wanted)).then(|| wanted.order(thread, vec![]))
     };
     let did = |thread, wanted: &Wanted| gateway.with(|core| has_done(core, thread, Some(*wanted)));
     threads::tells_each(&gateway, on, owed, order, did).await
@@ -223,8 +218,8 @@ async fn restores(
         }
         instead_of_what_waits(core, thread, open)
     })?;
-    let what = order::Thread::new(thread, ThreadCommand::Restore).into();
-    let told = tells(gateway, caller, device, what, RESTORES_WITHIN).await;
+    let (what, within) = open.order(thread, vec![]);
+    let told = tells(gateway, caller, device, what, within).await;
     gateway.with(|core| match told {
         Err(GatewayError::Offline(_) | GatewayError::CutOff(_))
             if !is_below_an_archived_one(core, thread) =>
