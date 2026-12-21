@@ -200,27 +200,28 @@ impl Desk {
         Ok(Sending { desk, parcel })
     }
 
+    pub fn can_see(&self, thread: ThreadId) -> Result<CanSee, String> {
+        let is_sandboxed = self.worker().is_sandboxed(thread).map_err(say)?;
+        Ok(CanSee::of_one(is_sandboxed))
+    }
+
     pub fn share_files(
         &self,
-        (thread, lives_like): (ThreadId, ThreadId),
+        (thread, can_see): (ThreadId, CanSee),
         with: &str,
         files: &[Found],
     ) -> Result<Vec<Block>, String> {
         let paths = files.iter().map(|file| file.path.as_path());
-        self.share((thread, lives_like), with, paths)
+        self.share((thread, can_see), with, paths)
     }
 
     fn share<'a>(
         &self,
-        (thread, lives_like): (ThreadId, ThreadId),
+        (thread, can_see): (ThreadId, CanSee),
         with: &str,
         paths: impl Iterator<Item = &'a Path>,
     ) -> Result<Vec<Block>, String> {
         let files = self.home().files();
-        let can_see = match self.worker().is_sandboxed(lives_like).map_err(say)? {
-            true => CanSee::OnlyItsOwn,
-            false => CanSee::Everything,
-        };
         let links = paths.map(|path| link(&files.share(thread, with, path, can_see)?));
         links.collect::<io::Result<_>>().map_err(say)
     }
@@ -241,12 +242,12 @@ impl Desk {
 
     pub(super) async fn receive(
         &self,
-        thread: ThreadId,
+        (thread, can_see): (ThreadId, CanSee),
         parcel: &Parcel,
     ) -> Result<Vec<Block>, String> {
         if let Some(own) = self.on_offer(parcel.from, parcel.id) {
             let paths = own.files.iter().map(|file| file.path.as_path());
-            return self.share((thread, thread), &parcel.id.to_string(), paths);
+            return self.share((thread, can_see), &parcel.id.to_string(), paths);
         }
         let (files, mut names) = (self.home().files(), Names::default());
         let there = files.of_parcel(thread, parcel.id);
@@ -307,7 +308,9 @@ impl Desk {
         };
         self.worker().summary(thread)?;
         if !self.worker().knows(thread, *id)? {
-            let links = self.receive(thread, parcel).await?;
+            let links = self
+                .receive((thread, self.can_see(thread)?), parcel)
+                .await?;
             content.splice(0..0, links);
         }
         Ok(())

@@ -35,6 +35,7 @@ use crate::{
     adapter::Catalog,
     connectors::{self, Connectors, Secrets, Serving, Source},
     doctor,
+    files::CanSee,
     habitat::{self, LivesIn, NewSandbox, sandbox::room::Room},
     harness::on_device,
     home::Home,
@@ -859,7 +860,8 @@ impl Desk {
             LivesIn::Sandbox(_) => Some(self.new_sandbox(start.id, start.profile, &repo).await?),
         };
         if let Some(parcel) = &parcel {
-            let links = self.receive(start.id, parcel).await?;
+            let can_see = CanSee::of_one(sandbox.is_some());
+            let links = self.receive((start.id, can_see), parcel).await?;
             start.content.splice(0..0, links);
         }
         let new = NewThread {

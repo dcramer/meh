@@ -58,6 +58,15 @@ pub enum CanSee {
     OnlyItsOwn,
 }
 
+impl CanSee {
+    pub fn of_one(is_sandboxed: bool) -> Self {
+        match is_sandboxed {
+            true => Self::OnlyItsOwn,
+            false => Self::Everything,
+        }
+    }
+}
+
 fn one_of_many(kind: &str) -> String {
     format!("{kind}-{:x}", rand::random::<u64>())
 }
