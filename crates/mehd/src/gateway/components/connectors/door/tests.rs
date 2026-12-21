@@ -78,6 +78,17 @@ impl Runs {
         url: &str,
         headers: &[(&str, &str)],
     ) -> impl Future<Output = Response> + Send + use<> {
+        self.carries_with(worker, method, url, headers, String::new())
+    }
+
+    fn carries_with(
+        &self,
+        worker: DeviceId,
+        method: Method,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: String,
+    ) -> impl Future<Output = Response> + Send + use<> {
         let named = |(name, value): &(&str, &str)| {
             let name: HeaderName = name.parse().unwrap();
             (name, value.parse().unwrap())
@@ -89,7 +100,7 @@ impl Runs {
             },
             method,
             headers: headers.iter().map(named).collect(),
-            body: Body::empty(),
+            body: Body::from(body),
         };
         carry(self.acme.gateway.clone(), worker, None, errand)
     }
@@ -328,4 +339,19 @@ async fn what_a_command_changed_is_in_the_list_of_calls() {
     let deleted = ("DELETE acme.dev/gone", Some("It answered 404"));
     assert_eq!(told, [deleted, ("PUT acme.dev/things", None)]);
     assert!(kept.iter().all(|it| it.thread == runs.asks.thread));
+}
+
+#[tokio::test]
+async fn a_change_with_graphql_is_listed_by_its_name_and_a_question_isnt() {
+    let runs = Runs::begins().await;
+    let url = "https://acme.dev/graphql";
+    runs.acme.says(url, 200, None, "ok");
+    for query in ["{ viewer { login } }", "mutation { addComment { id } }"] {
+        let asked = json!({"query": query}).to_string();
+        let answer = runs.carries_with(runs.worker, Method::POST, url, &[], asked);
+        assert_eq!(meh_testing::soon(answer).await.status(), 200);
+    }
+    let kept = runs.kept();
+    let told: Vec<_> = kept.iter().map(|it| &*it.did.tool).collect();
+    assert_eq!(told, ["addComment"]);
 }

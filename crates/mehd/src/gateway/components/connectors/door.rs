@@ -1,3 +1,4 @@
+mod changes;
 #[cfg(test)]
 mod tests;
 
@@ -170,15 +171,6 @@ fn no(why: &str) -> Response {
     said(StatusCode::FORBIDDEN, why)
 }
 
-fn changes_something(method: &Method) -> bool {
-    !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
-}
-
-fn what_it_does(method: &Method, at: &Url) -> String {
-    let host = at.host_str().unwrap_or_default();
-    format!("{method} {host}{}", at.path())
-}
-
 pub async fn carry(
     gateway: Gateway,
     worker: DeviceId,
@@ -213,12 +205,7 @@ pub async fn carry(
             connector_calls::put_change(db, whose, &call)
         });
     };
-    let calling = changes_something(&method).then(|| {
-        let named = json!({"name": what_it_does(&method, &at)});
-        Calling::begins(&named, hidden, keeps)
-    });
     let moved = Moved::now();
-    let body = passed_on_if_any(body, &moved);
     let ends = closes(
         gateway.clone(),
         worker,
@@ -227,6 +214,19 @@ pub async fn carry(
         moved.clone(),
     );
     let mut ends = Box::pin(ends);
+    let what_changes = tokio::select! {
+        biased;
+        why = &mut ends => return no(&why),
+        what_changes = changes::what_changes(&method, &at, body) => what_changes,
+    };
+    let Ok((what_changes, body)) = what_changes else {
+        return said(StatusCode::BAD_REQUEST, "that broke off on its way");
+    };
+    let calling = what_changes.map(|what| {
+        let named = json!({"name": what});
+        Calling::begins(&named, hidden, keeps)
+    });
+    let body = passed_on_if_any(body, &moved);
     let answer = tokio::select! {
         biased;
         why = &mut ends => return no(&why),

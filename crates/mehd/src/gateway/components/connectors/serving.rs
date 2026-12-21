@@ -124,6 +124,10 @@ impl Services {
         self.known.get(&serving.key())?.learned.clone()
     }
 
+    pub(super) fn last_called(&self, whose: Whose) -> Option<u64> {
+        self.called.get(&whose)?.last_ms
+    }
+
     fn live(&self, key: &str) -> Arc<Service> {
         let mut all = self.live.0.lock().unwrap();
         all.entry(key.to_owned()).or_default().clone()

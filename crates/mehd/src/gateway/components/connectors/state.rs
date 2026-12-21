@@ -196,7 +196,7 @@ impl<'a> Known<'a> {
             has_answered: self.newest(whose).is_some(),
             is_being_tried: tried.any(|(its, _)| *its == whose),
             page: self.page(whose).page,
-            called_ms: self.services.get(&whose).and_then(|its| its.called_ms),
+            called_ms: self.state.services.last_called(whose),
             also: match whose {
                 Whose::Connector(_) => vec![],
                 Whose::Extension(id) => self.connectors_beside(id, server),
