@@ -48,11 +48,6 @@
       "permanent": false
     },
     {
-      "source": "/releases/notice",
-      "destination": "https://github.com/dcramer/meh/releases/download/notice/notice",
-      "permanent": false
-    },
-    {
       "source": "/releases/:version(\\d+\\.\\d+\\.\\d+)/:file",
       "destination": "https://github.com/dcramer/meh/releases/download/v:version/:file",
       "permanent": false

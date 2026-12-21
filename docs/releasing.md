@@ -5,7 +5,8 @@ Tags, releases and the Release workflow need the user's yes. What has to stay tr
 
 ## A release
 
-It can be built on your own computers or on GitHub. Both run the same scripts and end in the same draft.
+It can be built on your own computers or on GitHub, with the same scripts. Only you sign it: GitHub never gets a release
+key.
 
 1. `./dev test --clean` runs a release's checks on the last commit, in a fresh clone. `./dev audit` looks for known
    security problems.
@@ -13,8 +14,8 @@ It can be built on your own computers or on GitHub. Both run the same scripts an
 3. `git tag v0.2.0 && git push origin main v0.2.0`. This starts nothing.
 4. Make the draft, in one of the two ways below.
 5. Install the draft's files on a Mac, on Windows and on Linux.
-6. Publish the draft on GitHub. [Another workflow](../.github/workflows/notice.yml) then puts the version in the notice,
-   and gateways and apps update. Never mark it as a pre-release: the links on meh.tools and the updates would skip it.
+6. Publish the draft on GitHub. Never mark it as a pre-release: the links on meh.tools and the updates would skip it.
+7. Go back to `main`, [sign the notice](#changing-something-without-a-release), commit it and push. Gateways and apps then update.
 
 ### On your own computers
 
@@ -46,6 +47,13 @@ builds can replace it.
 most for Macs. To only check what's [set up once](#whats-set-up-once), leave out `--ref`. To try the builds without a tag,
 add `-f builds=true`.
 
+Then sign what it built, with the tag checked out:
+
+```bash
+gh run download <run> -n built -D ~/meh-0.2.0
+./dev release draft ~/meh-0.2.0 ~/primary-key.pem
+```
+
 If a GPUI update changed the Windows app's shaders, `scripts/windows.sh` stops and says how to compile them again.
 
 `cargo update` leaves out versions under 3 days old. For a fix that can't wait, set
@@ -59,7 +67,7 @@ commit, on the way to 0.1.1. What follows `+` says which code it is, not which i
 ## Changing something without a release
 
 Every gateway and app reads the signed `meh.tools/releases/notice` every 6 hours. Change
-[`notice.txt`](../scripts/notice.txt), push, and run `gh workflow run notice.yml`.
+[`notice.txt`](../scripts/notice.txt), run `./dev release notice ~/primary-key.pem`, commit both files and push `main`.
 
 | Line | |
 | --- | --- |
@@ -74,7 +82,7 @@ counts, and can't turn reports on.
 
 | What | Where |
 | --- | --- |
-| **Two release keys.** GitHub signs with the first. The spare is kept offline, and GitHub never gets it before it's needed | Secret `MEH_RELEASE_PRIVATE_KEY`, variable `MEH_RELEASE_KEYS` with both public halves |
+| **Two release keys.** The first signs, and has a passphrase that no agent knows. The spare is kept offline | Variable `MEH_RELEASE_KEYS` with both public halves |
 | **Apple certificate,** a "Developer ID Application" `.p12` | Secrets `MAC_CERTIFICATE` (base64), `MAC_CERTIFICATE_PASSWORD` |
 | **App Store Connect API key,** a team key (Admin role) `.p8` | Secrets `APPLE_KEY` (the `.p8` file, or base64), `APPLE_KEY_ID`, `APPLE_ISSUER` |
 | **Sentry project** that stores no IP addresses | Variable `MEH_SENTRY_DSN`, secret `SENTRY_AUTH_TOKEN` for debug files |
@@ -87,12 +95,11 @@ They're built in and in no file here, so a fork never uses ours. A release stops
 To make both keys:
 
 ```bash
-openssl ecparam -name prime256v1 -genkey -noout -out ~/key.pem
-openssl ecparam -name prime256v1 -genkey -noout -out ~/spare.pem
-keys="$(scripts/release.sh --public ~/key.pem) $(scripts/release.sh --public ~/spare.pem)"
-scripts/release.sh --check "$keys" ~/key.pem &&
-  gh secret set MEH_RELEASE_PRIVATE_KEY < ~/key.pem &&
-  gh variable set MEH_RELEASE_KEYS --body "$keys"
+for name in primary-key spare-key; do
+  openssl ecparam -name prime256v1 -genkey -noout | openssl ec -aes256 -out ~/$name.pem
+done
+keys="$(scripts/release.sh --public ~/primary-key.pem) $(scripts/release.sh --public ~/spare-key.pem)"
+scripts/release.sh --check "$keys" && gh variable set MEH_RELEASE_KEYS --body "$keys"
 ```
 
 **If the first is lost or stolen,** the spare takes its place, a new one becomes the spare, and a new version goes out

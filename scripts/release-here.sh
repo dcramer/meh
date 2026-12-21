@@ -7,12 +7,38 @@ fail() { echo "$*" >&2; exit 1; }
 usage() {
   fail "./dev release mac <folder>          on a Mac: every mehd and both Mac apps, signed, into an empty folder
 ./dev release apps <folder>         with Docker: the Linux app, and on x64 the Windows app, from those mehds
-./dev release draft <folder> <key>  sign what's in the folder and make a draft of it on GitHub"
+./dev release draft <folder> <key>  sign what's in the folder and make a draft of it on GitHub
+./dev release notice <key>          sign what scripts/notice.txt says, for meh.tools"
 }
 
 step=${1:-}
 to=${2:-}
-case "$step-$#" in mac-2 | apps-2 | draft-3) ;; *) usage ;; esac
+case "$step-$#" in mac-2 | apps-2 | draft-3 | notice-2) ;; *) usage ;; esac
+
+MEH_RELEASE_KEYS=${MEH_RELEASE_KEYS:-$(gh variable get MEH_RELEASE_KEYS)}
+export MEH_RELEASE_KEYS
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+
+unlock() {
+  (umask 077 && openssl ec -in "$1" -out "$work/key.pem") || fail "couldn't read the key in $1"
+  scripts/release.sh --check "$MEH_RELEASE_KEYS" "$work/key.pem"
+}
+
+if [ "$step" = notice ]; then
+  latest=$(gh release view --json tagName --jq .tagName)
+  unlock "$2"
+  scripts/release.sh --notice "$work/key.pem" "$work/notice" scripts/notice.txt "${latest#v}"
+  rm "$work/key.pem"
+  offered=$(sed -n 's/^version //p' "$work/notice")
+  [ "$(gh release view "v$offered" --json isDraft --jq .isDraft)" = false ] ||
+    fail "$offered isn't published, so nobody could get it"
+  mkdir -p web/site/public/releases
+  cp "$work/notice" web/site/public/releases/notice
+  echo "web/site/public/releases/notice offers $offered. Commit it and push main, and meh.tools says so"
+  exit 0
+fi
 
 version=$(scripts/version.sh)
 case "$version" in *.changed) fail "commit first. A release is built from a commit" ;; esac
@@ -22,14 +48,8 @@ build="$version $(git rev-parse HEAD)"
 is_release() { case "$version" in *-dev.*) return 1 ;; esac; }
 
 . scripts/built-in.sh
-MEH_RELEASE_KEYS=${MEH_RELEASE_KEYS:-$(gh variable get MEH_RELEASE_KEYS)}
-export MEH_RELEASE_KEYS
 scripts/release.sh --check "$MEH_RELEASE_KEYS"
 scripts/release.sh --built-in "$MEH_SENTRY_DSN" "$MEH_GITHUB_APP" "$MEH_SENTRY_APP"
-
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-trap 'exit 1' INT TERM
 
 is_of_this_commit() {
   [ -f "$to/build" ] || fail "$to has no finished Mac build. A release starts on a Mac: ./dev release mac"
@@ -77,8 +97,10 @@ case "$step" in
       [ -f "$to/$file" ] || fail "there's no $to/$file"
     done
     [ -f "$to/meh-linux-arm64.tar.gz" ] || echo "without the Linux app for ARM, which ./dev release apps makes on an ARM computer"
-    set -- "$3"
-    for file in "$to"/mehd-* "$to"/meh-*; do set -- "$@" "$file"; done
-    scripts/draft.sh "$@"
+    ! gh release view "v$version" > /dev/null 2>&1 || fail "GitHub already has a release or a draft of $version"
+    unlock "$3"
+    scripts/release.sh "$work/key.pem" "$work" "$to"/mehd-* "$to"/meh-*
+    rm "$work/key.pem"
+    gh release create "v$version" --verify-tag --draft --title "meh $version" --generate-notes "$work/install" "$work/$version"/*
     ;;
 esac

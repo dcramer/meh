@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { createPublicKey, verify } from 'node:crypto';
+import { once } from 'node:events';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { text } from 'node:stream/consumers';
 import { after, before, test } from 'node:test';
 
-const SCRIPTS = ['release-here', 'release', 'draft', 'in-ubuntu', 'built-in', 'version', 'install', 'mac-identity', 'bootstrap'];
+const SCRIPTS = ['release-here', 'release', 'in-ubuntu', 'built-in', 'version', 'install', 'mac-identity', 'bootstrap'];
 const DOWNLOADS = ['mehd-linux-x64', 'mehd-linux-arm64', 'mehd-darwin-x64', 'mehd-darwin-arm64', 'meh-mac-arm64.dmg', 'meh-mac-x64.dmg', 'meh-windows-x64.exe', 'meh-linux-x64.tar.gz'];
 let folder, repo, built, key, keys;
 
@@ -16,10 +19,11 @@ const makeKey = (name) => {
   return [at, execFileSync(resolve(import.meta.dirname, 'release.sh'), ['--public', at], { encoding: 'utf8' })];
 };
 const program = (name, does) => writeFile(join(folder, 'bin', name), `#!/bin/sh\necho "${name} $*" >> '${folder}/calls'\n${does}\n`, { mode: 0o755 });
-const release = async (...asked) => {
+const release = (...asked) => releaseTyping('', ...asked);
+const releaseTyping = async (typed, ...asked) => {
   await writeFile(join(folder, 'calls'), '');
-  const { status, stdout, stderr } = spawnSync(join(repo, 'scripts/release-here.sh'), asked, {
-    encoding: 'utf8',
+  const running = spawn(join(repo, 'scripts/release-here.sh'), asked, {
+    detached: true,
     env: {
       PATH: `${folder}/bin:${process.env.PATH}`,
       HOME: folder,
@@ -30,6 +34,8 @@ const release = async (...asked) => {
       MEH_RELEASE_KEYS: keys,
     },
   });
+  running.stdin.on('error', () => {}).end(typed);
+  const [stdout, stderr, [status]] = await Promise.all([text(running.stdout), text(running.stderr), once(running, 'close')]);
   return { status, stdout, stderr, calls: await readFile(join(folder, 'calls'), 'utf8') };
 };
 const refuses = async (asked, why) => {
@@ -52,7 +58,7 @@ before(async () => {
   await writeFile(join(repo, '.gitignore'), '/target\n');
   await program('uname', 'case "$1" in -s) echo Linux ;; *) echo x86_64 ;; esac');
   await program('docker', '[ "$1" != build ] || cat > /dev/null');
-  await program('gh', `[ "$2" != view ]`);
+  await program('gh', `for each; do case "$each" in */install) [ -e "$(dirname "$each")/key.pem" ] || echo 'the key is gone' >> '${folder}/calls' ;; esac; done; [ "$2" != view ]`);
   const [first, spare] = [makeKey('first.pem'), makeKey('spare.pem')];
   key = first[0];
   keys = `${first[1]} ${spare[1]}`;
@@ -94,6 +100,25 @@ test('only a pushed tag with everything people download becomes a draft', async 
   const [, files] = calls.match(/gh release create v0\.1\.0 --verify-tag --draft (.*)/);
   for (const name of [...DOWNLOADS, 'release.txt', 'release.txt.sig', 'install']) assert.ok(files.includes(`/${name}`), name);
   assert.doesNotMatch(files, /\/build( |$)/);
+  assert.match(calls, /the key is gone/);
   await program('gh', 'exit 0');
   await refuses(['draft', built, key], /already has a release or a draft of 0\.1\.0/);
+});
+
+test('the notice offers only what is published, and asks for the passphrase of its key once', async () => {
+  const locked = join(folder, 'locked.pem');
+  execFileSync('openssl', ['ec', '-in', key, '-aes256', '-passout', 'pass:only you know', '-out', locked], { stdio: 'ignore' });
+  const signed = join(repo, 'web/site/public/releases/notice');
+  await program('gh', `case "$*" in *tagName*) echo v0.2.0 ;; *'view v0.2.0 '*) echo false ;; *) echo true ;; esac`);
+  await refuses(['notice', makeKey('stranger.pem')[0]], /belongs to none of these/);
+  await refuses(['notice', locked], /couldn't read the key/);
+  await writeFile(join(repo, 'scripts/notice.txt'), 'version 0.3.0\n');
+  await refuses(['notice', key], /0\.3\.0 isn't published/);
+  await assert.rejects(readFile(signed), { code: 'ENOENT' });
+  await writeFile(join(repo, 'scripts/notice.txt'), 'version latest\nagent codex 0.200.3\n');
+  const { status, stdout, stderr } = await releaseTyping('only you know\n', 'notice', locked);
+  assert.equal(status, 0, stderr);
+  assert.match(stdout, /offers 0\.2\.0/);
+  const [, says, signature] = (await readFile(signed, 'utf8')).match(/^(meh notice \d+\nversion 0\.2\.0\nagent codex 0\.200\.3\n)signed (.+)\n$/);
+  assert.ok(verify('sha256', Buffer.from(says), createPublicKey(await readFile(key)), Buffer.from(signature, 'base64')));
 });

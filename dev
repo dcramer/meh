@@ -28,7 +28,7 @@ usage() {
 ./dev ios               build, open or take a shot of the iPhone app, on a Mac. ./dev ios says how
 ./dev android           build or take a shot of the Android app. ./dev android says how
 ./dev package [app]     make what people download, in target/packages. On a Mac, --sign signs and notarizes it
-./dev release           make a whole release on your own computers and draft it on GitHub, in three steps
+./dev release           make a whole release and draft it on GitHub, and sign what meh.tools offers. ./dev release says how
 ./dev send atlas        build mehd, put it on that device through SSH and start it. A worker stays one.
                         Anything else becomes your gateway, and you get a link to paste into the app
 ./dev send atlas --join the same, but it joins the gateway on this computer

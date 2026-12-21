@@ -41,7 +41,9 @@ notice() {
     -e "agent (claude_code|codex|antigravity) $number" -e "reports (none|$dsn)" || true)
   [ -z "$wrong" ] || { echo "meh wouldn't understand: $wrong" >&2; exit 1; }
   printf 'meh notice %s\n%s\n' "$(date +%s)" "$says" > "$2"
-  signature=$(openssl dgst -sha256 -sign "$1" "$2" | openssl base64 -A)
+  openssl dgst -sha256 -sign "$1" -out "$2.sig" "$2"
+  signature=$(openssl base64 -A -in "$2.sig")
+  rm "$2.sig"
   echo "signed $signature" >> "$2"
 }
 
