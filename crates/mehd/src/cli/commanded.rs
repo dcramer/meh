@@ -1,7 +1,7 @@
 use super::plumbing::{Thread, outside};
 use crate::{
-    commands::{Around, AskToRun, METHOD, PAST_THE_DOOR, Run, door::hold, proxies},
-    problem::Result,
+    commands::{Around, AskToRun, METHOD, PAST_THE_DOOR, Run, door::hold, proxies, stand_in},
+    problem::{Problem, Result},
 };
 use rustix::io::{FdFlags, fcntl_setfd};
 use serde_json::json;
@@ -9,9 +9,13 @@ use std::{
     ffi::OsString, os::unix::process::CommandExt, process::Command, sync::mpsc, time::Duration,
 };
 
+const SIGNS_GIT_IN: [&str; 2] = ["auth", "git-credential"];
 const IS_SLOW_AFTER: Duration = Duration::from_secs(3);
 
 pub fn run(name: String, args: Vec<OsString>) -> Result<()> {
+    if args.iter().take(SIGNS_GIT_IN.len()).eq(SIGNS_GIT_IN) {
+        return signs_git_in_by_its_own(&name, &args);
+    }
     let thread = Thread::of_this_process().ok_or_else(outside)?;
     let around = Around::of(|name| std::env::var(name).ok());
     let asked = json!(AskToRun {
@@ -31,6 +35,17 @@ pub fn run(name: String, args: Vec<OsString>) -> Result<()> {
     let held = hold(run.port, &run.key)?;
     fcntl_setfd(&held, FdFlags::empty()).map_err(std::io::Error::from)?;
     Err(started(run, args).exec().into())
+}
+
+fn signs_git_in_by_its_own(name: &str, args: &[OsString]) -> Result<()> {
+    let path = std::env::var("PATH").unwrap_or_default();
+    let its = stand_in::somebodys_own(&path, name);
+    let its = its.ok_or_else(|| {
+        Problem::usage(format!(
+            "this device has no {name} of its own to sign git in"
+        ))
+    })?;
+    Err(Command::new(its).args(args).exec().into())
 }
 
 fn started(run: Run, args: Vec<OsString>) -> Command {
