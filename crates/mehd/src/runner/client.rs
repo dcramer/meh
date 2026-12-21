@@ -637,7 +637,10 @@ impl Runners {
         let asked = RunnerRequest::ShutdownIfEmpty;
         let asked = runner.conn.request::<RunnerRequest, RunnerReply>(&asked);
         let said = tokio::time::timeout(SHUTDOWN_WAIT, asked).await;
-        let ends = matches!(said, Ok(Ok(RunnerReply::Bool { value: true })));
+        let ends = match said {
+            Ok(Ok(RunnerReply::Bool { value })) => value,
+            _ => runner.conn.is_closed() && self.has_ended(runner.pid, ENDS_WITHIN).await,
+        };
         if ends {
             runner.conn.close();
             self.on_runner_closed(&runner.id);
@@ -2562,6 +2565,47 @@ mod tests {
         let did = runner.does_it_once_its_free().await;
         let order = serde_json::to_value(RunnerRequest::ShutdownIfEmpty).unwrap();
         assert_eq!(did, order);
+    }
+
+    async fn rests_though_it_hangs_up(pid: u32) -> bool {
+        let (ours, its) = tokio::net::UnixStream::pair().unwrap();
+        let _runner = Connection::spawn(
+            its,
+            Arc::new(|conn, _| {
+                Box::pin(async move {
+                    conn.close();
+                    Value::Null
+                })
+            }),
+            Arc::new(|_| {}),
+        );
+        let conn = Connection::spawn(
+            ours,
+            Arc::new(|_, _| Box::pin(async { Value::Null })),
+            Arc::new(|_| {}),
+        );
+        let home = Home(meh_testing::Folder::new().to_path_buf());
+        let runners = Runners::new(home, PathBuf::from("mehd"), Arc::new(NoHost));
+        let runner = Arc::new(ConnectedRunner {
+            id: "one".to_owned(),
+            version: Version::own(),
+            pid,
+            conn,
+        });
+        runners.register_connected(runner, vec![]);
+        runners.state.lock().unwrap().own_runner = Some("one".to_owned());
+        meh_testing::soon(runners.rests()).await
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_runner_that_hangs_up_before_it_answers_rests_only_if_it_ended() {
+        let mut sleeps = std::process::Command::new("sleep");
+        let mut runs = sleeps.arg("600").spawn().unwrap();
+        assert!(!rests_though_it_hangs_up(runs.id()).await);
+        assert!(runs.try_wait().unwrap().is_none(), "it still runs");
+        runs.kill().unwrap();
+        runs.wait().unwrap();
+        assert!(rests_though_it_hangs_up(runs.id()).await);
     }
 
     #[tokio::test]
