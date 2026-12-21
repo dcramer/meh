@@ -17,7 +17,11 @@ function runs(t, code) {
   return { status, stderr, left: () => Number(readFileSync(env.LEFT, 'utf8')) };
 }
 
-const isRunning = (pid) => spawnSync('kill', ['-0', String(pid)]).status === 0;
+function isRunning(pid) {
+  const { status, stdout } = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
+  const isKilledButNotCollected = stdout.startsWith('Z');
+  return status === 0 && !isKilledButNotCollected;
+}
 
 test('a test ends as it did by itself', { skip: !hasGroups }, (t) => {
   assert.equal(runs(t, 'exit 0').status, 0);
