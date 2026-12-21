@@ -37,9 +37,11 @@ use meh_proto::id::{ProfileId, ThreadId};
 use std::{
     collections::HashSet,
     convert::Infallible,
+    future::poll_fn,
     io,
     pin::Pin,
     sync::{Arc, Mutex},
+    task::{Context, Poll, ready},
     time::Duration,
 };
 use tokio::{
@@ -99,26 +101,47 @@ trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
 
 impl Listens {
-    async fn accept(&self) -> io::Result<Box<dyn Stream>> {
-        Ok(match self {
-            Self::OnASocket(listener) => Box::new(listener.accept().await?.0),
-            Self::OnAPort(listener) => {
-                let (stream, _) = listener.accept().await?;
-                let _ = stream.set_nodelay(true);
-                Box::new(stream)
+    fn poll_accept(&self, context: &mut Context<'_>) -> Poll<io::Result<Box<dyn Stream>>> {
+        match self {
+            Self::OnASocket(listener) => {
+                let accepted = ready!(listener.poll_accept(context));
+                Poll::Ready(accepted.map(|(stream, _)| Box::new(stream) as _))
             }
+            Self::OnAPort(listener) => {
+                let (stream, _) = ready!(listener.poll_accept(context))?;
+                let _ = stream.set_nodelay(true);
+                Poll::Ready(Ok(Box::new(stream)))
+            }
+        }
+    }
+}
+
+struct Entrance(Mutex<Option<Listens>>);
+
+impl Entrance {
+    async fn accept(&self) -> io::Result<Box<dyn Stream>> {
+        poll_fn(|context| match &*self.0.lock().unwrap() {
+            Some(listens) => listens.poll_accept(context),
+            None => Poll::Pending,
         })
+        .await
+    }
+
+    fn closes(&self) {
+        self.0.lock().unwrap().take();
     }
 }
 
 pub struct RoomDoor {
     inside: Arc<Inside>,
+    entrance: Arc<Entrance>,
     serving: AbortHandle,
 }
 
 impl Drop for RoomDoor {
     fn drop(&mut self) {
         self.serving.abort();
+        self.entrance.closes();
     }
 }
 
@@ -232,9 +255,11 @@ impl RoomDoor {
             placeholder: keys.placeholder,
             refused: Mutex::default(),
         });
-        let serving = tokio::spawn(inside.clone().lets_out(listens));
+        let entrance = Arc::new(Entrance(Mutex::new(Some(listens))));
+        let serving = tokio::spawn(inside.clone().lets_out(entrance.clone()));
         Self {
             inside,
+            entrance,
             serving: serving.abort_handle(),
         }
     }
@@ -257,11 +282,11 @@ fn wants_the_secret() -> Response {
 }
 
 impl Inside {
-    async fn lets_out(self: Arc<Self>, listens: Listens) {
+    async fn lets_out(self: Arc<Self>, entrance: Arc<Entrance>) {
         let (mut all, space) = (JoinSet::new(), Arc::new(Semaphore::new(MOST_AT_ONCE)));
         loop {
             tokio::select! {
-                accepted = listens.accept() => match (accepted, space.clone().try_acquire_owned()) {
+                accepted = entrance.accept() => match (accepted, space.clone().try_acquire_owned()) {
                     (Ok(stream), Ok(place)) => {
                         let served = self.clone().serves(stream, None);
                         all.spawn(async move {
