@@ -201,13 +201,17 @@ fn checked_ms(index: &Index, name: &str) -> u64 {
     index.look_at_skills_of(name).last_ms.unwrap_or_default()
 }
 
-async fn look_again(remote: &Remote, once_it_rests: &str) {
-    let key = Key::new(Kind::Skills, once_it_rests);
+async fn rests(remote: &Remote, repository: &str) {
+    let key = Key::new(Kind::Skills, repository);
     let since_ms = async || {
         let index = remote.net.gateway.index();
         index.work.get(&key).and_then(|doing| doing.since_ms)
     };
     meh_testing::until(since_ms, Option::is_none).await;
+}
+
+async fn look_again(remote: &Remote, once_it_rests: &str) {
+    rests(remote, once_it_rests).await;
     let all = CheckSkills { repository: None };
     remote.app.ask(all).await.unwrap();
 }
@@ -499,6 +503,7 @@ async fn a_client_can_check_now_and_sees_when_skills_were_checked_and_updated() 
     until(&mut news, &mut index, checked_again).await;
     assert_eq!(*known(&index).unwrap(), first, "nothing else changed");
 
+    rests(&remote, "acme/skills").await;
     repository.push('2', SHIP_CHANGED);
     check(app, Some("acme/other")).await.unwrap();
     assert!(

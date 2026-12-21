@@ -3576,7 +3576,10 @@ async fn a_server_set_up_for_the_agents_is_imported_with_its_secrets() {
     })
     .await;
     assert!(kept());
-    let has_keys = |index: &Index| matches!(index.connectors[&id].way_in, WayIn::Keys { .. });
+    let has_keys = |index: &Index| {
+        let its = index.connectors.get(&id);
+        its.is_some_and(|its| matches!(its.way_in, WayIn::Keys { .. }))
+    };
     until(&mut news, &mut index, has_keys).await;
     let WayIn::Keys { each } = &index.connectors[&id].way_in else {
         panic!("it has a key")
