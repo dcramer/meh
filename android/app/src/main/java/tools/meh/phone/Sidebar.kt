@@ -1,7 +1,8 @@
 package tools.meh.phone
 
-import android.animation.ValueAnimator
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -18,19 +19,30 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
-import org.json.JSONArray
 import org.json.JSONObject
+
+private object Edge {
+    val icon = 7.dp
+    val middleOfIcon = icon + Size.icon / 2
+    val words = icon + Size.icon + 8.dp
+    val aroundWords = 7.dp
+    val indent = 14.dp
+    val arrow = 14.dp
+    val face = 18.dp
+}
 
 @Composable
 fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Unit)? = null) {
@@ -65,7 +77,7 @@ fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Uni
     BackHandler(looking) { stop() }
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().height(Size.bar).padding(start = if (looking) 0.dp else 9.dp),
+            Modifier.fillMaxWidth().height(Size.bar).padding(start = if (looking) 0.dp else Edge.middleOfIcon - Edge.face / 2),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (looking) {
@@ -93,7 +105,7 @@ fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Uni
                     IconButton("x", "Stop looking", action = ::stop)
                 }
             } else {
-                Icon("meh-face", 18.dp, look.text)
+                Icon("meh-face", Edge.face, look.text)
                 Spacer(Modifier.width(7.dp))
                 Text("meh", Modifier.weight(1f).semantics { heading() }, color = look.text, style = Type.name)
                 Row(Modifier.offset(x = 7.dp)) {
@@ -106,12 +118,12 @@ fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Uni
             SidebarAction("plus", "New thread", trail.place == Place.New) { go(Place.New) }
         }
         val sections = if (typed.isEmpty()) gateway.state.rows("sections") else groups
-        LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 9.dp)) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = Edge.icon)) {
             for (section in sections) {
                 val pins = section.str("group") == "pinned"
                 item {
                     Spacer(Modifier.height(if (pins) Size.abovePins else Size.aboveProject))
-                    if (!pins) Box(Modifier.height(Size.project).padding(horizontal = 9.dp), contentAlignment = Alignment.CenterStart) {
+                    if (!pins) Box(Modifier.height(Size.project).padding(start = Edge.words, end = Edge.icon), contentAlignment = Alignment.CenterStart) {
                         Text(section.str("name"), Modifier.semantics { heading() }, color = look.quiet,
                             style = Type.sans(Size.besideTitle, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -132,7 +144,7 @@ fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Uni
                     gateway.standing == "connecting" -> "Loading threads…"
                     else -> "Threads will show up once ${gateway.name.ifEmpty { "your gateway" }} is back."
                 }
-                Text(line, Modifier.padding(9.dp), style = Type.threadTitle, color = look.quiet)
+                Text(line, Modifier.padding(Edge.icon), style = Type.threadTitle, color = look.quiet)
             }
         }
         if (!looking) {
@@ -184,32 +196,40 @@ private fun SidebarAction(icon: String, label: String, active: Boolean, needs: B
     }
 }
 
-private fun Modifier.pick(active: Boolean, look: Look) = if (active) {
-    background(look.pick, RoundedCornerShape(Rounded.card)).semantics { selected = true }
+private fun Modifier.pick(active: Boolean, look: Look, corner: Dp = Rounded.card) = if (active) {
+    background(look.pick, RoundedCornerShape(corner)).semantics { selected = true }
 } else this
 
 @Composable
 private fun ThreadRow(gateway: Gateway, choosing: Choosing, row: JSONObject, pins: Boolean, active: Boolean, choose: () -> Unit) {
     val look = LocalLook.current
-    val branches = row.optJSONArray("branches_go_on") ?: JSONArray()
-    val depth = branches.length()
+    val depth = row.optInt("depth")
+    val isTop = depth == 0
+    val goesOn = row.bool("goes_on")
+    val height = if (isTop) Size.thread else Size.subthread
+    val around = if (isTop) 4.dp else 1.dp
+    val below = if (isTop && goesOn) 0.dp else around
+    val words = Edge.words + Edge.indent * maxOf(depth - 1, 0)
     val bold = row.bool("for_you")
     val state = row.str("state")
-    val lit = state == "working" && row.bool("working") && ValueAnimator.areAnimatorsEnabled()
     var menu by remember { mutableStateOf(false) }
-    Box {
+    Box(Modifier.padding(top = Size.betweenThreads, bottom = if (isTop || goesOn) 0.dp else Size.belowFamily)) {
         Row(
-            Modifier.padding(top = Size.betweenThreads).height(if (depth == 0) Size.thread else Size.subthread)
-                .fillMaxWidth().pick(active, look).branches(branches, look.branch)
+            Modifier.height(height - around + below).fillMaxWidth().familyLine(isTop, goesOn, height / 2, look.branch)
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() }, indication = null,
                     onClick = choose, onLongClick = { menu = true }
-                ).semantics { stateDescription = row.str("says") }.padding(start = (9 + 20 * depth).dp, end = 7.dp),
+                ).semantics { stateDescription = row.str("says") }
+                .padding(start = if (isTop) 0.dp else words - Edge.aroundWords)
+                .padding(top = around, bottom = below).pick(active, look, Rounded.control)
+                .padding(start = if (isTop) words else Edge.aroundWords, end = 7.dp).fillMaxHeight(),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            WorkingWords(
-                row.str("title"), lit, if (active || bold) look.text else if (depth == 0) look.thread else look.quiet,
-                if (bold) Type.threadTitle.copy(fontWeight = FontWeight.SemiBold) else Type.threadTitle, Modifier.weight(1f)
+            Text(
+                row.str("title"), Modifier.weight(1f),
+                color = if (active || bold) look.text else if (isTop) look.thread else look.quiet,
+                style = if (bold) Type.threadTitle.copy(fontWeight = FontWeight.SemiBold) else Type.threadTitle,
+                maxLines = 1, overflow = TextOverflow.Ellipsis
             )
             Beside(row.str("beside"))
             if (row.str("detail").isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -217,31 +237,40 @@ private fun ThreadRow(gateway: Gateway, choosing: Choosing, row: JSONObject, pin
                 row.obj("pr")?.let { PullRequestIcon(it) }
                 Beside(row.str("detail"))
             }
-            if (pins && depth == 0 && state == "quiet") Box(Modifier.width(Size.icon), contentAlignment = Alignment.Center) {
+            if (pins && isTop && state == "quiet") Box(Modifier.width(Size.icon), contentAlignment = Alignment.Center) {
                 Icon("pin", 12.dp, look.faint)
-            } else if (state != "quiet" && !lit) StateMark(state, row.bool("working"))
+            } else if (state != "quiet") StateMark(state, row.bool("working"))
         }
+        if (row.bool("can_fold")) FoldButton(row) { gateway.ask("fold", "thread" to row.str("thread")) }
         ThreadMenu(gateway, choosing, row.str("thread"), menu) { menu = false }
     }
 }
 
-private fun Modifier.branches(lines: JSONArray, color: Color) = drawBehind {
-    val path = Path()
-    val top = -Size.betweenThreads.toPx()
-    for (level in 0 until lines.length()) {
-        val x = (14.5f + 20 * level).dp.toPx()
-        if (lines.optBoolean(level)) {
-            path.moveTo(x, top)
-            path.lineTo(x, size.height)
-        }
-        if (level == lines.length() - 1) {
-            path.moveTo(x, top)
-            path.lineTo(x, center.y - 5.dp.toPx())
-            path.quadraticTo(x, center.y, x + 5.dp.toPx(), center.y)
-            path.lineTo(x + 10.dp.toPx(), center.y)
-        }
+@Composable
+private fun FoldButton(row: JSONObject, fold: () -> Unit) {
+    val folded = row.bool("folded")
+    val angle by animateFloatAsState(
+        if (folded) -90f else 0f,
+        tween(if (LocalStill.current) 0 else Motion.quick, easing = Motion.curve)
+    )
+    Box(
+        Modifier.padding(top = 4.dp).size(Edge.middleOfIcon * 2 + 6.dp, Size.thread - 8.dp).press(action = fold).semantics {
+            contentDescription = "Subthreads of ${row.str("title")}"
+            stateDescription = if (folded) "Folded" else "Unfolded"
+        }.padding(end = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon("chevron-down", Edge.arrow, LocalLook.current.faint, Modifier.rotate(angle))
     }
-    drawPath(path, color, style = Stroke(1.dp.toPx()))
+}
+
+private fun Modifier.familyLine(isTop: Boolean, goesOn: Boolean, middle: Dp, color: Color) = drawBehind {
+    if (isTop && !goesOn) return@drawBehind
+    val x = Edge.middleOfIcon.toPx()
+    val arrow = Edge.arrow.toPx() / 2
+    val from = if (isTop) middle.toPx() + arrow + 3.dp.toPx() else 0f
+    val to = if (goesOn) size.height + Size.betweenThreads.toPx() + 1 else middle.toPx() + arrow
+    drawLine(color, Offset(x, from), Offset(x, to), 1.dp.toPx())
 }
 
 @Composable

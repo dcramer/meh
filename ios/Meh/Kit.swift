@@ -178,46 +178,16 @@ struct IconButton: View {
     }
 }
 
-struct WorkingWords: View {
-    let words: String
-    let isWorking: Bool
-    let colour: Color
-    @Environment(\.look) private var look
-    @Environment(\.isOutOfSight) private var isOutOfSight
-
-    private static let lasts = 2.4
-    private static let wide = 0.35
-
-    private var isMoving: Bool { isWorking && !isOutOfSight && !Motion.still }
-
-    var body: some View {
-        if isMoving {
-            TimelineView(.animation(minimumInterval: 1 / 30)) { Text(words).foregroundStyle(light(at: $0.date)) }
-        } else if isWorking {
-            Text(words).foregroundStyle(light(at: .now))
-        } else {
-            Text(words).foregroundStyle(colour)
-        }
-    }
-
-    private func light(at now: Date) -> LinearGradient {
-        let part = now.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.lasts) / Self.lasts
-        let centre = Motion.still ? 0.5 : -Self.wide + part * (1 + 2 * Self.wide)
-        return LinearGradient(
-            colors: [look.faint, look.text, look.faint],
-            startPoint: UnitPoint(x: centre - Self.wide, y: 0.5), endPoint: UnitPoint(x: centre + Self.wide, y: 0.5))
-    }
-}
-
 struct StateMark: View {
     let state: RowState
     var working = false
     @Environment(\.look) private var look
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isOutOfSight) private var isOutOfSight
 
     var body: some View {
         Group {
-            if working && !reduceMotion && !Motion.still {
+            if working && !isOutOfSight && !reduceMotion && !Motion.still {
                 mark.phaseAnimator([1, Motion.dimmest]) { mark, light in
                     mark.opacity(light)
                 } animation: { _ in

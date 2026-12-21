@@ -13,7 +13,8 @@ enum Size {
     static let row: CGFloat = 44
     static let talk: CGFloat = 56
     static let thread: CGFloat = 44
-    static let subthread: CGFloat = 42
+    static let subthread: CGFloat = 31
+    static let belowFamily: CGFloat = 4
     static let project: CGFloat = 30
     static let betweenThreads: CGFloat = 1
     static let aboveProject: CGFloat = 14

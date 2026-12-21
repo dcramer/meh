@@ -22,7 +22,8 @@ object Size {
     val row = 44.dp
     val talk = 56.dp
     val thread = 44.dp
-    val subthread = 42.dp
+    val subthread = 31.dp
+    val belowFamily = 4.dp
     val project = 30.dp
     val betweenThreads = 1.dp
     val aboveProject = 14.dp

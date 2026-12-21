@@ -163,7 +163,7 @@ private fun Drawer(gateway: Gateway, choosing: Choosing, trail: Trail) {
             Box(
                 Modifier.offset { IntOffset(((shown - 1) * pixels).roundToInt(), 0) }
                     .width(width).fillMaxHeight().background(look.rail).then(drag)
-                    .safeDrawingPadding().padding(horizontal = 12.dp)
+                    .safeDrawingPadding().padding(horizontal = 8.dp)
             ) {
                 Sidebar(gateway, choosing, trail)
             }

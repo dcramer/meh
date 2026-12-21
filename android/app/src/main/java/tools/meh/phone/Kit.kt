@@ -27,14 +27,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -125,30 +123,6 @@ private fun flash(): State<Float> {
             value = (frame % 72) / 72f
         }
     }
-}
-
-@Composable
-fun WorkingWords(
-    words: String,
-    isWorking: Boolean,
-    color: Color,
-    style: TextStyle = Type.threadTitle,
-    modifier: Modifier = Modifier
-) {
-    val look = LocalLook.current
-    val lit = if (isWorking && ValueAnimator.areAnimatorsEnabled()) {
-        val part by flash()
-        val colours = listOf(look.faint, look.text, look.faint)
-        Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-            .drawWithContent {
-                drawContent()
-                val centre = (part * 1.7f - 0.35f) * size.width
-                val wide = size.width * 0.35f
-                val light = Brush.horizontalGradient(colours, centre - wide, centre + wide)
-                drawRect(light, blendMode = BlendMode.SrcIn)
-            }
-    } else Modifier
-    Text(words, modifier.then(lit), style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable

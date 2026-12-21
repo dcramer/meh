@@ -20,13 +20,15 @@ struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
     let forYou: Bool
     let working: Bool
     let says: String
-    let branchesGoOn: [Bool]
+    let depth: Int
+    let goesOn: Bool
+    let canFold: Bool
+    let folded: Bool
     let project: String?
     let beside: String?
     let detail: String
     let pr: PullRequest?
     var id: String { thread }
-    var depth: Int { branchesGoOn.count }
 
     var said: String {
         let within = project.map { ", in \($0)" } ?? ""

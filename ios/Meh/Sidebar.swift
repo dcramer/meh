@@ -35,8 +35,10 @@ struct Sidebar: View {
         case page
     }
 
-    private static let toWords: CGFloat = 9
-    private static let toIcon: CGFloat = 7
+    fileprivate static let toIcon: CGFloat = 7
+    fileprivate static let middleOfIcon = toIcon + Size.icon / 2
+    fileprivate static let toWords = toIcon + Size.icon + 8
+    private static let face: CGFloat = 18
 
     let place: Place
     let form: Form
@@ -52,12 +54,8 @@ struct Sidebar: View {
     @Environment(\.bottomLine) private var bottomLine
 
     private var gutter: EdgeInsets {
-        switch form {
-        case .drawer: EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12)
-        case .column: EdgeInsets()
-        case .beside: EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 8)
-        case .page: EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 8)
-        }
+        if case .column = form { return EdgeInsets() }
+        return EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
     }
     private var hide: (() -> Void)? {
         if case .column(let hide) = form { hide } else { nil }
@@ -94,7 +92,7 @@ struct Sidebar: View {
                                 Text("No threads yet. Start one, and it shows up here.")
                                     .font(.threadTitle)
                                     .foregroundStyle(look.quiet)
-                                    .padding(Self.toWords)
+                                    .padding(Self.toIcon)
                             } else if gateway.standing == .connecting {
                                 HStack(spacing: 8) {
                                     ProgressView().controlSize(.small)
@@ -102,12 +100,12 @@ struct Sidebar: View {
                                         .font(.threadTitle)
                                         .foregroundStyle(look.quiet)
                                 }
-                                .padding(Self.toWords)
+                                .padding(Self.toIcon)
                             } else {
                                 Text("Threads will show up once \(gateway.gatewayName ?? "your gateway") is back.")
                                     .font(.threadTitle)
                                     .foregroundStyle(look.quiet)
-                                    .padding(Self.toWords)
+                                    .padding(Self.toIcon)
                             }
                         }
                     } else {
@@ -116,11 +114,11 @@ struct Sidebar: View {
                             Text("No matches.")
                                 .font(.threadTitle)
                                 .foregroundStyle(look.quiet)
-                                .padding(Self.toWords)
+                                .padding(Self.toIcon)
                         }
                     }
                 }
-                .padding(.bottom, Self.toWords)
+                .padding(.bottom, Self.toIcon)
             }
             .padding(.top, isPage && !isLooking ? topLine - Size.thread / 2 : 0)
             .scrollIndicators(.hidden)
@@ -175,6 +173,8 @@ struct Sidebar: View {
             ForEach(section.rows) { row in
                 RowView(row: row, isPin: isPinned && row.depth == 0, isOpen: place == .thread(row.thread)) {
                     go(.thread(row.thread))
+                } fold: {
+                    gateway.tell(["ask": "fold", "thread": row.thread])
                 }
             }
         }
@@ -205,7 +205,8 @@ struct Sidebar: View {
             .font(.sans(Size.besideTitle, .semibold))
             .foregroundStyle(look.quiet)
             .lineLimit(1)
-            .padding(.horizontal, Self.toWords)
+            .padding(.leading, Self.toWords)
+            .padding(.trailing, Self.toIcon)
             .frame(height: Size.project)
             .accessibilityAddTraits(.isHeader)
     }
@@ -281,7 +282,7 @@ struct Sidebar: View {
 
     private var head: some View {
         HStack(spacing: 7) {
-            Icon(name: "meh-face", size: 18).foregroundStyle(look.text)
+            Icon(name: "meh-face", size: Self.face).foregroundStyle(look.text)
             Text("meh")
                 .font(.name)
                 .kerning(-0.03 * Size.name)
@@ -294,7 +295,7 @@ struct Sidebar: View {
             }
             .padding(.trailing, Self.markColumn)
         }
-        .padding(.leading, Self.toWords)
+        .padding(.leading, Self.middleOfIcon - Self.face / 2)
         .onTopLine(height: Size.bar)
     }
 
@@ -523,22 +524,30 @@ private struct Line: View {
 }
 
 private struct RowView: View {
+    private static let aroundWords: CGFloat = 7
+    private static let indent: CGFloat = 14
+
     let row: SidebarRow
     let isPin: Bool
     let isOpen: Bool
     let action: () -> Void
+    let fold: () -> Void
     @Environment(\.look) private var look
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var isLit: Bool { row.state == .working && row.working && !reduceMotion }
+    private var isTop: Bool { row.depth == 0 }
+    private var isLast: Bool { !isTop && !row.goesOn }
+    private var height: CGFloat { isTop ? Size.thread : Size.subthread }
+    private var around: CGFloat { isTop ? 4 : 1 }
+    private var below: CGFloat { isTop && row.goesOn ? 0 : around }
+    private var toWords: CGFloat { Sidebar.toWords + Self.indent * CGFloat(max(row.depth - 1, 0)) }
 
     var body: some View {
-        let isForYou = row.forYou
-        let rest = row.depth == 0 ? look.thread : look.quiet
+        let rest = isTop ? look.thread : look.quiet
         Button(action: action) {
             HStack(spacing: 6) {
-                WorkingWords(words: row.title, isWorking: isLit, colour: isOpen || isForYou ? look.text : rest)
-                    .font(.sans(Size.threadTitle, isForYou ? .semibold : .regular))
+                Text(row.title)
+                    .font(.sans(Size.threadTitle, row.forYou ? .semibold : .regular))
+                    .foregroundStyle(isOpen || row.forYou ? look.text : rest)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let project = row.beside {
@@ -555,21 +564,53 @@ private struct RowView: View {
                     Icon(name: "pin", size: 12)
                         .foregroundStyle(look.faint)
                         .frame(width: 16)
-                } else if row.state != .quiet, !isLit {
+                } else if row.state != .quiet {
                     StateMark(state: row.state, working: row.working)
                 }
             }
-            .padding(.leading, 9 + Branches.indent * CGFloat(row.depth))
+            .padding(.leading, toWords)
             .padding(.trailing, 7)
-            .frame(height: row.depth == 0 ? Size.thread : Size.subthread)
-            .background { Branches(goOn: row.branchesGoOn).stroke(look.branch, lineWidth: 1) }
-            .background(isOpen ? look.pick : .clear, in: RoundedRectangle(cornerRadius: Rounded.card))
+            .frame(height: height - around * 2)
+            .background {
+                RoundedRectangle(cornerRadius: Rounded.control)
+                    .fill(isOpen ? look.pick : .clear)
+                    .padding(.leading, isTop ? 0 : toWords - Self.aroundWords)
+            }
+            .padding(.top, around)
+            .padding(.bottom, below)
+            .background { FamilyLine(isTop: isTop, goesOn: row.goesOn, middle: height / 2).stroke(look.branch, lineWidth: 1) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .contextMenu { ThreadMenu(thread: row.thread) }
         .accessibilityLabel(row.said)
         .named(row.title)
+        .overlay(alignment: .topLeading) {
+            if row.canFold { FoldButton(row: row, action: fold) }
+        }
+        .padding(.bottom, isLast ? Size.belowFamily : 0)
+    }
+}
+
+private struct FoldButton: View {
+    let row: SidebarRow
+    let action: () -> Void
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Button(action: action) {
+            Icon(name: "chevron-down", size: FamilyLine.arrow)
+                .rotationEffect(.degrees(row.folded ? -90 : 0))
+                .animation(Motion.quick, value: row.folded)
+                .foregroundStyle(look.faint)
+                .frame(width: Sidebar.middleOfIcon * 2, height: Size.thread)
+                .padding(.trailing, 6)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(Press())
+        .accessibilityLabel("Subthreads of \(row.title)")
+        .accessibilityValue(row.folded ? "Folded" : "Unfolded")
+        .named("Fold \(row.title)")
     }
 }
 
@@ -586,31 +627,20 @@ private struct Beside: View {
     }
 }
 
-private struct Branches: Shape {
-    static let indent: CGFloat = 20
-    private static let start: CGFloat = 14
-    private static let reach: CGFloat = 10
-    private static let corner: CGFloat = 5
+private struct FamilyLine: Shape {
+    static let arrow: CGFloat = 14
+    private static let below: CGFloat = 3
 
-    let goOn: [Bool]
+    let isTop: Bool
+    let goesOn: Bool
+    let middle: CGFloat
 
     func path(in row: CGRect) -> Path {
         var path = Path()
-        let top = row.minY - Size.betweenThreads
-        for (level, goesOn) in goOn.enumerated() {
-            let x = row.minX + Self.start + Self.indent * CGFloat(level) + 0.5
-            if goesOn {
-                path.move(to: CGPoint(x: x, y: top))
-                path.addLine(to: CGPoint(x: x, y: row.maxY))
-            }
-            if level == goOn.count - 1 {
-                path.move(to: CGPoint(x: x, y: top))
-                path.addLine(to: CGPoint(x: x, y: row.midY - Self.corner))
-                path.addQuadCurve(
-                    to: CGPoint(x: x + Self.corner, y: row.midY), control: CGPoint(x: x, y: row.midY))
-                path.addLine(to: CGPoint(x: x + Self.reach, y: row.midY))
-            }
-        }
+        guard goesOn || !isTop else { return path }
+        let x = row.minX + Sidebar.middleOfIcon
+        path.move(to: CGPoint(x: x, y: isTop ? row.minY + middle + Self.arrow / 2 + Self.below : row.minY))
+        path.addLine(to: CGPoint(x: x, y: goesOn ? row.maxY + Size.betweenThreads : row.minY + middle + Self.arrow / 2))
         return path
     }
 }

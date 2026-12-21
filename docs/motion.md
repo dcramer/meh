@@ -14,7 +14,7 @@ The app's are in `meh-app/src/motion.rs`, and the page's in `web/conversation/sr
 | It goes away | `leave` | |
 | A value changes: a switch, a meter | `follow` | a CSS transition |
 | A list's order changes | `Places` | `slide` |
-| An agent is working | `flash`, through `ui::mark`. On a phone, `WorkingWords` | in the styles |
+| An agent is working | `flash`, through `ui::mark` | in the styles |
 | You wait for meh itself | `ui::spinner`, or `update_ring` for a device | `ring` |
 | Something finished, or needs you | `pop`, `ripple` | |
 

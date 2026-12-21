@@ -45,7 +45,7 @@ impl Section {
         Self {
             group,
             name,
-            rows,
+            rows: joined(rows),
             is_folded: false,
             hides: None,
         }
@@ -55,25 +55,33 @@ impl Section {
         let mut kept_depth = None;
         let (mut kept, mut hidden) = (vec![], vec![]);
         for row in self.rows.into_iter().rev() {
-            let depth = row.depth();
+            let depth = row.depth;
             if open != Some(row.thread) && kept_depth != Some(depth + 1) {
                 hidden.push(row);
                 continue;
             }
             kept_depth = Some(depth);
             kept.push(Row {
-                branches_go_on: vec![false; depth],
                 can_fold: false,
                 is_folded: false,
                 ..row
             });
         }
         kept.reverse();
-        self.rows = kept;
+        self.rows = joined(kept);
         self.is_folded = true;
         self.hides = Hidden::most_urgent(&hidden);
         self
     }
+}
+
+fn joined(mut rows: Vec<Row>) -> Vec<Row> {
+    let below = rows.iter().skip(1).map(|row| row.depth > 0);
+    let below: Vec<_> = below.chain([false]).collect();
+    for (row, goes_on) in rows.iter_mut().zip(below) {
+        row.goes_on = goes_on;
+    }
+    rows
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -105,16 +113,13 @@ pub struct Row {
     pub project: Option<String>,
     pub detail: String,
     pub pr: Option<Drawn>,
-    pub branches_go_on: Vec<bool>,
+    pub depth: usize,
+    pub goes_on: bool,
     pub can_fold: bool,
     pub is_folded: bool,
 }
 
 impl Row {
-    pub fn depth(&self) -> usize {
-        self.branches_go_on.len()
-    }
-
     pub fn project_beside_title(&self) -> Option<&str> {
         let has_room = self.detail.is_empty();
         self.project.as_deref().filter(|_| has_room)
@@ -166,7 +171,7 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
         let mut within = pinned_in.iter();
         let has_chats = within.any(|its| index.state.is_for_chats(*its));
         if index.state.real_projects().count() > 1 || has_chats {
-            for row in rows.iter_mut().filter(|row| row.depth() == 0) {
+            for row in rows.iter_mut().filter(|row| row.depth == 0) {
                 let project = index.threads[&row.thread].project;
                 row.project = Some(project_name(index, project));
             }
@@ -226,25 +231,25 @@ fn family_rows(index: &Index, showing: &Showing, top: ThreadId, below: &[ThreadI
         !finished || showing.open == Some(*id)
     };
     let parent = |id: &ThreadId| index.threads.get(id)?.summary.parent;
-    let folds_above = |id: ThreadId| {
-        let above = std::iter::successors(parent(&id), parent).take(below.len());
-        above.filter(|id| showing.folded_threads.contains(id))
-    };
     let stays = |id: &ThreadId| {
         let state = showing.state(*id, &index.threads[id]);
         showing.open == Some(*id) || state.is_for_you()
     };
-    let mut shown = BTreeSet::new();
-    let mut folded = BTreeSet::new();
+    let is_folded = showing.folded_threads.contains(&top);
+    let (mut shown, mut hidden) = (BTreeSet::new(), vec![]);
     for &going in below.iter().filter(|id| is_going(id)) {
-        let folds: Vec<_> = folds_above(going).collect();
-        let is_hidden = !folds.is_empty() && !stays(&going);
-        folded.extend(folds);
-        let mut next = (!is_hidden).then_some(going);
+        if is_folded && !stays(&going) {
+            hidden.push(going);
+            continue;
+        }
+        let mut next = Some(going);
         while let Some(id) = next.filter(|id| *id != top && shown.insert(*id)) {
             next = parent(&id);
         }
     }
+    hidden.retain(|id| !shown.contains(id));
+    let hidden: Vec<_> = hidden.iter().map(|id| row(index, showing, *id)).collect();
+    let can_fold = !shown.is_empty() || !hidden.is_empty();
     let mut under: BTreeMap<ThreadId, Vec<ThreadId>> = BTreeMap::new();
     for id in shown {
         under
@@ -253,20 +258,21 @@ fn family_rows(index: &Index, showing: &Showing, top: ThreadId, below: &[ThreadI
             .push(id);
     }
     let mut rows = vec![];
-    let mut next = vec![(top, vec![])];
-    while let Some((thread, branches_go_on)) = next.pop() {
+    let mut next = vec![(top, 0)];
+    while let Some((thread, depth)) = next.pop() {
         let children = under.remove(&thread).unwrap_or_default();
-        for (from_last, &child) in children.iter().rev().enumerate() {
-            let its = [branches_go_on.as_slice(), &[from_last > 0]].concat();
-            next.push((child, its));
-        }
-        let is_folded = folded.contains(&thread);
+        next.extend(children.into_iter().rev().map(|child| (child, depth + 1)));
         rows.push(Row {
-            branches_go_on,
-            can_fold: !children.is_empty() || is_folded,
-            is_folded,
+            depth,
             ..row(index, showing, thread)
         });
+    }
+    let first = &mut rows[0];
+    first.can_fold = can_fold;
+    first.is_folded = is_folded && can_fold;
+    if let Some(hidden) = Hidden::most_urgent(&hidden).filter(|it| it.state < first.state) {
+        (first.state, first.is_working, first.says) =
+            (hidden.state, hidden.is_working, hidden.says);
     }
     rows
 }
@@ -288,7 +294,8 @@ fn row(index: &Index, showing: &Showing, thread: ThreadId) -> Row {
         project: None,
         detail: detail(listed),
         pr: pr.map(Drawn::from),
-        branches_go_on: vec![],
+        depth: 0,
+        goes_on: false,
         can_fold: false,
         is_folded: false,
     }
@@ -675,7 +682,7 @@ pub(crate) mod tests {
             let folded = if section.is_folded { " (folded)" } else { "" };
             lines.push(format!("{}{folded}", section.name));
             for row in &section.rows {
-                let indent = "  ".repeat(row.depth() + 1);
+                let indent = "  ".repeat(row.depth + 1);
                 lines.push(
                     format!("{indent}{} {}", row.title, row.detail)
                         .trim_end()
@@ -880,18 +887,8 @@ pub(crate) mod tests {
             ],
         );
         let rows = sections[0].rows.iter();
-        let branches: Vec<_> = rows.map(|row| row.branches_go_on.as_slice()).collect();
-        assert_eq!(
-            branches,
-            [
-                &[][..],
-                &[true],
-                &[true, true],
-                &[true, false],
-                &[false],
-                &[false, false],
-            ],
-        );
+        let goes_on: Vec<_> = rows.map(|row| row.goes_on).collect();
+        assert_eq!(goes_on, [true, true, true, true, true, false]);
     }
 
     #[test]
@@ -938,7 +935,7 @@ pub(crate) mod tests {
             let row = |row: Row| {
                 assert!(row.can_fold || !row.is_folded);
                 let folded = if row.is_folded { " (folded)" } else { "" };
-                format!("{}{}{folded}", "  ".repeat(row.depth()), row.title)
+                format!("{}{}{folded}", "  ".repeat(row.depth), row.title)
             };
             rows.into_iter().map(row).collect::<Vec<_>>()
         };
@@ -951,8 +948,8 @@ pub(crate) mod tests {
         );
         assert_eq!(
             shown(&bench, child, &[child]),
-            with_others(&["Top", "  Child (folded)", "  Beside"]),
-            "a subthread folds too"
+            with_others(&["Top", "  Child", "    Grandchild", "  Beside"]),
+            "a family folds as one"
         );
         assert_eq!(
             shown(&bench, below, &[top]),
@@ -977,6 +974,29 @@ pub(crate) mod tests {
             ["Other", "Top"],
             "with nothing under it, there's nothing to unfold"
         );
+    }
+
+    #[test]
+    fn a_folded_thread_has_the_most_urgent_mark_it_hides() {
+        let mut bench = Bench::new();
+        let top = bench.thread("Top", |_| {});
+        bench.thread("Child", |s| {
+            s.parent = Some(top);
+            s.pretend("running", true);
+        });
+        let mut showing = Showing::default();
+        let first = |bench: &Bench, showing: &Showing| {
+            sections(&bench.index, showing).remove(0).rows.remove(0)
+        };
+        assert_eq!(first(&bench, &showing).state, State::Quiet);
+        showing.folded_threads = [top].into();
+        let folded = first(&bench, &showing);
+        assert_eq!((folded.state, folded.is_working), (State::Working, true));
+        assert_eq!(folded.says, "running");
+        assert!(!folded.goes_on, "nothing hangs from it");
+        let listed = bench.index.threads.get_mut(&top).unwrap();
+        listed.changes(|s| s.question = Some(QuestionId::made_at(1)));
+        assert_eq!(first(&bench, &showing).state, State::NeedsYou);
     }
 
     #[test]
@@ -1037,7 +1057,7 @@ pub(crate) mod tests {
             ["api-server (folded)", "  Top", "    Open"],
             "what it's under stays with it"
         );
-        assert_eq!(sections[0].rows[1].branches_go_on, [false]);
+        assert_eq!(sections[0].rows[1].depth, 1);
     }
 
     #[test]

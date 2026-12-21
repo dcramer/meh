@@ -40,8 +40,12 @@ const ABOVE_PROJECT: Pixels = px(14.);
 const LINE: Pixels = px(30.);
 const ROW: Pixels = px(28.);
 const SUBTHREAD: Pixels = px(26.);
-const BRANCH: Pixels = px(14.);
-const INDENT: Pixels = px(20.);
+const BELOW_FAMILY: Pixels = px(3.);
+const ICONS: Pixels = px(15.);
+const WORDS: Pixels = px(31.);
+const AROUND_WORDS: Pixels = px(7.);
+const INDENT: Pixels = px(14.);
+const ARROW: Pixels = px(12.);
 const TITLE: Pixels = px(20.);
 const PROJECT_BESIDE: Pixels = px(96.);
 const MORE: Pixels = px(22.);
@@ -253,7 +257,7 @@ impl Shell {
             .items_center()
             .gap(px(2.))
             .h(px(titlebar::HEADER))
-            .pl(zoom::room_for_lights(window, px(17.), cx))
+            .pl(zoom::room_for_lights(window, px(14.), cx))
             .pr(px(10.))
             .child(logo(cx).flex_1())
             .child(
@@ -358,7 +362,7 @@ impl Shell {
             .mt(if is_pinned { ABOVE_PINS } else { ABOVE_PROJECT })
             .children(name)
             .children(section.rows.into_iter().map(|row| {
-                let is_pin = is_pinned && row.depth() == 0;
+                let is_pin = is_pinned && row.depth == 0;
                 self.render_row(row, is_pin, cx)
             }))
             .drag_over::<Dragged>(move |style, _, _, _| style.bg(look.pick))
@@ -389,7 +393,7 @@ impl Shell {
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .pl(px(9.))
+                .pl(WORDS)
                 .child(div().min_w_0().truncate().child(section.name.clone()))
                 .children(arrow)
         };
@@ -496,7 +500,6 @@ impl Shell {
 
     fn render_row(&self, row: Row, is_pin: bool, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
-        let branches = branches(&row, &look);
         let thread = row.thread;
         let key = thread.to_string();
         let selected = self.at == At::Thread(thread) && !self.shows_trouble;
@@ -584,21 +587,11 @@ impl Shell {
                     .group_hover(group.clone(), |style| style.visible())
             }
         };
-        let can_fold = row.can_fold;
-        let name = |arrow: Option<&'static str>| {
-            let arrow = arrow.map(|name| {
-                let arrow = ui::icon(name).size(px(12.));
-                arrow.flex_none().text_color(look.faint)
-            });
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .child(div().min_w_0().truncate().child(title.clone()))
-                .children(arrow)
+        let name = div().min_w_0().truncate().child(title.clone());
+        let left = match row.depth {
+            0 => px(0.),
+            depth => WORDS - AROUND_WORDS + INDENT * (depth - 1) as f32,
         };
-        let folded = row.is_folded.then_some("chevron-right");
-        let folds = (selected && can_fold).then_some("chevron-down");
         let line = div()
             .id(id.clone())
             .role(Role::Link)
@@ -609,13 +602,14 @@ impl Shell {
             .flex()
             .items_center()
             .h(height(&row))
-            .pl(px(9.) + INDENT * row.depth() as f32)
+            .ml(left)
+            .pl(if row.depth == 0 { WORDS } else { AROUND_WORDS })
             .pr(px(7.))
             .rounded(px(6.))
             .cursor_pointer()
             .text_color(if selected || is_for_you {
                 look.text
-            } else if row.depth() == 0 {
+            } else if row.depth == 0 {
                 look.thread
             } else {
                 look.quiet
@@ -624,7 +618,6 @@ impl Shell {
             .lit(selected.then_some(look.pick), look.hover)
             .when(has_menu && !selected, |line| line.bg(look.hover))
             .ring(look.focus)
-            .children(branches)
             .child(self.spots.record(id.into()))
             .child(
                 div().flex_1().min_w_0().child(
@@ -634,12 +627,17 @@ impl Shell {
                         .items_center()
                         .gap(px(6.))
                         .h(TITLE)
-                        .child(at_rest(name(folded).flex_1().min_w_0()))
+                        .child(at_rest(name.flex_1()))
                         .children(project.map(at_rest))
                         .children(detail.map(at_rest))
                         .children(mark.map(at_rest))
                         .child(pointed_at(
-                            name(folded.or(folds)).absolute().left_0().right(MORE),
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right(MORE)
+                                .truncate()
+                                .child(title.clone()),
                         ))
                         .child(pointed_at(
                             div()
@@ -651,13 +649,8 @@ impl Shell {
                 ),
             )
             .when_some(tip, |line, tip| line.tooltip(tip))
-            .when(can_fold, |line| line.aria_expanded(!row.is_folded))
             .on_click(cx.listener(move |shell, _, window, cx| {
-                let is_shown = shell.at == At::Thread(thread) && !shell.shows_trouble;
                 shell.go(At::Thread(thread), window, cx);
-                if is_shown && can_fold {
-                    shell.fold_thread(thread, cx);
-                }
             }))
             .on_mouse_down(
                 MouseButton::Right,
@@ -667,15 +660,60 @@ impl Shell {
                     shell.menu_is_of(thread);
                 }),
             )
-            .when(row.depth() == 0, |line| {
+            .when(row.depth == 0, |line| {
                 line.on_drag(Dragged { thread, title }, |dragged, _, _, cx| {
                     cx.new(|_| dragged.clone())
                 })
             });
-        let row = div().child(line);
+        let arrow = row.can_fold.then(|| self.render_arrow(&row, cx));
+        let ends = row.depth > 0 && !row.goes_on;
+        let row = div()
+            .relative()
+            .when(ends, |it| it.pb(BELOW_FAMILY))
+            .children(thread_line(&row, &look))
+            .child(line)
+            .children(arrow);
         self.places
             .row(thread.to_string(), row, look.rail, cx)
             .into_any_element()
+    }
+
+    fn render_arrow(&self, row: &Row, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let look = look(cx);
+        let thread = row.thread;
+        let (icon, does) = match row.is_folded {
+            true => ("chevron-right", "Unfold"),
+            false => ("chevron-down", "Fold"),
+        };
+        div()
+            .id(SharedString::from(format!("fold-{thread}")))
+            .role(Role::Button)
+            .named(format!("{does} {}", row.title))
+            .aria_expanded(!row.is_folded)
+            .tab_index(0)
+            .group("arrow")
+            .absolute()
+            .left_0()
+            .top_0()
+            .w(WORDS - AROUND_WORDS)
+            .h(ROW)
+            .flex()
+            .items_center()
+            .justify_center()
+            .pl(ICONS * 2. - (WORDS - AROUND_WORDS))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .ring(look.focus)
+            .child(
+                ui::icon(icon)
+                    .size(ARROW)
+                    .text_color(look.faint)
+                    .group_hover("arrow", |style| style.text_color(look.text)),
+            )
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                cx.stop_propagation();
+                shell.fold_thread(thread, cx);
+            }))
     }
 
     fn drop_row(
@@ -858,7 +896,7 @@ impl Shell {
 }
 
 fn height(row: &Row) -> Pixels {
-    if row.depth() == 0 { ROW } else { SUBTHREAD }
+    if row.depth == 0 { ROW } else { SUBTHREAD }
 }
 
 fn in_marks(mark: AnyElement) -> Div {
@@ -871,26 +909,21 @@ fn in_marks(mark: AnyElement) -> Div {
         .child(mark)
 }
 
-fn branches(row: &Row, look: &Look) -> Vec<Div> {
-    let line = |level: usize| {
-        div()
-            .absolute()
-            .left(BRANCH + INDENT * level as f32)
-            .top(px(-1.) - BETWEEN)
-            .border_l_1()
-            .border_color(look.branch)
-    };
-    let turn = row.depth().checked_sub(1).map(|level| {
-        line(level)
-            .h(height(row) / 2. + px(1.) + BETWEEN)
-            .w(px(10.))
-            .border_b_1()
-            .rounded_bl(px(5.))
-    });
-    let past = row.branches_go_on.iter().enumerate();
-    let past = past.filter(|(_, goes_on)| **goes_on);
-    let past = past.map(|(level, _)| line(level).bottom(px(-1.)));
-    turn.into_iter().chain(past).collect()
+fn thread_line(row: &Row, look: &Look) -> Option<Div> {
+    let line = div()
+        .absolute()
+        .left(ICONS - px(0.5))
+        .w(px(1.))
+        .bg(look.branch);
+    match (row.depth, row.goes_on) {
+        (0, false) => None,
+        (0, true) => Some(line.top(ROW / 2. + ARROW / 2. + px(3.)).bottom(px(0.))),
+        (_, true) => Some(line.top(-BETWEEN).bottom(px(0.))),
+        (_, false) => Some(
+            line.top(-BETWEEN)
+                .h(BETWEEN + height(row) / 2. + ARROW / 2.),
+        ),
+    }
 }
 
 fn line(

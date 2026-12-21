@@ -1,5 +1,6 @@
 use crate::{
     drafts::{self, Drafts},
+    folded::{self, Folded},
     load,
     lock::{self, Choice, Lock, Moment},
     menu::Pick,
@@ -165,6 +166,9 @@ enum Ask {
         thread: ThreadId,
     },
     Close,
+    Fold {
+        thread: ThreadId,
+    },
     PageSaid {
         said: Value,
     },
@@ -385,6 +389,7 @@ impl Ask {
             | Self::Open { .. }
             | Self::OpenLink { .. }
             | Self::Close
+            | Self::Fold { .. }
             | Self::Panel { .. }
             | Self::Compose { .. }
             | Self::FindChoices { .. }
@@ -513,6 +518,7 @@ impl Phone {
             drafts,
             fence: fence.clone(),
             lock: Lock::load(lock::file(&home)),
+            folded: Folded::load(folded::file(&home)),
             told_lock: None,
             asked_while_locked: Vec::new(),
             answered_early: Vec::new(),
@@ -640,6 +646,7 @@ struct Actor {
     drafts: Drafts,
     fence: Arc<Mutex<Fence>>,
     lock: Lock,
+    folded: Folded,
     told_lock: Option<Value>,
     asked_while_locked: Vec<Asked>,
     answered_early: Vec<FromOutside>,
@@ -1117,6 +1124,7 @@ impl Actor {
         let showing = sidebar::Showing {
             open: self.page.thread(),
             unsent: self.board.not_sent(),
+            folded_threads: self.folded.threads().clone(),
             ..sidebar::Showing::default()
         };
         let view = view::build(
@@ -1242,6 +1250,7 @@ impl Actor {
         self.leaves_its_gateway();
         self.drafts = Drafts::default();
         self.lock = Lock::memory();
+        self.folded = Folded::default();
         self.board.swap_stores(Stores::memory());
         let link = mock.link(self.runtime.clone());
         self.news = Some(link.follow());
@@ -1263,6 +1272,7 @@ impl Actor {
         self.drafts = drafts;
         self.board.swap_stores(stores);
         self.lock = Lock::load(lock::file(&self.home));
+        self.folded = Folded::load(folded::file(&self.home));
         self.tell_drafts();
         self.set_standing(Standing::Unpaired);
         self.resume();
@@ -1440,6 +1450,7 @@ impl Actor {
                 self.drafts = Drafts::default();
                 let _ = std::fs::remove_file(drafts::file(&self.home));
                 self.lock.forget();
+                self.folded.forget();
                 self.tell_drafts();
                 let _ = std::fs::remove_file(paired_file(&self.home));
                 let _ = std::fs::remove_file(key_file(&self.home));
@@ -1657,6 +1668,12 @@ impl Actor {
                 self.page.close();
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
+            }
+            Ask::Fold { thread } => {
+                let turned = self.folded.turn(thread);
+                self.dirty = true;
+                let turned = turned.map_err(|error| format!("Couldn't keep that: {error}"));
+                self.reply(id, turned.map(|()| Value::Null));
             }
             Ask::OpenLink { url } => {
                 self.open_link(&url);
@@ -2364,6 +2381,7 @@ mod tests {
     use meh_link::{api::Why, tls::GatewayCertificate};
     use meh_proto::thread::{Summary, WaitsForYou};
     use meh_telemetry::Uuid;
+    use meh_testing::Pretend as _;
     use std::sync::mpsc::{Receiver, channel};
 
     struct Trial {
@@ -2527,6 +2545,7 @@ mod tests {
             fence: Arc::new(Mutex::new(Fence::raise())),
             drafts: Drafts::default(),
             lock: Lock::load(lock::file(&home)),
+            folded: Folded::load(folded::file(&home)),
             told_lock: None,
             asked_while_locked: Vec::new(),
             answered_early: Vec::new(),
@@ -3729,6 +3748,49 @@ mod tests {
         let rows = bench.actor.board.unsent(thread);
         assert_eq!(rows.len(), 1);
         assert!(!rows[0].queued);
+    }
+
+    #[test]
+    fn a_folded_thread_stays_folded_until_the_phone_is_forgotten() {
+        let mut bench = bench();
+        let top = bench.thread(None);
+        let child = bench.thread(None);
+        bench.actor.board.index.beneath(|index| {
+            let project = index.threads[&top].project;
+            let listed = index.threads.get_mut(&child).expect("it's there");
+            listed.project = project;
+            listed.changes(|its| {
+                its.parent = Some(top);
+                its.pretend("running", true);
+            });
+            let shared = meh_link::shared::Project::default();
+            index.state.projects.insert(project, shared);
+        });
+        let rows = |bench: &mut Bench| {
+            bench.actor.flush();
+            let mut heard = bench.heard().into_iter();
+            let mut view = heard.rfind(|said| said["heard"] == "view").expect("a view");
+            view["sections"][0]["rows"].take()
+        };
+        let shown = rows(&mut bench);
+        assert_eq!(shown.as_array().map(Vec::len), Some(2));
+        assert_eq!(
+            (&shown[0]["can_fold"], &shown[0]["folded"]),
+            (&json!(true), &json!(false))
+        );
+
+        bench.ask(json!({"ask": "fold", "thread": top}));
+        let shown = rows(&mut bench);
+        assert_eq!(shown.as_array().map(Vec::len), Some(1));
+        assert_eq!(
+            (&shown[0]["folded"], &shown[0]["state"]),
+            (&json!(true), &json!("working"))
+        );
+        let kept = Folded::load(folded::file(&bench.home));
+        assert_eq!(kept.threads(), &BTreeSet::from([top]));
+
+        bench.actor.finished(Done::Forgot(None));
+        assert!(!folded::file(&bench.home).exists());
     }
 
     #[test]

@@ -106,7 +106,7 @@ the same screen size.
 - **Change one, change them all,** in the same commit. If you can't, file an issue that says what's missing where.
 - **Decide it once, in Rust.** What a mark means, which icon stands for what and what a greeting says come from
   [`meh-client`](crates/meh-client).
-- **A finger needs 44 points,** from space around the drawing, not bigger type. Subthreads in the sidebar are 42.
+- **A finger needs 44 points,** from space around the drawing, not bigger type. Subthreads in the sidebar are 32.
 - **Compare before calling it done:** the same screen of each app, light and dark.
 
 | | Desktop | iOS and Android |

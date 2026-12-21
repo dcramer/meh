@@ -1,4 +1,5 @@
 mod drafts;
+mod folded;
 mod load;
 mod lock;
 mod menu;

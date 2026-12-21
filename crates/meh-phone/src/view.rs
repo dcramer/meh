@@ -120,7 +120,10 @@ pub fn build(
                         "for_you": row.state.is_for_you(),
                         "working": row.is_working && synced,
                         "says": row.says,
-                        "branches_go_on": row.branches_go_on,
+                        "depth": row.depth,
+                        "goes_on": row.goes_on,
+                        "can_fold": row.can_fold,
+                        "folded": row.is_folded,
                         "project": row.project,
                         "detail": row.detail,
                         "pr": row.pr,
@@ -311,9 +314,15 @@ mod tests {
             true,
         );
         let rows = &view["sections"][0]["rows"];
-        assert_eq!(rows[0]["branches_go_on"], json!([]));
+        assert_eq!(
+            (&rows[0]["depth"], &rows[0]["goes_on"]),
+            (&json!(0), &json!(true))
+        );
         assert_eq!(rows[0]["working"], false);
-        assert_eq!(rows[1]["branches_go_on"], json!([false]));
+        assert_eq!(
+            (&rows[1]["depth"], &rows[1]["goes_on"]),
+            (&json!(1), &json!(false))
+        );
         assert_eq!(rows[1]["working"], true);
         assert_eq!(rows[1]["state"], "working");
         assert_eq!(view["threads"][parent.to_string()]["stoppable"], false);

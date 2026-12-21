@@ -16,7 +16,6 @@ On purpose. Anything else that differs is a bug.
 | **A typed answer while the gateway is away** | It's tried, and comes back if it failed. The app has often only just been opened |
 | **A message's time and copy** | No time. Hold the text, and Copy message is in the menu that selects it |
 | **Send while you dictate** | Stops, waits for the last words and sends |
-| **An agent is working** | Light runs through the words. A small empty circle looks like something to tick |
 | **Pairing** | By camera, or a pasted `meh://pair/` link. Nobody types a code |
 | **Enter** | Always starts a new line |
 | **Traces** | [None](telemetry.md#what-there-is) |
