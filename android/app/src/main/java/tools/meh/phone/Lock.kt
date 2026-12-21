@@ -5,6 +5,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.view.Window
+import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
@@ -39,6 +41,7 @@ class PhoneLock(private val gateway: Gateway) {
     }
     private var check by mutableStateOf<Check?>(null)
     private var prompt: BiometricPrompt? = null
+    private var window: Window? = null
     private var automatic = true
     private var previewed by mutableStateOf(false)
     var on by mutableStateOf(false)
@@ -46,7 +49,6 @@ class PhoneLock(private val gateway: Gateway) {
     val checking get() = check != null
     val canChange get() = secure || on || gateway.mockShot
     val offered get() = canChange && (unasked || gateway.mockShot && gateway.shot == "lock" && !previewed)
-    val protect get() = (!known || on) && !(gateway.mockShot && gateway.shot == "locked")
     val covered get() = !known || on && (away || locked)
     val active get() = !away && !covered && !offered
 
@@ -58,11 +60,19 @@ class PhoneLock(private val gateway: Gateway) {
         }, IntentFilter(Intent.ACTION_SCREEN_OFF))
     }
 
+    private fun protect() {
+        val preview = gateway.mockShot && gateway.shot == "locked"
+        if ((!known || on) && !preview) window?.addFlags(FLAG_SECURE) else window?.clearFlags(FLAG_SECURE)
+    }
+
     fun failed() {
         known = true
+        protect()
     }
 
     fun bind(activity: FragmentActivity) {
+        window = activity.window
+        protect()
         prompt = BiometricPrompt(activity, object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                 when (check) {
@@ -84,12 +94,14 @@ class PhoneLock(private val gateway: Gateway) {
     }
 
     fun unbind() {
+        window = null
         prompt = null
     }
 
     fun hear(event: JSONObject) {
         known = true
         on = event.bool("is_on")
+        protect()
         unasked = event.bool("is_unasked")
         locked = event.bool("is_locked")
         if (locked && !away && automatic && !gateway.mockShot && !keyguard.isKeyguardLocked) open()

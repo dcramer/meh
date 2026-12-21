@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import android.view.Window
-import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -47,15 +46,11 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         val lock = gateway.lock
         lock.bind(this)
-        if (lock.protect) window.addFlags(FLAG_SECURE)
         if (savedInstanceState == null) intent.data?.let(gateway::link)
         setContent {
             val theme = gateway.theme
             val look = Look.of(theme, isSystemInDarkTheme())
-            SideEffect {
-                if (lock.protect) window.addFlags(FLAG_SECURE) else window.clearFlags(FLAG_SECURE)
-                window.bars(look)
-            }
+            SideEffect { window.bars(look) }
             LaunchedEffect(look) {
                 gateway.ask("theme", "theme" to theme.slug, "dark" to look.isDark)
             }
