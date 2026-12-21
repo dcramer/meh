@@ -40,22 +40,6 @@ fn full_details_never_go_to_mehs_own() {
 }
 
 #[test]
-fn an_older_worker_can_still_read_a_project() {
-    let project = serde_json::to_value(Project::default()).unwrap();
-    for list in ["allowed", "rules"] {
-        assert_eq!(project[list], serde_json::json!([]), "{list}");
-    }
-    assert_eq!(project["servers"], json!({}));
-    assert_eq!(project["archiving"]["merged_after_ms"], 60 * 60 * 1000);
-    let mut older = project;
-    older["allowed"] = serde_json::json!([ProfileId::made_at(1)]);
-    older["servers"] = json!({"docs": {"type": "command", "command": "docs"}});
-    older["rules"] = serde_json::json!([{"when": "**", "note": "Test it."}]);
-    let read: Project = serde_json::from_value(older).unwrap();
-    assert_eq!(read, Project::default());
-}
-
-#[test]
 fn remotes_match_however_they_are_written() {
     let same = [
         "git@github.com:acme/api.git",

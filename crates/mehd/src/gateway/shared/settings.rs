@@ -60,7 +60,7 @@ const UPDATES: &str = "updates";
 const EXPORT: &str = "export";
 const ADVANCED: &str = "advanced";
 const THE_ONLY_ONE: &str = "";
-const WORKED_OUT: [&str; 5] = ["connectors", "servers", "allowed", "rules", "archiving"];
+const WORKED_OUT: &str = "connectors";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Id {
@@ -508,7 +508,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
 fn project(project: &Project) -> String {
     let mut all = serde_json::to_value(project).expect("a project always serializes");
     if let Value::Object(all) = &mut all {
-        all.retain(|field, _| !WORKED_OUT.contains(&&**field));
+        all.remove(WORKED_OUT);
     }
     all.to_string()
 }

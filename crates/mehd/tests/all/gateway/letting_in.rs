@@ -1,9 +1,5 @@
 use super::*;
-use meh_link::{
-    api::{members::GetLog, proof_of_key},
-    keys::Purpose,
-    pairing::Code,
-};
+use meh_link::{api::members::GetLog, pairing::Code};
 use tokio::sync::watch;
 
 fn introduces(key: &DeviceKey) -> Introduction {
@@ -90,42 +86,6 @@ async fn posts(address: &str, path: &str, body: Value) -> Value {
     let url = format!("https://{address}{path}");
     let answer = http.post(url).json(&body).send().await.unwrap();
     answer.json().await.unwrap()
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_worker_from_before_v2_signs_in_for_its_update_and_nothing_else() {
-    let net = Net::new().await;
-    let key = DeviceKey::generate();
-    let device = Introduction {
-        kind: DeviceKind::Computer,
-        ..introduces(&key)
-    };
-    let code = net.gateway.new_code().code.0.parse().unwrap();
-    client::pair(&net.address, &code, false, device.clone())
-        .await
-        .unwrap();
-    let mut receipt = json!("");
-    for _ in 0..3 {
-        let made = posts(&net.address, "/v1/challenge", Value::Null).await;
-        let challenge: Bytes = serde_json::from_value(made["challenge"].clone()).unwrap();
-        let proof = proof_of_key(net.gateway.id(), &challenge);
-        let signature = Bytes(key.sign(Purpose::SignIn, &proof));
-        let says = json!({
-            "device": device.id,
-            "challenge": challenge,
-            "signature": signature,
-            "receipt": receipt,
-        });
-        let token = posts(&net.address, "/v1/token", says).await;
-        assert!(token["token"].is_string() && token["expires_in_ms"].is_u64());
-        receipt = token["receipt"].clone();
-        assert_eq!(net.gateway.odd_sign_ins(device.id), 0);
-    }
-    for path in ["/v1/pair/start", "/v1/index", "/v1/changes", "/v1/updates"] {
-        let refused = posts(&net.address, path, json!({})).await;
-        assert_eq!(refused["code"], "too_old", "{path}");
-        assert!(refused["error"].is_string(), "{path}");
-    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

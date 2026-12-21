@@ -2729,7 +2729,7 @@ mod tests {
                 index.workers.insert(own, worker);
                 let state = &mut index.state;
                 let named = serde_json::from_value(json!({
-                    "name": "api", "remote": null, "setup": {}, "limits": {}, "servers": {},
+                    "name": "api", "remote": null, "setup": {}, "limits": {},
                 }));
                 state.projects.insert(project, named.expect("a project"));
                 let shared = serde_json::from_value(shared).expect("a profile");

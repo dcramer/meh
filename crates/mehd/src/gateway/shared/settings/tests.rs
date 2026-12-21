@@ -161,9 +161,7 @@ fn each_is_a_row_and_what_goes_back_to_the_usual_has_none() {
     assert_eq!(kept.row("updates"), json!({"off": true}));
     assert_eq!(kept.row("destination")["label"], json!("shop"));
     let project = kept.row("project");
-    for worked_out in WORKED_OUT {
-        assert_eq!(project.get(worked_out), None, "{worked_out}");
-    }
+    assert_eq!(project.get(WORKED_OUT), None);
     let shown = &kept.settings.state().projects;
     assert_eq!(shown.values().next().unwrap().connectors.len(), 1);
 

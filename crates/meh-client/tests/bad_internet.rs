@@ -32,7 +32,7 @@ use std::{
     collections::BTreeMap,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicU32, Ordering},
     },
     time::Duration,
 };
@@ -51,7 +51,6 @@ struct Seen {
     unknown: Mutex<Vec<String>>,
     versions: Mutex<Vec<Version>>,
     hangs_up: bool,
-    is_older: AtomicBool,
     padding: usize,
 }
 
@@ -65,10 +64,7 @@ fn event(news: &News) -> String {
     format!("data: {}\n\n", serde_json::to_string(news).unwrap())
 }
 
-async fn news(State(seen): State<Arc<Seen>>, version: Version, asked: Uri) -> Response {
-    if seen.is_older.load(Ordering::Relaxed) {
-        return unknown(State(seen), Method::GET, asked).await;
-    }
+async fn news(State(seen): State<Arc<Seen>>, version: Version) -> Response {
     seen.news.fetch_add(1, Ordering::Relaxed);
     seen.versions.lock().unwrap().push(version);
     let all = event(&News::All {
@@ -180,9 +176,8 @@ impl Gateway {
             .route("/v2/news", get(news))
             .route("/work", post(work).get(work))
             .route("/v2/threads/{thread}/pinned", put(pinned))
-            .route("/v1/index", get(async || Json(Index::default())))
-            .route("/v1/builds", post(wants_nothing))
-            .route("/v1/updates", post(updates))
+            .route("/v2/builds", post(wants_nothing))
+            .route("/v2/updates", post(updates))
             .fallback(unknown)
             .with_state(seen.clone());
         let certificate = GatewayCertificate::generate().unwrap();
@@ -474,27 +469,6 @@ async fn a_slow_connection_isnt_taken_for_a_dead_one() {
 }
 
 #[tokio::test]
-async fn an_older_gateway_is_shown_until_its_updated_and_then_tells_its_news() {
-    quickly(async {
-        let gateway = Gateway::with(Seen {
-            is_older: AtomicBool::new(true),
-            ..Seen::default()
-        })
-        .await;
-        let mut following = gateway.link(&[&gateway.address]).follow();
-        for _ in 0..3 {
-            index(&mut following).await;
-        }
-        assert_eq!(gateway.seen.news.load(Ordering::Relaxed), 0);
-        gateway.seen.is_older.store(false, Ordering::Relaxed);
-        while gateway.seen.news.load(Ordering::Relaxed) == 0 {
-            index(&mut following).await;
-        }
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn an_older_gateway_is_named_when_a_setting_changes_and_can_still_be_updated() {
     quickly(async {
         let gateway = Gateway::open(false).await;
@@ -540,8 +514,7 @@ async fn an_older_gateway_is_named_when_a_setting_changes_and_can_still_be_updat
             .await
             .unwrap();
         assert!(asked[&atlas].now);
-        let before = ["POST /v2/settings", "POST /v2/builds"];
-        assert_eq!(unknown(), before);
+        assert_eq!(unknown(), ["POST /v2/settings"]);
     })
     .await;
 }

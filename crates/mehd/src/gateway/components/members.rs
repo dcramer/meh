@@ -22,7 +22,6 @@ pub use knocking::tick;
 pub use questions::{may_answer, questions};
 pub use receipts::RECEIPT_KEYS;
 pub use requests::routes;
-pub use signing_in::{make_challenge, sign_in};
 
 pub struct State {
     codes: pairing::Codes,

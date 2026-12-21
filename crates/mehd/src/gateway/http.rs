@@ -50,11 +50,9 @@ use tower_service::Service as _;
 use tracing::{Instrument, field::Empty};
 
 mod extract;
-mod for_updates;
 
 use extract::{Json, Path, Query};
 
-const SMALL: usize = 16 * 1024;
 const QUIET: Duration = Duration::from_secs(15);
 const PONG: Duration = Duration::from_secs(20);
 const STRANGERS: Limits = Limits {
@@ -180,7 +178,6 @@ impl FromRequestParts<Gateway> for UntilRemoved {
 }
 
 pub fn router(gateway: Gateway) -> Router {
-    let for_updates = for_updates::routes().layer(DefaultBodyLimit::max(SMALL));
     let workers = Router::new()
         .route("/link/orders", get(orders))
         .route("/link/reports", post(reports))
@@ -192,8 +189,7 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/link/git/{owner}/{repository}/{*rest}", any(carry))
         .layer(DefaultBodyLimit::max(LARGEST_BODY))
         .route_layer(from_fn_with_state(gateway.clone(), only_workers));
-    for_updates
-        .merge(workers)
+    workers
         .merge(routes().into_router())
         .fallback(nothing_here)
         .method_not_allowed_fallback(nothing_here)

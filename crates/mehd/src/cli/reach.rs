@@ -233,11 +233,8 @@ impl Reach {
         self.told(self.client.ask(asked).await)
     }
 
-    pub async fn news_if_it_tells(&self) -> Result<Option<Stream<News>>> {
-        match self.client.follow(FollowNews {}).await {
-            Err(error) if error.is_unknown_request() => Ok(None),
-            told => self.told(told).map(Some),
-        }
+    pub async fn news(&self) -> Result<Stream<News>> {
+        self.told(self.client.follow(FollowNews {}).await)
     }
 
     pub async fn change<E: Endpoint<Answer = ()> + Clone>(&self, asked: E) -> Result<()> {

@@ -64,6 +64,18 @@ impl ErrorCode {
         }
     }
 
+    pub fn of_status(status: u16) -> Self {
+        match status {
+            401 => Self::SignedOut,
+            403 => Self::NotPaired,
+            404 | 405 => Self::UnknownRequest,
+            423 => Self::Suspended,
+            426 => Self::TooOld,
+            500.. => Self::Failed,
+            _ => Self::Refused,
+        }
+    }
+
     pub fn is_certain(self) -> bool {
         self.status() < 500
     }

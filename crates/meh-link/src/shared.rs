@@ -370,20 +370,7 @@ pub struct Project {
     pub connectors: BTreeSet<ConnectorId>,
     #[serde(default, skip_serializing_if = "Notes::is_empty")]
     pub choices: Notes,
-    #[serde(flatten, skip_deserializing)]
-    pub what_older_workers_need: WhatOlderWorkersNeed,
 }
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-pub struct WhatOlderWorkersNeed {
-    servers: Nothing,
-    allowed: [ProfileId; 0],
-    rules: [String; 0],
-    archiving: Archiving,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
-struct Nothing {}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Connector {

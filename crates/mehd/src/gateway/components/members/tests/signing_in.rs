@@ -1,4 +1,4 @@
-use super::super::sign_in;
+use super::super::signing_in::sign_in;
 use crate::gateway::{
     Gateway, GatewayError, Result,
     bench::{Adds, Bench, allow_writes, at_once},

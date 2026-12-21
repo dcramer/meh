@@ -17,7 +17,6 @@ use crate::{
     tls,
 };
 use meh_proto::id::DeviceId;
-use older_gateway::Known;
 use reqwest::{
     Method, Response, StatusCode,
     header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
@@ -25,10 +24,7 @@ use reqwest::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     convert::Infallible,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering::Relaxed},
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
 use tokio::{
@@ -38,7 +34,6 @@ use tokio::{
 use tracing::{Instrument, Span, field::Empty};
 use ways::{Way, Ways};
 
-mod older_gateway;
 mod ways;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -133,10 +128,6 @@ pub enum ClientError {
 type Result<T> = std::result::Result<T, ClientError>;
 
 impl ClientError {
-    pub fn is_unknown_request(&self) -> bool {
-        matches!(self, Self::Refused { code, .. } if *code == ErrorCode::UnknownRequest)
-    }
-
     pub fn is_no_answer(&self) -> bool {
         match self {
             Self::Unreachable { .. } | Self::Lost => true,
@@ -299,7 +290,7 @@ fn refusal(status: StatusCode, body: &[u8]) -> ClientError {
         moved: None,
     });
     let code = problem.code;
-    let code = code.unwrap_or_else(|| older_gateway::code_for(status.as_u16()));
+    let code = code.unwrap_or_else(|| ErrorCode::of_status(status.as_u16()));
     match (problem.moved, code) {
         (Some(moved), _) => ClientError::Moved(moved),
         (None, ErrorCode::TooOld) => ClientError::TooOld,
@@ -416,21 +407,12 @@ async fn ask_as_a_stranger<E: Endpoint>(
     asked: &E,
 ) -> Result<E::Answer> {
     let Written { path, body } = written(asked)?;
-    let post = async |asks: Asks<'_>, body: Option<Vec<u8>>| {
-        let url = format!("https://{address}{}", asks.path);
-        let request = http
-            .request(asks.method.clone(), url)
-            .header("content-type", "application/json")
-            .body(body.unwrap_or_default());
-        read(send(request, &asks, address).await?).await
-    };
-    let known = older_gateway::knows(&path, body.as_deref());
-    match (post(Asks::for_one_of::<E>(&path), body).await, known) {
-        (Err(error), Some(Known { path, body })) if error.is_unknown_request() => {
-            post(Asks::new(E::METHOD, &path), body).await
-        }
-        (answer, _) => answer,
-    }
+    let asks = Asks::for_one_of::<E>(&path);
+    let request = http
+        .request(asks.method.clone(), format!("https://{address}{path}"))
+        .header("content-type", "application/json")
+        .body(body.unwrap_or_default());
+    read(send(request, &asks, address).await?).await
 }
 
 fn written<E: Endpoint>(asked: &E) -> Result<Written> {
@@ -621,7 +603,6 @@ struct Inner {
     key: DeviceKey,
     patient: reqwest::Client,
     token: Mutex<Option<(String, Instant)>>,
-    is_older: AtomicBool,
 }
 
 impl Client {
@@ -636,7 +617,6 @@ impl Client {
             paired,
             key,
             token,
-            is_older: AtomicBool::new(false),
         })))
     }
 
@@ -712,28 +692,7 @@ impl Client {
     }
 
     pub async fn ask<E: Endpoint>(&self, asked: E) -> Result<E::Answer> {
-        let Written { path, body } = written(&asked)?;
-        let known = older_gateway::knows(&path, body.as_deref());
-        let Some(Known { path, body }) = known else {
-            return read(self.asks(&asked).await?.0).await;
-        };
-        let as_it_was = async || {
-            let asks = Asks::new(E::METHOD, &path);
-            read(self.request(&asks, body.clone()).await?.0).await
-        };
-        if self.0.is_older.load(Relaxed) {
-            match as_it_was().await {
-                Err(ClientError::TooOld) => self.0.is_older.store(false, Relaxed),
-                answer => return answer,
-            }
-        }
-        match read(self.asks(&asked).await?.0).await {
-            Err(error) if error.is_unknown_request() => {
-                self.0.is_older.store(true, Relaxed);
-                as_it_was().await
-            }
-            answer => answer,
-        }
+        read(self.asks(&asked).await?.0).await
     }
 
     pub async fn ask_again<E: Endpoint + Clone>(&self, asked: &E) -> Result<E::Answer> {

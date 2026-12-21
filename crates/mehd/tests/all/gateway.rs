@@ -1902,8 +1902,10 @@ async fn stopping_a_threads_server_leaves_the_rest_it_runs() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_app_from_before_this_api_is_told_to_update() {
     let remote = remote().await;
-    let too_old = remote.app.get::<Value>("/v0/index").await;
-    assert!(matches!(too_old, Err(ClientError::TooOld)), "{too_old:?}");
+    for path in ["/v0/index", "/v1/index", "/v1/challenge"] {
+        let too_old = remote.app.get::<Value>(path).await;
+        assert!(matches!(too_old, Err(ClientError::TooOld)), "{too_old:?}");
+    }
     let too_new = remote.app.get::<Value>("/v2/what-comes-next").await;
     assert!(
         matches!(

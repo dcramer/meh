@@ -126,23 +126,17 @@ pub async fn send(device: Option<&str>, from: &Path, out: Out) -> Result<()> {
     if is_running {
         out.say(format!("{name} runs {shown} already."));
     } else {
-        let news = reach.news_if_it_tells().await?;
+        let news = reach.news().await?;
         give(&reach, id, &build, from).await?;
-        let followed = match news {
-            Some(news) => {
-                let following = follow(news, id, &build.sum);
-                tokio::time::timeout(LONG_ENOUGH, following).await.ok()
-            }
-            None => None,
-        };
-        out.say(match followed {
-            Some(Ok(Some(after))) => {
+        let following = follow(news, id, &build.sum);
+        out.say(match tokio::time::timeout(LONG_ENOUGH, following).await {
+            Ok(Ok(Some(after))) => {
                 let after = reach.device_name(after);
                 format!("Your gateway has {shown}. {name} gets it after {after}, and {installs}.")
             }
-            Some(Ok(None)) => format!("{name} has {shown}, and {installs}."),
-            Some(Err(problem)) => return Err(problem),
-            None => format!("Your gateway has {shown}. {name} gets it, and {installs}."),
+            Ok(Ok(None)) => format!("{name} has {shown}, and {installs}."),
+            Ok(Err(problem)) => return Err(problem),
+            Err(_) => format!("Your gateway has {shown}. {name} gets it, and {installs}."),
         });
     }
     let version = &build.version;
