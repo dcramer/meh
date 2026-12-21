@@ -54,7 +54,6 @@ export function plate(isLit, paint) {
   return c.svg();
 }
 
-const along = (x, y, rx, ry, turn) => [x + Math.cos(turn * TURN) * rx, y + Math.sin(turn * TURN) * ry];
 const ASLEEP = -1.5;
 
 export const scenes = {
@@ -62,37 +61,6 @@ export const scenes = {
   ...agents,
   ...devices,
   ...programs,
-
-  orrery: {
-    size: [720, 420],
-    paint({ arc, body, star }) {
-      const at = [360, 206];
-      const near = [214, 108];
-      const far = [322, 176];
-      arc(...at, ...far, Math.PI, TURN);
-      arc(...at, ...near, Math.PI, TURN);
-      body("sun", ...at, 58);
-      arc(...at, ...near, 0, Math.PI);
-      arc(...at, ...far, 0, Math.PI);
-
-      const [px, py] = along(...at, ...near, 0.075);
-      arc(px, py, 46, 15, Math.PI, TURN, 1);
-      body("moon", px, py, 27, { surface: banded });
-      arc(px, py, 46, 15, 0, Math.PI, 1);
-      body("moon", px - 41, py + 7, 6, { surface: smooth });
-      body("moon", px + 22, py + 13, 7, { surface: smooth });
-
-      const [cx, cy] = along(...at, ...far, 0.84);
-      arc(cx, cy, 37, 12, Math.PI, TURN, 1);
-      body("moon", cx, cy, 21, { surface: pitted });
-      arc(cx, cy, 37, 12, 0, Math.PI, 1);
-      body("moon", cx + 34, cy + 5, 6, { surface: smooth });
-
-      star(56, 46, 17);
-      star(62, 334, 17);
-      for (const [x, y, size] of [[20, 180, 5], [170, 30, 5], [214, 386, 6], [250, 60, 4], [704, 200, 6], [522, 392, 5], [660, 356, 7], [470, 60, 4], [96, 196, 4]]) star(x, y, size);
-    },
-  },
 
   eclipse: {
     size: [720, 196],

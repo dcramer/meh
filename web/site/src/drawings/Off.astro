@@ -1,0 +1,35 @@
+---
+import Emblem from "./Emblem.astro";
+const { parts } = Astro.props;
+const kinds = ["window", "sun", "planet"];
+---
+
+<ul class="not-content offs">
+  {parts.map(({ off, name, text }) => (
+    <li>
+      <div class="chain" aria-hidden="true">
+        {kinds.map((is, at) => (
+          <>
+            {at > 0 && <i class:list={[[kinds[at - 1], is].includes(off) && "off"]} />}
+            <span class:list={[is === off && "off"]}><Emblem {is} width={is === "window" ? 46 : 54} height={is === "window" ? 46 : 54} /></span>
+          </>
+        ))}
+      </div>
+      <p><b>{name}</b><span>{text}</span></p>
+    </li>
+  ))}
+</ul>
+
+<style>
+  .offs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 12px; margin: 1.5rem 0; padding: 0; list-style: none; font-size: var(--sl-text-sm); line-height: 1.45; }
+  .chain { display: flex; align-items: center; justify-content: center; gap: 7px; height: 108px; border-radius: 12px; background: var(--band); color: var(--on-band); }
+  .chain span { display: grid; }
+  i { width: 16px; border-top: 2.5px dotted; }
+  .off { opacity: 0.24; }
+  p { margin: 12px 0 0; }
+  p > * { display: block; color: var(--sl-color-gray-3); }
+  p > b { font-size: 1rem; font-weight: 600; color: var(--sl-color-white); }
+  @media (max-width: 60rem) {
+    .offs { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>

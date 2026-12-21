@@ -81,9 +81,11 @@ test("the roadmap has every page that says it isn't finished, and no other", () 
   assert.deepEqual(planned.toSorted(), unfinished.toSorted());
 });
 
-test("every page has a plate, and no two share one", () => {
+test("every page has a plate, or the drawing of the whole, and no two share one", () => {
   const drawn = pages.map((name) => [name, [...read(`content/docs/docs/${name}`).matchAll(/<Plate\s+name="(\w+)"/g)].map(([, plate]) => plate)]);
-  assert.deepEqual(drawn.filter(([, plates]) => plates.length === 0), []);
+  const whole = pages.filter((name) => read(`content/docs/docs/${name}`).includes("<Whole"));
+  assert.deepEqual(whole, ["index.mdx"]);
+  assert.deepEqual(drawn.filter(([name, plates]) => plates.length === 0 && !whole.includes(name)), []);
   assert.deepEqual(drawn.flatMap(([, plates]) => plates).toSorted(), Object.keys(scenes).toSorted());
 });
 

@@ -12,7 +12,7 @@ Get the app for macOS, Windows or Linux from [meh.tools](https://meh.tools). It
 [takes you through the rest](https://meh.tools/docs/setup/), and keeps itself up to date. It's a beta.
 
 **Treat meh like SSH.** Agents run as your user and don't ask before they do something.
-[Read what that opens up](https://meh.tools/docs/#what-you-open-up) before you add a device.
+[Read what that opens up](https://meh.tools/docs/security/) before you add a device.
 
 ### Build it yourself
 

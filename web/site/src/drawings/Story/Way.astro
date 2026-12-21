@@ -1,0 +1,53 @@
+---
+import Emblem from "../Emblem.astro";
+const { goes, threads } = Astro.props;
+const bodies = {
+  laptop: { is: "window", name: "Laptop", at: [46, 52], r: 24, foot: 13 },
+  phone: { is: "phone", name: "Phone", at: [46, 158], r: 24, foot: 13 },
+  gateway: { is: "sun", name: "Gateway", at: [178, 64], r: 32, foot: 15 },
+  atlas: { is: "planet", name: "Worker", at: [300, 64], r: 26, foot: 14 },
+  macbook: { is: "planet", name: "Worker", at: [300, 177], r: 26, foot: 14 },
+};
+const beams = {
+  laptop: [[80, 53], [136, 60]],
+  phone: [[74, 156], [143, 92]],
+  atlas: [[264, 64], [222, 64]],
+  macbook: [[266, 164], [213, 92]],
+};
+const known = (id) => {
+  if (!(id in bodies)) throw new Error(`There's no ${id} in this story`);
+  return id;
+};
+const lit = new Set(["gateway", ...goes.flat().map(known), ...threads.map(known)]);
+const lines = Object.entries(beams).map(([id, [outer, inner]]) => {
+  const goesIn = goes.some(([from, to]) => from === id && to === "gateway");
+  const goesOut = goes.some(([from, to]) => from === "gateway" && to === id);
+  const [[x1, y1], [x2, y2]] = goesIn ? [outer, inner] : [inner, outer];
+  return { isLit: goesIn || goesOut, path: `M${x1} ${y1}L${x2} ${y2}`, tip: `translate(${x2} ${y2}) rotate(${(Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI})` };
+});
+---
+
+<svg class="way" viewBox="0 0 352 224" aria-hidden="true" stroke-linejoin="round" stroke-linecap="round">
+  <rect class="zone" x="126" y="4" width="222" height="116" rx="16" />
+  <rect class="zone" x="238" y="127" width="110" height="95" rx="16" />
+  <text class="title" x="138" y="22">atlas</text>
+  <text class="title" x="336" y="145" text-anchor="end">macbook</text>
+  {lines.map(({ isLit, path, tip }) => <g class:list={[!isLit && "dim"]}><path class="beam" d={path} />{isLit && <path class="tip" transform={tip} d="M6 0L-5 -5.5V5.5Z" />}</g>)}
+  {Object.entries(bodies).map(([id, { is, name, at: [x, y], r, foot }]) => (
+    <g class:list={[!lit.has(id) && "dim"]}>
+      <Emblem is={is} x={x - r} y={y - r} width={2 * r} height={2 * r} />
+      {threads.includes(id) && <Emblem is="moon" x={x + 21} y={y - 27} width="18" height="18" />}
+      <text {x} y={y + r + foot} text-anchor="middle">{name}</text>
+    </g>
+  ))}
+</svg>
+
+<style>
+  .way { display: block; width: 100%; height: auto; }
+  .zone { fill: color-mix(in srgb, var(--on-band) 9%, transparent); }
+  .beam { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-dasharray: 0.1 6; }
+  .tip, text { fill: currentColor; }
+  text { font-size: 12.5px; font-weight: 600; }
+  .title { opacity: 0.7; }
+  .dim { opacity: 0.28; }
+</style>

@@ -1,0 +1,71 @@
+---
+import Emblem from "./Emblem.astro";
+import Mark from "./Mark.astro";
+import Picture from "./Picture.astro";
+const { apps, gateway, workers, caption } = Astro.props;
+---
+
+<figure class="not-content whole">
+  <div class="ground">
+    <div class="apps">
+      <div class="desk"><Picture name={apps.desktop} alt={apps.alt} /></div>
+      <div class="hand"><Picture name={apps.phone} alt="" widths={[190, 380, 570]} sizes="190px" /></div>
+    </div>
+    <p class="who middle"><b>{apps.name}</b><span>{apps.text}</span></p>
+    <div class="beams"><i /><i /></div>
+    <div class="hub">
+      <Emblem is="sun" width="124" height="124" />
+      <p class="who"><b>{gateway.name}</b><span>{gateway.text}</span></p>
+    </div>
+    <div class="beams apart"><i /><i /></div>
+    <div class="zone">
+      <p class="who"><b>{workers.name}</b><span>{workers.text}</span></p>
+      <ul>
+        {workers.all.map(({ name, threads }) => (
+          <li>
+            <Emblem is="planet" width="62" height="62" />
+            <b>{name}</b>
+            {threads.map(([mark, title, agent]) => <p class="thread"><Mark is={mark} /><span>{title}<small>{agent}</small></span></p>)}
+          </li>
+        ))}
+      </ul>
+    </div>
+  </div>
+  <figcaption set:html={caption} />
+</figure>
+
+<style>
+  .whole { container-type: inline-size; margin: 1.75rem 0; font-size: var(--sl-text-sm); line-height: 1.4; }
+  .whole :is(p, ul) { margin: 0; padding: 0; list-style: none; }
+  .ground { padding: 18px; border-radius: 12px; overflow: hidden; background: var(--band); color: var(--on-band); }
+  .apps { position: relative; padding: 12px 12px 40px; }
+  .desk { width: 95%; border-radius: 9px; overflow: hidden; box-shadow: 0 14px 40px #0006; }
+  .hand { position: absolute; right: 12px; bottom: 10px; width: 25%; border-radius: 9% / 6.2%; overflow: hidden; box-shadow: 0 0 0 5px #000, 0 14px 40px #0008; }
+  .who :is(b, span) { display: block; }
+  .who b { font-size: 1.0625rem; }
+  .who span { color: color-mix(in srgb, var(--on-band) 78%, var(--band)); }
+  .middle { text-align: center; text-wrap: balance; }
+  b { font-weight: 600; }
+  .beams { display: flex; justify-content: center; gap: 130px; height: 44px; padding: 7px 0; }
+  .apart { justify-content: space-around; gap: 0; padding-inline: 14px; }
+  .beams i { border-left: 2.5px dotted; }
+  .hub { display: flex; align-items: center; justify-content: center; gap: 30px; }
+  .hub .who { max-width: 19rem; }
+  .hub :global(svg) { flex: none; }
+  .zone { padding: 18px 14px 14px; border-radius: 14px; background: color-mix(in srgb, var(--on-band) 9%, transparent); }
+  .zone > .who { padding-inline: 10px; }
+  .zone ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
+  li { display: grid; justify-items: center; align-content: start; gap: 6px; }
+  .zone .thread { display: flex; gap: 8px; align-items: baseline; width: 100%; padding: 7px 10px; border-radius: 8px; background: var(--sl-color-bg); color: var(--sl-color-white); }
+  small { display: block; font-size: var(--sl-text-xs); color: var(--sl-color-gray-3); }
+  figcaption { margin-top: 12px; color: var(--sl-color-gray-3); }
+  figcaption :global(a) { color: var(--sl-color-white); text-decoration: underline 1px var(--sl-color-gray-4); text-underline-offset: 3px; }
+  figcaption :global(a:hover) { text-decoration-color: currentColor; }
+  @container (max-width: 32rem) {
+    .ground { padding: 12px; }
+    .apps { padding: 4px 4px 28px; }
+    .hand { width: 30%; right: 6px; }
+    .hub { flex-direction: column; gap: 10px; text-align: center; }
+    .hand { box-shadow: 0 0 0 3px #000, 0 8px 24px #0008; }
+  }
+</style>

@@ -1,145 +1,91 @@
 ---
 title: What meh is
-description: Coding agents on your own devices, followed and answered from one app.
+description: Your coding agents, on your own computers, in one app.
 ---
 
-import Grid from "../../../drawings/Grid.astro";
-import Parts from "../../../drawings/Parts.astro";
-import Plate from "../../../drawings/Plate.astro";
-import Route from "../../../drawings/Route.astro";
-import Seq from "../../../drawings/Seq.astro";
-import Sky from "../../../drawings/Sky.astro";
+import Off from "../../../drawings/Off.astro";
+import Story from "../../../drawings/Story.astro";
+import Whole from "../../../drawings/Whole.astro";
 
-meh runs Claude Code, Codex and Antigravity on computers you own. You give one some work, do something else, and answer when it
-asks. It's [open source](https://github.com/dcramer/meh), and there's no account with us.
+meh runs Claude Code, Codex and Antigravity on computers you own. It's [open source](https://github.com/dcramer/meh), and there's
+no account with us.
 
-<Route
-  stops={[
-    { name: "You ask", text: "Then close your laptop" },
-    { name: "An agent works", text: "On your home server" },
-    { name: "It needs a Mac", text: "It hands that part to an agent on yours" },
-    { name: "It's unsure", text: "You answer from your phone", is: "you" },
-    { name: "Pull request", text: "You merge it" },
-  ]}
-/>
-
-## How it works
-
-<Plate
-  name="orrery"
-  alt="A sun with a bored face, the gateway. Two planets go round it, the workers, each with moons of its own, the threads. Two stars look on from outside, the clients."
-  labels={[
-    [360, 324, "Home server", "Gateway, and a worker too"],
-    [566, 288, "PC with a GPU", "Worker"],
-    [634, 20, "Cloud machine", "Worker"],
-    [56, 68, "Laptop", "Client"],
-    [62, 358, "Desktop", "Client"],
-  ]}
-  caption="The moons are threads. Each is one conversation with one agent."
-/>
-
-<Parts
-  parts={[
-    {
-      is: "sun",
-      name: "<a href='/docs/gateway/'>Gateway</a>",
-      does: "Connects all the others. There's one",
-      keeps: "Settings, keys and the list of threads",
-      off: "Threads carry on, but you can't see or answer them",
-    },
-    {
-      is: "planet",
-      name: "<a href='/docs/worker/'>Worker</a>",
-      does: "Runs agents. The app calls it a device",
-      keeps: "Its threads' conversations and code",
-      off: "Its threads stop until it's back",
-    },
-    {
-      is: "star",
-      name: "Client",
-      does: "The <a href='/docs/desktop/'>desktop app</a>, the <a href='/docs/mobile/'>mobile app</a> or <a href='/docs/api/'>your own</a>",
-      keeps: "On a computer, copies of what you've read",
-      off: "Nothing else notices",
-    },
-  ]}
-/>
-
-It can all be one computer. The gateway and the workers run the same program, [mehd](/docs/mehd/).
-
-### One message, start to finish
-
-<Seq
-  actors={["Client", "Gateway", "Worker", "Agent"]}
-  steps={[
-    { from: "Client", to: "Gateway", say: "“Fix the login bug”" },
-    { at: "Gateway", do: "Picks a worker" },
-    { from: "Gateway", to: "Worker", say: "Passes it on" },
-    { at: "Worker", do: "Makes a worktree" },
-    { from: "Worker", to: "Agent", say: "Starts it, as your user" },
-    { at: "Agent", do: "Edits and runs things" },
-    { from: "Agent", to: "Worker", say: "What it did" },
-    { at: "Worker", do: "Keeps the conversation" },
-    { from: "Worker", to: "Gateway", say: "What's new" },
-    { from: "Gateway", to: "Client", say: "What's new" },
-  ]}
-  caption="Workers and clients call the gateway, so it's the only one that listens."
-/>
-
-## What you open up
-
-**Treat meh like SSH.** Agents run as your user and never ask for permission,
-[or you'd be watching them again](/docs/design/#the-choices). With meh, one message can start one on any of your workers, and what
-an agent reads can tell it what to do too.
-
-<Sky
-  zones={[{ name: "A worker", has: ["agent"] }]}
-  bodies={{
-    phone: { is: "phone", at: [0, 0], name: "Your phone", text: "Whoever can open meh" },
-    gateway: { is: "sun", at: [1, 0], name: "Gateway", text: "Has every key" },
-    agent: { is: "moon", at: [2, 0], name: "An agent", text: "Can do what you can" },
-    web: { is: "far", at: [3, 0], name: "A comment", text: "Whoever wrote it" },
+<Whole
+  apps={{
+    desktop: "story/app",
+    phone: "story/duo-list",
+    alt: "The desktop app, and the same threads on an iPhone Duo. One thread has split a rewrite of the checkout into subthreads, and one of those asks what an empty cart should show.",
+    name: "Apps show it",
+    text: "Every row is a thread: one conversation with one agent. The amber ones need you",
   }}
-  beams={[
-    { from: "phone", to: "gateway", say: "“Run this”" },
-    { from: "gateway", to: "agent", say: "“Run this”" },
-    { from: "web", to: "agent", say: "“Run this”" },
+  gateway={{ name: "One gateway connects them", text: "It keeps the list of threads, your settings and your keys. It's yours too: here it runs on atlas, which stays on" }}
+  workers={{
+    name: "Workers do the work",
+    text: "Your computers. Agents, code and conversations are there",
+    all: [
+      { name: "atlas, a home server", threads: [["running", "Cart API", "Claude Code"], ["needs-you", "Cart page", "Claude Code"]] },
+      { name: "macbook", threads: [["running", "Try it in Safari", "Codex"]] },
+    ],
+  }}
+  caption="Apps and <a href='/docs/worker/'>workers</a> call the <a href='/docs/gateway/'>gateway</a>, so it's the only one that listens. It can all be one computer."
+/>
+
+## One bug, across your computers<a id="how-it-works" />
+
+<Story
+  steps={[
+    {
+      name: "You ask, on your laptop",
+      picture: "story/ask",
+      alt: "A new thread in the desktop app, for the project storefront on atlas. It says: The checkout forgets the coupon.",
+      goes: [["laptop", "gateway"], ["gateway", "atlas"]],
+      threads: ["atlas"],
+      text: "The gateway passes it to atlas, your home server. atlas makes a worktree and starts Claude Code there.",
+    },
+    {
+      name: "Later, you want it tried on an iPhone",
+      picture: "story/duo-closed",
+      alt: "The same thread on a folded iPhone Duo. The agent has fixed the bug, and the message box says: Try it in the iOS app, on my Mac.",
+      on: "closed",
+      goes: [["phone", "gateway"], ["gateway", "atlas"]],
+      threads: ["atlas"],
+      text: "Your laptop is closed, and nothing stopped: agent, code and conversation are on atlas. The phone asks the same gateway, so it shows the same thread.",
+    },
+    {
+      name: "atlas runs Linux, so it asks your Mac",
+      picture: "story/mac",
+      alt: "The subthread on macbook, below the first thread in the sidebar. It has built the app, and is adding a coupon and signing in.",
+      goes: [["atlas", "gateway"], ["gateway", "macbook"]],
+      threads: ["atlas", "macbook"],
+      text: "The agent commits its work and starts a subthread. The gateway hands both to macbook, where a second agent builds the app and tries it in a simulator.",
+    },
+    {
+      name: "The answer comes back to where you asked",
+      picture: "story/duo-open",
+      alt: "The iPhone Duo, opened, with the threads beside the conversation. Under your message is the subthread's result: the coupon is still there after signing in.",
+      on: "open",
+      goes: [["macbook", "gateway"], ["gateway", "atlas"], ["gateway", "phone"]],
+      threads: ["atlas", "macbook"],
+      text: "The first agent hears from the second and carries on. If macbook changed code, that comes back as a branch.",
+    },
   ]}
 />
 
-<Grid
-  columns={["Can they run things as you?"]}
-  rows={[
-    ["Somebody on your network", { no: "No. Only devices you let in can connect" }],
-    ["Somebody with your unlocked phone", { partly: "Unless meh has its own lock on" }],
-    ["Somebody who writes what an agent reads", { yes: "Yes, if the agent falls for it outside a sandbox" }],
-    ["Somebody who gets into the gateway", { yes: "Yes, on every worker, and they have every key" }],
+Away from home, your phone reaches the gateway [through Tailscale](/docs/gateway/#away-from-home).
+
+## Any part can be off
+
+<Off
+  parts={[
+    { off: "window", name: "Your laptop is closed", text: "Agents on other computers carry on. Answer from your phone" },
+    { off: "sun", name: "The gateway is off", text: "Agents carry on. Apps show what they have, and what you send waits" },
+    { off: "planet", name: "A worker is off", text: "Its threads stop, and carry on once it's back. The others don't notice" },
   ]}
-  caption="If agents run on the gateway too, as they do when it's all one computer, a tricked one can get into it."
 />
 
-So before you connect anything:
+[When a side is gone](/docs/gateway/#when-a-side-is-gone) has what you can still read and answer.
 
-- **Run agents where there's little to take,** such as a spare computer, a virtual machine or a user made for them. This helps the
-  most.
-- **Put the gateway on the computer you trust most.** If agents can run elsewhere,
-  [don't run them there](/docs/placement/#a-device-that-runs-no-threads).
-- **Lock every device that has the app,** and [remove one](/docs/pairing/#removing-a-device) as soon as you miss it.
+## Before you add a device<a id="what-you-open-up" />
 
-[Security](/docs/security/) has how far a tricked agent gets, who holds which key and what goes online. A
-[sandbox](/docs/sandbox/) keeps one in, and is still experimental.
-
-## The words
-
-| | |
-| --- | --- |
-| [**Project**](/docs/projects/) | A git repository and its settings |
-| [**Profile**](/docs/profiles/) | An agent and the account it uses |
-| [**Thread**](/docs/threads/) | One conversation with one agent |
-| [**Habitat**](/docs/habitats/) | Where a thread lives, with its files. Today that's [a worktree](/docs/worktrees/) |
-| **Turn** | The agent's work from your message until it stops |
-
-## Where to go next
-
-- [Set up](/docs/setup/) takes a few minutes.
-- [Why it's like this](/docs/design/) has the choices behind it.
-- [Roadmap](/docs/roadmap/) has what's missing, and what comes first.
+**Treat meh like SSH.** Agents run as your user and never ask for permission. [See what that opens up](/docs/security/), then
+[set it up](/docs/setup/).

@@ -1,0 +1,45 @@
+---
+import Picture from "./Picture.astro";
+import Way from "./Story/Way.astro";
+const { steps } = Astro.props;
+---
+
+<ol class="not-content story">
+  {steps.map(({ name, picture, alt, on = "computer", goes, threads, text }, at) => (
+    <li>
+      <p class="name"><i aria-hidden="true">{at + 1}</i>{name}</p>
+      <div class:list={["scene", on]}>
+        <div class="shot"><Picture name={picture} {alt} sizes="(min-width: 50rem) 736px, 200vw" /></div>
+        <div class="under"><Way {goes} {threads} /><p>{text}</p></div>
+      </div>
+    </li>
+  ))}
+</ol>
+
+<style>
+  .story { display: grid; gap: 2.25rem; margin: 1.5rem 0 2rem; padding: 0; list-style: none; }
+  .story li { container-type: inline-size; min-width: 0; }
+  .story p { margin: 0; }
+  .name { display: flex; gap: 12px; align-items: center; margin-bottom: 12px !important; font-size: 1.1875rem; font-weight: 600; line-height: 1.3; color: var(--sl-color-white); }
+  .name i { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--sl-color-white); color: var(--sl-color-black); font-size: 0.875rem; font-style: normal; }
+  .scene { border-radius: 14px; overflow: hidden; background: var(--band); color: var(--on-band); }
+  .shot { padding: 16px 16px 0; }
+  .shot :global(.picture) { border-radius: 10px; }
+  .under { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 28px; align-items: center; padding: 20px 26px 22px; font-size: 0.9375rem; line-height: 1.55; }
+  .open .shot { padding: 30px 84px 6px; }
+  .open :global(.picture) { border-radius: 4.4% / 6.2%; }
+  .closed :global(.picture) { border-radius: 9% / 6.2%; }
+  :is(.open, .closed) :global(.picture) { box-shadow: 0 0 0 6px #000, 0 0 0 7.5px #5c5e66; }
+  .closed { display: grid; grid-template-columns: 268px minmax(0, 1fr); align-items: center; }
+  .closed .shot { padding: 28px 0 28px 34px; }
+  .closed .under { grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 20px 34px 20px 44px; }
+  @container (max-width: 40rem) {
+    .under, .closed { grid-template-columns: minmax(0, 1fr); }
+    .under, .closed .under { gap: 14px; padding: 18px 20px 20px; }
+    .shot { padding: 10px 10px 0; }
+    .computer :global(.picture) { aspect-ratio: 4 / 3; object-fit: cover; object-position: left top; }
+    .open .shot { padding: 20px 18px 0; }
+    .closed .shot { width: min(100%, 380px); margin-inline: auto; padding: 24px 56px 0; }
+    .under :global(.way) { max-width: 340px; margin-inline: auto; }
+  }
+</style>

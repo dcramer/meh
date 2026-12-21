@@ -1,16 +1,10 @@
 ---
-import { Image } from "astro:assets";
+import Picture from "./Picture.astro";
 const { name, alt } = Astro.props;
-const all = import.meta.glob("../pictures/*.png", { eager: true });
-const [dark, light] = ["dark", "light"].map((look) => all[`../pictures/${name}-${look}.png`].default);
 ---
 
-<figure class="not-content">
-  <Image src={dark} alt={alt} class="light:sl-hidden" />
-  <Image src={light} alt={alt} class="dark:sl-hidden" />
-</figure>
+<figure class="not-content"><Picture {name} {alt} /></figure>
 
 <style>
   figure { margin: 1.75rem 0; border-radius: 11px; overflow: hidden; box-shadow: 0 0 0 1.5px var(--edge); }
-  img { width: 100%; height: auto; vertical-align: top; }
 </style>

@@ -1,0 +1,13 @@
+---
+import { Image } from "astro:assets";
+const { name, alt, widths = [740, 1160], sizes = "(min-width: 50rem) 736px, 100vw" } = Astro.props;
+const all = import.meta.glob("../pictures/**/*.png", { eager: true });
+const [dark, light] = ["dark", "light"].map((look) => all[`../pictures/${name}-${look}.png`].default);
+---
+
+<Image src={dark} {alt} {widths} {sizes} class="picture light:sl-hidden" />
+<Image src={light} {alt} {widths} {sizes} class="picture dark:sl-hidden" />
+
+<style>
+  .picture { width: 100%; height: auto; vertical-align: top; }
+</style>

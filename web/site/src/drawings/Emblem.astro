@@ -1,0 +1,8 @@
+---
+import { emblem } from "../plates/scenes.js";
+const { is, ...place } = Astro.props;
+---
+
+{[true, false].map((isLit) => (
+  <svg class={isLit ? "light:sl-hidden" : "dark:sl-hidden"} viewBox="0 0 64 64" overflow="visible" aria-hidden="true" stroke-linejoin="round" stroke-linecap="round" {...place} set:html={emblem(is, isLit)} />
+))}
