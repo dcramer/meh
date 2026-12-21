@@ -138,6 +138,7 @@ test("mehd is put in place and started", async () => {
   const { ok, said } = await installMehd(START);
   assert.ok(ok, said);
   assert.match(said, /^started mehd$/m);
+  assert.ok((await readdir(join(home, ".meh"))).includes("takes-own-builds"));
   assert.deepEqual(await readdir(join(home, ".local/bin")), ["meh", "mehd"]);
 });
 

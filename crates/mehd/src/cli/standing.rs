@@ -271,7 +271,7 @@ fn wrong_with(
 
 fn needs_a_word(is: &Updating) -> bool {
     match is {
-        Updating::Ready { .. } | Updating::Out { .. } => true,
+        Updating::Ready { .. } => true,
         Updating::Failed { how, .. } => *how != Failing::NotSent,
         _ => false,
     }
@@ -292,8 +292,11 @@ mod tests {
             again: None,
             at_ms: None,
         };
-        assert!(!needs_a_word(&Updating::Downloads { version: version() }));
-        assert!(needs_a_word(&Updating::Out { version: version() }));
+        let ready = Updating::Ready {
+            version: version(),
+            is_same_number: false,
+        };
+        assert!(needs_a_word(&ready));
         assert!(!needs_a_word(&Updating::Installs { version: version() }));
         assert!(needs_a_word(&failed(Failing::NotInstalled)));
         assert!(!needs_a_word(&failed(Failing::NotSent)), "it's tried again");

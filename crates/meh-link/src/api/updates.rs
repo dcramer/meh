@@ -31,8 +31,6 @@ pub struct NewVersion {
     #[serde(default)]
     pub problem: Option<String>,
     #[serde(default)]
-    pub was_sent: bool,
-    #[serde(default)]
     pub sum: String,
     #[serde(default)]
     pub rolled_back: Option<String>,
@@ -49,11 +47,12 @@ impl NewVersion {
 
     pub fn went_back(&self) -> bool {
         let was_never_tried = self.again_ms.is_some();
-        self.rolled_back.is_some() || (self.was_sent && self.problem.is_some() && !was_never_tried)
+        self.rolled_back.is_some() || (self.problem.is_some() && !was_never_tried)
     }
 
     pub fn is_given_up(&self) -> bool {
-        self.was_sent && self.went_back()
+        let version = self.version.parse::<Version>();
+        self.went_back() && !version.is_ok_and(Version::is_release)
     }
 
     pub fn went_back_from(&self, build: &Build) -> bool {
@@ -61,12 +60,8 @@ impl NewVersion {
     }
 
     pub fn brings(&self, build: &Build) -> bool {
-        let couldnt_download = !self.was_sent
-            && self.problem.is_some()
-            && self.failed_ms.is_some()
-            && self.again_ms.is_none();
         let is_newer = self.version.parse::<Version>().ok() > build.version();
-        !self.went_back() && !couldnt_download && (is_newer || self.is(build))
+        !self.went_back() && (is_newer || self.is(build))
     }
 
     fn is(&self, build: &Build) -> bool {

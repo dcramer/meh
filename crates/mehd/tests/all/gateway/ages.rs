@@ -126,7 +126,7 @@ async fn an_update_thats_coming_is_waited_for_and_one_that_failed_isnt() {
     old.info.update.next = Some(new.clone());
     old.says();
     assert!(!old.is_outdated(due));
-    assert!(!old.is_outdated(due + 5 * HOUR), "it's downloading");
+    assert!(!old.is_outdated(due + 5 * HOUR), "it's installing");
     let problem = Some("the disk is full".to_owned());
     old.info.update.next = Some(NewVersion { problem, ..new });
     old.says();
@@ -135,14 +135,9 @@ async fn an_update_thats_coming_is_waited_for_and_one_that_failed_isnt() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn nobody_waits_for_an_update_you_have_to_start() {
-    let mut old = Old::new().await;
+    let old = Old::new().await;
     let off = Asks::Set(Change::AutomaticUpdates { on: false });
     change(&old.app, [off]).await;
-    old.info.update.next = Some(NewVersion {
-        version: Version::own().to_string(),
-        ..NewVersion::default()
-    });
-    old.says();
     assert!(!old.is_outdated(now_ms() + 13 * DAY));
     assert!(old.is_outdated(now_ms() + 15 * DAY));
 }

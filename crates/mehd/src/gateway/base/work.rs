@@ -35,6 +35,7 @@ fn most(of: Kind) -> Option<usize> {
         | Kind::PullRequests
         | Kind::Repositories
         | Kind::ConnectorTools
+        | Kind::Builds
         | Kind::Exports
         | Kind::Deletions
         | Kind::HeldMessages

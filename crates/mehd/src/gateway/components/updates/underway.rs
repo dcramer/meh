@@ -91,11 +91,11 @@ fn device(update: &UpdateState, its: &DeviceState, now_ms: u64) -> Option<Stage>
             })
         }
         Updating::Restarting { .. } if its.seen_ms.is_some_and(is_missed) => None,
-        Updating::Downloads { .. } | Updating::Installs { .. } | Updating::Restarting { .. } => {
+        Updating::Installs { .. } | Updating::Restarting { .. } => {
             Some(Stage::Going { percent: None })
         }
         Updating::Proving => Some(Stage::Checking),
-        failed @ Updating::Failed { again: None, .. } => Some(Stage::Failed {
+        failed if failed.needs_a_look() => Some(Stage::Failed {
             why: failed.why_it_failed().unwrap_or_default(),
         }),
         _ => None,
@@ -211,7 +211,10 @@ fn place(index: &Index, gateway: DeviceId, of: &Of) -> (u8, String, Of) {
 mod tests {
     use super::*;
     use meh_link::{
-        api::{AgentVersion, KnownSkills, NewestAgent, NextAgent, WorkerInfo, updates::Again},
+        api::{
+            AgentVersion, KnownSkills, NewestAgent, NextAgent, WorkerInfo,
+            updates::{Again, Failing},
+        },
         keys::DeviceKey,
         pairing::DeviceKind,
         shared::Device,
@@ -336,9 +339,13 @@ mod tests {
     }
 
     fn failed(again: Option<Again>) -> Updating {
+        failed_by(Failing::NotSent, again)
+    }
+
+    fn failed_by(how: Failing, again: Option<Again>) -> Updating {
         Updating::Failed {
             version: "0.4.4".into(),
-            how: meh_link::api::updates::Failing::NotSent,
+            how,
             why: "the disk is full".into(),
             again,
             at_ms: None,
@@ -400,6 +407,12 @@ mod tests {
         let failed = [(device(id), Stage::Failed { why })];
         assert_eq!(group.shows(), failed);
         assert_eq!(group.after(3600), failed, "it's still so");
+        group.is(id, failed_by(Failing::RolledBack, Some(Again::WithinADay)));
+        let shown = group.shows();
+        assert!(
+            matches!(&shown[..], [(_, Stage::Failed { .. })]),
+            "{shown:?}"
+        );
         group.updates.clear();
         assert_eq!(group.shows(), []);
     }
@@ -410,8 +423,9 @@ mod tests {
         let id = group.gateway;
         let out = "0.4.4".to_owned();
         for is in [
-            Updating::Out {
+            Updating::Ready {
                 version: out.clone(),
+                is_same_number: false,
             },
             waits(Some(NOW + 1)),
             failed(Some(Again::WithinADay)),

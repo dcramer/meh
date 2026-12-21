@@ -100,7 +100,9 @@ impl Build {
     pub fn is_released(&self, offered: Version, keys: &str) -> Result<(), Unfit> {
         let proof = self.proof.as_ref().ok_or(Unfit::Unsigned)?;
         let release = Release::read(proof.release.as_bytes(), &proof.signature.0, keys)?;
-        if Some(release.version) != self.version() || release.sum(&self.file)? != self.sum {
+        let listed = release.listed(&self.file)?;
+        let is_listed = listed.sum == self.sum && listed.size == self.size;
+        if Some(release.version) != self.version() || !is_listed {
             return Err(Unfit::Unsigned);
         }
         if release.version != offered {
@@ -236,7 +238,7 @@ mod tests {
     fn proof_covers_one_file_of_one_version_thats_on_offer() {
         let (signer, other) = (Signer::new(), Signer::new());
         let (keys, offered) = (signer.public(), Version::new(0, 4, 2));
-        let list = "mehd 0.4.2\nabc  mehd-linux-x64\ndef  mehd-linux-arm64\n";
+        let list = "mehd 0.4.2\nabc  mehd-linux-x64  7\ndef  mehd-linux-arm64  7\n";
         let good = proof(&signer, list);
         let released = |version: &str, sum: &str, proof: &Proof, offered| {
             build(version, sum, Some(proof.clone())).is_released(offered, &keys)

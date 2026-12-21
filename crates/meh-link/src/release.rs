@@ -1,3 +1,8 @@
+use crate::{
+    build::{Build, KINDS, Proof},
+    notice::Notice,
+    pairing::Bytes,
+};
 use aws_lc_rs::{
     digest,
     signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey},
@@ -13,6 +18,7 @@ use std::{
 pub use meh_version::{VERSION, Version, name, name_and_commit, title};
 
 pub const KEYS: Option<&str> = option_env!("MEH_RELEASE_KEYS");
+pub const TAKES_ANY: bool = KEYS.is_none() || option_env!("MEH_DEV_BUILD").is_some();
 const RELEASES: &str = "https://meh.tools/releases";
 pub const LOOK: Duration = Duration::from_secs(6 * 60 * 60);
 const LARGEST_DOWNLOAD: u64 = 1024 * 1024 * 1024;
@@ -57,7 +63,13 @@ pub fn is_signed(text: &[u8], signature: &[u8], key: &str) -> bool {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Release {
     pub version: Version,
-    sums: BTreeMap<String, String>,
+    files: BTreeMap<String, Listed>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Listed {
+    pub sum: String,
+    pub size: u64,
 }
 
 impl Release {
@@ -72,24 +84,35 @@ impl Release {
             .next()
             .and_then(|line| line.strip_prefix("mehd ")?.parse().ok());
         let version = version.ok_or(ReleaseError::Unreadable)?;
-        let sums = lines
-            .filter_map(|line| line.split_once("  "))
-            .map(|(sum, file)| (file.to_owned(), sum.to_owned()));
+        let files = lines.filter_map(|line| {
+            let mut parts = line.split("  ");
+            let (sum, file) = (parts.next()?.to_owned(), parts.next()?.to_owned());
+            let size = parts.next()?.parse().ok()?;
+            Some((file, Listed { sum, size }))
+        });
         Ok(Self {
             version,
-            sums: sums.collect(),
+            files: files.collect(),
         })
     }
 
-    pub(crate) fn sum(&self, file: &str) -> Result<&str, ReleaseError> {
-        let sum = self.sums.get(file);
-        sum.map(String::as_str)
-            .ok_or_else(|| ReleaseError::System(file.to_owned()))
+    pub(crate) fn listed(&self, file: &str) -> Result<&Listed, ReleaseError> {
+        let listed = self.files.get(file);
+        listed.ok_or_else(|| ReleaseError::System(file.to_owned()))
     }
 }
 
 #[derive(Clone, Debug)]
 pub struct Feed(String);
+
+pub struct Coming(reqwest::Response, String);
+
+impl Coming {
+    pub async fn next(&mut self) -> Result<Option<Vec<u8>>, FetchError> {
+        let chunk = self.0.chunk().await.map_err(failed(&self.1))?;
+        Ok(chunk.map(|bytes| bytes.to_vec()))
+    }
+}
 
 impl Default for Feed {
     fn default() -> Self {
@@ -100,6 +123,40 @@ impl Default for Feed {
 }
 
 impl Feed {
+    pub fn at(address: String) -> Self {
+        Self(address)
+    }
+
+    pub async fn open(&self, version: Version, name: &str) -> Result<Coming, FetchError> {
+        let from = format!("{}/{version}/{name}", self.0);
+        let response = get(&from).await.map_err(failed(&from))?;
+        Ok(Coming(response, from))
+    }
+
+    pub async fn builds(&self, notice: &Notice, keys: &str) -> Result<Vec<Build>, ReleaseError> {
+        let (text, signature) = self.signed(notice.version).await?;
+        let release = Release::read(&text, &signature, keys)?;
+        if release.version != notice.version {
+            return Err(ReleaseError::Unreadable);
+        }
+        let proof = Proof {
+            release: String::from_utf8(text).map_err(|_| ReleaseError::Unreadable)?,
+            signature: Bytes(signature),
+            notice: notice.text.clone(),
+        };
+        let listed = KINDS.iter().filter_map(|kind| {
+            let Listed { sum, size } = release.files.get(*kind)?;
+            Some(Build {
+                file: (*kind).to_owned(),
+                version: release.version.to_string(),
+                sum: sum.clone(),
+                size: *size,
+                proof: Some(proof.clone()),
+            })
+        });
+        Ok(listed.collect())
+    }
+
     pub async fn notice(&self) -> Result<String, ReleaseError> {
         let notice = fetch(&format!("{}/notice", self.0)).await?;
         String::from_utf8(notice).map_err(|_| ReleaseError::Unreadable)
@@ -118,7 +175,7 @@ impl Feed {
             return Err(ReleaseError::Unreadable);
         }
         let from = format!("{}/{version}/{name}", self.0);
-        Ok(download(&from, release.sum(name)?, to).await?)
+        Ok(download(&from, &release.listed(name)?.sum, to).await?)
     }
 
     pub async fn signed(&self, version: Version) -> Result<(Vec<u8>, Vec<u8>), ReleaseError> {
@@ -255,11 +312,12 @@ pub(crate) mod tests {
 
     #[test]
     fn only_a_signed_release_is_read() {
-        let text = b"mehd 0.4.2\nabc123  mehd-linux-x64\ndef456  mehd-darwin-arm64\n";
+        let text = b"mehd 0.4.2\nabc123  mehd-linux-x64  7\ndef456  mehd-darwin-arm64  8\n";
         let (key, signature) = sign(text);
         let release = Release::read(text, &signature, &key).unwrap();
         assert_eq!(release.version.to_string(), "0.4.2");
-        assert_eq!(release.sums["mehd-linux-x64"], "abc123");
+        let listed = release.listed("mehd-linux-x64").unwrap();
+        assert_eq!((listed.sum.as_str(), listed.size), ("abc123", 7));
 
         let changed = b"mehd 0.4.2\nevil00  mehd-linux-x64\ndef456  mehd-darwin-arm64\n";
         let (other, _) = sign(text);

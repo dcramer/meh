@@ -1,10 +1,10 @@
 use super::{
-    State, changed, fleet,
+    State, changed, fetching, fleet,
     handing::{Asking, KeptBuild, TurnedDown, is_whole},
     put_handed, remember, show,
 };
 use crate::{
-    arriving::{self, Arriving},
+    arriving::{self, Arriving, SentFile},
     aside::aside,
     gateway::{
         Gateway, GatewayError, Keep, Result, Step, View, While,
@@ -54,6 +54,7 @@ pub struct Builds {
 struct Wanted {
     build: Build,
     asked_for: BTreeSet<DeviceId>,
+    is_fetched: bool,
     percent: Option<Percent>,
     heard: Instant,
 }
@@ -61,6 +62,13 @@ struct Wanted {
 impl Wanted {
     fn is_arriving(&self) -> bool {
         self.percent.is_some() && self.heard.elapsed() < STALLED
+    }
+}
+
+fn slot(build: &Build) -> String {
+    match build.proof.is_some() {
+        true => format!("{}/release", build.file),
+        false => build.file.clone(),
     }
 }
 
@@ -105,12 +113,19 @@ impl Builds {
         self.kept.values().find(|kept| kept.build.sum == sum)
     }
 
-    pub fn on_offer(&self, itself: &Itself) -> BTreeMap<&str, &Build> {
-        let kept = self.kept.iter();
-        let on_offer = kept.filter(|(_, it)| itself.allows(&it.build).is_ok());
-        on_offer
-            .map(|(kind, it)| (kind.as_str(), &it.build))
-            .collect()
+    pub fn on_offer(&self, itself: &Itself) -> Vec<&Build> {
+        let kept = self.kept.values().map(|it| &it.build);
+        kept.filter(|build| itself.allows(build).is_ok()).collect()
+    }
+
+    fn outdone_by(&self, new: &Build) -> Vec<String> {
+        let kept = self.kept.iter().filter(|(_, it)| {
+            let is_older = it.build.version() <= new.version();
+            new.proof.is_some() && it.build.file == new.file && is_older
+        });
+        let own = slot(new);
+        let others = kept.map(|(slot, _)| slot.clone());
+        others.filter(|other| *other != own).collect()
     }
 
     pub fn arriving(&self) -> BTreeMap<&str, (&Build, Percent)> {
@@ -130,7 +145,7 @@ impl Builds {
     }
 
     fn is_known(&self, build: &Build) -> bool {
-        let kept = self.kept.get(&build.file);
+        let kept = self.kept.get(&slot(build));
         let was_given = kept.is_some_and(|kept| {
             let is_that_number = kept.build.version() == build.version();
             kept.build.sum == build.sum || (is_that_number && kept.had.contains(&build.sum))
@@ -138,9 +153,15 @@ impl Builds {
         let arrives = self.wanted.get(&build.file).filter(|it| it.is_arriving());
         let is_arriving = arrives.is_some_and(|it| {
             let (its, new) = (it.build.version(), build.version());
-            it.build.sum != build.sum && its >= new
+            match it.build.sum == build.sum {
+                true => it.is_fetched,
+                false => its >= new,
+            }
         });
-        was_given || is_arriving || self.broken.contains(&build.sum)
+        was_given
+            || self.has(&build.sum).is_some()
+            || is_arriving
+            || self.broken.contains(&build.sum)
     }
 
     fn wants(&mut self, build: Build, asked_for: BTreeSet<DeviceId>) {
@@ -155,10 +176,32 @@ impl Builds {
         let new = Wanted {
             build,
             asked_for,
+            is_fetched: false,
             percent: None,
             heard: Instant::now(),
         };
         self.wanted.insert(kind, new);
+    }
+
+    pub(super) fn is_bringing(&self, kind: &str) -> bool {
+        self.arriving().contains_key(kind)
+    }
+
+    pub(super) fn is_fetching(&self, build: &Build) -> bool {
+        let wanted = self.wanted.get(&build.file);
+        wanted.is_some_and(|it| it.is_fetched && it.build.sum == build.sum)
+    }
+
+    pub(super) fn fetches(&mut self, build: Build) {
+        let kind = build.file.clone();
+        self.wants(build, BTreeSet::new());
+        if let Some(wanted) = self.wanted.get_mut(&kind) {
+            (wanted.is_fetched, wanted.percent) = (true, Some(0));
+        }
+    }
+
+    pub(super) fn stops_fetching(&mut self, build: &Build) -> bool {
+        self.is_fetching(build) && self.wanted.remove(&build.file).is_some()
     }
 
     fn has_come(&mut self, kept: KeptBuild) {
@@ -167,7 +210,10 @@ impl Builds {
         if self.is_what_was_wanted(&kept.build) {
             self.wanted.remove(&kind);
         }
-        self.kept.insert(kind, kept);
+        for outdone in self.outdone_by(&kept.build) {
+            self.kept.remove(&outdone);
+        }
+        self.kept.insert(slot(&kept.build), kept);
     }
 
     fn is_what_was_wanted(&self, build: &Build) -> bool {
@@ -371,6 +417,11 @@ pub async fn take_part(gateway: Gateway, _: Caller, part: GiveBuildPart) -> Resu
         say_how_much_arrived(&gateway, &build, at);
         return Ok(BuildTaken { at });
     };
+    has_arrived(&gateway, build, &file).await?;
+    Ok(BuildTaken { at })
+}
+
+pub(super) async fn has_arrived(gateway: &Gateway, build: Build, file: &SentFile) -> Result<()> {
     let itself = gateway.with(|core| core.view().mine::<State>().itself.clone());
     if let Err(error) = itself.starts_here(&build, file.path()).await {
         let why = error.to_string();
@@ -378,6 +429,10 @@ pub async fn take_part(gateway: Gateway, _: Caller, part: GiveBuildPart) -> Resu
             let mut view = core.view();
             let builds = &mut view.mine_mut::<State>().builds;
             builds.wanted.remove(&build.file);
+            if error.may_pass() {
+                changed(&mut view);
+                return;
+            }
             builds.broken.insert(build.sum.clone());
             builds.turned_down = Some(TurnedDown { build, why });
             changed(&mut view);
@@ -385,11 +440,10 @@ pub async fn take_part(gateway: Gateway, _: Caller, part: GiveBuildPart) -> Resu
         return Err(say(error));
     }
     itself.allows(&build).map_err(say)?;
-    keep_build(&gateway, build, file.path())?;
-    Ok(BuildTaken { at })
+    keep_build(gateway, build, file.path())
 }
 
-fn say_how_much_arrived(gateway: &Gateway, build: &Build, at: u64) {
+pub(super) fn say_how_much_arrived(gateway: &Gateway, build: &Build, at: u64) {
     gateway.with(|core| {
         let mut view = core.view();
         let wanted = &mut view.mine_mut::<State>().builds.wanted;
@@ -412,51 +466,62 @@ fn keep_build(gateway: &Gateway, build: Build, file: &Path) -> Result<()> {
         let folder = view.mine::<State>().builds.folder.clone();
         let name = format!("{}-{}", build.file, &build.sum[..16]);
         aside(|| std::fs::rename(file, folder.join(&name)))?;
-        let before = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+        let gone = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             let builds = &step.mine::<State>().builds;
-            let before = builds.kept.get(&build.file);
+            let slot = slot(&build);
+            let outdone = builds.outdone_by(&build);
+            let gone = outdone.iter().chain([&slot]);
+            let gone = gone.filter_map(|slot| builds.kept.get(slot));
+            let gone: Vec<_> = gone
+                .map(|it| it.name.clone())
+                .filter(|it| *it != name)
+                .collect();
+            let before = builds.kept.get(&slot);
             let same_number = before.filter(|it| it.build.version() == build.version());
             let mut had = same_number.map(|it| it.had.clone()).unwrap_or_default();
             had.insert(build.sum.clone());
             let wanted = builds.wanted.get(&build.file);
             let wanted = wanted.filter(|_| builds.is_what_was_wanted(&build));
             let kept = KeptBuild { build, name, had };
-            keep(step.tx(), KeptKind::Build, &kept.build.file, Some(&kept))?;
+            for outdone in &outdone {
+                keep(step.tx(), KeptKind::Build, outdone, None::<&KeptBuild>)?;
+            }
+            keep(step.tx(), KeptKind::Build, &slot, Some(&kept))?;
             for id in wanted.into_iter().flat_map(|it| &it.asked_for) {
                 put_handed(step, *id, |handed| handed.asked(&kept.build.version))?;
             }
-            let before = before.filter(|before| before.name != kept.name);
-            let before = before.map(|before| before.name.clone());
             step.change(move |state: &mut State| state.builds.has_come(kept));
-            Ok(before)
+            Ok(gone)
         })?;
-        if let Some(before) = before {
-            let _ = aside(|| std::fs::remove_file(folder.join(before)));
+        for name in gone {
+            let _ = aside(|| std::fs::remove_file(folder.join(name)));
         }
         changed(&mut core.view());
         Ok::<_, GatewayError>(())
     })?;
-    tracing::info!(version, kind, "an app brought a new mehd");
+    tracing::info!(version, kind, "a new mehd is here");
     Ok(())
 }
 
 pub fn forget_build(gateway: &Gateway, build: &Build) {
     let forgotten = gateway.with(|core| {
         let forgotten = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            let kept = step.mine::<State>().builds.kept.get(&build.file);
+            let slot = slot(build);
+            let kept = step.mine::<State>().builds.kept.get(&slot);
             if kept.is_some_and(|kept| kept.build.sum == build.sum) {
-                keep(step.tx(), KeptKind::Build, &build.file, None::<&KeptBuild>)?;
+                keep(step.tx(), KeptKind::Build, &slot, None::<&KeptBuild>)?;
             }
             Ok(())
         });
         let mut view = core.view();
         let kept = &mut view.mine_mut::<State>().builds.kept;
         kept.retain(|_, kept| kept.build.sum != build.sum);
+        changed(&mut view);
         forgotten
     });
     tracing::warn!(
         kind = build.file,
-        "a build was damaged, so an app has to bring it again"
+        "a build was damaged, so it has to come again"
     );
     if let Err(error) = forgotten {
         meh_telemetry::report!(error, "couldn't forget a build");
@@ -534,6 +599,7 @@ pub async fn update_devices(
         });
         let mut view = core.view();
         also_if_unsaved(&mut view, saved, &all_asks)?;
+        fetching::try_again(&mut view);
         changed(&mut view);
         Ok::<_, GatewayError>(own)
     })?;

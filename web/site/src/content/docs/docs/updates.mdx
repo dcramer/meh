@@ -78,8 +78,8 @@ versions, and there's nothing to set per device.
 In **Settings > Devices**, a device with an update has an arrow. Click it, or use
 [`meh update`](/docs/command/#when-something-is-wrong).
 
-- **A device that can't reach meh.tools** gets the mehd that came with your app.
+- **A gateway that can't reach meh.tools** gets the mehd that came with your app. Workers always get theirs from the gateway.
 - **A closed network** can have a mirror. Put its address in `MEH_RELEASES`, for the app and for
-  [mehd's service](/docs/mehd/#variables-for-its-service). Agents still come from their makers.
-- **A build of your own** doesn't look for updates, but takes any newer one from an app you built, or from a file with
-  `meh update --from mehd`.
+  [mehd's service](/docs/mehd/#variables-for-its-service) on the gateway. Agents still come from their makers.
+- **A build of your own** takes the next release by itself, and any newer build from an app you built. A device
+  that was installed as a release only takes releases, until you run `meh update --from mehd` there with a build of yours.

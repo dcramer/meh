@@ -74,6 +74,8 @@ else
   todo='exec "$HOME/.local/bin/meh"'
   for word in "$@"; do todo="$todo $(quote "$word")"; done
 fi
+todo='mkdir -p "${MEH_HOME:-$HOME/.meh}" && : > "${MEH_HOME:-$HOME/.meh}/takes-own-builds" || exit
+'"$todo"
 terminal=-T
 [ ! -t 0 ] || terminal=-t
 there "$terminal" -- "$host" 'exec "$SHELL" -lic '"$(quote "exec sh -c $(quote "$todo")")"

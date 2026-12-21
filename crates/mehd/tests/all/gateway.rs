@@ -1700,40 +1700,6 @@ async fn a_gateway_that_moves_is_found_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_gateway_offers_its_version_once_that_is_proven() {
-    let net = Net::new().await;
-    let early = net.join("gpu-01", DeviceKind::Computer).await;
-    let mut orders = early.stream::<Value>("/link/orders").await.unwrap();
-    updates::pass_on(&net.gateway, "Sent after anything it was offered".into());
-    soon(async {
-        loop {
-            let order = orders.next().await.unwrap();
-            assert_ne!(order["what"], "release", "it isn't proven yet");
-            if order["what"] == "notice" {
-                return;
-            }
-        }
-    })
-    .await;
-
-    updates::offer_release(&net.gateway);
-    let late = net.join("gpu-02", DeviceKind::Computer).await;
-    let later_orders = late.stream::<Value>("/link/orders").await.unwrap();
-    for mut orders in [orders, later_orders] {
-        let offered = soon(async {
-            loop {
-                let order = orders.next().await.unwrap();
-                if order["what"] == "release" {
-                    return order["release"].clone();
-                }
-            }
-        });
-        let own = meh_link::release::Version::own().to_string();
-        assert_eq!(offered.await, own);
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn workers_get_the_notice_their_gateway_has() {
     let net = Net::new().await;
     let early = net.join("gpu-01", DeviceKind::Computer).await;

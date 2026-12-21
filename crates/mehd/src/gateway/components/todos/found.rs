@@ -6,7 +6,7 @@ use meh_link::{
         extensions::{ExtensionOn, OnDevice, RunsOn},
         sign_ins::SignInTo,
         todos::What,
-        updates::{Of, Stage, Updating},
+        updates::{Of, Stage},
     },
     concern::Concern,
     place,
@@ -136,7 +136,7 @@ fn of_connectors(index: &Index, found: &mut Found) {
 
 fn of_the_devices_themselves(index: &Index, found: &mut Found) {
     let updates = index.updates.iter().flatten();
-    let gave_up = updates.filter(|(_, its)| matches!(its.is, Updating::Failed { again: None, .. }));
+    let gave_up = updates.filter(|(_, its)| its.is.needs_a_look());
     let mut is_updating: BTreeSet<_> = gave_up.map(|(device, _)| *device).collect();
     for its in &index.underway {
         let Of::Device { device } = its.of else {

@@ -5,6 +5,7 @@ use super::{
     updates::own,
 };
 use crate::{
+    config, door,
     problem::{Problem, Result},
     update,
 };
@@ -19,13 +20,14 @@ use meh_link::{
     release::name as version_name,
 };
 use meh_proto::id::DeviceId;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{io::SeekFrom, path::Path, time::Duration};
 use tokio::{
     fs::File,
     io::{AsyncReadExt, AsyncSeekExt},
 };
 
+const HEARD_WITHIN: Duration = Duration::from_secs(20);
 const LONG_ENOUGH: Duration = Duration::from_secs(10 * 60);
 
 async fn part(file: &mut File, at: u64, size: u64) -> Result<Bytes> {
@@ -62,6 +64,37 @@ async fn give(reach: &Reach, id: DeviceId, build: &Build, from: &Path) -> Result
         at = taken.at;
     }
     Ok(())
+}
+
+fn gateway_takes_any(reach: &Reach) -> bool {
+    let info = reach.index.workers.get(&reach.gateway());
+    let running = info.and_then(|info| info.update.build.as_ref());
+    running.is_some_and(|running| running.takes_any)
+}
+
+async fn takes_own_builds(reach: &Reach, own: DeviceId) -> Result<()> {
+    let mut news = reach.news().await?;
+    let socket = config::home().0.join("run/mehd.sock");
+    let asked =
+        meh_telemetry::blocking(move || door::ask(&socket, None, "take_own_builds", Value::Null));
+    asked.await.map_err(std::io::Error::other)??;
+    let mut index = Index::default();
+    let is_known = async {
+        loop {
+            match news.next().await {
+                Ok(news) => index.apply(news),
+                Err(ClientError::Unreadable(_)) => continue,
+                Err(error) => return Err(Problem::from(error.to_string())),
+            }
+            let info = index.workers.get(&own);
+            let running = info.and_then(|info| info.update.build.as_ref());
+            if running.is_some_and(|running| running.takes_any) {
+                return Ok(());
+            }
+        }
+    };
+    let known = tokio::time::timeout(HEARD_WITHIN, is_known).await;
+    known.unwrap_or_else(|_| Err("your gateway didn't hear about it in time. Try again".into()))
 }
 
 async fn follow(mut news: Stream<News>, id: DeviceId, sum: &str) -> Result<Option<DeviceId>> {
@@ -126,6 +159,17 @@ pub async fn send(device: Option<&str>, from: &Path, out: Out) -> Result<()> {
     if is_running {
         out.say(format!("{name} runs {shown} already."));
     } else {
+        if reach.own() == Some(id) {
+            let takes_any = running.is_some_and(|running| running.takes_any);
+            if !takes_any && id != reach.gateway() && !gateway_takes_any(&reach) {
+                let why = "your gateway only takes signed releases, so it wouldn't pass this on";
+                return Err(Problem::from(why).hint("the same command on your gateway first"));
+            }
+            let takes = takes_own_builds(&reach, id).await;
+            if !takes_any {
+                takes?;
+            }
+        }
         let news = reach.news().await?;
         give(&reach, id, &build, from).await?;
         let following = follow(news, id, &build.sum);

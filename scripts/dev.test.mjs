@@ -93,7 +93,7 @@ test("setup asks for a newer sentry when what's here is too old to trace with", 
   }
 });
 
-test("a build takes the DSN and both apps from this clone or else GitHub, unless the terminal has its own", async () => {
+test("a build takes the DSN, both apps and the release keys from this clone or else GitHub, unless the terminal has its own", async () => {
   const folder = await realpath(await mkdtemp(join(tmpdir(), 'meh dev-')));
   const builtWith = (kept, own = {}) => {
     const settings = Object.entries(kept).flatMap(([name, value], at) => [[`GIT_CONFIG_KEY_${at}`, name], [`GIT_CONFIG_VALUE_${at}`, value]]);
@@ -114,24 +114,30 @@ test("a build takes the DSN and both apps from this clone or else GitHub, unless
     await copyFile(DEV, join(folder, 'dev'));
     await copyFile(resolve(import.meta.dirname, 'built-in.sh'), join(folder, 'scripts/built-in.sh'));
     for (const [name, does] of Object.entries({
-      cargo: 'echo "${MEH_SENTRY_DSN:-no DSN}, ${MEH_GITHUB_APP:-no app}, ${MEH_SENTRY_APP:-no Sentry}"',
-      gh: '[ -n "${SIGNED_IN:-}" ] && echo "its $3"',
+      cargo: 'echo "${MEH_SENTRY_DSN:-no DSN}, ${MEH_GITHUB_APP:-no app}, ${MEH_SENTRY_APP:-no Sentry}, ${MEH_RELEASE_KEYS:-no keys}, ${MEH_DEV_BUILD:-a release}"',
+      gh: '[ -n "${SIGNED_IN:-}" ] && echo "its $3${NEWER:-}"',
       mbx: 'exit 127',
       'pkg-config': 'exit 0',
       uname: 'echo Linux',
     })) await writeFile(join(folder, 'programs', name), `#!/bin/sh\n${does}\n`, { mode: 0o755 });
-    const kept = { 'meh.sentryDsn': 'https://kept@example.com/1', 'meh.githubApp': "kept it's $HOME", 'meh.sentryApp': 'kept' };
-    assert.equal(builtWith({}), 'no DSN, no app, no Sentry');
-    assert.match(said, /^building without MEH_SENTRY_DSN MEH_GITHUB_APP MEH_SENTRY_APP,/);
-    assert.equal(builtWith(kept), "https://kept@example.com/1, kept it's $HOME, kept");
+    const dev = 'kept keys, yes';
+    const kept = { 'meh.releaseKeys': 'kept keys', 'meh.sentryDsn': 'https://kept@example.com/1', 'meh.githubApp': "kept it's $HOME", 'meh.sentryApp': 'kept' };
+    assert.equal(builtWith({}), 'no DSN, no app, no Sentry, no keys, yes');
+    assert.match(said, /^building without MEH_SENTRY_DSN MEH_GITHUB_APP MEH_SENTRY_APP MEH_RELEASE_KEYS,/);
+    assert.equal(builtWith(kept), `https://kept@example.com/1, kept it's $HOME, kept, ${dev}`);
     assert.equal(said, '');
-    assert.equal(builtWith(kept, { MEH_SENTRY_DSN: '' }), "no DSN, kept it's $HOME, kept");
-    assert.equal(builtWith(kept, { MEH_GITHUB_APP: 'own app' }), 'https://kept@example.com/1, own app, kept');
-    assert.equal(builtWith(kept, { MEH_SENTRY_APP: 'own' }), "https://kept@example.com/1, kept it's $HOME, own");
+    assert.equal(builtWith(kept, { MEH_SENTRY_DSN: '' }), `no DSN, kept it's $HOME, kept, ${dev}`);
+    assert.equal(builtWith(kept, { MEH_GITHUB_APP: 'own app' }), `https://kept@example.com/1, own app, kept, ${dev}`);
+    assert.equal(builtWith(kept, { MEH_SENTRY_APP: 'own' }), `https://kept@example.com/1, kept it's $HOME, own, ${dev}`);
+    assert.match(builtWith(kept, { MEH_RELEASE_KEYS: 'given' }), /, given, a release$/);
     execFileSync('git', ['init', '-q', folder]);
     const fromGitHub = 'its MEH_SENTRY_DSN, its MEH_GITHUB_APP, its MEH_SENTRY_APP';
-    assert.equal(builtWith({}, { SIGNED_IN: 'yes' }), fromGitHub);
-    assert.equal(builtWith({}), fromGitHub);
+    const itsKeys = (newer = '') => `, its MEH_RELEASE_KEYS${newer}, yes`;
+    assert.equal(builtWith({}, { SIGNED_IN: 'yes' }), fromGitHub + itsKeys());
+    assert.equal(builtWith({}), fromGitHub + itsKeys());
+    const replaced = fromGitHub + itsKeys(' 2');
+    assert.equal(builtWith({}, { SIGNED_IN: 'yes', NEWER: ' 2' }), replaced, 'keys that were replaced');
+    assert.equal(builtWith({}), replaced);
     assert.equal(said, '');
   } finally {
     await rm(folder, { recursive: true });
@@ -149,6 +155,7 @@ test("the app that opens gets the real folder of what it carries, since Windows 
       'scripts/version.sh': 'echo 0.1.0-dev.1',
       'scripts/mehd.sh': 'mkdir -p target/carried',
       'scripts/windows.sh': 'echo "$MEH_CARRIES, $MEH_CARRIES_VERSION"',
+      'programs/gh': 'exit 1',
       'programs/mbx': 'exit 127',
       'programs/node': 'exit 0',
       'programs/uname': 'echo Linux',

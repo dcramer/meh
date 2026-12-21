@@ -71,6 +71,7 @@ beforeEach(async () => {
     uname: UNAME,
     id: 'echo "${ID:-1000}"',
     rustup: `printf '%s\\n' ${TARGETS.join(" ")}`,
+    gh: "exit 1",
     dsymutil: "exit 0",
     strip: "exit 0",
     otool: 'printf "%s:\\n\\t/usr/lib/libSystem.B.dylib\\n" "$2"',
@@ -117,6 +118,7 @@ test("a worker gets the new one and stays a worker", async () => {
   assert.match(said, /^asked: start\nit's running$/m);
   assert.doesNotMatch(said, /setup/);
   assert.deepEqual(await readdir(join(there, ".local/bin")), ["meh", "mehd"]);
+  assert.deepEqual(await readdir(join(there, ".meh")), ["meh.json", "takes-own-builds"]);
   assert.equal(await readFile(join(there, ".local/bin/meh"), "utf8"), MEHD);
 });
 

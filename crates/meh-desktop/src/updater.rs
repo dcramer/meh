@@ -3,7 +3,7 @@ use meh_link::{
     build::Proof,
     notice::Notices,
     pairing::Bytes,
-    release::{Feed, KEYS, ReleaseError, Version},
+    release::{Feed, KEYS, ReleaseError, TAKES_ANY, Version},
 };
 use std::{
     io,
@@ -113,6 +113,9 @@ pub struct Updater {
 
 impl Updater {
     pub fn new(folder: &Folder) -> Option<Self> {
+        if TAKES_ANY {
+            return None;
+        }
         let program = std::env::current_exe().ok()?.canonicalize().ok()?;
         let updater = Self {
             place: Place::of(&program),

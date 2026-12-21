@@ -342,7 +342,6 @@ fn a_failed_update_that_was_put_off_stays_so_when_its_device_comes_back() {
     info.update.next = Some(NewVersion {
         version: "9.0.0".into(),
         rolled_back: Some("it didn't start".into()),
-        was_sent: true,
         ..NewVersion::default()
     });
     let report = |link| {

@@ -33,8 +33,6 @@ pub fn what_it_waits_for(index: &Index, update: &UpdateState, now: u64) -> Strin
             format!("A different {has} is ready to install.")
         }
         Updating::Ready { version, .. } => format!("{} is ready to install.", named(version)),
-        Updating::Out { version } => format!("{} is out.", named(version)),
-        Updating::Downloads { version } => format!("{} is downloading.", named(version)),
         Updating::Installs { version } => format!("{} is installing.", named(version)),
         Updating::Arriving { version, percent } => {
             let version = named(version);
@@ -86,10 +84,7 @@ pub fn is_restarting(index: &Index, id: DeviceId, gone_for: Duration) -> bool {
 pub struct Asked(Updating);
 
 fn does_it_itself(is: &Updating) -> bool {
-    matches!(
-        is,
-        Updating::Out { .. } | Updating::Downloads { .. } | Updating::Installs { .. }
-    )
+    matches!(is, Updating::Installs { .. })
 }
 
 fn failed_by_itself(is: &Updating) -> bool {
@@ -459,15 +454,10 @@ pub(crate) mod tests {
         bench.offer(first, None);
         let (shows, act, words) = shown(&bench, first).unwrap();
         assert_eq!((shows, act), (Shows::Waiting, None));
-        assert_eq!(words, "0.4.4 is downloading.");
+        assert_eq!(words, "0.4.4 is installing.");
         bench.at(first).online = false;
         assert_eq!(shown(&bench, first), None, "its row says it's offline");
         bench.at(first).online = true;
-
-        bench.index.state.no_updates = true;
-        let (shows, act, words) = shown(&bench, first).unwrap();
-        assert_eq!((shows, act), (Shows::Ready, Some(Act::Update)));
-        assert_eq!(words, "Update linux-01. 0.4.4 is out.");
 
         bench.offer_failed(first, 1);
         let (shows, act, words) = shown(&bench, first).unwrap();
@@ -638,6 +628,7 @@ pub(crate) mod tests {
             self.at(id).update.next = Some(NewVersion {
                 version: "0.4.4".into(),
                 problem: problem.map(str::to_owned),
+                again_ms: problem.map(|_| NOW),
                 ..NewVersion::default()
             });
         }
@@ -722,7 +713,7 @@ pub(crate) mod tests {
             version: "0.5.0-dev.120".into(),
             ..NewVersion::default()
         });
-        assert_eq!(bench.waits(first), "Build 120 is downloading.");
+        assert_eq!(bench.waits(first), "Build 120 is installing.");
     }
 
     #[test]
@@ -734,10 +725,10 @@ pub(crate) mod tests {
         assert_eq!(Some(bench.waits(first)), says.is.failure());
         assert_eq!((says.can, says.has_failed()), (Some(Act::TryAgain), true));
 
-        bench.offer(first, Some("Update failed: couldn't reach meh.tools"));
+        bench.offer(first, Some("Update failed: the disk is full"));
         assert_eq!(
             bench.waits(first),
-            "0.4.4 is out. Update failed: couldn't reach meh.tools"
+            "0.4.4 is out. Update failed: the disk is full. It'll try again within a day."
         );
     }
 
@@ -749,7 +740,8 @@ pub(crate) mod tests {
         let sent = serde_json::json!({"version": "0.4.4", "problem": sentence});
         bench.at(first).update.next = serde_json::from_value(sent).unwrap();
         let says = bench.says(first);
-        assert_eq!(bench.waits(first), format!("0.4.4 is out. {sentence}"));
+        let words = format!("0.4.4 didn't work. {sentence}. It'll try again within a day.");
+        assert_eq!(bench.waits(first), words);
         assert_eq!((says.can, says.has_failed()), (Some(Act::TryAgain), true));
     }
 }

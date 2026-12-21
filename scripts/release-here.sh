@@ -17,6 +17,7 @@ case "$step-$#" in mac-2 | apps-2 | draft-3 | notice-2) ;; *) usage ;; esac
 
 MEH_RELEASE_KEYS=${MEH_RELEASE_KEYS:-$(gh variable get MEH_RELEASE_KEYS)}
 export MEH_RELEASE_KEYS
+unset MEH_DEV_BUILD
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -34,6 +35,9 @@ if [ "$step" = notice ]; then
   offered=$(sed -n 's/^version //p' "$work/notice")
   [ "$(gh release view "v$offered" --json isDraft --jq .isDraft)" = false ] ||
     fail "$offered isn't published, so nobody could get it"
+  next=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+  [ "$next" != "$offered" ] ||
+    fail "Cargo.toml still says $offered. Put the next version in it and push that first, or what's built from now on counts as older than this release"
   mkdir -p web/site/public/releases
   cp "$work/notice" web/site/public/releases/notice
   echo "web/site/public/releases/notice offers $offered. Commit it and push main, and meh.tools says so"

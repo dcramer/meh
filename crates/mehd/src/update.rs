@@ -7,14 +7,14 @@ use crate::{
     arriving::{self, Arriving, SentFile},
     desk::Desk,
     home::Home,
-    now_ms, ports,
+    ports,
     spare::why_not_written,
 };
 use meh_link::{
     api::NewVersion,
     build::{Build, Running, Unfit, sum_of},
     notice::{Notice, Notices},
-    release::{Feed, FetchError, KEYS, LOOK, ReleaseError, Version},
+    release::{Coming, Feed, FetchError, KEYS, LOOK, ReleaseError, TAKES_ANY, Version},
 };
 use starting::starts;
 use std::{
@@ -27,16 +27,12 @@ use std::{
 use tokio::sync::watch;
 use trial::{Failed, LastFailure, Trial};
 
-const QUIET: Duration = Duration::from_secs(5);
-
 const GOES_BACK: &str = "MEH_GOES_BACK";
 
 pub const CANT_REPLACE: &str = "this meh can't replace its own file, so update it there";
 
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
-    #[error(transparent)]
-    Release(#[from] ReleaseError),
     #[error("the new version can't be used: {0}")]
     Broken(Broken),
     #[error(transparent)]
@@ -44,13 +40,8 @@ pub enum UpdateError {
 }
 
 impl UpdateError {
-    fn is_this_devices(&self) -> Option<String> {
-        match self {
-            Self::Io(error) | Self::Release(ReleaseError::Fetch(FetchError::Io(error))) => {
-                Some(why_not_written(error))
-            }
-            _ => None,
-        }
+    pub fn may_pass(&self) -> bool {
+        matches!(self, Self::Io(_) | Self::Broken(Broken::Silent))
     }
 }
 
@@ -61,6 +52,10 @@ impl From<Broken> for UpdateError {
             broken => Self::Broken(broken),
         }
     }
+}
+
+fn takes_own(home: &Path) -> PathBuf {
+    home.join("takes-own-builds")
 }
 
 pub fn file_name() -> String {
@@ -80,15 +75,13 @@ pub fn file_name() -> String {
 #[derive(Clone, Debug, PartialEq)]
 struct Wanted {
     version: Version,
-    sent: Option<Arc<SentFile>>,
+    is_signed: bool,
+    sent: Arc<SentFile>,
 }
 
 impl Wanted {
-    fn from_us(version: Version) -> Self {
-        Self {
-            version,
-            sent: None,
-        }
+    fn is_withdrawn(&self, offered: Option<Version>) -> bool {
+        self.is_signed && offered.is_some_and(|offered| offered < self.version)
     }
 }
 
@@ -103,6 +96,7 @@ pub struct Updates {
     notices: Option<Notices>,
     feed: Feed,
     keys: Option<&'static str>,
+    takes_any: watch::Sender<bool>,
     running: watch::Sender<Option<Running>>,
     arriving: Arc<Mutex<Option<Arriving>>>,
 }
@@ -119,6 +113,7 @@ impl Default for Updates {
             notices: None,
             feed: Feed::default(),
             keys: KEYS,
+            takes_any: watch::Sender::new(TAKES_ANY),
             running: watch::Sender::new(None),
             arriving: Arc::default(),
         }
@@ -129,6 +124,7 @@ impl Updates {
     pub fn new(home: &Home) -> Self {
         let updates = Self {
             notices: Notices::new(&home.0),
+            takes_any: watch::Sender::new(TAKES_ANY || takes_own(&home.0).exists()),
             ..Self::default()
         };
         if let Some(kept) = updates.notices.as_ref().and_then(Notices::kept) {
@@ -141,9 +137,51 @@ impl Updates {
     pub fn checked_with(keys: &'static str, home: &Home) -> Self {
         Self {
             keys: Some(keys),
+            takes_any: watch::Sender::new(takes_own(&home.0).exists()),
             notices: Some(Notices::checked_with(keys, &home.0)),
             ..Self::default()
         }
+    }
+
+    pub fn reading(self, feed: Feed) -> Self {
+        Self { feed, ..self }
+    }
+
+    pub fn takes_own_builds(&self, home: &Home) -> io::Result<()> {
+        std::fs::write(takes_own(&home.0), "")?;
+        self.takes_any.send_replace(true);
+        self.running.send_if_modified(|running| {
+            running.as_mut().is_some_and(|running| {
+                running.takes_any = true;
+                true
+            })
+        });
+        Ok(())
+    }
+
+    pub fn running(&self) -> Option<Running> {
+        self.running.borrow().clone()
+    }
+
+    pub fn offered(&self) -> Option<Version> {
+        self.keys?;
+        self.notice.borrow().as_ref().map(|notice| notice.version)
+    }
+
+    pub async fn builds(&self) -> Result<Vec<Build>, ReleaseError> {
+        let notice = self.notice.borrow().clone();
+        match (notice, self.keys) {
+            (Some(notice), Some(keys)) => self.feed.builds(&notice, keys).await,
+            _ => Ok(vec![]),
+        }
+    }
+
+    pub async fn open(&self, build: &Build) -> Result<Coming, FetchError> {
+        let version = build.version().ok_or_else(|| FetchError::Download {
+            url: build.file.clone(),
+            error: "it doesn't say which version it is".to_owned(),
+        })?;
+        self.feed.open(version, &build.file).await
     }
 
     pub fn look_at_itself(&self) -> Option<Running> {
@@ -154,7 +192,7 @@ impl Updates {
         let running = Running {
             file: file_name(),
             sum: sum_of(&own).ok()?,
-            takes_any: self.keys.is_none(),
+            takes_any: *self.takes_any.borrow(),
             unpacks: true,
         };
         self.running.send_replace(Some(running.clone()));
@@ -177,13 +215,10 @@ impl Updates {
         let (Some(_), Some(notices)) = (self.keys, &self.notices) else {
             return Ok(());
         };
-        let proof = build.proof.as_ref().ok_or(Unfit::Unsigned)?;
-        let notice = notices.take(&proof.notice)?;
-        let offered = notice.version;
-        let is_withdrawn = self.version().is_some_and(|wanted| wanted != offered);
-        self.heed(notice);
-        if is_withdrawn && *self.decides.borrow() {
-            self.offer(offered);
+        match &build.proof {
+            Some(proof) => self.heed(notices.take(&proof.notice)?),
+            None if *self.takes_any.borrow() => {}
+            None => return Err(Unfit::Unsigned),
         }
         Ok(())
     }
@@ -192,6 +227,9 @@ impl Updates {
         let Some(keys) = self.keys else {
             return Ok(());
         };
+        if build.proof.is_none() && *self.takes_any.borrow() {
+            return Ok(());
+        }
         let notice = self.notice.borrow();
         let offered = notice.as_ref().ok_or(Unfit::Unsigned)?.version;
         build.is_released(offered, keys)
@@ -226,18 +264,17 @@ impl Updates {
             .ok_or("it doesn't say which version it is")?;
         let started = starts(file.path(), version).await;
         started.map_err(|broken| UpdateError::from(broken).to_string())?;
-        if self.is_withdrawn(version) {
+        let wanted = Wanted {
+            version,
+            is_signed: build.proof.is_some(),
+            sent: Arc::new(file),
+        };
+        if wanted.is_withdrawn(self.offered()) {
             return Err(format!("{} was withdrawn", version.name()));
         }
         tracing::info!("{version} was sent here");
-        let sent = Some(Arc::new(file));
-        self.wanted.send_replace(Some(Wanted { version, sent }));
+        self.wanted.send_replace(Some(wanted));
         Ok(true)
-    }
-
-    fn is_withdrawn(&self, version: Version) -> bool {
-        let notice = self.notice.borrow();
-        self.keys.is_some() && notice.as_ref().is_some_and(|it| it.version < version)
     }
 
     fn heed(&self, notice: Notice) {
@@ -255,9 +292,10 @@ impl Updates {
             return;
         }
         self.wanted.send_if_modified(|wanted| {
-            let gone =
-                |wanted: &mut Wanted| wanted.sent.is_some() && self.is_withdrawn(wanted.version);
-            wanted.take_if(gone).is_some()
+            let offered = self.offered();
+            wanted
+                .take_if(|wanted| wanted.is_withdrawn(offered))
+                .is_some()
         });
     }
 
@@ -272,42 +310,16 @@ impl Updates {
         Ok(())
     }
 
-    fn offer(&self, version: Version) {
-        let offered = Some(version).filter(|version| *version > Version::own());
-        self.wanted.send_if_modified(|wanted| {
-            let is_new = wanted.as_ref().map(|wanted| wanted.version) != offered;
-            if is_new {
-                *wanted = offered.map(Wanted::from_us);
-            }
-            is_new
-        });
-    }
-
     async fn look_for_notice(&self) -> Result<(), ReleaseError> {
         if let Some(notices) = &self.notices {
-            let notice = notices.look().await?;
-            self.offer(notice.version);
-            self.heed(notice);
+            self.heed(notices.look().await?);
         }
         Ok(())
     }
 
+    #[cfg(test)]
     fn version(&self) -> Option<Version> {
         self.wanted.borrow().as_ref().map(|wanted| wanted.version)
-    }
-
-    pub fn want(&self, version: Version) {
-        if self.keys.is_none() {
-            return;
-        }
-        self.wanted.send_if_modified(|wanted| {
-            let now = wanted.as_ref().map(|wanted| wanted.version);
-            let newer = version > now.unwrap_or(Version::own());
-            if newer {
-                *wanted = Some(Wanted::from_us(version));
-            }
-            newer
-        });
     }
 
     pub fn now(&self) -> Result<(), String> {
@@ -338,7 +350,7 @@ impl Updates {
             let looked = self.look_for_notice().await;
             looked.map_err(|error| format!("Couldn't look for updates: {error}"))?;
         }
-        Ok(self.version())
+        Ok(self.offered().filter(|offered| *offered > Version::own()))
     }
 
     pub async fn look(self) {
@@ -357,75 +369,58 @@ impl Updates {
     pub async fn ready(&self, home: &Home, desk: &Desk, own: &Path) -> Version {
         self.proven().await;
         let mut wanted = self.wanted.subscribe();
+        let mut notice = self.notice.subscribe();
         let mut last = LastFailure::of(home);
         loop {
-            let Some(Wanted { version, sent }) = wanted.borrow_and_update().clone() else {
+            notice.borrow_and_update();
+            let Some(Wanted { version, sent, .. }) = wanted.borrow_and_update().clone() else {
                 self.now.send_replace(false);
-                let failed = last.sent_one_that_went_back().cloned().map(Failed::told);
+                let failed = last.one_that_went_back(self.offered());
+                let failed = failed.cloned().map(Failed::told);
                 desk.set_info(|info| info.update.next = failed);
-                if wanted.changed().await.is_err() {
+                let ended = tokio::select! {
+                    changed = wanted.changed() => changed,
+                    changed = notice.changed() => changed,
+                };
+                if ended.is_err() {
                     return std::future::pending().await;
                 }
                 continue;
             };
             let say = |how: NewVersion| {
-                let version = version.to_string();
                 let update = NewVersion {
-                    version,
-                    was_sent: sent.is_some(),
-                    sum: sent.as_ref().map_or("", |sent| sent.sum()).to_owned(),
+                    version: version.to_string(),
+                    sum: sent.sum().to_owned(),
                     ..how
                 };
                 desk.set_info(|info| info.update.next = Some(update));
             };
-            let sum = sent.as_ref().map(|sent| sent.sum());
-            if !*self.now.borrow() {
-                if let Some(failed) = last.keeps_back(version, sum) {
-                    say(failed.clone().told());
-                    self.asked_within(LOOK / 6, &mut wanted).await;
-                    continue;
-                }
-                if sent.is_none() && desk.state().no_updates {
-                    say(NewVersion::default());
-                    self.asked_within(QUIET, &mut wanted).await;
-                    continue;
-                }
+            if !*self.now.borrow()
+                && let Some(failed) = last.keeps_back(sent.sum())
+            {
+                say(failed.clone().told());
+                self.asked_within(LOOK / 6, &mut wanted).await;
+                continue;
             }
             say(NewVersion::default());
-            let program = match &sent {
-                Some(sent) => Ok(sent.path().to_owned()),
-                None => self.get(version, home).await,
-            };
-            let error = match program {
-                Ok(program) => {
-                    if wanted.has_changed().unwrap_or(false) {
-                        continue;
-                    }
-                    if sent.is_none() && !*self.now.borrow() && desk.state().no_updates {
-                        continue;
-                    }
-                    tracing::info!("{version} is ready, installing");
-                    match put_in_place(home, own, &program, version, sum).await {
-                        Ok(()) => {
-                            desk.set_info(|info| info.update.is_restarting = true);
-                            return version;
-                        }
-                        Err(error) => UpdateError::Io(error),
-                    }
+            if wanted.has_changed().unwrap_or(false) {
+                continue;
+            }
+            tracing::info!("{version} is ready, installing");
+            let error = match put_in_place(home, own, sent.path(), version, sent.sum()).await {
+                Ok(()) => {
+                    desk.set_info(|info| info.update.is_restarting = true);
+                    return version;
                 }
                 Err(error) => error,
             };
             meh_telemetry::report!(error, %version, "couldn't update");
             self.now.send_replace(false);
-            if sent.is_none() {
-                let _ = std::fs::remove_file(trial::downloaded(home, version));
-            }
-            if let Some(why) = error.is_this_devices() {
-                last.note(Failed::to_install(version, sum, why));
-                continue;
-            }
-            say(not_installed(&error));
-            self.asked_within(LOOK, &mut wanted).await;
+            last.note(Failed::to_install(
+                version,
+                sent.sum(),
+                why_not_written(&error),
+            ));
         }
     }
 
@@ -436,15 +431,6 @@ impl Updates {
             _ = wanted.changed() => {}
             () = tokio::time::sleep(time) => {}
         }
-    }
-
-    async fn get(&self, version: Version, home: &Home) -> Result<PathBuf, UpdateError> {
-        let keys = self.keys.ok_or(ReleaseError::Signature)?;
-        let program = trial::downloaded(home, version);
-        tokio::fs::create_dir_all(home.0.join("updates")).await?;
-        self.feed.get(version, &file_name(), keys, &program).await?;
-        starts(&program, version).await?;
-        Ok(program)
     }
 
     pub async fn prove(&self, trial: Option<&Trial>, home: &Home) -> String {
@@ -463,25 +449,17 @@ impl Updates {
     }
 }
 
-fn not_installed(error: &UpdateError) -> NewVersion {
-    NewVersion {
-        problem: Some(format!("Update failed: {error}")),
-        failed_ms: Some(now_ms()),
-        ..NewVersion::default()
-    }
-}
-
 async fn put_in_place(
     home: &Home,
     own: &Path,
     program: &Path,
     version: Version,
-    sent: Option<&str>,
+    sum: &str,
 ) -> io::Result<()> {
     let (home, own, program) = (home.clone(), own.to_owned(), program.to_owned());
-    let sent = sent.map(str::to_owned);
+    let sum = sum.to_owned();
     let placed = meh_telemetry::blocking(move || {
-        trial::put_in_place(&home, &own, &program, version, sent.as_deref()).map_err(|error| {
+        trial::put_in_place(&home, &own, &program, version, &sum).map_err(|error| {
             let what = format!("the old one couldn't be replaced: {error}");
             io::Error::new(error.kind(), what)
         })?;
@@ -555,39 +533,69 @@ mod tests {
         }
     }
 
-    #[test]
-    fn it_never_wants_an_older_version() {
+    #[tokio::test]
+    async fn only_a_newer_version_thats_on_offer_is_new() {
         let updates = released();
-        updates.want(version("0.0.1"));
-        updates.want(Version::own());
-        assert_eq!(updates.version(), None);
+        assert_eq!(updates.look_now().await, Ok(None));
+        for (at, version, is_new) in [(1, "99.0.0", true), (2, "0.0.1", false)] {
+            updates.heed(Notice {
+                at,
+                version: version.parse().unwrap(),
+                newest_agents: Default::default(),
+                newest_commands: Default::default(),
+                reports: Default::default(),
+                text: String::new(),
+            });
+            let new = updates.look_now().await.unwrap();
+            assert_eq!(
+                new.map(|it| it.to_string()).as_deref(),
+                is_new.then_some(version)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn what_was_sent_starts_once_this_one_is_proven() {
+        let (home, updates) = (new_home(), Updates::default());
         assert!(updates.now().is_err(), "there's nothing to update to");
-        updates.want(version("99.1.0"));
-        updates.want(version("99.0.0"));
-        assert_eq!(updates.version(), Some(version("99.1.0")));
+        gets(&updates, &home, "99.0.0-dev.7").await;
         assert!(updates.now().is_err(), "this one isn't proven yet");
         updates.proven.send_replace(true);
         assert_eq!(updates.now(), Ok(()));
     }
 
-    #[test]
-    fn a_withdrawn_version_isnt_wanted_any_more() {
-        let updates = Updates::default();
-        let wanted = || updates.version();
-        updates.offer(version("99.1.0"));
-        assert_eq!(wanted(), Some(version("99.1.0")));
-        updates.offer(version("99.0.0"));
-        assert_eq!(wanted(), Some(version("99.0.0")));
-        updates.offer(Version::own());
-        assert_eq!(wanted(), None);
+    #[tokio::test]
+    async fn a_release_takes_its_own_builds_once_someone_said_so_there() {
+        let home = new_home();
+        let updates = Updates::checked_with("", &home);
+        updates.running.send_replace(Some(running(false)));
+        let program = home.0.join("new");
+        std::fs::write(&program, "#!/bin/sh\necho mehd 99.0.0-dev.7\n").unwrap();
+        let build = sent(&program, "99.0.0-dev.7");
+        assert!(updates.take_build(&home, build.clone()).is_err());
+        updates.takes_own_builds(&home).unwrap();
+        assert!(updates.running().unwrap().takes_any);
+        assert_eq!(updates.take_build(&home, build), Ok(()));
+        let after_a_restart = Updates::checked_with("", &home);
+        assert!(*after_a_restart.takes_any.borrow());
     }
 
-    #[tokio::test]
-    async fn only_a_gateway_looks_for_what_is_new() {
-        let updates = released();
-        assert_eq!(updates.look_now().await, Ok(None));
-        updates.want(version("99.0.0"));
-        assert_eq!(updates.look_now().await, Ok(Some(version("99.0.0"))));
+    fn running(takes_any: bool) -> Running {
+        Running {
+            file: file_name(),
+            sum: "own".into(),
+            takes_any,
+            unpacks: true,
+        }
+    }
+
+    async fn gets(updates: &Updates, home: &Home, version: &str) {
+        updates.running.send_replace(Some(running(true)));
+        let program = home.0.join("new");
+        std::fs::write(&program, format!("#!/bin/sh\necho mehd {version}\n")).unwrap();
+        let bytes = std::fs::read(&program).unwrap();
+        updates.take_build(home, sent(&program, version)).unwrap();
+        assert_eq!(updates.take_part(0, &bytes).await, Ok(true));
     }
 
     fn sent(program: &Path, version: &str) -> Build {
@@ -614,14 +622,7 @@ mod tests {
         assert!(updates.take_build(&home, build.clone()).is_err());
         assert!(updates.take_part(0, &bytes).await.is_err());
 
-        updates.running.send_replace(Some(Running {
-            file: file_name(),
-            sum: "own".into(),
-            takes_any: true,
-            unpacks: true,
-        }));
-        updates.want(version("99.0.0"));
-        assert_eq!(updates.version(), None, "it has no keys to check one with");
+        updates.running.send_replace(Some(running(true)));
         updates.take_build(&home, build.clone()).unwrap();
         assert_eq!(updates.take_part(0, &bytes[..9]).await, Ok(false));
         assert_eq!(updates.version(), None);
@@ -639,7 +640,7 @@ mod tests {
             "the new version can't be used: it's build 7, not build 8"
         );
         let wanted = updates.wanted.borrow().clone().unwrap();
-        let waiting = std::fs::read(wanted.sent.unwrap().path()).unwrap();
+        let waiting = std::fs::read(wanted.sent.path()).unwrap();
         assert_eq!(waiting, bytes, "the good one is still there");
         assert_eq!(updates.version(), Some(version("99.0.0-dev.7")));
     }
@@ -647,12 +648,7 @@ mod tests {
     #[tokio::test]
     async fn one_build_never_ends_up_in_anothers_file() {
         let (home, updates) = (new_home(), Updates::default());
-        updates.running.send_replace(Some(Running {
-            file: file_name(),
-            sum: "own".into(),
-            takes_any: true,
-            unpacks: true,
-        }));
+        updates.running.send_replace(Some(running(true)));
         let began = home.0.join("began");
         let waits = format!(
             ": > '{began}'; while [ -e '{began}' ]; do sleep 0.01; done",
@@ -674,7 +670,7 @@ mod tests {
         });
         assert_eq!((finished, begun), (Ok(true), Ok(false)));
         let wanted = updates.wanted.borrow().clone().unwrap();
-        let path = wanted.sent.as_ref().unwrap().path().to_owned();
+        let path = wanted.sent.path().to_owned();
         assert_eq!(std::fs::read(&path).unwrap(), slow.1);
 
         assert!(updates.take_part(5, &slow.1[5..]).await.is_err());
@@ -692,12 +688,7 @@ mod tests {
     #[test]
     fn a_release_takes_nothing_without_proof() {
         let (home, updates) = (new_home(), released());
-        updates.running.send_replace(Some(Running {
-            file: file_name(),
-            sum: "own".into(),
-            takes_any: false,
-            unpacks: true,
-        }));
+        updates.running.send_replace(Some(running(false)));
         let program = home.0.join("new");
         std::fs::write(&program, "new").unwrap();
         let said = updates.take_build(&home, sent(&program, "99.0.0"));
@@ -729,17 +720,15 @@ mod tests {
         let (home, ours, other) = (new_home(), Signer::new(), Signer::new());
         let keys: &str = STANDARD.encode(ours.0.public_key().as_ref()).leak();
         let updates = Updates::checked_with(keys, &home);
-        updates.running.send_replace(Some(Running {
-            file: file_name(),
-            sum: "own".into(),
-            takes_any: false,
-            unpacks: true,
-        }));
+        updates.running.send_replace(Some(running(false)));
         let program = home.0.join("new");
         std::fs::write(&program, "#!/bin/sh\necho mehd 99.0.0\n").unwrap();
         let bytes = std::fs::read(&program).unwrap();
         let build = sent(&program, "99.0.0");
-        let release = format!("mehd 99.0.0\n{}  {}\n", build.sum, build.file);
+        let release = format!(
+            "mehd 99.0.0\n{}  {}  {}\n",
+            build.sum, build.file, build.size
+        );
         let proven = |signer: &Signer, notice: String| Build {
             proof: Some(Proof {
                 release: release.clone(),
@@ -749,7 +738,6 @@ mod tests {
             ..build.clone()
         };
 
-        updates.decides.send_replace(true);
         let forged = proven(&other, ours.notice(1, "99.0.0"));
         assert!(updates.take_build(&home, forged).is_err());
         let unheard = proven(&ours, other.notice(1, "99.0.0"));
@@ -757,11 +745,28 @@ mod tests {
         let good = proven(&ours, ours.notice(1, "99.0.0"));
         updates.take_build(&home, good.clone()).unwrap();
         assert_eq!(updates.take_part(0, &bytes).await, Ok(true));
-        assert!(updates.wanted.borrow().as_ref().unwrap().sent.is_some());
+        assert_eq!(updates.version(), Some(version("99.0.0")));
+
+        let mine = Build {
+            proof: None,
+            ..build.clone()
+        };
+        updates.takes_any.send_replace(true);
+        updates.running.send_replace(Some(running(true)));
+        updates.take_notice(&ours.notice(1, "98.0.0")).unwrap();
+        updates.take_build(&home, mine).unwrap();
+        assert_eq!(
+            updates.take_part(0, &bytes).await,
+            Ok(true),
+            "it's no release"
+        );
+        updates.takes_any.send_replace(false);
+        updates.running.send_replace(Some(running(false)));
+        updates.wanted.send_replace(None);
 
         let withdrawn = proven(&ours, ours.notice(2, "98.0.0"));
         assert!(updates.take_build(&home, withdrawn).is_err());
-        assert_eq!(updates.version(), Some(version("98.0.0")));
+        assert_eq!(updates.version(), None);
         let replayed = updates.take_build(&home, good).unwrap_err();
         assert!(replayed.contains("98.0.0 is on offer"), "{replayed}");
 
@@ -820,32 +825,12 @@ mod tests {
         assert!(by_one_that_leaves_the_sentence_out.rolled_back.is_some());
     }
 
-    #[test]
-    fn a_full_disk_is_the_devices_trouble_and_a_bad_version_isnt() {
-        let full = || io::Error::from(io::ErrorKind::StorageFull);
-        let while_downloading = ReleaseError::Fetch(FetchError::Io(full()));
-        for error in [UpdateError::Io(full()), while_downloading.into()] {
-            let why = error.is_this_devices();
-            assert_eq!(why.as_deref(), Some("the disk is full"));
-        }
-        let broken = UpdateError::Broken(Broken::Silent);
-        assert_eq!(broken.is_this_devices(), None);
-    }
-
-    #[test]
-    fn an_update_that_couldnt_be_installed_says_when() {
-        let before = now_ms();
-        let told = not_installed(&UpdateError::Broken(Broken::Silent));
-        assert!(told.failed_ms.is_some_and(|at| at >= before));
-        assert_eq!(told.rolled_back, None);
-    }
-
     #[tokio::test(start_paused = true)]
     async fn a_new_version_has_to_reach_its_gateway_and_keep_running() {
         let home = meh_testing::Folder::new().holds(Home);
         let own = home.0.join("mehd");
         std::fs::write(&own, "old").unwrap();
-        trial::begin(&home, &own, Version::own(), None).unwrap();
+        trial::begin(&home, &own, Version::own(), "its sum").unwrap();
         let trial = Trial::resume(&home);
         let updates = Updates::default();
         let began = Instant::now();

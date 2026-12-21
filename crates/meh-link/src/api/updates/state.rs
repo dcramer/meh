@@ -43,12 +43,6 @@ pub enum Updating {
         version: String,
         is_same_number: bool,
     },
-    Out {
-        version: String,
-    },
-    Downloads {
-        version: String,
-    },
     Installs {
         version: String,
     },
@@ -99,8 +93,6 @@ impl Updating {
     pub fn version(&self) -> Option<&str> {
         match self {
             Self::Ready { version, .. }
-            | Self::Out { version }
-            | Self::Downloads { version }
             | Self::Installs { version }
             | Self::Arriving { version, .. }
             | Self::Waits { version, .. }
@@ -108,6 +100,13 @@ impl Updating {
             | Self::Restarting { version }
             | Self::Failed { version, .. } => Some(version),
             Self::Proving | Self::Unknown => None,
+        }
+    }
+
+    pub fn needs_a_look(&self) -> bool {
+        match self {
+            Self::Failed { how, again, .. } => *how == Failing::RolledBack || again.is_none(),
+            _ => false,
         }
     }
 
@@ -185,21 +184,16 @@ impl Updating {
     pub fn by_itself(new: &NewVersion, is_automatic: bool) -> Self {
         let version = new.version.clone();
         let Some(why) = new.rolled_back.clone().or_else(|| new.problem.clone()) else {
-            return match (new.was_sent, is_automatic) {
-                (true, _) => Self::Installs { version },
-                (false, true) => Self::Downloads { version },
-                (false, false) => Self::Out { version },
-            };
+            return Self::Installs { version };
         };
-        let how = match (&new.rolled_back, new.is_given_up()) {
+        let how = match (&new.rolled_back, new.went_back()) {
             (Some(_), _) => Failing::RolledBack,
             (None, true) => Failing::DidntWork,
             (None, false) => Failing::NotInstalled,
         };
-        let downloads_again = is_automatic && !new.was_sent;
         let tries_again = match how {
-            Failing::RolledBack => downloads_again,
-            _ => new.again_ms.is_some() && !new.is_given_up() && (downloads_again || new.was_sent),
+            Failing::NotInstalled => true,
+            _ => is_automatic && !new.is_given_up(),
         };
         Self::Failed {
             version,
@@ -212,7 +206,7 @@ impl Updating {
 
     fn can(&self, new: Option<&NewVersion>) -> Option<Act> {
         match self {
-            Self::Ready { .. } | Self::Out { .. } => Some(Act::Update),
+            Self::Ready { .. } => Some(Act::Update),
             Self::Waits { again_ms, .. } => again_ms.map(|_| Act::TryAgain),
             Self::Failed {
                 how: Failing::NotSent,
@@ -263,10 +257,10 @@ impl UpdateState {
     }
 
     pub fn goes_by_itself(&self) -> bool {
-        use Updating::{Arriving, Downloads, Installs, Sending, Waits};
+        use Updating::{Arriving, Installs, Sending, Waits};
         let goes = matches!(
             self.is,
-            Arriving { .. } | Downloads { .. } | Installs { .. } | Sending { .. } | Waits { .. }
+            Arriving { .. } | Installs { .. } | Sending { .. } | Waits { .. }
         );
         goes && !self.when_its_back
     }

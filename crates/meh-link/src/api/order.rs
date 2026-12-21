@@ -44,7 +44,6 @@ requests! {
     #[serde(tag = "what", rename_all = "snake_case")]
     pub enum What {
         State { state: Box<shared::State> } => ();
-        Release { release: String } => ();
         Notice { notice: String } => ();
         NewestAgents { newest: BTreeMap<String, String> } => ();
         Lend { lent: Lent } => ();

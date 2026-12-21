@@ -251,11 +251,7 @@ fn why_it_failed_now(is: &Updating, known: &mut Option<u64>) -> Option<String> {
             why,
             ..
         } => return Some(why.clone()),
-        Updating::Failed { .. }
-        | Updating::Out { .. }
-        | Updating::Downloads { .. }
-        | Updating::Installs { .. }
-        | Updating::Unknown => {}
+        Updating::Failed { .. } | Updating::Installs { .. } | Updating::Unknown => {}
         _ => return None,
     }
     let failed = failed_at(is);
@@ -320,7 +316,7 @@ mod tests {
         let why = why_it_failed_now(&by_itself(Some(2)), &mut known);
         assert_eq!(why.as_deref(), Some("no network"));
 
-        let trying = Updating::Downloads { version: version() };
+        let trying = Updating::Installs { version: version() };
         let from_an_older_mehd = by_itself(None);
         let mut known = failed_at(&from_an_older_mehd);
         let steps = [&from_an_older_mehd, &trying, &from_an_older_mehd];

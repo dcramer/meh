@@ -1207,8 +1207,9 @@ mod tests {
         let again = format!("{why} It'll try again within a day.");
         assert_eq!(says(&new, true), Some(again));
         assert_eq!(says(&new, false).as_deref(), Some(why));
-        new.was_sent = true;
-        assert_eq!(says(&new, true).as_deref(), Some(why));
+        new.version = "0.4.4-dev.9".into();
+        let why = "build 9 stopped 3 times, so meh rolled it back.";
+        assert_eq!(says(&new, true).as_deref(), Some(why), "its app has it");
     }
 
     #[test]
@@ -1222,7 +1223,6 @@ mod tests {
         };
         let new = |sum: &str| NewVersion {
             version: "0.4.4".into(),
-            was_sent: !sum.is_empty(),
             sum: sum.into(),
             ..NewVersion::default()
         };
@@ -1237,15 +1237,6 @@ mod tests {
             failed_ms,
             ..new
         };
-        let offline = failed(Some(1), new(""));
-        assert!(!offline.brings(&build("0.4.4", "a")), "an app's works too");
-        assert!(!offline.went_back());
-        let by_an_older_mehd = failed(None, new(""));
-        assert!(
-            by_an_older_mehd.brings(&build("0.4.4", "a")),
-            "or it went back"
-        );
-
         let crashed = |new: NewVersion| NewVersion {
             rolled_back: Some("crashed".into()),
             ..new
@@ -1319,8 +1310,8 @@ mod tests {
         };
         let its = older.update_of(sent).unwrap();
         assert_eq!((its.is, its.can), (ready, Some(Act::Update)));
-        let downloads = Updating::Downloads { version: version() };
-        assert_eq!(older.update_of(own).unwrap().is, downloads);
+        let installs = Updating::Installs { version: version() };
+        assert_eq!(older.update_of(own).unwrap().is, installs);
         assert_eq!(older.update_of(current), None);
 
         let its = UpdateState {

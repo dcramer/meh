@@ -117,6 +117,9 @@ test('the notice offers only what is published, and asks for the passphrase of i
   await refuses(['notice', key], /0\.3\.0 isn't published/);
   await assert.rejects(readFile(signed), { code: 'ENOENT' });
   await writeFile(join(repo, 'scripts/notice.txt'), 'version latest\nagent codex 0.200.3\n');
+  await writeFile(join(repo, 'Cargo.toml'), '[workspace.package]\nversion = "0.2.0"\n');
+  await refuses(['notice', key], /still says 0\.2\.0/);
+  await writeFile(join(repo, 'Cargo.toml'), '[workspace.package]\nversion = "0.2.1"\n');
   const { status, stdout, stderr } = await releaseTyping('only you know\n', 'notice', locked);
   assert.equal(status, 0, stderr);
   assert.match(stdout, /offers 0\.2\.0/);

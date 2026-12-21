@@ -26,7 +26,6 @@ const PARTIAL: &str = "partial";
 const TO_FORGET: &str = "forget-the-gateway";
 const GOES_BACK: &str = "-goes-back";
 const TRIAL: &str = "trial.json";
-const DOWNLOADED: &str = "mehd-";
 const REST: Duration = Duration::from_secs(24 * 60 * 60);
 const BACKUP: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
@@ -36,8 +35,6 @@ pub struct Trial {
     to: String,
     starts: u32,
     agents: BTreeSet<String>,
-    #[serde(default)]
-    was_sent: bool,
     #[serde(default)]
     sum: String,
     #[serde(default)]
@@ -53,22 +50,19 @@ pub struct Failed {
     pub did: Option<String>,
     pub at_ms: u64,
     #[serde(default)]
-    was_sent: bool,
-    #[serde(default)]
     pub sum: String,
     #[serde(default)]
     never_ran: bool,
 }
 
 impl Failed {
-    pub fn to_install(version: Version, sent: Option<&str>, why: String) -> Self {
+    pub fn to_install(version: Version, sum: &str, why: String) -> Self {
         Self {
             version: version.to_string(),
             why,
             did: None,
             at_ms: now_ms(),
-            was_sent: sent.is_some(),
-            sum: sent.unwrap_or_default().to_owned(),
+            sum: sum.to_owned(),
             never_ran: true,
         }
     }
@@ -89,7 +83,6 @@ impl Failed {
                 false => format!("It went back, because {}", self.why),
             }),
             version: self.version,
-            was_sent: self.was_sent,
             sum: self.sum,
             rolled_back: self.did,
             failed_ms: Some(self.at_ms),
@@ -120,26 +113,23 @@ impl LastFailure {
         self.failed.as_ref().filter(|failed| failed.is_recent())
     }
 
-    pub fn keeps_back(&self, version: Version, sent: Option<&str>) -> Option<&Failed> {
-        self.recent().filter(|failed| match sent {
-            Some(sum) => failed.sum == sum,
-            None => failed.version == version.to_string(),
-        })
+    pub fn keeps_back(&self, sum: &str) -> Option<&Failed> {
+        self.recent()
+            .filter(|failed| failed.never_ran && failed.sum == sum)
     }
 
-    pub fn sent_one_that_went_back(&self) -> Option<&Failed> {
-        let is_past = |version: &str| version.parse().is_ok_and(|it: Version| it < Version::own());
+    pub fn one_that_went_back(&self, offered: Option<Version>) -> Option<&Failed> {
+        let is_over = |version: Version| {
+            let is_withdrawn = version.is_release() && offered.is_some_and(|it| it < version);
+            version < Version::own() || is_withdrawn
+        };
         self.recent()
-            .filter(|failed| failed.was_sent && !failed.never_ran && !is_past(&failed.version))
+            .filter(|failed| !failed.never_ran && !failed.version.parse().is_ok_and(is_over))
     }
 }
 
 fn folder(home: &Home) -> PathBuf {
     home.0.join("updates")
-}
-
-pub fn downloaded(home: &Home, version: Version) -> PathBuf {
-    folder(home).join(format!("{DOWNLOADED}{version}"))
 }
 
 fn load<T: DeserializeOwned>(file: &Path) -> Option<T> {
@@ -171,13 +161,13 @@ pub fn put_in_place(
     own: &Path,
     program: &Path,
     to: Version,
-    sent: Option<&str>,
+    sum: &str,
 ) -> io::Result<()> {
     let both = own.metadata()?.len() + program.metadata()?.len();
     for place in [&home.0, own.parent().unwrap_or(own)] {
         has_room(place, both)?;
     }
-    let placed = begin(home, own, to, sent).and_then(|()| replace(program, own));
+    let placed = begin(home, own, to, sum).and_then(|()| replace(program, own));
     if placed.is_err() {
         for file in [TRIAL, "previous"] {
             let _ = fs::remove_file(folder(home).join(file));
@@ -186,7 +176,7 @@ pub fn put_in_place(
     placed
 }
 
-pub fn begin(home: &Home, own: &Path, to: Version, sent: Option<&str>) -> io::Result<()> {
+pub fn begin(home: &Home, own: &Path, to: Version, sum: &str) -> io::Result<()> {
     let folder = folder(home);
     fs::create_dir_all(&folder)?;
     set_aside(home, to)?;
@@ -200,8 +190,7 @@ pub fn begin(home: &Home, own: &Path, to: Version, sent: Option<&str>) -> io::Re
         agents: agents
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .collect(),
-        was_sent: sent.is_some(),
-        sum: sent.unwrap_or_default().to_owned(),
+        sum: sum.to_owned(),
         goes_back: None,
     };
     save(&folder.join(TRIAL), &trial)
@@ -297,7 +286,6 @@ impl Trial {
             why: format!("it {did}"),
             did: Some(did.to_owned()),
             at_ms: now_ms(),
-            was_sent: self.was_sent,
             sum: self.sum.clone(),
             never_ran: false,
         };
@@ -600,13 +588,6 @@ pub fn forget_half_made(home: &Home) {
 }
 
 pub fn tidy(home: &Home) {
-    let kept = fs::read_dir(folder(home)).into_iter().flatten();
-    for entry in kept.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with(DOWNLOADED) {
-            let _ = fs::remove_file(entry.path());
-        }
-    }
     forget_half_made(home);
     forget_old(home);
 }
@@ -736,7 +717,7 @@ pub mod tests {
         let (own, store) = (home.0.join("mehd"), home.0.join("threads.db"));
         fs::write(&own, "the old one").unwrap();
         fs::create_dir_all(home.0.join("agents/codex-1")).unwrap();
-        begin(&home, &own, Version::own(), None).unwrap();
+        begin(&home, &own, Version::own(), "its sum").unwrap();
         assert_eq!(agents(&home.0), ["codex-1".to_owned()].into());
         fs::write(&own, "the new one").unwrap();
 
@@ -755,16 +736,16 @@ pub mod tests {
         assert_eq!(fs::read_to_string(&own).unwrap(), "the old one");
         assert_eq!(says(&store), "old");
         let last = LastFailure::of(&home);
-        let failed = last.keeps_back(Version::own(), None).unwrap();
+        let failed = last.one_that_went_back(None).unwrap();
         assert_eq!(failed.did.as_deref(), Some("can't reach the gateway"));
         assert_eq!(
             failed.why, "it can't reach the gateway",
             "for an older mehd"
         );
         assert_eq!(
-            last.keeps_back("99.0.0".parse().unwrap(), None),
+            last.keeps_back("its sum"),
             None,
-            "a newer one isn't held back"
+            "its gateway says when it comes again"
         );
         assert_eq!(Trial::resume(&home), None);
     }
@@ -779,12 +760,12 @@ pub mod tests {
         fs::write(kept.join("threads.db"), "from last week").unwrap();
         fs::write(&store, "from today").unwrap();
 
-        begin(&home, &own, Version::own(), Some("its sum")).unwrap();
+        begin(&home, &own, Version::own(), "its sum").unwrap();
         let trial = Trial::resume(&home).unwrap();
         trial.give_up(&home, &own, "crashed").unwrap();
         assert_eq!(fs::read_to_string(&store).unwrap(), "from today");
         let last = LastFailure::of(&home);
-        let failed = last.sent_one_that_went_back().unwrap();
+        let failed = last.one_that_went_back(None).unwrap();
         assert_eq!(failed.did.as_deref(), Some("crashed"));
         assert_eq!(failed.sum, "its sum");
     }
@@ -817,7 +798,7 @@ pub mod tests {
             fs::write(&own, "the old one").unwrap();
             fs::write(&program, "the new one").unwrap();
             spoil(&home, &program);
-            put_in_place(&home, &own, &program, newer, None).unwrap_err();
+            put_in_place(&home, &own, &program, newer, "its sum").unwrap_err();
 
             assert_eq!(fs::read_to_string(&own).unwrap(), "the old one", "{step}");
             assert_eq!(Trial::resume(&home), None, "{step}");
@@ -832,29 +813,27 @@ pub mod tests {
     #[test]
     fn one_that_couldnt_be_put_in_place_rests_a_day_even_if_that_cant_be_saved() {
         let newer: Version = "99.0.0".parse().unwrap();
-        for sent in [None, Some("its sum")] {
-            for can_save in [true, false] {
-                let home = home();
-                if !can_save {
-                    fs::create_dir_all(folder(&home).join("failed.json")).unwrap();
-                }
-                fs::create_dir_all(folder(&home)).unwrap();
-                let mut last = LastFailure::of(&home);
-                let full = Failed::to_install(newer, sent, "the disk is full".into());
-                last.note(full.clone());
-                assert_eq!(last.keeps_back(newer, sent), Some(&full));
-                assert_eq!(last.keeps_back(newer, Some("another sum")), None);
-                let after_a_restart = LastFailure::of(&home);
-                let kept = after_a_restart.keeps_back(newer, sent);
-                assert_eq!(kept.is_some(), can_save);
-                assert_eq!(after_a_restart.sent_one_that_went_back(), None);
-
-                last.note(Failed {
-                    at_ms: now_ms() - REST.as_millis() as u64,
-                    ..full
-                });
-                assert_eq!(last.keeps_back(newer, sent), None, "a day later");
+        for can_save in [true, false] {
+            let home = home();
+            if !can_save {
+                fs::create_dir_all(folder(&home).join("failed.json")).unwrap();
             }
+            fs::create_dir_all(folder(&home)).unwrap();
+            let mut last = LastFailure::of(&home);
+            let full = Failed::to_install(newer, "its sum", "the disk is full".into());
+            last.note(full.clone());
+            assert_eq!(last.keeps_back("its sum"), Some(&full));
+            assert_eq!(last.keeps_back("another sum"), None);
+            let after_a_restart = LastFailure::of(&home);
+            let kept = after_a_restart.keeps_back("its sum");
+            assert_eq!(kept.is_some(), can_save);
+            assert_eq!(after_a_restart.one_that_went_back(None), None);
+
+            last.note(Failed {
+                at_ms: now_ms() - REST.as_millis() as u64,
+                ..full
+            });
+            assert_eq!(last.keeps_back("its sum"), None, "a day later");
         }
     }
 
@@ -886,7 +865,7 @@ pub mod tests {
     fn on_trial(home: &Home) -> (PathBuf, Trial) {
         let own = home.0.join("mehd");
         fs::write(&own, "the old one").unwrap();
-        begin(home, &own, Version::own(), None).unwrap();
+        begin(home, &own, Version::own(), "its sum").unwrap();
         fs::write(&own, "the new one").unwrap();
         (own, Trial::resume(home).unwrap())
     }
@@ -1033,7 +1012,7 @@ pub mod tests {
             let (store, db) = database(&home, "of the first");
             let own = home.0.join("mehd");
             fs::write(&own, "the one before both").unwrap();
-            begin(&home, &own, "0.1.0".parse().unwrap(), None).unwrap();
+            begin(&home, &own, "0.1.0".parse().unwrap(), "its sum").unwrap();
             let first = keeps(&home, "0.1.0", THREADS, HOUR);
             let (own, _) = on_trial(&home);
             if changes_it {
@@ -1123,27 +1102,14 @@ pub mod tests {
     }
 
     #[test]
-    fn a_start_clears_downloads_that_were_cut_off_and_keeps_the_rest() {
-        let home = home();
-        let kept = keeps(&home, "0.1.0", THREADS, HOUR);
-        let cut_off = downloaded(&home, "99.0.0".parse().unwrap());
-        for file in [&cut_off, &folder(&home).join("previous")] {
-            fs::write(file, "mehd").unwrap();
-        }
-        tidy(&home);
-        assert!(!cut_off.exists());
-        assert!(kept.exists() && folder(&home).join("previous").exists());
-    }
-
-    #[test]
     fn one_that_passed_leaves_the_next_ones_trial_alone() {
         let home = home();
         let own = home.0.join("mehd");
         fs::write(&own, "the old one").unwrap();
-        begin(&home, &own, Version::own(), None).unwrap();
+        begin(&home, &own, Version::own(), "its sum").unwrap();
         let passed = Trial::resume(&home).unwrap();
         passed.pass(&home);
-        begin(&home, &own, "99.0.0".parse().unwrap(), None).unwrap();
+        begin(&home, &own, "99.0.0".parse().unwrap(), "its sum").unwrap();
         passed.was_stopped(&home);
         let next: Trial = load(&folder(&home).join(TRIAL)).unwrap();
         assert_eq!((&*next.to, next.starts), ("99.0.0", 0));
@@ -1171,7 +1137,7 @@ pub mod tests {
 
             fs::remove_file(&file).unwrap();
             if updates_again {
-                begin(&home, &own, Version::own(), None).unwrap();
+                begin(&home, &own, Version::own(), "its sum").unwrap();
             }
             finish_going_back(&home).unwrap();
             assert_eq!(says(&store), "since then");
@@ -1209,7 +1175,7 @@ pub mod tests {
         let home = home();
         let own = home.0.join("mehd");
         fs::write(&own, "the old one").unwrap();
-        begin(&home, &own, Version::own(), None).unwrap();
+        begin(&home, &own, Version::own(), "its sum").unwrap();
         for _ in 0..STARTS * 2 {
             let trial = Trial::resume(&home).unwrap();
             assert_eq!(trial.is_hopeless(), None);
@@ -1222,7 +1188,7 @@ pub mod tests {
         let home = home();
         let own = home.0.join("mehd");
         fs::write(&own, "the old one").unwrap();
-        begin(&home, &own, Version::own(), None).unwrap();
+        begin(&home, &own, Version::own(), "its sum").unwrap();
         for _ in 0..STARTS {
             assert_eq!(Trial::resume(&home).unwrap().is_hopeless(), None);
         }
@@ -1232,7 +1198,7 @@ pub mod tests {
         works.was_stopped(&home);
         assert_eq!(Trial::resume(&home), None);
 
-        begin(&home, &own, "99.0.0".parse().unwrap(), None).unwrap();
+        begin(&home, &own, "99.0.0".parse().unwrap(), "its sum").unwrap();
         assert_eq!(Trial::resume(&home), None);
     }
 }

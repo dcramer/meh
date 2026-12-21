@@ -63,6 +63,8 @@ as_mehd() {
   cp "$built/mehd" "$bin/mehd.new"
   mv -f "$bin/mehd.new" "$bin/mehd"
   ln -sf mehd "$bin/meh"
+  mkdir -p "${MEH_HOME:-$HOME/.meh}"
+  : > "${MEH_HOME:-$HOME/.meh}/takes-own-builds"
   not_set_up=8
   if "$bin/meh" start 2> "$built/why"; then return; else started=$?; fi
   [ "$started" = "$not_set_up" ] || fail "$(cat "$built/why")"

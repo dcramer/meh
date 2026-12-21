@@ -33,7 +33,7 @@ use meh_link::{
     listen,
     notice::Notice,
     pairing::Code,
-    release::{KEYS, VERSION, Version},
+    release::{VERSION, Version},
 };
 use meh_proto::profile::Harness;
 use serde_json::{Value, json};
@@ -265,9 +265,6 @@ impl Daemon {
                 let (offering, proven) = (gateway.clone(), updates.clone());
                 tokio::spawn(async move {
                     proven.proven().await;
-                    if KEYS.is_some() {
-                        updates::offer_release(&offering);
-                    }
                     updates::is_proven(&offering);
                 });
                 let handing = gateway.clone();
@@ -705,6 +702,10 @@ fn owner(
                     let token = desk.chatgpt_token(name);
                     let why = "your gateway hasn't lent this device a ChatGPT sign-in";
                     token.map(Value::String).ok_or_else(|| why.to_owned())
+                }
+                "take_own_builds" => {
+                    desk.takes_own_builds().map_err(|error| error.to_string())?;
+                    Ok(Value::Null)
                 }
                 _ => Err(format!("mehd has no method called {method}")),
             }

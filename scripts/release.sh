@@ -72,7 +72,8 @@ for program in "$@"; do
     *) echo "$name isn't a name a release has" >&2; exit 1 ;;
   esac
   cp "$program" "$folder/$name"
-  (cd "$folder" && { sha256sum "$name" 2> /dev/null || shasum -a 256 "$name"; }) >> "$list"
+  sum=$(cd "$folder" && { sha256sum "$name" 2> /dev/null || shasum -a 256 "$name"; })
+  echo "$sum  $(($(wc -c < "$folder/$name")))" >> "$list"
 done
 openssl dgst -sha256 -sign "$key" -out "$list.sig" "$list"
 sed "s|@KEY@|$(public "$key")|" "$here/install.sh" > "$to/install"

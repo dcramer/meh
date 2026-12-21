@@ -1,5 +1,6 @@
 mod ages;
 mod builds;
+mod fetching;
 mod handing;
 mod newest_agents;
 mod requests;
@@ -20,6 +21,7 @@ use crate::{
 };
 use ages::Ages;
 use builds::Builds;
+use fetching::Fetches;
 use handing::{Fleet, Handed};
 use meh_link::{
     api::{Index, News, WorkerInfo, order, updates::Updates},
@@ -48,7 +50,7 @@ pub struct State {
     ages: Ages,
     agents: NewestAgents,
     is_proven: bool,
-    offers_release: bool,
+    fetches: Fetches,
     notice: Option<String>,
     following: Following,
     changed: Arc<Notify>,
@@ -66,7 +68,7 @@ pub fn load(tx: &Tx, home: &Path, agents: Sources) -> Result<State> {
         ages: Ages::load(tx, &Version::own(), now_ms())?,
         agents: NewestAgents::from(agents),
         is_proven: false,
-        offers_release: false,
+        fetches: Fetches::default(),
         notice: None,
         following: Following::default(),
         changed: Arc::default(),
@@ -84,6 +86,7 @@ impl State {
             index,
             gateway,
             is_proven: self.is_proven,
+            offered: self.itself.offered(),
             kept: self.builds.on_offer(&self.itself),
             handed: &self.handed,
             sending: self.builds.sending,
@@ -114,6 +117,7 @@ pub fn show(view: &mut View) {
 }
 
 pub fn changed(view: &mut View) {
+    fetching::follow(view);
     show(view);
     view.mine::<State>().changed.notify_one();
 }
@@ -146,7 +150,7 @@ fn remember(view: &mut View, device: DeviceId, change: impl FnOnce(&mut Handed))
 pub fn heard(step: &mut Step, worker: DeviceId, info: &WorkerInfo) -> Result<()> {
     let now = step.now_ms();
     put_handed(step, worker, |handed| handed.heard(info, now))?;
-    is_current(step, worker, &info.update.release)
+    is_current(step, worker, info)
 }
 
 pub fn forget_device(step: &mut Step, gone: DeviceId) -> Result<()> {
@@ -159,20 +163,10 @@ pub fn forget_device(step: &mut Step, gone: DeviceId) -> Result<()> {
 }
 
 pub fn connected(view: &mut View, worker: DeviceId) {
-    let state = view.mine::<State>();
-    let (notice, offers_release) = (state.notice.clone(), state.offers_release);
-    if let Some(notice) = notice {
+    if let Some(notice) = view.mine::<State>().notice.clone() {
         view.send(worker, order::Notice { notice });
     }
     newest_agents::tell(view, worker);
-    if offers_release {
-        view.send(worker, own_release());
-    }
-}
-
-fn own_release() -> order::Release {
-    let release = Version::own().to_string();
-    order::Release { release }
 }
 
 pub fn has_updates(gateway: &Gateway, itself: Itself) {
@@ -195,16 +189,6 @@ pub fn pass_on(gateway: &Gateway, notice: String) {
         for worker in view.linked() {
             let notice = notice.clone();
             view.send(worker, order::Notice { notice });
-        }
-    });
-}
-
-pub fn offer_release(gateway: &Gateway) {
-    gateway.with(|core| {
-        let mut view = core.view();
-        view.mine_mut::<State>().offers_release = true;
-        for worker in view.linked() {
-            view.send(worker, own_release());
         }
     });
 }

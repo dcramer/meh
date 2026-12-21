@@ -176,7 +176,7 @@ mod tests {
             "unsaved": [{ "thread": thread, "uncommitted": true, "unpushed": 2 }],
             "disk_bytes": 9,
             "update": {
-                "version": "0.42.0", "problem": null, "was_sent": false,
+                "version": "0.42.0", "problem": null,
                 "sum": "abc", "rolled_back": null, "failed_ms": null, "again_ms": null
             },
             "line": null,

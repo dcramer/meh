@@ -7,7 +7,11 @@ use crate::gateway::{
     },
     shared::devices::raise,
 };
-use meh_link::{concern::Concern, release::Version};
+use meh_link::{
+    api::{WorkerInfo, updates::Updating},
+    concern::Concern,
+    release::Version,
+};
 use meh_proto::id::DeviceId;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -53,11 +57,16 @@ impl Ages {
         })
     }
 
-    fn is_too_old(&self, release: &str, now: u64) -> bool {
-        let Ok(release) = release.parse::<Version>() else {
+    fn is_too_old(&self, info: &WorkerInfo, offered: Option<Version>, now: u64) -> bool {
+        let Ok(release) = info.update.release.parse::<Version>() else {
             return false;
         };
-        let mut newer = self.ran.iter().filter(|(version, _)| **version > release);
+        let running = info.update.build.as_ref();
+        let takes_any = running.is_none_or(|running| running.takes_any);
+        let is_offered = |version: Version| offered.is_none_or(|offered| version <= offered);
+        let can_get = |version: Version| takes_any || (version.is_release() && is_offered(version));
+        let newer = self.ran.iter().filter(|(version, _)| **version > release);
+        let mut newer = newer.filter(|(version, _)| can_get(**version));
         newer.any(|(_, at)| since(*at, now) >= ms(MAY_BE_BEHIND))
     }
 
@@ -71,20 +80,35 @@ impl Ages {
     }
 }
 
+impl State {
+    fn is_too_old(&self, info: &WorkerInfo, now: u64) -> bool {
+        self.ages.is_too_old(info, self.itself.offered(), now)
+    }
+}
+
 fn turns_outdated(view: &mut View, worker: DeviceId, now: u64) -> bool {
     let info = view.index().workers.get(&worker);
-    let is_too_old = |release: &str| view.mine::<State>().ages.is_too_old(release, now);
-    let too_old = info.filter(|info| info.online && is_too_old(&info.update.release));
+    let is_too_old = |info: &WorkerInfo| view.mine::<State>().is_too_old(info, now);
+    let too_old = info.filter(|info| info.online && is_too_old(info));
     let Some(info) = too_old else {
         view.mine_mut::<State>().ages.forget(worker);
         return false;
     };
     let by_itself = !view.index().state.no_updates;
     let update = info.update.next.as_ref().filter(|new| !new.went_wrong());
-    let is_coming = update.is_some_and(|new| by_itself || new.was_sent);
-    let is_busy_with_it = is_coming || info.update.is_proving;
+    let is_busy_with_it = update.is_some() || info.update.is_proving || is_on_its_way(view, worker);
     let had_time = view.mine_mut::<State>().ages.had_time(worker, now);
     !is_busy_with_it && (had_time || !by_itself)
+}
+
+fn is_on_its_way(view: &View, worker: DeviceId) -> bool {
+    use Updating::{Arriving, Sending, Waits};
+    let update = view.index().update_of(worker);
+    update.is_some_and(|its| match its.is {
+        Arriving { .. } | Sending { .. } => true,
+        Waits { again_ms, .. } => again_ms.is_none(),
+        _ => false,
+    })
 }
 
 pub fn who_is_outdated(view: &mut View, now: u64) -> Vec<(DeviceId, bool)> {
@@ -105,15 +129,14 @@ pub fn who_is_outdated(view: &mut View, now: u64) -> Vec<(DeviceId, bool)> {
 
 fn is_current_by(view: &View, worker: DeviceId, now: u64) -> bool {
     let info = view.index().workers.get(&worker);
-    let ages = &view.mine::<State>().ages;
-    info.is_some_and(|info| !ages.is_too_old(&info.update.release, now))
+    info.is_some_and(|info| !view.mine::<State>().is_too_old(info, now))
 }
 
-pub fn is_current(step: &mut Step, worker: DeviceId, release: &str) -> Result<()> {
+pub fn is_current(step: &mut Step, worker: DeviceId, info: &WorkerInfo) -> Result<()> {
     let device = step.settings().devices.get(&worker);
     let was_outdated = device.is_some_and(|device| device.is_outdated());
     let now = step.now_ms();
-    match was_outdated && !step.mine::<State>().ages.is_too_old(release, now) {
+    match was_outdated && !step.mine::<State>().is_too_old(info, now) {
         true => is_outdated(step, worker, false),
         false => Ok(()),
     }
@@ -135,6 +158,7 @@ pub fn is_outdated(step: &mut Step, worker: DeviceId, is_outdated: bool) -> Resu
 mod tests {
     use super::*;
     use crate::gateway::{Keep, base::kept::kept, store::Store};
+    use meh_link::build::Running;
 
     const DAY: u64 = 24 * 60 * 60 * 1000;
 
@@ -167,15 +191,44 @@ mod tests {
         let open = |own, day| bench.opens(own, day);
         open("1.0.0", 0);
         let ages = open("1.1.0", 10);
-        assert!(!ages.is_too_old("1.0.0", 24 * DAY - 1));
-        assert!(ages.is_too_old("1.0.0", 24 * DAY));
-        assert!(!ages.is_too_old("1.1.0", 500 * DAY));
-        assert!(!ages.is_too_old("2.0.0", 500 * DAY));
-        assert!(!ages.is_too_old("", 500 * DAY));
+        assert!(!ages.is_too_old(&runs("1.0.0", true), None, 24 * DAY - 1));
+        assert!(ages.is_too_old(&runs("1.0.0", true), None, 24 * DAY));
+        assert!(!ages.is_too_old(&runs("1.1.0", true), None, 500 * DAY));
+        assert!(!ages.is_too_old(&runs("2.0.0", true), None, 500 * DAY));
+        assert!(!ages.is_too_old(&runs("", true), None, 500 * DAY));
 
         let ages = open("1.2.0", 23);
-        assert!(ages.is_too_old("1.0.0", 24 * DAY), "it isn't given longer");
-        assert!(!ages.is_too_old("1.1.0", 24 * DAY));
+        assert!(
+            ages.is_too_old(&runs("1.0.0", true), None, 24 * DAY),
+            "it isn't given longer"
+        );
+        assert!(!ages.is_too_old(&runs("1.1.0", true), None, 24 * DAY));
+    }
+
+    fn runs(release: &str, takes_any: bool) -> WorkerInfo {
+        let mut info = WorkerInfo::default();
+        info.update.release = release.into();
+        info.update.build = Some(Running {
+            takes_any,
+            ..Running::default()
+        });
+        info
+    }
+
+    #[test]
+    fn one_that_only_takes_releases_isnt_too_old_for_a_build_it_cant_get() {
+        let bench = Bench::new();
+        bench.opens("1.1.0-dev.4", 0);
+        let ages = bench.opens("1.1.0-dev.5", 1);
+        let now = 60 * DAY;
+        assert!(ages.is_too_old(&runs("1.0.0", true), None, now));
+        assert!(!ages.is_too_old(&runs("1.0.0", false), None, now));
+
+        let ages = bench.opens("1.1.0", 2);
+        let offered = |version: &str| Some(version.parse().unwrap());
+        assert!(ages.is_too_old(&runs("1.0.0", false), offered("1.1.0"), now));
+        let withdrawn = offered("1.0.0");
+        assert!(!ages.is_too_old(&runs("1.0.0", false), withdrawn, now));
     }
 
     #[test]

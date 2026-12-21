@@ -86,7 +86,7 @@ impl House {
         let text = serde_json::to_vec(secrets).unwrap();
         fs::write(house.file(FILE), text).unwrap();
         fs::write(house.file("mehd"), "the old one").unwrap();
-        trial::begin(&house.home, &house.file("mehd"), Version::own(), None).unwrap();
+        trial::begin(&house.home, &house.file("mehd"), Version::own(), "its sum").unwrap();
         fs::write(house.file("mehd"), "the new one").unwrap();
         house
     }
@@ -275,7 +275,7 @@ fn wherever_it_stops_the_last_version_gets_everything_back() {
         house.goes_back().unwrap();
         house.the_old_one_reads_it(&secrets(), at);
         let (own, home) = (house.file("mehd"), &house.home);
-        trial::begin(home, &own, Version::own(), None).unwrap();
+        trial::begin(home, &own, Version::own(), "its sum").unwrap();
         house.all_is_there(&secrets(), "updated again");
     }
 }

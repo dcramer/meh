@@ -4,13 +4,14 @@ use aws_lc_rs::{
     signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+use meh_link::release::Feed;
 use meh_link::{
     answer::Answer,
     api::{
         AskedUpdate, NewVersion, Report, UpdateThere, What, WorkerInfo, for_worker, order,
         settings::Change,
         updates::{
-            Again, CheckAgent, Failing, GiveBuildPart, LookForRelease, Of, OfferBuilds, Stage,
+            Act, Again, CheckAgent, Failing, GiveBuildPart, LookForRelease, Of, OfferBuilds, Stage,
             Underway, UpdateAgent, UpdateDevices, UpdateState, Updating,
         },
     },
@@ -19,6 +20,7 @@ use meh_link::{
 use mehd::update::Updates;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const LINUX: &str = "mehd-linux-x64";
 const MAC: &str = "mehd-darwin-arm64";
@@ -203,7 +205,6 @@ impl Fake {
                         let mut info = info.lock().unwrap();
                         info.update.next = Some(NewVersion {
                             version: build.version.clone(),
-                            was_sent: true,
                             sum: build.sum.clone(),
                             rolled_back: (how == How::RollsBack).then(|| "didn't start".into()),
                             ..NewVersion::default()
@@ -460,29 +461,29 @@ async fn one_that_rolled_back_isnt_sent_there_again() {
     let group = Handed::new().await;
     let worker = Fake::joins(&group.net, "gpu-01", LINUX, "1.0.0").await;
     worker.is_on(How::RollsBack);
-    give(&group.app, &[&new(LINUX, "1.1.0", 1000)]).await;
-    group.own.gets(&["1.1.0"]).await;
+    give(&group.app, &[&new(LINUX, "1.1.0-dev.2", 1000)]).await;
+    group.own.gets(&["1.1.0-dev.2"]).await;
     group.own.restarts_as_new();
-    worker.gets(&["1.1.0"]).await;
+    worker.gets(&["1.1.0-dev.2"]).await;
     worker.info.lock().unwrap().update.next = None;
     worker.is_off();
     worker.is_on(How::Works);
     group.is_done().await;
-    assert_eq!(worker.versions(), ["1.1.0"]);
+    assert_eq!(worker.versions(), ["1.1.0-dev.2"]);
     let answer = &ask(&group.app, &[worker.id]).await[&worker.id];
     let problem = answer.problem.as_deref();
     assert_eq!(problem, Some("There's nothing newer to install"));
     group.is_done().await;
-    assert_eq!(worker.versions(), ["1.1.0"]);
+    assert_eq!(worker.versions(), ["1.1.0-dev.2"]);
 
     let next = Handed::new().await;
     let below = Fake::joins(&next.net, "gpu-01", LINUX, "1.0.0").await;
     below.is_on(How::Works);
     next.own.is_on(How::RollsBack);
-    give(&next.app, &[&new(LINUX, "1.1.0", 1000)]).await;
-    next.own.gets(&["1.1.0"]).await;
+    give(&next.app, &[&new(LINUX, "1.1.0-dev.2", 1000)]).await;
+    next.own.gets(&["1.1.0-dev.2"]).await;
     next.is_done().await;
-    assert_eq!(next.own.versions(), ["1.1.0"]);
+    assert_eq!(next.own.versions(), ["1.1.0-dev.2"]);
     assert!(below.versions().is_empty(), "its gateway couldn't run it");
 }
 
@@ -737,9 +738,13 @@ impl Signer {
 
     fn signs(&self, new: &New, notice: String) -> New {
         let Build {
-            file, version, sum, ..
+            file,
+            version,
+            sum,
+            size,
+            ..
         } = &new.build;
-        let release = format!("mehd {version}\n{sum}  {file}\n");
+        let release = format!("mehd {version}\n{sum}  {file}  {size}\n");
         let proof = Proof {
             signature: Bytes(self.sign(&release)),
             release,
@@ -824,32 +829,170 @@ async fn release_group() -> (Handed, Fake) {
     (group, worker)
 }
 
-fn is_out(worker: &Fake, problem: Option<&str>) {
-    worker.info.lock().unwrap().update.next = Some(NewVersion {
-        version: "1.1.0".into(),
-        problem: problem.map(str::to_owned),
-        failed_ms: problem.map(|_| 1),
-        ..NewVersion::default()
-    });
-    worker.is_on(How::Works);
-}
-
 #[tokio::test(flavor = "multi_thread")]
-async fn update_still_works_after_a_worker_restarted_before_installing() {
+async fn a_worker_that_lost_its_update_before_installing_gets_it_again() {
     let (group, worker) = release_group().await;
     ask(&group.app, &[group.own.id]).await;
     group.own.gets(&["1.1.0"]).await;
     group.own.restarts_as_new();
-    is_out(&worker, Some("Update failed: couldn't reach meh.tools"));
     worker.shows(|it| *it == is_ready("1.1.0")).await;
     ask(&group.app, &[worker.id]).await;
     worker.gets(&["1.1.0"]).await;
 
     worker.is_off();
-    is_out(&worker, None);
+    worker.info.lock().unwrap().update.next = None;
+    worker.is_on(How::Works);
     group.is_done().await;
     ask(&group.app, &[worker.id]).await;
     worker.gets(&["1.1.0", "1.1.0"]).await;
+}
+
+#[derive(Clone, Default)]
+struct Releases {
+    files: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl Releases {
+    async fn serves(&self) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let its = self.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut asked = vec![0; 4096];
+                let read = socket.read(&mut asked).await.unwrap_or_default();
+                let asked = String::from_utf8_lossy(&asked[..read]).into_owned();
+                let path = asked.split(' ').nth(1).unwrap_or_default().to_owned();
+                let file = its.files.lock().unwrap().get(&path).cloned();
+                its.asked.lock().unwrap().push(path);
+                let status = file.as_ref().map_or("404 Not Found", |_| "200 OK");
+                let body = file.unwrap_or_default();
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(&[head.as_bytes(), &body].concat()).await;
+            }
+        });
+        address
+    }
+
+    fn has(&self, us: &Signer, version: &str, all: &[&New]) {
+        let listed = all.iter().map(|new| {
+            let Build {
+                sum, file, size, ..
+            } = &new.build;
+            format!("{sum}  {file}  {size}\n")
+        });
+        let release = format!("mehd {version}\n{}", listed.collect::<String>());
+        let mut files = self.files.lock().unwrap();
+        files.insert(format!("/{version}/release.txt.sig"), us.sign(&release));
+        files.insert(format!("/{version}/release.txt"), release.into());
+    }
+
+    fn uploads(&self, new: &New) {
+        let path = format!("/{}/{}", new.build.version, new.build.file);
+        self.files.lock().unwrap().insert(path, new.bytes.clone());
+    }
+
+    fn was_asked_for(&self, new: &New) -> usize {
+        let asked = self.asked.lock().unwrap();
+        let is_it = |path: &&String| path.ends_with(&new.build.file);
+        asked.iter().filter(is_it).count()
+    }
+}
+
+struct Released {
+    group: Handed,
+    us: Signer,
+    releases: Releases,
+    updates: Updates,
+}
+
+impl Released {
+    async fn new() -> Self {
+        let (us, releases) = (Signer::new(), Releases::default());
+        let feed = Feed::at(releases.serves().await);
+        let mut given = None;
+        let group = Handed::with(|home| {
+            let updates = Updates::checked_with(us.keys(), home).reading(feed);
+            given.insert(updates).clone()
+        });
+        let group = group.await;
+        group.net.works();
+        Self {
+            group,
+            us,
+            releases,
+            updates: given.unwrap(),
+        }
+    }
+
+    fn offers(&self, at: u64, version: &str) {
+        let notice = self.us.notice(at, version);
+        self.updates.take_notice(&notice).unwrap();
+        updates::pass_on(&self.group.net.gateway, notice);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gateway_fetches_a_release_and_hands_it_on_without_any_app() {
+    let released = Released::new().await;
+    let Released {
+        group, releases, ..
+    } = &released;
+    group.own.info.lock().unwrap().update.release = "1.0.0-dev.9".into();
+    group.own.is_on(How::Works);
+    let mac = Fake::joins(&group.net, "studio", MAC, "1.0.0").await;
+    mac.info
+        .lock()
+        .unwrap()
+        .update
+        .build
+        .as_mut()
+        .unwrap()
+        .takes_any = false;
+    mac.is_on(How::Works);
+    let (linux, darwin) = (new(LINUX, "1.1.0", 2 * PART), new(MAC, "1.1.0", PART + 9));
+    releases.has(&released.us, "1.1.0", &[&linux, &darwin]);
+    releases.uploads(&linux);
+    releases.uploads(&darwin);
+
+    released.offers(1, "1.1.0");
+    group.own.gets(&["1.1.0"]).await;
+    group.is_done().await;
+    assert_eq!(releases.was_asked_for(&darwin), 0, "the gateway goes first");
+    group.own.restarts_as_new();
+    mac.gets(&["1.1.0"]).await;
+    assert_eq!(mac.got.lock().unwrap()[0].1, darwin.bytes);
+    mac.restarts_as_new();
+    group.is_done().await;
+    assert_eq!(group.net.gateway.index().updates, Some(BTreeMap::new()));
+    for new in [&linux, &darwin] {
+        assert_eq!(releases.was_asked_for(new), 1);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_release_that_cant_be_fetched_says_why_and_comes_when_someone_asks() {
+    let released = Released::new().await;
+    let Released {
+        group, releases, ..
+    } = &released;
+    group.updates_are_off().await;
+    let linux = new(LINUX, "1.1.0", 1000);
+    releases.has(&released.us, "1.1.0", &[&linux]);
+    released.offers(1, "1.1.0");
+    let shown = group.own.shows(|it| it.why_it_failed().is_some()).await;
+    let why = shown.is.why_it_failed().unwrap();
+    assert!(why.contains("404"), "{why}");
+    assert_eq!(shown.can, Some(Act::TryAgain));
+
+    releases.uploads(&linux);
+    let asked = ask(&group.app, &[group.own.id]).await;
+    assert_eq!(asked[&group.own.id].problem, None);
+    group.own.gets(&["1.1.0"]).await;
 }
 
 fn program(kind: &str, says: &str, version: &str) -> New {

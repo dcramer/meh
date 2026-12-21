@@ -32,10 +32,12 @@ they see, and [releasing.md](releasing.md) how to make one.
 
 ## How mehd updates
 
-The app offers the mehd it carries, and that's all it does. The gateway keeps the newest of each kind, and
+The gateway is the only one that downloads: first for itself, then for the others once that works. The app offers it the
+mehd it carries, and that's all it does. The gateway keeps the newest of each kind, and
 [`handing.rs`](../crates/mehd/src/gateway/components/updates/handing.rs) has every rule for who gets one and when.
 [`build.rs`](../crates/meh-link/src/build.rs) says what a device can take, and all sides use it: a release takes only what's
-signed, and a build without release keys takes any.
+signed, and a dev build takes any. `./dev install`, `./dev send` and `meh update --from` make a release take any too, on the
+device they're for.
 
 **A new one is on trial** until `Updates::prove` is sure of it. It copies the databases first. Going back puts them back
 together and loses what was saved since. So until then it renews no sign-in and takes over from no other gateway, because

@@ -413,6 +413,13 @@ impl Desk {
         &self.0.worker
     }
 
+    pub fn takes_own_builds(&self) -> std::io::Result<()> {
+        self.updates().takes_own_builds(self.home())?;
+        let running = self.updates().running();
+        self.set_info(|info| info.update.build = running);
+        Ok(())
+    }
+
     pub fn updates(&self) -> &Updates {
         &self.0.updates
     }
@@ -1944,12 +1951,6 @@ impl Session {
             }
             What::Skills(skills) => answer_now(skills, |its| {
                 desk.use_packs(its.packs);
-                fine(())
-            }),
-            What::Release(release) => answer_now(release, |its| {
-                if let Ok(version) = its.release.parse() {
-                    desk.updates().want(version);
-                }
                 fine(())
             }),
             What::Notice(notice) => answer_now(notice, |its| {

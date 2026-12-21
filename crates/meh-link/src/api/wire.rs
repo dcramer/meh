@@ -192,7 +192,6 @@ fn orders() -> Vec<Value> {
     let state = serde_json::to_value(crate::shared::State::default()).unwrap();
     let mut all = vec![
         json!({"what": "state", "state": state}),
-        json!({"what": "release", "release": "1.2.3"}),
         json!({"what": "notice", "notice": "n"}),
         json!({"what": "newest_agents", "newest": {"Codex": "0.200.0"}}),
         json!({"what": "lend", "lent": {"a": "b"}}),

@@ -92,6 +92,24 @@ test("a newer mehd stays", async () => {
   assert.match((await install("--gateway")).said, /mehd was asked: setup gateway/);
 });
 
+test("a device that gets a release only takes releases from then on", async () => {
+  await mkdir(join(home, ".meh"));
+  const own = join(home, ".meh/takes-own-builds");
+  await writeFile(own, "");
+  await has("99.0.0");
+  await install("--gateway");
+  assert.ok(await stat(own), "its newer build stayed");
+  await has("0.0.1");
+  assert.ok((await install("--gateway")).ok);
+  await assert.rejects(stat(own), { code: "ENOENT" });
+});
+
+test("a release lists the sum and size of each file", async () => {
+  const [, ...listed] = (await readFile(join(await signed(), "release.txt"), "utf8")).trim().split("\n");
+  const { size } = await stat(join(await signed(), MEHD));
+  assert.match(listed[0], new RegExp(`^[0-9a-f]{64}  ${MEHD}  ${size}$`));
+});
+
 test("why mehd doesn't start is said", async () => {
   await has("99.0.0");
   const mehd = join(home, ".local/bin/mehd");

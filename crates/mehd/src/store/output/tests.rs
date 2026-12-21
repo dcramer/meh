@@ -679,7 +679,7 @@ impl OnTrial {
         let home = Home(old.folder.to_path_buf());
         let own = home.0.join("mehd");
         fs::write(&own, "the old one").unwrap();
-        trial::begin(&home, &own, Version::own(), None).unwrap();
+        trial::begin(&home, &own, Version::own(), "its sum").unwrap();
         fs::write(&own, "the new one").unwrap();
         Self { old, home }
     }

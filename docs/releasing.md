@@ -10,12 +10,14 @@ key.
 
 1. `./dev test --clean` runs a release's checks on the last commit, in a fresh clone. `./dev audit` looks for known
    security problems.
-2. Change `version` in `Cargo.toml` and commit it with `Cargo.lock`.
+2. If `version` in `Cargo.toml` isn't the one you want, change it and commit it with `Cargo.lock`.
 3. `git tag v0.2.0 && git push origin main v0.2.0`. This starts nothing.
 4. Make the draft, in one of the two ways below.
 5. Install the draft's files on a Mac, on Windows and on Linux.
 6. Publish the draft on GitHub. Never mark it as a pre-release: the links on meh.tools and the updates would skip it.
-7. Go back to `main`, [sign the notice](#changing-something-without-a-release), commit it and push. Gateways and apps then update.
+7. Go back to `main` and put the next version in `Cargo.toml` and `Cargo.lock`, or a clone without the new tag makes builds that
+   count as older than the release.
+8. [Sign the notice](#changing-something-without-a-release), commit it all and push. Gateways and apps then update.
 
 ### On your own computers
 
@@ -109,7 +111,8 @@ installed again.
 
 `./dev` builds take the DSN and both apps from this clone's git settings: `meh.sentryDsn`, `meh.githubApp` and
 `meh.sentryApp`. What's missing there comes from GitHub the first time, if `gh` is signed in. A variable in the terminal
-goes first.
+goes first. The public halves of the release keys come from GitHub at every build, and from `meh.releaseKeys` when it can't
+be reached, so a dev build knows a release too.
 
 ## Signing and releasing from a Mac
 

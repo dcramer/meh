@@ -33,8 +33,6 @@ pub fn say(is: &Updating, name_of: impl Fn(DeviceId) -> String, now: u64) -> Opt
     let its = version_name(is.version()?);
     Some(match is {
         Updating::Ready { .. } => format!("{its} is ready, waiting for your go-ahead"),
-        Updating::Out { .. } => format!("{its} is out, waiting for your go-ahead"),
-        Updating::Downloads { .. } => format!("{its} is downloading"),
         Updating::Installs { .. } => format!("{its} is installing"),
         Updating::Restarting { version } if version.is_empty() => return None,
         Updating::Restarting { .. } => format!("{its} is installing"),
@@ -75,11 +73,7 @@ fn could_start(Known { info, update, .. }: &Known) -> bool {
     let Some(update) = update else { return false };
     match &update.is {
         Updating::Failed { how, .. } => *how == Failing::NotSent || !is_given_up(),
-        Updating::Ready { .. }
-        | Updating::Out { .. }
-        | Updating::Downloads { .. }
-        | Updating::Installs { .. }
-        | Updating::Waits { .. } => true,
+        Updating::Ready { .. } | Updating::Installs { .. } | Updating::Waits { .. } => true,
         _ => false,
     }
 }
@@ -215,12 +209,12 @@ struct Known {
 
 async fn newest(reach: &Reach) -> Option<UpdateState> {
     let version = reach.ask(LookForRelease {}).await.ok()??;
-    let new = NewVersion {
-        version,
-        ..NewVersion::default()
-    };
     Some(UpdateState {
-        is: Updating::by_itself(&new, !reach.index.state.no_updates),
+        is: Updating::Waits {
+            version,
+            after: None,
+            again_ms: None,
+        },
         ..UpdateState::default()
     })
 }
@@ -265,7 +259,7 @@ mod tests {
 
     #[test]
     fn whats_given_up_there_isnt_asked_for_again_also_while_its_off() {
-        let known = |online, was_sent, how| {
+        let known = |online, how| {
             let its = DeviceState {
                 is: match online {
                     true => DeviceIs::Online,
@@ -275,7 +269,7 @@ mod tests {
             };
             let mut info = WorkerInfo::default();
             info.update.next = Some(NewVersion {
-                was_sent,
+                version: "0.4.3-dev.7".into(),
                 rolled_back: Some("crashed".into()),
                 ..NewVersion::default()
             });
@@ -300,9 +294,8 @@ mod tests {
             }
         };
         for online in [true, false] {
-            assert!(!could_start(&known(online, true, Failing::RolledBack)));
-            assert!(could_start(&known(online, false, Failing::RolledBack)));
-            assert!(could_start(&known(online, true, Failing::NotSent)));
+            assert!(!could_start(&known(online, Failing::RolledBack)));
+            assert!(could_start(&known(online, Failing::NotSent)));
         }
     }
 
@@ -311,24 +304,17 @@ mod tests {
         let update = |problem: Option<&str>| NewVersion {
             version: "0.4.3".into(),
             problem: problem.map(str::to_owned),
+            again_ms: problem.map(|_| 7),
             ..NewVersion::default()
         };
         let said = |new: &NewVersion, is_automatic| {
             let is = Updating::by_itself(new, is_automatic);
             say(&is, |_| "atlas".to_owned(), 0).unwrap()
         };
-        assert_eq!(
-            said(&update(None), false),
-            "0.4.3 is out, waiting for your go-ahead"
-        );
-        assert_eq!(said(&update(None), true), "0.4.3 is downloading");
-        let sent = NewVersion {
-            was_sent: true,
-            ..update(None)
-        };
-        assert_eq!(said(&sent, false), "0.4.3 is installing");
-        let failed = said(&update(Some("Update failed: no network")), true);
-        assert_eq!(failed, "0.4.3 is out. Update failed: no network");
+        assert_eq!(said(&update(None), false), "0.4.3 is installing");
+        let failed = said(&update(Some("Update failed: the disk is full")), true);
+        let full = "0.4.3 is out. Update failed: the disk is full. It'll try again within a day";
+        assert_eq!(failed, full);
         let crashed = NewVersion {
             rolled_back: Some("crashed".into()),
             ..update(None)

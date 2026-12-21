@@ -89,6 +89,7 @@ main() {
     chmod 755 "$folder/download"
     cp "$folder/download" "$BIN/mehd.new"
     mv -f "$BIN/mehd.new" "$BIN/mehd"
+    rm -f "${MEH_HOME:-$HOME/.meh}/takes-own-builds"
   fi
   ln -sf mehd "$BIN/meh"
   case ":$PATH:" in
