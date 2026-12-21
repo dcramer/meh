@@ -7,12 +7,14 @@ use std::{collections::BTreeMap, fmt::Write as _, sync::Arc};
 mod account;
 mod brings;
 mod command;
+mod display;
 mod id;
 mod program;
 
 pub use account::{Account, Who, name_in};
 pub use brings::{Brings, Tools};
 pub use command::{Archive, Command, Commands, Download, FilledIn};
+pub use display::is_experimental;
 pub use id::{ExtensionId, NotAnExtension};
 pub use program::{Program, Server, Service, in_root};
 

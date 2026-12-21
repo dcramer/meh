@@ -90,9 +90,11 @@ impl Shell {
 
         let mut listed = self.listed_extensions(cx).into_iter();
         let listed = listed.find(|listed| listed.id == id.as_str());
+        let is_experimental = listed.as_ref().is_some_and(|its| its.is_experimental);
         let icon = listed.map_or_else(|| "puzzle".to_owned(), |its| its.icon);
         let head = Head::new(it.name.clone())
             .lead(emblem::tile(&icon, emblem::ON_ITS_OWN, cx))
+            .beside(is_experimental.then(|| ui::experimental(cx)))
             .about(ui::quiet(site, cx))
             .below(self.at, &cx.weak_entity(), cx);
         let head = match is_own(id.as_str()) {

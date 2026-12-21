@@ -99,6 +99,23 @@ impl Tail {
     }
 }
 
+fn room_for_marks(lines: &[Line]) -> Pixels {
+    match lines.iter().any(|line| line.is_experimental) {
+        true => px(84.),
+        false => px(0.),
+    }
+}
+
+fn titled(line: &Line, cx: &App) -> Div {
+    let mark = line.is_experimental.then(|| ui::experimental(cx));
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(div().min_w_0().truncate().child(line.title.clone()))
+        .children(mark)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shape {
     Short,
@@ -124,6 +141,7 @@ pub struct Line {
     pub off: bool,
     pub danger: bool,
     pub on: bool,
+    pub is_experimental: bool,
     pub note: bool,
     pub about: String,
     pub also: String,
@@ -283,6 +301,7 @@ pub struct Dialog {
     opened: usize,
     pub title: String,
     pub text: String,
+    is_experimental: bool,
     permissions: Vec<Permissions>,
     pub commands: Vec<(String, String)>,
     scroll: ScrollHandle,
@@ -689,6 +708,7 @@ impl Shell {
             opened: self.next_opened(),
             title: title.into(),
             text: text.into(),
+            is_experimental: false,
             permissions: vec![],
             commands,
             scroll: ScrollHandle::new(),
@@ -737,6 +757,12 @@ impl Shell {
         }
     }
 
+    pub fn marks_as_experimental(&mut self, is_experimental: bool) {
+        if let Some(Over::Dialog(dialog)) = &mut self.over {
+            dialog.is_experimental = is_experimental;
+        }
+    }
+
     pub fn show_permissions(
         &mut self,
         it: &Extension,
@@ -746,6 +772,7 @@ impl Shell {
         let name = it.is.shown_as().name.clone();
         self.confirm(name, "", "Close", then(|_, _, _| {}), window, cx);
         self.shows_permissions(vec![Permissions::of(it)]);
+        self.marks_as_experimental(it.is_experimental);
         if let Some(Over::Dialog(dialog)) = &mut self.over {
             dialog.other = Other::Nothing;
         }
@@ -820,6 +847,7 @@ impl Shell {
             opened: self.next_opened(),
             title: title.into(),
             text: String::new(),
+            is_experimental: false,
             permissions: vec![],
             commands: vec![],
             scroll: ScrollHandle::new(),
@@ -1106,7 +1134,7 @@ impl Shell {
         let size = window.viewport_size();
         let has_preview = matches!(list.kind, Kind::Jump) && jump::has_room_beside(size.width);
         let (width, most) = match list.kind {
-            Kind::Menu { .. } => (ui::MENU, px(420.)),
+            Kind::Menu { .. } => (ui::MENU + room_for_marks(lines), px(420.)),
             Kind::Jump if has_preview => (px(760.), jump::ALL_BEFORE_YOU_TYPE),
             Kind::Jump => (px(560.), jump::ALL_BEFORE_YOU_TYPE),
             Kind::Keys => (px(400.), px(560.)),
@@ -1226,7 +1254,7 @@ impl Shell {
         let box_ = ui::float(box_, ("list", list.opened), &self.holes, cx);
         match &list.kind {
             Kind::Menu { at, .. } => anchored()
-                .position(*at)
+                .position(*at - point(room_for_marks(lines), px(0.)))
                 .snap_to_window_with_margin(px(8.))
                 .child(box_)
                 .into_any_element(),
@@ -1372,19 +1400,15 @@ impl Shell {
             div()
                 .flex_1()
                 .min_w_0()
-                .truncate()
-                .text_color(title)
-                .child(line.title.clone())
+                .child(titled(line, cx).text_color(title))
         } else if tall {
             div()
                 .flex_1()
                 .min_w_0()
                 .child(
-                    div()
-                        .truncate()
+                    titled(line, cx)
                         .text_color(title)
-                        .when(two, |title| title.font_weight(FontWeight::MEDIUM))
-                        .child(line.title.clone()),
+                        .when(two, |title| title.font_weight(FontWeight::MEDIUM)),
                 )
                 .when(two, |words| {
                     words.child(
@@ -1571,9 +1595,16 @@ impl Shell {
             .gap(px(8.))
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
                     .text_size(px(15.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(dialog.title.clone()),
+                    .child(div().min_w_0().child(dialog.title.clone()))
+                    .children(dialog.is_experimental.then(|| {
+                        let mark = ui::experimental(cx);
+                        mark.font_weight(FontWeight::NORMAL)
+                    })),
             )
             .when(!dialog.text.is_empty(), |popup| {
                 popup.child(

@@ -48,6 +48,7 @@ pub struct OfferedExtension {
     pub settings_writes: bool,
     pub runs: Option<String>,
     pub needs: Option<String>,
+    pub experimental: bool,
     pub mark: String,
     pub yours: Yours,
 }

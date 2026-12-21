@@ -8,6 +8,7 @@
       "panel": { "name": "Files", "icon": "folder" },
       "opens": "file",
       "scopes": { "read": true, "changes": true }
-    }
+    },
+    "tools.meh.display": { "experimental": true }
   }
 }

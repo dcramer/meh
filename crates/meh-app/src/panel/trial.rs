@@ -332,6 +332,7 @@ impl Shell {
         };
         self.confirm_with(title, text, commands, button, keep, window, cx);
         self.shows_permissions(vec![asks]);
+        self.marks_as_experimental(it.is_experimental);
     }
 
     fn keep_extension(

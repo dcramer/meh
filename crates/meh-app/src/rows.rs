@@ -404,6 +404,7 @@ pub struct Head {
     trail: Vec<AnyElement>,
     title: SharedString,
     lead: Option<AnyElement>,
+    beside: Option<AnyElement>,
     about: Option<AnyElement>,
     actions: Vec<AnyElement>,
 }
@@ -426,6 +427,11 @@ impl Head {
         self
     }
 
+    pub fn beside(mut self, sign: Option<impl IntoElement>) -> Self {
+        self.beside = sign.map(IntoElement::into_any_element);
+        self
+    }
+
     pub fn about(mut self, about: impl IntoElement) -> Self {
         self.about = Some(about.into_any_element());
         self
@@ -443,7 +449,8 @@ impl Head {
             .items_center()
             .gap(px(12.))
             .children(self.lead)
-            .child(heading(self.title).min_w_0());
+            .child(heading(self.title).min_w_0())
+            .children(self.beside);
         let title = div()
             .flex()
             .flex_wrap()

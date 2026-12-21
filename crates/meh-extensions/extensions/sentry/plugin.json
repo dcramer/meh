@@ -67,6 +67,7 @@
         }
       },
       "sends_threads": true
-    }
+    },
+    "tools.meh.display": { "experimental": true }
   }
 }

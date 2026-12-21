@@ -8,7 +8,7 @@ pub use meh_extensions::Thread as Known;
 use meh_extensions::{Ask, Call, Extension, GitHub, Project, Say, ThreadInList, ours};
 use meh_link::api::threads::LookInFolder;
 use meh_proto::{
-    extension::{API, Kept, Needs, Package, is_own, name_of},
+    extension::{API, Kept, Needs, Package, is_experimental, is_own, name_of},
     folder::{Found, Look, Place, Watched},
     id::{ProjectId, ThreadId},
     pr::PULL_REQUEST_PANEL,
@@ -326,6 +326,7 @@ pub struct Listed {
     pub about: String,
     pub needs: Option<Needs>,
     pub brings_tools: bool,
+    pub is_experimental: bool,
     pub stands: Stands,
 }
 
@@ -338,6 +339,7 @@ impl Listed {
             about: it.about.clone(),
             needs: it.is.needs,
             brings_tools: it.brings.tools.is_some(),
+            is_experimental: it.is_experimental,
             stands: Stands::Works,
         }
     }
@@ -361,6 +363,7 @@ impl Listed {
                 .to_owned(),
             needs: its["needs"].as_str().and_then(Needs::named),
             brings_tools: package.is_some_and(|its| its.brings().tools.is_some()),
+            is_experimental: is_experimental(&kept.manifest),
             stands: match is_broken {
                 _ if kept.mark.is_empty() => Stands::NeedsANewerGateway,
                 _ if is_newer => Stands::NeedsANewerMeh,

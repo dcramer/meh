@@ -4,7 +4,7 @@ use meh_link::{
     release::Version,
     shared,
 };
-use meh_proto::extension::{CODE, Package, ours_in, own_id};
+use meh_proto::extension::{CODE, Package, is_experimental, ours_in, own_id};
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -56,6 +56,7 @@ impl Offer {
             settings_writes: its["settings_writes"] == true,
             runs: program.map(|program| program.words()),
             needs: text(&its["needs"]),
+            experimental: is_experimental(&self.package.manifest),
             mark: self.mark.clone(),
             yours,
         }

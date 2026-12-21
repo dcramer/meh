@@ -8,6 +8,7 @@
       "api": 1,
       "checks": true,
       "screens": { "name": "Browser", "icon": "app-window" }
-    }
+    },
+    "tools.meh.display": { "experimental": true }
   }
 }

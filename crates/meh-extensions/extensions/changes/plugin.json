@@ -8,6 +8,7 @@
       "panel": { "name": "Changes", "icon": "diff" },
       "opens": "change",
       "scopes": { "changes": true, "say": true }
-    }
+    },
+    "tools.meh.display": { "experimental": true }
   }
 }

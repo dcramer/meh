@@ -68,6 +68,7 @@
           }
         }
       }
-    }
+    },
+    "tools.meh.display": { "experimental": true }
   }
 }

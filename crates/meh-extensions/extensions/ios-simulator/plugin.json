@@ -10,6 +10,7 @@
       "checks": true,
       "tags": ["ready"],
       "screens": { "name": "iOS Simulator", "icon": "smartphone" }
-    }
+    },
+    "tools.meh.display": { "experimental": true }
   }
 }

@@ -882,6 +882,10 @@ pub fn tag(word: impl Into<SharedString>, own: bool, cx: &App) -> Div {
         .child(div().min_w_0().truncate().child(word.into()))
 }
 
+pub fn experimental(cx: &App) -> Div {
+    tag("Experimental", false, cx)
+}
+
 pub fn switch(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,

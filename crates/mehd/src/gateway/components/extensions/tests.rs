@@ -265,6 +265,7 @@ async fn an_offer_is_added_as_it_was_shown_and_only_once() {
         settings_writes: false,
         runs: None,
         needs: None,
+        experimental: false,
         mark: package.mark(),
         yours: Yours::Nothing,
     };

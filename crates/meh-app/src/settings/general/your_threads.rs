@@ -253,6 +253,7 @@ impl Shell {
             let is_on = index.state.has_on(id.as_str());
             Line {
                 right: note(sign_in.as_ref(), is_on).to_owned(),
+                is_experimental: it.is_experimental,
                 ..line(To::Extension(id), &it.icon, &it.name)
             }
         });
