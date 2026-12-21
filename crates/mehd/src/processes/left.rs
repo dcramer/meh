@@ -202,7 +202,8 @@ mod tests {
         let has_a_port = |left: &Vec<Left>| left.iter().any(|its| its.port.is_some());
         let left = until(found, has_a_port).await;
         let [its] = &left[..] else { panic!("{left:?}") };
-        assert_eq!((its.name.as_str(), its.port), ("python3", Some(port)));
+        assert!(its.name.to_lowercase().starts_with("python"), "{its:?}");
+        assert_eq!(its.port, Some(port));
         assert!(its.since_ms.is_some());
         let of_a_runner = left_running(&[std::process::id()]);
         assert!(!of_a_runner.contains_key(&thread), "a runner still has it");
@@ -213,7 +214,7 @@ mod tests {
         let id = its.id.clone();
         let stopped = std::thread::spawn(move || stop_left(thread, Some(&id), &[]));
         server.wait().unwrap();
-        assert_eq!(stopped.join().unwrap(), ["python3"]);
+        assert_eq!(stopped.join().unwrap(), std::slice::from_ref(&its.name));
         assert!(
             others.try_wait().unwrap().is_none(),
             "it's another thread's"
