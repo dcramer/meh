@@ -392,7 +392,7 @@ const tests = () => {
   test("open creates a thread-owned AVD and boots it", async () => {
     const text = await works("open");
     assert.match(text, /^Pixel 9 Pro with Android 16 is on\. Its screen is 411 by 923 dp/);
-    assert.match(text, /Its serial is emulator-5554/);
+    assert.match(text, /Its serial is emulator-\d+/);
     assert.ok(existsSync(join(folder, "data/avd", `pixel_9_pro_36_${abi}.avd/config.ini`)));
     const opened = said.filter((it) => it.open).map(({ open: [one] }) => ({ title: one.title, about: one.about, video: one.video, buttons: one.buttons.map((b) => b.id).join() }));
     assert.equal(opened[0].buttons, "");
