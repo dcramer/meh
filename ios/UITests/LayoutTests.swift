@@ -38,6 +38,27 @@ final class LayoutTests: XCTestCase {
         }
     }
 
+    func testScrollingTheSidebarDiagonallyKeepsItOpen() throws {
+        try XCTSkipIf(XCUIDevice.shared.hinge != nil, "a Duo has a page or a column, and buttons down the side")
+        let phone = Phone(paired: true, look: "dark", mock: "crowd")
+        try XCTSkipIf(phone.hasColumns, "only a drawer can be swiped away")
+        let sidebar = phone.named("Jump to anything")
+        phone.shown(sidebar, "the sidebar")
+        let start = phone.app.windows.firstMatch
+            .coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.65))
+        start.press(
+            forDuration: 0.05,
+            thenDragTo: start.withOffset(CGVector(dx: -110, dy: -260)),
+            withVelocity: .fast,
+            thenHoldForDuration: 0
+        )
+        sleep(1)
+        XCTAssertTrue(sidebar.isHittable, "a diagonal vertical scroll leaves the sidebar open")
+        XCTAssertGreaterThan(sidebar.frame.maxX, phone.window.maxX - Self.edge, "the sidebar stays in place")
+        phone.swipeSidebarAway()
+        phone.gone(sidebar, "the sidebar, swiped away after scrolling")
+    }
+
     func testAFamilyFoldsByItsArrowAndKeepsWhatIsOpen() {
         XCUIDevice.shared.hinge?.angle = 0
         let phone = Phone(paired: true, look: "dark", mock: "crowd")

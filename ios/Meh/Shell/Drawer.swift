@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct Drawer<Main: View, Panel: View>: View {
     let layout: Layout
@@ -8,7 +9,7 @@ struct Drawer<Main: View, Panel: View>: View {
     let go: (Place) -> Void
     @ViewBuilder let main: Main
     @ViewBuilder let panel: Panel
-    @GestureState private var pulled: CGFloat = 0
+    @State private var pulled: CGFloat = 0
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
@@ -36,9 +37,9 @@ struct Drawer<Main: View, Panel: View>: View {
                 .offset(x: shown - width)
                 .environment(\.isOutOfSight, shown == 0)
                 .accessibilityHidden(shown == 0)
-                .simultaneousGesture(drag)
+                .gesture(dismissPan)
             EdgeStrip()
-                .gesture(drag)
+                .gesture(openDrag)
                 .allowsHitTesting(!trail.isAtThreads && !isPushed)
         }
         .environment(\.column, .within(layout.size.width))
@@ -55,18 +56,103 @@ struct Drawer<Main: View, Panel: View>: View {
         }
     }
 
-    private func slideAway() {
-        Keyboard.dismiss()
-        trail.stay()
+    private var dismissPan: DismissPan {
+        DismissPan(isEnabled: trail.isAtThreads) { moved in
+            pulled = min(moved, 0)
+        } ended: { moved, speed in
+            let far = moved + speed * 0.2
+            if trail.isAtThreads, far < -width / 3 {
+                Keyboard.dismiss()
+                withAnimation(Motion.usual) {
+                    pulled = 0
+                    trail.stay()
+                }
+            } else {
+                withAnimation(Motion.usual) { pulled = 0 }
+            }
+        }
     }
 
-    private var drag: some Gesture {
+    private var openDrag: some Gesture {
         DragGesture(minimumDistance: 12)
-            .updating($pulled) { moved, pulled, _ in pulled = moved.translation.width }
+            .onChanged { moved in
+                guard !trail.isAtThreads, !isPushed else { return }
+                let dx = moved.translation.width
+                let dy = moved.translation.height
+                if pulled > 0 || (dx > 0 && dx > abs(dy) * 1.5) {
+                    pulled = max(dx, 0)
+                }
+            }
             .onEnded { moved in
                 let far = moved.predictedEndTranslation.width
-                if trail.isAtThreads, far < -width / 3 { slideAway() }
-                if !trail.isAtThreads, far > width / 3 { ShowSidebar.sliding($trail)() }
+                if !trail.isAtThreads, pulled > 0, far > width / 3 {
+                    withAnimation(Motion.usual) {
+                        pulled = 0
+                        ShowSidebar.sliding($trail)()
+                    }
+                } else {
+                    withAnimation(Motion.usual) { pulled = 0 }
+                }
             }
+    }
+}
+
+private struct DismissPan: UIGestureRecognizerRepresentable {
+    let isEnabled: Bool
+    let changed: (CGFloat) -> Void
+    let ended: (CGFloat, CGFloat) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.isEnabled = isEnabled
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        recognizer.isEnabled = isEnabled
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        let moved = recognizer.translation(in: nil).x
+        switch recognizer.state {
+        case .began, .changed:
+            changed(moved)
+        case .ended:
+            ended(moved, recognizer.velocity(in: nil).x)
+        case .cancelled, .failed:
+            ended(0, 0)
+        default:
+            break
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let speed = pan.velocity(in: nil)
+            let move = hypot(speed.x, speed.y) > 1 ? speed : pan.translation(in: nil)
+            return move.x < 0 && abs(move.x) > abs(move.y) * 1.5
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            false
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            otherGestureRecognizer.view is UIScrollView
+        }
     }
 }
