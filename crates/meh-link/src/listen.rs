@@ -204,6 +204,8 @@ fn is_beside(own: IpAddr, other: IpAddr) -> bool {
     }
 }
 
+const AZURES_METADATA: Ipv4Addr = Ipv4Addr::new(168, 63, 129, 16);
+
 fn is_private(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(v4) => {
@@ -226,7 +228,8 @@ pub fn is_public(address: IpAddr) -> bool {
                 || matches!(
                     (a, b, c),
                     (0 | 224.., ..) | (192, 0, 0) | (192, 88, 99) | (198, 18 | 19, _)
-                ))
+                )
+                || v4 == AZURES_METADATA)
         }
         IpAddr::V6(v6) => match v6.segments() {
             [0x64, 0xff9b, 0, 0, 0, 0, high, low] => {
@@ -312,6 +315,7 @@ mod tests {
             "100.127.255.255",
             "127.0.0.1",
             "127.8.8.8",
+            "168.63.129.16",
             "169.254.169.254",
             "172.16.0.1",
             "172.31.255.255",
