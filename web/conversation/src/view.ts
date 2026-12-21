@@ -1,7 +1,7 @@
 import { el, inUse } from "./dom.ts";
 import type { ViewContext } from "./item-view.ts";
 import { arrive } from "./motion.ts";
-import type { Anchor } from "./scroll.ts";
+import { type Anchor, SMALLEST_WINDOW } from "./scroll.ts";
 import { TurnView, guess } from "./turn-view.ts";
 import type { Spot, Turns } from "./turns.ts";
 
@@ -120,7 +120,7 @@ export class Conversation {
     const { top, bottom, height } = this.#box();
     if (!height || !this.#shown.length) return false;
     if (this.#widthChanged()) settle();
-    const margin = WINDOWS_DRAWN_AROUND * height;
+    const margin = WINDOWS_DRAWN_AROUND * Math.max(height, SMALLEST_WINDOW);
     const end = performance.now() + DRAW_AHEAD_MS;
     let far = this.#far(top - 2 * margin, bottom + 2 * margin);
     for (;;) {

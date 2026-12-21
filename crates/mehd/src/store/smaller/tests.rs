@@ -60,11 +60,30 @@ impl Old {
         self.folder.join("threads.db")
     }
 
-    fn outlines_are_the_same(&self, reads: Reads<'_>) {
+    fn outlines_have_the_same_and_all_that_was_said(&self, reads: Reads<'_>) {
         for (thread, first, outline) in &self.outlines {
             let page = reads.turn_page(read_id(thread), None, 100).unwrap();
             let turn = page.turns.iter().find(|turn| turn.first as i64 == *first);
-            assert_eq!(turn.unwrap().events, read::<Vec<Event>>(outline));
+            let (now, before) = (&turn.unwrap().events, read::<Vec<Event>>(outline));
+            let is_said = |event: &&Event| matches!(event.kind, EventKind::AgentMessage { .. });
+            let logged = self.events.iter().filter(|(its, seq, _)| {
+                its == thread && now[0].seq as i64 <= *seq && *seq <= now[now.len() - 1].seq as i64
+            });
+            let logged: Vec<Event> = logged.map(|(_, _, body)| read(body)).collect();
+            let said = logged.iter().filter(is_said).count();
+            assert_eq!(now.iter().filter(is_said).count(), said);
+            let steps = |events: &[Event]| -> u32 {
+                let skipped = events.iter().filter_map(|event| match &event.kind {
+                    EventKind::Skipped(skipped) => Some(skipped.steps),
+                    _ => None,
+                });
+                skipped.sum()
+            };
+            assert_eq!(steps(now), steps(&before));
+            let is_whole = |event: &&Event| !matches!(event.kind, EventKind::Skipped(_));
+            for event in before.iter().filter(is_whole) {
+                assert!(now.contains(event), "{event:?}");
+            }
         }
     }
 }
@@ -127,7 +146,7 @@ fn a_file_from_before_reads_the_same_and_says_nothing_twice() {
     let store = Store::open(&old.path()).unwrap();
     let reader = store.reader().unwrap().unwrap();
     assert_eq!(events(&store.db), old.events);
-    old.outlines_are_the_same(reader.reads());
+    old.outlines_have_the_same_and_all_that_was_said(reader.reads());
     finds_the_same_words(&store.db, &old.said);
     for (words, line) in [
         ("paint grün", "Paint the shed Grün-blau"),
@@ -169,7 +188,7 @@ fn a_line_of_an_outline_that_isnt_what_was_logged_stays_as_it_was() {
     old.outlines = rows(&db, "SELECT thread, first, outline FROM turns");
     drop(db);
     let store = Store::open(&old.path()).unwrap();
-    old.outlines_are_the_same(store.reads());
+    old.outlines_have_the_same_and_all_that_was_said(store.reads());
 }
 
 #[test]
@@ -250,7 +269,7 @@ fn every_older_file_comes_through_all_steps() {
         migrate(&mut db, None, &STEPS[..version]).unwrap();
         let store = Store::prepare(db, None).unwrap();
         assert_eq!(events(&store.db), old.events, "{version}");
-        old.outlines_are_the_same(store.reads());
+        old.outlines_have_the_same_and_all_that_was_said(store.reads());
         for words in [
             "grun",
             "brushes",

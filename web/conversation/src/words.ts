@@ -1,5 +1,5 @@
 import type { Held, ModelChoice, Names, PlanItem, Printed, PullRequest, Sender, Step, StepKind, SubthreadNow, Wait, WakeUp } from "./proto.ts";
-import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, isRunning, isTimer, stepsIn, wokenBy } from "./items.ts";
+import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, isRunning, isTimer, wokenBy } from "./items.ts";
 import { PR } from "./pr-status.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
 
@@ -79,11 +79,9 @@ function ended(parts: Part[]): Part[] {
 
 export function worked(stretch: Stretch, { workingSince }: Turn, now: number): string {
   const { settled, workedMs } = stretch;
-  const steps = stepsIn(stretch);
   const isGoing = !settled && workingSince !== null;
-  const time = workedMs + (isGoing ? Math.max(0, now - workingSince) : 0);
-  const said = isGoing ? `Working for ${spent(time)}` : `Worked for ${time < 1000 ? "less than 1s" : spent(time)}`;
-  return steps ? `${said}, ${count(steps, "step")}` : said;
+  const time = Math.max(0, workedMs + (isGoing ? now - workingSince : 0));
+  return isGoing ? `Working for ${spent(time)}` : `Worked for ${time < 1000 ? "less than 1s" : spent(time)}`;
 }
 
 export type Made = { said: Part[]; opens: "changes" | "pr"; about: string; verb?: string };
@@ -283,7 +281,7 @@ export function pictures(all: Picture[], name: string): string {
 
 export const unanswered = (question: string, agent: string): Part[] => [`${agent} asked, “`, { said: question }, "” It stopped before you answered."];
 
-export function paused(pause: Omit<ItemOf<"pause">, "is" | "key" | "rev">, profile: string, now: number): string {
+export function paused(pause: Omit<ItemOf<"pause">, "is" | "key" | "rev" | "workedMs">, profile: string, now: number): string {
   if (pause.signIn) {
     if (pause.resumed === null) return `${pause.signIn}, and it carries on.`;
     return `${profile}'s sign-in stopped working. It picked up again at ${clockOn(pause.resumed, now)}.`;

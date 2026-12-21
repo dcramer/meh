@@ -67,10 +67,11 @@ pub fn note(db: &Connection, thread: ThreadId, event: &Event) -> Result<()> {
     }
     let first = last_finished(db, thread)? + 1;
     let events = between(db, thread, first, event.seq as i64)?;
-    if !events.is_empty() {
-        save_outlines(db, thread, events)?;
-    }
-    Ok(())
+    keep(db, thread, events, lines)
+}
+
+fn lines(outline: Vec<Event>) -> Vec<Line> {
+    outline.into_iter().map(Line::of).collect()
 }
 
 pub fn outline_whats_there(tx: &Transaction) -> std::result::Result<(), Failure> {
@@ -132,6 +133,39 @@ pub fn number_whats_there(tx: &Transaction) -> std::result::Result<(), Failure> 
         });
         let numbered = serde_json::to_string(&numbered.collect::<Vec<_>>())?;
         write.execute(params![thread, first, numbered])?;
+    }
+    Ok(())
+}
+
+pub fn keep_all_that_was_said(tx: &Transaction) -> std::result::Result<(), Failure> {
+    let turns = {
+        let mut query = tx.prepare("SELECT thread, first, last FROM turns")?;
+        let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        rows.collect::<rusqlite::Result<Vec<(String, i64, i64)>>>()?
+    };
+    let mut read = tx.prepare("SELECT outline FROM turns WHERE thread = ?1 AND first = ?2")?;
+    let mut write = tx.prepare("UPDATE turns SET outline = ?3 WHERE thread = ?1 AND first = ?2")?;
+    for (thread, first, last) in turns {
+        let before: String = read.query_row(params![thread, first], |row| row.get(0))?;
+        let (Ok(id), Ok(before)) = (thread.parse(), serde_json::from_str::<Vec<Line>>(&before))
+        else {
+            tracing::warn!("left the outline of a turn that can't be read as it was");
+            continue;
+        };
+        let Ok(events) = between(tx, id, first, last) else {
+            tracing::warn!("left the outline of a turn that can't be read as it was");
+            continue;
+        };
+        let now = outline(events);
+        let split = |line: Line| match line {
+            Line::Whole(event) if matches!(event.kind, EventKind::Skipped(_)) => {
+                let is_of = |its: &&Event| (event.seq..=event.last_seq()).contains(&its.seq);
+                lines(now.iter().filter(is_of).cloned().collect())
+            }
+            line => vec![line],
+        };
+        let lines: Vec<Line> = before.into_iter().flat_map(split).collect();
+        write.execute(params![thread, first, serde_json::to_string(&lines)?])?;
     }
     Ok(())
 }
@@ -670,7 +704,7 @@ mod tests {
             .flat_map(|turn| &turn.events)
             .filter(|event| matches!(event.kind, EventKind::AgentMessage { .. }))
             .map(|event| event.seq);
-        assert_eq!(words.collect::<Vec<_>>(), [3, 9, 11]);
+        assert_eq!(words.collect::<Vec<_>>(), [3, 9, 10, 11]);
         let before = store.db.total_changes();
         let tx = store.db.transaction().unwrap();
         rebuild_outlines(&tx).unwrap();
@@ -708,7 +742,7 @@ mod tests {
         has_all_events(&page);
         let events = &page.turns[0].events;
         assert_eq!(events[4], whole.events[4]);
-        assert!(matches!(events[5].kind, EventKind::Skipped(_)));
+        assert_eq!(events[5], whole.events[5]);
         assert_eq!(events[6], whole.events[6]);
         assert_eq!(store.reads().turn(thread, 1).unwrap().unwrap(), whole);
 
@@ -774,6 +808,39 @@ mod tests {
         });
         assert_eq!(had_nothing.collect::<Vec<_>>(), [false, true, false]);
         has_all_events(&page);
+    }
+
+    #[test]
+    fn turns_from_before_get_back_what_was_said_on_the_way() {
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db, None, &STEPS[..26]).unwrap();
+        let mut store = Store::of(db, None);
+        let (thread, _) = with_thread(&mut store);
+        let [started, step, says, end] = turn("Looking.");
+        let [_, more, done, _] = turn("Done.");
+        for kind in [started, says, step, done, more, end] {
+            store.append(thread, 1, kind).unwrap();
+        }
+        let left_out = Event {
+            seq: 3,
+            at_ms: 1,
+            kind: EventKind::Skipped(Skipped {
+                last: 4,
+                steps: 1,
+                ..Skipped::default()
+            }),
+        };
+        let before = serde_json::json!([1, 2, left_out, 5, 6, 7]).to_string();
+        let forgets = "UPDATE turns SET outline = ?1";
+        assert_eq!(store.db.execute(forgets, [before]).unwrap(), 1);
+        migrate(&mut store.db, None, &STEPS).unwrap();
+        let page = store.reads().turn_page(thread, None, 5).unwrap();
+        has_all_events(&page);
+        let said = page.turns[0]
+            .events
+            .iter()
+            .filter(|event| matches!(event.kind, EventKind::AgentMessage { .. }));
+        assert_eq!(said.map(|event| event.seq).collect::<Vec<_>>(), [3, 5]);
     }
 
     #[test]

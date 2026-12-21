@@ -118,10 +118,10 @@ test("tests that ran are counted together", () => {
 const edit = (id: string, path: string) => step(id, "edit", path, { files: [{ path, added: 5, removed: 2 }] });
 const work = [you("a"), started, step("1", "read", "a"), step("2", "read", "b"), edit("3", "a"), edit("4", "b"), step("5", "run", "x"), step("6", "run", "y")];
 
-test("a turn that's going says for how long, and how many steps it took", () => {
+test("a turn that's going says for how long", () => {
   const turn = turnsOf(...work).last!;
-  assert.equal(worked(stretches(turn)[0]!, turn, MINUTE + 48_000), "Working for 48s, 6 steps");
-  assert.equal(worked(stretches(turn)[0]!, turn, 2 * MINUTE), "Working for 1m 00s, 6 steps");
+  assert.equal(worked(stretches(turn)[0]!, turn, MINUTE + 48_000), "Working for 48s");
+  assert.equal(worked(stretches(turn)[0]!, turn, 2 * MINUTE), "Working for 1m 00s");
 });
 
 test("on a device that's offline, a turn says only that", () => {
@@ -144,11 +144,11 @@ test("a turn that waits for you says that instead", () => {
 const workedOf = (turn: Turn) => stretches(turn).map((stretch) => worked(stretch, turn, 0));
 const madeOf = (turn: Turn) => made(turn).map(({ said }) => words(said));
 
-test("folded work says how long it took, and its steps if it has any", () => {
+test("folded work says how long it took", () => {
   const turns = new Turns();
   for (const event of log(you("a"), started, said("m"), finished)) turns.apply({ ...event, at_ms: 0 });
   assert.deepEqual(workedOf(turns.last!), ["Worked for less than 1s"]);
-  assert.deepEqual(workedOf(turnsOf(...work, said("m"), finished).last!), ["Worked for 8m 00s, 6 steps"]);
+  assert.deepEqual(workedOf(turnsOf(...work, said("m"), finished).last!), ["Worked for 7m 00s"]);
 });
 
 test("under a reply is what changed, and the pull request with its status", () => {

@@ -523,6 +523,16 @@ test("a thread opens where you left it, or at the end if that's gone", async () 
   assert.equal(await tab.run("const b = document.querySelector('.scroll'); return b.scrollHeight - b.scrollTop - b.clientHeight < 2"), true);
 });
 
+test("a thread you left between two turns opens there, also when its window had no size yet", async () => {
+  const { tab, scene } = await host.open("long");
+  const box = "document.querySelector('.scroll')";
+  await tab.run(`${box}.style.width = '1px'; ${box}.style.height = '1px'; await new Promise(requestAnimationFrame)`);
+  await tab.run(`meh.hear({ tell: "load", thread: ${JSON.stringify(scene.thread)}, summary: ${JSON.stringify(scene.summary)}, events: ${JSON.stringify(scene.events)}, place: { key: "u239", offset: 60 }, sending: [] })`);
+  await tab.run(`await new Promise(requestAnimationFrame); ${box}.style.width = ${box}.style.height = ''; await new Promise(requestAnimationFrame)`);
+  await tab.run(atRest);
+  assert.equal(await tab.run(`return Math.round(document.querySelector('.entry[data-key="u239"]').getBoundingClientRect().top - ${box}.getBoundingClientRect().top)`), 60);
+});
+
 test("a mistake in the page is told to the host, and a late resize isn't one", async () => {
   const { tab } = await host.open("finished");
   await tab.run(`

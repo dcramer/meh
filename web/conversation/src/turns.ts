@@ -38,6 +38,8 @@ export const textOf = (content: Block[]) => content.flatMap((block) => (block.ty
 
 const CLOCKS_DIFFER_MS = 5000;
 
+const workedAt = ({ workedMs, workingSince }: Turn, at: number) => workedMs + (workingSince === null ? 0 : Math.max(0, at - workingSince));
+
 const ARCHIVED: Record<string, string> = {
   merged: ", because its pull request was merged",
   closed: ", because its pull request was closed",
@@ -46,7 +48,7 @@ const ARCHIVED: Record<string, string> = {
 };
 
 type Of<K extends Item["is"]> = { turn: Turn; item: ItemOf<K> };
-type Fresh = Item extends infer I ? (I extends Item ? Omit<I, "at" | "rev"> : never) : never;
+type Fresh = Item extends infer I ? (I extends Item ? Omit<I, "at" | "rev" | "workedMs"> : never) : never;
 
 export class Turns {
   readonly all: Turn[] = [];
@@ -180,7 +182,7 @@ export class Turns {
         const content = place(event.content, seq);
         const { turn, item } = this.#said(event.id) ?? {};
         if (turn && item) {
-          Object.assign(item, { content, at, live: false });
+          Object.assign(item, { content, at, workedMs: workedAt(turn, at), live: false });
           this.#touch(turn, item);
         } else this.#say({ key: event.id, is: "said", content, live: false }, at);
         break;
@@ -221,6 +223,7 @@ export class Turns {
         this.#startClock(turn, at);
         if (turn.plan) {
           turn.plan.items = event.items;
+          turn.items.push(...turn.items.splice(turn.items.indexOf(turn.plan), 1));
           this.#touch(turn, turn.plan);
         } else turn.plan = this.#push(turn, { key, is: "plan", items: event.items }, at).item;
         break;
@@ -246,12 +249,11 @@ export class Turns {
       case "asked": {
         const { id, question, choices, pick } = event;
         this.#dropQuestions();
-        const asked = this.#say({ key: id, is: "question", id, question, choices, pick, page: null, state: "open", workedMs: 0 }, at);
+        const asked = this.#say({ key: id, is: "question", id, question, choices, pick, page: null, state: "open" }, at);
         asked.item.page = lastPage(asked.turn);
         this.#questions.set(id, asked);
         if (event.offer) this.#offers.add(id);
         this.#stopClock(asked.turn, at);
-        Object.assign(asked.item, { workedMs: asked.turn.workedMs });
         break;
       }
       case "answered": {
@@ -404,12 +406,12 @@ export class Turns {
     this.hear({ live: "text", message: live.key, append: text }, live.at);
   }
 
-  #skip({ seq, last, steps, files }: Extract<Event, { kind: "skipped" }>, at: number) {
+  #skip({ seq, steps, files }: Extract<Event, { kind: "skipped" }>, at: number) {
     const turn = this.#working();
     this.#startClock(turn, at);
     this.#endStepGroups();
     for (const file of files ?? []) change(turn, file, 1);
-    this.#push(turn, { key: `away ${seq}`, is: "away", seq, steps: steps ?? 0, singleWord: last === seq && !steps && !files?.length }, at);
+    if (steps) this.#push(turn, { key: `away ${seq}`, is: "away", seq }, at);
   }
 
   #working(): Turn {
@@ -483,19 +485,14 @@ export class Turns {
     this.#goesOn();
     const turn = this.#taking(messages[0]!.seq);
     const beginsIt = turn.begun && turn.items.length === turn.leadCount;
-    const boundary = turn.begun && !beginsIt && messages.some(({ from }) => from === "you");
-    const working = turn.workingSince !== null;
-    if (boundary) {
-      turn.answer = null;
-      this.#stopClock(turn, at);
-    }
+    if (turn.begun && !beginsIt && messages.some(({ from }) => from === "you")) turn.answer = null;
     for (const { id, from, sender, content, seq, answers } of messages) {
       const isTask = this.#awaitsTask && from === "thread";
       this.#awaitsTask = false;
       const key = answers ? `answer ${id}` : id;
-      this.#say({ key, is: "message", from, ...(sender && { sender }), ...(isTask && { isTask }), content: place(content, seq), answers, workedMs: turn.workedMs }, at, turn);
+      this.#say({ key, is: "message", from, ...(sender && { sender }), ...(isTask && { isTask }), content: place(content, seq), answers }, at, turn);
     }
-    if ((boundary && working) || messages.some(({ answers }) => answers)) this.#startClock(turn, at);
+    if (messages.some(({ answers }) => answers)) this.#startClock(turn, at);
     if (beginsIt) turn.leadCount = turn.items.length;
   }
 
@@ -560,10 +557,6 @@ export class Turns {
     for (const item of turn.items.filter((item) => item.is === "said" && item.live)) {
       this.#leaveOut({ turn, item });
       if (turn.answer === item) turn.answer = turn.items.findLast((item) => item.is === "said") ?? null;
-    }
-    if (nothingForYou && !turn.answer) {
-      const last = turn.items.findLast((item) => item.is === "away");
-      if (last?.singleWord) this.#leaveOut({ turn, item: last });
     }
     if (turn.files.size && this.#pr && !turn.pr) this.#givePr(turn, this.#pr);
     turn.quiet = nothingForYou;
@@ -696,7 +689,7 @@ export class Turns {
   }
 
   #push<F extends Fresh>(turn: Turn, fresh: F, at: number): Of<F["is"]> {
-    const item = { ...fresh, at, rev: 0 } as unknown as ItemOf<F["is"]>;
+    const item = { ...fresh, at, rev: 0, workedMs: workedAt(turn, at) } as unknown as ItemOf<F["is"]>;
     turn.items.splice(turn.items.length - (this.#isYourTurn(turn) ? 1 : 0), 0, item);
     this.#touch(turn);
     return { turn, item };
@@ -725,7 +718,7 @@ export class Turns {
 
   #stopClock(turn: Turn, at: number) {
     if (turn.workingSince === null) return;
-    turn.workedMs += Math.max(0, at - turn.workingSince);
+    turn.workedMs = workedAt(turn, at);
     turn.workingSince = null;
   }
 

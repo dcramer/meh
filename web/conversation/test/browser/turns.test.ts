@@ -16,7 +16,7 @@ const usage = { input: 0, output: 0, cache_read: 0, cache_write: 0 };
 const finished: EventKind = { kind: "turn_finished", outcome: "finished", usage };
 const said = (id: string, text: string): EventKind => ({ kind: "agent_message", id, content: [{ type: "text", text }] });
 
-test("while it works you see quietly what it said last, what it does now and how much it did, and the rest is a click away", async () => {
+test("while it works you see quietly what it said, what it does now and how much it did, and the steps are a click away", async () => {
   const { tab, scene } = await host.open("running");
   const tell = teller(tab, scene);
   const shown = (words: string) => tab.run<boolean>(`return document.querySelector(".log").innerText.includes(${JSON.stringify(words)})`);
@@ -24,7 +24,7 @@ test("while it works you see quietly what it said last, what it does now and how
   assert.equal(await shown("I'll look at how the other limits are done first."), true);
   assert.equal(await shown("Edited login.ts"), false);
   const clock = () => tab.run<string>("return document.querySelector('.fold').innerText");
-  assert.match(await clock(), /^Working for 3m \d\ds, 5 steps$/);
+  assert.match(await clock(), /^Working for 2m \d\ds$/);
   assert.equal(await now(), "Running a command.");
   await tell({ kind: "step", id: "s2", action: "run", subject: "npm test -- login", status: "done" });
   assert.equal(await now(), "Thinking.");
@@ -32,18 +32,18 @@ test("while it works you see quietly what it said last, what it does now and how
   assert.equal(await shown("The limiter is in."), false);
   assert.equal(await shown("I'll look at how the other limits"), true);
   assert.equal(await now(), "Writing.");
-  const size = () => tab.run<string>("return getComputedStyle(document.querySelector('.turn:last-child .agent .words')).fontSize");
+  const size = () => tab.run<string>("return getComputedStyle([...document.querySelectorAll('.turn:last-child .agent .words')].at(-1)).fontSize");
   await tell(said("m9", "The limiter is in.\n\nIt counts per IP."));
-  assert.deepEqual([await shown("The limiter is in."), await shown("It counts per IP."), await shown("I'll look at how the other limits")], [true, true, false]);
+  assert.deepEqual([await shown("The limiter is in."), await shown("It counts per IP."), await shown("I'll look at how the other limits")], [true, true, true]);
   assert.equal(await size(), "14px");
   await tell(finished);
   assert.equal(await now(), undefined);
   assert.deepEqual([await shown("It counts per IP."), await size()], [true, "15px"]);
-  assert.match(await clock(), /^Worked for 3m \d\ds, 5 steps\s+\d\d:\d\d$/);
+  assert.match(await clock(), /^Worked for 2m \d\ds\s+\d\d:\d\d$/);
   assert.equal(await tab.run("return document.querySelector('.made').innerText.replace(/\\s+/g, ' ')"), "login.ts +24 −2 Open changes");
   const top = await tab.run<number>("window.line = document.querySelector('.fold .act'); return line.getBoundingClientRect().top");
   await tab.run(`line.click(); ${frame}`);
-  assert.equal(await shown("I'll look at how the other limits"), true);
+  assert.equal(await shown("Edited login.ts"), true);
   assert.deepEqual(await tab.run("return [line.isConnected, line.getAttribute('aria-expanded')]"), [true, "true"]);
   assert.ok(Math.abs((await tab.run<number>("return line.getBoundingClientRect().top")) - top) < 1);
 });
@@ -60,31 +60,29 @@ test("the answer to a steer stays in place while the next update arrives", async
   await tab.run(`meh.hear({ tell: "live", live: { live: "text", message: "next", append: "Checking" } }); ${frame}`);
   assert.deepEqual((await messages()).slice(-2), ["The login tests.", "Running."]);
   await tell(said("next", "Checking results."));
-  assert.deepEqual((await messages()).slice(-2), ["The login tests.", "Checking results."]);
+  assert.deepEqual((await messages()).slice(-3), ["The login tests.", "Running.", "Checking results."]);
   assert.equal(await tab.run("return direct.isConnected && !direct.matches('.aside, .past')"), true);
   await steer("again");
-  assert.equal((await messages()).at(-1), "The login tests.");
-  await tab.run(`document.querySelectorAll(".fold .copy")[1].click()`);
+  assert.deepEqual((await messages()).slice(-3), ["The login tests.", "Running.", "Checking results."]);
+  await tab.run(`direct.previousElementSibling.querySelector(".copy").click()`);
   assert.ok((await calls(tab)).some((call) => call.call === "copy" && call.text === "The login tests."));
   await tell(said("another", "Also signup."));
   await tell(said("progress2", "Almost done."));
   await tell(said("final", "All passed."));
   await tell(finished);
-  assert.deepEqual((await messages()).slice(-3), ["The login tests.", "Also signup.", "All passed."]);
-  assert.equal(await tab.run("return document.querySelectorAll('.agent.aside').length"), 0);
+  assert.deepEqual((await messages()).slice(-3), ["Also signup.", "Almost done.", "All passed."]);
+  assert.deepEqual(await tab.run("return [...document.querySelectorAll('.agent:not(.aside)')].slice(-3).map((node) => node.innerText.trim())"), ["The login tests.", "Also signup.", "All passed."]);
 });
 
 test("the plan stays at the end while the agent works through it, and goes once it's done", async () => {
   const { tab, scene } = await host.open("queue");
   const tell = teller(tab, scene);
   const plan = (last: "doing" | "done"): EventKind => ({ kind: "plan", items: [{ text: "Make a list", status: "done" }, { text: "Search it", status: last }] });
-  const order = () => tab.run<string[]>("return [...document.querySelectorAll('.turn:last-child > *')].slice(-3).map((node) => node.querySelector('.plan') ? 'plan' : node.matches('.aside') ? 'words' : node.matches('.now-line') ? 'now' : node.matches('.fold') ? 'work' : node.innerText.trim())");
+  const order = () => tab.run<string[]>("return [...document.querySelectorAll('.turn:last-child > *')].slice(-3).map((node) => node.querySelector('.plan') ? 'plan' : node.matches('.fold') ? 'work' : node.matches('.now-line') ? 'now' : node.querySelector('.md')?.innerText.trim() ?? '')");
   await tab.run("window.plan = document.querySelector('.plan')");
   assert.deepEqual(await order(), ["work", "plan", "now"]);
-  await tell(said("m8", "The placeholder says that now."));
-  assert.deepEqual(await order(), ["The placeholder says that now.", "plan", "now"]);
-  await tell(said("m9", "Next is the search."));
-  assert.deepEqual(await order(), ["plan", "words", "now"]);
+  await tell(said("m8", "Next is the search."));
+  assert.deepEqual(await order(), ["work", "plan", "now"]);
   await tell(plan("doing"));
   assert.equal(await tab.run("return plan.isConnected && plan.children.length"), 2);
   await tell(plan("done"));
@@ -121,43 +119,28 @@ test("what's running opens to its command, and closes like any other step", asyn
   assert.equal(await tab.run("return document.querySelectorAll('.output').length"), 0);
 });
 
-test("steps and live text don't move the page while it works", async () => {
+test("while it works, what it says takes the place of what it did, and nothing above that moves", async () => {
   for (const width of [1000, 360]) {
-    const { tab, scene } = await host.open("running", { width });
+    const { tab, scene } = await host.open("running", { width, height: 3000 });
     const tell = teller(tab, scene);
-    const place = () => tab.run<number[]>(`${atRest} return [".fold", ".aside", ".now-line"].map((all) => document.querySelector(".turn:last-child " + all).getBoundingClientRect().top)`);
-    const before = await place();
+    const top = (last: string) => tab.run<number>(`return [...document.querySelectorAll(".turn:last-child ${last}")].at(-1).getBoundingClientRect().top`);
+    const above = () => tab.run<number[]>(`${atRest} return [...document.querySelectorAll(".turn:last-child > :not(.now-line)")].map((node) => node.getBoundingClientRect().top)`);
     const run = (id: string, status: "running" | "done"): EventKind => ({ kind: "step", id, action: "run", subject: "cargo nextest run", status });
     for (const [i, length] of [26, 8, 1].entries()) {
-      await tell(said(`n${i}`, Array(length).fill("One more thing.").join(" ")));
-      const after = await place();
-      assert.deepEqual(after.slice(0, 2), before.slice(0, 2), `${length} at ${width}`);
       for (const status of ["running", "done"] as const) {
+        const before = await above();
         await tell(run(`r${i}`, status));
-        assert.deepEqual(await place(), after, `${status} at ${width}`);
+        assert.deepEqual(await above(), before, `${status} at ${width}`);
       }
+      const [before, line] = [await above(), await top(".now-line")];
+      await tell(said(`n${i}`, Array(length).fill("One more thing.").join(" ")));
+      assert.deepEqual((await above()).slice(0, before.length), before, `${length} at ${width}`);
+      assert.equal(await top(".agent"), line, `${length} at ${width}`);
     }
-    const steady = await place();
+    const before = await above();
     await tab.run(`meh.hear({ tell: "live", live: { live: "text", message: "z", append: "It's in.\\n\\nIt counts" } })`);
-    assert.deepEqual(await place(), steady, `writing at ${width}`);
+    assert.deepEqual(await above(), before, `writing at ${width}`);
   }
-});
-
-test("words you selected don't fold under you when the turn ends", async () => {
-  const ends = async (first: (tab: Tab) => Promise<unknown>) => {
-    const { tab, scene } = await host.open("running", { height: 140 });
-    const tell = teller(tab, scene);
-    await tell(said("n1", Array(20).fill("One more thing to know about it.").join(" ")));
-    await first(tab);
-    await tell(said("m9", "The limiter is in."));
-    await tell(finished);
-    return tab;
-  };
-  const isThere = (tab: Tab) => tab.run<boolean>("return document.querySelector('.log').innerText.includes('One more thing')");
-  assert.equal(await isThere(await ends(async () => {})), false);
-  const picked = await ends((tab) => tab.run("getSelection().selectAllChildren(document.querySelector('.agent .md p'))"));
-  assert.equal(await isThere(picked), true);
-  assert.match(await picked.run<string>("return getSelection().toString()"), /^(One more thing to know about it\.\s*){20}$/);
 });
 
 test("output you opened stays when its command ends, until you close all the work", async () => {
@@ -202,19 +185,21 @@ test("everything you read starts on one edge or behind a mark that does, and wha
   for (const [name, more] of [["finished", unfold], ["queue", unfold], ["everything", ""], ["failure", `${unfold} document.querySelectorAll(".step-line").forEach((b) => b.click());`]] as const) {
     const { tab } = await host.open(name, { height: 5000 });
     await tab.run(`${more} ${frame}`);
-    const found = await tab.run<{ texts: Record<string, number>; grounds: Record<string, number[]> }>(`${TEXT_EDGE}
+    const found = await tab.run<{ texts: Record<string, number>; grounds: Record<string, number[]>; buttons: number[] }>(`${TEXT_EDGE}
       const texts = {}, grounds = {};
-      for (const node of seen(".agent .md > p:not(:has(> code)), .act, .did > .step-line, .entry.line > :last-child, .agent .codebox, .card figcaption, .app figcaption, .made > :first-child")) {
+      for (const node of seen(".agent .md > p:not(:has(> code)), .act, .did > .step-line, .entry.line > :last-child, .agent .codebox, .card figcaption, .app figcaption")) {
         if (node.textContent.trim()) texts[node.className + " " + node.textContent.trim().slice(0, 30)] = first(node) - (node.closest(".line:has(> .mark)") ? 22 : 0);
       }
-      for (const node of seen(".agent .codebox, .card, .app, .plan, .did > .steps > li > .output > .code")) {
+      for (const node of seen(".agent .codebox, .card, .app, .plan, .made > .pr, .did > .steps > li > .output > .code")) {
         const { left, right } = node.getBoundingClientRect();
         grounds[node.className] = [Math.round(edge.left - left), Math.round(right - edge.right)];
       }
-      return { texts, grounds };`);
+      const buttons = seen(".made > :not(.pr)").map((node) => Math.round(node.getBoundingClientRect().left - edge.left));
+      return { texts, grounds, buttons };`);
     assert.ok(Object.keys(found.texts).length > 2, name);
     assert.deepEqual(Object.entries(found.texts).filter(([, left]) => left !== 0), [], name);
     assert.deepEqual(Object.entries(found.grounds).filter(([, sides]) => sides.some((side) => side !== 12)), [], name);
+    assert.deepEqual(found.buttons.filter((left) => left !== 0), [], name);
   }
 });
 
@@ -249,21 +234,21 @@ test("the work before a question folds, and what comes after your answer goes un
   const { tab, scene } = await host.open("question");
   const tell = teller(tab, scene);
   assert.equal(await tab.run("return document.querySelectorAll('.now-line').length"), 0);
-  assert.match(await tab.run("return document.querySelector('.fold').innerText"), /^Worked for 13m 00s, 2 steps$/);
+  assert.match(await tab.run("return document.querySelector('.fold').innerText"), /^Worked for 13m 00s$/);
   await tell({ kind: "answered", id: "q1", answer: "Keep the macros on 0.8 for now", device: "phone" });
   await tell({ kind: "step", id: "s9", action: "read", subject: "db.rs", status: "done" });
-  const classes = await tab.run<string[]>("return [...document.querySelector('.turn').children].map((node) => node.className.split(' ').at(-1))");
-  assert.deepEqual(classes, ["you", "fold", "arrives", "fold", "now-line"]);
+  const classes = await tab.run<string[]>("return [...document.querySelector('.turn').children].map((node) => ['you', 'fold', 'now-line'].find((name) => node.classList.contains(name)))");
+  assert.deepEqual(classes, ["you", "fold", "you", "fold", "now-line"]);
   assert.equal(await tab.run("return document.querySelector('.turn > .arrives').classList.contains('you')"), true);
   await tell(said("m9", "It builds."));
   await tell(finished);
-  assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /Worked for 13m 00s, 2 steps .*How should I handle it\?.* Keep the macros on 0\.8 for now Worked for .* \d\d:\d\d It builds\. 4 files \+4 −4/);
+  assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /Worked for 13m 00s .*How should I handle it\?.* Keep the macros on 0\.8 for now Worked for .* \d\d:\d\d It builds\. 4 files \+4 −4/);
 });
 
 test("a reply shows at once, and a subthread is a row below that opens it", async () => {
   const { tab } = await host.open("delegated");
   const turn = await tab.run<string>("return document.querySelector('.turn:last-child').innerText.replace(/\\s+/g, ' ')");
-  assert.match(turn, /Working for 2m \d\ds, 4 steps Splitting it into four tabs now\.[^]*Running a command\.$/);
+  assert.match(turn, /Worked for 54s Splitting it into four tabs now\.[^]*Working for 1m \d\ds Running a command\.$/);
   assert.match(await tab.run("return document.querySelector('.going').innerText.replace(/\\s+/g, ' ')"), /^Phone-size check 1m ?$/);
   await tab.run(`${button("Phone-size check")}.click()`);
   assert.deepEqual((await calls(tab)).map((call) => call.call === "openPanel" && call.name), ["thread"]);
@@ -399,8 +384,16 @@ test("a message from a thread that's barely too long isn't cut", async () => {
 
 test("a subthread's task is as large as what you read, and says who gave it", async () => {
   const { tab } = await host.open("task");
-  const sizes = await tab.run<[string, string, string][]>("return [...document.querySelectorAll('.theirs, .agent')].map((entry) => [entry.className, entry.querySelector('.from > .mark + span')?.innerText.replace(/\\s+/g, ' ').trim() ?? '', getComputedStyle(entry.querySelector('.words')).fontSize])");
-  assert.deepEqual(sizes, [["entry theirs task", "From Release 2.5", "15px"], ["entry theirs", "From Release 2.5", "14px"], ["entry agent aside", "", "14px"]]);
+  const sizes = await tab.run<[string, string, string][]>("return [...document.querySelectorAll('.theirs, .agent')].map((entry) => [entry.className.replace(' begins', ''), entry.querySelector('.from > .mark + span')?.innerText.replace(/\\s+/g, ' ').trim() ?? '', getComputedStyle(entry.querySelector('.words')).fontSize])");
+  assert.deepEqual(sizes, [["entry theirs task", "From Release 2.5", "15px"], ["entry agent aside", "", "14px"], ["entry theirs", "From Release 2.5", "14px"]]);
+});
+
+test("all the agent says is as bright, and everything else is quieter", async () => {
+  const { tab } = await host.open("heard");
+  const colors = (what: string) => tab.run<string[]>(`return [...new Set([...document.querySelectorAll("${what}")].map((node) => getComputedStyle(node).color))]`);
+  const answer = await colors(".agent:not(.aside) .words");
+  assert.deepEqual(await colors(".agent.aside .words"), answer);
+  for (const other of [".theirs .words", ".fold .act", ".now-line"]) assert.notDeepEqual(await colors(other), answer, other);
 });
 
 test("a card tells a subthread that failed or was stopped from one that finished", async () => {
@@ -1288,7 +1281,7 @@ test("a right-click on what you selected gets the system's own menu", async () =
 test("the phone's menu copies the message you hold, or the answer when it's something else", async () => {
   const { tab } = await host.open("finished", { platform: "mobile", width: 390 });
   assert.equal(await tab.run("return [...document.querySelectorAll('.stamp')].some((stamp) => stamp.checkVisibility())"), false);
-  for (const held of [".you p", ".agent p", ".made"]) {
+  for (const held of [".you p", ".agent:not(.aside) p", ".made"]) {
     await tab.run(`getSelection().selectAllChildren(document.querySelector(${JSON.stringify(held)})); meh.hear({ tell: "copyMessage" })`);
   }
   const copied = (await calls(tab)).flatMap((call) => (call.call === "copy" ? [call.text.split(" ")[0]] : []));
@@ -1301,7 +1294,7 @@ test("a time and copy button have room of their own", async () => {
       const { tab } = await host.open(scene, { width, height: 2400 });
       const seen = await tab.run<{ shown: number; covered: string[] }>(`
         const drawn = [...document.querySelectorAll(".stamp")].filter((stamp) => stamp.checkVisibility());
-        const others = [...document.querySelectorAll(".log .entry, .log .what, .from > span")];
+        const others = [...document.querySelectorAll(".log .what, .log .line > *, .log .act, .log .made > *, .from > span")];
         const covered = drawn.flatMap((stamp) => {
           const box = stamp.getBoundingClientRect();
           const isOver = (other) => {
@@ -1326,13 +1319,40 @@ test("a time and copy button come with the answer, and not before", async () => 
   assert.equal((await done.run<boolean[]>(stamps)).at(-1), true);
 });
 
-test("a message keeps no empty line under it", async () => {
-  for (const platform of ["desktop", "mobile"] as const) {
-    const { tab } = await host.open("finished", { platform });
-    await tab.run(atRest);
-    const gap = await tab.run<number>("return document.querySelector('.fold').getBoundingClientRect().top - document.querySelector('.you .what').getBoundingClientRect().bottom");
-    assert.equal(Math.round(gap), 14, platform);
-  }
+test("a time and copy button show only in the turn you point at, or with the keyboard, and move nothing", async () => {
+  const { tab } = await host.open("onItsOwn");
+  await tab.run(atRest);
+  const shown = "return [...document.querySelectorAll('.fold .stamp:not([hidden])')].map((stamp) => stamp.checkVisibility({ opacityProperty: true }))";
+  const places = "return [...document.querySelectorAll('.entry')].map((entry) => entry.getBoundingClientRect().top)";
+  const before = await tab.run<number[]>(places);
+  assert.deepEqual(await tab.run(shown), [false, false, false]);
+  await tab.pointAt(".turn:nth-child(2) .agent .words");
+  await tab.until(`return (() => { ${shown} })().join() === "false,true,false"`);
+  assert.deepEqual(await tab.run(places), before);
+  await tab.pointAt(".turn:last-child .now-line");
+  await tab.until(`return (() => { ${shown} })().join() === "false,false,false"`);
+  await tab.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await tab.run("document.querySelector('.stamp:not([hidden]) .copy').focus({ focusVisible: true })");
+  await tab.until(`return (() => { ${shown} })().join() === "true,false,false"`);
+});
+
+test("what belongs together is close, and everything else is evenly apart", async () => {
+  const gaps = (tab: Tab) => tab.run<string[]>(`${atRest}
+    const shown = (entry) => (entry.querySelector(":scope > .what") ?? entry.firstElementChild).getBoundingClientRect();
+    const is = ({ classList }) => ["you", "theirs", "fold", "made", "now-line", "agent"].find((name) => classList.contains(name)) ?? "other";
+    const all = [...document.querySelectorAll(".log .entry:not(.bare)")];
+    return all.slice(1).map((entry, i) => is(all[i]) + " " + is(entry) + " " + Math.round(shown(entry).top - shown(all[i]).bottom));`);
+  const { tab: alone } = await host.open("onItsOwn");
+  assert.deepEqual([...new Set(await gaps(alone))].sort(), ["agent agent 24", "agent fold 24", "agent made 10", "fold agent 6", "fold now-line 6", "made fold 24", "you agent 24"]);
+  const { tab: asked } = await host.open("timers");
+  assert.deepEqual([...new Set(await gaps(asked))].sort(), ["agent fold 24", "fold you 24", "you agent 24"]);
+});
+
+test("a timer that woke it is on the line that says how long it worked", async () => {
+  const { tab } = await host.open("onItsOwn");
+  const lines = await tab.run<string[]>("return [...document.querySelectorAll('.fold:has(> .mark) .act')].map((line) => line.innerText.trim())");
+  assert.deepEqual(lines, ["15 minutes passed. Worked for 6s"]);
+  assert.equal(await tab.run("return document.querySelectorAll('.log .line:not(.now-line)').length"), 0);
 });
 
 test("a card's name shows without pointing at it", async () => {
@@ -1649,16 +1669,6 @@ test("what's beside a question and a queued message lines up with it, and never 
     return [...document.querySelectorAll(".tray li")].map((row) => Math.abs(middle(words(row.querySelector(".tray-said"))) - middle(row.querySelector(".tray-actions button").getBoundingClientRect())));`);
   assert.equal(rows.length, 3);
   assert.ok(rows.every((off) => off < 1), `${rows}`);
-});
-
-test("turns that say one quiet thing stay together", async () => {
-  const { tab, scene } = await host.open("quiet");
-  const tell = teller(tab, scene);
-  await tell({ kind: "user_message", id: "m9", device: "01JDEVICE00000000000000001", content: [{ type: "text", text: "Now merge it." }] } as EventKind);
-  await tell({ kind: "turn_started" });
-  const [answered, quiet] = await tab.run<number[]>(`
-    return [...document.querySelectorAll(".log > .turn")].slice(-3, -1).map((turn) => turn.getBoundingClientRect().bottom - turn.lastElementChild.getBoundingClientRect().bottom)`);
-  assert.ok(quiet! < answered! / 2, `${answered} after an answer, ${quiet} after a quiet turn`);
 });
 
 test("what a step printed is asked for when it opens, once, and can be asked for again if it didn't come", async () => {

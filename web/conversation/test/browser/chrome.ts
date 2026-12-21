@@ -204,8 +204,16 @@ export class Tab {
     }
   }
 
+  #inside(on: string) {
+    return this.run<Point>(`const r = document.querySelector(${JSON.stringify(on)}).getBoundingClientRect(); return { x: r.x + 20, y: r.y + 12 }`);
+  }
+
+  async pointAt(on: string) {
+    await this.#mouse("mouseMoved", await this.#inside(on));
+  }
+
   async rightClick(on: string) {
-    const at = await this.run<Point>(`const r = document.querySelector(${JSON.stringify(on)}).getBoundingClientRect(); return { x: r.x + 20, y: r.y + 12 }`);
+    const at = await this.#inside(on);
     for (const type of ["mousePressed", "mouseReleased"]) await this.send("Input.dispatchMouseEvent", { type, ...at, button: "right", clickCount: 1 });
   }
 

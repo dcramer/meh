@@ -40,7 +40,7 @@ test("two hundred steps move nothing you're reading under a gallery that grows, 
         ring = now ?? ring;
       }
       if (one.event?.kind === "step") {
-        const isOpen = turn.querySelector(".fold .act").getAttribute("aria-expanded") === "true";
+        const isOpen = [...turn.querySelectorAll(".fold .act")].at(-1).getAttribute("aria-expanded") === "true";
         const now = isOpen ? line.querySelector(".act:enabled") : !/^(Thinking|Writing)/.test(line.innerText);
         if (one.event.status === "running") { steps++; if (!now) wrong.push(what + " isn't the line at the end"); }
         else if (now) wrong.push(what + " is still at the end");

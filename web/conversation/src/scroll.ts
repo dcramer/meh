@@ -1,5 +1,6 @@
 import type { Place } from "./proto.ts";
 
+export const SMALLEST_WINDOW = 100;
 const NEAR_BOTTOM_PX = 48;
 const STILL_MS = 150;
 const IN_SIGHT_PX = 64;
@@ -126,7 +127,7 @@ export class Scroll {
   #holdsBadly(node: Element): boolean {
     const { top, bottom } = node.getBoundingClientRect();
     const { top: start, bottom: end, height } = this.#box.getBoundingClientRect();
-    return bottom <= start || (height > 0 && top >= end) || (top < start && node.matches(".turn"));
+    return bottom <= start || (height >= SMALLEST_WINDOW && top >= end) || (top < start && node.matches(".turn"));
   }
 
   keep(node: Element, change: () => void, isGrowing = false) {

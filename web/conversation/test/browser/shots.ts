@@ -66,6 +66,8 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "cut-short", scene: "cutShort", height: 620 },
   { name: "handed-back", scene: "handedBack", height: 760 },
   { name: "quiet", scene: "quiet", height: 560 },
+  { name: "on-its-own", scene: "onItsOwn", height: 900 },
+  { name: "on-its-own-open", scene: "onItsOwn", height: 1300, do: unfold },
   { name: "timers", scene: "timers", height: 560 },
   { name: "timers-open", scene: "timers", height: 560, do: unfold },
   { name: "screens", scene: "screens", height: 620 },

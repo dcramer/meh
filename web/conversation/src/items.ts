@@ -10,8 +10,8 @@ export type Going = SubthreadNow & { thread: Id };
 export type Suggested = Suggestion & { started: Id | null };
 export type Picture = Placed & { key: string; by: Step | string };
 
-export type Item = { key: string; at: number; rev: number } & (
-  | { is: "message"; from: "you" | "thread"; sender?: Sender; isTask?: boolean; content: Placed[]; answers?: Answers; workedMs: number }
+export type Item = { key: string; at: number; rev: number; workedMs: number } & (
+  | { is: "message"; from: "you" | "thread"; sender?: Sender; isTask?: boolean; content: Placed[]; answers?: Answers }
   | { is: "said"; content: Placed[]; live: boolean }
   | { is: "reply"; content: Placed[] }
   | { is: "steps"; helper: string | null; steps: PlacedStep[] }
@@ -19,7 +19,7 @@ export type Item = { key: string; at: number; rev: number } & (
   | { is: "gallery"; pictures: Picture[]; isWork: boolean }
   | { is: "card"; placed: Placed; by: Step | string }
   | { is: "screen"; by: string; id: string; title: string; about: string; picture: Picture | null; isOpen: boolean }
-  | { is: "question"; id: Id; question: string; choices: string[]; pick: number | null; page: Placed | null; state: "open" | "answered" | "dropped"; workedMs: number }
+  | { is: "question"; id: Id; question: string; choices: string[]; pick: number | null; page: Placed | null; state: "open" | "answered" | "dropped" }
   | { is: "subthreads"; results: Result[] }
   | { is: "suggestions"; all: Suggested[] }
   | { is: "pause"; window: string; until: number; auto: boolean; tries?: boolean; cutOff?: CutOff; signIn?: string; resumed: number | null; over: boolean }
@@ -29,7 +29,7 @@ export type Item = { key: string; at: number; rev: number } & (
   | { is: "waited"; text: string; isTimer: boolean }
   | { is: "yourTurn"; text: string }
   | { is: "contact"; did: "told" | "began" | "read" | "stopped" | "started"; thread: Id; title: string; message: string; files: FileLink[] }
-  | { is: "away"; seq: number; steps: number; singleWord: boolean }
+  | { is: "away"; seq: number }
   | { is: "stopped"; canResume: boolean }
   | { is: "failed"; error: string }
 );
@@ -125,11 +125,14 @@ export interface Stretch {
   key: string;
   settled: boolean;
   items: Item[];
+  until: Item | null;
   work: Set<Item>;
-  direct: ItemOf<"said"> | null;
+  answer: Answer | null;
   plan: ItemOf<"plan"> | null;
   workedMs: number;
 }
+
+type Answer = ItemOf<"said" | "reply">;
 
 const streams = new WeakMap<Item, { rev: number; pending: boolean }>();
 
@@ -142,22 +145,10 @@ export function isPending(item: Item): boolean {
   return pending;
 }
 
-export function answerIn({ settled, items, work }: Stretch): ItemOf<"said" | "reply"> | null {
-  const isAnswer = (item: Item): item is ItemOf<"said" | "reply"> => (item.is === "said" || item.is === "reply") && !work.has(item) && !isPending(item);
-  return settled ? (items.findLast(isAnswer) ?? null) : null;
-}
-
-export function saying({ settled, items, direct }: Stretch): ItemOf<"said"> | null {
-  const latest = settled ? undefined : items.findLast((item) => (item.is === "said" && !item.live) || item.is === "reply");
-  return latest?.is === "said" && latest !== direct ? latest : null;
-}
-
 export function lastWords(items: Item[]): ItemOf<"said"> | null {
   const latest = items.findLast((item) => item.is === "said" || item.is === "steps" || item.is === "away");
   return latest?.is === "said" ? latest : null;
 }
-
-export const stepsIn = ({ items }: Stretch) => items.reduce((sum, item) => sum + (item.is === "steps" ? item.steps.length : item.is === "away" ? item.steps : 0), 0);
 
 export const isNews = (item: Item) => item.is === "pr" || item.is === "waited" || item.is === "subthreads";
 
@@ -181,41 +172,72 @@ export function stretches(turn: Turn): Stretch[] {
   if (!turn.begun) return [];
   const found: Stretch[] = [];
   let items: Item[] = [];
-  let before = 0;
   let steered = false;
-  const end = (boundary: ItemOf<"question" | "message"> | Turn) => {
-    const last = boundary === turn;
-    const settled = !last || turn.state === "done";
-    const { workedMs } = boundary;
-    const key = found.length ? `${turn.key} ${found.length + 1}` : turn.key;
-    if (settled) items = settle(turn, items);
-    const { work, direct } = workIn(turn, items, steered, last, settled);
-    found.push({ key, settled, items, work, direct, plan: null, workedMs: workedMs - before });
-    steered = items.some((item) => fromYou(item) && !item.answers);
-    before = workedMs;
-    items = [];
-  };
   const body = turn.items.slice(turn.leadCount).filter((item) => !isEmpty(item));
   for (const [at, item] of body.entries()) {
     items.push(item);
-    if (item.is === "question" || (fromYou(item) && !fromYou(body[at + 1]))) end(item);
+    if (item.is !== "question" && (!fromYou(item) || fromYou(body[at + 1]))) continue;
+    split(turn, items, { settled: true, steered }, found);
+    steered = isSteer(items);
+    items = [];
   }
   const last = body.at(-1);
   const goesOn = fromYou(last) || (last?.is === "question" && last.state === "answered");
-  if (items.length || !found.length || goesOn) end(turn);
+  if (items.length || !found.length || goesOn) split(turn, items, { settled: turn.state === "done", steered }, found);
   bringDownPlan(turn, found);
   return found;
 }
 
-function workIn(turn: Turn, items: Item[], steered: boolean, last: boolean, settled: boolean): Pick<Stretch, "work" | "direct"> {
-  const reply = items.findLastIndex((item) => item.is === "reply");
-  const said = (item: Item): item is ItemOf<"said"> => item.is === "said" && !isPending(item);
-  const direct = steered && !turn.quiet && reply < 0 ? items.find(said) ?? null : null;
-  const showLatest = settled && !turn.quiet && reply < 0 && (!steered || last);
-  const latest = showLatest ? lastWords(items) : null;
-  const stays = (item: Item) => isTalk(item) || isMade(item) || item === direct || item === latest || (steered && direct === null && isPending(item)) || item === turn.end;
-  const work = new Set(items.filter((item) => !stays(item)));
-  return { work, direct };
+const isSteer = (items: Item[]) => items.some((item) => fromYou(item) && !item.answers);
+
+function split(turn: Turn, all: Item[], { settled, steered }: { settled: boolean; steered: boolean }, found: Stretch[]) {
+  const answers = answersIn(turn, all, { settled, steered });
+  const first = found.length;
+  let before = found.reduce((sum, { workedMs }) => sum + workedMs, 0);
+  let items: Item[] = [];
+  const end = (until: Item | null, workedMs = turn.workedMs) => {
+    const after = found.at(-1)?.until;
+    found.push({
+      key: after ? `${turn.key} ${after.key}` : turn.key,
+      settled: settled || until !== null,
+      items,
+      until,
+      work: new Set(items.filter((item) => isWork(turn, item) && !answers.has(item))),
+      answer: items.find((item): item is Answer => answers.has(item)) ?? null,
+      plan: null,
+      workedMs: workedMs - before,
+    });
+    before = Math.max(before, workedMs);
+    items = [];
+  };
+  for (const item of settled ? inOrder(turn, all) : all) {
+    const isShownWithTheLast = settled && isMade(item) && !items.length && found.length > first;
+    (isShownWithTheLast ? found.at(-1)!.items : items).push(item);
+    if (endsAStretch(turn, item)) end(item, item.workedMs);
+  }
+  const last = found.at(-1);
+  if (settled && items.length && found.length > first && last?.until?.is === "said") {
+    last.items.push(...items);
+    for (const item of items) if (isWork(turn, item)) last.work.add(item);
+    last.workedMs += turn.workedMs - before;
+  } else if (!settled || items.length || !found.length) end(null);
+}
+
+const isSaid = (item: Item) => item.is === "said" && !item.live;
+
+function endsAStretch(turn: Turn, item: Item): boolean {
+  if (item.is === "question" || fromYou(item)) return true;
+  return !turn.quiet && (isSaid(item) || isTalk(item) || item === turn.end);
+}
+
+const isWork = (turn: Turn, item: Item) => !isTalk(item) && !isMade(item) && item !== turn.end && (turn.quiet || !isSaid(item));
+
+function answersIn({ quiet }: Turn, items: Item[], { settled, steered }: { settled: boolean; steered: boolean }): Set<Item> {
+  const reply = items.findLast((item) => item.is === "reply");
+  if (reply || quiet) return new Set(settled && reply ? [reply] : []);
+  const direct = steered && items.find((item) => item.is === "said" && !isPending(item));
+  const latest = settled && !isSteer(items) && lastWords(items);
+  return new Set([direct, latest].filter((item) => !!item));
 }
 
 function bringDownPlan({ plan }: Turn, all: Stretch[]) {
@@ -228,7 +250,7 @@ function bringDownPlan({ plan }: Turn, all: Stretch[]) {
   going.plan = plan;
 }
 
-function settle(turn: Turn, items: Item[]): Item[] {
+function inOrder(turn: Turn, items: Item[]): Item[] {
   const isLast = (item: Item) => item.is === "question" || fromYou(item) || item === turn.end;
   const said = beforeTheAnswer(turn.quiet ? items.filter((item) => item !== turn.answer) : items);
   return [...said.filter((item) => !isMade(item) && !isLast(item)), ...said.filter(isMade), ...said.filter(isLast)];
