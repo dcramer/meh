@@ -270,6 +270,11 @@ private let see: MehSee = { context, seen in
 final class Gateway {
     var standing: Standing = .starting
     var gatewayName: String?
+    var gatewayAddress: String?
+    var lastHeardAt: Date?
+    var outboxWaiting = 0
+    var isNetworkSatisfied = true
+    var networkLabel = "Online"
     var you: String?
     private(set) var greeting = ""
     private(set) var allQuiet = ""
@@ -323,6 +328,8 @@ final class Gateway {
     @ObservationIgnored private var watched: UInt64 = 0
     @ObservationIgnored private var unsaved: [String: String] = [:]
     @ObservationIgnored private var saving: Task<Void, Never>?
+    @ObservationIgnored private let network = NWPathMonitor()
+    @ObservationIgnored private var lastPathKey: String?
 
     static let newThread = "new"
 
@@ -341,9 +348,63 @@ final class Gateway {
             tell(["ask": "mock", "scenario": scenario, "instant": instant])
         }
         speech.start(phone: phone, gateway: self)
+        watchNetwork()
         if phone == nil {
             standing = .offline("This \(Platform.device) couldn't start its connection")
         }
+    }
+
+    private func watchNetwork() {
+        network.pathUpdateHandler = { [weak self] path in
+            let isSatisfied = path.status == .satisfied
+            let label = Self.describe(path)
+            let interfaces = path.availableInterfaces.map(\.name).joined(separator: ",")
+            let key = "\(isSatisfied)|\(label)|\(interfaces)"
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let changed = self.lastPathKey != nil && self.lastPathKey != key
+                self.lastPathKey = key
+                self.isNetworkSatisfied = isSatisfied
+                self.networkLabel = label
+                if isSatisfied, changed, self.canLookAgain {
+                    self.lookAgain()
+                }
+            }
+        }
+        network.start(queue: .main)
+    }
+
+    private nonisolated static func describe(_ path: NWPath) -> String {
+        guard path.status == .satisfied else { return "Offline" }
+        if path.usesInterfaceType(.wifi) { return "Wi-Fi" }
+        if path.usesInterfaceType(.cellular) { return "Cellular" }
+        if path.usesInterfaceType(.wiredEthernet) { return "Ethernet" }
+        return "Online"
+    }
+
+    private var canLookAgain: Bool {
+        switch standing {
+        case .connecting, .online, .offline: true
+        case .starting, .unpaired, .removed, .tooOld: false
+        }
+    }
+
+    func lookAgain() {
+        tell(["ask": "look_again"])
+    }
+
+    func flushOutbox(for timeout: Duration) async -> Bool {
+        guard outboxWaiting > 0 else { return true }
+        lookAgain()
+        let deadline = ContinuousClock.now + timeout
+        while outboxWaiting > 0, ContinuousClock.now < deadline, !Task.isCancelled {
+            switch standing {
+            case .unpaired, .removed, .tooOld: return false
+            default: break
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        return outboxWaiting == 0
     }
 
     func sayZone() {
@@ -396,6 +457,13 @@ final class Gateway {
     var unreachable: String? {
         guard case .offline = standing else { return nil }
         return "Can't reach \(gatewayName ?? "your gateway")"
+    }
+
+    var hasReachabilityIssue: Bool {
+        switch standing {
+        case .offline, .tooOld: true
+        default: false
+        }
     }
 
     func tell(_ what: [String: Any]) {
@@ -581,11 +649,19 @@ final class Gateway {
 
     private func hearStanding(_ said: [String: Any]) {
         gatewayName = said["gateway"] as? String
+        gatewayAddress = said["address"] as? String
+        outboxWaiting = (said["outbox_waiting"] as? NSNumber)?.intValue ?? 0
+        if let ms = (said["last_heard_ms"] as? NSNumber)?.doubleValue {
+            lastHeardAt = Date(timeIntervalSince1970: ms / 1000)
+        }
         you = said["you"] as? String
         let why = said["why"] as? String ?? ""
         switch said["standing"] as? String {
         case "unpaired":
             standing = .unpaired
+            gatewayAddress = nil
+            lastHeardAt = nil
+            outboxWaiting = 0
             hasView = false
             isSynced = false
             sections = []

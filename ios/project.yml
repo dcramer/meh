@@ -61,6 +61,12 @@ targetTemplates:
       properties:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
+        UIBackgroundModes:
+          - fetch
+          - processing
+        BGTaskSchedulerPermittedIdentifiers:
+          - tools.meh.phone.deliver
+          - tools.meh.phone.refresh
         CFBundleURLTypes:
           - CFBundleURLName: tools.meh.pair
             CFBundleURLSchemes: [meh]

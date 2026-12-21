@@ -12,6 +12,7 @@ struct MehApp: App {
         let gateway = Gateway(home: Gateway.home)
         _gateway = State(initialValue: gateway)
         Notifications.shared.start(gateway: gateway)
+        BackgroundDelivery.gateway = gateway
     }
 
     var body: some Scene {
@@ -47,13 +48,13 @@ struct MehApp: App {
 extension ScenePhase {
     var isInFront: Bool { self == .active || Shot.asked != nil }
 }
-
 final class Delegate: NSObject, UIApplicationDelegate {
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = Notifications.shared
+        BackgroundDelivery.register()
         return true
     }
 }

@@ -45,6 +45,7 @@ struct Sidebar: View {
     @State private var looking = ""
     @FocusState private var searching: Bool
     @State private var found: [FoundGroup] = []
+    @State private var showsReachability = false
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
     @Environment(\.topLine) private var topLine
@@ -123,16 +124,27 @@ struct Sidebar: View {
             .padding(.top, isPage && !isLooking ? topLine - Size.thread / 2 : 0)
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.immediately)
-            trouble
             if !isLooking, !isPage {
                 HStack(spacing: 2) {
                     Line(icon: "settings", words: "Settings", isOn: isInSettings, needsYou: gateway.settingsNeedYou) {
                         go(.settings)
                     }
+                    if gateway.hasReachabilityIssue {
+                        ReachabilityButton(waiting: gateway.outboxWaiting, isOn: showsReachability) {
+                            showsReachability = true
+                        }
+                    }
                     Bell(isOn: place == .notifications) { go(.notifications) }
                         .padding(.trailing, Self.markColumn)
                 }
                 .padding(.top, 8)
+                .sheet(isPresented: $showsReachability) {
+                    ReachabilitySheet()
+                        .environment(gateway)
+                        .environment(\.look, look)
+                        .presentationDetents([.height(290), .medium])
+                        .presentationDragIndicator(.visible)
+                }
             }
         }
         .padding(gutter)
@@ -187,21 +199,6 @@ struct Sidebar: View {
             .padding(.horizontal, Self.toWords)
             .frame(height: Size.project)
             .accessibilityAddTraits(.isHeader)
-    }
-
-    @ViewBuilder
-    private var trouble: some View {
-        let name = gateway.gatewayName ?? "your gateway"
-        switch gateway.standing {
-        case .offline(let why):
-            TroubleLine(words: gateway.unreachable ?? "", why: why)
-        case .connecting:
-            TroubleLine(words: "Connecting to \(name)", why: nil, isConnecting: true)
-        case .tooOld(let why):
-            TroubleLine(words: why, why: nil)
-        default:
-            EmptyView()
-        }
     }
 
     private func go(_ chosen: Place) {
@@ -322,40 +319,166 @@ struct Sidebar: View {
     }
 }
 
-private struct TroubleLine: View {
-    let words: String
-    let why: String?
-    var isConnecting = false
+private struct ReachabilityButton: View {
+    let waiting: Int
+    let isOn: Bool
+    let action: () -> Void
     @Environment(\.look) private var look
 
+    private var label: String {
+        waiting > 0 ? "Gateway unreachable, \(waiting) waiting" : "Gateway unreachable"
+    }
+
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            if isConnecting {
-                ProgressView()
-                    .controlSize(.small)
-                    .tint(look.quiet)
-            } else {
+        Button(action: action) {
+            HStack(spacing: 4) {
                 Icon(name: "unplug")
-                    .foregroundStyle(look.quiet)
-                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(words)
-                    .font(.control)
-                    .foregroundStyle(look.text)
-                if let why, !why.isEmpty {
-                    Text(why)
-                        .font(.note)
+                    .foregroundStyle(isOn ? look.text : look.quiet)
+                    .overlay {
+                        StateMark(state: .failed)
+                            .background { Circle().fill(isOn ? look.pick : look.rail).frame(width: 11, height: 11) }
+                            .offset(x: 7, y: -7)
+                            .allowsHitTesting(false)
+                    }
+                if waiting > 0 {
+                    Text("\(waiting)")
+                        .font(.besideTitle)
+                        .monospacedDigit()
                         .foregroundStyle(look.quiet)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Spacer(minLength: 0)
+            .padding(.horizontal, waiting > 0 ? 8 : 0)
+            .frame(minWidth: Size.row, minHeight: Size.row)
+            .background(isOn ? look.pick : .clear, in: RoundedRectangle(cornerRadius: Rounded.card))
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 8)
-        .accessibilityElement(children: .combine)
-        .named("Trouble")
+        .buttonStyle(Press())
+        .accessibilityLabel(label)
+        .named("Reachability")
+    }
+}
+
+private struct ReachabilitySheet: View {
+    @State private var retrying = false
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+    @Environment(\.dismiss) private var dismiss
+
+    private var headline: String {
+        if !gateway.isNetworkSatisfied { return "No internet connection" }
+        switch gateway.standing {
+        case .tooOld: return "Update meh"
+        default: return gateway.unreachable ?? "Gateway offline"
+        }
+    }
+
+    private var detail: String {
+        if !gateway.isNetworkSatisfied {
+            return "meh will reconnect automatically once this \(Platform.device) is back online."
+        }
+        switch gateway.standing {
+        case .offline(let why), .tooOld(let why):
+            return why.isEmpty ? "It may be off, asleep or on another network." : why
+        default:
+            return ""
+        }
+    }
+
+    private var canRetry: Bool {
+        if case .tooOld = gateway.standing { return false }
+        return true
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                StateMark(state: .failed)
+                Text(headline)
+                    .font(.barTitle)
+                    .foregroundStyle(look.text)
+            }
+            .padding(.bottom, 6)
+
+            if !detail.isEmpty {
+                Text(detail)
+                    .font(.control)
+                    .foregroundStyle(look.quiet)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 14)
+            }
+
+            VStack(spacing: 0) {
+                detailRow("This \(Platform.device)", value: gateway.networkLabel)
+                if let address = gateway.gatewayAddress {
+                    detailRow("Address", value: address, isMono: true)
+                }
+                if let lastHeard = gateway.lastHeardAt {
+                    detailRow("Last heard", value: lastHeard.formatted(.relative(presentation: .named)))
+                }
+                if gateway.outboxWaiting > 0 {
+                    let count = gateway.outboxWaiting
+                    detailRow("Waiting", value: count == 1 ? "1 message" : "\(count) messages")
+                }
+            }
+            .padding(.vertical, 6)
+            .overlay(alignment: .top) { Rectangle().fill(look.line.opacity(0.6)).frame(height: 1) }
+            .overlay(alignment: .bottom) { Rectangle().fill(look.line.opacity(0.6)).frame(height: 1) }
+
+            Spacer(minLength: 14)
+
+            if canRetry {
+                Button {
+                    retry()
+                } label: {
+                    Group {
+                        if retrying {
+                            ProgressView().controlSize(.small).tint(look.ink)
+                        } else {
+                            Text("Try again").font(.sans(Size.control, .semibold))
+                        }
+                    }
+                    .foregroundStyle(look.ink)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: Size.row)
+                    .background(look.text, in: RoundedRectangle(cornerRadius: Rounded.card))
+                }
+                .buttonStyle(Press())
+                .disabled(retrying)
+                .named("Try again")
+            }
+        }
+        .padding(.horizontal, Layout.margin)
+        .padding(.top, 20)
+        .padding(.bottom, Layout.margin)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(look.ink)
+        .onChange(of: gateway.standing) {
+            if gateway.standing == .online { dismiss() }
+        }
+    }
+
+    private func detailRow(_ name: String, value: String, isMono: Bool = false) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(name)
+                .font(.note)
+                .foregroundStyle(look.quiet)
+            Spacer(minLength: 0)
+            Text(value)
+                .font(isMono ? .mono(Size.note) : .note)
+                .foregroundStyle(look.text)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .padding(.vertical, 5)
+    }
+
+    private func retry() {
+        retrying = true
+        gateway.lookAgain()
+        Task {
+            try? await Task.sleep(for: .milliseconds(1200))
+            retrying = false
+        }
     }
 }
 

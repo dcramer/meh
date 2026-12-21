@@ -71,11 +71,10 @@ struct ThreadScreen: View {
     private var isJoined: Bool {
         let isAsking = info?.question == true || gateway.hasQueue
         return isAsking && gateway.pageWaiting[thread] == "no" && gateway.trouble == nil && next == nil
-            && gateway.speech.trouble == nil && gateway.unreachable == nil
+            && gateway.speech.trouble == nil
     }
 
     private var away: String? {
-        if let unreachable = gateway.unreachable { return unreachable }
         guard gateway.pageWaiting[thread] != "offline", let livesOn = info?.livesAway else { return nil }
         return "\(livesOn)."
     }

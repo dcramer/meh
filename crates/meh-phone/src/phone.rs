@@ -130,6 +130,7 @@ enum Ask {
     InFront,
     InBack,
     FallsAsleep,
+    LookAgain,
     SeeNotifications,
     ReadNotifications {
         ids: Vec<String>,
@@ -350,6 +351,7 @@ impl Ask {
             | Self::InFront
             | Self::InBack
             | Self::FallsAsleep
+            | Self::LookAgain
             | Self::Leaving
             | Self::Covered { .. }
             | Self::Theme { .. }
@@ -493,6 +495,8 @@ impl Phone {
             shows_usage: false,
             offers: Offers::default(),
             standing: Standing::Unpaired,
+            last_heard_ms: None,
+            told_outbox: 0,
             has_synced: false,
             cached_view: None,
             last_cached: None,
@@ -621,6 +625,8 @@ struct Actor {
     shows_usage: bool,
     offers: Offers,
     standing: Standing,
+    last_heard_ms: Option<u64>,
+    told_outbox: usize,
     has_synced: bool,
     cached_view: Option<Value>,
     last_cached: Option<String>,
@@ -828,11 +834,15 @@ impl Actor {
             .link
             .as_ref()
             .map(|link| link.paired().gateway_name.clone());
+        let address = self.board.link.as_ref().and_then(Link::address);
         self.tell(json!({
             "heard": "standing",
             "standing": standing,
             "why": why,
             "gateway": gateway,
+            "address": address,
+            "last_heard_ms": self.last_heard_ms,
+            "outbox_waiting": self.board.waiting(),
             "you": self.own(),
         }));
     }
@@ -1081,7 +1091,7 @@ impl Actor {
     fn settle(&mut self) {
         self.board
             .has_open(self.page.thread().into_iter().collect());
-        self.dirty |= self.board.has_changed();
+        self.dirty |= self.board.has_changed() || self.board.waiting() != self.told_outbox;
         self.follow_screens();
         self.tell_lock();
         let Some(thread) = self.page.thread() else {
@@ -1097,6 +1107,11 @@ impl Actor {
 
     fn flush(&mut self) {
         self.dirty = false;
+        let outbox_waiting = self.board.waiting();
+        if outbox_waiting != self.told_outbox {
+            self.told_outbox = outbox_waiting;
+            self.tell_standing();
+        }
         let Some(own) = self.own() else { return };
         self.read_open();
         self.board.has_changed();
@@ -1231,6 +1246,8 @@ impl Actor {
 
     fn leaves_its_gateway(&mut self) {
         self.news = None;
+        self.last_heard_ms = None;
+        self.told_outbox = 0;
         self.has_synced = false;
         self.cached_view = None;
         self.last_cached = None;
@@ -1326,6 +1343,7 @@ impl Actor {
         }
         match told {
             Told::News(news) => {
+                self.last_heard_ms = Some(now_ms());
                 match &news {
                     News::All { .. } => {
                         self.has_synced = true;
@@ -1560,6 +1578,14 @@ impl Actor {
             }
             return self.reply(id, Ok(Value::Null));
         }
+        if matches!(ask, Ask::LookAgain) {
+            if let Some(link) = &self.board.link {
+                link.look_again();
+                self.news.get_or_insert_with(|| link.follow());
+            }
+            self.board.send_what_waits();
+            return self.reply(id, Ok(Value::Null));
+        }
         if let Ask::Zone { name } = ask {
             let zone = TimeZone::get(&name).map_err(|error| error.to_string());
             let told = zone.map(|zone| {
@@ -1599,6 +1625,7 @@ impl Actor {
             | Ask::InFront
             | Ask::InBack
             | Ask::FallsAsleep
+            | Ask::LookAgain
             | Ask::Zone { .. }
             | Ask::Covered { .. }
             | Ask::Leaving
@@ -2494,6 +2521,8 @@ mod tests {
             shows_usage: false,
             offers: Offers::default(),
             standing: Standing::Online,
+            last_heard_ms: None,
+            told_outbox: 0,
             has_synced: true,
             cached_view: None,
             last_cached: None,
@@ -3324,6 +3353,59 @@ mod tests {
         let trial = trial();
         let said = trial.answer_to(json!({"id": 7, "ask": "leaving"}));
         assert_eq!(said["error"], Value::Null);
+    }
+
+    #[test]
+    fn look_again_wakes_the_stream_while_locked_and_reports_reachability_details() {
+        let mut bench = bench();
+        bench
+            .actor
+            .set_standing(Standing::Offline("nothing answered".into()));
+        bench.heard();
+        bench.actor.ask(Asked {
+            id: None,
+            ask: Ask::InBack,
+        });
+        bench.actor.ask(Asked {
+            id: None,
+            ask: Ask::FallsAsleep,
+        });
+        assert!(bench.actor.news.is_none());
+        bench.actor.ask(Asked {
+            id: None,
+            ask: Ask::Lock,
+        });
+        bench.actor.ask(Asked {
+            id: Some(11),
+            ask: Ask::LookAgain,
+        });
+        assert!(bench.actor.news.is_some());
+        let heard = bench.heard();
+        assert!(
+            heard
+                .iter()
+                .any(|it| it["heard"] == "reply" && it["id"] == 11)
+        );
+
+        let thread = bench.thread(None);
+        bench.actor.board.is_cut_off();
+        let wrote = bench.actor.board.write(
+            thread,
+            vec![Block::Text {
+                text: "queued".into(),
+            }],
+        );
+        assert!(wrote.is_some());
+        bench.actor.settle();
+        bench.actor.flush();
+        let standing = bench
+            .heard()
+            .into_iter()
+            .rev()
+            .find(|it| it["heard"] == "standing")
+            .expect("standing update");
+        assert_eq!(standing["outbox_waiting"], 1);
+        assert!(standing["address"].is_string());
     }
 
     fn showing(bench: &mut Bench, content: &Value) -> ThreadId {
