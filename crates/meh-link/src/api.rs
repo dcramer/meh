@@ -160,6 +160,8 @@ pub struct Index {
     pub held_messages: BTreeMap<ThreadId, Vec<HeldMessage>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub held_answers: BTreeMap<ThreadId, Vec<HeldAnswer>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub starting: BTreeMap<ThreadId, Starting>,
 }
 
 pub type NewestAgents = BTreeMap<String, NewestAgent>;
@@ -432,6 +434,10 @@ impl Index {
                 true => drop(self.held_answers.remove(&thread)),
                 false => drop(self.held_answers.insert(thread, answers)),
             },
+            News::Starting { thread, starting } => match starting {
+                Some(starting) => drop(self.starting.insert(thread, *starting)),
+                None => drop(self.starting.remove(&thread)),
+            },
             News::LeftTheList { threads } => {
                 self.threads.retain(|id, _| !threads.contains(id));
             }
@@ -538,6 +544,10 @@ pub enum News {
     HeldAnswers {
         thread: ThreadId,
         answers: Vec<HeldAnswer>,
+    },
+    Starting {
+        thread: ThreadId,
+        starting: Option<Box<Starting>>,
     },
     LeftTheList {
         threads: Vec<ThreadId>,
@@ -711,6 +721,20 @@ pub struct StartThread {
     pub notes: Notes,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<MessageId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub may_wait: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Starting {
+    pub start: StartThread,
+    pub at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<DeviceId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent: Option<MessageId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_begun: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

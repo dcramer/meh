@@ -261,6 +261,7 @@ impl Place {
             title: Some(title.into()),
             notes: Notes::new(),
             message: None,
+            may_wait: false,
         };
         let client = self.person();
         client.ask(start).await.unwrap().thread

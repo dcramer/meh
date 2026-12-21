@@ -39,7 +39,7 @@ use std::{cell::Cell, collections::BTreeMap, fs, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 39] = [
+const STEPS: [Step; 40] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -139,6 +139,7 @@ const STEPS: [Step; 39] = [
     Step::Sql(connectors::FROM_SETTINGS),
     Step::Sql(threads::WHY_NOT_SENT),
     Step::Code(threads::keeps_held_files_apart),
+    Step::Sql(threads::HELD_FOR_STARTS_TOO),
 ];
 const SECRETS: [(&str, &str); 2] = [("secrets", "true"), ("ending", "true")];
 const KEYS: [(&str, &str); 3] = [SECRETS[0], SECRETS[1], members::RECEIPT_KEYS];
@@ -378,7 +379,7 @@ mod tests {
                 "981e08df", "36ae1914", "e94281ae", "bcfebf7e", "bcfebf7e", "bcfebf7e", "2be21c49",
                 "2be21c49", "2be21c49", "b6a7d7d5", "4be12ec0", "d910017c", "ff3d9c40", "ff3d9c40",
                 "0b649f18", "a12db7f8", "5e2c5fdf", "7c60f701", "7c60f701", "14cfdf0b", "14cfdf0b",
-                "14cfdf0b", "05d7c02e", "05d7c02e", "a418361b",
+                "14cfdf0b", "05d7c02e", "05d7c02e", "a418361b", "b7443f64",
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -513,7 +514,7 @@ mod tests {
         let garbled = "INSERT INTO held_messages
                        SELECT 'garbled', 'one', 1, CAST(zeroblob(20000) || x'ff' AS TEXT)";
         db.execute(garbled, []).unwrap();
-        migrate(&mut db, None, &STEPS).unwrap();
+        migrate(&mut db, None, &STEPS[..39]).unwrap();
         let message = |id: &str| -> String {
             let its = "SELECT message FROM held_messages WHERE id = ?1";
             db.query_row(its, [id], |row| row.get(0)).unwrap()
@@ -531,6 +532,29 @@ mod tests {
         db.execute("DELETE FROM threads", []).unwrap();
         let left = "SELECT count(*) FROM held_files";
         assert_eq!(db.query_row(left, [], |row| row.get(0)), Ok(0));
+    }
+
+    #[test]
+    fn held_messages_and_their_files_stay_when_new_threads_may_wait_too() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.pragma_update(None, "foreign_keys", true).unwrap();
+        migrate(&mut db, None, &STEPS[..39]).unwrap();
+        let before = "INSERT INTO threads VALUES ('one', '{}');
+             INSERT INTO held_messages VALUES ('a', 'one', 1, '{}');
+             INSERT INTO held_messages VALUES ('b', 'one', 2, CAST(x'7bff' AS TEXT));
+             INSERT INTO held_files VALUES ('file', 'a', 'image/png', x'00');";
+        db.execute_batch(before).unwrap();
+        migrate(&mut db, None, &STEPS).unwrap();
+        let count = |table: &str| -> i64 {
+            let its = format!("SELECT count(*) FROM {table}");
+            db.query_row(&its, [], |row| row.get(0)).unwrap()
+        };
+        assert_eq!((count("held_messages"), count("held_files")), (2, 1));
+        let waits = "INSERT INTO held_messages VALUES ('c', 'not listed', 3, '{}')";
+        db.execute(waits, []).unwrap();
+        db.execute("DELETE FROM held_messages WHERE id = 'a'", [])
+            .unwrap();
+        assert_eq!(count("held_files"), 0);
     }
 
     #[test]

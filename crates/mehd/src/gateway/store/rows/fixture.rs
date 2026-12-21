@@ -9,7 +9,7 @@ use meh_link::{
     keys::DeviceKey,
     pairing::DeviceKind,
     release::Version,
-    shared::{Connector, Device, For, McpServer, Profile, Project, Skills, State},
+    shared::{Connector, Device, For, McpServer, Profile, Project, Skills, State, Where},
 };
 use meh_proto::{
     content::Block,
@@ -367,6 +367,14 @@ fn kept(db: &Connection, its: &Those) {
         "reviews": [], "comments": [], "mergeable": "yes", "changes_requested": false,
     });
     let receipt = json!({"number": 1, "given": "it", "shown": null});
+    let starting = ThreadId::made_at(its.number + 7);
+    let starts = json!({
+        "start": {
+            "id": starting, "on": Where::Anywhere, "project": project, "profile": profile,
+            "choice": {"model": "big", "effort": null}, "content": [],
+        },
+        "at_ms": 6, "on": device,
+    });
     let question = QuestionId::made_at(its.number);
     let answer = json!([{"question": question, "answer": "Left", "by": device, "at_ms": now}]);
     for (kind, id, held) in [
@@ -419,6 +427,7 @@ fn kept(db: &Connection, its: &Those) {
             format!("{project}/{profile}/{device}"),
             json!([{"name": "uncommitted:mine", "about": ""}]),
         ),
+        (KeptKind::Starting, starting.to_string(), json!(starts)),
         (KeptKind::SkillsInUse, its.named("acme/skills"), json!({})),
         (KeptKind::SkillsNewest, its.named("acme/skills"), json!({})),
         (

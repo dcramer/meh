@@ -1,29 +1,48 @@
-use super::sending::{Passed, long_enough_for, may_get, passes_once_its_back};
+use super::{
+    delivering,
+    sending::{
+        Passed, hears_once, long_enough_for, may_get, passes_if_its_there, passes_once_its_back,
+    },
+};
 use crate::{
     desk::extensions::wanted_by,
     gateway::{
-        Core, Gateway, GatewayError, Keep, Result, While, components::threads,
+        Core, Gateway, GatewayError, Keep, Result, Step, View, While,
+        base::work::Failed,
+        components::threads::{self, Written},
         shared::access::Caller,
     },
-    log_error,
+    lifted::lift,
+    log_error, now_ms,
 };
 use meh_link::{
     answer::{Failure, FailureKind, read},
-    api::{Commits, StartThread, agents, order, parcels::Parcel, threads::StartedThread},
-    place,
+    api::{
+        Commits, HeldMessage, StartThread, Starting, agents, order, parcels::Parcel,
+        threads::StartedThread,
+    },
+    place::{self, NotPlaced, Why},
     shared::Where,
 };
-use meh_proto::id::{DeviceId, ThreadId};
+use meh_proto::id::{DeviceId, MessageId, ThreadId};
+use std::time::Duration;
 
 const NOT_BELOW: &str = "a thread can only start below another one in its project";
 
-struct Placed {
+struct Goes {
+    thread: ThreadId,
     device: DeviceId,
     is_new: bool,
-    extension: Option<String>,
+    order: order::Start,
+    within: Duration,
 }
 
-fn places(core: &mut Core, start: &StartThread, parcel: Option<&Parcel>) -> Result<Placed> {
+fn places(
+    core: &mut Core,
+    mut start: StartThread,
+    from: Option<Commits>,
+    parcel: Option<Parcel>,
+) -> Result<Goes> {
     let view = core.view();
     view.still_works()?;
     let index = view.index();
@@ -43,7 +62,7 @@ fn places(core: &mut Core, start: &StartThread, parcel: Option<&Parcel>) -> Resu
     };
     let device = match known {
         Some(device) => {
-            may_get(index, device, parcel)?;
+            may_get(index, device, parcel.as_ref())?;
             device
         }
         None => {
@@ -55,86 +74,75 @@ fn places(core: &mut Core, start: &StartThread, parcel: Option<&Parcel>) -> Resu
                 &start.on,
             );
             let device = picked.map_err(Failure::from)?;
-            may_get(index, device, parcel)?;
+            may_get(index, device, parcel.as_ref())?;
             core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-                threads::goes_to(step, start.id, device, start.parent)
+                threads::goes_to(step, start.id, device, start.parent)?;
+                threads::start_goes(step, start.id, device, start.message)
             })?;
             device
         }
     };
     let mut view = core.view();
     view.mine_mut::<threads::State>().starts.begins(start.id);
-    Ok(Placed {
+    start.choice = agents::resolved(view.index(), device, start.profile, start.choice);
+    start.on = Where::Computer { id: device };
+    Ok(Goes {
+        thread: start.id,
         device,
         is_new: known.is_none(),
-        extension,
+        within: long_enough_for(parcel.as_ref()),
+        order: order::Start {
+            start: Box::new(start),
+            from,
+            extension,
+            parcel,
+        },
     })
 }
 
-fn ended(core: &mut Core, thread: ThreadId, placed: &Placed, passed: &Passed) {
+fn has_answered(core: &mut Core, placed: &Goes, passed: Passed) -> Result<DeviceId> {
+    let Goes {
+        thread,
+        device,
+        is_new,
+        ..
+    } = *placed;
     let mut view = core.view();
     let starts = &mut view.mine_mut::<threads::State>().starts;
     let is_the_last = starts.has_ended(thread);
-    let didnt_start = match &passed.answer {
-        Err(GatewayError::Worker(why)) if why.kind == FailureKind::Gone => {
-            let noted = core.save(While::ItMoves, Keep::ForSure, |step| {
-                threads::are_deleted(step, &[(thread, placed.device)])
-            });
-            log_error("couldn't note that a thread was deleted", noted);
-            return;
-        }
-        Err(GatewayError::Worker(_)) => is_the_last,
-        Err(_) => is_the_last && placed.is_new && !passed.may_have_arrived,
-        Ok(_) => false,
+    let (is_deleted, didnt_start) = match &passed.answer {
+        Err(GatewayError::Worker(why)) if why.kind == FailureKind::Gone => (true, false),
+        Err(GatewayError::Worker(_)) => (false, is_the_last),
+        Err(_) => (false, is_the_last && is_new && !passed.may_have_arrived),
+        Ok(_) => (false, false),
     };
+    if is_deleted {
+        let noted = core.save(While::ItMoves, Keep::ForSure, |step| {
+            threads::are_deleted(step, [(thread, Some(device))])
+        });
+        log_error("couldn't note that a thread was deleted", noted);
+    }
     if didnt_start {
         let noted = core.save(While::ItMoves, Keep::ForSure, |step| {
             threads::didnt_start(step, thread)
         });
         log_error("couldn't note that a thread didn't start", noted);
     }
+    read::<order::Start>(passed.answer?)?;
+    Ok(device)
 }
 
 pub async fn starts(
     gateway: &Gateway,
-    by: Option<&Caller>,
-    mut start: StartThread,
+    by: Option<DeviceId>,
+    start: StartThread,
     from: Option<Commits>,
     parcel: Option<Parcel>,
 ) -> Result<DeviceId> {
-    let thread = start.id;
-    let mut placed = gateway.with(|core| {
-        let placed = places(core, &start, parcel.as_ref())?;
-        let view = core.view();
-        start.choice = agents::resolved(
-            view.index(),
-            placed.device,
-            start.profile,
-            start.choice.clone(),
-        );
-        Result::Ok(placed)
-    })?;
-    let device = placed.device;
-    start.on = Where::Computer { id: device };
-    let within = long_enough_for(parcel.as_ref());
-    let order = order::Start {
-        start: Box::new(start),
-        from,
-        extension: placed.extension.take(),
-        parcel,
-    };
-    let passed = passes_once_its_back(
-        gateway,
-        by.map(Caller::device),
-        device,
-        order.into(),
-        within,
-        |_| true,
-    )
-    .await;
-    gateway.with(|core| ended(core, thread, &placed, &passed));
-    read::<order::Start>(passed.answer?)?;
-    Ok(device)
+    let goes = gateway.with(|core| places(core, start, from, parcel))?;
+    let (device, order) = (goes.device, goes.order.clone().into());
+    let passed = passes_once_its_back(gateway, by, device, order, goes.within, |_| true).await;
+    gateway.with(|core| has_answered(core, &goes, passed))
 }
 
 pub async fn start_thread(
@@ -160,7 +168,190 @@ pub async fn start_thread(
             Ok(())
         })
     })?;
-    let device = starts(&gateway, Some(&caller), start, None, None).await?;
-    let device = Some(device);
+    let device = starts_or_waits(&gateway, caller.device(), start).await?;
     Ok(StartedThread { thread, device })
+}
+
+async fn starts_or_waits(
+    gateway: &Gateway,
+    by: DeviceId,
+    start: StartThread,
+) -> Result<Option<DeviceId>> {
+    let thread = start.id;
+    if gateway.with(|core| threads::is_starting(&core.view(), thread)) {
+        return Ok(None);
+    }
+    let may_wait = start.may_wait && start.parent.is_none();
+    let Some(message) = start.message.filter(|_| may_wait) else {
+        return starts(gateway, Some(by), start, None, None).await.map(Some);
+    };
+    match starts(gateway, Some(by), start.clone(), None, None).await {
+        Err(error) if comes_later(&error) => {
+            let mut start = start;
+            let mut content = std::mem::take(&mut start.content);
+            let files = lift(&mut content, now_ms());
+            let written = Written {
+                by: Some(by),
+                from: None,
+                asked_by: None,
+                content,
+                files,
+                seen: Some(0),
+                saw_those_ahead: true,
+            };
+            gateway.with(|core| waits(core, start, message, written))?;
+            Ok(None)
+        }
+        started => started.map(Some),
+    }
+}
+
+fn comes_later(error: &GatewayError) -> bool {
+    let is_none_there =
+        |why: &Failure| matches!(why.kind, FailureKind::Unreachable | FailureKind::TimedOut);
+    error.is_off() || matches!(error, GatewayError::Worker(why) if is_none_there(why))
+}
+
+fn waits(core: &mut Core, start: StartThread, message: MessageId, written: Written) -> Result<()> {
+    let view = core.view();
+    let thread = start.id;
+    let is_there = view.index().threads.contains_key(&thread);
+    if is_there || threads::is_starting(&view, thread) {
+        return Ok(());
+    }
+    let on = view.mine::<threads::State>().starts.placed_on(thread)?;
+    let starting = Starting {
+        start,
+        at_ms: now_ms(),
+        on,
+        sent: on.map(|_| message),
+        has_begun: false,
+    };
+    core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+        threads::holds_start(step, starting, message, written)
+    })?;
+    delivering::delivers(&mut core.view(), thread);
+    Ok(())
+}
+
+fn picks(view: &View, start: &StartThread) -> std::result::Result<DeviceId, NotPlaced> {
+    let (project, profile) = (start.project, start.profile);
+    let model = Some(&*start.choice.model);
+    place::pick_or_wait_for_a_sign_in(view.index(), project, profile, model, &start.on)
+}
+
+pub fn can_start(view: &View, thread: ThreadId) -> bool {
+    let its = threads::starting(view, thread);
+    let its = its.filter(|_| threads::next_to_start(view, thread).is_some());
+    its.is_some_and(|its| match its.on {
+        Some(on) => view.is_linked(on),
+        None => !matches!(picks(view, &its.start), Err(why) if why.why == Why::Offline),
+    })
+}
+
+struct Begins {
+    first: HeldMessage,
+    by: DeviceId,
+    goes: Goes,
+    was_tried: bool,
+}
+
+fn next_start(core: &mut Core, thread: ThreadId) -> std::result::Result<Option<Begins>, Failed> {
+    let view = core.view();
+    let its = threads::starting(&view, thread).filter(|_| can_start(&view, thread));
+    let Some((its, first)) = its.zip(threads::next_to_start(&view, thread)) else {
+        return Ok(None);
+    };
+    let Some(attached) = threads::attached(&view, &first) else {
+        core.save(While::ItMoves, Keep::ForSure, |step| {
+            threads::was_refused(step, &first, delivering::cant_be_read())
+        })?;
+        return Ok(None);
+    };
+    let (by, was_tried) = (first.by.unwrap_or(view.own()), its.on.is_some());
+    let start = StartThread {
+        content: delivering::whole(&first, &attached),
+        message: Some(first.id),
+        ..its.start
+    };
+    match places(core, start, None, None) {
+        Ok(goes) => Ok(Some(Begins {
+            first,
+            by,
+            goes,
+            was_tried,
+        })),
+        Err(error) => {
+            ended_with(core, thread, &first, was_tried, Err(error))?;
+            Ok(None)
+        }
+    }
+}
+
+pub async fn starts_it(gateway: &Gateway, thread: ThreadId) -> std::result::Result<bool, Failed> {
+    if let Some(begins) = gateway.with(|core| next_start(core, thread))? {
+        let Begins {
+            first,
+            by,
+            goes,
+            was_tried,
+        } = begins;
+        let (device, order) = (goes.device, goes.order.clone().into());
+        let passed = passes_if_its_there(gateway, Some(by), device, order, goes.within).await;
+        gateway.with(|core| {
+            let started = has_answered(core, &goes, passed);
+            ended_with(core, thread, &first, was_tried, started)
+        })?;
+    }
+    Ok(!gateway.with(|core| threads::is_starting(&core.view(), thread)))
+}
+
+fn ended_with(
+    core: &mut Core,
+    thread: ThreadId,
+    first: &HeldMessage,
+    was_tried: bool,
+    started: Result<DeviceId>,
+) -> std::result::Result<(), Failed> {
+    let view = core.view();
+    let is_placed = view.mine::<threads::State>().starts.placed_on(thread);
+    let saves = |core: &mut Core, does: &mut dyn FnMut(&mut Step) -> Result<()>| {
+        core.save(While::ItMoves, Keep::ForSure, |step| does(step))
+    };
+    match (started, is_placed) {
+        (_, Err(_)) => {
+            saves(core, &mut |step| threads::forget(step, thread))?;
+            Ok(())
+        }
+        (Ok(on), _) => {
+            let its = threads::starting(&view, thread);
+            let is_the_same = its.is_some_and(|its| its.sent == Some(first.id));
+            let has_it = !was_tried || (is_the_same && !hears_once(&view, on));
+            saves(core, &mut |step| {
+                threads::has_begun(step, thread)?;
+                match has_it {
+                    true => threads::is_as_wanted(step, first),
+                    false => Ok(()),
+                }
+            })?;
+            Ok(())
+        }
+        (Err(error), is_placed) => {
+            let never_went = matches!(is_placed, Ok(None));
+            let why = delivering::for_good(&error).filter(|_| !error.is_off());
+            saves(core, &mut |step| {
+                if never_went {
+                    threads::start_never_went(step, thread)?;
+                }
+                match why.clone() {
+                    Some(why) => threads::was_refused(step, first, why),
+                    None => Ok(()),
+                }
+            })?;
+            match why.is_some() || comes_later(&error) {
+                true => Ok(()),
+                false => Err(error.into()),
+            }
+        }
+    }
 }

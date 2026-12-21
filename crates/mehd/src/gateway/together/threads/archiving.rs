@@ -52,6 +52,9 @@ async fn archives(
     thread: ThreadId,
     folders: Vec<UnsavedFolder>,
 ) -> Result<PutAway> {
+    if gateway.with(|core| takes_back_a_start(core, &caller, thread))? {
+        return Ok(PutAway::default());
+    }
     let archived = since_now(Some(Archived::ByHand));
     let (device, wanted) = gateway.with(|core| {
         let device = where_it_runs(&core.view(), thread)?;
@@ -74,6 +77,21 @@ async fn archives(
     let put_away = read::<ThreadCommand>(told?)?.unwrap_or_default();
     gateway.with(|core| has_done(core, thread, wanted))?;
     Ok(put_away)
+}
+
+fn takes_back_a_start(core: &mut Core, caller: &Caller, thread: ThreadId) -> Result<bool> {
+    match threads::starting(&core.view(), thread) {
+        None => Ok(false),
+        Some(its) if its.on.is_some() => {
+            let why = "this thread is just starting. Try again in a moment";
+            Err(Failure::from(why).into())
+        }
+        Some(_) => core.act(caller, Keep::ForSure, |step| {
+            step.log_anyway(format!("took back new thread {thread}"));
+            threads::forget_start(step, thread, None)?;
+            Ok(true)
+        }),
+    }
 }
 
 fn since_now(archived: Option<Archived>) -> Wanted {

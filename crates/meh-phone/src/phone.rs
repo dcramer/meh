@@ -2263,7 +2263,8 @@ impl Actor {
             return self.reply(id, Ok(Value::Null));
         }
         let listed = self.board.index.threads.get(&thread);
-        if listed.is_some_and(is_starting) {
+        let waits_on_the_gateway = self.board.index.starting.contains_key(&thread);
+        if listed.is_some_and(is_starting) && !waits_on_the_gateway {
             let why = "This thread hasn't started yet. Give it a second";
             return self.reply(id, Err(why.into()));
         }
@@ -2295,10 +2296,10 @@ impl Actor {
             return self.reply(id, Err(why.into()));
         };
         let on = start.on.unwrap_or(Where::Anywhere);
-        let worker = match place::pick(index, project, profile, Some(&choice.model), &on) {
-            Ok(worker) => worker,
-            Err(why) => return self.reply(id, Err(sentence(&why.words))),
-        };
+        let refused = place::pick(index, project, profile, Some(&choice.model), &on).err();
+        if let Some(why) = refused.filter(|why| !why.may_be_later()) {
+            return self.reply(id, Err(sentence(&why.words)));
+        }
         let content = match content(attached, text) {
             Ok(content) => content,
             Err(why) => return self.reply(id, Err(why)),
@@ -2315,10 +2316,11 @@ impl Actor {
             title: None,
             notes: Notes::new(),
             message: None,
+            may_wait: false,
         };
         let thread = start.id;
         self.starting = Starting::default();
-        if let Some(message) = self.page.start(&mut self.board, start, worker) {
+        if let Some(message) = self.page.start(&mut self.board, start) {
             self.sent_from(drafts::NEW, text, message);
         }
         self.reply(id, Ok(json!(thread)));
@@ -3006,9 +3008,10 @@ mod tests {
         let (own, lab) = (bench.gateway(), DeviceId::made_at(8));
         let profiles = &bench.actor.board.index.state.profiles;
         let of = *profiles.keys().next().expect("a profile");
-        let set_online = |bench: &mut Bench, online| {
+        let signed_in = |bench: &mut Bench, is_there: bool| {
             bench.actor.board.index.beneath(|index| {
-                index.workers.get_mut(&lab).expect("lab").online = online;
+                let its = &mut index.workers.get_mut(&lab).expect("lab").agents;
+                its.profiles = is_there.then_some(of).into_iter().collect();
             });
         };
         let models = json!({"said_by": [own, lab], "all": [
@@ -3029,7 +3032,7 @@ mod tests {
             let models = serde_json::from_value(models).expect("models");
             index.models.insert(of, models);
         });
-        set_online(&mut bench, false);
+        signed_in(&mut bench, false);
         bench.ask(json!({"ask": "compose", "project": project}));
         bench.ask(json!({"ask": "pick", "pick": {"kind": "device"}}));
         let early = json!({"model": "early"});
@@ -3042,7 +3045,7 @@ mod tests {
         assert_eq!(bench.heard()[0]["error"], "Early isn't on atlas yet.");
         assert_eq!(bench.typed("new"), Some("Fix it"));
 
-        set_online(&mut bench, true);
+        signed_in(&mut bench, true);
         bench.ask(start);
         let heard = bench.heard();
         let thread = heard.last().expect("a reply")["ok"].clone();

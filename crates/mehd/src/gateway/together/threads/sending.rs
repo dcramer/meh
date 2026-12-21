@@ -137,6 +137,30 @@ pub async fn passes_once_its_back(
     }
 }
 
+pub async fn passes_if_its_there(
+    gateway: &Gateway,
+    by: Option<DeviceId>,
+    device: DeviceId,
+    what: What,
+    within: Duration,
+) -> Passed {
+    let reached = gateway.reaches(by, device, what, within).await;
+    let (name, restarts) = gateway.with(|core| {
+        let view = core.view();
+        let name = view.index().state.device_name(device);
+        (name, is_restarting(&view, device))
+    });
+    let (answer, may_have_arrived) = match reached {
+        Reached::Not => (Err(GatewayError::Offline(name)), false),
+        Reached::Answered(answer) if answer.is_ok() || !restarts => (answer, true),
+        Reached::Lost | Reached::Answered(_) => (Err(GatewayError::CutOff(name)), true),
+    };
+    Passed {
+        answer,
+        may_have_arrived,
+    }
+}
+
 async fn is_settled_already(
     gateway: &Gateway,
     writer: &Caller,
@@ -260,11 +284,25 @@ impl Sent {
 struct Goes {
     to: DeviceId,
     has_to_wait: bool,
+    is_starting: bool,
     seen_by_now: u64,
 }
 
 fn goes(core: &mut Core, thread: ThreadId, sent: &Sent, parcel: Option<&Parcel>) -> Result<Goes> {
     let view = core.view();
+    if let Some(its) = threads::starting(&view, thread) {
+        return match parcel {
+            Some(_) => Err(where_it_runs(&view, thread)
+                .err()
+                .unwrap_or(GatewayError::NoThread)),
+            None => Ok(Goes {
+                to: its.on.unwrap_or(view.own()),
+                has_to_wait: true,
+                is_starting: true,
+                seen_by_now: 0,
+            }),
+        };
+    }
     let to = where_it_runs(&view, thread)?;
     is_up_to_date(&view.index().state, to)?;
     may_get(view.index(), to, parcel)?;
@@ -285,6 +323,7 @@ fn goes(core: &mut Core, thread: ThreadId, sent: &Sent, parcel: Option<&Parcel>)
     Ok(Goes {
         to,
         has_to_wait: has_to_wait || (may_be_held && has_to_change_first),
+        is_starting: false,
         seen_by_now: threads::seen_by_now(view.index(), thread),
     })
 }
@@ -347,9 +386,11 @@ pub async fn sends_or_holds(
         if let Some(answer) = is_known(&view, thread, sent.id) {
             return Ok(answer);
         }
-        let device = where_it_runs(&view, thread)?;
+        if !threads::is_starting(&view, thread) {
+            where_it_runs(&view, thread)?;
+        }
         let what = order::Thread::new(thread, sent.command()).into();
-        let words = words(view.index(), device, &what).filter(|_| goes.has_to_wait);
+        let words = words(view.index(), goes.to, &what).filter(|_| goes.has_to_wait);
         let written = Written {
             by: by.map(Caller::device),
             from: sent.from,
@@ -357,7 +398,7 @@ pub async fn sends_or_holds(
             content: sent.content,
             files,
             seen: by.map(|_| sent.seen.unwrap_or(goes.seen_by_now)),
-            saw_those_ahead: by.is_some() && sent.seen.is_none(),
+            saw_those_ahead: by.is_some() && (sent.seen.is_none() || goes.is_starting),
         };
         let holds = |step: &mut Step| threads::hold(step, thread, sent.id, written);
         match by {
@@ -424,14 +465,14 @@ fn can_pause(gateway: &Gateway, thread: ThreadId) -> Result<()> {
     })
 }
 
-fn changes_held<R>(
+fn changes_held<R, T: Default>(
     gateway: &Gateway,
     caller: &Caller,
     asked: &R,
     message: MessageId,
     is_sent_anew: bool,
-    change: impl FnOnce(&mut Step) -> Result<()>,
-) -> Result<bool>
+    change: impl FnOnce(&mut Step) -> Result<T>,
+) -> Result<Option<T>>
 where
     R: AsksAThread<Command = ThreadCommand>,
 {
@@ -440,27 +481,34 @@ where
         let view = core.view();
         if threads::is_taken_back(&view, thread, message) {
             return match asked.clone().command() {
-                ThreadCommand::Remove { .. } | ThreadCommand::LeaveEdit { .. } => Ok(true),
+                ThreadCommand::Remove { .. } | ThreadCommand::LeaveEdit { .. } => {
+                    Ok(Some(T::default()))
+                }
                 _ => Err(Failure::from(WorkerError::NoMessage).into()),
             };
         }
         if threads::held(&view, thread, message).is_none() {
-            return Ok(false);
+            return Ok(None);
         }
-        let device = where_it_runs(&view, thread)?;
+        let runs_on = match threads::is_starting(&view, thread) {
+            true => None,
+            false => Some(where_it_runs(&view, thread)?),
+        };
         let what = order::Thread::new(thread, asked.clone().command()).into();
-        let words = words(view.index(), device, &what);
-        if is_sent_anew {
+        let words = words(view.index(), runs_on.unwrap_or(view.own()), &what);
+        if is_sent_anew && runs_on.is_some() {
             comes_back_for(core, thread, None, true)?;
         }
-        core.act(caller, Keep::ForSure, |step| {
+        let changed = core.act(caller, Keep::ForSure, |step| {
             words.into_iter().for_each(|it| step.log_anyway(it.did));
             change(step)
         })?;
         let mut view = core.view();
-        changes_there(&mut view, device);
+        if let Some(device) = runs_on {
+            changes_there(&mut view, device);
+        }
         delivering::delivers(&mut view, thread);
-        Ok(true)
+        Ok(Some(changed))
     })
 }
 
@@ -471,7 +519,7 @@ pub async fn begin_edit(gateway: Gateway, caller: Caller, asked: BeginEdit) -> R
         edit,
     } = asked;
     let change = |step: &mut Step| threads::begin_edit(step, thread, message, edit);
-    if changes_held(&gateway, &caller, &asked, message, false, change)? {
+    if changes_held(&gateway, &caller, &asked, message, false, change)?.is_some() {
         return Ok(());
     }
     can_pause(&gateway, thread)?;
@@ -485,7 +533,7 @@ pub async fn leave_edit(gateway: Gateway, caller: Caller, asked: LeaveEdit) -> R
         edit,
     } = asked;
     let change = |step: &mut Step| threads::leave_edit(step, thread, message, edit);
-    if changes_held(&gateway, &caller, &asked, message, false, change)? {
+    if changes_held(&gateway, &caller, &asked, message, false, change)?.is_some() {
         return Ok(());
     }
     can_pause(&gateway, thread)?;
@@ -495,7 +543,7 @@ pub async fn leave_edit(gateway: Gateway, caller: Caller, asked: LeaveEdit) -> R
 pub async fn send_paused(gateway: Gateway, caller: Caller, asked: SendPaused) -> Result<()> {
     let (SendPaused { thread, message }, by) = (asked, caller.device());
     let change = |step: &mut Step| threads::send_paused(step, thread, message, by);
-    if changes_held(&gateway, &caller, &asked, message, true, change)? {
+    if changes_held(&gateway, &caller, &asked, message, true, change)?.is_some() {
         return Ok(());
     }
     can_pause(&gateway, thread)?;
@@ -506,7 +554,7 @@ pub async fn edit_message(gateway: Gateway, caller: Caller, asked: EditMessage) 
     let (thread, message, by) = (asked.thread, asked.message, caller.device());
     let content = asked.content.clone();
     let change = |step: &mut Step| threads::edit(step, thread, message, content, by);
-    if changes_held(&gateway, &caller, &asked, message, true, change)? {
+    if changes_held(&gateway, &caller, &asked, message, true, change)?.is_some() {
         return Ok(());
     }
     changes_it(gateway, caller, asked, message).await
@@ -515,7 +563,13 @@ pub async fn edit_message(gateway: Gateway, caller: Caller, asked: EditMessage) 
 pub async fn remove_message(gateway: Gateway, caller: Caller, asked: RemoveMessage) -> Result<()> {
     let RemoveMessage { thread, message } = asked;
     let change = |step: &mut Step| threads::remove(step, thread, message);
-    if changes_held(&gateway, &caller, &asked, message, false, change)? {
+    if let Some(devices) = changes_held(&gateway, &caller, &asked, message, false, change)? {
+        gateway.with(|core| {
+            let mut view = core.view();
+            for device in devices {
+                threads::deletes_there(&mut view, device);
+            }
+        });
         return Ok(());
     }
     changes_it(gateway, caller, asked, message).await

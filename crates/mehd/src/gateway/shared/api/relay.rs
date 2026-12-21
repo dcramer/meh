@@ -1,6 +1,6 @@
 use crate::gateway::{Gateway, GatewayError, Result, View, shared::access::Caller};
 use meh_link::{
-    answer::{Request as Asks, read},
+    answer::{Failure, Request as Asks, read},
     api::{
         Endpoint, ForThread, Index, PutAway, TerminalChunk, What, for_worker::WorkerCommand, order,
         profiles::AgentSignInStarted, threads::AsksAThread,
@@ -205,8 +205,14 @@ pub async fn tells(
 }
 
 pub fn where_it_runs(view: &View, thread: ThreadId) -> Result<DeviceId> {
-    let listed = view.index().threads.get(&thread);
-    Ok(listed.ok_or(GatewayError::NoThread)?.worker)
+    let index = view.index();
+    match index.threads.get(&thread) {
+        Some(listed) => Ok(listed.worker),
+        None if index.starting.contains_key(&thread) => {
+            Err(Failure::from("this thread hasn't started yet").into())
+        }
+        None => Err(GatewayError::NoThread),
+    }
 }
 
 pub async fn asks_about<R>(

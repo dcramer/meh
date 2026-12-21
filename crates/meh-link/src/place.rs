@@ -42,6 +42,12 @@ impl fmt::Display for NotPlaced {
     }
 }
 
+impl NotPlaced {
+    pub fn may_be_later(&self) -> bool {
+        self.why == Why::Offline
+    }
+}
+
 impl From<String> for NotPlaced {
     fn from(words: String) -> Self {
         let why = Why::Other;
@@ -307,6 +313,9 @@ fn kind(on: &Where, article: &str) -> String {
 }
 
 pub fn may(index: &Index, project: ProjectId, on: &Where) -> Result<Vec<DeviceId>, String> {
+    if !index.state.projects.contains_key(&project) {
+        return Err("That project was removed".to_owned());
+    }
     let all = matching(index, on);
     if all.is_empty() {
         let why = why_none_takes_any(index, on);
@@ -468,6 +477,8 @@ fn choose(
         let why = Why::Offline;
         return Err(NotPlaced { why, words });
     }
+    let is_away = |id: &&DeviceId| !online(id) && signed_in(id);
+    let away: Vec<_> = left.iter().filter(is_away).copied().collect();
     if left.iter().any(signed_in) {
         left.retain(|id| online(id) && signed_in(id));
     } else {
@@ -479,13 +490,22 @@ fn choose(
     }
     if let Some(model) = model {
         let ready = left.clone();
-        left.retain(|id| takes_model(index, *id, profile, model).is_ok());
+        let takes_it = |id: &DeviceId| takes_model(index, *id, profile, model).is_ok();
+        left.retain(takes_it);
         if left.is_empty() && !ready.is_empty() {
             let place = match ready[..] {
                 [only] => name(only),
                 _ => format!("{} that's online", kind(on, "any")),
             };
-            return Err(lacks_model(index, profile, model, &place));
+            let lacks = lacks_model(index, profile, model, &place);
+            let is_on_one_thats_away = away.iter().any(takes_it);
+            return Err(NotPlaced {
+                why: match is_on_one_thats_away {
+                    true => Why::Offline,
+                    false => lacks.why,
+                },
+                ..lacks
+            });
         }
     }
     let running = |worker: DeviceId| {
@@ -863,6 +883,16 @@ mod tests {
             refused,
             no_model("Sonnet 5.5 isn't on any device that's online yet")
         );
+        bench.index.workers.get_mut(&busy).unwrap().online = false;
+        let anywhere = Where::Anywhere;
+        let later = pick(
+            &bench.index,
+            bench.project,
+            profile,
+            Some("Opus"),
+            &anywhere,
+        );
+        assert!(later.unwrap_err().may_be_later(), "once busy is back");
     }
 
     #[test]

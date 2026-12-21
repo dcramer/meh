@@ -2,6 +2,7 @@ mod answering;
 mod changing;
 mod delivering;
 mod putting_away;
+mod starting_later;
 mod waiting;
 
 use super::{
@@ -113,6 +114,7 @@ impl Home {
             title: None,
             notes: Default::default(),
             message: Some(MessageId::made_at(1)),
+            may_wait: false,
         };
         let home = Self {
             bench,

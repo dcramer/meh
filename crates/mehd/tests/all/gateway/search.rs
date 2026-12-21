@@ -49,6 +49,7 @@ impl Two {
             title: Some(format!("On {text}")),
             notes: Default::default(),
             message: None,
+            may_wait: false,
         };
         let id = start.id;
         let app = &self.remote.app;

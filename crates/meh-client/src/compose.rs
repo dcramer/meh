@@ -389,22 +389,24 @@ pub fn places(index: &Index, project: ProjectId, last: Option<&Where>) -> [Vec<P
             .into_iter()
             .map(|id| name(index, id))
             .collect::<Vec<_>>();
-        let why = refused(&on).or_else(|| (!online(&on)).then(|| "None online".to_owned()));
-        place(on, has.join(", "), why)
+        let why = refused(&on);
+        let about = match online(&on) {
+            true => has.join(", "),
+            false => "None online".to_owned(),
+        };
+        place(on, about, why)
     });
 
     let one = computers(index, project, last).into_iter().map(|computer| {
         let on = Where::Computer {
             id: computer.worker,
         };
-        let about = if computer.has_checkout {
-            String::new()
-        } else {
-            format!("Clones {project_name} there first")
+        let about = match (computer.is_there, computer.has_checkout) {
+            (false, _) => "Offline".to_owned(),
+            (true, true) => String::new(),
+            (true, false) => format!("Clones {project_name} there first"),
         };
-        let why = refused(&on)
-            .or_else(|| place::can_have(index, computer.worker, project).err())
-            .or_else(|| (!computer.is_there).then(|| "Offline".to_owned()));
+        let why = refused(&on).or_else(|| place::can_have(index, computer.worker, project).err());
         place(on, about, why)
     });
     let one = one.collect();

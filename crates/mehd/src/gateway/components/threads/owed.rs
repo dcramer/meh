@@ -35,9 +35,15 @@ pub fn wakes<F>(
 ) where
     F: Future<Output = Did> + Send + 'static,
 {
-    if !view.is_linked(on) {
-        return;
+    if view.is_linked(on) {
+        runs(view, key, does);
     }
+}
+
+pub fn runs<F>(view: &mut View, key: Key, does: impl Fn(Gateway) -> F + Send + Sync + 'static)
+where
+    F: Future<Output = Did> + Send + 'static,
+{
     let job = Job {
         key,
         every: Every::ONLY_WHEN_ASKED,

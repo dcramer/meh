@@ -1133,6 +1133,7 @@ async fn a_clone_counts_once_its_whole_and_what_you_choose_meanwhile_wins() {
         title: None,
         notes: BTreeMap::new(),
         message: None,
+        may_wait: false,
     };
     let meanwhile = async {
         is_cloning().await;

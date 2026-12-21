@@ -1,4 +1,7 @@
-use super::{archiving::archives_along, catches_up, deleting::went, delivering, follow, was_left};
+use super::{
+    archiving::archives_along, catches_up, changing::changes_there, deleting::went, delivering,
+    follow, was_left,
+};
 use crate::{
     gateway::{
         Core, GatewayError, Keep, Result, While,
@@ -54,7 +57,10 @@ pub fn says(core: &mut Core, thread: ThreadId, listed: Listed) -> Result<()> {
     let view = core.view();
     if !view.index().threads.contains_key(&thread) {
         match threads::is_to_delete(&view, worker)?.get(&thread) {
-            Some(Due::IsNoted) => return Ok(()),
+            Some(Due::IsNoted) => {
+                threads::deletes_there(&mut core.view(), worker);
+                return Ok(());
+            }
             Some(Due::HasToBeNoted) => return deletes_them_too(core, worker, &[thread]),
             None => {}
         }
@@ -93,12 +99,16 @@ fn lists_as(core: &mut Core, said: Said) -> Result<()> {
     let (view, thread) = (core.view(), said.thread);
     let before = view.index().threads.get(&thread).cloned();
     let (now, is_settled) = (said.listed.clone(), said.is_as_wanted);
+    let has_started = threads::is_starting(&view, thread);
     core.save(While::ItMoves, Keep::Soon, |step| {
         threads::is_listed(step, said)?;
         notifications::thread_changed(step, thread, before.as_ref(), &now)
     })?;
     has_changed(core, thread, before.as_ref(), &now);
-    if is_settled {
+    if has_started {
+        changes_there(&mut core.view(), now.worker);
+    }
+    if is_settled || has_started {
         delivering::delivers(&mut core.view(), thread);
     }
     Ok(())
@@ -134,11 +144,15 @@ pub fn is_gone(core: &mut Core, worker: DeviceId, thread: ThreadId) -> Result<()
     let is_its = !is_elsewhere(core, thread, worker);
     let before = core.view().index().threads.get(&thread).cloned();
     let before = before.filter(|_| is_its);
+    let has_begun = threads::begun_on(&core.view(), worker).contains(&thread);
     core.save(While::ItMoves, Keep::ForSure, |step| {
         threads::has_deleted(step, thread, worker)?;
         if before.is_some() {
             threads::forget(step, thread)?;
             notifications::forget(step, thread)?;
+        }
+        if has_begun {
+            threads::forget(step, thread)?;
         }
         Ok(())
     })?;
@@ -206,6 +220,10 @@ pub fn says_hello(
         if !has.contains_key(&thread) {
             went_wrong.unless(isnt_there_now(core, worker, thread));
         }
+    }
+    let begun = threads::begun_on(&core.view(), worker).into_iter();
+    for thread in begun.filter(|thread| !has.contains_key(thread)) {
+        went_wrong.unless(is_gone(core, worker, thread));
     }
     let due = threads::is_to_delete(&core.view(), worker)?;
     went_wrong.unless(core.save(While::ItMoves, Keep::ForSure, |step| {

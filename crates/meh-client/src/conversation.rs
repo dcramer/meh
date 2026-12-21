@@ -1332,14 +1332,9 @@ impl<V: View> Conversation<V> {
         Some(id)
     }
 
-    pub fn start(
-        &mut self,
-        board: &mut Board,
-        start: StartThread,
-        worker: DeviceId,
-    ) -> Option<MessageId> {
+    pub fn start(&mut self, board: &mut Board, start: StartThread) -> Option<MessageId> {
         let thread = start.id;
-        let id = board.start(start, worker)?;
+        let id = board.start(start)?;
         self.sends(board, id, || Asking::thread(thread));
         Some(id)
     }

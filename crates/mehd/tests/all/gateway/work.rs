@@ -88,6 +88,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
             title: None,
             notes: Default::default(),
             message: None,
+            may_wait: false,
         };
         let start = Box::new(start);
         let from = Commits {

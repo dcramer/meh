@@ -21,6 +21,17 @@ pub async fn delete_thread(gateway: Gateway, caller: Caller, asked: DeleteThread
     let thread = asked.thread;
     gateway.with(|core| {
         let view = core.view();
+        if let Some(its) = threads::starting(&view, thread) {
+            let devices = core.act(&caller, Keep::ForSure, |step| {
+                step.log_anyway(format!("took back new thread {thread}"));
+                threads::forget_start(step, thread, its.on)
+            })?;
+            let mut view = core.view();
+            for device in devices {
+                threads::deletes_there(&mut view, device);
+            }
+            return Ok(());
+        }
         let index = view.index();
         let what = order::Thread::new(thread, asked.command()).into();
         let words = words(index, where_it_runs(&view, thread)?, &what);

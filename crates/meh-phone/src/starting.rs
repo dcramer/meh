@@ -594,7 +594,8 @@ mod tests {
         let off = devices.find(|it| it["name"] == LAPTOP).unwrap();
         assert_eq!(
             (&off["is_refused"], &off["says"]),
-            (&json!(true), &json!("Offline"))
+            (&json!(false), &json!("Offline")),
+            "its thread waits for it"
         );
         let other = ProjectId::made_at(9);
         assert_eq!(

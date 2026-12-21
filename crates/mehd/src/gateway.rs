@@ -223,6 +223,7 @@ impl Gateway {
             threads: store.threads()?,
             held_messages: store.read(components::threads::held_messages)?,
             held_answers: store.read(components::threads::held_answers)?,
+            starting: store.read(components::threads::kept_starting)?,
             workers: known.workers,
             quotas: store.quotas()?,
             apps: known.apps,

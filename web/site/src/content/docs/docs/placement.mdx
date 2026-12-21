@@ -20,7 +20,8 @@ import Tagged from "../../../drawings/Tagged.astro";
 5. **Has the model** you picked. An agent that isn't updated yet can lack a new one.
 
 If several are left, it's one with a checkout, so a project stays where it was cloned. Then one that has the agent, and then the one
-with the fewest threads. If none is left, you're told why.
+with the fewest threads. If none is left, you're told why. If one is only off, the thread waits on the gateway and starts once
+it's back.
 
 A device goes last, even with a checkout, if it couldn't get the agent, or has one that's too old for meh and couldn't
 update it. If your thread would go to one, the line above the message box says why. You can still send it: meh keeps

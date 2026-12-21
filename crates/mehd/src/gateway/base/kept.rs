@@ -58,6 +58,7 @@ kinds! {
     SkillsBrought "skills brought" Goes,
     SkillsInUse "skills in use" Stays,
     SkillsNewest "skills" Goes,
+    Starting "starting" Goes,
     StillOpen "still_open_connector" Goes,
     StillOpenAccount "still_open_account" Goes,
     Wanted "wanted" Goes,

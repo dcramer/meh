@@ -1,6 +1,7 @@
 use super::{
     reported::asks_again,
     sending::{GIVES_UP_AFTER, hears_once, is_restarting, knows_edits},
+    starting::{can_start, starts_it},
 };
 use crate::{
     gateway::{
@@ -34,7 +35,14 @@ pub fn follow(view: &mut View) {
     }
 }
 
+pub fn starts_what_waits(view: &mut View) {
+    for thread in threads::all_starting(view) {
+        delivers(view, thread);
+    }
+}
+
 pub fn delivers_there(view: &mut View, on: DeviceId) {
+    starts_what_waits(view);
     for thread in threads::with_held(view) {
         if where_it_runs(view, thread).is_ok_and(|its| its == on) {
             delivers(view, thread);
@@ -43,6 +51,13 @@ pub fn delivers_there(view: &mut View, on: DeviceId) {
 }
 
 pub fn delivers(view: &mut View, thread: ThreadId) {
+    if threads::is_starting(view, thread) {
+        if can_start(view, thread) {
+            let key = Key::new(Kind::HeldMessages, thread.to_string());
+            threads::runs(view, key, move |gateway| delivers_all(gateway, thread));
+        }
+        return;
+    }
     let Ok(on) = where_it_runs(view, thread) else {
         return;
     };
@@ -61,7 +76,7 @@ enum Told {
     Lost,
 }
 
-fn for_good(error: &GatewayError) -> Option<NotSent> {
+pub(super) fn for_good(error: &GatewayError) -> Option<NotSent> {
     let GatewayError::Worker(failure) = error else {
         return None;
     };
@@ -124,7 +139,7 @@ fn next(core: &mut Core, thread: ThreadId, there: Option<MessageId>) -> Result<O
     let attached = match threads::attached(&view, &its) {
         _ if its.from.is_some() && was_archived_since => Err(NotSent::Archived),
         Some(attached) => Ok(attached),
-        None => Err(NotSent::Refused("What's attached can't be read".into())),
+        None => Err(cant_be_read()),
     };
     match attached {
         Ok(attached) => goes(its, attached, Goal::Sends),
@@ -135,6 +150,10 @@ fn next(core: &mut Core, thread: ThreadId, there: Option<MessageId>) -> Result<O
             next(core, thread, None)
         }
     }
+}
+
+pub(super) fn cant_be_read() -> NotSent {
+    NotSent::Refused("What's attached can't be read".into())
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -176,13 +195,17 @@ async fn tells(
     })
 }
 
+pub(super) fn whole(its: &HeldMessage, attached: &BTreeMap<BlobId, Vec<u8>>) -> Vec<Block> {
+    let mut content = its.content.clone();
+    let Ok(()) = put_back(&mut content, |id| {
+        Ok::<_, Infallible>(attached.get(&id).cloned())
+    });
+    content
+}
+
 impl Goes {
     fn content(&self) -> Vec<Block> {
-        let mut content = self.its.content.clone();
-        let Ok(()) = put_back(&mut content, |id| {
-            Ok::<_, Infallible>(self.attached.get(&id).cloned())
-        });
-        content
+        whole(&self.its, &self.attached)
     }
 
     fn at(&self) -> (ThreadId, DeviceId) {
@@ -299,7 +322,7 @@ async fn answers_all(gateway: &Gateway, thread: ThreadId) -> std::result::Result
 }
 
 async fn delivers_all(gateway: Gateway, thread: ThreadId) -> Did {
-    if !answers_all(&gateway, thread).await? {
+    if !starts_it(&gateway, thread).await? || !answers_all(&gateway, thread).await? {
         return Ok(Next::Never);
     }
     let mut there = None;

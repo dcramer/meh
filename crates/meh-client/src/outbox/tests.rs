@@ -3,7 +3,7 @@ use crate::sidebar::tests::Bench;
 use errand::why_not;
 use meh_link::api::threads::{ArchiveThread, DeleteThread, EditMessage, MarkUnread};
 use meh_link::{
-    api::{ErrorCode, WorkerInfo},
+    api::{ErrorCode, Starting},
     client::ClientError,
     keys::DeviceKey,
     pairing::DeviceKind,
@@ -123,9 +123,10 @@ impl Trial {
             title: None,
             notes: Notes::new(),
             message: None,
+            may_wait: false,
         };
         let (thread, gateway) = (start.id, self.gateway());
-        let id = self.outbox.start(gateway, start, gateway, WRITTEN);
+        let id = self.outbox.start(gateway, start, WRITTEN);
         (thread, id)
     }
 
@@ -308,34 +309,13 @@ fn a_message_that_waited_says_what_was_seen_and_one_just_sent_doesnt() {
 }
 
 #[test]
-fn it_waits_for_the_threads_device() {
-    let mut trial = Trial::new();
-    let thread = trial.thread();
-    trial.say(thread, "Go on");
-    let worker = trial.gateway();
-    let set = |trial: &mut Trial, online| {
-        trial.bench.index.workers.get_mut(&worker).unwrap().online = online;
-    };
-    set(&mut trial, false);
-    assert!(trial.next(WRITTEN).is_empty());
-    set(&mut trial, true);
-    assert_eq!(trial.next(WRITTEN).len(), 1);
-}
-
-#[test]
-fn a_removal_waits_for_the_threads_device_and_for_nothing_else() {
+fn a_removal_doesnt_wait_for_what_was_written_before_it() {
     let mut trial = Trial::new();
     let thread = trial.thread();
     let first = trial.say(thread, "First");
     let second = trial.say_at(WRITTEN + 1, thread, "Second");
     trial.reopen();
     trial.outbox.remove(second, WRITTEN);
-    let worker = trial.gateway();
-    let info = trial.bench.index.workers.get_mut(&worker).unwrap();
-    info.online = false;
-    assert!(trial.next(WRITTEN).is_empty());
-    let info = trial.bench.index.workers.get_mut(&worker).unwrap();
-    info.online = true;
     let went = trial.next(WRITTEN);
     let went: Vec<_> = went.iter().map(|it| (it.id, it.owed)).collect();
     assert_eq!(went, [(first, None), (second, Some(Owed::Remove))]);
@@ -733,7 +713,6 @@ fn what_an_older_app_left_is_still_sent() {
         let on = &mut old["to"]["new_thread"]["on"];
         let chosen = std::mem::replace(on, serde_json::json!(Where::Computer { id: gateway }));
         old["chosen"] = chosen;
-        old.as_object_mut().unwrap().remove("shown_on").unwrap();
     });
     trial.reopen();
     let errands = trial.next(WRITTEN + MINUTE);
@@ -800,7 +779,7 @@ fn a_new_thread_you_put_away_is_put_away_if_it_did_start() {
     for (put_away, owed) in ways {
         let mut trial = Trial::new();
         let (thread, id) = trial.start("Fix the race");
-        let real = trial.outbox.all[0].listed().unwrap();
+        let real = trial.outbox.all[0].listed(&trial.bench.index).unwrap();
         trial.outbox.show(&mut trial.bench.index);
         trial.only(WRITTEN);
         let index = &trial.bench.index;
@@ -841,30 +820,19 @@ fn a_new_thread_you_put_away_is_forgotten_an_hour_after_it_never_came() {
     let index = &trial.bench.index;
     assert!(trial.outbox.put_away(&archive(thread), index, WRITTEN));
     let here = trial.gateway();
-    let later = WRITTEN + 61 * MINUTE;
-    let set = |trial: &mut Trial, online| {
-        trial.bench.index.workers.get_mut(&here).unwrap().online = online;
-    };
-    set(&mut trial, false);
-    trial
-        .outbox
-        .tidy(&trial.bench.index, &BTreeSet::new(), here, later);
-    assert_eq!(trial.files().len(), 1, "its device may still have it");
-    set(&mut trial, true);
-    assert_eq!(
-        trial
-            .outbox
-            .tidy(&trial.bench.index, &BTreeSet::new(), here, later),
-        []
-    );
-    assert_eq!(trial.files(), [""; 0]);
+    for (minutes, kept) in [(59, 1), (61, 0)] {
+        let now = WRITTEN + minutes * MINUTE;
+        let index = &trial.bench.index;
+        assert_eq!(trial.outbox.tidy(index, &BTreeSet::new(), here, now), []);
+        assert_eq!(trial.files().len(), kept);
+    }
 }
 
 #[test]
 fn a_new_thread_that_never_went_or_is_there_isnt_the_outboxs_to_put_away() {
     let mut trial = Trial::new();
     let (thread, _) = trial.start("Fix the race");
-    let mut real = trial.outbox.all[0].listed().unwrap();
+    let mut real = trial.outbox.all[0].listed(&trial.bench.index).unwrap();
     let index = &trial.bench.index;
     assert!(
         !trial
@@ -888,7 +856,7 @@ fn a_new_thread_that_never_went_or_is_there_isnt_the_outboxs_to_put_away() {
 fn what_you_change_in_a_thread_that_did_start_is_changed_there() {
     let mut trial = Trial::new();
     let (thread, id) = trial.start("Fix the race");
-    let mut real = trial.outbox.all[0].listed().unwrap();
+    let mut real = trial.outbox.all[0].listed(&trial.bench.index).unwrap();
     real.summary.seq = 2;
     trial.bench.index.threads.insert(thread, real);
     trial.only(WRITTEN);
@@ -1027,67 +995,6 @@ fn what_was_held_stays_when_you_remove_the_one_before_it() {
 }
 
 #[test]
-fn a_new_thread_waits_until_its_device_says_it_can_take_it() {
-    let mut trial = Trial::new();
-    let (thread, id) = trial.start("Fix the race");
-    let gateway = trial.gateway();
-    let info = trial.bench.index.workers.get_mut(&gateway).unwrap();
-    let ready = std::mem::replace(
-        info,
-        WorkerInfo {
-            online: true,
-            ..WorkerInfo::default()
-        },
-    );
-    trial.reopen();
-    assert!(trial.next(WRITTEN + MINUTE).is_empty());
-    assert_eq!(
-        trial.row(thread).waits.as_deref(),
-        Some("Waiting for atlas")
-    );
-    trial.bench.index.workers.insert(gateway, ready);
-    assert_eq!(trial.only(WRITTEN + MINUTE).id, id);
-}
-
-#[test]
-fn a_new_thread_its_device_still_cant_take_goes_to_hear_why() {
-    let mut trial = Trial::new();
-    let (_, id) = trial.start("Fix the race");
-    let gateway = trial.gateway();
-    let info = trial.bench.index.workers.get_mut(&gateway).unwrap();
-    info.agents.profiles.clear();
-    let half_a_minute = MINUTE / 2;
-    assert!(trial.next(WRITTEN).is_empty());
-    assert!(trial.next(WRITTEN + half_a_minute - 1).is_empty());
-    assert_eq!(trial.only(WRITTEN + half_a_minute).id, id);
-    let why = NotSent::Refused("Claude isn't signed in on atlas".into());
-    trial
-        .outbox
-        .went(id, Outcome::NotSent(why), WRITTEN + half_a_minute);
-    trial
-        .outbox
-        .send_now(id, &trial.bench.index, WRITTEN + MINUTE);
-    assert_eq!(trial.only(WRITTEN + MINUTE).id, id, "it says so at once");
-}
-
-#[test]
-fn a_device_that_was_away_gets_its_half_minute_again() {
-    let mut trial = Trial::new();
-    let (_, id) = trial.start("Fix the race");
-    let gateway = trial.gateway();
-    let set = |trial: &mut Trial, online| {
-        let info = trial.bench.index.workers.get_mut(&gateway).unwrap();
-        (info.online, info.agents.profiles) = (online, BTreeSet::new());
-    };
-    let second = 1000;
-    for (at, online) in [(0, true), (20, false), (25, true), (31, true), (54, true)] {
-        set(&mut trial, online);
-        assert!(trial.next(WRITTEN + at * second).is_empty(), "at {at}");
-    }
-    assert_eq!(trial.only(WRITTEN + 55 * second).id, id);
-}
-
-#[test]
 fn it_says_when_what_shows_changed() {
     let mut trial = Trial::new();
     let (_, id) = trial.start("Fix the race");
@@ -1182,7 +1089,7 @@ fn a_row_says_whom_it_waits_for() {
 fn slow_start() -> (Trial, ThreadId, MessageId, Listed) {
     let mut trial = Trial::new();
     let (thread, id) = trial.start("Fix the race");
-    let mut real = trial.outbox.all[0].listed().unwrap();
+    let mut real = trial.outbox.all[0].listed(&trial.bench.index).unwrap();
     real.summary.seq = 2;
     trial.only(WRITTEN);
     trial.outbox.went(id, Outcome::Unsure, WRITTEN + MINUTE);
@@ -1346,37 +1253,6 @@ fn a_refusal_says_nothing_about_an_earlier_try_that_wasnt_answered() {
 }
 
 #[test]
-fn a_start_put_away_is_remembered_while_a_device_that_may_have_it_is_off() {
-    let mut trial = Trial::new();
-    let (thread, id) = trial.start("Fix the race");
-    let (here, off) = (trial.gateway(), device(9));
-    let index = &mut trial.bench.index;
-    let (its, info) = (
-        index.state.devices[&here].clone(),
-        index.workers[&here].clone(),
-    );
-    index.state.devices.insert(off, its);
-    index.workers.insert(off, info);
-    trial.only(WRITTEN);
-    trial.outbox.went(id, Outcome::Unsure, WRITTEN);
-    trial.bench.index.workers.get_mut(&off).unwrap().online = false;
-    let index = &trial.bench.index;
-    assert!(trial.outbox.put_away(&archive(thread), index, WRITTEN));
-    let day = 24 * 60 * MINUTE;
-    trial
-        .outbox
-        .tidy(&trial.bench.index, &BTreeSet::new(), here, WRITTEN + day);
-    assert_eq!(trial.files().len(), 1, "it may start once it's back");
-    trial.outbox.tidy(
-        &trial.bench.index,
-        &BTreeSet::new(),
-        here,
-        WRITTEN + 31 * day,
-    );
-    assert_eq!(trial.files(), [""; 0]);
-}
-
-#[test]
 fn the_version_before_can_read_what_waits() {
     let mut trial = Trial::new();
     let thread = trial.thread();
@@ -1481,10 +1357,9 @@ fn what_its_thread_may_hold_is_let_go_there_once_you_send_it() {
 }
 
 #[test]
-fn a_message_goes_to_a_gateway_that_holds_messages_even_while_the_worker_is_offline() {
+fn a_message_goes_to_the_gateway_while_its_threads_device_is_off() {
     let mut trial = Trial::new();
     let thread = trial.thread();
-    trial.bench.index.holds_messages = true;
     let worker = trial.bench.index.threads[&thread].worker;
     trial.bench.index.state.devices.insert(
         worker,
@@ -1503,26 +1378,11 @@ fn a_message_goes_to_a_gateway_that_holds_messages_even_while_the_worker_is_offl
     assert_eq!(trial.outbox.waiting(trial.gateway()), 0);
     assert_eq!(trial.files(), [""; 0]);
 
-    trial.bench.index.held_messages.insert(
-        thread,
-        vec![HeldMessage {
-            id,
-            thread,
-            at_ms: WRITTEN,
-            content: vec![Block::text("Send while worker sleeps")],
-            seen: None,
-            edits: BTreeSet::new(),
-            not_sent: None,
-            by: None,
-            from: None,
-            asked_by: None,
-            why: None,
-            saw: BTreeSet::new(),
-            paused_there: BTreeSet::new(),
-            is_reworded: false,
-            was_an_answer: false,
-        }],
-    );
+    trial
+        .bench
+        .index
+        .held_messages
+        .insert(thread, vec![held(thread, id, "Send while worker sleeps")]);
     let rows = trial
         .outbox
         .rows(thread, &trial.bench.index, "maximus", true);
@@ -1556,4 +1416,110 @@ fn a_message_goes_to_a_gateway_that_holds_messages_even_while_the_worker_is_offl
     let waits = rows[0].waits.as_deref();
     assert_eq!(waits, Some("Waiting for MacBookPro"), "its device is out");
     assert_eq!(rows[0].from, Some(sender));
+}
+
+fn held(thread: ThreadId, id: MessageId, text: &str) -> HeldMessage {
+    HeldMessage {
+        id,
+        thread,
+        at_ms: WRITTEN,
+        content: vec![Block::text(text)],
+        seen: None,
+        edits: BTreeSet::new(),
+        not_sent: None,
+        by: None,
+        from: None,
+        asked_by: None,
+        why: None,
+        saw: BTreeSet::new(),
+        paused_there: BTreeSet::new(),
+        is_reworded: false,
+        was_an_answer: false,
+    }
+}
+
+fn starting(errand: &Errand) -> Starting {
+    let To::NewThread(start) = &errand.to else {
+        panic!("{errand:?}");
+    };
+    Starting {
+        start: *start.clone(),
+        at_ms: WRITTEN,
+        on: None,
+        sent: None,
+        has_begun: false,
+    }
+}
+
+fn waits_on_the_gateway() -> (Trial, ThreadId, MessageId) {
+    let mut trial = Trial::new();
+    let (thread, id) = trial.start("Fix the race");
+    let starting = starting(&trial.only(WRITTEN));
+    trial.outbox.went(id, arrived(), WRITTEN);
+    trial.outbox.forget_all();
+    let index = &mut trial.bench.index;
+    index
+        .workers
+        .values_mut()
+        .for_each(|its| its.online = false);
+    index.starting.insert(thread, starting);
+    let messages = vec![held(thread, id, "Fix the race")];
+    index.held_messages.insert(thread, messages);
+    trial.outbox.show(index);
+    (trial, thread, id)
+}
+
+#[test]
+fn a_thread_the_gateway_keeps_until_it_can_start_is_listed_in_every_app() {
+    let (mut trial, thread, id) = waits_on_the_gateway();
+    let shown = trial.bench.index.threads[&thread].clone();
+    assert!(is_starting(&shown));
+    assert_eq!(shown.summary.title, "Fix the race");
+    let row = trial.row(thread);
+    assert_eq!((row.id, row.busy, row.goes_back), (id, false, false));
+    assert_eq!(row.waits.as_deref(), Some("Waiting for a device"));
+
+    let here = trial.gateway();
+    let named = Where::Computer { id: here };
+    for (on, placed_on) in [(named, None), (Where::Anywhere, Some(here))] {
+        let its = trial.bench.index.starting.get_mut(&thread).unwrap();
+        (its.start.on, its.on) = (on, placed_on);
+        let waits = trial.row(thread).waits;
+        assert_eq!(waits.as_deref(), Some("Waiting for atlas"));
+    }
+
+    let messages = trial.bench.index.held_messages.get_mut(&thread).unwrap();
+    messages[0].why = Some(NotSent::Refused("It has no room".into()));
+    trial.outbox.show(&mut trial.bench.index);
+    let shown = &trial.bench.index.threads[&thread];
+    assert_ne!(shown.status.is, State::Working, "it won't start by itself");
+
+    trial.bench.index.starting.clear();
+    trial.bench.index.held_messages.clear();
+    trial.outbox.show(&mut trial.bench.index);
+    assert!(trial.bench.index.threads.is_empty(), "it was removed");
+}
+
+#[test]
+fn what_you_write_to_a_thread_the_gateway_keeps_goes_there_at_once() {
+    let (mut trial, thread, _) = waits_on_the_gateway();
+    let second = trial.say(thread, "Then test it");
+    trial.bench.index.threads.clear();
+    let (here, index) = (trial.gateway(), &trial.bench.index);
+    let gone = trial.outbox.tidy(index, &BTreeSet::new(), here, WRITTEN);
+    assert_eq!(gone, [], "the app just hasn't listed it again yet");
+    assert_eq!(trial.only(WRITTEN).id, second);
+}
+
+#[test]
+fn putting_away_a_start_whose_reply_was_lost_reaches_the_gateway_that_keeps_it() {
+    let mut trial = Trial::new();
+    let (thread, id) = trial.start("Fix the race");
+    let starting = starting(&trial.only(WRITTEN));
+    trial.outbox.went(id, Outcome::Unsure, WRITTEN);
+    let index = &mut trial.bench.index;
+    assert!(trial.outbox.put_away(&archive(thread), index, WRITTEN));
+    index.starting.insert(thread, starting);
+    let errand = trial.only(WRITTEN + MINUTE);
+    assert_eq!((errand.id, errand.owed), (id, Some(Owed::Archive)));
 }

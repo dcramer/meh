@@ -141,6 +141,7 @@ impl Errand {
             To::NewThread(start) => {
                 let mut start = start.clone();
                 (start.content, start.message) = (self.content.clone(), Some(self.id));
+                start.may_wait = true;
                 link.set(*start).await
             }
         }

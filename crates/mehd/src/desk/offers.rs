@@ -101,6 +101,7 @@ impl Desk {
             title: Some(title.to_owned()),
             notes: Notes::new(),
             message: None,
+            may_wait: false,
         };
         let started = self.start(new, None, None, Some(person)).await;
         started.map(drop).map_err(say)

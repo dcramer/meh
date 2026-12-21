@@ -20,10 +20,10 @@ use meh_client::{
     blocks::decode,
     column::Column,
     compose::{self, Start},
-    devices, limits,
+    limits,
     outbox::is_starting,
     pleasantries::{Moment, say},
-    sidebar, words,
+    words,
 };
 use meh_link::{
     api::{StartThread, profiles::Room, threads::StopThread},
@@ -356,13 +356,8 @@ impl Shell {
             return;
         };
         let is_answer = listed.summary.question.is_some() && self.composer.attached.is_empty();
-        if is_answer && !sidebar::is_online(&hub.index, listed) {
-            let name = hub.device_name(listed.worker);
-            let is = devices::in_a_word(hub.index.device(listed.worker).is).to_lowercase();
-            let words = format!("{name} is {is}. Your answer is still here, so try again later.");
-            return self.cant(words, cx);
-        }
-        if is_starting(listed) {
+        let waits_on_the_gateway = hub.index.starting.contains_key(&thread);
+        if is_starting(listed) && !waits_on_the_gateway {
             let words = "This thread hasn't started yet. Give it a second.";
             return self.cant(words, cx);
         }
@@ -378,7 +373,7 @@ impl Shell {
         }
         let (worker, summary) = (listed.worker, listed.summary.clone());
         let profile = summary.profile;
-        if !compose::is_signed_in(&hub.index, worker, profile) {
+        if !waits_on_the_gateway && !compose::is_signed_in(&hub.index, worker, profile) {
             let Some(shared) = hub.index.state.profiles.get(&profile) else {
                 let words = "This thread's profile was removed, so it can't take new messages.";
                 return self.cant(words, cx);
@@ -465,16 +460,14 @@ impl Shell {
         };
         let index = &self.hub.read(cx).index;
         let model = Some(&*choice.model);
-        let worker = match place::pick(index, project, profile, model, &on) {
-            Ok(worker) => worker,
-            Err(why) => {
-                let waits = place::pick_or_wait_for_a_sign_in(index, project, profile, model, &on);
-                return match waits {
-                    Ok(worker) => self.sign_in_on(worker, profile, window, cx),
-                    Err(_) => self.cant(sentence(&why.words), cx),
-                };
-            }
-        };
+        let refused = place::pick(index, project, profile, model, &on).err();
+        if let Some(why) = refused.filter(|why| !why.may_be_later()) {
+            let waits = place::pick_or_wait_for_a_sign_in(index, project, profile, model, &on);
+            return match waits {
+                Ok(worker) => self.sign_in_on(worker, profile, window, cx),
+                Err(_) => self.cant(sentence(&why.words), cx),
+            };
+        }
         let last = on.clone();
         let start = StartThread {
             id: ThreadId::made_at(meh_client::now_ms()),
@@ -488,6 +481,7 @@ impl Shell {
             title: None,
             notes: Notes::new(),
             message: None,
+            may_wait: false,
         };
         self.hub.update(cx, |hub, cx| {
             hub.remember(cx, |prefs| {
@@ -495,7 +489,7 @@ impl Shell {
             });
         });
         self.clear_composer(window, cx);
-        self.launch(start, worker, window, cx);
+        self.launch(start, window, cx);
     }
 
     pub fn start_like(
@@ -514,10 +508,10 @@ impl Shell {
         let on = Where::Computer { id: listed.worker };
         let (project, profile) = (listed.project, listed.summary.profile);
         let model = Some(&*listed.summary.choice.model);
-        let worker = match place::pick(index, project, profile, model, &on) {
-            Ok(worker) => worker,
-            Err(why) => return self.cant(sentence(&why.words), cx),
-        };
+        let refused = place::pick(index, project, profile, model, &on).err();
+        if let Some(why) = refused.filter(|why| !why.may_be_later()) {
+            return self.cant(sentence(&why.words), cx);
+        }
         let start = StartThread {
             id: ThreadId::made_at(meh_client::now_ms()),
             on,
@@ -530,24 +524,19 @@ impl Shell {
             title: Some(title),
             notes,
             message: None,
+            may_wait: false,
         };
-        self.launch(start, worker, window, cx);
+        self.launch(start, window, cx);
     }
 
-    fn launch(
-        &mut self,
-        start: StartThread,
-        worker: DeviceId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn launch(&mut self, start: StartThread, window: &mut Window, cx: &mut Context<Self>) {
         if self.link(cx).is_none() {
             return;
         }
         let id = start.id;
         self.page.update(cx, |page, cx| {
             page.with_board(cx, |conversation, board| {
-                conversation.start(board, start, worker);
+                conversation.start(board, start);
             });
         });
         self.go(At::Thread(id), window, cx);

@@ -3,7 +3,9 @@ mod tests;
 
 use super::{
     for_agents, lending,
-    threads::{GIVES_UP_AFTER, happened, is_gone, left_a_trail, says, says_hello},
+    threads::{
+        GIVES_UP_AFTER, happened, is_gone, left_a_trail, says, says_hello, starts_what_waits,
+    },
 };
 use crate::{
     gateway::{
@@ -165,6 +167,7 @@ fn is_followed(view: &mut View, worker: DeviceId) {
     connectors::ask_for_new_tools(view);
     github::plan(view);
     wanted_sign_ins::follow(view, now_ms());
+    starts_what_waits(view);
 }
 
 pub fn has_measured(core: &mut Core, worker: DeviceId, its: &ask::Measured) -> Result<()> {
@@ -181,7 +184,9 @@ pub fn models(
 ) -> Result<()> {
     core.save(While::ItMoves, Keep::Soon, |step| {
         agents::models_said(step, device, said, now_ms)
-    })
+    })?;
+    starts_what_waits(&mut core.view());
+    Ok(())
 }
 
 fn quota(core: &mut Core, profile: ProfileId, readings: Vec<Reading>) -> Result<()> {

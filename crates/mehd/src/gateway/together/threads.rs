@@ -17,6 +17,7 @@ pub use changing::{
     cancel_wait, choose_model, dont_resume, keep_note, mark_unread, pin_thread, rename_thread,
 };
 pub use deleting::delete_thread;
+pub use delivering::starts_what_waits;
 pub use marking::{Unheard, hear, read, read_thread};
 pub use reported::{follow_their_pull_requests, happened, is_gone, left_a_trail, says, says_hello};
 pub use searching::{search_threads, searches};

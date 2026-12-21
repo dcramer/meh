@@ -184,11 +184,10 @@ impl<'a> App<'a> {
             title: None,
             notes: Notes::new(),
             message: None,
+            may_wait: false,
         };
         let (thread, gateway) = (start.id, self.link.paired().gateway);
-        let worker = *self.index.workers.keys().next().unwrap();
-        self.outbox
-            .start(gateway, start, worker, self.atlas.now_ms());
+        self.outbox.start(gateway, start, self.atlas.now_ms());
         self.goes_on();
         thread
     }

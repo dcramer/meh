@@ -13,6 +13,7 @@ mod screens;
 mod starts;
 mod store;
 mod terminals;
+mod waiting_starts;
 
 pub use answers::{
     answer_is_over, answer_was_refused, has_answers, hold_answer, is_as_said, may_go,
@@ -23,7 +24,8 @@ pub use changing::{
     Changed, changes, changes_on, did_change, is_taken_back, is_too_late, still_changes, waits_with,
 };
 pub use deleting::{
-    Due, delete, deletes_there, has_deleted, has_to_delete, is_to_delete, with_all_below,
+    Due, delete, deletes_there, forget_start, has_deleted, has_to_delete, is_to_delete,
+    with_all_below,
 };
 #[cfg(test)]
 pub use following::follow_thread;
@@ -38,7 +40,7 @@ pub use listing::{
     owes_no_read, threads_of, whats_new, when_device_is, who_took_over,
     with_news_of_their_pull_request,
 };
-pub use owed::{has_no_such_thread, hears_it, tells_each, wakes};
+pub use owed::{has_no_such_thread, hears_it, runs, tells_each, wakes};
 #[cfg(test)]
 pub use reading::get_blob;
 #[cfg(test)]
@@ -48,10 +50,14 @@ pub use requests::routes;
 pub use screens::hand_on;
 pub use starts::{OneAtATime, Starts, are_deleted, didnt_start, goes_to};
 pub use store::{
-    DELETIONS_BY_WORKER, HELD_MESSAGES, TRAILS, WHY_NOT_SENT, held_answers, held_messages,
-    keeps_held_files_apart,
+    DELETIONS_BY_WORKER, HELD_FOR_STARTS_TOO, HELD_MESSAGES, TRAILS, WHY_NOT_SENT, held_answers,
+    held_messages, keeps_held_files_apart, kept_starting,
 };
 pub use terminals::has_output;
+pub use waiting_starts::{
+    all_starting, begun_on, has_begun, holds_start, is_starting, next_to_start, start_goes,
+    start_never_went, starting,
+};
 
 use crate::gateway::{Result, Step, View, base::Tx};
 use copies::Copies;
@@ -82,11 +88,13 @@ pub fn load(tx: &Tx) -> Result<State> {
 
 pub fn forget_device(step: &mut Step, device: DeviceId) -> Result<Vec<Left>> {
     starts::forget_device(step, device)?;
+    waiting_starts::forget_device(step, device)?;
     listing::forget_device(step, device)
 }
 
 pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<()> {
     starts::replace_device(step, old, new)?;
+    waiting_starts::replace_device(step, old, new)?;
     held::replace_writer(step, old, new)?;
     answers::replace_who_answered(step, old, new)?;
     listing::replace_device(step, old, new)

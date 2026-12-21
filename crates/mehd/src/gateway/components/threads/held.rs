@@ -2,6 +2,7 @@ use super::{
     State,
     answers::{self, waiting_answers},
     changing::{comes_before_messages, owes},
+    deleting::forget_start,
     store,
 };
 use crate::{
@@ -81,11 +82,18 @@ pub fn next_to_pause(view: &View, thread: ThreadId) -> Option<HeldMessage> {
     all.find(|its| has_news_of_pauses(its)).cloned()
 }
 
+pub(super) fn first(view: &View, thread: ThreadId) -> Option<HeldMessage> {
+    of(view.index(), thread).first().cloned()
+}
+
+pub(super) fn is_kept_back(index: &Index, its: &HeldMessage) -> bool {
+    its.writer().is_some_and(|by| !is_in(&index.state, by))
+}
+
 pub fn next_to_go(view: &View, thread: ThreadId) -> Option<HeldMessage> {
     let index = view.index();
-    let is_out = |by| !is_in(&index.state, by);
     let mut all = of(index, thread).iter();
-    let first = all.find(|its| its.why.is_none() && !its.writer().is_some_and(is_out))?;
+    let first = all.find(|its| its.why.is_none() && !is_kept_back(index, its))?;
     let is_ready = first.edits.is_empty();
     (is_ready && !has_to_change_first(view, thread)).then(|| first.clone())
 }
@@ -307,8 +315,33 @@ pub fn send_paused(step: &mut Step, thread: ThreadId, id: MessageId, by: DeviceI
     is_sent_anew(step, thread, id, by, None)
 }
 
-pub fn remove(step: &mut Step, thread: ThreadId, id: MessageId) -> Result<()> {
-    owes(step, thread, ThreadCommand::Remove { message: id })?;
+pub(super) fn came_with_the_start(
+    step: &mut Step,
+    thread: ThreadId,
+    sent: Option<MessageId>,
+) -> Result<()> {
+    changes(step, thread, |all| {
+        let is_it = |its: &HeldMessage| Some(its.id) == sent;
+        let is_as_it_went = |its: &HeldMessage| !its.is_reworded && its.edits.is_empty();
+        all.retain(|its| !(is_it(its) && is_as_it_went(its)));
+        Ok(())
+    })
+}
+
+pub fn remove(step: &mut Step, thread: ThreadId, id: MessageId) -> Result<BTreeSet<DeviceId>> {
+    let starts = step.index().starting.get(&thread).cloned();
+    let is_only_here = starts.as_ref().is_some_and(|its| its.on.is_none());
+    if !is_only_here {
+        owes(step, thread, ThreadCommand::Remove { message: id })?;
+    }
+    let is_the_last = of(step.index(), thread).iter().all(|its| its.id == id);
+    match starts.filter(|its| is_the_last && !its.has_begun) {
+        Some(its) => forget_start(step, thread, its.on),
+        None => takes_out(step, thread, id).map(|()| BTreeSet::new()),
+    }
+}
+
+fn takes_out(step: &mut Step, thread: ThreadId, id: MessageId) -> Result<()> {
     changes(step, thread, |all| {
         let Some(at) = all.iter().position(|its| its.id == id) else {
             return Ok(());

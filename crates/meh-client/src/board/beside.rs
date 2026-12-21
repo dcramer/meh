@@ -1,4 +1,4 @@
-use crate::queue::is_an_older_gateways;
+use crate::{outbox::is_starting, queue::is_an_older_gateways};
 use meh_link::{
     api::{ErrorCode, Index, Listed, News, Threads, family},
     client::ClientError,
@@ -55,6 +55,10 @@ fn families(all: &Threads, of: &BTreeSet<ThreadId>) -> BTreeSet<ThreadId> {
     found
 }
 
+fn is_known(index: &Index, thread: &ThreadId) -> bool {
+    index.threads.contains_key(thread) || index.starting.contains_key(thread)
+}
+
 impl Beside {
     pub fn is_open(&mut self, open: BTreeSet<ThreadId>) -> bool {
         let is_new = self.open != open;
@@ -78,7 +82,7 @@ impl Beside {
 
     pub fn asks(&mut self, index: &Index) -> Vec<ThreadId> {
         let (needed, here) = (&self.needed, &self.here);
-        let is_listed = |id: &ThreadId| index.threads.contains_key(id) && !here.contains(id);
+        let is_listed = |id: &ThreadId| is_known(index, id) && !here.contains(id);
         let wanted = needed.iter().filter(|id| !is_listed(id));
         let wanted: Vec<_> = wanted
             .filter(|id| !self.asked.contains_key(id))
@@ -92,14 +96,14 @@ impl Beside {
     pub fn not_known(&self, index: &Index) -> BTreeSet<ThreadId> {
         let unknown = self.needed.iter().filter(|id| {
             let is_gone = matches!(self.asked.get(id), Some(Asked::NotThere));
-            !is_gone && !index.threads.contains_key(id)
+            !is_gone && !is_known(index, id)
         });
         unknown.copied().collect()
     }
 
     pub fn brought(&self, index: &Index, thread: ThreadId) -> Brought<'_> {
         match self.asked.get(&thread) {
-            _ if index.threads.contains_key(&thread) => Brought::Here,
+            _ if is_known(index, &thread) => Brought::Here,
             Some(Asked::NotThere) => Brought::NotThere,
             Some(Asked::Failed(error)) => Brought::Failed(error),
             Some(Asked::Going { .. } | Asked::Here) | None => Brought::Coming,
@@ -112,7 +116,8 @@ impl Beside {
                 let is_listed = |id: &&ThreadId| all.threads.contains_key(id);
                 let unlisted = self.needed.iter().filter(|id| !is_listed(id));
                 let stays = families(&index.threads, &unlisted.copied().collect());
-                let before = std::mem::replace(index, *all).threads;
+                let mut before = std::mem::replace(index, *all).threads;
+                before.retain(|_, listed| !is_starting(listed));
                 self.here.clear();
                 for (thread, listed) in before {
                     if stays.contains(&thread) && !index.threads.contains_key(&thread) {

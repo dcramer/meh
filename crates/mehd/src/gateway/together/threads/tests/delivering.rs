@@ -125,11 +125,15 @@ fn joins(gateway: &Gateway, at: u64, name: &str, kind: DeviceKind) -> DeviceId {
 }
 
 impl Queue {
-    pub(super) fn while_its_off() -> Self {
+    pub(super) fn before_any_thread() -> Self {
         let home = Home::new();
         let phone = joins(&home.gateway, 8, "phone", DeviceKind::Phone);
         home.works();
-        let queue = Self { home, phone };
+        Self { home, phone }
+    }
+
+    pub(super) fn while_its_off() -> Self {
+        let queue = Self::before_any_thread();
         queue.is_at(5);
         queue.home.is_off();
         queue
@@ -1036,7 +1040,7 @@ fn picture(base64: impl Into<String>) -> Block {
     }
 }
 
-fn big() -> Block {
+pub(super) fn big() -> Block {
     picture("aGlo".repeat(5000))
 }
 
@@ -1081,7 +1085,7 @@ impl Queue {
         Ok(file.bytes.0)
     }
 
-    fn files(&self) -> i64 {
+    pub(super) fn files(&self) -> i64 {
         let db = Connection::open(self.home.bench.database()).unwrap();
         let count = "SELECT count(*) FROM held_files";
         db.query_row(count, [], |row| row.get(0)).unwrap()

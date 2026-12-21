@@ -2,7 +2,7 @@ use super::{
     Copies, State, answers,
     archiving::{Wanted, is_settled},
     changing::{Changed, changes_nothing, isnt_unread_anymore},
-    store,
+    store, waiting_starts,
 };
 use crate::gateway::{
     GatewayError, Result, Step, View,
@@ -115,7 +115,8 @@ pub fn is_listed(step: &mut Step, said: Said) -> Result<()> {
     if said.is_as_wanted {
         is_settled(step, said.thread)?;
     }
-    put(step, said.thread, said.listed)
+    put(step, said.thread, said.listed)?;
+    waiting_starts::is_listed(step, said.thread)
 }
 
 pub fn when_device_is(
@@ -191,6 +192,11 @@ pub fn forget(step: &mut Step, thread: ThreadId) -> Result<()> {
     is_settled(step, thread)?;
     changes_nothing(step, thread)?;
     answers::forget_answers(step, thread)?;
+    if step.index().starting.contains_key(&thread) {
+        waiting_starts::put(step, thread, None)?;
+        let messages = vec![];
+        step.show(News::HeldMessages { thread, messages });
+    }
     step.show(News::ThreadGone { thread });
     Ok(())
 }

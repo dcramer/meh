@@ -30,7 +30,8 @@ pub fn with_all_below(view: &View, thread: ThreadId) -> Vec<(ThreadId, DeviceId)
 
 pub fn delete(step: &mut Step, all: &[(ThreadId, DeviceId)]) -> Result<BTreeSet<DeviceId>> {
     let mut owe_it = BTreeSet::new();
-    starts::are_deleted(step, all)?;
+    let its = all.iter().map(|(thread, on)| (*thread, Some(*on)));
+    starts::are_deleted(step, its)?;
     for (thread, on) in all.iter().copied() {
         let copies = step.mine::<State>().listing.copies.of(thread);
         let copied_on: Vec<_> = copies.map(|its| its.worker).collect();
@@ -48,6 +49,21 @@ pub fn delete(step: &mut Step, all: &[(ThreadId, DeviceId)]) -> Result<BTreeSet<
         owe_it.extend(its);
     }
     Ok(owe_it)
+}
+
+pub fn forget_start(
+    step: &mut Step,
+    thread: ThreadId,
+    on: Option<DeviceId>,
+) -> Result<BTreeSet<DeviceId>> {
+    match on {
+        Some(on) => delete(step, &[(thread, on)]),
+        None => {
+            starts::are_deleted(step, [(thread, None)])?;
+            forget(step, thread)?;
+            Ok(BTreeSet::new())
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -209,6 +209,7 @@ async fn start(link: &Link, project: ProjectId, title: &str, words: &str) -> Res
         title: Some(title.into()),
         notes: Notes::new(),
         message: None,
+        may_wait: false,
     };
     link.ask(start).await?;
     Ok(())

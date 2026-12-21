@@ -233,3 +233,35 @@ fn a_thread_that_couldnt_be_asked_for_is_asked_for_again_while_its_open() {
     app.beside.tries_again(gateway.old);
     assert_eq!(app.asks(), [gateway.old]);
 }
+
+#[test]
+fn a_thread_the_gateway_keeps_until_it_can_start_isnt_asked_for_and_leaves_with_it() {
+    let gateway = Gateway::new();
+    let mut before = gateway.list.clone();
+    let thread = ThreadId::made_at(900);
+    let mut listed = gateway.all.threads[&gateway.new].clone();
+    listed.summary.seq = 0;
+    let start = serde_json::json!({
+        "start": {
+            "id": thread, "on": {"on": "anywhere"}, "project": listed.project,
+            "profile": listed.summary.profile, "choice": listed.summary.choice, "content": [],
+        },
+        "at_ms": 1,
+    });
+    let starting = serde_json::from_value(start).unwrap();
+    before.starting.insert(thread, starting);
+    let mut app = App::new(before.clone());
+    assert_eq!(app.opens([thread]), NONE);
+    assert!(!app.beside.not_known(&app.index).contains(&thread));
+    assert!(matches!(
+        app.beside.brought(&app.index, thread),
+        Brought::Here
+    ));
+
+    app.index.threads.insert(thread, listed);
+    app.connects(&gateway.list);
+    assert!(
+        !app.index.threads.contains_key(&thread),
+        "it was removed while this app was offline"
+    );
+}

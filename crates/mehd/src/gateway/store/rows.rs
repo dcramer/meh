@@ -86,7 +86,7 @@ const GOES_WHEN_NOTHING_HAS_IT: [(&str, &str); 7] = [
 
 const MADE_ANEW: [KeptKind; 2] = [KeptKind::Ran, KeptKind::ReceiptKey];
 
-const STILL_NAMED: [(What, &str, &str); 20] = [
+const STILL_NAMED: [(What, &str, &str); 22] = [
     (Device, "audit", "the log says who did what"),
     (Device, "gone", "its ID never comes back"),
     (Device, "kept: connector_key", "where a key came from"),
@@ -99,10 +99,12 @@ const STILL_NAMED: [(What, &str, &str); 20] = [
     (Device, "used_from", "what was used stays counted"),
     (Project, "exporting", "a turn it still has to send"),
     (Project, "gone", "its ID never comes back"),
+    (Project, "kept: starting", "it says why it can't start"),
     (Project, "threads", "its threads stay"),
     (Project, "used", "what was used stays counted"),
     (Profile, "exporting", "a turn it still has to send"),
     (Profile, "gone", "its ID never comes back"),
+    (Profile, "kept: starting", "it says why it can't start"),
     (Profile, "threads", "its threads stay"),
     (Profile, "used", "what was used stays counted"),
     (

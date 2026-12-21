@@ -19,7 +19,7 @@ const KNOWN_FOR_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Placed {
-    on: DeviceId,
+    on: Option<DeviceId>,
     at_ms: u64,
     #[serde(default)]
     is_deleted: bool,
@@ -54,13 +54,13 @@ impl Starts {
             Some(Placed {
                 is_deleted: true, ..
             }) => Err(Failure::new(FailureKind::Gone, "this thread was deleted").into()),
-            its => Ok(its.map(|its| its.on)),
+            its => Ok(its.and_then(|its| its.on)),
         }
     }
 
     pub fn not_deleted(&self) -> impl Iterator<Item = (ThreadId, (DeviceId, Option<ThreadId>))> {
         let its = self.placed.iter().filter(|(_, its)| !its.is_deleted);
-        its.map(|(thread, its)| (*thread, (its.on, its.parent)))
+        its.filter_map(|(thread, its)| Some((*thread, (its.on?, its.parent))))
     }
 
     pub fn deleted(&self) -> impl Iterator<Item = ThreadId> {
@@ -128,7 +128,7 @@ pub fn goes_to(
     drop_old_ones(step)?;
     let (at_ms, is_deleted) = (step.now_ms(), false);
     let its = Placed {
-        on,
+        on: Some(on),
         at_ms,
         is_deleted,
         parent,
@@ -140,10 +140,13 @@ pub fn didnt_start(step: &mut Step, thread: ThreadId) -> Result<()> {
     drop_those(step, |id, its| *id == thread && !its.is_deleted)
 }
 
-pub fn are_deleted(step: &mut Step, all: &[(ThreadId, DeviceId)]) -> Result<()> {
+pub fn are_deleted(
+    step: &mut Step,
+    all: impl IntoIterator<Item = (ThreadId, Option<DeviceId>)>,
+) -> Result<()> {
     drop_old_ones(step)?;
     let (at_ms, is_deleted) = (step.now_ms(), true);
-    for (thread, on) in all.iter().copied() {
+    for (thread, on) in all {
         let its = Placed {
             on,
             at_ms,
@@ -156,15 +159,18 @@ pub fn are_deleted(step: &mut Step, all: &[(ThreadId, DeviceId)]) -> Result<()> 
 }
 
 pub fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
-    drop_those(step, |_, its| its.on == device && !its.is_deleted)
+    drop_those(step, |_, its| its.on == Some(device) && !its.is_deleted)
 }
 
 pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<()> {
     let placed = &step.mine::<State>().starts.placed;
     let its: Vec<_> = placed
         .iter()
-        .filter(|(_, its)| its.on == old)
-        .map(|(thread, its)| (*thread, Placed { on: new, ..*its }))
+        .filter(|(_, its)| its.on == Some(old))
+        .map(|(thread, its)| {
+            let on = Some(new);
+            (*thread, Placed { on, ..*its })
+        })
         .collect();
     for (thread, its) in its {
         put(step, thread, its)?;

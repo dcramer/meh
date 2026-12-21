@@ -7,7 +7,7 @@ use crate::{
     lifted::{File, lift},
     migrate::Failure,
 };
-use meh_link::api::{HeldAnswer, HeldMessage, Listed};
+use meh_link::api::{HeldAnswer, HeldMessage, Listed, Starting};
 use meh_proto::{
     content::{Block, INLINE_LIMIT},
     id::{BlobId, DeviceId, MessageId, ThreadId},
@@ -50,6 +50,18 @@ pub const WHY_NOT_SENT: &str = "UPDATE held_messages
          ELSE json_object('refused', message ->> '$.not_sent')
      END))
      WHERE iif(json_valid(message), json_type(message, '$.not_sent'), NULL) = 'text';";
+
+pub const HELD_FOR_STARTS_TOO: &str = "CREATE TABLE held_for_any (
+         id TEXT PRIMARY KEY,
+         thread TEXT NOT NULL,
+         at_ms INTEGER NOT NULL,
+         message TEXT NOT NULL
+     ) STRICT, WITHOUT ROWID;
+     INSERT INTO held_for_any (id, thread, at_ms, message)
+         SELECT id, thread, at_ms, message FROM held_messages;
+     DROP TABLE held_messages;
+     ALTER TABLE held_for_any RENAME TO held_messages;
+     CREATE INDEX held_messages_by_thread ON held_messages (thread, at_ms, id);";
 
 const HELD_FILES: &str = "CREATE TABLE held_files (
          id TEXT PRIMARY KEY,
@@ -156,6 +168,10 @@ pub fn held_answers(db: &Connection) -> Stored<BTreeMap<ThreadId, Vec<HeldAnswer
     kept(db, KeptKind::HeldAnswer)
 }
 
+pub fn kept_starting(db: &Connection) -> Stored<BTreeMap<ThreadId, Starting>> {
+    kept(db, KeptKind::Starting)
+}
+
 pub fn put_trail(tx: &Tx, thread: ThreadId, trail: &Trail) -> Stored<()> {
     let put = "INSERT INTO trails (thread, trail) VALUES (?1, ?2)
                ON CONFLICT (thread) DO UPDATE SET trail = excluded.trail";
@@ -178,7 +194,9 @@ pub fn put(tx: &Tx, thread: ThreadId, listed: &Listed) -> Stored<()> {
 }
 
 pub fn forget(tx: &Tx, thread: ThreadId) -> Stored<()> {
-    tx.execute("DELETE FROM threads WHERE id = ?1", [thread.to_string()])?;
+    let thread = thread.to_string();
+    tx.execute("DELETE FROM threads WHERE id = ?1", [&thread])?;
+    tx.execute("DELETE FROM held_messages WHERE thread = ?1", [&thread])?;
     Ok(())
 }
 

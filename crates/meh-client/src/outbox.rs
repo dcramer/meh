@@ -27,11 +27,9 @@ mod tests;
 pub use errand::{Errand, Outcome};
 
 const MAY_STILL_START_FOR_MS: u64 = 60 * 60 * 1000;
-const STARTS_ARE_KNOWN_FOR_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 const SENT_AT_ONCE_MS: u64 = 10 * 1000;
 const SHOWN_ONCE_ARRIVED_MS: u64 = 10 * 1000;
 const ELSEWHERE_FOR_MS: u64 = 7 * 24 * 60 * 60 * 1000;
-const SAYS_WHAT_IT_HAS_WITHIN_MS: u64 = 30 * 1000;
 const TRIES_AFTER_MS: [u64; 5] = [2_000, 5_000, 15_000, 30_000, 60_000];
 
 pub fn folder(home: &Path) -> PathBuf {
@@ -73,7 +71,6 @@ struct Now {
     is_told: bool,
     is_changed: bool,
     had_gone_before: bool,
-    cant_since_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -83,8 +80,6 @@ pub struct Unsent {
     at_ms: u64,
     pub to: To,
     pub content: Vec<Block>,
-    #[serde(default)]
-    shown_on: Option<DeviceId>,
     #[serde(default)]
     may_be_there: bool,
     #[serde(default)]
@@ -118,60 +113,6 @@ impl Unsent {
         }
     }
 
-    fn worker(&self, index: &Index) -> Option<DeviceId> {
-        match &self.to {
-            To::Thread { thread, .. } => index.threads.get(thread).map(|it| it.worker),
-            To::NewThread(start) => {
-                let real = index.threads.get(&start.id).filter(|its| !is_starting(its));
-                real.map(|its| its.worker).or_else(|| self.shows_on())
-            }
-        }
-    }
-
-    fn shows_on(&self) -> Option<DeviceId> {
-        match self.starts()?.on {
-            Where::Computer { id } => Some(id),
-            Where::Anywhere | Where::Tag { .. } => self.shown_on,
-        }
-    }
-
-    fn may_run_on(&self, index: &Index) -> Option<Vec<DeviceId>> {
-        let start = self.starts().filter(|start| !is_there(index, start.id))?;
-        place::may(index, start.project, &start.on).ok()
-    }
-
-    fn would_be_listed(&self, index: &Index) -> bool {
-        let may = self.may_run_on(index);
-        may.is_none_or(|may| may.iter().all(|id| index.device(*id).is_online()))
-    }
-
-    fn is_reachable(&self, index: &Index) -> bool {
-        if let Some(may) = self.may_run_on(index) {
-            return may.iter().any(|id| index.device(*id).is_there());
-        }
-        let worker = self.worker(index);
-        let worker = worker.filter(|id| index.workers.contains_key(id));
-        worker.is_none_or(|id| index.device(id).is_there())
-    }
-
-    fn can_be_taken(&self, index: &Index) -> bool {
-        match self.starts() {
-            Some(start) if !is_there(index, start.id) => {
-                place::pick(index, start.project, start.profile, None, &start.on).is_ok()
-            }
-            _ => self.is_reachable(index),
-        }
-    }
-
-    fn will_be_answered(&mut self, index: &Index, now_ms: u64) -> bool {
-        if self.can_be_taken(index) || !self.is_reachable(index) {
-            self.now.cant_since_ms = None;
-            return true;
-        }
-        let since = *self.now.cant_since_ms.get_or_insert(now_ms);
-        now_ms.saturating_sub(since) >= SAYS_WHAT_IT_HAS_WITHIN_MS
-    }
-
     fn is_held(&self) -> bool {
         !self.edits.is_empty()
     }
@@ -190,18 +131,16 @@ impl Unsent {
 
     fn belongs_in(&self, index: &Index) -> bool {
         match &self.to {
-            To::Thread { thread, .. } => index.threads.contains_key(thread),
+            To::Thread { thread, .. } => is_known(index, *thread),
             To::NewThread(start) => {
-                index.threads.contains_key(&start.id)
-                    || index.state.projects.contains_key(&start.project)
+                is_known(index, start.id) || index.state.projects.contains_key(&start.project)
             }
         }
     }
 
-    fn listed(&self) -> Option<Listed> {
-        let start = self.starts()?;
+    fn listed(&self, index: &Index) -> Option<Listed> {
         let goes = self.not_sent.is_none();
-        listed(start, &self.content, self.shows_on()?, self.at_ms, goes)
+        listed(index, self.starts()?, &self.content, None, self.at_ms, goes)
     }
 }
 
@@ -322,19 +261,13 @@ impl Outbox {
             after: seq,
             seen: seq,
         };
-        self.add(gateway, to, None, content, queued, now_ms)
+        self.add(gateway, to, content, queued, now_ms)
     }
 
-    pub fn start(
-        &mut self,
-        gateway: DeviceId,
-        mut start: StartThread,
-        worker: DeviceId,
-        now_ms: u64,
-    ) -> MessageId {
+    pub fn start(&mut self, gateway: DeviceId, mut start: StartThread, now_ms: u64) -> MessageId {
         let content = std::mem::take(&mut start.content);
         let to = To::NewThread(Box::new(start));
-        self.add(gateway, to, Some(worker), content, false, now_ms)
+        self.add(gateway, to, content, false, now_ms)
     }
 
     pub fn take_over(&mut self, before: Before) -> Result<(), String> {
@@ -344,7 +277,6 @@ impl Outbox {
             at_ms: before.at_ms,
             to: before.to,
             content: before.content,
-            shown_on: None,
             may_be_there: true,
             is_reworded: false,
             was_left_over: false,
@@ -374,7 +306,6 @@ impl Outbox {
         &mut self,
         gateway: DeviceId,
         to: To,
-        shown_on: Option<DeviceId>,
         content: Vec<Block>,
         queued: bool,
         now_ms: u64,
@@ -385,7 +316,6 @@ impl Outbox {
             at_ms: now_ms,
             to,
             content,
-            shown_on,
             may_be_there: false,
             is_reworded: false,
             was_left_over: false,
@@ -638,14 +568,9 @@ impl Outbox {
             }
             let is_its_turn = unsent.owed.is_some() || before.insert(unsent.thread());
             let age = now_ms.saturating_sub(unsent.at_ms);
-            let gateway_holds = index.holds_messages && unsent.starts().is_none();
-            let can_go = if unsent.owed.is_some() {
-                is_there(index, unsent.thread()) && (gateway_holds || unsent.is_reachable(index))
-            } else if gateway_holds {
-                unsent.belongs_in(index)
-            } else {
-                let will_be_answered = unsent.will_be_answered(index, now_ms);
-                unsent.belongs_in(index) && unsent.is_reachable(index) && will_be_answered
+            let can_go = match unsent.owed {
+                Some(_) => is_there(index, unsent.thread()),
+                None => unsent.belongs_in(index),
             };
             let is_free = !unsent.now.is_going && unsent.now.next_ms <= now_ms;
             let is_held_up = is_held_up(unsent.thread(), unsent.at_ms);
@@ -785,11 +710,9 @@ impl Outbox {
                     || (unsent.starts().is_none() && starting.contains(&unsent.thread()));
                 let is_old = now_ms.saturating_sub(unsent.at_ms) > ELSEWHERE_FOR_MS;
                 let age = now_ms.saturating_sub(unsent.at_ms);
-                let would_show = unsent.would_be_listed(index) && unsent.is_reachable(index);
                 let never_came = unsent.is_taken_away()
                     && !is_there(index, unsent.thread())
-                    && (would_show && age > MAY_STILL_START_FOR_MS
-                        || age > STARTS_ARE_KNOWN_FOR_MS);
+                    && age > MAY_STILL_START_FOR_MS;
                 if never_came && !unsent.now.is_going {
                     return true;
                 }
@@ -826,11 +749,17 @@ impl Outbox {
                 index.threads.remove(thread);
             }
         }
-        for unsent in self.all.iter().filter(|unsent| !unsent.is_taken_away()) {
-            let Some(listed) = unsent.listed().filter(|_| unsent.belongs_in(index)) else {
-                continue;
-            };
-            let thread = unsent.thread();
+        let kept = index.starting.iter().filter_map(|(thread, its)| {
+            let first = index.held_messages.get(thread)?.first()?;
+            let goes = first.why.is_none();
+            let listed = listed(index, &its.start, &first.content, its.on, its.at_ms, goes)?;
+            Some((*thread, listed))
+        });
+        let own = self.all.iter().filter(|unsent| !unsent.is_taken_away());
+        let own = own.filter(|unsent| unsent.belongs_in(index));
+        let own = own.filter_map(|unsent| Some((unsent.thread(), unsent.listed(index)?)));
+        let all: Vec<_> = kept.chain(own).collect();
+        for (thread, listed) in all {
             if let Entry::Vacant(free) = index.threads.entry(thread) {
                 free.insert(listed.clone());
                 self.shown.insert(thread, listed);
@@ -863,10 +792,18 @@ impl Outbox {
         let mut rows = Vec::new();
         let mut seen_ids = BTreeSet::new();
         if let Some(held) = index.held_messages.get(&thread) {
-            let worker = index.threads.get(&thread).map(|listed| listed.worker);
+            let starting = index.starting.get(&thread);
+            let worker = match starting {
+                Some(its) => its.on.or(named(&its.start.on)),
+                None => index.threads.get(&thread).map(|listed| listed.worker),
+            };
             let worker_name = worker
                 .and_then(|id| index.state.devices.get(&id))
                 .map(|device| device.name.as_str());
+            let some_device = match starting {
+                Some(_) => "a device",
+                None => "its device",
+            };
             let worker_online = worker.is_some_and(|id| index.device(id).is_online());
             for message in held {
                 seen_ids.insert(message.id);
@@ -884,7 +821,7 @@ impl Outbox {
                 } else if !worker_online {
                     Some(format!(
                         "Waiting for {}",
-                        worker_name.unwrap_or("its device")
+                        worker_name.unwrap_or(some_device)
                     ))
                 } else {
                     None
@@ -914,16 +851,7 @@ impl Outbox {
             .filter(|unsent| !unsent.is_taken_away() && !seen_ids.contains(&unsent.id));
         let its = all.filter(|unsent| unsent.thread() == thread);
         rows.extend(its.map(|unsent| {
-            let is_away =
-                |id: &DeviceId| index.workers.contains_key(id) && !index.device(*id).is_online();
-            let device = unsent.worker(index);
-            let device = device.filter(|id| is_away(id) || !unsent.can_be_taken(index));
-            let device = device.and_then(|id| index.state.devices.get(&id));
-            let gateway_holds = index.holds_messages && unsent.starts().is_none();
-            let who = match device {
-                Some(device) if is_online && !gateway_holds => Some(&*device.name),
-                _ => (!is_online || !unsent.now.is_new).then_some(gateway),
-            };
+            let who = (!is_online || !unsent.now.is_new).then_some(gateway);
             Row {
                 id: unsent.id,
                 at_ms: unsent.at_ms,
@@ -983,7 +911,26 @@ fn was_typed_as_new(start: &StartThread) -> bool {
 
 fn is_there(index: &Index, thread: ThreadId) -> bool {
     let listed = index.threads.get(&thread);
-    listed.is_some_and(|listed| !is_starting(listed))
+    listed.is_some_and(|listed| !is_starting(listed)) || index.starting.contains_key(&thread)
+}
+
+fn is_known(index: &Index, thread: ThreadId) -> bool {
+    index.threads.contains_key(&thread) || index.starting.contains_key(&thread)
+}
+
+fn named(on: &Where) -> Option<DeviceId> {
+    match on {
+        Where::Computer { id } => Some(*id),
+        Where::Anywhere | Where::Tag { .. } => None,
+    }
+}
+
+fn shows_on(index: &Index, start: &StartThread) -> Option<DeviceId> {
+    named(&start.on).or_else(|| {
+        let may = place::may(index, start.project, &start.on);
+        let first = may.ok().and_then(|may| may.first().copied());
+        first.or_else(|| index.workers.keys().next().copied())
+    })
 }
 
 pub fn is_starting(listed: &Listed) -> bool {
@@ -991,15 +938,17 @@ pub fn is_starting(listed: &Listed) -> bool {
 }
 
 fn listed(
+    index: &Index,
     start: &StartThread,
     content: &[Block],
-    worker: DeviceId,
-    now_ms: u64,
+    placed_on: Option<DeviceId>,
+    at_ms: u64,
     goes: bool,
 ) -> Option<Listed> {
+    let worker = placed_on.or_else(|| shows_on(index, start))?;
     let created = Event {
         seq: 1,
-        at_ms: now_ms,
+        at_ms,
         kind: EventKind::Created {
             title: gist::title(start.title.as_deref(), content),
             profile: start.profile,

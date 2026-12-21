@@ -31,7 +31,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    id::{DeviceId, EditId, MessageId, ProjectId, ThreadId},
+    id::{EditId, MessageId, ProjectId, ThreadId},
 };
 use serde::Serialize;
 use std::{collections::BTreeSet, io, path::Path, time::Duration};
@@ -784,10 +784,10 @@ impl Board {
         Some(id)
     }
 
-    pub fn start(&mut self, start: StartThread, worker: DeviceId) -> Option<MessageId> {
+    pub fn start(&mut self, start: StartThread) -> Option<MessageId> {
         let gateway = self.link.as_ref()?.paired().gateway;
         self.has_changed = true;
-        Some(self.outbox.start(gateway, start, worker, now_ms()))
+        Some(self.outbox.start(gateway, start, now_ms()))
     }
 
     pub fn waiting(&self) -> usize {
