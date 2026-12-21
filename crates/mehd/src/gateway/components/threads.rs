@@ -50,7 +50,7 @@ pub use owed::{has_no_such_thread, hears_it, runs, tells_each, wakes};
 pub use reading::read_trail;
 pub use reading::{PAGE, drop_old_trails, keeps_trail, list_events};
 pub use requests::routes;
-pub use starts::{OneAtATime, Starts, are_deleted, didnt_start, goes_to};
+pub use starts::{Starts, are_deleted, didnt_start, goes_to};
 pub use store::{
     DELETIONS_BY_WORKER, HELD_FOR_STARTS_TOO, HELD_MESSAGES, TRAILS, WHY_NOT_SENT,
     has_its_own_folder, held_answers, held_messages, keeps_held_files_apart, kept_starting,
@@ -62,10 +62,13 @@ pub use waiting_starts::{
     start_never_went, starting,
 };
 
-use crate::gateway::{Result, Step, View, base::Tx};
+use crate::{
+    gateway::{Result, Step, View, base::Tx},
+    one_at_a_time::OneAtATime,
+};
 use copies::Copies;
 use following::Followed;
-use meh_proto::id::DeviceId;
+use meh_proto::id::{DeviceId, MessageId};
 use std::collections::BTreeSet;
 use terminals::Terminals;
 use waited_for::Told;
@@ -74,7 +77,7 @@ use waited_for::Told;
 pub struct State {
     pub starts: Starts,
     are_being_listed: bool,
-    pub sending: OneAtATime,
+    pub sending: OneAtATime<MessageId>,
     pub listing: Listing,
     took_over: BTreeSet<DeviceId>,
     followed: Followed,

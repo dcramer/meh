@@ -48,6 +48,7 @@ use crate::{
     log_error, machine,
     mcp::{Hidden, Token},
     moving,
+    one_at_a_time::OneAtATime,
     panels::{self, preview},
     pc,
     processes::Environment,
@@ -98,7 +99,7 @@ use meh_link::{
 use meh_proto::{
     event::Archived,
     extension::{Notes, may_note},
-    id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{ConnectorId, DeviceId, ParcelId, ProfileId, ProjectId, ThreadId},
     profile::Harness,
 };
 use meh_thread::{HadSeen, TooLate};
@@ -166,6 +167,7 @@ struct Inner {
     here: Here,
     commands: commands::Commands,
     offered: Mutex<parcels::Offered>,
+    receiving: Mutex<OneAtATime<(ThreadId, ParcelId)>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -383,6 +385,7 @@ impl Desk {
             here,
             commands: commands::Commands::default(),
             offered: Mutex::default(),
+            receiving: Mutex::default(),
         };
         let desk = Self(Arc::new(inner));
         desk.knows_every_branch();

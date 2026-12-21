@@ -23,7 +23,7 @@ use meh_link::{
 use std::{collections::BTreeSet, time::Duration};
 use tokio::time::Instant;
 
-const LONGEST_FETCH: Duration = Duration::from_secs(60 * 60);
+const LONGEST_FETCH: Duration = Duration::from_secs(4 * 60 * 60);
 const WHILE_AN_APP_BRINGS_IT: Duration = Duration::from_secs(60);
 const SAYS_EVERY: Duration = Duration::from_secs(10);
 

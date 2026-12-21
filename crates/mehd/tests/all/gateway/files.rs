@@ -271,7 +271,11 @@ async fn received_files_go_with_the_worktree() {
     clean().await;
     assert!(its.exists(), "its thread isn't archived");
     assert!(cut_off.exists(), "it may still be coming");
+    fs::write(cut_off.join("app.bin"), "bui").unwrap();
     was_made_yesterday(&cut_off);
+    clean().await;
+    assert!(cut_off.exists(), "a big one takes long, and it still grows");
+    was_made_yesterday(&cut_off.join("app.bin"));
     clean().await;
     assert!(!cut_off.exists());
 

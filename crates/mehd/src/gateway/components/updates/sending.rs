@@ -25,8 +25,8 @@ use tokio::{io::AsyncReadExt, sync::oneshot, time::timeout};
 use tracing::{Instrument, Span, field::Empty};
 
 const SLOWEST_PART: Duration = Duration::from_secs(2 * 60);
-const LONGEST_HANDOUT: Duration = Duration::from_secs(60 * 60);
-const TOO_SLOW: &str = "it took more than an hour";
+const LONGEST_HANDOUT: Duration = Duration::from_secs(4 * 60 * 60);
+const TOO_SLOW: &str = "it took more than four hours";
 const LOOKS_EVERY: Duration = Duration::from_secs(30);
 
 struct Handing {

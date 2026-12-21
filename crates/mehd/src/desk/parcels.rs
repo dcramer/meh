@@ -257,6 +257,8 @@ impl Desk {
             let paths = own.files.iter().map(|file| file.path.as_path());
             return self.share((thread, can_see), &parcel.id.to_string(), paths);
         }
+        let its_turn = self.0.receiving.lock().unwrap().of((thread, parcel.id));
+        let _alone = its_turn.lock().await;
         let (files, mut names) = (self.home().files(), Names::default());
         let there = files.of_parcel(thread, parcel.id);
         let picked = parcel.files.iter().map(|file| names.pick(&file.name));

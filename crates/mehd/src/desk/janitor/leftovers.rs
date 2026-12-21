@@ -4,7 +4,7 @@ use crate::{
     worker::WorkerError,
 };
 use meh_thread::STAYS_ARCHIVED_MS;
-use std::{collections::HashSet, path::Path, time::Duration};
+use std::{collections::HashSet, fs::Metadata, path::Path, time::Duration};
 
 const MAY_BE_STARTING: Duration = Duration::from_secs(60 * 60);
 
@@ -35,11 +35,23 @@ impl Desk {
         let clean = move || {
             remove_unused(files.folder(), |one| match over.contains(one) {
                 true => Some(Duration::from_millis(STAYS_ARCHIVED_MS)),
-                false => (!used.contains(one)).then_some(MAY_BE_STARTING),
+                false => {
+                    let is_over = !used.contains(one) && !is_being_written(one);
+                    is_over.then_some(MAY_BE_STARTING)
+                }
             })
         };
         Ok(meh_telemetry::blocking(clean).await??)
     }
+}
+
+fn is_being_written(folder: &Path) -> bool {
+    let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let mut files = files.filter_map(|one| one.metadata().ok().filter(Metadata::is_file));
+    files.any(|file| {
+        let written = file.modified().ok().and_then(|at| at.elapsed().ok());
+        written.is_none_or(|age| age < MAY_BE_STARTING)
+    })
 }
 
 impl Desk {

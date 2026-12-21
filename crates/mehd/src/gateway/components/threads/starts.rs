@@ -10,13 +10,9 @@ use meh_link::{
     answer::{Failure, FailureKind},
     habitat::HabitatKind,
 };
-use meh_proto::id::{DeviceId, MessageId, ThreadId};
+use meh_proto::id::{DeviceId, ThreadId};
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, Weak},
-};
-use tokio::sync::Mutex;
+use std::collections::BTreeMap;
 
 const KNOWN_FOR_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 
@@ -36,21 +32,6 @@ struct Placed {
 pub struct Starts {
     placed: BTreeMap<ThreadId, Placed>,
     under_way: BTreeMap<ThreadId, usize>,
-}
-
-#[derive(Default)]
-pub struct OneAtATime(BTreeMap<MessageId, Weak<Mutex<()>>>);
-
-impl OneAtATime {
-    pub fn of(&mut self, message: MessageId) -> Arc<Mutex<()>> {
-        self.0.retain(|_, its| its.strong_count() > 0);
-        let known = self.0.get(&message).and_then(Weak::upgrade);
-        known.unwrap_or_else(|| {
-            let its = Arc::default();
-            self.0.insert(message, Arc::downgrade(&its));
-            its
-        })
-    }
 }
 
 impl Starts {

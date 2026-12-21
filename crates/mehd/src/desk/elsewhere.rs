@@ -94,9 +94,10 @@ impl Desk {
         request: R,
     ) -> Result<R::Reply, Failure> {
         let what = request.into();
-        let gives_up = Instant::now() + BACK_WITHIN;
+        let mut gives_up = Instant::now() + BACK_WITHIN;
         let mut may_have_it = false;
         loop {
+            let asked = Instant::now();
             match self.try_to_ask(what.clone()).await {
                 Ok(Err(slow)) if slow.kind == FailureKind::TimedOut => {
                     return Err(may_have_arrived());
@@ -104,7 +105,10 @@ impl Desk {
                 Ok(Err(lost)) if may_have_it && lost.kind == FailureKind::Unreachable => {}
                 Ok(Err(why)) if may_have_it => return Err(but_may_have_arrived(&why)),
                 Ok(answer) => return read::<R>(answer?),
-                Err(Unanswered::MayHaveArrived) => may_have_it = true,
+                Err(Unanswered::MayHaveArrived) => {
+                    may_have_it = true;
+                    gives_up += asked.elapsed();
+                }
                 Err(Unanswered::NotAsked) => {}
             }
             if Instant::now() >= gives_up {

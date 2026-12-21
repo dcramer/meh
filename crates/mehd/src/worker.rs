@@ -17,7 +17,9 @@ use crate::{
         self, Folder, Habitat, Host, LivesIn, NewSandbox, NewTree, Repo, Repos, Worktree,
         sandbox::Sandbox,
     },
-    log_error, now_ms, repository,
+    log_error, now_ms,
+    one_at_a_time::OneAtATime,
+    repository,
     runner::{Attached, RunId, Runtime, ScriptKind},
     store::{
         Local, Reader, Reads, SavedToolCall, Store, StoreError,
@@ -357,7 +359,7 @@ struct Shared {
     signed_out: Mutex<HashSet<ProfileId>>,
     quotas: Mutex<BTreeMap<ProfileId, Vec<Reading>>>,
     sign_ins: Mutex<HashMap<ProfileId, u64>>,
-    starting: Mutex<HashMap<ThreadId, Weak<tokio::sync::Mutex<()>>>>,
+    starting: Mutex<OneAtATime<ThreadId>>,
     knows_accounts: AtomicBool,
     without_account: Mutex<HashSet<ThreadId>>,
     steps_done: AtomicU64,
@@ -507,14 +509,7 @@ impl Shared {
     }
 
     fn starts(&self, thread: ThreadId) -> Arc<tokio::sync::Mutex<()>> {
-        let mut starting = self.starting.lock().unwrap();
-        starting.retain(|_, start| start.strong_count() > 0);
-        let known = starting.get(&thread).and_then(Weak::upgrade);
-        known.unwrap_or_else(|| {
-            let start = Arc::default();
-            starting.insert(thread, Arc::downgrade(&start));
-            start
-        })
+        self.starting.lock().unwrap().of(thread)
     }
 }
 
