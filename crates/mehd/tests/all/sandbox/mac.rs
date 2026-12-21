@@ -1,6 +1,7 @@
 use super::{Sandboxed, all_end, may_make_one, who_works_in};
 use meh_proto::id::ThreadId;
 use mehd::{
+    habitat::sandbox::away_from_the_keychain,
     internet::Internet,
     runner::{everywhere::ItsRoom, starting::Starts},
 };
@@ -33,6 +34,7 @@ const WITH_A_MACRO: &str = "import Observation
 @Observable class Its { var word = \"went well\" }
 print(Its().word)
 ";
+const NOT_THERE: &str = "meh.made.up";
 const BLOCKS: std::ops::Range<u16> = 30_000..49_152;
 
 #[tokio::test(flavor = "multi_thread")]
@@ -177,4 +179,22 @@ async fn the_macs_own_services_are_refused() {
     let gives = "echo out > /dev/stdout; cat <(echo a substitution)";
     let said = its.says(&format!("bash -c '{gives}' | cat")).await;
     assert_eq!(said, "out\na substitution\n");
+}
+
+fn away_from_it(command: &[&str]) -> [String; 2] {
+    let command = command.iter().map(|word| (*word).to_owned()).collect();
+    let command = away_from_the_keychain(command);
+    let said = Command::new(&command[0]).args(&command[1..]).output();
+    let said = said.unwrap();
+    [said.stdout, said.stderr].map(|it| String::from_utf8(it).unwrap())
+}
+
+#[test]
+fn what_runs_away_from_the_keychain_doesnt_get_it_and_cant_make_macos_ask_for_it() {
+    let [_, why] = away_from_it(&["security", "find-generic-password", "-s", NOT_THERE]);
+    assert!(why.contains("CreateFromAttributes"), "only missing: {why}");
+    let [answer, _] = away_from_it(&["security", "authorize", NOT_THERE]);
+    assert_eq!(answer, "", "macOS would ask");
+    let [answer, _] = away_from_it(&["git", "--version"]);
+    assert!(answer.starts_with("git version"), "{answer}");
 }

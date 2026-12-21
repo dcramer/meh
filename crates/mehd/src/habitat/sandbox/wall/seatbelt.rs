@@ -36,7 +36,7 @@ const HAS_NO_DOOR: &str = "a sandbox has no door yet";
 pub const GUARDS: &str = "guard";
 const WITHOUT_THE_KEYCHAIN: &str = "(version 1)(allow default)(deny mach-lookup \
 (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd.xpc\") \
-(global-name \"com.apple.security.agent\"))";
+(global-name \"com.apple.security.agent\") (global-name \"com.apple.authd\"))";
 
 pub fn away_from_the_keychain(command: Vec<String>) -> Vec<String> {
     let behind = [guard::PUTS_IT_BEHIND, "-p", WITHOUT_THE_KEYCHAIN];
