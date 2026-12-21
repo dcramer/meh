@@ -11,7 +11,8 @@ use axum::{
     routing::post,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use meh_link::api::{Report, What, WorkerInfo};
+use futures_core::Stream;
+use meh_link::api::{Report, What, WorkerInfo, projects::RemoveProject};
 use meh_proto::{
     event::{Awaited, Checks, PrState, PrStatus, PullRequest, Wait},
     id::{ProfileId, ProjectId, ThreadId, WaitId},
@@ -21,7 +22,9 @@ use meh_proto::{
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
+    pin::Pin,
     sync::{Arc, Mutex},
+    task::{Context, Poll},
 };
 use tokio::{net::TcpListener, sync::Semaphore};
 
@@ -772,6 +775,60 @@ async fn a_device_hears_of_a_renamed_repository_also_when_a_move_was_called_off(
         let hears = desk.worker.is_asked(|what| is_told_of(what, "it was so"));
         hears.await;
     }
+}
+
+fn loses_its_project(bench: &Bench) {
+    let projects = bench.gateway.index().state.projects.clone();
+    for project in projects.into_keys() {
+        bench.gateway.set(RemoveProject { project }).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_opened_for_a_project_that_goes_while_its_name_is_asked_for() {
+    let desk = Desk::for_a_project_at("acme/before").await;
+    desk.github.holds_back("r0: repository");
+    let meanwhile = async {
+        desk.github.is_asked("r0: repository").await;
+        loses_its_project(&desk.bench);
+        desk.github.may_answer.add_permits(10);
+    };
+    let (opened, ()) = tokio::join!(desk.opens(), meanwhile);
+    let why = opened.unwrap_err().to_string();
+    assert!(why.contains("isn't one of this device's projects"), "{why}");
+    assert_eq!(desk.github.times("createPullRequest"), 0);
+}
+
+struct Slow(Option<Box<dyn FnOnce() -> String + Send>>);
+
+impl Stream for Slow {
+    type Item = std::io::Result<String>;
+
+    fn poll_next(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        Poll::Ready(self.0.take().map(|says| Ok(says())))
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_pushed_for_a_project_that_goes_while_the_push_comes_in() {
+    let desk = Arc::new(Desk::for_a_project_at("acme/api").await);
+    let its = desk.clone();
+    let comes_in = move || {
+        loses_its_project(&its.bench);
+        "0000".to_owned()
+    };
+    let errand = Errand {
+        method: Method::POST,
+        repository: "acme/api".into(),
+        rest: "git-receive-pack".into(),
+        query: None,
+        headers: HeaderMap::new(),
+        body: Body::from_stream(Slow(Some(Box::new(comes_in)))),
+    };
+    let answer = carry(&desk.bench.gateway, desk.worker.id, errand).await;
+    let said = to_bytes(answer.unwrap().into_body(), 1024).await.unwrap();
+    assert_eq!(said, "no project here has that repository\n");
+    assert_eq!(desk.github.times("git "), 0);
 }
 
 #[tokio::test]

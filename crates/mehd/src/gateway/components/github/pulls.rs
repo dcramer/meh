@@ -113,14 +113,11 @@ pub async fn for_device(
 }
 
 async fn reaches(gateway: &Gateway, worker: DeviceId, names: &[&str], named: &str) -> Result<()> {
-    let (github, its) = gateway.with(|core| {
-        let view = core.view();
-        let its = repositories_for(&view.index().state, worker);
-        (view.github().clone(), its)
-    });
-    let is_its_own = || is_among(&its, names, |name| github.now_called(name));
+    let github = gateway.with(|core| core.view().github().clone());
+    let its = || gateway.with(|core| repositories_for(&core.view().index().state, worker));
+    let is_its_own = || is_among(&its(), names, |name| github.now_called(name));
     if !is_its_own() {
-        let learned = github.learn_names(&its).await;
+        let learned = github.learn_names(&its()).await;
         learned.inspect_err(|_| gateway.with(|core| follow(&mut core.view())))?;
     }
     match is_its_own() {

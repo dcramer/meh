@@ -26,6 +26,7 @@ use std::{
     task::{Context, Poll},
 };
 
+const NOT_ITS_OWN: &str = "no project here has that repository";
 const MOST_ASKED: usize = 256 * 1024;
 
 #[derive(Debug, PartialEq)]
@@ -115,23 +116,28 @@ pub async fn carry(gateway: &Gateway, worker: DeviceId, mut errand: Errand) -> R
     if !errand.is_known() {
         return no(UNKNOWN);
     }
-    let its = gateway.with(|core| {
-        let view = core.view();
-        works_on(view.index(), worker, &errand.repository).then(|| view.github().clone())
-    });
-    let Some(github) = its else {
-        return no("no project here has that repository");
+    let its = |errand: &Errand| {
+        gateway.with(|core| {
+            let view = core.view();
+            works_on(view.index(), worker, &errand.repository).then(|| view.github().clone())
+        })
+    };
+    let Some(github) = its(&errand) else {
+        return no(NOT_ITS_OWN);
     };
     if errand.rest == "git-receive-pack" {
         let is_readable = !errand.headers.contains_key(header::CONTENT_ENCODING);
         let read = match is_readable {
-            true => changes(errand.body).await,
+            true => changes(std::mem::take(&mut errand.body)).await,
             false => None,
         };
         let Some((names, body)) = read else {
             return no("meh can't tell what that would change");
         };
         let caller = may_act(gateway, worker)?;
+        if its(&errand).is_none() {
+            return no(NOT_ITS_OWN);
+        }
         if !gateway.with(|core| may_push(core.view().index(), worker, &names)) {
             return no("meh only pushes a thread's own branch");
         }
