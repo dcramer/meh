@@ -8,10 +8,16 @@ answer from your phone when it asks. Each thread gets its own git worktree, on a
 
 ## Install
 
-There's no release yet, so for now you build it, on macOS, Ubuntu or Debian. On Windows, do this in WSL.
+Get the app for macOS, Windows or Linux from [meh.tools](https://meh.tools). It
+[takes you through the rest](https://meh.tools/docs/setup/), and keeps itself up to date. It's a beta.
 
-First install [rustup](https://rustup.rs) and [Node 24](https://nodejs.org), and on a Mac also Xcode and
-[Homebrew](https://brew.sh). Then:
+**Treat meh like SSH.** Agents run as your user and don't ask before they do something.
+[Read what that opens up](https://meh.tools/docs/#what-you-open-up) before you add a device.
+
+### Build it yourself
+
+This works on macOS, Ubuntu and Debian. On Windows, do it in WSL. First install [rustup](https://rustup.rs) and
+[Node 24](https://nodejs.org), and on a Mac also Xcode and [Homebrew](https://brew.sh). Then:
 
 ```sh
 git clone https://github.com/dcramer/meh.git
@@ -20,11 +26,7 @@ cd meh
 ./dev install    # builds meh and installs it
 ```
 
-Open meh, and it [takes you through the rest](https://meh.tools/docs/setup/). To update, quit the app, then run `git pull` and
-`./dev install`.
-
-**Treat meh like SSH.** Agents run as your user and don't ask before they do something.
-[Read what that opens up](https://meh.tools/docs/#what-you-open-up) before you add a device.
+To update, quit the app, then run `git pull` and `./dev install`.
 
 ## Contributing
 

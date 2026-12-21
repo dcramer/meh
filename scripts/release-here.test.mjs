@@ -87,6 +87,13 @@ test('apps are only built around the mehds that a Mac signed at the same commit'
 test('only a pushed tag with everything people download becomes a draft', async () => {
   await refuses(['draft', built, key], /a release is the commit with the tag v0\.1\.0/);
   git('tag', 'v0.1.0');
+  await refuses(['draft', built, key], /release-notes\/0\.1\.0\.md has to say what's new/);
+  git('tag', '-d', 'v0.1.0');
+  await mkdir(join(repo, 'release-notes'));
+  await writeFile(join(repo, 'release-notes/0.1.0.md'), 'The first one.\n');
+  git('add', '-A');
+  git('commit', '-qm', 'notes');
+  git('tag', 'v0.1.0');
   await refuses(['draft', built, key], /but this is 0\.1\.0 /);
   await writeFile(join(built, 'build'), `0.1.0 ${git('rev-parse', 'HEAD')}\n`);
   await refuses(['draft', built, key], /git push origin v0\.1\.0/);
@@ -101,6 +108,7 @@ test('only a pushed tag with everything people download becomes a draft', async 
   const [, files] = calls.match(/gh release create v0\.1\.0 --verify-tag --draft (.*)/);
   for (const name of [...DOWNLOADS, 'release.txt', 'release.txt.sig', 'install']) assert.ok(files.includes(`/${name}`), name);
   assert.doesNotMatch(files, /\/build( |$)/);
+  assert.match(files, /--notes-file release-notes\/0\.1\.0\.md /);
   assert.match(calls, /the key is gone/);
   await program('gh', 'exit 0');
   await refuses(['draft', built, key], /already has a release or a draft of 0\.1\.0/);

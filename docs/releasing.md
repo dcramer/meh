@@ -11,13 +11,15 @@ key.
 1. `./dev test --clean` runs a release's checks on the last commit, in a fresh clone. `./dev audit` looks for known
    security problems.
 2. If `version` in `Cargo.toml` isn't the one you want, change it and commit it with `Cargo.lock`.
-3. `git tag v0.2.0 && git push origin main v0.2.0`. This starts nothing.
-4. Make the draft, in one of the two ways below.
-5. Install the draft's files on a Mac, on Windows and on Linux.
-6. Publish the draft on GitHub. Never mark it as a pre-release: the links on meh.tools and the updates would skip it.
-7. Go back to `main` and put the next version in `Cargo.toml` and `Cargo.lock`, or a clone without the new tag makes builds that
+3. Write `release-notes/<version>.md` and commit it. It's the release's page on GitHub, and what **Changelog** in the app opens:
+   what people can do now, what changed for them and what doesn't work yet, at a high level. No list of commits.
+4. `git tag v0.2.0 && git push origin main v0.2.0`. This starts nothing.
+5. Make the draft, in one of the two ways below.
+6. Install the draft's files on a Mac, on Windows and on Linux.
+7. Publish the draft on GitHub. Never mark it as a pre-release: the links on meh.tools and the updates would skip it.
+8. Go back to `main` and put the next version in `Cargo.toml` and `Cargo.lock`, or a clone without the new tag makes builds that
    count as older than the release.
-8. [Sign the notice](#changing-something-without-a-release), commit it all and push. Gateways and apps then update.
+9. [Sign the notice](#changing-something-without-a-release), commit it all and push. Gateways and apps then update.
 
 ### On your own computers
 

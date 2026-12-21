@@ -50,6 +50,8 @@ MEH_VERSION=$version
 export MEH_VERSION
 build="$version $(git rev-parse HEAD)"
 is_release() { case "$version" in *-dev.*) return 1 ;; esac; }
+notes=release-notes/$version.md
+! is_release || [ -s "$notes" ] || fail "$notes has to say what's new for the people who use meh. Commit it, and tag that commit"
 
 . scripts/built-in.sh
 scripts/release.sh --check "$MEH_RELEASE_KEYS"
@@ -106,6 +108,6 @@ case "$step" in
     unlock "$3"
     scripts/release.sh "$work/key.pem" "$work" "$to"/mehd-* "$to"/meh-*
     rm "$work/key.pem"
-    gh release create "v$version" --verify-tag --draft --title "meh $version" --generate-notes "$work/install" "$work/$version"/*
+    gh release create "v$version" --verify-tag --draft --title "meh $version" --notes-file "$notes" "$work/install" "$work/$version"/*
     ;;
 esac

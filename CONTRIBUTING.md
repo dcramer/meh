@@ -2,7 +2,7 @@
 
 We don't take pull requests yet. Found a bug, or missing something? [Open an issue](https://github.com/dcramer/meh/issues).
 
-To run and change meh yourself, install what the [README](README.md#install) lists, clone it and run `./dev setup`.
+To run and change meh yourself, install what the [README](README.md#build-it-yourself) lists, clone it and run `./dev setup`.
 `./dev setup --check` only says what's missing.
 
 ## Run and test
