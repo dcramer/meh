@@ -549,9 +549,9 @@ impl Phone {
     }
 }
 
-struct ToSwift(Ear);
+struct ToApp(Ear);
 
-impl View for ToSwift {
+impl View for ToApp {
     fn run(&self, script: &str) {
         (self.0)(json!({"heard": "page", "js": script}).to_string());
     }
@@ -561,7 +561,7 @@ fn room_above(is_joined: bool) -> f32 {
     if is_joined { 0. } else { 8. }
 }
 
-fn page(ear: Ear, copies: Copies) -> (Conversation<ToSwift>, UnboundedReceiver<Came>) {
+fn page(ear: Ear, copies: Copies) -> (Conversation<ToApp>, UnboundedReceiver<Came>) {
     let own = Own {
         host: Host {
             platform: Platform::Mobile,
@@ -574,7 +574,7 @@ fn page(ear: Ear, copies: Copies) -> (Conversation<ToSwift>, UnboundedReceiver<C
         before_a_shown_page: meh_pages::BEFORE_A_SHOWN_PAGE,
         traces: false,
     };
-    let (mut page, came) = Conversation::new(ToSwift(ear), own, copies);
+    let (mut page, came) = Conversation::new(ToApp(ear), own, copies);
     page.set_inset(room_above(false), false);
     (page, came)
 }
@@ -631,7 +631,7 @@ struct Actor {
     cached_view: Option<Value>,
     last_cached: Option<String>,
     news: Option<Following<Told>>,
-    page: Conversation<ToSwift>,
+    page: Conversation<ToApp>,
     waiting: Option<(ThreadId, &'static str)>,
     copies: Copies,
     done: UnboundedSender<Done>,

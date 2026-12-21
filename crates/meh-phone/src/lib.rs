@@ -64,7 +64,7 @@ fn text(pointer: *const c_char) -> Option<String> {
 #[unsafe(no_mangle)]
 #[expect(
     clippy::missing_safety_doc,
-    reason = "only the iPhone app calls it, with a folder, a function and what that function gets back"
+    reason = "the mobile apps call it, with a folder, a function and what that function gets back"
 )]
 pub unsafe extern "C" fn meh_phone_start(
     home: *const c_char,
@@ -105,7 +105,7 @@ pub unsafe extern "C" fn meh_phone_start(
 #[unsafe(no_mangle)]
 #[expect(
     clippy::missing_safety_doc,
-    reason = "only the iPhone app calls it, with what meh_phone_start gave it"
+    reason = "the mobile apps call it, with what meh_phone_start gave it"
 )]
 pub unsafe extern "C" fn meh_phone_ask(phone: *const Phone, asked: *const c_char) {
     let (Some(phone), Some(asked)) = (unsafe { phone.as_ref() }, text(asked)) else {
@@ -117,7 +117,7 @@ pub unsafe extern "C" fn meh_phone_ask(phone: *const Phone, asked: *const c_char
 #[unsafe(no_mangle)]
 #[expect(
     clippy::missing_safety_doc,
-    reason = "only the iPhone app calls it, with what meh_phone_start gave it"
+    reason = "the mobile apps call it, with what meh_phone_start gave it"
 )]
 pub unsafe extern "C" fn meh_phone_raise_fence(phone: *const Phone) -> u16 {
     unsafe { phone.as_ref() }.map_or(0, Phone::raise_fence)
@@ -126,7 +126,7 @@ pub unsafe extern "C" fn meh_phone_raise_fence(phone: *const Phone) -> u16 {
 #[unsafe(no_mangle)]
 #[expect(
     clippy::missing_safety_doc,
-    reason = "only the iPhone app calls it, with what meh_phone_start gave it"
+    reason = "the mobile apps call it, with what meh_phone_start gave it"
 )]
 pub unsafe extern "C" fn meh_phone_speech(phone: *const Phone, asked: *const c_char) {
     let (Some(phone), Some(asked)) = (unsafe { phone.as_ref() }, text(asked)) else {
@@ -138,7 +138,7 @@ pub unsafe extern "C" fn meh_phone_speech(phone: *const Phone, asked: *const c_c
 #[unsafe(no_mangle)]
 #[expect(
     clippy::missing_safety_doc,
-    reason = "only the iPhone app calls it, with as many samples as it says"
+    reason = "the mobile apps call it, with as many samples as it says"
 )]
 pub unsafe extern "C" fn meh_phone_hear(
     phone: *const Phone,
@@ -156,7 +156,7 @@ pub unsafe extern "C" fn meh_phone_hear(
 #[unsafe(no_mangle)]
 #[expect(
     clippy::missing_safety_doc,
-    reason = "only the iPhone app calls it, with a function and what that function gets back"
+    reason = "the mobile apps call it, with a function and what that function gets back"
 )]
 pub unsafe extern "C" fn meh_phone_write(asked: *const c_char, hear: Hear, context: *mut c_void) {
     let caller = Caller {
@@ -237,7 +237,7 @@ fn list_markers_json(text: &str) -> Option<String> {
 #[unsafe(no_mangle)]
 #[expect(
     clippy::missing_safety_doc,
-    reason = "only the iPhone app calls it, with a function and what that function gets back"
+    reason = "the mobile apps call it, with a function and what that function gets back"
 )]
 pub unsafe extern "C" fn meh_phone_newline(asked: *const c_char, hear: Hear, context: *mut c_void) {
     let caller = Caller {
@@ -252,7 +252,7 @@ pub unsafe extern "C" fn meh_phone_newline(asked: *const c_char, hear: Hear, con
 #[unsafe(no_mangle)]
 #[expect(
     clippy::missing_safety_doc,
-    reason = "only the iPhone app calls it, with a function and what that function gets back"
+    reason = "the mobile apps call it, with a function and what that function gets back"
 )]
 pub unsafe extern "C" fn meh_phone_list_markers(
     asked: *const c_char,

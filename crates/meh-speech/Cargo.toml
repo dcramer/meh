@@ -1,6 +1,6 @@
 [package]
 name = "meh-speech"
-description = "Turns what you say into text: in a program of its own beside the desktop app, and inside the iPhone app"
+description = "Turns what you say into text: in a program of its own beside the desktop app, and inside the mobile apps"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -27,8 +27,8 @@ serde_json = { workspace = true, optional = true }
 [target.'cfg(all(target_vendor = "apple", not(target_abi = "sim")))'.dependencies]
 transcribe-cpp = { version = "0.6", default-features = false, features = ["metal"] }
 
-[target.'cfg(target_abi = "sim")'.dependencies]
+[target.'cfg(any(target_abi = "sim", target_os = "android"))'.dependencies]
 transcribe-cpp = { version = "0.6", default-features = false }
 
-[target.'cfg(not(target_vendor = "apple"))'.dependencies]
+[target.'cfg(not(any(target_vendor = "apple", target_os = "android")))'.dependencies]
 transcribe-cpp = { version = "0.6", default-features = false, features = ["dynamic-backends"] }
