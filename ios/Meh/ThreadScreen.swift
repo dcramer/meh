@@ -31,9 +31,7 @@ struct ThreadScreen: View {
                     cover
                 }
                 VStack(spacing: 0) {
-                    if let trouble = gateway.trouble ?? gateway.speech.trouble {
-                        TroubleBar(words: trouble) { (gateway.trouble, gateway.speech.trouble) = (nil, nil) }
-                    }
+                    ThreadNews()
                     if let next {
                         NextBar(title: next.title) {
                             gateway.answered.remove(thread)
@@ -264,29 +262,5 @@ private struct NextBar: View {
         .padding(.horizontal, column.besideGround)
         .padding(.top, 6)
         .named("Next")
-    }
-}
-
-private struct TroubleBar: View {
-    let words: String
-    let dismiss: () -> Void
-    @Environment(\.column) private var column
-    @Environment(\.look) private var look
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            FailedLine(words: words)
-            Spacer(minLength: 0)
-            Button("Hide", action: dismiss)
-                .font(.control)
-                .foregroundStyle(look.quiet)
-                .buttonStyle(.plain)
-                .named("Hide")
-        }
-        .padding(column.bleed)
-        .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.card))
-        .padding(.horizontal, column.besideGround)
-        .padding(.top, 6)
-        .named("Trouble")
     }
 }

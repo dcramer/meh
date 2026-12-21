@@ -1,10 +1,13 @@
 use super::ThreadLog;
+use crate::link::Pretends;
+use meh_link::api::files::{About, UNKNOWN_KIND};
 use meh_proto::{
+    content::Block,
     event::EventKind,
     folder::{Entry, File, Found, Look, Place, Seen},
 };
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Duration};
 
 const SESSION: &str = "src/auth/session.ts";
 const REFRESH: &str = "src/auth/refresh.rs";
@@ -69,6 +72,75 @@ const API: &[(&str, &str)] = &[
     ),
 ];
 
+const FILES: &str = "/home/dana/.meh/files/";
+const NOTES: &str =
+    "# Session fix\n\nThe binary has the new timer. Wake a laptop with it to check.\n";
+const PICTURE: &[u8] = include_bytes!("screen/preview.jpg");
+const BUILD_BYTES: u64 = 93_000_000;
+
+pub fn given() -> Vec<Block> {
+    let file = |name: &str, bytes: usize| Block::ResourceLink {
+        uri: format!("file://{FILES}{name}"),
+        name: name.to_owned(),
+        mime: None,
+        bytes: Some(bytes as u64),
+    };
+    vec![
+        file("mehd-linux-x64", BUILD_BYTES as usize),
+        file("banner.jpg", PICTURE.len()),
+        file("notes.md", NOTES.len()),
+    ]
+}
+
+fn elsewhere(name: &str, look: &Look) -> Option<Value> {
+    let saves = match name {
+        "mehd-linux-x64" => Some(BUILD_BYTES),
+        "banner.jpg" => Some(PICTURE.len() as u64),
+        "notes.md" => None,
+        _ => return None,
+    };
+    Some(match look {
+        Look::Find { .. } => json!(Place {
+            path: format!("{FILES}{name}"),
+            line: None,
+            saves,
+        }),
+        Look::Read { .. } if saves.is_some() => json!(File::NotText(true)),
+        Look::Read { .. } => json!(File::Text(NOTES.to_owned())),
+        _ => Value::Null,
+    })
+}
+
+pub fn passes(path: &str) -> Option<Pretends> {
+    const PART: usize = 1_000_000;
+    let name = path.rsplit('/').next()?;
+    let (size, parts, each_takes) = match name {
+        "mehd-linux-x64" => {
+            let parts = vec![vec![0; PART]; BUILD_BYTES as usize / PART];
+            (BUILD_BYTES, parts, Duration::from_millis(100))
+        }
+        name => {
+            let bytes = match name {
+                "banner.jpg" => PICTURE.to_vec(),
+                _ => NOTES.as_bytes().to_vec(),
+            };
+            (bytes.len() as u64, vec![bytes], Duration::ZERO)
+        }
+    };
+    let about = About {
+        name: name.to_owned(),
+        mime: UNKNOWN_KIND.to_owned(),
+        size,
+        mark: "mock".to_owned(),
+        from: 0,
+    };
+    Some(Pretends {
+        about,
+        parts: parts.into_iter(),
+        each_takes,
+    })
+}
+
 pub fn see(log: &ThreadLog, look: &Look) -> Seen {
     let files = log.events.iter().find_map(|event| {
         let EventKind::Step(step) = &event.kind else {
@@ -90,6 +162,11 @@ pub fn see(log: &ThreadLog, look: &Look) -> Seen {
 }
 
 fn answer(files: &[(&str, &str)], look: &Look) -> Option<Value> {
+    if let Look::Find { link: path } | Look::Read { path } | Look::List { path } = look
+        && let Some(name) = path.strip_prefix(FILES)
+    {
+        return elsewhere(name, look);
+    }
     let diff = |path: &str| files.iter().find(|(name, _)| *name == path).map(|it| it.1);
     Some(match look {
         Look::Changes => {
@@ -133,7 +210,10 @@ fn answer(files: &[(&str, &str)], look: &Look) -> Option<Value> {
                 .split_once("#L")
                 .or_else(|| path.split_once(':'))
                 .map_or((path, None), |(path, number)| (path, number.parse().ok()));
-            diff(path)?;
+            let folder = format!("{path}/");
+            files
+                .iter()
+                .find(|(its, _)| *its == path || its.starts_with(&folder))?;
             json!(Place {
                 path: path.to_owned(),
                 line,

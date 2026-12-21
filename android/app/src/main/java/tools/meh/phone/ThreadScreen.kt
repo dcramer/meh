@@ -33,7 +33,6 @@ fun ThreadScreen(gateway: Gateway, choosing: Choosing, thread: String, trail: Tr
     val info = gateway.info(thread)
     val waiting = gateway.pageWaiting[thread] ?: "loading"
     val next = if (gateway.answered[thread] == true) gateway.needsYou.firstOrNull { it != thread } else null
-    val trouble = gateway.trouble
     val livesAway = if (info != null && !info.bool("is_there")) {
         "${info.str("worker_name")} is ${info.str("worker_state").lowercase()}, and this conversation lives there"
     } else null
@@ -55,7 +54,7 @@ fun ThreadScreen(gateway: Gateway, choosing: Choosing, thread: String, trail: Tr
                 }
             }
             Column(Modifier.widthIn(max = ReadingColumn.reading + column.margin * 2).fillMaxWidth()) {
-                if (trouble != null) TroubleBar(trouble, column) { gateway.trouble = null }
+                ThreadNews(gateway, column)
                 if (next != null) {
                     NextBar(gateway.info(next)?.str("title").orEmpty(), column) {
                         gateway.answered.remove(thread)
@@ -240,21 +239,6 @@ private fun Cover(words: String?) {
 }
 
 @Composable
-private fun ThreadBar(column: ReadingColumn, action: (() -> Unit)? = null, content: @Composable RowScope.() -> Unit) {
-    val look = LocalLook.current
-    val button = if (action != null) Modifier.press(action = action) else Modifier
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = column.besideGround).padding(top = 6.dp)
-            .background(look.raise, RoundedCornerShape(Rounded.card))
-            .then(button).heightIn(min = Size.row)
-            .padding(horizontal = column.bleed, vertical = if (action == null) column.bleed else 0.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = if (action == null) Alignment.Top else Alignment.CenterVertically,
-        content = content
-    )
-}
-
-@Composable
 private fun NextBar(title: String, column: ReadingColumn, action: () -> Unit) {
     val look = LocalLook.current
     ThreadBar(column, action) {
@@ -265,13 +249,5 @@ private fun NextBar(title: String, column: ReadingColumn, action: () -> Unit) {
             maxLines = 1, overflow = TextOverflow.Ellipsis
         )
         Icon("arrow-right")
-    }
-}
-
-@Composable
-private fun TroubleBar(words: String, column: ReadingColumn, dismiss: () -> Unit) {
-    ThreadBar(column) {
-        Box(Modifier.weight(1f)) { FailedLine(words) }
-        Text("Hide", Modifier.press(action = dismiss), style = Type.control, color = LocalLook.current.quiet)
     }
 }

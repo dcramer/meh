@@ -116,6 +116,9 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var hasQueue by mutableStateOf(false)
         private set
     var trouble by mutableStateOf<String?>(null)
+    var savings by mutableStateOf<List<JSONObject>>(emptyList())
+        private set
+    val saves = mutableStateListOf<File>()
     var invited by mutableStateOf(extras?.getString("MehPair"))
     var goTo by mutableStateOf<String?>(null)
     var startOver by mutableStateOf<String?>(null)
@@ -382,7 +385,9 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                     reply?.complete(event.opt("ok").takeUnless { it == JSONObject.NULL })
                 }
             }
-            "open_link", "copy", "save" -> pageAsked?.invoke(event)
+            "open_link", "copy" -> pageAsked?.invoke(event)
+            "savings" -> savings = event.rows("savings")
+            "save" -> saves.add(File(event.str("path")))
             "go" -> goTo = thread
             "start_over" -> startOver = event.str("project")
             "found" -> found = event

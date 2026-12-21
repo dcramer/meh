@@ -107,8 +107,7 @@ function appCard(block: Extract<Block, { type: "app" }>, ref: BlockRef, context:
 
 function canOpen(block: Block, context: CardContext): boolean {
   if (context.hasPanel || block.type === "app" || isPage(block)) return true;
-  const to = leadsTo(block);
-  return to !== null && "url" in to;
+  return leadsTo(block) !== null;
 }
 
 const leadsTo = (block: Block) => (block.type === "resource_link" ? target(block.uri) : null);

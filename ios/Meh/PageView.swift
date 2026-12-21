@@ -137,22 +137,7 @@ final class PageHost: NSObject, WKScriptMessageHandler, WKURLSchemeHandler, WKNa
         case .copyPicture(let bytes, let mime):
             guard let type = UTType(mimeType: mime) else { return }
             UIPasteboard.general.setData(bytes, forPasteboardType: type.identifier)
-        case .save(let bytes, let name): save(bytes, as: name)
         }
-    }
-
-    private func save(_ bytes: Data, as name: String) {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let file = folder.appendingPathComponent(name)
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try bytes.write(to: file)
-        } catch {
-            gateway.trouble = "Couldn't save \(name): \(error.localizedDescription)"
-            return
-        }
-        let picker = UIDocumentPickerViewController(forExporting: [file])
-        webView.window?.rootViewController?.present(picker, animated: true)
     }
 
     private static func isOwn(_ frame: WKFrameInfo) -> Bool {

@@ -1,19 +1,42 @@
-use meh_client::link::Link;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use meh_client::{
+    files::{self, Linked},
+    link::Link,
+};
 use meh_link::{api::threads::LookInFolder, client::ClientError};
 use meh_proto::{
-    folder::{Entry, File, Found, Look, Place},
+    folder::{Entry, File, Found, Look},
     id::ThreadId,
     ui::{Icon, Row, View},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct PanelAnswer {
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtitle: Option<String>,
-    pub view: View,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<View>,
+    #[serde(flatten)]
+    pub picture: Option<Picture>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saves: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Picture {
+    image: String,
+    mime: &'static str,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct AtFile {
+    pub file: String,
+    pub line: Option<u32>,
+    pub folder: bool,
 }
 
 #[derive(Deserialize)]
@@ -34,8 +57,8 @@ pub async fn open(
         "files" => files(&link, thread, at).await,
         _ => Ok(PanelAnswer {
             title: panel,
-            subtitle: None,
-            view: View::Unknown,
+            view: Some(View::Unknown),
+            ..PanelAnswer::default()
         }),
     }
 }
@@ -75,10 +98,11 @@ async fn changes(
         return Ok(PanelAnswer {
             title: name,
             subtitle,
-            view: View::Diff {
+            view: Some(View::Diff {
                 path: path.to_owned(),
                 text,
-            },
+            }),
+            ..PanelAnswer::default()
         });
     }
     let value = look(link, thread, Look::Changes).await?;
@@ -86,8 +110,11 @@ async fn changes(
     if all.is_empty() {
         return Ok(PanelAnswer {
             title: "Changes".into(),
-            subtitle: None,
-            view: View::nothing("No changes yet", "Files the agent edits show up here."),
+            view: Some(View::nothing(
+                "No changes yet",
+                "Files the agent edits show up here.",
+            )),
+            ..PanelAnswer::default()
         });
     }
     let count = all.len();
@@ -110,11 +137,41 @@ async fn changes(
     Ok(PanelAnswer {
         title: "Changes".into(),
         subtitle: Some(subtitle),
-        view: View::Rows {
+        view: Some(View::Rows {
             rows,
             find: (count > 8).then(|| "Filter files".into()),
-        },
+        }),
+        ..PanelAnswer::default()
     })
+}
+
+async fn file(
+    link: &Link,
+    thread: ThreadId,
+    path: String,
+    line: Option<u32>,
+) -> Result<PanelAnswer, ClientError> {
+    let read = look(link, thread, Look::Read { path: path.clone() }).await?;
+    let read: File = serde_json::from_value(read).unwrap_or(File::NotText(true));
+    let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+    let answer = PanelAnswer {
+        title: name.clone(),
+        subtitle: (name != path).then(|| path.clone()),
+        saves: Some(path.clone()),
+        ..PanelAnswer::default()
+    };
+    if let File::Text(text) = read {
+        let view = Some(View::Code { path, text, line });
+        return Ok(PanelAnswer { view, ..answer });
+    }
+    let Some(mime) = files::picture(&path) else {
+        let view = Some(View::nothing(name, "meh can't show this file."));
+        return Ok(PanelAnswer { view, ..answer });
+    };
+    let (_, bytes) = files::whole(link, Linked { thread, path }).await?;
+    let image = STANDARD.encode(bytes);
+    let picture = Some(Picture { image, mime });
+    Ok(PanelAnswer { picture, ..answer })
 }
 
 async fn files(
@@ -122,7 +179,10 @@ async fn files(
     thread: ThreadId,
     at: Option<Value>,
 ) -> Result<PanelAnswer, ClientError> {
-    let (path, line) = resolve_file(link, thread, at).await?;
+    let at = at.and_then(|at| serde_json::from_value::<AtFile>(at).ok());
+    let AtFile {
+        file: path, line, ..
+    } = at.unwrap_or_default();
     let parent = above(&path);
     let (list_result, changes_result) = tokio::join!(
         look(link, thread, Look::List { path: path.clone() }),
@@ -131,20 +191,7 @@ async fn files(
     let list_value = list_result?;
     let entries: Option<Vec<Entry>> = serde_json::from_value(list_value).unwrap_or(None);
     let Some(mut entries) = entries else {
-        let file_value = look(link, thread, Look::Read { path: path.clone() }).await?;
-        let file: File = serde_json::from_value(file_value).unwrap_or(File::NotText(true));
-        let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
-        let subtitle = (name != path).then(|| path.clone());
-        let view = match file {
-            File::Text(text) => View::Code { path, text, line },
-            File::TooBig(_) => View::nothing(name.clone(), "Too big to show here."),
-            File::NotText(_) => View::nothing(name.clone(), "Not a text file."),
-        };
-        return Ok(PanelAnswer {
-            title: name,
-            subtitle,
-            view,
-        });
+        return file(link, thread, path, line).await;
     };
     entries.sort_by(|a, b| b.folder.cmp(&a.folder).then_with(|| a.name.cmp(&b.name)));
     let changed: Vec<String> = changes_result
@@ -160,7 +207,7 @@ async fn files(
             icon: Some(Icon::Folder),
             title: "..".into(),
             mono: true,
-            open: Some(json!({"file": parent})),
+            open: Some(json!({"file": parent, "folder": true})),
             ..Row::default()
         });
     }
@@ -186,7 +233,7 @@ async fn files(
             } else {
                 String::new()
             },
-            open: Some(json!({"file": its})),
+            open: Some(json!({"file": its, "folder": entry.folder})),
             ..Row::default()
         });
     }
@@ -198,44 +245,9 @@ async fn files(
             path.rsplit('/').next().unwrap_or(&path).to_owned()
         },
         subtitle: (!path.is_empty()).then_some(path.clone()),
-        view: View::Rows { rows, find },
+        view: Some(View::Rows { rows, find }),
+        ..PanelAnswer::default()
     })
-}
-
-async fn resolve_file(
-    link: &Link,
-    thread: ThreadId,
-    at: Option<Value>,
-) -> Result<(String, Option<u32>), ClientError> {
-    if let Some(link_str) = at
-        .as_ref()
-        .and_then(|it| it.get("link").and_then(Value::as_str))
-        .filter(|s| !s.is_empty())
-    {
-        if let Ok(found) = look(
-            link,
-            thread,
-            Look::Find {
-                link: link_str.to_owned(),
-            },
-        )
-        .await
-            && let Ok(Some(place)) = serde_json::from_value::<Option<Place>>(found)
-        {
-            return Ok((place.path, place.line));
-        }
-        return Ok((link_str.to_owned(), None));
-    }
-    let path = at
-        .as_ref()
-        .and_then(|it| it.get("file").and_then(Value::as_str))
-        .unwrap_or_default()
-        .to_owned();
-    let line = at
-        .as_ref()
-        .and_then(|it| it.get("line").and_then(Value::as_u64))
-        .and_then(|n| u32::try_from(n).ok());
-    Ok((path, line))
 }
 
 fn above(path: &str) -> String {

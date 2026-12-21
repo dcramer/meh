@@ -187,7 +187,7 @@ impl Shell {
             .hover(|style| style.text_color(look.text))
             .ring(look.focus)
             .tooltip(ui::tip("Changes", &self.holes))
-            .on_click(cx.listener(|shell, _, window, cx| shell.open_with("change", "", window, cx)))
+            .on_click(cx.listener(|shell, _, window, cx| shell.open_changes("", window, cx)))
     }
 
     fn render_gates(&self, its: &PullRequestView, cx: &mut Context<Self>) -> Div {

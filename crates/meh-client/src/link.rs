@@ -6,6 +6,7 @@ use meh_link::{
         devices::{FollowNews, GetIndex},
         endpoint::File,
         extensions::GetExtensionPackage,
+        files::{About, GetFile},
         icons::GetIcon,
         members::{Leave, MakeCode, NewCode, TypeCode},
         screen::FollowScreen,
@@ -13,7 +14,7 @@ use meh_link::{
         terminals::{FollowTerminal, TerminalNews},
         threads::{FollowThread, ListScreens, SearchThreads},
     },
-    client::{Client, ClientError, Paired},
+    client::{Client, ClientError, Coming, Paired},
     icons::sum_of,
     keys::DeviceKey,
     pairing::DeviceKind,
@@ -46,8 +47,8 @@ mod patience;
 mod surroundings;
 
 use absence::Absence;
-pub use fake::{BoxFuture, Fake, unavailable};
-use patience::Patience;
+pub use fake::{BoxFuture, Fake, Pretends, unavailable};
+pub use patience::Patience;
 
 pub fn needs_a_newer_mehd(gateway: &str) -> String {
     let gateway = gateway.to_owned();
@@ -129,6 +130,13 @@ impl Peer {
         }
     }
 
+    async fn passed(&self, asked: &GetFile) -> Result<Passing> {
+        Ok(match self {
+            Self::Remote(client) => Passing::Comes(client.passed(asked).await?),
+            Self::Fake(fake) => Passing::Pretends(fake.passed(asked)?),
+        })
+    }
+
     async fn file<E: Endpoint<Answer = File>>(&self, asked: E) -> Result<File> {
         match self {
             Self::Remote(client) => client.file(asked).await,
@@ -137,6 +145,27 @@ impl Peer {
                     .map_err(|e| ClientError::Unreadable(e.to_string()))?;
                 fake.file(E::NAME, body).await
             }
+        }
+    }
+}
+
+pub enum Passing {
+    Comes(Coming),
+    Pretends(Pretends),
+}
+
+impl Passing {
+    pub fn about(&self) -> &About {
+        match self {
+            Self::Comes(coming) => &coming.about,
+            Self::Pretends(its) => &its.about,
+        }
+    }
+
+    pub async fn more(&mut self) -> Result<Option<Vec<u8>>> {
+        match self {
+            Self::Comes(coming) => coming.more().await,
+            Self::Pretends(its) => Ok(its.more().await),
         }
     }
 }
@@ -505,7 +534,17 @@ impl Link {
         })
     }
 
-    fn following<T: Send + 'static, F: Future<Output = ()> + Send + 'static>(
+    pub async fn passed(&self, asked: &GetFile) -> Result<Passing> {
+        self.peer.passed(asked).await
+    }
+
+    pub async fn waits(&self, patience: &mut Patience) {
+        if let Peer::Remote(client) = &self.peer {
+            patience.wait(client).await;
+        }
+    }
+
+    pub(crate) fn following<T: Send + 'static, F: Future<Output = ()> + Send + 'static>(
         &self,
         run: impl FnOnce(UnboundedSender<T>) -> F,
     ) -> Following<T> {

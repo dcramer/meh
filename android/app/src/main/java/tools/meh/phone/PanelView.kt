@@ -17,10 +17,30 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
 fun PanelPane(
+    gateway: Gateway,
+    thread: String,
+    panel: JSONObject,
+    expanded: Boolean,
+    expand: (() -> Unit)?,
+    coversThread: Boolean,
+    close: () -> Unit
+) {
+    Column(Modifier.fillMaxSize().background(LocalLook.current.ink)) {
+        Box(Modifier.weight(1f)) { PanelPages(gateway, thread, panel, expanded, expand, close) }
+        if (coversThread) BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val column = ReadingColumn.within(maxWidth)
+            Column(Modifier.padding(bottom = 6.dp)) { ThreadNews(gateway, column) }
+        }
+    }
+}
+
+@Composable
+private fun PanelPages(
     gateway: Gateway,
     thread: String,
     panel: JSONObject,
@@ -93,20 +113,24 @@ fun PanelPane(
                     }
                 }
             } else {
-                PanelHeader(title, subtitle, expanded, expand, close, if (pushed) ::back else null)
+                val path = answer?.str("saves").orEmpty().takeIf { it.isNotEmpty() && trouble == null }
+                val save = path?.let { { gateway.ask("save_file", "thread" to thread, "path" to it) } }
+                PanelHeader(title, subtitle, expanded, expand, close, if (pushed) ::back else null, save)
             }
             when {
-                !panel.isNull("image") -> PanelImage(gateway, panel)
                 trouble != null -> {
                     PanelFailure(trouble.orEmpty()) { retries++ }
                     SideEffect { gateway.panelReady = true }
                 }
+                answer?.isNull("image") == false -> PanelImage(gateway, checkNotNull(answer))
                 content == null -> PanelLoading()
                 changes -> ChangedFiles(gateway, thread, content, change)
                 else -> {
-                    PanelContent(gateway, content) {
+                    PanelContent(gateway, content) { next ->
                         focus.clearFocus()
-                        stack = stack + it.toString()
+                        gateway.scope.launch {
+                            if (tab != "files" || gateway.showsFile(thread, next)) stack = stack + next.toString()
+                        }
                     }
                     SideEffect { gateway.panelReady = true }
                 }
@@ -121,6 +145,16 @@ suspend fun Gateway.loadPanel(thread: String, tab: String, at: JSONObject? = nul
     return request(ask) as JSONObject
 }
 
+private suspend fun Gateway.showsFile(thread: String, at: JSONObject): Boolean = try {
+    val opened = request(json("ask" to "open_file", "thread" to thread, "at" to at)) as JSONObject
+    opened.bool("shows")
+} catch (error: CancellationException) {
+    throw error
+} catch (error: Exception) {
+    trouble = error.message
+    false
+}
+
 @Composable
 fun PanelHeader(
     title: String,
@@ -128,7 +162,8 @@ fun PanelHeader(
     expanded: Boolean,
     expand: (() -> Unit)?,
     close: () -> Unit,
-    back: (() -> Unit)? = null
+    back: (() -> Unit)? = null,
+    save: (() -> Unit)? = null
 ) {
     val look = LocalLook.current
     PanelBar(expanded, expand, close) {
@@ -142,6 +177,7 @@ fun PanelHeader(
                 Text(subtitle, style = Type.note, color = look.quiet, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
             }
         }
+        if (save != null) IconButton("download", "Save $title", action = save)
     }
 }
 

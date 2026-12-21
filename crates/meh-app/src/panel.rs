@@ -16,7 +16,7 @@ mod trial;
 mod typed;
 
 use self::{
-    extensions::{Drawn, draw, draw_page, glances, in_order, is_an_extension, place_of},
+    extensions::{Drawn, draw, draw_page, glances, in_order, is_an_extension},
     line::Line,
     remembered::Remembered,
     trial::Trial,
@@ -58,6 +58,8 @@ use gpui_kit::{
 };
 use meh_client::{
     conversation::Waiting,
+    files::{self, Linked, Opened},
+    link::Link,
     opening::Opening,
     outbox::is_starting,
     said::{BlockRef, Opens, ScreenRef},
@@ -156,6 +158,7 @@ pub struct Side {
     following: Option<Task<()>>,
     pub pages: BTreeMap<Key, Preview>,
     larges: BTreeMap<Key, Large>,
+    pictures: BTreeMap<Key, Arc<Image>>,
     pub wide: bool,
     is_brief: bool,
     scroll: ScrollHandle,
@@ -216,6 +219,15 @@ impl Side {
         }
         self.line.show_in(&view);
         self.view = Some(view);
+    }
+
+    pub fn wants_file(&mut self, written: String) {
+        self.clicked = Some(written);
+    }
+
+    pub fn still_wants(&mut self, thread: ThreadId, written: &str) -> bool {
+        let is_it = |clicked: &mut String| clicked == written;
+        self.thread == Some(thread) && self.clicked.take_if(is_it).is_some()
     }
 
     fn leave(&mut self) {
@@ -528,7 +540,7 @@ impl Shell {
         self.extensions(cx).into_iter().find(is_it)
     }
 
-    fn open_with(&mut self, what: &str, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_with(&mut self, what: &str, at: Value, window: &mut Window, cx: &mut Context<Self>) {
         let Some(it) = self.that_opens(what, cx) else {
             let how = "Turn it on in Settings, under Extensions.";
             let off = ours()
@@ -539,12 +551,39 @@ impl Shell {
             }
             return;
         };
+        let is_here = self.kept.panel_open && self.side.tool().as_ref() == Some(&it.id);
+        match is_here && !at.is_null() {
+            true => self.show_tool(at, window, cx),
+            false => self.open_tool(&it.id, at, window, cx),
+        }
+    }
+
+    fn open_changes(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         let at = match path {
             "" => Value::Null,
-            path => json!({ what: path }),
+            path => json!({"change": path}),
         };
-        let clicked = (what == "file").then(|| path.to_owned());
-        self.open_clicked(&it.id, at, clicked, window, cx);
+        self.open_with("change", at, window, cx);
+    }
+
+    fn is_a_file(&self, open: &Value, cx: &App) -> Option<String> {
+        let path = open["file"].as_str().filter(|path| !path.is_empty())?;
+        let shown = self.that_opens("file", cx)?;
+        (self.side.tool().as_ref() == Some(&shown.id)).then(|| path.to_owned())
+    }
+
+    pub fn show_file(&mut self, opened: Opened, window: &mut Window, cx: &mut Context<Self>) {
+        match opened {
+            Opened::Text { path, line } => {
+                let at = match line {
+                    Some(line) => json!({"file": path, "line": line}),
+                    None => json!({"file": path}),
+                };
+                self.open_with("file", at, window, cx);
+            }
+            Opened::Picture { path, .. } => self.open_tab(Tab::picture(&path), window, cx),
+            Opened::Saves { .. } => {}
+        }
     }
 
     pub fn side_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -636,6 +675,7 @@ impl Shell {
         let is_seen = self.kept.panel_open;
         for shown_again in self.side.tabs.arrive(&self.side.things, is_seen) {
             self.side.larges.remove(&shown_again);
+            self.side.pictures.remove(&shown_again);
             if let Some(page) = self.side.pages.get(&shown_again) {
                 page.web().reload();
             }
@@ -673,27 +713,6 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_clicked(id, action, None, window, cx);
-    }
-
-    pub fn open_pull_request(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let index = &self.hub.read(cx).index;
-        let listed = self.side.thread.and_then(|it| index.threads.get(&it));
-        let pr = listed.and_then(|listed| listed.summary.pr.as_ref());
-        match pr.filter(|_| index.state.github_is_off()) {
-            Some(pr) => self.open_link(&pr.url.clone(), window, cx),
-            None => self.open_tool(PULL_REQUEST_PANEL, Value::Null, window, cx),
-        }
-    }
-
-    fn open_clicked(
-        &mut self,
-        id: &str,
-        action: Value,
-        clicked: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
         if self.side.thread.is_none() {
             return;
         }
@@ -712,8 +731,17 @@ impl Shell {
         self.side.tabs.open(tab);
         self.side.left.remove(&plugin.id);
         self.side.looking = action;
-        self.side.clicked = clicked;
         self.show_side(window, cx);
+    }
+
+    pub fn open_pull_request(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let index = &self.hub.read(cx).index;
+        let listed = self.side.thread.and_then(|it| index.threads.get(&it));
+        let pr = listed.and_then(|listed| listed.summary.pr.as_ref());
+        match pr.filter(|_| index.state.github_is_off()) {
+            Some(pr) => self.open_link(&pr.url.clone(), window, cx),
+            None => self.open_tool(PULL_REQUEST_PANEL, Value::Null, window, cx),
+        }
     }
 
     fn not_heard_of_yet(&self, id: &str, cx: &App) -> Plugin {
@@ -818,6 +846,7 @@ impl Shell {
         }
         self.side.pages.remove(key);
         self.side.larges.remove(key);
+        self.side.pictures.remove(key);
         if let Key::Tool(id) = key {
             self.side.left.remove(id);
         }
@@ -925,6 +954,11 @@ impl Shell {
             }
             Key::Page(_) if self.side.pages.contains_key(&at) => return,
             Key::Block { .. } if self.side.larges.contains_key(&at) => return,
+            Key::Picture(_) if self.side.pictures.contains_key(&at) => return,
+            Key::Picture(path) => {
+                let path = path.clone();
+                self.fill_picture(link, Linked { thread, path }, window, cx);
+            }
             Key::Page(url) => {
                 let lives_in = self.hub.read(cx).index.lives_in(thread);
                 let only_leads_out = lives_in != Some(HabitatKind::Worktree);
@@ -941,6 +975,76 @@ impl Shell {
             }
         }
         self.tell_pages_whats_around(cx);
+    }
+
+    fn fill_picture(
+        &mut self,
+        link: Link,
+        linked: Linked,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (key, thread) = (Key::Picture(linked.path.clone()), linked.thread);
+        let asked = link
+            .clone()
+            .run(async move { files::whole(&link, linked).await });
+        self.ask_either(asked, window, cx, move |shell, picture, _, _| {
+            if shell.side.thread != Some(thread) {
+                return;
+            }
+            let picture = picture.and_then(|(_, bytes)| {
+                let format = image_format(&bytes).ok_or("that isn't a picture")?;
+                Ok(Arc::new(Image::from_bytes(format, bytes)))
+            });
+            match picture {
+                Ok(picture) => drop(shell.side.pictures.insert(key, picture)),
+                Err(why) if shell.side.tabs.at == Some(key) => {
+                    shell.side.trouble = Some(sentence(&why));
+                }
+                Err(_) => {}
+            }
+        });
+    }
+
+    fn render_picture(&self, key: &Key, cx: &App) -> AnyElement {
+        let Some(picture) = self.side.pictures.get(key) else {
+            return div().into_any_element();
+        };
+        let picture = img(picture.clone())
+            .max_w_full()
+            .max_h_full()
+            .object_fit(ObjectFit::ScaleDown);
+        let look = look(cx);
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(AROUND))
+            .bg(look.ink)
+            .child(picture)
+            .into_any_element()
+    }
+
+    fn file_on_screen(&self, cx: &App) -> Option<Linked> {
+        let thread = self.side.thread.filter(|_| self.side.trouble.is_none())?;
+        let path = match &self.side.tabs.at {
+            Some(Key::Picture(path)) => path.clone(),
+            _ if matches!(self.side.view, Some(View::Code { .. })) => {
+                self.is_a_file(&self.side.looking, cx)?
+            }
+            _ => return None,
+        };
+        Some(Linked { thread, path })
+    }
+
+    fn render_save(&self, linked: Linked, cx: &mut Context<Self>) -> AnyElement {
+        let name = format!("Save {}", linked.name());
+        ui::icon_button("save-file", "download", name, &self.holes, cx)
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.save_file(linked.clone(), window, cx);
+            }))
+            .into_any_element()
     }
 
     pub fn web_failed(&mut self, failed: &Weak<Web>, why: &str, cx: &mut Context<Self>) {
@@ -1022,7 +1126,7 @@ impl Shell {
                 .occlude()
                 .text_color(look.quiet)
                 .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.open_with("change", "", window, cx);
+                    shell.open_changes("", window, cx);
                 }))
                 .into_any_element()
         });
@@ -1041,9 +1145,6 @@ impl Shell {
     }
 
     fn show_tool(&mut self, action: Value, window: &mut Window, cx: &mut Context<Self>) {
-        if self.side.looking != action {
-            self.side.clicked = None;
-        }
         self.side.looking = action.clone();
         self.run_tool(action, window, cx);
     }
@@ -1133,38 +1234,23 @@ impl Shell {
         let project = project.filter(|_| it.is_only_a_page());
         let host = link.clone();
         let id = it.id.clone();
-        let clicked = self.side.clicked.clone();
-        let written = clicked.clone();
         let asked = opening.within(|| {
             link.run(async move {
-                let call = match written {
-                    Some(written) => match place_of(&host, thread, written).await {
-                        Ok(at) => Call::Panel { at },
-                        Err(why) => return Ok(Err(why)),
-                    },
-                    None => call,
-                };
                 let drawn = match (&project, &call) {
                     (Some(project), Call::Panel { at }) => {
                         Drawn::page(draw_page(&it, project, &listed, at.clone()).await)
                     }
-                    _ => draw(host, &it, known, listed, call.clone()).await,
+                    _ => draw(host, &it, known, listed, call).await,
                 };
-                Ok(Ok((call, drawn)))
+                Ok(drawn)
             })
         });
         self.ask_either(asked, window, cx, move |shell, drawn, window, cx| {
             if shell.side.thread != Some(thread) || shell.side.tool().as_ref() != Some(&id) {
                 return;
             }
-            if clicked.is_some() && shell.side.clicked != clicked {
-                return;
-            }
             shell.side.waiting = false;
-            let view = drawn.flatten().and_then(|(call, drawn)| {
-                if let (Some(_), Call::Panel { at }) = (shell.side.clicked.take(), call) {
-                    shell.side.looking = at;
-                }
+            let view = drawn.and_then(|drawn| {
                 if shell.is_side_open() {
                     (shell.side.up, shell.side.watched) = (drawn.up, drawn.watched);
                 }
@@ -1270,9 +1356,13 @@ impl Shell {
                     self.go(At::Thread(thread), window, cx);
                 }
             }
-            Opens::Changes => self.open_with("change", detail, window, cx),
+            Opens::Changes => self.open_changes(detail, window, cx),
             Opens::Page => self.open_page(detail, window, cx),
-            Opens::File => self.open_with("file", detail, window, cx),
+            Opens::File => {
+                if let Some(thread) = self.side.thread {
+                    self.open_file(thread, detail.to_owned(), window, cx);
+                }
+            }
             Opens::Attachment => {
                 let at = detail
                     .split_once('/')
@@ -1330,19 +1420,30 @@ impl Shell {
                 } - f32::from(end - px(10.)),
                 cx,
             ));
-        let up = deep.then(|| {
-            div().flex().flex_none().px(px(16.)).pb(px(6.)).child(
-                ui::button("tool-back", "Back", Weight::Quiet, cx)
-                    .flex_row_reverse()
-                    .justify_end()
-                    .hangs_left()
-                    .text_color(look.quiet)
-                    .child(ui::icon("arrow-left").text_color(look.quiet))
-                    .on_click(cx.listener(|shell, _, window, cx| {
-                        let up = shell.side.up.clone();
-                        shell.show_tool(up, window, cx);
-                    })),
-            )
+        let back = deep.then(|| {
+            ui::button("tool-back", "Back", Weight::Quiet, cx)
+                .flex_row_reverse()
+                .justify_end()
+                .hangs_left()
+                .text_color(look.quiet)
+                .child(ui::icon("arrow-left").text_color(look.quiet))
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    let up = shell.side.up.clone();
+                    shell.show_tool(up, window, cx);
+                }))
+        });
+        let save = self.file_on_screen(cx);
+        let save = save.map(|linked| self.render_save(linked, cx));
+        let up = (back.is_some() || save.is_some()).then(|| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .px(px(16.))
+                .pb(px(6.))
+                .children(back)
+                .child(div().flex_1())
+                .children(save)
         });
         let view = self.side.view.clone();
         let at = self.side.tabs.at.clone();
@@ -1360,6 +1461,7 @@ impl Shell {
                 let large = at.as_ref().and_then(|at| self.side.larges.get(at));
                 large.map_or_else(|| div().into_any_element(), Large::render)
             }
+            _ if let Some(key @ Key::Picture(_)) = &at => self.render_picture(key, cx),
             _ if let Some(Key::Screen { by, id }) = &at => self.render_screen(by, id, cx),
             (Some(View::Terminal { .. }), _) => self.render_terminal(cx),
             (Some(View::PullRequest(its)), _) => self.render_pull_request_view(&its, window, cx),
@@ -1871,6 +1973,30 @@ impl Shell {
                 .into_any_element(),
             None => line.into_any_element(),
         }
+    }
+}
+
+fn image_format(bytes: &[u8]) -> Option<ImageFormat> {
+    match bytes {
+        [0x89, b'P', b'N', b'G', ..] => Some(ImageFormat::Png),
+        [0xff, 0xd8, 0xff, ..] => Some(ImageFormat::Jpeg),
+        [b'G', b'I', b'F', b'8', ..] => Some(ImageFormat::Gif),
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => Some(ImageFormat::Webp),
+        _ => None,
     }
 }
 

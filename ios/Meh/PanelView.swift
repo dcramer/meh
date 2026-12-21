@@ -261,7 +261,9 @@ private indirect enum PanelNode: Decodable, Equatable, Sendable {
 private struct PanelResponse: Decodable, Sendable {
     let title: String
     let subtitle: String?
-    let view: PanelNode
+    let view: PanelNode?
+    let image: Data?
+    let saves: String?
 }
 
 struct PanelTitle: View {
@@ -327,6 +329,7 @@ private struct PanelDestination: Hashable, Sendable {
 struct PanelPane: View {
     @Binding var panel: OpenPanel
     let canExpand: Bool
+    let coversThread: Bool
     @Binding var isWide: Bool
     @Binding var isDeep: Bool
     let showMessage: () -> Void
@@ -347,7 +350,7 @@ struct PanelPane: View {
     }
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
             if let screen = panel.screen {
                 LivePane(thread: panel.thread, screen: screen, showMessage: showMessage) {
                     PanelButtons(canExpand: canExpand, isWide: $isWide, close: close)
@@ -355,6 +358,10 @@ struct PanelPane: View {
                 .id(panel)
             } else {
                 pages
+            }
+            if coversThread {
+                VStack(spacing: 0) { ThreadNews() }
+                    .padding(.bottom, 6)
             }
         }
         .background(look.ink)
@@ -501,7 +508,28 @@ private struct PanelPage: View {
                 Spacer(minLength: 8)
             }
         } buttons: {
+            if trouble == nil, let path = loaded?.saves {
+                IconButton(icon: "download", name: "Save \(loaded?.title ?? "")") { save(path) }
+            }
             PanelButtons(canExpand: canExpand, isWide: $isWide, close: close)
+        }
+    }
+
+    private func save(_ path: String) {
+        gateway.tell(["ask": "save_file", "thread": thread, "path": path])
+    }
+
+    private func open(_ nextAt: String) {
+        guard panelName == "files",
+            let at = nextAt.data(using: .utf8).flatMap({ try? JSONSerialization.jsonObject(with: $0) })
+        else { return push(nextAt) }
+        Task {
+            do {
+                let opened = try await gateway.askObject(["ask": "open_file", "thread": thread, "at": at])
+                if opened["shows"] as? Bool == true { push(nextAt) }
+            } catch {
+                gateway.trouble = error.localizedDescription
+            }
         }
     }
 
@@ -519,7 +547,7 @@ private struct PanelPage: View {
 
     @ViewBuilder
     private var bodyContent: some View {
-        if let data = inlineImage, let image = UIImage(data: data) {
+        if let data = inlineImage ?? loaded?.image, let image = UIImage(data: data) {
             ZoomableImage(image: image)
         } else if loading && loaded == nil {
             VStack {
@@ -538,10 +566,8 @@ private struct PanelPage: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         } else if panelName == "changes", case .rows(let rows, let find) = loaded?.view {
             ChangedFiles(thread: thread, rows: rows, find: find, asked: asked)
-        } else if let loaded {
-            PanelNodeScroll(node: loaded.view) { nextAt in
-                push(nextAt)
-            }
+        } else if let view = loaded?.view {
+            PanelNodeScroll(node: view, openAt: open)
         } else {
             Spacer()
         }
@@ -556,7 +582,9 @@ private struct PanelPage: View {
             loaded = PanelResponse(
                 title: inlineTitle ?? "Attachment",
                 subtitle: nil,
-                view: node
+                view: node,
+                image: nil,
+                saves: nil
             )
             return
         }

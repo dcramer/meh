@@ -19,7 +19,7 @@ pub fn parse_link(text: &str) -> Option<Scenario> {
 }
 
 use crate::{
-    link::{BoxFuture, Fake, Link, Since, Told, unavailable},
+    link::{BoxFuture, Fake, Link, Pretends, Since, Told, unavailable},
     now_ms,
 };
 use fixtures::{Seed, ThreadLog};
@@ -31,6 +31,7 @@ use meh_link::{
         devices::{GetIndex, GetLoad},
         endpoint::File,
         family,
+        files::GetFile,
         notifications::{
             ClearNotifications, ListNotifications, Notification, NotificationPage,
             ReadNotifications, SeeNotifications,
@@ -879,6 +880,10 @@ impl Fake for Mock {
     fn file(&self, name: &'static str, body: Value) -> BoxFuture<Result<File, ClientError>> {
         let answer = self.handle_file(name, body);
         Box::pin(async move { answer })
+    }
+
+    fn passed(&self, asked: &GetFile) -> Result<Pretends, ClientError> {
+        folder::passes(&asked.link).ok_or_else(unavailable)
     }
 
     fn follow(&self) -> UnboundedReceiver<Told> {

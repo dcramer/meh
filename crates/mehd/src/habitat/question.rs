@@ -55,7 +55,7 @@ fn look_in(tree: &Worktree, look: &Look) -> Result<Value, String> {
         }
         Look::List { path } => json!(entries(&there(&tree.path, path)?)?),
         Look::Read { path } => json!(read_file(&there(&tree.path, path)?)?),
-        Look::Find { link } => json!(find(&tree.path, link)),
+        Look::Find { link } => json!(find(&tree.path, link)?),
         Look::Branch => json!(worktree::checked_out(tree).map_err(say)?),
     })
 }
@@ -69,7 +69,7 @@ fn look_in_folder(root: &Path, look: &Look) -> Result<Value, String> {
         }
         Look::List { path } => json!(entries(&there(root, path)?)?),
         Look::Read { path } => json!(read_file(&there(root, path)?)?),
-        Look::Find { link } => json!(find(root, link)),
+        Look::Find { link } => json!(find(root, link)?),
         Look::Branch => json!(Option::<String>::None),
     })
 }
@@ -91,17 +91,18 @@ pub fn within(root: &Path, path: &str) -> Result<PathBuf, String> {
     }
 }
 
-fn find(root: &Path, link: &str) -> Option<Place> {
+fn find(root: &Path, link: &str) -> Result<Option<Place>, String> {
     let written = inside(root, link).ok();
     let is_there = |path: &String| root.join(path).exists();
     let (path, line) = match (without_line(link), written) {
         (Some((path, line)), written) if !written.as_ref().is_some_and(is_there) => {
-            (inside(root, path).ok()?, Some(line))
+            (inside(root, path).ok(), Some(line))
         }
-        (_, written) => (written?, None),
+        (_, written) => (written, None),
     };
-    let saves = cant_show(&root.join(&path));
-    Some(Place { path, line, saves })
+    let Some(path) = path else { return Ok(None) };
+    let saves = cant_show(&there(root, &path)?);
+    Ok(Some(Place { path, line, saves }))
 }
 
 pub fn cant_show(path: &Path) -> Option<u64> {
@@ -250,7 +251,7 @@ mod tests {
                 Look::Read { path },
             ];
             for link in links {
-                assert_eq!(find(&tree.path, &link), None, "{link}");
+                assert_eq!(find(&tree.path, &link), Ok(None), "{link}");
             }
             for look in looks {
                 let why = look_in(&tree, &look).unwrap_err();
@@ -272,7 +273,7 @@ mod tests {
             ..Worktree::default()
         };
         let found = |link: &str| {
-            let place = find(&tree.path, link).unwrap();
+            let place = find(&tree.path, link).unwrap().unwrap();
             (place.path, place.line)
         };
         let a = |line| ("src/a.rs".to_owned(), line);
@@ -301,8 +302,10 @@ mod tests {
             }
         }
         assert_eq!(found("odd:41"), ("odd:41".to_owned(), None));
-        assert_eq!(found("gone.rs:4"), ("gone.rs".to_owned(), Some(4)));
-        assert_eq!(found("src/a.rs:0"), ("src/a.rs:0".to_owned(), None));
+        for (link, path) in [("gone.rs:4", "gone.rs"), ("src/a.rs:0", "src/a.rs:0")] {
+            let why = format!("{path} isn't there");
+            assert_eq!(find(&tree.path, link), Err(why), "{link}");
+        }
         assert_eq!(found("./"), (String::new(), None));
     }
 
@@ -323,7 +326,7 @@ mod tests {
             path: std::env::temp_dir(),
             ..Worktree::default()
         };
-        assert_eq!(find(&tree.path, r"C:\work\a.rs:4"), None);
+        assert_eq!(find(&tree.path, r"C:\work\a.rs:4"), Ok(None));
     }
 
     #[test]

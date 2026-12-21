@@ -27,11 +27,17 @@ struct Words {
     more: Option<SharedString>,
 }
 
+#[derive(Clone)]
+struct Offer {
+    label: &'static str,
+    does: Then,
+}
+
 struct Toast {
     id: usize,
     kind: Kind,
     words: Words,
-    again: Option<Then>,
+    offers: Option<Offer>,
     left: Duration,
     leaving: bool,
 }
@@ -83,7 +89,7 @@ impl Kind {
 }
 
 impl Toasts {
-    fn add(&mut self, kind: Kind, words: Words, again: Option<Then>) {
+    fn add(&mut self, kind: Kind, words: Words, offers: Option<Offer>) {
         self.all.retain(|toast| toast.words != words);
         if self.all.len() == MOST {
             let least = self.all.iter().position(|toast| toast.kind != Kind::Failed);
@@ -95,7 +101,7 @@ impl Toasts {
             kind,
             left: kind.time_to_read(&words),
             words,
-            again,
+            offers,
             leaving: false,
         });
     }
@@ -124,6 +130,8 @@ impl Toasts {
     }
 }
 
+pub const CORNER: Pixels = px(10.);
+
 pub fn card(look: &Look) -> Div {
     div()
         .flex()
@@ -133,7 +141,7 @@ pub fn card(look: &Look) -> Div {
         .pl(px(12.))
         .pr(px(14.))
         .py(px(11.))
-        .rounded(px(10.))
+        .rounded(CORNER)
         .bg(look.text)
         .text_color(look.ink)
         .text_size(ui::CONTROL)
@@ -153,7 +161,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let words = Words::failed(&what.into(), why);
-        self.show_toast(Kind::Failed, words, again, cx);
+        let offers = again.map(|does| Offer {
+            label: "Try again",
+            does,
+        });
+        self.show_toast(Kind::Failed, words, offers, cx);
     }
 
     pub fn cant(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -164,14 +176,32 @@ impl Shell {
         self.show_toast(Kind::Done, Words::of(&words.into()), None, cx);
     }
 
+    pub fn done_and_shows(
+        &mut self,
+        what: String,
+        more: Option<String>,
+        does: Then,
+        cx: &mut Context<Self>,
+    ) {
+        let words = Words {
+            what: what.into(),
+            more: more.map(Into::into),
+        };
+        let offers = Some(Offer {
+            label: "Show",
+            does,
+        });
+        self.show_toast(Kind::Done, words, offers, cx);
+    }
+
     fn show_toast(
         &mut self,
         kind: Kind,
         words: Words,
-        again: Option<Then>,
+        offers: Option<Offer>,
         cx: &mut Context<Self>,
     ) {
-        self.toasts.add(kind, words, again);
+        self.toasts.add(kind, words, offers);
         cx.notify();
         if self.toasts.counts.is_some() {
             return;
@@ -204,7 +234,7 @@ impl Shell {
 
     pub fn render_toasts(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let at_the_door = self.render_the_door(window, cx);
-        if self.toasts.all.is_empty() && at_the_door.is_empty() {
+        if self.toasts.all.is_empty() && self.savings.is_empty() && at_the_door.is_empty() {
             return None;
         }
         let toasts = self.toasts.all.iter();
@@ -215,6 +245,7 @@ impl Shell {
             .items_end()
             .gap(px(8.))
             .children(at_the_door)
+            .children(self.render_savings(cx))
             .children(toasts.map(|toast| self.render_toast(toast, cx)))
             .on_hover(cx.listener(|shell, is_over: &bool, _, _| {
                 shell.toasts.is_pointed_at = *is_over;
@@ -251,19 +282,13 @@ impl Shell {
                 .child(ui::icon("x").size(px(14.)).text_color(paper.quiet))
                 .on_click(cx.listener(move |shell, _, _, cx| close(shell, cx)))
         });
-        let again = toast.again.clone().map(|again| {
-            ui::button_on(
-                &paper,
-                ("again", id),
-                "Try again",
-                "Try again",
-                Weight::Plain,
-            )
-            .mt(px(8.))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                close(shell, cx);
-                again(shell, window, cx);
-            }))
+        let offers = toast.offers.clone().map(|Offer { label, does }| {
+            ui::button_on(&paper, ("offers", id), label, label, Weight::Plain)
+                .mt(px(8.))
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    close(shell, cx);
+                    does(shell, window, cx);
+                }))
         });
         let (icon, colour) = match toast.kind {
             Kind::Failed => ("x", paper.failed),
@@ -299,7 +324,7 @@ impl Shell {
                 let more = div().child(more);
                 more.text_color(paper.quiet)
             }))
-            .children(again);
+            .children(offers);
         let box_ = card(&look)
             .id(("toast-box", id))
             .relative()

@@ -21,7 +21,13 @@ impl Shell {
             at if at.draws_in_an_account() => {
                 self.looks_in_its_view(open, clicked.as_ref(), window, cx)
             }
-            _ => self.show_tool(open.unwrap_or_default(), window, cx),
+            _ => {
+                let open = open.unwrap_or_default();
+                match self.is_a_file(&open, cx).zip(self.side.thread) {
+                    Some((path, thread)) => self.open_file(thread, path, window, cx),
+                    None => self.show_tool(open, window, cx),
+                }
+            }
         }
     }
 

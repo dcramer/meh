@@ -233,7 +233,8 @@ struct Shell: View {
                 get: { trail.panel ?? OpenPanel(thread: "", panel: "changes") },
                 set: { trail.open($0) }
             ),
-            canExpand: layout.arrangement == .columns, isWide: $panelWide, isDeep: $panelIsDeep,
+            canExpand: layout.arrangement == .columns, coversThread: !seen(in: layout).contains(.place),
+            isWide: $panelWide, isDeep: $panelIsDeep,
             showMessage: { showMessage(in: layout) }
         ) { trail.back() }
     }

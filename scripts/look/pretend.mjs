@@ -40,6 +40,10 @@ export function links(folder) {
   fs.writeFileSync(join(folder, 'src/short.rs'), `${refresh.split('\n').slice(0, 40).join('\n')}\n`);
   fs.rmSync(join(folder, 'away'), { force: true });
   fs.symlinkSync('/etc', join(folder, 'away'));
+  const beside = join(folder, '..', 'built');
+  fs.mkdirSync(beside, { recursive: true });
+  fs.writeFileSync(join(beside, 'banner.png'), Buffer.from(picture(3), 'base64'));
+  fs.writeFileSync(join(beside, 'mehd-linux-x64'), randomFillSync(Buffer.alloc(60_000_000)));
   const inside = {
     bare: 'src/refresh.rs',
     line: 'src/refresh.rs:41',
@@ -51,9 +55,15 @@ export function links(folder) {
     short: 'src/short.rs:35',
     windows: `\\\\wsl.localhost\\Ubuntu${folder.replaceAll('/', '\\')}\\src\\refresh.rs:41`,
   };
-  const outside = { above: '../secret.rs:3', elsewhere: '/etc/hostname:1', through: 'away/hostname:1', drive: 'C:\\work\\secret.rs:3', gone: 'src/gone.rs:4' };
+  const outside = {
+    picture: join(beside, 'banner.png'),
+    build: join(beside, 'mehd-linux-x64'),
+    elsewhere: '/etc/hostname:1',
+    through: 'away/hostname:1',
+  };
+  const cant = { above: '../secret.rs:3', drive: 'C:\\work\\secret.rs:3', gone: 'src/gone.rs:4' };
   const list = (all) => Object.entries(all).map(([name, to]) => `- [${name}](${to})`).join('\n');
-  return `These should open:\n\n${list(inside)}\n\nThese shouldn't:\n\n${list(outside)}`;
+  return `These should open:\n\n${list(inside)}\n\nSo should these, from outside the worktree:\n\n${list(outside)}\n\nThese shouldn't:\n\n${list(cant)}`;
 }
 
 export const long = [

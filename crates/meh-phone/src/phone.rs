@@ -6,7 +6,9 @@ use crate::{
     menu::Pick,
     models::Models,
     naming::name_to_pair_with,
-    panel, profiles,
+    panel::{self, AtFile},
+    profiles,
+    savings::{self, Savings},
     screens::{Eye, Screens, Which},
     sign_ins::{self, Goes, InBrowser},
     skills,
@@ -27,6 +29,7 @@ use meh_client::{
     conversation::{Around, Came, Conversation, NotShown, Own, View, Waiting, Wants},
     copies::{Copies, Limits},
     fence::Fence,
+    files::{self, Linked, Opened},
     folders, frames,
     link::{Following, Link, Network, Told, forget_this_app},
     look::{Look, Theme},
@@ -35,6 +38,7 @@ use meh_client::{
     now_ms,
     outbox::{self, Outbox, Unsent, is_starting},
     said::{self, BlockRef, Opens, ScreenRef},
+    saving::Went,
     search::{Looking, Typed},
     sidebar,
     skills::Offers,
@@ -331,6 +335,17 @@ enum Ask {
         #[serde(default)]
         at: Option<Value>,
     },
+    OpenFile {
+        thread: ThreadId,
+        at: AtFile,
+    },
+    SaveFile {
+        thread: ThreadId,
+        path: String,
+    },
+    StopSaving {
+        saving: u64,
+    },
     Watch {
         watching: u64,
         thread: ThreadId,
@@ -367,6 +382,7 @@ impl Ask {
             | Self::Theme { .. }
             | Self::Zone { .. }
             | Self::Draft { .. }
+            | Self::StopSaving { .. }
             | Self::Unwatch { .. } => WhileLocked::Works,
             Self::PageSaid { said } if said::decides(said) => WhileLocked::IsRefused,
             Self::PageSaid { .. }
@@ -377,6 +393,8 @@ impl Ask {
             | Self::Close
             | Self::Fold { .. }
             | Self::Panel { .. }
+            | Self::OpenFile { .. }
+            | Self::SaveFile { .. }
             | Self::Compose { .. }
             | Self::FindChoices { .. }
             | Self::Jump { .. }
@@ -469,6 +487,9 @@ enum Done {
     SignedIn(shared::Whose, Result<(), ClientError>),
     AgentSignInBegan(ProfileId, Result<u64, ClientError>),
     CodeSent(ProfileId, Option<u64>, Result<(), ClientError>),
+    Opened(Option<u64>, ThreadId, Result<Opened, String>),
+    KeptBlock(Result<PathBuf, String>),
+    Went(u64, Went),
 }
 
 #[derive(Clone, PartialEq)]
@@ -496,6 +517,7 @@ impl Phone {
             ear(json!({"heard": "trouble", "text": text}).to_string());
         }
         let copies = Copies::new(COPIES);
+        let savings = Savings::new(&home);
         let fence = Arc::new(Mutex::new(Fence::raise()));
         let (board, happened) = Board::new(stores);
         let speech = Speech::start(&home, ear.clone(), &network.handle());
@@ -539,6 +561,7 @@ impl Phone {
             signs_in_to: None,
             in_browser: None,
             agent_sign_in: None,
+            savings,
         };
         network
             .handle()
@@ -668,6 +691,7 @@ struct Actor {
     signs_in_to: Option<SignInTo>,
     in_browser: Option<InBrowser>,
     agent_sign_in: Option<AgentSignIn>,
+    savings: Savings,
 }
 
 fn content(attached: &[File], text: &str) -> Result<Vec<Block>, String> {
@@ -759,10 +783,6 @@ fn copied(block: &Block, bytes: Vec<u8>) -> Value {
         }
         Clip::Text(text) => json!({"heard": "copy", "text": text}),
     }
-}
-
-fn saved(block: &Block, bytes: Vec<u8>) -> Value {
-    json!({"heard": "save", "name": frames::file_name(block), "bytes": STANDARD.encode(bytes)})
 }
 
 fn attachment_panel(thread: ThreadId, block: &Block, bytes: Vec<u8>) -> Value {
@@ -871,6 +891,7 @@ impl Actor {
         self.dirty = true;
         self.say_its_used();
         self.tell_lock();
+        self.hand_over_saved();
     }
 
     fn set_standing(&mut self, standing: Standing) {
@@ -1211,6 +1232,8 @@ impl Actor {
         self.agent_sign_in = None;
         self.offers = Offers::default();
         self.history = None;
+        self.savings.forgets();
+        self.tell(self.savings.said());
         let locked = std::mem::take(&mut self.asked_while_locked).into_iter();
         let early = std::mem::take(&mut self.answered_early).into_iter();
         let ids = locked.map(|it| it.id).chain(early.map(|it| it.id));
@@ -1463,6 +1486,20 @@ impl Actor {
                     self.tell(json!({"heard": "trouble", "text": why}));
                 }
                 self.dirty = true;
+            }
+            Done::Opened(id, thread, Ok(opened)) => self.opened(id, thread, opened),
+            Done::Opened(id, _, Err(why)) => self.reply(id, Err(why)),
+            Done::KeptBlock(Ok(path)) => {
+                self.savings.is_ready(&path);
+                self.hand_over_saved();
+            }
+            Done::KeptBlock(Err(why)) => self.reply(None, Err(why)),
+            Done::Went(saving, went) => {
+                if let Some((name, error)) = self.savings.went(saving, went) {
+                    self.reply(None, Err(format!("Couldn't save {name}: {error}")));
+                }
+                self.tell(self.savings.said());
+                self.hand_over_saved();
             }
             Done::Forgot(id) => {
                 self.leaves_its_gateway();
@@ -2057,6 +2094,22 @@ impl Actor {
                     Ok(json!({"profile": profile}))
                 });
             }
+            Ask::OpenFile { at, .. } if at.folder => {
+                self.reply(id, Ok(json!({"shows": true})));
+            }
+            Ask::OpenFile { thread, at } => {
+                let path = at.file;
+                self.opens_file(id, &link, Linked { thread, path });
+            }
+            Ask::SaveFile { thread, path } => {
+                let started = self.saves(Linked { thread, path });
+                self.reply(id, started.map(|()| Value::Null));
+            }
+            Ask::StopSaving { saving } => {
+                self.savings.stops(saving);
+                self.tell(self.savings.said());
+                self.reply(id, Ok(Value::Null));
+            }
             Ask::Panel { thread, panel, at } => {
                 let link = link.clone();
                 self.asking(id, panel::open(link, thread, panel, at));
@@ -2172,12 +2225,10 @@ impl Actor {
                 }));
             }
             Wants::Panel(Opens::File, detail) => {
-                self.tell(json!({
-                    "heard": "open_panel",
-                    "thread": thread,
-                    "panel": "files",
-                    "at": {"link": detail},
-                }));
+                if let Some(link) = &self.board.link {
+                    let path = detail;
+                    self.opens_file(None, link, Linked { thread, path });
+                }
             }
             Wants::Panel(Opens::Attachment, detail) => {
                 let at = detail
@@ -2210,7 +2261,7 @@ impl Actor {
             }
             Wants::Copy(text) => self.tell(json!({"heard": "copy", "text": text})),
             Wants::CopyBlock(block) => self.with_block(block, copied),
-            Wants::SaveBlock(block) => self.with_block(block, saved),
+            Wants::SaveBlock(block) => self.save_block(block),
             Wants::Queues(on) => self.tell(json!({"heard": "queues", "on": on})),
             Wants::Place(_)
             | Wants::Key { .. }
@@ -2242,6 +2293,72 @@ impl Actor {
             };
             ear(said.to_string());
         });
+    }
+
+    fn save_block(&mut self, at: BlockRef) {
+        let Some((block, asked)) = self.page.bytes(at) else {
+            return;
+        };
+        let (folder, done) = (self.savings.a_folder(), self.done.clone());
+        self.runtime.spawn(async move {
+            let name = frames::file_name(&block);
+            let kept = match asked.await {
+                Ok(bytes) => savings::keeps(folder, &name, &bytes).map_err(|it| it.to_string()),
+                Err(error) => Err(words(&error)),
+            };
+            let kept = kept.map_err(|why| format!("Couldn't save {name}: {why}"));
+            let _ = done.send(Done::KeptBlock(kept));
+        });
+    }
+
+    fn opens_file(&self, id: Option<u64>, link: &Link, linked: Linked) {
+        let (link, done) = (link.clone(), self.done.clone());
+        self.runtime.spawn(async move {
+            let (thread, name) = (linked.thread, files::name_in(&linked.path));
+            let opened = files::open(&link, linked).await;
+            let opened = opened.map_err(|error| format!("Couldn't open {name}: {error}"));
+            let _ = done.send(Done::Opened(id, thread, opened));
+        });
+    }
+
+    fn opened(&mut self, id: Option<u64>, thread: ThreadId, opened: Opened) {
+        let (path, line) = match opened {
+            Opened::Saves { path } => {
+                let started = self.saves(Linked { thread, path });
+                return self.reply(id, started.map(|()| json!({"shows": false})));
+            }
+            Opened::Text { path, line } => (path, line),
+            Opened::Picture { path, .. } => (path, None),
+        };
+        if id.is_some() {
+            return self.reply(id, Ok(json!({"shows": true})));
+        }
+        if self.page.thread() == Some(thread) {
+            self.tell(json!({
+                "heard": "open_panel",
+                "thread": thread,
+                "panel": "files",
+                "at": {"file": path, "line": line},
+            }));
+        }
+    }
+
+    fn saves(&mut self, linked: Linked) -> Result<(), String> {
+        let link = self.board.link.as_ref().ok_or("This phone isn't paired")?;
+        let done = self.done.clone();
+        let tell = move |id, went| drop(done.send(Done::Went(id, went)));
+        self.savings.starts(&self.runtime, link, linked, tell)?;
+        self.tell(self.savings.said());
+        Ok(())
+    }
+
+    fn hand_over_saved(&mut self) {
+        if self.is_locked() {
+            return;
+        }
+        for save in self.savings.hands_over() {
+            self.tell(save);
+        }
     }
 
     fn open_attachment(&self, thread: ThreadId, at: BlockRef) {
@@ -2631,6 +2748,7 @@ mod tests {
             signs_in_to: None,
             in_browser: None,
             agent_sign_in: None,
+            savings: Savings::new(&home),
         };
         let mut bench = Bench {
             actor,
@@ -3540,7 +3658,7 @@ mod tests {
     }
 
     #[test]
-    fn a_block_you_copy_or_save_reaches_the_phone() {
+    fn a_block_you_copy_reaches_the_phone() {
         let mut bench = bench();
         let content = json!([
             {"type": "text", "text": "cargo test"},
@@ -3557,8 +3675,93 @@ mod tests {
         assert_eq!(does("copyBlock", 0), text);
         let picture = json!({"heard": "copy", "mime": "image/png", "bytes": "aGk="});
         assert_eq!(does("copyBlock", 1), picture);
-        let file = json!({"heard": "save", "name": "shot.png", "bytes": "aGk="});
-        assert_eq!(does("saveBlock", 1), file);
+    }
+
+    #[test]
+    fn a_linked_file_opens_or_comes_to_the_phone_to_be_saved() {
+        const FILES: &str = "/home/dana/.meh/files/";
+        let trial = trial();
+        let mock = json!({"id": 1, "ask": "mock", "scenario": "typical", "instant": true});
+        assert_eq!(trial.answer_to(mock)["error"], Value::Null);
+        let view = trial.hear("view");
+        let threads = view["threads"].as_object().expect("threads");
+        let thread = threads.keys().next().expect("a thread");
+        let asks = |id: u64, ask: &str, name: &str| {
+            let path = format!("{FILES}{name}");
+            let mut said = json!({"id": id, "ask": ask, "thread": thread, "path": path});
+            said["at"] = json!({"file": path});
+            said["panel"] = json!("files");
+            trial.answer_to(said)
+        };
+
+        let shows = asks(2, "open_file", "notes.md");
+        assert_eq!(shows["ok"], json!({"shows": true}));
+        let shown = &asks(3, "panel", "notes.md")["ok"];
+        assert_eq!(shown["view"]["view"], "code");
+        assert_eq!(shown["saves"], format!("{FILES}notes.md"));
+        let picture = asks(4, "open_file", "banner.jpg");
+        assert_eq!(picture["ok"], json!({"shows": true}));
+        let shown = &asks(5, "panel", "banner.jpg")["ok"];
+        assert_eq!(shown["mime"], "image/jpeg");
+        assert!(shown["image"].is_string() && shown["view"].is_null());
+
+        assert_eq!(asks(6, "save_file", "banner.jpg")["ok"], Value::Null);
+        let save = trial.hear("save");
+        assert_eq!(save["name"], "banner.jpg");
+        let path = save["path"].as_str().expect("a path");
+        assert!(Path::new(path).starts_with(&*trial.home));
+        assert!(std::fs::metadata(path).expect("it's there").len() > 0);
+
+        let build = asks(7, "open_file", "mehd-linux-x64");
+        assert_eq!(build["ok"], json!({"shows": false}));
+        let coming = loop {
+            let said = trial.hear("savings");
+            if said["savings"][0]["part"].as_f64() > Some(0.) {
+                break said["savings"][0].clone();
+            }
+        };
+        assert_eq!(coming["name"], "mehd-linux-x64");
+        let words = coming["words"].as_str().expect("words");
+        assert!(words.ends_with(" of 93 MB"), "{words}");
+        let stop = json!({"id": 8, "ask": "stop_saving", "saving": coming["id"]});
+        trial.phone.ask(&stop.to_string());
+        while trial.hear("savings")["savings"] != json!([]) {}
+
+        let gone = asks(9, "open_file", "gone.zip")["error"].clone();
+        let gone = gone.as_str().expect("why");
+        assert!(gone.starts_with("Couldn't open gone.zip: "), "{gone}");
+    }
+
+    #[test]
+    fn a_block_you_save_waits_for_the_lock() {
+        let mut bench = bench();
+        let content = json!([
+            {"type": "image", "mime": "image/png", "data": {"base64": "aGk="}, "name": "shot"},
+        ]);
+        let thread = showing(&mut bench, &content);
+        let (done, mut finished) = unbounded_channel();
+        bench.actor.done = done;
+        let block = json!({"seq": 1, "index": 0});
+        says(
+            &mut bench,
+            thread,
+            json!({"call": "saveBlock", "block": block}),
+        );
+        let kept = finished.blocking_recv().expect("it's kept");
+        bench.ask(json!({"ask": "choose_lock", "on": true}));
+        bench.ask(json!({"ask": "lock"}));
+        bench.actor.finished(kept);
+        let saves = |bench: &Bench| {
+            let mut heard = bench.heard();
+            heard.retain(|said| said["heard"] == "save");
+            heard
+        };
+        assert_eq!(saves(&bench), [] as [Value; 0]);
+        bench.ask(json!({"ask": "unlock"}));
+        let save = &saves(&bench)[0];
+        assert_eq!(save["name"], "shot.png");
+        let path = save["path"].as_str().expect("a path");
+        assert_eq!(std::fs::read(path).expect("it's there"), b"hi");
     }
 
     #[test]
@@ -3594,14 +3797,6 @@ mod tests {
         assert_eq!(by_link, std::slice::from_ref(&goes));
         let subthread = json!({"call": "openPanel", "name": "thread", "detail": other});
         assert_eq!(opens(subthread), [goes]);
-        let file = json!({"call": "openPanel", "name": "file", "detail": "./src/a.rs:4"});
-        let file_panel = json!({
-            "heard": "open_panel",
-            "thread": thread,
-            "panel": "files",
-            "at": {"link": "./src/a.rs:4"},
-        });
-        assert_eq!(opens(file), [file_panel]);
         let changes = json!({"call": "openPanel", "name": "changes", "detail": ""});
         let changes_panel = json!({
             "heard": "open_panel",

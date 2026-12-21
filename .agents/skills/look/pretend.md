@@ -22,7 +22,7 @@ What you type decides what the pretend agents do. Rows with * need Claude.
 | `#december` * | A long thread. Then say `#more`, and then `#rush` in it: plans, 32 finished subthreads with their steps, and three that run or ask. For the graph. |
 | `nest` * | Two subthreads: one that finishes after it starts the three of `split`, and one that keeps running. |
 | `pictures` * | Seven pictures it looks at in its steps, and then shows. |
-| `links` * | Links to files: with a line, with a full path, and some that shouldn't open. |
+| `links` * | Links to files: with a line, with a full path, a picture and a 60 MB build outside the worktree, and some that shouldn't open. |
 | `show` * | A table, a drawing and a page, for the side panel's tabs. |
 | `mocks` * | A small page, a tall one, and a question about it. |
 | `connector` * | A connector's app, which calls its tool and asks to open a link. Only with `./dev ios look`. |

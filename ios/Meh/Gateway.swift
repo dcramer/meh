@@ -236,7 +236,6 @@ enum PageAsk: Sendable {
     case open(URL)
     case copy(String)
     case copyPicture(Data, mime: String)
-    case save(Data, name: String)
 
     init?(_ said: [String: Any]) {
         let bytes = (said["bytes"] as? String).flatMap { Data(base64Encoded: $0) }
@@ -252,9 +251,6 @@ enum PageAsk: Sendable {
             } else {
                 return nil
             }
-        case "save":
-            guard let bytes, let name = said["name"] as? String else { return nil }
-            self = .save(bytes, name: name)
         default: return nil
         }
     }
@@ -348,6 +344,7 @@ final class Gateway {
     var usage: Usage?
     var deviceLoad: DeviceLoad?
     private(set) var skillsHeard = 0
+    private(set) var savings: [Saving] = []
     let speech: Speech
     let lock = Lock()
     let awake = Awake()
@@ -357,6 +354,7 @@ final class Gateway {
     @ObservationIgnored var alerted: ((Alert) -> Void)?
     @ObservationIgnored var signInAlerted: ((_ to: String, _ title: String) -> Void)?
 
+    @ObservationIgnored private let exports = Exports()
     @ObservationIgnored private var phone: OpaquePointer?
     @ObservationIgnored private let listener = Listener()
     @ObservationIgnored private var replies: [UInt64: CheckedContinuation<Data, any Error>] = [:]
@@ -598,8 +596,11 @@ final class Gateway {
             }
         case "reply": hearReply(said)
         case "queues": hasQueue = said["on"] as? Bool ?? false
-        case "open_link", "copy", "save":
+        case "open_link", "copy":
             if let ask = PageAsk(said) { pageAsked?(ask) }
+        case "savings": savings = Self.read(SavingsHeard.self, from: data)?.savings ?? []
+        case "save":
+            if let path = said["path"] as? String { exports.save(URL(fileURLWithPath: path)) }
         case "go": goTo = said["thread"] as? String
         case "found":
             let groups = said["groups"] as? [[String: Any]] ?? []

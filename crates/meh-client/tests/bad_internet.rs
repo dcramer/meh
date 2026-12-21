@@ -1,17 +1,20 @@
 use axum::{
     Json, Router,
-    extract::State,
+    extract::{Query, State},
     http::{HeaderValue, Method, StatusCode, Uri, Version, header::CONTENT_TYPE},
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
 use meh_client::{
     board::{Board, Notice, Stores},
+    files::Linked,
     link::{Following, Link, Told},
+    saving::{To, Went},
 };
 use meh_link::{
     api::{
         AskedUpdate, ErrorCode, Hidden, Index, News, Problem,
+        files::{ABOUT, About, UNKNOWN_KIND},
         members::{Challenge, Token},
         settings::Change,
         threads::PinThread,
@@ -26,8 +29,10 @@ use meh_link::{
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use meh_testing::{pretend_it_takes, quickly};
+use serde_json::Value;
 use std::{
     collections::BTreeMap,
+    path::Path,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU32, Ordering},
@@ -50,6 +55,17 @@ struct Seen {
     versions: Mutex<Vec<Version>>,
     hangs_up: bool,
     padding: usize,
+    file: Mutex<Sent>,
+}
+
+#[derive(Default)]
+struct Sent {
+    bytes: Vec<u8>,
+    mark: String,
+    at_a_time: usize,
+    asked: Vec<(u64, String)>,
+    then: Option<(Vec<u8>, String)>,
+    is_off: bool,
 }
 
 struct Gateway {
@@ -107,6 +123,36 @@ impl futures_core::Stream for Chunks {
                 Err(error) => Some(Err(error)),
             })
     }
+}
+
+async fn file(State(seen): State<Arc<Seen>>, Query(asked): Query<Value>) -> Response {
+    let mut file = seen.file.lock().unwrap();
+    let from: u64 = asked["from"].as_str().unwrap().parse().unwrap();
+    let mark = asked["mark"].as_str().unwrap_or_default().to_owned();
+    file.asked.push((from, mark.clone()));
+    if file.is_off {
+        let problem = Problem {
+            error: "gpu-01 is offline".into(),
+            code: Some(ErrorCode::Offline),
+            moved: None,
+        };
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(problem)).into_response();
+    }
+    let size = file.bytes.len() as u64;
+    let from = if mark == file.mark { from } else { 0 };
+    let about = About {
+        name: "app.bin".into(),
+        mime: UNKNOWN_KIND.into(),
+        size,
+        mark: file.mark.clone(),
+        from,
+    };
+    let rest = &file.bytes[from as usize..];
+    let some = rest[..rest.len().min(file.at_a_time)].to_vec();
+    if let Some((bytes, mark)) = file.then.take() {
+        (file.bytes, file.mark) = (bytes, mark);
+    }
+    ([(ABOUT, about.in_a_header())], some).into_response()
 }
 
 async fn work(State(seen): State<Arc<Seen>>) -> Json<bool> {
@@ -174,6 +220,7 @@ impl Gateway {
             .route("/v2/news", get(news))
             .route("/work", post(work).get(work))
             .route("/v2/threads/{thread}/pinned", put(pinned))
+            .route("/v2/threads/{thread}/file", get(file))
             .route("/v2/builds", post(wants_nothing))
             .route("/v2/updates", post(updates))
             .fallback(unknown)
@@ -512,6 +559,116 @@ async fn an_older_gateway_is_named_when_a_setting_changes_and_can_still_be_updat
             .unwrap();
         assert!(asked[&atlas].now);
         assert_eq!(unknown(), ["POST /v2/settings"]);
+    })
+    .await;
+}
+
+async fn sends(at_a_time: usize) -> (Gateway, Linked) {
+    let bytes = (0..1_000_000).map(|at| (at % 251) as u8).collect();
+    let seen = Seen::default();
+    *seen.file.lock().unwrap() = Sent {
+        bytes,
+        mark: "first".into(),
+        at_a_time,
+        ..Sent::default()
+    };
+    let linked = Linked {
+        thread: ThreadId::made_at(1),
+        path: "/tmp/app.bin".into(),
+    };
+    (Gateway::with(seen).await, linked)
+}
+
+async fn ends(mut saving: Following<Went>) -> Result<std::path::PathBuf, ClientError> {
+    let mut had = 0;
+    loop {
+        match saving.news.recv().await.expect("it says how it ended") {
+            Went::Got { bytes, of } => {
+                assert!(bytes <= of);
+                had = had.max(bytes);
+            }
+            Went::Saved(path) => {
+                assert_eq!(had, 1_000_000, "it said it had all of it");
+                return Ok(path);
+            }
+            Went::Failed(error) => return Err(error),
+        }
+    }
+}
+
+fn all_in(folder: &Path) -> Vec<String> {
+    let all = std::fs::read_dir(folder).unwrap();
+    let mut all: Vec<_> = all
+        .map(|its| its.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    all.sort();
+    all
+}
+
+#[tokio::test]
+async fn a_file_thats_cut_off_goes_on_where_it_stopped() {
+    quickly(async {
+        let folder = meh_testing::Folder::new();
+        let (gateway, linked) = sends(400_000).await;
+        let link = gateway.link(&[&gateway.address]);
+        let to = folder.join("mine.bin");
+        std::fs::write(&to, "what was there").unwrap();
+        let saved = ends(link.save(linked.clone(), To::File(to.clone()))).await;
+        assert_eq!(saved.unwrap(), to);
+        let asked = std::mem::take(&mut gateway.seen.file.lock().unwrap().asked);
+        let first = || "first".to_owned();
+        let went_on = [(0, String::new()), (400_000, first()), (800_000, first())];
+        assert_eq!(asked, went_on);
+        let bytes = gateway.seen.file.lock().unwrap().bytes.clone();
+        assert!(std::fs::read(&to).unwrap() == bytes);
+
+        for name in ["app.bin", "app (1).bin"] {
+            let to = To::Folder(folder.join("downloads"));
+            let saved = ends(link.save(linked.clone(), to)).await;
+            assert_eq!(saved.unwrap(), folder.join("downloads").join(name));
+        }
+        assert_eq!(
+            all_in(&folder),
+            ["downloads", "mine.bin"],
+            "no part is left"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_file_that_changed_meanwhile_is_never_two_halves() {
+    quickly(async {
+        let folder = meh_testing::Folder::new();
+        let (gateway, linked) = sends(600_000).await;
+        let link = gateway.link(&[&gateway.address]);
+        let anew = vec![7; 1_000_000];
+        gateway.seen.file.lock().unwrap().then = Some((anew.clone(), "second".into()));
+        let saving = link.save(linked, To::Folder(folder.to_path_buf()));
+        let saved = ends(saving).await.unwrap();
+        assert!(std::fs::read(saved).unwrap() == anew);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_file_that_cant_come_or_isnt_wanted_leaves_nothing() {
+    quickly(async {
+        let folder = meh_testing::Folder::new();
+        let (gateway, linked) = sends(400_000).await;
+        let link = gateway.link(&[&gateway.address]);
+        let to = || To::Folder(folder.to_path_buf());
+        let mut saving = link.save(linked.clone(), to());
+        let news = saving.news.recv().await;
+        assert!(matches!(news, Some(Went::Got { .. })), "{news:?}");
+        assert_eq!(all_in(&folder).len(), 1, "a part of it is here");
+        drop(saving);
+        meh_testing::until(async || all_in(&folder), Vec::is_empty).await;
+
+        gateway.seen.file.lock().unwrap().is_off = true;
+        let why = ends(link.save(linked, to())).await.unwrap_err();
+        assert_eq!(why.to_string(), "gpu-01 is offline");
+        assert!(all_in(&folder).is_empty());
     })
     .await;
 }

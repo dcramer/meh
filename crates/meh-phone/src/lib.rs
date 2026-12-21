@@ -8,6 +8,7 @@ mod naming;
 mod panel;
 mod phone;
 mod profiles;
+mod savings;
 mod screens;
 mod sign_ins;
 mod skills;

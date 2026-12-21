@@ -1,4 +1,4 @@
-use crate::frames;
+use crate::{files::name_of, frames};
 use meh_link::api::OnScreen;
 use meh_proto::{
     content::Block,
@@ -15,6 +15,7 @@ pub enum Key {
     Tool(String),
     Page(String),
     Block { seq: u64, index: usize },
+    Picture(String),
     Screen { by: String, id: String },
 }
 
@@ -45,6 +46,15 @@ impl Tab {
             key: Key::Page(url.to_owned()),
             name: address(url).to_owned(),
             icon: Kind::Page.icon().to_owned(),
+            news: false,
+        }
+    }
+
+    pub fn picture(path: &str) -> Self {
+        Self {
+            key: Key::Picture(path.to_owned()),
+            name: name_of(path),
+            icon: Kind::Picture.icon().to_owned(),
             news: false,
         }
     }

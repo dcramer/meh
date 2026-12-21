@@ -1,3 +1,4 @@
+use crate::files::safe;
 use meh_proto::{
     content::{Block, Data, frame::is_domain},
     event::{Event, EventKind},
@@ -148,11 +149,7 @@ pub fn file_name(block: &Block) -> String {
             .filter(|name| name.contains('.'))
             .map(str::to_owned)
     };
-    let safe = |name: String| {
-        name.replace(['/', '\\', '\0', ':'], "-")
-            .trim_start_matches('.')
-            .to_owned()
-    };
+    let safe = |name: String| safe(&name);
     match block {
         Block::Image {
             name: Some(name), ..

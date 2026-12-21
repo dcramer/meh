@@ -33,7 +33,7 @@ impl Patience {
         wait.min(LONGEST)
     }
 
-    pub async fn wait(&mut self, client: &Client) {
+    pub(super) async fn wait(&mut self, client: &Client) {
         let most = self.at_most();
         if most.is_zero() {
             return;

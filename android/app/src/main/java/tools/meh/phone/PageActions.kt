@@ -1,6 +1,7 @@
 package tools.meh.phone
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentResolver
@@ -63,7 +64,6 @@ fun PageActions(gateway: Gateway) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var exporting by rememberSaveable { mutableStateOf<File?>(null) }
-    var preparing by remember { mutableStateOf(false) }
     val save = rememberLauncherForActivityResult(StartActivityForResult()) { result ->
         val file = exporting ?: return@rememberLauncherForActivityResult
         exporting = null
@@ -83,8 +83,19 @@ fun PageActions(gateway: Gateway) {
             } catch (_: Exception) {
                 gateway.trouble = "Couldn't save the file."
             } finally {
-                file.delete()
+                file.parentFile?.deleteRecursively()
             }
+        }
+    }
+    LaunchedEffect(exporting, gateway.saves.size) {
+        if (exporting != null) return@LaunchedEffect
+        val file = gateway.saves.removeFirstOrNull() ?: return@LaunchedEffect
+        try {
+            save.launch(createDocument(file.name))
+            exporting = file
+        } catch (_: ActivityNotFoundException) {
+            file.parentFile?.deleteRecursively()
+            gateway.trouble = "Couldn't save the file."
         }
     }
 
@@ -104,31 +115,13 @@ fun PageActions(gateway: Gateway) {
                             }
                             clipboard.setPrimaryClip(clip)
                         }
-                        "save" -> {
-                            if (preparing || exporting != null) return@launch
-                            preparing = true
-                            try {
-                                exporting = withContext(Dispatchers.IO) {
-                                    val bytes = Base64.decode(asked.getString("bytes"), Base64.DEFAULT)
-                                    File.createTempFile("export-", null, context.cacheDir).apply { writeBytes(bytes) }
-                                }
-                                save.launch(createDocument(asked.str("name").ifBlank { "attachment" }))
-                            } finally {
-                                preparing = false
-                            }
-                        }
                     }
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {
                     gateway.trouble = when (action) {
                         "open_link" -> "Couldn't open that link."
-                        "copy" -> "Couldn't copy that."
-                        else -> {
-                            exporting?.delete()
-                            exporting = null
-                            "Couldn't save the file."
-                        }
+                        else -> "Couldn't copy that."
                     }
                 }
             }

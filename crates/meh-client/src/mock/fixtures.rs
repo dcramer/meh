@@ -22,7 +22,7 @@ use meh_proto::{
     content::{Block, Data, Size as ImageSize},
     event::{
         Checks, Event, EventKind, FileChange, ModelChoice, PlanItem, PlanStatus, PrState, PrStatus,
-        PullRequest, Step, StepKind, StepStatus, SubthreadEnd, TurnEnd, Usage,
+        PullRequest, Sender, Step, StepKind, StepStatus, SubthreadEnd, TurnEnd, Usage,
     },
     id::{BlobId, ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
     pr::{PrCard, PrId, Size as PrSize},
@@ -420,6 +420,23 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
             device: Some(app_id),
             queued: false,
             from: None,
+        },
+    );
+    q_log.push(
+        now.saturating_sub(41 * MINUTE),
+        EventKind::UserMessage {
+            id: MessageId::made_at(now.saturating_sub(41 * MINUTE) + 1),
+            content: std::iter::once(Block::text(
+                "A build with the new timer, how the banner looks, and my notes.",
+            ))
+            .chain(super::folder::given())
+            .collect(),
+            device: None,
+            queued: false,
+            from: Some(Sender {
+                thread: ThreadId::made_at(now.saturating_sub(50 * MINUTE)),
+                title: "Build the session fix".into(),
+            }),
         },
     );
     q_log.push(now.saturating_sub(40 * MINUTE), EventKind::TurnStarted);

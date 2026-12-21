@@ -124,6 +124,35 @@ final class ThreadTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [pasted], timeout: 10), .completed, "the whole message is copied")
     }
 
+    func testALinkedFileOpensOrIsSaved() {
+        let phone = Phone(paired: true, mock: "typical")
+        let file = { (name: String) in
+            phone.app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+        }
+        phone.openThread("Fix the session timeout banner")
+        let build = phone.shown(file("mehd-linux-x64"), "the files another thread sent")
+        build.tap()
+        let stop = phone.see(phone.named("Stop saving mehd-linux-x64"), "that it downloads")
+        phone.see(phone.text(saying: " of 93 MB"), "how far it is")
+        phone.shoot("saving")
+        stop.tap()
+        phone.gone(stop, "the download, once stopped")
+        file("notes.md").tap()
+        let save = phone.shown(phone.named("Save notes.md"), "the file in the panel")
+        phone.see(phone.text(saying: "The binary has the new timer"), "what the file says")
+        phone.shoot("file")
+        save.tap()
+        let cancel = phone.shown(phone.app.navigationBars.buttons["Cancel"].firstMatch, "the system's save sheet")
+        phone.shoot("save-sheet")
+        cancel.tap()
+        phone.gone(cancel, "the save sheet")
+        phone.tap("Close panel")
+        phone.shown(file("banner.jpg"), "the thread, once the panel is closed").tap()
+        phone.shown(phone.named("Save banner.jpg"), "the picture in the panel")
+        phone.shown(phone.app.scrollViews.images.firstMatch, "the picture")
+        phone.shoot("picture")
+    }
+
     func testAThreadIsRenamedPinnedAndArchived() {
         let phone = Phone(paired: true)
         phone.openThread("Deploy the docs")

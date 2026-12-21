@@ -22,6 +22,7 @@ use crate::{
     panel::{Graphs, InProjects, Loaded, Region, Side, is_ours},
     peek::Peek,
     places::Places,
+    saving::Saving,
     settings::Fields,
     setup::{Settling, Setup, add_device::Added, first_run::own_name},
     speech::{Talk, TalkKey},
@@ -39,7 +40,7 @@ use meh_client::{
     board::Problem,
     compose, connectors,
     conversation::{Around, Waiting, Wants},
-    extensions, frames,
+    extensions,
     link::{Asked, Link},
     notes,
     pleasantries::{Moment, say},
@@ -191,6 +192,7 @@ pub struct Shell {
     pub news: News,
     pub places: Places,
     pub toasts: Toasts,
+    pub savings: Vec<Saving>,
     pub letting_in: Option<LettingIn>,
     pub side: Side,
     pub in_projects: InProjects,
@@ -429,6 +431,7 @@ impl Shell {
             news: News::default(),
             places: Places::default(),
             toasts: Toasts::default(),
+            savings: vec![],
             letting_in: None,
             side: Side::default(),
             in_projects: InProjects::default(),
@@ -1177,41 +1180,6 @@ impl Shell {
             }
         };
         cx.write_to_clipboard(item);
-    }
-
-    fn save_block(
-        &mut self,
-        block: Block,
-        bytes: Vec<u8>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let folder = std::env::home_dir().unwrap_or_default();
-        let downloads = folder.join("Downloads");
-        let folder = if downloads.is_dir() {
-            downloads
-        } else {
-            folder
-        };
-        let asked = cx.prompt_for_new_path(&folder, Some(&frames::file_name(&block)));
-        cx.spawn_in(window, async move |shell, cx| {
-            let Ok(Ok(Some(path))) = asked.await else {
-                return;
-            };
-            let name = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            let saved = cx
-                .background_spawn(async move { std::fs::write(path, bytes) })
-                .await;
-            let _ = shell.update(cx, |shell, cx| match saved {
-                Ok(()) => shell.done_unseen(format!("Saved {name}"), cx),
-                Err(error) => shell.failed(format!("Couldn't save {name}"), &error.to_string(), cx),
-            });
-        })
-        .detach();
     }
 
     pub fn trouble(&self, cx: &App) -> Option<String> {
