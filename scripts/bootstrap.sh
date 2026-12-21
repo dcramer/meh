@@ -180,4 +180,4 @@ if [ -n "$check" ]; then
 elif [ -n "$missing" ]; then
   exec "$0" --check
 fi
-echo 'Ready. README.md says what to run next.'
+echo 'Ready. CONTRIBUTING.md says what to run next.'

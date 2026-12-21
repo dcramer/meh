@@ -87,6 +87,6 @@ Use `--workspace`, and choose tests with `-E`.
 | The mobile apps | `docs/ios.md` |
 | Extensions | `docs/extensions.md` |
 | Traces and logs | `docs/telemetry.md` |
-| Builds, tests, other devices | `README.md` |
+| Builds, tests, other devices | `CONTRIBUTING.md` |
 | Releases, and what a build has built in | `docs/releasing.md` |
 | Why meh is as it is, and what's next | `design.mdx` and `roadmap.mdx` in `web/site/src/content/docs/docs` |
