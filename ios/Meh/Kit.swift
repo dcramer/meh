@@ -399,3 +399,25 @@ struct Pick: View {
         .named(name)
     }
 }
+
+struct Within: View {
+    let title: String
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Icon(name: "corner-left-up", size: 12)
+                .foregroundStyle(look.faint)
+            Text(title).lineLimit(1)
+        }
+    }
+}
+
+struct PullRequestIcon: View {
+    let pr: PullRequest
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Icon(name: pr.icon, size: 12).foregroundStyle(look.colour(of: pr.tone))
+    }
+}

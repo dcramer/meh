@@ -1,0 +1,163 @@
+import SwiftUI
+
+struct TopBarParent {
+    let title: String
+    let open: () -> Void
+}
+
+struct TopBarDevice {
+    let icon: String
+    let name: String
+}
+
+struct Bar<Content: View>: View {
+    var back: (() -> Void)?
+    @ViewBuilder let content: Content
+    @Environment(\.showSidebar) private var showSidebar
+    @Environment(\.column) private var column
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if let back {
+                IconButton(icon: "chevron-left", name: "Back", action: back)
+            } else if let showSidebar {
+                IconButton(icon: "panel-left", name: "Show the sidebar") { showSidebar() }
+            }
+            content
+        }
+        .padding(.leading, back != nil || showSidebar != nil ? column.margin - IconButton.around : column.margin)
+        .padding(.trailing, column.margin - IconButton.around)
+        .onTopLine(height: Size.bar)
+    }
+}
+
+struct TopBar<Trailing: View>: View {
+    let title: String
+    var note: String?
+    var noteIcon: String?
+    var parent: TopBarParent?
+    var device: TopBarDevice?
+    var pr: PullRequest?
+    var back: (() -> Void)?
+    @ViewBuilder var trailing: Trailing
+    @Environment(\.look) private var look
+    @Environment(\.column) private var column
+    @Environment(\.hasSideButtons) private var hasSideButtons
+
+    var body: some View {
+        if hasSideButtons { oneLine } else { bar }
+    }
+
+    private var oneLine: some View {
+        HStack(spacing: 0) {
+            if let back {
+                IconButton(icon: "chevron-left", name: "Back", action: back)
+                    .padding(.leading, -IconButton.around)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(title)
+                    .font(.barTitle)
+                    .foregroundStyle(look.text)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                    .named("Heading")
+                Group {
+                    if let parent {
+                        Button(action: parent.open) {
+                            Within(title: parent.title)
+                                .frame(minHeight: Size.row)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(Press())
+                        .frame(height: Size.besideTitle)
+                        .accessibilityLabel("In \(parent.title)")
+                        .accessibilityHint("Opens \(parent.title)")
+                        .named("Back to \(parent.title)")
+                    } else if let note {
+                        Text(note).lineLimit(1)
+                    }
+                    if let device { DeviceWords(device: device).fixedSize() }
+                }
+                .font(.besideTitle)
+                .foregroundStyle(look.quiet)
+            }
+            Spacer(minLength: 0)
+            trailing
+        }
+        .padding(.horizontal, column.margin)
+        .onTopLine(height: Size.row)
+    }
+
+    private var bar: some View {
+        Bar(back: back) {
+            if let parent {
+                Button(action: parent.open) {
+                    words.frame(minHeight: Size.bar).contentShape(Rectangle())
+                }
+                .buttonStyle(Press())
+                .accessibilityLabel([title, "in \(parent.title)", pr?.says].compactMap(\.self).joined(separator: ", "))
+                .accessibilityHint("Opens \(parent.title)")
+                .named("Back to \(parent.title)")
+            } else {
+                words
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            Spacer(minLength: 0)
+            trailing
+        }
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title)
+                .font(.barTitle)
+                .foregroundStyle(look.text)
+                .lineLimit(1)
+            if note != nil || parent != nil {
+                HStack(spacing: 12) {
+                    if let parent {
+                        Within(title: parent.title)
+                    } else if let note {
+                        HStack(spacing: 5) {
+                            if let noteIcon { Icon(name: noteIcon, size: 12).foregroundStyle(look.faint) }
+                            Text(note).lineLimit(1)
+                        }
+                    }
+                    if let device {
+                        DeviceWords(device: device).layoutPriority(1)
+                    }
+                    if let pr { PullRequestNumber(pr: pr) }
+                }
+                .font(.besideTitle)
+                .foregroundStyle(look.quiet)
+            }
+        }
+    }
+}
+
+private struct DeviceWords: View {
+    let device: TopBarDevice
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Icon(name: device.icon, size: 12).foregroundStyle(look.faint)
+            Text(device.name).lineLimit(1)
+        }
+    }
+}
+
+private struct PullRequestNumber: View {
+    let pr: PullRequest
+
+    var body: some View {
+        HStack(spacing: 5) {
+            PullRequestIcon(pr: pr)
+            Text("#\(String(pr.number))").monospacedDigit()
+        }
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(pr.says)
+    }
+}

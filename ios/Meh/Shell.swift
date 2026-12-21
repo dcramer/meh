@@ -91,11 +91,8 @@ struct Shell: View {
     @State private var promptedSignIn: SignInPrompt?
     @State private var panelWide = false
     @State private var isLooking = false
-    @GestureState private var pulled: CGFloat = 0
     @State private var reserved: EdgeInsets?
-    @State private var barRoom: CGRect?
     @Environment(Gateway.self) private var gateway
-    @Environment(\.look) private var look
 
     var body: some View {
         BarSide { edge in
@@ -110,27 +107,24 @@ struct Shell: View {
                 Group {
                     switch layout.arrangement {
                     case .drawer:
-                        drawer(width: max(space.size.width - Layout.roomBeside, 0))
-                            .environment(\.column, .within(space.size.width))
-                            .safeAreaPadding(.top, layout.room.top)
-                            .safeAreaPadding(.bottom, layout.bottom)
-                            .background(look.ink.ignoresSafeArea())
-                            .sheet(isPresented: hasPanel) {
-                                if trail.panel != nil {
-                                    panel(layout)
-                                        .environment(gateway)
-                                        .presentationDetents([.large])
-                                        .presentationDragIndicator(.visible)
-                                }
-                            }
+                        Drawer(
+                            layout: layout, trail: $trail, isLooking: $isLooking, isPushed: isPushed, go: go
+                        ) { main } panel: { panel(layout) }
                     case .columns:
-                        beside(layout)
-                            .background(look.rail.ignoresSafeArea())
+                        Columns(
+                            layout: layout, seen: seen(in: layout), trail: $trail, listHidden: $listHidden,
+                            isLooking: $isLooking, go: go
+                        ) { main } panel: { panel(layout) }
                     case .aboveAndBelow(let crease):
-                        aboveAndBelow(crease, layout)
-                            .background(look.rail.ignoresSafeArea())
+                        AboveAndBelow(
+                            layout: layout, crease: crease, trail: trail, isLooking: $isLooking, go: go
+                        ) { main } panel: { panel(layout) }
                     case .sideButtonsClosed(let edge), .sideButtonsOpen(let edge, _):
-                        besideButtons(layout, on: edge, keyboard: space.size.height + all.top)
+                        BesideButtons(
+                            layout: layout, edge: edge, keyboard: space.size.height + all.top, seen: seen(in: layout),
+                            trail: $trail, listHidden: $listHidden, isLooking: $isLooking, isPushed: isPushed,
+                            panelIsDeep: panelIsDeep, go: go, turnPanel: turnPanel
+                        ) { main } panel: { panel(layout) }
                     }
                 }
                 .environment(\.hasKeyboard, layout.isTyping)
@@ -230,30 +224,6 @@ struct Shell: View {
         if isPushed { navPath.removeLast() }
     }
 
-    private func drawer(width: CGFloat) -> some View {
-        let isOut = trail.isAtThreads
-        let shown = isOut ? width + min(pulled, 0) : max(min(pulled, width), 0)
-        return ZStack(alignment: .leading) {
-            main
-                .environment(\.showSidebar, .sliding($trail))
-                .accessibilityHidden(isOut)
-            look.deep
-                .opacity((look.isDark ? 0.6 : 0.4) * shown / max(width, 1))
-                .ignoresSafeArea()
-                .allowsHitTesting(isOut)
-                .onTapGesture { slideAway() }
-                .accessibilityHidden(true)
-            Sidebar(place: trail.place, form: .drawer, isLooking: $isLooking, choose: go)
-                .frame(width: width)
-                .background(look.rail.ignoresSafeArea())
-                .offset(x: shown - width)
-                .environment(\.isOutOfSight, shown == 0)
-                .accessibilityHidden(shown == 0)
-                .simultaneousGesture(drag(width: width))
-            pullStrip(width: width)
-        }
-    }
-
     private func panel(_ layout: Layout) -> some View {
         PanelPane(
             panel: Binding(
@@ -263,59 +233,6 @@ struct Shell: View {
             canExpand: layout.arrangement == .columns, isWide: $panelWide, isDeep: $panelIsDeep,
             showMessage: { showMessage(in: layout) }
         ) { trail.back() }
-    }
-
-    private var hasPanel: Binding<Bool> {
-        Binding(get: { trail.panel != nil }, set: { if !$0, trail.panel != nil { trail.back() } })
-    }
-
-    private func besideButtons(_ layout: Layout, on edge: HorizontalEdge, keyboard: CGFloat) -> some View {
-        let side = SideLayout(layout, on: edge, shown: seen(in: layout))
-        let isList = side.shown == [.threads]
-        return ZStack(alignment: .topLeading) {
-            SidePane(step: .threads, side: side, isTyping: layout.isTyping) {
-                Sidebar(
-                    place: isList ? .nothing : trail.place, form: side.isOpen ? .beside : .page, isLooking: $isLooking,
-                    choose: go)
-            }
-            SidePane(step: .place, side: side, isTyping: layout.isTyping) {
-                main
-            }
-            if trail.panel != nil {
-                SidePane(step: .panel, side: side, isTyping: layout.isTyping) {
-                    panel(layout)
-                }
-            }
-            if !side.isOpen, !trail.isAtThreads { backStrip }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .environment(\.hasSideButtons, true)
-        .animation(Motion.usual, value: side)
-        .background((side.isOpen || isList ? look.rail : look.ink).ignoresSafeArea())
-        .overlay {
-            ZStack(alignment: .topLeading) {
-                BarRoom(edge: edge, width: SideButtons.slot) { barRoom = $0 }.id(edge)
-                if let barRoom {
-                    let end = min(barRoom.maxY, keyboard - SideLayout.gap)
-                    SideButtons(
-                        trail: trail, side: side, height: max(end - barRoom.minY, SideButtons.slot),
-                        isTyping: layout.isTyping, isLooking: isLooking, act: act)
-                        .offset(x: barRoom.minX, y: barRoom.minY)
-                }
-            }
-            .ignoresSafeArea()
-        }
-    }
-
-    private func act(_ what: SideButtons.Act) {
-        Keyboard.dismiss()
-        switch what {
-        case .back: trail.back()
-        case .list: listHidden.toggle()
-        case .look: isLooking.toggle()
-        case .changes: turnPanel("changes")
-        case .go(let place): go(to: place)
-        }
     }
 
     private func turnPanel(_ kind: String) {
@@ -331,97 +248,6 @@ struct Shell: View {
         isLooking = false
         if place == .settings, isPushed { navPath = NavigationPath() }
         trail.go(to: place)
-    }
-
-    private func aboveAndBelow(_ crease: ClosedRange<CGFloat>, _ layout: Layout) -> some View {
-        let room = layout.room
-        let column = Column.within(layout.size.width - room.leading - room.trailing)
-        return VStack(spacing: 0) {
-            main
-                .environment(\.isSheet, true)
-                .frame(height: max(crease.lowerBound - SideLayout.besideCrease - room.top, 0))
-                .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
-                .padding(.top, room.top)
-                .padding(.bottom, crease.upperBound - crease.lowerBound + SideLayout.besideCrease * 2)
-            Group {
-                if trail.panel != nil {
-                    panel(layout)
-                        .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
-                } else {
-                    Sidebar(place: trail.place, form: .drawer, isLooking: $isLooking, choose: go)
-                }
-            }
-            .padding(.bottom, room.bottom)
-        }
-        .environment(\.column, column)
-        .padding(.leading, room.leading)
-        .padding(.trailing, room.trailing)
-        .ignoresSafeArea(.keyboard, edges: .bottom)
-    }
-
-    private func beside(_ layout: Layout) -> some View {
-        let room = layout.room
-        let seen = seen(in: layout)
-        let hasPanel = seen.contains(.panel)
-        let hasList = seen.contains(.threads)
-        let hasMain = seen.contains(.place)
-        return HStack(spacing: 0) {
-            if hasList {
-                Sidebar(
-                    place: trail.place, form: .column(hide: hideList), isLooking: $isLooking, choose: go)
-                    .frame(width: layout.sidebarWidth)
-                    .padding(.leading, room.leading)
-                    .padding(.top, room.top)
-                    .padding(.bottom, room.bottom)
-                    .ignoresSafeArea(.keyboard, edges: .bottom)
-                    .transition(.move(edge: .leading))
-            }
-            if hasMain {
-                main
-                    .environment(\.isSheet, true)
-                    .environment(
-                        \.showSidebar,
-                        hasList ? nil : .asColumn(
-                            hidden: $listHidden,
-                            closingPanelOf: hasPanel && layout.mostColumns == 2 ? $trail : nil))
-                    .environment(\.column, .within(layout.sheetWidth(sidebarOut: hasList, hasPanel: hasPanel)))
-                    .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
-                    .padding(.leading, hasList ? Layout.gap : room.leading)
-                    .padding(.top, room.top)
-                    .padding(.trailing, hasPanel ? 0 : room.trailing)
-                    .padding(.bottom, layout.bottom)
-            }
-            if hasPanel {
-                panel(layout)
-                    .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
-                    .padding(.leading, hasMain || hasList ? Layout.gap : room.leading)
-                    .padding(.top, room.top)
-                    .padding(.trailing, room.trailing)
-                    .padding(.bottom, layout.bottom)
-            }
-        }
-    }
-
-    private func pullStrip(width: CGFloat) -> some View {
-        edgeStrip
-            .gesture(drag(width: width))
-            .allowsHitTesting(!trail.isAtThreads && !isPushed)
-    }
-
-    private var backStrip: some View {
-        edgeStrip
-            .gesture(
-                DragGesture(minimumDistance: 12).onEnded { moved in
-                    if moved.predictedEndTranslation.width > Layout.sidebar.lowerBound / 3 { act(.back) }
-                })
-            .allowsHitTesting(trail.last == .panel ? !panelIsDeep : !isPushed)
-    }
-
-    private var edgeStrip: some View {
-        Color.clear
-            .frame(width: Layout.margin)
-            .contentShape(Rectangle())
-            .accessibilityHidden(true)
     }
 
     private var main: some View {
@@ -475,39 +301,6 @@ struct Shell: View {
             }
         }
     }
-
-    private func slideAway() {
-        Keyboard.dismiss()
-        trail.stay()
-    }
-
-    private func hideList() {
-        Keyboard.dismiss()
-        listHidden = true
-    }
-
-    private func drag(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 12)
-            .updating($pulled) { moved, pulled, _ in pulled = moved.translation.width }
-            .onEnded { moved in
-                let far = moved.predictedEndTranslation.width
-                if trail.isAtThreads, far < -width / 3 { slideAway() }
-                if !trail.isAtThreads, far > width / 3 { ShowSidebar.sliding($trail)() }
-            }
-    }
-}
-
-struct Within: View {
-    let title: String
-    @Environment(\.look) private var look
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Icon(name: "corner-left-up", size: 12)
-                .foregroundStyle(look.faint)
-            Text(title).lineLimit(1)
-        }
-    }
 }
 
 private struct Staying: View {
@@ -521,208 +314,11 @@ private struct Staying: View {
     }
 }
 
-struct PullRequestIcon: View {
-    let pr: PullRequest
-    @Environment(\.look) private var look
-
+struct EdgeStrip: View {
     var body: some View {
-        Icon(name: pr.icon, size: 12).foregroundStyle(look.colour(of: pr.tone))
-    }
-}
-
-struct TopBarParent {
-    let title: String
-    let open: () -> Void
-}
-
-struct TopBarDevice {
-    let icon: String
-    let name: String
-}
-
-struct Bar<Content: View>: View {
-    var back: (() -> Void)?
-    @ViewBuilder let content: Content
-    @Environment(\.showSidebar) private var showSidebar
-    @Environment(\.column) private var column
-
-    var body: some View {
-        HStack(spacing: 0) {
-            if let back {
-                IconButton(icon: "chevron-left", name: "Back", action: back)
-            } else if let showSidebar {
-                IconButton(icon: "panel-left", name: "Show the sidebar") { showSidebar() }
-            }
-            content
-        }
-        .padding(.leading, back != nil || showSidebar != nil ? column.margin - IconButton.around : column.margin)
-        .padding(.trailing, column.margin - IconButton.around)
-        .onTopLine(height: Size.bar)
-    }
-}
-
-struct TopBar<Trailing: View>: View {
-    let title: String
-    var note: String?
-    var noteIcon: String?
-    var parent: TopBarParent?
-    var device: TopBarDevice?
-    var pr: PullRequest?
-    var back: (() -> Void)?
-    @ViewBuilder var trailing: Trailing
-    @Environment(\.look) private var look
-    @Environment(\.column) private var column
-    @Environment(\.hasSideButtons) private var hasSideButtons
-
-    var body: some View {
-        if hasSideButtons { oneLine } else { bar }
-    }
-
-    private var oneLine: some View {
-        HStack(spacing: 0) {
-            if let back {
-                IconButton(icon: "chevron-left", name: "Back", action: back)
-                    .padding(.leading, -IconButton.around)
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(title)
-                    .font(.barTitle)
-                    .foregroundStyle(look.text)
-                    .lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
-                    .named("Heading")
-                Group {
-                    if let parent {
-                        Button(action: parent.open) {
-                            Within(title: parent.title)
-                                .frame(minHeight: Size.row)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(Press())
-                        .frame(height: Size.besideTitle)
-                        .accessibilityLabel("In \(parent.title)")
-                        .accessibilityHint("Opens \(parent.title)")
-                        .named("Back to \(parent.title)")
-                    } else if let note {
-                        Text(note).lineLimit(1)
-                    }
-                    if let device { DeviceWords(device: device).fixedSize() }
-                }
-                .font(.besideTitle)
-                .foregroundStyle(look.quiet)
-            }
-            Spacer(minLength: 0)
-            trailing
-        }
-        .padding(.horizontal, column.margin)
-        .onTopLine(height: Size.row)
-    }
-
-    private var bar: some View {
-        Bar(back: back) {
-            if let parent {
-                Button(action: parent.open) {
-                    words.frame(minHeight: Size.bar).contentShape(Rectangle())
-                }
-                .buttonStyle(Press())
-                .accessibilityLabel([title, "in \(parent.title)", pr?.says].compactMap(\.self).joined(separator: ", "))
-                .accessibilityHint("Opens \(parent.title)")
-                .named("Back to \(parent.title)")
-            } else {
-                words
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.isHeader)
-            }
-            Spacer(minLength: 0)
-            trailing
-        }
-    }
-
-    private var words: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(title)
-                .font(.barTitle)
-                .foregroundStyle(look.text)
-                .lineLimit(1)
-            if note != nil || parent != nil {
-                HStack(spacing: 12) {
-                    if let parent {
-                        Within(title: parent.title)
-                    } else if let note {
-                        HStack(spacing: 5) {
-                            if let noteIcon { Icon(name: noteIcon, size: 12).foregroundStyle(look.faint) }
-                            Text(note).lineLimit(1)
-                        }
-                    }
-                    if let device {
-                        DeviceWords(device: device).layoutPriority(1)
-                    }
-                    if let pr { PullRequestNumber(pr: pr) }
-                }
-                .font(.besideTitle)
-                .foregroundStyle(look.quiet)
-            }
-        }
-    }
-}
-
-private struct DeviceWords: View {
-    let device: TopBarDevice
-    @Environment(\.look) private var look
-
-    var body: some View {
-        HStack(spacing: 5) {
-            Icon(name: device.icon, size: 12).foregroundStyle(look.faint)
-            Text(device.name).lineLimit(1)
-        }
-    }
-}
-
-private struct PullRequestNumber: View {
-    let pr: PullRequest
-
-    var body: some View {
-        HStack(spacing: 5) {
-            PullRequestIcon(pr: pr)
-            Text("#\(String(pr.number))").monospacedDigit()
-        }
-        .fixedSize()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(pr.says)
-    }
-}
-
-struct Empty: View {
-    let start: () -> Void
-    @Environment(Gateway.self) private var gateway
-    @Environment(\.look) private var look
-
-    var body: some View {
-        VStack(spacing: 0) {
-            TopBar(title: "") { EmptyView() }
-            Spacer()
-            VStack(spacing: 14) {
-                if !gateway.isSynced {
-                    if gateway.standing == .connecting {
-                        ProgressView()
-                    } else {
-                        Text("Waiting for \(gateway.gatewayName ?? "your gateway").")
-                            .font(.control)
-                            .foregroundStyle(look.quiet)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 24)
-                    }
-                } else {
-                    Text(gateway.threads.isEmpty ? "No threads yet." : gateway.allQuiet)
-                        .font(.custom(Face.slab, fixedSize: Size.title).weight(.heavy))
-                        .foregroundStyle(look.text)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 24)
-                    PlainButton(words: "New thread", action: start)
-                }
-            }
-            Spacer()
-        }
-        .background(look.ink)
+        Color.clear
+            .frame(width: Layout.margin)
+            .contentShape(Rectangle())
+            .accessibilityHidden(true)
     }
 }
