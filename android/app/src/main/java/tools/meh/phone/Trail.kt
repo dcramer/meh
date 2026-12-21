@@ -27,7 +27,12 @@ sealed interface Place {
                 "notifications" -> return Notifications
             }
             val rows = gateway.state.rows("sections").flatMap { it.rows("rows") }
-            val match = gateway.thread?.let { wanted ->
+            val title = gateway.thread ?: when (gateway.shot) {
+                "live" -> "Deploy preview"
+                "changes", "files", "panel" -> "session timeout"
+                else -> null
+            }
+            val match = title?.let { wanted ->
                 rows.find { it.str("thread") == wanted || it.str("title").contains(wanted, ignoreCase = true) }
             }
             val first = match?.str("thread") ?: gateway.needsYou.firstOrNull() ?: rows.firstOrNull()?.str("thread")
@@ -42,7 +47,14 @@ class Trail(initial: Place, drawer: Boolean) {
     val thread get() = (place as? Place.Thread)?.id
     var atThreads by mutableStateOf(drawer)
     var listHidden by mutableStateOf(!drawer)
-    var panel by mutableStateOf<String?>(null)
+    var expanded by mutableStateOf(false)
+    private var opened by mutableStateOf<JSONObject?>(null)
+    var panel: JSONObject?
+        get() = opened
+        set(next) {
+            if (next == null) expanded = false
+            opened = next
+        }
 
     fun go(next: Place) {
         if (place != next) panel = null
@@ -62,19 +74,21 @@ class Trail(initial: Place, drawer: Boolean) {
                     Place.Notifications -> "notifications"
                     Place.Empty -> ""
                 }
-                listOf(name, it.atThreads, it.listHidden, it.panel.orEmpty())
+                val panel = it.panel?.takeUnless { p -> p.has("image") || p.has("view") }
+                listOf(name, it.atThreads, it.listHidden, panel?.toString().orEmpty(), it.expanded)
             },
             restore = {
                 val place = when (val name = it[0] as String) {
                     "new" -> Place.New
-                    "settings" -> Place.Settings
                     "notifications" -> Place.Notifications
                     "" -> Place.Empty
+                    "settings" -> Place.Settings
                     else -> Place.Thread(name)
                 }
                 Trail(place, it[1] as Boolean).apply {
                     listHidden = it[2] as Boolean
-                    panel = (it[3] as String).ifEmpty { null }
+                    panel = (it[3] as String).takeIf(String::isNotEmpty)?.let(::JSONObject)
+                    expanded = panel != null && it[4] as Boolean
                 }
             }
         )

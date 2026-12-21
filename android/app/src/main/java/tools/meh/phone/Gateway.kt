@@ -42,6 +42,9 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         get() = preferences.getString("lastProject", "").orEmpty()
         set(value) { preferences.edit().putString("lastProject", value).apply() }
 
+    var screens by mutableStateOf<JSONObject?>(null)
+    var liveReady by mutableStateOf(false)
+    var panelReady by mutableStateOf(false)
     var state by mutableStateOf(JSONObject())
         private set
     var standing by mutableStateOf("starting")
@@ -200,6 +203,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                     answered.clear()
                     found = null
                     panel = null
+                    screens = null
                     hasQueue = false
                 }
                 pendingLink?.let { pendingLink = null; link(it) }
@@ -233,6 +237,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "go" -> goTo = thread
             "start_over" -> startOver = event.str("project")
             "found" -> found = event
+            "screens" -> screens = event
             "open_panel" -> panel = event
             "answered" -> answered[thread] = true
             "trouble" -> trouble = event.str("text")

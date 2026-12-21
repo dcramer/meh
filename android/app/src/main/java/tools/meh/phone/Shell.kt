@@ -22,6 +22,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
+val LocalCovered = staticCompositionLocalOf { false }
+
 @Composable
 fun Shell(gateway: Gateway) {
     val trail = rememberSaveable(saver = Trail.saver) {
@@ -47,7 +49,7 @@ fun Shell(gateway: Gateway) {
         }
         gateway.panel?.let {
             trail.open(it.str("thread"))
-            trail.panel = it.str("panel")
+            trail.panel = it
             gateway.panel = null
         }
     }
@@ -56,9 +58,22 @@ fun Shell(gateway: Gateway) {
         if (id == null) gateway.ask("close") else gateway.ask("open", "thread" to id)
         if (trail.place == Place.New && gateway.shot == "new") gateway.typed?.let { gateway.type("new", it) }
     }
+    LaunchedEffect(trail.thread, gateway.screens) {
+        val thread = trail.thread ?: return@LaunchedEffect
+        val panel = when (gateway.shot) {
+            "live" -> {
+                val screens = gateway.screens?.takeIf { it.str("thread") == thread }
+                val screen = screens?.rows("open")?.firstOrNull() ?: return@LaunchedEffect
+                json("thread" to thread, "panel" to "screen", "screen" to screen)
+            }
+            "changes", "files", "panel" -> json("thread" to thread, "panel" to if (gateway.shot == "files") "files" else "changes")
+            else -> return@LaunchedEffect
+        }
+        if (trail.panel == null) trail.panel = panel
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val phone = maxWidth < 600.dp
-        val covered = phone && (trail.atThreads || trail.panel != null)
+        val covered = phone && (trail.atThreads || trail.panel != null) || !phone && trail.expanded
         LaunchedEffect(covered) {
             focus.clearFocus()
             gateway.ask("covered", "on" to covered)
@@ -66,11 +81,15 @@ fun Shell(gateway: Gateway) {
         BackHandler(trail.panel != null || phone && !trail.atThreads) {
             if (trail.panel != null) trail.panel = null else trail.atThreads = true
         }
-        if (phone) Drawer(gateway, trail) else Columns(gateway, trail, maxWidth >= 1080.dp)
+        CompositionLocalProvider(LocalCovered provides covered) {
+            if (phone) Drawer(gateway, trail) else Columns(gateway, trail, maxWidth >= 1080.dp)
+        }
     }
 
     val ready = when (gateway.shot) {
         "new" -> gateway.start != null || gateway.state.rows("projects").isEmpty()
+        "live" -> gateway.liveReady
+        "changes", "files", "panel" -> gateway.panelReady
         "jump" -> gateway.typed.isNullOrBlank() || gateway.found?.str("typed") == gateway.typed.trim()
         "thread", "sidebar" -> trail.thread?.let { gateway.loaded && gateway.pageWaiting[it] == "no" } ?: true
         else -> true
@@ -119,8 +138,8 @@ private fun Drawer(gateway: Gateway, trail: Trail) {
             Spacer(Modifier.fillMaxHeight().width(16.dp).then(drag))
         }
         if (trail.panel != null) {
-            Box(Modifier.fillMaxSize().background(look.ink).safeDrawingPadding()) {
-                PanelPane(trail)
+            Sheet({ trail.panel = null }, large = true, handle = false) {
+                Box(Modifier.fillMaxWidth().fillMaxHeight(0.94f)) { SidePanel(gateway, trail, false) }
             }
         }
     }
@@ -130,7 +149,7 @@ private fun Drawer(gateway: Gateway, trail: Trail) {
 private fun Columns(gateway: Gateway, trail: Trail, three: Boolean) {
     val look = LocalLook.current
     val focus = LocalFocusManager.current
-    val hasList = !trail.listHidden && (three || trail.panel == null)
+    val hasList = !trail.expanded && !trail.listHidden && (three || trail.panel == null)
     BoxWithConstraints(Modifier.fillMaxSize().background(look.rail)) {
         val width = (maxWidth * 0.37f).coerceIn(280.dp, 320.dp) - 16.dp
         Row(
@@ -146,7 +165,7 @@ private fun Columns(gateway: Gateway, trail: Trail, three: Boolean) {
                 }
             }
             val pane = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(Rounded.popup)).background(look.ink)
-            Box(pane) {
+            if (!trail.expanded) Box(pane) {
                 MainPane(gateway, trail, if (hasList) null else {
                     {
                         if (!three) trail.panel = null
@@ -154,17 +173,17 @@ private fun Columns(gateway: Gateway, trail: Trail, three: Boolean) {
                     }
                 })
             }
-            if (trail.panel != null) Box(pane) { PanelPane(trail) }
+            if (trail.panel != null) Box(pane) { SidePanel(gateway, trail, true) }
         }
     }
 }
 
 @Composable
-private fun PanelPane(trail: Trail) {
-    Row(Modifier.height(Size.bar).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Changes and files", Modifier.weight(1f), color = LocalLook.current.text, style = Type.barTitle)
-        IconButton("x", "Close") { trail.panel = null }
-    }
+private fun SidePanel(gateway: Gateway, trail: Trail, wide: Boolean) {
+    val panel = trail.panel ?: return
+    val thread = trail.thread ?: return
+    val expand: (() -> Unit)? = if (wide) ({ trail.expanded = !trail.expanded }) else null
+    PanelPane(gateway, thread, panel, trail.expanded, expand) { trail.panel = null }
 }
 
 @Composable

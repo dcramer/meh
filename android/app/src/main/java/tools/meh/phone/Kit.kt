@@ -17,7 +17,10 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,6 +30,8 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -273,4 +278,43 @@ fun Within(title: String) {
 @Composable
 fun PullRequestIcon(pr: JSONObject) {
     Icon(pr.getString("icon"), 12.dp, LocalLook.current.colour(pr.getString("tone")))
+}
+
+@Composable
+fun PlainButton(words: String, action: () -> Unit) {
+    val look = LocalLook.current
+    Box(
+        Modifier.heightIn(min = Size.row).background(look.raise2, RoundedCornerShape(Rounded.control))
+            .press(action = action).padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(words, style = Type.control, color = look.text)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun Sheet(
+    dismiss: () -> Unit,
+    large: Boolean = false,
+    handle: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val look = LocalLook.current
+    ModalBottomSheet(
+        onDismissRequest = dismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = large),
+        shape = RoundedCornerShape(topStart = Rounded.popup, topEnd = Rounded.popup),
+        containerColor = if (large) look.ink else look.pop,
+        contentColor = look.text,
+        scrimColor = look.deep.copy(alpha = if (look.isDark) 0.6f else 0.4f),
+        tonalElevation = 0.dp,
+        dragHandle = if (!handle) null else ({
+            Spacer(Modifier.padding(vertical = 10.dp).size(36.dp, 4.dp).background(look.bar, CircleShape))
+        })
+    ) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect { window?.bars(look) }
+        content()
+    }
 }

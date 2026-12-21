@@ -120,9 +120,11 @@ private fun TopBar(
                 if (pr != null) PullRequestNumber(pr)
             }
         }
-        IconButton("file", "Changes and files", trail.panel != null) {
+        IconButton("file", "Changes and files", trail.panel?.str("panel")?.let { it != "screen" } == true) {
             focus.clearFocus()
-            trail.panel = if (trail.panel == null) "changes" else null
+            trail.panel = if (trail.panel == null || trail.panel?.str("panel") == "screen") {
+                json("thread" to thread, "panel" to "changes")
+            } else null
         }
         Box {
             var expanded by remember(thread) { mutableStateOf(false) }

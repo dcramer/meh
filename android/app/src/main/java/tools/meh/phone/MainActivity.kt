@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
+import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -16,6 +17,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
 import kotlinx.coroutines.delay
+
+fun Window.bars(look: Look) {
+    WindowCompat.getInsetsController(this, decorView).apply {
+        isAppearanceLightStatusBars = !look.isDark
+        isAppearanceLightNavigationBars = !look.isDark
+    }
+}
 
 class Meh : Application() {
     private var connection: Gateway? = null
@@ -34,10 +42,7 @@ class MainActivity : ComponentActivity() {
             val theme = Theme.from(gateway.look)
             val look = Look.of(theme, isSystemInDarkTheme())
             SideEffect {
-                WindowCompat.getInsetsController(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = !look.isDark
-                    isAppearanceLightNavigationBars = !look.isDark
-                }
+                window.bars(look)
             }
             LaunchedEffect(look) {
                 gateway.ask("theme", "theme" to theme.slug, "dark" to look.isDark)
