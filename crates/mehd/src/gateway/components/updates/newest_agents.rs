@@ -261,7 +261,7 @@ mod tests {
                     github: Places::usual(),
                     agents: npm.sources(),
                     internet: Internet::nowhere(),
-                    sentrys_app: String::new(),
+                    apps: crate::gateway::Apps::default(),
                 },
             );
             Self {

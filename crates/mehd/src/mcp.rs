@@ -424,8 +424,10 @@ impl Client {
 
     pub fn use_token(&self, token: Option<Token>) {
         if let Some(token) = &token {
-            self.hidden.also(&token.value);
-            self.credentials.also(&token.value);
+            for sent in token.as_its_sent() {
+                self.hidden.also(&sent);
+                self.credentials.also(&sent);
+            }
         }
         if let Link::Web(web) = &self.link {
             web.use_token(token);

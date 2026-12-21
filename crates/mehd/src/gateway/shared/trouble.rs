@@ -2,7 +2,7 @@ use crate::gateway::{GatewayError, base::work::Failed};
 
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum Trouble {
-    #[error("{0} isn't signed in. Sign in under Settings > Connectors")]
+    #[error("{0} isn't signed in. Sign in under Settings > Extensions")]
     SignedOut(&'static str),
     #[error("couldn't reach {0}")]
     Unreachable(&'static str),

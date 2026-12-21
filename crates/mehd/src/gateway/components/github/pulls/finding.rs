@@ -160,7 +160,7 @@ pub fn plan(view: &mut View) {
     }
     let now = now_ms();
     let there = those_there(view);
-    let is_signed_in = view.github().token().is_some();
+    let is_signed_in = view.github().is_signed_in();
     let finding = &view.mine::<State>().pulls.finding;
     let due = there.iter();
     let next = due.filter_map(|(thread, sought)| finding.due_ms(*thread, sought, now));

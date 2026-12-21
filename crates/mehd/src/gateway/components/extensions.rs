@@ -31,9 +31,9 @@ mod updating;
 
 pub use keeping::fit;
 pub use requests::routes;
-pub use shipped::sentrys_app;
+pub use shipped::{App, Apps};
 pub use store::packages_of_their_own;
-pub use updating::follow;
+pub use updating::{follow, put_in};
 
 use crate::gateway::{Result, View, base::Tx};
 use meh_link::shared;
@@ -48,11 +48,11 @@ pub struct State {
     shipped: Vec<Offer>,
 }
 
-pub fn load(tx: &Tx, sentrys_app: &str) -> Result<State> {
+pub fn load(tx: &Tx, apps: &Apps) -> Result<State> {
     Ok(State {
         packages: store::packages(tx)?,
         offered: offers::all(),
-        shipped: shipped::all(sentrys_app),
+        shipped: shipped::all(apps),
     })
 }
 

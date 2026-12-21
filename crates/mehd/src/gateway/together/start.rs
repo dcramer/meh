@@ -20,7 +20,7 @@ pub struct From {
     pub internet: Internet,
     pub openai: OpenAi,
     pub newest: Sources,
-    pub sentrys_app: String,
+    pub apps: extensions::Apps,
 }
 
 pub fn load(tx: &Tx, usage: usage::Book, home: &Path, from: From) -> Result<Components> {
@@ -28,18 +28,18 @@ pub fn load(tx: &Tx, usage: usage::Book, home: &Path, from: From) -> Result<Comp
         internet,
         openai,
         newest,
-        sentrys_app,
+        apps,
     } = from;
     Ok(Components {
         agents: agents::load(tx, openai)?,
         connectors: connectors::load(tx, internet.clone())?,
         exports: exports::load()?,
-        extensions: extensions::load(tx, &sentrys_app)?,
+        extensions: extensions::load(tx, &apps)?,
         github: github::load(tx)?,
         members: members::load(tx)?,
         notifications: notifications::load(tx)?,
         projects: projects::load(tx)?,
-        sign_ins: sign_ins::State::load(tx, internet)?,
+        sign_ins: sign_ins::State::load(tx, internet, apps.with_a_secret())?,
         skills: skills::load(tx, home)?,
         threads: threads::load(tx)?,
         updates: updates::load(tx, home, newest)?,
@@ -49,11 +49,15 @@ pub fn load(tx: &Tx, usage: usage::Book, home: &Path, from: From) -> Result<Comp
 
 pub fn settle(core: &mut Core) {
     let settled = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+        extensions::put_in(step)?;
         sign_ins::forget(step)?;
         exports::forget(step)
     });
     if let Err(error) = settled {
-        meh_telemetry::report!(error, "couldn't forget the sign-ins of what's gone");
+        meh_telemetry::report!(
+            error,
+            "couldn't put in what ships, and forget the sign-ins of what's gone"
+        );
     }
 }
 

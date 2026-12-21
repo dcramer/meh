@@ -9,7 +9,7 @@ use crate::{
     worker::WorkerError,
     worktree::{self, Worktree},
 };
-use meh_link::{answer::Failure, api::ask};
+use meh_link::{answer::Failure, api::ask, shared::GITHUB_IS_OFF};
 use meh_proto::{
     id::{ThreadId, WaitId},
     known::Known,
@@ -42,6 +42,13 @@ impl Desk {
             .get(&project)
             .and_then(|it| it.remote.as_deref());
         remote.and_then(github_repository).is_some()
+    }
+
+    pub fn uses_github(&self) -> Result<(), Failure> {
+        match self.state().github_is_off() {
+            true => Err(GITHUB_IS_OFF.into()),
+            false => Ok(()),
+        }
     }
 
     pub fn way(&self) -> Option<Way> {
@@ -81,6 +88,7 @@ impl Desk {
         body: &str,
         draft: bool,
     ) -> Result<PrDetail, Failure> {
+        self.uses_github()?;
         let tree = self.worker().local(thread).map_err(say)?.worktree;
         let known = self.known_pr(thread).filter(PrDetail::is_open);
         self.push(&tree).await?;
@@ -115,6 +123,7 @@ impl Desk {
         thread: ThreadId,
         old: Duration,
     ) -> Result<Option<Known<PrDetail>>, Failure> {
+        self.uses_github()?;
         let Some(pr) = pr_of(&self.worker().summary(thread).map_err(say)?) else {
             return Ok(None);
         };
@@ -125,6 +134,7 @@ impl Desk {
     }
 
     pub async fn change_pr(&self, thread: ThreadId, change: PrChange) -> Result<PrDetail, Failure> {
+        self.uses_github()?;
         let pr = pr_of(&self.worker().summary(thread).map_err(say)?);
         let pr = pr.ok_or("this thread has no pull request")?;
         let known = self.ask(ask::ChangePr { pr, change }).await?;

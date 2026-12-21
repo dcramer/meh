@@ -1,5 +1,7 @@
+mod built_in;
 mod ending;
 mod kinds;
+mod moved;
 mod place;
 mod renewing;
 mod service;
@@ -24,6 +26,7 @@ use crate::{
     packs::sum_of,
     secrets::{signs_in, whose_sign_in},
 };
+use built_in::Ends;
 use kinds::Kinds;
 use meh_link::{
     api::{
@@ -45,6 +48,8 @@ use std::{
 use tokio::time::timeout;
 use unsaved::Unsaved;
 
+pub use built_in::{App, BuiltIn, WithASecret};
+pub use moved::githubs_own_is_its_extensions;
 pub use renewing::{renew_if_over, renew_now, was_refused};
 pub use service::Error;
 pub use unsaved::keep_unsaved;
@@ -105,9 +110,9 @@ struct Finishing {
 }
 
 impl State {
-    pub fn load(tx: &Tx, internet: Internet) -> Result<Self> {
+    pub fn load(tx: &Tx, internet: Internet, built_in: BuiltIn) -> Result<Self> {
         Ok(Self {
-            services: Services::on(internet),
+            services: Services::on(internet, built_in),
             signed_out: SIGNED_OUT.load(tx)?,
             still_open: still_open::load(tx)?,
             ..Self::default()
@@ -248,6 +253,17 @@ pub fn token(settings: &shared::State, secrets: &Secrets, whose: Whose) -> Optio
 
 pub fn waits_to_be_renewed(view: &View, whose: Whose) -> bool {
     held(view.secrets(), whose).is_some_and(|(_, session)| session.needs_renewing())
+}
+
+pub fn can_come_back(view: &View, whose: Whose) -> bool {
+    let held = held(view.secrets(), whose);
+    let mine = view.mine::<State>();
+    held.is_some_and(|(_, session)| {
+        let refused = mine.refused.get(&whose);
+        let was_refused = refused.is_some_and(|refused| refused.is(&session));
+        let works = !session.is_over() && !was_refused;
+        works || mine.services.can_renew(whose, &session)
+    })
 }
 
 pub fn to_lend(index: &Index, secrets: &Secrets, name: &str) -> Option<String> {
@@ -435,7 +451,7 @@ async fn finishes(gateway: Gateway, caller: Caller, it: Finishing) -> Result<()>
         installation,
         sign_outs,
     };
-    let session = match services.finish(attempt, &back).await {
+    let session = match services.finish(whose, attempt, &back).await {
         Ok(session) => session,
         Err(why) => {
             got_nothing(&gateway, exchange, &why);
@@ -545,7 +561,7 @@ async fn got_too_late(
         return;
     };
     meh_telemetry::report!(error, "couldn't save a sign-in to end");
-    match services.revoke(&session).await {
+    match services.revoke(whose, &session, Ends::OnlyIt).await {
         Ok(Ended::There) => unsaved::has_ended(gateway, whose, exchange),
         Ok(Ended::OnlyHere) => {}
         Err(error) => {

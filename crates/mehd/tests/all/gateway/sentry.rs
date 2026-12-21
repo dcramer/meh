@@ -22,7 +22,10 @@ use meh_link::{
     tls,
 };
 use meh_proto::{extension::ExtensionId, id::ThreadId};
-use mehd::{gateway::Elsewhere, internet::Internet};
+use mehd::{
+    gateway::{Apps, Elsewhere},
+    internet::Internet,
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -304,7 +307,10 @@ async fn a_worker_elsewhere_has_sentrys_tools_from_when_you_sign_in_until_you_si
     let sentry = Sentry::start().await;
     let elsewhere = Elsewhere {
         internet: sentry.internet(),
-        sentrys_app: APP.to_owned(),
+        apps: Apps {
+            sentry: APP.to_owned(),
+            ..Apps::default()
+        },
         ..nowhere()
     };
     let remote = remote_in(Net::among(elsewhere).await).await;
@@ -346,7 +352,10 @@ async fn a_finished_turn_goes_to_the_project_you_picked_in_sentry() {
     let sentry = Sentry::start().await;
     let elsewhere = Elsewhere {
         internet: sentry.internet(),
-        sentrys_app: APP.to_owned(),
+        apps: Apps {
+            sentry: APP.to_owned(),
+            ..Apps::default()
+        },
         ..nowhere()
     };
     let remote = remote_in(Net::among(elsewhere).await).await;

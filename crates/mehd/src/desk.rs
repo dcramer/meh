@@ -126,6 +126,7 @@ struct Inner {
     lent: Mutex<Lent>,
     held: Mutex<Held>,
     measured: watch::Sender<load::Measured>,
+    github_is_off: watch::Sender<bool>,
     reports: broadcast::Sender<Report>,
     watched: Mutex<Vec<Weak<Mutex<HashSet<ThreadId>>>>>,
     gateways: Mutex<Vec<mpsc::WeakSender<Report>>>,
@@ -324,6 +325,7 @@ impl Desk {
             lent: Mutex::default(),
             held,
             measured: watch::Sender::default(),
+            github_is_off: watch::Sender::default(),
             reports,
             watched,
             gateways: Mutex::default(),
@@ -924,6 +926,7 @@ impl Desk {
         }
         self.follow_skills(&state);
         self.0.here.forget_whats_off(&state);
+        let github_is_off = state.github_is_off();
         held.state = state;
         held.has_heard_the_state = true;
         let moved = log_error(
@@ -932,6 +935,9 @@ impl Desk {
         );
         self.match_up(&mut held);
         self.0.agents.notify_one();
+        self.0
+            .github_is_off
+            .send_if_modified(|is_off| std::mem::replace(is_off, github_is_off) != github_is_off);
         let missing: Vec<_> = held
             .state
             .projects

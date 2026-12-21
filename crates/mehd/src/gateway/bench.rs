@@ -1,4 +1,5 @@
 pub(super) mod acme;
+mod in_github;
 
 use super::{
     Components, Elsewhere, Gateway, GatewayError, Keep,
@@ -7,13 +8,15 @@ use super::{
         secrets::{SecretId, Secrets},
     },
     components::{
-        agents, connectors, extensions, github, notifications, projects, skills, threads,
+        agents, connectors,
+        extensions::{self, Apps},
+        github, notifications, projects, skills, threads,
     },
     save::While,
     shared::{
-        github::{App, Places},
+        github::Places,
         settings::Settings,
-        sign_ins,
+        sign_ins::{self, App},
     },
     store::Store,
 };
@@ -57,6 +60,7 @@ pub(super) struct Bench {
     _folder: meh_testing::Folder,
     pub(super) gateway: Gateway,
     github: Places,
+    apps: Apps,
     openai: String,
 }
 
@@ -161,13 +165,20 @@ impl Bench {
     }
 
     pub(super) fn with_github(at: &str) -> Self {
+        Self::with_github_and(at, Internet::nowhere())
+    }
+
+    pub(super) fn with_github_and(at: &str, internet: Internet) -> Self {
         Self::in_a(Elsewhere {
             github: Places {
                 site: at.to_owned(),
                 api: at.to_owned(),
-                app: App::read("meh-app its-secret"),
             },
-            internet: Internet::nowhere(),
+            apps: Apps {
+                github: App::read("meh-app its-secret"),
+                ..Apps::default()
+            },
+            internet,
             ..Elsewhere::usual()
         })
     }
@@ -184,11 +195,13 @@ impl Bench {
         let folder = meh_testing::Folder::new();
         let own = DeviceId::made_at(1);
         let (github, openai) = (world.github.clone(), world.openai.clone());
+        let apps = world.apps.clone();
         let gateway = opened(&folder, own, DeviceKey::generate(), world);
         Self {
             _folder: folder,
             gateway,
             github,
+            apps,
             openai,
         }
     }
@@ -197,6 +210,7 @@ impl Bench {
         let (own, key) = (self.gateway.id(), self.gateway.key().clone());
         let world = Elsewhere {
             github: self.github.clone(),
+            apps: self.apps.clone(),
             openai: self.openai.clone(),
             internet: Internet::nowhere(),
             ..Elsewhere::usual()

@@ -1,5 +1,5 @@
 use super::{
-    SIGNED_OUT, may_act, note,
+    may_act, note,
     rules::{may_push, works_on},
 };
 use crate::{
@@ -105,7 +105,7 @@ async fn changes(body: Body) -> Option<(Vec<String>, Body)> {
 pub fn carries(gateway: &Gateway, worker: DeviceId, repository: &str) -> bool {
     gateway.with(|core| {
         let view = core.view();
-        view.github().token().is_some() && works_on(view.index(), worker, repository)
+        view.github().is_signed_in() && works_on(view.index(), worker, repository)
     })
 }
 
@@ -187,7 +187,7 @@ async fn git(
     headers: HeaderMap,
     body: Option<reqwest::Body>,
 ) -> Sent<reqwest::Response> {
-    let token = github.token().ok_or(SIGNED_OUT)?;
+    let token = github.token()?;
     let at = format!("{}/{repository}.git/{path}", github.site());
     let mut ask = github.git_client().request(method, at).headers(headers);
     ask = ask.basic_auth("x-access-token", Some(&token.0));

@@ -5,7 +5,7 @@ pub use requests::routes;
 use super::{
     Core, Gateway, GatewayError, Keep, Result,
     base::work::Still,
-    components::{agents, github},
+    components::agents,
     save::While,
     shared::{access::Moving, devices::another_name, settings::StagedSettings, sign_ins},
     store,
@@ -217,11 +217,7 @@ impl Gateway {
     }
 
     fn keeps_unsaved(&self) -> Result<()> {
-        let saved = [
-            agents::keep_unsaved(self),
-            sign_ins::keep_unsaved(self),
-            github::keep_unsaved(self),
-        ];
+        let saved = [agents::keep_unsaved(self), sign_ins::keep_unsaved(self)];
         saved.into_iter().collect()
     }
 

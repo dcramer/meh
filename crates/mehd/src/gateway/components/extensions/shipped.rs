@@ -1,11 +1,38 @@
 use super::offers::Offer;
-use meh_proto::extension::{CODE, Package};
+pub use crate::gateway::shared::sign_ins::App;
+use crate::gateway::shared::sign_ins::{BuiltIn, WithASecret};
+use meh_proto::extension::{CODE, Kept, Package};
 
-const APP: &str = "MEH_SENTRY_APP";
-const BUILT_IN: Option<&str> = option_env!("MEH_SENTRY_APP");
+const SENTRYS: &str = "MEH_SENTRY_APP";
+const GITHUBS: &str = "MEH_GITHUB_APP";
+const GITHUBS_APPLICATIONS: &str = "https://api.github.com/applications";
 
-pub fn sentrys_app() -> String {
-    read(BUILT_IN.unwrap_or_default())
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Apps {
+    pub sentry: String,
+    pub github: Option<App>,
+}
+
+impl Apps {
+    pub fn built_in() -> Self {
+        Self {
+            sentry: read(option_env!("MEH_SENTRY_APP").unwrap_or_default()),
+            github: option_env!("MEH_GITHUB_APP").and_then(App::read),
+        }
+    }
+
+    pub fn with_a_secret(&self) -> BuiltIn {
+        let github = github(self);
+        let id = github.id.parse().expect("a test reads what ships");
+        let account = Kept::without_files(&github.package).account();
+        let account = account.expect("a test reads what ships");
+        let its = WithASecret {
+            app: self.github.clone(),
+            token: account.token().to_owned(),
+            applications: GITHUBS_APPLICATIONS.to_owned(),
+        };
+        BuiltIn::new([(id, its)])
+    }
 }
 
 fn read(text: &str) -> String {
@@ -18,33 +45,72 @@ fn read(text: &str) -> String {
     }
 }
 
-pub(super) fn all(sentrys_app: &str) -> Vec<Offer> {
-    let [mut sentry] = packages!["sentry"["mcp.json", "tools.meh/main.ts"]];
-    sentry.manifest = sentry.manifest.replace(APP, sentrys_app).into();
-    let sentry = Offer::shipped(sentry).expect("a test reads what ships");
-    vec![sentry]
+fn shipped(package: Package, stands_for: &str, client: &str) -> Offer {
+    let manifest = package.manifest.replace(stands_for, client).into();
+    let package = Package {
+        manifest,
+        ..package
+    };
+    Offer::shipped(package).expect("a test reads what ships")
+}
+
+fn github(apps: &Apps) -> Offer {
+    let [github] = packages!["github"[]];
+    let client = apps.github.as_ref().map_or("", |app| &*app.id);
+    shipped(github, GITHUBS, &read(client))
+}
+
+pub(super) fn all(apps: &Apps) -> Vec<Offer> {
+    let [sentry] = packages!["sentry"["mcp.json", "tools.meh/main.ts"]];
+    vec![github(apps), shipped(sentry, SENTRYS, &apps.sentry)]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use meh_link::api::extensions::Yours;
-    use meh_proto::extension::Kept;
+    use meh_proto::extension::Account;
 
     #[test]
-    fn its_client_is_filled_in_and_a_build_without_one_still_has_it() {
-        let [with, without] = ["c1", ""].map(|app| all(app).remove(0));
-        assert_eq!((&*with.id, &*without.id), ("sentry", "sentry"));
-        assert_ne!(with.mark, without.mark);
+    fn a_client_is_filled_in_and_a_build_without_one_still_has_it() {
+        let apps = Apps {
+            sentry: "c1".into(),
+            github: App::read("c1 hush"),
+        };
         let account = |offer: &Offer| Kept::without_files(&offer.package).account().unwrap();
-        assert_eq!(account(&with).client(), "c1");
-        assert!(!account(&without).can_sign_in());
-        assert!(account(&without).is_what_was_signed_in_to(&account(&with)));
-        with.package.is_all_known().unwrap();
-        assert!(with.package.fits());
-        let shown = with.shown(Yours::Current);
-        assert_eq!((&*shown.name, &*shown.icon), ("Sentry", "sentry"));
-        assert!(!with.package.manifest.contains(APP));
+        let both = all(&apps).into_iter().zip(all(&Apps::default()));
+        let both = both.map(|(with, without)| {
+            assert_eq!(with.id, without.id);
+            assert_ne!(with.mark, without.mark);
+            assert_eq!(account(&with).client(), "c1");
+            assert!(!account(&without).can_sign_in());
+            assert!(account(&without).is_what_was_signed_in_to(&account(&with)));
+            with.package.is_all_known().unwrap();
+            assert!(with.package.fits());
+            for never in [SENTRYS, GITHUBS, "hush"] {
+                assert!(!with.package.manifest.contains(never));
+            }
+            let shown = with.shown(Yours::Current);
+            [with.id, shown.name, shown.icon]
+        });
+        let both: Vec<_> = both.collect();
+        let named = [
+            ["github", "GitHub", "github"],
+            ["sentry", "Sentry", "sentry"],
+        ];
+        assert_eq!(both, named);
+    }
+
+    #[test]
+    fn githubs_token_goes_to_its_three_hosts_and_says_who_you_are() {
+        let github = github(&Apps::default());
+        let it: Account = Kept::without_files(&github.package).account().unwrap();
+        assert_eq!(it.signs_in_at(), "github.com");
+        assert_eq!(it.word_for("github.com"), Some("Basic x-access-token"));
+        let also: Vec<_> = it.also_used_at().collect();
+        assert_eq!(also, ["api.github.com", "uploads.github.com"]);
+        assert_eq!(it.scopes().collect::<Vec<_>>(), ["repo", "workflow"]);
+        assert_eq!(it.who().unwrap().url(), "https://api.github.com/user");
     }
 
     #[test]
@@ -57,5 +123,6 @@ mod tests {
         ] {
             assert_eq!(read(text), app, "{text}");
         }
+        assert_eq!(Apps::built_in(), Apps::default(), "tests have none");
     }
 }

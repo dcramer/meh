@@ -1,7 +1,11 @@
-use super::place::Place;
+use super::{
+    built_in::{BuiltIn, Ends},
+    place::Place,
+};
 use crate::{
     gateway::shared::signing_in::{comes_back_to_this_device, random},
     internet::Internet,
+    mcp::Token,
     now_ms,
     proxy::same_place_only,
 };
@@ -9,8 +13,12 @@ use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
+use meh_link::shared::Whose;
 use meh_proto::extension::Account;
-use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, WWW_AUTHENTICATE};
+use reqwest::{
+    StatusCode,
+    header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, WWW_AUTHENTICATE},
+};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -25,6 +33,14 @@ const USUAL_CODES: [&str; 6] = [
     "access_denied",
     "unsupported_grant_type",
     "slow_down",
+];
+const OVER: [&str; 6] = [
+    "invalid_grant",
+    "invalid_client",
+    "unauthorized_client",
+    "bad_verification_code",
+    "bad_refresh_token",
+    "incorrect_client_credentials",
 ];
 const MARGIN_MS: u64 = 20 * 60 * 1000;
 const SOONEST_MS: u64 = 60 * 1000;
@@ -43,9 +59,9 @@ pub enum Error {
     Refused(String),
 }
 
-type Result<T> = std::result::Result<T, Error>;
+pub(super) type Result<T> = std::result::Result<T, Error>;
 
-fn refused(why: impl Into<String>) -> Error {
+pub(super) fn refused(why: impl Into<String>) -> Error {
     Error::Refused(why.into())
 }
 
@@ -99,8 +115,9 @@ impl Session {
     }
 
     pub fn scopes(&self) -> Vec<String> {
-        let scopes = self.scope.iter().flat_map(|scope| scope.split_whitespace());
-        let scopes = scopes.filter(|scope| *scope != STAYS_SIGNED_IN);
+        let scopes = self.scope.iter().flat_map(|scope| scope.split([',', ' ']));
+        let scopes = scopes.map(str::trim);
+        let scopes = scopes.filter(|scope| !scope.is_empty() && *scope != STAYS_SIGNED_IN);
         scopes.take(MOST_SCOPES).map(str::to_owned).collect()
     }
 
@@ -292,6 +309,11 @@ impl Granted {
         said.or_else(|| self.user.email.clone())
     }
 
+    fn says_its_scope(&self) -> bool {
+        let said = self.scope.as_ref();
+        said.is_some_and(|said| said.as_str() != Some(""))
+    }
+
     fn scope_or(&self, if_unsaid: Option<String>) -> Option<String> {
         let scope = match &self.scope {
             None => if_unsaid,
@@ -305,6 +327,7 @@ impl Granted {
 pub struct Services {
     http: reqwest::Client,
     internet: Internet,
+    built_in: BuiltIn,
 }
 
 impl PartialEq for Services {
@@ -315,20 +338,21 @@ impl PartialEq for Services {
 
 impl Default for Services {
     fn default() -> Self {
-        Self::on(Internet::nowhere())
+        Self::on(Internet::nowhere(), BuiltIn::default())
     }
 }
 
 impl Services {
-    pub fn on(internet: Internet) -> Self {
-        Self::through(meh_link::tls::internet(), internet)
+    pub fn on(internet: Internet, built_in: BuiltIn) -> Self {
+        Self::through(meh_link::tls::internet(), internet, built_in)
     }
 
-    fn through(http: reqwest::ClientBuilder, internet: Internet) -> Self {
+    fn through(http: reqwest::ClientBuilder, internet: Internet, built_in: BuiltIn) -> Self {
         let http = http.timeout(LONGEST).redirect(same_place_only());
         Self {
             http: http.build().expect("the client's settings are fixed"),
             internet,
+            built_in,
         }
     }
 
@@ -406,7 +430,7 @@ impl Services {
         Ok((attempt.asks_at(url), attempt))
     }
 
-    pub async fn finish(&self, attempt: Attempt, back: &str) -> Result<Session> {
+    pub async fn finish(&self, whose: Whose, attempt: Attempt, back: &str) -> Result<Session> {
         let back = Url::parse(back)
             .map_err(|_| refused("that isn't the address you were sent back to. Copy all of it"))?;
         let said: BTreeMap<_, _> = back.query_pairs().collect();
@@ -417,6 +441,7 @@ impl Services {
             ));
         }
         let is_from_its_issuer = match get("iss") {
+            Some(iss) if attempt.made_for.is_some() => origin_of(iss) == attempt.issuer,
             Some(iss) => iss == attempt.issuer,
             None => !attempt.answers_name_it,
         };
@@ -437,13 +462,13 @@ impl Services {
         ];
         fields.extend(resource(attempt.made_for.as_ref(), &attempt.server));
         let granted = self
-            .exchange(attempt.made_for.as_ref(), &attempt.client, &fields)
+            .exchange(whose, attempt.made_for.as_ref(), &attempt.client, &fields)
             .await
             .map_err(|error| match error {
                 Error::Over => refused("that sign-in took too long. Start again"),
                 error => error,
             })?;
-        Ok(Session {
+        let mut session = Session {
             who: granted.who(),
             since_ms: Some(now_ms()),
             scope: granted.scope_or(attempt.scope),
@@ -451,26 +476,76 @@ impl Services {
             made_for: attempt.made_for,
             client: attempt.client,
             tokens: Some(tokens(granted, None)),
-        })
+        };
+        match self.who(&session).await {
+            Ok(who) => session.who = who.or(session.who),
+            Err(error) => {
+                if let Err(error) = self.revoke(whose, &session, Ends::OnlyIt).await {
+                    tracing::warn!("exception.message" = %error, "couldn't end a sign-in");
+                }
+                return Err(error);
+            }
+        }
+        Ok(session)
     }
 
-    pub async fn renew(&self, session: &mut Session) -> Result<()> {
+    async fn who(&self, session: &Session) -> Result<Option<String>> {
+        let account = session.made_for.as_ref();
+        let Some((account, who)) = account.and_then(|its| Some((its, its.who()?))) else {
+            return Ok(None);
+        };
+        let at = safe(who.url())?;
+        let word = account.word_for(at.host_str().unwrap_or_default());
+        let (Some(word), Some(value)) = (word, session.access()) else {
+            return Ok(None);
+        };
+        let token = Token {
+            word: word.to_owned(),
+            value: value.to_owned(),
+        };
+        let asking = self.client_for(Some(account))?.get(at.clone());
+        let asking = asking
+            .timeout(LONGEST)
+            .header(ACCEPT, "application/json")
+            .header(AUTHORIZATION, token.header());
+        let reply = asking.send().await.map_err(|_| unreachable(&at))?;
+        if !reply.status().is_success() {
+            return Err(unreachable(&at));
+        }
+        let said: Value = read(reply).await.ok_or_else(|| unreachable(&at))?;
+        let who_it_is = who.is_in(&said).map(str::to_owned);
+        let nobody = || refused("it didn't say who signed in. Start again");
+        who_it_is.map(Some).ok_or_else(nobody)
+    }
+
+    pub async fn renew(&self, whose: Whose, session: &mut Session) -> Result<()> {
         let old = session.tokens.clone().and_then(|tokens| tokens.refresh);
         let old = old.ok_or(Error::Over)?;
         let mut fields = vec![("grant_type", "refresh_token"), ("refresh_token", &*old)];
         fields.extend(resource(session.made_for.as_ref(), &session.server));
         let granted = self
-            .exchange(session.made_for.as_ref(), &session.client, &fields)
+            .exchange(whose, session.made_for.as_ref(), &session.client, &fields)
             .await?;
-        session.scope = granted.scope_or(session.scope.take());
+        if granted.says_its_scope() {
+            session.scope = granted.scope_or(None);
+        }
         session.tokens = Some(tokens(granted, Some(old)));
         Ok(())
     }
 
-    pub async fn revoke(&self, session: &Session) -> Result<Ended> {
+    pub fn can_renew(&self, whose: Whose, session: &Session) -> bool {
+        let its = self.built_in.of(whose, session.made_for.as_ref());
+        let tokens = session.tokens.as_ref();
+        tokens.is_some_and(|its| its.refresh.is_some()) && its.is_none_or(|its| its.app().is_ok())
+    }
+
+    pub async fn revoke(&self, whose: Whose, session: &Session, ends: Ends) -> Result<Ended> {
         let Some(tokens) = &session.tokens else {
             return Ok(Ended::There);
         };
+        if self.built_in.of(whose, session.made_for.as_ref()).is_some() {
+            return self.revoke_with_a_secret(whose, session, ends).await;
+        }
         let Some(at) = &session.client.revocation_endpoint else {
             return Ok(Ended::OnlyHere);
         };
@@ -485,6 +560,69 @@ impl Services {
             status if status.is_success() => Ok(Ended::There),
             status => Err(refused(format!("it answered {status}"))),
         }
+    }
+
+    async fn revoke_with_a_secret(
+        &self,
+        whose: Whose,
+        session: &Session,
+        ends: Ends,
+    ) -> Result<Ended> {
+        let made_for = session.made_for.as_ref();
+        let its = self.built_in.of(whose, made_for);
+        let Some((its, app)) = its.and_then(|its| Some((its, its.app().ok()?))) else {
+            return Ok(Ended::OnlyHere);
+        };
+        let mut session = session.clone();
+        let was_over = session.is_over();
+        if was_over {
+            match self.renew(whose, &mut session).await {
+                Ok(()) => {}
+                Err(Error::Over) => return Ok(Ended::There),
+                Err(error) => return Err(error),
+            }
+        }
+        let access = session.access().unwrap_or_default();
+        let at = safe(&its.ends_at(app, ends))?;
+        let asking = self.client_for(made_for)?.delete(at.clone());
+        let asking = asking
+            .timeout(LONGEST)
+            .basic_auth(&app.id, Some(&app.secret))
+            .header(ACCEPT, "application/json")
+            .header(CONTENT_TYPE, "application/json")
+            .body(json!({"access_token": access}).to_string());
+        let ended = match asking.send().await {
+            Ok(reply) if reply.status().is_success() || reply.status() == StatusCode::NOT_FOUND => {
+                Ok(Ended::There)
+            }
+            Ok(reply) => Err(refused(format!("it answered {}", reply.status()))),
+            Err(_) => Err(unreachable(&at)),
+        };
+        match ended {
+            Err(error) if was_over => {
+                tracing::warn!("exception.message" = %error, "couldn't end a renewed sign-in");
+                Ok(Ended::OnlyHere)
+            }
+            ended => ended,
+        }
+    }
+
+    fn client_with_its_secret(
+        &self,
+        whose: Whose,
+        made_for: Option<&Account>,
+        client: &ClientAt,
+    ) -> Result<ClientAt> {
+        let Some(its) = self.built_in.of(whose, made_for) else {
+            return Ok(client.clone());
+        };
+        let app = its.app()?;
+        Ok(ClientAt {
+            id: app.id.clone(),
+            secret: Some(app.secret.clone()),
+            sends_secret_in_body: true,
+            ..client.clone()
+        })
     }
 
     async fn greet(&self, server: &Url) -> Result<Greeting> {
@@ -613,6 +751,7 @@ impl Services {
 
     async fn exchange(
         &self,
+        whose: Whose,
         made_for: Option<&Account>,
         client: &ClientAt,
         fields: &[(&str, &str)],
@@ -622,14 +761,17 @@ impl Services {
             Err(_) => Error::Unreachable("it".to_owned()),
         };
         let http = self.client_for(made_for)?;
+        let client = &self.client_with_its_secret(whose, made_for, client)?;
         let reply = post(http, client, &client.token_endpoint, fields).await?;
         let status = reply.status();
-        if status.is_success() {
-            return read(reply).await.ok_or_else(away);
+        let said: Option<Value> = read(reply).await;
+        let code = said.as_ref().and_then(|said| said["error"].as_str());
+        if status.is_success() && code.is_none() {
+            let granted = said.and_then(|said| serde_json::from_value(said).ok());
+            return granted.ok_or_else(away);
         }
-        let said: Value = read(reply).await.unwrap_or_default();
-        match said["error"].as_str().unwrap_or_default() {
-            "invalid_grant" | "invalid_client" | "unauthorized_client" => Err(Error::Over),
+        match code.unwrap_or_default() {
+            code if OVER.contains(&code) => Err(Error::Over),
             _ if status.is_server_error() || matches!(status.as_u16(), 408 | 429) => Err(away()),
             code => {
                 let is_usual = USUAL_CODES.contains(&code);
@@ -689,6 +831,11 @@ async fn read<T: DeserializeOwned>(mut reply: reqwest::Response) -> Option<T> {
 fn form(fields: &[(&str, &str)]) -> String {
     let mut all = url::form_urlencoded::Serializer::new(String::new());
     all.extend_pairs(fields).finish()
+}
+
+fn origin_of(url: &str) -> String {
+    let url = Url::parse(url).ok();
+    url.map_or_else(String::new, |url| url.origin().ascii_serialization())
 }
 
 fn unreachable(at: &Url) -> Error {
@@ -781,6 +928,10 @@ mod tests {
     use meh_link::{listen::encrypt, tls::GatewayCertificate};
     use std::sync::{Arc, Mutex};
     use tokio::net::TcpListener;
+
+    fn whose() -> Whose {
+        meh_proto::id::ConnectorId::made_at(1).into()
+    }
 
     type Asked = Arc<Mutex<Vec<BTreeMap<String, String>>>>;
 
@@ -900,7 +1051,7 @@ mod tests {
         let http = meh_link::tls::internet()
             .tls_danger_accept_invalid_certs(true)
             .resolve(ELSEWHERE, ([127, 0, 0, 1], 0).into());
-        Services::through(http, Internet::nowhere())
+        Services::through(http, Internet::nowhere(), BuiltIn::default())
     }
 
     fn server_at(at: String, change: impl FnOnce(&mut Server)) -> (Server, Router) {
@@ -961,7 +1112,7 @@ mod tests {
         assert_eq!(who["redirect_uris"], json!([REDIRECT]));
 
         let back = format!("{REDIRECT}?code=c0de&state={}", asks["state"]);
-        let mut session = sign_ins.finish(attempt, &back).await.unwrap();
+        let mut session = sign_ins.finish(whose(), attempt, &back).await.unwrap();
         assert_eq!(session.who.as_deref(), Some("dana@acme.dev"));
         assert_eq!(session.access(), Some("access-1"));
         let verifier = server.asked.lock().unwrap()[0]["code_verifier"].clone();
@@ -969,10 +1120,10 @@ mod tests {
         assert_eq!(asks["code_challenge"], challenge);
 
         assert!(session.needs_renewing());
-        sign_ins.renew(&mut session).await.unwrap();
+        sign_ins.renew(whose(), &mut session).await.unwrap();
         assert_eq!(session.access(), Some("access-2"));
         let mut again = Session::read(&session.kept()).unwrap();
-        let over = sign_ins.renew(&mut again).await;
+        let over = sign_ins.renew(whose(), &mut again).await;
         assert!(matches!(over, Err(Error::Over)));
         again.end();
         assert!(again.is_over() && !again.needs_renewing());
@@ -983,7 +1134,7 @@ mod tests {
         let address = format!("{}/mcp", server.at);
         let (_, attempt) = sign_ins.begin_at(&address, REDIRECT.into()).await.unwrap();
         let back = format!("{REDIRECT}?code=c0de&state={}", attempt.state);
-        sign_ins.finish(attempt, &back).await.unwrap()
+        sign_ins.finish(whose(), attempt, &back).await.unwrap()
     }
 
     #[tokio::test]
@@ -1017,7 +1168,10 @@ mod tests {
             let server = serve(|server| server.grants = grants.clone()).await;
             let mut session = first.clone();
             session.client.token_endpoint = format!("{}/token", server.at);
-            Services::default().renew(&mut session).await.unwrap();
+            Services::default()
+                .renew(whose(), &mut session)
+                .await
+                .unwrap();
             assert_eq!(session.scopes(), kept);
             assert_eq!(session.since_ms, Some(since), "renewing isn't signing in");
         }
@@ -1033,7 +1187,7 @@ mod tests {
         }
         let mut old = Session::read(&kept.to_string()).unwrap();
         assert_eq!(old.access(), Some("access-1"));
-        Services::default().renew(&mut old).await.unwrap();
+        Services::default().renew(whose(), &mut old).await.unwrap();
         assert_eq!((old.since_ms, old.scopes()), (None, vec![]));
     }
 
@@ -1042,7 +1196,10 @@ mod tests {
         let ends = async |also: Value| {
             let server = serve(|server| server.also_says = also).await;
             let session = signed_in_to(&server).await;
-            Services::default().revoke(&session).await.ok()
+            Services::default()
+                .revoke(whose(), &session, Ends::All)
+                .await
+                .ok()
         };
         let here = serve(|_| {}).await;
         let offers = json!({"revocation_endpoint": format!("{}/revoke", here.at)});
@@ -1053,7 +1210,10 @@ mod tests {
         assert_eq!(ends(offers).await, None);
         let mut over = signed_in_to(&here).await;
         over.end();
-        let ended = Services::default().revoke(&over).await.unwrap();
+        let ended = Services::default()
+            .revoke(whose(), &over, Ends::All)
+            .await
+            .unwrap();
         assert_eq!(ended, Ended::There, "there was nothing left to end");
     }
 
@@ -1123,8 +1283,8 @@ mod tests {
             let begun = sign_ins.begin_at(&address, REDIRECT.into()).await;
             let (_, attempt) = begun.map_err(|error| format!("{what}: {error}")).unwrap();
             let back = format!("{REDIRECT}?code=c0de&state={}", attempt.state);
-            let session = sign_ins.finish(attempt, &back).await.unwrap();
-            sign_ins.revoke(&session).await.unwrap();
+            let session = sign_ins.finish(whose(), attempt, &back).await.unwrap();
+            sign_ins.revoke(whose(), &session, Ends::All).await.unwrap();
         }
         assert_eq!(*beside.heard.lock().unwrap(), Vec::<String>::new());
     }
@@ -1137,12 +1297,15 @@ mod tests {
         for wrong in ["code=c&state=other", "code=c"] {
             let (_, attempt) = sign_ins.begin_at(&address, REDIRECT.into()).await.unwrap();
             let back = format!("{REDIRECT}?{wrong}");
-            assert!(sign_ins.finish(attempt, &back).await.is_err(), "{wrong}");
+            assert!(
+                sign_ins.finish(whose(), attempt, &back).await.is_err(),
+                "{wrong}"
+            );
         }
         let (_, attempt) = sign_ins.begin_at(&address, REDIRECT.into()).await.unwrap();
         let state = attempt.state.clone();
         let back = format!("{REDIRECT}?code=c&state={state}&iss=https://evil.example");
-        assert!(sign_ins.finish(attempt, &back).await.is_err());
+        assert!(sign_ins.finish(whose(), attempt, &back).await.is_err());
         assert!(server.asked.lock().unwrap().is_empty());
     }
 
@@ -1216,7 +1379,7 @@ mod tests {
         let (url, attempt) = sign_ins.begin_at(&address, REDIRECT.into()).await.unwrap();
         assert!(!url.contains("offline_access"));
         let back = format!("{REDIRECT}?code=c0de&state={}", attempt.state);
-        let session = sign_ins.finish(attempt, &back).await.unwrap();
+        let session = sign_ins.finish(whose(), attempt, &back).await.unwrap();
         assert_eq!(session.client.revocation_endpoint, None);
 
         for (field, wrong, why) in [
@@ -1247,7 +1410,7 @@ mod tests {
             let address = format!("{}/mcp", server.at);
             let (_, attempt) = sign_ins.begin_at(&address, REDIRECT.into()).await.unwrap();
             let back = format!("{REDIRECT}?state={}{rest}", attempt.state);
-            let finished = sign_ins.finish(attempt, &back).await;
+            let finished = sign_ins.finish(whose(), attempt, &back).await;
             finished.map(drop).map_err(|error| error.to_string())
         };
         let elsewhere = Err("that answer came from somewhere else. Start again".to_owned());

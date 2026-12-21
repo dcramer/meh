@@ -13,8 +13,8 @@ use crate::{
         },
     },
     secrets::{
-        EXPORT_KEY, GITHUB, chatgpt_name, connector_secrets, is_of_a_known_kind, key_ending,
-        key_of, may_be_a_profiles, sign_in,
+        EXPORT_KEY, chatgpt_name, connector_secrets, is_of_a_known_kind, key_ending, key_of,
+        may_be_a_profiles, sign_in,
     },
 };
 use meh_link::shared::{Device, Diagnostics, ExportTo, Project, State, Whose, advanced::Advanced};
@@ -534,12 +534,11 @@ pub fn secrets_used(state: &State) -> BTreeSet<String> {
     let keys = keys.filter_map(|(id, profile)| key_of(*id, profile));
     let connectors = state.connectors.iter();
     let connectors = connectors.flat_map(|(id, connector)| connector_secrets(*id, connector));
-    let github = std::iter::once(GITHUB.to_owned());
     let export = state.export.as_ref().map(|export| &export.to);
     let export = export.filter(|to| to.header().is_some() || **to == ExportTo::Unknown);
     let export = export.map(|_| EXPORT_KEY.to_owned());
     let accounts = state.accounts.keys().map(|id| sign_in((*id).into()));
     let used = keys.chain(connectors).chain(accounts);
-    let used = used.chain(github).chain(export);
+    let used = used.chain(export);
     used.collect()
 }

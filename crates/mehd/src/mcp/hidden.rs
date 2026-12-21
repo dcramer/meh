@@ -35,7 +35,7 @@ impl Hidden {
     pub fn new<'a>(secrets: impl IntoIterator<Item = &'a String>, token: Option<&Token>) -> Self {
         let mut known = Known {
             secrets: secrets.into_iter().cloned().collect(),
-            tokens: token.into_iter().map(|its| its.value.clone()).collect(),
+            tokens: token.into_iter().flat_map(Token::as_its_sent).collect(),
             ..Known::default()
         };
         known.learn_how_theyre_written();

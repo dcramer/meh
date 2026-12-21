@@ -1,0 +1,25 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "github",
+  "description": "Follow, open and merge pull requests",
+  "homepage": "https://github.com/",
+  "extensions": {
+    "tools.meh": {
+      "api": 3,
+      "name": "GitHub",
+      "icon": "github",
+      "account": {
+        "authorize": "https://github.com/login/oauth/authorize",
+        "token": "https://github.com/login/oauth/access_token",
+        "client": "MEH_GITHUB_APP",
+        "scopes": ["repo", "workflow"],
+        "who": { "url": "https://api.github.com/user", "at": "/login" },
+        "hosts": {
+          "github.com": "Basic x-access-token",
+          "api.github.com": "Bearer",
+          "uploads.github.com": "Bearer"
+        }
+      }
+    }
+  }
+}

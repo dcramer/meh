@@ -6,7 +6,7 @@ mod telling;
 mod tests;
 
 use super::{
-    Found, SIGNED_OUT, State, Wanted, asking, asks,
+    Found, State, Wanted, asking, asks,
     clicks::Click,
     follow, found, may_act, note,
     rules::{is_among, repositories_for, repository_of},
@@ -143,7 +143,7 @@ async fn after_a_change(gateway: &Gateway, id: &PrId) -> Result<Known<PrDetail>>
 pub async fn open(gateway: &Gateway, worker: DeviceId, new: NewPr) -> Result<Known<PrDetail>> {
     let caller = may_act(gateway, worker)?;
     let github = gateway.with(|core| core.view().github().clone());
-    github.token().ok_or(SIGNED_OUT)?;
+    github.token()?;
     reaches(gateway, worker, &[&new.from], &new.from).await?;
     let opened = asking::open(&github, &new).await;
     let opened = opened.inspect_err(|_| gateway.with(|core| follow(&mut core.view())))?;

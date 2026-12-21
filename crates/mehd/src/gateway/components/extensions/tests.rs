@@ -216,7 +216,10 @@ impl Office {
             .cloned()
             .collect();
         assert_eq!(in_memory, saved);
-        saved
+        let ours = shipped::all(&Apps::default()).into_iter();
+        let ours: Vec<_> = ours.map(|offer| offer.mark).collect();
+        let theirs = saved.into_iter().filter(|mark| !ours.contains(mark));
+        theirs.collect()
     }
 
     fn works(&self) -> tokio::task::JoinHandle<()> {
@@ -682,12 +685,12 @@ async fn one_that_cant_be_read_keeps_its_files() {
     its.keeps(package.clone()).await.unwrap();
     let row = |change: &str| {
         let database = rusqlite::Connection::open(its.bench.database()).unwrap();
-        let sql = format!("UPDATE settings SET json = {change} WHERE kind = 'extension'");
-        assert_eq!(database.execute(&sql, []).unwrap(), 1);
+        let sql = format!("UPDATE settings SET json = {change} WHERE id = ?1");
+        assert_eq!(database.execute(&sql, [TOY]).unwrap(), 1);
     };
     row("json_set(json, '$.off', 'from a newer meh')");
     let older = its.bench.opened_again();
-    assert!(older.index().state.extensions.is_empty());
+    assert!(!older.index().state.extensions.contains_key(TOY));
     older.set(project(ProjectId::made_at(1), "api")).unwrap();
     drop(older);
     row("json_set(json, '$.off', json('false'))");
@@ -729,15 +732,17 @@ impl Shipping {
     }
 
     fn ships_for(&self, app: &str) -> String {
-        self.ships(shipped::all(app))
+        self.ships(shipped_with(app))
     }
 
     fn ships(&self, shipped: Vec<Offer>) -> String {
-        let mark = shipped[0].mark.clone();
+        let its = shipped.iter().find(|offer| offer.id == SENTRY);
+        let mark = its.unwrap().mark.clone();
         self.changes(|step| {
             step.change(|state: &mut State| state.shipped = shipped);
             Ok(())
         });
+        self.changes(put_in);
         mark
     }
 
@@ -821,8 +826,17 @@ async fn what_ships_is_kept_current_also_with_updates_off_but_a_newer_one_stays(
     assert!(updating::is_all_there(&core.view()));
 }
 
+fn shipped_with(app: &str) -> Vec<Offer> {
+    let sentry = app.to_owned();
+    shipped::all(&Apps {
+        sentry,
+        ..Apps::default()
+    })
+}
+
 fn sentry_as(change: impl FnOnce(&mut Value)) -> Vec<Offer> {
-    let mut package = shipped::all("c1").remove(0).package;
+    let mut all = shipped_with("c1").into_iter();
+    let mut package = all.find(|offer| offer.id == SENTRY).unwrap().package;
     let mut manifest: Value = serde_json::from_str(&package.manifest).unwrap();
     change(&mut manifest["extensions"]["tools.meh"]);
     package.manifest = manifest.to_string().into();
@@ -875,7 +889,7 @@ async fn whoever_is_signed_in_to_sentry_gets_its_command_unasked_and_loses_nothi
     assert!(had.2.is_some() && had.3.is_some());
 
     let newer = sentry_as(|ours| ours["commands"]["sentry"]["version"] = json!("99.0.0"));
-    for (shipped, version) in [(shipped::all("c1"), None), (newer, Some("99.0.0"))] {
+    for (shipped, version) in [(shipped_with("c1"), None), (newer, Some("99.0.0"))] {
         let mark = its.ships(shipped);
         assert_eq!(has(), had, "nothing is missing until it's there");
         let commands = is_kept(&mark).await.commands();
@@ -906,6 +920,6 @@ async fn nothing_waits_to_be_put_in_while_one_cant_be_read() {
     let sql = "UPDATE settings SET json = json_set(json, '$.off', 'of later') WHERE id = ?1";
     assert_eq!(database.execute(sql, [SENTRY]).unwrap(), 1);
     let older = its.bench.opened_again();
-    assert!(older.index().state.extensions.is_empty());
+    assert!(!older.index().state.extensions.contains_key(SENTRY));
     assert!(updating::is_all_there(&older.core().view()));
 }

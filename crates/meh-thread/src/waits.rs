@@ -152,10 +152,28 @@ pub(crate) fn over(
     let rest = rest.filter_map(|wait| {
         others(wait)
             .and_then(|others| about(wait, others, &all, &mut unheard))
+            .or_else(|| cant_be_seen(wait, fact?))
             .or_else(|| its_time_is_up(wait, now_ms))
     });
     let rest: Vec<_> = rest.collect();
     its.into_iter().chain(rest).collect()
+}
+
+fn cant_be_seen(wait: &Wait, fact: &Fact) -> Option<Over> {
+    let is_on_github = matches!(wait.what, Awaited::Checks | Awaited::Review);
+    if *fact != Fact::GitHubIsOff || !is_on_github {
+        return None;
+    }
+    let what = &wait.text;
+    Some(Over {
+        end: WaitEnd::Cancelled,
+        note: format!("GitHub was turned off, so it stopped waiting for {what}."),
+        detail: format!(
+            "You were waiting for {what}. The wait is over, since GitHub is turned off in meh's \
+             settings. meh can't see or open pull requests until it's on again."
+        ),
+        ..Over::happened(vec![wait.clone()], String::new(), "")
+    })
 }
 
 fn its_time_is_up(wait: &Wait, now_ms: u64) -> Option<Over> {

@@ -14,7 +14,11 @@ use crate::{
     migrate,
     update::trial::{self, Trial},
 };
-use meh_link::{release::Version, shared::State};
+use meh_link::{
+    release::Version,
+    shared::{GITHUB, SignedIn, State},
+};
+use serde_json::{Value, json};
 use std::{
     os::unix::fs::PermissionsExt,
     process::{Command, Stdio},
@@ -22,7 +26,7 @@ use std::{
 
 const A_KEY: &str = "codex-key-4f2a";
 const IN_USE: [&str; 7] = [
-    "github",
+    GITHUB,
     A_KEY,
     "codex-chatgpt-oaiapp_1",
     "project/01HF7YAT01QN14DTRC7VZ7R8MM/TOKEN",
@@ -37,7 +41,12 @@ const GOES_BACK: &str = "goes back";
 
 fn secrets() -> BTreeMap<String, String> {
     let of = |name: &str| (name.to_owned(), format!("hush-{name}"));
-    IN_USE.into_iter().map(of).collect()
+    let mut all: BTreeMap<_, _> = IN_USE.into_iter().map(of).collect();
+    let github = json!({
+        "who": "dana", "access": "hush-access", "refresh": "hush-refresh", "ends_ms": 7,
+    });
+    all.insert(GITHUB.to_owned(), github.to_string());
+    all
 }
 
 fn name_today(name: &str) -> &str {
@@ -45,6 +54,7 @@ fn name_today(name: &str) -> &str {
         A_KEY => "key/01HF7YAT06AS3D965X3ZRK5ZNG",
         "project/01HF7YAT01QN14DTRC7VZ7R8MM/TOKEN" => "connector/01HF7YAT014BBA0A3FA64718C3/TOKEN",
         "project/01HF7YAT01QN14DTRC7VZ7R8MM/OTHER" => "connector/01HF7YAT014BBA0A3FA64718C3/OTHER",
+        GITHUB => "account/github",
         _ => name,
     }
 }
@@ -114,11 +124,20 @@ impl House {
 
     fn all_is_there(&self, secrets: &BTreeMap<String, String>, at: &str) {
         let store = Store::open(&self.database()).unwrap();
-        assert_eq!(store.settings().unwrap().state(), &before(), "{at}");
+        let mut before = before();
+        if !secrets.contains_key(GITHUB) {
+            before.accounts.clear();
+        }
+        assert_eq!(store.settings().unwrap().state(), &before, "{at}");
         let kept = store.secrets().unwrap();
         for (name, value) in secrets {
-            let name = name_today(name);
-            assert_eq!(kept.called(name).unwrap().reveal(), value, "{at}");
+            let held = kept.called(name_today(name)).unwrap().reveal();
+            if name == GITHUB {
+                let held: Value = serde_json::from_str(held).unwrap();
+                assert_eq!(held["tokens"]["refresh"], "hush-refresh", "{at}");
+            } else {
+                assert_eq!(held, value, "{at}");
+            }
         }
         assert_eq!(count(&store.durable.0, "secrets"), secrets.len(), "{at}");
         assert!(!self.file(FILE).exists(), "{at}");
@@ -167,7 +186,13 @@ fn old_database() -> Connection {
 }
 
 fn before() -> State {
-    what_the_old_one_came_to()
+    let mut state = what_the_old_one_came_to();
+    let signed_in = SignedIn {
+        installation: None,
+        since_ms: 0,
+    };
+    state.accounts.insert(GITHUB.parse().unwrap(), signed_in);
+    state
 }
 
 fn install(db: &Connection) -> String {

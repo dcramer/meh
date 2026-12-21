@@ -42,7 +42,7 @@ fn github_as_gh() -> GitHub {
     assert!(output.status.success(), "not signed in");
     let token = String::from_utf8(output.stdout).unwrap().trim().to_owned();
     let github = GitHub::new(Places::usual());
-    github.use_token(Some(Hidden(token)));
+    github.use_token(Ok(Hidden(token)));
     github
 }
 

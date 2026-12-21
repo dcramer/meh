@@ -1,4 +1,4 @@
-use super::{Found, Look, SIGNED_OUT, State, Wanted, asks, found};
+use super::{Found, Look, State, Wanted, asks, found};
 use crate::{
     gateway::{
         Gateway, Result, View,
@@ -47,12 +47,13 @@ pub async fn get_repositories(
     let at_most = Duration::from_secs(asked.at_most);
     let (who, wanted) = gateway.with(|core| {
         let view = core.view();
-        (whose(&view), Wanted::since(&view, at_most, now_ms()))
+        let who = whose(&view).ok_or_else(|| view.github().why_not());
+        (who, Wanted::since(&view, at_most, now_ms()))
     });
-    let who = who.ok_or(SIGNED_OUT)?;
+    let who = who?;
     let find = |view: &mut View| {
         if whose(view).as_ref() != Some(&who) {
-            return Err(SIGNED_OUT.into());
+            return Err(view.github().why_not().into());
         }
         let now = now_ms();
         let listed = view.mine::<State>().repositories.as_ref();
@@ -106,7 +107,7 @@ async fn looks(gateway: Gateway) -> Asked<()> {
     gateway.with(|core| {
         let mut view = core.view();
         if !look.counts(&view) {
-            return Err(SIGNED_OUT);
+            return Err(view.github().why_not());
         }
         view.mine_mut::<State>().repositories = Some(Listed {
             known: Known {
@@ -125,7 +126,7 @@ fn failed(gateway: &Gateway, look: &Look, trouble: Trouble) -> Asked<()> {
     gateway.with(|core| {
         let mut view = core.view();
         if !look.counts(&view) {
-            return Err(SIGNED_OUT);
+            return Err(view.github().why_not());
         }
         let Some(listed) = &mut view.mine_mut::<State>().repositories else {
             return Err(trouble);

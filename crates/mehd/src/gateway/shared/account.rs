@@ -147,7 +147,7 @@ async fn page(
     let asked = http
         .get(at.clone())
         .header(ACCEPT, "application/json")
-        .header(AUTHORIZATION, format!("{} {}", token.word, token.value));
+        .header(AUTHORIZATION, token.header());
     let answer = asked.send().await.map_err(|error| {
         tracing::warn!("exception.message" = %error.without_url(), "couldn't read an account");
         refused(format!("couldn't reach {host}"))

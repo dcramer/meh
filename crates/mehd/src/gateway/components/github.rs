@@ -1,3 +1,4 @@
+mod account;
 mod asking;
 mod clicks;
 mod git;
@@ -5,7 +6,6 @@ mod pulls;
 mod repositories;
 mod requests;
 mod rules;
-mod session;
 #[cfg(test)]
 mod tests;
 
@@ -22,22 +22,21 @@ use crate::{
 };
 use meh_link::{
     answer::Failure,
-    api::{News, Scope, work::Key},
+    api::{Hidden, News, Scope, work::Key},
 };
 use meh_proto::{id::DeviceId, known::Known};
 use std::time::Duration;
 use tokio::time::timeout;
 
-pub use crate::gateway::shared::github::{App, GitHub, Places};
+pub use crate::gateway::shared::github::{GitHub, Places};
+pub use account::{finish, sign_out, start};
 pub use asking::{peek, read};
 pub use clicks::note_click;
 pub use git::{carries, carry};
 pub use pulls::{catch_up, change, for_device, get, note_panel, open, plan, thread_changed};
 pub use repositories::{get_repositories, listed};
 pub use requests::routes;
-pub use session::{finish, keep_unsaved, renew_now, sign_out, start};
 
-const SIGNED_OUT: Trouble = Trouble::SignedOut("GitHub");
 const NO_ANSWER: &str = "GitHub was asked, but nothing about that came back";
 const MOST_LOOKS: usize = 5;
 const TOO_SLOW: &str = "GitHub took too long to answer. Try again in a minute";
@@ -49,7 +48,7 @@ pub struct State {
     pulls: pulls::Pulls,
     repositories: Option<repositories::Listed>,
     clicks: clicks::Clicks,
-    sign_ins: session::SignIns,
+    in_use: Option<Asked<Hidden>>,
     looks: u64,
     is_news_to_others: bool,
 }
@@ -68,13 +67,13 @@ pub fn show(view: &mut View) {
 }
 
 pub fn follow(view: &mut View) {
-    let could_ask = view.github().token().is_some();
-    session::is_used(view);
-    let account = session::account(view);
+    let could_ask = view.github().is_signed_in();
+    account::is_used(view);
+    let account = account::account(view);
     let before = view.index().github.clone();
     let (is_new, can_ask_again) = (
         before != account,
-        !could_ask && view.github().token().is_some(),
+        !could_ask && view.github().is_signed_in(),
     );
     let mine = view.mine_mut::<State>();
     mine.is_news_to_others |= is_new || can_ask_again;
@@ -84,7 +83,6 @@ pub fn follow(view: &mut View) {
     if is_new {
         view.show(News::GitHub { github: account });
     }
-    session::plan(view);
     plan(view);
 }
 
@@ -98,7 +96,6 @@ pub fn forget_devices(step: &mut Step, gone: &[DeviceId]) {
         for device in gone {
             state.clicks.went(device);
             state.pulls.went(device);
-            state.sign_ins.went(device);
         }
     });
 }

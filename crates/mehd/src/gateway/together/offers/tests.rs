@@ -1,8 +1,5 @@
 use super::*;
-use crate::gateway::{
-    base::secrets::SecretId,
-    bench::{Bench, Laptop, Worker},
-};
+use crate::gateway::bench::{Bench, Laptop, Worker};
 use axum::{Json, Router, routing::post};
 use meh_link::api::{FoundRepository, Scope, order::What, projects::LookIn};
 use meh_link::shared::State as Settings;
@@ -143,11 +140,7 @@ async fn githubs_are_offered_without_waiting_for_a_silent_device() {
     let mut desk = Desk::with(bench);
     let without = desk.asks(None, GITHUB).await;
     assert_eq!((names(&without), &without.trouble), (vec![], &None));
-    let session = json!({
-        "who": "dana", "access": "gho-1", "refresh": "ghr-1", "ends_ms": u64::MAX,
-    });
-    let session = session.to_string();
-    desk.bench.is_given(&SecretId::GitHub, &session).unwrap();
+    desk.bench.is_in_github("dana", 1, u64::MAX);
 
     let device = Some(desk.worker.id);
     let silent = tokio::spawn(desk.asks(device, DEVICE));

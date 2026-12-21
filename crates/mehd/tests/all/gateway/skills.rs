@@ -563,7 +563,7 @@ async fn a_repository_that_cant_be_used_says_why() {
     until(&mut news, &mut index, said).await;
     let why = all.map(|name| trouble(&index, name).unwrap());
     assert!(why[0].contains("no skills"), "{why:?}");
-    assert!(why[1].contains("sign in to GitHub"), "{why:?}");
+    assert!(why[1].contains("GitHub isn't signed in"), "{why:?}");
     watching.abort();
 }
 

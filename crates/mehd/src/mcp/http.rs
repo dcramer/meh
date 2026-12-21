@@ -2,6 +2,8 @@ use super::{
     Answer, Cause, Hidden, LARGEST_ANSWER, NO_REASON, Refusal, TOO_LARGE, Trouble, values,
 };
 use crate::rpc;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use meh_proto::extension::name_in;
 use reqwest::{
     RequestBuilder, Response,
     header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
@@ -62,6 +64,24 @@ impl Taken {
 pub struct Token {
     pub word: String,
     pub value: String,
+}
+
+impl Token {
+    pub fn header(&self) -> String {
+        match name_in(&self.word) {
+            Some(name) => format!("Basic {}", self.as_the_password_of(name)),
+            None => format!("{} {}", self.word, self.value),
+        }
+    }
+
+    pub fn as_its_sent(&self) -> impl Iterator<Item = String> {
+        let encoded = name_in(&self.word).map(|name| self.as_the_password_of(name));
+        [self.value.clone()].into_iter().chain(encoded)
+    }
+
+    fn as_the_password_of(&self, name: &str) -> String {
+        STANDARD.encode(format!("{name}:{}", self.value))
+    }
 }
 
 pub struct Address {
@@ -179,7 +199,7 @@ impl Web {
             .header(ACCEPT, "application/json, text/event-stream")
             .body(message.to_string());
         if let Some(token) = self.token.lock().unwrap().as_ref() {
-            let said = HeaderValue::try_from(format!("{} {}", token.word, token.value));
+            let said = HeaderValue::try_from(token.header());
             let mut said = said.map_err(|_| {
                 let message = format!("{CANT_BE_SENT}. Sign in again in {}", self.settings);
                 Refusal::because(Cause::NotLetIn, message)
@@ -439,6 +459,26 @@ impl Events {
 mod tests {
     use super::*;
     use axum::{Router, body::Body, routing::post};
+
+    #[test]
+    fn a_token_goes_after_its_word_or_as_the_password_of_a_name() {
+        let sent = |word: &str| {
+            let (word, value) = (word.to_owned(), "gho-1".to_owned());
+            let token = Token { word, value };
+            (token.header(), token.as_its_sent().collect::<Vec<_>>())
+        };
+        assert_eq!(
+            sent("Bearer"),
+            ("Bearer gho-1".into(), vec!["gho-1".into()])
+        );
+        let encoded = "eC1hY2Nlc3MtdG9rZW46Z2hvLTE=".to_owned();
+        let header = format!("Basic {encoded}");
+        assert_eq!(
+            sent("Basic x-access-token"),
+            (header, vec!["gho-1".into(), encoded]),
+            "both are hidden from what's shown"
+        );
+    }
 
     #[test]
     fn a_refusal_keeps_its_code() {

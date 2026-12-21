@@ -3,8 +3,8 @@ use super::{
     db::{Stored, Tx, text},
 };
 use crate::secrets::{
-    EXPORT_KEY, GITHUB, chatgpt_account, chatgpt_name, connector_secret, is_chatgpt, profile_key,
-    sign_in, whose_sign_in,
+    EXPORT_KEY, chatgpt_account, chatgpt_name, connector_secret, is_chatgpt, profile_key, sign_in,
+    whose_sign_in,
 };
 use meh_link::shared::Whose;
 use meh_proto::id::{ConnectorId, DeviceId, ProfileId};
@@ -55,7 +55,6 @@ impl fmt::Debug for Secret {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SecretId {
-    GitHub,
     Export,
     Key {
         profile: ProfileId,
@@ -75,7 +74,6 @@ pub enum SecretId {
 impl fmt::Display for SecretId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&match self {
-            Self::GitHub => GITHUB.to_owned(),
             Self::Export => EXPORT_KEY.to_owned(),
             Self::Key { profile } => profile_key(*profile),
             Self::ChatGpt { account } => chatgpt_name(account),

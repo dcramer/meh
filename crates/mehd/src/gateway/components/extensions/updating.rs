@@ -4,7 +4,7 @@ use super::{
     offers::{Offer, yours},
 };
 use crate::gateway::{
-    Gateway, Keep, View, While,
+    Gateway, Keep, Result, Step, View, While,
     base::work::{Did, Every, Job, Next},
 };
 use meh_link::{
@@ -13,7 +13,7 @@ use meh_link::{
         work::{Key, Kind},
     },
     release::Version,
-    shared,
+    shared::{self, Whose},
 };
 use meh_proto::extension::Service;
 use std::time::Duration;
@@ -34,6 +34,18 @@ pub(super) fn due(state: &State, settings: &shared::State, own: Version) -> Vec<
         Yours::Nothing | Yours::Own | Yours::Unknown => false,
     };
     state.offered.iter().filter(is_due).cloned().collect()
+}
+
+pub fn put_in(step: &mut Step) -> Result<()> {
+    let unread = step.unread();
+    let is_read = |offer: &Offer| {
+        let whose = offer.id.parse().map(Whose::Extension);
+        !whose.is_ok_and(|whose| unread.contains(&whose))
+    };
+    let mut to_put_in = to_put_in(step.mine(), step.settings(), Version::own());
+    to_put_in.retain(is_read);
+    let mut to_put_in = to_put_in.iter();
+    to_put_in.try_for_each(|offer| keep_offered(step, offer))
 }
 
 fn to_put_in(state: &State, settings: &shared::State, own: Version) -> Vec<Offer> {
@@ -58,9 +70,7 @@ fn without_their_server(state: &State, settings: &shared::State) -> Vec<(String,
 
 pub(super) fn is_all_there(view: &View) -> bool {
     let (state, settings, own) = (view.mine(), &view.index().state, Version::own());
-    due(state, settings, own).is_empty()
-        && (view.has_unread_extensions() || to_put_in(state, settings, own).is_empty())
-        && without_their_server(state, settings).is_empty()
+    due(state, settings, own).is_empty() && without_their_server(state, settings).is_empty()
 }
 
 pub fn follow(view: &mut View) {
@@ -83,10 +93,7 @@ pub fn follow(view: &mut View) {
 async fn update(gateway: Gateway, _: String) -> Did {
     gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            let mut due = due(step.mine(), step.settings(), Version::own());
-            if !step.has_unread_extensions() {
-                due.extend(to_put_in(step.mine(), step.settings(), Version::own()));
-            }
+            let due = due(step.mine(), step.settings(), Version::own());
             due.iter().try_for_each(|offer| keep_offered(step, offer))?;
             let servers = without_their_server(step.mine(), step.settings());
             step.edit(|state| {

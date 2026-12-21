@@ -16,7 +16,7 @@ use super::{
         access::{Access, Caller, Moving, is_in, not_suspended},
         devices::Devices,
         github::GitHub,
-        settings::{self, Id, Settings, StagedSettings},
+        settings::{self, Id, StagedSettings},
         sign_ins,
     },
     store::Store,
@@ -393,7 +393,6 @@ pub struct View<'a> {
     access: &'a mut Access,
     devices: &'a mut Devices,
     secrets: &'a Secrets,
-    settings: &'a Settings,
 }
 
 impl View<'_> {
@@ -423,10 +422,6 @@ impl View<'_> {
 
     pub fn secrets(&self) -> &Secrets {
         self.secrets
-    }
-
-    pub fn has_unread_extensions(&self) -> bool {
-        self.settings.has_unread_extensions()
     }
 
     pub fn own(&self) -> DeviceId {
@@ -717,7 +712,6 @@ impl Core {
             access: &mut self.access,
             devices: &mut self.devices,
             secrets: &self.secrets,
-            settings: &self.settings,
         }
     }
 }
@@ -1052,19 +1046,17 @@ mod tests {
     #[test]
     fn a_renewed_sign_in_is_kept_however_long() {
         let office = Office::new();
-        let github = SecretId::GitHub;
+        office.bench.is_in_github("dana", 1, u64::MAX);
+        let whose = crate::gateway::shared::github::whose();
+        let id = SecretId::SignIn { whose };
+        let long = "x".repeat(17 * 1024);
         let mut core = office.gateway().core();
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            Ok(step.secrets().set(&github, "short".into(), None)?)
-        })
-        .unwrap();
-        let long = "x".repeat(17 * 1024);
-        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            step.secrets().renew(&github.to_string(), long.clone());
+            step.secrets().renew(&id.to_string(), long.clone());
             Ok(())
         })
         .unwrap();
-        assert_eq!(core.secrets.get(&github).unwrap().reveal(), long);
+        assert_eq!(core.secrets.get(&id).unwrap().reveal(), long);
     }
 
     #[test]

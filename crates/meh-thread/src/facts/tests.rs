@@ -445,18 +445,55 @@ fn checks_still_fail_only_when_nothing_more_can_come() {
 
 #[rustfmt::skip]
 #[test]
+fn a_wait_for_its_pull_request_ends_when_github_is_turned_off() {
+    let all = [Awaited::Checks, Awaited::Review, Awaited::Time];
+    let waits = all.map(wait).to_vec();
+    let decided = decided_with(waits, &[], &running(), Some(Fact::GitHubIsOff), SOON);
+    let over: Vec<_> = decided.over.iter().map(|it| (it.end, &*it.note)).collect();
+    let stopped = |what: &str| format!("GitHub was turned off, so it stopped waiting for {what}.");
+    let notes = [stopped("checks"), stopped("a review")];
+    assert_eq!(over, notes.each_ref().map(|it| (WaitEnd::Cancelled, &**it)));
+    assert_eq!(decided.news, None);
+}
+
+#[test]
 fn time_ends_a_wait_that_nothing_else_ended() {
     let one = Awaited::Threads {
         threads: vec![thread(1)],
     };
     for (what, now, end, note) in [
         (Awaited::Time, LIMIT - 1, None, ""),
-        (Awaited::Time, LIMIT, Some(WaitEnd::Happened), "5 minutes passed."),
-        (Awaited::Checks, LIMIT, Some(WaitEnd::TooLate), "Still nothing from checks, so it stopped waiting."),
-        (Awaited::Review, LIMIT, Some(WaitEnd::TooLate), "Still nothing from a review, so it stopped waiting."),
+        (
+            Awaited::Time,
+            LIMIT,
+            Some(WaitEnd::Happened),
+            "5 minutes passed.",
+        ),
+        (
+            Awaited::Checks,
+            LIMIT,
+            Some(WaitEnd::TooLate),
+            "Still nothing from checks, so it stopped waiting.",
+        ),
+        (
+            Awaited::Review,
+            LIMIT,
+            Some(WaitEnd::TooLate),
+            "Still nothing from a review, so it stopped waiting.",
+        ),
         (one.clone(), LIMIT - 1, None, ""),
-        (one, LIMIT, Some(WaitEnd::TooLate), "Still nothing from \"One\", so it stopped waiting."),
-        (Awaited::Unknown, LIMIT, Some(WaitEnd::TooLate), "Still nothing from \"One\", so it stopped waiting."),
+        (
+            one,
+            LIMIT,
+            Some(WaitEnd::TooLate),
+            "Still nothing from \"One\", so it stopped waiting.",
+        ),
+        (
+            Awaited::Unknown,
+            LIMIT,
+            Some(WaitEnd::TooLate),
+            "Still nothing from \"One\", so it stopped waiting.",
+        ),
     ] {
         let decided = decided(
             std::slice::from_ref(&what),

@@ -316,8 +316,8 @@ async fn a_meh_that_cant_read_its_row_or_its_extension_leaves_it() {
         let renames = |from: &str, to: &str| {
             let database = shop.database();
             for kind in &kinds {
-                let rename = "UPDATE settings SET kind = ?2 WHERE kind = ?1";
-                let names = [format!("{kind}{from}"), format!("{kind}{to}")];
+                let rename = "UPDATE settings SET kind = ?2 WHERE kind = ?1 AND id = ?3";
+                let names = [format!("{kind}{from}"), format!("{kind}{to}"), ID.into()];
                 database.execute(rename, names).unwrap();
             }
         };

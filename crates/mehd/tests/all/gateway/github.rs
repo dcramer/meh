@@ -2,11 +2,11 @@ use super::adding::ByHand;
 use super::*;
 use axum::{
     Json, Router,
-    body::Bytes as Sent,
-    extract::{Path, State as Shared},
+    body::{Bytes as Sent, to_bytes},
+    extract::{Request, State as Shared},
     http::{HeaderMap, Method, StatusCode, Uri},
     response::{IntoResponse, Response},
-    routing::{any, delete, get, post},
+    routing::{any, get, post},
 };
 use base64::{
     Engine,
@@ -19,18 +19,25 @@ use meh_link::api::{
     },
     projects::{AddProject, AddProjectFrom},
 };
+use meh_link::{listen::encrypt, tls};
 use meh_proto::{
     known::Known,
     pr::{NewPr, PrCard, PrChange, PrId},
 };
 use mehd::gateway::github;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, io::Write, process::Stdio};
-use tokio::sync::watch;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::Write,
+    net::SocketAddr,
+    process::Stdio,
+};
+use tokio::{net::TcpListener, sync::watch};
 
 #[derive(Clone)]
 struct GitHub {
     at: String,
+    site: SocketAddr,
     repositories: Arc<meh_testing::Folder>,
     how: Arc<Mutex<How>>,
     holds_back_from: Arc<watch::Sender<Option<u32>>>,
@@ -41,7 +48,8 @@ struct How {
     prs: BTreeMap<u64, Value>,
     challenge: String,
     issued: u32,
-    revoked: bool,
+    lasts_s: Option<u64>,
+    live: BTreeSet<u32>,
     is_down: bool,
     left: Option<u64>,
     peeks: u32,
@@ -56,26 +64,81 @@ struct How {
     breaks_git: bool,
 }
 
+impl How {
+    fn is_live(&self, token: &str) -> bool {
+        let number = token.strip_prefix("gho-").and_then(|it| it.parse().ok());
+        number.is_some_and(|number| self.live.contains(&number))
+    }
+}
+
 impl GitHub {
     async fn start() -> Self {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let certificate = tls::GatewayCertificate::generate().unwrap();
+        let config = Arc::new(certificate.server_config().unwrap());
+        let site = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let site = encrypt(site, config.into(), None).unwrap();
         let github = Self {
             at: format!("http://{}", listener.local_addr().unwrap()),
+            site: site.address,
             repositories: Arc::new(meh_testing::Folder::new()),
             how: Arc::default(),
             holds_back_from: Arc::default(),
         };
         git_there(&github.repositories, "acme/api.git");
         let router = Router::new()
-            .route("/login/oauth/access_token", post(access_token))
-            .route("/user", get(user))
-            .route("/applications/{client}/grant", delete(end))
             .route("/graphql", post(graphql))
             .route("/repos/{*rest}", get(page))
             .route("/{owner}/{repository}/{*rest}", any(serve_git))
             .with_state(github.clone());
         tokio::spawn(async move { axum::serve(listener, router).await });
+        let its = github.clone();
+        let signs_in = move |request: Request| its.clone().signs_in(request);
+        let router = Router::new().fallback(signs_in);
+        tokio::spawn(async move { axum::serve(site, router).await });
         github
+    }
+
+    fn elsewhere(&self) -> Elsewhere {
+        let trusting = tls::internet().tls_danger_accept_invalid_certs(true);
+        Elsewhere {
+            github: github_at(&self.at),
+            internet: Internet::pretend(self.site, trusting),
+            ..nowhere()
+        }
+    }
+
+    async fn net(&self) -> Net {
+        Net::among(self.elsewhere()).await
+    }
+
+    async fn signs_in(self, request: Request) -> Response {
+        let (about, body) = request.into_parts();
+        let host = about.uri.host().map(str::to_owned);
+        let named = about.headers.get("host");
+        let host = host.or(named.map(|it| it.to_str().unwrap().to_owned()));
+        let body = to_bytes(body, 64 * 1024).await.unwrap();
+        let sent = |name: &str| Some(about.headers.get(name)?.to_str().unwrap());
+        assert!(sent("user-agent").is_some(), "GitHub refuses who has none");
+        match (&about.method, &*host.unwrap(), about.uri.path()) {
+            (&Method::POST, "github.com", "/login/oauth/access_token") => {
+                assert_eq!(sent("accept"), Some("application/json"));
+                self.grants(str::from_utf8(&body).unwrap()).into_response()
+            }
+            (&Method::GET, "api.github.com", "/user") => {
+                assert!(self.is_right(&about.headers));
+                Json(json!({"login": "dana"})).into_response()
+            }
+            (&Method::DELETE, "api.github.com", path) => {
+                let app = STANDARD.encode("meh-app:its-secret");
+                assert_eq!(sent("authorization"), Some(&*format!("Basic {app}")));
+                let what = path.strip_prefix("/applications/meh-app/").unwrap();
+                assert!(["grant", "token"].contains(&what));
+                self.ends(what, &serde_json::from_slice(&body).unwrap())
+                    .into_response()
+            }
+            (method, host, path) => panic!("{method} {host}{path}"),
+        }
     }
 
     fn set(&self, change: impl FnOnce(&mut How)) {
@@ -108,8 +171,9 @@ impl GitHub {
 
     fn is_right(&self, headers: &HeaderMap) -> bool {
         let how = self.how.lock().unwrap();
-        let wanted = format!("Bearer gho-{}", how.issued);
-        !how.revoked && headers["authorization"] == *wanted
+        let sent = headers["authorization"].to_str().unwrap();
+        sent.strip_prefix("Bearer ")
+            .is_some_and(|sent| how.is_live(sent))
     }
 }
 
@@ -132,46 +196,57 @@ fn checked(conclusion: Option<&str>) -> Value {
     json!({"commits": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": contexts}}}]}})
 }
 
-async fn access_token(Shared(github): Shared<GitHub>, body: String) -> Json<Value> {
-    let sent = openai::fields(&body);
-    assert_eq!(sent["client_id"], "meh-app");
-    assert_eq!(sent["client_secret"], "its-secret");
-    let mut how = github.how.lock().unwrap();
-    if sent.get("grant_type").map(String::as_str) == Some("refresh_token") {
-        if sent["refresh_token"] != format!("ghr-{}", how.issued) || how.revoked {
-            return Json(json!({"error": "bad_refresh_token"}));
+impl GitHub {
+    fn grants(&self, body: &str) -> Json<Value> {
+        let says_no =
+            |why: &str| Json(json!({"error": why, "error_description": "Read the docs."}));
+        let sent = openai::fields(body);
+        if sent["client_id"] != "meh-app" || sent["client_secret"] != "its-secret" {
+            return says_no("incorrect_client_credentials");
         }
-    } else {
-        assert_eq!(sent["redirect_uri"], BACK);
-        let proof = URL_SAFE_NO_PAD.encode(Sha256::digest(&sent["code_verifier"]));
-        if sent["code"] != "c0de" || proof != how.challenge {
-            return Json(json!({"error": "bad_verification_code"}));
+        let mut how = self.how.lock().unwrap();
+        let mut scope = "";
+        if sent.get("grant_type").map(String::as_str) == Some("refresh_token") {
+            if sent["refresh_token"] != format!("ghr-{}", how.issued)
+                || !how.live.contains(&how.issued)
+            {
+                return says_no("bad_refresh_token");
+            }
+            let last = how.issued;
+            how.live.remove(&last);
+        } else {
+            if sent["redirect_uri"] != BACK {
+                return says_no("redirect_uri_mismatch");
+            }
+            let proof = URL_SAFE_NO_PAD.encode(Sha256::digest(&sent["code_verifier"]));
+            if sent["code"] != "c0de" || proof != how.challenge {
+                return says_no("bad_verification_code");
+            }
+            scope = "repo,workflow";
         }
+        how.issued += 1;
+        let number = how.issued;
+        how.live.insert(number);
+        Json(json!({
+            "access_token": format!("gho-{number}"), "refresh_token": format!("ghr-{number}"),
+            "expires_in": how.lasts_s.unwrap_or(28_800), "refresh_token_expires_in": 15_897_600,
+            "token_type": "bearer", "scope": scope,
+        }))
     }
-    how.issued += 1;
-    how.revoked = false;
-    let number = how.issued;
-    Json(json!({
-        "access_token": format!("gho-{number}"), "refresh_token": format!("ghr-{number}"),
-        "expires_in": 8 * 60 * 60, "token_type": "bearer",
-    }))
-}
 
-async fn end(
-    Shared(github): Shared<GitHub>,
-    Path(client): Path<String>,
-    headers: HeaderMap,
-    Json(sent): Json<Value>,
-) -> StatusCode {
-    let mut how = github.how.lock().unwrap();
-    let sign_in = headers["authorization"].to_str().unwrap();
-    assert!(sign_in.starts_with("Basic "));
-    assert_eq!(client, "meh-app");
-    if how.is_down || sent["access_token"] != format!("gho-{}", how.issued) {
-        return StatusCode::UNPROCESSABLE_ENTITY;
+    fn ends(&self, what: &str, sent: &Value) -> StatusCode {
+        let mut how = self.how.lock().unwrap();
+        let token = sent["access_token"].as_str().unwrap();
+        if how.is_down {
+            return StatusCode::BAD_GATEWAY;
+        }
+        if !how.is_live(token) {
+            return StatusCode::UNPROCESSABLE_ENTITY;
+        }
+        how.live
+            .retain(|number| what == "token" && format!("gho-{number}") != token);
+        StatusCode::NO_CONTENT
     }
-    how.revoked = true;
-    StatusCode::NO_CONTENT
 }
 
 fn git_there(repositories: &std::path::Path, name: &str) {
@@ -269,11 +344,6 @@ async fn page(
     };
     let etag = [("etag", format!("{:?}", Sha256::digest(&body)))];
     (limits, etag, body).into_response()
-}
-
-async fn user(Shared(github): Shared<GitHub>, headers: HeaderMap) -> Json<Value> {
-    assert!(github.is_right(&headers));
-    Json(json!({"login": "dana"}))
 }
 
 type Said = (StatusCode, HeaderMap, Json<Value>);
@@ -445,7 +515,7 @@ async fn begin(github: &GitHub, app: &Client) -> openai::Fields {
     let started = app.ask(StartGitHubSignIn { redirect }).await;
     let url = started.unwrap().url;
     let (page, query) = url.split_once('?').unwrap();
-    assert_eq!(page, format!("{}/login/oauth/authorize", github.at));
+    assert_eq!(page, "https://github.com/login/oauth/authorize");
     let asked = openai::fields(query);
     github.set(|how| how.challenge = asked["code_challenge"].clone());
     asked
@@ -552,7 +622,7 @@ async fn catch_what_a_hook_sees(remote: &Remote, thread: ThreadId) -> PathBuf {
 #[tokio::test(flavor = "multi_thread")]
 async fn you_sign_in_to_github_once_at_the_gateway() {
     let github = GitHub::start().await;
-    let remote = remote_in(Net::with_github(&github.at).await).await;
+    let remote = remote_in(github.net().await).await;
     remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     let (gateway, app) = (&remote.net.gateway, &remote.app);
@@ -592,60 +662,54 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
     let shown = serde_json::to_string(&index).unwrap();
     assert!(!shown.contains("gho-") && !shown.contains("ghr-"));
 
-    github::renew_now(gateway).await;
+    gateway.renew_sign_ins().await;
     assert_eq!(github.how.lock().unwrap().issued, 1, "it's still good");
-    gateway.end_github_soon();
-    github::renew_now(gateway).await;
-    assert_eq!(gateway.github_token().unwrap().0, "gho-2");
+    github.set(|how| how.lasts_s = Some(600));
+    sign_in(&github, app, &mut news, &mut index).await;
+    gateway.renew_sign_ins().await;
+    assert_eq!(gateway.github_token().unwrap().0, "gho-3");
     let (own, key) = (gateway.id(), gateway.key().clone());
     let folder = remote.net.dir.join("atlas");
-    let with = |github| Elsewhere {
-        github,
-        ..nowhere()
-    };
-    let there = with(github_at(&github.at));
-    let again = Gateway::open_with(&folder, own, key, "atlas", there);
+    let again = Gateway::open_with(&folder, own, key, "atlas", github.elsewhere());
     let again = again.unwrap();
     assert!(again.index().github.is_signed_in());
-    assert_eq!(again.github_token().unwrap().0, "gho-2");
+    assert_eq!(again.github_token().unwrap().0, "gho-3");
     drop(again);
     let (own, key) = (gateway.id(), gateway.key().clone());
-    let without = Places {
-        app: None,
-        ..github_at(&github.at)
+    let without = Elsewhere {
+        apps: Apps::default(),
+        ..github.elsewhere()
     };
-    let without = Gateway::open_with(&folder, own, key, "atlas", with(without));
+    let without = Gateway::open_with(&folder, own, key, "atlas", without);
     let without = without.unwrap();
     tokio::spawn(without.clone().works());
-    without.end_github_soon();
-    github::renew_now(&without).await;
+    without.renew_sign_ins().await;
     let account = without.index().github.clone();
     assert!(account.cannot_sign_in && account.is_signed_in());
-    assert_eq!(without.github_token().unwrap().0, "gho-2");
+    assert_eq!(without.github_token().unwrap().0, "gho-3");
     without.lose_github_token();
-    github::renew_now(&without).await;
+    without.renew_sign_ins().await;
     let account = without.index().github.clone();
     assert!(account.is_over, "it can't get another");
     drop(without);
 
-    github.set(|how| how.revoked = true);
-    gateway.end_github_soon();
-    github::renew_now(gateway).await;
+    github.set(|how| how.live.clear());
+    gateway.renew_sign_ins().await;
     until(&mut news, &mut index, |index| index.github.is_over).await;
     assert!(gateway.github_token().is_none());
     sign_in(&github, app, &mut news, &mut index).await;
 
     let leave = async || app.ask(SignOutOfGitHub {}).await.unwrap();
     assert!(!leave().await.may_still_be_live);
-    assert!(github.how.lock().unwrap().revoked);
-    until(&mut news, &mut index, |index| index.github.who.is_none()).await;
-    sign_in(&github, app, &mut news, &mut index).await;
-    github.set(|how| how.is_down = true);
-    assert!(leave().await.may_still_be_live, "GitHub couldn't be told");
+    assert!(github.how.lock().unwrap().live.is_empty());
     until(&mut news, &mut index, |index| index.github.who.is_none()).await;
     for token in ["gho-", "ghr-"] {
         assert!(files_with(&folder, token).is_empty(), "{token}");
     }
+    sign_in(&github, app, &mut news, &mut index).await;
+    github.set(|how| how.is_down = true);
+    assert!(leave().await.may_still_be_live, "GitHub couldn't be told");
+    until(&mut news, &mut index, |index| index.github.who.is_none()).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -659,7 +723,7 @@ async fn a_phone_reads_no_pull_request_through_the_gateway() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
     let github = GitHub::start().await;
-    let remote = remote_in(Net::with_github(&github.at).await).await;
+    let remote = remote_in(github.net().await).await;
     remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     let (desk, app) = (&remote.desk, &remote.app);
@@ -752,7 +816,7 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
 async fn a_pull_request_opened_without_meh_is_the_threads_too() {
     let github = GitHub::start().await;
     let remote = remote_of(
-        Net::with_github(&github.at).await,
+        github.net().await,
         Some("https://github.com/acme/api.git".into()),
     )
     .await;
@@ -810,7 +874,7 @@ async fn a_pull_request_opened_without_meh_is_the_threads_too() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_worker_clones_with_the_gateways_sign_in_and_only_what_a_project_has() {
     let github = GitHub::start().await;
-    let remote = remote_in(Net::with_github(&github.at).await).await;
+    let remote = remote_in(github.net().await).await;
     remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     sign_in(&github, &remote.app, &mut news, &mut index).await;
@@ -880,7 +944,7 @@ async fn a_worker_clones_with_the_gateways_sign_in_and_only_what_a_project_has()
 #[tokio::test(flavor = "multi_thread")]
 async fn everybody_shares_one_copy_of_a_pull_request() {
     let github = GitHub::start().await;
-    let remote = remote_in(Net::with_github(&github.at).await).await;
+    let remote = remote_in(github.net().await).await;
     remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     remote.is_on_github("acme/api").await;
@@ -952,7 +1016,7 @@ async fn everybody_shares_one_copy_of_a_pull_request() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_worker_that_was_away_hears_what_it_missed_once() {
     let github = GitHub::start().await;
-    let remote = remote_in(Net::with_github(&github.at).await).await;
+    let remote = remote_in(github.net().await).await;
     remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     remote.is_on_github("acme/api").await;
@@ -995,7 +1059,7 @@ async fn a_worker_that_was_away_hears_what_it_missed_once() {
 #[tokio::test(flavor = "multi_thread")]
 async fn waiting_for_a_review_again_misses_none_that_came_before() {
     let github = GitHub::start().await;
-    let remote = remote_in(Net::with_github(&github.at).await).await;
+    let remote = remote_in(github.net().await).await;
     remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     remote.is_on_github("acme/api").await;
@@ -1040,7 +1104,7 @@ fn new_project(at: u64, remote: &str) -> (ProjectId, [Asks; 1]) {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_clone_counts_once_its_whole_and_what_you_choose_meanwhile_wins() {
     let github = GitHub::start().await;
-    let remote = remote_in(Net::with_github(&github.at).await).await;
+    let remote = remote_in(github.net().await).await;
     remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     sign_in(&github, &remote.app, &mut news, &mut index).await;
@@ -1108,7 +1172,7 @@ async fn a_clone_counts_once_its_whole_and_what_you_choose_meanwhile_wins() {
 #[tokio::test(flavor = "multi_thread")]
 async fn everybody_shares_one_list_of_your_repositories() {
     let github = GitHub::start().await;
-    let remote = remote_in(Net::with_github(&github.at).await).await;
+    let remote = remote_in(github.net().await).await;
     remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     let app = &remote.app;
@@ -1185,7 +1249,7 @@ async fn everybody_shares_one_list_of_your_repositories() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pull_request_goes_through_the_merge_queue_where_there_is_one() {
     let github = GitHub::start().await;
-    let remote = remote_in(Net::with_github(&github.at).await).await;
+    let remote = remote_in(github.net().await).await;
     remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     sign_in(&github, &remote.app, &mut news, &mut index).await;
@@ -1221,7 +1285,7 @@ async fn a_pull_request_goes_through_the_merge_queue_where_there_is_one() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_worker_only_sees_and_changes_pull_requests_of_its_projects() {
     let github = GitHub::start().await;
-    let remote = remote_in(Net::with_github(&github.at).await).await;
+    let remote = remote_in(github.net().await).await;
     remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     sign_in(&github, &remote.app, &mut news, &mut index).await;
@@ -1267,7 +1331,7 @@ async fn a_worker_only_sees_and_changes_pull_requests_of_its_projects() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_worker_cant_push_a_branch_meh_didnt_make_whatever_it_says() {
     let github = GitHub::start().await;
-    let remote = remote_in(Net::with_github(&github.at).await).await;
+    let remote = remote_in(github.net().await).await;
     remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     remote.is_on_github("acme/api").await;
@@ -1308,7 +1372,7 @@ async fn a_worker_cant_push_a_branch_meh_didnt_make_whatever_it_says() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_in_a_group_reaches_no_repository_by_naming_it() {
     let github = GitHub::start().await;
-    let net = Net::with_github(&github.at).await;
+    let net = github.net().await;
     net.works();
     let app = net.join("laptop", DeviceKind::App).await;
     let mut news = app.follow(FollowNews {}).await.unwrap();
@@ -1387,7 +1451,7 @@ async fn a_device_in_a_group_reaches_no_repository_by_naming_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_that_joins_brings_its_repositories_once() {
     let github = GitHub::start().await;
-    let net = Net::with_github(&github.at).await;
+    let net = github.net().await;
     net.works();
     let app = net.join("laptop", DeviceKind::App).await;
     let mut news = app.follow(FollowNews {}).await.unwrap();
@@ -1403,4 +1467,68 @@ async fn a_device_that_joins_brings_its_repositories_once() {
     assert!(reaches(&by, "acme/api").await);
     assert!(net.projects().contains_key(&later));
     assert!(!reaches(&by, "acme/web").await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn turned_off_nothing_waits_for_github_and_an_agent_hears_that_its_off() {
+    let github = GitHub::start().await;
+    let remote = remote_in(github.net().await).await;
+    remote.net.works();
+    let (mut news, mut index) = remote.ready().await;
+    let (desk, gateway) = (&remote.desk, &remote.net.gateway);
+    remote.is_on_github("acme/api").await;
+    github.change(482, checked(None));
+    sign_in(&github, &remote.app, &mut news, &mut index).await;
+    let thread = remote.idle_with_a_pull_request().await;
+    let tools = Tools::new();
+    tools.connect(desk.clone());
+    let uses = async |name: &str, about: Value| tools.run(thread, name, about).await;
+    let has_a_panel = async || {
+        let tabs = remote.app.ask(ListPanels { thread }).await.unwrap();
+        tabs.iter().any(|tab| tab.id == "pull_request")
+    };
+    let turned = async |on: bool| {
+        let extension = "github".to_owned();
+        let turn = Asks::Set(Change::TurnExtension { extension, on });
+        change(&remote.app, [turn]).await;
+        let is_off = async || desk.uses_github().is_err();
+        meh_testing::until(is_off, |is_off| *is_off != on).await;
+    };
+
+    tokio::spawn(desk.clone().bring_facts_to_threads());
+    let asked = github.asked();
+    uses("wait", json!({"for": "checks"})).await.unwrap();
+    meh_testing::until(async || github.asked(), |now| *now != asked).await;
+    assert!(has_a_panel().await);
+    assert!(github::carries(gateway, remote.worker, "acme/api"));
+    assert_eq!(desk.worker().summary(thread).unwrap().waits.len(), 1);
+
+    turned(false).await;
+    remote.idle_after(thread, 1).await;
+    let worker = desk.worker();
+    assert_eq!(worker.summary(thread).unwrap().waits, []);
+    let heard = worker.last_message(thread).unwrap().unwrap();
+    assert!(heard.contains("GitHub is turned off"), "{heard}");
+    for (name, about) in [
+        ("pr_open", json!({"title": "Fix it", "body": "Why"})),
+        ("pr_status", json!({})),
+        ("wait", json!({"for": "checks"})),
+        ("wait", json!({"for": "review"})),
+    ] {
+        let why = uses(name, about).await.unwrap_err().to_string();
+        assert!(why.contains("GitHub is turned off"), "{name}: {why}");
+    }
+    uses("wait", json!({"for": "time", "minutes": 5}))
+        .await
+        .unwrap();
+    assert!(!has_a_panel().await);
+    assert!(!github::carries(gateway, remote.worker, "acme/api"));
+    assert_eq!(github.how.lock().unwrap().git, [""; 0], "nothing is pushed");
+    assert_eq!(github.told(), [""; 0]);
+
+    turned(true).await;
+    assert!(has_a_panel().await);
+    assert!(github::carries(gateway, remote.worker, "acme/api"));
+    uses("pr_status", json!({})).await.unwrap();
+    assert_eq!(github.how.lock().unwrap().issued, 1, "still signed in");
 }

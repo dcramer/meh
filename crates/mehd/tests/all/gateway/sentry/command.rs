@@ -29,7 +29,10 @@ impl Runs {
         let sentry = Sentry::start().await;
         let elsewhere = Elsewhere {
             internet: sentry.internet(),
-            sentrys_app: APP.to_owned(),
+            apps: Apps {
+                sentry: APP.to_owned(),
+                ..Apps::default()
+            },
             ..nowhere()
         };
         let remote = remote_in(Net::among(elsewhere).await).await;

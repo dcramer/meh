@@ -9,7 +9,6 @@ use meh_proto::{
 };
 use std::collections::BTreeMap;
 
-pub const GITHUB: &str = "github";
 pub const EXPORT_KEY: &str = "export/";
 
 fn chatgpt() -> String {
@@ -70,13 +69,13 @@ pub fn is_of_a_known_kind(name: &str) -> bool {
         None => {
             let its = |agent: &Harness| name.strip_prefix(agent.slug());
             let its = Harness::ALL.iter().filter_map(its);
-            name == GITHUB || its.into_iter().any(|its| its.starts_with('-'))
+            its.into_iter().any(|its| its.starts_with('-'))
         }
     }
 }
 
 pub fn may_be_a_profiles(name: &str) -> bool {
-    name != GITHUB && !name.contains('/')
+    !name.contains('/')
 }
 
 pub fn key_of(id: ProfileId, profile: &Profile) -> Option<String> {

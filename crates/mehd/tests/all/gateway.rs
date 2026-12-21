@@ -45,11 +45,7 @@ use mehd::{
     adapter::{Catalog, Inspected, Launch, Looks, NotStarted, Prepared, Reply, Work},
     config::{Config, Role},
     desk::{At, Desk},
-    gateway::{
-        Elsewhere, Gateway,
-        github::{App, Places},
-        http, updates,
-    },
+    gateway::{App, Apps, Elsewhere, Gateway, github::Places, http, updates},
     home::Home,
     install,
     internet::Internet,
@@ -669,7 +665,10 @@ fn nowhere() -> Elsewhere {
         github: github_at(NOWHERE),
         agents: Default::default(),
         internet: Internet::nowhere(),
-        sentrys_app: String::new(),
+        apps: Apps {
+            github: App::read("meh-app its-secret"),
+            ..Apps::default()
+        },
     }
 }
 
@@ -678,7 +677,6 @@ fn github_at(at: &str) -> Places {
     Places {
         site: at.clone(),
         api: at,
-        app: App::read("meh-app its-secret"),
     }
 }
 

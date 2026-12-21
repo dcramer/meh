@@ -61,7 +61,7 @@ fn each_has_the_name_its_kept_under() {
     let name = "TOKEN".to_owned();
     let account = "acme".to_owned();
     let all = [
-        (SecretId::GitHub, "github".to_owned()),
+        (SecretId::Export, EXPORT_KEY.to_owned()),
         (SecretId::Key { profile }, format!("key/{profile}")),
         (SecretId::ChatGpt { account }, chatgpt_name("acme")),
         (
@@ -87,7 +87,7 @@ fn it_says_since_when_and_who_gave_it_also_once_its_renewed() {
     let device = DeviceId::made_at(3);
     let changed = kept.save(&mut held, |staged| {
         staged
-            .set(&SecretId::GitHub, "one".into(), Some(Given::ByYou))
+            .set(&SecretId::Export, "one".into(), Some(Given::ByYou))
             .unwrap();
         staged
             .set(&token(), "two".into(), Some(Given::From(device)))
@@ -95,7 +95,7 @@ fn it_says_since_when_and_who_gave_it_also_once_its_renewed() {
     });
     assert!(!changed.took_any_away());
     assert_eq!(
-        kept.row("github"),
+        kept.row(EXPORT_KEY),
         ("one".into(), Some(7), Some("you".into()))
     );
     let its = (Some(7), Some(device.to_string()));
@@ -117,16 +117,16 @@ fn one_from_the_file_has_no_date_and_nobodys_name() {
     let kept = Kept::new();
     kept.db
         .execute(
-            "INSERT INTO secrets (name, value) VALUES ('github', 'it')",
+            "INSERT INTO secrets (name, value) VALUES ('export/', 'it')",
             [],
         )
         .unwrap();
     let mut held = Secrets::load(&kept.db).unwrap();
-    assert_eq!(held.get(&SecretId::GitHub).unwrap().reveal(), "it");
+    assert_eq!(held.get(&SecretId::Export).unwrap().reveal(), "it");
     kept.save(&mut held, |staged| {
-        staged.renew("github", "renewed".into());
+        staged.renew(EXPORT_KEY, "renewed".into());
     });
-    assert_eq!(kept.row("github"), ("renewed".into(), None, None));
+    assert_eq!(kept.row(EXPORT_KEY), ("renewed".into(), None, None));
 }
 
 #[test]
@@ -161,7 +161,7 @@ fn printing_them_never_says_one() {
     kept.save(&mut held, |staged| {
         staged.set(&token(), "sk-hush".into(), None).unwrap();
         staged
-            .set(&SecretId::GitHub, "sk-hush".into(), None)
+            .set(&SecretId::Export, "sk-hush".into(), None)
             .unwrap();
     });
     let shown = format!("{held:?} {:?}", held.get(&token()));

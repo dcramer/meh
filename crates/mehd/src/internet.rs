@@ -163,6 +163,7 @@ impl Internet {
     fn with(builder: ClientBuilder, names: Option<Names>) -> Self {
         let builder = builder
             .https_only(true)
+            .user_agent("meh")
             .redirect(Policy::none())
             .referer(false)
             .connect_timeout(CONNECTS_WITHIN)

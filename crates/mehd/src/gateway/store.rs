@@ -1,6 +1,8 @@
 mod from_changes;
 mod from_file;
 #[cfg(test)]
+mod in_github_before;
+#[cfg(test)]
 mod rows;
 
 pub use super::base::StoreError;
@@ -14,7 +16,10 @@ use super::{
     components::{
         agents, connectors, devices, exports, extensions, members, skills, threads, usage,
     },
-    shared::settings::{Settings, StagedSettings},
+    shared::{
+        settings::{Settings, StagedSettings},
+        sign_ins,
+    },
 };
 use crate::{
     aside::aside,
@@ -34,7 +39,7 @@ use std::{cell::Cell, collections::BTreeMap, fs, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 32] = [
+const STEPS: [Step; 33] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -127,6 +132,7 @@ const STEPS: [Step; 32] = [
     Step::Sql(threads::TRAILS),
     Step::Sql(devices::measured::CPU_AND_OWN),
     Step::Sql(usage::RESTS),
+    Step::Code(sign_ins::githubs_own_is_its_extensions),
 ];
 const SECRETS: [(&str, &str); 2] = [("secrets", "true"), ("ending", "true")];
 const KEYS: [(&str, &str); 3] = [SECRETS[0], SECRETS[1], members::RECEIPT_KEYS];
@@ -362,7 +368,7 @@ mod tests {
                 "5d7af68a", "dd5f20e6", "004d88f1", "2f509fd0", "44a1bc95", "6a96d9ef", "981e08df",
                 "981e08df", "36ae1914", "e94281ae", "bcfebf7e", "bcfebf7e", "bcfebf7e", "2be21c49",
                 "2be21c49", "2be21c49", "b6a7d7d5", "4be12ec0", "d910017c", "ff3d9c40", "ff3d9c40",
-                "0b649f18", "a12db7f8", "5e2c5fdf", "7c60f701",
+                "0b649f18", "a12db7f8", "5e2c5fdf", "7c60f701", "7c60f701",
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -395,10 +401,7 @@ mod tests {
                 db.execute(add, [id, &json]).unwrap();
             }
             let add = "INSERT INTO secrets VALUES (?1, 'hush-' || ?1, 5, 'you')";
-            for name in older
-                .iter()
-                .chain(&["github", "codex-chatgpt-one", "later-key-4f2a"])
-            {
+            for name in older.iter().chain(&["codex-chatgpt-one", "later-key-4f2a"]) {
                 db.execute(add, [name]).unwrap();
             }
             migrate(&mut db, None, &STEPS).unwrap();
@@ -410,7 +413,6 @@ mod tests {
             assert_eq!(own.map(held), [older[0], older[0], older[1]].map(was));
             let newer = (fifth == later).then_some("later-key-4f2a");
             assert_eq!(held("key/5"), newer.and_then(was));
-            assert_eq!(held("github"), was("github"));
             assert_eq!(held("codex-chatgpt-one"), was("codex-chatgpt-one"));
             for name in older {
                 assert_eq!(held(name).is_none(), is_known, "{name}, beside {fifth}");

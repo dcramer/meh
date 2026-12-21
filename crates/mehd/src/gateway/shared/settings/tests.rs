@@ -275,7 +275,6 @@ fn a_profile_that_cant_be_read_keeps_the_key_it_names() {
     let odd = r#"{"harness":"codex","account":{"type":"a newer one"}}"#;
     for unknown in [odd, "not json"] {
         assert!(names(unknown, "codex-key-4f2a"));
-        assert!(!names(unknown, "github"));
     }
     assert!(!names("{}", "codex-key-4f2a"));
 }

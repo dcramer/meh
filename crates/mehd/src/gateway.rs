@@ -12,6 +12,7 @@ mod together;
 
 pub use components::{
     connectors::{ask as ask_connector, carry as go_through_door, icons},
+    extensions::{App, Apps},
     github,
     threads::hand_on as hand_on_screen,
     updates,
@@ -19,10 +20,7 @@ pub use components::{
 pub use store::{StoreError, empty_secrets, has_secrets};
 
 use crate::{aside::Aside, install::Sources, internet::Internet, now_ms, worker::Worker};
-use base::{
-    Board, Keep, Work, log,
-    secrets::{SecretId, Secrets},
-};
+use base::{Board, Keep, Work, log, secrets::Secrets};
 use components::{agents::OpenAi, members};
 use links::Links;
 use meh_link::{
@@ -42,7 +40,7 @@ pub(crate) use shared::signing_in::random;
 use shared::{
     access::{Access, Caller, Challenges, Identity, not_suspended},
     devices::{self, Devices},
-    github::{GitHub, Places, Session},
+    github::{GitHub, Places},
     settings::Settings,
 };
 use std::{
@@ -150,7 +148,7 @@ pub struct Elsewhere {
     pub github: Places,
     pub agents: Sources,
     pub internet: Internet,
-    pub sentrys_app: String,
+    pub apps: Apps,
 }
 
 impl Elsewhere {
@@ -160,7 +158,7 @@ impl Elsewhere {
             github: Places::usual(),
             agents: Sources::default(),
             internet: Internet::usual(),
-            sentrys_app: components::extensions::sentrys_app(),
+            apps: Apps::built_in(),
         }
     }
 }
@@ -189,7 +187,7 @@ impl Gateway {
             github,
             agents,
             internet,
-            sentrys_app,
+            apps,
         } = elsewhere;
         let store = Store::open(&dir.join("gateway.db"))?;
         let book = components::usage::Book::open(&dir.join("gateway.db"))?;
@@ -205,7 +203,7 @@ impl Gateway {
                 internet,
                 openai,
                 newest: agents,
-                sentrys_app,
+                apps,
             };
             let parts = together::start::load(&tx, book, dir, from)?;
             let known = devices::load(&tx, now_ms())?;
@@ -258,6 +256,7 @@ impl Gateway {
             github,
         });
         let gateway = Self(inner);
+        together::start::settle(&mut gateway.core());
         if !is_known {
             gateway
                 .core()
@@ -268,7 +267,6 @@ impl Gateway {
                     })
                 })?;
         }
-        together::start::settle(&mut gateway.core());
         together::start::show(&mut gateway.core().view());
         Ok(gateway)
     }
@@ -374,27 +372,13 @@ impl Gateway {
     }
 
     #[doc(hidden)]
-    pub fn end_github_soon(&self) {
-        let mut core = self.core();
-        let kept = core.secrets.get(&SecretId::GitHub);
-        if let Some(mut session) = kept.and_then(|kept| Session::read(kept.reveal())) {
-            session.end_soon();
-            let _ = core.save(While::ItMoves, Keep::ForSure, |step| {
-                let secrets = step.secrets();
-                secrets.renew(&SecretId::GitHub.to_string(), session.kept());
-                Ok(())
-            });
-        }
-    }
-
-    #[doc(hidden)]
     pub fn lose_github_token(&self) {
-        self.0.github.use_token(None);
+        self.0.github.use_token(Err(self.0.github.why_not()));
     }
 
     #[doc(hidden)]
     pub fn github_token(&self) -> Option<Hidden> {
-        self.0.github.token()
+        self.0.github.token().ok()
     }
 
     pub fn audited(&self, limit: u32) -> Result<Vec<Did>> {

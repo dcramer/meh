@@ -97,6 +97,7 @@ impl Desk {
                 (Awaited::Threads { threads: ids }, quoted(&titles))
             }
             What::Checks | What::Review => {
+                self.uses_github()?;
                 let pr = self.worker().summary(thread).map_err(say)?.pr;
                 let number = pr.ok_or("this thread has no pull request")?.number;
                 match wait.what {
@@ -193,6 +194,21 @@ impl Desk {
         }
     }
 
+    async fn stop_following_its_pull_request(
+        &self,
+        thread: ThreadId,
+        summary: &Summary,
+        looking: &mut HashMap<ThreadId, Looking>,
+    ) -> Result<(), WorkerError> {
+        if let Some(task) = looking.remove(&thread).and_then(|before| before.task) {
+            task.abort();
+        }
+        match waits_for_its_pull_request(summary).next() {
+            Some(_) => self.worker().know(thread, Fact::GitHubIsOff).await,
+            None => Ok(()),
+        }
+    }
+
     fn follow_its_pull_request(
         &self,
         thread: ThreadId,
@@ -251,7 +267,13 @@ impl Desk {
                 let are_here = others.iter().all(|other| all.contains_key(other));
                 looks_again |= told.is_none() || !are_here;
             }
-            let followed = self.follow_its_pull_request(*thread, summary, looking);
+            let followed = match self.uses_github() {
+                Ok(()) => self.follow_its_pull_request(*thread, summary, looking),
+                Err(_) => {
+                    self.stop_following_its_pull_request(*thread, summary, looking)
+                        .await
+                }
+            };
             looks_again |= log_error("couldn't follow a thread's pull request", followed).is_none();
         }
         Ok(looks_again)
@@ -259,12 +281,14 @@ impl Desk {
 
     pub async fn bring_facts_to_threads(self) {
         let mut updates = self.worker().updates();
+        let mut github_is_off = self.0.github_is_off.subscribe();
         let mut looking = HashMap::new();
         loop {
             let brought = self.bring_facts(&mut looking).await;
             let looks_again = log_error("couldn't bring facts to threads", brought).unwrap_or(true);
             tokio::select! {
                 more = changed(&mut updates) => if !more { return },
+                Ok(()) = github_is_off.changed() => {}
                 () = tokio::time::sleep(LOOK), if looks_again => {}
             }
         }

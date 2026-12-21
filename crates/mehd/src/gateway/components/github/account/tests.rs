@@ -1,13 +1,29 @@
 use super::*;
 use crate::gateway::{
+    base::secrets::SecretId,
     bench::{Bench, allow, project},
-    components::github::tests::{HOUR, Pretend, is_signed_in, session, shows_no_token},
+    components::github::{
+        self, follow,
+        tests::{HOUR, Pretend, is_signed_in, shows_no_token},
+    },
     http,
-    shared::access::Moving,
+    shared::{
+        access::Moving,
+        sign_ins::{keep_unsaved, renew_now},
+    },
 };
+use crate::now_ms;
 use axum::{body::Body, http::Request};
-use meh_link::api::{endpoint, moving::SendGateway};
+use meh_link::api::{
+    Scope, endpoint,
+    github::GetRepositories,
+    moving::SendGateway,
+    settings::Change,
+    work::{Key, Kind},
+};
+use meh_link::shared::GITHUB_IS_OFF;
 use meh_proto::id::{DeviceId, ProjectId};
+use serde_json::Value;
 use std::task::{Context, Waker};
 use tower_service::Service;
 
@@ -43,12 +59,17 @@ async fn leaves(bench: &Bench) -> SignedOutOfGitHub {
     left.await.unwrap()
 }
 
-fn kept(bench: &Bench) -> Option<Session> {
-    Session::read(&bench.holds(&GITHUB)?)
+fn its() -> SecretId {
+    SecretId::SignIn { whose: whose() }
 }
 
 fn kept_token(bench: &Bench) -> Option<String> {
-    Some(kept(bench)?.access()?.0)
+    let kept: Value = serde_json::from_str(&bench.holds(&its())?).unwrap();
+    Some(kept["tokens"]["access"].as_str()?.to_owned())
+}
+
+fn job() -> Key {
+    Key::new(Kind::SignIns, "github")
 }
 
 fn token(bench: &Bench) -> Option<String> {
@@ -57,9 +78,7 @@ fn token(bench: &Bench) -> Option<String> {
 
 fn tries_again(bench: &Bench) {
     bench.gateway.with(|core| {
-        let mut view = core.view();
-        view.mine_mut::<State>().sign_ins.tried_ms = None;
-        plan(&mut view);
+        core.view().work(|work| work.at(&job(), now_ms(), now_ms()));
     });
 }
 
@@ -68,9 +87,14 @@ async fn has_asked(github: &Pretend, renewals: usize) {
     meh_testing::until(asked, |asked| *asked == renewals).await;
 }
 
+async fn has_revoked(github: &Pretend, wanted: &[&str]) {
+    let revoked = async || github.seen.lock().unwrap().revoked.clone();
+    meh_testing::until(revoked, |all| all == wanted).await;
+}
+
 async fn it_ends(bench: &Bench) {
     let is_over = async || {
-        let under_way = |view: &mut View| view.work(|work| work.joins(&renewing::key()));
+        let under_way = |view: &mut View| view.work(|work| work.joins(&job()));
         let running = bench.gateway.with(|core| under_way(&mut core.view()));
         running.is_none()
     };
@@ -93,6 +117,7 @@ async fn it_renews_itself_before_it_ends_and_not_sooner() {
     renew_now(&bench.gateway).await;
     assert_eq!(github.seen.lock().unwrap().renewals.len(), 0);
     is_signed_in(&bench, now_ms() + HOUR / 4);
+    tries_again(&bench);
     let renewed = async || kept_token(&bench);
     meh_testing::until(renewed, |it| *it == has("gho-2")).await;
     assert_eq!(token(&bench), has("gho-2"));
@@ -105,27 +130,23 @@ fn takes_only_the_first(bench: &Bench) -> rusqlite::Connection {
 }
 
 #[tokio::test]
-async fn a_renewed_one_that_cant_be_saved_is_used_and_saved_later() {
+async fn a_renewed_one_that_cant_be_saved_is_saved_later_and_not_renewed_twice() {
     let github = Pretend::starts().await;
     let bench = github.bench();
     let database = takes_only_the_first(&bench);
     is_signed_in(&bench, now_ms() + HOUR / 4);
-    let used = async || token(&bench);
-    meh_testing::until(used, |it| *it == has("gho-2")).await;
+    tries_again(&bench);
+    has_asked(&github, 1).await;
     it_ends(&bench).await;
     assert_eq!(kept_token(&bench), has("gho-1"));
     shows_no_token(&bench);
-    bench
-        .gateway
-        .set(project(ProjectId::made_at(1), "api"))
-        .unwrap();
-    assert_eq!(token(&bench), has("gho-2"), "whatever else is saved");
     assert!(keep_unsaved(&bench.gateway).is_err());
     allow(&database);
     tries_again(&bench);
-    let saved = async || kept_token(&bench);
-    meh_testing::until(saved, |it| *it == has("gho-2")).await;
+    let used = async || token(&bench);
+    meh_testing::until(used, |it| *it == has("gho-2")).await;
     it_ends(&bench).await;
+    assert_eq!(kept_token(&bench), has("gho-2"));
     assert_eq!(github.seen.lock().unwrap().renewals, ["ghr-1"]);
 }
 
@@ -135,8 +156,9 @@ async fn one_that_isnt_saved_yet_is_saved_before_the_gateway_goes() {
     let bench = github.bench();
     let database = takes_only_the_first(&bench);
     is_signed_in(&bench, now_ms() + HOUR / 4);
-    let used = async || token(&bench);
-    meh_testing::until(used, |it| *it == has("gho-2")).await;
+    tries_again(&bench);
+    has_asked(&github, 1).await;
+    it_ends(&bench).await;
     allow(&database);
     drop(bench.gateway.stands_still().await.unwrap());
     assert_eq!(kept_token(&bench), has("gho-2"));
@@ -209,12 +231,13 @@ async fn github_being_down_ends_nothing_and_it_rests_before_it_tries_again() {
 #[tokio::test]
 async fn one_that_github_ended_is_over_and_isnt_tried_again() {
     let github = Pretend::starts().await;
-    github.set(|seen| seen.refuses = true);
+    github.set(|seen| seen.refuses = Some("bad_refresh_token"));
     let bench = github.bench();
     is_signed_in(&bench, now_ms() + HOUR / 4);
     let is_over = async || bench.gateway.index().github.is_over;
     meh_testing::until(is_over, |over| *over).await;
-    assert_eq!(kept(&bench).unwrap().access(), None);
+    assert!(bench.holds(&its()).is_some());
+    assert_eq!(kept_token(&bench), None);
     assert_eq!(token(&bench), None);
     renew_now(&bench.gateway).await;
     assert_eq!(github.seen.lock().unwrap().renewals.len(), 1);
@@ -241,7 +264,7 @@ async fn a_token_github_refuses_is_renewed_and_not_used_again() {
 }
 
 #[tokio::test]
-async fn signing_out_waits_for_a_renewal_and_ends_what_it_brought() {
+async fn signing_out_during_a_renewal_ends_what_it_brings_too() {
     let github = Pretend::starts().await;
     let bench = github.bench();
     github.answers_nothing_yet();
@@ -249,10 +272,10 @@ async fn signing_out_waits_for_a_renewal_and_ends_what_it_brought() {
     has_asked(&github, 1).await;
     let answers = async { github.may_answer.add_permits(1) };
     let (left, ()) = tokio::join!(leaves(&bench), answers);
-    assert!(!left.may_still_be_live);
-    assert_eq!(bench.holds(&GITHUB), None);
+    assert!(left.may_still_be_live, "a newer one is on its way");
+    assert_eq!(bench.holds(&its()), None);
     assert_eq!(token(&bench), None);
-    assert_eq!(github.seen.lock().unwrap().revoked, ["gho-2"]);
+    has_revoked(&github, &["token gho-1", "grant gho-2"]).await;
     assert!(!bench.gateway.index().github.is_signed_in());
 }
 
@@ -263,8 +286,8 @@ async fn signing_out_says_when_github_couldnt_be_told() {
     is_signed_in(&bench, now_ms() + 8 * HOUR);
     github.set(|seen| seen.is_down = true);
     assert!(leaves(&bench).await.may_still_be_live);
-    assert_eq!(bench.holds(&GITHUB), None);
-    assert!(!leaves(&bench).await.may_still_be_live, "nobody was in");
+    assert_eq!(bench.holds(&its()), None);
+    assert!(leaves(&bench).await.may_still_be_live, "it still is");
 }
 
 #[tokio::test]
@@ -309,18 +332,17 @@ async fn a_second_sign_in_isnt_answered_with_the_first() {
 }
 
 #[tokio::test]
-async fn one_that_cant_be_kept_is_ended_unless_someone_is_signed_in() {
+async fn one_that_cant_be_kept_is_ended_and_whoever_is_signed_in_stays() {
     let github = Pretend::starts().await;
     let bench = github.bench();
     let database = bench.refuse("INSERT ON secrets WHEN NEW.value LIKE '%gho-1%'");
     let back = begins(&bench).await;
     finishes_with(&bench, &back).await.unwrap_err();
-    assert_eq!(github.seen.lock().unwrap().revoked, ["gho-1"]);
-    let before = session(7, now_ms() + 8 * HOUR);
-    bench.is_given(&GITHUB, &before).unwrap();
+    has_revoked(&github, &["grant gho-1"]).await;
+    bench.is_in_github("dana", 7, now_ms() + 8 * HOUR);
     let back = begins(&bench).await;
     finishes_with(&bench, &back).await.unwrap_err();
-    assert_eq!(github.seen.lock().unwrap().revoked.len(), 1);
+    has_revoked(&github, &["grant gho-1", "token gho-1"]).await;
     assert_eq!(kept_token(&bench), has("gho-7"), "that one stays");
     assert_eq!(token(&bench), has("gho-7"));
     drop(database);
@@ -341,6 +363,95 @@ async fn signing_out_while_someone_finishes_signs_them_out_too() {
     let (finished, ()) = tokio::join!(finishes_with(&bench, &back), meanwhile);
     let why = finished.unwrap_err().to_string();
     assert!(why.contains("you signed out meanwhile"), "{why}");
-    assert_eq!(bench.holds(&GITHUB), None);
-    assert_eq!(github.seen.lock().unwrap().revoked, ["gho-1"]);
+    assert_eq!(bench.holds(&its()), None);
+    has_revoked(&github, &["grant gho-1"]).await;
+}
+
+fn is_turned(bench: &Bench, on: bool) {
+    let extension = GITHUB.to_owned();
+    let turns = Change::TurnExtension { extension, on };
+    bench.gateway.set(turns).unwrap();
+}
+
+async fn asks(bench: &Bench) -> String {
+    let asked = GetRepositories::default();
+    let answer = github::get_repositories(bench.gateway.clone(), you(bench), asked);
+    answer.await.unwrap_err().to_string()
+}
+
+#[tokio::test]
+async fn off_is_like_signed_out_but_says_so_and_the_sign_in_is_kept() {
+    let github = Pretend::starts().await;
+    let bench = github.bench();
+    assert_eq!(
+        asks(&bench).await,
+        "GitHub isn't signed in. Sign in under Settings > Extensions"
+    );
+    is_signed_in(&bench, now_ms() + 8 * HOUR);
+    let signed_in = bench.gateway.index().github.clone();
+    is_turned(&bench, false);
+    let off = Account {
+        cannot_sign_in: true,
+        ..Account::default()
+    };
+    assert_eq!(bench.gateway.index().github, off, "no app asks for it");
+    assert_eq!(token(&bench), None);
+    assert_eq!(asks(&bench).await, GITHUB_IS_OFF);
+    assert_eq!(kept_token(&bench), has("gho-1"));
+    assert_eq!(bench.opened_again().github_token(), None);
+
+    is_turned(&bench, true);
+    assert_eq!(bench.gateway.index().github, signed_in);
+    assert_eq!(token(&bench), has("gho-1"));
+    assert!(github.seen.lock().unwrap().revoked.is_empty());
+}
+
+#[tokio::test]
+async fn what_it_may_do_is_known_and_stays_so_when_a_renewal_doesnt_say() {
+    let github = Pretend::starts().await;
+    let bench = github.bench();
+    let back = begins(&bench).await;
+    let back = format!("{back}&iss=https%3A%2F%2Fgithub.com%2Flogin%2Foauth");
+    finishes_with(&bench, &back).await.unwrap();
+    let scopes = || {
+        let its = bench
+            .gateway
+            .with(|core| sign_ins::of(&core.view(), whose()));
+        its.unwrap().scopes
+    };
+    assert_eq!(scopes(), ["repo", "workflow"]);
+    bench.gateway.lose_github_token();
+    bench.gateway.with(|core| follow(&mut core.view()));
+    let renewed = async || token(&bench);
+    meh_testing::until(renewed, |it| *it == has("gho-2")).await;
+    assert_eq!(scopes(), ["repo", "workflow"]);
+}
+
+#[tokio::test]
+async fn a_no_that_comes_with_a_200_is_a_no() {
+    let github = Pretend::starts().await;
+    let bench = github.bench();
+    for (why, says) in [
+        ("bad_verification_code", "took too long"),
+        ("redirect_uri_mismatch", "refused that sign-in"),
+    ] {
+        github.set(|seen| seen.refuses = Some(why));
+        let back = begins(&bench).await;
+        let said = finishes_with(&bench, &back).await.unwrap_err().to_string();
+        assert!(said.contains(says), "{said}");
+    }
+}
+
+#[tokio::test]
+async fn nobody_is_signed_in_until_github_says_who_it_is() {
+    let github = Pretend::starts().await;
+    github.set(|seen| seen.forgets_who = true);
+    let bench = github.bench();
+    is_signed_in(&bench, now_ms() + 8 * HOUR);
+    let back = begins(&bench).await;
+    let why = finishes_with(&bench, &back).await.unwrap_err().to_string();
+    assert!(why.contains("couldn't reach"), "{why}");
+    has_revoked(&github, &["token gho-1"]).await;
+    assert_eq!(bench.gateway.index().github.who.as_deref(), Some("dana"));
+    assert!(token(&bench).is_some());
 }

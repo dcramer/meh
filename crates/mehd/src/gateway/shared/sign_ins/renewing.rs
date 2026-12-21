@@ -144,7 +144,7 @@ async fn renews(gateway: &Gateway, whose: Whose, its: Renewing) -> std::result::
         services,
         exchange,
     } = its;
-    match services.renew(&mut session).await {
+    match services.renew(whose, &mut session).await {
         Ok(()) => {}
         Err(Error::Over) => session.end(),
         Err(error) => {

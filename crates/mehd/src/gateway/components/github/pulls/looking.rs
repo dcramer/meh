@@ -1,5 +1,5 @@
 use super::{
-    super::{LONGEST_LOOK, Look, NO_ANSWER, SIGNED_OUT, State, asking},
+    super::{LONGEST_LOOK, Look, NO_ANSWER, State, asking},
     held::{Answer, Pulls},
     is_open, is_waited_for, pr_of,
     telling::{shows, tells},
@@ -142,7 +142,7 @@ pub fn plan(view: &mut View) {
     if view.work(|work| work.joins(&key())).is_some() {
         return;
     }
-    if view.github().token().is_none() {
+    if !view.github().is_signed_in() {
         view.mine_mut::<State>().pulls.looked.clear();
         view.work(|work| work.stop(&key()));
         return;
@@ -297,7 +297,8 @@ fn takes(
     gateway.with(|core| {
         let mut view = core.view();
         if !look.counts(&view) {
-            troubles.extend(answers.into_keys().map(|id| (id, SIGNED_OUT)));
+            let why = view.github().why_not();
+            troubles.extend(answers.into_keys().map(|id| (id, why.clone())));
             return BTreeMap::new();
         }
         let took = view.mine_mut::<State>().pulls.takes(look, answers);

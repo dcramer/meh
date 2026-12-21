@@ -1,17 +1,15 @@
 use super::*;
-use crate::gateway::{
-    base::secrets::SecretId,
-    bench::{Adds, Bench, Worker, project, summary},
-};
-use crate::passage::Errand;
+use crate::gateway::bench::{Adds, Bench, Worker, on_the_internet, project, summary};
+use crate::{internet::Internet, passage::Errand};
 use axum::{
     Json, Router,
-    body::Body,
-    extract::State as Shared,
+    body::{Body, to_bytes},
+    extract::{Request, State as Shared},
     http::{HeaderMap, Method, StatusCode, Uri},
     response::{IntoResponse, Response},
-    routing::{delete, get as gets, post},
+    routing::post,
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
 use meh_link::api::{Report, What, WorkerInfo};
 use meh_proto::{
     event::{Awaited, Checks, PrState, PrStatus, PullRequest, Wait},
@@ -29,6 +27,7 @@ use tokio::{net::TcpListener, sync::Semaphore};
 #[derive(Clone)]
 pub(super) struct Pretend {
     at: String,
+    internet: Internet,
     pub(super) seen: Arc<Mutex<Seen>>,
     pub(super) may_answer: Arc<Semaphore>,
 }
@@ -61,8 +60,10 @@ pub(super) struct Seen {
     pub(super) codes: u32,
     pub(super) renewals: Vec<String>,
     pub(super) revoked: Vec<String>,
+    granted: Vec<String>,
     pub(super) is_down: bool,
-    pub(super) refuses: bool,
+    pub(super) refuses: Option<&'static str>,
+    pub(super) forgets_who: bool,
     title: String,
     asked: Vec<Vec<u64>>,
     queries: Vec<String>,
@@ -75,16 +76,16 @@ pub(super) struct Seen {
 impl Pretend {
     pub(super) async fn starts() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let github = Self {
+        let mut github = Self {
             at: format!("http://{}", listener.local_addr().unwrap()),
+            internet: Internet::nowhere(),
             seen: Arc::default(),
             may_answer: Arc::new(Semaphore::new(1000)),
         };
-        let who = gets(async || Json(json!({"login": "dana"})));
+        let its = github.clone();
+        let answers_there = move |to: String, asked| its.clone().signs_in(to, asked);
+        github.internet = on_the_internet(answers_there).await;
         let router = Router::new()
-            .route("/login/oauth/access_token", post(grants))
-            .route("/applications/{app}/grant", delete(revokes))
-            .route("/user", who)
             .route("/graphql", post(answers))
             .fallback(git)
             .with_state(github.clone());
@@ -93,7 +94,7 @@ impl Pretend {
     }
 
     pub(super) fn bench(&self) -> Bench {
-        let bench = Bench::with_github(&self.at);
+        let bench = Bench::with_github_and(&self.at, self.internet.clone());
         tokio::spawn(bench.gateway.clone().works());
         bench
     }
@@ -126,41 +127,93 @@ impl Pretend {
     }
 }
 
-async fn grants(Shared(github): Shared<Pretend>, body: String) -> Response {
-    let asked: BTreeMap<_, _> = url::form_urlencoded::parse(body.as_bytes())
-        .into_owned()
-        .collect();
-    let number = {
-        let mut seen = github.seen.lock().unwrap();
-        match asked.get("refresh_token") {
-            Some(token) => seen.renewals.push(token.clone()),
-            None => seen.codes += 1,
-        }
-        1 + seen.renewals.len()
-    };
-    github.may_answer.acquire().await.unwrap().forget();
-    let seen = github.seen.lock().unwrap();
-    if seen.is_down {
-        return StatusCode::BAD_GATEWAY.into_response();
-    }
-    if seen.refuses {
-        return Json(json!({"error": "bad_refresh_token"})).into_response();
-    }
-    let granted = json!({
-        "access_token": format!("gho-{number}"), "refresh_token": format!("ghr-{number}"),
-        "expires_in": 8 * 60 * 60,
-    });
-    Json(granted).into_response()
+type Fields = BTreeMap<String, String>;
+
+fn says_no(why: &str) -> Response {
+    let said = json!({"error": why, "error_description": "It's in GitHub's docs."});
+    Json(said).into_response()
 }
 
-async fn revokes(Shared(github): Shared<Pretend>, Json(asked): Json<Value>) -> StatusCode {
-    let mut seen = github.seen.lock().unwrap();
-    if seen.is_down {
-        return StatusCode::BAD_GATEWAY;
+impl Pretend {
+    async fn signs_in(self, to: String, asked: Request) -> Response {
+        let (about, body) = asked.into_parts();
+        let body = to_bytes(body, 64 * 1024).await.unwrap();
+        let sent = |name: &str| Some(about.headers.get(name)?.to_str().unwrap().to_owned());
+        assert!(sent("user-agent").is_some(), "GitHub refuses who has none");
+        if to == "github.com/login/oauth/access_token" {
+            assert_eq!(about.method, Method::POST);
+            assert_eq!(sent("accept").as_deref(), Some("application/json"));
+            assert_eq!(sent("authorization"), None, "its secret is in the form");
+            let fields = url::form_urlencoded::parse(&body).into_owned().collect();
+            return self.grants(&fields).await;
+        }
+        let authorization = sent("authorization").unwrap();
+        if to == "api.github.com/user" {
+            assert_eq!(about.method, Method::GET);
+            let seen = self.seen.lock().unwrap();
+            if seen.forgets_who {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
+            let last = seen.granted.last().unwrap();
+            assert_eq!(authorization, format!("Bearer {last}"));
+            return Json(json!({"login": "dana", "email": null})).into_response();
+        }
+        let what = to.strip_prefix("api.github.com/applications/meh-app/");
+        assert_eq!(about.method, Method::DELETE);
+        let app = STANDARD.encode("meh-app:its-secret");
+        assert_eq!(authorization, format!("Basic {app}"));
+        let sent: Value = serde_json::from_slice(&body).unwrap();
+        let token = sent["access_token"].as_str().unwrap();
+        self.revokes(what.unwrap(), token).into_response()
     }
-    let token = asked["access_token"].as_str().unwrap().to_owned();
-    seen.revoked.push(token);
-    StatusCode::NO_CONTENT
+
+    async fn grants(&self, asked: &Fields) -> Response {
+        if asked["client_id"] != "meh-app" || asked["client_secret"] != "its-secret" {
+            return says_no("incorrect_client_credentials");
+        }
+        let number = {
+            let mut seen = self.seen.lock().unwrap();
+            match asked.get("refresh_token") {
+                Some(token) => {
+                    assert_eq!(asked["grant_type"], "refresh_token");
+                    assert!(!asked.contains_key("scope"));
+                    seen.renewals.push(token.clone());
+                }
+                None => {
+                    assert!(asked.contains_key("code_verifier"));
+                    assert!(asked["redirect_uri"].starts_with("http://127.0.0.1:"));
+                    seen.codes += 1;
+                }
+            }
+            1 + seen.renewals.len()
+        };
+        self.may_answer.acquire().await.unwrap().forget();
+        let mut seen = self.seen.lock().unwrap();
+        if seen.is_down {
+            return StatusCode::BAD_GATEWAY.into_response();
+        }
+        if let Some(why) = seen.refuses {
+            return says_no(why);
+        }
+        let access = format!("gho-{number}");
+        seen.granted.push(access.clone());
+        let granted = json!({
+            "access_token": access, "refresh_token": format!("ghr-{number}"),
+            "expires_in": 28800, "refresh_token_expires_in": 15897600, "token_type": "bearer",
+            "scope": if asked.contains_key("code") { "repo,workflow" } else { "" },
+        });
+        Json(granted).into_response()
+    }
+
+    fn revokes(&self, what: &str, token: &str) -> StatusCode {
+        assert!(["grant", "token"].contains(&what));
+        let mut seen = self.seen.lock().unwrap();
+        if seen.is_down {
+            return StatusCode::BAD_GATEWAY;
+        }
+        seen.revoked.push(format!("{what} {token}"));
+        StatusCode::NO_CONTENT
+    }
 }
 
 async fn git(Shared(github): Shared<Pretend>, uri: Uri) -> &'static str {
@@ -279,19 +332,10 @@ async fn answers(Shared(github): Shared<Pretend>, Json(asked): Json<Value>) -> R
     Json(json!({"data": data})).into_response()
 }
 
-pub(super) fn session(number: u32, ends_ms: u64) -> String {
-    let session = json!({
-        "who": "dana", "access": format!("gho-{number}"), "refresh": format!("ghr-{number}"),
-        "ends_ms": ends_ms,
-    });
-    session.to_string()
-}
-
 pub(super) const HOUR: u64 = 60 * 60 * 1000;
 
 pub(super) fn is_signed_in(bench: &Bench, ends_ms: u64) {
-    let session = session(1, ends_ms);
-    bench.is_given(&SecretId::GitHub, &session).unwrap();
+    bench.is_in_github("dana", 1, ends_ms);
 }
 
 pub(super) fn shows_no_token(bench: &Bench) {
@@ -533,8 +577,7 @@ async fn an_answer_for_an_account_thats_gone_isnt_kept() {
     });
     let asked = async || github.asked().len();
     meh_testing::until(asked, |asked| *asked == 1).await;
-    let other = session(2, now_ms() + 8 * HOUR).replace("dana", "robin");
-    bench.is_given(&SecretId::GitHub, &other).unwrap();
+    bench.is_in_github("robin", 2, now_ms() + 8 * HOUR);
     github.may_answer.add_permits(1);
     let refused = looks.await.unwrap().unwrap_err().to_string();
     assert!(refused.contains("isn't signed in"), "{refused}");

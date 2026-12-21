@@ -1,10 +1,10 @@
 #[cfg(test)]
 mod tests;
 
-use super::{McpServer, State};
+use super::{GITHUB, McpServer, State};
 use crate::seen;
 use meh_proto::{
-    extension::{ExtensionId, is_own},
+    extension::{API, ExtensionId, is_own},
     hlc::Stamp,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
 };
@@ -148,12 +148,14 @@ impl State {
 
     pub fn signs_in_to(&self, id: ExtensionId) -> Option<McpServer> {
         let kept = self.extensions.get(id.as_str())?;
-        let uses_it = kept.has_settings() || !kept.commands().is_empty();
-        let account = kept.account().filter(|_| uses_it);
-        let sign_in = account.is_some() || kept.needs_its_account();
-        let url = match &kept.service {
-            Some(service) => service.url.clone(),
-            None => format!("https://{}", account?.signs_in_at()),
+        let account = kept.account();
+        let is_used = kept.has_settings() || !kept.commands().is_empty();
+        let (url, sign_in) = match &kept.service {
+            Some(service) => {
+                let sign_in = account.is_some() && is_used || kept.needs_its_account();
+                (service.url.clone(), sign_in)
+            }
+            None => (format!("https://{}", account?.signs_in_at()), true),
         };
         Some(McpServer::Http {
             url,
@@ -181,6 +183,11 @@ impl State {
             (is_off, kept.on_since_ms, is_own(id), *id)
         });
         first?.0.parse().ok()
+    }
+
+    pub fn github_is_off(&self) -> bool {
+        let kept = self.extensions.get(GITHUB);
+        self.extensions_off.contains(GITHUB) && kept.is_some_and(|kept| kept.is_known_to(API))
     }
 
     pub fn has_on(&self, id: &str) -> bool {
