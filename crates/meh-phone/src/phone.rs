@@ -184,10 +184,8 @@ enum Ask {
         #[serde(default)]
         device: Option<DeviceId>,
     },
-    RunAs {
-        profile: ProfileId,
-    },
     UseModel {
+        profile: ProfileId,
         choice: ModelChoice,
     },
     Start {
@@ -390,7 +388,6 @@ impl Ask {
             | Self::Tell { .. }
             | Self::BeforeArchiving { .. }
             | Self::RunOn { .. }
-            | Self::RunAs { .. }
             | Self::UseModel { .. }
             | Self::SeeNotifications
             | Self::ReadNotifications { .. }
@@ -1684,13 +1681,8 @@ impl Actor {
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
-            Ask::RunAs { profile } => {
-                self.starting.run_as(profile);
-                self.dirty = true;
-                self.reply(id, Ok(Value::Null));
-            }
-            Ask::UseModel { choice } => {
-                self.starting.use_model(choice);
+            Ask::UseModel { profile, choice } => {
+                self.starting.use_model(profile, choice);
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
@@ -2977,7 +2969,7 @@ mod tests {
         bench.ask(json!({"ask": "compose", "project": project}));
         bench.ask(json!({"ask": "run_on"}));
         let early = json!({"model": "early"});
-        bench.ask(json!({"ask": "use_model", "choice": early}));
+        bench.ask(json!({"ask": "use_model", "profile": of, "choice": early}));
         bench.ask(json!({"ask": "draft", "key": "new", "text": "Fix it"}));
         bench.heard();
         let start = json!({"ask": "start", "project": project, "text": "Fix it"});
@@ -3004,7 +2996,7 @@ mod tests {
         bench.flush();
         let heard = bench.heard();
         let start = heard.iter().find(|said| said["heard"] == "start");
-        assert_eq!(start.expect("choices")["model"]["name"], "Early");
+        assert_eq!(start.expect("choices")["models"]["name"], "Early");
     }
 
     #[test]

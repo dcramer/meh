@@ -75,13 +75,6 @@ struct ThreadScreen: View {
             && gateway.speech.trouble == nil && gateway.unreachable == nil
     }
 
-    private var ground: UnevenRoundedRectangle {
-        let top = isJoined ? 0 : Rounded.frame
-        return UnevenRoundedRectangle(
-            topLeadingRadius: top, bottomLeadingRadius: Rounded.frame,
-            bottomTrailingRadius: Rounded.frame, topTrailingRadius: top)
-    }
-
     private var away: String? {
         if let unreachable = gateway.unreachable { return unreachable }
         guard gateway.pageWaiting[thread] != "offline", let livesOn = info?.livesAway else { return nil }
@@ -148,37 +141,14 @@ struct ThreadScreen: View {
     }
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            AttachedRow(draft: thread)
-            field
-        }
-        .background(look.raise, in: ground)
-        .overlay(alignment: .top) {
-            if isJoined { Rectangle().fill(look.line).frame(height: 1) }
-        }
-        .belowSkills(skills)
-        .padding(.horizontal, column.besideGround)
-        .padding(.top, isJoined ? 0 : 6)
-        .padding(.bottom, column.besideGround)
-    }
-
-    private var field: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            MessageField(draft: thread, prompt: placeholder, lines: 1...6, skills: skills)
-                .padding(.vertical, 11)
-                .padding(.leading, column.bleed)
-            HStack(spacing: 0) {
-                if !gateway.speech.talks(in: thread) { AttachButton(draft: thread) }
-                TalkButton(draft: thread, skills: skills)
-                if info?.stoppable == true && !gateway.canSend(thread) && !sending {
-                    StopButton(hasQueue: gateway.hasQueue, isOff: justSent || stopping) {
-                        stop()
-                    }
-                } else {
-                    SendButton(isOff: !gateway.canSend(thread) || sending) {
-                        gateway.speech.send(thread, send)
-                    }
-                }
+        MessageBox(
+            draft: thread, prompt: placeholder, most: 6, skills: skills, models: gateway.models[thread],
+            isJoined: isJoined, choose: { acts.choose($1, in: thread) }
+        ) {
+            if info?.stoppable == true && !gateway.canSend(thread) && !sending {
+                StopButton(hasQueue: gateway.hasQueue, isOff: justSent || stopping) { stop() }
+            } else {
+                SendButton(isOff: !gateway.canSend(thread) || sending) { gateway.speech.send(thread, send) }
             }
         }
     }

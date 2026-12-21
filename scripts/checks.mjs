@@ -18,7 +18,7 @@ const BUILT_INTO_NOTHING = [
 const ALSO_READ_BY = [
   { files: /^agents\//, crates: ['mehd'] },
   { files: /^web\/conversation\//, crates: [APP, PAGES], browser: true },
-  { files: /^web\/conversation\/(src\/proto\.ts|src\/pr-status\.ts|src\/column\.css|dev\/looks\.ts|test\/from-rust\.ts)$/, crates: ['meh-client'] },
+  { files: /^web\/conversation\/(src\/proto\.ts|src\/pr-status\.ts|src\/column\.css|src\/corners\.css|dev\/looks\.ts|test\/from-rust\.ts)$/, crates: ['meh-client'] },
   { files: /^scripts\/(pages\.sh|packages\.sh|packages-to-install\.mjs)$/, crates: [PAGES] },
   { files: /^crates\/meh-extensions\/(meh\.d\.ts|starter\/|extensions\/)/, crates: ['mehd', 'meh-phone'] },
   { files: /^crates\/meh-pages\/(shown\.html|looks\.json)$/, crates: ['mehd', 'meh-client'] },
@@ -27,7 +27,7 @@ const ALSO_READ_BY = [
   { files: /^scripts\/version\.sh$/, crates: ['meh-version'] },
   { files: /^web\/site\/src\/content\/docs\/docs\/api\.mdx$/, crates: ['mehd'] },
   { files: /^web\/site\/src\/content\/docs\/docs\/extension-spec\.mdx$/, crates: ['meh-extensions'] },
-  { files: /^ios\/Meh\/(Column|Theme)\.swift$/, crates: ['meh-client'] },
+  { files: /^ios\/Meh\/(Column|Rounded|Theme)\.swift$/, crates: ['meh-client'] },
   { files: /^ios\/Meh\/Assets\.xcassets\/Icons\//, crates: ['meh-phone'] },
 ];
 const DECIDES_WHAT_A_MAC_LINKS =

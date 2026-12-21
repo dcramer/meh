@@ -173,7 +173,7 @@ private struct Picture: View {
             SmallWindow(look: .of(theme, .dark))
             if theme == .system { SmallWindow(look: .of(theme, .light)) }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 5))
+        .clipShape(RoundedRectangle(cornerRadius: Rounded.control))
         .accessibilityHidden(true)
     }
 }
@@ -197,7 +197,7 @@ private struct SmallWindow: View {
                     }
                 }
                 .padding(5)
-                .background(look.ink, in: RoundedRectangle(cornerRadius: 3))
+                .background(look.ink, in: RoundedRectangle(cornerRadius: Rounded.control - 2))
                 .padding([.vertical, .trailing], 2)
             }
         }

@@ -22,26 +22,53 @@ impl Models {
     }
 }
 
-pub fn menu(
-    index: &Index,
-    offered: Vec<agents::Offered>,
-    profile: ProfileId,
-    chosen: &ModelChoice,
-) -> Value {
+pub struct Of {
+    pub profile: ProfileId,
+    pub name: Option<String>,
+    pub refused: Option<&'static str>,
+    pub offered: Vec<agents::Offered>,
+    pub usual: ModelChoice,
+}
+
+pub fn menu(index: &Index, profile: ProfileId, chosen: &ModelChoice, all: Vec<Of>) -> Value {
     let now = now_ms();
-    let menu = Menu::of(index, offered, profile, chosen, now);
-    let note = menu.is_empty().then_some(NOT_LISTED_YET);
-    let offer = |offer: Offer| {
-        let lost = offer.lost_effort.as_ref();
-        let lost = lost.map(|lost| format!("No {lost} effort"));
-        let about = [Some(offer.aside(now)).filter(|it| !it.is_empty()), lost];
+    let mut efforts = vec![];
+    let sections = all.into_iter().map(|of| {
+        let is_on = of.profile == profile;
+        let menu = Menu::of(index, of.offered, of.profile, chosen, now);
+        if is_on {
+            efforts = menu.efforts;
+        }
+        let offer = |offer: Offer| {
+            let lost = offer.lost_effort.as_ref();
+            let lost = lost.map(|lost| format!("No {lost} effort"));
+            let about = [Some(offer.aside(now)).filter(|it| !it.is_empty()), lost];
+            json!({
+                "name": offer.model.name,
+                "about": about.into_iter().flatten().collect::<Vec<_>>().join(". "),
+                "chosen": is_on && offer.is_chosen,
+                "choice": offer.choice,
+            })
+        };
+        let mut front: Vec<_> = menu.front.into_iter().map(offer).collect();
+        let more: Vec<_> = menu.more.into_iter().map(offer).collect();
+        if front.is_empty() && more.is_empty() {
+            front.push(json!({
+                "name": words::model(index, of.profile, &of.usual.model),
+                "about": NOT_LISTED_YET,
+                "chosen": is_on,
+                "choice": of.usual,
+            }));
+        }
         json!({
-            "name": offer.model.name,
-            "about": about.into_iter().flatten().collect::<Vec<_>>().join(". "),
-            "chosen": offer.is_chosen,
-            "choice": offer.choice,
+            "profile": of.profile,
+            "name": of.name,
+            "refused": of.refused,
+            "front": front,
+            "more": more,
         })
-    };
+    });
+    let sections: Vec<_> = sections.collect();
     let effort = |effort: Effort| {
         json!({
             "name": effort.name,
@@ -51,13 +78,12 @@ pub fn menu(
         })
     };
     json!({
+        "profile": profile,
         "name": words::model(index, profile, &chosen.model),
         "effort": chosen.effort.as_deref().map(words::effort_name),
         "said": words::choice(index, profile, chosen),
-        "note": note,
-        "front": menu.front.into_iter().map(offer).collect::<Vec<_>>(),
-        "more": menu.more.into_iter().map(offer).collect::<Vec<_>>(),
-        "efforts": menu.efforts.into_iter().map(effort).collect::<Vec<_>>(),
+        "sections": sections,
+        "efforts": efforts.into_iter().map(effort).collect::<Vec<_>>(),
     })
 }
 
@@ -76,7 +102,14 @@ fn of_threads(index: &Index) -> Value {
         let at = same.map(|(_, at)| *at).unwrap_or_else(|| {
             let (profile, choice) = (listed.summary.profile, &listed.summary.choice);
             let offered = agents::offered_on(index, listed.worker, profile);
-            menus.push(menu(index, offered, profile, choice));
+            let of = Of {
+                profile,
+                name: None,
+                refused: None,
+                offered,
+                usual: choice.clone(),
+            };
+            menus.push(menu(index, profile, choice, vec![of]));
             known.push((listed, menus.len() - 1));
             menus.len() - 1
         });
@@ -133,7 +166,12 @@ mod tests {
         }
         let mut models = Models::default();
         let said = models.news(&index).expect("it's new");
-        assert_eq!(said["menus"][0]["note"], NOT_LISTED_YET);
+        let unlisted = &said["menus"][0]["sections"][0]["front"];
+        let opus = json!({"model": "opus", "effort": "xhigh"});
+        let only = json!([
+            {"name": "Opus", "about": NOT_LISTED_YET, "chosen": true, "choice": opus},
+        ]);
+        assert_eq!(unlisted, &only);
         assert_eq!(said["menus"][0]["said"], "Opus, extra high effort");
         assert_eq!(models.news(&index), None, "nothing changed");
 
@@ -154,17 +192,21 @@ mod tests {
             said["menus"][at].clone()
         };
         let names = |menu: &Value| {
-            let all = menu["front"].as_array().expect("models").iter();
+            let all = menu["sections"][0]["front"]
+                .as_array()
+                .expect("models")
+                .iter();
             all.map(|it| it["name"].as_str().expect("a name").to_owned())
                 .collect::<Vec<_>>()
         };
         assert_eq!(names(&of(ids[0])), ["Opus 5.5"]);
         assert_eq!(names(&of(ids[2])), ["Opus 5.5", "Early"]);
         let menu = of(ids[2]);
-        assert_eq!(menu["note"], Value::Null);
-        assert_eq!(menu["front"][0]["chosen"], true);
+        let section = &menu["sections"][0];
+        assert_eq!(section["name"], Value::Null, "it has one profile");
+        assert_eq!(section["front"][0]["chosen"], true);
         let early = json!({"model": "early", "effort": "xhigh"});
-        assert_eq!(menu["front"][1]["choice"], early);
+        assert_eq!(section["front"][1]["choice"], early);
         let efforts = json!([
             {"name": "Low", "about": "Default", "chosen": false,
              "choice": {"model": "opus", "effort": "low"}},

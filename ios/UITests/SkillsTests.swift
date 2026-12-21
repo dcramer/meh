@@ -77,7 +77,7 @@ final class SkillsTests: XCTestCase {
                     phone.openThread(Self.thread)
                 } else {
                     showSidebar(phone)
-                    phone.tap("New thread")
+                    phone.startThread(in: "calc")
                 }
                 let message = typing("Use $", in: phone)
                 let first = phone.shown(phone.named("changelog"), "a skill of the project's own")
@@ -133,7 +133,7 @@ final class SkillsTests: XCTestCase {
     func testTheListScrollsAndStaysInSightAboveALongMessage() {
         let phone = Phone(paired: true)
         showSidebar(phone)
-        phone.tap("New thread")
+        phone.startThread(in: "calc")
         let message = typing("$", in: phone)
         let list = phone.shown(phone.named("Skills"), "the list")
         let from = phone.shown(phone.named("changelog"), "the first row").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -154,14 +154,15 @@ final class SkillsTests: XCTestCase {
     func testTheListFollowsWhereANewThreadRuns() {
         let phone = Phone(paired: true)
         showSidebar(phone)
-        phone.tap("New thread")
+        phone.startThread(in: "calc")
         let message = typing("", in: phone)
         waitForTheAgent(message, in: phone)
         message.typeText("$shi")
         phone.shown(phone.named("ship-it"), "the skill")
-        phone.tap("Runs on")
-        phone.see(phone.app.buttons["Anywhere"].firstMatch, "the places").tap()
-        phone.see(phone.app.buttons["Runs on Anywhere"], "the place you picked")
+        phone.tap("Project")
+        phone.pick("Anywhere")
+        let picked = NSPredicate(format: "identifier == 'Project' AND label ENDSWITH 'anywhere'")
+        phone.see(phone.app.buttons.matching(picked).firstMatch, "the place you picked")
         phone.shown(phone.named("ship-it"), "the skill, wherever it runs")
         phone.tap("ship-it")
         says(message, "$acme-skills:ship-it ")

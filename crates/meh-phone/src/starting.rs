@@ -1,9 +1,13 @@
-use crate::{models, view};
+use crate::models;
 use meh_client::{
     compose::{self, Start},
     now_ms,
 };
-use meh_link::{api::Index, place, shared::Where};
+use meh_link::{
+    api::{Index, agents},
+    place,
+    shared::Where,
+};
 use meh_proto::{
     event::ModelChoice,
     id::{DeviceId, ProfileId, ProjectId},
@@ -35,11 +39,8 @@ impl Starting {
         self.start.pick_place(on);
     }
 
-    pub fn run_as(&mut self, profile: ProfileId) {
+    pub fn use_model(&mut self, profile: ProfileId, choice: ModelChoice) {
         self.start.pick_profile(profile);
-    }
-
-    pub fn use_model(&mut self, choice: ModelChoice) {
         self.start.pick_model(choice);
     }
 
@@ -62,7 +63,7 @@ impl Starting {
     }
 
     fn view(&self, index: &Index, project: ProjectId) -> Value {
-        let Start { on, profile, .. } = &self.start;
+        let on = &self.start.on;
         let [anywhere, _, devices] = compose::places(index, project, None);
         let device = |on: &Where| match on {
             Where::Computer { id } => Some(*id),
@@ -75,44 +76,47 @@ impl Starting {
                 json!({
                     "device": device(&place.on),
                     "name": place.name,
-                    "icon": view::place_icon(index, &place.on),
                     "about": place.refused.as_ref().unwrap_or(&place.about),
                     "refused": place.refused.is_some(),
                     "chosen": on.as_ref() == Some(&place.on),
                 })
             })
             .collect();
-        let (profiles, _) = compose::candidates(index, project, on.as_ref(), now_ms());
-        let profiles: Vec<Value> = profiles
-            .into_iter()
-            .filter(|it| place::suits(&index.state, project, it.profile))
-            .map(|candidate| {
-                let about = match candidate.signed_in {
-                    true => candidate.account,
-                    false => "Not signed in there".to_owned(),
-                };
-                json!({
-                    "id": candidate.profile,
-                    "name": candidate.name,
-                    "about": about,
-                    "refused": !candidate.signed_in,
-                    "chosen": *profile == Some(candidate.profile),
-                })
-            })
-            .collect();
-        let choice = self.start.choice(index, project);
-        let model = profile.zip(choice).map(|(profile, choice)| {
-            let offered = self.start.offered(index, project);
-            models::menu(index, offered, profile, &choice)
-        });
         json!({
             "heard": "start",
             "project": project,
+            "runsOn": (places.len() > 1).then(|| runs_on(index, on.as_ref())),
             "places": places,
-            "profiles": profiles,
-            "model": model,
+            "models": self.models(index, project),
             "notice": compose::notice(index, project, &self.start),
         })
+    }
+
+    fn models(&self, index: &Index, project: ProjectId) -> Option<Value> {
+        let profile = self.start.profile?;
+        let choice = self.start.choice(index, project)?;
+        let on = self.start.on.as_ref();
+        let (profiles, _) = compose::candidates(index, project, on, now_ms());
+        let suits = profiles
+            .into_iter()
+            .filter(|it| place::suits(&index.state, project, it.profile));
+        let on = on.unwrap_or(&Where::Anywhere);
+        let all = suits.map(|its| models::Of {
+            profile: its.profile,
+            name: Some(its.name),
+            refused: (!its.signed_in).then_some("Not signed in there"),
+            offered: agents::offered(index, project, its.profile, on),
+            usual: agents::usual(index, project, its.profile, on),
+        });
+        Some(models::menu(index, profile, &choice, all.collect()))
+    }
+}
+
+fn runs_on(index: &Index, on: Option<&Where>) -> String {
+    match on {
+        Some(Where::Anywhere) => "anywhere".to_owned(),
+        Some(on) => format!("on {}", compose::where_name(index, on)),
+        None => "Choose a device".to_owned(),
     }
 }
 
@@ -205,6 +209,7 @@ mod tests {
         let said = starting.news(&bench.index).expect("it's new");
         assert_eq!(chosen(&said), [WORKSTATION], "it has the folder");
         assert_eq!(said["notice"], Value::Null);
+        assert_eq!(said["runsOn"], "on workstation");
         let names: Vec<_> = said["places"].as_array().unwrap().iter().collect();
         let names: Vec<_> = names.iter().map(|it| it["name"].as_str()).collect();
         assert_eq!(names, [Some(WORKSTATION), Some(LAPTOP), Some("Anywhere")]);
@@ -222,6 +227,7 @@ mod tests {
         starting.run_on(None);
         let said = starting.news(&bench.index).expect("it changed");
         assert_eq!(chosen(&said), ["Anywhere"]);
+        assert_eq!(said["runsOn"], "anywhere");
     }
 
     #[test]
@@ -230,8 +236,10 @@ mod tests {
         let mut starting = Starting::default();
         starting.go_to(&bench.index, bench.project);
         let said = starting.news(&bench.index).expect("it's new");
-        assert_eq!(said["model"]["name"], "Default model");
-        assert_eq!(said["model"]["note"], NOT_LISTED_YET);
+        assert_eq!(said["models"]["name"], "Default model");
+        let unlisted = &front(&said, 0)[0];
+        assert_eq!(unlisted["about"], NOT_LISTED_YET);
+        assert_eq!(unlisted["chosen"], true);
 
         let model = |id: &str, name: &str, only_on: Option<DeviceId>| Offered {
             model: serde_json::from_value(json!({
@@ -251,18 +259,115 @@ mod tests {
         bench.index.models.insert(bench.profile, models);
         starting.run_on(None);
         let said = starting.news(&bench.index).expect("it changed");
-        assert_eq!(said["model"]["name"], "Opus");
-        let early = &said["model"]["front"][1];
+        assert_eq!(said["models"]["name"], "Opus");
+        let early = &front(&said, 0)[1];
         assert_eq!(early["about"], WORKSTATION);
 
-        starting.use_model(serde_json::from_value(early["choice"].clone()).expect("a choice"));
+        starting.use_model(bench.profile, choice(early));
         starting.go_to(&bench.index, bench.project);
         let said = starting.news(&bench.index).expect("it changed");
-        assert_eq!(said["model"]["name"], "Early");
-        starting.run_as(ProfileId::made_at(9));
-        starting.run_as(bench.profile);
+        assert_eq!(said["models"]["name"], "Early");
+    }
+
+    fn front(said: &Value, section: usize) -> &Vec<Value> {
+        let front = &said["models"]["sections"][section]["front"];
+        front.as_array().expect("models")
+    }
+
+    fn choice(of: &Value) -> ModelChoice {
+        serde_json::from_value(of["choice"].clone()).expect("a choice")
+    }
+
+    fn with_two_profiles() -> (Bench, ProfileId) {
+        let mut bench = bench();
+        let codex = ProfileId::made_at(2);
+        let second = Profile {
+            name: "Codex".into(),
+            harness: Harness::Codex,
+            ..bench.index.state.profiles[&bench.profile].clone()
+        };
+        bench.index.state.profiles.insert(codex, second);
+        let here = bench.index.workers.get_mut(&bench.laptop).unwrap();
+        here.agents.profiles.insert(codex);
+        let model = |id: &str, efforts: &[&str]| Offered {
+            model: serde_json::from_value(json!({
+                "id": id, "name": id, "description": "", "efforts": efforts,
+                "default_effort": "low", "is_default": false,
+            }))
+            .expect("a model"),
+            only_on: None,
+        };
+        let all = [
+            (
+                bench.profile,
+                vec![model("Both", &["low", "high"]), model("Opus", &["low"])],
+            ),
+            (
+                codex,
+                vec![model("Both", &["low", "high"]), model("GPT", &["low"])],
+            ),
+        ];
+        for (profile, all) in all {
+            let said_by = [bench.laptop, bench.workstation].into();
+            let its = ModelsOf { said_by, all };
+            bench.index.models.insert(profile, its);
+        }
+        (bench, codex)
+    }
+
+    fn sections(said: &Value) -> Vec<(&str, Vec<(&str, bool)>)> {
+        let all = said["models"]["sections"].as_array().expect("sections");
+        all.iter()
+            .map(|it| {
+                let front = it["front"].as_array().expect("models").iter();
+                let front = front.map(|it| (it["name"].as_str().unwrap(), it["chosen"] == true));
+                (it["name"].as_str().expect("a name"), front.collect())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn another_profiles_model_picks_that_profile_in_one_step() {
+        let (bench, codex) = with_two_profiles();
+        let mut starting = Starting::default();
+        starting.go_to(&bench.index, bench.project);
+        starting.run_on(Some(bench.laptop));
+        let said = starting.news(&bench.index).expect("it's new");
+        let before = [
+            ("Claude", vec![("Both", true), ("Opus", false)]),
+            ("Codex", vec![("Both", false), ("GPT", false)]),
+        ];
+        assert_eq!(sections(&said), before);
+        let high = said["models"]["efforts"][1].clone();
+        starting.use_model(bench.profile, choice(&high));
         let said = starting.news(&bench.index).expect("it changed");
-        assert_eq!(said["model"]["name"], "Opus", "it went with its profile");
+        assert_eq!(said["models"]["effort"], "High");
+        assert_eq!(front(&said, 1)[1]["about"], "No high effort");
+
+        starting.use_model(codex, choice(&front(&said, 1)[0]));
+        let start = starting.in_project(&bench.index, bench.project);
+        assert_eq!(start.profile, Some(codex));
+        let said = starting.news(&bench.index).expect("one change says both");
+        let after = [
+            ("Claude", vec![("Both", false), ("Opus", false)]),
+            ("Codex", vec![("Both", true), ("GPT", false)]),
+        ];
+        assert_eq!(sections(&said), after);
+        assert_eq!(said["models"]["profile"], json!(codex));
+        assert_eq!(said["models"]["said"], "Both, high effort");
+        assert_eq!(starting.news(&bench.index), None, "and it's done");
+    }
+
+    #[test]
+    fn a_profile_that_isnt_signed_in_there_says_so_instead_of_its_models() {
+        let (bench, _) = with_two_profiles();
+        let mut starting = Starting::default();
+        starting.go_to(&bench.index, bench.project);
+        starting.run_on(Some(bench.workstation));
+        let said = starting.news(&bench.index).expect("it's new");
+        let refused = said["models"]["sections"].as_array().unwrap().iter();
+        let refused: Vec<_> = refused.map(|it| it["refused"].as_str()).collect();
+        assert_eq!(refused, [None, Some("Not signed in there")]);
     }
 
     #[test]

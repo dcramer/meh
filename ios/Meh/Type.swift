@@ -11,6 +11,7 @@ enum Size {
     static let besideTitle: CGFloat = 13
     static let greeting: CGFloat = 32
     static let row: CGFloat = 44
+    static let round: CGFloat = 36
     static let thread: CGFloat = 44
     static let subthread: CGFloat = 42
     static let project: CGFloat = 30
@@ -19,14 +20,6 @@ enum Size {
     static let abovePins: CGFloat = 16
     static let bar: CGFloat = 52
     static let icon: CGFloat = 16
-}
-
-enum Rounded {
-    static let control: CGFloat = 6
-    static let thread: CGFloat = 8
-    static let card: CGFloat = 8
-    static let popup: CGFloat = 10
-    static let frame: CGFloat = 12
 }
 
 enum Face {

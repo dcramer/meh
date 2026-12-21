@@ -231,6 +231,35 @@ final class LayoutTests: XCTestCase {
         phone.shoot("closed-typing-more")
     }
 
+    func testTheMessageBoxNeverGoesUnderTheSideButtons() throws {
+        guard let hinge = XCUIDevice.shared.hinge else { throw XCTSkip("only an iPhone Duo has buttons down the side") }
+        hinge.angle = 0
+        let phone = Phone(paired: true)
+        let (message, keyboard) = (phone.named("Message"), phone.app.keyboards.firstMatch)
+        phone.openThread("Explain what calc does")
+        isBesideTheButtons(phone, ["Threads", "Changes and files", "More", "New thread"], "a thread")
+        message.tap()
+        phone.shown(keyboard, "the keyboard, in a thread")
+        isBesideTheButtons(phone, ["Threads", "Changes and files", "More"], "a thread, while typing")
+        phone.tap("Threads")
+        phone.tap("New thread")
+        phone.shown(phone.named("Greeting"), "the greeting")
+        XCTAssertFalse(phone.named("New thread").exists, "a button to the page you're on")
+        isBesideTheButtons(phone, ["Threads"], "a new thread")
+        phone.shoot("box-new-thread")
+        message.tap()
+        phone.shown(keyboard, "the keyboard, in a new thread")
+        message.typeText(String(repeating: "A line that's long enough to wrap at the end of the box.\n", count: 9))
+        XCTAssertFalse(phone.named("Greeting").exists, "the greeting, while typing")
+        isBesideTheButtons(phone, ["Threads"], "a long new thread")
+        let (box, title) = (phone.named("Message box").frame, phone.named("Project").frame)
+        XCTAssertGreaterThanOrEqual(box.minY, title.maxY, "the box covers the title")
+        XCTAssertLessThanOrEqual(box.maxY, keyboard.frame.minY, "the keyboard covers the box")
+        phone.shoot("box-long-draft")
+        let said = message.value as? String ?? ""
+        message.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: said.count))
+    }
+
     func testAnOpenDuoHeldUprightKeepsItsTopBars() throws {
         guard let hinge = XCUIDevice.shared.hinge else { throw XCTSkip("only an iPhone Duo folds") }
         hinge.angle = CGFloat.pi
@@ -253,6 +282,15 @@ final class LayoutTests: XCTestCase {
                 MainActor.assumeIsolated { element.exists && abs(element.frame.midY - height) < 0.5 }
             }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [there], timeout: 10), .completed, "\(what) is at \(element.frame.midY), not \(height)")
+    }
+
+    private func isBesideTheButtons(_ phone: Phone, _ buttons: [String], _ what: String) {
+        sleep(1)
+        let box = phone.see(phone.named("Message box"), "the message box").frame
+        for name in buttons {
+            let button = phone.shown(phone.named(name), "\(name), beside \(what)").frame
+            XCTAssertLessThanOrEqual(box.maxX, button.minX, "\(what): the box goes under \(name)")
+        }
     }
 
     private func clearOfTheCrease(_ phone: Phone, _ what: String) {

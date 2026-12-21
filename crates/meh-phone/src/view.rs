@@ -13,7 +13,6 @@ use meh_client::{
 use meh_link::{
     api::{Index, agents::Presence},
     pairing::DeviceKind,
-    shared::Where,
 };
 use meh_proto::{id::DeviceId, profile::Harness, thread::State};
 use serde_json::{Value, json};
@@ -39,13 +38,6 @@ pub fn device_name(index: &Index, device: DeviceId) -> String {
 
 fn icon(index: &Index, device: DeviceId) -> &'static str {
     device_icon(index, device, System::of(index, device))
-}
-
-pub fn place_icon(index: &Index, on: &Where) -> &'static str {
-    match on {
-        Where::Computer { id } => icon(index, *id),
-        Where::Anywhere | Where::Tag { .. } => "globe",
-    }
 }
 
 pub fn found(index: &Index, typed: &str, looking: &search::Looking, now: u64) -> Value {
@@ -403,11 +395,9 @@ mod tests {
             "circle-check",
         ];
         let pull_requests = PrStatus::ALL.map(meh_client::pull_request::icon);
-        let anywhere = [place_icon(&index, &Where::Anywhere)];
         let all: Vec<_> = places
             .chain(systems)
             .chain(devices)
-            .chain(anywhere)
             .chain(pull_requests)
             .collect();
         assert!(all.len() > systems.len() + devices.len());

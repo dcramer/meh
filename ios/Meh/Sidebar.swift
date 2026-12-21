@@ -313,7 +313,7 @@ struct Sidebar: View {
         }
         .padding(.leading, Self.toIcon)
         .frame(height: Size.row)
-        .background(look.isDark ? look.raise : look.ink, in: RoundedRectangle(cornerRadius: Rounded.thread))
+        .background(look.isDark ? look.raise : look.ink, in: RoundedRectangle(cornerRadius: Rounded.card))
         .onTopLine(height: Size.bar)
         .onAppear { searching = Shot.asked == nil }
         .onChange(of: searching) {
@@ -381,7 +381,7 @@ private struct Line: View {
             }
             .padding(.horizontal, 7)
             .frame(height: Size.thread)
-            .background(isOn ? look.pick : .clear, in: RoundedRectangle(cornerRadius: Rounded.thread))
+            .background(isOn ? look.pick : .clear, in: RoundedRectangle(cornerRadius: Rounded.card))
             .contentShape(Rectangle())
         }
         .buttonStyle(Press())
@@ -431,7 +431,7 @@ private struct RowView: View {
             .padding(.trailing, 7)
             .frame(height: row.depth == 0 ? Size.thread : Size.subthread)
             .background { Branches(goOn: row.branchesGoOn).stroke(look.branch, lineWidth: 1) }
-            .background(isOpen ? look.pick : .clear, in: RoundedRectangle(cornerRadius: Rounded.thread))
+            .background(isOpen ? look.pick : .clear, in: RoundedRectangle(cornerRadius: Rounded.card))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

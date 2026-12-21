@@ -260,8 +260,8 @@ struct SendButton: View {
         Button(action: action) {
             Icon(name: "arrow-up")
                 .foregroundStyle(isOff ? look.faint : look.ink)
-                .frame(width: 32, height: 32)
-                .background(isOff ? look.raise3 : look.text, in: RoundedRectangle(cornerRadius: Rounded.control))
+                .frame(width: Size.round, height: Size.round)
+                .background(isOff ? look.raise3 : look.text, in: Circle())
                 .frame(width: Size.row, height: Size.row)
                 .contentShape(Rectangle())
         }
@@ -283,8 +283,8 @@ struct StopButton: View {
             RoundedRectangle(cornerRadius: 2)
                 .fill(isOff ? look.faint : look.ink)
                 .frame(width: 11, height: 11)
-                .frame(width: 32, height: 32)
-                .background(isOff ? look.raise3 : look.text, in: RoundedRectangle(cornerRadius: Rounded.control))
+                .frame(width: Size.round, height: Size.round)
+                .background(isOff ? look.raise3 : look.text, in: Circle())
                 .frame(width: Size.row, height: Size.row)
                 .contentShape(Rectangle())
         }

@@ -15,15 +15,6 @@ struct ThreadMenu: View {
                 .named(info.pinned ? "Unpin" : "Pin")
             Button("Rename") { acts.askToRename(thread) }
                 .named("Rename")
-            if let models = gateway.models[thread] {
-                Menu {
-                    ModelPicks(models: models) { acts.choose($0, in: thread) }
-                } label: {
-                    Text("Model")
-                    Text(models.said)
-                }
-                .named("Model")
-            }
             Divider()
             if info.archived {
                 Button("Restore") { acts.restore(thread) }

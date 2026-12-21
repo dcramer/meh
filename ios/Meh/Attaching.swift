@@ -147,7 +147,7 @@ struct AttachedRow: View {
                 HStack(spacing: 6) {
                     ForEach(all) { card($0) }
                 }
-                .padding([.horizontal, .top], 8)
+                .padding([.horizontal, .top], Rounded.frame - Rounded.card)
             }
             .scrollIndicators(.hidden)
         }
@@ -160,7 +160,7 @@ struct AttachedRow: View {
                     .resizable()
                     .scaledToFill()
                     .frame(width: 34, height: 34)
-                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                    .clipShape(RoundedRectangle(cornerRadius: Rounded.card - 5))
                     .accessibilityHidden(true)
             } else {
                 Icon(name: "file").foregroundStyle(look.quiet)
@@ -176,7 +176,7 @@ struct AttachedRow: View {
                 gateway.attached[draft]?.removeAll { $0.id == one.id }
             }
         }
-        .padding(.leading, 6)
-        .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+        .padding(.leading, 5)
+        .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.card))
     }
 }

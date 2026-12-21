@@ -10,52 +10,32 @@ struct NewThreadScreen: View {
     @State private var trouble: String?
     @State private var skills = SkillPicker()
     @Environment(\.column) private var column
-    @Environment(\.isSheet) private var isSheet
     @Environment(\.hasSideButtons) private var hasSideButtons
+    @Environment(\.hasKeyboard) private var hasKeyboard
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
     var body: some View {
         VStack(spacing: 0) {
-            if !hasSideButtons { TopBar(title: "New thread", showSidebar: showSidebar) { EmptyView() } }
-            GeometryReader { room in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        if gateway.projects.isEmpty {
-                            Text("There are no projects yet. Add one on your computer, under Settings, then Projects.")
-                                .font(.reading)
-                                .foregroundStyle(look.quiet)
-                                .fixedSize(horizontal: false, vertical: true)
-                        } else {
-                            Text(gateway.greeting)
-                                .font(.greeting)
-                                .foregroundStyle(look.text)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityAddTraits(.isHeader)
-                            if let notice = choices?.notice, notice != trouble {
-                                Text(notice)
-                                    .font(.control)
-                                    .foregroundStyle(look.quiet)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .named("Notice")
-                            }
-                            if let trouble = trouble ?? gateway.trouble ?? gateway.speech.trouble { FailedLine(words: trouble) }
-                            composer
-                        }
-                    }
-                    .padding(.horizontal, column.margin)
-                    .padding(.top, isSheet ? column.besideGround : Layout.margin)
-                    .padding(.bottom, column.besideGround)
-                    .frame(maxWidth: Column.reading + column.margin * 2)
-                    .frame(
-                        maxWidth: .infinity, minHeight: room.size.height,
-                        alignment: gateway.projects.isEmpty ? .top : isSheet && !hasSideButtons ? .center : .bottom)
+            title
+            VStack(spacing: 0) {
+                if gateway.projects.isEmpty {
+                    Text("There are no projects yet. Add one on your computer, under Settings, then Projects.")
+                        .font(.reading)
+                        .foregroundStyle(look.quiet)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(column.margin)
+                    Spacer(minLength: 0)
+                } else {
+                    greeting
+                    said
+                    composer.layoutPriority(1)
                 }
-                .defaultScrollAnchor(.bottom)
-                .scrollDismissesKeyboard(.interactively)
             }
+            .frame(maxWidth: Column.reading + column.margin * 2)
             .offersSkills(skills, in: Gateway.newThread, of: chosen?.id)
         }
+        .frame(maxWidth: .infinity)
         .background(look.ink)
         .onChange(of: chosen?.id, initial: true) {
             if let project = chosen?.id { gateway.tell(["ask": "compose", "project": project]) }
@@ -65,145 +45,86 @@ struct NewThreadScreen: View {
         }
     }
 
-    private var composer: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            AttachedRow(draft: Gateway.newThread)
-            MessageField(draft: Gateway.newThread, prompt: "What should we work on?", lines: 3...12, skills: skills)
-                .padding(.horizontal, column.bleed)
-                .padding(.top, 12)
-            Group {
-                if hasSideButtons {
-                    RowOrBelow {
-                        picks
-                        acts
-                    }
-                } else {
-                    HStack(alignment: .bottom, spacing: 0) {
-                        picks
-                        Spacer(minLength: 8)
-                        acts
-                    }
-                }
-            }
-            .padding(.leading, column.bleed - Choice.around)
-        }
-        .background(look.raise, in: RoundedRectangle(cornerRadius: Rounded.frame))
-        .belowSkills(skills)
-        .padding(.horizontal, -column.bleed)
-    }
-
-    private var acts: some View {
-        HStack(alignment: .bottom, spacing: 0) {
-            if !gateway.speech.talks(in: Gateway.newThread) { AttachButton(draft: Gateway.newThread) }
-            TalkButton(draft: Gateway.newThread, skills: skills)
-            send
-        }
-    }
-
-    private var picks: some View {
-        ViewThatFits(in: .horizontal) {
+    @ViewBuilder
+    private var title: some View {
+        if hasSideButtons {
             HStack(spacing: 0) {
-                projects
-                device
-                profile
-                model
+                place
+                Spacer(minLength: 0)
             }
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 0) {
-                    projects
-                    device
-                }
-                HStack(spacing: 0) {
-                    profile
-                    model
-                }
+            .padding(.horizontal, column.margin)
+        } else {
+            Bar(showSidebar: showSidebar) {
+                place
+                Spacer(minLength: 0)
             }
         }
-    }
-
-    private var send: some View {
-        SendButton(isOff: chosen == nil || !gateway.canSend(Gateway.newThread) || starting) {
-            guard let project = chosen?.id else { return }
-            gateway.speech.send(Gateway.newThread) { start(in: project) }
-        }
-    }
-
-    private var projects: some View {
-        Menu {
-            ForEach(gateway.projects) { one in
-                Button(one.name) {
-                    trouble = nil
-                    project = one.id
-                }
-            }
-        } label: {
-            Choice(icon: "folder", words: chosen?.name ?? "Choose a project")
-        }
-        .menuIndicator(.hidden)
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .named("Project")
     }
 
     @ViewBuilder
-    private var device: some View {
-        let places = choices?.places ?? []
-        let on = places.first(where: \.chosen)
-        if places.count > 1 {
-            Menu {
-                ForEach(places) { place in
-                    Pick(name: place.name, about: place.about, isOn: place.chosen) {
-                        pick(["ask": "run_on", "device": place.device ?? NSNull()])
+    private var place: some View {
+        if !gateway.projects.isEmpty {
+            PlaceMenu(project: chosen, choices: choices) {
+                trouble = nil
+                project = $0
+            } pickDevice: {
+                pick(["ask": "run_on", "device": $0 ?? NSNull()])
+            }
+        }
+    }
+
+    private var greeting: some View {
+        ZStack {
+            Color.clear
+            if !hasKeyboard {
+                ViewThatFits(in: .vertical) {
+                    VStack(spacing: 14) {
+                        Icon(name: "meh-face", size: 46).foregroundStyle(look.quiet)
+                        Text(gateway.greeting)
+                            .font(.greeting)
+                            .foregroundStyle(look.text)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityAddTraits(.isHeader)
+                            .named("Greeting")
                     }
-                    .disabled(place.refused)
+                    .padding(column.margin)
+                    Color.clear
                 }
-            } label: {
-                Choice(icon: on?.icon ?? "globe", words: on?.name ?? "Choose a device")
             }
-            .menuIndicator(.hidden)
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .accessibilityLabel("Runs on \(on?.name ?? "no device")")
-            .named("Runs on")
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture { Keyboard.dismiss() }
+        .gesture(DragGesture(minimumDistance: 12).onChanged { if $0.translation.height > 0 { Keyboard.dismiss() } })
     }
 
     @ViewBuilder
-    private var profile: some View {
-        let profiles = choices?.profiles ?? []
-        let asked = profiles.first(where: \.chosen)
-        if profiles.count > 1 {
-            Menu {
-                ForEach(profiles) { profile in
-                    Pick(name: profile.name, about: profile.about, isOn: profile.chosen) {
-                        pick(["ask": "run_as", "profile": profile.id])
-                    }
-                    .disabled(profile.refused)
-                }
-            } label: {
-                Choice(icon: nil, words: asked?.name ?? "Choose a profile")
+    private var said: some View {
+        let trouble = trouble ?? gateway.trouble ?? gateway.speech.trouble
+        VStack(alignment: .leading, spacing: 8) {
+            if let notice = choices?.notice, notice != trouble {
+                Text(notice)
+                    .font(.control)
+                    .foregroundStyle(look.quiet)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .named("Notice")
             }
-            .menuIndicator(.hidden)
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .accessibilityLabel("Profile \(asked?.name ?? "none")")
-            .named("Profile")
+            if let trouble { FailedLine(words: trouble) }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, column.margin)
     }
 
-    @ViewBuilder
-    private var model: some View {
-        if let models = choices?.model {
-            Menu {
-                ModelPicks(models: models) { pick(["ask": "use_model", "choice": $0.said]) }
-            } label: {
-                Choice(icon: nil, words: models.name, aside: models.effort)
+    private var composer: some View {
+        MessageBox(
+            draft: Gateway.newThread, prompt: "What should we work on?", skills: skills, models: choices?.models,
+            choose: { pick(["ask": "use_model", "profile": $0, "choice": $1.said]) }
+        ) {
+            SendButton(isOff: chosen == nil || !gateway.canSend(Gateway.newThread) || starting) {
+                guard let project = chosen?.id else { return }
+                gateway.speech.send(Gateway.newThread) { start(in: project) }
             }
-            .menuIndicator(.hidden)
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .accessibilityLabel("Model \(models.said)")
-            .named("Model")
         }
     }
 
@@ -215,7 +136,6 @@ struct NewThreadScreen: View {
     private var choices: StartChoices? {
         gateway.start.flatMap { $0.project == chosen?.id ? $0 : nil }
     }
-
 
     private var text: String { gateway.drafts[Gateway.newThread, default: ""] }
 
@@ -245,62 +165,5 @@ struct NewThreadScreen: View {
             }
             starting = false
         }
-    }
-}
-
-private struct RowOrBelow: SwiftUI.Layout {
-    private static let between: CGFloat = 8
-    private static let closer: CGFloat = 4
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let acts = subviews[1].sizeThatFits(.unspecified)
-        let wanted = subviews[0].sizeThatFits(.unspecified)
-        let width = proposal.width ?? wanted.width + Self.between + acts.width
-        if isRow(width, subviews) { return CGSize(width: width, height: max(wanted.height, acts.height)) }
-        let picks = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil))
-        return CGSize(width: width, height: picks.height - Self.closer + acts.height)
-    }
-
-    func placeSubviews(in room: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let isRow = isRow(room.width, subviews)
-        subviews[0].place(
-            at: CGPoint(x: room.minX, y: isRow ? room.maxY : room.minY), anchor: isRow ? .bottomLeading : .topLeading,
-            proposal: ProposedViewSize(width: room.width, height: nil))
-        subviews[1].place(at: CGPoint(x: room.maxX, y: room.maxY), anchor: .bottomTrailing, proposal: .unspecified)
-    }
-
-    private func isRow(_ width: CGFloat, _ subviews: Subviews) -> Bool {
-        let both = subviews.map { $0.sizeThatFits(.unspecified).width }.reduce(0, +)
-        return both + Self.between <= width
-    }
-}
-
-private struct Choice: View {
-    static let around: CGFloat = 8
-
-    let icon: String?
-    let words: String
-    var aside: String?
-    @Environment(\.look) private var look
-
-    var body: some View {
-        HStack(spacing: 7) {
-            if let icon { Icon(name: icon).foregroundStyle(look.quiet) }
-            Text(words)
-                .font(.control)
-                .foregroundStyle(look.text)
-                .lineLimit(1)
-            if let aside {
-                Text(aside)
-                    .font(.control)
-                    .foregroundStyle(look.quiet)
-                    .lineLimit(1)
-                    .layoutPriority(1)
-            }
-            Icon(name: "chevron-down", size: 12).foregroundStyle(look.quiet)
-        }
-        .padding(.horizontal, Self.around)
-        .frame(height: Size.row)
-        .contentShape(Rectangle())
     }
 }

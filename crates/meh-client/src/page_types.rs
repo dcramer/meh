@@ -3,6 +3,7 @@ mod looks;
 use crate::{
     board::Ended,
     column::Column,
+    corners::Corners,
     holds::Held,
     look::{Look, Theme},
     names::{Names, ProfileName},
@@ -38,6 +39,8 @@ const STATUSES: &str = "../../web/conversation/src/pr-status.ts";
 const SAMPLES: &str = "../../web/conversation/test/from-rust.ts";
 const COLUMN_FOR_THE_PAGE: &str = "../../web/conversation/src/column.css";
 const COLUMN_FOR_SWIFT: &str = "../../ios/Meh/Column.swift";
+const CORNERS_FOR_THE_PAGE: &str = "../../web/conversation/src/corners.css";
+const CORNERS_FOR_SWIFT: &str = "../../ios/Meh/Rounded.swift";
 const WIDTH: usize = 100;
 
 struct Types {
@@ -704,6 +707,41 @@ struct Column: Equatable, Sendable {{
     )
 }
 
+fn corners_for_the_page() -> String {
+    let of = |on: &str, corners: Corners| {
+        let Corners {
+            control,
+            card,
+            popup,
+            frame,
+        } = corners;
+        format!(
+            "{on} {{ --corner-control: {control}px; --corner-card: {card}px; --corner-popup: {popup}px; --corner-frame: {frame}px; }}\n"
+        )
+    };
+    of(":root", Corners::DESKTOP) + &of(":root[data-platform=\"mobile\"]", Corners::PHONE)
+}
+
+fn corners_for_swift() -> String {
+    let Corners {
+        control,
+        card,
+        popup,
+        frame,
+    } = Corners::PHONE;
+    format!(
+        "import CoreGraphics
+
+enum Rounded {{
+    static let control: CGFloat = {control}
+    static let card: CGFloat = {card}
+    static let popup: CGFloat = {popup}
+    static let frame: CGFloat = {frame}
+}}
+"
+    )
+}
+
 fn is_up_to_date(file: &str, content: &str) {
     if std::env::var_os("MEH_WRITE_TYPES").is_some() {
         std::fs::write(file, content).unwrap();
@@ -735,4 +773,10 @@ fn the_page_checks_its_types_against_what_rust_sends() {
 fn every_app_lines_up_with_the_pages_column() {
     is_up_to_date(COLUMN_FOR_THE_PAGE, &column_for_the_page());
     is_up_to_date(COLUMN_FOR_SWIFT, &column_for_swift());
+}
+
+#[test]
+fn the_page_and_the_iphone_app_are_as_round() {
+    is_up_to_date(CORNERS_FOR_THE_PAGE, &corners_for_the_page());
+    is_up_to_date(CORNERS_FOR_SWIFT, &corners_for_swift());
 }

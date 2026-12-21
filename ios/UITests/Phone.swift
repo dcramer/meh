@@ -58,6 +58,23 @@ final class Phone {
         see(named(name), name, file: file, line: line).tap()
     }
 
+    func choice(_ name: String) -> XCUIElement {
+        let its = NSPredicate(format: "label == %@ OR label BEGINSWITH %@", name, "\(name), ")
+        return app.collectionViews.buttons.matching(its).firstMatch
+    }
+
+    func pick(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        see(choice(name), "\(name), in the menu", file: file, line: line).tap()
+    }
+
+    func startThread(in project: String, file: StaticString = #filePath, line: UInt = #line) {
+        tap("New thread", file: file, line: line)
+        tap("Project", file: file, line: line)
+        pick(project, file: file, line: line)
+        let its = NSPredicate(format: "identifier == 'Project' AND label BEGINSWITH %@", project)
+        see(app.buttons.matching(its).firstMatch, "a new thread in \(project)", file: file, line: line)
+    }
+
     func gone(_ element: XCUIElement, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
         let away = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == false"), object: element)
         XCTAssertEqual(XCTWaiter.wait(for: [away], timeout: patience), .completed, "\(what) never went away", file: file, line: line)

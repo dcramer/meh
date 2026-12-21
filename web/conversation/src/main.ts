@@ -434,6 +434,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     setLook(told.look);
     root.style.setProperty("--pace", String(told.pace));
     root.toggleAttribute("data-rounded", host.isRounded);
+    root.dataset.platform = host.platform;
   },
   load({ thread: id, summary: next, events, place, sending: unsent }) {
     const began = performance.now();

@@ -31,10 +31,8 @@ struct TalkButton: View {
                 Icon(name: "mic").foregroundStyle(look.quiet)
             }
         }
-        .frame(width: 32, height: 32)
-        .background(
-            talk == nil ? .clear : look.raise3, in: RoundedRectangle(cornerRadius: Rounded.control)
-        )
+        .frame(width: Size.round, height: Size.round)
+        .background(talk == nil ? .clear : look.raise3, in: Circle())
         .frame(width: Size.row, height: Size.row)
         .contentShape(Rectangle())
         .opacity(pressed != nil && talk == nil ? 0.7 : 1)

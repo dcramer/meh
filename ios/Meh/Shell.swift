@@ -63,6 +63,7 @@ extension EnvironmentValues {
     @Entry var column = Column.narrow
     @Entry var isCovered = false
     @Entry var hasSideButtons = false
+    @Entry var hasKeyboard = false
     @Entry var topLine = Size.bar / 2
 }
 
@@ -128,6 +129,7 @@ struct Shell: View {
                             }
                     }
                 }
+                .environment(\.hasKeyboard, layout.isTyping)
                 .background { if layout.hasColumns { Staying(trail: $trail) } }
                 .environment(\.isCovered, isCovered)
                 .onChange(of: isCovered, initial: true) { _, covered in
@@ -548,6 +550,28 @@ struct TopBarDevice {
     let name: String
 }
 
+struct Bar<Content: View>: View {
+    var back: (() -> Void)?
+    let showSidebar: () -> Void
+    @ViewBuilder let content: Content
+    @Environment(\.sidebarIsBeside) private var sidebarIsBeside
+    @Environment(\.column) private var column
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if let back {
+                IconButton(icon: "chevron-left", name: "Back", action: back)
+            } else if !sidebarIsBeside {
+                IconButton(icon: "panel-left", name: "Show the sidebar", action: showSidebar)
+            }
+            content
+        }
+        .padding(.leading, back != nil || !sidebarIsBeside ? column.margin - IconButton.around : column.margin)
+        .padding(.trailing, column.margin - IconButton.around)
+        .onTopLine(height: Size.bar)
+    }
+}
+
 struct TopBar<Trailing: View>: View {
     let title: String
     var note: String?
@@ -559,7 +583,6 @@ struct TopBar<Trailing: View>: View {
     let showSidebar: () -> Void
     @ViewBuilder var trailing: Trailing
     @Environment(\.look) private var look
-    @Environment(\.sidebarIsBeside) private var sidebarIsBeside
     @Environment(\.column) private var column
     @Environment(\.hasSideButtons) private var hasSideButtons
 
@@ -608,12 +631,7 @@ struct TopBar<Trailing: View>: View {
     }
 
     private var bar: some View {
-        HStack(spacing: 0) {
-            if let back {
-                IconButton(icon: "chevron-left", name: "Back", action: back)
-            } else if !sidebarIsBeside {
-                IconButton(icon: "panel-left", name: "Show the sidebar", action: showSidebar)
-            }
+        Bar(back: back, showSidebar: showSidebar) {
             if let parent {
                 Button(action: parent.open) {
                     words.frame(minHeight: Size.bar).contentShape(Rectangle())
@@ -630,9 +648,6 @@ struct TopBar<Trailing: View>: View {
             Spacer(minLength: 0)
             trailing
         }
-        .padding(.leading, back != nil || !sidebarIsBeside ? column.margin - IconButton.around : column.margin)
-        .padding(.trailing, column.margin - IconButton.around)
-        .onTopLine(height: Size.bar)
     }
 
     private var words: some View {

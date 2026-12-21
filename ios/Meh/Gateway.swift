@@ -161,26 +161,17 @@ struct AgentSignInState: Codable, Equatable, Sendable {
 struct StartPlace: Codable, Identifiable, Equatable, Sendable {
     let device: String?
     let name: String
-    let icon: String
     let about: String
     let refused: Bool
     let chosen: Bool
     var id: String { device ?? "anywhere" }
 }
 
-struct StartProfile: Codable, Identifiable, Equatable, Sendable {
-    let id: String
-    let name: String
-    let about: String
-    let refused: Bool
-    let chosen: Bool
-}
-
 struct StartChoices: Codable, Equatable, Sendable {
     let project: String
     let places: [StartPlace]
-    let profiles: [StartProfile]
-    let model: Models?
+    let runsOn: String?
+    let models: Models?
     let notice: String?
 }
 

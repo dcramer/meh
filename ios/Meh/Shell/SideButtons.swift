@@ -6,7 +6,7 @@ struct SideButtons: View {
     static let slot: CGFloat = 48
     private static let gap: CGFloat = 10
     private static let topToBottom: CGFloat = 24
-    private static let corner: CGFloat = 14
+    private static let shape = RoundedRectangle(cornerRadius: slot / 2)
 
     let trail: Trail
     let side: SideLayout
@@ -36,7 +36,7 @@ struct SideButtons: View {
 
     private var hasPullRequest: Bool { pr != nil && !isTyping && fits(top: [1, 3]) }
     private var hasNewThread: Bool {
-        if isTyping { return false }
+        if isTyping || (!isList && trail.place == .newThread) { return false }
         if isList { return fits(top: [1], bottom: [2, 1]) }
         return fits(top: thread == nil ? [1] : [1, pr == nil ? 2 : 3], bottom: [1])
     }
@@ -54,7 +54,7 @@ struct SideButtons: View {
             }
             if hasNewThread {
                 group {
-                    button("square-pen", "New thread", isOn: !isList && trail.place == .newThread) { act(.go(.newThread)) }
+                    button("square-pen", "New thread") { act(.go(.newThread)) }
                 }
             }
         }
@@ -111,7 +111,7 @@ struct SideButtons: View {
 
     private func group<Slots: View>(@ViewBuilder _ slots: () -> Slots) -> some View {
         VStack(spacing: 0) { slots() }
-            .background(ground, in: RoundedRectangle(cornerRadius: Self.corner))
+            .background(ground, in: Self.shape)
     }
 
     private func button(
@@ -119,7 +119,7 @@ struct SideButtons: View {
     ) -> some View {
         Button(action: action) {
             Slot(icon: icon, colour: isOn ? look.text : look.quiet)
-                .background(isOn ? look.raise3 : .clear, in: RoundedRectangle(cornerRadius: Self.corner))
+                .background(isOn ? look.raise3 : .clear, in: Self.shape)
                 .overlay(alignment: .topTrailing) {
                     if let dot {
                         StateMark(state: dot)

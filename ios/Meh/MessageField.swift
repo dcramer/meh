@@ -5,14 +5,14 @@ import SwiftUI
 struct MessageField: View {
     let draft: String
     let prompt: String
-    let lines: ClosedRange<Int>
+    let most: Int?
     let skills: SkillPicker
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
     var body: some View {
         Writing(
-            words: gateway.drafts[draft, default: ""], prompt: prompt, lines: lines, look: look, skills: skills,
+            words: gateway.drafts[draft, default: ""], prompt: prompt, most: most, look: look, skills: skills,
             type: { gateway.type($0, in: draft) },
             attach: { copied in gateway.attach(to: draft) { copied.map { Attached.picture($0) } } }
         )
@@ -23,7 +23,7 @@ struct MessageField: View {
 private struct Writing: UIViewRepresentable {
     let words: String
     let prompt: String
-    let lines: ClosedRange<Int>
+    let most: Int?
     let look: Look
     let skills: SkillPicker
     let type: (String) -> Void
@@ -51,11 +51,10 @@ private struct Writing: UIViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView view: WritingView, context: Context) -> CGSize? {
         guard let width = proposal.width, width > 0, width.isFinite else { return nil }
-        let line = view.lineHeight
-        let wanted = view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        let most = (line * CGFloat(lines.upperBound)).rounded(.up)
-        view.isScrollEnabled = wanted > most
-        return CGSize(width: width, height: min(max(wanted, (line * CGFloat(lines.lowerBound)).rounded(.up)), most))
+        let line = view.lineHeight.rounded(.up)
+        let limit = most.map { (view.lineHeight * CGFloat($0)).rounded(.up) } ?? .infinity
+        let room = max(min(limit, proposal.height ?? .infinity), line)
+        return CGSize(width: width, height: min(max(view.wantedHeight(in: width), line), room))
     }
 }
 
@@ -105,6 +104,7 @@ private final class WritingView: UITextView {
     private var groundInk = UIColor.systemBackground
     var attach: ([UIImage]) -> Void = { _ in }
     weak var skills: SkillPicker?
+    private var measured: (width: CGFloat, height: CGFloat)?
 
     var prompt = "" {
         didSet { asking.text = prompt }
@@ -121,6 +121,7 @@ private final class WritingView: UITextView {
         textContainerInset = .zero
         textContainer.lineFragmentPadding = 0
         isScrollEnabled = false
+        keyboardDismissMode = .interactive
         setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         accessibilityIdentifier = "Message"
         accessibilityLabel = "Message"
@@ -187,7 +188,16 @@ private final class WritingView: UITextView {
         skills?.press(key)
     }
 
+    func wantedHeight(in width: CGFloat) -> CGFloat {
+        if let measured, measured.width == width { return measured.height }
+        let height = sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        measured = (width, height)
+        return height
+    }
+
     override func layoutSubviews() {
+        let overflows = bounds.width > 0 && wantedHeight(in: bounds.width) > bounds.height + 1
+        if isScrollEnabled != overflows { isScrollEnabled = overflows }
         super.layoutSubviews()
         asking.frame = CGRect(x: 0, y: 0, width: bounds.width, height: lineHeight.rounded(.up))
         updateMarkerLayers()
@@ -212,6 +222,7 @@ private final class WritingView: UITextView {
     }
 
     func wordsChanged() {
+        measured = nil
         asking.isHidden = !text.isEmpty
         styleLists()
         invalidateIntrinsicContentSize()
