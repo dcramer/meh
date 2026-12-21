@@ -99,6 +99,7 @@ pub fn grounds(home: Home, internet: Internet) -> Grounds {
     Grounds {
         home,
         program: PathBuf::from(env!("CARGO_BIN_EXE_mehd")),
+        agents: vec![],
         wall: of_this_system(person.clone()),
         person,
         landlord: Arc::new(Owner),
@@ -194,7 +195,7 @@ async fn all_end(pids: &[u32]) {
     meh_testing::until(any_runs, |any| !any).await;
 }
 
-async fn may_make_one() {
+pub async fn may_make_one() {
     let home = PathBuf::from("/");
     let may = Bubblewrap { home }.check().await;
     may.expect("these need bubblewrap, and Ubuntu needs leave to run it");
@@ -331,7 +332,7 @@ async fn a_company() -> (SocketAddr, Keys) {
     (at, heard)
 }
 
-fn leads_to(at: SocketAddr) -> Internet {
+pub fn leads_to(at: SocketAddr) -> Internet {
     let trusting = tls::internet()
         .http1_only()
         .tls_danger_accept_invalid_certs(true);

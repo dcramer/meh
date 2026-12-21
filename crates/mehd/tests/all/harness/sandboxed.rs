@@ -1,0 +1,319 @@
+use super::{
+    bench::{A_CHATGPT_PLAN, Bench, ends},
+    mind::Does,
+    network::listen,
+};
+use crate::sandbox::{leads_to, may_make_one};
+use meh_link::tls::GatewayCertificate;
+use meh_proto::{
+    event::TurnEnd,
+    id::{ProfileId, ThreadId},
+    profile::{Account, Harness},
+};
+use mehd::{
+    adapter::{
+        Reply,
+        agents::{Agents, Programs},
+    },
+    git::command,
+    habitat::{
+        LivesIn, NewSandbox, Worktree,
+        sandbox::{
+            Grounds, Landlord, Lodgers, OnDevice,
+            door::{Keeper, Lodger, Refused},
+            room::Room,
+            wall::of_this_system,
+        },
+    },
+    harness::model_service::gets_to_its_models,
+    home::Home,
+    runner::{client::Runners, everywhere::Everywhere},
+    store::Store,
+    worker::{Limits, Worker},
+};
+use serde_json::json;
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+use tokio::{io::copy_bidirectional, net::TcpStream};
+use tokio_rustls::TlsAcceptor;
+
+const REAL: &str = "the-real-key";
+const RENEWED: &str = "the-renewed-key";
+const LOOKS_FOR_A_KEY: &str = "env; cat /proc/*/environ | tr '\\0' '\\n'; \
+     grep -rsE 'the-(real|renewed)''-key' \"$HOME/..\" \"$HOME/../../..\"";
+
+struct Owner {
+    harness: Harness,
+    account: Account,
+    key: Arc<Mutex<String>>,
+}
+
+impl Keeper for Owner {
+    fn sites(&self) -> meh_link::sites::Sites {
+        meh_link::sites::Sites::usual()
+    }
+
+    fn branch(&self, _: ThreadId) -> Option<String> {
+        None
+    }
+
+    fn model_key(&self, _: ThreadId, _: ProfileId) -> Reply<'_, String> {
+        Box::pin(async { Ok(self.key.lock().unwrap().clone()) })
+    }
+
+    fn refused(&self, _: ThreadId, _: Refused) {}
+}
+
+impl Landlord for Owner {
+    fn lodger(&self, thread: ThreadId) -> Result<Lodger, String> {
+        Ok(Lodger {
+            thread,
+            profile: ProfileId::made_at(1),
+            repository: "acme/api".to_owned(),
+            models: gets_to_its_models(self.harness, &self.account).unwrap(),
+        })
+    }
+}
+
+struct Saved(PathBuf);
+
+impl Lodgers for Saved {
+    fn lives_in(&self, thread: ThreadId) -> Result<Option<(Worktree, LivesIn)>, String> {
+        let local = Store::open(&self.0).unwrap().local(thread).ok();
+        Ok(local.map(|local| (local.worktree, local.lives_in)))
+    }
+}
+
+async fn over_tls(api: &str) -> std::net::SocketAddr {
+    let api = api.trim_start_matches("http://").trim_end_matches("/v1");
+    let api = api.to_owned();
+    let certificate = GatewayCertificate::generate().unwrap();
+    let tls = TlsAcceptor::from(Arc::new(certificate.server_config().unwrap()));
+    let (listener, at) = listen().await;
+    tokio::spawn(async move {
+        while let Ok((client, _)) = listener.accept().await {
+            let (tls, api) = (tls.clone(), api.clone());
+            tokio::spawn(async move {
+                let mut client = tls.accept(client).await?;
+                let mut api = TcpStream::connect(api).await?;
+                copy_bidirectional(&mut client, &mut api).await
+            });
+        }
+    });
+    at
+}
+
+fn git(at: PathBuf, args: &[&str]) -> String {
+    let done = command().args(args).current_dir(at).output().unwrap();
+    assert!(done.status.success(), "git {args:?}");
+    String::from_utf8(done.stdout).unwrap().trim().to_owned()
+}
+
+struct Sandboxed {
+    bench: Bench,
+    home: Home,
+    account: Account,
+    key: Arc<Mutex<String>>,
+}
+
+struct Running {
+    everywhere: Arc<Everywhere>,
+    worker: Worker,
+}
+
+impl Sandboxed {
+    async fn new(harness: Harness, on_a_plan: bool) -> Self {
+        let mut bench = Bench::pretend(harness, false).await;
+        bench.sign_in.api_key = (!on_a_plan).then(|| REAL.to_owned());
+        bench.on_a_chatgpt_plan = on_a_plan;
+        bench.openai.account.lock().unwrap().key = REAL.to_owned();
+        let repo = bench.site.path("repo");
+        let on_github = "https://github.com/acme/api.git";
+        git(repo.clone(), &["remote", "add", "origin", on_github]);
+        git(
+            repo.clone(),
+            &["config", "http.proxy", "http://127.0.0.1:1"],
+        );
+        git(repo.clone(), &["config", "user.name", "Ada"]);
+        git(repo.clone(), &["config", "user.email", "ada@example.com"]);
+        let home = Home(bench.site.path("meh"));
+        let store = home.stores().join("acme/api.git");
+        let known = ["clone", "--quiet", "--bare", ".", store.to_str().unwrap()];
+        git(repo, &known);
+        let account = match on_a_plan {
+            true => Account::ChatGpt {
+                id: "one".to_owned(),
+                email: None,
+            },
+            false => Account::key(REAL),
+        };
+        Self {
+            bench,
+            home,
+            account,
+            key: Arc::new(Mutex::new(REAL.to_owned())),
+        }
+    }
+
+    async fn starts(&self) -> Running {
+        let bench = &self.bench;
+        let person = PathBuf::from(std::env::var("HOME").unwrap());
+        let program = PathBuf::from(env!("CARGO_BIN_EXE_mehd"));
+        let agents = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../agents");
+        let agents = agents.canonicalize().unwrap();
+        let packages = agents.join("node_modules").canonicalize().unwrap();
+        let api = match bench.harness {
+            Harness::Codex => &bench.openai.url,
+            _ => &bench.anthropic.url,
+        };
+        let grounds = Grounds {
+            home: self.home.clone(),
+            program: program.clone(),
+            agents: vec![agents, packages],
+            wall: of_this_system(person.clone()),
+            person,
+            landlord: Arc::new(Owner {
+                harness: bench.harness,
+                account: self.account.clone(),
+                key: self.key.clone(),
+            }),
+            internet: leads_to(over_tls(api).await),
+        };
+        let threads = bench.site.path("threads.db");
+        let store = Store::open(&threads).unwrap();
+        let on_host = Runners::new(self.home.clone(), program, bench.meh.clone());
+        bench.runners.0.lock().unwrap().push(on_host.clone());
+        let rooms = Arc::new(OnDevice::new(grounds, Arc::new(Saved(threads))));
+        let everywhere = Everywhere::new(on_host, rooms, bench.meh.clone());
+        let attached = everywhere.attach_all(false).await.unwrap();
+        let programs = Programs {
+            openai: String::new(),
+            installer: Arc::new(bench.installer()),
+        };
+        let (meh, door) = (bench.meh.clone(), bench.door.clone());
+        let agents = Arc::new(Agents::new(programs, meh, door, everywhere.runtime()));
+        let mut sign_in = bench.sign_in.clone();
+        sign_in.plan = bench
+            .on_a_chatgpt_plan
+            .then(|| mehd::adapter::Catalog::plan(&*agents, A_CHATGPT_PLAN));
+        mehd::adapter::Catalog::set_profile(&*agents, bench.profile, bench.harness, sign_in);
+        let mut acked = BTreeMap::new();
+        for thread in store.reads().all().unwrap().into_keys() {
+            let run = store.local(thread).unwrap().run;
+            acked.extend(run.map(|run| (run.id, run.acked)));
+        }
+        let runtime = everywhere.runtime();
+        let limits = Limits::default();
+        let worker = Worker::start_with_attached(store, agents, runtime, limits, attached);
+        everywhere.begin_all(acked, BTreeMap::new()).await;
+        Running {
+            everywhere,
+            worker: worker.unwrap(),
+        }
+    }
+
+    fn all_heard(&self) -> Vec<(String, String)> {
+        let all = self.bench.anthropic.heard().into_iter();
+        let all = all.chain(self.bench.openai.heard());
+        all.map(|asked| (asked.paid_with, asked.request.to_string()))
+            .collect()
+    }
+}
+
+async fn works_in_a_sandbox(harness: Harness, on_a_plan: bool) {
+    may_make_one().await;
+    let its = Sandboxed::new(harness, on_a_plan).await;
+    let runs = move |command: &str| match harness {
+        Harness::Codex => Does::uses("exec_command", json!({"cmd": command})),
+        _ => Does::uses("Bash", json!({"command": command, "description": "Works"})),
+    };
+    let (kept, asked) = (its.key.clone(), its.bench.openai.account.clone());
+    its.bench.mind().plans(
+        "Fix it",
+        vec![
+            Box::new(move |_| {
+                runs("echo fixed > fix && git add fix && git commit -qm 'Fix it' && echo went well")
+            }),
+            Box::new(move |_| {
+                if on_a_plan {
+                    *kept.lock().unwrap() = RENEWED.to_owned();
+                    asked.lock().unwrap().key = RENEWED.to_owned();
+                }
+                runs(LOOKS_FOR_A_KEY)
+            }),
+            Box::new(|_| Does::uses("mcp__meh__user_notify", json!({"message": "from inside"}))),
+            Box::new(|_| Does::Says("It works.".to_owned())),
+        ],
+    );
+    let first = its.starts().await;
+    let mut updates = first.worker.updates();
+    let mut new = its.bench.new_thread("Fix it");
+    let thread = new.id;
+    new.sandbox = Some(NewSandbox {
+        room: Room::of(&its.home.rooms(), thread),
+        stores: its.home.stores(),
+        passage: None,
+    });
+    first.worker.create(new).await.unwrap();
+    let end = ends(&mut updates).await;
+    let log = first.worker.after(thread, 0, 100).unwrap();
+    assert_eq!(end, TurnEnd::Finished, "{log:#?}");
+
+    let heard = its.all_heard();
+    let last = &heard.last().unwrap().1;
+    assert!(last.contains("went well"), "{last}");
+    assert!(last.contains("HTTPS_PROXY="), "it looked: {last}");
+    assert!(last.contains("Noted for the person."), "{last}");
+    for (paid_with, asked) in &heard {
+        assert!([REAL, RENEWED].iter().any(|key| paid_with.contains(key)));
+        assert!(!asked.contains(REAL) && !asked.contains(RENEWED), "{asked}");
+    }
+    let paid_last = &heard.last().unwrap().0;
+    assert_eq!(paid_last.contains(RENEWED), on_a_plan, "{paid_last}");
+    let home = first.worker.habitat(thread).unwrap();
+    let home = home.comes_back_at().await.unwrap();
+    let fix = git(
+        its.bench.site.path("repo"),
+        &["show", &format!("{home}:fix")],
+    );
+    assert_eq!(fix, "fixed");
+
+    first.everywhere.prepare_detach().await;
+    first.worker.detach().await;
+    first.everywhere.close_connections();
+    drop(first);
+    let next = its.starts().await;
+    let mut updates = next.worker.updates();
+    its.bench.say(&next.worker, thread, "Thanks").await;
+    assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
+    let heard = its.all_heard();
+    let (paid_with, asked) = heard.last().unwrap();
+    assert!(
+        asked.contains("It works."),
+        "it goes on in the same session"
+    );
+    assert_eq!(paid_with.contains(RENEWED), on_a_plan);
+    next.worker.stop().await;
+    next.everywhere.shutdown_all().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs bubblewrap and scripts/agents-for-tests.sh"]
+async fn claude_code_works_in_a_sandbox_and_never_sees_its_key() {
+    works_in_a_sandbox(Harness::ClaudeCode, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs bubblewrap and scripts/agents-for-tests.sh"]
+async fn codex_works_in_a_sandbox_and_never_sees_its_key() {
+    works_in_a_sandbox(Harness::Codex, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs bubblewrap and scripts/agents-for-tests.sh"]
+async fn codex_works_in_a_sandbox_on_a_plan_thats_renewed_meanwhile() {
+    works_in_a_sandbox(Harness::Codex, true).await;
+}

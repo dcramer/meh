@@ -38,6 +38,7 @@ pub struct Grounds {
     pub home: Home,
     pub person: PathBuf,
     pub program: PathBuf,
+    pub agents: Vec<PathBuf>,
     pub wall: Arc<dyn Wall>,
     pub landlord: Arc<dyn Landlord>,
     pub internet: Internet,
@@ -138,12 +139,8 @@ impl InRoom {
         let files = grounds.home.files().of(self.thread);
         fs::create_dir_all(&files)?;
         let mut reads = toolchains(&grounds.person);
-        reads.extend([
-            grounds.program.clone(),
-            grounds.home.0.join("agents"),
-            grounds.home.stores(),
-            files,
-        ]);
+        reads.extend([grounds.program.clone(), grounds.home.stores(), files]);
+        reads.extend(grounds.agents.iter().cloned());
         reads.retain(|path| path.exists());
         let mut writes = vec![];
         if let Some((_, folder)) = self.own_sign_in(opened) {

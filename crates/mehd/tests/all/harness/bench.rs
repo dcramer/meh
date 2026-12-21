@@ -32,7 +32,7 @@ use std::{
 use tokio::sync::broadcast::Receiver;
 
 const ANTIGRAVITY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/antigravity.mjs");
-const A_CHATGPT_PLAN: &str = "codex-chatgpt-one";
+pub const A_CHATGPT_PLAN: &str = "codex-chatgpt-one";
 
 pub async fn ends(updates: &mut Receiver<Update>) -> TurnEnd {
     ends_with(updates).await.0
@@ -71,7 +71,7 @@ pub struct Bench {
     pub meh: Arc<Meh>,
     pub anthropic: PretendAnthropic,
     pub openai: PretendOpenai,
-    door: Arc<Door>,
+    pub door: Arc<Door>,
     pub runners: RunnerGuard,
 }
 
@@ -157,10 +157,11 @@ impl Bench {
         &self.anthropic.mind
     }
 
-    fn installer(&self) -> Installer {
+    pub fn installer(&self) -> Installer {
         let folder = match self.harness {
             Harness::ClaudeCode | Harness::Codex => {
-                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../agents")
+                let agents = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../agents");
+                agents.canonicalize().unwrap()
             }
             Harness::Antigravity => self.site.path("agents"),
         };
@@ -237,7 +238,11 @@ impl Bench {
     }
 
     pub async fn thread(&self, worker: &Worker, text: &str) -> ThreadId {
-        let new = NewThread {
+        worker.create(self.new_thread(text)).await.unwrap()
+    }
+
+    pub fn new_thread(&self, text: &str) -> NewThread {
+        NewThread {
             sandbox: None,
             message: None,
             is_chat: false,
@@ -255,8 +260,7 @@ impl Bench {
             content: vec![Block::text(text)],
             device: None,
             notes: Default::default(),
-        };
-        worker.create(new).await.unwrap()
+        }
     }
 
     pub async fn say(&self, worker: &Worker, thread: ThreadId, text: &str) {

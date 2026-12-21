@@ -86,6 +86,7 @@ impl Daemon {
             home: home.clone(),
             person: home_folder(),
             program,
+            agents: vec![home.0.join("agents")],
             wall: wall::of_this_system(home_folder()),
             landlord: landlord.clone(),
             internet: Internet::that_can_switch_protocols(),

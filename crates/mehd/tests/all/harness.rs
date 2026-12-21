@@ -12,5 +12,7 @@ pub mod network;
 mod openai;
 mod personal;
 mod real;
+#[cfg(target_os = "linux")]
+mod sandboxed;
 mod site;
 mod work;
