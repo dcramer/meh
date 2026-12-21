@@ -849,7 +849,7 @@ async fn the_example_in_the_spec_works() {
         }
     };
     let glance = it.glance(&thread(), about_changes).await.unwrap().unwrap();
-    assert_eq!(glance.badge, Some(1));
+    assert_eq!(glance.more, "1 over 200 lines");
     let at = json!({"file": "a.ts"});
     let one = it
         .panel(&thread(), &Call::Panel { at }, about_changes)

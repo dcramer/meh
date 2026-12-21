@@ -1,18 +1,42 @@
 ---
 title: Building an extension
-description: Every file, field, call and limit. Write an extension from it, or give it to your agent.
+description: Start from a small one that works. Then read only the part you need.
 ---
 
+import Choose from "../../../../drawings/Choose.astro";
+import LongFiles from "../../../../drawings/LongFiles.astro";
+import May from "../../../../drawings/May.astro";
+import Part from "../../../../drawings/Part.astro";
 import Plate from "../../../../drawings/Plate.astro";
+import Route from "../../../../drawings/Route.astro";
 import Seq from "../../../../drawings/Seq.astro";
 
 <Plate name="caliper" alt="A moon with a bored face, held between the jaws of a caliper." />
 
-The types are in [`meh.d.ts`](https://github.com/dcramer/meh/blob/main/crates/meh-extensions/meh.d.ts), and whole examples
-in [`examples`](https://github.com/dcramer/meh/tree/main/crates/meh-extensions/examples). Where this page and the types
-differ, the types are right. **Next** marks what's decided but not built. It can still change.
+An extension is a folder. Its `plugin.json` says what it is and what it may do. What it draws is one TypeScript file, `main.ts`. If it
+brings a program, `mcp.json` says how that starts. There's nothing to build.
+For an agent, this page is also there [in Markdown](/docs/extensions/building.md).
 
-## Files<a id="the-folder" />
+## What it can add
+
+One extension can add several of these:
+
+<Choose
+  choices={[
+    { is: "window", name: "A panel", text: "Beside each thread, about what it did", needs: "main.ts", href: "#panels" },
+    { is: "planet", name: "A page", text: "About a whole project", needs: "main.ts", href: "#pages" },
+    { is: "craft", name: "Tools for agents", text: "From a program, or from a service", needs: "mcp.json", href: "#tools-for-agents" },
+    { is: "phone", name: "A live screen", text: "Of what a program has open. You can click in it", needs: "mcp.json", href: "#live-screens" },
+    { is: "far", name: "Settings", text: "To choose something at a service", needs: "main.ts + account", href: "#settings" },
+    { is: "log", name: "A command", text: "For agents, signed in to a service", needs: "account", href: "#commands" },
+  ]}
+/>
+
+## A whole extension<a id="files" /><a id="the-folder" />
+
+This one shows which files a thread added a lot to. A button asks its agent to split them up.
+
+<LongFiles />
 
 ```
 long-files/
@@ -21,12 +45,8 @@ long-files/
     └── main.ts
 ```
 
-It's a plugin in the open [Agent Plugins](https://agent-plugins.org/specification) format, with meh's part in `tools.meh`.
-The code is one TypeScript file that can only import `"meh"`. There's nothing to build. It can also bring
-[a server with tools for agents](#tools-for-agents), and [commands](#commands). To keep one, all its files together can be 64 KB
-at most.
-
-## plugin.json
+`plugin.json` is in the open [Agent Plugins](https://agent-plugins.org/specification) format. meh's part is under `tools.meh`. Here
+it asks for two [scopes](#scopes): to see what changed, and to send a message.
 
 ```json
 {
@@ -43,26 +63,7 @@ at most.
 }
 ```
 
-| Field | |
-| --- | --- |
-| `name` | Lowercase letters, digits and hyphens, 40 at most. Keeping one with the same name replaces it |
-| `description` | One line |
-| `api` | `1`, or `2` with a `name`, an `icon`, `settings`, an `account` or a server at an address, or `3` with `commands`, or an account's `who` or `Basic`. A meh that's older than the number says so, and doesn't load it |
-| `name`, `icon` | What it's called in Settings. Its `panel`, `page` and `screens` get the same unless they say another |
-| `account` | A service that you [sign in to](#account) |
-| `commands` | [Commands](#commands) that agents can run, signed in with its `account` |
-| `settings` | `true`, for [a view on its page in Settings](#settings). Needs an `account` |
-| `sends_threads` | `true`, if that view chooses [where your threads are sent](#sending-threads) |
-| `panel.name` | What its tab says |
-| `panel.icon` | A name from [Lucide](https://lucide.dev/icons/) |
-| `page` | A `name` and `icon`, for [a page about a project](#pages) |
-| `screens` | A `name` and `icon`, for one whose program [opens panels](#live-screens) |
-| `scopes` | Its [scopes](#scopes). Leave it out if it needs none |
-| `needs` | `"mac"`, if it only works there. Its program then never starts on another system |
-| `checks` | `true`, if its program depends on something that [a device can lack](#checking-a-device) |
-| `opens` | `"file"` or `"change"`, if it should open when one is clicked elsewhere in the app. `at` is then `{ file: "src/a.ts" }` or `{ change: "src/a.ts" }`. A file also has the `line` of the link that was clicked, if there is one: `{ file: "src/a.ts", line: 41 }`. Files and Changes come first while they're on |
-
-## main.ts
+### main.ts
 
 ```ts
 import { extension, ui } from "meh";
@@ -74,7 +75,7 @@ const LONG = 200;
 export default extension<At>({
   async glance(thread) {
     const long = (await thread.changes()).filter((it) => it.added > LONG);
-    return long.length ? { badge: long.length, more: `Over ${LONG} lines added` } : undefined;
+    return long.length ? { more: `${long.length} over ${LONG} lines` } : undefined;
   },
 
   async panel(thread, at) {
@@ -94,106 +95,221 @@ export default extension<At>({
 });
 ```
 
-| You write | It's called | It returns |
-| --- | --- | --- |
-| `panel(thread, at)` | To draw the panel. `at` is the `open` of the row that was clicked, and nothing at first | [What to draw](#drawing) |
-| `glance(thread)` | For its line on the overview. One that says nothing is a button there. Optional | `says`, `more`, `counts`, `badge` and `failed`, each optional, or nothing |
-| `actions` | When a button with that name is clicked, with the button's `about`. The panel is drawn again after it | Nothing |
-| `page(project, at)` | To draw [a page](#pages). `at` is the same as for a panel | What to draw |
-| `settings(its, at)`, `settings_actions` | To draw [its settings](#settings), and for clicks there | What to draw, and nothing |
+It can only import `"meh"`. All types are in [`meh.d.ts`](https://github.com/dcramer/meh/blob/main/crates/meh-extensions/meh.d.ts), and if
+this page says something else, the types are right. There are more [examples](https://github.com/dcramer/meh/tree/main/crates/meh-extensions/examples).
 
-- **It's drawn again when something it read is different,** or what it knows about the thread. There's nothing to subscribe
-  to.
-- **It may be started anew at any time,** so a variable can be gone by the next call. Use `thread.keep` for what should
-  last.
+## Trying it out
 
-## Drawing<a id="what-it-draws" />
+An agent starts with `extension_try` and the name of a folder. That's also what the extension is called.
 
-With meh's own parts, so it looks like the rest and works by keyboard:
+<Route
+  stops={[
+    { name: "It's made", text: "One that works, with all types beside it" },
+    { name: "The agent changes it", text: "The panel is drawn again with each save" },
+    { name: "It tries again", text: "And hears what was drawn, or the error and its line" },
+    { name: "You keep it", text: "Now it's in every thread", is: "you" },
+  ]}
+  turns={[{ from: 2, to: 1, name: "Not right yet" }]}
+  caption="It's drawn in the desktop app, so somebody has to have the thread open there. If you have an extension with that name already, the agent gets a copy, and keeping it replaces yours."
+/>
+
+### With a program<a id="while-youre-trying-it" />
+
+A panel runs right away. A program runs as you, so it waits until you press **Let it** and agree to the exact command. Then only
+this thread's agent has its tools, from your next message on. `extension_try` tells the agent whether you agreed.
 
 | | |
 | --- | --- |
-| `ui.column(…)` | One under the other. It leaves out `false`, `null` and `undefined` |
-| `ui.heading(text)`, `ui.text(text)`, `ui.quiet(text)` | Words |
-| `ui.markdown(text)` | Markdown, without what you couldn't see. Pictures become links |
-| `ui.facts({ Branch: "main" })` | Names and values |
-| `ui.rows(rows, { find })` | A list. `find` puts a search box above it, with that as its hint |
-| `ui.graph(boxes)` | [Boxes](#graphs) with lines between them |
-| `ui.diff(path, text)`, `ui.code(path, text, { line })` | A diff or a file, in colour. With `line`, the file opens at that line and marks it. An older meh opens it at the start |
-| `ui.meter(label, percent)` | A bar, from 0 to 100 |
-| `ui.pick(label, choices, { chosen, does, none })` | A menu with a search. Each choice has a `label` and a `value`. `does` is the action that gets the choice. Without it, the view is drawn again with the `value` as `at`. `none` is the first choice, for nothing |
-| `ui.buttons(…)` | `ui.button(label, action, { about, primary, confirm })` or `ui.link(label, url)`. `confirm` is a question to ask first |
-| `ui.nothing(title, text)` | For when there's nothing to show. Say why |
-| `ui.under(at, view)` | The same view, where **Back** goes to `at`. Without it, **Back** goes to the start. Not in settings |
+| You change `mcp.json`, or a file it names | The program stops, and you're asked again |
+| You change `main.ts` or `plugin.json` | It carries on |
+| You press **Stop**, or archive the thread | It stops. Trying it again asks again |
+| You press **Keep it** | Every thread has the tools, from the kept one |
 
-A row has a `title`, and can have an `icon`, `mono`, `detail`, `counts`, `body`, `indent`, `open` and `buttons`. The icons are
-`folder`, `file`, `passed`, `failed`, `running`, `skipped` and `person`.
+Its settings, its commands and a server at an address only work once you keep it.
 
-### Graphs<a id="boxes" />
+## Panels
 
-Each box in `ui.graph` is a thread, or something of your own:
-
-```tsx
-{ thread: it.id, below: it.parent }
-{ id: "docs", title: "Docs", detail: "3 pages", open: { page: "docs" }, below: "site" }
+```json
+"panel": { "name": "Long files", "icon": "ruler" }
 ```
 
-- **A thread** is drawn by meh: its title, mark and pull request, its steps and helpers, and what it asks. It stays current
-  by itself. Its steps, its plan and its question come with it, and people can answer there and look at how it was earlier. A `detail` replaces what it asks or does.
-- **`below`** is the ID of the box it comes from. If that isn't there, the box starts a tree of its own.
-- **meh decides where boxes go,** from left to right.
+<Route
+  stops={[
+    { name: "It's opened", text: "meh calls your panel function" },
+    { name: "You see it", text: "It reads what it needs, and returns a view" },
+    { name: "You click", text: "A button runs its action. A row says what to show next", is: "you" },
+    { name: "It's drawn again" },
+  ]}
+  turns={[{ from: 1, to: 3, name: "What it read is different", text: "Nothing to subscribe to" }]}
+/>
 
-There's no HTML, and no colours of your own.
+| You write | |
+| --- | --- |
+| `panel` | Gets the thread and `at`, and returns [what to draw](#drawing). `at` is the `open` of the row that was clicked, and nothing at first |
+| `glance` | Gets the thread, and returns [its line on the overview](#overview-line). Optional |
+| `actions` | A function for each button, by its action's name. It gets the thread, and the button's `about` |
 
-## The thread
+`main.ts` can be started anew at any time, so a variable can be gone by the next call. What should last goes in `thread.keep`.
 
-What a panel knows about the thread beside it. It needs no scope for these, and can use them however it likes:
+### Overview line
+
+<Part is="glance">
+`{ more, failed, says, counts }`
+
+What `glance` returns, in the order you see it. All are optional. `counts` are lines added and removed. If it returns nothing, it's a button on the overview.
+</Part>
+
+An extension that `opens` a change can also return a `badge`: how many files changed. The app shows it while the panel is closed.
+
+### Drawing<a id="what-it-draws" />
+
+You put meh's own parts together, so it looks like the rest and works by keyboard. There's no HTML, and no colours of your own.
+
+<Part is="words">
+`ui.heading(text)` `ui.text(text)` `ui.quiet(text)`
+
+Words. Put parts under each other with `ui.column(…)`. It leaves out `false`, `null` and `undefined`.
+</Part>
+
+<Part is="markdown">
+`ui.markdown(text)`
+
+Leaves out what you couldn't see. Pictures become links.
+</Part>
+
+<Part is="facts">
+`ui.facts({ Branch: "main" })`
+
+Names and values.
+</Part>
+
+<Part is="rows">
+`ui.rows(rows, { find })`
+
+A list of [rows](#rows). `find` puts a search box above it, with that as its hint.
+</Part>
+
+<Part is="meter">
+`ui.meter(label, percent)`
+
+A bar, from 0 to 100.
+</Part>
+
+<Part is="pick">
+`ui.pick(label, choices, { chosen, does, none })`
+
+A menu with a search. Each choice has a `label` and a `value`. `does` is the action that gets the choice. Without it, the view is drawn again with the `value` as `at`. `none` is the first choice, for nothing.
+</Part>
+
+<Part is="buttons">
+`ui.buttons(…)`
+
+Holds `ui.button(label, action, { about, primary, confirm })` and `ui.link(label, url)`. `confirm` is a question to ask first.
+</Part>
+
+<Part is="code">
+`ui.code(path, text, { line })`
+
+A file, in colour. It opens at `line` and marks it. An older meh opens it at the start.
+</Part>
+
+<Part is="diff">
+`ui.diff(path, text)`
+
+A diff, such as `thread.diff` returns.
+</Part>
+
+<Part is="nothing">
+`ui.nothing(title, text)`
+
+For when there's nothing to show. Say why.
+</Part>
+
+<Part is="under">
+`ui.under(at, view)`
+
+The same view, where **Back** goes to `at`. Without it, **Back** goes to the start. Not in settings.
+</Part>
+
+<Part is="graph">
+`ui.graph(boxes)`
+
+[Boxes](#graphs) with lines between them.
+</Part>
+
+### Rows
+
+| A row has | |
+| --- | --- |
+| `title` | The only one it needs. With `mono`, it's in the font for code |
+| `icon` | `folder`, `file`, `passed`, `failed`, `running`, `skipped` or `person` |
+| `detail`, `counts` | At the end of the line: a few words, and lines added and removed |
+| `body`, `buttons` | Below the line |
+| `indent` | How many steps it's moved in |
+| `open` | Makes it something to click. The view is drawn again with this as `at` |
+
+### The thread
+
+What `panel`, `glance` and an action can do with the `thread` they get. All that's called returns a promise.
+
+<May when="always" title="Always">
 
 | | |
 | --- | --- |
 | `thread.id`, `thread.title` | |
 | `thread.project` | The project's name |
 | `thread.is_chat` | Whether it's a [chat](/docs/new-thread/#without-a-project), which has no project |
-| `thread.branch()` | A promise of the branch that's checked out, or of `null` |
+| `thread.branch()` | The branch that's checked out, or `null` |
 | `thread.pull_request` | `number`, `url` and `state`, if it has one |
 | `thread.github` | `repository`, such as `acme/api`, if the project is on GitHub |
 | `thread.kept` | What this extension kept about the thread |
 | `thread.chosen` | What was chosen in this extension for the whole project |
 
-What it can call. Each returns a promise. When one that reads fails, its error says why:
+</May>
 
-| Call | Needs | It does |
+<May when="agreed" title="With a scope that you agreed to">
+
+| | | |
 | --- | --- | --- |
-| `thread.subthreads()` | `threads`, and a panel | [Lists](#pages) the threads it started, and those they started. Archived ones only if it's archived itself |
-| `thread.changes()` | `changes` | Lists the changed files, each with `path`, `added` and `removed` |
+| `thread.changes()` | `changes` | The changed files, each with `path`, `added` and `removed` |
 | `thread.diff(path)` | `changes` | One file's diff |
 | `thread.list(path)` | `read` | What's in a folder, each with `name` and `folder`. `null` for a file |
 | `thread.read(path)` | `read` | `{ text }`, or `{ too_big: true }` over 512 KB, or `{ not_text: true }`. Fails if it isn't there |
-| `thread.send(text)` | `say`, and a click | Sends a message to this thread |
-| `thread.start({ title, text, keep })` | `say`, and a click | Starts a thread in the same project. `keep` is what the new one has in `kept` |
-| `thread.keep(what)` | A click | Keeps JSON of up to 1 KB about this thread, on all your devices. `undefined` removes it |
-| `thread.choose(what)` | A click | The same for the project, such as which label to show |
+| `thread.subthreads()` | `threads` | [The threads](#pages) it started, and those they started. Archived ones only if it's archived itself. Not in `glance` |
 
-Removing the extension removes what it kept and chose, everywhere. Replacing it or turning it off doesn't.
+</May>
 
-Paths start at the thread's worktree. Anything outside it is refused, also through a link, and so is `.git`.
+<May when="clicked" title="Only in an action, after a click">
 
-**"A click" means it only works in `actions`.** An extension never sends or starts anything by itself. These four happen
-after the action, once the panel is drawn again. If either fails, none of them happens.
+| | |
+| --- | --- |
+| `thread.send(text)` | Sends a message to this thread. Needs the scope `say` |
+| `thread.start({ title, text, keep })` | Starts a thread in the same project. Needs `say` too. `keep` is what the new one has in `kept` |
+| `thread.keep(what)` | Keeps JSON of up to 1 KB about this thread, on all your devices. `undefined` removes it |
+| `thread.choose(what)` | The same for the project, such as which label to show |
+
+</May>
+
+- **Paths start at the thread's worktree.** Anything outside it is refused, also through a link, and so is `.git`.
+- **What an action does happens after it,** once the panel is drawn again. If the action or the drawing fails, nothing was sent, started or kept.
+- **What it kept and chose goes when it's removed,** everywhere. Replacing it or turning it off keeps that.
 
 ### Sending text safely<a id="what-an-agent-is-sent" />
 
-An agent does what it reads, and a file can hold what a stranger wrote. So show a text before it's sent, and send what
-was shown:
+An agent does what it reads, and a file can hold what a stranger wrote. So show a text before it's sent, and send what was shown:
 
-- Draw it with `ui.markdown`, which leaves out hidden comments and characters. `visible(text)` does the same, for text you
-  show another way.
-- Put that text in the button's `about`, and send that. Getting it again after the click could send something else.
+1. Draw it with `ui.markdown`, which leaves out hidden comments and characters. `visible(text)` does the same, for text you show
+   another way.
+2. Put that same text in the button's `about`, and send that. Getting it again after the click could send something else.
 
 ## Pages<a id="a-page" />
 
-A `panel` is beside a thread. A `page` is about a project, and you open it from **Jump to anything**, by its name. An
-extension can have either or both. A page has no thread, so it's drawn by a function of its own:
+A page is about a project, not a thread. You open it from **Jump to anything**, by its name.
+
+```json
+"page": { "name": "Map", "icon": "network" },
+"scopes": { "threads": true }
+```
 
 ```tsx
 export default extension({
@@ -204,47 +320,34 @@ export default extension({
 });
 ```
 
-| | Needs | |
-| --- | --- | --- |
-| `project.id`, `project.name` | | |
-| `project.threads()` | `threads` | A promise of its open threads, each with `id`, `title`, `state`, and `parent` if another thread started it |
-
-`state` is what its mark says: `needs_you`, `failed`, `unread`, `working`, `later` or `quiet`. When a thread starts, ends or
-gets another state, the page is drawn again.
-
-A page can't send, start or keep anything, so its buttons can only be links. If you try an extension that has both, you see
-its panel, and the agent sees what both drew.
-
-## Scopes
-
-An extension gets nothing until it asks for it in `scopes` and you agree, all of it or none. You see a list of permissions, one
-to a row. The list is meh's and so are its words, so an author can't add to it or make it sound milder.
-
-| In `scopes` | You read | |
-| --- | --- | --- |
-| `"changes": true` | See what a thread changed | |
-| `"read": ["coverage/", "lcov.info"]` | Read some files in a thread's worktree. Below it: `coverage/, lcov.info` | Those files, and all in those folders |
-| `"read": true` | Read any file in a thread's worktree | Also ones with passwords, so name places if you can |
-| `"threads": true` | See the threads in a project | Their titles, what state they're in and which started which. Not what's said in them |
-| `"say": true` | Send messages and start threads | |
-
-There's no scope for sending without a click, using the network, reading a conversation, starting a program or seeing a sign-in.
-Only [its settings](#settings) can read from a service, and they see no thread. A meh that doesn't know a scope doesn't load
-the extension, and says which one it is.
-
-What isn't in `scopes` gets a row by itself:
-
-| It has | You read |
+| | |
 | --- | --- |
-| [A program](#tools-for-agents) | Run a program on your devices |
-| [An account](#account) | Sign in to acme.dev |
-| [A command](#commands) | Give your agents the acme command |
-| `sends_threads` | Choose where at acme.dev your threads are sent |
+| `page` | Gets the project and `at`, and returns [what to draw](#drawing). `at` is the same as for a panel |
+| `project.id`, `project.name` | |
+| `project.threads()` | A promise of its open threads, each with `id`, `title`, `state`, and `parent` if another thread started it. Needs the scope `threads` |
+| `state` | What a thread's mark says: `needs_you`, `failed`, `unread`, `working`, `later` or `quiet` |
+
+When a thread starts, ends or gets another state, the page is drawn again. A page can't send, start or keep anything, so its buttons can
+only be links. If you try an extension that has both, you see its panel, and the agent hears what both drew.
+
+### Graphs<a id="boxes" />
+
+Each box in `ui.graph` is a thread, or something of your own:
+
+```tsx
+{ thread: it.id, below: it.parent }
+{ id: "docs", title: "Docs", detail: "3 pages", open: { page: "docs" }, below: "site" }
+```
+
+- **A thread** is drawn by meh: its title, mark and pull request, its steps, plan and helpers, and what it asks. It stays current by itself.
+  People can answer there and look at how it was earlier. A `detail` replaces what it asks or does.
+- **`below`** is the ID of the box it comes from. If that isn't there, the box starts a tree of its own.
+- **meh decides where boxes go,** from left to right.
 
 ## Tools for agents
 
-An extension can bring an MCP server, in an `mcp.json` next to `plugin.json`. Agents have its tools while the extension is
-on, and lose them when it's turned off or removed. It never shows up under [Connectors](/docs/mcp/).
+An `mcp.json` beside `plugin.json` brings one MCP server. Agents have its tools while the extension is on. It never shows up under
+[Connectors](/docs/mcp/).
 
 ```json
 {
@@ -259,19 +362,27 @@ on, and lose them when it's turned off or removed. It never shows up under [Conn
 }
 ```
 
+<Route
+  stops={[
+    { name: "Its tools are listed", text: "meh starts it once to ask, and remembers them until its files change" },
+    { name: "An agent starts", text: "And has the tools. One that's running gets them at its next start" },
+    { name: "It uses one", text: "Now the program starts, once for this thread" },
+    { name: "The thread is archived", text: "So the program stops" },
+  ]}
+  turns={[{ from: 2, name: "It ends by itself", text: "It starts again with the next tool" }]}
+  caption="It also stops when the extension is turned off, replaced or removed. It runs on the thread's device, in its worktree."
+/>
+
 | | |
 | --- | --- |
-| **How many** | One server. Its name is what agents see before each tool |
-| `type` | `"stdio"`, for a command. `"http"`, for [an address](#a-server-at-an-address) |
-| `command`, `args` | 200 characters at most, together. `npx`, `bunx`, `pnpx` and `uvx` need an exact version |
-| **Its own files** | Name each in the command, as `${PLUGIN_ROOT}/server.mjs`. Only those come along, and they count for the 64 KB |
-| **Where it runs** | On the thread's device, in the thread's worktree, once for each thread. It starts when an agent first uses one of its tools |
-| **What its tools are** | meh starts it once to ask, stops it, and remembers them until the extension's files change |
-| **When it stops** | When it ends by itself, and then it starts again with the next tool. Also when the thread is archived, or the extension is turned off, replaced or removed |
-| **When agents get them** | When they start. One that's running has them once it's started again |
+| **The server's name** | What agents see before each tool |
+| `type` | `"stdio"` for a program, `"http"` for [an address](#a-server-at-an-address) |
+| `command`, `args` | 200 characters at most, together. `npx`, `bunx`, `pnpx` and `uvx` need an exact version. `node`, `npm` and `npx` are always there, because meh brings its own |
+| **Its own files** | Name each in the command, as `${PLUGIN_ROOT}/server.mjs`. Only those come along |
 
-**A server isn't held back like `main.ts` is.** It runs as the person who installs it, and can do anything they can. They
-see that and the exact command before they agree.
+:::caution[A program isn't held back]
+`main.ts` is, but a program runs as the person who installs it, and can do anything they can. They see that and the exact command before they agree.
+:::
 
 It gets these as environment variables:
 
@@ -284,67 +395,96 @@ It gets these as environment variables:
 | `MEH_FOR` | `run`, or `check` when meh only asks [if it works there](#checking-a-device) |
 | `MEH_CLEAN_UP` | Set when meh only wants it to [clean up](#cleaning-up) |
 
-`node`, `npm` and `npx` are always there. meh brings its own.
-
 ### A server at an address
 
 ```json
 "acme": { "type": "http", "url": "https://mcp.acme.dev/mcp" }
 ```
 
-The gateway calls it, as it does a [connector](/docs/mcp/), so it needs nothing on a device. The address is `https`, with a
-public name, no port and no `?`. A key can't be in it. If it needs one, give the extension an account.
-
-Agents have its tools once you keep the extension, and not while you try it.
+The gateway calls it, as it does a [connector](/docs/mcp/), so it needs nothing on a device. The address is `https`, with a public name, no
+port and no `?`. A key can't be in it. If it needs one, give the extension an [account](#account).
 
 ### Checking a device<a id="what-a-device-lacks" />
 
-For a server that depends on something, such as Xcode. With `"checks": true` in `plugin.json`, meh starts it on each device
-with `MEH_FOR` set to `check`. There's no thread then, so no `MEH_SCREEN`. It has a minute to print one of these as its last
-line, and to exit without an error:
+For a program that depends on something, such as Xcode. With `"checks": true` in `plugin.json`, meh starts it on each device with `MEH_FOR`
+set to `check`. There's no thread then, so no `MEH_SCREEN`. It has a minute to print one of these as its last line, and to exit
+without an error:
 
 ```json
 {"ready": true}
 {"missing": "an iOS runtime", "setup": "`xcodebuild -downloadPlatform iOS` gets it."}
 ```
 
-A device where it's ready gets a tag, such as `ios-simulator:ready`, and agents can start a subthread on any that has it.
-Where something is missing, agents don't get its tools, and Settings says "MacBook Air needs an iOS runtime". So `missing`
-has to fit after "needs". `setup` is for an agent that helps with it.
+| | |
+| --- | --- |
+| `ready` | The device gets a tag, such as `ios-simulator:ready`. Agents can start a subthread on any that has it |
+| `missing` | Agents there don't get the tools, and Settings says "MacBook Air needs an iOS runtime". So it has to fit after "needs". 80 characters at most |
+| `setup` | For an agent that helps with it. 2,000 characters at most |
 
-If a server notices later that this changed, it sends the same line to `MEH_SCREEN`.
+If a program notices later that this changed, it sends the same line to `MEH_SCREEN`.
 
 ### Cleaning up
 
-meh deletes `PLUGIN_DATA`, and ends every program the server started. For anything else it leaves on the device, put a
-file called `clean-up` in `PLUGIN_DATA`, and list the full path of each folder it made there, one per line. meh counts them
-as temporary work, and shows how much of a disk your extension uses. Before that folder goes, or once a finished thread's
-[worktree](/docs/worktrees/#deleting-it-without-losing-work) went, meh starts the server once more with `MEH_CLEAN_UP` set. It
-has a minute to delete what it listed, and then has to exit. If something is still there, meh tries again later. Once all of it
-is gone, meh deletes `clean-up`, so ask again if the thread goes on.
+meh deletes `PLUGIN_DATA`, and ends every program that yours started. For anything else it leaves on the device, put a file called `clean-up`
+in `PLUGIN_DATA`, with the full path of each folder it made, one per line. meh counts them as temporary work, and shows how much of a
+disk your extension uses. They go when the thread is done and its
+[worktree](/docs/worktrees/#deleting-it-without-losing-work) went.
 
-### Live screens<a id="a-live-screen" />
+<Route
+  stops={[
+    { name: "The thread is done", text: "Its worktree went, or its folder is about to" },
+    { name: "Your program starts", text: "Once more, with MEH_CLEAN_UP set" },
+    { name: "It deletes them", text: "It has a minute, and then has to exit" },
+    { name: "All is gone", text: "meh deletes clean-up. If the thread goes on, write it again" },
+  ]}
+  turns={[{ from: 2, to: 1, name: "Something is still there", text: "meh tries again later", is: "waits" }]}
+/>
 
-For a server that uses something you'd want to see, such as a browser. Each thing it has open gets a panel of its own,
-with its title and icon, where you can watch, click and type too. In `plugin.json`:
+## Live screens<a id="a-live-screen" />
+
+For a program that uses something you'd want to see, such as a browser. Each thing it has open gets a panel of its own, where you can
+watch, click and type too. An extension with `screens` needs no `panel` and no `main.ts`, but it can have both.
 
 ```json
 "screens": { "name": "Browser", "icon": "app-window" }
 ```
 
-With `screens` an extension needs no `panel` and no `main.ts`. It has no panel of its own then, only those of what's
-open. It can have both.
+The program connects to the Unix socket at `MEH_SCREEN`. Both sides send JSON, one message on each line.
 
-The server connects to the Unix socket at `MEH_SCREEN`. Both sides send JSON, one message on each line.
+<Seq
+  actors={["Your program", "meh", "You"]}
+  steps={[
+    { from: "Your program", to: "meh", say: "<code>open</code>: a page called To-dos" },
+    { from: "meh", to: "You", say: "A new panel, which doesn't come to the front" },
+    { from: "You", to: "meh", say: "You look at it" },
+    { from: "meh", to: "Your program", say: "<code>watch</code>" },
+    { from: "Your program", to: "meh", say: "<code>picture</code>" },
+    { from: "meh", to: "Your program", say: "<code>next</code>, so send one once it looks different" },
+    { from: "You", to: "meh", say: "You click" },
+    { from: "meh", to: "Your program", say: "<code>mouse</code>" },
+    { from: "You", to: "meh", say: "You look away" },
+    { from: "meh", to: "Your program", say: "<code>unwatch</code>, so send no more" },
+  ]}
+  caption="Closing the panel only puts it away. It's still open, and still on the overview."
+/>
 
-| It sends | |
+What your program sends:
+
+```json
+{"open": [{"id": "a", "title": "To-dos", "icon": "globe", "about": "localhost:3000"}]}
+{"screen": "a", "picture": "…", "width": 1280, "height": 800}
+{"screen": "a", "video": "…", "whole": true, "width": 1280, "height": 800}
+{"screen": "a", "copied": "…"}
+```
+
+| | |
 | --- | --- |
-| `{"open": [{"id": "a", "title": "To-dos", "icon": "globe", "about": "localhost:3000"}]}` | All it has open, each time something opens, closes or has a new title. `id` is yours, and stays the same for as long as it's open. Without an `icon`, or with one meh doesn't have, it gets the one from `plugin.json`. `about` is a few words for the overview. 32 at most |
-| `{"screen": "a", "picture": "…", "width": 1280, "height": 800}` | A JPEG as base64, of the one with that `id`. The size is the one that clicks are counted in, so the picture itself can be sharper. 8 MB at most |
-| `{"screen": "a", "video": "…", "whole": true, "width": 1280, "height": 800}` | For one with `video`: a frame of H.264 as base64, with start codes and no B-frames. It's `whole` if it can be drawn without those before it, and then it has the stream's parameter sets too |
-| `{"screen": "a", "copied": "…"}` | The answer to `copy`, and `""` if nothing was selected. Without one within 2 seconds, nothing is copied |
+| `open` | All it has open, each time something opens, closes or has a new title. `id` is yours, and stays the same for as long as it's open. Without an `icon`, or with one meh doesn't have, it gets the one from `plugin.json`. `about` is a few words for the overview. 32 at most |
+| `picture` | A JPEG as base64, of the one with that `id`. The size is the one that clicks are counted in, so the picture itself can be sharper. 8 MB at most |
+| `video` | For one with `video`: a frame of H.264 as base64, with start codes and no B-frames. It's `whole` if it can be drawn without those before it, and then it has the stream's parameter sets too |
+| `copied` | The answer to `copy`, and `""` if nothing was selected. Without one within 2 seconds, nothing is copied |
 
-Each in `open` can have more:
+Each in `open` can also have:
 
 | | |
 | --- | --- |
@@ -353,27 +493,31 @@ Each in `open` can have more:
 | `video` | `true` if it can send video, which is smoother and needs less data. Send pictures too: an app that can't show video asks for those |
 | `buttons` | 8 at most, each with an `id`, a `name` and an `icon`. With `choices`, a list of `id` and `name`, it opens a menu |
 
-What it gets has `screen` too, with the `id` of the one it's about:
+What your program gets, where `screen` is the `id` of the one it's about, and `do` is what happened:
 
-| It gets | |
+```json
+{"screen": "a", "do": "mouse", "is": "down", "x": 320, "y": 148, "button": "left", "clicks": 1, "held": {}}
+```
+
+| `do` | |
 | --- | --- |
-| `{"do": "press"}` | The `button`, and the `choice` if it has those |
-| `{"do": "go"}` | `to`, an address somebody typed. A port alone arrives as `http://localhost:3000/` |
-| `{"do": "watch"}`, `{"do": "unwatch"}` | Somebody looks at it, or nobody does anymore. Send pictures only in between. With `"video": true` it's about video. Both can be watched at once |
-| `{"do": "whole"}` | Somebody began to watch the video, or missed some of it. Send a `whole` frame now, even if nothing changed |
-| `{"do": "next"}` | The last picture arrived, so send the next once something is different. That keeps a slow connection from falling behind |
-| `{"do": "mouse"}` | `is`, which is `down`, `up` or `moved`, with `x`, `y`, `button`, `clicks` and `held` |
-| `{"do": "wheel"}` | `x`, `y`, `dx`, `dy` and `held` |
-| `{"do": "key"}` | `key`, named as in [a browser](https://developer.mozilla.org/en-US/docs/Web/API/UI_Events/Keyboard_event_key_values), the `text` it types if any, and `held` |
-| `{"do": "text"}` | `text` that was pasted |
-| `{"do": "copy"}` | Somebody pressed Ctrl+C or ⌘C, or X with `cut`. Send what's selected. meh puts it on the clipboard of whoever asked, and drops any it didn't ask for |
-
-A new panel never comes to the front by itself. Closing it only puts it away: it's still open, and still on the overview.
+| `press` | The `button`, and the `choice` if it has those |
+| `go` | `to`, an address somebody typed. A port alone arrives as `http://localhost:3000/` |
+| `watch`, `unwatch` | Somebody looks at it, or nobody does anymore. Send pictures only in between. With `"video": true` it's about video. Both can be watched at once |
+| `whole` | Somebody began to watch the video, or missed some of it. Send a `whole` frame now, even if nothing changed |
+| `next` | The last picture arrived, so send the next once something is different. That keeps a slow connection from falling behind |
+| `mouse` | `is`, which is `down`, `up` or `moved`, with `x`, `y`, `button`, `clicks` and `held` |
+| `wheel` | `x`, `y`, `dx`, `dy` and `held` |
+| `key` | `key`, named as in [a browser](https://developer.mozilla.org/en-US/docs/Web/API/UI_Events/Keyboard_event_key_values), the `text` it types if any, and `held` |
+| `text` | `text` that was pasted |
+| `copy` | Somebody pressed Ctrl+C or ⌘C, or X with `cut`. Send what's selected. meh puts it on the clipboard of whoever asked, and drops any it didn't ask for |
 
 `held` has `alt`, `ctrl`, `meta` and `shift`. [The browser](https://github.com/dcramer/meh/tree/main/crates/meh-extensions/extensions/browser)
 is a whole example.
 
 ## Account<a id="an-account" />
+
+For a service that you sign in to. It needs a use: [a server at an address](#a-server-at-an-address), [settings](#settings) or [a command](#commands).
 
 ```json
 "account": {
@@ -385,8 +529,8 @@ is a whole example.
 }
 ```
 
-You sign in once, in your browser, on the extension's page in **Settings > Extensions**. The gateway keeps the sign-in and
-renews it. No device, agent or code of the extension gets it.
+You sign in once, in your browser, on the extension's page in **Settings > Extensions**. The gateway keeps the sign-in and renews it. No device,
+agent or code of the extension gets it.
 
 | | |
 | --- | --- |
@@ -396,71 +540,12 @@ renews it. No device, agent or code of the extension gets it.
 | `who` | Where the service says who signed in, as a [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) into the answer: `{ "url": "https://api.acme.dev/me", "at": "/login" }`. On one of the `hosts`. A name, a login or an email: one line of 100 characters at most, or meh doesn't show it. Without it, meh only shows since when |
 | `hosts` | Who gets the sign-in, and the word before it: `Bearer`, unless the service says another. `Basic acme` sends it as the password of `acme`. Whole names, 16 at most. A server on any other host is called without it |
 
-You see where you sign in and which other hosts get it before you add the extension. If an update changes any of this, you
-sign in again.
-
-An account needs a use: a server at an address, a command, or settings.
-
-## Commands<a id="a-command" />
-
-A program that agents run in their shell, such as a service's own command line tool. It's signed in, and never has the sign-in.
-
-```json
-"commands": {
-  "acme": {
-    "version": "2.4.1",
-    "get": {
-      "linux-x64": { "url": "https://acme.dev/dl/2.4.1/acme-linux-x64", "sha256": "9f86…" },
-      "darwin-arm64": { "url": "https://acme.dev/dl/2.4.1/acme-darwin-arm64", "sha256": "60af…" }
-    },
-    "env": {
-      "http_proxy": "${DOOR}",
-      "https_proxy": "${DOOR}",
-      "ACME_URL": "http://acme.dev",
-      "ACME_TOKEN": "${KEY}",
-      "ACME_HOME": "${FILES}"
-    }
-  }
-}
-```
-
-| | |
-| --- | --- |
-| **Its name** | What agents type. Lowercase letters, digits and hyphens |
-| `version` | An exact one. A new version waits for a yes, unless the extension comes from meh |
-| `get` | One file that runs as it is, for each of `linux-x64`, `linux-arm64`, `darwin-x64` and `darwin-arm64` it has. `https`, with the SHA-256 of the file. Agents on other systems don't have the command |
-| `env` | What it's started with. meh fills in `${DOOR}`, `${KEY}` and `${FILES}`. The device's own proxy settings are taken out first |
-| `${DOOR}` | A proxy on the device, for this run only |
-| `${KEY}` | For a tool that won't start without a token. It's made up for this run, and worth nothing to the service |
-| `${FILES}` | An empty folder for this run, apart from what the device's own tool keeps. It's deleted afterwards, so the tool remembers nothing |
-
-<Seq
-  actors={["acme", "Its device", "Gateway", "acme.dev"]}
-  steps={[
-    { from: "acme", to: "Its device", say: "<code>http://acme.dev</code>, through <code>${DOOR}</code>" },
-    { from: "Its device", to: "Gateway", say: "Without the made-up key" },
-    { at: "Gateway", do: "Still on, and signed in?" },
-    { from: "Gateway", to: "acme.dev", say: "Over https, with your sign-in" },
-    { from: "acme.dev", to: "acme", say: "The answer, as it comes" },
-  ]}
-  caption="The gateway asks itself that for each request. What goes to any other host leaves from the device, without your sign-in."
-/>
-
-- **The tool has to call the account's hosts with `http://`,** and use a proxy for that. The door can't add a sign-in to what's already
-  encrypted, so it refuses `https://` to them. From the gateway on it's always `https`.
-- **The MCP server's host is left out.** A command gets no sign-in there, only the server's own tools do.
-- **A device's own command wins.** If it has an `acme` in its `PATH`, agents there get that one, with its own sign-in.
-- **The first extension that brings a name keeps it.** The page of another one with the same command says whose it is.
-- **It's fetched when an agent first runs it,** and deleted once nobody used it for a month.
-- **Turned off, signed out or removed,** a command that's running is refused from then on. meh doesn't end it, or repeat anything.
-- **Agents have it once you keep the extension,** and not while you try it.
-
-**Next:** files in an archive, files of your own to start it with, and a socket for tools that take one instead of a proxy.
+You see where you sign in and which other hosts get it before you add the extension. If an update changes any of this, you sign in again.
 
 ## Settings<a id="its-settings" />
 
-A view on the extension's page in **Settings > Extensions**, for what somebody chooses once. It needs `"settings": true` and
-an [account](#account), and it's the only view that can read from a service.
+A view on the extension's page in **Settings > Extensions**, for what somebody chooses once. It's the only view that can read from a service.
+It needs an [account](#account), and `"settings": true`.
 
 ```ts
 import { extension, ui, type Choice } from "meh";
@@ -488,26 +573,25 @@ export default extension({
 });
 ```
 
-| In `settings` | |
+| In `settings(its, at)` | |
 | --- | --- |
 | `its.account.signed_in` | Whether somebody is signed in, and `false` once that expired. Who it is, and the buttons for it, are drawn by meh |
 | `its.get(url)` | A promise of the JSON at an address on one of the account's `hosts`. The gateway asks, and adds the sign-in |
 | `its.sends_to` | The `label` and `value` of where threads go, if this extension chose it |
 | `at` | What was picked in a `ui.pick` without `does`, and `undefined` at first. Its type is the second of `extension<At, SettingsAt>` |
 
-An action in `settings_actions` gets `its.account` and `its.sends_to` too, but can't `get`. From a `ui.pick`, it also gets the
-`Choice` with its `label` and `value`, or `undefined` for `none`.
+An action in `settings_actions` gets `its.account` and `its.sends_to` too, but can't `get`. From a `ui.pick`, it also gets the `Choice` with
+its `label` and `value`, or `undefined` for `none`.
 
 - **It runs apart from the panel and the page,** and knows no thread, project or note. Nothing it reads reaches them.
-- **`get` only reads.** If the answer is a list with a `Link` to its next page, on any of the account's `hosts`, the gateway adds
-  that page. Anything but a 2xx fails, with its `status`. If you don't catch it, the page keeps what it showed before, and says so with **Try again**.
+- **`get` only reads.** If the answer is a list with a `Link` to its next page, on any of the account's `hosts`, the gateway adds that page.
+- **Anything but a 2xx fails,** with its `status`. If you don't catch it, the page keeps what it showed before, and says so with **Try again**.
 - **It's drawn when its page opens,** after a click, and when the sign-in or `sends_to` changes.
-- **It isn't drawn while you try the extension,** since nobody has agreed to the account yet.
 
 ### Sending threads<a id="where-your-threads-are-sent" />
 
-With `"sends_threads": true`, an action in `settings_actions` can call `its.send_threads_to`. From then on the gateway sends
-each turn there once it's done, [all of it](/docs/logs/#your-threads-in-your-own-tools).
+With `"sends_threads": true`, an action in `settings_actions` can call `its.send_threads_to`. From then on the gateway sends each turn there once
+it's done, [all of it](/docs/logs/#your-threads-in-your-own-tools).
 
 <Seq
   actors={["Its view", "Gateway", "acme.dev"]}
@@ -528,33 +612,142 @@ each turn there once it's done, [all of it](/docs/logs/#your-threads-in-your-own
 | `label` | What Settings calls it |
 | `value` | Yours, up to 1 KB, to find it again. It comes back in `its.sends_to` |
 
-The address has to be a Sentry DSN, on one of the account's hosts or below it: `o1.ingest.acme.dev` is below `acme.dev`. It's
-never sent the sign-in. `undefined` ends it. This doesn't stop an extension that lies: it could point at a project of somebody
-else. Whoever adds it trusts it with that.
+- **The address has to be a Sentry DSN,** on one of the account's hosts or below it: `o1.ingest.acme.dev` is below `acme.dev`. It's never sent
+  the sign-in.
+- **That doesn't stop an extension that lies.** It could point at a project of somebody else. Whoever adds it trusts it with that.
+- **There's one place for threads in all,** so choosing another here or in **Settings > General** replaces it.
+- **`undefined` ends it.** So does signing out or removing the extension. Turning it off only pauses it.
+- **If the sign-in expires, sending goes on.** Signing in again as the same person keeps it.
 
-There's one place for threads in all, so choosing another here or in **Settings > General** replaces it. Signing out or
-removing the extension ends it. Turning it off only pauses it. If the sign-in expires, sending goes on, and signing in again as
-the same person keeps it.
+## Commands<a id="a-command" />
 
-## Trying it out<a id="while-youre-trying-it" />
+A program that agents run in their shell, such as a service's own command line tool. It's signed in with the extension's [account](#account), and never
+has the sign-in.
 
-Its panel runs right away, and its server doesn't. Above the panel it says "Let it run its program?". **Let it** shows the
-permissions and the exact command, and once you agree, that thread's agent has the tools from your next message on. Other
-threads don't.
+```json
+"commands": {
+  "acme": {
+    "version": "2.4.1",
+    "get": {
+      "linux-x64": { "url": "https://acme.dev/dl/2.4.1/acme-linux-x64", "sha256": "9f86…" },
+      "darwin-arm64": { "url": "https://acme.dev/dl/2.4.1/acme-darwin-arm64", "sha256": "60af…" }
+    },
+    "env": {
+      "http_proxy": "${DOOR}",
+      "https_proxy": "${DOOR}",
+      "ACME_URL": "http://acme.dev",
+      "ACME_TOKEN": "${KEY}",
+      "ACME_HOME": "${FILES}"
+    }
+  }
+}
+```
 
 | | |
 | --- | --- |
-| You change `mcp.json`, or a file it names | The server stops, and you're asked again |
-| You change `main.ts` or `plugin.json` | The server carries on |
-| **Stop**, or archiving the thread | The server stops. Trying it again asks again |
-| **Keep it** | Every thread has the tools, and the kept one takes over from the one you tried |
+| **Its name** | What agents type. Lowercase letters, digits and hyphens |
+| `version` | An exact one. A new version waits for a yes, unless the extension comes from meh |
+| `get` | One file that runs as it is, for each of `linux-x64`, `linux-arm64`, `darwin-x64` and `darwin-arm64` it has. `https`, with the SHA-256 of the file. Agents on other systems don't have the command |
+| `env` | What it's started with. The device's own proxy settings are taken out first. It can't set `MEH_*` or `no_proxy` |
 
-Only you can agree, in the desktop app. The agent hears from `extension_try` whether you did.
+meh fills in three things in `env`, for this run only:
+
+| | |
+| --- | --- |
+| `${DOOR}` | A proxy on the device |
+| `${KEY}` | For a tool that won't start without a token. It's made up, and worth nothing to the service |
+| `${FILES}` | An empty folder, apart from what the device's own tool keeps. It's deleted afterwards, so the tool remembers nothing |
+
+<Seq
+  actors={["acme", "Its device", "Gateway", "acme.dev"]}
+  steps={[
+    { from: "acme", to: "Its device", say: "<code>http://acme.dev</code>, through <code>${DOOR}</code>" },
+    { from: "Its device", to: "Gateway", say: "Without the made-up key" },
+    { at: "Gateway", do: "Still on, and signed in?" },
+    { from: "Gateway", to: "acme.dev", say: "Over https, with your sign-in" },
+    { from: "acme.dev", to: "acme", say: "The answer, as it comes" },
+  ]}
+  caption="The gateway asks itself that for each request. What goes to any other host leaves from the device, without your sign-in."
+/>
+
+- **The tool has to call the account's hosts with `http://`,** and use a proxy for that. The door can't add a sign-in to what's already
+  encrypted, so it refuses `https://` to them. From the gateway on it's always `https`.
+- **The MCP server's host is left out.** A command gets no sign-in there, only the server's own tools do.
+- **A device's own command wins.** If it has an `acme` in its `PATH`, agents there get that one, with its own sign-in.
+- **The first extension that brings a name keeps it.** The page of another one with the same command says whose it is.
+- **It's fetched when an agent first runs it,** and deleted once nobody used it for a month.
+- **Turned off, signed out or removed,** a command that's running is refused from then on. meh doesn't end it, or repeat anything.
+
+**Not built yet:** files in an archive, files of your own to start it with, and a socket for tools that take one instead of a proxy.
+
+## plugin.json
+
+These two are at the top:
+
+| | |
+| --- | --- |
+| `name` | Lowercase letters, digits and hyphens, 40 at most. Keeping one with the same name replaces it |
+| `description` | One line |
+
+The rest is under `extensions`, in `tools.meh`. It needs at least a `panel`, a `page`, `settings`, `screens` or a server.
+A field that isn't here is refused.
+
+<div class="stacks">
+
+| | | Needs |
+| --- | --- | --- |
+| `api` | `1`, or what the fields below need. A meh that's older than the number says so, and doesn't load it | |
+| `panel`, `page`, `screens` | A `name`, and an `icon` from [Lucide](https://lucide.dev/icons/), for its [panel](#panels), its [page](#pages) or [what it opens](#live-screens) | `screens`: a program |
+| `name`, `icon` | What it's called in Settings, and what those three are called unless they say another | `"api": 2` |
+| `scopes` | Its [scopes](#scopes). Leave it out if it needs none | |
+| `opens` | `"file"` or `"change"`, if its panel should open when one is clicked elsewhere in the app. `at` is then `{ file: "src/a.ts" }` or `{ change: "src/a.ts" }`. A link to a line also gives its `line`: `{ file: "src/a.ts", line: 41 }`. Files and Changes come first while they're on | |
+| `needs` | `"mac"`, if it only works there. Its program then never starts on another system | |
+| `checks` | `true`, if [a device can lack](#checking-a-device) what its program depends on | A program |
+| `account` | A service that you [sign in to](#account) | `"api": 2`, or `3` with its `who` or `Basic` |
+| `settings` | `true`, for [a view in Settings](#settings) | `"api": 2`, `account` |
+| `sends_threads` | `true`, if that view chooses [where your threads are sent](#sending-threads) | `"api": 2`, `settings` |
+| `commands` | [Commands](#commands) that agents can run | `"api": 3`, `account` |
+
+</div>
+
+A server at an address needs `"api": 2` too.
+
+## Scopes
+
+An extension gets nothing until it asks for it in `scopes` and you agree, all of it or none. You see a list of permissions, one to a row. The
+words are meh's, so an author can't add to them or make them sound milder.
+
+<div class="stacks">
+
+| In `scopes` | You read | |
+| --- | --- | --- |
+| `"changes": true` | See what a thread changed | |
+| `"read": ["coverage/", "lcov.info"]` | Read some files in a thread's worktree. Below it: `coverage/, lcov.info` | Those files, and all in those folders |
+| `"read": true` | Read any file in a thread's worktree | Also ones with passwords, so name places if you can |
+| `"threads": true` | See the threads in a project | Their titles, what state they're in and which started which. Not what's said in them |
+| `"say": true` | Send messages and start threads | Only after a click |
+
+</div>
+
+Some parts get a row by themselves:
+
+| It has | You read |
+| --- | --- |
+| [A program](#tools-for-agents) | Run a program on your devices |
+| [An account](#account) | Sign in to acme.dev |
+| [A command](#commands) | Give your agents the acme command |
+| `sends_threads` | Choose where at acme.dev your threads are sent |
+
+There's no scope for sending without a click, using the network, reading a conversation, starting a program or seeing a sign-in. A meh that
+doesn't know a scope doesn't load the extension, and says which one it is.
 
 ## Limits
 
+`main.ts` has no network, files, timers, programs, Node or npm. What it can reach is on this page.
+
 | | |
 | --- | --- |
+| **All its files together** | 64 KB, to keep it |
 | **Computing** | A billion steps for each call, about a tenth of a second. Waiting doesn't count, but an answer gives no new steps |
 | **Memory** | 32 MB |
 | **What it returns or asks at once** | 4 MB, and 256 questions. 1,024 questions for each call |
@@ -562,11 +755,28 @@ Only you can agree, in the desktop app. The agent hears from `extension_try` whe
 | **What its settings read** | 2 MB for each `get`, with all its pages. 20 requests and 30 seconds for each drawing. Each page is a request, and one that fails is too |
 | **Notes** | 1 KB for each extension on a thread, and 16 extensions |
 
-`main.ts` has no network of its own, files, timers, programs, Node or npm. What it can reach is on this page.
-
 ## Errors<a id="when-somethings-wrong" />
 
-| | What happens |
+| It says | What to do |
+| --- | --- |
+| `this meh doesn't know <field>` | Check the field's name in [plugin.json](#pluginjson). If it's right, update meh |
+| `it's made for a newer meh` | Update meh, or lower `api` |
+| `… need "api": 2` | Raise `api` in `plugin.json` to that number |
+| `<name> didn't say in plugin.json that it does that` | Add the [scope](#scopes) that the call needs |
+| `only a click can do that` | Move the call to `actions`, and draw a button for it |
+| `a click can send one message, or start one thread` | Put it all in one message, or ask for a second click |
+| `it can't ask for that here` | That call is for another view. `its.get` is only for `settings`, and `project.threads` only for `page` |
+| `a page can't have buttons with an action, only a panel can` | Use `ui.link`, or a panel |
+| `It never finished.` | It waits for a promise that nothing answers |
+| `It asked for too much, so meh stopped it.` | Ask for less in one call. See [Limits](#limits) |
+| `it can be 64 KB at most` | Leave files out of the command, or get them from npm |
+| `this project has another server called <name>` | Give the server in `mcp.json` another name |
+| `<package> needs an exact version, such as <package>@1.2.3` | Write the version in `args` |
+| `It hasn't run: nobody has this thread open in an app.` | Carry on. It's drawn once somebody opens the thread |
+
+When something fails, the rest goes on:
+
+| | |
 | --- | --- |
 | It doesn't load, or `panel` fails | The panel says why, and the line in `main.ts` |
 | That happens while you're trying it | The last one that worked stays, and the agent hears what's wrong |

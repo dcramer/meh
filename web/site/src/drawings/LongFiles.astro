@@ -1,0 +1,49 @@
+---
+const files = [["src/session.rs", 412, 38], ["src/panel.ts", 268, 4]];
+---
+
+<figure class="drawing not-content shots">
+  <div>
+    <p class="made"><code>glance</code> On the overview</p>
+    <div class="shot">
+      <p class="line"><b>Long files</b><span>2 over 200 lines</span></p>
+    </div>
+  </div>
+  <div>
+    <p class="made"><code>panel</code> In its tab</p>
+    <div class="shot">
+      {files.map(([path, added, removed]) => <p class="row"><code>{path}</code><code class="counts"><i class="new">+{added}</i> <i class="gone">−{removed}</i></code></p>)}
+      <p class="key">Split them up</p>
+    </div>
+  </div>
+  <div>
+    <p class="made"><code>panel</code> with <code>at</code>, after a click on a file</p>
+    <div class="shot">
+      <code class="path">src/panel.ts</code>
+      <pre><span class="new">+const LONG = 200;</span><span class="new">+const all = list();</span><span class="gone">-const all = [];</span></pre>
+    </div>
+  </div>
+</figure>
+
+<style>
+  .shots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .shots > div { display: grid; grid-template-rows: subgrid; grid-row: span 2; gap: 8px; }
+  .made { align-self: end; color: var(--sl-color-gray-3); }
+  .made code { font-weight: 600; color: var(--sl-color-white); }
+  .shot { display: grid; align-content: start; gap: 8px; min-height: 124px; padding: 14px; border-radius: 12px; overflow: hidden; background: var(--part); }
+  .line { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; }
+  .line span { color: var(--sl-color-gray-3); }
+  .row { display: flex; justify-content: space-between; gap: 8px; color: var(--sl-color-white); }
+  .drawing .shot :is(code, pre) { font: 400 0.6875rem/1.7 var(--sl-font-mono); }
+  .counts { white-space: nowrap; }
+  i { font-style: normal; }
+  .counts .new { color: var(--news); }
+  .counts .gone { color: var(--failed); }
+  .drawing .shot .key { justify-self: start; margin-top: 4px; padding: 5px 11px; border-radius: 6px; background: var(--sl-color-white); color: var(--sl-color-bg); font-weight: 600; }
+  .path { color: var(--sl-color-gray-3); }
+  pre { margin: 0 -14px; color: var(--sl-color-white); }
+  pre span { display: block; padding-inline: 14px; }
+  pre .new { background: color-mix(in srgb, var(--news) 20%, transparent); }
+  pre .gone { background: color-mix(in srgb, var(--failed) 18%, transparent); }
+  @media (max-width: 40rem) { .shots { grid-template-columns: minmax(0, 1fr); } .shot { min-height: 0; } }
+</style>

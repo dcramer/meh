@@ -1,0 +1,76 @@
+---
+const { is } = Astro.props;
+const lines = {
+  code: [["", "const long = 200;"], ["marked", "return n > long;"]],
+  diff: [["at", "@@ -10,3 +10,4 @@"], ["", " fn refresh() {"], ["gone", "-  let token = get();"], ["new", "+  let lock = LOCK.lock();"], ["", " }"]],
+};
+---
+
+<div class="drawn not-content" aria-hidden="true">
+  {is === "glance" && <p class="row"><b>Coverage</b><span class="quiet">3 files below 60%</span><i class="dot" /><span class="quiet">81%</span></p>}
+  {is === "words" && <><p class="heading">Tests</p><p>81% is tested</p><p class="quiet">As of the last run</p></>}
+  {is === "markdown" && <p><b>Fixed</b> in <u>#412</u>, by <code>refresh()</code></p>}
+  {is === "facts" && <dl><dt>Branch</dt><dd>login-race</dd><dt>Covered</dt><dd>81%</dd></dl>}
+  {is === "rows" && (
+    <>
+      <p class="find">Find a file</p>
+      <p class="row"><svg viewBox="0 0 16 16"><path d="M4 2h5l3 3v9H4zM9 2v3h3" /></svg><code>src/session.rs</code><code class="counts"><i class="new">+412</i> <i class="gone">−38</i></code></p>
+      <p class="row"><svg viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 5" /></svg>keeps one lock<span class="quiet">12 ms</span></p>
+      <p class="row"><svg class="failed" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" /></svg>login times out<span class="quiet">got 408</span></p>
+    </>
+  )}
+  {is === "meter" && <><p>src/session.rs</p><p class="meter"><i /></p></>}
+  {is === "pick" && <p class="pick">Label<span class="key">needs-review<svg viewBox="0 0 16 16"><path d="M5 6.5l3 3 3-3" /></svg></span></p>}
+  {is === "buttons" && <p class="keys"><span class="key first">Split them up</span><span class="key">Open the report</span></p>}
+  {lines[is] && <><p class="path">{is === "code" ? "src/long.ts" : "src/refresh.rs"}</p><pre>{lines[is].map(([kind, line]) => <span class={kind}>{line}</span>)}</pre></>}
+  {is === "nothing" && <div class="nothing"><b>Nothing long</b><p class="quiet">No file got over 200 lines.</p></div>}
+  {is === "under" && <><p class="back"><svg viewBox="0 0 16 16"><path d="M9.5 4.5L6 8l3.5 3.5" /></svg>Back</p><p>login times out</p></>}
+  {is === "graph" && (
+    <svg class="graph" viewBox="0 0 220 86">
+      <path d="M84 43C104 43 100 20 124 20M84 43C104 43 100 66 124 66" />
+      {[[4, 28, "Site"], [124, 5, "Docs"], [124, 51, "Search"]].map(([x, y, name]) => <><rect {x} {y} width="80" height="30" rx="7" /><text x={x + 12} y={y + 19.5}>{name}</text></>)}
+    </svg>
+  )}
+</div>
+
+<style>
+  .drawn { display: grid; gap: 8px; align-content: center; min-height: 72px; padding: 16px 18px; border-radius: 12px; overflow: hidden; background: var(--part); font-size: var(--sl-text-xs); line-height: 1.45; color: var(--sl-color-white); }
+  .drawn :is(p, pre, dl, dd) { margin: 0; padding: 0; }
+  .drawn code { padding: 0; background: none; font: 400 0.75rem var(--sl-font-mono); }
+  .drawn b { font-weight: 600; }
+  .heading { font-weight: 600; color: var(--sl-color-gray-3); }
+  .quiet, .path { color: var(--sl-color-gray-3); }
+  u { text-decoration: underline 1px var(--sl-color-gray-4); text-underline-offset: 3px; }
+  p code { color: inherit; }
+  dl { display: grid; grid-template-columns: 64px 1fr; gap: 6px 12px; }
+  dt { font-weight: 400; color: var(--sl-color-gray-3); }
+  .find { padding: 5px 10px; border-radius: 6px; background: var(--pick); color: var(--sl-color-gray-3); }
+  .drawn .find { padding: 5px 10px; }
+  svg { width: 14px; height: 14px; fill: none; stroke: var(--sl-color-gray-3); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  svg.failed { stroke: var(--failed); }
+  .row, .back { display: flex; align-items: center; gap: 8px; }
+  .row > :last-child:not(.dot + *) { margin-left: auto; }
+  i { font-style: normal; }
+  .row > .dot { width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: var(--failed); }
+  .counts .new { color: var(--news); }
+  .counts .gone { color: var(--failed); }
+  .meter { height: 6px; border-radius: 3px; background: var(--sl-color-gray-5); }
+  .meter i { display: block; width: 62%; height: 100%; border-radius: 3px; background: var(--sl-color-gray-3); }
+  .pick { display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
+  .keys { display: flex; flex-wrap: wrap; gap: 8px; }
+  .key { display: flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 6px; background: var(--sl-color-gray-5); font-weight: 600; }
+  .key.first { background: var(--sl-color-white); color: var(--sl-color-bg); }
+  .path { font: 400 0.75rem var(--sl-font-mono); }
+  .drawn pre { margin-inline: -18px; background: none; font: 400 0.75rem/1.6 var(--sl-font-mono); }
+  pre span { display: block; min-height: 1.6em; padding-inline: 18px; white-space: pre; }
+  pre .marked { background: var(--sl-color-gray-5); }
+  pre .at { color: var(--sl-color-gray-3); }
+  pre .new { background: color-mix(in srgb, var(--news) 20%, transparent); }
+  pre .gone { background: color-mix(in srgb, var(--failed) 18%, transparent); }
+  .nothing { text-align: center; }
+  .back { color: var(--sl-color-gray-3); }
+  .graph { width: 100%; max-width: 230px; height: auto; margin: 0 auto; }
+  .graph path { stroke: var(--edge); }
+  .graph rect { fill: var(--pick); stroke: none; }
+  .graph text { fill: var(--sl-color-white); stroke: none; font-size: 12px; font-weight: 600; }
+</style>

@@ -212,6 +212,13 @@ mobile-starlight-toc a[aria-current="true"] { color: var(--sl-color-white); }
 .sl-markdown-content :is(th, td):not(:where(.not-content *)) { padding-block: 0.6875rem; border-color: var(--line); }
 .sl-markdown-content thead:not(:has(th:not(:empty))) { display: none; }
 .sl-markdown-content thead:not(:has(th:not(:empty))) + tbody tr:first-child td { border-top: 1px solid var(--line); }
+@media (max-width: 40rem) {
+  .sl-markdown-content .stacks :is(table, tbody, tr, td):not(:where(.not-content *)) { display: block; width: auto; }
+  .sl-markdown-content .stacks thead:not(:where(.not-content *)) { display: none; }
+  .sl-markdown-content .stacks tr:not(:where(.not-content *)) { padding-block: 0.6875rem; border-top: 1px solid var(--line); }
+  .sl-markdown-content .stacks tbody tr td:not(:where(.not-content *)) { padding: 0; border: 0; }
+  .sl-markdown-content .stacks td + td:not(:where(.not-content *)):not(:empty) { margin-top: 0.25rem; }
+}
 .starlight-aside { border: 0; border-radius: 12px; }
 .starlight-aside--note { background: var(--part); --sl-color-asides-text-accent: var(--sl-color-white); }
 

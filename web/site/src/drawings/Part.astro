@@ -1,0 +1,20 @@
+---
+import Drawn from "./Drawn.astro";
+const { is } = Astro.props;
+---
+
+<div class="part">
+  <Drawn is={is} />
+  <div class="says"><slot /></div>
+</div>
+
+<style>
+  .part { display: grid; grid-template-columns: minmax(0, 17rem) minmax(0, 1fr); gap: 24px; align-items: center; margin-top: 0; padding-block: 14px; }
+  .part + .part { border-top: 1px solid var(--line); }
+  .says { margin: 0; font-size: 0.9375rem; line-height: 1.55; }
+  .says :global(p) { margin: 0; }
+  .says :global(p + p) { margin-top: 6px; }
+  .says :global(p:first-child code) { padding: 0; background: none; font-size: 0.875rem; font-weight: 600; color: var(--sl-color-white); }
+  .says :global(p:first-child) { line-height: 1.7; }
+  @media (max-width: 40rem) { .part { grid-template-columns: minmax(0, 1fr); gap: 12px; padding-block: 20px; } }
+</style>
