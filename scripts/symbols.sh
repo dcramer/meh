@@ -10,7 +10,8 @@ built=$1
 to=$2
 [ -f "$built" ] || fail "there's no $built"
 target=$(cargo metadata --format-version 1 --locked --no-deps | sed 's/.*"target_directory":"\([^"]*\)".*/\1/')
-symbols="$target/symbols"
+triple=$(basename "$(dirname "$(dirname "$built")")")
+symbols="$target/symbols/$triple"
 name=$(basename "$to")
 mkdir -p "$symbols"
 rm -rf "$symbols/$name" "$symbols/$name.dSYM"
