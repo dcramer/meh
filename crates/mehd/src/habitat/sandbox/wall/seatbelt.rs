@@ -1,4 +1,5 @@
 mod block;
+mod certificates;
 mod given;
 pub mod guard;
 mod kept;
@@ -95,7 +96,8 @@ impl Seatbelt {
         let held = aside(Block::take).await?;
         let name = format!("{}.{:08x}", kept.name, rand::random::<u32>());
         let apple = Apple::here();
-        let environment = given::give(behind, &name, held.first, &apple).map_err(say)?;
+        let roots = certificates::that_macos_trusts().await;
+        let environment = given::give(behind, &name, held.first, &apple, roots).map_err(say)?;
         let links = match &apple.folders {
             Some(folders) => {
                 let cache = room.cache().join("of-macos");

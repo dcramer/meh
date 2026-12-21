@@ -18,6 +18,7 @@ const DROPPED_BY_A_SHELL: [&str; 8] = [
     "bun", "cargo", "deno", "node", "npm", "python", "python3", "uv",
 ];
 const FOLDERS_OF_ITS_OWN: &str = "DIRHELPER_USER_DIR_SUFFIX";
+const READ_ROOTS_FROM: [&str; 3] = ["SSL_CERT_FILE", "GIT_SSL_CAINFO", "CARGO_HTTP_CAINFO"];
 const SWIFT: &str = "swiftc";
 const WITHOUT_ITS_OWN_SANDBOX: &str = "-disable-sandbox";
 const WHO_IT_IS: [&str; 2] = ["LOGNAME", "USER"];
@@ -104,7 +105,13 @@ fn builds_with_xcode(room: &Room, name: &str, path: &str) -> io::Result<Option<P
     Ok(Some(settings))
 }
 
-pub fn give(behind: &Behind, name: &str, block: u16, apple: &Apple) -> io::Result<Environment> {
+pub fn give(
+    behind: &Behind,
+    name: &str,
+    block: u16,
+    apple: &Apple,
+    roots: Option<&str>,
+) -> io::Result<Environment> {
     let room = &behind.room;
     let own = room.on_a_mac();
     fs::create_dir_all(&own)?;
@@ -138,6 +145,11 @@ pub fn give(behind: &Behind, name: &str, block: u16, apple: &Apple) -> io::Resul
         who.into_iter()
             .filter_map(|(name, is)| Some((name, is.ok()?))),
     );
+    if let Some(roots) = roots {
+        let file = own.join("roots.pem");
+        place(&file, roots.as_bytes(), 0o644)?;
+        environment.extend(READ_ROOTS_FROM.map(|name| (name.to_owned(), text(&file))));
+    }
     let settings = builds_with_xcode(room, name, &path)?;
     let developer = [
         ("XCODE_XCCONFIG_FILE", settings),

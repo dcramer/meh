@@ -162,6 +162,24 @@ async fn swift_runs_macros_also_when_xcode_starts_it_without_a_temporary_folder(
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_room_reads_which_sites_macos_trusts_and_cant_add_one() {
+    if !may_make_one().await {
+        return;
+    }
+    let its = Sandboxed::new();
+    for name in ["SSL_CERT_FILE", "GIT_SSL_CAINFO", "CARGO_HTTP_CAINFO"] {
+        let lists = format!(
+            "openssl crl2pkcs7 -nocrl -certfile ${name} | openssl pkcs7 -print_certs -noout"
+        );
+        let said = its.says(&lists).await;
+        assert!(said.contains("ISRG Root X1"), "{name}: {said}");
+        assert!(!said.contains("Code Signing"), "{name}: {said}");
+        let adds = its.says(&format!("echo >> ${name}")).await;
+        assert!(adds.contains("Operation not permitted"), "{name}: {adds}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_macs_own_services_are_refused() {
     if !may_make_one().await {
         return;
