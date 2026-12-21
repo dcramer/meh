@@ -5,6 +5,7 @@ use super::{
 use crate::gateway::{
     GatewayError, Result, Step, View,
     base::kept::{KeptKind, keep},
+    shared::threads::Turned,
 };
 use meh_link::api::{Listed, ThreadCommand, UnsavedFolder, What, order};
 use meh_proto::{
@@ -22,12 +23,6 @@ const RESTORES_WITHIN: Duration = Duration::from_secs(2 * 60);
 pub struct Wanted {
     pub archived: Option<Archived>,
     pub at_ms: u64,
-}
-
-pub struct Turned {
-    pub thread: ThreadId,
-    pub before: Listed,
-    pub now: Listed,
 }
 
 impl Wanted {
@@ -104,7 +99,7 @@ pub fn wants(step: &mut Step, thread: ThreadId, wanted: Wanted) -> Result<Option
     put(step, thread, now.clone())?;
     Ok(Some(Turned {
         thread,
-        before,
+        before: Some(before),
         now,
     }))
 }

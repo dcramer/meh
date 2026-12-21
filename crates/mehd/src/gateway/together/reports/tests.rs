@@ -39,6 +39,7 @@ fn hello(info: WorkerInfo, threads: &[ThreadId]) -> Report {
         projects: BTreeMap::new(),
         profiles: BTreeMap::new(),
         there: Default::default(),
+        parts: 0,
     }
 }
 
@@ -188,6 +189,7 @@ fn what_a_device_brings_is_saved_with_the_device_or_not_at_all() {
         projects: [(first, project("api")), (second, project("site"))].into(),
         profiles: [(ProfileId::made_at(3), codex("acme.dev"))].into(),
         there: Default::default(),
+        parts: 0,
     };
     let says = || {
         let reports = vec![report.clone()];

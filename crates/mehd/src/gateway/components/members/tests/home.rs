@@ -70,6 +70,7 @@ pub fn has(machine: &str, threads: &[ThreadId]) -> Report {
             .collect(),
         projects: BTreeMap::new(),
         profiles: BTreeMap::new(),
+        parts: 0,
     }
 }
 

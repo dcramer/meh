@@ -301,7 +301,7 @@ async fn a_worker_from_before_folders_could_be_looked_at_needs_an_update() {
     let client = net.join("gpu-01", DeviceKind::Computer).await;
     let worker = client.paired().device;
     let desk = net.desk(worker, "gpu-01");
-    let (session, mut reports) = desk.open();
+    let (session, mut reports) = desk.open(None);
     let (link, mut orders) = net.gateway.link(worker);
     let gateway = net.gateway.clone();
     tokio::spawn(async move {
@@ -399,6 +399,7 @@ async fn a_profile_a_worker_brings_gets_a_name_of_its_own() {
         projects: Default::default(),
         profiles: brought.collect(),
         there: Default::default(),
+        parts: 0,
     };
     let taken = worker
         .gateway

@@ -220,6 +220,7 @@ fn link_on_one_machine(bench: &Bench, worker: DeviceId) -> UnboundedReceiver<Ord
         projects: BTreeMap::new(),
         profiles: BTreeMap::new(),
         there: Default::default(),
+        parts: 0,
     };
     bench.gateway.report(worker, link, vec![hello]).unwrap();
     orders

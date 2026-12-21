@@ -26,6 +26,7 @@ impl Home {
             projects: Default::default(),
             profiles: Default::default(),
             there: there.map(|there| (thread, there)).into_iter().collect(),
+            parts: 0,
         };
         on.reports(&self.gateway, hello);
     }
@@ -108,6 +109,7 @@ async fn an_older_device_says_it_all_in_one_and_its_threads_get_it() {
             projects: Default::default(),
             profiles: Default::default(),
             there: Default::default(),
+            parts: 0,
         };
         home.near.reports(&home.gateway, hello);
     };

@@ -130,7 +130,7 @@ impl Computer {
         let client = self.client();
         let mut orders = client.stream::<Value>("/link/orders").await.unwrap();
         let first = orders.next().await.unwrap();
-        let Linked { link } = serde_json::from_value(first).unwrap();
+        let Linked { link, .. } = serde_json::from_value(first).unwrap();
         tokio::spawn(async move {
             while let Ok(order) = orders.next().await {
                 let Ok(order) = serde_json::from_value::<Order>(order) else {

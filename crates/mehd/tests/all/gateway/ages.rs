@@ -64,6 +64,7 @@ impl Old {
             projects: BTreeMap::new(),
             profiles: BTreeMap::new(),
             there: Default::default(),
+            parts: 0,
         });
     }
 

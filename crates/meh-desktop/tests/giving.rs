@@ -100,6 +100,7 @@ async fn an_app_gives_what_the_gateway_wants_and_can_go() {
         threads: BTreeMap::new(),
         projects: BTreeMap::new(),
         profiles: BTreeMap::new(),
+        parts: 0,
     };
     let (its_link, orders) = gateway.link(own);
     assert!(gateway.report(own, its_link, vec![hello]).unwrap());

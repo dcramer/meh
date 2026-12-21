@@ -106,6 +106,7 @@ fn what_a_device_brings_is_taken_in_whole_or_asked_for_again() {
         projects: BTreeMap::new(),
         profiles: [(id, profile.clone())].into(),
         there: Default::default(),
+        parts: 0,
     };
     let database = bench.refuse("INSERT ON settings WHEN NEW.kind = 'profile'");
     gateway.report(own, link, vec![hello()]).unwrap_err();

@@ -102,7 +102,7 @@ pub(super) fn for_good(error: &GatewayError) -> Option<NotSent> {
 
 fn is_there(view: &View, thread: ThreadId) -> Option<DeviceId> {
     let on = where_it_runs(view, thread).ok()?;
-    (view.is_linked(on) && !is_restarting(view, on)).then_some(on)
+    (view.has_said_hello(on) && !is_restarting(view, on)).then_some(on)
 }
 
 fn next(core: &mut Core, thread: ThreadId, there: Option<MessageId>) -> Result<Option<Goes>> {

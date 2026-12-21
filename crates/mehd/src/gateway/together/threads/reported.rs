@@ -9,6 +9,7 @@ use crate::{
             github, notifications,
             threads::{self, Due, Left, Said},
         },
+        shared::threads::Turned,
         together::notifications::ring,
     },
     log_error, now_ms,
@@ -18,7 +19,7 @@ use meh_proto::{
     id::{DeviceId, ProjectId, ThreadId},
     thread::{Summary, Trail},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn is_elsewhere(core: &mut Core, thread: ThreadId, worker: DeviceId) -> bool {
     let view = core.view();
@@ -70,7 +71,7 @@ pub fn says(core: &mut Core, thread: ThreadId, mut listed: Listed) -> Result<()>
             listed.there = copy.there;
         }
     }
-    lists(core, thread, listed)
+    lists(core, vec![(thread, listed)])
 }
 
 pub fn folders_are(core: &mut Core, worker: DeviceId, its: Vec<(ThreadId, There)>) -> Result<()> {
@@ -104,70 +105,102 @@ fn deletes_them_too(core: &mut Core, worker: DeviceId, all: &[ThreadId]) -> Resu
     Ok(())
 }
 
-fn lists(core: &mut Core, thread: ThreadId, listed: Listed) -> Result<()> {
-    threads::is_as_said(&mut core.view(), thread, &listed);
-    match threads::whats_new(&core.view(), thread, listed) {
-        Some(said) => lists_as(core, said),
-        None => Ok(()),
-    }
+fn lists(core: &mut Core, all: Vec<(ThreadId, Listed)>) -> Result<()> {
+    let said = all.into_iter().filter_map(|(thread, listed)| {
+        threads::is_as_said(&mut core.view(), thread, &listed);
+        threads::whats_new(&core.view(), thread, listed)
+    });
+    let said: Vec<_> = said.collect();
+    lists_as(core, &said)
 }
 
 pub fn asks_again(core: &mut Core, thread: ThreadId) -> Result<()> {
     match threads::was_last_said(&mut core.view(), thread) {
-        Some(said) => lists(core, thread, said),
+        Some(said) => lists(core, vec![(thread, said)]),
         None => Ok(()),
     }
 }
 
-fn lists_as(core: &mut Core, said: Said) -> Result<()> {
-    let (view, thread) = (core.view(), said.thread);
-    let before = view.index().threads.get(&thread).cloned();
-    let (now, is_settled) = (said.listed.clone(), said.is_as_wanted);
-    let has_started = threads::is_starting(&view, thread);
-    core.save(While::ItMoves, Keep::Soon, |step| {
-        threads::is_listed(step, said)?;
-        notifications::thread_changed(step, thread, before.as_ref(), &now)
-    })?;
-    has_changed(core, thread, before.as_ref(), &now);
-    if has_started {
-        changes_there(&mut core.view(), now.worker);
+fn lists_as(core: &mut Core, all: &[Said]) -> Result<()> {
+    match lists_together(core, all) {
+        Err(_) if all.len() > 1 => {
+            let mut went_wrong = WentWrong::default();
+            for said in all {
+                went_wrong.unless(lists_together(core, std::slice::from_ref(said)));
+            }
+            went_wrong.or_not()
+        }
+        listed => listed,
     }
-    if is_settled || has_started {
-        delivering::delivers(&mut core.view(), thread);
+}
+
+fn lists_together(core: &mut Core, all: &[Said]) -> Result<()> {
+    if all.is_empty() {
+        return Ok(());
+    }
+    let view = core.view();
+    let turned = all.iter().map(|said| Turned {
+        thread: said.thread,
+        before: view.index().threads.get(&said.thread).cloned(),
+        now: said.listed.clone(),
+    });
+    let turned: Vec<_> = turned.collect();
+    let started = all
+        .iter()
+        .filter(|said| threads::is_starting(&view, said.thread));
+    let started: BTreeSet<_> = started.map(|said| said.thread).collect();
+    core.save(While::ItMoves, Keep::Soon, |step| {
+        all.iter()
+            .try_for_each(|said| threads::is_listed(step, said))?;
+        notifications::threads_changed(step, &turned)
+    })?;
+    have_changed(core, &turned);
+    let mut view = core.view();
+    let there = all.iter().filter(|said| started.contains(&said.thread));
+    let there: BTreeSet<_> = there.map(|said| said.listed.worker).collect();
+    for device in there {
+        changes_there(&mut view, device);
+    }
+    for said in all {
+        if said.is_as_wanted || started.contains(&said.thread) {
+            delivering::delivers(&mut view, said.thread);
+        }
     }
     Ok(())
 }
 
 pub fn follow_their_pull_requests(core: &mut Core) {
-    for said in threads::with_news_of_their_pull_request(&core.view()) {
-        let saved = lists_as(core, said);
-        log_error("couldn't save how a thread's pull request is", saved);
-    }
+    let all = threads::with_news_of_their_pull_request(&core.view());
+    let saved = lists_as(core, &all);
+    log_error("couldn't save how a thread's pull request is", saved);
 }
 
-pub fn has_changed(core: &mut Core, thread: ThreadId, before: Option<&Listed>, now: &Listed) {
-    let was = before.map(|before| &before.summary);
-    github::thread_changed(&mut core.view(), was, Some(&now.summary));
+pub fn have_changed(core: &mut Core, all: &[Turned]) {
+    if all.is_empty() {
+        return;
+    }
+    let summaries = all.iter().map(|its| (its.was(), Some(&its.now.summary)));
+    github::threads_changed(&mut core.view(), summaries);
     ring(core, now_ms());
-    let stopped = has_stopped(before, now);
-    if let Some(its) = stopped.filter(|its| its.is_current(core.view().index())) {
-        let extension = its.extension;
-        let command = for_worker::CheckExtension { extension }.into();
-        core.view().send(its.device, order::Worker { command });
+    let mut view = core.view();
+    for its in all {
+        let stopped = has_stopped(its.before.as_ref(), &its.now);
+        if let Some(its) = stopped.filter(|its| its.is_current(view.index())) {
+            let extension = its.extension;
+            let command = for_worker::CheckExtension { extension }.into();
+            view.send(its.device, order::Worker { command });
+        }
     }
-    let was_archived = was.is_some_and(|was| was.archived.is_some());
-    if now.summary.archived.is_some() && !was_archived {
-        let view = core.view();
-        let threads = &view.index().threads;
-        let below = threads
-            .iter()
-            .filter(|(_, its)| its.summary.parent == Some(thread));
-        let below: Vec<_> = below.map(|(id, _)| *id).collect();
-        archives_along(core, &below);
+    let put_away = all.iter().filter(|its| its.was_put_away());
+    let put_away: BTreeSet<_> = put_away.map(|its| its.thread).collect();
+    let new = all.iter().filter(|its| its.before.is_none());
+    let mut along: BTreeSet<_> = new.map(|its| its.thread).collect();
+    if !put_away.is_empty() {
+        let threads = view.index().threads.iter();
+        let is_below = |its: &Listed| its.summary.parent.is_some_and(|it| put_away.contains(&it));
+        along.extend(threads.filter(|(_, its)| is_below(its)).map(|(id, _)| *id));
     }
-    if before.is_none() {
-        archives_along(core, &[thread]);
-    }
+    archives_along(core, &along);
 }
 
 pub fn is_gone(core: &mut Core, worker: DeviceId, thread: ThreadId) -> Result<()> {
@@ -208,7 +241,13 @@ fn isnt_there_now(core: &mut Core, worker: DeviceId, thread: ThreadId) -> Result
     };
     match now {
         Some(now) => {
-            has_changed(core, thread, Some(&before), &now);
+            let before = Some(before);
+            let turned = Turned {
+                thread,
+                before,
+                now,
+            };
+            have_changed(core, &[turned]);
             follow(&mut core.view());
         }
         None => went(&mut core.view(), thread, &before),
@@ -262,7 +301,7 @@ pub fn says_hello(
         let mut done = its.filter(|(thread, _)| !has.contains_key(thread));
         done.try_for_each(|(thread, _)| threads::has_deleted(step, *thread, worker))
     }));
-    let (mut copies, mut came_back) = (BTreeMap::new(), vec![]);
+    let (mut copies, mut came_back, mut its_own) = (BTreeMap::new(), vec![], vec![]);
     for (thread, (project, summary)) in has {
         let listed = Listed::new(worker, project, summary);
         if is_elsewhere(core, thread, worker) {
@@ -270,9 +309,10 @@ pub fn says_hello(
         } else if due.contains_key(&thread) {
             came_back.push(thread);
         } else {
-            went_wrong.unless(lists(core, thread, listed));
+            its_own.push((thread, listed));
         }
     }
+    went_wrong.unless(lists(core, its_own));
     went_wrong.unless(deletes_them_too(core, worker, &came_back));
     let mut view = core.view();
     let its = &mut view.mine_mut::<threads::State>().listing.copies;
@@ -280,6 +320,7 @@ pub fn says_hello(
     went_wrong.unless(has_folders(core, worker, there));
     let view = core.view();
     let its = threads::threads_of(view.index(), worker);
+    let its = its.into_iter().collect();
     archives_along(core, &its);
     let mut view = core.view();
     catches_up(&mut view, worker);

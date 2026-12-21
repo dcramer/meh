@@ -30,7 +30,7 @@ use meh_proto::{
     thread::Summary,
 };
 use meh_thread::{has_to_be_looked_for, waits_for_its_pull_request};
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 
 pub use finding::note_panel;
 pub(super) use held::Pulls;
@@ -80,7 +80,24 @@ fn begins_to_wait(before: Option<&Summary>, now: &Summary) -> bool {
     before.and_then(has_to_be_looked_for).is_none_or(is_new)
 }
 
-pub fn thread_changed(view: &mut View, before: Option<&Summary>, now: Option<&Summary>) {
+pub fn threads_changed<'a>(
+    view: &mut View,
+    all: impl IntoIterator<Item = (Option<&'a Summary>, Option<&'a Summary>)>,
+) {
+    let soon = &mut view.mine_mut::<State>().pulls.soon;
+    let has_to_plan = all.into_iter().fold(false, |has_to_plan, (before, now)| {
+        has_to_plan | has_to_plan_for(soon, before, now)
+    });
+    if has_to_plan {
+        plan(view);
+    }
+}
+
+fn has_to_plan_for(
+    soon: &mut BTreeSet<PrId>,
+    before: Option<&Summary>,
+    now: Option<&Summary>,
+) -> bool {
     let matters = |summary: &Summary| {
         let id = pr_of(summary)?;
         let is_archived = summary.archived.is_some();
@@ -91,10 +108,8 @@ pub fn thread_changed(view: &mut View, before: Option<&Summary>, now: Option<&Su
     let active_ms = |summary: Option<&Summary>| summary.map_or(0, |its| its.last_active_ms);
     let was_quiet = looking::was_quiet(active_ms(before), active_ms(now));
     let has_to_look = looks_soon.is_some();
-    view.mine_mut::<State>().pulls.soon.extend(looks_soon);
-    if has_to_look || was_quiet || before.and_then(matters) != now.and_then(matters) {
-        plan(view);
-    }
+    soon.extend(looks_soon);
+    has_to_look || was_quiet || before.and_then(matters) != now.and_then(matters)
 }
 
 pub async fn get(gateway: &Gateway, id: &PrId, at_most: Duration) -> Result<Known<PrDetail>> {

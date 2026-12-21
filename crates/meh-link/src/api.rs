@@ -962,6 +962,13 @@ pub enum Report {
         profiles: BTreeMap<ProfileId, Profile>,
         #[serde(default)]
         there: BTreeMap<ThreadId, There>,
+        #[serde(default)]
+        parts: usize,
+    },
+    Threads {
+        threads: BTreeMap<ThreadId, (ProjectId, Summary)>,
+        #[serde(default)]
+        there: BTreeMap<ThreadId, There>,
     },
     Info {
         info: WorkerInfo,
@@ -1058,7 +1065,11 @@ impl std::fmt::Debug for Lent {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Linked {
     pub link: u64,
+    #[serde(default)]
+    pub threads_at_once: Option<usize>,
 }
+
+pub const THREADS_AT_ONCE: usize = 500;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct BlobReply {

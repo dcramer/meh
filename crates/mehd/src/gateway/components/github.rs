@@ -34,7 +34,7 @@ pub use asking::{peek, read};
 pub use clicks::note_click;
 pub use git::{carries, carry};
 pub use pulls::{
-    catch_up, change, get, note_panel, open, plan, that_a_device_asks_for, thread_changed,
+    catch_up, change, get, note_panel, open, plan, that_a_device_asks_for, threads_changed,
 };
 pub use repositories::{get_repositories, listed};
 pub use requests::routes;

@@ -306,7 +306,7 @@ fn goes(core: &mut Core, thread: ThreadId, sent: &Sent, parcel: Option<&Parcel>)
     let to = where_it_runs(&view, thread)?;
     is_up_to_date(&view.index().state, to)?;
     may_get(view.index(), to, parcel)?;
-    let is_away = !view.is_linked(to);
+    let is_away = !view.has_said_hello(to);
     if parcel.is_some() && is_away && !is_restarting(&view, to) {
         let name = view.index().state.device_name(to);
         return Err(GatewayError::Offline(name));

@@ -16,9 +16,10 @@ use crate::gateway::{
         Tx,
         kept::{self, KeptKind},
     },
+    shared::threads::Turned,
 };
 use meh_link::api::{
-    Listed, News, Threads, family,
+    Listed, News, Threads,
     notifications::{Happened, Notification, NotificationPage},
 };
 use meh_proto::{
@@ -112,48 +113,101 @@ pub fn show_what_came(view: &mut View, now_ms: u64) {
     }
 }
 
-fn is_put_away_by_you(all: &Threads, thread: ThreadId, listed: &Listed) -> bool {
-    let above = |id: ThreadId| all.get(&id).filter(|_| id != thread);
-    let parent = |its: &&Listed| its.summary.parent.and_then(above);
-    let mut line = std::iter::successors(Some(listed), parent).take(all.len() + 1);
-    line.any(|its| its.summary.archived == Some(Archived::ByHand))
+struct Now<'a> {
+    known: &'a Threads,
+    turned: BTreeMap<ThreadId, &'a Listed>,
 }
 
-pub fn thread_changed(
-    step: &mut Step,
-    thread: ThreadId,
-    before: Option<&Listed>,
-    after: &Listed,
-) -> Result<()> {
-    let is_put_back = step.mine::<State>().put_back.contains(&thread);
-    changed(step, thread, before, after, is_put_back)
+impl<'a> Now<'a> {
+    fn after(known: &'a Threads, turned: &'a [Turned]) -> Self {
+        let turned = turned.iter().map(|its| (its.thread, &its.now)).collect();
+        Self { known, turned }
+    }
+
+    fn get(&self, thread: ThreadId) -> Option<(ThreadId, &'a Listed)> {
+        let turned = self.turned.get(&thread).copied();
+        Some((thread, turned.or_else(|| self.known.get(&thread))?))
+    }
+
+    fn and_above(&self, thread: ThreadId) -> impl Iterator<Item = (ThreadId, &'a Listed)> {
+        let parent = |(_, its): &(ThreadId, &Listed)| self.get(its.summary.parent?);
+        let most = self.known.len() + self.turned.len() + 1;
+        std::iter::successors(self.get(thread), parent).take(most)
+    }
+
+    fn is_put_away_by_you(&self, thread: ThreadId) -> bool {
+        let mut line = self.and_above(thread);
+        line.any(|(_, its)| is_by_hand(its))
+    }
 }
 
-pub fn is_marked_unread(
-    step: &mut Step,
-    thread: ThreadId,
-    before: &Listed,
-    after: &Listed,
-) -> Result<()> {
-    changed(step, thread, Some(before), after, true)
+fn is_by_hand(listed: &Listed) -> bool {
+    listed.summary.archived == Some(Archived::ByHand)
 }
 
-fn changed(
+pub fn threads_changed(step: &mut Step, turned: &[Turned]) -> Result<()> {
+    let put_back = step.mine::<State>().put_back.clone();
+    changed(step, turned, &put_back)
+}
+
+pub fn is_marked_unread(step: &mut Step, turned: &[Turned]) -> Result<()> {
+    let put_back = turned.iter().map(|its| its.thread).collect();
+    changed(step, turned, &put_back)
+}
+
+fn changed(step: &mut Step, turned: &[Turned], put_back: &BTreeSet<ThreadId>) -> Result<()> {
+    let now = Now::after(&step.index().threads, turned);
+    let dropped = drop_below_put_away(step, turned, &now)?;
+    for its in turned {
+        let row = step.mine::<State>().unread.get(&its.thread);
+        let row = row.filter(|_| !dropped.contains(&its.thread));
+        let is_put_away = now.is_put_away_by_you(its.thread);
+        has_changed(step, its, row, put_back.contains(&its.thread), is_put_away)?;
+    }
+    Ok(())
+}
+
+fn drop_below_put_away(
     step: &mut Step,
-    thread: ThreadId,
-    before: Option<&Listed>,
-    after: &Listed,
+    turned: &[Turned],
+    now: &Now,
+) -> Result<BTreeSet<ThreadId>> {
+    let by_hand = turned
+        .iter()
+        .filter(|its| its.was_put_away() && is_by_hand(&its.now));
+    let by_hand: BTreeSet<_> = by_hand.map(|its| its.thread).collect();
+    if by_hand.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let is_below = |thread: &ThreadId| {
+        let mut above = now.and_above(*thread).skip(1);
+        above.any(|(above, _)| by_hand.contains(&above))
+    };
+    let unread = step.mine::<State>().unread.keys().copied();
+    let below: BTreeSet<_> = unread.filter(is_below).collect();
+    for thread in &below {
+        drop_or_read(step, *thread)?;
+    }
+    Ok(below)
+}
+
+fn has_changed(
+    step: &mut Step,
+    turned: &Turned,
+    row: Option<&Row>,
     is_put_back: bool,
+    is_put_away_by_you: bool,
 ) -> Result<()> {
+    let (thread, before, after) = (turned.thread, turned.before.as_ref(), &turned.now);
     let (state, index, now_ms) = (step.mine::<State>(), step.index(), step.now_ms());
     let summary = &after.summary;
     let around = Around {
         now_ms,
         is_away: is_away(last_used_ms(state, index), now_ms),
         is_put_back,
-        is_put_away_by_you: is_put_away_by_you(&index.threads, thread, after),
+        is_put_away_by_you,
     };
-    match next(state.unread.get(&thread), before, thread, after, around) {
+    match next(row, before, thread, after, around) {
         Next::Stay => {}
         Next::Read => drop_or_read(step, thread)?,
         Next::Put(row) => {
@@ -173,13 +227,6 @@ fn changed(
             step.change(move |state: &mut State| {
                 state.put_back.remove(&thread);
             });
-        }
-    }
-    let is_by_hand = summary.archived == Some(Archived::ByHand)
-        && before.is_none_or(|before| before.summary.archived.is_none());
-    if is_by_hand {
-        for below in family(&index.threads, thread) {
-            drop_or_read(step, below)?;
         }
     }
     Ok(())

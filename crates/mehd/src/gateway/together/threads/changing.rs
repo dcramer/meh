@@ -171,20 +171,15 @@ fn waits(core: &mut Core, thread: ThreadId, changed: Changed) -> Result<()> {
     let turned = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
         let is_unread = changed.to == ThreadCommand::Unread;
         let turned = threads::changes(step, thread, changed)?;
-        if let Some(its) = &turned {
-            let (before, now) = (&its.before, &its.now);
-            if is_unread {
-                threads::owes_no_read(step, thread)?;
-                notifications::is_marked_unread(step, thread, before, now)?;
-            } else {
-                notifications::thread_changed(step, thread, Some(before), now)?;
-            }
+        if is_unread && turned.is_some() {
+            threads::owes_no_read(step, thread)?;
+            notifications::is_marked_unread(step, turned.as_slice())?;
+        } else {
+            notifications::threads_changed(step, turned.as_slice())?;
         }
         Ok(turned)
     })?;
-    if let Some(its) = turned {
-        reported::has_changed(core, thread, Some(&its.before), &its.now);
-    }
+    reported::have_changed(core, turned.as_slice());
     let device = where_it_runs(&core.view(), thread)?;
     changes_there(&mut core.view(), device);
     Ok(())

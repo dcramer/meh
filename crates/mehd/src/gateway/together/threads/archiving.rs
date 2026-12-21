@@ -1,4 +1,4 @@
-use super::{delivering, reported::has_changed};
+use super::{delivering, reported::have_changed};
 use crate::{
     gateway::{
         Core, Gateway, GatewayError, Keep, Result, View, While,
@@ -157,17 +157,12 @@ fn wants(core: &mut Core, during: While, all: Vec<(ThreadId, Wanted)>) -> Result
     let turned = core.save(during, Keep::ForSure, |step| {
         let mut turned = vec![];
         for (thread, wanted) in all {
-            let Some(its) = threads::wants(step, thread, wanted)? else {
-                continue;
-            };
-            notifications::thread_changed(step, thread, Some(&its.before), &its.now)?;
-            turned.push(its);
+            turned.extend(threads::wants(step, thread, wanted)?);
         }
+        notifications::threads_changed(step, &turned)?;
         Ok(turned)
     })?;
-    for its in turned {
-        has_changed(core, its.thread, Some(&its.before), &its.now);
-    }
+    have_changed(core, &turned);
     let mut view = core.view();
     for device in devices {
         archives_there(&mut view, device);
@@ -175,7 +170,7 @@ fn wants(core: &mut Core, during: While, all: Vec<(ThreadId, Wanted)>) -> Result
     Ok(())
 }
 
-pub fn archives_along(core: &mut Core, among: &[ThreadId]) {
+pub fn archives_along(core: &mut Core, among: &BTreeSet<ThreadId>) {
     let view = core.view();
     let threads = &view.index().threads;
     let due = among.iter().filter_map(|id| {

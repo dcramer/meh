@@ -1,11 +1,11 @@
 use super::{
     State,
-    archiving::Turned,
     listing::{owed_by, put},
 };
 use crate::gateway::{
     GatewayError, Result, Step, View,
     base::kept::{KeptKind, keep},
+    shared::threads::Turned,
 };
 use meh_link::{
     api::{Listed, ThreadCommand},
@@ -112,7 +112,7 @@ pub fn changes(step: &mut Step, thread: ThreadId, changed: Changed) -> Result<Op
     put(step, thread, now.clone())?;
     Ok(Some(Turned {
         thread,
-        before,
+        before: Some(before),
         now,
     }))
 }

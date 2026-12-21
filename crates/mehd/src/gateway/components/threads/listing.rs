@@ -111,14 +111,14 @@ pub(super) fn put(step: &mut Step, thread: ThreadId, listed: Listed) -> Result<(
     Ok(())
 }
 
-pub fn is_listed(step: &mut Step, said: Said) -> Result<()> {
+pub fn is_listed(step: &mut Step, said: &Said) -> Result<()> {
     if said.knows_its_read {
         owes_no_read(step, said.thread)?;
     }
     if said.is_as_wanted {
         is_settled(step, said.thread)?;
     }
-    put(step, said.thread, said.listed)?;
+    put(step, said.thread, said.listed.clone())?;
     waiting_starts::is_listed(step, said.thread)
 }
 
@@ -280,7 +280,7 @@ fn takes_over(step: &mut Step, thread: ThreadId, copy: Listed) -> Result<Listed>
     let on = copy.worker;
     let said = said(step.index(), &step.mine::<State>().listing, thread, copy);
     let listed = said.listed.clone();
-    is_listed(step, said)?;
+    is_listed(step, &said)?;
     step.change(move |state: &mut State| {
         let copy = state.listing.copies.isnt_there(thread, on);
         answers::is_now_said_by(&mut state.listing, thread, on, copy);

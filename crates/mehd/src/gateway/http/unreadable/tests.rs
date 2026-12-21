@@ -21,6 +21,7 @@ impl Office {
         let (project, its) = (ProjectId::made_at(1), summary(ProfileId::made_at(1)));
         let thread = ThreadId::made_at(1);
         let hello = Report::Hello {
+            parts: 0,
             info: WorkerInfo {
                 online: true,
                 machine: Some("tower".into()),
@@ -99,6 +100,7 @@ fn a_hello_that_cant_be_read_changes_nothing_of_the_device_or_its_threads() {
     let office = Office::new();
     let before = office.bench.gateway.index();
     let mut hello = serde_json::to_value(Report::Hello {
+        parts: 0,
         info: WorkerInfo::default(),
         threads: Default::default(),
         projects: Default::default(),

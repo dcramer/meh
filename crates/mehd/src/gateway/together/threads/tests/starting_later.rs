@@ -329,6 +329,7 @@ async fn it_waits_for_a_device_that_is_signed_in_while_another_is_there() {
         threads: Default::default(),
         projects: Default::default(),
         profiles: Default::default(),
+        parts: 0,
     };
     queue.home.far.reports(&queue.home.gateway, hello);
     meh_testing::comes_to_rest().await;

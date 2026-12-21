@@ -36,7 +36,7 @@ use crate::gateway::{
         notifications,
         threads::{self, Left},
     },
-    shared::api::Routes,
+    shared::{api::Routes, threads::Turned},
 };
 use meh_link::api::threads::SearchThreads;
 use meh_proto::id::DeviceId;
@@ -96,7 +96,14 @@ fn was_left(step: &mut Step, left: &Left) -> Result<()> {
         now,
     } = left;
     match now {
-        Some(now) => notifications::thread_changed(step, *thread, Some(before), now),
+        Some(now) => {
+            let turned = Turned {
+                thread: *thread,
+                before: Some(before.clone()),
+                now: now.clone(),
+            };
+            notifications::threads_changed(step, &[turned])
+        }
         None => notifications::forget(step, *thread),
     }
 }

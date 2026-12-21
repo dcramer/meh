@@ -562,6 +562,11 @@ impl View<'_> {
         self.links.contains_key(&worker)
     }
 
+    pub fn has_said_hello(&self, worker: DeviceId) -> bool {
+        let link = self.links.get(&worker);
+        link.is_some_and(|link| link.has_said_hello)
+    }
+
     pub fn linked(&self) -> Vec<DeviceId> {
         self.links.keys().copied().collect()
     }

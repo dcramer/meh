@@ -10,15 +10,19 @@ use crate::now_ms;
 use meh_link::{
     answer::{Answer, Failure, Request, read},
     api::{
-        ForThread, Index, Lent, Order, Report, SuggestionAct, ThreadCommand, What, WorkerCommand,
-        mcp, order,
+        ForThread, Index, Lent, Order, Report, SuggestionAct, There, ThreadCommand, What,
+        WorkerCommand, mcp, order,
     },
     habitat, place,
 };
-use meh_proto::{event::Offer, id::DeviceId};
+use meh_proto::{
+    event::Offer,
+    id::{DeviceId, ProjectId, ThreadId},
+    thread::Summary,
+};
 use serde_json::Value;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     ops::Deref,
     time::{Duration, Instant},
 };
@@ -28,6 +32,7 @@ use tokio::{
 };
 
 const TICK: Duration = Duration::from_secs(5);
+const MOST_THREADS: usize = 500_000;
 const WORKER_SILENCE: Duration = Duration::from_secs(45);
 
 pub(super) struct Link {
@@ -38,6 +43,15 @@ pub(super) struct Link {
     heard: Instant,
     pub(super) lent: Option<Lent>,
     pub(super) unreadable: BTreeSet<String>,
+    aside: Aside,
+    pub(super) has_said_hello: bool,
+}
+
+#[derive(Default)]
+struct Aside {
+    threads: BTreeMap<ThreadId, (ProjectId, Summary)>,
+    there: BTreeMap<ThreadId, There>,
+    parts: usize,
 }
 
 #[derive(Default)]
@@ -54,6 +68,40 @@ impl Links {
     fn next(&mut self) -> u64 {
         self.last += 1;
         self.last
+    }
+
+    fn puts_together(&mut self, worker: DeviceId, mut report: Report) -> Option<Report> {
+        let link = self.all.get_mut(&worker)?;
+        match &mut report {
+            Report::Threads { threads, there } => {
+                let known = link.aside.threads.len() + threads.len();
+                let folders = link.aside.there.len() + there.len();
+                if known.max(folders) <= MOST_THREADS {
+                    link.aside.parts += 1;
+                    link.aside.threads.append(threads);
+                    link.aside.there.append(there);
+                }
+                return None;
+            }
+            Report::Hello {
+                threads,
+                there,
+                parts,
+                ..
+            } => {
+                let mut aside = std::mem::take(&mut link.aside);
+                if aside.parts != *parts {
+                    let came = aside.parts;
+                    tracing::error!(%worker, came, parts, "only some of a device's threads came");
+                    return None;
+                }
+                threads.append(&mut aside.threads);
+                there.append(&mut aside.there);
+                link.has_said_hello = true;
+            }
+            _ => {}
+        }
+        Some(report)
     }
 
     pub(super) fn send(
@@ -158,6 +206,8 @@ impl Gateway {
             heard: Instant::now(),
             lent: None,
             unreadable: BTreeSet::new(),
+            aside: Aside::default(),
+            has_said_hello: false,
         };
         core.links.all.insert(worker, link);
         if !place::is_chosen_by_what_it_says(core.view().index(), worker) {
@@ -228,7 +278,10 @@ impl Gateway {
                 core.links.answers(worker, order, result);
                 Ok(())
             }
-            report => reports::take(self, &mut core, worker, report),
+            report => match core.links.puts_together(worker, report) {
+                Some(report) => reports::take(self, &mut core, worker, report),
+                None => Ok(()),
+            },
         });
         drop(core);
         reports::keep_readings(self, read);

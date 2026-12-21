@@ -296,7 +296,7 @@ pub fn can_start(view: &View, thread: ThreadId) -> bool {
     let its = threads::starting(view, thread);
     let its = its.filter(|_| threads::next_to_start(view, thread).is_some());
     its.is_some_and(|its| match its.on {
-        Some(on) => view.is_linked(on),
+        Some(on) => view.has_said_hello(on),
         None => !matches!(picks(view, &its.start), Err(why) if why.why == Why::Offline),
     })
 }

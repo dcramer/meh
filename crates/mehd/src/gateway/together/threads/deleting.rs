@@ -14,7 +14,7 @@ use meh_proto::id::ThreadId;
 
 pub fn went(view: &mut View, thread: ThreadId, before: &Listed) {
     threads::has_news(view, thread, ThreadNews::Gone);
-    github::thread_changed(view, Some(&before.summary), None);
+    github::threads_changed(view, [(Some(&before.summary), None)]);
 }
 
 pub async fn delete_thread(gateway: Gateway, caller: Caller, asked: DeleteThread) -> Result<()> {

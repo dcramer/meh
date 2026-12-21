@@ -333,7 +333,7 @@ impl GitHub {
 
 async fn be_its_gateway(desk: Desk, github: GitHub) {
     let Some(pr) = github.look() else { return };
-    let (_session, mut reports) = desk.open();
+    let (_session, mut reports) = desk.open(None);
     desk.take_prs(&pr, &BTreeMap::new()).await.unwrap();
     let mut looks_for = BTreeMap::new();
     while let Some(report) = reports.recv().await {

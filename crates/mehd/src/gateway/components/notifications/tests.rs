@@ -1,6 +1,13 @@
 use super::*;
-use crate::gateway::{Keep, While, bench::Bench};
+use crate::gateway::{
+    Keep, While,
+    bench::{Bench, summary},
+};
 use meh_link::api::notifications::Happened;
+use meh_proto::{
+    id::{ProfileId, ProjectId, QuestionId},
+    thread::Summary,
+};
 
 fn read_at(id: &str, at_ms: u64) -> Row {
     Row {
@@ -94,4 +101,53 @@ fn a_database_that_cant_be_written_is_only_reported_when_it_starts() {
     let failing = [false, true, true, false, true];
     let said = failing.map(|is_failing| starts_to_fail(&mut core.view(), is_failing));
     assert_eq!(said, [false, true, false, false, true]);
+}
+
+#[test]
+fn archiving_a_thread_drops_what_was_asked_below_it_but_not_what_asks_now() {
+    let bench = Bench::new();
+    let [parent, known, new] = [1, 2, 3].map(ThreadId::made_at);
+    let question = QuestionId::made_at(1);
+    let turned = |thread, before: Option<&Listed>, changes: &dyn Fn(&mut Summary)| {
+        let mut its = summary(ProfileId::made_at(1));
+        its.last_active_ms = crate::now_ms();
+        its.parent = Some(parent).filter(|parent| *parent != thread);
+        its.question = its.parent.map(|_| question);
+        changes(&mut its);
+        Turned {
+            thread,
+            before: before.cloned(),
+            now: Listed::new(DeviceId::made_at(2), ProjectId::made_at(1), its),
+        }
+    };
+    let saves = |all: &[Turned]| {
+        let mut core = bench.gateway.core();
+        let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
+            for its in all {
+                let (thread, listed) = (its.thread, Box::new(its.now.clone()));
+                step.show(News::Thread { thread, listed });
+            }
+            threads_changed(step, all)
+        });
+        saved.unwrap();
+        let view = core.view();
+        let unread = &view.mine::<State>().unread;
+        unread.keys().copied().collect::<Vec<_>>()
+    };
+    let asks = |_: &mut Summary| {};
+    let before = [turned(parent, None, &asks), turned(known, None, &asks)];
+    assert_eq!(saves(&before), [known]);
+    let by_hand = |its: &mut Summary| {
+        (its.archived, its.archived_at_ms) = (Some(Archived::ByHand), Some(1));
+    };
+    let says_more = |its: &mut Summary| its.said = Some("Which one?".into());
+    let after = [
+        turned(new, None, &asks),
+        turned(parent, Some(&before[0].now), &by_hand),
+        turned(known, Some(&before[1].now), &says_more),
+    ];
+    assert_eq!(saves(&after), [new]);
+    let mut core = bench.gateway.core();
+    let kept = core.save(While::ItsTheGateway, Keep::Soon, |step| load(step.tx()));
+    assert!(kept.unwrap().unread.into_keys().eq([new]));
 }

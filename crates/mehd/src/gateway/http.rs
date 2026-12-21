@@ -30,7 +30,9 @@ use hyper_util::{
 };
 use meh_link::{
     answer::{Failure, FailureKind},
-    api::{ErrorCode, Linked, OLDEST_API, Problem, Scope, door, mcp, moving::DATABASE},
+    api::{
+        ErrorCode, Linked, OLDEST_API, Problem, Scope, THREADS_AT_ONCE, door, mcp, moving::DATABASE,
+    },
     listen::{Encrypted, Limits, Strangers, encrypt},
     pairing::PairError,
     shared::setting::CantSet,
@@ -336,9 +338,13 @@ async fn orders(
 ) -> Response {
     let (out, received) = mpsc::channel(64);
     let (link, mut orders) = gateway.links_as(worker, as_one_that);
+    let linked = Linked {
+        link,
+        threads_at_once: Some(THREADS_AT_ONCE),
+    };
     tokio::spawn(async move {
         let follow = async {
-            if out.send(sent(&Linked { link })).await.is_err() {
+            if out.send(sent(&linked)).await.is_err() {
                 return;
             }
             loop {

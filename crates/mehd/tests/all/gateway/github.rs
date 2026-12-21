@@ -567,6 +567,7 @@ fn brings(projects: &[(ProjectId, Option<&str>)]) -> Report {
         projects: projects.iter().map(known).collect(),
         profiles: BTreeMap::new(),
         there: Default::default(),
+        parts: 0,
     }
 }
 

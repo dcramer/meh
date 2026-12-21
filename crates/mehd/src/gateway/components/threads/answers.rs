@@ -1,13 +1,12 @@
 use super::{
     State,
-    archiving::Turned,
     held::keeps_words,
     listing::{Listing, put},
 };
 use crate::gateway::{
     GatewayError, Result, Step, View,
     base::kept::{KeptKind, keep},
-    shared::access::is_in,
+    shared::{access::is_in, threads::Turned},
 };
 use meh_link::api::{HeldAnswer, Index, Listed, News, NotSent};
 use meh_proto::{
@@ -106,7 +105,7 @@ pub fn hold_answer(
     });
     Ok(Some(Turned {
         thread,
-        before,
+        before: Some(before),
         now,
     }))
 }

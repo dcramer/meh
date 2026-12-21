@@ -1,5 +1,6 @@
 use super::*;
 use meh_link::api::{Report, What, order::Order};
+use tokio::sync::oneshot;
 
 const TASK: &str = "Train it";
 const TOLD: &str = "Use the small model";
@@ -23,9 +24,16 @@ fn is_about_a_thread(order: &Order) -> bool {
     matches!(order.what, What::Thread(_) | What::Start(_))
 }
 
-async fn stays_linked(gateway: Gateway, desk: Desk, worker: DeviceId, loses_answers: bool) {
+async fn stays_linked(
+    gateway: Gateway,
+    desk: Desk,
+    worker: DeviceId,
+    loses_answers: bool,
+    is_back: oneshot::Sender<()>,
+) {
+    let mut is_back = Some(is_back);
     let (link, mut orders) = gateway.link(worker);
-    let (session, mut reports) = desk.open();
+    let (session, mut reports) = desk.open(None);
     let mut lost = vec![];
     loop {
         tokio::select! {
@@ -37,8 +45,12 @@ async fn stays_linked(gateway: Gateway, desk: Desk, worker: DeviceId, loses_answ
             }
             Some(report) = reports.recv() => {
                 let is_lost = matches!(&report, Report::Answer { order, .. } if lost.contains(order));
+                let is_hello = matches!(&report, Report::Hello { .. });
                 if !is_lost {
                     gateway.report(worker, link, vec![report]).unwrap();
+                }
+                if let Some(is_back) = is_back.take_if(|_| is_hello) {
+                    let _ = is_back.send(());
                 }
             }
             else => return,
@@ -94,10 +106,10 @@ impl Office {
     pub async fn links(&mut self, gateway: Gateway, loses_answers: bool) {
         ends(&mut self.its_link).await;
         let (desk, worker) = (self.remote.desk.clone(), self.remote.worker);
-        let linked = stays_linked(gateway.clone(), desk, worker, loses_answers);
+        let (says_it, is_back) = oneshot::channel();
+        let linked = stays_linked(gateway, desk, worker, loses_answers, says_it);
         self.its_link = tokio::spawn(linked);
-        let is_back = async || gateway.index().workers[&worker].online;
-        meh_testing::until(is_back, |is_back| *is_back).await;
+        soon(is_back).await.unwrap();
     }
 
     pub fn uses(&self, tool: &'static str, with: Value) -> JoinHandle<Result<String, String>> {

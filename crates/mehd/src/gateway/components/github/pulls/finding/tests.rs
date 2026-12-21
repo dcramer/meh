@@ -83,6 +83,7 @@ impl Desk {
             threads: its.collect(),
             projects: BTreeMap::new(),
             profiles: BTreeMap::new(),
+            parts: 0,
         };
         self.worker.reports(&self.bench.gateway, hello);
     }

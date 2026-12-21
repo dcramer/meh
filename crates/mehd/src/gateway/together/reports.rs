@@ -53,6 +53,7 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
             projects,
             profiles,
             there,
+            parts: _,
         } => {
             let there = in_one(&mut info).unwrap_or(there);
             let used = threads.values().map(|(_, summary)| summary.profile);

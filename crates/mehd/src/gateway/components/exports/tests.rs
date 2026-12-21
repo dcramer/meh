@@ -110,6 +110,7 @@ impl Office {
             projects: [].into(),
             profiles: [].into(),
             there: Default::default(),
+            parts: 0,
         };
         worker.reports(gateway, hello);
         let id = MessageId::made_at(1);

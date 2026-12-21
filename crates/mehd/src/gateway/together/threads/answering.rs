@@ -120,14 +120,10 @@ fn holds(
     };
     let turned = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
         let turned = threads::hold_answer(step, thread, held)?;
-        if let Some(its) = &turned {
-            notifications::thread_changed(step, thread, Some(&its.before), &its.now)?;
-        }
+        notifications::threads_changed(step, turned.as_slice())?;
         Ok(turned)
     })?;
-    if let Some(its) = turned {
-        reported::has_changed(core, thread, Some(&its.before), &its.now);
-    }
+    reported::have_changed(core, turned.as_slice());
     delivering::delivers(&mut core.view(), thread);
     Ok(())
 }

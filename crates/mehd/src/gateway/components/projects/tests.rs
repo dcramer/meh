@@ -81,6 +81,7 @@ fn hello(projects: impl IntoIterator<Item = (ProjectId, KnownProject)>) -> Repor
         projects: projects.into_iter().collect(),
         profiles: BTreeMap::new(),
         there: Default::default(),
+        parts: 0,
     }
 }
 

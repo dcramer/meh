@@ -5,7 +5,9 @@ use crate::{
     way::Way,
 };
 use meh_link::{
-    api::{ErrorCode, Linked, Moved, Order, Report, Reports, What, mcp::Links, order},
+    api::{
+        ErrorCode, Linked, Moved, Order, Report, Reports, THREADS_AT_ONCE, What, mcp::Links, order,
+    },
     client::{Client, ClientError},
 };
 use serde_json::Value;
@@ -20,10 +22,20 @@ const BATCH: usize = 100;
 
 async fn batch(reports: &mut mpsc::Receiver<Report>) -> Option<Vec<Report>> {
     let mut batch = vec![];
-    match tokio::time::timeout(HEARTBEAT, reports.recv_many(&mut batch, BATCH)).await {
-        Ok(0) => None,
-        Ok(_) | Err(_) => Some(batch),
+    match tokio::time::timeout(HEARTBEAT, reports.recv()).await {
+        Ok(None) => return None,
+        Ok(first) => batch.extend(first),
+        Err(_) => return Some(batch),
     }
+    let is_large =
+        |report: &Report| matches!(report, Report::Threads { .. } | Report::Hello { .. });
+    while batch.len() < BATCH && !batch.last().is_some_and(is_large) {
+        match reports.try_recv() {
+            Ok(report) => batch.push(report),
+            Err(_) => break,
+        }
+    }
+    Some(batch)
 }
 
 async fn follow_orders(session: &Session, mut orders: mpsc::UnboundedReceiver<Order>) {
@@ -36,7 +48,7 @@ pub async fn stay_here(gateway: Gateway, desk: Desk) {
     desk.reach_through(Way::Here(gateway.clone()));
     loop {
         let (link, orders) = gateway.link(gateway.id());
-        let (session, mut reports) = desk.open();
+        let (session, mut reports) = desk.open(Some(THREADS_AT_ONCE));
         let report = async {
             while let Some(batch) = batch(&mut reports).await {
                 match gateway.report(gateway.id(), link, batch) {
@@ -128,13 +140,16 @@ async fn link(
 ) -> Result<(), ClientError> {
     let mut stream = client.stream::<Value>(&Links::OURS.path()).await?;
     let unreadable = |error: serde_json::Error| ClientError::Unreadable(error.to_string());
-    let Linked { link } = serde_json::from_value(stream.next().await?).map_err(unreadable)?;
+    let Linked {
+        link,
+        threads_at_once,
+    } = serde_json::from_value(stream.next().await?).map_err(unreadable)?;
     *linked = true;
     desk.was_refused(None);
     updates.reached_gateway();
     tracing::info!("linked to the gateway");
     meh_telemetry::happened("reach the gateway").tell();
-    let (session, mut reports) = desk.open();
+    let (session, mut reports) = desk.open(threads_at_once);
     let report = async {
         while let Some(reports) = batch(&mut reports).await {
             if !client
@@ -168,5 +183,32 @@ async fn link(
     tokio::select! {
         result = report => result,
         result = follow => result,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_link::load::Load;
+
+    #[tokio::test]
+    async fn a_part_of_the_threads_is_the_last_of_its_request() {
+        let (out, mut reports) = mpsc::channel(8);
+        let load = || Report::Load {
+            load: Load::default(),
+        };
+        let part = || Report::Threads {
+            threads: Default::default(),
+            there: Default::default(),
+        };
+        for report in [load(), part(), part(), load(), load()] {
+            out.send(report).await.unwrap();
+        }
+        drop(out);
+        let mut sizes = vec![];
+        while let Some(batch) = batch(&mut reports).await {
+            sizes.push(batch.len());
+        }
+        assert_eq!(sizes, [2, 1, 2]);
     }
 }

@@ -20,6 +20,7 @@ pub mod models;
 mod new_projects;
 mod offers;
 pub mod parcels;
+mod parts;
 mod prs;
 mod pushes;
 mod repos;
@@ -502,7 +503,7 @@ impl Desk {
         }
     }
 
-    fn hello(&self) -> Result<Report, String> {
+    fn hello(&self, at_once: Option<usize>) -> Result<Vec<Report>, String> {
         let its_projects = self.0.worker.projects().map_err(say)?;
         let held = self.0.held.lock().unwrap();
         let (info, there) = (held.info.clone(), held.folders.clone());
@@ -519,13 +520,16 @@ impl Desk {
             .map(|(id, profile)| (*id, profile.clone()))
             .collect();
         drop(held);
-        Ok(Report::Hello {
+        let (mut reports, last) = parts::of(self.0.worker.all().map_err(say)?, there, at_once);
+        reports.push(Report::Hello {
             info,
-            threads: self.0.worker.all().map_err(say)?,
+            threads: last.threads,
             projects,
             profiles,
-            there,
-        })
+            there: last.there,
+            parts: reports.len(),
+        });
+        Ok(reports)
     }
 
     fn follow_projects(&self, held: &mut Held) -> Result<Vec<ProjectId>, WorkerError> {
@@ -584,7 +588,7 @@ impl Desk {
         Ok(())
     }
 
-    pub fn open(&self) -> (Session, mpsc::Receiver<Report>) {
+    pub fn open(&self, threads_at_once: Option<usize>) -> (Session, mpsc::Receiver<Report>) {
         self.0.held.lock().unwrap().listed_profiles.clear();
         let (out, received) = mpsc::channel(256);
         let watched = Arc::<Mutex<HashSet<ThreadId>>>::default();
@@ -613,6 +617,7 @@ impl Desk {
             updates: self.0.worker.updates(),
             extra: self.0.reports.subscribe(),
             answers: given,
+            threads_at_once,
         };
         let (handing_over, gateway) = (self.clone(), out.clone());
         tokio::spawn(async move {
@@ -637,19 +642,20 @@ impl Desk {
             mut updates,
             mut extra,
             mut answers,
+            threads_at_once,
         }: Sources,
     ) -> Result<(), String> {
         let mut say_hello = true;
         loop {
             if std::mem::take(&mut say_hello) {
-                let hello = self.hello()?;
+                let hello = self.hello(threads_at_once)?;
                 let (load, models) = {
                     let held = self.0.held.lock().unwrap();
                     (held.load.clone(), held.models.clone())
                 };
                 let load = load.map(|load| Report::Load { load });
                 let models = models.map(|models| Report::Models { models });
-                for report in std::iter::once(hello).chain(load).chain(models) {
+                for report in hello.into_iter().chain(load).chain(models) {
                     if out.send(report).await.is_err() {
                         return Ok(());
                     }
@@ -659,11 +665,11 @@ impl Desk {
                 biased;
                 () = out.closed() => return Ok(()),
                 Some(answer) = answers.recv() => {
-                    let mut reports = self.what_happened(&mut updates, watched)?;
+                    let mut reports = self.what_happened(&mut updates, watched, threads_at_once)?;
                     for _ in 0..extra.len() {
                         match extra.try_recv() {
                             Ok(report) => reports.push(report),
-                            Err(broadcast::error::TryRecvError::Lagged(_)) => reports.push(self.hello()?),
+                            Err(broadcast::error::TryRecvError::Lagged(_)) => reports.extend(self.hello(threads_at_once)?),
                             Err(_) => break,
                         }
                     }
@@ -677,7 +683,7 @@ impl Desk {
                 },
                 report = extra.recv() => match report {
                     Ok(report) => {
-                        let mut reports = self.what_happened(&mut updates, watched)?;
+                        let mut reports = self.what_happened(&mut updates, watched, threads_at_once)?;
                         reports.push(report);
                         reports
                     }
@@ -697,12 +703,15 @@ impl Desk {
         &self,
         updates: &mut broadcast::Receiver<Update>,
         watched: &Mutex<HashSet<ThreadId>>,
+        threads_at_once: Option<usize>,
     ) -> Result<Vec<Report>, String> {
         let mut reports = vec![];
         for _ in 0..updates.len() {
             match updates.try_recv() {
                 Ok(update) => reports.extend(self.describe(update, watched)),
-                Err(broadcast::error::TryRecvError::Lagged(_)) => reports.push(self.hello()?),
+                Err(broadcast::error::TryRecvError::Lagged(_)) => {
+                    reports.extend(self.hello(threads_at_once)?)
+                }
                 Err(_) => break,
             }
         }
@@ -1814,6 +1823,7 @@ struct Sources {
     updates: broadcast::Receiver<Update>,
     extra: broadcast::Receiver<Report>,
     answers: mpsc::UnboundedReceiver<Report>,
+    threads_at_once: Option<usize>,
 }
 
 #[derive(Clone)]
@@ -2113,7 +2123,7 @@ mod tests {
         let folder = meh_testing::Folder::new();
         let desk = no_agents::desk(&folder);
         let thread = with_a_thread(&desk, &folder).await;
-        let (session, mut reports) = desk.open();
+        let (session, mut reports) = desk.open(None);
         for id in 1..=50 {
             let title = format!("Title {id}");
             let command = ThreadCommand::Rename {

@@ -35,7 +35,7 @@ pub fn wakes<F>(
 ) where
     F: Future<Output = Did> + Send + 'static,
 {
-    if view.is_linked(on) {
+    if view.has_said_hello(on) {
         runs(view, key, does);
     }
 }

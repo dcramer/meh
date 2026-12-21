@@ -3,6 +3,7 @@ mod changing;
 mod delivering;
 mod folders;
 mod habitats;
+mod parts;
 mod putting_away;
 mod starting_later;
 mod waited_for;
@@ -155,6 +156,7 @@ impl Home {
             projects: Default::default(),
             profiles: Default::default(),
             there: Default::default(),
+            parts: 0,
         };
         worker.reports(&self.gateway, hello);
     }
@@ -241,6 +243,7 @@ impl Home {
             projects: Default::default(),
             profiles: Default::default(),
             there: Default::default(),
+            parts: 0,
         };
         on.reports(&self.gateway, hello);
     }
@@ -659,6 +662,7 @@ async fn an_open_thread_goes_on_where_another_device_has_it() {
         projects: Default::default(),
         profiles: Default::default(),
         there: Default::default(),
+        parts: 0,
     };
     home.far.reports(&home.gateway, hello);
     let asked = FollowThread {
@@ -927,6 +931,7 @@ async fn a_message_to_an_offline_worker_is_held_by_the_gateway_and_delivered_whe
         projects: Default::default(),
         profiles: Default::default(),
         there: Default::default(),
+        parts: 0,
     };
     home.near.reports(&home.gateway, hello);
 
@@ -1011,6 +1016,7 @@ async fn a_held_message_refused_by_the_worker_is_marked_not_sent_and_holds_the_n
         projects: Default::default(),
         profiles: Default::default(),
         there: Default::default(),
+        parts: 0,
     };
     home.near.reports(&home.gateway, hello);
 
@@ -1090,6 +1096,7 @@ async fn a_trail_left_while_the_gateway_was_away_is_asked_for_once_its_back() {
             projects: Default::default(),
             profiles: Default::default(),
             there: Default::default(),
+            parts: 0,
         }
     };
     home.near.reports(&home.gateway, hello(9));
