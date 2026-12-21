@@ -56,6 +56,9 @@ impl Actor {
                 });
             }
         }
+        if change.events.iter().any(ends_a_turn) {
+            local.asks = None;
+        }
         if local.hold.is_stopping() {
             self.goes_on_stopping(&change, &mut local);
         }

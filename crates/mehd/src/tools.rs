@@ -352,8 +352,9 @@ impl Tools {
                 }
                 let pick = pick.map(from_the_number_people_see);
                 let pick = pick.filter(|pick| *pick < choices.len());
-                let reply = "Asked. The answer comes as a message. End your turn if nothing else \
-                             is left to do."
+                let reply = "Asked. They see it once your turn ends, and the answer comes as a \
+                             message. So end your turn now, unless something is left to do that \
+                             doesn't depend on the answer."
                     .to_owned();
                 worker
                     .ask_user_tool(thread, question, choices, pick, saved_call(call_id, &reply))

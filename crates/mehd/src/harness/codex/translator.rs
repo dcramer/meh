@@ -10,11 +10,12 @@ use meh_proto::{
         EventKind, FileChange, Live, PlanItem, PlanStatus, Step, StepKind, StepStatus, TurnEnd,
         Usage,
     },
-    id::MessageId,
+    id::{MessageId, QuestionId},
     profile::Harness,
     quota::{Reading, window_name},
     tally::Tally,
 };
+use meh_thread::Question;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -383,6 +384,9 @@ impl Translator {
                 if !completed || helper.is_some() || text.is_empty() {
                     return vec![];
                 }
+                if let Some(question) = asked_without_waiting(item, now_ms) {
+                    return vec![Output::Event(question.asked())];
+                }
                 let id = self.message_id(id, now_ms);
                 let content = vec![Block::text(text)];
                 return vec![Output::Event(EventKind::AgentMessage { id, content })];
@@ -523,6 +527,28 @@ impl Translator {
     }
 }
 
+fn asked_without_waiting(item: &Value, now_ms: u64) -> Option<Question> {
+    if item["delivery"] != "async" {
+        return None;
+    }
+    let questions = item["questions"].as_array()?.iter();
+    let questions = questions.filter_map(|question| {
+        let options = question["options"].as_array().into_iter().flatten();
+        let choices: Vec<_> = options
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        Some(Question {
+            id: QuestionId::made_at(now_ms),
+            text: question["title"].as_str()?.to_owned(),
+            pick: (!choices.is_empty()).then_some(0),
+            choices,
+            offer: None,
+        })
+    });
+    questions.reduce(Question::and)
+}
+
 fn count_changes(diff: &str) -> (u32, u32) {
     let hunks = diff.lines().skip_while(|line| !line.starts_with("@@"));
     hunks.fold((0, 0), |(added, removed), line| {
@@ -585,6 +611,43 @@ mod tests {
                 content
             })]
         );
+    }
+
+    #[test]
+    fn a_question_it_doesnt_wait_for_is_a_question() {
+        let said = |item: Value| codex().notification("item/completed", &completed(item), NOW);
+        let asks = |questions: Value| {
+            said(
+                json!({"type": "agentMessage", "id": "call_1", "text": "Which branch?",
+                "delivery": "async", "questions": questions, "phase": "final_answer"}),
+            )
+        };
+        let branch = json!({"title": "Which branch?", "options": ["main", "dev"]});
+        let name = json!({"title": "What name?"});
+        let one = asks(json!([branch]));
+        let [
+            Output::Event(EventKind::Asked {
+                question,
+                choices,
+                pick: Some(0),
+                blocks: false,
+                ..
+            }),
+        ] = one.as_slice()
+        else {
+            panic!("{one:?}")
+        };
+        assert_eq!(question, "Which branch?");
+        assert_eq!(choices, &["main", "dev"]);
+        let two = asks(json!([branch, name]));
+        let [Output::Event(EventKind::Asked { question, .. })] = two.as_slice() else {
+            panic!("{two:?}")
+        };
+        assert_eq!(question, "Which branch?\n\n- main\n- dev\n\nWhat name?");
+        let only_says = asks(json!([]));
+        let [Output::Event(EventKind::AgentMessage { .. })] = only_says.as_slice() else {
+            panic!("{only_says:?}")
+        };
     }
 
     #[test]

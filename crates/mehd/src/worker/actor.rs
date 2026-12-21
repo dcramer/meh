@@ -5,6 +5,7 @@ pub(super) mod folder;
 pub(super) mod handing;
 pub(super) mod inbox;
 pub(super) mod process;
+mod question;
 mod resting;
 mod signing_in;
 pub(super) mod starting_over;
@@ -36,7 +37,9 @@ use meh_proto::{
     id::{DeviceId, EditId, MessageId, QuestionId, ThreadId},
     thread::{Summary, WaitsForYou},
 };
-use meh_thread::{Arrival, Fact, State, What, arrives, had_nothing_for_you, look_again_at};
+use meh_thread::{
+    Arrival, Fact, Question, State, What, arrives, had_nothing_for_you, look_again_at,
+};
 use process::{Next, Process};
 use std::{
     collections::VecDeque,
@@ -576,19 +579,22 @@ impl Actor {
                 offer,
                 tool_call,
             } => {
-                if self.summary.question.is_some() && !self.outlived {
+                self.write_unsaved()?;
+                if self.is_asking() {
                     return Err(WorkerError::AlreadyAsking);
                 }
-                let id = QuestionId::made_at(now_ms());
+                let mut local = self.next_local();
+                let question = Question {
+                    id: QuestionId::made_at(now_ms()),
+                    text: question,
+                    choices,
+                    pick,
+                    offer,
+                };
+                let asked = self.asks(&mut local, question);
                 self.commit(Change {
-                    events: vec![EventKind::Asked {
-                        id,
-                        question,
-                        choices,
-                        pick,
-                        blocks: false,
-                        offer,
-                    }],
+                    events: asked.into_iter().collect(),
+                    local: Some(local),
                     tool_calls: tool_call.into_iter().collect(),
                     ..Change::default()
                 })?;
@@ -948,15 +954,6 @@ impl Actor {
         }
     }
 
-    pub(super) fn what_is_open(&self) -> Option<String> {
-        self.summary.question?;
-        let (asked, _) = self.shared.asked(self.thread).unwrap_or_default();
-        Some(format!(
-            "Your question \"{asked}\" is still open. The answer comes as a message, so don't ask \
-             it again."
-        ))
-    }
-
     async fn catch_up(&mut self) {
         while self.unsaved.is_none()
             && let Some(output) = self.process.already_said()
@@ -1146,10 +1143,12 @@ impl Actor {
                 change.and(self.leaves_a_session_that_heard_nothing(&mut local));
                 local.counted.add(usage);
                 let went_well = *end == TurnEnd::Finished;
-                let nothing_for_you = went_well && self.had_nothing_for_you();
+                let question = local.asks.take().filter(|_| went_well);
+                let nothing_for_you = went_well && question.is_none() && self.had_nothing_for_you();
                 change
                     .events
                     .extend(self.finished_plan().filter(|_| went_well));
+                change.events.extend(question.map(Question::asked));
                 change.events.push(EventKind::TurnFinished {
                     end: end.clone(),
                     usage: usage.clone(),
@@ -1166,9 +1165,29 @@ impl Actor {
                 }
                 change.events.push(kind);
             }
-            EventKind::Asked { id, .. } => {
+            EventKind::Asked {
+                id, blocks: true, ..
+            } => {
                 self.native = Some(*id);
                 change.events.push(kind);
+            }
+            EventKind::Asked {
+                id,
+                question,
+                choices,
+                pick,
+                blocks: false,
+                offer,
+            } => {
+                let question = Question {
+                    id: *id,
+                    text: question.clone(),
+                    choices: choices.clone(),
+                    pick: *pick,
+                    offer: offer.clone(),
+                };
+                let asked = self.asks(&mut local, question);
+                change.events.extend(asked);
             }
             _ => change.events.push(kind),
         }
@@ -1184,6 +1203,7 @@ impl Actor {
 
     fn finished_plan(&self) -> Option<EventKind> {
         let goes_on = self.summary.question.is_some()
+            || self.next_local().asks.is_some()
             || !self.summary.waits.is_empty()
             || !self.summary.wake_ups.is_empty()
             || !self.summary.background.is_empty();

@@ -34,7 +34,10 @@ async fn agents_reach_meh_through_mcp() {
     );
 
     let question = json!({"question": "Keep the old API?", "choices": ["Yes", "No"], "pick": 2});
-    place.use_tool(&own, "user_ask", question);
+    let asked = place.use_tool(&own, "user_ask", question);
+    assert!(asked.contains("once your turn ends"), "{asked}");
+    assert_eq!(place.index().await.threads[&race].summary.question, None);
+    place.ends_its_turn(race, &own).await;
     let (question, choices, pick) = place.until_it_asks(race).await;
     assert_eq!((choices, pick), (vec!["Yes".into(), "No".into()], Some(1)));
     place.answer(race, question, "No").await;
@@ -86,6 +89,7 @@ async fn a_new_task_gets_its_own_thread_when_the_person_says_so() {
     let task = json!({"title": "Fix the footer", "prompt": "Fix the footer on phones"});
     let asked = place.use_tool(&own, "thread_offer", task);
     assert!(asked.starts_with("Asked."), "{asked}");
+    place.ends_its_turn(race, &own).await;
     let (question, choices, _) = place.until_it_asks(race).await;
     assert_eq!(choices[0], "New thread");
     place.answer(race, question, "New thread").await;

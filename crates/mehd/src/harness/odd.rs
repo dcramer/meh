@@ -129,7 +129,9 @@ impl Heard {
                 assert!(self.in_turn, "ended twice");
                 (self.in_turn, self.question) = (false, None);
             }
-            Output::Event(EventKind::Asked { id, .. }) => self.question = Some(id),
+            Output::Event(EventKind::Asked {
+                id, blocks: true, ..
+            }) => self.question = Some(id),
             Output::Event(EventKind::Step(step)) => {
                 let is_known = match step.status {
                     StepStatus::Running => !self.running.insert(step.id.clone()),

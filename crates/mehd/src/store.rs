@@ -32,7 +32,7 @@ use meh_proto::{
     tally::Tally,
     thread::{ApplyError, Summary},
 };
-use meh_thread::{Edits, Hold, ItsPullRequest, TooLate};
+use meh_thread::{Edits, Hold, ItsPullRequest, Question, TooLate};
 pub use output::moving::MadeSmall;
 use output::{Output, Printed, letting_go::LettingGo, moving};
 pub use reads::{Reader, Reads};
@@ -225,6 +225,8 @@ pub struct Local {
     pub counted: Tally,
     #[serde(default)]
     pub has_no_plans: bool,
+    #[serde(default)]
+    pub asks: Option<Question>,
     #[serde(default)]
     pub run: Option<SavedRun>,
 }

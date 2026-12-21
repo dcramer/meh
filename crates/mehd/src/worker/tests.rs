@@ -856,6 +856,15 @@ impl Bench {
             .await
     }
 
+    async fn asked_and_goes_on(&mut self, thread: ThreadId, next: &str) -> QuestionId {
+        let ask = self.worker.ask_user(thread, "Which?".into(), vec![], None);
+        ask.await.unwrap();
+        self.tell(thread, next).await;
+        let question = self.finish().await.question.unwrap();
+        self.started().await;
+        question
+    }
+
     async fn use_up_turns_without_a_person(&mut self, thread: ThreadId) {
         for n in 1..=MOST_WAKES {
             self.finish().await;
@@ -2778,9 +2787,7 @@ async fn an_answer_counts_as_delivered_once_the_agent_has_it() {
         bench.started().await;
         bench.fake.0.lock().unwrap().longest = Some(400);
         let person = DeviceId::made_at(1);
-        let ask = bench.worker.ask_user(thread, "Which?".into(), vec![], None);
-        ask.await.unwrap();
-        let question = bench.worker.summary(thread).unwrap().question.unwrap();
+        let question = bench.asked_and_goes_on(thread, "two").await;
         let answer = "The left one".to_owned();
         let answer = bench.worker.answer(thread, question, answer, person);
         answer.await.unwrap();
@@ -3248,8 +3255,8 @@ async fn a_new_session_hears_what_was_done_but_not_what_it_gets_anyway() {
     answered.await.unwrap();
     bench.started().await;
     let heard = bench.fake.heard().pop().unwrap();
-    let past = "The person: one\n\nYou asked: Which?\n\nYou ran, and it failed: cargo test\n\n\
-                You edited: src/shed.rs";
+    let past = "The person: one\n\nYou ran, and it failed: cargo test\n\n\
+                You edited: src/shed.rs\n\nYou asked: Which?";
     assert!(so_far(&heard).ends_with(past), "{heard}");
     assert_eq!(heard.matches("The left").count(), 1, "{heard}");
 }
@@ -3300,9 +3307,7 @@ async fn a_new_session_hears_an_answer_where_the_last_one_did() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
-    let ask = bench.worker.ask_user(thread, "Which?".into(), vec![], None);
-    ask.await.unwrap();
-    let question = bench.worker.summary(thread).unwrap().question.unwrap();
+    let question = bench.asked_and_goes_on(thread, "two").await;
     let device = DeviceId::made_at(1);
     let answer = bench.worker.answer(thread, question, "Left".into(), device);
     answer.await.unwrap();
@@ -3311,7 +3316,7 @@ async fn a_new_session_hears_an_answer_where_the_last_one_did() {
     bench.started().await;
     bench.finish().await;
     let past = bench.is_told_so_far(thread, "Left").await;
-    let expected = "The person: one\n\nYou asked: Which?\n\n\
+    let expected = "The person: one\n\nYou asked: Which?\n\nThe person: two\n\n\
                     You: I'll take the right one meanwhile.\n\nThe person answered: Left";
     assert_eq!(past, expected);
 }
@@ -4022,7 +4027,7 @@ async fn the_agent_hears_why_setup_failed() {
 }
 
 #[tokio::test]
-async fn a_tools_question_is_answered_with_a_message() {
+async fn a_question_shows_once_the_turn_ends_and_its_answer_is_a_message() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
@@ -4032,27 +4037,99 @@ async fn a_tools_question_is_answered_with_a_message() {
     };
     ask().await.unwrap();
     let asked = bench.worker.summary(thread).unwrap();
-    assert_eq!(asked.mark(), Mark::NeedsYou);
+    assert_eq!((asked.mark(), asked.question), (Mark::Running, None));
     assert!(matches!(ask().await, Err(WorkerError::AlreadyAsking)));
+    bench.says("Here is why.").await;
+    let asked = bench.finish().await;
+    assert_eq!(asked.mark(), Mark::NeedsYou);
+    let log = bench.worker.after(thread, 0, 100).unwrap();
+    let [
+        ..,
+        EventKind::AgentMessage { .. },
+        EventKind::Asked { .. },
+        EventKind::TurnFinished { .. },
+    ] = &log
+        .iter()
+        .map(|event| event.kind.clone())
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("{log:#?}")
+    };
+
     let question = asked.question.unwrap();
     let device = DeviceId::made_at(1);
     let answer = || bench.worker.answer(thread, question, "A".into(), device);
     answer().await.unwrap();
     assert!(answer().await.is_err(), "only once");
-    assert_eq!(bench.fake.heard(), ["send one"], "it's still busy");
-    bench.fake.say(finished(TurnEnd::Finished));
     bench.started().await;
     let expected = "send The person answered your question \"Which?\": A";
     assert_eq!(bench.fake.heard()[1], expected);
+}
 
-    let (question, choices) = ("And?".to_owned(), vec![]);
-    let ask = bench.worker.ask_user(thread, question, choices, None);
+#[tokio::test]
+async fn a_question_of_a_turn_that_was_stopped_or_failed_never_shows() {
+    let failed = TurnEnd::Failed {
+        error: "Overloaded".into(),
+    };
+    for (end, mark) in [(TurnEnd::Interrupted, Mark::Idle), (failed, Mark::Failed)] {
+        let mut bench = Bench::new();
+        let thread = bench.thread("one").await;
+        bench.started().await;
+        let ask = bench.worker.ask_user(thread, "Which?".into(), vec![], None);
+        ask.await.unwrap();
+        if end == TurnEnd::Interrupted {
+            bench.worker.interrupt(thread).await.unwrap();
+        } else {
+            bench.fake.say(finished(end));
+        }
+        assert_eq!(bench.until(is_over).await.mark(), mark);
+        bench.say_as_a_person(thread, "two").await;
+        bench.started().await;
+        assert_eq!(bench.finish().await.question, None);
+    }
+}
+
+#[tokio::test]
+async fn a_question_of_a_turn_that_was_cut_off_shows_once_it_ends() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let ask = bench.worker.ask_user(thread, "Which?".into(), vec![], None);
     ask.await.unwrap();
-    bench.worker.interrupt(thread).await.unwrap();
-    let stopped = bench
-        .until(|kind| *kind == finished(TurnEnd::Interrupted))
-        .await;
-    assert_eq!(stopped.mark(), Mark::Idle, "stopping withdraws it");
+    bench.restart();
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    assert!(heard.contains("You already asked \"Which?\""), "{heard}");
+    assert_eq!(bench.worker.summary(thread).unwrap().question, None);
+    assert_eq!(bench.finish().await.mark(), Mark::NeedsYou);
+    let asks = |kind: &EventKind| matches!(kind, EventKind::Asked { .. });
+    assert_eq!(bench.times(thread, asks), 1);
+}
+
+#[tokio::test]
+async fn what_an_agent_asks_by_itself_without_waiting_becomes_one_question() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    for (at, question) in [(1, "Which?"), (2, "Why?")] {
+        bench.fake.say(EventKind::Asked {
+            id: QuestionId::made_at(at),
+            question: question.into(),
+            choices: vec!["A".into()],
+            pick: Some(0),
+            blocks: false,
+            offer: None,
+        });
+    }
+    bench.says("Here is why.").await;
+    assert_eq!(bench.worker.summary(thread).unwrap().question, None);
+    let question = bench.finish().await.question.unwrap();
+    let device = DeviceId::made_at(1);
+    let answer = bench.worker.answer(thread, question, "B".into(), device);
+    answer.await.unwrap();
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    assert!(heard.contains("Which?\n\n- A\n\nWhy?\n\n- A"), "{heard}");
 }
 
 #[tokio::test]
@@ -4063,7 +4140,9 @@ async fn an_answer_waits_until_the_agent_can_hear_it() {
     let person = DeviceId::made_at(1);
     let delivered = |log: &[Event]| -> Vec<_> {
         let taken = log.iter().filter_map(|event| match &event.kind {
-            EventKind::Delivered { messages, answers } => Some((messages.len(), answers.clone())),
+            EventKind::Delivered { messages, answers } if !answers.is_empty() => {
+                Some((messages.len(), answers.clone()))
+            }
             _ => None,
         });
         taken.collect()
@@ -4076,9 +4155,7 @@ async fn an_answer_waits_until_the_agent_can_hear_it() {
         answers.collect()
     };
 
-    let ask = bench.worker.ask_user(thread, "Which?".into(), vec![], None);
-    ask.await.unwrap();
-    let early = bench.worker.summary(thread).unwrap().question.unwrap();
+    let early = bench.asked_and_goes_on(thread, "two").await;
     let answer = bench.worker.answer(thread, early, "This".into(), person);
     answer.await.unwrap();
     let log = bench.worker.after(thread, 0, 100).unwrap();
@@ -4101,29 +4178,6 @@ async fn an_answer_waits_until_the_agent_can_hear_it() {
     let log = bench.worker.after(thread, 0, 100).unwrap();
     assert_eq!(queued(&log), [true, false]);
     assert_eq!(delivered(&log).len(), 1, "it heard the second one at once");
-}
-
-#[tokio::test]
-async fn a_question_comes_after_what_led_up_to_it() {
-    let mut bench = Bench::new();
-    let thread = bench.thread("one").await;
-    bench.started().await;
-    for n in 0..30 {
-        bench.fake.say(EventKind::AgentMessage {
-            id: MessageId::made_at(n),
-            content: vec![Block::text(format!("Reason {n}"))],
-        });
-    }
-    let ask = bench.worker.ask_user(thread, "Which?".into(), vec![], None);
-    ask.await.unwrap();
-    let mut said = 0;
-    bench
-        .until(|kind| {
-            said += usize::from(matches!(kind, EventKind::AgentMessage { .. }));
-            matches!(kind, EventKind::Asked { .. })
-        })
-        .await;
-    assert_eq!(said, 30);
 }
 
 #[tokio::test]

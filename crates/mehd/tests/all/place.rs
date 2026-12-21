@@ -4,7 +4,7 @@ use meh_link::{
         Index, StartThread,
         devices::GetIndex,
         settings::Change,
-        threads::{AnswerQuestion, ArchiveThread, ListEvents},
+        threads::{AnswerQuestion, ArchiveThread, ListEvents, SendMessage},
     },
     client::{Client, Paired},
     keys::DeviceKey,
@@ -15,7 +15,7 @@ use meh_proto::{
     content::Block,
     event::{Event, EventKind, ModelChoice},
     extension::Notes,
-    id::{ProfileId, ProjectId, QuestionId, ThreadId},
+    id::{MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
     profile::{Account, Harness},
     thread::Summary,
 };
@@ -30,7 +30,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const AGENT_THAT_NEVER_FINISHES: &str = r#"#!/bin/sh
+const AGENT_THAT_FINISHES_WHEN_TOLD: &str = r#"#!/bin/sh
 while IFS= read -r line; do
   printf '%s\n' "$line" >> "$HOME/heard"
   id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\).*/\1/p')
@@ -43,6 +43,13 @@ while IFS= read -r line; do
     *'"method":"inspect"'*) [ ! -e "$HOME/signed-out" ] || result='{"account":{},"models":[]}' ;;
   esac
   [ -z "$id" ] || printf '{"id":%s,"result":%s}\n' "$id" "$result"
+  run=$(printf '%s' "$line" | sed -n 's/.*"run":\([0-9]*\).*/\1/p')
+  handover=$(printf '%s' "$line" | sed -n 's/.*"handover":"\([^"]*\)".*/\1/p')
+  says() { printf '{"method":"message","params":{"run":%s,"message":{%s,"user_message_uuid":"%s"}}}\n' "$run" "$1" "$handover"; }
+  case "$line" in
+    *'"method":"send"'*) says '"type":"stream_event","event":{"type":"message_start"}' ;;
+    *'Wrap it up.'*) says '"type":"result","subtype":"success"' ;;
+  esac
 done
 "#;
 
@@ -113,7 +120,7 @@ impl Place {
         program("bin/systemctl", NO_SERVICE_MANAGER);
         program("bin/loginctl", NO_SERVICE_MANAGER);
         program("bin/launchctl", NO_SERVICE_MANAGER);
-        program("bin/node", AGENT_THAT_NEVER_FINISHES);
+        program("bin/node", AGENT_THAT_FINISHES_WHEN_TOLD);
         program("agents/claude.mjs", "");
         program(
             "agents/node_modules/@anthropic-ai/claude/claude",
@@ -273,6 +280,20 @@ impl Place {
     #[track_caller]
     pub fn until_in_a_turn(&self, thread: ThreadId) -> impl Future<Output = Summary> {
         self.until_thread(thread, |its| its.now().is_in_a_turn())
+    }
+
+    pub async fn ends_its_turn(&self, thread: ThreadId, own: &[(&str, String)]) {
+        let message = SendMessage {
+            thread,
+            id: MessageId::made_at(now_ms()),
+            content: vec![Block::text("Wrap it up.")],
+            seen: None,
+        };
+        self.person().ask(message).await.unwrap();
+        let own: Vec<_> = own.iter().map(|(name, its)| (*name, &**its)).collect();
+        assert_eq!(self.run_with("mehd hook", &own).json(), json!({}));
+        let ended = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
+        self.until_event(thread, ended).await;
     }
 
     pub async fn until_it_asks(

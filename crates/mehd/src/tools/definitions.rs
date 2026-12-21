@@ -356,13 +356,14 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "user_ask",
-        about: "Ask the person to decide something only they can. Returns at once: the answer \
-                comes as a message, maybe hours later. Never ask for passwords or keys.",
+        about: "Ask the person to decide something only they can. They see it once your turn \
+                ends, and the answer comes as a message. Never ask for passwords or keys.",
         arguments: &[
             text(
                 "question",
                 "One short question, in a paragraph of its own. Then what they need to know to \
-                 answer it, in Markdown",
+                 answer it, in Markdown. They may read only this, so don't refer to your other \
+                 text",
             )
             .required(),
             argument("choices", Kind::List, "What they can choose from. Up to 9"),

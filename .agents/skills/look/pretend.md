@@ -9,7 +9,7 @@ What you type decides what the pretend agents do. Rows with * need Claude.
 | `long` | Headings, lists, code and a table, enough to scroll |
 | `huge` * | Hundreds of steps and 60 pictures, for how fast it opens. |
 | `slow` | A thread that keeps running. What you say meanwhile is queued |
-| `meanwhile` * | A question, and work that goes on while you haven't answered. |
+| `meanwhile` * | A question, and 15 seconds of work before you see it. |
 | `wait` | A thread that waits 40 minutes for something. `wait short` takes 6 seconds, and then has nothing for you |
 | `rounds` * | A thread that goes on by itself until it has no turns left and waits for you, after 20 seconds. Then its subthread writes to it. |
 | `later` * | A thread that carries on by itself in 40 minutes, as Claude can plan with its own tools. `later short` takes 6 seconds. |

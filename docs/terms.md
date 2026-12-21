@@ -19,6 +19,11 @@ What isn't on a list is refused before the agent sees it: `RULES` and `SETTINGS`
 maker's documentation and check it against the terms below. Never `developerInstructions`, `baseInstructions`,
 `dynamicTools` or `_meta`: they change the prompt or the tools.
 
+**Four of Claude Code's tools are off,** with the SDK's documented `disallowedTools`. `EnterWorktree`, because meh makes the
+worktrees. `AskUserQuestion`, `EnterPlanMode` and `ExitPlanMode`, because they hold a turn open until a person answers, and
+the SDK only offers them to a program that approves each tool. `user_ask` asks for every agent instead, and shows once the
+turn ends. Turn off no others.
+
 T3 Code signs people in as meh does, but also adds to Claude Code's prompt and reads Claude's token. Don't copy that.
 
 ## The cache
