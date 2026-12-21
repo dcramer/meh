@@ -332,12 +332,12 @@ fn to_end(bench: &Bench) -> Option<(u64, String)> {
     all.into_iter().next()
 }
 
-fn ends_it_now(bench: &Bench) {
+async fn ends_it_now(bench: &Bench) {
     let (id, _) = to_end(bench).expect("there's one to end");
     let key = Key::new(Kind::EndingSignIns, id.to_string());
-    bench.gateway.with(|core| {
-        core.view().work(|work| drop(work.now(&key, now_ms())));
-    });
+    let gateway = &bench.gateway;
+    let ending = gateway.with(|core| core.view().work(|work| work.now(&key, now_ms())));
+    meh_testing::soon(ending.ends()).await.unwrap();
 }
 
 async fn runs_out_while_github_is_down(github: &Pretend, bench: &Bench) {
@@ -359,7 +359,7 @@ async fn one_renewed_to_end_it_is_kept_until_it_is_ended() {
     assert!(kept.contains("gho-3"), "it can be renewed only once");
 
     github.set(|seen| seen.cant_end = false);
-    ends_it_now(&bench);
+    ends_it_now(&bench).await;
     has_revoked(&github, &["grant gho-3"]).await;
     assert_eq!(github.seen.lock().unwrap().renewals, ["ghr-1", "ghr-1"]);
     assert!(!leaves(&bench).await.may_still_be_live);
@@ -394,7 +394,7 @@ async fn an_old_one_ends_everything_unless_somebody_signed_in_since() {
     leaves_one(7).await;
     let given_up = begins(&bench).await;
     github.set(|seen| seen.cant_end = false);
-    ends_it_now(&bench);
+    ends_it_now(&bench).await;
     has_revoked(&github, &["grant gho-7"]).await;
     drop(given_up);
 
@@ -402,7 +402,7 @@ async fn an_old_one_ends_everything_unless_somebody_signed_in_since() {
     let back = begins(&bench).await;
     finishes_with(&bench, &back).await.unwrap();
     github.set(|seen| seen.cant_end = false);
-    ends_it_now(&bench);
+    ends_it_now(&bench).await;
     has_revoked(&github, &["grant gho-7", "token gho-8"]).await;
     assert_eq!(token(&bench), has("gho-1"));
 }
@@ -421,7 +421,7 @@ async fn a_wrong_app_ends_nothing_and_says_so() {
     assert!(to_end(&bench).unwrap().1.contains("ghr-1"));
 
     github.set(|seen| seen.refuses = None);
-    ends_it_now(&bench);
+    ends_it_now(&bench).await;
     has_revoked(&github, &["grant gho-4"]).await;
 }
 
