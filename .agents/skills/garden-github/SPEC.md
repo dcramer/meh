@@ -39,7 +39,7 @@ and wasn't told to read the commits, which is how it found most fixes. Both are 
 
 **The first full run, the same day.** Three agents with the new wording read the other 91, in 4 minutes and with 895,000
 tokens. They found six to close and three finished specs, and the person agreed to all nine. With the nine from the
-first try that's 18 closed, and 121 open. Two closings failed after their comment was posted. Someone else was closing
+first try that's 18 closed. Two closings failed after their comment was posted. Someone else was closing
 and narrowing issues at the same time.
 
 ## Maintenance
