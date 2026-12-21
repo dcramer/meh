@@ -8,6 +8,7 @@ enum Place: Hashable {
     case profiles
     case profile(String)
     case devices
+    case device(String)
     case notifications
     case nothing
 

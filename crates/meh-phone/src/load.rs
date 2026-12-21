@@ -1,0 +1,323 @@
+use meh_client::{
+    disk,
+    load::{self, ThreadLine},
+    words::{bytes, clock, count},
+};
+use meh_link::{
+    api::Index,
+    load::{Load, LoadReport, Moment, Short, disk_size, memory_size},
+};
+use meh_proto::{extension, id::DeviceId};
+use serde_json::{Value, json};
+
+const PARTS: usize = 4;
+
+fn short_name(what: Short) -> &'static str {
+    match what {
+        Short::Cpu => "cpu",
+        Short::Memory => "memory",
+        Short::Disk => "disk",
+    }
+}
+
+fn extension_name(id: &str) -> String {
+    extension::name_of(id).to_owned()
+}
+
+fn wanted(load: &Load) -> String {
+    let cores = count(load.cores.into(), "core");
+    format!("Load {:.0} on {cores}", load.average)
+}
+
+fn meter(index: &Index, id: DeviceId, load: &Load, is_now: bool, what: Short) -> Value {
+    let device = index.device(id);
+    let is_short = is_now && device.is_short_of(what);
+    let (name, value, percent, note) = match what {
+        Short::Cpu => (
+            "CPU",
+            if is_now {
+                format!("{}%", load.cpu_percent)
+            } else {
+                String::new()
+            },
+            if is_now { load.cpu_percent } else { 0 },
+            if is_now { wanted(load) } else { String::new() },
+        ),
+        Short::Memory => (
+            "Memory",
+            if is_now {
+                format!("{} left", load.memory_left())
+            } else {
+                String::new()
+            },
+            if is_now {
+                load.memory.percent_used()
+            } else {
+                0
+            },
+            format!("Of {}", load.memory_in_all()),
+        ),
+        Short::Disk => (
+            "Disk",
+            if is_now {
+                format!("{} left", load.disk_left())
+            } else {
+                String::new()
+            },
+            if is_now { load.disk.percent_used() } else { 0 },
+            format!("Of {}", load.disk_in_all()),
+        ),
+    };
+    json!({
+        "kind": short_name(what),
+        "name": name,
+        "value": value,
+        "percent": percent,
+        "note": note,
+        "is_short": is_short,
+        "needs_you": is_short && what == Short::Disk,
+    })
+}
+
+fn shares(what: Short, moment: &Moment, load: &Load) -> [f32; 2] {
+    let of_memory = |amount: u64| amount as f32 / load.memory.all_bytes.max(1) as f32;
+    match what {
+        Short::Memory => {
+            let others = moment.memory_bytes.saturating_sub(moment.threads_bytes);
+            [of_memory(moment.threads_bytes), of_memory(others)]
+        }
+        Short::Cpu | Short::Disk => {
+            let threads = moment.threads_cpu_percent.unwrap_or(0);
+            let others = moment.cpu_percent.saturating_sub(threads);
+            [f32::from(threads) / 100., f32::from(others) / 100.]
+        }
+    }
+}
+
+fn scale(what: Short, load: &Load) -> [String; 3] {
+    match what {
+        Short::Memory => {
+            let half = memory_size(load.memory.all_bytes.next_multiple_of(1 << 30) / 2);
+            [load.memory_in_all(), half, "0".into()]
+        }
+        Short::Cpu | Short::Disk => ["100%".into(), "50%".into(), "0".into()],
+    }
+}
+
+fn thread_rows(lines: Vec<ThreadLine>) -> Vec<Value> {
+    lines
+        .into_iter()
+        .map(|line| {
+            json!({
+                "thread": line.thread,
+                "title": line.title,
+                "about": line.about,
+                "says": line.says,
+            })
+        })
+        .collect()
+}
+
+fn day_pane(
+    index: &Index,
+    report: &LoadReport,
+    load: &Load,
+    is_now: bool,
+    what: Short,
+    now_ms: u64,
+) -> Value {
+    let day = load::day(report, now_ms);
+    let has_data = day.iter().any(|step| step.moment.is_some());
+    let steps: Vec<Option<[f32; 2]>> = day
+        .iter()
+        .map(|step| step.moment.as_ref().map(|m| shares(what, m, load)))
+        .collect();
+    let step_by = (day.len() / PARTS).max(1);
+    let times: Vec<String> = day
+        .iter()
+        .step_by(step_by)
+        .take(PARTS)
+        .map(|step| clock(step.at_ms))
+        .collect();
+    let split = load::split(report, load, what);
+    json!({
+        "title": "Last 24 hours",
+        "has_data": has_data,
+        "threads_label": is_now.then(|| split.as_ref().map(|s| s.threads.clone())).flatten(),
+        "others_label": is_now.then(|| split.as_ref().map(|s| s.others.clone())).flatten(),
+        "has_split": split.is_some(),
+        "scale": scale(what, load),
+        "times": times,
+        "steps": steps,
+        "heading": load::heading(what),
+        "none": load::says_none(report, what),
+        "threads": thread_rows(load::lines(index, report, what, now_ms)),
+    })
+}
+
+fn disk_pane(index: &Index, report: &LoadReport, now_ms: u64) -> Value {
+    let its = disk::breakdown(report, extension_name);
+    let used = disk_size(report.load.disk.used_bytes());
+    let parts: Vec<Value> = its
+        .parts
+        .iter()
+        .map(|part| {
+            json!({
+                "name": part.name,
+                "size": bytes(part.bytes),
+                "share": part.bytes as f32 / its.bytes.max(1) as f32,
+                "holds": part.holds,
+            })
+        })
+        .collect();
+    json!({
+        "title": its.title,
+        "total": bytes(its.bytes),
+        "of_used": format!("of {used} used"),
+        "parts": parts,
+        "heading": load::heading(Short::Disk),
+        "none": load::says_none(report, Short::Disk),
+        "threads": thread_rows(load::lines(index, report, Short::Disk, now_ms)),
+    })
+}
+
+pub fn said(index: &Index, id: DeviceId, report: Option<&LoadReport>, now_ms: u64) -> Value {
+    let live = index.loads.get(&id);
+    let measured = report.map(|r| &r.load).filter(|load| load.cores > 0);
+    let load = live.or(measured);
+    let is_now = live.is_some();
+    let device = index.device(id);
+    let meters: Vec<Value> = match load {
+        Some(load) => [Short::Cpu, Short::Memory, Short::Disk]
+            .into_iter()
+            .map(|what| meter(index, id, load, is_now, what))
+            .collect(),
+        None => vec![],
+    };
+    let running = load
+        .filter(|_| is_now)
+        .map(|load| load::agents_running(index, id, load));
+    let (cpu, memory, disk, cleaned, has_threads) = match (report, load) {
+        (Some(report), Some(load)) => {
+            let cleaned = disk::cleaned_up(index, report, extension_name, now_ms).map(|it| {
+                json!({
+                    "freed": it.freed,
+                    "threads": thread_rows(it.newest),
+                })
+            });
+            (
+                Some(day_pane(index, report, load, is_now, Short::Cpu, now_ms)),
+                Some(day_pane(index, report, load, is_now, Short::Memory, now_ms)),
+                Some(disk_pane(index, report, now_ms)),
+                cleaned,
+                load::most_lines(index, report, now_ms) > 0,
+            )
+        }
+        _ => (None, None, None, None, false),
+    };
+    json!({
+        "heard": "device_load",
+        "device": id,
+        "is_now": is_now,
+        "opens_on": short_name(load::opens_on(&device)),
+        "running": running,
+        "meters": meters,
+        "cpu": cpu,
+        "memory": memory,
+        "disk": disk,
+        "cleaned": cleaned,
+        "has_threads": has_threads,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_link::{
+        disk::{Own, Taken},
+        load::{Moment, Room, ThreadLoad},
+    };
+    use meh_proto::id::ThreadId;
+
+    const GIB: u64 = 1 << 30;
+    const NOW: u64 = 1_797_300_000_000;
+
+    #[test]
+    fn live_meters_show_even_without_a_full_report() {
+        let mut index = Index::default();
+        let id = DeviceId::made_at(1);
+        index.loads.insert(
+            id,
+            Load {
+                cores: 14,
+                cpu_percent: 42,
+                average: 6.0,
+                memory: Room {
+                    left_bytes: 18 * GIB,
+                    all_bytes: 64 * GIB,
+                },
+                disk: Room {
+                    left_bytes: 395_000_000_000,
+                    all_bytes: 1_000_000_000_000,
+                },
+                most_turns: 8,
+            },
+        );
+        let value = said(&index, id, None, NOW);
+        assert_eq!(value["heard"], "device_load");
+        assert_eq!(value["running"], "0 of 8 agents running");
+        assert_eq!(value["meters"].as_array().unwrap().len(), 3);
+        assert_eq!(value["meters"][0]["value"], "42%");
+        assert_eq!(value["meters"][1]["value"], "18 GB left");
+        assert_eq!(value["cpu"], Value::Null);
+    }
+
+    #[test]
+    fn report_includes_day_chart_and_disk_breakdown() {
+        let index = Index::default();
+        let id = DeviceId::made_at(2);
+        let report = LoadReport {
+            load: Load {
+                cores: 8,
+                cpu_percent: 50,
+                average: 4.0,
+                memory: Room {
+                    left_bytes: 16 * GIB,
+                    all_bytes: 32 * GIB,
+                },
+                disk: Room {
+                    left_bytes: 200_000_000_000,
+                    all_bytes: 500_000_000_000,
+                },
+                most_turns: 4,
+            },
+            moments: vec![Moment {
+                at_ms: NOW / meh_link::load::MOMENT_MS * meh_link::load::MOMENT_MS,
+                cpu_percent: 50,
+                threads_cpu_percent: Some(20),
+                memory_bytes: 16 * GIB,
+                threads_bytes: 6 * GIB,
+            }],
+            threads: vec![ThreadLoad {
+                thread: ThreadId::made_at(3),
+                cpu_percent: Some(20),
+                memory_bytes: 6 * GIB,
+                taken: Taken {
+                    worktree_bytes: 2 * GIB,
+                    ..Taken::default()
+                },
+                goes_at_ms: None,
+            }],
+            own: Some(Own {
+                conversations_bytes: GIB,
+                ..Own::default()
+            }),
+            ..LoadReport::default()
+        };
+        let value = said(&index, id, Some(&report), NOW);
+        assert_eq!(value["cpu"]["has_data"], true);
+        assert_eq!(value["memory"]["has_data"], true);
+        assert_eq!(value["disk"]["title"], "Used by meh");
+        assert_eq!(value["disk"]["parts"].as_array().unwrap().len(), 2);
+    }
+}

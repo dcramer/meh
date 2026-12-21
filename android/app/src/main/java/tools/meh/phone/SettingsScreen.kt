@@ -22,10 +22,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 @Composable
-fun SettingsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, initial: String) {
+fun SettingsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, initial: String, openThread: (String) -> Unit) {
     var path by rememberSaveable(initial) {
         val pages = when (initial.substringBefore(':')) {
             "settings" -> listOf(initial)
@@ -65,7 +66,7 @@ fun SettingsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, initial: String
             "devices" -> DevicesScreen(devices, device, ::back) { open("device:$it") }
             "device" -> {
                 val id = page.substringAfter(':', devices.firstOrNull { it.bool("worker") }?.str("id").orEmpty())
-                DeviceScreen(devices.find { it.str("id") == id }, device, ::back)
+                DeviceScreen(gateway, devices.find { it.str("id") == id }, device, ::back, openThread)
             }
             "speech" -> SpeechScreen(gateway, ::back)
             "about" -> AboutScreen(gateway, ::back)
@@ -265,7 +266,8 @@ private fun DevicesScreen(devices: List<JSONObject>, device: String, back: () ->
                     }
                     val icon = if (one.bool("you")) "smartphone" else one.str("icon")
                     Setting(one.str("name"), detail, leading = { Icon(icon) }, trailing = {
-                        if (one.bool("online")) Spacer(Modifier.size(8.dp).background(look.open, CircleShape))
+                        if (one.bool("needs_you")) StateMark("needs_you")
+                        else if (one.bool("online")) Spacer(Modifier.size(8.dp).background(look.open, CircleShape))
                     }) { open(one.str("id")) }
                 }
             }
@@ -274,10 +276,31 @@ private fun DevicesScreen(devices: List<JSONObject>, device: String, back: () ->
 }
 
 @Composable
-private fun DeviceScreen(one: JSONObject?, device: String, back: () -> Unit) {
+private fun DeviceScreen(
+    gateway: Gateway,
+    one: JSONObject?,
+    device: String,
+    back: () -> Unit,
+    openThread: (String) -> Unit
+) {
+    val id = one?.str("id").orEmpty()
+    LaunchedEffect(id) {
+        if (id.isEmpty()) return@LaunchedEffect
+        while (true) {
+            gateway.ask("device_load", "device" to id)
+            delay(60_000)
+        }
+    }
+    DisposableEffect(id) {
+        onDispose { gateway.ask("device_load", "device" to JSONObject.NULL) }
+    }
     val status = if (one?.bool("you") == true) "This $device" else one?.str("state").orEmpty()
+    val load = gateway.deviceLoad?.takeIf { it.str("device") == id }
     SettingsPage(one?.str("name") ?: "Device", back, status) {
         if (one == null) return@SettingsPage
+        if (one.bool("worker") && load != null) {
+            DeviceLoadSection(load, openThread)
+        }
         val role = when {
             one.bool("gateway") && one.bool("worker") -> "Gateway and worker"
             one.bool("gateway") -> "Gateway"
@@ -306,6 +329,9 @@ private fun DeviceScreen(one: JSONObject?, device: String, back: () -> Unit) {
         val tags = one.strings("tags")
         if (tags.isNotEmpty()) RowGroup("Tags") {
             for (tag in tags) Panel { Text(tag, style = Type.code, color = LocalLook.current.text) }
+        }
+        if (one.bool("worker")) {
+            load?.obj("cleaned")?.let { DeviceCleanedSection(it, openThread) }
         }
     }
 }

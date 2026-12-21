@@ -227,12 +227,17 @@ struct DevicesScreen: View {
 struct DeviceScreen: View {
     let id: String
     let back: () -> Void
+    let openThread: (String) -> Void
     @Environment(\.column) private var column
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
     private var device: DeviceInfo? {
         gateway.devices.first { $0.id == id }
+    }
+
+    private var load: DeviceLoad? {
+        gateway.deviceLoad.flatMap { $0.device == id ? $0 : nil }
     }
 
     var body: some View {
@@ -243,6 +248,9 @@ struct DeviceScreen: View {
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
+                        if device.worker, let load {
+                            DeviceLoadSection(load: load, openThread: openThread)
+                        }
                         RowGroup(title: "Details") {
                             FactRow(label: "Status", value: status(of: device))
                             FactRow(label: "Role", value: role(of: device))
@@ -270,6 +278,9 @@ struct DeviceScreen: View {
                                 }
                             }
                         }
+                        if device.worker, let cleaned = load?.cleaned {
+                            DeviceCleanedSection(cleaned: cleaned, openThread: openThread)
+                        }
                     }
                     .padding(.horizontal, column.margin)
                     .padding(.vertical, Layout.margin)
@@ -282,6 +293,13 @@ struct DeviceScreen: View {
             }
         }
         .background(look.ink)
+        .task(id: id) {
+            while !Task.isCancelled {
+                gateway.tell(["ask": "device_load", "device": id])
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
+        .onDisappear { gateway.tell(["ask": "device_load", "device": NSNull()]) }
     }
 
     private func status(of device: DeviceInfo) -> String {
@@ -532,7 +550,9 @@ private struct DeviceRow: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 8)
-                    if device.online {
+                    if device.needsYou == true {
+                        StateMark(state: .needsYou)
+                    } else if device.online {
                         Circle()
                             .fill(look.open)
                             .frame(width: 8, height: 8)

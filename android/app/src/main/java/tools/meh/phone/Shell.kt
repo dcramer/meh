@@ -207,7 +207,7 @@ private fun MainPane(gateway: Gateway, trail: Trail, showSidebar: (() -> Unit)?)
     when (val place = trail.place) {
         is Place.Thread -> ThreadScreen(gateway, place.id, trail, showSidebar)
         Place.New -> NewThreadScreen(gateway, showSidebar, trail::open)
-        is Place.Settings -> SettingsScreen(gateway, showSidebar, place.route)
+        is Place.Settings -> SettingsScreen(gateway, showSidebar, place.route, trail::open)
         Place.Notifications -> NotificationsScreen(gateway, showSidebar, trail::open)
         Place.Empty -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             if (showSidebar != null) {

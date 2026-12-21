@@ -92,6 +92,7 @@ struct DeviceInfo: Codable, Identifiable, Sendable {
     let gateway: Bool
     let you: Bool
     let state: String
+    let needsYou: Bool?
     let online: Bool
     let worker: Bool
     let agents: [String]
@@ -313,6 +314,7 @@ final class Gateway {
     var found: HeardFound?
     var startOver: String?
     var usage: Usage?
+    var deviceLoad: DeviceLoad?
     private(set) var skillsHeard = 0
     let speech: Speech
     let lock = Lock()
@@ -551,6 +553,7 @@ final class Gateway {
         case "lock": lock.hear(said)
         case "view": hearView(data)
         case "usage": usage = Self.read(Usage.self, from: data)
+        case "device_load": deviceLoad = Self.read(DeviceLoad.self, from: data)
         case "models": models = Self.read(ThreadModels.self, from: data)?.each ?? [:]
         case "start": start = Self.read(StartChoices.self, from: data)
         case "page":
@@ -673,6 +676,7 @@ final class Gateway {
             news = nil
             unread = []
             history = nil
+            deviceLoad = nil
         case "connecting": standing = .connecting
         case "online": standing = .online
         case "offline": standing = .offline(why)

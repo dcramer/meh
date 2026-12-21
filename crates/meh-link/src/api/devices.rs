@@ -35,7 +35,7 @@ pub struct GetLoad {
     pub device: DeviceId,
 }
 
-endpoint!(GetLoad: GET "/v2/devices/{device}/load" (device), Admin => LoadReport);
+endpoint!(GetLoad: GET "/v2/devices/{device}/load" (device), Read => LoadReport);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetReport {

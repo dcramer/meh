@@ -1,5 +1,6 @@
 use crate::{
     drafts::{self, Drafts},
+    load,
     lock::{self, Choice, Lock, Moment},
     models::Models,
     naming::name_to_pair_with,
@@ -42,6 +43,7 @@ use meh_link::{
     api::{
         Hidden, Input, News, OnScreen, SkillsThere, StartThread, WantSkills, Whose,
         agents::InstallAgent,
+        devices::GetLoad,
         notifications::{NotificationPage, SayHere},
         profiles::{
             AddProfile, CancelAgentSignIn, FinishAgentSignIn, FinishChatGptSignIn, GetAccounts,
@@ -57,6 +59,7 @@ use meh_link::{
     },
     client::{self, ClientError, Paired},
     keys::{DeviceKey, replace_private},
+    load::LoadReport,
     pairing::{Code, DeviceKind, Introduction},
     place, reporting,
     shared::Where,
@@ -243,6 +246,10 @@ enum Ask {
     Usage {
         on: bool,
     },
+    DeviceLoad {
+        #[serde(default)]
+        device: Option<DeviceId>,
+    },
     RenameProfile {
         profile: ProfileId,
         name: String,
@@ -383,6 +390,7 @@ impl Ask {
             | Self::Skills { .. }
             | Self::ReviewSkill { .. }
             | Self::Usage { .. }
+            | Self::DeviceLoad { .. }
             | Self::History { .. }
             | Self::OlderHistory
             | Self::GetAccounts { .. }
@@ -453,6 +461,7 @@ enum Done {
     Paired(Result<Box<(Paired, DeviceKey)>, String>, Option<u64>),
     Forgot(Option<u64>),
     Used(AskedUsage, Result<UsageKept, String>),
+    DeviceLoad(DeviceId, Result<LoadReport, ClientError>),
     History(Result<NotificationPage, ClientError>),
     Skills(WantSkills, Result<SkillsThere, String>),
     UsedScreen(Which, Result<Option<String>, ClientError>),
@@ -507,6 +516,8 @@ impl Phone {
             looking: Looking::default(),
             usage: Statistics::default(),
             shows_usage: false,
+            shows_load: None,
+            loads: BTreeMap::new(),
             offers: Offers::default(),
             standing: Standing::Unpaired,
             last_heard_ms: None,
@@ -637,6 +648,8 @@ struct Actor {
     looking: Looking,
     usage: Statistics,
     shows_usage: bool,
+    shows_load: Option<DeviceId>,
+    loads: BTreeMap<DeviceId, LoadReport>,
     offers: Offers,
     standing: Standing,
     last_heard_ms: Option<u64>,
@@ -1159,6 +1172,14 @@ impl Actor {
         if self.shows_usage {
             self.tell(usage::said(&self.board.index, &self.usage, now_ms()));
         }
+        if let Some(device) = self.shows_load {
+            self.tell(load::said(
+                &self.board.index,
+                device,
+                self.loads.get(&device),
+                now_ms(),
+            ));
+        }
         self.page.set_up(&self.board, around(self.look));
         self.page.shows(&self.board);
     }
@@ -1204,6 +1225,17 @@ impl Actor {
             let answer = link.ask(each_day_kept(now_ms())).await;
             let answer = answer.map_err(|error| words(&error));
             let _ = done.send(Done::Used(asked, answer));
+        });
+    }
+
+    fn ask_load(&mut self) {
+        let (Some(device), Some(link)) = (self.shows_load, self.board.link.clone()) else {
+            return;
+        };
+        let done = self.done.clone();
+        self.runtime.spawn(async move {
+            let answer = link.ask(GetLoad { device }).await;
+            let _ = done.send(Done::DeviceLoad(device, answer));
         });
     }
 
@@ -1266,6 +1298,7 @@ impl Actor {
         self.last_cached = None;
         self.page.close();
         self.usage.forget();
+        self.loads.clear();
         self.starting = Starting::default();
         self.models = Models::default();
         self.looking = Looking::default();
@@ -1461,6 +1494,11 @@ impl Actor {
                 self.usage.answered(asked, answer);
                 self.dirty = true;
             }
+            Done::DeviceLoad(device, Ok(report)) => {
+                self.loads.insert(device, report);
+                self.dirty = true;
+            }
+            Done::DeviceLoad(_, Err(_)) => {}
             Done::Titles(typed, Ok(found)) => {
                 if self.looking.words() == typed.trim() {
                     self.looking.found_titles(found);
@@ -1618,6 +1656,7 @@ impl Actor {
             self.lock.is_back(Moment::now());
             self.tell_lock();
             self.ask_usage();
+            self.ask_load();
             self.say_its_used();
             return self.reply(id, Ok(Value::Null));
         }
@@ -1773,6 +1812,11 @@ impl Actor {
             Ask::Usage { on } => {
                 (self.shows_usage, self.dirty) = (on, true);
                 self.ask_usage();
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::DeviceLoad { device } => {
+                (self.shows_load, self.dirty) = (device, true);
+                self.ask_load();
                 self.reply(id, Ok(Value::Null));
             }
             Ask::SeeNotifications => {
@@ -2542,6 +2586,8 @@ mod tests {
             looking: Looking::default(),
             usage: Statistics::default(),
             shows_usage: false,
+            shows_load: None,
+            loads: BTreeMap::new(),
             offers: Offers::default(),
             standing: Standing::Online,
             last_heard_ms: None,

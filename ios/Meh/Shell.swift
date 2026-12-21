@@ -189,6 +189,7 @@ struct Shell: View {
             case .profiles: show([.profiles])
             case .profile(let id): show([.profiles, .profile(id)])
             case .devices: show([.devices])
+            case .device(let id): show([.devices, .device(id)])
             case .settings: break
             default: show([])
             }
@@ -196,7 +197,7 @@ struct Shell: View {
         .onChange(of: navPath.count) { _, count in
             guard count == 0 else { return }
             switch trail.place {
-            case .usage, .profiles, .profile, .devices: trail.place = .settings
+            case .usage, .profiles, .profile, .devices, .device: trail.place = .settings
             default: break
             }
         }
@@ -263,7 +264,7 @@ struct Shell: View {
                     )
                 case .newThread:
                     NewThreadScreen { trail.go(to: .thread($0)) }
-                case .settings, .usage, .profiles, .profile, .devices:
+                case .settings, .usage, .profiles, .profile, .devices, .device:
                     SettingsScreen { navPath.append($0) }
                 case .notifications:
                     NotificationsScreen { trail.go(to: .thread($0)) }
@@ -290,7 +291,10 @@ struct Shell: View {
                             navPath.append(SettingsRoute.device(id))
                         }
                     case .device(let id):
-                        DeviceScreen(id: id, back: popNav)
+                        DeviceScreen(id: id, back: popNav) { thread in
+                            navPath = NavigationPath()
+                            trail.go(to: .thread(thread))
+                        }
                     case .speech:
                         SpeechScreen(back: popNav)
                     case .about:

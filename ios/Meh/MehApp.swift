@@ -151,6 +151,8 @@ struct Root: View {
         case .usage: trail.place = .usage
         case .settings: trail.place = .settings
         case .devices: trail.place = .devices
+        case .device:
+            trail.place = gateway.devices.first(where: \.worker).map { .device($0.id) } ?? .devices
         case .profile: trail.place = gateway.profiles.first.map { .profile($0.id) } ?? .settings
         case .notifications: trail.place = .notifications
         default: trail.place = first.map(Place.thread) ?? .nothing
@@ -181,6 +183,12 @@ struct Root: View {
             return gateway.usage.map { !$0.asking } ?? false
         case .profile:
             if case .profile = trail.place { return gateway.standing == .online && placed }
+            return false
+        case .device:
+            if case .device(let id) = trail.place {
+                return gateway.standing == .online && placed && gateway.deviceLoad?.device == id
+                    && gateway.deviceLoad?.hasReport == true
+            }
             return false
         case .new, .settings, .devices, .notifications:
             return gateway.standing == .online && placed

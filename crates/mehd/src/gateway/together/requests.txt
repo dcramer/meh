@@ -30,7 +30,7 @@ POST   /v2/devices/{device}/check-gateway app      CheckGateway
 PUT    /v2/devices/{device}/clone-folder admin    UseCloneFolder
 GET    /v2/devices/{device}/clone-folders admin    GetCloneFolders
 POST   /v2/devices/{device}/extensions/{extension}/check admin    CheckExtension
-GET    /v2/devices/{device}/load        admin    GetLoad
+GET    /v2/devices/{device}/load        read     GetLoad
 POST   /v2/devices/{device}/questions/{question}/settle admin    SettleQuestion
 POST   /v2/devices/{device}/replace     admin    ReplaceDevice
 GET    /v2/devices/{device}/report      admin    GetReport

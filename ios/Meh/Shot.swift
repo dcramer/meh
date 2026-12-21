@@ -14,6 +14,7 @@ enum Screen: String, CaseIterable, Sendable {
     case settings
     case profile
     case devices
+    case device
     case notifications
 
     var sidebarOut: Bool {

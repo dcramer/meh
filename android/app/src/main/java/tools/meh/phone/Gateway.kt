@@ -64,6 +64,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var liveReady by mutableStateOf(false)
     var panelReady by mutableStateOf(false)
     var usage by mutableStateOf<JSONObject?>(null)
+    var deviceLoad by mutableStateOf<JSONObject?>(null)
     var signIn by mutableStateOf<JSONObject?>(null)
     var callback by mutableStateOf<String?>(null)
     var you by mutableStateOf("")
@@ -291,6 +292,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                     notifications.clear()
                     speech.cancel()
                     usage = null
+                    deviceLoad = null
                     signIn = null
                     callback = null
                     screens = null
@@ -316,6 +318,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "speech_model" -> speech.model(event)
             "speech" -> speech.hear(event)
             "usage" -> usage = event
+            "device_load" -> deviceLoad = event
             "screens" -> screens = event
             "sign_in" -> signIn = event
             "chatgpt_callback" -> callback = event.str("back")
