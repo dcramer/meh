@@ -40,13 +40,26 @@ impl What {
     }
 }
 
+impl Lend {
+    pub fn nothing() -> Self {
+        Self {
+            lent: Lent::default(),
+            signed_in_ms: BTreeMap::new(),
+        }
+    }
+}
+
 requests! {
     #[serde(tag = "what", rename_all = "snake_case")]
     pub enum What {
         State { state: Box<shared::State> } => ();
         Notice { notice: String } => ();
         NewestAgents { newest: BTreeMap<String, String> } => ();
-        Lend { lent: Lent } => ();
+        Lend {
+            lent: Lent,
+            #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+            signed_in_ms: BTreeMap<ConnectorId, u64>,
+        } => ();
         TryChatGpt { account: Account, lent: Lent } => FoundAccount;
         LookAtConnector { connector: ConnectorId, lent: Lent } => ConnectorUse;
         DescribeConnector { connector: ConnectorId } => super::tools::ConnectorTools;

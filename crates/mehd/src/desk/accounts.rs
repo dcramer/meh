@@ -10,7 +10,8 @@ use crate::{
 };
 use meh_link::{
     api::{
-        AgentFailure, AgentsThere, FoundAccount, Lent, OwnSignIn, ProjectsThere, Report, WorkerInfo,
+        AgentFailure, AgentsThere, FoundAccount, Lent, OwnSignIn, ProjectsThere, Report,
+        WorkerInfo, order::Lend,
     },
     shared::{Profile, State},
 };
@@ -306,7 +307,7 @@ impl Desk {
     }
 
     pub(super) fn lent_to(&self, id: ProfileId, profile: &Profile) -> Option<String> {
-        let lent = &self.0.lent.lock().unwrap().0;
+        let lent = &self.0.lent.lock().unwrap().lent.0;
         let by_an_older_gateway = || {
             let mut names = lent.keys();
             let is_one = !names.any(|name| is_profile_key(name));
@@ -482,14 +483,22 @@ impl Desk {
     }
 
     pub fn forget_lent(&self) {
-        self.set_lent(Lent::default());
+        self.set_lent(Lend::nothing());
     }
 
-    pub(super) fn set_lent(&self, lent: Lent) {
+    #[cfg(test)]
+    pub(super) fn is_lent(&self, keys: BTreeMap<String, String>) {
+        self.set_lent(Lend {
+            lent: Lent(keys),
+            ..Lend::nothing()
+        });
+    }
+
+    pub(super) fn set_lent(&self, lend: Lend) {
         let mut held = self.0.held.lock().unwrap();
-        let is_lent = |key: &String| lent.0.values().any(|lent| lent == key);
+        let is_lent = |key: &String| lend.lent.0.values().any(|lent| lent == key);
         held.refused_keys.retain(is_lent);
-        *self.0.lent.lock().unwrap() = lent;
+        *self.0.lent.lock().unwrap() = lend;
         self.match_up(&mut held);
         drop(held);
         self.0.runtime.set_tokens(self.chatgpt_tokens());
@@ -583,7 +592,7 @@ impl Desk {
             return Err("that isn't a ChatGPT plan".to_owned());
         };
         let name = chatgpt_name(id);
-        self.0.lent.lock().unwrap().0.extend(lent.0);
+        self.0.lent.lock().unwrap().lent.0.extend(lent.0);
         self.0.runtime.set_tokens(self.chatgpt_tokens());
         let harness = one_that_takes(AlsoTakes::ChatGptPlan);
         let sign_in = SignInSpec {
@@ -599,12 +608,12 @@ impl Desk {
     }
 
     pub fn chatgpt_token(&self, name: &str) -> Option<String> {
-        let lent = self.0.lent.lock().unwrap();
+        let lent = &self.0.lent.lock().unwrap().lent;
         is_chatgpt(name).then(|| lent.0.get(name).cloned())?
     }
 
     pub fn chatgpt_tokens(&self) -> BTreeMap<String, String> {
-        let lent = self.0.lent.lock().unwrap();
+        let lent = &self.0.lent.lock().unwrap().lent;
         lent.0
             .iter()
             .filter(|(name, _)| is_chatgpt(name))
@@ -733,7 +742,7 @@ mod tests {
             let keys = keys
                 .iter()
                 .map(|(name, key)| (name.clone(), (*key).to_owned()));
-            desk.set_lent(Lent(keys.collect()));
+            desk.is_lent(keys.collect());
         };
         let has = |id, profile: &Profile| desk.sign_in(&[], id, profile)?.api_key;
         let older = || key_name(harness, "4f2a");

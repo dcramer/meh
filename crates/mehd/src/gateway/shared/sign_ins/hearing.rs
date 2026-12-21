@@ -13,7 +13,6 @@ const COUNTS_FOR_MS: u64 = 60 * 1000;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Known {
-    number: u64,
     to_renew: Option<String>,
     renewed_ms: Option<u64>,
     let_in: Option<Heard>,
@@ -151,17 +150,8 @@ pub(super) fn didnt_help(gateway: &Gateway, whose: Whose, access: Option<&str>) 
 
 pub(super) fn starts_over(step: &mut Step, whose: Whose) {
     step.change(move |state: &mut State| {
-        let known = state.heard.entry(whose).or_default();
-        *known = Known {
-            number: known.number + 1,
-            ..Known::default()
-        };
+        state.heard.remove(&whose);
     });
-}
-
-pub fn number(view: &View, whose: Whose) -> u64 {
-    let known = view.mine::<State>().heard.get(&whose);
-    known.map_or(0, |known| known.number)
 }
 
 pub fn turned_away(view: &View) -> BTreeSet<Whose> {

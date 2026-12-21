@@ -10,8 +10,8 @@ use crate::now_ms;
 use meh_link::{
     answer::{Answer, Failure, Request, read},
     api::{
-        ForThread, Index, Lent, Order, Report, SuggestionAct, There, ThreadCommand, What,
-        WorkerCommand, mcp, order,
+        ForThread, Index, Order, Report, SuggestionAct, There, ThreadCommand, What, WorkerCommand,
+        mcp, order,
     },
     habitat, place,
 };
@@ -41,7 +41,7 @@ pub(super) struct Link {
     orders: mpsc::UnboundedSender<Order>,
     pub(super) pending: HashMap<u64, oneshot::Sender<Answer>>,
     heard: Instant,
-    pub(super) lent: Option<Lent>,
+    pub(super) lent: Option<order::Lend>,
     pub(super) unreadable: BTreeSet<String>,
     aside: Aside,
     pub(super) has_said_hello: bool,

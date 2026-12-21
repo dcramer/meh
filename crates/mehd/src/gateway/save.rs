@@ -26,7 +26,7 @@ use super::{
 use crate::{aside::aside, now_ms};
 use meh_link::{
     api::{
-        Hidden, Index, Lent, News, Scope, Threads, What, mcp,
+        Hidden, Index, News, Scope, Threads, What, mcp,
         members::{ReplaceDevice, SignIn},
         order,
     },
@@ -594,13 +594,12 @@ impl View<'_> {
         self.links.get(&worker).map(|link| link.id)
     }
 
-    pub fn lend(&mut self, worker: DeviceId, lent: Lent) {
+    pub fn lend(&mut self, worker: DeviceId, lent: order::Lend) {
         let link = self.links.get(&worker);
         if link.is_none_or(|link| link.lent.as_ref() == Some(&lent)) {
             return;
         }
-        let what = order::Lend { lent: lent.clone() };
-        let sent = self.links.send(worker, None, what.into());
+        let sent = self.links.send(worker, None, lent.clone().into());
         if let Some(link) = self.links.get_mut(worker).filter(|_| sent.is_some()) {
             link.lent = Some(lent);
         }

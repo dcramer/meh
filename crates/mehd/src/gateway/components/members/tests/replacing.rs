@@ -390,7 +390,7 @@ async fn the_new_one_never_has_the_keys_of_another_group() {
     let lent = || {
         let core = gateway.core();
         let lent = core.links.get(&new)?.lent.clone()?;
-        Some(lent.0.into_values().collect::<BTreeSet<_>>())
+        Some(lent.lent.0.into_values().collect::<BTreeSet<_>>())
     };
     assert_eq!(lent(), Some(BTreeSet::new()));
     let sees = |state: &State| {

@@ -2,7 +2,11 @@ use crate::{
     gateway::{View, components::agents, shared::sign_ins},
     secrets::{account_name, connector_secrets, is_chatgpt, key_of, profile_key},
 };
-use meh_link::{api::Lent, place, shared::Profile};
+use meh_link::{
+    api::{Lent, order::Lend},
+    place,
+    shared::Profile,
+};
 use meh_proto::{
     id::{DeviceId, ProfileId},
     profile::Account,
@@ -16,7 +20,7 @@ pub fn lend(view: &mut View) {
     }
 }
 
-fn has_a_use_for(view: &View, worker: DeviceId) -> Lent {
+fn has_a_use_for(view: &View, worker: DeviceId) -> Lend {
     let index = view.index();
     let profiles = index.state.profiles.iter();
     let profiles: Vec<_> = profiles
@@ -32,14 +36,23 @@ fn has_a_use_for(view: &View, worker: DeviceId) -> Lent {
         Some((name, kept?))
     };
     let connectors = index.state.connectors.iter();
-    let connectors = connectors
+    let connectors: Vec<_> = connectors
         .filter(|(_, connector)| connector.server.is_on_the_device())
         .filter(|(id, _)| place::gets_connector(index, worker, **id))
-        .flat_map(|(id, connector)| connector_secrets(*id, connector));
-    let all = keys.chain(connectors);
+        .collect();
+    let signed_in_ms = connectors.iter().filter_map(|(id, _)| {
+        let at = sign_ins::signed_in_ms(view.secrets(), (**id).into())?;
+        Some((**id, at))
+    });
+    let theirs = connectors.iter();
+    let theirs = theirs.flat_map(|(id, connector)| connector_secrets(**id, connector));
+    let all = keys.chain(theirs);
     let mut lent: BTreeMap<_, _> = all.filter_map(held).collect();
     lent.extend(as_older_ones_look_for_them(view, &profiles));
-    Lent(lent)
+    Lend {
+        lent: Lent(lent),
+        signed_in_ms: signed_in_ms.collect(),
+    }
 }
 
 fn as_older_ones_look_for_them(
@@ -159,7 +172,7 @@ mod tests {
         assert_eq!(person.group.as_deref(), Some("Work"));
         assert_eq!(
             gateway.with(|core| has_a_use_for(&core.view(), worker)),
-            Lent::default()
+            Lend::nothing()
         );
     }
 
@@ -183,6 +196,7 @@ mod tests {
         let lent = || {
             gateway
                 .with(|core| has_a_use_for(&core.view(), gateway.id()))
+                .lent
                 .0
         };
         let older = "codex-key-4f2a";
@@ -223,6 +237,7 @@ mod tests {
         }
         let lent = gateway
             .with(|core| has_a_use_for(&core.view(), gateway.id()))
+            .lent
             .0;
         assert_eq!(lent.into_values().collect::<Vec<_>>(), ["sk-one-4f2a"]);
     }

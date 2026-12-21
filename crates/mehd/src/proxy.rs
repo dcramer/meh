@@ -96,6 +96,7 @@ pub struct Setup {
     pub serving: Serving,
     pub secrets: BTreeMap<String, String>,
     pub token: Option<Token>,
+    pub signed_in_ms: Option<u64>,
     pub folder: PathBuf,
     pub port: Option<u16>,
 }
@@ -220,7 +221,8 @@ impl Setup {
     fn still_fits(&self, new: &Self) -> bool {
         let same_place =
             self.serving.is_remote() || (&self.folder, self.port) == (&new.folder, new.port);
-        same_place && self.serving == new.serving && self.secrets == new.secrets
+        let same_sign_in = self.signed_in_ms == new.signed_in_ms;
+        same_place && same_sign_in && self.serving == new.serving && self.secrets == new.secrets
     }
 }
 
@@ -350,7 +352,7 @@ impl Proxy {
         &self,
         desk: &Desk,
         thread: ThreadId,
-        setup: Setup,
+        mut setup: Setup,
     ) -> Result<Arc<Server>, Refusal> {
         let key = SlotKey::of(&setup.serving, thread);
         let wire_slot = key.wire_id();
@@ -359,6 +361,9 @@ impl Proxy {
         let is_an_extension = matches!(setup.serving.source, Source::Extension { .. });
         if is_an_extension && !desk.serves(thread, &setup.serving) {
             return Err("it was turned off or replaced".into());
+        }
+        if setup.serving.signs_in() {
+            (setup.secrets, setup.token, setup.signed_in_ms) = desk.lent_for(&setup.serving)?;
         }
         if let Some((was, server)) = slot.as_ref()
             && was.still_fits(&setup)

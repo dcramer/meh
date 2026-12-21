@@ -84,6 +84,8 @@ pub struct Session {
     #[serde(default)]
     pub since_ms: Option<u64>,
     #[serde(default)]
+    pub signed_in_ms: u64,
+    #[serde(default)]
     scope: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub made_for: Option<Account>,
@@ -542,6 +544,7 @@ impl Services {
             who: granted.who(),
             user_id: granted.user_id(),
             since_ms: Some(now_ms()),
+            signed_in_ms: now_ms(),
             scope: granted.scope_or(attempt.scope),
             server: attempt.server,
             made_for: attempt.made_for,

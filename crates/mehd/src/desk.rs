@@ -46,7 +46,7 @@ use crate::{
     harness::on_device,
     home::Home,
     log_error, machine,
-    mcp::Hidden,
+    mcp::{Hidden, Token},
     moving,
     panels::{self, preview},
     pc,
@@ -138,7 +138,7 @@ struct Inner {
     catalog: Arc<dyn Catalog>,
     runtime: Arc<dyn Runtime>,
     updates: Updates,
-    lent: Mutex<Lent>,
+    lent: Mutex<order::Lend>,
     held: Mutex<Held>,
     measured: watch::Sender<load::Measured>,
     github_is_off: watch::Sender<bool>,
@@ -227,6 +227,8 @@ impl Held {
         })
     }
 }
+
+type ForAServer = (BTreeMap<String, String>, Option<Token>, Option<u64>);
 
 fn secrets_for(serving: &Serving, lent: &Lent) -> Result<Secrets, String> {
     serving.secrets(|name| lent.0.get(name).cloned())
@@ -353,7 +355,7 @@ impl Desk {
             catalog,
             runtime,
             updates,
-            lent: Mutex::default(),
+            lent: Mutex::new(order::Lend::nothing()),
             held,
             measured: watch::Sender::default(),
             github_is_off: watch::Sender::default(),
@@ -1683,7 +1685,7 @@ impl Desk {
         if all.is_empty() {
             return;
         }
-        let lent = self.0.lent.lock().unwrap().clone();
+        let lent = self.0.lent.lock().unwrap().lent.clone();
         let hidden = |serving: Serving| {
             let (secrets, token) = secrets_for(&serving, &lent).ok()?;
             let hidden = Hidden::new(secrets.values(), token.as_ref());
@@ -1735,6 +1737,7 @@ impl Desk {
             serving,
             secrets,
             token,
+            signed_in_ms: None,
             folder,
             port: None,
         })
@@ -1784,18 +1787,27 @@ impl Desk {
             }
             None => format!("this project has no server called {name}"),
         })?;
-        let (secrets, token) = match serving.is_a_service() {
-            true => Secrets::default(),
-            false => secrets_for(&serving, &self.0.lent.lock().unwrap())?,
-        };
+        let (secrets, token, signed_in_ms) = self.lent_for(&serving)?;
         let local = self.0.worker.local(thread).map_err(say)?;
         Ok(proxy::Setup {
             serving,
             secrets,
             token,
+            signed_in_ms,
             folder: self.0.worker.habitat_of(thread, &local).runs_in(),
             port: local.port,
         })
+    }
+
+    pub fn lent_for(&self, serving: &Serving) -> Result<ForAServer, String> {
+        if serving.is_a_service() {
+            return Ok(ForAServer::default());
+        }
+        let lend = self.0.lent.lock().unwrap();
+        let (secrets, token) = secrets_for(serving, &lend.lent)?;
+        let signed_in_ms = serving.connector_id();
+        let signed_in_ms = signed_in_ms.and_then(|id| lend.signed_in_ms.get(&id).copied());
+        Ok((secrets, token, signed_in_ms))
     }
 
     pub fn environment(&self, thread: ThreadId, port: Option<u16>) -> Environment {
@@ -1929,7 +1941,7 @@ impl Session {
                 fine(())
             }),
             What::Lend(lend) => answer_now(lend, |its| {
-                desk.set_lent(its.lent);
+                desk.set_lent(its);
                 desk.describe_what_was_saved();
                 worker.knows_accounts();
                 fine(())
@@ -2214,7 +2226,7 @@ mod tests {
         assert!(connectors.has_saved_what_to_describe(&serving));
 
         let key = (connector_secret(id, "NOTES_KEY"), "ntn-secret-1".into());
-        desk.set_lent(Lent([key].into()));
+        desk.is_lent([key].into());
         desk.describe_what_was_saved();
         let told = async || {
             desk.0

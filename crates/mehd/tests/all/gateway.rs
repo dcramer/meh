@@ -2844,6 +2844,7 @@ mod tracker {
     pub struct Seen {
         pub greeted: usize,
         pub calls: Vec<String>,
+        pub sessions: Vec<String>,
         pub revoked: Vec<String>,
         pub refuses: bool,
         pub cant_revoke: bool,
@@ -2935,14 +2936,19 @@ mod tracker {
             }
             "initialize" => {
                 seen.greeted += 1;
-                json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "tracker", "version": "1"}})
+                let result = json!({"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "tracker", "version": "1"}});
+                let session = [("mcp-session-id", format!("session-{}", seen.greeted))];
+                let reply = json!({"jsonrpc": "2.0", "id": asked["id"], "result": result});
+                return (session, Json(reply)).into_response();
             }
             "tools/list" => {
                 json!({"tools": [{"name": "find", "inputSchema": {"type": "object"}}]})
             }
             "tools/call" => {
                 seen.calls.push(token.to_str().unwrap().to_owned());
+                let session = headers["mcp-session-id"].to_str().unwrap();
+                seen.sessions.push(session.to_owned());
                 json!({"content": [{"type": "text", "text": "found"}]})
             }
             _ => return StatusCode::ACCEPTED.into_response(),
@@ -3449,6 +3455,16 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
         ["Bearer access-1", "Bearer access-1", "Bearer access-2"]
     );
     assert_eq!(greeted(), 2, "a renewed sign-in keeps the connection");
+    sign_in_to(app, id).await;
+    meh_testing::until(token, |token| token.as_deref() == Some("access-3")).await;
+    ask(threads[0], "tools/call").await;
+    let (calls, sessions) = {
+        let seen = tracker.seen.lock().unwrap();
+        (seen.calls.clone(), seen.sessions.clone())
+    };
+    assert_eq!(calls[3], "Bearer access-3");
+    assert_eq!(sessions[..3], [&*sessions[0]; 3]);
+    assert_ne!(sessions[3], sessions[0], "it may be somebody else's");
     tracker.seen.lock().unwrap().refuses = true;
     let refused =
         "it says you aren't allowed in. Try again, or sign in again in Settings, under Connectors";
@@ -3531,11 +3547,12 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
     change(app, [Asks::RemoveConnector(id)]).await;
     meh_testing::until(
         async || tracker.seen.lock().unwrap().revoked.clone(),
-        |revoked| !revoked.is_empty(),
+        |revoked| revoked.len() == 2,
     )
     .await;
     let revoked = tracker.seen.lock().unwrap().revoked.clone();
-    assert_eq!(revoked, ["refresh-3"], "being refused renewed it once");
+    let both = ["refresh-2", "refresh-4"];
+    assert_eq!(revoked, both, "being refused renewed it once");
     let atlas = remote.net.dir.join("atlas");
     let left = async || files_with(&atlas, "refresh-");
     meh_testing::until(left, Vec::is_empty).await;

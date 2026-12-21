@@ -314,7 +314,7 @@ impl<'a> Reached<'a> {
         let whose = self.serving.whose().filter(|_| self.serving.signs_in());
         let ((secrets, token), sign_in, hears) = self.gateway.with(|core| {
             let view = core.view();
-            let sign_in = whose.map(|whose| sign_ins::number(&view, whose));
+            let sign_in = whose.and_then(|whose| sign_ins::signed_in_ms(view.secrets(), whose));
             let hears = whose.and_then(|whose| sign_ins::hears(&view, whose));
             Ok::<_, Refusal>((secrets_of(&view, &self.serving)?, sign_in, hears))
         })?;
@@ -343,11 +343,11 @@ impl<'a> Reached<'a> {
         let era = self.known.spoke.as_ref().and_then(Spoke::still);
         let client = Client::connect(&place, hidden, era).await;
         let client = Arc::new(self.heard(client)?);
-        let number = |whose| {
+        let now = whose.and_then(|whose| {
             self.gateway
-                .with(|core| sign_ins::number(&core.view(), whose))
-        };
-        if whose.map(number) != sign_in {
+                .with(|core| sign_ins::signed_in_ms(core.view().secrets(), whose))
+        });
+        if now != sign_in {
             return Err(ANOTHER_SIGN_IN.into());
         }
         if era != Some(client.era()) {

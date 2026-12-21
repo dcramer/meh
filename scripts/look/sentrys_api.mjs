@@ -11,7 +11,7 @@ const team = (slug, isMember = true, access = ['project:read', 'team:read']) => 
 const ORGANIZATIONS = [
   { id: '1', slug: 'acme', region: 'us', projects: NAMES },
   { id: '2', slug: 'acme-berlin', region: 'de', projects: Array.from({ length: 120 }, (_, at) => `service-${String(at + 1).padStart(3, '0')}`) },
-  { id: '3', slug: 'acme-closed', region: 'us', needs: 'sso', projects: ['secrets'] },
+  { id: '3', slug: 'acme-closed', region: 'us', needs: '2fa', projects: ['secrets'] },
   { id: '4', slug: 'acme-down', region: 'us', needs: 'luck', projects: ['pager'] },
   { id: '5', slug: 'acme-new', region: 'us', projects: [] },
   { id: '6', slug: 'acme-relay', region: 'us', relay: 'relay.acme.example', projects: ['behind-a-relay'] },
@@ -69,7 +69,7 @@ function keysOf(project) {
 }
 
 function turnsAway(organization) {
-  if (organization.needs === 'sso') return { status: 401, body: { detail: { code: 'sso-required', message: 'Must login via SSO', extra: { loginUrl: `/auth/login/${organization.slug}/`, organizationSlug: organization.slug } } } };
+  if (organization.needs === '2fa') return { status: 401, body: { detail: { code: '2fa-required', message: 'Organization requires two-factor authentication to be enabled', extra: {} } } };
   if (organization.needs === 'luck' && isDown) {
     isDown = false;
     return detail(503, 'Service temporarily unavailable.');

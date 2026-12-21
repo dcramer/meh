@@ -216,6 +216,7 @@ mod tests {
                 serving,
                 secrets: Default::default(),
                 token: None,
+                signed_in_ms: None,
                 folder: folder.join("user"),
                 port: None,
             };

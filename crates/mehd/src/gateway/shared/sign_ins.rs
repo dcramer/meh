@@ -52,7 +52,7 @@ use tokio::time::timeout;
 use unsaved::Unsaved;
 
 pub use built_in::{App, BuiltIn, WithASecret};
-pub use hearing::{Listener, answered, heard, hears, is_heard, is_heard_by, number, turned_away};
+pub use hearing::{Listener, answered, heard, hears, is_heard, is_heard_by, turned_away};
 pub use moved::githubs_own_is_its_extensions;
 pub use renewing::{renew_now, until_renewed};
 pub use service::Error;
@@ -273,6 +273,10 @@ pub fn to_lend(index: &Index, secrets: &Secrets, name: &str) -> Option<String> {
         Some(whose) => token(&index.state, secrets, whose),
         None => Some(secrets.called(name)?.reveal().to_owned()),
     }
+}
+
+pub fn signed_in_ms(secrets: &Secrets, whose: Whose) -> Option<u64> {
+    held(secrets, whose).map(|(_, session)| session.signed_in_ms)
 }
 
 pub fn may_still_be_live(view: &View) -> BTreeSet<Whose> {
