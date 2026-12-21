@@ -2,7 +2,16 @@ use meh_client::fence::Fence;
 use std::{path::PathBuf, sync::LazyLock};
 use wry::{WebContext, WebViewBuilder};
 
-const NO_CALLS: &str = "delete window.RTCPeerConnection; delete window.webkitRTCPeerConnection;";
+const NO_WAYS_OUT: &str = "
+    delete window.RTCPeerConnection;
+    delete window.webkitRTCPeerConnection;
+    delete window.WebTransport;
+    if (window !== window.top) {
+        delete Navigator.prototype.clipboard;
+        delete Navigator.prototype.share;
+        delete Document.prototype.execCommand;
+    }
+";
 
 static FENCE: LazyLock<Fence> = LazyLock::new(Fence::raise);
 
@@ -12,7 +21,7 @@ pub fn open_to(domains: &[String]) {
 
 pub fn inside(context: &mut Option<WebContext>) -> WebViewBuilder<'_> {
     let builder = builder(folder::of_pages(FENCE.port()), context);
-    let builder = builder.with_initialization_script_for_main_only(NO_CALLS, false);
+    let builder = builder.with_initialization_script_for_main_only(NO_WAYS_OUT, false);
     closed(builder, FENCE.port())
 }
 

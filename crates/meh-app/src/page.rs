@@ -99,7 +99,6 @@ impl Page {
                 let builder = fence::inside(&mut context)
                     .with_background_color(background)
                     .with_incognito(true)
-                    .with_clipboard(true)
                     .with_devtools(cfg!(debug_assertions))
                     .with_asynchronous_custom_protocol("meh".into(), serve_page(serves.clone()))
                     .with_asynchronous_custom_protocol("meh-app".into(), serve_frame(serves))
