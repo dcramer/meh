@@ -21,18 +21,15 @@ use crate::{
     runner::{Attached, RunId, Runtime, ScriptKind},
     store::{
         Local, Reader, Reads, SavedToolCall, Store, StoreError,
-        connector_calls::Called,
         connector_names::Names,
         inbox::{Body, Id, Item, Letter, Letters, NewItem, Told},
     },
 };
 use meh_link::{
-    api::{
-        Finished, TurnPage, UnsavedFolder, calls::Call, threads::SearchThreads, usage::TurnUsed,
-    },
+    api::{Finished, TurnPage, UnsavedFolder, threads::SearchThreads, usage::TurnUsed},
     load::usual_turns,
     search::Hit,
-    shared::{Setup, Whose, advanced::Advanced},
+    shared::{Setup, advanced::Advanced},
 };
 use meh_proto::{
     content::Block,
@@ -1018,26 +1015,6 @@ impl Worker {
             .shared
             .store
             .with(|store| store.set_setting(key, value))?)
-    }
-
-    pub fn put_call(&self, whose: Whose, call: &Call) -> Result<()> {
-        let put = |store: &mut Store| store.put_call(whose, call);
-        Ok(self.shared.store.with(put)?)
-    }
-
-    pub fn calls_of(&self, whose: Whose, most: usize) -> Result<Vec<Call>> {
-        let calls = |store: &mut Store| store.calls_of(whose, most);
-        Ok(self.shared.store.with(calls)?)
-    }
-
-    pub fn how_connectors_are_called(&self) -> Result<BTreeMap<Whose, Called>> {
-        let how = |store: &mut Store| store.how_connectors_are_called(now_ms());
-        Ok(self.shared.store.with(how)?)
-    }
-
-    pub fn keep_calls_only_of(&self, there: &BTreeSet<Whose>) -> Result<()> {
-        let keep = |store: &mut Store| store.keep_calls_only_of(there);
-        Ok(self.shared.store.with(keep)?)
     }
 
     pub fn connector_names(&self, thread: ThreadId) -> Result<Names> {

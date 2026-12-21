@@ -78,10 +78,6 @@ impl Shell {
             return Empty.into_any_element();
         };
         let page = self.hub.read(cx).connector(id).unwrap_or_default();
-        let used = match it.has_answered {
-            true => connectors::used(&page),
-            false => String::new(),
-        };
         let tools = self.fields.connectors.tools.of(&page);
         let kinds = tools.kinds();
         let only = Some(self.fields.connectors.tools.only);
@@ -99,14 +95,12 @@ impl Shell {
             its.lines.render(row)
         });
 
-        let about = match tools.are_of(&page) {
-            true => format!("As {} describes them. {used}", it.name),
-            false => used,
-        };
+        let about = tools.are_of(&page);
+        let about = about.then(|| format!("As {} describes them", it.name));
         let head = Head::new("Tools")
             .below(self.at, &cx.weak_entity(), cx)
             .within(&it.name, At::of(id), &cx.weak_entity(), cx)
-            .about(ui::quiet(about, cx))
+            .about(ui::quiet(about.unwrap_or_default(), cx))
             .render();
         let kinds = (!kinds.is_empty()).then(|| {
             let choices = kinds.into_iter().map(|kind| {

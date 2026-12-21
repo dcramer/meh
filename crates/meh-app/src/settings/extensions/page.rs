@@ -76,7 +76,6 @@ impl Shell {
         if let Some(its) = &its {
             content.extend(self.its_skills(its, window, cx));
             content.extend(self.what_it_brings(its, cx));
-            content.extend(self.recent_calls(its, cx));
         }
         content
     }

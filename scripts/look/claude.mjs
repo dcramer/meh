@@ -395,17 +395,10 @@ async function turn(run, words, handover) {
       return end();
     }
     if (what === 'connector') {
-      const times = Number(words.match(/\d+/)?.[0] ?? 0);
       const of = words.match(/\bof (\w+)/)?.[1] ?? 'tickets';
       const calls = (name, args) => server(run, 'connectors', `${of}_${name}`, args);
-      if (!times) await calls('show_ticket', { number: '12' });
-      for (let at = 1; at <= times; at++) {
-        if (of === 'sentry') await calls('search_issues', { query: 'is:unresolved' });
-        else if (at % 6 === 2) await calls('close_ticket', { number: `${at}`, reason: 'No' });
-        else if (at % 6 === 5) await calls('make_ticket', { title: 'Safari', body: 'It fails' });
-        else await calls('find_tickets', { text: 'Safari' });
-      }
-      if (times) await say(`I called ${of} ${times} times.`);
+      if (of === 'sentry') await calls('search_issues', { query: 'is:unresolved' });
+      else await calls('show_ticket', { number: '12' });
       return end();
     }
     if (what === 'escape') {

@@ -3,8 +3,7 @@ use axum::{
     body::{Body, Bytes},
     response::{IntoResponse, Response},
 };
-use meh_link::{api::calls::GetConnectorCalls, shared::Whose};
-use meh_proto::{extension::ExtensionId, id::ThreadId};
+use meh_proto::id::ThreadId;
 use mehd::{
     commands::{AskToRun, Run},
     desk::commands_wanted,
@@ -131,20 +130,6 @@ impl Commanding {
 
     pub async fn json(&self, args: &[&str]) -> Value {
         serde_json::from_str(&self.fine(args).await).unwrap()
-    }
-
-    pub async fn changed(&self, extension: &str) -> Vec<(String, Option<String>)> {
-        let connector = Whose::from(extension.parse::<ExtensionId>().unwrap());
-        let asked = GetConnectorCalls {
-            connector,
-            most: 20,
-        };
-        let calls = self.remote.app.ask(asked).await.unwrap().calls.into_iter();
-        let mut all: Vec<_> = calls
-            .map(|it| (it.call.did.tool, it.call.did.error))
-            .collect();
-        all.dedup();
-        all
     }
 
     pub async fn leaves_no_files_of_a_run(&self) {

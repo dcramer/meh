@@ -14,6 +14,7 @@ use meh_link::{
         extensions::{
             AccountAnswer, AccountUser, AddExtension, CheckExtension, GetAccountUser,
             GetExtensionPackage, GetOfferedExtensions, OfferedExtensions, ReadAccount,
+            WriteToAccount, Written,
         },
         for_worker,
     },
@@ -29,6 +30,7 @@ pub fn routes() -> Routes {
         .on(add_extension)
         .file(get_package)
         .on(read_account)
+        .on(write_to_account)
         .on(get_account_user)
         .relay::<CheckExtension, _>()
 }
@@ -68,6 +70,14 @@ pub async fn read_account(
     asked: ReadAccount,
 ) -> Result<AccountAnswer> {
     account::read(&gateway, asked).await
+}
+
+pub async fn write_to_account(
+    gateway: Gateway,
+    _: Caller,
+    asked: WriteToAccount,
+) -> Result<Written> {
+    account::write(&gateway, asked).await
 }
 
 pub async fn get_account_user(

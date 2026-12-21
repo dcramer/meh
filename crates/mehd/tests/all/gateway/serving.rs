@@ -241,7 +241,7 @@ fn text(answer: &Value) -> &str {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_has_the_gateways_services_and_the_devices_commands_as_one_server() {
-    let mut bench = Bench::new().await;
+    let bench = Bench::new().await;
     let thread = bench.remote.start("One").await;
     assert_eq!(bench.remote.desk.mcp_servers(thread), [CONNECTORS]);
     let hello = bench.ask(thread, "initialize", json!({})).await.unwrap();
@@ -281,13 +281,6 @@ async fn an_agent_has_the_gateways_services_and_the_devices_commands_as_one_serv
     assert_eq!(text(&here.unwrap()), "found, the old way");
 
     let id = bench.tracker;
-    let is_counted = |index: &Index| {
-        index
-            .connectors
-            .get(&id)
-            .is_some_and(|it| it.called_ms.is_some())
-    };
-    until(&mut bench.news, &mut bench.index, is_counted).await;
     let page = bench
         .remote
         .app
@@ -296,7 +289,7 @@ async fn an_agent_has_the_gateways_services_and_the_devices_commands_as_one_serv
         })
         .await;
     let page = page.unwrap();
-    assert_eq!((page.calls_this_week, page.devices.len()), (1, 0));
+    assert_eq!(page.devices.len(), 0);
     assert_eq!(page.tools, ["find", "chart", "slow"]);
     let written = std::process::Command::new("grep")
         .args(["-rla", KEY])

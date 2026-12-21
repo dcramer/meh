@@ -362,7 +362,6 @@ fn worked(at_ms: u64) -> ConnectorUse {
         worked_ms: Some(at_ms),
         looked_ms: at_ms,
         tools: vec!["find".into()],
-        calls_this_week: 2,
         ..ConnectorUse::default()
     }
 }
@@ -378,7 +377,7 @@ async fn the_page_says_how_it_goes_on_each_device_and_the_index_when_it_changes(
     let now = office.shown();
     assert!(now.has_answered && now.page != before.page);
     let page = office.page().await;
-    assert_eq!((page.tools.len(), page.calls_this_week), (1, 2));
+    assert_eq!(page.tools, ["find"]);
     let works = How::Works { at_ms: 5 };
     assert_eq!(office.how_it_is().await, [works.clone(), How::NotTried]);
 

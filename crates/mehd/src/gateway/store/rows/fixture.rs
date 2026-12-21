@@ -23,7 +23,6 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::Path};
 
 const BUILD: &str = "it";
-const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
 #[derive(Clone, Copy)]
 pub struct Those {
@@ -229,14 +228,6 @@ fn connectors(db: &Connection, its: &Those) {
         "tools": {"sum": "s", "tools": []},
     });
     add(db, "connector_tools", tools);
-    for whose in [its.connector.to_string(), is_on(its)] {
-        let day = json!({"connector": whose, "day": now_ms() / DAY_MS, "calls": 3});
-        add(db, "connector_days", day);
-    }
-    let change = json!({
-        "extension": is_on(its), "tool": "POST a.dev/b", "at_ms": 5, "took_ms": 1,
-    });
-    add(db, "calls_from_settings", change);
 }
 
 fn threads(db: &Connection, its: &Those) {
@@ -269,11 +260,6 @@ fn threads(db: &Connection, its: &Those) {
     let file = "INSERT INTO held_files (id, message, mime, bytes) VALUES (?1, ?2, ?3, x'00')";
     let of = (its.named("file"), held.id.to_string(), "image/png");
     db.execute(file, of).unwrap();
-    let call = json!({
-        "connector": its.connector, "thread": its.thread, "tool": "find", "at_ms": 5,
-        "took_ms": 1,
-    });
-    add(db, "connector_calls", call);
     let id = its.named("news");
     let is = json!({
         "id": id, "thread": its.thread, "at_ms": 1, "came_ms": 1,

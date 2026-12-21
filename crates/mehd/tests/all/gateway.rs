@@ -3449,13 +3449,6 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
         ["Bearer access-1", "Bearer access-1", "Bearer access-2"]
     );
     assert_eq!(greeted(), 2, "a renewed sign-in keeps the connection");
-    until(&mut news, &mut index, |index| {
-        let used = index.workers.get(&remote.worker);
-        let used = used.and_then(|info| info.connectors.used.get(&id));
-        used.is_some_and(|used| used.calls_this_week == 3)
-    })
-    .await;
-
     tracker.seen.lock().unwrap().refuses = true;
     let refused = "it says you aren't allowed in. Sign in again in Settings, under Connectors";
     for _ in 0..2 {

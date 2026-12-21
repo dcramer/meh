@@ -1294,7 +1294,6 @@ impl Desk {
                 }
                 Ok(()) => {
                     self.0.proxy.forget(self, thread);
-                    self.tell_connectors();
                     Ok(())
                 }
                 failed => failed,
@@ -1641,12 +1640,6 @@ impl Desk {
         servers.find(|serving| at.is(serving))
     }
 
-    pub fn hidden_for(&self, serving: &Serving) -> Hidden {
-        let secrets = secrets_for(serving, &self.0.lent.lock().unwrap());
-        let (secrets, token) = secrets.unwrap_or_default();
-        Hidden::new(secrets.values(), token.as_ref())
-    }
-
     pub fn serves(&self, thread: ThreadId, serving: &Serving) -> bool {
         self.servers(thread).contains(serving)
     }
@@ -1973,9 +1966,6 @@ impl Session {
                 answer(look, |its| desk.look_at_connector(its.connector, its.lent)).await
             }
             What::FileOfSkill(file) => answer(file, |its| desk.file_of_skill(its)).await,
-            What::CallsOfConnector(calls) => answer_now(calls, |its| {
-                worker.calls_of(its.connector.into(), its.most).map_err(say)
-            }),
             What::DescribeConnector(describe) => {
                 answer_now(describe, |its| desk.describe_connector(its.connector))
             }

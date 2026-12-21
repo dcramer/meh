@@ -1,7 +1,8 @@
 use super::*;
 use crate::gateway::bench::acme::{Acme, package};
+use meh_link::api::connectors::WayIn;
 use meh_proto::id::ClickId;
-use std::sync::Mutex;
+use serde_json::json;
 
 const THINGS: &str = "https://acme.dev/things";
 const CHANGED: &str = "that changed meanwhile. Look again";
@@ -15,7 +16,6 @@ fn that_writes() -> meh_proto::extension::Package {
 
 struct Shop {
     acme: Acme,
-    did: Mutex<Vec<Did>>,
 }
 
 impl Shop {
@@ -24,8 +24,7 @@ impl Shop {
         acme.keeps(that_writes());
         acme.signs_in().await;
         acme.says(THINGS, 201, None, json!({"id": "7"}));
-        let did = Mutex::default();
-        (Self { acme, did }, bench)
+        (Self { acme }, bench)
     }
 
     fn asks(&self) -> WriteToAccount {
@@ -42,8 +41,7 @@ impl Shop {
     }
 
     async fn writes(&self, asked: WriteToAccount) -> std::result::Result<Written, String> {
-        let keeps = |did: &Did| self.did.lock().unwrap().push(did.clone());
-        let wrote = write(&self.acme.gateway, asked, keeps);
+        let wrote = write(&self.acme.gateway, asked);
         let wrote = meh_testing::soon(wrote).await;
         wrote.map_err(|error| error.to_string())
     }
@@ -52,11 +50,6 @@ impl Shop {
         let why = self.writes(asked).await.unwrap_err();
         assert!(self.acme.asked().is_empty(), "nothing is sent: {why}");
         why
-    }
-
-    fn did(&self) -> Vec<(String, Option<String>)> {
-        let did = std::mem::take(&mut *self.did.lock().unwrap());
-        did.into_iter().map(|it| (it.tool, it.error)).collect()
     }
 }
 
@@ -70,7 +63,7 @@ fn may_have_worked(why: &str) -> std::result::Result<Written, String> {
 }
 
 #[tokio::test]
-async fn it_sends_json_and_the_list_of_calls_has_the_host_and_path() {
+async fn it_sends_json_once_for_each_click() {
     let (shop, _bench) = Shop::opens().await;
     let asked = WriteToAccount {
         url: format!("{THINGS}?secret=1"),
@@ -84,12 +77,10 @@ async fn it_sends_json_and_the_list_of_calls_has_the_host_and_path() {
         shop.acme.wrote(),
         [(asked.url.clone(), json!({"name": "a"}))]
     );
-    assert_eq!(shop.did(), [("POST acme.dev/things".to_owned(), None)]);
 
     shop.acme.asked();
     let again = shop.why_not(asked).await;
     assert!(again.contains("one change"), "{again}");
-    assert_eq!(shop.did(), []);
 }
 
 #[tokio::test]
@@ -100,8 +91,6 @@ async fn a_no_comes_with_what_the_service_says() {
             .says(THINGS, status, None, json!({"detail": "No"}));
         let no = shop.writes(shop.asks()).await;
         assert_eq!(no, answered(status, json!({"detail": "No"})));
-        let (_, error) = shop.did().remove(0);
-        assert_eq!(error, Some(format!("It answered {status}")));
     }
     shop.acme.says(THINGS, 404, None, "<html>");
     let no = shop.writes(shop.asks()).await;
@@ -121,6 +110,9 @@ async fn a_sign_in_that_isnt_let_in_is_known_as_that() {
     let no = shop.writes(shop.asks()).await;
     assert_eq!(no, answered(401, Value::Null));
     assert!(!can_come_back());
+    let shown = &shop.acme.gateway.index().services[shop.acme.id.as_str()];
+    let is_over = matches!(shown.way_in, WayIn::Expired { .. });
+    assert!(is_over, "it shows at once: {:?}", shown.way_in);
 }
 
 #[tokio::test]
@@ -140,7 +132,6 @@ async fn an_answer_that_cant_be_read_may_have_worked() {
     let large = shop.writes(shop.asks()).await;
     let more = "acme.dev answered with more than 2 MB";
     assert_eq!(large, may_have_worked(more));
-    assert!(shop.did().iter().all(|(_, error)| error.is_some()));
     says(204, "");
     let nothing = shop.writes(shop.asks()).await;
     assert_eq!(nothing, answered(204, Value::Null));

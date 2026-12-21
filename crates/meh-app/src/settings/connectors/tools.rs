@@ -4,7 +4,7 @@ use crate::{
     Confirm,
     look::look,
     names::Named as _,
-    rows::{Row, panel, section, section_with},
+    rows::{Row, panel, section},
     shell::{At, Shell},
     ui::{self, Lit as _, Ring as _, mono},
 };
@@ -12,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     connectors::{
-        self, Row as Connector, calls,
+        Row as Connector,
         tools::{Details, Only, Taken, Tool, Tools},
     },
     find::is_many,
@@ -91,9 +91,6 @@ impl Shell {
         let page = self.hub.read(cx).connector(it.id);
         let page = page.filter(|_| it.has_answered)?;
         let tools = self.fields.connectors.tools.of(&page);
-        let index = &self.hub.read(cx).index;
-        let is_said_above = calls::are_known(index, it.id);
-        let called = (!is_said_above).then(|| connectors::used(&page));
         Some(match tools.count() {
             0 => section("What it brings", [Row::new("No tools").render(cx)]),
             count if is_many(count) => {
@@ -102,11 +99,10 @@ impl Shell {
                     1 => Some("1 says it can change things".to_owned()),
                     its => Some(format!("{its} say they can change things")),
                 };
-                let about = can_change.into_iter().chain(called).collect::<Vec<_>>();
                 let id = it.id;
                 let row = Row::new(words::count(count as u64, "tool"))
                     .icon("wrench", cx)
-                    .detail(about.join(". "))
+                    .detail(can_change.unwrap_or_default())
                     .opens(
                         "tools",
                         cx.listener(move |shell, _, window, cx| {
@@ -120,8 +116,7 @@ impl Shell {
                 let rows: Vec<_> = rows
                     .map(|(at, tool)| self.a_tool_row(at, tool, &it.name, None, cx))
                     .collect();
-                let called = div().children(called.map(|called| ui::quiet(called, cx)));
-                section_with("Tools", called, rows)
+                section("Tools", rows)
             }
         })
     }

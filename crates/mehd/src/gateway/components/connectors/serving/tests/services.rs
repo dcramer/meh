@@ -2,7 +2,7 @@ use super::*;
 use crate::gateway::{
     bench::{Laptop, on_the_internet},
     components::connectors::{
-        requests::{get_connector, get_connector_calls, get_connector_tools},
+        requests::{get_connector, get_connector_tools},
         trying,
     },
     shared::access::Caller,
@@ -10,7 +10,6 @@ use crate::gateway::{
 use axum::extract::Request;
 use meh_link::api::{
     Hidden as Kept, Scope,
-    calls::GetConnectorCalls,
     connectors::{Act, FinishSignIn, SignOut, StartSignIn, WayIn},
     extensions::KeepExtension,
     tools::GetConnectorTools,
@@ -264,12 +263,8 @@ async fn every_project_has_it_and_its_server_gets_the_accounts_token_with_its_ow
     let page = GetConnector { connector };
     let page = get_connector(shop.gateway(), shop.caller(), page);
     let page = page.await.unwrap();
-    assert_eq!((page.tools, page.calls_this_week), (vec!["find".into()], 1));
+    assert_eq!(page.tools, ["find"]);
     assert_eq!(page.described, tools.sum);
-    let most = 5;
-    let calls = GetConnectorCalls { connector, most };
-    let calls = get_connector_calls(shop.gateway(), shop.caller(), calls).await;
-    assert_eq!(calls.unwrap().calls[0].call.did.tool, "find");
 }
 
 #[tokio::test]

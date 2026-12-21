@@ -1,8 +1,5 @@
 use crate::{
-    connectors::{
-        Learned, Serving, Source,
-        calling::{Calling, LOOK_IN_SETTINGS},
-    },
+    connectors::{Learned, Serving, Source},
     desk::Desk,
     desk::extensions::FOR,
     log_error,
@@ -17,11 +14,7 @@ use crate::{
 };
 use checks::Checks;
 use meh_link::{
-    api::{
-        ConnectorUse,
-        calls::{Call, Did},
-        order,
-    },
+    api::{ConnectorUse, order},
     seen,
     servers::CONNECTORS,
     shared::McpServer,
@@ -60,6 +53,7 @@ mod together;
 
 pub use crate::mcp::same_place_only;
 
+const LOOK_IN_SETTINGS: &str = ". What it printed is in Settings, under Connectors";
 const LOOKING_AGAIN: Duration = Duration::from_secs(5);
 const LARGEST_PAGE: usize = 8 * 1024 * 1024;
 
@@ -742,23 +736,8 @@ impl Proxy {
         call: ToolCall<'_>,
         params: Value,
     ) -> Answer {
-        let serving = desk.serves_as(thread, call.at);
-        let serving = serving.filter(|its| !its.is_a_service());
-        let connector = serving.and_then(|its| Some((its.connector_id()?, its)));
-        let mut calling = connector.map(|(id, serving)| {
-            let keeps = move |did: &Did| {
-                let did = did.clone();
-                desk.connectors().called(id.into(), &Call { thread, did });
-                desk.tell_connectors();
-            };
-            Calling::begins(&params, desk.hidden_for(&serving), keeps)
-        });
-        let hides = calling.as_mut().map(|its| &mut its.hidden);
         let name = call.at.name.clone();
-        let answer = self.calls_tool(desk, thread, call, params, hides).await;
-        if let Some(calling) = calling {
-            calling.ends(&answer);
-        }
+        let answer = self.calls_tool(desk, thread, call, params).await;
         self.tell_if_locked_out(desk, thread, &name, &answer).await;
         answer
     }
@@ -769,12 +748,8 @@ impl Proxy {
         thread: ThreadId,
         call: ToolCall<'_>,
         params: Value,
-        hides: Option<&mut Hidden>,
     ) -> Answer {
         let server = self.server(desk, thread, call.at).await?;
-        if let Some(hides) = hides {
-            *hides = server.words.hidden().clone();
-        }
         let tool = match call.tool {
             Some(tool) => tool.clone(),
             None => server.tool(desk, thread, &params, "model").await?,

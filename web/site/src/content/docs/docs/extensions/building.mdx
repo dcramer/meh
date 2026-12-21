@@ -656,7 +656,6 @@ async create(its, { text, about }: Typed<string>) {
 - **Anything but a 2xx throws,** with its `status` and `json`.
 - **If the answer is lost, it may have worked.** meh says so, never sends it again by itself, and draws the view again. So send what makes a
   second one fail, such as a name that's taken by then.
-- **People see that it was sent,** with its host and path, in the extension's list of calls.
 
 - **It runs apart from the panel and any page,** and knows no thread, project or note. Nothing it reads reaches them.
 - **`get` and `post` never reach the host of its own server.** Only agents call its tools.

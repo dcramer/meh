@@ -1,5 +1,4 @@
 mod adding;
-mod calls;
 mod devices;
 mod fit;
 mod found;
@@ -74,7 +73,6 @@ pub struct State {
     pub adds_to: For,
     added_to_before: Option<For>,
     tools: tools::Seen,
-    calls: calls::Seen,
     shows_scopes: bool,
 }
 
@@ -82,7 +80,6 @@ impl State {
     pub fn start_over(self) -> Self {
         Self {
             tools: self.tools.start_over(),
-            calls: calls::Seen::default(),
             shows_scopes: false,
             just_added: vec![],
             pointed: None,
@@ -252,7 +249,6 @@ impl Shell {
         let about = mono(it.address.clone()).text_color(look(cx).quiet);
         let way_in = self.way_in_rows(&it, cx);
         let how_it_goes = self.how_it_goes(&it, cx);
-        let called = self.recent_calls(&it, cx);
         let brings = self.what_it_brings(&it, cx);
         let changed = self.what_changed(&it, cx);
         let skills = self.its_skills(&it, window, cx);
@@ -268,7 +264,6 @@ impl Shell {
         content.push(group(way_in));
         content.extend(how_it_goes);
         content.extend(skills);
-        content.extend(called);
         content.extend(brings);
         content.push(group([used_by]));
         content

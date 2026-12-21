@@ -1,14 +1,10 @@
-use super::{
-    calls::{Called, FEW},
-    state,
-};
+use super::state;
 use crate::{
     board::Board,
     known::{Seen, Slot, Version},
 };
 use meh_link::{
     api::{
-        calls::{ConnectorCalls, GetConnectorCalls, MOST},
         connectors::{ConnectorPage, GetConnector, GetOffers, Offers},
         tools::{ConnectorTools, GetConnectorTools},
     },
@@ -16,18 +12,12 @@ use meh_link::{
 };
 use std::sync::Arc;
 
-const A_FEW: usize = FEW + 1;
-
 fn page(connector: Whose) -> GetConnector {
     GetConnector { connector }
 }
 
 fn tools(connector: Whose) -> GetConnectorTools {
     GetConnectorTools { connector }
-}
-
-fn calls(connector: Whose, most: usize) -> GetConnectorCalls {
-    GetConnectorCalls { connector, most }
 }
 
 fn offers(is_for: &For, look: bool) -> GetOffers {
@@ -63,44 +53,9 @@ impl Board {
         self.seen(&Slot::of(&tools(id))).answer
     }
 
-    fn wants_calls(&mut self, id: Whose, most: usize) {
-        let so_far = Called::so_far(&self.index, id);
-        if !so_far.is_nothing() {
-            self.wants(calls(id, most), Version::exactly(so_far));
-        }
-    }
-
-    pub fn wants_recent_calls(&mut self, id: Whose) {
-        self.wants_calls(id, A_FEW);
-    }
-
-    pub fn wants_all_calls(&mut self, id: Whose) {
-        self.wants_calls(id, MOST);
-    }
-
-    pub fn recent_calls(&self, id: Whose) -> Seen<ConnectorCalls> {
-        let [few, all] = [A_FEW, MOST].map(|most| self.seen(&Slot::of(&calls(id, most))));
-        match all.answer.is_some() && all.at_ms > few.at_ms {
-            true => all,
-            false => few,
-        }
-    }
-
-    pub fn all_calls(&self, id: Whose) -> Seen<ConnectorCalls> {
-        let all = self.seen(&Slot::of(&calls(id, MOST)));
-        match all.answer.is_some() {
-            true => all,
-            false => Seen {
-                is: all.is,
-                ..self.recent_calls(id)
-            },
-        }
-    }
-
     pub fn checks_connector(&mut self, id: Whose) {
         self.asks_again(&Slot::of(&page(id)));
         self.asks_again(&Slot::of(&tools(id)));
-        self.asks_again(&Slot::of(&calls(id, A_FEW)));
     }
 
     pub fn looks_for_offers(&mut self, is_for: &For) {

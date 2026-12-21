@@ -10,7 +10,7 @@ use axum::{
 };
 use meh_link::api::{Report, extensions::RunsOn, members::RemoveDevice, settings::Change};
 use meh_proto::extension::Package;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const THINGS: &str = "https://acme.dev/things";
 
@@ -130,13 +130,6 @@ impl Runs {
         let gone = vec![Report::ThreadGone { thread }];
         let gateway = &self.bench.gateway;
         gateway.report(self.worker, self.link, gone).unwrap();
-    }
-
-    fn kept(&self) -> Vec<Call> {
-        let whose = self.whose();
-        let read = |db: &rusqlite::Connection| Ok(connector_calls::of(db, whose, 9)?);
-        let gateway = &self.bench.gateway;
-        gateway.with(|core| core.view().read(read).unwrap())
     }
 }
 
@@ -351,36 +344,16 @@ async fn an_answer_the_token_could_hide_in_is_refused() {
 }
 
 #[tokio::test]
-async fn what_a_command_changed_is_in_the_list_of_calls() {
-    let runs = Runs::begins().await;
-    runs.acme.says(THINGS, 200, None, "ok");
-    assert_eq!(runs.gets(THINGS).await.0, 200);
-    assert_eq!(runs.kept(), []);
-    assert_eq!(runs.sends(Method::PUT, THINGS, &[]).await.0, 200);
-    assert_eq!(runs.sends(Method::PUT, THINGS, &[]).await.0, 200);
-    let gone = "https://acme.dev/gone?secret=1";
-    assert_eq!(runs.sends(Method::DELETE, gone, &[]).await.0, 404);
-    let kept = runs.kept();
-    let told = kept
-        .iter()
-        .map(|it| (&*it.did.tool, it.did.error.as_deref()));
-    let told: Vec<_> = told.collect();
-    let deleted = ("DELETE acme.dev/gone", Some("It answered 404"));
-    assert_eq!(told, [deleted, ("PUT acme.dev/things", None)]);
-    assert!(kept.iter().all(|it| it.thread == runs.asks.thread));
-}
-
-#[tokio::test]
-async fn a_change_with_graphql_is_listed_by_its_name_and_a_question_isnt() {
+async fn what_a_command_sends_arrives_whole() {
     let runs = Runs::begins().await;
     let url = "https://acme.dev/graphql";
     runs.acme.says(url, 200, None, "ok");
-    for query in ["{ viewer { login } }", "mutation { addComment { id } }"] {
-        let asked = json!({"query": query}).to_string();
-        let answer = runs.carries_with(runs.worker, Method::POST, url, &[], asked);
-        assert_eq!(meh_testing::soon(answer).await.status(), 200);
-    }
-    let kept = runs.kept();
-    let told: Vec<_> = kept.iter().map(|it| &*it.did.tool).collect();
-    assert_eq!(told, ["addComment"]);
+    let sent = json!({"query": "mutation { a }", "variables": {"b": "c".repeat(2 * 1024 * 1024)}});
+    let answer = runs.carries_with(runs.worker, Method::POST, url, &[], sent.to_string());
+    assert_eq!(meh_testing::soon(answer).await.status(), 200);
+    let wrote = runs.acme.wrote();
+    assert!(
+        wrote == [(url.to_owned(), sent)],
+        "it was changed on the way"
+    );
 }

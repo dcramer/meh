@@ -22,7 +22,6 @@ pub struct ConnectorUse {
     pub tools: Vec<String>,
     pub tokens: u64,
     pub looked_ms: u64,
-    pub calls_this_week: u64,
     pub problem: Option<String>,
     pub was_refused: bool,
     pub lacks_its_program: bool,
@@ -36,8 +35,6 @@ pub struct ConnectorUse {
     pub described: String,
     #[serde(default)]
     pub server: String,
-    #[serde(default)]
-    pub called_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,7 +57,6 @@ pub struct ConnectorState {
     pub has_answered: bool,
     pub is_being_tried: bool,
     pub page: String,
-    pub called_ms: Option<u64>,
     pub also: Vec<ConnectorId>,
     pub skills: Vec<ConnectorSkill>,
 }
@@ -153,7 +149,6 @@ pub struct ConnectorPage {
     pub tools: Vec<String>,
     pub described: String,
     pub scopes: Vec<String>,
-    pub calls_this_week: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

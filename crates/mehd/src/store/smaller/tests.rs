@@ -172,11 +172,6 @@ fn a_file_from_before_reads_the_same_and_says_nothing_twice() {
     let outlines = rows(&store.db, "SELECT thread, first, outline FROM turns");
     assert_eq!(outlines[1].2, "[17,18,19,20,21,22,23]");
     assert!(!outlines[0].2.contains("Painted"), "{}", outlines[0].2);
-    let calls = rows(
-        &store.db,
-        "SELECT connector, at_ms, tool FROM connector_calls",
-    );
-    assert_eq!(calls.len(), 1);
 }
 
 #[test]

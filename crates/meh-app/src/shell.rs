@@ -75,7 +75,6 @@ pub enum At {
     Profile(ProfileId),
     Connector(ConnectorId),
     ConnectorTools(Whose),
-    ConnectorCalls(Whose),
     FoundConnectors,
     AddConnector(ProjectId),
     Skills(skills::Id),
@@ -108,7 +107,7 @@ impl At {
         match self {
             Self::Connector(id) => Some(id.into()),
             Self::ExtensionSettings(id) => Some(id.into()),
-            Self::ConnectorTools(whose) | Self::ConnectorCalls(whose) => Some(whose),
+            Self::ConnectorTools(whose) => Some(whose),
             _ => None,
         }
     }
@@ -132,13 +131,12 @@ impl At {
             Self::Settings(page) => Some(page),
             Self::Profile(_) => Some(Page::Profiles),
             Self::Project(_) | Self::AddConnector(_) => Some(Page::Projects),
-            Self::ExtensionSettings(_)
-            | Self::ConnectorTools(Whose::Extension(_))
-            | Self::ConnectorCalls(Whose::Extension(_)) => Some(Page::Extensions),
-            Self::Connector(_)
-            | Self::ConnectorTools(_)
-            | Self::ConnectorCalls(_)
-            | Self::FoundConnectors => Some(Page::Connectors),
+            Self::ExtensionSettings(_) | Self::ConnectorTools(Whose::Extension(_)) => {
+                Some(Page::Extensions)
+            }
+            Self::Connector(_) | Self::ConnectorTools(_) | Self::FoundConnectors => {
+                Some(Page::Connectors)
+            }
             Self::Skills(_) => Some(Page::Skills),
             Self::Device(_) => Some(Page::Devices),
             Self::Credits | Self::Licenses => Some(Page::General),
@@ -158,7 +156,7 @@ impl At {
             Self::ExtensionSettings(id) => {
                 state.extensions.contains_key(id.as_str()) || is_ours(id.as_str())
             }
-            Self::Connector(_) | Self::ConnectorTools(_) | Self::ConnectorCalls(_) => self
+            Self::Connector(_) | Self::ConnectorTools(_) => self
                 .whose()
                 .is_some_and(|its| connectors::row_of(index, its).is_some()),
             Self::PageOfAccount(id) => state.extensions.contains_key(id.as_str()),
@@ -923,10 +921,6 @@ impl Shell {
                 Some(field) => field.update(cx, |field, cx| field.focus(window, cx)),
                 None => self.focus.focus(window, cx),
             },
-            At::ConnectorCalls(_) => {
-                let list = self.list_of_calls();
-                list.as_ref().unwrap_or(&self.focus).focus(window, cx)
-            }
             _ => self.focus.focus(window, cx),
         }
     }

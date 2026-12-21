@@ -15,7 +15,6 @@ if [ "$speaks" = odd ]; then
 fi
 
 if [ "$speaks" = blabs ]; then
-  tools=$tools',{"name":"close","inputSchema":{"type":"object"}}'
   tools=$tools',{"name":"chart","description":"Draws as '$NOTES_KEY'","inputSchema":{"type":"object"},"_meta":{"ui":{"resourceUri":"ui://chart"}}}'
 fi
 
@@ -112,7 +111,6 @@ while IFS= read -r line; do
       printf '{"jsonrpc":"2.0","id":%s,"result":{"resultType":"complete"}}\n' "$listening"
       answer '"content":[]'
       ;;
-    *'"name":"close"'*) answer '"isError":true,"content":[{"type":"text","text":"Not allowed\nwith '"$NOTES_KEY"'"}]' ;;
     *'"name":"list"'* | *'"name":"chart"'*) answer '"content":[{"type":"text","text":"[1,2]"}],"structuredContent":[1,2]' ;;
     *'"tools/call"'*) answer '"content":[{"type":"text","text":"found, the '"$era"' way"}]' ;;
     *'"ui://chart"'*) answer '"contents":[{"uri":"ui://chart","mimeType":"text/html;profile=mcp-app","text":"<p>A chart</p>"}]' ;;

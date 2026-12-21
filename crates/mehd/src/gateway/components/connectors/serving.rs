@@ -8,8 +8,8 @@ use super::{
 };
 use crate::{
     connectors::{
-        Learned, Secrets, Serving, Source, Spoke, calling::Calling, described::Described, services,
-        serving, tried::Tried,
+        Learned, Secrets, Serving, Source, Spoke, described::Described, services, serving,
+        tried::Tried,
     },
     gateway::{
         Gateway, GatewayError, Keep, Result, Step, View, While,
@@ -20,23 +20,14 @@ use crate::{
     now_ms,
     packs::as_text,
     rpc,
-    store::connector_calls::{self, Called},
 };
 use axum::response::Response;
 use meh_link::{
-    api::{
-        ConnectorUse,
-        calls::{Call, Did},
-        mcp::AskConnector,
-        tools::ConnectorTools,
-    },
+    api::{ConnectorUse, mcp::AskConnector, tools::ConnectorTools},
     place,
     shared::{McpServer, State as Settings, Whose},
 };
-use meh_proto::{
-    extension::{ExtensionId, ours_in},
-    id::{DeviceId, ProjectId, ThreadId},
-};
+use meh_proto::id::{DeviceId, ProjectId, ThreadId};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -63,7 +54,6 @@ const NOT_THERE: &str = "it was removed or changed since this agent started";
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Services {
     known: BTreeMap<String, Known>,
-    called: BTreeMap<Whose, Called>,
     live: Live,
 }
 
@@ -115,7 +105,6 @@ impl Services {
     pub(super) fn load(tx: &Tx) -> Result<Self> {
         Ok(Self {
             known: store::services(tx)?,
-            called: store::counted(tx, now_ms()).map_err(crate::gateway::StoreError::from)?,
             live: Live::default(),
         })
     }
@@ -124,22 +113,13 @@ impl Services {
         self.known.get(&serving.key())?.learned.clone()
     }
 
-    pub(super) fn last_called(&self, whose: Whose) -> Option<u64> {
-        self.called.get(&whose)?.last_ms
-    }
-
     fn live(&self, key: &str) -> Arc<Service> {
         let mut all = self.live.0.lock().unwrap();
         all.entry(key.to_owned()).or_default().clone()
     }
 
-    pub(super) fn use_of(&self, whose: Whose, serving: &Serving) -> ConnectorUse {
-        let called = self.called.get(&whose).copied().unwrap_or_default();
-        let mut used = ConnectorUse {
-            calls_this_week: called.this_week,
-            called_ms: called.last_ms,
-            ..ConnectorUse::default()
-        };
+    pub(super) fn use_of(&self, serving: &Serving) -> ConnectorUse {
+        let mut used = ConnectorUse::default();
         if let Some(known) = self.known.get(&serving.key()) {
             if let Some(learned) = &known.learned {
                 learned.tell(serving, &mut used);
@@ -164,21 +144,6 @@ pub(super) fn everyone(settings: &Settings) -> impl Iterator<Item = Whose> {
     let extensions = extensions.filter(|(_, kept)| kept.service.is_some());
     let extensions = extensions.filter_map(|(id, _)| id.parse().map(Whose::Extension).ok());
     connectors.chain(extensions)
-}
-
-fn that_call_by_themselves(settings: &Settings) -> impl Iterator<Item = ExtensionId> {
-    let extensions = settings.extensions.iter();
-    let extensions = extensions.filter(|(_, kept)| {
-        ours_in(&kept.manifest).is_ok_and(|its| its.settings_writes || !its.commands.is_empty())
-    });
-    extensions.filter_map(|(id, _)| id.parse().ok())
-}
-
-pub(super) fn has_calls(settings: &Settings, whose: Whose) -> bool {
-    let calls_by_itself = whose
-        .extension()
-        .is_some_and(|id| that_call_by_themselves(settings).any(|its| its == id));
-    calls_by_itself || of(settings, whose).is_some()
 }
 
 pub(super) fn is_on(settings: &Settings, whose: Whose) -> bool {
@@ -240,27 +205,14 @@ pub(super) fn forget(step: &mut Step) -> Result<()> {
         .collect();
     let keys: BTreeSet<_> = all.iter().map(Serving::key).collect();
     let unread = step.unread();
-    let ids = all.iter().filter_map(Serving::whose);
-    let by_themselves = that_call_by_themselves(settings).map(Whose::Extension);
-    let ids = ids.chain(by_themselves);
-    let ids: BTreeSet<_> = ids.chain(unread.iter().copied()).collect();
     let is_there = move |key: &str| {
         let of_unread = whose_is(key).is_some_and(|whose| unread.contains(&whose));
         of_unread || keys.contains(key)
     };
     store::keep_services(step.tx(), &is_there)?;
-    store::keep_calls_only_of(step.tx(), &ids).map_err(crate::gateway::StoreError::from)?;
     step.change(move |state: &mut State| {
-        let Services { known, called, .. } = &mut state.services;
-        known.retain(|key, _| is_there(key));
-        called.retain(|id, _| ids.contains(id));
+        state.services.known.retain(|key, _| is_there(key));
     });
-    Ok(())
-}
-
-pub(super) fn counts_again(view: &mut View) -> Result<()> {
-    let called = view.read(|db| Ok(store::counted(db, now_ms())?))?;
-    view.mine_mut::<State>().services.called = called;
     Ok(())
 }
 
@@ -418,22 +370,6 @@ impl<'a> Reached<'a> {
         self.heard(client.request(method, params).await)
     }
 
-    async fn call(&self, thread: ThreadId, params: Value) -> Answer {
-        let whose = self.serving.whose();
-        let keeps = |did: &Did| {
-            let did = did.clone();
-            if let Some(whose) = whose {
-                called(&self.gateway, whose, |db| {
-                    connector_calls::put(db, whose, &Call { thread, did })
-                });
-            }
-        };
-        let calling = Calling::begins(&params, self.hidden(), keeps);
-        let answer = self.request("tools/call", params).await;
-        calling.ends(&answer);
-        answer
-    }
-
     async fn look(&self, is_wanted: impl Fn(Option<&Learned>) -> bool) -> LookedUp {
         let _one_at_a_time = self.service.looking.lock().await;
         let key = self.serving.key();
@@ -520,25 +456,6 @@ fn secrets_of(view: &View, serving: &Serving) -> std::result::Result<Secrets, St
 }
 
 type LookedUp = std::result::Result<Arc<Learned>, Refusal>;
-
-pub(super) fn called(
-    gateway: &Gateway,
-    whose: Whose,
-    puts: impl FnOnce(&Tx) -> rusqlite::Result<()>,
-) {
-    gateway.with(|core| {
-        let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
-            let is_there = has_calls(step.settings(), whose);
-            let kept = is_there.then(|| puts(step.tx()));
-            Ok(kept.transpose().map_err(crate::gateway::StoreError::from)?)
-        });
-        let mut view = core.view();
-        if let Err(error) = saved.and_then(|_| counts_again(&mut view)) {
-            meh_telemetry::report!(error, "couldn't save a call of a connector");
-        }
-        show_each(&mut view);
-    });
-}
 
 fn finds_for_itself(view: &View, whose: Whose) -> std::result::Result<Serving, String> {
     let settings = &view.index().state;
@@ -634,12 +551,7 @@ pub async fn ask(
     mcp::check(&params)?;
     until_its_listed(gateway, asked.thread).await;
     let finds = |view: &View| finds(view, worker, &asked);
-    unless_its_over(
-        gateway,
-        &finds,
-        answers(gateway, &finds, asked.thread, method, params),
-    )
-    .await
+    unless_its_over(gateway, &finds, answers(gateway, &finds, method, params)).await
 }
 
 fn live(gateway: &Gateway, finds: Finds) -> std::result::Result<Arc<Service>, String> {
@@ -671,13 +583,7 @@ async fn unless_its_over<T>(
     }
 }
 
-async fn answers(
-    gateway: &Gateway,
-    finds: Finds<'_>,
-    thread: ThreadId,
-    method: &str,
-    params: Value,
-) -> Answer {
+async fn answers(gateway: &Gateway, finds: Finds<'_>, method: &str, params: Value) -> Answer {
     let is_a_call = method == "tools/call";
     let service = live(gateway, finds)?;
     let _one_of_its_share = match is_a_call || mcp::is_passed_on(method) {
@@ -689,7 +595,7 @@ async fn answers(
         "initialize" => Ok(reached.learned().await?.hello.clone()),
         "tools/list" => Ok(json!({"tools": reached.learned().await?.tools})),
         skills::LIST => Ok(json!({"skills": reached.learned().await?.skills})),
-        "tools/call" => reached.call(thread, params).await,
+        "tools/call" => reached.request(method, params).await,
         skills::GET => {
             let answer = reached.request(method, params).await?;
             reached.looks_again_if_new(&answer["skill"]);

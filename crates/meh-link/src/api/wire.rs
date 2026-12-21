@@ -1,6 +1,5 @@
 use super::{
-    Ask, ForThread, Index, News, Order, Report, What, WorkerCommand,
-    calls::ConnectorCalls,
+    Ask, ConnectorUse, ForThread, Index, News, Order, Report, What, WorkerCommand,
     connectors::{Act, ConnectorState, WayIn},
     tools::{Claim, ConnectorTools, Kind},
 };
@@ -199,7 +198,6 @@ fn orders() -> Vec<Value> {
         json!({"what": "try_chat_gpt", "account": {"type": "chat_gpt", "id": "a", "email": null}, "lent": {}}),
         json!({"what": "look_at_connector", "connector": T, "lent": {}}),
         json!({"what": "describe_connector", "connector": T}),
-        json!({"what": "calls_of_connector", "connector": T, "most": 5}),
         json!({"what": "look_at_folder", "path": "/a"}),
         json!({"what": "secrets_of_found", "found": "f"}),
         json!({"what": "take_over", "to": moved(), "size": 5}),
@@ -378,19 +376,10 @@ fn what_the_gateway_works_on_is_sent_as_other_releases_read_it() {
 }
 
 #[test]
-fn a_connectors_calls_are_sent_as_other_releases_read_them() {
-    let call = json!({"worker": T, "thread": T, "tool": "find", "at_ms": 1, "took_ms": 2});
-    let mut failed = call.clone();
-    failed["error"] = json!("Not found");
-    let mut sent = json!({"calls": [call, failed], "silent": [T]});
-    let from_an_older: ConnectorCalls = serde_json::from_value(sent.clone()).unwrap();
-    assert!(from_an_older.not_on_the_list.is_empty());
-    assert!(from_an_older.from_settings.is_empty());
-    sent["not_on_the_list"] = json!({});
-    same::<ConnectorCalls>(&sent);
-    let from_settings = json!({"tool": "POST a.dev/b", "at_ms": 1, "took_ms": 2});
-    sent["from_settings"] = json!([from_settings]);
-    same::<ConnectorCalls>(&sent);
+fn an_older_device_that_counts_calls_still_says_how_its_connectors_are() {
+    let used = json!({"tools": ["find"], "calls_this_week": 3, "called_ms": 9});
+    let its: ConnectorUse = serde_json::from_value(used).unwrap();
+    assert_eq!(its.tools, ["find"]);
 }
 
 #[test]
@@ -415,7 +404,7 @@ fn how_a_connector_is_reads_the_same_and_what_a_newer_gateway_adds_is_skipped() 
         "leads_to": {"type": "host", "is": "linear.app"},
         "site": "linear.app", "known_as": "Linear", "trouble": [trouble],
         "may_still_be_live": false, "has_answered": true, "is_being_tried": false, "page": "a",
-        "called_ms": 9, "also": [T], "skills": []});
+        "also": [T], "skills": []});
     same::<ConnectorState>(&state);
     same::<News>(&json!({"news": "connector", "connector": T, "state": state}));
     same::<News>(&json!({"news": "connector", "connector": T, "state": null}));

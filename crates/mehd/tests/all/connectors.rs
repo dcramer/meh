@@ -1,15 +1,7 @@
 use crate::asks::{Asks, change, sets_key};
 use crate::place::{Place, until_heard};
 use axum::{Json, Router, routing::post};
-use meh_link::{
-    api::{
-        Index,
-        calls::{Call, ConnectorCalls, GetConnectorCalls, MOST},
-        threads::{CallInlineApp, DeleteThread},
-    },
-    client::Client,
-    shared::McpServer,
-};
+use meh_link::{api::threads::CallInlineApp, client::Client, shared::McpServer};
 use meh_proto::{
     event::{Event, EventKind},
     id::{ConnectorId, ThreadId},
@@ -184,20 +176,6 @@ impl Place {
 
     async fn notes(&self) -> ConnectorId {
         *self.index().await.state.connectors.keys().next().unwrap()
-    }
-
-    async fn calls(&self) -> ConnectorCalls {
-        let (connector, most) = (self.notes().await, MOST);
-        let asked = GetConnectorCalls {
-            connector: connector.into(),
-            most,
-        };
-        self.person().ask(asked).await.unwrap()
-    }
-
-    async fn until_called(&self, times: usize) -> Vec<Call> {
-        let all = meh_testing::until(async || self.calls().await, |all| all.calls.len() == times);
-        all.await.calls.into_iter().map(|its| its.call).collect()
     }
 
     fn heard_by_the_server(&self) -> Vec<Value> {
@@ -546,23 +524,18 @@ async fn a_tool_an_agent_gives_up_on_is_stopped() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn how_each_call_went_is_known_without_what_was_said() {
-    const KEY: &str = "ntn-secret-1";
-    let mut place = Place::with_a_thread_and_server(|place| {
+async fn a_command_without_its_key_isnt_started_and_the_thread_says_why() {
+    let place = Place::with_a_thread_and_server(|place| {
         let heard = place.what_it_heard().display().to_string();
         McpServer::Command {
             command: "sh".into(),
-            args: ["-c", PRETEND, "sh", "blabs", &heard]
-                .map(str::to_owned)
-                .into(),
+            args: ["-c", PRETEND, "sh", NEW, &heard].map(str::to_owned).into(),
             secrets: vec!["NOTES_KEY".into()],
         }
     })
     .await;
-    let mut agent = Agent::start(&place);
-    let call = |name: &str| json!({"name": format!("notes_{name}"), "arguments": {"about": "a-private-matter"}});
-    let notes = place.notes().await;
-    let keyless = agent.ask("tools/call", call("find"));
+    let find = json!({"name": "notes_find", "arguments": {}});
+    let keyless = Agent::start(&place).ask("tools/call", find.clone());
     assert!(keyless["error"].is_object(), "{keyless}");
     let (&race, _) = place.index().await.threads.iter().next().unwrap();
     let notes_say = |event: &Event| match &event.kind {
@@ -571,61 +544,8 @@ async fn how_each_call_went_is_known_without_what_was_said() {
     };
     assert!(place.events(race).await.iter().any(notes_say));
 
-    sets_key(place.person(), notes, "NOTES_KEY", KEY).await;
+    sets_key(place.person(), place.notes().await, "NOTES_KEY", "ntn-1").await;
     place.start_and_be_heard("Other").await;
-    let mut agent = Agent::start(&place);
-    let closed = agent.ask("tools/call", call("close"));
-    assert_eq!(closed["result"]["isError"], true, "{closed}");
-    for name in ["find", "ask", "grow", "nothing"] {
-        agent.ask("tools/call", call(name));
-    }
-    agent.send("7", "tools/call", call("slow"));
-    let is_heard = async || {
-        let all = place.heard_by_the_server();
-        all.iter().any(|it| it["params"]["name"] == "slow")
-    };
-    meh_testing::until(is_heard, |is_heard| *is_heard).await;
-    let gives_up = json!({"requestId": "7"});
-    agent.say(&json!({"method": "notifications/cancelled", "params": gives_up}));
-
-    let all = place.until_called(6).await;
-    let went: BTreeMap<_, _> = all
-        .iter()
-        .rev()
-        .map(|it| (&*it.did.tool, it.did.error.as_deref()))
-        .collect();
-    assert_eq!(went["close"], Some("Not allowed with •••"));
-    assert!(went["find"].is_some_and(|why| why.ends_with("bad key •••")));
-    assert_eq!(went["grow"], None);
-    assert_eq!(went["nothing"], Some("there's no tool called nothing"));
-    assert_eq!(went["slow"], Some("It was stopped before it answered"));
-    let sent = serde_json::to_string(&all).unwrap();
-    assert!(
-        !sent.contains(KEY) && !sent.contains("a-private-matter"),
-        "{sent}"
-    );
-
-    drop(agent);
-    place.stop();
-    place.start();
-    let thread = all[0].thread;
-    let (connector, most) = (notes, 3);
-    let asked = GetConnectorCalls {
-        connector: connector.into(),
-        most,
-    };
-    let again = async || place.person().ask(asked).await;
-    let is_back =
-        |its: &Result<ConnectorCalls, _>| its.as_ref().is_ok_and(|its| its.calls.len() == 3);
-    let again = meh_testing::until(again, is_back).await.unwrap();
-    assert_eq!(again.calls[0].call, all[0]);
-    place.person().ask(DeleteThread { thread }).await.unwrap();
-    assert_eq!(place.until_called(0).await, []);
-    let used = |index: &Index| {
-        let on_the_only_device = index.workers.values().next().unwrap();
-        on_the_only_device.connectors.used[&notes].clone()
-    };
-    let forgot = |index: &Index| used(index).called_ms.is_none();
-    let index = place.until_index(forgot).await;
-    assert_eq!(used(&index).calls_this_week, 6);
+    let found = Agent::start(&place).ask("tools/call", find);
+    assert!(found["result"].is_object(), "{found}");
 }

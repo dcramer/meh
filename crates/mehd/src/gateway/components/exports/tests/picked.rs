@@ -97,7 +97,7 @@ impl Desk {
             body: json!({}),
         };
         let gateway = self.gateway();
-        async move { account::write(&gateway, asked, |_| ()).await }
+        async move { account::write(&gateway, asked).await }
     }
 
     async fn ends_after(&self, click: ClickId, all: bool) -> Result<()> {

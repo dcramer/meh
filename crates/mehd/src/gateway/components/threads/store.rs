@@ -288,46 +288,30 @@ pub fn hand_over_deletions(tx: &Tx, from: DeviceId, to: DeviceId) -> Stored<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        gateway::{Keep, bench::summary, store::Store},
-        store::connector_calls,
-    };
-    use meh_link::api::calls::{Call, Did};
-    use meh_proto::id::{ConnectorId, ProfileId, ProjectId};
+    use crate::gateway::{Keep, bench::summary, store::Store};
+    use meh_proto::id::{ProfileId, ProjectId};
 
     #[test]
-    fn a_thread_thats_listed_again_keeps_its_calls_and_exports() {
+    fn a_thread_thats_listed_again_keeps_its_exports() {
         let folder = meh_testing::Folder::new();
         let store = Store::open(&folder.join("gateway.db")).unwrap();
         let tx = store.begin(Keep::Soon).unwrap();
         tx.pragma_update(None, "recursive_triggers", true).unwrap();
-        let (thread, connector) = (ThreadId::made_at(1), ConnectorId::made_at(1));
+        let thread = ThreadId::made_at(1);
         let listed = |device| {
             let summary = summary(ProfileId::made_at(1));
             Listed::new(DeviceId::made_at(device), ProjectId::made_at(1), summary)
         };
         put(&tx, thread, &listed(1)).unwrap();
-        let call = Call {
-            thread,
-            did: Did {
-                tool: "find".into(),
-                at_ms: 5,
-                took_ms: 1,
-                error: None,
-            },
-        };
-        connector_calls::put(&tx, connector.into(), &call).unwrap();
         let export = "INSERT INTO exporting VALUES (?1, 1, 1, '{}', 'yours/1')";
         tx.execute(export, [thread.to_string()]).unwrap();
         let left = || {
-            let count = "SELECT (SELECT count(*) FROM connector_calls),
-                             (SELECT count(*) FROM exporting)";
-            let count: (i64, i64) = tx.query_row(count, [], |row| row.try_into()).unwrap();
-            count
+            let count = "SELECT count(*) FROM exporting";
+            tx.query_row(count, [], |row| row.get::<_, i64>(0)).unwrap()
         };
         put(&tx, thread, &listed(2)).unwrap();
-        assert_eq!(left(), (1, 1));
+        assert_eq!(left(), 1);
         forget(&tx, thread).unwrap();
-        assert_eq!(left(), (0, 0));
+        assert_eq!(left(), 0);
     }
 }

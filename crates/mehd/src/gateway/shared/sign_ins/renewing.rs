@@ -197,10 +197,18 @@ pub fn was_refused(view: &mut View, whose: Whose) {
     });
 }
 
-pub fn wasnt_let_in(view: &mut View, whose: Whose, token: &str) {
-    let now = super::token(&view.index().state, view.secrets(), whose);
-    if now.is_some_and(|now| now == token) {
-        was_refused(view, whose);
+pub fn wasnt_let_in(gateway: &Gateway, whose: Whose, token: &str) {
+    let is_the_one = gateway.with(|core| {
+        let mut view = core.view();
+        let now = super::token(&view.index().state, view.secrets(), whose);
+        let is_the_one = now.is_some_and(|now| now == token);
+        if is_the_one {
+            was_refused(&mut view, whose);
+        }
+        is_the_one
+    });
+    if is_the_one {
+        are_shown(gateway);
     }
 }
 

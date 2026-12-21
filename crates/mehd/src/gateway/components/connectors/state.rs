@@ -74,7 +74,7 @@ impl<'a> Known<'a> {
         let get = workers.map(|id| (*id, place::connectors_of(index, *id)));
         let services = serving::everyone(&index.state).filter_map(|whose| {
             let serving = serving::of(&index.state, whose)?;
-            let mut its = state.services.use_of(whose, &serving);
+            let mut its = state.services.use_of(&serving);
             its.described = match whose {
                 Whose::Connector(id) => index.connector_tools.get(&id).cloned(),
                 Whose::Extension(_) => state.services.learned(&serving).map(|its| its.version()),
@@ -136,11 +136,6 @@ impl<'a> Known<'a> {
             tools: newest.map(|its| its.tools.clone()).unwrap_or_default(),
             described: newest.map(|its| its.described.clone()).unwrap_or_default(),
             scopes: scopes.map(|it| shortened(it, LONGEST_NAME)).collect(),
-            calls_this_week: self
-                .uses(whose)
-                .iter()
-                .map(|(_, its)| its.calls_this_week)
-                .sum(),
         };
         let mut hasher = DefaultHasher::new();
         page.hash(&mut hasher);
@@ -196,7 +191,6 @@ impl<'a> Known<'a> {
             has_answered: self.newest(whose).is_some(),
             is_being_tried: tried.any(|(its, _)| *its == whose),
             page: self.page(whose).page,
-            called_ms: self.state.services.last_called(whose),
             also: match whose {
                 Whose::Connector(_) => vec![],
                 Whose::Extension(id) => self.connectors_beside(id, server),

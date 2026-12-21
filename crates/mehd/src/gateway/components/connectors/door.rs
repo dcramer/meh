@@ -1,14 +1,11 @@
-mod changes;
 #[cfg(test)]
 mod tests;
 
-use super::serving::{called, runs_there, until_its_listed};
+use super::serving::{runs_there, until_its_listed};
 use crate::{
-    connectors::calling::Calling,
     gateway::{Gateway, View, shared::sign_ins},
     internet::is_usual,
-    mcp::{Hidden, Refusal, Token},
-    store::connector_calls,
+    mcp::Token,
     streamed::Moved,
     swapping::{Asks, RealOne, is_plain, passed_on_if_any},
     way::{ThroughDoor, said},
@@ -18,15 +15,11 @@ use axum::{
     response::Response,
 };
 use meh_link::{
-    api::{
-        calls::{Call, Did},
-        door::{AskThroughDoor, FROM_THE_SERVICE, opened_for},
-    },
+    api::door::{AskThroughDoor, FROM_THE_SERVICE, opened_for},
     place,
     shared::Whose,
 };
 use meh_proto::{extension::ours_in, id::DeviceId};
-use serde_json::json;
 use std::time::Duration;
 use tokio::sync::watch;
 use url::Url;
@@ -151,16 +144,6 @@ pub async fn carry(
     let Some(real) = real else {
         return no("meh can't send that sign-in");
     };
-    let hidden = Hidden::new([], Some(&token));
-    let keeps = |did: &Did| {
-        let call = Call {
-            thread: asked.thread,
-            did: did.clone(),
-        };
-        called(&gateway, whose, |db| {
-            connector_calls::put_change(db, whose, &call)
-        });
-    };
     let moved = Moved::now();
     let ends = closes(
         gateway.clone(),
@@ -170,18 +153,6 @@ pub async fn carry(
         moved.clone(),
     );
     let mut ends = Box::pin(ends);
-    let what_changes = tokio::select! {
-        biased;
-        why = &mut ends => return no(&why),
-        what_changes = changes::what_changes(&method, &at, body) => what_changes,
-    };
-    let Ok((what_changes, body)) = what_changes else {
-        return said(StatusCode::BAD_REQUEST, "that broke off on its way");
-    };
-    let calling = what_changes.map(|what| {
-        let named = json!({"name": what});
-        Calling::begins(&named, hidden, keeps)
-    });
     let asks = Asks {
         method,
         at: &at,
@@ -194,23 +165,9 @@ pub async fn carry(
         why = &mut ends => return no(&why),
         answer = real.sends(&http, asks) => answer,
     };
-    if let Some(calling) = calling {
-        calling.ends(&match &answer {
-            Ok(answer)
-                if answer.status().is_client_error() || answer.status().is_server_error() =>
-            {
-                Err(Refusal::from(format!(
-                    "It answered {}",
-                    answer.status().as_u16()
-                )))
-            }
-            Ok(_) => Ok(json!({})),
-            Err(why) => Err(Refusal::from(why.clone())),
-        });
-    }
     match answer {
         Ok(answer) if answer.status() == StatusCode::UNAUTHORIZED => {
-            gateway.with(|core| sign_ins::wasnt_let_in(&mut core.view(), whose, &token.value));
+            sign_ins::wasnt_let_in(&gateway, whose, &token.value);
             let host = at.host_str().unwrap_or_default();
             no(&format!(
                 "{host} doesn't accept your sign-in. Run it again, or sign in to it again in meh"

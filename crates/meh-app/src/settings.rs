@@ -141,7 +141,6 @@ impl Shell {
             }
             At::Skills(_) => drop(self.fields.searches.remove(skills::SEARCH)),
             At::Connector(_) => drop(self.fields.searches.remove(connectors::SKILLS)),
-            At::ConnectorCalls(_) => self.arrive_at_calls(cx),
             At::ConnectorTools(_) => self.start_searching_tools(window, cx),
             At::Notifications => self.arrive_at_notifications(cx),
             At::Licenses => {
@@ -181,11 +180,6 @@ impl Shell {
             }
             if let Some(id) = whose {
                 board.wants_connector(id);
-                match at {
-                    At::ConnectorTools(_) => {}
-                    At::ConnectorCalls(_) => board.wants_all_calls(id),
-                    _ => board.wants_recent_calls(id),
-                }
             }
             board.offered_extensions().at_ms
         });
@@ -285,9 +279,6 @@ impl Shell {
         });
         if let At::ConnectorTools(id) = at {
             return self.render_tools_of(id, tabs, window, cx);
-        }
-        if let At::ConnectorCalls(id) = at {
-            return self.render_calls_of(id, tabs, cx);
         }
         let mut content: Vec<_> = tabs.into_iter().collect();
         content.extend(match at {

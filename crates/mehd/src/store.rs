@@ -1,4 +1,3 @@
-pub mod connector_calls;
 pub mod connector_names;
 mod counted;
 pub mod inbox;
@@ -108,7 +107,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 const WAITS: Duration = Duration::from_secs(5);
 
-const STEPS: [Step; 30] = [
+const STEPS: [Step; 31] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -147,7 +146,7 @@ const STEPS: [Step; 30] = [
     Step::Sql("DELETE FROM settings WHERE key = 'load-of-day'"),
     Step::Sql(ports::STEP),
     Step::Sql(pull_requests::STEP),
-    Step::Sql(connector_calls::STEP),
+    Step::Sql(include_str!("store/connector_calls.sql")),
     Step::Sql(search::begin::WHO),
     Step::Sql(connector_names::STEP),
     Step::Sql(
@@ -170,6 +169,7 @@ const STEPS: [Step; 30] = [
     Step::Code(keep_what_apps_were_given_apart),
     Step::Saves(&["Archived: unknown"]),
     Step::Saves(&["LivesIn: folder"]),
+    Step::Sql("DROP TABLE connector_calls; DROP TABLE connector_days;"),
 ];
 
 const KEEPS_AN_OLDER_MEHD_FROM_RUNNING_A_SANDBOXED_THREAD_OUTSIDE: &str = "
@@ -1239,10 +1239,43 @@ pub mod tests {
                 "1d2cacb0", "1d2cacb0", "51b5b416", "a74232b4", "a74232b4", "a74232b4", "efb79cac",
                 "147ab009", "e8fe2721", "99f1978a", "9cf0fed0", "00b8868d", "63f7b585", "50619220",
                 "50619220", "50619220", "c229d752", "c229d752", "c229d752", "c229d752", "c229d752",
-                "c229d752", "c229d752"
+                "c229d752", "c229d752", "c3b838bf"
             ],
             "add a step instead of changing one, and its shape here"
         );
+    }
+
+    #[test]
+    fn a_mehd_that_wrote_down_calls_forgets_them_and_keeps_what_connectors_can_do() {
+        let folder = meh_testing::Folder::new();
+        let path = folder.join("threads.db");
+        for (at, (before, after)) in [
+            (
+                r#"{"learned":{"a":1},"calls":{"c":{"9":7}}}"#,
+                r#"{"learned":{"a":1}}"#,
+            ),
+            (r#"{"calls":{"c":3}}"#, "{}"),
+            ("{", "{"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let path = path.with_extension(at.to_string());
+            let mut old = made_by_an_older_mehd(&path, 15);
+            let put = "INSERT INTO settings (key, value) VALUES ('connectors', ?1)";
+            old.execute(put, [before]).unwrap();
+            migrate(&mut old, None, &STEPS[..30]).unwrap();
+            let day = "INSERT INTO connector_days VALUES ('d', 9, 3)";
+            old.execute(day, []).unwrap();
+            drop(old);
+            let store = Store::open(&path).unwrap();
+            let one = |sql: &str| store.db.query_row(sql, [], |row| row.get::<_, String>(0));
+            let kept = "SELECT value FROM settings WHERE key = 'connectors'";
+            assert_eq!(one(kept).unwrap(), after);
+            let left = "SELECT name FROM sqlite_schema WHERE sql LIKE '%connector_calls%'
+                            OR sql LIKE '%connector_days%'";
+            one(left).unwrap_err();
+        }
     }
 
     #[test]

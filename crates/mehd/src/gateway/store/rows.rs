@@ -42,12 +42,9 @@ enum Unread {
 
 const EVERY: [What; 5] = [Device, Project, Profile, Connector, Thread];
 
-const IF_UNREAD: [(&str, Unread); 29] = [
+const IF_UNREAD: [(&str, Unread); 26] = [
     ("apps", Unread::Stays),
     ("audit", Unread::Stays),
-    ("calls_from_settings", Unread::Stays),
-    ("connector_calls", Unread::Stays),
-    ("connector_days", Unread::Stays),
     ("connector_tools", Unread::Stays),
     ("deletions", Unread::Stays),
     ("ending", Unread::Stays),
@@ -74,10 +71,7 @@ const IF_UNREAD: [(&str, Unread); 29] = [
     ("workers", Unread::Stays),
 ];
 
-const GOES_WHEN_NOTHING_HAS_IT: [(&str, &str); 7] = [
-    ("calls_from_settings", "extension"),
-    ("connector_calls", "connector"),
-    ("connector_days", "connector"),
+const GOES_WHEN_NOTHING_HAS_IT: [(&str, &str); 4] = [
     ("connector_tools", "server"),
     ("learned", "service"),
     ("packages", "mark"),

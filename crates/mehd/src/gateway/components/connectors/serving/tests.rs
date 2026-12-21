@@ -265,15 +265,7 @@ impl Office {
         let index = &core.index;
         let serving = of(&index.state, connector().into()).unwrap();
         let services = &core.parts.connectors.services;
-        services.use_of(connector().into(), &serving)
-    }
-
-    fn kept(&self) -> Vec<Call> {
-        self.bench.gateway.with(|core| {
-            let read =
-                |db: &rusqlite::Connection| Ok(connector_calls::of(db, connector().into(), 9)?);
-            core.view().read(read).unwrap()
-        })
+        services.use_of(&serving)
     }
 
     fn calls_in_the_background(&self, tool: &str) -> JoinHandle<Answer> {
@@ -322,16 +314,10 @@ async fn the_gateway_calls_a_service_with_its_key_and_keeps_how_it_went() {
     let called = office.service.seen.lock().unwrap().calls.clone();
     assert_eq!(called, [("find".to_owned(), KEY.to_owned())]);
 
-    let kept = office.kept();
-    assert_eq!(
-        (&*kept[0].did.tool, kept[0].thread),
-        ("find", office.thread)
-    );
     let told = office.told();
     assert_eq!(told.tools, ["find", "slow", "leaves"]);
-    assert_eq!((told.calls_this_week, told.problem), (1, None));
-    let shown = office.bench.gateway.index().connectors[&connector()].clone();
-    assert!(shown.has_answered && shown.called_ms.is_some());
+    assert_eq!(told.problem, None);
+    assert!(office.bench.gateway.index().connectors[&connector()].has_answered);
 
     let again = office.bench.opened_again();
     let services = again.core().parts.connectors.services.clone();
@@ -376,7 +362,7 @@ async fn only_a_thread_there_whose_project_has_it_gets_to_a_service() {
     }
     let refused = office.asks(0, office.thread, "logging/setLevel", json!({}));
     assert_eq!(refused.await.unwrap_err().code, rpc::NO_METHOD);
-    assert!(office.service.called().is_empty() && office.kept().is_empty());
+    assert!(office.service.called().is_empty());
 }
 
 #[tokio::test]
@@ -409,7 +395,6 @@ async fn a_call_never_goes_to_another_connector_with_the_same_name() {
     };
     gateway.set(gone).unwrap();
     assert_eq!(asks(&office).await, NOT_THERE);
-    assert!(office.kept().is_empty());
     let another = add(ConnectorId::made_at(9), office.service.at());
     gateway.set(another).unwrap();
     assert_eq!(asks(&office).await, NOT_THERE, "another took its name");
@@ -445,7 +430,6 @@ async fn a_call_whose_answer_is_lost_isnt_made_again_and_may_have_happened() {
     for way in ways {
         let lost = why(office.calls(way).await);
         assert!(lost.contains("It may have happened anyway"), "{lost}");
-        assert!(office.kept()[0].did.error.is_some());
     }
     assert_eq!(office.service.called(), ways);
 }
@@ -505,9 +489,6 @@ async fn a_call_nobody_waits_for_ends_at_the_service() {
     };
     let (given_up, slow) = meh_testing::until(given_up, |(all, _)| !all.is_empty()).await;
     assert_eq!(given_up, slow, "it's told which one");
-    let kept = office.kept();
-    let why = kept[0].did.error.as_deref();
-    assert_eq!(why, Some("It was stopped before it answered"));
 }
 
 #[tokio::test]
@@ -551,7 +532,7 @@ async fn a_service_that_holds_every_call_it_may_have_doesnt_hold_up_another() {
 }
 
 #[tokio::test]
-async fn devices_no_longer_say_how_a_service_does_nor_what_it_was_asked() {
+async fn devices_no_longer_say_how_a_service_does() {
     let office = Office::new().await;
     let listed = office.asks(0, office.thread, "tools/list", json!({})).await;
     listed.unwrap();
@@ -574,12 +555,5 @@ async fn devices_no_longer_say_how_a_service_does_nor_what_it_was_asked() {
     let page = super::super::requests::get_connector(gateway.clone(), caller().unwrap(), asked);
     let page = page.await.unwrap();
     assert!(page.devices.is_empty());
-    assert_eq!((page.calls_this_week, page.tools.len()), (1, 3));
-    let most = 5;
-    let asked = meh_link::api::calls::GetConnectorCalls { connector, most };
-    let calls = super::super::requests::get_connector_calls;
-    let calls = calls(gateway.clone(), caller().unwrap(), asked).await;
-    let calls = calls.unwrap();
-    assert_eq!(calls.calls[0].worker, office.workers[0].id);
-    assert!(calls.silent.is_empty());
+    assert_eq!(page.tools.len(), 3);
 }

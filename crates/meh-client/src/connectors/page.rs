@@ -20,14 +20,6 @@ pub struct FailedOn {
     pub printed: String,
 }
 
-pub fn used(page: &ConnectorPage) -> String {
-    match page.calls_this_week {
-        0 => "Not called this week".to_owned(),
-        1 => "Called once this week".to_owned(),
-        calls => format!("Called {calls} times this week"),
-    }
-}
-
 pub fn scopes(page: &ConnectorPage) -> Vec<String> {
     page.scopes.iter().map(|it| scope(it)).collect()
 }
@@ -197,22 +189,5 @@ mod tests {
         assert_eq!(scopes[0], "read");
         assert_eq!(scopes[1].chars().count(), LONGEST_SCOPE + 1);
         assert!(scopes[1].ends_with('…'));
-    }
-
-    #[test]
-    fn a_page_says_how_much_its_used() {
-        let used = |calls_this_week| {
-            used(&ConnectorPage {
-                calls_this_week,
-                ..ConnectorPage::default()
-            })
-        };
-        let all = [0, 1, 41].map(used);
-        let expected = [
-            "Not called this week",
-            "Called once this week",
-            "Called 41 times this week",
-        ];
-        assert_eq!(all, expected);
     }
 }

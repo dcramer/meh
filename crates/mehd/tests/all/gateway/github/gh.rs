@@ -223,11 +223,9 @@ fn the_real_one_reads_and_changes_what_you_can_and_never_has_the_token() {
         assert!(told.contains("X-You-Sent"), "{told}");
         let (_, _, traced) = runs.tells(&["api", "tells"], &[("GH_DEBUG", "api")]).await;
         assert!(traced.contains("/tells"), "{traced}");
-        assert_eq!(runs.changed(GITHUB).await, []);
 
         let view = ["pr", "view", "482", "-R", "acme/api", "--json", "title"];
         assert_eq!(runs.json(&view).await["title"], "Fix it");
-        assert_eq!(runs.changed(GITHUB).await, [], "a question isn't a change");
         let comment = ["pr", "comment", "482", "-R", "acme/api", "--body", "hi"];
         let said = runs.fine(&comment).await;
         assert!(said.contains("#issuecomment-1"), "{said}");
@@ -242,17 +240,6 @@ fn the_real_one_reads_and_changes_what_you_can_and_never_has_the_token() {
         runs.fine(&upload).await;
         runs.github
             .set(|how| assert_eq!(how.gh.uploaded, [Sent::from(large)]));
-        let changed = runs.changed(GITHUB).await;
-        let changed: Vec<_> = changed.iter().map(|(it, error)| (&**it, error)).collect();
-        let upload = "POST uploads.github.com/repos/acme/api/releases/1/assets";
-        assert_eq!(
-            changed,
-            [
-                (upload, &None),
-                ("createPullRequest", &None),
-                ("addComment", &None),
-            ]
-        );
         assert_eq!(runs.finds("gho-"), [""; 0].map(PathBuf::from));
         assert_eq!(runs.finds(key.trim()), [""; 0].map(PathBuf::from));
         assert!(!runs.folder.join(".cache").exists(), "it has its own");
@@ -303,13 +290,6 @@ fn the_real_ones_git_clones_fetches_and_pushes_by_the_same_way() {
             let there = git(&there, &format!("log -1 --format=%s {branch}"));
             assert_eq!(there.trim(), branch);
         }
-        let changed = runs.changed(GITHUB).await;
-        let push = "POST github.com/acme/api.git/git-receive-pack";
-        assert!(!changed.is_empty());
-        assert!(
-            changed.iter().all(|it| *it == (push.to_owned(), None)),
-            "{changed:?}"
-        );
         assert_eq!(runs.finds("gho-"), [""; 0].map(PathBuf::from));
         assert!(!runs.folder.join(".git-credentials").exists());
     });
@@ -547,13 +527,6 @@ async fn a_run_is_cut_off_once_it_may_not_any_more() {
             })
         })
     };
-    let is_called = |index: &Index| {
-        index
-            .services
-            .get(GITHUB)
-            .is_some_and(|its| its.called_ms.is_some())
-    };
-    assert!(!is_called(&runs.index));
     for (what, why) in [
         ("off", "GitHub is turned off in meh"),
         ("group", "gh isn't for a device in a group"),
@@ -583,13 +556,6 @@ async fn a_run_is_cut_off_once_it_may_not_any_more() {
         tell.send(Sent::from("one")).unwrap();
         let heard = meh_testing::soon(answer.chunk()).await.unwrap();
         assert_eq!(heard.unwrap(), "one");
-        until(&mut runs.news, &mut runs.index, is_called).await;
-        let changed = runs.changed(GITHUB).await;
-        let refused = Some("It answered 404".to_owned());
-        assert_eq!(
-            changed,
-            [("PUT api.github.com/made-up".to_owned(), refused)]
-        );
         match what {
             "off" => change(&app, [turned(false)]).await,
             "group" => change(&app, put_in(Some("Work"))).await,

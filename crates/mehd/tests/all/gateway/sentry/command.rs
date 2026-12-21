@@ -73,7 +73,6 @@ fn the_real_one_reads_changes_and_uploads_and_never_has_the_token() {
                 .any(|it| it.starts_with(&format!("GET https://{host}/")))
         };
         assert!(at("sentry.io") && at("us.sentry.io"), "{asked:?}");
-        assert_eq!(runs.changed(SENTRY).await, []);
 
         runs.fine(&["issue", "resolve", "SHOP-1-7"]).await;
         assert_eq!(runs.api(|api| api.resolved.clone()), [7].into());
@@ -120,21 +119,6 @@ fn the_real_one_reads_changes_and_uploads_and_never_has_the_token() {
         let token = runs.fine(&["auth", "token"]).await;
         assert!(!runs.sentry.seen.lock().unwrap().challenge.is_empty());
         assert_eq!(token.trim().len(), 32, "{token}");
-        let changed = runs.changed(SENTRY).await;
-        let changed: Vec<_> = changed.iter().map(|(it, error)| (&**it, error)).collect();
-        let organization = "us.sentry.io/api/0/organizations/acme";
-        for (at, wanted) in [
-            format!("POST {organization}/artifactbundle/assemble/"),
-            format!("POST {organization}/chunk-upload/"),
-            format!("POST {organization}/artifactbundle/assemble/"),
-            format!("PUT {organization}/issues/1007/"),
-        ]
-        .iter()
-        .enumerate()
-        {
-            assert_eq!(changed[at], (&**wanted, &None), "{changed:?}");
-        }
-        assert_eq!(changed.len(), 4, "{changed:?}");
     });
 }
 

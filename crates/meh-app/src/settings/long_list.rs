@@ -19,19 +19,6 @@ impl LongList {
         }
     }
 
-    pub fn with_new_above(before: &Self, new: usize, count: usize) -> Self {
-        let mut list = Self::new(count, 0);
-        let moved = |row: usize| Some(row + new).filter(|row| *row < count);
-        list.chosen = before.chosen.and_then(moved);
-        let mut top = before.drawn.logical_scroll_top();
-        let has_scrolled = top.item_ix > 0 || top.offset_in_item > px(0.);
-        if let Some(row) = moved(top.item_ix).filter(|_| has_scrolled) {
-            top.item_ix = row;
-            list.drawn.scroll_to(top);
-        }
-        list
-    }
-
     pub fn chosen(&self) -> Option<usize> {
         self.chosen
     }

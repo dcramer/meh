@@ -57,7 +57,6 @@ requests! {
             path: String,
             lent: Lent,
         } => String;
-        CallsOfConnector { connector: ConnectorId, most: usize } => Vec<super::calls::Call>;
         LookAtFolder { path: String } => super::SeenFolder;
         MakeProject {
             project: ProjectId,

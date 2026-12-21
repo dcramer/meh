@@ -39,7 +39,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 41] = [
+const STEPS: [Step; 42] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -141,6 +141,7 @@ const STEPS: [Step; 41] = [
     Step::Code(threads::keeps_held_files_apart),
     Step::Sql(threads::HELD_FOR_STARTS_TOO),
     Step::Code(threads::has_its_own_folder),
+    Step::Sql(connectors::WITHOUT_CALLS),
 ];
 const SECRETS: [(&str, &str); 2] = [("secrets", "true"), ("ending", "true")];
 const KEYS: [(&str, &str); 3] = [SECRETS[0], SECRETS[1], members::RECEIPT_KEYS];
@@ -341,13 +342,9 @@ mod tests {
             shared,
         },
         migrate::MigrateError,
-        store::connector_calls,
     };
     use meh_link::{
-        api::{
-            NotSent, WorkerInfo,
-            calls::{Call, Did},
-        },
+        api::{NotSent, WorkerInfo},
         release::Version,
     };
     use meh_proto::{extension::Package, id::ConnectorId};
@@ -371,7 +368,7 @@ mod tests {
                 "981e08df", "36ae1914", "e94281ae", "bcfebf7e", "bcfebf7e", "bcfebf7e", "2be21c49",
                 "2be21c49", "2be21c49", "b6a7d7d5", "4be12ec0", "d910017c", "ff3d9c40", "ff3d9c40",
                 "0b649f18", "a12db7f8", "5e2c5fdf", "7c60f701", "7c60f701", "14cfdf0b", "14cfdf0b",
-                "14cfdf0b", "05d7c02e", "05d7c02e", "a418361b", "b7443f64", "b7443f64",
+                "14cfdf0b", "05d7c02e", "05d7c02e", "a418361b", "b7443f64", "b7443f64", "b73e74d2",
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -721,32 +718,30 @@ mod tests {
     }
 
     #[test]
-    fn a_gateway_from_before_it_called_services_keeps_a_threads_calls_until_it_goes() {
+    fn a_gateway_that_wrote_down_calls_forgets_them_and_nothing_else() {
         let folder = meh_testing::Folder::new();
         let path = folder.join("gateway.db");
         let mut old = open(&path, "FULL").unwrap();
-        migrate(&mut old, None, &STEPS[..20]).unwrap();
-        let (thread, connector) = (ThreadId::made_at(1), ConnectorId::made_at(1));
-        let add = "INSERT INTO threads VALUES (?1, '{}')";
-        old.execute(add, [thread.to_string()]).unwrap();
+        migrate(&mut old, None, &STEPS[..41]).unwrap();
+        old.execute_batch(
+            "INSERT INTO threads VALUES ('one', '{}'), ('two', '{}');
+             INSERT INTO services VALUES ('key', '{}', 'null');
+             INSERT INTO connector_calls VALUES (1, 'c', 'one', 'find', 5, 1, 'no');
+             INSERT INTO connector_days VALUES ('c', 9, 3);
+             INSERT INTO calls_from_settings VALUES (1, 'e', 'POST a.dev/b', 5, 1, NULL);",
+        )
+        .unwrap();
         drop(old);
         let store = Store::open(&path).unwrap();
         let db = &store.durable.0;
-        let call = Call {
-            thread,
-            did: Did {
-                tool: "find".into(),
-                at_ms: 5,
-                took_ms: 1,
-                error: None,
-            },
-        };
-        connector_calls::put(db, connector.into(), &call).unwrap();
-        let kept = || connector_calls::of(db, connector.into(), 9).unwrap();
-        assert_eq!(kept(), [call]);
-        db.execute("DELETE FROM threads WHERE id = ?1", [thread.to_string()])
+        let count = |sql: &str| db.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+        let left = "SELECT count(*) FROM sqlite_schema WHERE sql LIKE '%connector_calls%'
+                        OR sql LIKE '%connector_days%' OR sql LIKE '%calls_from_settings%'";
+        assert_eq!(count(left), 0);
+        assert_eq!(count("SELECT count(*) FROM services"), 1);
+        db.execute("DELETE FROM threads WHERE id = 'one'", [])
             .unwrap();
-        assert_eq!(kept(), []);
+        assert_eq!(count("SELECT count(*) FROM threads"), 1);
     }
 
     #[test]

@@ -2,22 +2,18 @@ use super::{
     Asking, LARGEST, LONGEST, State, asking, is_the_one_it_was_drawn_by, refused, that_is_on, whole,
 };
 use crate::{
-    connectors::calling::Calling,
     gateway::{Gateway, Result, View, shared::sign_ins},
-    mcp::{Hidden, Refusal},
+    mcp::Hidden,
 };
 use meh_link::{
-    api::{
-        calls::Did,
-        extensions::{WriteToAccount, Written},
-    },
+    api::extensions::{WriteToAccount, Written},
     shared::{State as Settings, Whose},
 };
 use reqwest::{
     StatusCode,
     header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::time::timeout;
 use url::Url;
 
@@ -76,11 +72,7 @@ async fn sends(Asking { http, token }: &Asking, at: &Url, body: String) -> Sent 
     }
 }
 
-pub async fn write(
-    gateway: &Gateway,
-    asked: WriteToAccount,
-    keeps: impl Fn(&Did),
-) -> Result<Written> {
+pub async fn write(gateway: &Gateway, asked: WriteToAccount) -> Result<Written> {
     let url = &asked.url;
     let at = Url::parse(url).map_err(|_| refused(format!("{url} isn't an address")))?;
     let host = at.host_str().unwrap_or_default();
@@ -98,13 +90,10 @@ pub async fn write(
     sign_ins::renew_if_over(gateway, whose).await;
     let asking = gateway.with(|core| may_write(&core.view(), &asked, &at))?;
     let token = &asking.token;
-    let hidden = Hidden::new([], Some(token));
-    let named = json!({"name": format!("POST {host}{}", at.path())});
-    let calling = Calling::begins(&named, hidden, keeps);
     let sent = timeout(LONGEST, sends(&asking, &at, body)).await;
     let sent = sent.unwrap_or_else(|_| Sent::Lost(format!("{host} took too long")));
     if matches!(sent, Sent::Answered(StatusCode::UNAUTHORIZED, _)) {
-        gateway.with(|core| sign_ins::wasnt_let_in(&mut core.view(), whose, &token.value));
+        sign_ins::wasnt_let_in(gateway, whose, &token.value);
     }
     let sent = match (
         sent,
@@ -113,20 +102,11 @@ pub async fn write(
         (Sent::Answered(..), Err(why)) => Sent::Lost(why.to_string()),
         (sent, _) => sent,
     };
-    let answer = match &sent {
-        Sent::Answered(status, _) if !status.is_success() => {
-            Err(format!("It answered {}", status.as_u16()))
-        }
-        Sent::Answered(..) => Ok(Value::Null),
-        Sent::Never(why) | Sent::Lost(why) => Err(why.clone()),
-    };
-    let hidden = Hidden::new([], Some(token));
-    calling.ends(&answer.map_err(Refusal::from));
     match sent {
         Sent::Never(why) => Err(refused(why)),
         Sent::Lost(why) => Ok(Written::MayHaveWorked { why }),
         Sent::Answered(status, mut json) => {
-            hidden.leave(&mut json);
+            Hidden::new([], Some(token)).leave(&mut json);
             let status = status.as_u16();
             Ok(Written::Answered { status, json })
         }

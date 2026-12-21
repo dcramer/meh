@@ -1,4 +1,3 @@
-pub mod calls;
 mod known;
 mod page;
 mod skills;
@@ -24,7 +23,7 @@ use meh_proto::{
     extension::{Account, ExtensionId, Kept},
     id::{ConnectorId, DeviceId, ProjectId},
 };
-pub use page::{FailedOn, failed_on, scopes, used};
+pub use page::{FailedOn, failed_on, scopes};
 pub use skills::{Files, Skill, Skills, ToReview, a_skill_changed};
 pub use source::{Source, by_source};
 pub use way_in::{Act, WayIn};
@@ -393,7 +392,7 @@ fn with_just_added(index: &Index, just_added: &[JustAdded]) -> Vec<Row> {
 mod tests {
     use super::*;
     use meh_link::{
-        api::{ConnectorUse, ConnectorsThere, WorkerInfo},
+        api::WorkerInfo,
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
         shared::{Device, McpServer, Project},
@@ -430,15 +429,6 @@ mod tests {
             has_answered,
             ..ConnectorState::default()
         }
-    }
-
-    pub(super) fn on_a_computer(index: &mut Index, id: ConnectorId, its: ConnectorUse) {
-        let connectors = [(id, its)].into();
-        let info = WorkerInfo {
-            connectors: ConnectorsThere { used: connectors },
-            ..WorkerInfo::default()
-        };
-        index.workers.insert(DeviceId::made_at(1), info);
     }
 
     #[test]

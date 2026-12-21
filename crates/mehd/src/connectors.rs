@@ -1,4 +1,3 @@
-pub mod calling;
 pub mod described;
 pub mod given;
 pub mod tried;
@@ -8,12 +7,11 @@ use crate::{
     mcp::{BEARER, Era, Hidden, Listed, Refusal, Token, skills::Served},
     now_ms,
     secrets::{connector_secret, server_secrets, sign_in},
-    store::connector_calls::Called,
     worker::Worker,
 };
 use described::Described;
 use meh_link::{
-    api::{ConnectorUse, calls::Call, tools::ConnectorTools},
+    api::{ConnectorUse, tools::ConnectorTools},
     servers::plain_name,
     shared::{Connector, McpServer, State, Whose},
 };
@@ -460,11 +458,6 @@ impl Connectors {
         self.tried.failed(serving, why)
     }
 
-    pub fn called(&self, whose: Whose, call: &Call) {
-        let kept = self.worker.put_call(whose, call);
-        log_error("couldn't save a call of a connector", kept);
-    }
-
     pub fn keep_only(&self, there: &[Serving]) {
         let keys: BTreeSet<_> = there.iter().map(Serving::key).collect();
         let mut kept = self.kept.lock().unwrap();
@@ -478,18 +471,14 @@ impl Connectors {
         }
         drop(kept);
         self.tried.keep_only(&keys);
-        let ids = there.iter().filter_map(Serving::whose);
-        let kept = self.worker.keep_calls_only_of(&ids.collect());
-        log_error("couldn't forget the calls of a connector", kept);
     }
 
     pub fn used(&self, there: &[Serving]) -> BTreeMap<ConnectorId, ConnectorUse> {
-        let called = self.how_theyre_called();
         let one = |serving: &Serving| {
             let Source::Connector(id) = serving.source else {
                 return None;
             };
-            let used = self.use_when(serving, called.get(&id.into()));
+            let used = self.use_when(serving);
             (used != ConnectorUse::default()).then_some((id, used))
         };
         there.iter().filter_map(one).collect()
@@ -500,19 +489,9 @@ impl Connectors {
         its.into_values().next().unwrap_or_default()
     }
 
-    fn how_theyre_called(&self) -> BTreeMap<Whose, Called> {
-        let called = self.worker.how_connectors_are_called();
-        log_error("couldn't read how connectors are called", called).unwrap_or_default()
-    }
-
-    fn use_when(&self, serving: &Serving, called: Option<&Called>) -> ConnectorUse {
+    fn use_when(&self, serving: &Serving) -> ConnectorUse {
         let kept = self.kept.lock().unwrap();
-        let called = called.copied().unwrap_or_default();
-        let mut used = ConnectorUse {
-            calls_this_week: called.this_week,
-            called_ms: called.last_ms,
-            ..ConnectorUse::default()
-        };
+        let mut used = ConnectorUse::default();
         if let Some(learned) = kept.learned.get(&serving.key()) {
             learned.tell(serving, &mut used);
         }
