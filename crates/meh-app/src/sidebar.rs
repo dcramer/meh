@@ -557,7 +557,7 @@ impl Shell {
                 .flex()
                 .items_center()
                 .gap(px(4.))
-                .children(pr.map(|pr| ui::pr(pr, &look).size(px(12.))))
+                .children(pr.map(|pr| ui::pr(pr.icon, pr.tone, &look).size(px(12.))))
                 .child(detail)
         });
         let id = SharedString::from(format!("thread-{key}"));
@@ -874,7 +874,12 @@ impl Shell {
                 );
             })
         });
-        self.show_menu(at, lines, window, cx);
+        let mut every = self.pull_request_lines(thread, cx);
+        if !every.is_empty() {
+            every.push(Line::default());
+        }
+        every.extend(lines);
+        self.show_menu(at, every, window, cx);
         if !archived {
             self.look_before_archiving(thread, window, cx);
         }

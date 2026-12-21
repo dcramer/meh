@@ -423,7 +423,7 @@ struct Within: View {
 }
 
 struct PullRequestIcon: View {
-    let pr: PullRequest
+    let pr: PullRequests
     @Environment(\.look) private var look
 
     var body: some View {

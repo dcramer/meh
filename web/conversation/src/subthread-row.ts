@@ -1,8 +1,8 @@
-import { el, icon } from "./dom.ts";
+import { el, icon, type IconName } from "./dom.ts";
 import type { ViewContext } from "./item-view.ts";
 import { drawSaid } from "./markdown-view.ts";
-import { prIcon } from "./pr-view.ts";
-import type { Id, PullRequest } from "./proto.ts";
+import { toned } from "./pr-view.ts";
+import type { Id, PullRequestsDrawn } from "./proto.ts";
 
 const MARKS = {
   needsYou: () => dot("needs-you", "Needs you"),
@@ -16,7 +16,7 @@ const MARKS = {
 };
 
 export type Mark = keyof typeof MARKS;
-export type Shows = { title: string; mark: Mark; said: string; device: string; facts: string; pr: PullRequest | null; isAway?: boolean };
+export type Shows = { title: string; mark: Mark; said: string; device: string; facts: string; pr: PullRequestsDrawn | null; isAway?: boolean };
 
 export class SubthreadRow {
   readonly el: HTMLElement;
@@ -45,12 +45,12 @@ export class SubthreadRow {
       this.#said.hidden = !said;
       this.#said.replaceChildren(...drawSaid(said, this.#context.send));
     }
-    const known = `${device} ${facts} ${pr?.state} ${pr?.status}`;
+    const known = `${device} ${facts} ${pr?.icon} ${pr?.says}`;
     if (known === this.#known) return;
     this.#known = known;
-    const at = pr ? facts.indexOf(`#${pr.number}`) : -1;
     const on = device && el("span", { class: "device" }, facts ? `${device}, ` : device);
-    this.#facts.replaceChildren(...(on ? [on] : []), ...(pr ? [facts.slice(0, at), prIcon(pr), facts.slice(at)] : [facts]));
+    this.#facts.replaceChildren(...(on ? [on] : []), ...(pr ? [toned(pr.icon as IconName, pr.tone)] : []), facts);
+    this.#facts.title = pr?.says ?? "";
   }
 }
 

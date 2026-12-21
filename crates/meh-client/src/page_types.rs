@@ -10,7 +10,7 @@ use crate::{
     on_page::OnPage,
     outbox::{Item, Row},
     printed::{Printed, Says, tests::every as every_printed},
-    pull_request::{Drawn, Tone, icon, tests::every as every_pull_request, tone},
+    pull_request::{Drawn, Together, Tone, icon, tests::every as every_pull_request, tone},
     said::{About, BlockRef, Place, Said, ScreenRef},
     sidebar, subthreads,
     tells::{Answering, AppReply, Host, Platform, Tells},
@@ -235,6 +235,13 @@ fn on_page() -> Vec<OnPage> {
     ]
 }
 
+fn several_pull_requests() -> Option<Together> {
+    let mut summary = sidebar::tests::summary("text");
+    summary.pr = asked_for_changes();
+    summary.earlier_prs = every_pull_request().into_iter().take(1).collect();
+    Together::of(&summary)
+}
+
 fn asked_for_changes() -> Option<PullRequest> {
     Some(PullRequest {
         number: 1,
@@ -252,7 +259,8 @@ fn pulls() -> String {
         format!("  {sample},\n")
     });
     let lines = lines.collect::<String>();
-    let drawn = "{ number: number, url: string, icon: string, tone: Tone, says: string }";
+    let drawn =
+        "{ number: number, url: string, icon: string, tone: Tone, status: string, says: string }";
     format!("\nexport const pulls: [PullRequest, {drawn}][] = [\n{lines}];\n")
 }
 
@@ -317,7 +325,7 @@ fn subthreads_now() -> Vec<subthreads::Now> {
         is_away: false,
         asks: Some("text".into()),
         device: Some("desk".into()),
-        pr: asked_for_changes(),
+        pr: several_pull_requests(),
     };
     let little = subthreads::Now {
         title: "text".into(),

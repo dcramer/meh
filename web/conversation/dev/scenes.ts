@@ -404,7 +404,7 @@ export function scenes(now: number): Record<string, Scene> {
         [5, { kind: "turn_finished", outcome: "finished", usage }],
       ], now),
       subthreads: {
-        [INSTALLS.windows]: { title: "Install on Windows", began_ms: now - 10 * MINUTE, state: "quiet", is_working: false, is_away: false, asks: null, device: "surface-07", pr: { number: 491, url: "https://github.com/acme/api-server/pull/491", state: "open", checks: "failing", changes_requested: false, status: "checks_fail" } },
+        [INSTALLS.windows]: { title: "Install on Windows", began_ms: now - 10 * MINUTE, state: "quiet", is_working: false, is_away: false, asks: null, device: "surface-07", pr: { icon: "git-pull-request", tone: "failed", words: "#491", says: "Pull request #491, checks failed", each: [{ number: 491, url: "https://github.com/acme/api-server/pull/491", icon: "git-pull-request", tone: "failed", status: "Checks failed", says: "Pull request #491, checks failed" }] } },
         [INSTALLS.linux]: { title: "Install on Linux", began_ms: now - 9.9 * MINUTE, state: "later", is_working: false, is_away: false, asks: null, device: null, pr: null },
         [INSTALLS.macos]: { title: "Install on macOS", began_ms: now - 9.8 * MINUTE, state: "needs_you", is_working: false, is_away: false, asks: "Which certificate should sign the installer?", device: "mac-mini", pr: null },
       },

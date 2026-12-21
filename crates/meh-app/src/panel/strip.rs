@@ -126,7 +126,7 @@ impl Shell {
             .relative()
             .flex_none()
             .child(match &pr {
-                Some(pr) => ui::pr(pr, &look).size(px(14.)),
+                Some(pr) => ui::pr(pr.icon, pr.tone, &look).size(px(14.)),
                 None => ui::icon(&tab.icon).size(px(14.)).text_color(ink),
             })
             .children(mark);

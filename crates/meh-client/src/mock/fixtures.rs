@@ -816,6 +816,37 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
             },
         ),
     );
+    for (number, state, checks, status, note) in [
+        (
+            311,
+            PrState::Merged,
+            Checks::Passing,
+            PrStatus::Merged,
+            "#311 was merged",
+        ),
+        (
+            318,
+            PrState::Open,
+            Checks::Failing,
+            PrStatus::ChecksFail,
+            "Checks failed: test",
+        ),
+    ] {
+        parent_log.push(
+            now.saturating_sub(4 * HOUR + 18 * MINUTE),
+            EventKind::PrChanged {
+                pr: PullRequest {
+                    number,
+                    url: format!("https://github.com/acme/calc/pull/{number}"),
+                    state,
+                    checks,
+                    changes_requested: false,
+                    status,
+                },
+                note: note.into(),
+            },
+        );
+    }
     index.threads.insert(parent_thread, parent_log.listed());
     threads.insert(parent_thread, parent_log);
 

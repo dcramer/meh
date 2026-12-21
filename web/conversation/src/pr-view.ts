@@ -1,7 +1,7 @@
-import { el, icon } from "./dom.ts";
+import { el, icon, type IconName } from "./dom.ts";
 import type { Send } from "./markdown-view.ts";
 import { PR } from "./pr-status.ts";
-import type { PrCard, PullRequest } from "./proto.ts";
+import type { PrCard, PullRequest, Tone } from "./proto.ts";
 import { count } from "./time.ts";
 import { initial, pullRequest, repository } from "./words.ts";
 
@@ -10,8 +10,12 @@ export function prIconOf({ state, status }: Pick<PullRequest, "state" | "status"
 }
 
 export function prIcon(pr: Pick<PullRequest, "state" | "status">): SVGSVGElement {
-  const drawn = icon(prIconOf(pr));
-  drawn.classList.add("of-pr", `tone-${PR[pr.status].tone}`);
+  return toned(prIconOf(pr), PR[pr.status].tone);
+}
+
+export function toned(name: IconName, tone: Tone): SVGSVGElement {
+  const drawn = icon(name);
+  drawn.classList.add("of-pr", `tone-${tone}`);
   return drawn;
 }
 

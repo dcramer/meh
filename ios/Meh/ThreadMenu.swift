@@ -8,6 +8,10 @@ struct ThreadMenu: View {
 
     var body: some View {
         if let info = gateway.threads[thread] {
+            if let pr = info.pr, pr.each.count > 1 {
+                PullRequestChoices(pr: pr)
+                Divider()
+            }
             if info.stoppable {
                 Button("Stop") { acts.stop(thread) }
                     .named("Stop")
@@ -33,6 +37,40 @@ struct ThreadMenu: View {
                 Button("Archive") { acts.askToArchive(thread) }
                     .named("Archive")
             }
+        }
+    }
+}
+
+struct PullRequestChoices: View {
+    let pr: PullRequests
+    @Environment(Gateway.self) private var gateway
+
+    var body: some View {
+        ForEach(pr.each, id: \.url) { one in
+            Button { gateway.open(one) } label: {
+                Text("#\(String(one.number))")
+                Text(one.status)
+                Image(one.icon)
+            }
+            .named(one.says)
+        }
+    }
+}
+
+struct PullRequestButton<Words: View>: View {
+    let pr: PullRequests
+    @ViewBuilder let label: () -> Words
+    @Environment(Gateway.self) private var gateway
+
+    var body: some View {
+        if pr.each.count == 1, let one = pr.each.first {
+            Button { gateway.open(one) } label: { label() }
+                .buttonStyle(Press())
+        } else {
+            Menu { PullRequestChoices(pr: pr) } label: { label() }
+                .menuIndicator(.hidden)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
         }
     }
 }

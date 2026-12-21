@@ -20,7 +20,7 @@ use meh_client::find::is_many;
 use meh_client::link::Asked;
 use meh_client::look::Theme;
 use meh_client::pleasantries::{Moment, say};
-use meh_client::{search::Quoted, sidebar::Place};
+use meh_client::{pull_request::Tone, search::Quoted, sidebar::Place};
 use meh_extensions::Extension;
 use meh_link::find::score;
 use meh_proto::{id::ThreadId, profile::Harness, thread::State};
@@ -128,6 +128,7 @@ pub struct Line {
     pub icon: Option<&'static str>,
     pub harness: Option<Harness>,
     pub mark: Option<(State, bool)>,
+    pub pr: Option<(&'static str, Tone)>,
     pub theme: Option<Theme>,
     pub title: String,
     pub quiet_start: usize,
@@ -1370,6 +1371,10 @@ impl Shell {
             .or_else(|| {
                 line.mark
                     .map(|(state, is_working)| ui::mark(state, is_working, &look, cx))
+            })
+            .or_else(|| {
+                line.pr
+                    .map(|(icon, tone)| ui::pr(icon, tone, &look).size(px(14.)).into_any_element())
             });
         let lead = lead.map(|lead| {
             div()

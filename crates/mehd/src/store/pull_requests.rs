@@ -4,6 +4,7 @@ use meh_thread::ItsPullRequest;
 use rusqlite::{Connection, OptionalExtension, params};
 
 pub const STEP: &str = include_str!("pull_requests.sql");
+pub const EARLIER: &str = include_str!("pull_requests/earlier.sql");
 
 pub fn know(db: &Connection, thread: ThreadId, its: &ItsPullRequest) -> Result<()> {
     let known = serde_json::to_string(&its.known)?;

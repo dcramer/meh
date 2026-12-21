@@ -37,7 +37,7 @@ struct TopBar<Trailing: View>: View {
     var noteIcon: String?
     var parent: TopBarParent?
     var device: TopBarDevice?
-    var pr: PullRequest?
+    var pr: PullRequests?
     var back: (() -> Void)?
     @ViewBuilder var trailing: Trailing
     @Environment(\.look) private var look
@@ -149,12 +149,12 @@ private struct DeviceWords: View {
 }
 
 private struct PullRequestNumber: View {
-    let pr: PullRequest
+    let pr: PullRequests
 
     var body: some View {
         HStack(spacing: 5) {
             PullRequestIcon(pr: pr)
-            Text("#\(String(pr.number))").monospacedDigit()
+            Text(pr.words).monospacedDigit()
         }
         .fixedSize()
         .accessibilityElement(children: .ignore)

@@ -27,7 +27,7 @@ struct SidebarRow: Codable, Identifiable, Hashable, Sendable {
     let project: String?
     let beside: String?
     let detail: String
-    let pr: PullRequest?
+    let pr: PullRequests?
     var id: String { thread }
 
     var said: String {
@@ -50,7 +50,22 @@ struct PullRequest: Codable, Hashable, Sendable {
     let url: String
     let icon: String
     let tone: Tone
+    let status: String
     let says: String
+}
+
+struct PullRequests: Codable, Hashable, Sendable {
+    let icon: String
+    let tone: Tone
+    let words: String
+    let says: String
+    let each: [PullRequest]
+}
+
+extension Gateway {
+    func open(_ pr: PullRequest) {
+        tell(["ask": "open_link", "url": pr.url])
+    }
 }
 
 struct ThreadInfo: Codable, Sendable {
@@ -72,7 +87,7 @@ struct ThreadInfo: Codable, Sendable {
     let question: Bool
     let stoppable: Bool
     let goesOutAtMs: UInt64?
-    let pr: PullRequest?
+    let pr: PullRequests?
     let parent: String?
     let parentTitle: String?
     let lastActiveMs: UInt64

@@ -105,3 +105,93 @@ mod taken_over {
         }
     }
 }
+
+mod earlier {
+    use super::*;
+    use crate::store::Store;
+    use meh_proto::{
+        event::{Event, EventKind, PrState, PullRequest},
+        id::ThreadId,
+        thread::Summary,
+    };
+    use serde_json::json;
+
+    const BEFORE: usize = 25;
+
+    fn changed(seq: u64, number: u64, state: &str) -> String {
+        let pr = json!({
+            "number": number,
+            "url": format!("https://github.com/acme/api/pull/{number}"),
+            "state": state,
+            "checks": "none",
+            "changes_requested": false,
+        });
+        let event = json!({"seq": seq, "at_ms": seq, "kind": "pr_changed", "pr": pr, "note": ""});
+        event.to_string()
+    }
+
+    fn with(db: &Connection, at: u64, events: &[String]) -> ThreadId {
+        let id = ThreadId::made_at(at);
+        let created = json!({
+            "seq": 1, "at_ms": 1, "kind": "created", "title": "t", "profile": id,
+            "choice": {"model": "m", "effort": null},
+        });
+        let mut summary: Option<Summary> = None;
+        for (seq, body) in (1..).zip([&created.to_string()].into_iter().chain(events)) {
+            let body = body.replacen("\"seq\":0", &format!("\"seq\":{seq}"), 1);
+            let event: Event = serde_json::from_str(&body).unwrap();
+            match &mut summary {
+                Some(summary) => summary.apply(&event).unwrap(),
+                None => summary = Some(Summary::start(&event).unwrap()),
+            }
+            let add = "INSERT INTO events (thread, seq, body) VALUES (?1, ?2, ?3)";
+            db.execute(add, (id.to_string(), seq, body)).unwrap();
+        }
+        let mut old = serde_json::to_value(summary.unwrap()).unwrap();
+        old.as_object_mut().unwrap().remove("earlier_prs");
+        thread(db, &id.to_string(), &old.to_string());
+        id
+    }
+
+    #[test]
+    fn a_thread_from_before_knows_the_ones_it_had() {
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db, None, &STEPS[..BEFORE]).unwrap();
+        db.pragma_update(None, "foreign_keys", false).unwrap();
+        let several = with(
+            &db,
+            1,
+            &[
+                changed(0, 7, "open"),
+                changed(0, 7, "merged"),
+                changed(0, 9, "closed"),
+                changed(0, 12, "open"),
+            ],
+        );
+        let quotes = EventKind::note(changed(0, 3, "open"));
+        let quotes = serde_json::to_string(&Event {
+            seq: 0,
+            at_ms: 1,
+            kind: quotes,
+        });
+        let one = with(&db, 2, &[changed(0, 8, "open"), quotes.unwrap()]);
+        let none = with(&db, 3, &[]);
+        thread(&db, "cant-be-read", "not json");
+        let store = Store::prepare(db, None).unwrap();
+        let its = |thread| -> Vec<_> {
+            let summary = store.summary(thread).unwrap().unwrap();
+            let state = |pr: &PullRequest| (pr.number, pr.state);
+            summary.pull_requests().map(state).collect()
+        };
+        assert_eq!(
+            its(several),
+            [
+                (12, PrState::Open),
+                (9, PrState::Closed),
+                (7, PrState::Merged)
+            ]
+        );
+        assert_eq!(its(one), [(8, PrState::Open)]);
+        assert_eq!(its(none), []);
+    }
+}

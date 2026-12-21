@@ -89,6 +89,8 @@ pub struct Summary {
     cut_off: Option<CutOff>,
     failed: bool,
     pub pr: Option<PullRequest>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier_prs: Vec<PullRequest>,
     pub usage: Usage,
     pub last_active_ms: u64,
     #[serde(default)]
@@ -186,6 +188,7 @@ impl Summary {
             cut_off: None,
             failed: false,
             pr: None,
+            earlier_prs: vec![],
             usage: Usage::default(),
             last_active_ms: event.at_ms,
             pinned: false,
@@ -311,7 +314,7 @@ impl Summary {
                 self.usage.add(&usage.all);
             }
             EventKind::PrChanged { pr, .. } => {
-                self.pr = Some(pr.clone());
+                self.goes_on_with(pr);
                 self.restored = false;
             }
             EventKind::Pinned { pinned } => self.pinned = *pinned,
@@ -387,6 +390,16 @@ impl Summary {
             self.last_active_ms = event.at_ms;
         }
         Ok(())
+    }
+
+    fn goes_on_with(&mut self, pr: &PullRequest) {
+        let before = self.pr.replace(pr.clone());
+        self.earlier_prs.extend(before);
+        self.earlier_prs.retain(|its| its.number != pr.number);
+    }
+
+    pub fn pull_requests(&self) -> impl Iterator<Item = &PullRequest> {
+        self.pr.iter().chain(self.earlier_prs.iter().rev())
     }
 
     fn runs_behind(&mut self, tasks: &[BackgroundTask], now: u64) {
@@ -545,6 +558,35 @@ mod tests {
             pr,
             note: String::new(),
         }
+    }
+
+    #[test]
+    fn a_thread_keeps_every_pull_request_it_had() {
+        let of = |number, state| {
+            let EventKind::PrChanged { pr, note } = pr(state, Checks::None, false) else {
+                unreachable!()
+            };
+            let pr = PullRequest { number, ..pr };
+            EventKind::PrChanged { pr, note }
+        };
+        let mut log = Log::new();
+        let its = |log: &Log| -> Vec<_> {
+            let all = log.0.pull_requests();
+            all.map(|pr| (pr.number, pr.state)).collect()
+        };
+        assert_eq!(its(&log), []);
+        log.push(of(1, PrState::Open));
+        log.push(of(1, PrState::Merged));
+        assert_eq!(its(&log), [(1, PrState::Merged)]);
+        log.push(of(2, PrState::Open));
+        log.push(of(2, PrState::Closed));
+        log.push(of(3, PrState::Draft));
+        let (open, closed) = ((3, PrState::Draft), (2, PrState::Closed));
+        assert_eq!(its(&log), [open, closed, (1, PrState::Merged)]);
+        log.push(of(2, PrState::Open));
+        assert_eq!(its(&log), [(2, PrState::Open), open, (1, PrState::Merged)]);
+        log.push(EventKind::Restored);
+        assert_eq!(its(&log).len(), 3);
     }
 
     #[test]

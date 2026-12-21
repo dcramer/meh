@@ -1,6 +1,6 @@
+use crate::pull_request::Together;
 use meh_link::api::{Index, Listed};
 use meh_proto::{
-    event::PullRequest,
     id::ThreadId,
     thread::{Needs, State},
 };
@@ -17,7 +17,7 @@ pub struct Now {
     pub is_away: bool,
     pub asks: Option<String>,
     pub device: Option<String>,
-    pub pr: Option<PullRequest>,
+    pub pr: Option<Together>,
 }
 
 pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
@@ -43,7 +43,7 @@ pub fn of(index: &Index, parent: ThreadId) -> BTreeMap<ThreadId, Now> {
                 is_away: listed.status.is_away,
                 asks: asks(listed),
                 device: elsewhere(listed),
-                pr: summary.pr.clone(),
+                pr: Together::of(summary),
             };
             (*id, now)
         })

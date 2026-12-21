@@ -7,7 +7,7 @@ use meh_client::{
     now_ms,
     pleasantries::{Moment, say},
     project_name,
-    pull_request::Drawn,
+    pull_request::Together,
     search, sidebar,
     system::{System, device_icon},
 };
@@ -168,7 +168,7 @@ pub fn build(
                     "question": summary.question.is_some(),
                     "stoppable": listed.status.can_stop,
                     "goes_out_at_ms": listed.status.your_message_goes_out_ms,
-                    "pr": summary.pr.as_ref().map(Drawn::from),
+                    "pr": Together::of(summary),
                     "parent": summary.parent,
                     "parent_title": meh_client::parent(index, *id).map(|(_, title)| title),
                     "last_active_ms": summary.last_active_ms,

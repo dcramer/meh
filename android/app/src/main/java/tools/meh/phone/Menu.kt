@@ -54,6 +54,7 @@ fun MenuChoice(
     about: String = "",
     isOn: Boolean? = null,
     enabled: Boolean = true,
+    icon: (@Composable () -> Unit)? = null,
     action: () -> Unit
 ) {
     val look = LocalLook.current
@@ -64,6 +65,7 @@ fun MenuChoice(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        icon?.invoke()
         Column(Modifier.weight(1f)) {
             Text(name, style = Type.control, color = if (enabled) look.text else look.faint)
             if (about.isNotEmpty()) Text(about, style = Type.note, color = look.quiet)

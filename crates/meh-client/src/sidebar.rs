@@ -1,6 +1,6 @@
 use crate::{
     extensions, project_name,
-    pull_request::Drawn,
+    pull_request::Together,
     skills, subthreads,
     system::{System, device_icon},
     words,
@@ -113,7 +113,7 @@ pub struct Row {
     pub says: &'static str,
     pub project: Option<String>,
     pub detail: String,
-    pub pr: Option<Drawn>,
+    pub pr: Option<Together>,
     pub depth: usize,
     pub goes_on: bool,
     pub can_fold: bool,
@@ -281,8 +281,9 @@ fn family_rows(index: &Index, showing: &Showing, top: ThreadId, below: &[ThreadI
 fn row(index: &Index, showing: &Showing, thread: ThreadId) -> Row {
     let listed = &index.threads[&thread];
     let summary = &listed.summary;
-    let pr = summary.pr.as_ref();
-    let pr = pr.filter(|_| more_urgent_than_its_pr(&listed.status).is_none());
+    let pr = Together::of(summary);
+    let its_words = || pr.as_ref().map(|pr| pr.words.clone());
+    let detail = more_urgent_than_its_pr(&listed.status).or_else(its_words);
     Row {
         thread,
         title: summary.title.clone(),
@@ -293,8 +294,8 @@ fn row(index: &Index, showing: &Showing, thread: ThreadId) -> Row {
             false => says(&listed.status),
         },
         project: None,
-        detail: detail(listed),
-        pr: pr.map(Drawn::from),
+        detail: detail.unwrap_or_default(),
+        pr,
         depth: 0,
         goes_on: false,
         can_fold: false,
@@ -311,7 +312,6 @@ pub fn in_a_box(index: &Index, showing: &Showing, thread: ThreadId) -> Option<Ro
         .or_else(step);
     Some(Row {
         detail: detail.unwrap_or_default(),
-        pr: listed.summary.pr.as_ref().map(Drawn::from),
         ..its
     })
 }
@@ -335,13 +335,6 @@ fn says(status: &Status) -> &'static str {
         (_, _, Went::Merged) => "merged",
         (_, _, Went::Fine) => "",
     }
-}
-
-fn detail(listed: &Listed) -> String {
-    let pr = listed.summary.pr.as_ref();
-    more_urgent_than_its_pr(&listed.status)
-        .or_else(|| pr.map(|pr| format!("#{}", pr.number)))
-        .unwrap_or_default()
 }
 
 fn more_urgent_than_its_pr(status: &Status) -> Option<String> {
@@ -654,7 +647,7 @@ pub(crate) mod tests {
         let showing = Showing::default();
         let its = |thread| in_a_box(&bench.index, &showing, thread).unwrap();
         assert_eq!(its(asks).detail, "Which empty state?");
-        assert_eq!(its(asks).pr.unwrap().number, 7);
+        assert_eq!(its(asks).pr.unwrap().words, "#7");
         assert_eq!(its(works).detail, "Editing prices.ts");
         assert_eq!(its(is_over).detail, "");
         assert_eq!(
@@ -1266,7 +1259,7 @@ pub(crate) mod tests {
                     until_ms: 9,
                 }];
             });
-            detail(&bench.index.threads[&thread])
+            row(&bench.index, &Showing::default(), thread).detail
         };
         assert_eq!(says(Awaited::Time), words::clock(9));
         assert_eq!(says(Awaited::Checks), "");
@@ -1274,7 +1267,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn only_a_word_in_its_place_hides_a_pull_request() {
+    fn a_row_keeps_its_pull_requests_and_a_word_only_takes_the_place_of_the_number() {
         let mut bench = Bench::new();
         let mut shown = |change: &dyn Fn(&mut Summary)| {
             let thread = bench.thread("t", |s| {
@@ -1282,7 +1275,7 @@ pub(crate) mod tests {
                 change(s);
             });
             let row = row(&bench.index, &Showing::default(), thread);
-            (row.pr.map(|pr| pr.number), row.detail)
+            (row.pr.map(|pr| pr.each[0].number), row.detail)
         };
         let waits = |what: Awaited| {
             move |s: &mut Summary| {
@@ -1306,7 +1299,9 @@ pub(crate) mod tests {
             s.pretend("cut_off", CutOff::Meh);
         };
         assert_eq!(shown(&tries_again), its);
-        assert_eq!(shown(&waits(Awaited::Time)), (None, words::clock(9)));
+        assert_eq!(shown(&waits(Awaited::Time)), (Some(239), words::clock(9)));
+        let had_another = |s: &mut Summary| s.earlier_prs = vec![pr(7)];
+        assert_eq!(shown(&had_another), (Some(239), "2".to_owned()));
     }
 
     #[test]
@@ -1377,8 +1372,8 @@ pub(crate) mod tests {
                     at_ms,
                 }];
             });
-            let listed = &bench.index.threads[&thread];
-            (says(&listed.status), listed.status.is, detail(listed))
+            let row = row(&bench.index, &Showing::default(), thread);
+            (row.says, row.state, row.detail)
         };
         assert_eq!(says(Some(9)), ("waiting", State::Later, words::clock(9)));
         assert_eq!(says(None), ("waiting", State::Later, String::new()));

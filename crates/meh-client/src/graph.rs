@@ -10,7 +10,7 @@ pub use nodes::{Seen, nodes, wants};
 use crate::{
     board::Board,
     known::{Slot, Version},
-    pull_request::Drawn,
+    pull_request::Together,
 };
 use meh_link::api::threads::ReadTrail;
 use meh_proto::{
@@ -105,7 +105,7 @@ pub struct Node {
     pub asked: String,
     pub is: Is,
     pub leads: Leads,
-    pub pr: Option<Drawn>,
+    pub pr: Option<Together>,
     pub plan: Vec<PlanItem>,
     pub asks: Option<Asks>,
     pub files: Vec<FileChange>,

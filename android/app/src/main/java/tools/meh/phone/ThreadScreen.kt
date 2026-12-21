@@ -217,7 +217,7 @@ private fun PullRequestNumber(pr: JSONObject) {
     ) {
         PullRequestIcon(pr)
         Text(
-            "#${pr.str("number")}", style = Type.besideTitle.copy(fontFeatureSettings = "tnum"),
+            pr.str("words"), style = Type.besideTitle.copy(fontFeatureSettings = "tnum"),
             color = LocalLook.current.quiet, maxLines = 1
         )
     }

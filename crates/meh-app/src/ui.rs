@@ -14,7 +14,7 @@ use gpui_kit::{
     *,
 };
 pub use meh_client::words::sentence;
-use meh_client::{harness::agent_icon, look::Colours, pull_request::Drawn};
+use meh_client::{harness::agent_icon, look::Colours, pull_request::Tone};
 use meh_proto::{profile::Harness, thread::State};
 use std::{
     cell::{Cell, RefCell},
@@ -164,8 +164,8 @@ pub fn icon(name: &str) -> Svg {
         .flex_none()
 }
 
-pub fn pr(pr: &Drawn, look: &Look) -> Svg {
-    icon(pr.icon).text_color(look.tone(pr.tone))
+pub fn pr(name: &'static str, tone: Tone, look: &Look) -> Svg {
+    icon(name).text_color(look.tone(tone))
 }
 
 pub fn mark(state: State, is_working: bool, look: &Look, cx: &App) -> AnyElement {

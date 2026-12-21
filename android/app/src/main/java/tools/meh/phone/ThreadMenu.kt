@@ -38,6 +38,16 @@ fun ThreadMenu(gateway: Gateway, choosing: Choosing, thread: String, expanded: B
     }
 
     Menu(expanded, dismiss, 174.dp) {
+        val pulls = info.obj("pr")?.rows("each").orEmpty()
+        if (pulls.size > 1) {
+            pulls.forEach { pr ->
+                MenuChoice("#${pr.str("number")}", pr.str("status"), icon = { PullRequestIcon(pr) }) {
+                    dismiss()
+                    gateway.ask("open_link", "url" to pr.str("url"))
+                }
+            }
+            Spacer(Modifier.fillMaxWidth().height(1.dp).background(LocalLook.current.line))
+        }
         if (info.bool("stoppable")) {
             MenuChoice("Stop") {
                 dismiss()

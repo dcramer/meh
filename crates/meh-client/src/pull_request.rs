@@ -1,4 +1,8 @@
-use meh_proto::event::{PrState, PrStatus, PullRequest};
+use crate::words;
+use meh_proto::{
+    event::{PrState, PrStatus, PullRequest},
+    thread::Summary,
+};
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -13,12 +17,79 @@ pub enum Tone {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "PullRequestDrawn"))]
 pub struct Drawn {
     pub number: u64,
     pub url: String,
     pub icon: &'static str,
     pub tone: Tone,
+    pub status: String,
     pub says: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "PullRequestsDrawn"))]
+pub struct Together {
+    pub icon: &'static str,
+    pub tone: Tone,
+    pub words: String,
+    pub says: String,
+    pub each: Vec<Drawn>,
+}
+
+impl Together {
+    pub fn of(summary: &Summary) -> Option<Self> {
+        let all: Vec<_> = summary.pull_requests().collect();
+        match all.as_slice() {
+            [] => None,
+            [one] => Some(Self::one(Drawn::from(*one))),
+            _ => Some(Self::several(all)),
+        }
+    }
+
+    fn one(pr: Drawn) -> Self {
+        Self {
+            icon: pr.icon,
+            tone: pr.tone,
+            words: format!("#{}", pr.number),
+            says: pr.says.clone(),
+            each: vec![pr],
+        }
+    }
+
+    fn several(mut all: Vec<&PullRequest>) -> Self {
+        all.sort_by_key(|pr| (!pr.status.needs_a_fix(), !is_open(pr)));
+        let count = |is_it: fn(&PullRequest) -> bool| all.iter().filter(|pr| is_it(pr)).count();
+        let broken = count(|pr| pr.status.needs_a_fix());
+        let (open, merged) = (count(is_open), count(|pr| pr.state == PrState::Merged));
+        let looks_like = match (broken, open, merged) {
+            (1.., ..) => PrStatus::ChecksFail,
+            (0, 0, 1..) => PrStatus::Merged,
+            _ => PrStatus::Open,
+        };
+        let how = match (broken, open) {
+            (1, _) => "1 needs a fix".to_owned(),
+            (2.., _) => format!("{broken} need a fix"),
+            (0, 0) if merged == all.len() => "all merged".to_owned(),
+            (0, 0) => "none open".to_owned(),
+            (0, _) => format!("{open} open"),
+        };
+        Self {
+            icon: icon(looks_like),
+            tone: tone(looks_like),
+            words: all.len().to_string(),
+            says: format!("{}, {how}", words::count(all.len() as u64, "pull request")),
+            each: all.into_iter().map(Drawn::from).collect(),
+        }
+    }
+
+    pub fn has_several(&self) -> bool {
+        self.each.len() > 1
+    }
+}
+
+fn is_open(pr: &PullRequest) -> bool {
+    matches!(pr.state, PrState::Open | PrState::Draft)
 }
 
 impl From<&PullRequest> for Drawn {
@@ -28,6 +99,7 @@ impl From<&PullRequest> for Drawn {
             url: pr.url.clone(),
             icon: icon_of(pr),
             tone: tone(pr.status),
+            status: status(pr),
             says: says(pr),
         }
     }
@@ -77,13 +149,22 @@ pub fn tone(status: PrStatus) -> Tone {
     }
 }
 
-fn says(pr: &PullRequest) -> String {
+fn status(pr: &PullRequest) -> String {
     let is_draft_too = pr.state == PrState::Draft && pr.status != PrStatus::Draft;
-    let draft = if is_draft_too { "draft, " } else { "" };
-    let status = pr.status.words();
-    let (first, rest) = status.split_at(1);
-    let first = first.to_lowercase();
-    format!("Pull request #{}, {draft}{first}{rest}", pr.number)
+    match is_draft_too {
+        true => format!("Draft, {}", in_a_sentence(pr.status.words())),
+        false => pr.status.words().to_owned(),
+    }
+}
+
+fn says(pr: &PullRequest) -> String {
+    let status = in_a_sentence(&status(pr));
+    format!("Pull request #{}, {status}", pr.number)
+}
+
+fn in_a_sentence(words: &str) -> String {
+    let (first, rest) = words.split_at(1);
+    first.to_lowercase() + rest
 }
 
 #[cfg(test)]
@@ -136,6 +217,81 @@ pub(crate) mod tests {
         assert_eq!(icons, [draft, draft, "git-merge-conflict"]);
         assert_eq!(drawn[0].says, "Pull request #482, draft");
         assert_eq!(drawn[1].says, "Pull request #482, draft, checks failed");
+    }
+
+    #[test]
+    fn several_are_their_total_and_only_red_or_merged_when_thats_true() {
+        use PrStatus::{ChangesRequested, ChecksFail, ChecksRun, Closed, Draft, Merged, Ready};
+        let together = |statuses: &[PrStatus]| {
+            let mut summary = crate::sidebar::tests::summary("t");
+            for (number, status) in (1..).zip(statuses) {
+                let its = every().into_iter().find(|pr| pr.status == *status);
+                let pr = PullRequest {
+                    number,
+                    ..its.unwrap()
+                };
+                let earlier = summary.pr.replace(pr);
+                summary.earlier_prs.extend(earlier);
+            }
+            Together::of(&summary)
+        };
+        assert_eq!(together(&[]), None);
+        let one = together(&[Ready]).unwrap();
+        assert_eq!((one.tone, &*one.words), (Tone::Open, "#1"));
+        assert!(!one.has_several());
+        let (open, merged) = ("git-pull-request", "git-merge");
+        for (statuses, icon, tone, says) in [
+            (
+                &[Merged, Ready][..],
+                open,
+                Tone::Quiet,
+                "2 pull requests, 1 open",
+            ),
+            (
+                &[ChecksRun, Draft],
+                open,
+                Tone::Quiet,
+                "2 pull requests, 2 open",
+            ),
+            (
+                &[Merged, ChecksFail],
+                open,
+                Tone::Failed,
+                "2 pull requests, 1 needs a fix",
+            ),
+            (
+                &[ChangesRequested, Ready, ChecksFail],
+                open,
+                Tone::Failed,
+                "3 pull requests, 2 need a fix",
+            ),
+            (
+                &[Merged, Merged],
+                merged,
+                Tone::Merged,
+                "2 pull requests, all merged",
+            ),
+            (
+                &[Merged, Closed],
+                merged,
+                Tone::Merged,
+                "2 pull requests, none open",
+            ),
+            (
+                &[Closed, Closed],
+                open,
+                Tone::Quiet,
+                "2 pull requests, none open",
+            ),
+        ] {
+            let its = together(statuses).unwrap();
+            assert_eq!((its.icon, its.tone), (icon, tone), "{statuses:?}");
+            assert_eq!(its.words, statuses.len().to_string());
+            assert_eq!(its.says, says);
+        }
+        let its = together(&[Merged, ChecksFail, Closed, Ready]).unwrap();
+        let numbers: Vec<_> = its.each.iter().map(|pr| pr.number).collect();
+        assert_eq!(numbers, [2, 4, 3, 1]);
     }
 
     #[test]

@@ -24,8 +24,8 @@ impl Named {
         &self.listed.summary
     }
 
-    fn pr(&self) -> Option<u64> {
-        Some(self.listed.summary.pr.as_ref()?.number)
+    fn had_pr(&self, number: u64) -> bool {
+        self.summary().pull_requests().any(|pr| pr.number == number)
     }
 
     fn is_archived(&self) -> bool {
@@ -61,9 +61,8 @@ fn matches<'a>(all: &'a [Named], wanted: &str) -> Vec<&'a Named> {
         .unwrap_or(wanted)
         .parse::<u64>()
         .ok();
-    let by_number: Vec<_> = number.map_or_else(Vec::new, |number| {
-        pick(&|thread| thread.pr() == Some(number))
-    });
+    let by_number: Vec<_> =
+        number.map_or_else(Vec::new, |number| pick(&|thread| thread.had_pr(number)));
     if wanted.starts_with('#') || !by_number.is_empty() {
         return by_number;
     }
@@ -160,21 +159,26 @@ pub mod tests {
     }
 
     fn with_pr(mut thread: Named, number: u64) -> Named {
-        thread.listed.summary.pr = Some(PullRequest {
+        let pr = PullRequest {
             number,
             url: String::new(),
             state: PrState::Open,
             checks: Checks::None,
             changes_requested: false,
             status: PrStatus::of(PrState::Open, Checks::None, false),
-        });
+        };
+        let earlier = thread.listed.summary.pr.replace(pr);
+        thread.listed.summary.earlier_prs.extend(earlier);
         thread
     }
 
     #[test]
     fn a_thread_goes_by_its_branch_its_id_or_its_pull_request() {
         let all = [
-            with_pr(thread(1_000_000, Some("fix-login"), "Fix login"), 482),
+            with_pr(
+                with_pr(thread(1_000_000, Some("fix-login"), "Fix login"), 479),
+                482,
+            ),
             thread(2_000_000, Some("bump-sqlx"), "Bump sqlx"),
             thread(3_000_000_000, None, "From an older mehd"),
         ];
@@ -184,6 +188,7 @@ pub mod tests {
             ("meh/fix-login", 0),
             ("#482", 0),
             ("482", 0),
+            ("#479", 0),
             (" bump-sqlx ", 1),
             (&id(1), 1),
             (&id(1)[..12], 1),

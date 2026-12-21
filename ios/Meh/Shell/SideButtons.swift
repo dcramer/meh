@@ -24,7 +24,7 @@ struct SideButtons: View {
         guard !isList, let thread = trail.place.thread, gateway.threads[thread] != nil else { return nil }
         return thread
     }
-    private var pr: PullRequest? { thread.flatMap { gateway.threads[$0]?.pr } }
+    private var pr: PullRequests? { thread.flatMap { gateway.threads[$0]?.pr } }
     private var ground: Color { !look.isDark && (side.isOpen || isList) ? look.raise2 : look.raise }
     private var signIns: String? { gateway.signIns?.line }
     private var othersNeedYou: Bool { gateway.needsYou.contains { $0 != trail.place.thread } }
@@ -93,16 +93,15 @@ struct SideButtons: View {
     private func middle(_ thread: String) -> some View {
         button("file", "Changes and files", isOn: trail.showsFiles) { act(.changes) }
         if let pr, hasPullRequest {
-            Button { open(pr) } label: {
+            PullRequestButton(pr: pr) {
                 Slot(icon: pr.icon, colour: look.colour(of: pr.tone))
             }
-            .buttonStyle(Press())
             .accessibilityLabel(pr.says)
             .named("Pull request")
         }
         Menu {
-            if let pr, !hasPullRequest {
-                Button { open(pr) } label: { Label(pr.says, image: pr.icon) }
+            if let pr, !hasPullRequest, pr.each.count == 1, let one = pr.each.first {
+                Button { gateway.open(one) } label: { Label(one.says, image: one.icon) }
                 Divider()
             }
             ThreadMenu(thread: thread)
@@ -114,10 +113,6 @@ struct SideButtons: View {
         .buttonStyle(.plain)
         .accessibilityLabel("More")
         .named("More")
-    }
-
-    private func open(_ pr: PullRequest) {
-        gateway.tell(["ask": "open_link", "url": pr.url])
     }
 
     private func group<Slots: View>(@ViewBuilder _ slots: () -> Slots) -> some View {

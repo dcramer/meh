@@ -9,7 +9,7 @@ use gpui_kit::*;
 use meh_client::{
     now_ms,
     printed::Says,
-    pull_request::Drawn,
+    pull_request::{Drawn, Together},
     tabs::{Key, Tab, address, local_port},
     words,
 };
@@ -259,9 +259,33 @@ impl Shell {
             .rounded(px(8.))
             .bg(look.raise)
             .children(pr)
+            .children(self.render_earlier_pull_requests(cx))
             .children(changed)
             .children(next);
         Some(card.into_any_element())
+    }
+
+    fn render_earlier_pull_requests(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let look = look(cx);
+        let index = &self.hub.read(cx).index;
+        let listed = self.side.thread.and_then(|it| index.threads.get(&it));
+        let all = listed.and_then(|listed| Together::of(&listed.summary));
+        let now = listed.and_then(|listed| Some(listed.summary.pr.as_ref()?.number));
+        let all = all.into_iter().flat_map(|all| all.each);
+        let earlier = all.filter(|pr| Some(pr.number) != now).map(|pr| {
+            let id = SharedString::from(format!("pull-request-{}", pr.number));
+            line(id, pr.says, cx)
+                .items_center()
+                .h(px(32.))
+                .child(ui::pr(pr.icon, pr.tone, &look))
+                .child(name(format!("#{}", pr.number)))
+                .child(quietly(pr.status, &look))
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.open_link(&pr.url, window, cx);
+                }))
+                .into_any_element()
+        });
+        earlier.collect()
     }
 
     fn render_pull_request(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -300,7 +324,7 @@ impl Shell {
                     .flex_none()
                     .mt(px(2.))
                     .tooltip(ui::tip(drawn.says.clone(), &self.holes))
-                    .child(ui::pr(&drawn, &look)),
+                    .child(ui::pr(drawn.icon, drawn.tone, &look)),
             )
             .child(
                 div()

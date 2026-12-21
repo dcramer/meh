@@ -3,20 +3,58 @@ use crate::{
     logos,
     look::look,
     names::Named as _,
-    over::Kind,
+    over::{Kind, Line},
     ui::{self, Ring as _},
 };
 use gpui_kit::*;
-use meh_client::pull_request::Drawn;
+use meh_client::{
+    find::is_many,
+    pull_request::{Drawn, Together},
+};
 use meh_proto::id::ThreadId;
 
 const AROUND: f32 = 4.;
+const PULL_REQUESTS: &str = "pull-request-of";
 
 impl Shell {
     pub fn pull_request(&self, thread: Option<ThreadId>, cx: &App) -> Option<Drawn> {
         let threads = &self.hub.read(cx).index.threads;
         let pr = threads.get(&thread?)?.summary.pr.as_ref();
         pr.map(Drawn::from)
+    }
+
+    fn pull_requests(&self, thread: ThreadId, cx: &App) -> Option<Together> {
+        let index = &self.hub.read(cx).index;
+        Together::of(&index.threads.get(&thread)?.summary)
+    }
+
+    pub fn pull_request_lines(&self, thread: ThreadId, cx: &App) -> Vec<Line> {
+        let Some(all) = self.pull_requests(thread, cx).filter(Together::has_several) else {
+            return vec![];
+        };
+        let its_panel_has = self
+            .pull_request(Some(thread), cx)
+            .filter(|_| self.at == At::Thread(thread))
+            .map(|pr| pr.number);
+        let lines = all.each.into_iter().map(|pr| {
+            let Drawn { number, url, .. } = pr;
+            let open = move |shell: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                match its_panel_has == Some(number) {
+                    true => shell.open_pull_request(window, cx),
+                    false => shell.open_link(&url, window, cx),
+                }
+            };
+            Line {
+                pr: Some((pr.icon, pr.tone)),
+                right: pr.status,
+                ..Line::new(format!("#{number}"), open)
+            }
+        });
+        let lines: Vec<_> = lines.collect();
+        match is_many(lines.len()) {
+            true => vec![Line::opens("Pull requests", lines)],
+            false => lines,
+        }
     }
 
     pub(super) fn render_place(
@@ -53,11 +91,15 @@ impl Shell {
             let part = part("on", icon, name, aloud);
             (part.flex_none().max_w(relative(0.35)), At::Device(device))
         });
-        let pr = self.pull_request(Some(thread), cx).map(|pr| {
-            let icon = ui::pr(&pr, &look).size(px(12.));
-            part("pull-request-of", icon, format!("#{}", pr.number), pr.says)
+        let pr = self.pull_requests(thread, cx).map(|pr| {
+            let icon = ui::pr(pr.icon, pr.tone, &look).size(px(12.));
+            let has_several = pr.has_several();
+            let part = part(PULL_REQUESTS, icon, pr.words, pr.says)
                 .flex_none()
+                .relative()
                 .font_features(ui::even_digits())
+                .child(self.spots.record(PULL_REQUESTS.into()));
+            (part, has_several)
         });
         let go = |part: Stateful<Div>, to: At| {
             self.lead(part, cx)
@@ -68,10 +110,16 @@ impl Shell {
             None => within,
         };
         let device = device.map(|(part, to)| go(part, to));
-        let pr = pr.map(|part| {
+        let pr = pr.map(|(part, has_several)| {
             self.lead(part, cx)
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.open_pull_request(window, cx);
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    if has_several {
+                        let at = shell.spots.menu_from_the_left(PULL_REQUESTS);
+                        let lines = shell.pull_request_lines(thread, cx);
+                        shell.show_menu_of(PULL_REQUESTS, at, lines, window, cx);
+                    } else {
+                        shell.open_pull_request(window, cx);
+                    }
                 }))
         });
         let line = div()

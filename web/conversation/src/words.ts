@@ -413,7 +413,7 @@ export const running = (ms: number) => (ms >= 60_000 ? brief(ms) : "");
 export const took = (ms: number | null) => (ms === null ? "" : running(ms) || spent(ms));
 
 export function beside(now: SubthreadNow | null, time: string): string {
-  return [now?.pr && `#${now.pr.number}`, time].filter(Boolean).join(", ");
+  return [now?.pr?.words, time].filter(Boolean).join(", ");
 }
 
 export const isSilent = (printed: Printed | null, now: number) => now >= (printed?.silent_from_ms ?? Infinity);

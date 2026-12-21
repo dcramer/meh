@@ -209,6 +209,10 @@ export type PullRequest = {
   status: PrStatus;
 };
 
+export type PullRequestDrawn = { number: number, url: string, icon: string, tone: Tone, status: string, says: string };
+
+export type PullRequestsDrawn = { icon: string, tone: Tone, words: string, says: string, each: Array<PullRequestDrawn> };
+
 export type Response = {
   began_ms: number;
   ended_ms: number;
@@ -268,7 +272,7 @@ export type SubthreadNow = {
   is_away: boolean;
   asks: string | null;
   device: string | null;
-  pr: PullRequest | null;
+  pr: PullRequestsDrawn | null;
 };
 
 export type SubthreadState = "needs_you" | "failed" | "unread" | "working" | "later" | "quiet";

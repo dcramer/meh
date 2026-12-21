@@ -8,7 +8,10 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::graph::{Asks, FILES_SHOWN, Is, Kind, Node, Size as Sized};
+use meh_client::{
+    graph::{Asks, FILES_SHOWN, Is, Kind, Node, Size as Sized},
+    pull_request::Together,
+};
 use meh_link::api::threads::AnswerQuestion;
 use meh_proto::event::PlanStatus;
 
@@ -20,6 +23,8 @@ const TILE: f32 = 30.;
 const TILE_ICON: f32 = 0.5;
 const BESIDE: f32 = 9.;
 const MARK: f32 = 12.;
+const BEFORE_A_TOTAL: f32 = 4.;
+const DIGIT: f32 = 8.;
 const TITLE: Text = Text::new(13.5, 18., 2);
 const DETAIL: Text = Text::new(12., 16., 1);
 const BODY: Text = Text::new(12., 17., 3);
@@ -152,9 +157,17 @@ fn has_mark(node: &Node) -> bool {
 }
 
 fn room_for_a_title(node: &Node) -> f32 {
-    let beside = [has_mark(node), node.pr.is_some()];
-    let beside = beside.iter().filter(|is_there| **is_there).count() as f32;
-    wide(node) - 2. * AROUND - TILE - BESIDE - beside * (MARK + BESIDE)
+    let mark = has_mark(node).then_some(MARK);
+    let pr = node.pr.as_ref().map(|pr| MARK + room_for_a_total(pr));
+    let beside: f32 = mark.into_iter().chain(pr).map(|its| its + BESIDE).sum();
+    wide(node) - 2. * AROUND - TILE - BESIDE - beside
+}
+
+fn room_for_a_total(pr: &Together) -> f32 {
+    match pr.has_several() {
+        true => BEFORE_A_TOTAL + DIGIT * pr.words.len() as f32,
+        false => 0.,
+    }
 }
 
 fn has_well(node: &Node) -> bool {
@@ -414,8 +427,24 @@ impl Shell {
                     .child(DETAIL.says(&its.detail, z).text_color(look.quiet)),
             )
             .children(node.pr.as_ref().map(|pr| {
-                let icon = ui::pr(pr, look).size(px(MARK * z));
-                div().mt(px(3. * z)).child(icon)
+                let icon = ui::pr(pr.icon, pr.tone, look).size(px(MARK * z));
+                let total = pr.has_several().then(|| {
+                    div()
+                        .w(px((room_for_a_total(pr) - BEFORE_A_TOTAL) * z))
+                        .text_size(px(DETAIL.size * z))
+                        .line_height(px(MARK * z))
+                        .text_color(look.quiet)
+                        .font_features(ui::even_digits())
+                        .child(pr.words.clone())
+                });
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(BEFORE_A_TOTAL * z))
+                    .mt(px(3. * z))
+                    .child(icon)
+                    .children(total)
             }))
             .children(has_mark(node).then(|| {
                 div()
