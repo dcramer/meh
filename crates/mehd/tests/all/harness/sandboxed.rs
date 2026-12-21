@@ -142,7 +142,7 @@ impl Sandboxed {
         );
         git(repo.clone(), &["config", "user.name", "Ada"]);
         git(repo.clone(), &["config", "user.email", "ada@example.com"]);
-        let home = Home(bench.site.path("meh"));
+        let home = Home(bench.site.path("repo").parent().unwrap().to_owned());
         let store = home.stores().join("acme/api.git");
         let known = ["clone", "--quiet", "--bare", ".", store.to_str().unwrap()];
         git(repo, &known);
@@ -304,19 +304,19 @@ async fn works_in_a_sandbox(harness: Harness, on_a_plan: bool) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs bubblewrap and scripts/agents-for-tests.sh"]
+#[ignore = "needs a system that may make a sandbox and scripts/agents-for-tests.sh"]
 async fn claude_code_works_in_a_sandbox_and_never_sees_its_key() {
     works_in_a_sandbox(Harness::ClaudeCode, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs bubblewrap and scripts/agents-for-tests.sh"]
+#[ignore = "needs a system that may make a sandbox and scripts/agents-for-tests.sh"]
 async fn codex_works_in_a_sandbox_and_never_sees_its_key() {
     works_in_a_sandbox(Harness::Codex, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs bubblewrap and scripts/agents-for-tests.sh"]
+#[ignore = "needs a system that may make a sandbox and scripts/agents-for-tests.sh"]
 async fn codex_works_in_a_sandbox_on_a_plan_thats_renewed_meanwhile() {
     works_in_a_sandbox(Harness::Codex, true).await;
 }
