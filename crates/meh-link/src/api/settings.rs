@@ -5,7 +5,7 @@ use crate::{
     place,
     seen::on_one_line,
     shared::{
-        Diagnostics, For, Setup, State,
+        Diagnostics, For, State,
         advanced::Limit,
         setting::{CantSet, Setting, has_room, named, put_in, there},
     },
@@ -21,6 +21,7 @@ use std::collections::BTreeSet;
 
 const MOST_TAGS: usize = 20;
 const MOST_CHANGES: usize = 50;
+const MOST_PICKED: usize = 1000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChangeSettings {
@@ -88,9 +89,9 @@ pub enum Change {
         device: DeviceId,
         most: Option<u32>,
     },
-    ProjectSetup {
+    SetUpWorktrees {
         project: ProjectId,
-        setup: Setup,
+        part: SetupPart,
     },
     ProjectChoice {
         project: ProjectId,
@@ -120,15 +121,23 @@ pub enum Change {
         from: RunsOn,
         these: BTreeSet<DeviceId>,
     },
-    PickSkills {
+    AddSkills {
         repository: String,
-        picked: Picked,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<String>,
+    },
+    Skills {
+        repository: String,
+        pick: Pick,
     },
     RemoveSkills {
         repository: String,
     },
-    Diagnostics {
-        diagnostics: Diagnostics,
+    Reports {
+        to: ReportTo,
+    },
+    FullReports {
+        on: bool,
     },
     AutomaticUpdates {
         on: bool,
@@ -143,6 +152,36 @@ pub enum Change {
         project: ProjectId,
         habitat: Option<HabitatKind>,
     },
+    #[serde(rename = "project_setup", alias = "pick_skills", alias = "diagnostics")]
+    FromAnOlderApp {},
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupPart {
+    Script(Option<String>),
+    Copy(Vec<String>),
+    Cleanup(Option<String>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pick {
+    All,
+    Nothing,
+    Also(String),
+    Without {
+        skill: String,
+        all: BTreeSet<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportTo {
+    Nobody,
+    Meh,
+    Own(String),
 }
 
 fn known_one(habitat: HabitatKind) -> Result<HabitatKind, CantSet> {
@@ -200,6 +239,42 @@ fn put_connector(state: &mut State, connector: ConnectorId, asked: &For) -> Resu
     Ok(())
 }
 
+impl Pick {
+    fn change(&self, picked: &mut Picked) -> Result<(), CantSet> {
+        match (self, &mut *picked) {
+            (Self::All, _) => *picked = Picked::All,
+            (Self::Nothing, _) => *picked = Picked::default(),
+            (Self::Also(_), Picked::All) => {}
+            (Self::Also(skill), Picked::Only(some)) => {
+                if !some.contains(skill) && some.len() >= MOST_PICKED {
+                    let why = format!("You can pick {MOST_PICKED} skills of a repository at most.");
+                    return Err(CantSet::Refused(why));
+                }
+                some.insert(skill.clone());
+            }
+            (Self::Without { skill, all }, Picked::All) => {
+                let rest = all.iter().filter(|its| *its != skill);
+                *picked = Picked::Only(rest.take(MOST_PICKED).cloned().collect());
+            }
+            (Self::Without { skill, .. }, Picked::Only(some)) => drop(some.remove(skill)),
+        }
+        Ok(())
+    }
+}
+
+impl ReportTo {
+    fn change(&self, now: &mut Diagnostics) -> Result<(), CantSet> {
+        now.share = Some(*self != Self::Nobody);
+        match self {
+            Self::Nobody => {}
+            Self::Meh => (now.dsn, now.full) = (None, false),
+            Self::Own(dsn) if meh_telemetry::is_dsn(dsn) => now.dsn = Some(dsn.clone()),
+            Self::Own(_) => return Err(CantSet::because("that isn't a DSN")),
+        }
+        Ok(())
+    }
+}
+
 impl Setting for Change {
     fn apply(&self, state: &mut State, now_ms: u64) -> Result<(), CantSet> {
         match self {
@@ -231,10 +306,15 @@ impl Setting for Change {
                 }
                 there(&mut state.devices, device, "device")?.most_turns = *most;
             }
-            Self::ProjectSetup { project, setup } => {
+            Self::SetUpWorktrees { project, part } => {
                 not_for_chats(state, *project)?;
                 not_a_folder(state, *project)?;
-                there(&mut state.projects, project, "project")?.setup = setup.clone();
+                let setup = &mut there(&mut state.projects, project, "project")?.setup;
+                match part.clone() {
+                    SetupPart::Script(script) => setup.script = script,
+                    SetupPart::Copy(copy) => setup.copy = copy,
+                    SetupPart::Cleanup(cleanup) => setup.cleanup = cleanup,
+                }
             }
             Self::ProjectChoice {
                 project,
@@ -296,21 +376,37 @@ impl Setting for Change {
                 let only = state.runs_on(extension).clone().only(from, these)?;
                 only.choose(state, extension)?;
             }
-            Self::PickSkills { repository, picked } => {
-                if !state.skills.contains_key(repository) {
-                    if repository_of(repository).as_ref() != Some(repository) {
-                        let why = "that isn't a repository on GitHub, such as acme/skills";
-                        return Err(CantSet::because(why));
-                    }
-                    has_room(state.skills.len(), "repositories with skills")?;
+            Self::AddSkills { repository, group } => {
+                if state.skills.contains_key(repository) {
+                    return Ok(());
                 }
-                let skills = state.skills.entry(repository.clone()).or_default();
-                skills.picked = picked.clone();
+                if repository_of(repository).as_ref() != Some(repository) {
+                    let why = "that isn't a repository on GitHub, such as acme/skills";
+                    return Err(CantSet::because(why));
+                }
+                has_room(state.skills.len(), "repositories with skills")?;
+                let group = group_in(state, group.as_ref())?;
+                state.skills.entry(repository.clone()).or_default().group = group;
+            }
+            Self::Skills { repository, pick } => {
+                let skills = there(&mut state.skills, repository, "repository of skills")?;
+                pick.change(&mut skills.picked)?;
             }
             Self::RemoveSkills { repository } => {
                 state.skills.remove(repository);
             }
-            Self::Diagnostics { diagnostics } => state.diagnostics = diagnostics.clone(),
+            Self::Reports { to } => to.change(&mut state.diagnostics)?,
+            Self::FullReports { on } => {
+                if *on && state.diagnostics.dsn.is_none() {
+                    let why = "full details only go to a Sentry of your own";
+                    return Err(CantSet::because(why));
+                }
+                state.diagnostics.full = *on;
+            }
+            Self::FromAnOlderApp {} => {
+                let why = "an older app asked for that. Update it, then change it again";
+                return Err(CantSet::because(why));
+            }
             Self::AutomaticUpdates { on } => state.no_updates = !on,
             Self::Advanced { limit } => {
                 state.advanced.set(*limit).map_err(CantSet::Refused)?;
@@ -362,9 +458,15 @@ impl Setting for Change {
                 let device = state.device_name(*device);
                 format!("let {device} run {most} agents at once")
             }
-            Self::ProjectSetup { project, .. } => {
+            Self::SetUpWorktrees { project, part } => {
                 let project = state.project_name(*project);
-                format!("changed how worktrees of {project} are set up")
+                match part {
+                    SetupPart::Script(_) => format!("changed the setup script of {project}"),
+                    SetupPart::Copy(_) => {
+                        format!("changed what's copied into worktrees of {project}")
+                    }
+                    SetupPart::Cleanup(_) => format!("changed the cleanup script of {project}"),
+                }
             }
             Self::ProjectChoice {
                 project,
@@ -415,24 +517,26 @@ impl Setting for Change {
                     false => format!("took the extension {extension} off {device}"),
                 }
             }
-            Self::PickSkills { repository, .. } => match state.skills.contains_key(repository) {
-                true => format!("chose skills from {repository}"),
-                false => format!("added the skills of {repository}"),
+            Self::AddSkills { repository, .. } => format!("added the skills of {repository}"),
+            Self::Skills { repository, pick } => match pick {
+                Pick::All => format!("turned all skills of {repository} on"),
+                Pick::Nothing => format!("turned all skills of {repository} off"),
+                Pick::Also(skill) => format!("turned the skill {skill} of {repository} on"),
+                Pick::Without { skill, .. } => {
+                    format!("turned the skill {skill} of {repository} off")
+                }
             },
             Self::RemoveSkills { repository } => format!("removed the skills of {repository}"),
-            Self::Diagnostics { diagnostics } => {
-                let to = match (diagnostics.is_on(), &diagnostics.dsn) {
-                    (false, _) => return "turned diagnostics off".to_owned(),
-                    (true, None) => "meh's Sentry",
-                    (true, Some(_)) => "your own Sentry",
-                };
-                let full = if diagnostics.is_full() {
-                    ", with full details"
-                } else {
-                    ""
-                };
-                format!("sent diagnostics to {to}{full}")
+            Self::Reports { to } => match to {
+                ReportTo::Nobody => "turned diagnostics off".to_owned(),
+                ReportTo::Meh => "sent diagnostics to meh's Sentry".to_owned(),
+                ReportTo::Own(_) => "sent diagnostics to your own Sentry".to_owned(),
+            },
+            Self::FullReports { on } => {
+                let did = if *on { "added" } else { "left out" };
+                format!("{did} full details in diagnostics")
             }
+            Self::FromAnOlderApp {} => "asked for what this meh changes another way".to_owned(),
             Self::AutomaticUpdates { on } => {
                 let did = if *on { "on" } else { "off" };
                 format!("turned automatic updates {did}")

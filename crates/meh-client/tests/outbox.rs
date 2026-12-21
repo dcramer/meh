@@ -18,7 +18,7 @@ use meh_link::{
     api::{
         Index, News, NotSent, StartThread,
         members::{ResumeDevice, SuspendDevice},
-        settings::{Change, Named},
+        settings::{Change, Named, SetupPart},
         threads::{
             AnswerQuestion, ArchiveThread, DeleteThread, GetBlob, PinThread, RemoveMessage,
             RenameThread, RestoreThread, SendMessage,
@@ -26,7 +26,7 @@ use meh_link::{
     },
     client::Paired,
     keys::DeviceKey,
-    shared::{Setup, Where},
+    shared::Where,
 };
 use meh_proto::{
     content::{Block, Data},
@@ -1028,13 +1028,9 @@ fn a_resume_that_waited_doesnt_undo_a_newer_suspension() {
 fn a_setting_thats_too_large_is_undone_and_the_next_one_still_goes() {
     let atlas = Atlas::new();
     let mut driven = at_a_board(&atlas);
-    let setup = Setup {
-        script: Some("x".repeat(5 << 20)),
-        ..Setup::default()
-    };
-    driven.board.change(Change::ProjectSetup {
+    driven.board.change(Change::SetUpWorktrees {
         project: atlas.project,
-        setup,
+        part: SetupPart::Script(Some("x".repeat(5 << 20))),
     });
     driven.board.change(Change::AutomaticUpdates { on: false });
     let why = why_it_was_undone(&mut driven);

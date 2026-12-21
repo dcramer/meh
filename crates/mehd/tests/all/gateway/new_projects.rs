@@ -9,10 +9,9 @@ use meh_link::{
             AddProject, AddProjectFrom, GetProjectOffers, GetUnstarted, LookIn, StartProject,
             UseProjectFolder,
         },
-        settings::Change,
+        settings::{Change, SetupPart},
     },
     habitat::HabitatKind,
-    shared::Setup,
 };
 use meh_proto::folder::{Found, Look};
 use mehd::habitat::LivesIn;
@@ -382,12 +381,9 @@ async fn a_folder_of_repositories_becomes_a_plain_folder_project() {
     uses(&r, id).await;
 
     let changes = [
-        Change::ProjectSetup {
+        Change::SetUpWorktrees {
             project: id,
-            setup: Setup {
-                script: Some("true".into()),
-                ..Setup::default()
-            },
+            part: SetupPart::Script(Some("true".into())),
         },
         Change::ProjectHabitat {
             project: id,

@@ -26,20 +26,6 @@ impl Picked {
     pub fn is_empty(&self) -> bool {
         matches!(self, Self::Only(some) if some.is_empty())
     }
-
-    #[must_use]
-    pub fn with<'a>(&self, all: impl Iterator<Item = &'a str>, skill: &str, on: bool) -> Self {
-        let mut some = match self {
-            Self::All => all.map(str::to_owned).collect(),
-            Self::Only(some) => some.clone(),
-        };
-        if on {
-            some.insert(skill.to_owned());
-        } else {
-            some.remove(skill);
-        }
-        Self::Only(some)
-    }
 }
 
 pub fn repository_of(typed: &str) -> Option<String> {
@@ -256,16 +242,6 @@ mod tests {
         ] {
             assert_eq!(repository_of(typed), None, "{typed}");
         }
-    }
-
-    #[test]
-    fn turning_one_off_keeps_the_others_and_no_new_ones() {
-        let all = ["fix", "ship"];
-        let without = Picked::All.with(all.into_iter(), "fix", false);
-        assert_eq!(without, Picked::Only(["ship".to_owned()].into()));
-        assert!(!without.has("added-later"));
-        let with = without.with(all.into_iter(), "fix", true);
-        assert!(with.has("fix") && with.has("ship"));
     }
 
     #[test]

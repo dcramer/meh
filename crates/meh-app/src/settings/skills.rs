@@ -16,8 +16,8 @@ use meh_client::{
     sidebar::Page,
     skills::{self, Id, Repository, Skill, Waits, details::Which},
 };
-use meh_link::api::settings::{self, Change};
-use meh_proto::skills::{Picked, repository_of};
+use meh_link::api::settings::Change;
+use meh_proto::skills::repository_of;
 
 pub const SEARCH: &str = "skills";
 
@@ -315,12 +315,7 @@ impl Shell {
         self.close_setup(window, cx);
         let id = Id::of(&repository);
         if id.find(&self.hub.read(cx).index.state).is_none() {
-            let added = Change::PickSkills {
-                repository: repository.clone(),
-                picked: Picked::default(),
-            };
-            let of = settings::Grouped::Skills(repository);
-            self.change(vec![added, Change::Group { of, group }], cx);
+            self.change(vec![Change::AddSkills { repository, group }], cx);
         }
         self.go(At::Skills(id), window, cx);
     }

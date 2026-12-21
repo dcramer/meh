@@ -6,14 +6,14 @@ use crate::{
         members::{RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
         profiles::RemoveProfile,
         projects::RemoveProject,
-        settings::{Change, ChangeSettings, Grouped, Named},
+        settings::{Change, ChangeSettings, Grouped, Named, Pick, ReportTo, SetupPart},
     },
     concern::Concern,
     habitat::HabitatKind,
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{
-        Device, Diagnostics, For, McpServer, Profile, Project, Setup,
+        Device, For, McpServer, Profile, Project, Setup,
         advanced::{Limit, TemporaryLimit},
     },
 };
@@ -120,10 +120,11 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
         by: extension(),
         choice,
     };
-    let own = Diagnostics {
-        share: Some(true),
-        dsn: Some("https://a@example.com/1".into()),
-        full: true,
+    let own = ReportTo::Own("https://a@example.com/1".into());
+    let part = |part| Change::SetUpWorktrees { project, part };
+    let skills = |pick| Change::Skills {
+        repository: repository(),
+        pick,
     };
     for (change, words) in [
         (
@@ -186,14 +187,16 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
             "let big one run an automatic number of agents at once",
         ),
         (
-            Change::ProjectSetup {
-                project,
-                setup: Setup {
-                    script: Some("npm ci".into()),
-                    ..Setup::default()
-                },
-            },
-            "changed how worktrees of site are set up",
+            part(SetupPart::Script(Some("npm ci".into()))),
+            "changed the setup script of site",
+        ),
+        (
+            part(SetupPart::Copy(vec![".env".into()])),
+            "changed what's copied into worktrees of site",
+        ),
+        (
+            part(SetupPart::Cleanup(None)),
+            "changed the cleanup script of site",
         ),
         (
             chosen(Some(json!("acme/site"))),
@@ -211,18 +214,27 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
             "turned the extension errors off",
         ),
         (
-            Change::PickSkills {
+            Change::AddSkills {
                 repository: repository(),
-                picked: Picked::All,
+                group: None,
             },
             "added the skills of acme/skills",
         ),
+        (skills(Pick::All), "turned all skills of acme/skills on"),
         (
-            Change::PickSkills {
-                repository: repository(),
-                picked: Picked::default(),
-            },
-            "chose skills from acme/skills",
+            skills(Pick::Without {
+                skill: "ship".into(),
+                all: ["ship".into(), "test".into()].into(),
+            }),
+            "turned the skill ship of acme/skills off",
+        ),
+        (
+            skills(Pick::Nothing),
+            "turned all skills of acme/skills off",
+        ),
+        (
+            skills(Pick::Also("test".into())),
+            "turned the skill test of acme/skills on",
         ),
         (
             Change::Group {
@@ -238,8 +250,22 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
             "removed the skills of acme/skills",
         ),
         (
-            Change::Diagnostics { diagnostics: own },
-            "sent diagnostics to your own Sentry, with full details",
+            Change::Reports {
+                to: ReportTo::Nobody,
+            },
+            "turned diagnostics off",
+        ),
+        (
+            Change::Reports { to: ReportTo::Meh },
+            "sent diagnostics to meh's Sentry",
+        ),
+        (
+            Change::Reports { to: own },
+            "sent diagnostics to your own Sentry",
+        ),
+        (
+            Change::FullReports { on: true },
+            "added full details in diagnostics",
         ),
         (
             Change::AutomaticUpdates { on: false },
@@ -343,8 +369,8 @@ fn whats_about_something_thats_gone_says_so() {
     let of = Grouped::Skills("acme/skills".into());
     let why = all.refuses(&Change::Group { of, group: None });
     assert_eq!(why, CantSet::Gone("repository of skills"));
-    let setup = Setup::default();
-    let why = all.refuses(&Change::ProjectSetup { project, setup });
+    let part = SetupPart::Copy(vec![]);
+    let why = all.refuses(&Change::SetUpWorktrees { project, part });
     assert_eq!(why, CantSet::Gone("project"));
     let why = all.refuses(&SuspendDevice { device });
     assert_eq!(why, CantSet::Gone("device"));
@@ -365,8 +391,8 @@ fn where_chats_are_kept_only_a_choice_changes() {
     assert_eq!(all.refuses(&Change::Name { of, name }), fixed);
     let of = Grouped::Project(project);
     assert_eq!(all.refuses(&Change::Group { of, group: None }), fixed);
-    let setup = Setup::default();
-    let why = all.refuses(&Change::ProjectSetup { project, setup });
+    let part = SetupPart::Copy(vec![]);
+    let why = all.refuses(&Change::SetUpWorktrees { project, part });
     assert_eq!(why, fixed);
     assert_eq!(all.refuses(&RemoveProject { project }), fixed);
     all.does(&Change::ProjectChoice {
@@ -410,9 +436,12 @@ fn whats_too_long_or_one_too_many_is_refused() {
         package: Package::new("{}", "c".repeat(Package::LARGEST)),
     };
     all.refuses(&large);
-    all.refuses(&Change::PickSkills {
+    all.refuses(&Change::AddSkills {
         repository: "../secrets".into(),
-        picked: Picked::All,
+        group: None,
+    });
+    all.refuses(&Change::Reports {
+        to: ReportTo::Own("sentry.io".into()),
     });
     let off = |at: usize| Change::TurnExtension {
         extension: format!("own:{at}"),
@@ -484,12 +513,18 @@ fn an_extension_goes_with_what_was_chosen_for_it_each_time_later_than_before() {
 fn connectors_and_skills_are_in_every_project_until_theyre_in_a_group() {
     let mut all = All::new();
     let (project, connector) = (all.project, all.connector);
-    let skills = |name: &str, picked| Change::PickSkills {
-        repository: format!("acme/{name}"),
-        picked,
+    for name in ["skills", "none"] {
+        let repository = format!("acme/{name}");
+        all.does(&Change::AddSkills {
+            repository,
+            group: None,
+        });
+    }
+    let every = Change::Skills {
+        repository: "acme/skills".into(),
+        pick: Pick::All,
     };
-    all.does(&skills("skills", Picked::All));
-    all.does(&skills("none", Picked::default()));
+    all.does(&every);
     let has = |state: &State| {
         let skills = state.skills_for(project).count();
         let connectors = &state.projects[&project].connectors;
@@ -503,7 +538,7 @@ fn connectors_and_skills_are_in_every_project_until_theyre_in_a_group() {
     all.does(&work(Grouped::Skills("acme/skills".into())));
     all.does(&work(Grouped::Connector(connector)));
     assert_eq!(has(&all.state), (0, false));
-    all.does(&skills("skills", Picked::All));
+    all.does(&every);
     all.does(&work(Grouped::Project(project)));
     assert_eq!(has(&all.state), (1, true));
 }
@@ -593,4 +628,88 @@ fn a_device_in_a_group_isnt_lent_your_way_into_github() {
     assert_eq!(lent(&all.state, all.device), [false, true, true]);
     let unknown = DeviceId::made_at(9);
     assert_eq!(lent(&all.state, unknown), [false, true, true]);
+}
+
+#[test]
+fn two_people_who_change_different_things_both_keep_theirs() {
+    let mut all = All::new();
+    let project = all.project;
+    let (script, cleanup) = (Some("npm ci".to_owned()), Some("rm -r out".to_owned()));
+    for part in [
+        SetupPart::Script(script.clone()),
+        SetupPart::Copy(vec![".env".into()]),
+        SetupPart::Cleanup(cleanup.clone()),
+    ] {
+        all.does(&Change::SetUpWorktrees { project, part });
+    }
+    let copy = vec![".env".to_owned()];
+    let setup = Setup {
+        script,
+        copy,
+        cleanup,
+    };
+    assert_eq!(all.state.projects[&project].setup, setup);
+
+    let repository = || "acme/skills".to_owned();
+    let adds = Change::AddSkills {
+        repository: repository(),
+        group: None,
+    };
+    let does = |pick| Change::Skills {
+        repository: repository(),
+        pick,
+    };
+    let turns_off = |skill: &str| {
+        does(Pick::Without {
+            skill: skill.into(),
+            all: ["ship", "test", "write"].map(str::to_owned).into(),
+        })
+    };
+    let gone = CantSet::Gone("repository of skills");
+    assert_eq!(all.refuses(&does(Pick::All)), gone, "it isn't added again");
+    all.does(&adds);
+    all.does(&Change::AddSkills {
+        repository: repository(),
+        group: Some("Work".into()),
+    });
+    assert_eq!(
+        all.state.skills["acme/skills"].group, None,
+        "it was there already"
+    );
+    all.does(&does(Pick::All));
+    all.does(&adds);
+    all.does(&does(Pick::Also("ship".into())));
+    assert_eq!(all.state.skills["acme/skills"].picked, Picked::All);
+    all.does(&turns_off("ship"));
+    all.does(&turns_off("test"));
+    let left = Picked::Only(["write".to_owned()].into());
+    assert_eq!(all.state.skills["acme/skills"].picked, left);
+
+    let own = "https://a@example.com/1".to_owned();
+    let to = ReportTo::Own(own.clone());
+    all.does(&Change::Reports { to });
+    all.does(&Change::FullReports { on: true });
+    let to = ReportTo::Nobody;
+    all.does(&Change::Reports { to });
+    let kept = &all.state.diagnostics;
+    assert_eq!((kept.share, &kept.dsn), (Some(false), &Some(own)));
+    let to = ReportTo::Meh;
+    all.does(&Change::Reports { to });
+    all.refuses(&Change::FullReports { on: true });
+}
+
+#[test]
+fn an_older_app_hears_that_it_has_to_update() {
+    let mut all = All::new();
+    let project = all.project;
+    for old in [
+        json!({"type": "project_setup", "project": project, "setup": {"script": "npm ci"}}),
+        json!({"type": "pick_skills", "repository": "acme/skills", "picked": "all"}),
+        json!({"type": "diagnostics", "diagnostics": {"share": true}}),
+    ] {
+        let change = serde_json::from_value::<Change>(old).unwrap();
+        let why = all.refuses(&change).to_string();
+        assert!(why.contains("Update it"), "{why}");
+        assert!(all.state.show(&change, NOW).is_err());
+    }
 }

@@ -8,6 +8,7 @@ use axum::{
     routing::get,
 };
 use flate2::{Compression, write::GzEncoder};
+use meh_link::api::settings::Pick;
 use meh_link::api::{
     KnownSkills, SkillsThere, Whose,
     skills::{
@@ -160,12 +161,28 @@ async fn answer(Shared(repository): Shared<Repository>, headers: HeaderMap, uri:
     }
 }
 
-fn skills(repository: &str, picked: Option<Picked>) -> Asks {
-    let repository = repository.to_owned();
-    Asks::Set(match picked {
-        Some(picked) => Change::PickSkills { repository, picked },
-        None => Change::RemoveSkills { repository },
-    })
+fn skills(repository: &str, picked: Option<Picked>) -> Vec<Asks> {
+    let repository = || repository.to_owned();
+    let Some(picked) = picked else {
+        let repository = repository();
+        return vec![Asks::Set(Change::RemoveSkills { repository })];
+    };
+    let picks = match picked {
+        Picked::All => vec![Pick::All],
+        Picked::Only(some) => {
+            let some = some.into_iter().map(Pick::Also);
+            [Pick::Nothing].into_iter().chain(some).collect()
+        }
+    };
+    let adds = Change::AddSkills {
+        repository: repository(),
+        group: None,
+    };
+    let picks = picks.into_iter().map(|pick| Change::Skills {
+        repository: repository(),
+        pick,
+    });
+    [adds].into_iter().chain(picks).map(Asks::Set).collect()
 }
 
 fn only(skill: &str) -> Picked {
@@ -222,7 +239,7 @@ async fn a_thread_anywhere_has_the_skills_you_picked_and_others_changes_wait() {
     let thread = remote.start("one").await;
     assert!(remote.desk.skills(thread).await.is_empty());
 
-    change(app, [skills("acme/skills", Some(Picked::default()))]).await;
+    change(app, skills("acme/skills", Some(Picked::default()))).await;
     let is_known = |index: &Index| known(index).is_some_and(|its| !its.skills.is_empty());
     until(&mut news, &mut index, is_known).await;
     let its = known(&index).unwrap();
@@ -251,7 +268,7 @@ async fn a_thread_anywhere_has_the_skills_you_picked_and_others_changes_wait() {
     assert!(refusal(app.ask(file("../test/SKILL.md")).await).contains("it has no"));
     assert!(refusal(app.ask(whole("nope")).await).contains("doesn't have that skill"));
 
-    change(app, [skills("acme/skills", Some(only("ship")))]).await;
+    change(app, skills("acme/skills", Some(only("ship")))).await;
     has_in_time(&remote.desk, thread, "ship", |ship| {
         ship.is_some_and(|ship| ship.ends_with('1'))
     })
@@ -294,7 +311,7 @@ async fn a_thread_anywhere_has_the_skills_you_picked_and_others_changes_wait() {
     assert_eq!(known(&index).unwrap().skills.len(), 2);
     assert!(has(&remote.desk, thread, "ship").await.is_some());
 
-    change(app, [skills("acme/skills", None)]).await;
+    change(app, skills("acme/skills", None)).await;
     until(&mut news, &mut index, |index| known(index).is_none()).await;
     has_in_time(&remote.desk, thread, "ship", |ship| ship.is_none()).await;
     watching.abort();
@@ -307,7 +324,7 @@ async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
     remote.ready().await;
     let watching = tokio::spawn(remote.net.gateway.clone().works());
     let thread = remote.start("one").await;
-    change(&remote.app, [skills("acme/skills", Some(only("ship")))]).await;
+    change(&remote.app, skills("acme/skills", Some(only("ship")))).await;
     has_in_time(&remote.desk, thread, "ship", |ship| ship.is_some()).await;
 
     let phone = access::phone(&remote.net, &remote.app).await;
@@ -395,7 +412,7 @@ async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
     }
     let there = ask(&phone, &anywhere, true).await.unwrap();
     assert_eq!(names(there), ["look", SHIP], "what any device would have");
-    change(&remote.app, [skills("acme/skills", Some(only("test")))]).await;
+    change(&remote.app, skills("acme/skills", Some(only("test")))).await;
     let there = ask(&phone, &new, true).await.unwrap();
     let picked_since = ["look", NOT_COMMITTED, "acme-skills:test"];
     assert_eq!(names(there), picked_since);
@@ -468,7 +485,7 @@ async fn a_client_can_check_now_and_sees_when_skills_were_checked_and_updated() 
         let repository = only.map(str::to_owned);
         by.ask(CheckSkills { repository }).await
     };
-    change(app, [skills("acme/skills", Some(Picked::All))]).await;
+    change(app, skills("acme/skills", Some(Picked::All))).await;
     check(app, None).await.unwrap();
     let last = |index: &Index| checked_ms(index, "acme/skills");
     let is_known = |index: &Index| known(index).is_some() && last(index) > 0;
@@ -509,7 +526,7 @@ async fn a_client_can_check_now_and_sees_when_skills_were_checked_and_updated() 
     }
 
     let updated = known(&index).unwrap().clone();
-    change(app, [skills("acme/skills", Some(only("test")))]).await;
+    change(app, skills("acme/skills", Some(only("test")))).await;
     repository.push('3', FIRST);
     check(app, None).await.unwrap();
     until(&mut news, &mut index, |index| {
@@ -543,7 +560,7 @@ async fn yours_follow_by_themselves_and_a_gateway_fetches_what_it_damaged() {
         remote.ready().await;
         remote.start("one").await
     };
-    change(&remote.app, [skills("acme/skills", Some(Picked::All))]).await;
+    change(&remote.app, skills("acme/skills", Some(Picked::All))).await;
     has_in_time(&remote.desk, thread, "test", |test| test.is_some()).await;
     repository.push('2', SHIP_CHANGED);
     look_again(&remote, "acme/skills").await;
@@ -572,7 +589,11 @@ async fn a_repository_that_cant_be_used_says_why() {
     let (mut news, mut index) = remote.ready().await;
     let watching = tokio::spawn(remote.net.gateway.clone().works());
     let add = |name: &str| skills(name, Some(Picked::default()));
-    change(&remote.app, [add("acme/skills"), add("acme/private")]).await;
+    change(
+        &remote.app,
+        ["acme/skills", "acme/private"].into_iter().flat_map(add),
+    )
+    .await;
     let all = ["acme/skills", "acme/private"];
     let said = |index: &Index| all.iter().all(|name| trouble(index, name).is_some());
     until(&mut news, &mut index, said).await;
@@ -590,7 +611,7 @@ async fn a_worker_gets_only_the_skills_its_projects_use() {
     let watching = tokio::spawn(gateway.clone().works());
     remote.ready().await;
     let thread = remote.start("one").await;
-    change(&remote.app, [skills("acme/skills", Some(Picked::All))]).await;
+    change(&remote.app, skills("acme/skills", Some(Picked::All))).await;
     has_in_time(&remote.desk, thread, "ship", |ship| ship.is_some()).await;
 
     let packs = remote.net.dir.join("atlas/skills/packs");
@@ -634,10 +655,10 @@ async fn a_download_that_failed_isnt_started_again_right_away() {
     let watching = tokio::spawn(remote.net.gateway.clone().works());
     let app = &remote.app;
     let has_trouble = |name: &'static str| move |index: &Index| trouble(index, name).is_some();
-    change(app, [skills("acme/skills", Some(Picked::All))]).await;
+    change(app, skills("acme/skills", Some(Picked::All))).await;
     until(&mut news, &mut index, has_trouble("acme/skills")).await;
     for name in ["acme/one", "acme/two", "acme/three"] {
-        change(app, [skills(name, Some(Picked::All))]).await;
+        change(app, skills(name, Some(Picked::All))).await;
         until(&mut news, &mut index, has_trouble(name)).await;
     }
     assert_eq!(repository.archives(), 1);
@@ -652,7 +673,7 @@ async fn whose_repository_it_is_can_change_without_a_download() {
     let watching = tokio::spawn(gateway.clone().works());
     remote.ready().await;
     let thread = remote.start("one").await;
-    change(&remote.app, [skills("acme/skills", Some(Picked::All))]).await;
+    change(&remote.app, skills("acme/skills", Some(Picked::All))).await;
     has_in_time(&remote.desk, thread, "ship", |ship| ship.is_some()).await;
     repository.push('2', SHIP_CHANGED);
     look_again(&remote, "acme/skills").await;
@@ -678,7 +699,7 @@ async fn a_worker_that_started_again_has_its_skills_before_its_gateway() {
     let watching = tokio::spawn(gateway.clone().works());
     remote.ready().await;
     let thread = remote.start("one").await;
-    change(&remote.app, [skills("acme/skills", Some(Picked::All))]).await;
+    change(&remote.app, skills("acme/skills", Some(Picked::All))).await;
     has_in_time(&remote.desk, thread, "ship", |ship| ship.is_some()).await;
     remote.link.abort();
 
@@ -709,10 +730,10 @@ async fn a_slow_repository_holds_up_only_itself() {
         let its = index.skills.get(name);
         its.is_some_and(|its| !its.skills.is_empty())
     };
-    change(app, [skills("acme/skills", Some(Picked::All))]).await;
+    change(app, skills("acme/skills", Some(Picked::All))).await;
     meh_testing::until(async || packs(&remote), is_coming).await;
 
-    change(app, [skills("acme/small", Some(Picked::All))]).await;
+    change(app, skills("acme/small", Some(Picked::All))).await;
     until(&mut news, &mut index, |index| is_known(index, "acme/small")).await;
     assert!(!is_known(&index, "acme/skills"));
     for _ in 0..3 {
@@ -743,9 +764,9 @@ async fn a_repository_removed_while_its_checked_stays_away() {
     let gateway = &remote.net.gateway;
     let watching = tokio::spawn(gateway.clone().works());
     let app = &remote.app;
-    change(app, [skills("acme/skills", Some(Picked::All))]).await;
+    change(app, skills("acme/skills", Some(Picked::All))).await;
     meh_testing::until(async || packs(&remote), |packs| packs.len() == 1).await;
-    change(app, [skills("acme/skills", None)]).await;
+    change(app, skills("acme/skills", None)).await;
     until(&mut news, &mut index, |index| known(index).is_none()).await;
     repository.1.send_replace(false);
     meh_testing::until(async || packs(&remote), Vec::is_empty).await;
@@ -770,7 +791,12 @@ async fn a_slow_repository_doesnt_hold_up_a_check_of_all() {
     let watching = tokio::spawn(remote.net.gateway.clone().works());
     let app = &remote.app;
     let both = ["acme/skills", "acme/small"];
-    change(app, both.map(|its| skills(its, Some(Picked::All)))).await;
+    change(
+        app,
+        both.into_iter()
+            .flat_map(|its| skills(its, Some(Picked::All))),
+    )
+    .await;
     let is_checked = |index: &Index, name: &str| checked_ms(index, name) > 0;
     let all = CheckSkills { repository: None };
     let checking = app.ask(all);

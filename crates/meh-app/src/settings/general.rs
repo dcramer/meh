@@ -11,7 +11,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::words;
 use meh_link::{
-    api::{devices::GetDebugReport, settings::Change},
+    api::{
+        devices::GetDebugReport,
+        settings::{Change, ReportTo},
+    },
     release::{VERSION, name_and_commit},
     shared::Diagnostics,
 };
@@ -50,15 +53,11 @@ impl Reports {
         }
     }
 
-    fn change(self, now: &Diagnostics) -> Option<Diagnostics> {
-        let share = |on| Diagnostics {
-            share: Some(on),
-            ..now.clone()
-        };
+    fn to(self, now: &Diagnostics) -> Option<ReportTo> {
         match self {
-            Self::Off => Some(share(false)),
-            Self::WithMeh => Some(anonymized_to_meh(&share(true))),
-            Self::MyOwn => now.dsn.is_some().then(|| share(true)),
+            Self::Off => Some(ReportTo::Nobody),
+            Self::WithMeh => Some(ReportTo::Meh),
+            Self::MyOwn => now.dsn.clone().map(ReportTo::Own),
         }
     }
 }
@@ -154,12 +153,10 @@ impl Shell {
             rows.push(self.dsn_row(&now, window, cx));
         }
         if chosen == Reports::MyOwn && now.dsn.is_some() {
-            let to = Diagnostics {
-                full: !now.full,
-                ..now.clone()
-            };
-            let switch = ui::switch("full", "Full details", now.full, cx)
-                .on_click(cx.listener(move |shell, _, _, cx| shell.set_diagnostics(&to, cx)));
+            let on = !now.full;
+            let switch = ui::switch("full", "Full details", now.full, cx).on_click(cx.listener(
+                move |shell, _, _, cx| shell.change_reports(Change::FullReports { on }, cx),
+            ));
             rows.push(
                 Row::new("Full details")
                     .detail("Adds messages, commands, paths and names. Keys and tokens are still removed.")
@@ -186,9 +183,10 @@ impl Shell {
             let now = shell.hub.read(cx).index.state.diagnostics.clone();
             let unsaved = &mut shell.fields.diagnostics;
             unsaved.dsn_before_a_bad_one = None;
-            if let Some(to) = with_dsn(&now, &typed) {
+            if meh_telemetry::is_dsn(&typed) {
                 unsaved.chose_own_sentry = false;
-                shell.set_diagnostics(&to, cx);
+                let to = ReportTo::Own(typed);
+                shell.change_reports(Change::Reports { to }, cx);
             } else if !typed.is_empty() || now.dsn.is_some() {
                 unsaved.dsn_before_a_bad_one = Some(now.dsn);
                 cx.notify();
@@ -266,10 +264,9 @@ impl Shell {
         cx.notify();
     }
 
-    fn set_diagnostics(&mut self, to: &Diagnostics, cx: &mut Context<Self>) {
+    fn change_reports(&mut self, change: Change, cx: &mut Context<Self>) {
         self.fields.diagnostics.test_report = None;
-        let diagnostics = to.clone();
-        self.change(Change::Diagnostics { diagnostics }, cx);
+        self.change(change, cx);
         cx.notify();
     }
 
@@ -278,8 +275,8 @@ impl Shell {
         let unsaved = &mut self.fields.diagnostics;
         unsaved.chose_own_sentry = to == Reports::MyOwn && now.dsn.is_none();
         unsaved.dsn_before_a_bad_one = None;
-        if let Some(to) = to.change(&now) {
-            self.set_diagnostics(&to, cx);
+        if let Some(to) = to.to(&now) {
+            self.change_reports(Change::Reports { to }, cx);
         }
         cx.notify();
     }
@@ -321,25 +318,10 @@ impl Shell {
     }
 }
 
-fn with_dsn(now: &Diagnostics, typed: &str) -> Option<Diagnostics> {
-    meh_telemetry::is_dsn(typed).then(|| Diagnostics {
-        share: Some(true),
-        dsn: Some(typed.to_owned()),
-        full: now.full,
-    })
-}
-
-fn anonymized_to_meh(now: &Diagnostics) -> Diagnostics {
-    Diagnostics {
-        dsn: None,
-        full: false,
-        ..now.clone()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::shared::State;
     use std::prelude::v1::test;
 
     fn everything_to_your_own_sentry() -> Diagnostics {
@@ -351,34 +333,28 @@ mod tests {
     }
 
     #[test]
-    fn emptying_the_address_does_not_send_your_reports_to_meh_instead() {
-        let now = everything_to_your_own_sentry();
-        assert_eq!(with_dsn(&now, ""), None);
-        assert_eq!(with_dsn(&now, "sentry.io"), None);
-        let other = "https://key@o1.ingest.sentry.io/3";
-        assert_eq!(with_dsn(&now, other).unwrap().dsn.as_deref(), Some(other));
-    }
-
-    #[test]
-    fn meh_never_gets_full_details() {
-        let to = anonymized_to_meh(&everything_to_your_own_sentry());
-        assert_eq!((to.share, to.dsn, to.full), (Some(true), None, false));
-    }
-
-    #[test]
     fn one_choice_says_where_reports_go() {
         let own = everything_to_your_own_sentry();
-        let off = Reports::Off.change(&own).unwrap();
+        let after = |reports: Reports, now: &Diagnostics| {
+            let mut state = State {
+                diagnostics: now.clone(),
+                ..State::default()
+            };
+            let to = reports.to(now)?;
+            state.show(&Change::Reports { to }, 1).unwrap();
+            Some(state.diagnostics)
+        };
+        let off = after(Reports::Off, &own).unwrap();
         assert_eq!(Reports::now(&off, false, true), Reports::Off);
         assert_eq!(off.dsn, own.dsn, "it's kept for next time");
-        assert_eq!(Reports::MyOwn.change(&off), Some(own.clone()));
+        assert_eq!(after(Reports::MyOwn, &off), Some(own.clone()));
         assert_eq!(Reports::now(&own, false, true), Reports::MyOwn);
 
-        let meh = Reports::WithMeh.change(&off).unwrap();
-        assert_eq!(meh, anonymized_to_meh(&own));
+        let meh = after(Reports::WithMeh, &own).unwrap();
+        assert_eq!((meh.share, &meh.dsn, meh.full), (Some(true), &None, false));
         assert_eq!(Reports::now(&meh, false, true), Reports::WithMeh);
         assert_eq!(Reports::now(&meh, false, false), Reports::Off, "nowhere");
         assert_eq!(Reports::now(&meh, true, true), Reports::MyOwn);
-        assert_eq!(Reports::MyOwn.change(&meh), None, "it needs an address");
+        assert_eq!(after(Reports::MyOwn, &meh), None, "it needs an address");
     }
 }

@@ -6,7 +6,11 @@ use crate::gateway::{
 };
 use axum::{Router, extract::State as Shared, http::Uri};
 use meh_link::api::{
-    Scope, members::RemoveDevice, profiles::RemoveProfile, settings::Change, skills::CheckSkills,
+    Scope,
+    members::RemoveDevice,
+    profiles::RemoveProfile,
+    settings::{Change, Pick},
+    skills::CheckSkills,
 };
 use meh_proto::{
     id::{ProfileId, ProjectId},
@@ -82,12 +86,19 @@ fn the_first_version_and_every_one_of_yours_is_used() {
     assert_eq!(decided, yours);
 }
 
-fn adds(bench: &Bench, picked: Picked) {
-    let repository = ITS.to_owned();
-    bench
-        .gateway
-        .set(Change::PickSkills { repository, picked })
-        .unwrap();
+fn adds(bench: &Bench) {
+    let repository = || ITS.to_owned();
+    let added = Change::AddSkills {
+        repository: repository(),
+        group: None,
+    };
+    let picked = Change::Skills {
+        repository: repository(),
+        pick: Pick::All,
+    };
+    for change in [added, picked] {
+        bench.gateway.set(change).unwrap();
+    }
 }
 
 fn removes(bench: &Bench) {
@@ -115,7 +126,7 @@ fn known(bench: &Bench) -> Known {
 #[test]
 fn when_it_cant_be_read_whats_in_use_the_newest_waits_until_someone_says_so() {
     let bench = Bench::new();
-    adds(&bench, Picked::All);
+    adds(&bench);
     finds(&bench, &version("1", false, &[("a", "1")]));
     finds(&bench, &version("2", false, &[("a", "2")]));
     let database = rusqlite::Connection::open(bench.database()).unwrap();
@@ -136,7 +147,7 @@ fn when_it_cant_be_read_whats_in_use_the_newest_waits_until_someone_says_so() {
 #[test]
 fn rows_from_before_are_read_as_they_were() {
     let bench = Bench::new();
-    adds(&bench, Picked::All);
+    adds(&bench);
     let its = version("1", false, &[("a", "1")]);
     let newest = version("2", false, &[("a", "2")]);
     let waits = Version {
@@ -194,7 +205,7 @@ fn rows_from_before_lose_what_nobody_reads_now() {
 #[test]
 fn whats_no_longer_shared_goes_with_its_rows_and_its_job() {
     let bench = Bench::new();
-    adds(&bench, Picked::All);
+    adds(&bench);
     finds(&bench, &version("1", false, &[("a", "1")]));
     assert!(bench.gateway.index().work.contains_key(&key(ITS)));
     removes(&bench);
@@ -211,7 +222,7 @@ fn whats_no_longer_shared_goes_with_its_rows_and_its_job() {
 #[test]
 fn whats_kept_is_all_or_nothing() {
     let bench = Bench::new();
-    adds(&bench, Picked::All);
+    adds(&bench);
     finds(&bench, &version("1", false, &[("a", "1")]));
     let before = bench.everything();
     let database = bench.refuse_write(2);
@@ -233,7 +244,7 @@ async fn a_device_hears_of_its_packs_when_they_change_and_when_it_comes_back() {
     let bench = Bench::new();
     let gateway = &bench.gateway;
     gateway.set(project(ProjectId::made_at(1), "meh")).unwrap();
-    adds(&bench, Picked::All);
+    adds(&bench);
     let mut worker = Worker::joins(gateway, 2);
     let is_told = |what: &meh_link::api::What| matches!(what, meh_link::api::What::Skills(_));
     worker.is_asked(is_told).await;
@@ -249,7 +260,7 @@ async fn a_device_hears_of_its_packs_when_they_change_and_when_it_comes_back() {
 async fn only_what_no_version_names_is_tidied_away() {
     let bench = Bench::new();
     let gateway = &bench.gateway;
-    adds(&bench, Picked::All);
+    adds(&bench);
     let its = Version {
         sum: "named".into(),
         ..version("1", false, &[])
@@ -318,7 +329,7 @@ async fn whats_refused_is_downloaded_again_only_once_its_new_or_somebody_asks() 
     repository.push('1', "README.md");
     let bench = Bench::with_github(&at);
     let gateway = &bench.gateway;
-    adds(&bench, Picked::All);
+    adds(&bench);
     let look = async |gateway: &crate::gateway::Gateway| {
         let did = looking::look(gateway.clone(), ITS.into()).await;
         did.map_err(|failed| {
@@ -356,7 +367,7 @@ async fn a_pack_that_comes_too_late_is_tidied_away() {
     repository.push('1', "skills/ship/SKILL.md");
     let bench = Bench::with_github(&at);
     let gateway = &bench.gateway;
-    adds(&bench, Picked::All);
+    adds(&bench);
     let tidied = || gateway.core().view().mine::<State>().tidied.clone();
     looking::look(gateway.clone(), ITS.into()).await.unwrap();
     packs::tidy(gateway.clone(), String::new()).await.unwrap();

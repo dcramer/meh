@@ -11,7 +11,7 @@ use meh_link::{
         extensions::{AddExtension, ExtensionFrom, GetOfferedExtensions},
         profiles::{AddProfile, GetAccounts, ProfileSource, SignedInAccount},
         projects::{AddProject, AddProjectFrom, AddedProject, GetProjectOffers, LookIn},
-        settings::{Change, ChangeSettings},
+        settings::{Change, ChangeSettings, Pick},
     },
     client,
     keys::DeviceKey,
@@ -22,7 +22,6 @@ use meh_proto::{
     content::Block,
     extension::{Notes, Works, own_id},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
-    skills::Picked,
 };
 use serde_json::json;
 use std::{error::Error, fs, path::Path, time::Duration};
@@ -139,11 +138,16 @@ async fn add_calc(link: &Link, gateway: DeviceId) -> Result<ProjectId> {
 }
 
 async fn add_skills(link: &Link) -> Result<()> {
-    let every = SKILLS.map(|repository| Change::PickSkills {
-        repository: repository.into(),
-        picked: Picked::All,
+    let every = SKILLS.map(|repository| {
+        let repository = repository.to_owned();
+        let added = Change::AddSkills {
+            repository: repository.clone(),
+            group: None,
+        };
+        let pick = Pick::All;
+        [added, Change::Skills { repository, pick }]
     });
-    let changes = every.into();
+    let changes = every.into_iter().flatten().collect();
     link.set_now(ChangeSettings { changes }).await?;
     let are_known = |index: &Index| {
         let mut known = SKILLS

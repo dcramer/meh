@@ -130,10 +130,7 @@ pub fn that_are_off(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::{
-        api::settings::Change,
-        shared::{Connector, For, McpServer, Project},
-    };
+    use meh_link::shared::{Connector, For, McpServer, Project, Skills};
     use meh_proto::{id::ConnectorId, skills::Picked};
 
     fn with(connectors: &[&str]) -> (State, ProjectId) {
@@ -185,11 +182,12 @@ mod tests {
     #[test]
     fn nothing_that_was_there_first_is_hidden() {
         let mut state = with(&["Sentry", "Acme skills", "Acme_skills"]);
-        let picked = Change::PickSkills {
-            repository: "acme/skills".into(),
+        let repository = "acme/skills".to_owned();
+        let skills = Skills {
             picked: Picked::All,
+            ..Skills::default()
         };
-        state.0.show(&picked, 1).unwrap();
+        state.0.skills.insert(repository, skills);
         assert_eq!(
             called(&state, &["sentry", "sentry-mcp"]),
             [

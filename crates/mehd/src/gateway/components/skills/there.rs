@@ -311,8 +311,8 @@ async fn ask(
 mod tests {
     use super::*;
     use meh_link::{
-        api::{KnownSkill, KnownSkills, settings::Change},
-        shared::Project,
+        api::{KnownSkill, KnownSkills},
+        shared::{Project, Skills},
     };
     use meh_proto::skills::Picked;
 
@@ -394,11 +394,11 @@ mod tests {
         let mut index = Index::default();
         let project = ProjectId::made_at(1);
         index.state.projects.insert(project, Project::default());
-        let picked = Change::PickSkills {
-            repository: "acme/skills".to_owned(),
+        let skills = Skills {
             picked: Picked::Only(["ship".to_owned()].into()),
+            ..Skills::default()
         };
-        index.state.show(&picked, 1).unwrap();
+        index.state.skills.insert("acme/skills".to_owned(), skills);
         let known = |name: &str| KnownSkill {
             name: name.to_owned(),
             about: String::new(),

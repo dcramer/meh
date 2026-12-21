@@ -32,7 +32,7 @@ use meh_link::{
         News, Why,
         members::{SettleQuestion, TurnAway},
         notifications::SayHere,
-        settings::Change as Setting,
+        settings::{Change as Setting, ReportTo},
         sign_ins::SignInTo,
         todos::What,
     },
@@ -1038,8 +1038,15 @@ impl Hub {
             });
             self.board.index.state.apply_to_reports();
         } else if !std::mem::replace(&mut self.answered, true) {
-            let ours = Setting::Diagnostics { diagnostics: ours };
-            self.board.change_by_itself(ours);
+            let to = match (ours.is_on(), ours.dsn) {
+                (false, _) => ReportTo::Nobody,
+                (true, None) => ReportTo::Meh,
+                (true, Some(dsn)) => ReportTo::Own(dsn),
+            };
+            let is_own = matches!(to, ReportTo::Own(_));
+            let full = (is_own && ours.full).then_some(Setting::FullReports { on: true });
+            let changes = [Setting::Reports { to }].into_iter().chain(full);
+            self.board.change_by_itself(changes.collect::<Vec<_>>());
         }
     }
 

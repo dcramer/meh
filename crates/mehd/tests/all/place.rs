@@ -3,13 +3,13 @@ use meh_link::{
     api::{
         Index, StartThread,
         devices::GetIndex,
-        settings::Change,
+        settings::{Change, SetupPart},
         threads::{AnswerQuestion, ArchiveThread, ListEvents, SendMessage},
     },
     client::{Client, Paired},
     keys::DeviceKey,
     problem::{Problem, Reason},
-    shared::{Setup, Where},
+    shared::Where,
 };
 use meh_proto::{
     content::Block,
@@ -404,12 +404,9 @@ impl Place {
                 id: project,
                 name: "api".into(),
             },
-            Asks::Set(Change::ProjectSetup {
+            Asks::Set(Change::SetUpWorktrees {
                 project,
-                setup: Setup {
-                    script: script.map(str::to_owned),
-                    ..Setup::default()
-                },
+                part: SetupPart::Script(script.map(str::to_owned)),
             }),
             Asks::Profile {
                 id: profile,

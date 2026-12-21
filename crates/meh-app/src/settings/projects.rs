@@ -12,7 +12,7 @@ use meh_client::{sidebar::Page, words};
 use meh_link::{
     api::{
         projects::RemoveProject,
-        settings::{Change, Named},
+        settings::{Change, Named, SetupPart},
     },
     shared::{Project, Setup},
 };
@@ -186,22 +186,19 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let set = move |change: fn(&mut Setup, String)| {
+        let set = move |part: fn(String) -> SetupPart| {
             move |shell: &mut Self, value: String, cx: &mut Context<Self>| {
-                let projects = &shell.hub.read(cx).index.state.projects;
-                let setup = projects.get(&id).map(|project| project.setup.clone());
-                let mut setup = setup.unwrap_or_default();
-                change(&mut setup, value);
-                shell.change(Change::ProjectSetup { project: id, setup }, cx);
+                let (project, part) = (id, part(value));
+                shell.change(Change::SetUpWorktrees { project, part }, cx);
             }
         };
         let copy = self.saved_field(
             "copy",
             &setup.copy.join(", "),
             ".env, target/",
-            set(|setup, text| {
+            set(|text| {
                 let parts = text.split(',').map(|part| part.trim().to_owned());
-                setup.copy = parts.filter(|part| !part.is_empty()).collect();
+                SetupPart::Copy(parts.filter(|part| !part.is_empty()).collect())
             }),
             window,
             cx,
@@ -210,7 +207,7 @@ impl Shell {
             "script",
             setup.script.as_deref().unwrap_or(""),
             "scripts/setup.sh",
-            set(|setup, text| setup.script = (!text.is_empty()).then_some(text)),
+            set(|text| SetupPart::Script((!text.is_empty()).then_some(text))),
             window,
             cx,
         );
@@ -218,7 +215,7 @@ impl Shell {
             "cleanup",
             setup.cleanup.as_deref().unwrap_or(""),
             "docker compose down",
-            set(|setup, text| setup.cleanup = (!text.is_empty()).then_some(text)),
+            set(|text| SetupPart::Cleanup((!text.is_empty()).then_some(text))),
             window,
             cx,
         );

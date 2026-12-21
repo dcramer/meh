@@ -1,10 +1,8 @@
 use super::*;
-use meh_link::{
-    api::{
-        connectors::SetConnectorKey,
-        devices::{GetDebugReport, GetReport},
-    },
-    shared::Diagnostics,
+use meh_link::api::settings::ReportTo;
+use meh_link::api::{
+    connectors::SetConnectorKey,
+    devices::{GetDebugReport, GetReport},
 };
 use std::sync::{Arc, Mutex};
 
@@ -44,12 +42,9 @@ async fn a_secret_is_only_in_the_gateways_database() {
     let mut net = Net::new().await;
     let app = net.app.clone();
     let mut news = app.follow(FollowNews {}).await.unwrap();
-    let diagnostics = Diagnostics {
-        share: Some(true),
-        dsn: Some(sentry.address.clone()),
-        full: true,
-    };
-    change(&app, [Asks::Set(Change::Diagnostics { diagnostics })]).await;
+    let to = ReportTo::Own(sentry.address.clone());
+    let changes = [Change::Reports { to }, Change::FullReports { on: true }];
+    change(&app, changes.map(Asks::Set)).await;
     let id = net.with_secret().await;
 
     let index = app.ask(GetIndex {}).await.unwrap();
