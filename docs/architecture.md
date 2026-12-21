@@ -217,5 +217,5 @@ Who makes something for a moment, such as an unfinished download, deletes it its
 
 | | Where |
 | --- | --- |
-| **If you should hear of something** | The gateway sets `Listed::status` once, and the apps, the bell and the agents read it. `components/notifications` picks what rings and where. Nothing else sends one |
+| **If you should hear of something** | The gateway sets `Listed::status` once, and the apps, the bell and the agents read it. `components/notifications` picks where it rings, and what, except for sign-ins: `components/wanted_sign_ins` has one entry for each account |
 | **What a device says of itself** | `WorkerInfo`, with a part for each owner in `meh-link/src/api`. A new field goes in its owner's part |

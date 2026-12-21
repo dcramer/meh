@@ -60,6 +60,7 @@ kinds! {
     StillOpen "still_open_connector" Goes,
     StillOpenAccount "still_open_account" Goes,
     Wanted "wanted" Goes,
+    WantedSignIns "wanted_sign_ins" Goes,
 }
 
 fn rows(db: &Connection, kind: KeptKind) -> Stored<Vec<(String, String)>> {

@@ -3,7 +3,7 @@ use crate::{
     board::Board,
     known::{Slot, Version},
     pull_request::{self, Tone},
-    words,
+    sign_ins, words,
 };
 use meh_link::api::{
     Index, Threads,
@@ -103,11 +103,15 @@ pub fn news(index: &Index) -> Option<State> {
     let all = &index.notifications;
     let new = all.unread.values().filter(|is| is.came_ms > all.seen_ms);
     let new = new.filter(|is| index.threads.contains_key(&is.thread));
-    new.map(state).min_by_key(|state| match state {
-        State::NeedsYou => 0,
-        State::Failed => 1,
-        _ => 2,
-    })
+    let wants_a_sign_in = sign_ins::newest_ms(index).is_some_and(|since| since > all.seen_ms);
+    let sign_in = wants_a_sign_in.then_some(State::NeedsYou);
+    new.map(state)
+        .chain(sign_in)
+        .min_by_key(|state| match state {
+            State::NeedsYou => 0,
+            State::Failed => 1,
+            _ => 2,
+        })
 }
 
 fn state(is: &Notification) -> State {

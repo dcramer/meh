@@ -125,8 +125,9 @@ async function answer(request, response) {
   if (host === SENTRYS_SIGN_IN) {
     if (pathname === '/oauth/authorize/' && sentry.authorizes(searchParams)) return response.writeHead(302, { location: sendBack(host, searchParams) }).end();
     if (pathname === '/oauth/token/') {
-      const granted = sentry.grants(new URLSearchParams(body));
-      return granted ? say(granted) : say({ error: 'invalid_request' }, 400);
+      const form = new URLSearchParams(body);
+      const granted = sentry.grants(form);
+      return granted ? say(granted) : say({ error: form.get('grant_type') === 'refresh_token' ? 'invalid_grant' : 'invalid_request' }, 400);
     }
   }
   if (sentry.hosts().includes(host)) {

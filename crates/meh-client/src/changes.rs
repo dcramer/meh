@@ -1,10 +1,11 @@
-use crate::{queue::Lane, settings::Wanted, to_thread::ToThread};
+use crate::{queue::Lane, settings::Wanted, sign_ins, to_thread::ToThread};
 use meh_link::{
     api::{
         Index, Listed, States, SuggestionAct, There, family,
         members::Question,
         notifications::{ClearNotifications, Notifications, ReadNotifications, SeeNotifications},
         read_with,
+        sign_ins::{PutOffSignIn, WantedSignIn},
         threads::{AsksAThread as _, PinThread},
     },
     shared::State,
@@ -29,6 +30,7 @@ pub enum Change {
     SeeNotifications(SeeNotifications),
     ReadNotifications(ReadNotifications),
     ClearNotifications(ClearNotifications),
+    PutOffSignIn(PutOffSignIn),
 }
 
 impl Change {
@@ -38,14 +40,18 @@ impl Change {
             Self::Settings(_) => Lane::Settings,
             Self::SeeNotifications(_)
             | Self::ReadNotifications(_)
-            | Self::ClearNotifications(_) => Lane::Notifications,
+            | Self::ClearNotifications(_)
+            | Self::PutOffSignIn(_) => Lane::Notifications,
         }
     }
 
     pub fn waits(&self) -> bool {
         match self {
             Self::Thread(told) => told.waits(),
-            Self::Settings(_) | Self::ReadNotifications(_) | Self::ClearNotifications(_) => true,
+            Self::Settings(_)
+            | Self::ReadNotifications(_)
+            | Self::ClearNotifications(_)
+            | Self::PutOffSignIn(_) => true,
             Self::SeeNotifications(_) => false,
         }
     }
@@ -122,6 +128,7 @@ struct Real {
     threads: BTreeMap<ThreadId, Option<Listed>>,
     settings: Option<Settings>,
     notifications: Option<Notifications>,
+    wanted_sign_ins: Option<Vec<WantedSignIn>>,
 }
 
 struct Settings {
@@ -206,6 +213,9 @@ impl Real {
         if let Some(notifications) = self.notifications.take() {
             index.notifications = notifications;
         }
+        if let Some(wanted) = self.wanted_sign_ins.take() {
+            index.wanted_sign_ins = wanted;
+        }
     }
 
     fn lay(&mut self, index: &mut Index, change: &Change, at_ms: u64) -> bool {
@@ -222,6 +232,7 @@ impl Real {
                 index.notifications.cleared_ms += 1;
                 true
             }
+            Change::PutOffSignIn(asked) => self.put_off(index, *asked),
             Change::Thread(told) => self.tell(index, told, at_ms),
         }
     }
@@ -335,14 +346,26 @@ impl Real {
         changed
     }
 
+    fn put_off(&mut self, index: &mut Index, asked: PutOffSignIn) -> bool {
+        let before = index.wanted_sign_ins.clone();
+        let mut all = index.wanted_sign_ins.iter_mut();
+        let Some(its) = all.find(|its| its.to == asked.to && !its.is_put_off) else {
+            return false;
+        };
+        its.is_put_off = true;
+        self.wanted_sign_ins.get_or_insert(before);
+        true
+    }
+
     fn see(&mut self, index: &mut Index, at_ms: u64) -> bool {
+        let sign_in = sign_ins::newest_ms(index);
         let shown = &mut index.notifications;
-        let is_new = |came_ms: u64| came_ms > shown.seen_ms;
-        if !shown.unread.values().any(|is| is_new(is.came_ms)) {
+        let came = shown.unread.values().map(|is| is.came_ms);
+        let newest = came.chain(sign_in).max();
+        if newest.is_none_or(|newest| newest <= shown.seen_ms) {
             return false;
         }
         self.notifications.get_or_insert_with(|| shown.clone());
-        let newest = shown.unread.values().map(|is| is.came_ms).max();
         shown.seen_ms = newest.unwrap_or_default().max(at_ms);
         true
     }
@@ -458,6 +481,7 @@ impl Change {
             Self::SeeNotifications(_) | Self::ReadNotifications(_) => {
                 return "Couldn't mark those as read".into();
             }
+            Self::PutOffSignIn(_) => return "Couldn't put that off".into(),
         };
         let listed = index.threads.get(&told.thread());
         let it = listed.map_or_else(

@@ -8,7 +8,7 @@ pub use news::whats_news;
 #[cfg(test)]
 pub use requests::list_notifications;
 pub use requests::routes;
-pub use ringing::{Due, due, settle};
+pub use ringing::{Due, due, settle, who_rings};
 
 use crate::gateway::{
     Result, Step, View,
@@ -19,7 +19,7 @@ use crate::gateway::{
 };
 use meh_link::api::{
     Listed, News, Threads, family,
-    notifications::{Notification, NotificationPage},
+    notifications::{Happened, Notification, NotificationPage},
 };
 use meh_proto::{
     event::Archived,
@@ -74,7 +74,9 @@ impl State {
 }
 
 pub fn load(tx: &Tx) -> Result<State> {
+    let is_an_account = |row: &Row| matches!(row.is.what, Happened::NeedsYou { sign_in: true, .. });
     let rows = store::unread(tx)?.into_iter();
+    let rows = rows.filter(|row| !is_an_account(row));
     Ok(State {
         unread: rows.map(|row| (row.is.thread, row)).collect(),
         ..State::default()

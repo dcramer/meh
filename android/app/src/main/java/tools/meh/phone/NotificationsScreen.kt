@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -66,8 +67,9 @@ fun NotificationsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, go: (Strin
                 contentPadding = PaddingValues(horizontal = margin)
             ) {
                 if (!all) {
+                    items(gateway.signIns, key = { it.str("to") }) { row -> SignInRow(gateway, row) }
                     items(shown, key = { it.str("id") }) { line -> NotificationRow(gateway, line, go) }
-                    if (shown.isEmpty()) item { EmptyLine(gateway.state.str("nothing_new")) }
+                    if (shown.isEmpty() && gateway.signIns.isEmpty()) item { EmptyLine(gateway.state.str("nothing_new")) }
                     item {
                         Box(Modifier.fillMaxWidth().height(Size.row).press { all = true }, Alignment.Center) {
                             Text("Show all", style = Type.control, color = look.quiet)
@@ -111,6 +113,44 @@ private fun NotificationRow(gateway: Gateway, line: JSONObject, go: (String) -> 
             gateway.act(thread, "restore")
         })
     }
+    SwipeRow(
+        actions, if (!line.isNull("within") || !line.isNull("words")) 56.dp else Size.row,
+        Modifier.semantics { contentDescription = line.str("aloud") }, { go(thread) }
+    ) {
+        val unread = line.bool("is_unread")
+        val tint = if (!line.isNull("tone")) look.colour(line.str("tone")) else if (unread) look.text else look.faint
+        Icon(line.str("icon"), color = tint)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                line.str("title"), style = if (unread) Type.sans(Size.control, FontWeight.SemiBold) else Type.control,
+                color = if (unread) look.text else look.thread, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+            if (!line.isNull("within") || !line.isNull("words")) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (!line.isNull("within")) Within(line.str("within"))
+                    if (!line.isNull("words")) {
+                        Text(line.str("words"), style = Type.note, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (line.str("detail").isNotEmpty()) Text(line.str("detail"), style = Type.note, color = look.faint)
+            Text(line.str("when"), style = Type.note, color = look.faint)
+        }
+        StateMark(line.str("state"))
+    }
+}
+
+@Composable
+internal fun SwipeRow(
+    actions: List<Pair<String, () -> Unit>>,
+    height: Dp,
+    modifier: Modifier = Modifier,
+    open: (() -> Unit)? = null,
+    content: @Composable RowScope.() -> Unit
+) {
+    val look = LocalLook.current
     var menu by remember { mutableStateOf(false) }
     var revealed by remember { mutableStateOf(false) }
     var dragged by remember { mutableStateOf<Float?>(null) }
@@ -144,35 +184,13 @@ private fun NotificationRow(gateway: Gateway, line: JSONObject, go: (String) -> 
                     }
                 ).combinedClickable(
                     interactionSource = remember { MutableInteractionSource() }, indication = null,
-                    onClick = { if (revealed) revealed = false else go(thread) },
+                    onClick = { if (revealed) revealed = false else open?.invoke() },
                     onLongClick = if (actions.isEmpty()) null else ({ menu = true })
-                ).semantics { contentDescription = line.str("aloud") }
-                .heightIn(min = if (!line.isNull("within") || !line.isNull("words")) 56.dp else Size.row),
+                ).then(modifier).heightIn(min = height),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val unread = line.bool("is_unread")
-            val tint = if (!line.isNull("tone")) look.colour(line.str("tone")) else if (unread) look.text else look.faint
-            Icon(line.str("icon"), color = tint)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    line.str("title"), style = if (unread) Type.sans(Size.control, FontWeight.SemiBold) else Type.control,
-                    color = if (unread) look.text else look.thread, maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
-                if (!line.isNull("within") || !line.isNull("words")) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (!line.isNull("within")) Within(line.str("within"))
-                        if (!line.isNull("words")) {
-                            Text(line.str("words"), style = Type.note, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (line.str("detail").isNotEmpty()) Text(line.str("detail"), style = Type.note, color = look.faint)
-                Text(line.str("when"), style = Type.note, color = look.faint)
-            }
-            StateMark(line.str("state"))
+            content()
         }
         Menu(menu, { menu = false }, 190.dp) {
             for ((label, action) in actions) MenuChoice(label) { choose(action) }

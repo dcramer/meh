@@ -5,8 +5,7 @@ use meh_link::{
     pairing::DeviceKind,
     shared::Device,
 };
-use meh_proto::id::{DeviceId, ProfileId, ThreadId};
-use std::collections::BTreeSet;
+use meh_proto::id::{DeviceId, ThreadId};
 
 const AWAY_AFTER_MS: u64 = 5 * MINUTE_MS;
 const GATHER_MS: u64 = MINUTE_MS / 2;
@@ -51,7 +50,7 @@ pub(super) fn last_used_ms(state: &State, index: &Index) -> u64 {
     used.map(|(_, at_ms)| *at_ms).max().unwrap_or_default()
 }
 
-fn who_rings(view: &mut View, now_ms: u64) -> Option<DeviceId> {
+pub fn who_rings(view: &mut View, now_ms: u64) -> Option<DeviceId> {
     let open: Vec<_> = view.devices().open_apps().copied().collect();
     let (state, index) = (view.mine::<State>(), view.index());
     let is_away = is_away(last_used_ms(state, index), now_ms);
@@ -76,17 +75,6 @@ fn alert(why: Why, text: String, threads: &[ThreadId]) -> News {
     }
 }
 
-type Account = Option<(DeviceId, ProfileId)>;
-
-fn account(index: &Index, thread: ThreadId) -> Account {
-    let listed = index.threads.get(&thread)?;
-    Some((listed.worker, listed.summary.profile))
-}
-
-fn is_sign_in(what: &Happened) -> bool {
-    matches!(what, Happened::NeedsYou { sign_in: true, .. })
-}
-
 fn finished_words(index: &Index, threads: &[ThreadId]) -> String {
     let title = |id| index.threads.get(id).map(|its| &*its.summary.title);
     match threads {
@@ -106,30 +94,21 @@ pub fn due(view: &mut View, now_ms: u64) -> Due {
     let (finished, others): (Vec<_>, Vec<_>) =
         came.partition(|row| row.is.what == Happened::Finished);
     let mut due = Due::default();
-    others_due(&mut due, state, index, app, &others);
+    others_due(&mut due, app, &others);
     finished_due(&mut due, state, index, app, (&finished, now_ms));
     due
 }
 
-fn others_due(due: &mut Due, state: &State, index: &Index, app: Option<DeviceId>, rows: &[&Row]) {
-    let rung = state.unread.values().filter(|row| row.rang);
-    let rung = rung.filter(|row| is_sign_in(&row.is.what));
-    let mut told: BTreeSet<Account> = rung.map(|row| account(index, row.is.thread)).collect();
+fn others_due(due: &mut Due, app: Option<DeviceId>, rows: &[&Row]) {
+    let Some(app) = app else { return };
     for is in rows.iter().map(|row| &row.is) {
-        let its = account(index, is.thread);
-        if !(is_sign_in(&is.what) && told.contains(&its)) {
-            let Some(app) = app else { continue };
-            let (why, text) = match &is.what {
-                Happened::NeedsYou { text, .. } => (Why::NeedsYou, text),
-                Happened::Failed { text } | Happened::Unread { text, .. } => (Why::Failed, text),
-                Happened::Finished | Happened::Archived { .. } | Happened::Unknown => continue,
-            };
-            due.alerts
-                .push((app, alert(why, text.clone(), &[is.thread])));
-            if is_sign_in(&is.what) {
-                told.insert(its);
-            }
-        }
+        let (why, text) = match &is.what {
+            Happened::NeedsYou { text, .. } => (Why::NeedsYou, text),
+            Happened::Failed { text } | Happened::Unread { text, .. } => (Why::Failed, text),
+            Happened::Finished | Happened::Archived { .. } | Happened::Unknown => continue,
+        };
+        due.alerts
+            .push((app, alert(why, text.clone(), &[is.thread])));
         due.settled.push(is.thread);
     }
 }

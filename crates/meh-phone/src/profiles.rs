@@ -139,6 +139,13 @@ struct ItsDevice {
     detail: String,
 }
 
+pub fn signs_in_where(index: &Index, id: ProfileId) -> Option<DeviceId> {
+    let profile = index.state.profiles.get(&id)?;
+    let has_a_method = By::of(&profile.account).is_some();
+    let devices = devices_for(index, id, profile, has_a_method);
+    signs_in_on(index, &devices, &profile.account).map(|device| device.id)
+}
+
 fn signs_in_on<'a>(
     index: &Index,
     devices: &'a [ItsDevice],

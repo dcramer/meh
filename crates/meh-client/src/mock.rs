@@ -25,6 +25,7 @@ use meh_link::{
     api::{
         Endpoint, ErrorCode, Index, News, PutAway, SkillsThere, StartThread, ThreadNews, Threads,
         TurnPage, Why,
+        connectors::{FinishSignIn, SignInStarted, StartSignIn},
         devices::{GetIndex, GetLoad},
         endpoint::File,
         family,
@@ -34,6 +35,7 @@ use meh_link::{
         },
         projects::{AddProject, AddProjectFrom, AddedProject, RemoveProject},
         settings::ChangeSettings,
+        sign_ins::{PutOffSignIn, SignInTo},
         skills::{GetProjectSkills, GetThreadSkills},
         terminals::TerminalNews,
         threads::{
@@ -121,6 +123,11 @@ impl World {
                 self.tell(&Told::News(state));
             }
         }
+    }
+
+    fn says_wanted_sign_ins(&mut self) {
+        let wanted = self.index.wanted_sign_ins.clone();
+        self.broadcast(Told::News(News::WantedSignIns { wanted }));
     }
 
     fn tell(&mut self, told: &Told) {
@@ -470,6 +477,29 @@ impl Mock {
                     }));
                 }
                 world.broadcast(Told::News(News::NotificationsCleared { at_ms }));
+                reply(&())
+            }
+            PutOffSignIn::NAME => {
+                let asked: PutOffSignIn = parse(body)?;
+                for its in &mut world.index.wanted_sign_ins {
+                    its.is_put_off |= its.to == asked.to;
+                }
+                world.says_wanted_sign_ins();
+                reply(&())
+            }
+            StartSignIn::NAME => {
+                let asked: StartSignIn = parse(body)?;
+                let url = format!("{}?code=mock", asked.redirect);
+                reply(&SignInStarted { url })
+            }
+            FinishSignIn::NAME => {
+                let asked: FinishSignIn = parse(body)?;
+                let to = SignInTo::Connector {
+                    connector: asked.connector,
+                };
+                let wanted = &mut world.index.wanted_sign_ins;
+                wanted.retain(|its| its.to != to);
+                world.says_wanted_sign_ins();
                 reply(&())
             }
             PinThread::NAME => {

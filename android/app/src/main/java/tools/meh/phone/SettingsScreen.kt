@@ -177,10 +177,9 @@ internal fun Setting(
 }
 
 @Composable
-private fun HubRow(icon: String, title: String, value: String = "", needsYou: Boolean = false, open: () -> Unit) {
+private fun HubRow(icon: String, title: String, value: String = "", open: () -> Unit) {
     val look = LocalLook.current
     Setting(title, leading = { Icon(icon) }, trailing = {
-        if (needsYou) StateMark("needs_you")
         if (value.isNotEmpty()) Text(value, style = Type.control, color = look.quiet)
     }, open = open)
 }
@@ -189,7 +188,6 @@ private fun HubRow(icon: String, title: String, value: String = "", needsYou: Bo
 private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)?, open: (String) -> Unit) {
     val look = LocalLook.current
     val profiles = gateway.state.rows("profiles")
-    val needs = profiles.filter { !it.isNull("needs") }
     val devices = gateway.state.rows("devices")
     val online = devices.count { it.bool("online") }
     val summary = when {
@@ -199,17 +197,8 @@ private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)
     }
     var unpairing by remember { mutableStateOf(false) }
     SettingsPage("Settings", null, showSidebar = showSidebar) {
-        if (needs.isNotEmpty()) {
-            RowGroup("Needs you") {
-                for (profile in needs) {
-                    Setting(profile.str("name"), profile.str("needs"), leading = { StateMark("needs_you") }) {
-                        open("profile:${profile.str("id")}")
-                    }
-                }
-            }
-        }
         RowGroup("Gateway") {
-            HubRow("plug", "Profiles", if (profiles.isEmpty()) "" else profiles.size.toString(), needs.isNotEmpty()) {
+            HubRow("plug", "Profiles", if (profiles.isEmpty()) "" else profiles.size.toString()) {
                 open("profiles")
             }
             HubRow("gauge", "Usage") { open("usage") }

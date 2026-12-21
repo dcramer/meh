@@ -158,6 +158,7 @@ struct Root: View {
             trail.place = gateway.devices.first(where: \.worker).map { .device($0.id) } ?? .devices
         case .profile: trail.place = gateway.profiles.first.map { .profile($0.id) } ?? .settings
         case .notifications: trail.place = .notifications
+        case .signIns: gateway.signInSheet = .all
         default: trail.place = first.map(Place.thread) ?? .nothing
         }
     }
@@ -193,7 +194,7 @@ struct Root: View {
                     && gateway.deviceLoad?.hasReport == true
             }
             return false
-        case .new, .settings, .devices, .notifications:
+        case .new, .settings, .devices, .notifications, .signIns:
             return gateway.standing == .online && placed
         }
     }

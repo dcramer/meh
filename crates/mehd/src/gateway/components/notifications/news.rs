@@ -19,9 +19,11 @@ struct Newest {
     what: Happened,
 }
 
-fn needs_you(text: Option<String>, sign_in: bool) -> Happened {
-    let text = text.unwrap_or_default();
-    Happened::NeedsYou { text, sign_in }
+fn needs_you(text: Option<String>) -> Happened {
+    Happened::NeedsYou {
+        text: text.unwrap_or_default(),
+        sign_in: false,
+    }
 }
 
 fn about(status: &Status) -> About {
@@ -49,20 +51,18 @@ fn newest(thread: ThreadId, listed: &Listed) -> Option<Newest> {
     }
     let status = &listed.status;
     if let Some((needs, since)) = status.needs.zip(status.needs_since_ms) {
-        let (id, text) = match needs {
-            Needs::SignIn => ("signed-out".to_owned(), summary.sign_in.clone()),
+        return match needs {
+            Needs::SignIn => None,
             Needs::Answer => {
                 let question = summary.question.map(|id| format!("asked-{id}"));
-                return is(question?, since, needs_you(summary.said.clone(), false));
+                is(question?, since, needs_you(summary.said.clone()))
             }
             Needs::Message => {
                 let told = summary.unread_because.clone();
                 let text = told.or_else(|| status.held.map(waits_for_you));
-                ("held".to_owned(), text)
+                is(format!("held-{since}"), since, needs_you(text))
             }
         };
-        let what = needs_you(text, needs == Needs::SignIn);
-        return is(format!("{id}-{since}"), since, what);
     }
     let over = summary.unread.filter(|_| status.is_unread)?;
     let has_failed = status.went == Went::Failed;

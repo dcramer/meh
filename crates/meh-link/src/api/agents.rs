@@ -81,6 +81,8 @@ pub struct NextAgent {
 #[serde(default)]
 pub struct AgentsThere {
     pub profiles: BTreeSet<ProfileId>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub refused: BTreeSet<ProfileId>,
     #[serde(rename = "agents")]
     pub installed: Vec<String>,
     pub installing: Option<Vec<String>>,

@@ -8,7 +8,10 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::scroll::ScrollableElement as _, *};
 use meh_client::notifications::{self, Day, History, Line};
-use meh_link::api::threads::{MarkUnread, RestoreThread};
+use meh_link::api::{
+    sign_ins::SignInTo,
+    threads::{MarkUnread, RestoreThread},
+};
 use meh_proto::{
     id::{DeviceId, ThreadId},
     thread::State,
@@ -23,18 +26,23 @@ const BEYOND_THE_EDGES: Pixels = px(400.);
 const LOADS_BEFORE_THE_END: usize = 12;
 const SEVERAL: &str = "several ";
 const DOOR: &str = "door ";
+const SIGN_IN: &str = "sign-in ";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Tag {
     Thread(ThreadId),
     Several(ThreadId),
     Door(DeviceId),
+    SignIn(SignInTo),
 }
 
 impl Tag {
     pub fn read(tag: &str) -> Option<Self> {
         if let Some(device) = tag.strip_prefix(DOOR) {
             return device.parse().ok().map(Self::Door);
+        }
+        if let Some(to) = tag.strip_prefix(SIGN_IN) {
+            return serde_json::from_str(to).ok().map(Self::SignIn);
         }
         match tag.strip_prefix(SEVERAL) {
             Some(first) => first.parse().ok().map(Self::Several),
@@ -46,7 +54,7 @@ impl Tag {
         match self {
             Self::Thread(thread) => Some(At::Thread(thread)),
             Self::Several(_) => Some(At::Notifications),
-            Self::Door(_) => None,
+            Self::Door(_) | Self::SignIn(_) => None,
         }
     }
 }
@@ -57,6 +65,10 @@ impl fmt::Display for Tag {
             Self::Thread(thread) => write!(out, "{thread}"),
             Self::Several(first) => write!(out, "{SEVERAL}{first}"),
             Self::Door(device) => write!(out, "{DOOR}{device}"),
+            Self::SignIn(to) => {
+                let to = serde_json::to_string(to).map_err(|_| fmt::Error)?;
+                write!(out, "{SIGN_IN}{to}")
+            }
         }
     }
 }
@@ -204,7 +216,12 @@ impl Shell {
                 self.render_notification(line, is_chosen, cx)
             })
             .collect();
-        let is_empty = rows.is_empty();
+        let sign_ins: Vec<_> = self
+            .wanted_sign_ins(cx)
+            .iter()
+            .map(|row| self.render_wanted_sign_in(row, cx))
+            .collect();
+        let is_empty = rows.is_empty() && sign_ins.is_empty();
         let most = TALLEST.min(window.viewport_size().height * 0.7);
         let rows = div()
             .id("unread")
@@ -260,6 +277,7 @@ impl Shell {
                     )
                     .children(self.render_read_all("read-all", readable, cx)),
             )
+            .children(sign_ins)
             .child(rows)
             .child(
                 div()

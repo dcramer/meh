@@ -409,6 +409,11 @@ fn how_a_connector_is_reads_the_same_and_what_a_newer_gateway_adds_is_skipped() 
     same::<ConnectorState>(&state);
     same::<News>(&json!({"news": "connector", "connector": T, "state": state}));
     same::<News>(&json!({"news": "connector", "connector": T, "state": null}));
+    let to = json!({"to": "connector", "connector": "sentry", "since_ms": 1,
+        "is_put_off": true, "runs_nothing": false});
+    same::<News>(&json!({"news": "wanted_sign_ins", "wanted": [to]}));
+    let on = json!({"news": "sign_in_alert", "to": "profile", "profile": T, "on": OTHER});
+    same::<News>(&on);
     state["way_in"] = json!({"type": "face", "shape": "oval"});
     state["can"] = json!([{"type": "smile"}, {"type": "sign_out"}]);
     let its: ConnectorState = serde_json::from_value(state).unwrap();

@@ -47,9 +47,7 @@ impl Role {
         match self {
             _ if scopes == [Scope::Work] => "only a worker can take orders",
             Self::Worker => "only a client can do that. This device just runs threads",
-            Self::Phone => {
-                "a phone can only use threads and start new projects. Do this in the desktop app"
-            }
+            Self::Phone => "a phone can't do that. Do it in the desktop app",
             Self::App | Self::Script | Self::Gateway => "only the desktop app can do that",
         }
     }

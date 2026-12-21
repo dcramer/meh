@@ -1,3 +1,4 @@
+mod sign_ins;
 mod underway;
 
 use crate::{
@@ -30,6 +31,8 @@ use meh_link::{
     concern::Concern,
 };
 use meh_proto::{extension::name_of, id::ThreadId, thread::State};
+
+pub use sign_ins::SignedIn;
 
 const BETWEEN: Pixels = px(1.);
 const ABOVE_PINS: Pixels = px(16.);
@@ -68,15 +71,10 @@ impl Render for Dragged {
 impl Shell {
     pub fn has_something_waiting(&self, page: Page, cx: &App) -> bool {
         let index = &self.hub.read(cx).index;
-        let mut profiles = index.state.profiles.keys();
         match page {
-            Page::Profiles => {
-                let now = meh_client::now_ms();
-                profiles.any(|id| index.profile(*id, now).needs_sign_in)
-            }
             Page::Connectors => {
                 let mut connectors = connectors::rows(index).into_iter();
-                connectors.any(|connector| connector.waits_for_you())
+                connectors.any(|connector| connector.skills.changed().is_some())
             }
             Page::Devices => self.a_device_needs_you(cx),
             Page::Extensions => {
@@ -150,6 +148,7 @@ impl Shell {
             .children(self.render_asks(cx))
             .children(self.render_what_extensions_need(cx))
             .children(self.render_trouble_line(cx))
+            .children(self.render_sign_ins(cx))
             .children(self.render_underway(cx))
             .child(div().h(px(8.)))
             .child(self.render_edge(Edge::Sidebar, cx))
@@ -219,6 +218,7 @@ impl Shell {
             .children(self.render_asks(cx))
             .children(self.render_what_extensions_need(cx))
             .children(self.render_trouble_line(cx))
+            .children(self.render_sign_ins(cx))
             .children(self.render_underway(cx))
             .child(
                 div()
@@ -278,14 +278,8 @@ impl Shell {
             };
             let devices: Vec<_> = asks.iter().map(|ask| ask.device).collect();
             let words = hub.ask_line(about, &devices);
-            let is_one = asks.len() == 1;
             let line = line(about.name(), icon, words, "", false, cx).on_click(cx.listener(
-                move |shell, _, window, cx| match about {
-                    About::SignIn(profile) if is_one => {
-                        shell.sign_in_on(first, profile, window, cx)
-                    }
-                    _ => shell.go(At::Settings(Page::Devices), window, cx),
-                },
+                |shell, _, window, cx| shell.go(At::Settings(Page::Devices), window, cx),
             ));
             div().px(px(8.)).pt(px(6.)).child(line).into_any_element()
         });

@@ -18,6 +18,7 @@ use meh_client::{
     notifications,
     reach::Reach,
     settings::Wanted,
+    sign_ins,
     to_thread::ToThread,
 };
 use meh_desktop::{
@@ -32,6 +33,7 @@ use meh_link::{
         members::{SettleQuestion, TurnAway},
         notifications::SayHere,
         settings::Change as Setting,
+        sign_ins::SignInTo,
     },
     client::Paired,
     concern::Concern,
@@ -115,6 +117,7 @@ pub struct Hub {
     added_here: BTreeMap<DeviceId, Said>,
     announced: Vec<Ask>,
     pub approving: Option<DeviceId>,
+    pub signs_in_to: Option<SignInTo>,
     at_the_door: BTreeSet<DeviceId>,
     pub last_used: Option<WindowId>,
     pub answered_in: BTreeMap<QuestionId, WindowId>,
@@ -206,6 +209,7 @@ impl Hub {
             used: None,
             added_here: BTreeMap::new(),
             approving: None,
+            signs_in_to: None,
             at_the_door: BTreeSet::new(),
             announced: vec![],
             last_used: None,
@@ -290,6 +294,7 @@ impl Hub {
             used: None,
             added_here: BTreeMap::new(),
             approving: None,
+            signs_in_to: None,
             at_the_door: BTreeSet::new(),
             announced: vec![],
             last_used: None,
@@ -573,6 +578,7 @@ impl Hub {
                 0 | 1 => self.alert(thread, why, &text, cx),
                 _ => self.alert_of_many(threads, &text, cx),
             },
+            Told::News(News::SignInAlert { to }) => self.alert_to_sign_in(to, cx),
             Told::News(news) => {
                 let settings = matches!(news, News::All { .. } | News::State { .. });
                 let is_back = matches!(news, News::All { .. });
@@ -760,6 +766,20 @@ impl Hub {
         self.notified.insert(tag, threads);
     }
 
+    fn alert_to_sign_in(&mut self, to: SignInTo, cx: &mut Context<Self>) {
+        let row = sign_ins::row(&self.board.index, to);
+        if let Some(row) = row.filter(|_| cx.active_window().is_none()) {
+            ring(Tag::SignIn(to), row.words(), "", cx);
+            self.notified.insert(Tag::SignIn(to), vec![]);
+        }
+    }
+
+    pub fn put_off_sign_in(&mut self, to: SignInTo, cx: &mut Context<Self>) {
+        self.board.put_off_sign_in(to);
+        self.clear_answered(cx);
+        cx.notify();
+    }
+
     pub fn is_used(&mut self) {
         let is_known = self.used.is_some_and(|at| at.elapsed() < USED_FOR);
         if let Some(link) = self.board.link.as_ref().filter(|_| !is_known) {
@@ -874,9 +894,12 @@ impl Hub {
             let needs_you = listed.is_some_and(|it| it.status.needs.is_some());
             needs_you || self.board.index.notifications.unread.contains_key(thread)
         };
-        let answered = self
-            .notified
-            .extract_if(.., |_, threads| !threads.iter().any(waits));
+        let wanted = sign_ins::rows(&self.board.index);
+        let wanted: BTreeSet<_> = wanted.into_iter().map(|row| row.to).collect();
+        let answered = self.notified.extract_if(.., |tag, threads| match tag {
+            Tag::SignIn(to) => !wanted.contains(to),
+            _ => !threads.iter().any(waits),
+        });
         for (tag, _) in answered {
             cx.dismiss_system_notification(&tag.to_string()).detach();
         }

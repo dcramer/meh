@@ -35,13 +35,13 @@ fun SpeechScreen(gateway: Gateway, back: () -> Unit) {
                     }
                     when (speech.state) {
                         "waits" -> {
-                            PlainButton("Cancel", speech::remove)
+                            PlainButton("Cancel") { speech.remove() }
                             PlainButton("Download now") { speech.download(true) }
                         }
-                        "getting" -> PlainButton("Cancel", speech::remove)
-                        "here" -> PlainButton("Remove", speech::remove)
+                        "getting" -> PlainButton("Cancel") { speech.remove() }
+                        "here" -> PlainButton("Remove") { speech.remove() }
                         "failed" -> {
-                            PlainButton("Cancel", speech::remove)
+                            PlainButton("Cancel") { speech.remove() }
                             PlainButton("Try again") { speech.download() }
                         }
                         else -> PlainButton("Download") { speech.download() }

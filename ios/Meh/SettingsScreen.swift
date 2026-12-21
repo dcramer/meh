@@ -17,10 +17,6 @@ struct SettingsScreen: View {
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
-    private var needsAttention: [ProfileInfo] {
-        gateway.profiles.filter { $0.needs != nil }
-    }
-
     private var profileSummary: String {
         gateway.profiles.isEmpty ? "" : "\(gateway.profiles.count)"
     }
@@ -55,22 +51,8 @@ struct SettingsScreen: View {
             TopBar(title: "Settings") { EmptyView() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    if !needsAttention.isEmpty {
-                        RowGroup(title: "Needs you") {
-                            ForEach(needsAttention) { profile in
-                                AttentionRow(profile: profile) {
-                                    open(.profile(profile.id))
-                                }
-                            }
-                        }
-                    }
                     RowGroup(title: "Gateway") {
-                        HubRow(
-                            icon: "plug",
-                            title: "Profiles",
-                            value: profileSummary,
-                            needsYou: !needsAttention.isEmpty
-                        ) { open(.profiles) }
+                        HubRow(icon: "plug", title: "Profiles", value: profileSummary) { open(.profiles) }
                         HubRow(icon: "gauge", title: "Usage") { open(.usage) }
                         HubRow(icon: "laptop", title: "Devices", value: deviceSummary) {
                             open(.devices)
@@ -386,7 +368,6 @@ private struct HubRow: View {
     let icon: String
     let title: String
     var value: String = ""
-    var needsYou = false
     let action: () -> Void
     @Environment(\.look) private var look
 
@@ -402,9 +383,6 @@ private struct HubRow: View {
                         .foregroundStyle(look.text)
                         .lineLimit(1)
                     Spacer(minLength: 8)
-                    if needsYou {
-                        StateMark(state: .needsYou)
-                    }
                     if !value.isEmpty {
                         Text(value)
                             .font(.control)
@@ -422,40 +400,6 @@ private struct HubRow: View {
         .accessibilityLabel(title)
         .accessibilityValue(value)
         .named(title)
-    }
-}
-
-private struct AttentionRow: View {
-    let profile: ProfileInfo
-    let action: () -> Void
-    @Environment(\.look) private var look
-
-    var body: some View {
-        Button(action: action) {
-            Panel {
-                HStack(spacing: 14) {
-                    StateMark(state: .needsYou)
-                        .frame(width: 24)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(profile.name)
-                            .font(.sans(Size.control, .semibold))
-                            .foregroundStyle(look.text)
-                            .lineLimit(1)
-                        Text(profile.needs ?? "")
-                            .font(.control)
-                            .foregroundStyle(look.quiet)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 8)
-                    Icon(name: "chevron-left", size: 14)
-                        .foregroundStyle(look.quiet)
-                        .rotationEffect(.degrees(180))
-                }
-            }
-        }
-        .buttonStyle(Press())
-        .accessibilityElement(children: .combine)
-        .named("\(profile.name), \(profile.needs ?? "")")
     }
 }
 

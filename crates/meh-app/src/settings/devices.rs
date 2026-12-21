@@ -92,8 +92,16 @@ impl Shell {
         }
     }
 
+    fn asks_here(&self, cx: &App) -> Vec<Ask> {
+        let idle = match self.is_adding_a_device() {
+            true => vec![],
+            false => asks::run_nothing(&self.hub.read(cx).index),
+        };
+        self.asks(cx).into_iter().chain(idle).collect()
+    }
+
     fn render_asks_here(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let all = self.asks(cx).into_iter();
+        let all = self.asks_here(cx).into_iter();
         let rows: Vec<_> = all.map(|open| self.ask_row(open, cx)).collect();
         (!rows.is_empty()).then(|| section("Needs you", rows))
     }
@@ -435,7 +443,7 @@ impl Shell {
         update: &UpdateState,
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
-        let open = self.asks(cx).into_iter().filter(|it| it.device == id);
+        let open = self.asks_here(cx).into_iter().filter(|it| it.device == id);
         let mut rows: Vec<_> = open.map(|it| self.ask_row(it, cx)).collect();
         if let Some(suspended) = self.suspended(id, cx) {
             rows.push(self.suspended_row(id, suspended, cx));

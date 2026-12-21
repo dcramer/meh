@@ -11,3 +11,4 @@ pub mod skills;
 pub mod threads;
 pub mod updates;
 pub mod usage;
+pub mod wanted_sign_ins;

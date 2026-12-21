@@ -294,11 +294,12 @@ fun PullRequestIcon(pr: JSONObject) {
 }
 
 @Composable
-fun PlainButton(words: String, action: () -> Unit) {
+fun PlainButton(words: String, says: String? = null, action: () -> Unit) {
     val look = LocalLook.current
     Box(
         Modifier.heightIn(min = Size.row).background(look.raise2, RoundedCornerShape(Rounded.control))
-            .press(action = action).padding(horizontal = 14.dp),
+            .press(action = action).semantics { if (says != null) contentDescription = says }
+            .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(words, style = Type.control, color = look.text)

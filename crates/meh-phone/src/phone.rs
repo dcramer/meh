@@ -7,6 +7,7 @@ use crate::{
     naming::name_to_pair_with,
     panel, profiles,
     screens::{Eye, Screens, Which},
+    sign_ins::{self, Goes, InBrowser},
     skills,
     speech::Speech,
     starting::Starting,
@@ -50,6 +51,7 @@ use meh_link::{
             SendAgentSignInCode, StartAgentSignIn, StartChatGptSignIn,
         },
         screen::FollowScreen,
+        sign_ins::SignInTo,
         threads::{
             AnswerQuestion, ArchiveThread, ChooseModel, MarkUnread, PinThread, RenameThread,
             RestoreThread, StopThread, ThreadsFound, UseScreen,
@@ -59,7 +61,7 @@ use meh_link::{
     keys::{DeviceKey, replace_private},
     pairing::{Code, DeviceKind, Introduction},
     place, reporting,
-    shared::Where,
+    shared::{self, Where},
 };
 use meh_proto::{
     content::Block,
@@ -326,6 +328,13 @@ enum Ask {
         #[serde(default)]
         group: Option<String>,
     },
+    SignIn {
+        to: String,
+    },
+    StopSignIn,
+    PutOffSignIn {
+        to: String,
+    },
     Panel {
         thread: ThreadId,
         panel: String,
@@ -392,7 +401,9 @@ impl Ask {
             | Self::CancelAgentSignIn { .. }
             | Self::FinishAgentSignIn { .. }
             | Self::StartChatGptSignIn { .. }
-            | Self::FinishChatGptSignIn { .. } => WhileLocked::Waits,
+            | Self::FinishChatGptSignIn { .. }
+            | Self::SignIn { .. }
+            | Self::StopSignIn => WhileLocked::Waits,
             Self::Pair { .. }
             | Self::Mock { .. }
             | Self::Forget
@@ -405,6 +416,7 @@ impl Ask {
             | Self::Pick { .. }
             | Self::SeeNotifications
             | Self::ReadNotifications { .. }
+            | Self::PutOffSignIn { .. }
             | Self::ClearNotifications { .. }
             | Self::CopyMessage
             | Self::Watch { .. }
@@ -465,6 +477,7 @@ enum Done {
     Skills(WantSkills, Result<SkillsThere, String>),
     UsedScreen(Which, Result<Option<String>, ClientError>),
     Titles(String, Result<ThreadsFound, ClientError>),
+    SignedIn(shared::Whose, Result<(), ClientError>),
 }
 
 #[derive(Clone, PartialEq)]
@@ -531,6 +544,8 @@ impl Phone {
             in_front: false,
             covered: false,
             look: Look::of(Theme::System, true),
+            signs_in_to: None,
+            in_browser: None,
         };
         network
             .handle()
@@ -656,6 +671,8 @@ struct Actor {
     in_front: bool,
     covered: bool,
     look: Look,
+    signs_in_to: Option<SignInTo>,
+    in_browser: Option<InBrowser>,
 }
 
 fn content(attached: &[File], text: &str) -> Result<Vec<Block>, String> {
@@ -1107,6 +1124,7 @@ impl Actor {
             own,
             &showing,
             self.history.as_ref(),
+            self.in_browser.as_ref().map(|its| its.to),
             self.has_synced,
         );
         self.tell(view);
@@ -1196,6 +1214,7 @@ impl Actor {
         self.looking = Looking::default();
         self.copies.forget();
         self.outside.clear();
+        (self.signs_in_to, self.in_browser) = (None, None);
         self.offers = Offers::default();
         self.history = None;
         let locked = std::mem::take(&mut self.asked_while_locked).into_iter();
@@ -1301,6 +1320,15 @@ impl Actor {
                         let choices = asks.map_or(&[][..], |asks| &asks.choices);
                         self.tell(json!({"heard": "alert", "threads": [thread], "why": why, "text": text, "title": title, "question": question, "choices": choices}));
                     }
+                    News::SignInAlert { to } => {
+                        let row = meh_client::sign_ins::row(&self.board.index, *to);
+                        if let Some(row) = row {
+                            let to = sign_ins::id(*to);
+                            self.tell(
+                                json!({"heard": "sign_in_alert", "to": to, "title": row.words()}),
+                            );
+                        }
+                    }
                     _ => {}
                 }
                 let learns = matches!(news, News::All { .. } | News::State { .. });
@@ -1316,6 +1344,9 @@ impl Actor {
                 if is_back {
                     self.copies.is_back(&self.board.index);
                     self.send_answered_early();
+                    if let Some(to) = self.signs_in_to.take() {
+                        self.sign_in(to);
+                    }
                 }
                 if let Some(link) = &self.board.link {
                     self.copies.keep_up(link, &self.board.index);
@@ -1390,6 +1421,18 @@ impl Actor {
                     "exception.message" = %error, "the gateway didn't say which skills there are"
                 );
             }
+            Done::SignedIn(connector, done) => {
+                self.in_browser = None;
+                self.tell(json!({"heard": "sign_in_page", "url": null}));
+                if let Err(error) = done {
+                    let row = SignInTo::Connector { connector };
+                    let row = meh_client::sign_ins::row(&self.board.index, row);
+                    let name = row.map_or_else(|| "that account".to_owned(), |row| row.name);
+                    let why = format!("Couldn't sign in to {name}: {}", words(&error));
+                    self.tell(json!({"heard": "trouble", "text": why}));
+                }
+                self.dirty = true;
+            }
             Done::Forgot(id) => {
                 self.leaves_its_gateway();
                 self.board.forgets();
@@ -1406,6 +1449,37 @@ impl Actor {
                 self.reply(id, Ok(Value::Null));
             }
         }
+    }
+
+    fn sign_in(&mut self, to: SignInTo) {
+        if !self.has_synced {
+            self.signs_in_to = Some(to);
+            return;
+        }
+        match sign_ins::goes(&self.board.index, to) {
+            None => {}
+            Some(Goes::Asks { profile, device }) => {
+                self.tell(json!({"heard": "sign_in", "profile": profile, "device": device}));
+            }
+            Some(Goes::ToItsPage(connector)) => self.opens_its_page(connector),
+        }
+    }
+
+    fn opens_its_page(&mut self, connector: shared::Whose) {
+        let Some(link) = self.board.link.clone() else {
+            return;
+        };
+        let (ear, done) = (self.ear.clone(), self.done.clone());
+        let task = self.runtime.spawn(async move {
+            let shows = |url| ear(json!({"heard": "sign_in_page", "url": url}).to_string());
+            let signed_in = sign_ins::signs_in(link, connector, shows).await;
+            let _ = done.send(Done::SignedIn(connector, signed_in));
+        });
+        self.in_browser = Some(InBrowser {
+            to: connector,
+            task: task.abort_handle(),
+        });
+        self.dirty = true;
     }
 
     fn look_for_skills(&self, link: &Link, want: WantSkills) {
@@ -1685,6 +1759,23 @@ impl Actor {
             }
             Ask::SeeNotifications => {
                 self.board.see_notifications();
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::SignIn { to } => {
+                if let Some(to) = sign_ins::named(&to) {
+                    self.sign_in(to);
+                }
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::StopSignIn => {
+                self.in_browser = None;
+                self.dirty = true;
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::PutOffSignIn { to } => {
+                if let Some(to) = sign_ins::named(&to) {
+                    self.board.put_off_sign_in(to);
+                }
                 self.reply(id, Ok(Value::Null));
             }
             Ask::ReadNotifications { ids } => {
@@ -2466,6 +2557,8 @@ mod tests {
             in_front: false,
             covered: false,
             look: Look::of(Theme::System, true),
+            signs_in_to: None,
+            in_browser: None,
         };
         let mut bench = Bench {
             actor,
@@ -3886,6 +3979,40 @@ mod tests {
         bench.actor.told(all);
         assert!(!bench.actor.board.answers().is_going(question));
         assert_eq!(bench.typed(&key), Some("No"));
+    }
+
+    #[test]
+    fn an_alert_you_tap_while_the_phone_starts_signs_in_once_it_knows_the_account() {
+        let mut bench = bench();
+        let mock = Mock::new(Scenario::SignIns, Pacing::Instant);
+        let link = mock.link(bench.actor.runtime.clone());
+        let index = bench.actor.runtime.block_on(link.index());
+        let index = index.expect("an index");
+        let to = index.wanted_sign_ins[0].to;
+        let alert = || Told::News(News::SignInAlert { to });
+        let all = || {
+            Told::News(News::All {
+                index: Box::new(index.clone()),
+            })
+        };
+        bench.actor.told(all());
+        bench.actor.told(alert());
+        let heard = bench.heard();
+        let alert = heard.iter().find(|said| said["heard"] == "sign_in_alert");
+        let alert = alert.expect("an alert");
+        assert_eq!(alert["title"], "Sign in to Work Claude on studio");
+
+        bench.actor.has_synced = false;
+        bench.ask(json!({"ask": "sign_in", "to": alert["to"]}));
+        let asks = |bench: &mut Bench| {
+            let heard = bench.heard().into_iter();
+            heard.filter(|said| said["heard"] == "sign_in").count()
+        };
+        assert_eq!(asks(&mut bench), 0);
+        bench.actor.told(all());
+        assert_eq!(asks(&mut bench), 1);
+        bench.actor.told(all());
+        assert_eq!(asks(&mut bench), 0, "it asks once");
     }
 
     #[test]

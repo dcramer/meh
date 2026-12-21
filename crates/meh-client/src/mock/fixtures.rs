@@ -6,6 +6,7 @@ use meh_link::{
         agents::{AgentVersion, AgentsThere, ModelsOf, Offered},
         notifications::Happened,
         projects::ProjectsThere,
+        sign_ins::{SignInTo, WantedSignIn},
         usage::{UsageKept, Used},
     },
     client::Paired,
@@ -48,16 +49,18 @@ pub enum Scenario {
     Error,
     Crowd,
     Long,
+    SignIns,
 }
 
 impl Scenario {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Typical,
         Self::Empty,
         Self::Offline,
         Self::Error,
         Self::Crowd,
         Self::Long,
+        Self::SignIns,
     ];
 
     pub fn name(self) -> &'static str {
@@ -68,6 +71,7 @@ impl Scenario {
             Self::Error => "error",
             Self::Crowd => "crowd",
             Self::Long => "long",
+            Self::SignIns => "sign-ins",
         }
     }
 }
@@ -995,6 +999,27 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
         }
         index.threads.insert(long_thread, long_log.listed());
         threads.insert(long_thread, long_log);
+    }
+
+    if scenario == Scenario::SignIns {
+        let signed_in = index.sign_ins.get_mut(&tickets_id);
+        signed_in.expect("Linear is signed in").is_over = true;
+        let on = Some(studio_id);
+        let profile = primary_profile;
+        let all = [
+            SignInTo::Profile { profile, on },
+            SignInTo::Connector {
+                connector: tickets_id.into(),
+            },
+        ];
+        index.wanted_sign_ins = all
+            .map(|to| WantedSignIn {
+                to,
+                since_ms: now.saturating_sub(5 * MINUTE),
+                is_put_off: false,
+                runs_nothing: false,
+            })
+            .into();
     }
 
     if scenario == Scenario::Crowd {

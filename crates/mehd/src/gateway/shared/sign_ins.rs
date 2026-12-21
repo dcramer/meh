@@ -468,7 +468,7 @@ async fn finishes(gateway: Gateway, caller: Caller, it: Finishing) -> Result<()>
             return Err(why.into());
         }
     };
-    let caller = gateway.lets_in(caller.device(), &[Scope::Admin]);
+    let caller = gateway.lets_in(caller.device(), &[Scope::Profiles]);
     let kept = caller.and_then(|caller| {
         gateway.with(|core| {
             core.act(&caller, Keep::ForSure, |step| {

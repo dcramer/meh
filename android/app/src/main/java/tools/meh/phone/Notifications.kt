@@ -21,6 +21,7 @@ import org.json.JSONObject
 
 private const val channel = "threads"
 private const val threadsKey = "tools.meh.phone.threads"
+private const val signInKey = "tools.meh.phone.signIn"
 
 class Notifications(private val gateway: Gateway) {
     private val context = gateway.context
@@ -46,7 +47,10 @@ class Notifications(private val gateway: Gateway) {
 
     fun refresh() {
         val unread = gateway.state.rows("unread").map { it.str("thread") }.toSet()
+        val signIns = gateway.signIns.map { it.str("to") }
         for (item in center.activeNotifications) {
+            val to = item.notification.extras.getString(signInKey)
+            if (to != null && to !in signIns) center.cancel(item.tag, item.id)
             val threads = item.notification.extras.getStringArray(threadsKey) ?: continue
             if (threads.none(unread::contains)) center.cancel(item.tag, item.id)
         }
@@ -56,10 +60,25 @@ class Notifications(private val gateway: Gateway) {
         context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
+    private val isAllowed get() = Build.VERSION.SDK_INT < 33 ||
+        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    fun alertToSignIn(event: JSONObject) {
+        if (!isAllowed || gateway.lock.active) return
+        val to = event.str("to")
+        val route = Uri.Builder().scheme("meh").authority("sign-in").appendPath(to).build()
+        val note = NotificationCompat.Builder(context, channel)
+            .setSmallIcon(R.drawable.notification)
+            .setContentTitle(event.str("title"))
+            .setContentIntent(action(Intent(context, AnswerActivity::class.java).setData(route)))
+            .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .addExtras(Bundle().apply { putString(signInKey, to) })
+        center.notify("sign-in $to", 0, note.build())
+    }
+
     fun alert(event: JSONObject) {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return
+        if (!isAllowed) return
         val threads = event.strings("threads")
         val thread = threads.firstOrNull() ?: return
         if (threads.size == 1 && visible == thread && gateway.lock.active) return
@@ -109,6 +128,10 @@ class Notifications(private val gateway: Gateway) {
         val uri = intent.data ?: return
         if (uri.host == "notifications") {
             openList = true
+            return
+        }
+        if (uri.host == "sign-in") {
+            gateway.signIn(uri.lastPathSegment ?: return)
             return
         }
         val (thread, question) = uri.pathSegments

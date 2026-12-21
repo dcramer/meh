@@ -2,12 +2,18 @@ use super::threads::{Unheard, hear, read};
 use crate::{
     gateway::{
         Core, Gateway, Keep, Result, Step, While,
-        components::notifications::{self, Due},
+        components::{
+            notifications::{self, Due},
+            wanted_sign_ins,
+        },
         shared::{access::Caller, api::Routes},
     },
     log_error,
 };
-use meh_link::api::notifications::{ClearNotifications, ReadNotifications};
+use meh_link::api::{
+    News,
+    notifications::{ClearNotifications, ReadNotifications},
+};
 
 pub fn routes() -> Routes {
     Routes::default()
@@ -68,6 +74,36 @@ pub fn tick(core: &mut Core, now_ms: u64) {
         log_error("couldn't clear old notifications", dropped);
     }
     ring(core, now_ms);
+    ring_for_sign_ins(core, now_ms);
+}
+
+fn ring_for_sign_ins(core: &mut Core, now_ms: u64) {
+    let mut view = core.view();
+    wanted_sign_ins::follow(&mut view, now_ms);
+    let app = notifications::who_rings(&mut view, now_ms);
+    let alerts = app.map(|app| (app, wanted_sign_ins::to_ring(&view, now_ms)));
+    let (app, alerts) = alerts.unzip();
+    let alerts = alerts.unwrap_or_default();
+    if alerts.is_empty() && !wanted_sign_ins::has_unsaved(&view) {
+        return;
+    }
+    let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
+        wanted_sign_ins::keep(step, &alerts)
+    });
+    let is_new = wanted_sign_ins::starts_to_fail(&mut core.view(), saved.is_err());
+    if let Err(error) = saved {
+        if is_new {
+            meh_telemetry::report!(error, "couldn't save which accounts need a sign-in");
+        }
+        return;
+    }
+    for (app, to) in app
+        .into_iter()
+        .flat_map(|app| alerts.iter().map(move |to| (app, *to)))
+    {
+        tracing::info!(%app, "told an app to ring for a sign-in");
+        core.view().tell(app, News::SignInAlert { to });
+    }
 }
 
 pub fn ring(core: &mut Core, now_ms: u64) {

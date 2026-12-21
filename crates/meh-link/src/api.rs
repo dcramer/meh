@@ -24,6 +24,7 @@ pub mod projects;
 pub mod scope;
 pub mod screen;
 pub mod settings;
+pub mod sign_ins;
 pub mod skills;
 mod states;
 pub mod terminals;
@@ -58,6 +59,7 @@ use crate::{
     answer::{Answer, sent},
     icons::Icon,
     keys::PublicKey,
+    known::those_known,
     load::Load,
     pairing::Bytes,
     shared::{McpServer, Profile, State, Where},
@@ -138,6 +140,8 @@ pub struct Index {
     pub connectors: BTreeMap<ConnectorId, connectors::ConnectorState>,
     #[serde(default)]
     pub services: BTreeMap<String, connectors::ConnectorState>,
+    #[serde(default, deserialize_with = "those_known")]
+    pub wanted_sign_ins: Vec<sign_ins::WantedSignIn>,
     #[serde(default)]
     pub states: Option<States>,
     #[serde(default)]
@@ -464,6 +468,7 @@ impl Index {
                 Some(state) => drop(self.services.insert(extension, *state)),
                 None => drop(self.services.remove(&extension)),
             },
+            News::WantedSignIns { wanted } => self.wanted_sign_ins = wanted,
             News::Pr { pr, card } => match card {
                 Some(card) => drop(self.prs.insert(pr, *card)),
                 None => drop(self.prs.remove(&pr)),
@@ -487,7 +492,10 @@ impl Index {
             News::Notified { thread, .. } => drop(self.notifications.unread.remove(&thread)),
             News::NotificationsSeen { at_ms } => self.notifications.seen_ms = at_ms,
             News::NotificationsCleared { at_ms } => self.notifications.cleared_ms = at_ms,
-            News::NotOnTheList { .. } | News::Alert { .. } | News::Moved { .. } => {}
+            News::NotOnTheList { .. }
+            | News::Alert { .. }
+            | News::SignInAlert { .. }
+            | News::Moved { .. } => {}
         }
     }
 }
@@ -579,6 +587,10 @@ pub enum News {
         extension: String,
         state: Option<Box<connectors::ConnectorState>>,
     },
+    WantedSignIns {
+        #[serde(deserialize_with = "those_known")]
+        wanted: Vec<sign_ins::WantedSignIn>,
+    },
     Pr {
         pr: PrId,
         card: Option<Box<PrCard>>,
@@ -614,6 +626,10 @@ pub enum News {
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         threads: Vec<ThreadId>,
+    },
+    SignInAlert {
+        #[serde(flatten)]
+        to: sign_ins::SignInTo,
     },
     Notified {
         thread: ThreadId,

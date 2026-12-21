@@ -8,6 +8,7 @@ mod panel;
 mod phone;
 mod profiles;
 mod screens;
+mod sign_ins;
 mod skills;
 mod speech;
 mod starting;

@@ -1,6 +1,7 @@
 # The iPhone app
 
-A thin client: it reads, answers and starts threads, and manages profiles. SwiftUI in `ios/` only draws. The rest is the
+A thin client: it reads, answers and starts threads, manages profiles, and signs in to connectors and extensions that
+are there. SwiftUI in `ios/` only draws. The rest is the
 desktop's own Rust, in [`meh-phone`](../crates/meh-phone) over `meh-client`: Swift sends it an `Ask` as JSON and hears events back, in `Gateway.swift`. The conversation is [`web/conversation`](../web/conversation) in
 a `WKWebView`. [DESIGN.md](../DESIGN.md#the-same-in-every-app) says what looks the same.
 

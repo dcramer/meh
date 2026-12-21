@@ -88,11 +88,11 @@ struct Shell: View {
     @Binding var trail: Trail
     @State private var navPath = NavigationPath()
     @State private var panelIsDeep = false
-    @State private var promptedSignIn: SignInPrompt?
     @State private var panelWide = false
     @State private var isLooking = false
     @State private var reserved: EdgeInsets?
     @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
 
     var body: some View {
         BarSide { edge in
@@ -154,26 +154,27 @@ struct Shell: View {
             Notifications.shared.wanted = nil
             go(to: wanted)
         }
-        .onChange(of: acts.left) { trail.place = .newThread }
-        .onChange(of: gateway.signInPrompt) { _, prompt in
-            if let prompt {
-                gateway.signInPrompt = nil
-                promptedSignIn = prompt
-            }
+        .onChange(of: Notifications.shared.wantedSignIn, initial: true) { _, wanted in
+            guard let wanted else { return }
+            Notifications.shared.wantedSignIn = nil
+            gateway.signIn(wanted)
         }
-        .sheet(
-            isPresented: Binding(
-                get: { promptedSignIn != nil },
-                set: { if !$0 { promptedSignIn = nil } }
-            )
-        ) {
-            if let prompt = promptedSignIn,
-               let profile = gateway.profiles.first(where: { $0.id == prompt.profile })
-            {
-                AddProfileSheet(existing: profile, initialDevice: prompt.device) { _ in
-                    promptedSignIn = nil
+        .onChange(of: acts.left) { trail.place = .newThread }
+        .sheet(item: Binding(get: { gateway.signInSheet }, set: { gateway.signInSheet = $0 })) { sheet in
+            Group {
+                switch sheet {
+                case .all: SignInsSheet()
+                case .profile(let prompt):
+                    if let profile = gateway.profiles.first(where: { $0.id == prompt.profile }) {
+                        AddProfileSheet(existing: profile, initialDevice: prompt.device) { _ in
+                            gateway.signInSheet = nil
+                        }
+                    }
+                case .page(let url): SignInPage(url: url, done: gateway.stopSignIn)
                 }
             }
+            .environment(gateway)
+            .environment(\.look, look)
         }
         .animation(Motion.usual, value: listHidden)
         .animation(Motion.usual, value: trail.last)

@@ -12,11 +12,12 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::{compose, harness, limits, sidebar::Page, usage::DAYS_SHOWN, words};
+use meh_client::{compose, harness, limits, sidebar::Page, sign_ins, usage::DAYS_SHOWN, words};
 use meh_link::{
     api::{
         profiles::RemoveProfile,
         settings::{Change, Named},
+        sign_ins::SignInTo,
     },
     place,
     shared::Profile,
@@ -77,6 +78,7 @@ impl Shell {
         let index = &self.hub.read(cx).index;
         let limits = limits::limits(index, id, &[], meh_client::now_ms()).windows;
         let waits = index.profile(id, meh_client::now_ms()).needs_sign_in;
+        let wanted = sign_ins::of_profile(index, id).first().copied();
         let used = self.used(id, cx).filter(|_| limits.is_empty() && !waits);
         let used = used.filter(|used| used.tokens > 0).map(|used| {
             let much = used.billed;
@@ -84,7 +86,7 @@ impl Shell {
             ui::quiet(format!("{much} in {DAYS_SHOWN} days"), cx).flex_none()
         });
         let who = words::account(profile.harness, &profile.account);
-        let sign_in = waits.then(|| {
+        let sign_in = (waits || wanted.is_some()).then(|| {
             let button = ui::button(
                 SharedString::from(format!("sign-in-{id}")),
                 "Sign in",
@@ -93,7 +95,10 @@ impl Shell {
             )
             .on_click(cx.listener(move |shell, _, window, cx| {
                 cx.stop_propagation();
-                shell.sign_in_to(id, window, cx)
+                match wanted {
+                    Some(to) => shell.sign_in_wanted(to, window, cx),
+                    None => shell.sign_in_to(id, window, cx),
+                }
             }));
             let keep = |_: &MouseDownEvent, _: &mut Window, cx: &mut App| cx.stop_propagation();
             div()
@@ -163,13 +168,22 @@ impl Shell {
             return vec![];
         };
         let waits = index.profile(id, meh_client::now_ms()).needs_sign_in;
-        let sign_in = waits.then(|| {
-            let button = ui::button("sign-in", "Sign in", Weight::Plain, cx).on_click(
-                cx.listener(move |shell, _, window, cx| shell.sign_in_to(id, window, cx)),
+        let mut wanted = sign_ins::of_profile(index, id);
+        if waits && wanted.is_empty() {
+            wanted.push(SignInTo::Profile {
+                profile: id,
+                on: None,
+            });
+        }
+        let sign_ins = wanted.into_iter().enumerate().map(|(at, to)| {
+            let button = ui::button(("sign-in", at), "Sign in", Weight::Plain, cx).on_click(
+                cx.listener(move |shell, _, window, cx| shell.sign_in_wanted(to, window, cx)),
             );
-            let row = Row::new("Not signed in").lead(needs_you(cx));
-            group([row.control(button).render(cx)])
+            let row = Row::new(sign_ins::not_signed_in(index, to)).lead(needs_you(cx));
+            row.control(button).render(cx)
         });
+        let sign_ins: Vec<_> = sign_ins.collect();
+        let sign_in = (!sign_ins.is_empty()).then(|| group(sign_ins));
         let more = ui::more("profile", &self.spots, &self.holes, cx)
             .bg(button_ground(&look(cx)))
             .on_click(cx.listener(move |shell, _, window, cx| {

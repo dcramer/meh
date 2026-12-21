@@ -150,7 +150,35 @@ struct AgentChoice: Codable, Identifiable, Equatable, Sendable {
 
 struct SignInPrompt: Equatable, Sendable {
     let profile: String
-    let device: String
+    let device: String?
+}
+
+struct WantedSignIn: Codable, Identifiable, Equatable, Sendable {
+    let to: String
+    let name: String
+    let icon: String
+    let says: String
+    let inBrowser: Bool
+    var id: String { to }
+}
+
+struct WantedSignIns: Codable, Equatable, Sendable {
+    let line: String?
+    let rows: [WantedSignIn]
+}
+
+enum SignInSheet: Identifiable, Equatable, Sendable {
+    case all
+    case profile(SignInPrompt)
+    case page(URL)
+
+    var id: String {
+        switch self {
+        case .all: "all"
+        case .profile(let prompt): prompt.profile
+        case .page: "page"
+        }
+    }
 }
 
 struct AgentSignInState: Codable, Equatable, Sendable {
@@ -171,6 +199,7 @@ private struct ViewHeard: Codable {
     let projects: [ProjectInfo]
     let devices: [DeviceInfo]
     let profiles: [ProfileInfo]
+    let signIns: WantedSignIns?
     let groups: [String]
     let agentChoices: [AgentChoice]
     let news: RowState?
@@ -273,7 +302,8 @@ final class Gateway {
     var profiles: [ProfileInfo] = []
     var groups: [String] = []
     var agentChoices: [AgentChoice] = []
-    var signInPrompt: SignInPrompt?
+    private(set) var signIns: WantedSignIns?
+    var signInSheet: SignInSheet?
     var chatGptCallback: String?
     var panelOpen: OpenPanel?
     private var openScreens: OpenScreens?
@@ -308,6 +338,7 @@ final class Gateway {
     @ObservationIgnored var runPage: ((String) -> Void)?
     @ObservationIgnored var pageAsked: ((PageAsk) -> Void)?
     @ObservationIgnored var alerted: ((Alert) -> Void)?
+    @ObservationIgnored var signInAlerted: ((_ to: String, _ title: String) -> Void)?
 
     @ObservationIgnored private var phone: OpaquePointer?
     @ObservationIgnored private let listener = Listener()
@@ -558,9 +589,17 @@ final class Gateway {
             found = HeardFound(typed: said["typed"] as? String ?? "", groups: Sidebar.read(groups))
         case "start_over": startOver = said["project"] as? String
         case "sign_in":
-            if let profile = said["profile"] as? String, let device = said["device"] as? String {
-                signInPrompt = SignInPrompt(profile: profile, device: device)
+            if let profile = said["profile"] as? String {
+                signInSheet = .profile(SignInPrompt(profile: profile, device: said["device"] as? String))
             }
+        case "sign_in_page":
+            if let url = (said["url"] as? String).flatMap(URL.init(string:)) {
+                if Platform.isMac { pageAsked?(.open(url)) } else { signInSheet = .page(url) }
+            } else if case .page = signInSheet {
+                signInSheet = nil
+            }
+        case "sign_in_alert":
+            if let to = said["to"] as? String, let title = said["title"] as? String { signInAlerted?(to, title) }
         case "chatgpt_callback":
             if let back = said["back"] as? String {
                 chatGptCallback = back
@@ -662,6 +701,8 @@ final class Gateway {
             unread = []
             history = nil
             deviceLoad = nil
+            signIns = nil
+            signInSheet = nil
         case "connecting": standing = .connecting
         case "online": standing = .online
         case "offline": standing = .offline(why)
@@ -692,6 +733,7 @@ final class Gateway {
         projects = view.projects
         devices = view.devices
         profiles = view.profiles
+        signIns = view.signIns
         groups = view.groups
         agentChoices = view.agentChoices
         news = view.news
@@ -749,7 +791,23 @@ final class Gateway {
         }
     }
 
-    var settingsNeedYou: Bool { profiles.contains { $0.needs != nil } }
+    func showSignIns() {
+        guard let rows = signIns?.rows else { return }
+        if rows.count == 1 { signIn(rows[0].to) } else { signInSheet = .all }
+    }
+
+    func signIn(_ to: String) {
+        tell(["ask": "sign_in", "to": to])
+    }
+
+    func putOffSignIn(_ to: String) {
+        tell(["ask": "put_off_sign_in", "to": to])
+    }
+
+    func stopSignIn() {
+        signInSheet = nil
+        tell(["ask": "stop_sign_in"])
+    }
 
     var needsYou: [String] {
         waiting.filter { threads[$0] != nil }

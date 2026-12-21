@@ -9,7 +9,7 @@ use meh_link::{
     concern::Concern,
 };
 
-const ONLY_THREADS: &str = "a phone can only use threads and start new projects";
+const ONLY_THREADS: &str = "a phone can't do that";
 
 async fn phone_code(by: &Client) -> NewCode {
     let kind = Some(DeviceKind::Phone);

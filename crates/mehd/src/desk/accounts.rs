@@ -391,7 +391,8 @@ impl Desk {
     }
 
     pub(super) fn match_up(&self, held: &mut Held) {
-        let (mut profiles, mut sign_outs) = (BTreeSet::new(), BTreeMap::new());
+        let (mut profiles, mut refused) = (BTreeSet::new(), BTreeSet::new());
+        let mut sign_outs = BTreeMap::new();
         for (id, profile) in &held.state.profiles {
             if let Some(sign_in) = self.sign_in(&held.places, *id, profile) {
                 let is_its_own =
@@ -408,9 +409,10 @@ impl Desk {
                     continue;
                 }
                 self.0.catalog.set_profile(*id, profile.harness, sign_in);
-                if !self.is_refused(held, *id, profile) {
-                    profiles.insert(*id);
-                }
+                match self.is_refused(held, *id, profile) {
+                    true => refused.insert(*id),
+                    false => profiles.insert(*id),
+                };
             } else if profile.account.is_signed_in_on_each_device() {
                 self.0.catalog.expect_sign_in(*id, profile.harness);
             }
@@ -433,6 +435,7 @@ impl Desk {
             },
             agents: AgentsThere {
                 profiles,
+                refused,
                 sign_outs,
                 own_sign_ins: self.own_sign_ins(held),
                 ..held.info.clone().agents

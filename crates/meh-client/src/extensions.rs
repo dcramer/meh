@@ -13,7 +13,7 @@ use meh_link::{
     shared::State,
 };
 use meh_proto::{
-    extension::{ExtensionId, ours_in},
+    extension::{ExtensionId, Panel, ours_in},
     id::{DeviceId, ProjectId, ThreadId},
 };
 use std::{
@@ -100,12 +100,22 @@ pub fn where_its_command_is(index: &Index, id: ExtensionId, name: &str, its: &Ro
     }
 }
 
+fn shown_as(state: &State, id: ExtensionId) -> Option<Panel> {
+    let kept = state.extensions.get(id.as_str())?;
+    let ours = ours_in(&kept.manifest).ok()?;
+    Some(ours.shown_as().clone())
+}
+
 pub fn name_of(state: &State, id: ExtensionId) -> String {
-    let kept = state.extensions.get(id.as_str());
-    let ours = kept.and_then(|kept| ours_in(&kept.manifest).ok());
-    let name = ours.map(|ours| ours.shown_as().name.clone());
+    let name = shown_as(state, id).map(|its| its.name);
     let name = name.filter(|name| !name.is_empty());
     name.unwrap_or_else(|| id.to_string())
+}
+
+pub fn icon_of(state: &State, id: ExtensionId) -> String {
+    let icon = shown_as(state, id).map(|its| its.icon);
+    let icon = icon.filter(|icon| !icon.is_empty());
+    icon.unwrap_or_else(|| "puzzle".to_owned())
 }
 
 pub fn threads_in(index: &Index, project: ProjectId) -> Vec<ThreadId> {

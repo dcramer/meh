@@ -29,14 +29,14 @@ Each request needs one scope. `Role::scopes` in `gateway/shared/access.rs` is th
 | --- | --- |
 | **`read`** | Threads and the files in their folders, the index, what was used, what an agent has open |
 | **`operate`** | Starting and answering threads, using what an agent has open, a new project, and turning on a connector's skill. Nothing that loses work for good |
-| **`profiles`** | Adding, signing in to, renaming, grouping and removing profiles |
+| **`profiles`** | Adding, signing in to, renaming, grouping and removing profiles, and signing in to a connector or extension that's there |
 | **`admin`** | Everything else: devices, keys, settings, files |
 | **`work`** | Running threads, over `/link/`, and calling their connectors, over `/mcp` |
 | **`app`** | Choosing the gateway, and letting an extension's program run. Only for somebody who sees the desktop app |
 | **`member`** | Leaving, updating itself, and the index. A worker sees only its own threads there |
 
-- **A phone only manages profiles,** not devices, files or settings, since it's easier to lose. It can't say whether a
-  device is yours either.
+- **A phone only manages profiles and signs in to what's there,** not devices, files or settings, since it's easier to
+  lose. It can't say whether a device is yours either.
 - **A request doesn't compile without a scope.**
 - **What also depends on how things stand** is `beyond_doubt`, `not_itself` or `not_the_gateway`, beside the table.
 - **`meh` is a client,** so on a worker it needs an app's or a script's key. `cli/reach.rs` picks it.

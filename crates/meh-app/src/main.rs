@@ -265,6 +265,12 @@ fn start(
             }
             hub.update(cx, |hub, cx| hub.approve(device, cx));
         }
+        if let Some(notifications::Tag::SignIn(to)) = tag {
+            hub::hub(cx).update(cx, |hub, cx| {
+                hub.signs_in_to = Some(to);
+                cx.notify();
+            });
+        }
         shell::come_back(tag.and_then(notifications::Tag::opens), cx);
     });
     follow_openings(openings, cx);

@@ -40,6 +40,7 @@ use meh_link::{
             StartSignIn, TryConnector,
         },
         settings::{Change, Named},
+        sign_ins::SignInTo,
     },
     client::ClientError,
     shared::{Connector as Known, For, McpServer, Whose},
@@ -478,6 +479,10 @@ impl Shell {
             (None, Some(offer)) => offer.name.clone(),
             (None, None) => "that connector".to_owned(),
         };
+        let was_wanted = self.wanted_sign_ins(cx).iter().any(|row| {
+            let to = SignInTo::Connector { connector: id };
+            row.to == to
+        });
         let work = cx.spawn_in(window, async move |shell, cx| {
             let work = async {
                 let (door, page) = open_the_browser(&link, id).await?;
@@ -493,8 +498,12 @@ impl Shell {
             let done = work.await;
             let _ = shell.update(cx, |shell, cx| {
                 shell.fields.connectors.signing_in.remove(&id);
-                if let Err(error) = done {
-                    shell.failed(format!("Couldn't sign in to {name}"), &error, cx);
+                match done {
+                    Ok(()) if was_wanted => shell.has_signed_in_to(name, cx),
+                    Ok(()) => {}
+                    Err(error) => {
+                        shell.failed(format!("Couldn't sign in to {name}"), &error, cx);
+                    }
                 }
                 cx.notify();
             });

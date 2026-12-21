@@ -24,6 +24,7 @@ use crate::{
     places::Places,
     settings::Fields,
     setup::{Settling, Setup, add_device::Added, first_run::own_name},
+    sidebar::SignedIn,
     speech::{Talk, TalkKey},
     tips::Tips,
     titlebar,
@@ -182,6 +183,7 @@ pub struct Shell {
     back: Vec<At>,
     forward: Vec<At>,
     pub composer: Composer,
+    pub signed_in: SignedIn,
     pub peek: Option<Entity<Peek>>,
     pub tips: Entity<Tips>,
     pub over: Option<Over>,
@@ -421,6 +423,7 @@ impl Shell {
             back: vec![],
             forward: vec![],
             composer,
+            signed_in: SignedIn::default(),
             peek: None,
             tips: cx.new(|_| Tips::new()),
             over: None,
@@ -646,6 +649,8 @@ impl Shell {
         self.settle(window, cx);
         self.show_leaving(window, cx);
         self.close_underway_if_done(window, cx);
+        self.close_sign_ins_if_done(window, cx);
+        self.sign_in_if_told(window, cx);
         self.complete_start(window, cx);
         self.follow_models(cx);
         self.tell_pages_whats_around(cx);
@@ -935,6 +940,7 @@ impl Shell {
                 Over::Skill(_)
                 | Over::Leaving { .. }
                 | Over::Notifications(_)
+                | Over::SignIns { .. }
                 | Over::Underway { .. },
             ) => None,
         };

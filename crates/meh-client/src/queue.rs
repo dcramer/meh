@@ -286,6 +286,7 @@ pub fn send(change: Change, link: &Link) -> Asked<()> {
         Change::SeeNotifications(asked) => link.set(asked),
         Change::ReadNotifications(asked) => link.set(asked),
         Change::ClearNotifications(asked) => link.set(asked),
+        Change::PutOffSignIn(asked) => link.set(asked),
     }
 }
 

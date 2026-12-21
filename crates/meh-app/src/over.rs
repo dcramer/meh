@@ -330,6 +330,7 @@ pub enum Over {
     Skill(SkillDialog),
     Leaving { opened: usize },
     Notifications(notifications::Popover),
+    SignIns { opened: usize },
     Underway { opened: usize },
 }
 
@@ -446,6 +447,7 @@ impl Shell {
                 Over::Skill(_)
                 | Over::Leaving { .. }
                 | Over::Notifications(_)
+                | Over::SignIns { .. }
                 | Over::Underway { .. },
             )
             | None => {}
@@ -955,7 +957,12 @@ impl Shell {
             {
                 self.turn_open_skill_on(window, cx);
             }
-            Some(Over::Skill(_) | Over::Leaving { .. } | Over::Underway { .. }) => cx.propagate(),
+            Some(
+                Over::Skill(_)
+                | Over::Leaving { .. }
+                | Over::SignIns { .. }
+                | Over::Underway { .. },
+            ) => cx.propagate(),
             Some(Over::Notifications(_)) => self.take_notification(window, cx),
             None => {}
         }
@@ -1044,6 +1051,7 @@ impl Shell {
             Over::Skill(dialog) => self.render_skill_dialog(dialog, window, cx),
             Over::Leaving { opened } => self.render_leaving(*opened, cx)?,
             Over::Notifications(popover) => self.render_unread(popover, window, cx),
+            Over::SignIns { opened } => self.render_sign_ins_card(*opened, window, cx),
             Over::Underway { opened } => self.render_underway_card(*opened, window, cx),
         };
         Some(deferred(element).with_priority(10).into_any_element())

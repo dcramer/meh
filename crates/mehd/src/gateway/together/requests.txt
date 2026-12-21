@@ -15,8 +15,8 @@ GET    /v2/connectors/{connector}/calls admin    GetConnectorCalls
 DELETE /v2/connectors/{connector}/secrets/{name} admin    RemoveConnectorKey
 PUT    /v2/connectors/{connector}/secrets/{name} admin    SetConnectorKey
 PUT    /v2/connectors/{connector}/server admin    ChangeConnector
-POST   /v2/connectors/{connector}/sign-in admin    StartSignIn
-POST   /v2/connectors/{connector}/sign-in/finish admin    FinishSignIn
+POST   /v2/connectors/{connector}/sign-in profiles StartSignIn
+POST   /v2/connectors/{connector}/sign-in/finish profiles FinishSignIn
 POST   /v2/connectors/{connector}/sign-out admin    SignOut
 GET    /v2/connectors/{connector}/skill operate  GetConnectorSkill
 PUT    /v2/connectors/{connector}/skill operate  TurnConnectorSkill
@@ -96,6 +96,7 @@ GET    /v2/pulls/{owner}/{repository}/{number} admin    GetPullRequest
 GET    /v2/search                       read     SearchThreads
 GET    /v2/search/titles                read     SearchTitles
 POST   /v2/settings                     admin    ChangeSettings
+POST   /v2/sign-ins/put-off             operate  PutOffSignIn
 POST   /v2/skills/check                 admin    CheckSkills
 GET    /v2/skills/skill                 operate  GetSkill
 GET    /v2/skills/skill/file            operate  GetSkillFile

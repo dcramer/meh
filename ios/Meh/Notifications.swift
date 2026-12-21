@@ -7,6 +7,7 @@ import UserNotifications
 final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDelegate {
     static let shared = Notifications()
     var wanted: Place?
+    var wantedSignIn: String?
     @ObservationIgnored private weak var gateway: Gateway?
     @ObservationIgnored private var asked = false
     @ObservationIgnored private var kinds: [String: [String]] = [:]
@@ -34,10 +35,12 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
 
     private func watch(_ gateway: Gateway) {
         gateway.alerted = { [weak self] alert in self?.post(alert) }
+        gateway.signInAlerted = { [weak self] to, title in self?.post(signIn: to, title: title) }
         withObservationTracking {
             _ = gateway.waiting
             _ = gateway.standing
             _ = gateway.unread
+            _ = gateway.signIns
             _ = gateway.lock.isOffered
             _ = gateway.lock.mayBeOn
         } onChange: { [weak self] in
@@ -85,13 +88,25 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
     private func takeAwayRead() {
         guard let gateway, gateway.hasView else { return }
         let unread = Set(gateway.unread.map(\.thread))
+        let signIns = Set(gateway.signIns?.rows.map(\.to) ?? [])
         UNUserNotificationCenter.current().getDeliveredNotifications { @Sendable delivered in
             let read = delivered.map(\.request).filter { request in
+                if let to = request.content.userInfo["sign_in"] as? String { return !signIns.contains(to) }
                 guard let threads = request.content.userInfo["threads"] as? [String] else { return false }
                 return unread.isDisjoint(with: threads)
             }
             UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: read.map(\.identifier))
         }
+    }
+
+    private func post(signIn to: String, title: String) {
+        guard UIApplication.shared.applicationState != .active else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.userInfo = ["sign_in": to]
+        content.sound = .default
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "sign-in \(to)", content: content, trigger: nil))
     }
 
     private func post(_ alert: Alert) {
@@ -121,6 +136,10 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
         let info = response.notification.request.content.userInfo
+        if let to = info["sign_in"] as? String {
+            wantedSignIn = to
+            return
+        }
         guard let threads = info["threads"] as? [String], let thread = threads.first else { return }
         let choices = info["choices"] as? [String] ?? []
         let question = info["question"] as? String

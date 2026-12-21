@@ -15,6 +15,7 @@ struct BesideButtons<Main: View, Panel: View>: View {
     @ViewBuilder let main: Main
     @ViewBuilder let panel: Panel
     @State private var barRoom: CGRect?
+    @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
     var body: some View {
@@ -72,6 +73,7 @@ struct BesideButtons<Main: View, Panel: View>: View {
         case .list: listHidden.toggle()
         case .look: isLooking.toggle()
         case .changes: turnPanel("changes")
+        case .signIn: gateway.showSignIns()
         case .go(let place): go(place)
         }
     }

@@ -16,9 +16,10 @@ enum Screen: String, CaseIterable, Sendable {
     case devices
     case device
     case notifications
+    case signIns = "sign-ins"
 
     var sidebarOut: Bool {
-        [.sidebar, .jump].contains(self)
+        [.sidebar, .jump, .signIns].contains(self)
     }
 }
 

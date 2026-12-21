@@ -513,8 +513,8 @@ async fn a_client_can_check_now_and_sees_when_skills_were_checked_and_updated() 
     until(&mut news, &mut index, is_done).await;
 
     let phone = access::phone(&remote.net, app).await;
-    for by in [&phone, &remote.client] {
-        assert!(refusal(check(by, None).await).contains("only"));
+    for (by, why) in [(&phone, "a phone can't"), (&remote.client, "only a client")] {
+        assert!(refusal(check(by, None).await).contains(why));
     }
 
     let updated = known(&index).unwrap().clone();

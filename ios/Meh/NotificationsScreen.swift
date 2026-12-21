@@ -99,10 +99,12 @@ struct NotificationsScreen: View {
 
     @ViewBuilder
     private var unread: some View {
+        let signIns = gateway.signIns?.rows ?? []
+        ForEach(signIns) { SignInRow(row: $0) }
         ForEach(gateway.unread) { line in
             NotificationRow(line: line) { go(line.thread) }
         }
-        if gateway.unread.isEmpty { Words(text: gateway.nothingNew) }
+        if gateway.unread.isEmpty, signIns.isEmpty { Words(text: gateway.nothingNew) }
         Button {
             showsAll = true
         } label: {
@@ -144,7 +146,7 @@ struct NotificationsScreen: View {
     }
 }
 
-private struct InList: ViewModifier {
+struct InList: ViewModifier {
     @Environment(\.column) private var column
 
     func body(content: Content) -> some View {

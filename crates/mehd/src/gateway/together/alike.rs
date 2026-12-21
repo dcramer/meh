@@ -13,7 +13,7 @@ use meh_proto::{
         PrStatus, PullRequest, Wait,
     },
     id::{DeviceId, ProfileId, ProjectId, QuestionId, ThreadId, WaitId},
-    thread::{Summary, WaitsForYou},
+    thread::{Needs, Summary, WaitsForYou},
 };
 use meh_testing::Pretend as _;
 
@@ -142,7 +142,9 @@ fn all_say(device: Device, changes: &[Change]) -> Says {
     if let Some(bell) = &bell {
         assert_eq!(bell.state, row.state, "{}: {}", bell.what, row.says);
     }
-    assert_eq!(row.state.is_for_you(), bell.is_some(), "{}", row.says);
+    let is_an_account = index.threads[&child].status.needs == Some(Needs::SignIn);
+    let rings = row.state.is_for_you() && !is_an_account;
+    assert_eq!(rings, bell.is_some(), "{}", row.says);
     Says {
         sidebar: row.says,
         detail: row.detail,
@@ -237,11 +239,7 @@ fn the_sidebar_the_bell_the_page_and_the_agents_say_the_same_of_a_thread() {
                 "waiting for the person",
             ],
         ),
-        (
-            Here,
-            &[SIGNED_OUT, ASKS],
-            ["needs you", "", "Needs a sign-in", signs_in],
-        ),
+        (Here, &[SIGNED_OUT, ASKS], ["needs you", "", "", signs_in]),
         (
             Here,
             &[OUT_OF_TURNS],

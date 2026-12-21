@@ -1,4 +1,4 @@
-use crate::profiles;
+use crate::{profiles, sign_ins};
 use meh_client::{
     board::Board,
     devices,
@@ -15,6 +15,7 @@ use meh_link::{
     api::{Index, agents::Presence},
     load::Short,
     pairing::DeviceKind,
+    shared::Whose,
 };
 use meh_proto::{id::DeviceId, profile::Harness, thread::State};
 use serde_json::{Value, json};
@@ -94,6 +95,7 @@ pub fn build(
     own: DeviceId,
     showing: &sidebar::Showing,
     history: Option<&History>,
+    in_browser: Option<Whose>,
     synced: bool,
 ) -> Value {
     let (index, now) = (&*board.index, now_ms());
@@ -223,6 +225,7 @@ pub fn build(
         "projects": projects,
         "devices": devices,
         "profiles": profiles,
+        "sign_ins": sign_ins::view(index, in_browser),
         "groups": groups,
         "agent_choices": agent_choices,
         "news": notifications::news(index).map(state),
@@ -299,7 +302,14 @@ mod tests {
             open: Some(child),
             ..sidebar::Showing::default()
         };
-        let view = build(&board(&index), DeviceId::made_at(9), &showing, None, true);
+        let view = build(
+            &board(&index),
+            DeviceId::made_at(9),
+            &showing,
+            None,
+            None,
+            true,
+        );
         let rows = &view["sections"][0]["rows"];
         assert_eq!(rows[0]["branches_go_on"], json!([]));
         assert_eq!(rows[0]["working"], false);
@@ -319,7 +329,14 @@ mod tests {
         index.workers.insert(worker, WorkerInfo::default());
         let its = |index: &Index| {
             let showing = sidebar::Showing::default();
-            let view = build(&board(index), DeviceId::made_at(9), &showing, None, true);
+            let view = build(
+                &board(index),
+                DeviceId::made_at(9),
+                &showing,
+                None,
+                None,
+                true,
+            );
             let thread = &view["threads"][id.to_string()];
             ["is_there", "worker_state"].map(|what| thread[what].clone())
         };
@@ -341,7 +358,14 @@ mod tests {
             });
             index.threads.insert(id, listed);
             let showing = sidebar::Showing::default();
-            let view = build(&board(&index), DeviceId::made_at(9), &showing, None, true);
+            let view = build(
+                &board(&index),
+                DeviceId::made_at(9),
+                &showing,
+                None,
+                None,
+                true,
+            );
             view["threads"][id.to_string()]["goes_out_at_ms"].clone()
         };
         assert_eq!(goes_out(|_| {}), json!(9));

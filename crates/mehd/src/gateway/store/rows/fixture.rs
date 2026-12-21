@@ -97,9 +97,14 @@ pub fn fill(path: &Path, those: &[Those]) {
         kept(&db, its);
     }
     let own = Version::own().to_string();
+    let wanted = those.iter().map(|its| {
+        let to = json!({"to": "profile", "profile": its.profile, "on": its.device});
+        json!([to, {"since_ms": 1, "rang": true, "put_off_ms": null}])
+    });
     for (kind, id, held) in [
         (KeptKind::Notifications, "seen", json!(1)),
         (KeptKind::Notifications, "cleared", json!(1)),
+        (KeptKind::WantedSignIns, "all", wanted.collect()),
         (KeptKind::ReceiptKey, "own", json!("a-key")),
         (KeptKind::Ran, &own, json!(now_ms())),
     ] {

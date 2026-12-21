@@ -136,14 +136,20 @@ fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Uni
             }
         }
         if (!looking) {
+            val signIns = gateway.state.obj("sign_ins")
+            val line = signIns?.str("line").orEmpty()
+            if (line.isNotEmpty()) {
+                val icon = signIns?.rows("rows")?.singleOrNull()?.str("icon") ?: "log-in"
+                Spacer(Modifier.height(8.dp))
+                SidebarAction(icon, line, false, true) { gateway.showSignIns() }
+            }
             Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp),
+                Modifier.fillMaxWidth().padding(top = if (line.isEmpty()) 8.dp else 0.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Box(Modifier.weight(1f)) {
-                    SidebarAction("settings", "Settings", trail.place is Place.Settings,
-                        gateway.state.rows("profiles").any { !it.isNull("needs") }) { go(Place.Settings()) }
+                    SidebarAction("settings", "Settings", trail.place is Place.Settings) { go(Place.Settings()) }
                 }
                 if (gateway.hasReachabilityIssue) {
                     ReachabilityButton(gateway.outboxWaiting, showsReachability) { showsReachability = true }

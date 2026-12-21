@@ -15,6 +15,7 @@ use crate::{
             projects::{self, Reported},
             threads, updates,
             usage::Book,
+            wanted_sign_ins,
         },
         shared::devices,
     },
@@ -163,6 +164,7 @@ fn is_followed(view: &mut View, worker: DeviceId) {
     lending::lend(view);
     connectors::ask_for_new_tools(view);
     github::plan(view);
+    wanted_sign_ins::follow(view, now_ms());
 }
 
 pub fn has_measured(core: &mut Core, worker: DeviceId, its: &ask::Measured) -> Result<()> {

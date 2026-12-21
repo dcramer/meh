@@ -65,6 +65,7 @@ pub fn follow(view: &mut View) {
         threads: _,
         updates: _,
         usage: _,
+        wanted_sign_ins: _,
     } = view.parts();
     agents::follow(view);
     sign_ins(view);

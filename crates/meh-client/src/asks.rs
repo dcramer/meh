@@ -1,6 +1,6 @@
 use crate::words;
 use meh_link::{
-    api::{Index, members},
+    api::{Index, members, sign_ins::SignInTo},
     concern::{Concern, Suspended},
     pairing::DeviceKind,
 };
@@ -132,26 +132,29 @@ pub fn all(index: &Index, own: DeviceId) -> Vec<Ask> {
         all.retain(|it| it.device == own && !it.is_about_joining());
         return all;
     }
-    let sign_ins = index.workers.keys();
-    let sign_ins = sign_ins.filter_map(|id| Some((id, index.device(*id).wants_sign_in?)));
-    all.extend(sign_ins.map(|(device, profile)| Ask {
-        device: *device,
-        about: About::SignIn(profile),
-        since_ms: None,
-        answers: vec![Answer::RunNoThreads, Answer::SignIn(profile)],
-    }));
     all
+}
+
+pub fn run_nothing(index: &Index) -> Vec<Ask> {
+    let idle = index.wanted_sign_ins.iter().filter(|its| its.runs_nothing);
+    let asks = idle.filter_map(|its| {
+        let SignInTo::Profile { profile, on } = its.to else {
+            return None;
+        };
+        Some(Ask {
+            device: on?,
+            about: About::SignIn(profile),
+            since_ms: None,
+            answers: vec![Answer::RunNoThreads, Answer::SignIn(profile)],
+        })
+    });
+    asks.collect()
 }
 
 pub fn grouped(asks: Vec<Ask>) -> Vec<Vec<Ask>> {
     let mut all = BTreeMap::<_, Vec<_>>::new();
     for ask in asks {
-        let concern = match ask.about {
-            About::Concern(concern) => Some(concern),
-            About::SignIn(_) => None,
-        };
-        let comes_last = concern.is_none();
-        all.entry((comes_last, concern)).or_default().push(ask);
+        all.entry(ask.about).or_default().push(ask);
     }
     all.into_values().collect()
 }
@@ -226,7 +229,7 @@ pub fn why_suspended(suspended: &Suspended) -> &'static str {
 mod tests {
     use super::*;
     use meh_link::{
-        api::{AgentsThere, WorkerInfo},
+        api::{WorkerInfo, sign_ins::WantedSignIn},
         keys::DeviceKey,
         shared::{Device, Profile},
     };
@@ -268,12 +271,12 @@ mod tests {
     fn a_device_that_could_run_nothing_asks_you_to_sign_in_or_to_leave_it() {
         let mut index = Index::default();
         let [own, worker] = [1, 2].map(DeviceId::made_at);
-        let mut device = Device::new(
+        let device = Device::new(
             "gpu-01".into(),
             DeviceKind::Computer,
             DeviceKey::generate().public(),
         );
-        index.state.devices.insert(worker, device.clone());
+        index.state.devices.insert(worker, device);
         let claude = ProfileId::made_at(3);
         let account = Account::Subscription {
             email: Some("dana@acme.dev".into()),
@@ -286,16 +289,21 @@ mod tests {
             group: None,
         };
         index.state.profiles.insert(claude, profile);
-        let info = WorkerInfo {
-            online: true,
-            agents: AgentsThere {
-                own_sign_ins: Some(BTreeMap::new()),
-                ..AgentsThere::default()
+        index.workers.insert(worker, WorkerInfo::default());
+        let wanted = |runs_nothing| WantedSignIn {
+            to: SignInTo::Profile {
+                profile: claude,
+                on: Some(worker),
             },
-            ..WorkerInfo::default()
+            since_ms: 5,
+            is_put_off: true,
+            runs_nothing,
         };
-        index.workers.insert(worker, info);
-        let asks = all(&index, own);
+        index.wanted_sign_ins = vec![wanted(false)];
+        assert_eq!(run_nothing(&index), [], "it still runs others");
+        index.wanted_sign_ins = vec![wanted(true)];
+        assert_eq!(all(&index, own), [], "the sign-in has a line of its own");
+        let asks = run_nothing(&index);
         let [ask] = &asks[..] else {
             panic!("{asks:?}");
         };
@@ -303,14 +311,6 @@ mod tests {
         assert_eq!(detail(&index, ask, 1), "Sign in to Claude as dana@acme.dev");
         let both = [Answer::RunNoThreads, Answer::SignIn(claude)];
         assert_eq!(ask.answers, both);
-
-        index.questions.push(question(worker, Concern::Joined, 5));
-        let groups = grouped(all(&index, own));
-        let names: Vec<_> = groups.iter().map(|its| its[0].about.name()).collect();
-        assert_eq!(names, ["joined", "sign_in"]);
-        device.no_threads = true;
-        index.state.devices.insert(worker, device);
-        assert_eq!(all(&index, own).len(), 1, "it's settled");
     }
 
     #[test]
