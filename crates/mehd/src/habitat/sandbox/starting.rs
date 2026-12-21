@@ -130,6 +130,7 @@ impl InRoom {
     fn environment(&self, opened: &Opened) -> Environment {
         let own = |path: &Path| path.display().to_string();
         let path = search_path::latest().map_or_else(|| PLAIN_PATH.to_owned(), |(_, path)| path);
+        let path = self.path(path);
         let mut all = opened.door.environment(opened.port);
         let its = [
             ("PATH", path),
@@ -162,6 +163,7 @@ impl InRoom {
             work: self.work.clone(),
             reads,
             writes,
+            port: opened.door.lodger().port,
             environment: self.environment(opened),
         })
     }
@@ -227,6 +229,7 @@ impl InRoom {
 
     fn fit_in(&self, mut spec: StartSession) -> Result<StartSession, String> {
         let opened = self.door()?;
+        spec.path = spec.path.map(|path| self.path(path));
         spec.skills = self.gives_skills(&spec.skills).map_err(said)?;
         let models = self.gives_models(&spec).map_err(said)?;
         spec.told = opened.door.tells(models.as_deref());
@@ -269,6 +272,14 @@ impl ItsRoom for InRoom {
 
     fn closes(&self) {
         self.opened.lock().unwrap().take();
+    }
+
+    fn path(&self, given: String) -> String {
+        self.grounds.wall.path(&self.room, given)
+    }
+
+    fn ends(&self) -> Reply<'_, ()> {
+        self.grounds.wall.ends(&self.room)
     }
 
     fn fits(self: Arc<Self>, spec: StartSession) -> Reply<'static, StartSession> {

@@ -28,12 +28,15 @@ use tokio::{
 
 const MOST_UNREAD: usize = 1024;
 const NO_COMMANDS: &str = "commands of extensions don't work in a sandbox yet";
+const PATH: &str = "PATH";
 const NOT_ITS_OWN: &str = "that's another thread";
 
 pub trait ItsRoom: Starts {
     fn sockets(&self) -> PathBuf;
     fn opens(&self) -> Result<(), String>;
     fn closes(&self);
+    fn path(&self, given: String) -> String;
+    fn ends(&self) -> Reply<'_, ()>;
     fn fits(self: Arc<Self>, spec: StartSession) -> Reply<'static, StartSession>;
 }
 
@@ -218,6 +221,20 @@ impl Everywhere {
         }
     }
 
+    fn finds_programs(
+        &self,
+        thread: Option<ThreadId>,
+        path: Option<&mut String>,
+    ) -> Result<(), String> {
+        let room = thread
+            .map(|thread| self.rooms.room_of(thread))
+            .transpose()?;
+        if let (Some(room), Some(path)) = (room.flatten(), path) {
+            *path = room.path(std::mem::take(path));
+        }
+        Ok(())
+    }
+
     fn in_rooms(&self) -> Vec<(ThreadId, Arc<Runners>)> {
         let all = self.in_rooms.lock().unwrap();
         all.iter()
@@ -241,9 +258,9 @@ impl Everywhere {
     pub async fn attach_all(&self, threads_restored: bool) -> Result<Attached, String> {
         let mut attached = self.on_host.attach_all(threads_restored).await?;
         for thread in self.rooms.made() {
-            if !matches!(self.rooms.room_of(thread), Ok(Some(_))) {
+            let Ok(Some(room)) = self.rooms.room_of(thread) else {
                 continue;
-            }
+            };
             let runners = self.runners_of(thread)?;
             let mut its = match runners.attach_all(threads_restored).await {
                 Ok(its) => its,
@@ -252,6 +269,11 @@ impl Everywhere {
                     continue;
                 }
             };
+            if !runners.is_running()
+                && let Err(error) = room.ends().await
+            {
+                tracing::warn!(%thread, "exception.message" = %error, "couldn't end what a sandbox left");
+            }
             its.keep_only(thread);
             attached.sessions.remove(&thread);
             attached.scripts.remove(&thread);
@@ -308,7 +330,11 @@ impl Runtime for Arc<Everywhere> {
     }
 
     fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
-        Box::pin(async move { self.of(spec.thread)?.start_script(spec).await })
+        Box::pin(async move {
+            let mut spec = spec;
+            self.finds_programs(Some(spec.thread), spec.path.as_mut())?;
+            self.of(spec.thread)?.start_script(spec).await
+        })
     }
 
     fn stop_processes<'a>(
@@ -376,6 +402,7 @@ impl Runtime for Arc<Everywhere> {
                 runners.end_all().await?;
             }
             if let Some(room) = self.rooms.room_of(thread)? {
+                room.ends().await?;
                 room.closes();
             }
             Ok(())
@@ -434,6 +461,9 @@ impl Runtime for Arc<Everywhere> {
 
     fn start_local_server(&self, spec: LocalServerSpec) -> Reply<'_, StartedLocalServer, Refusal> {
         Box::pin(async move {
+            let mut spec = spec;
+            self.finds_programs(Some(spec.thread), spec.environment.get_mut(PATH))
+                .map_err(Refusal::from)?;
             let its = self.of(spec.thread).map_err(Refusal::from)?;
             its.start_local_server(spec).await
         })
@@ -509,7 +539,11 @@ impl Runtime for Arc<Everywhere> {
     }
 
     fn start_terminal(&self, spec: TerminalSpec) -> Reply<'_, ()> {
-        Box::pin(async move { self.named(&spec.id)?.start_terminal(spec).await })
+        Box::pin(async move {
+            let mut spec = spec;
+            self.finds_programs(named_in(&spec.id), spec.environment.get_mut(PATH))?;
+            self.named(&spec.id)?.start_terminal(spec).await
+        })
     }
 
     fn is_terminal_open(&self, id: &str) -> bool {

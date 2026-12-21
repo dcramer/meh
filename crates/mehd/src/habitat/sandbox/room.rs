@@ -42,7 +42,7 @@ impl Room {
     }
 
     pub fn runner(&self) -> PathBuf {
-        self.inside().join("meh")
+        self.inside()
     }
 
     pub fn cache(&self) -> PathBuf {
@@ -59,6 +59,14 @@ impl Room {
 
     pub fn complaints(&self) -> PathBuf {
         self.outside().join("complaints")
+    }
+
+    pub fn wall(&self) -> PathBuf {
+        self.outside().join("wall")
+    }
+
+    pub fn on_a_mac(&self) -> PathBuf {
+        self.given().join("on-a-mac")
     }
 
     pub fn doors(&self) -> PathBuf {
@@ -124,7 +132,6 @@ impl Room {
             self.outside(),
             self.home(),
             self.agent(),
-            self.runner(),
             self.cache(),
             self.temporary(),
             self.sockets(),

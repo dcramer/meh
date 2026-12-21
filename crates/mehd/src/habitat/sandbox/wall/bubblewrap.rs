@@ -223,7 +223,15 @@ impl Wall for Bubblewrap {
         })
     }
 
+    fn path(&self, _: &Room, given: String) -> String {
+        given
+    }
+
     fn raise<'a>(&'a self, behind: &'a Behind, runs: Runs) -> Reply<'a, Raised> {
         Box::pin(self.raises(behind, runs))
+    }
+
+    fn ends<'a>(&'a self, _: &'a Room) -> Reply<'a, ()> {
+        Box::pin(async { Ok(()) })
     }
 }

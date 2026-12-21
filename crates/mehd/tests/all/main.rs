@@ -14,7 +14,6 @@ mod real_github;
 mod runner_orphans;
 mod runner_updates;
 mod running;
-#[cfg(target_os = "linux")]
 mod sandbox;
 mod search_path;
 #[cfg(target_os = "linux")]

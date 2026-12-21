@@ -1,4 +1,6 @@
 mod life;
+#[cfg(target_os = "macos")]
+mod mac;
 mod serving;
 
 use crate::runner_updates::runs;
@@ -20,7 +22,7 @@ use mehd::{
         Grounds, InRoom, Landlord,
         door::{Keeper, Lodger, Refused},
         room::Room,
-        wall::{Bubblewrap, Wall, of_this_system},
+        wall::of_this_system,
     },
     harness::model_service::gets_to_its_models,
     home::Home,
@@ -175,21 +177,67 @@ impl Sandboxed {
     }
 
     async fn leaves_one_running(&self) -> Vec<u32> {
-        self.runs("setsid sh -c 'echo > left; exec sleep 986' > /dev/null 2>&1 &")
-            .await
-            .unwrap();
+        self.leaves_running(ALONE).await
+    }
+
+    async fn leaves_running(&self, with: &str) -> Vec<u32> {
+        let leaves = format!("{with} sh -c 'echo > left; exec sleep 986' > /dev/null 2>&1 &");
+        self.runs(&leaves).await.unwrap();
         let left = self.work.join("left");
         meh_testing::until(|| async { left.exists() }, |there| *there).await;
-        let all = fs::read_dir("/proc").unwrap().flatten();
-        let pids = all.filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok());
-        let works_here = |pid: &u32| {
-            let cwd = fs::read_link(format!("/proc/{pid}/cwd"));
-            cwd.is_ok_and(|cwd| cwd == self.work)
-        };
-        let its = pids.filter(works_here).collect::<Vec<_>>();
+        let its = who_works_in(&self.work);
         assert!(!its.is_empty());
         its
     }
+}
+
+#[cfg(target_os = "linux")]
+const ALONE: &str = "setsid";
+#[cfg(target_os = "macos")]
+const ALONE: &str = "perl -e 'use POSIX; setsid; exec @ARGV'";
+
+#[cfg(target_os = "linux")]
+const HIDDEN: &str = "No such file";
+#[cfg(target_os = "macos")]
+const HIDDEN: &str = "Operation not permitted";
+
+#[cfg(target_os = "linux")]
+const OF_THE_SYSTEM: [&str; 3] = ["/run/user", "/var/run/docker.sock", "/run/dbus"];
+#[cfg(target_os = "macos")]
+const OF_THE_SYSTEM: [&str; 3] = [
+    "/var/run/mDNSResponder",
+    "/var/run/docker.sock",
+    "/Library/Keychains/System.keychain",
+];
+
+#[cfg(target_os = "linux")]
+fn who_works_in(folder: &Path) -> Vec<u32> {
+    let all = fs::read_dir("/proc").unwrap().flatten();
+    let pids = all.filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok());
+    let works_here = |pid: &u32| {
+        let cwd = fs::read_link(format!("/proc/{pid}/cwd"));
+        cwd.is_ok_and(|cwd| cwd == folder)
+    };
+    pids.filter(works_here).collect()
+}
+
+#[cfg(target_os = "macos")]
+fn who_works_in(folder: &Path) -> Vec<u32> {
+    let mut lsof = std::process::Command::new("/usr/sbin/lsof");
+    let said = lsof
+        .args(["-w", "-a", "-d", "cwd", "-Fpn"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&said.stdout).into_owned();
+    let (mut pid, mut found) = (0, vec![]);
+    for line in said.lines() {
+        match line.split_at(1) {
+            ("p", its) => pid = its.parse().unwrap(),
+            ("n", at) if Path::new(at) == folder => found.push(pid),
+            _ => {}
+        }
+    }
+    found
 }
 
 async fn all_end(pids: &[u32]) {
@@ -198,13 +246,13 @@ async fn all_end(pids: &[u32]) {
 }
 
 pub async fn may_make_one() {
-    let home = PathBuf::from("/");
-    let may = Bubblewrap { home }.check().await;
-    may.expect("these need bubblewrap, and Ubuntu needs leave to run it");
+    let person = PathBuf::from(std::env::var("HOME").unwrap());
+    let may = of_this_system(person).check().await;
+    may.expect("Linux needs bubblewrap for these, and Ubuntu leave to run it");
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs bubblewrap"]
+#[ignore = "needs a system that may make a sandbox"]
 async fn a_thread_works_behind_the_wall() {
     may_make_one().await;
     let its = Sandboxed::new();
@@ -217,7 +265,7 @@ async fn a_thread_works_behind_the_wall() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs bubblewrap"]
+#[ignore = "needs a system that may make a sandbox"]
 async fn whats_outside_cant_be_read_written_or_reached() {
     may_make_one().await;
     let its = Sandboxed::new();
@@ -234,9 +282,9 @@ async fn whats_outside_cant_be_read_written_or_reached() {
         ))
         .await;
     assert!(!reads.contains("a secret"), "{reads}");
-    assert_eq!(reads.matches("No such file").count(), 3, "{reads}");
-    for sockets in ["/run/user", "/var/run/docker.sock", "/run/dbus"] {
-        assert!(its.runs(&format!("test -e {sockets}")).await.is_err());
+    assert_eq!(reads.matches(HIDDEN).count(), 3, "{reads}");
+    for one in OF_THE_SYSTEM {
+        assert!(its.runs(&format!("test -e {one}")).await.is_err(), "{one}");
     }
     for place in ["/usr/planted", "/etc/planted", "/planted"] {
         assert!(its.runs(&format!("echo x > {place}")).await.is_err());
@@ -251,7 +299,7 @@ async fn whats_outside_cant_be_read_written_or_reached() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs bubblewrap"]
+#[ignore = "needs a system that may make a sandbox"]
 async fn it_sees_no_other_process_and_ends_with_all_it_started() {
     may_make_one().await;
     let its = Sandboxed::new();
@@ -259,9 +307,14 @@ async fn it_sees_no_other_process_and_ends_with_all_it_started() {
         .arg("987")
         .spawn()
         .unwrap();
-    let seen = its.says("cat /proc/[0-9]*/cmdline | tr '\\0' ' '").await;
-    assert!(!seen.contains("sleep 987"), "{seen}");
-    assert!(seen.contains("runner"), "{seen}");
+    let signals = format!("kill -0 {}", outside.id());
+    assert!(its.runs(&signals).await.is_err());
+    #[cfg(target_os = "linux")]
+    {
+        let seen = its.says("cat /proc/[0-9]*/cmdline | tr '\\0' ' '").await;
+        assert!(!seen.contains("sleep 987"), "{seen}");
+        assert!(seen.contains("runner"), "{seen}");
+    }
     outside.kill().unwrap();
     outside.wait().unwrap();
 
@@ -271,7 +324,25 @@ async fn it_sees_no_other_process_and_ends_with_all_it_started() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs bubblewrap"]
+#[ignore = "needs a system that may make a sandbox"]
+async fn what_a_thread_left_running_can_be_stopped_while_its_room_stays() {
+    may_make_one().await;
+    let its = Sandboxed::new();
+    its.runs("true").await.unwrap();
+    let before = who_works_in(&its.work);
+    let left = its.leaves_running("nohup").await;
+    let left: Vec<_> = left
+        .into_iter()
+        .filter(|pid| !before.contains(pid))
+        .collect();
+    let runtime = its.runners.runtime();
+    runtime.stop_processes(&[its.thread], None).await.unwrap();
+    all_end(&left).await;
+    assert_eq!(its.says("echo still here").await, "still here\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a system that may make a sandbox"]
 async fn a_thread_that_kills_its_runner_ends_its_room() {
     may_make_one().await;
     let its = Sandboxed::new();
@@ -281,7 +352,7 @@ async fn a_thread_that_kills_its_runner_ends_its_room() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs bubblewrap"]
+#[ignore = "needs a system that may make a sandbox"]
 async fn the_next_mehd_finds_the_room_and_what_runs_in_it() {
     may_make_one().await;
     let its = Sandboxed::new();
@@ -374,7 +445,7 @@ fn a_session(its: &Sandboxed) -> StartSession {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs bubblewrap"]
+#[ignore = "needs a system that may make a sandbox"]
 async fn an_agent_asks_its_models_with_a_placeholder_also_after_mehd_restarts() {
     may_make_one().await;
     let (at, heard) = a_company().await;
@@ -398,7 +469,7 @@ async fn an_agent_asks_its_models_with_a_placeholder_also_after_mehd_restarts() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs bubblewrap"]
+#[ignore = "needs a system that may make a sandbox"]
 async fn only_listed_sites_are_let_through_the_door() {
     may_make_one().await;
     let (at, _) = a_company().await;
@@ -412,7 +483,7 @@ async fn only_listed_sites_are_let_through_the_door() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs bubblewrap"]
+#[ignore = "needs a system that may make a sandbox"]
 async fn whats_attached_to_a_message_can_be_read_but_not_changed() {
     may_make_one().await;
     let its = Sandboxed::new();
@@ -430,7 +501,7 @@ async fn whats_attached_to_a_message_can_be_read_but_not_changed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs bubblewrap"]
+#[ignore = "needs a system that may make a sandbox"]
 async fn skills_are_given_as_copies_and_a_link_in_one_leads_nowhere_new() {
     may_make_one().await;
     let its = Sandboxed::new();

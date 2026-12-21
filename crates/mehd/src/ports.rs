@@ -44,7 +44,7 @@ fn open_at(address: SocketAddr) -> io::Result<TcpListener> {
     kept_to_itself(TcpListener::bind(address)?)
 }
 
-fn kept_to_itself(socket: TcpListener) -> io::Result<TcpListener> {
+pub(crate) fn kept_to_itself(socket: TcpListener) -> io::Result<TcpListener> {
     fcntl_setfd(&socket, KEPT_TO_ITSELF)?;
     Ok(socket)
 }

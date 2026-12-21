@@ -48,7 +48,7 @@ impl Landlord for Serves {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs bubblewrap"]
+#[ignore = "needs a system that may make a sandbox"]
 async fn its_dev_server_answers_outside_only_while_it_runs() {
     may_make_one().await;
     let folder = meh_testing::Folder::new();

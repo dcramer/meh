@@ -1,0 +1,140 @@
+use super::{Sandboxed, all_end, may_make_one, who_works_in};
+use meh_proto::id::ThreadId;
+use mehd::{internet::Internet, runner::everywhere::ItsRoom};
+use rustix::process::{Pid, Signal, kill_process};
+use std::{
+    fs,
+    net::{Ipv4Addr, TcpListener},
+    path::PathBuf,
+    process::Command,
+};
+
+const LISTENS: &str = "import socket
+one = socket.create_server(('127.0.0.1', 0))
+print(one.getsockname()[1], flush=True)";
+fn links_into(its: &Sandboxed) -> Vec<PathBuf> {
+    let folders = ["DARWIN_USER_TEMP_DIR", "DARWIN_USER_CACHE_DIR"].map(|name| {
+        let said = Command::new("getconf").arg(name).output().unwrap();
+        PathBuf::from(String::from_utf8(said.stdout).unwrap().trim())
+    });
+    let all = folders
+        .iter()
+        .flat_map(|folder| fs::read_dir(folder).unwrap());
+    let all = all.flatten().map(|entry| entry.path());
+    let room = its.room.inside().canonicalize().unwrap();
+    all.filter(|path| fs::read_link(path).is_ok_and(|to| to.starts_with(&room)))
+        .collect()
+}
+
+const BLOCKS: std::ops::Range<u16> = 30_000..49_152;
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a system that may make a sandbox"]
+async fn a_program_that_wants_any_port_gets_one_of_its_rooms_from_every_shell() {
+    may_make_one().await;
+    let its = Sandboxed::new();
+    fs::write(its.work.join("listens.py"), LISTENS).unwrap();
+    fs::write(its.work.join("all"), "it:\n\tpython3 listens.py\n").unwrap();
+    let ways = [
+        "python3 listens.py",
+        "bash -c 'python3 listens.py'",
+        "zsh -c 'python3 listens.py'",
+        "/usr/bin/env python3 listens.py",
+        "make -s -f all it",
+    ];
+    let mut ports = vec![];
+    for way in ways {
+        let said = its.says(way).await;
+        let port = said.trim().parse::<u16>();
+        ports.push(port.unwrap_or_else(|_| panic!("{way}: {said}")));
+    }
+    assert!(ports.iter().all(|port| BLOCKS.contains(port)), "{ports:?}");
+    ports.dedup();
+    assert_eq!(ports.len(), ways.len(), "it takes them in turn");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a system that may make a sandbox"]
+async fn two_rooms_reach_neither_each_other_nor_each_others_door() {
+    may_make_one().await;
+    let (one, other) = (Sandboxed::new(), Sandboxed::new());
+    let serves = "echo served > index.html
+        nohup python3 -u -m http.server 0 --bind 127.0.0.1 > log 2>&1 &
+        until grep -o 'port [0-9]*' log; do sleep 0.05; done";
+    let said = one.says(serves).await;
+    let port = said.trim().rsplit(' ').next().unwrap().to_owned();
+    let asks = format!("curl -s --noproxy '*' http://127.0.0.1:{port}/");
+    assert_eq!(one.says(&asks).await, "served\n");
+    assert!(other.runs(&asks).await.is_err());
+    let door = one.says("echo ${http_proxy##*:}").await;
+    let knocks = |port: &str| format!("bash -c 'exec 3<>/dev/tcp/127.0.0.1/{}'", port.trim());
+    assert!(one.runs(&knocks(&door)).await.is_ok());
+    assert!(other.runs(&knocks(&door)).await.is_err());
+    let theirs = who_works_in(&one.work);
+    for pid in &theirs {
+        assert!(other.runs(&format!("kill -0 {pid}")).await.is_err());
+    }
+    assert_eq!(links_into(&one).len(), 2);
+    one.runners.shutdown_all().await;
+    all_end(&theirs).await;
+    meh_testing::until(|| async { links_into(&one).len() }, |left| *left == 0).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a system that may make a sandbox"]
+async fn a_room_has_its_door_at_the_same_port_after_mehd_restarts() {
+    may_make_one().await;
+    let its = Sandboxed::new();
+    let door = its.says("echo ${http_proxy##*:}").await;
+    let port = door.trim().parse::<u16>().unwrap();
+    assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err());
+    its.its.closes();
+    let again = its.again(Internet::nowhere());
+    again.opens().unwrap();
+    assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err());
+    let kept = its.room.wall().join("kept.json").display().to_string();
+    assert!(its.runs(&format!("cat {kept}")).await.is_err());
+    assert!(its.runs(&format!("echo x > {kept}")).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a system that may make a sandbox"]
+async fn the_next_mehd_ends_what_a_room_left_even_if_nothing_guards_it() {
+    may_make_one().await;
+    let its = Sandboxed::new();
+    let left = its.leaves_one_running().await;
+    let guard = fs::read_dir(its.its.sockets()).unwrap().flatten();
+    let mut guard = guard.filter(|file| file.path().extension().is_some_and(|it| it == "pid"));
+    let guard = fs::read_to_string(guard.next().unwrap().path()).unwrap();
+    let guard = Pid::from_raw(guard.trim().parse().unwrap()).unwrap();
+    kill_process(guard, Signal::KILL).unwrap();
+    assert!(left.iter().any(|pid| super::runs(*pid)));
+
+    let next = its.again(Internet::nowhere());
+    assert_eq!(links_into(&its).len(), 2);
+    next.ends().await.unwrap();
+    all_end(&left).await;
+    assert!(links_into(&its).is_empty());
+    let kept = fs::read_dir(its.room.wall()).unwrap().flatten();
+    let kept: Vec<_> = kept.map(|entry| entry.file_name()).collect();
+    assert_eq!(kept, ["kept.json"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a system that may make a sandbox"]
+async fn the_macs_own_services_are_refused() {
+    may_make_one().await;
+    let its = Sandboxed::new();
+    let label = format!("tools.meh.test.{}", ThreadId::made_at(1)).to_lowercase();
+    for asks in [
+        "pbpaste".to_owned(),
+        "xcrun simctl list devices".to_owned(),
+        format!("launchctl submit -l {label} -- /usr/bin/true"),
+        "ps ax".to_owned(),
+    ] {
+        assert!(its.runs(&asks).await.is_err(), "{asks}");
+    }
+    let gives = "echo out > /dev/stdout; cat <(echo a substitution)";
+    let said = its.says(&format!("bash -c '{gives}' | cat")).await;
+    assert_eq!(said, "out\na substitution\n");
+}

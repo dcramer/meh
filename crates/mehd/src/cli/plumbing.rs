@@ -1,4 +1,6 @@
 use super::commanded;
+#[cfg(target_os = "macos")]
+use crate::habitat::sandbox::wall::seatbelt;
 use crate::{
     door, json_lines,
     problem::{Problem, Result},
@@ -37,10 +39,23 @@ impl Thread {
 pub enum Plumbing {
     Mcp(Option<String>),
     Hook,
-    Command { name: String, args: Vec<OsString> },
-    Token { socket: PathBuf, name: String },
+    Command {
+        name: String,
+        args: Vec<OsString>,
+    },
+    Token {
+        socket: PathBuf,
+        name: String,
+    },
+    #[cfg(target_os = "macos")]
+    Guard {
+        file: PathBuf,
+        command: Vec<OsString>,
+    },
     AskForPath,
-    SayPath { word: String },
+    SayPath {
+        word: String,
+    },
 }
 
 pub fn read(args: &[OsString]) -> Option<Plumbing> {
@@ -56,6 +71,11 @@ pub fn read(args: &[OsString]) -> Option<Plumbing> {
             socket: args[2].clone().into(),
             name: text(3)?,
         },
+        #[cfg(target_os = "macos")]
+        (seatbelt::GUARDS, 4..) => Plumbing::Guard {
+            file: args[2].clone().into(),
+            command: args[3..].to_vec(),
+        },
         ("path", 2) => Plumbing::AskForPath,
         ("path", 3) => Plumbing::SayPath { word: text(2)? },
         _ => return None,
@@ -68,6 +88,8 @@ pub fn run(command: Plumbing) -> Result<()> {
         Plumbing::Hook => hook(),
         Plumbing::Command { name, args } => commanded::run(name, args),
         Plumbing::Token { socket, name } => token(&socket, &name),
+        #[cfg(target_os = "macos")]
+        Plumbing::Guard { file, command } => Ok(seatbelt::guard::holds(&file, &command)?),
         Plumbing::AskForPath => Ok(shell::answer()?),
         Plumbing::SayPath { word } => Ok(shell::say(&word)?),
     }

@@ -73,6 +73,9 @@ pub trait OnDevice: Sync {
     }
 
     fn home_variable(&self) -> Option<&'static str>;
+    fn temporary_variable(&self) -> Option<&'static str> {
+        None
+    }
     fn settings_folder(&self) -> PathBuf;
     fn folder_of_mehs_own(&self, accounts: &Path) -> Option<PathBuf>;
     fn home_for_a_command(&self, folder: &Path) -> Option<(&'static str, PathBuf)> {

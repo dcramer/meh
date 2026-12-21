@@ -59,7 +59,7 @@ const NOBODY_ANSWERS: &str = "http://127.0.0.1:1";
 
 fn a_life() -> Life {
     let folder = meh_testing::Folder::new();
-    let (home, repo) = (Home(folder.join("meh")), folder.join("repo"));
+    let (home, repo) = (Home(folder.to_path_buf()), folder.join("repo"));
     fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "--quiet", "-b", "main"]);
     fs::write(repo.join("readme"), "hello\n").unwrap();
@@ -130,7 +130,7 @@ impl Life {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs bubblewrap"]
+#[ignore = "needs a system that may make a sandbox"]
 async fn a_sandboxed_thread_works_rests_and_comes_back() {
     may_make_one().await;
     let its = a_life();
@@ -208,9 +208,6 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
 
     habitat.discard().await.unwrap();
     assert!(!its.at().exists());
-    assert_eq!(
-        fs::read_dir(its._folder.join("meh/rooms")).unwrap().count(),
-        0
-    );
+    assert_eq!(fs::read_dir(its._folder.join("rooms")).unwrap().count(), 0);
     its.everywhere.shutdown_all().await;
 }

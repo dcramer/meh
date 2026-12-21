@@ -1,10 +1,14 @@
 #[cfg(target_os = "linux")]
 mod bubblewrap;
 mod opens;
+#[cfg(target_os = "macos")]
+pub mod seatbelt;
 
 #[cfg(target_os = "linux")]
 pub use bubblewrap::Bubblewrap;
 pub use opens::toolchains;
+#[cfg(target_os = "macos")]
+pub use seatbelt::Seatbelt;
 
 use super::{door::Listens, room::Room};
 use crate::{adapter::Reply, processes::Environment};
@@ -15,6 +19,7 @@ pub struct Behind {
     pub work: PathBuf,
     pub reads: Vec<PathBuf>,
     pub writes: Vec<PathBuf>,
+    pub port: Option<u16>,
     pub environment: Environment,
 }
 
@@ -38,41 +43,15 @@ pub struct Raised {
 pub fn of_this_system(person: PathBuf) -> Arc<dyn Wall> {
     #[cfg(target_os = "linux")]
     return Arc::new(Bubblewrap { home: person });
-    #[cfg(not(target_os = "linux"))]
-    {
-        drop(person);
-        Arc::new(NoWall)
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-const NONE_YET: &str = "meh can't make sandboxes on this system yet";
-
-#[cfg(not(target_os = "linux"))]
-struct NoWall;
-
-#[cfg(not(target_os = "linux"))]
-impl Wall for NoWall {
-    fn first_part(&self) -> &'static str {
-        "--on-stdin"
-    }
-
-    fn check(&self) -> Reply<'_, ()> {
-        Box::pin(async { Err(NONE_YET.to_owned()) })
-    }
-
-    fn opens(&self, _: &Room) -> io::Result<WayOut> {
-        Err(io::Error::other(NONE_YET))
-    }
-
-    fn raise<'a>(&'a self, _: &'a Behind, _: Runs) -> Reply<'a, Raised> {
-        Box::pin(async { Err(NONE_YET.to_owned()) })
-    }
+    #[cfg(target_os = "macos")]
+    return Arc::new(Seatbelt { home: person });
 }
 
 pub trait Wall: Send + Sync {
     fn first_part(&self) -> &'static str;
     fn check(&self) -> Reply<'_, ()>;
     fn opens(&self, room: &Room) -> io::Result<WayOut>;
+    fn path(&self, room: &Room, given: String) -> String;
     fn raise<'a>(&'a self, behind: &'a Behind, runs: Runs) -> Reply<'a, Raised>;
+    fn ends<'a>(&'a self, room: &'a Room) -> Reply<'a, ()>;
 }

@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-const OF_THE_PERSON: [&str; 9] = [
+const OF_THE_PERSON: [&str; 10] = [
     ".cargo/bin",
     ".rustup",
     ".nvm/versions",
@@ -10,6 +10,7 @@ const OF_THE_PERSON: [&str; 9] = [
     ".pyenv/versions",
     ".local/share/uv/python",
     ".cache/ms-playwright",
+    "Library/Caches/ms-playwright",
 ];
 
 pub fn toolchains(home: &Path) -> Vec<PathBuf> {

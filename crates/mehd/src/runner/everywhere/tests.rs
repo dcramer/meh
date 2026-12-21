@@ -32,6 +32,14 @@ impl ItsRoom for CantStart {
 
     fn closes(&self) {}
 
+    fn path(&self, given: String) -> String {
+        given
+    }
+
+    fn ends(&self) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn fits(self: Arc<Self>, spec: StartSession) -> Reply<'static, StartSession> {
         Box::pin(async { Ok(spec) })
     }

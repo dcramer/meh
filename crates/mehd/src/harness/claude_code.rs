@@ -124,6 +124,10 @@ impl super::OnDevice for OnDevice {
         Some(HOME)
     }
 
+    fn temporary_variable(&self) -> Option<&'static str> {
+        Some("CLAUDE_CODE_TMPDIR")
+    }
+
     fn settings_folder(&self) -> PathBuf {
         folder_from(HOME, ".claude")
     }
