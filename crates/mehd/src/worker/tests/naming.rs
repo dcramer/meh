@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     habitat::{Worktree, checked_out},
+    repository::fixture::words_in,
     store::Change,
 };
 
@@ -24,12 +25,12 @@ async fn a_threads_first_title_names_its_branch_while_the_agent_works() {
     let thread = bench.thread("I wonder if it races").await;
     bench.started().await;
     let before = bench.tree(thread);
-    assert_eq!(before.branch, "meh/i-wonder-if-it-races");
+    assert_eq!(words_in(&before.branch), "i-wonder-if-it-races");
 
     let mut updates = bench.worker.updates();
     bench.agent_calls_it("Fix the race").await;
     let after = bench.tree(thread);
-    assert_eq!(after.branch, "meh/fix-the-race");
+    assert_eq!(words_in(&after.branch), "fix-the-race");
     assert_eq!(
         (after.folder(), &after.base),
         (before.folder(), &before.base)
@@ -43,7 +44,7 @@ async fn a_threads_first_title_names_its_branch_while_the_agent_works() {
         .await
         .unwrap();
     bench.is_settled().await;
-    assert_eq!(bench.tree(thread).branch, "meh/fix-the-race");
+    assert_eq!(words_in(&bench.tree(thread).branch), "fix-the-race");
     bench.finish().await;
     assert_eq!(bench.fake.heard(), ["send I wonder if it races"]);
 }
@@ -55,7 +56,7 @@ async fn a_title_from_a_person_names_the_branch_if_its_the_first() {
     bench.started().await;
     bench.worker.rename(thread, "Mine".into()).await.unwrap();
     bench.agent_calls_it("Theirs").await;
-    assert_eq!(bench.tree(thread).branch, "meh/mine");
+    assert_eq!(words_in(&bench.tree(thread).branch), "mine");
 }
 
 #[tokio::test]
@@ -70,7 +71,7 @@ async fn a_branch_other_threads_were_told_of_keeps_its_name() {
     };
     bench.worker.record(parent, started).await.unwrap();
     bench.agent_calls_it("Better").await;
-    assert_eq!(bench.tree(parent).branch, "meh/parent");
+    assert_eq!(words_in(&bench.tree(parent).branch), "parent");
     bench.finish().await;
 
     let new = NewThread {
@@ -80,7 +81,7 @@ async fn a_branch_other_threads_were_told_of_keeps_its_name() {
     let child = bench.worker.create(new).await.unwrap();
     bench.started().await;
     bench.agent_calls_it("Better").await;
-    assert_eq!(bench.tree(child).branch, "meh/child");
+    assert_eq!(words_in(&bench.tree(child).branch), "child");
 }
 
 #[tokio::test]
@@ -104,5 +105,5 @@ async fn a_branch_named_just_before_meh_stopped_isnt_lost() {
         .unwrap();
     bench.restart();
     bench.is_settled().await;
-    assert_eq!(bench.tree(thread).branch, "meh/fix-the-race");
+    assert_eq!(words_in(&bench.tree(thread).branch), "fix-the-race");
 }

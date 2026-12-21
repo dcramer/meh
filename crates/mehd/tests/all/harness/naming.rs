@@ -7,8 +7,8 @@ use meh_proto::{event::TurnEnd, profile::Harness};
 use serde_json::{Value, json};
 
 const LOOK: &str = "Look at the branch";
-const OLD: &str = "meh/look-at-the-branch";
-const NEW: &str = "meh/fix-the-race";
+const OLD: &str = "-look-at-the-branch";
+const NEW: &str = "-fix-the-race";
 
 fn heard(bench: &Bench) -> Vec<Value> {
     let by_claude = bench.anthropic.heard().into_iter();
@@ -68,11 +68,11 @@ fn goes_on_as_if_nothing_happened(harness: Harness) {
         let mut updates = worker.updates();
         let thread = bench.thread(&worker, LOOK).await;
         let branch = || worker.local(thread).unwrap().worktree.branch;
-        assert_eq!(branch(), OLD);
+        assert!(branch().ends_with(OLD));
         let asked = async || bench.last_conversation_with(LOOK);
         meh_testing::until(asked, Option::is_some).await;
         worker.rename(thread, "Fix the race".into()).await.unwrap();
-        meh_testing::until(async || branch(), |branch| branch == NEW).await;
+        meh_testing::until(async || branch(), |branch| branch.ends_with(NEW)).await;
         std::fs::write(&gate, "").unwrap();
         assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
         bench.say(&worker, thread, "And now?").await;

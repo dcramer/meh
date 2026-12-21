@@ -55,6 +55,11 @@ impl Repo {
     }
 }
 
+pub fn words_in(branch: &str) -> &str {
+    let name = branch.strip_prefix("meh/").unwrap();
+    name.split_once('-').unwrap().1
+}
+
 const IDENTITY: &str = "[user]
 name = Test
 email = test@example.com

@@ -202,7 +202,7 @@ fn add_again(repo: &Path, tree: &Worktree) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::own_name, *};
     use crate::repository::{
         fixture::{Repo, commit},
         in_line,
@@ -342,7 +342,7 @@ mod tests {
         fs::rename(&moved.path, repo.dir.join("elsewhere")).unwrap();
         assert!(repo.puts_away(&moved, OnUnsaved::Keep));
 
-        fs::remove_dir_all(records.join("forgotten")).unwrap();
+        fs::remove_dir_all(records.join(own_name(&forgotten.branch))).unwrap();
         assert!(look(&repo.repo(), &forgotten).unwrap().unsaved.uncommitted);
         assert!(
             !repo.puts_away(&forgotten, OnUnsaved::Save),
@@ -412,11 +412,12 @@ mod tests {
         let tree = repo.thread("Left");
         fs::write(tree.path.join("staged"), "x").unwrap();
         git(&tree.path, ["add", "staged"]).unwrap();
-        fs::create_dir(tree.path.with_file_name(format!("{LEAVING}left-1"))).unwrap();
+        let name = own_name(&tree.branch);
+        fs::create_dir(tree.path.with_file_name(format!("{LEAVING}{name}-1"))).unwrap();
         fs::rename(&tree.path, repo.dir.join("elsewhere")).unwrap();
         assert!(!repo.puts_away(&tree, OnUnsaved::Save));
-        let link = repo.repo().join(".git/worktrees/left/gitdir");
-        fs::write(link, "../../../../trees/left/.git").unwrap();
+        let link = repo.repo().join(format!(".git/worktrees/{name}/gitdir"));
+        fs::write(link, format!("../../../../trees/{name}/.git")).unwrap();
         assert!(!repo.puts_away(&tree, OnUnsaved::Save), "a relative path");
     }
 
@@ -428,7 +429,7 @@ mod tests {
         git(&tree.path, ["add", "staged"]).unwrap();
         assert!(snapshot::save(&repo.repo(), &tree).unwrap());
         keep_where_it_ended(&repo.repo(), &tree).unwrap();
-        let left = format!("{LEAVING}cut-short-{}", now_ms() + 1);
+        let left = format!("{LEAVING}{}-{}", own_name(&tree.branch), now_ms() + 1);
         fs::rename(&tree.path, tree.path.with_file_name(left)).unwrap();
         assert!(repo.puts_away(&tree, OnUnsaved::Keep));
         restore(&repo.repo(), &tree).unwrap();
@@ -467,7 +468,7 @@ mod tests {
             fs::write(tree.path.join("README.md"), "changed").unwrap();
             fs::write(tree.path.join("new"), "new").unwrap();
             assert!(repo.puts_away(&tree, OnUnsaved::Save));
-            let own = main.join(".git/worktrees").join(stopped_at);
+            let own = main.join(".git/worktrees").join(own_name(&tree.branch));
             if stopped_at == "snapshot" {
                 add_again(&main, &tree).unwrap();
             } else {

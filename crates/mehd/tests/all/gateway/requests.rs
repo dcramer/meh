@@ -119,13 +119,15 @@ async fn the_gateway_hears_what_a_threads_branch_is_called_now() {
         let branches = &index.workers[&remote.worker].threads.branches;
         branches.get(&thread).cloned()
     };
-    let is = |name: &'static str| move |it: &Option<String>| it.as_deref() == Some(name);
-    meh_testing::until(branch, is("meh/one")).await;
+    let is = |name: &'static str| {
+        move |it: &Option<String>| it.as_ref().is_some_and(|it| it.ends_with(name))
+    };
+    meh_testing::until(branch, is("-one")).await;
     let title = "Fix the race".to_owned();
     remote
         .app
         .ask(RenameThread { thread, title })
         .await
         .unwrap();
-    meh_testing::until(branch, is("meh/fix-the-race")).await;
+    meh_testing::until(branch, is("-fix-the-race")).await;
 }

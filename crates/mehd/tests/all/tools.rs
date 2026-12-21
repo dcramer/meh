@@ -19,13 +19,17 @@ async fn agents_reach_meh_through_mcp() {
         "thread_start",
         json!({"prompt": "Write a test", "title": "Test"}),
     );
-    assert_eq!(
-        started,
-        "Started \"Test\" as test. Use wait to hear when it's finished."
-    );
+    let name = started
+        .strip_prefix("Started \"Test\" as ")
+        .and_then(|rest| rest.strip_suffix(". Use wait to hear when it's finished."))
+        .unwrap_or_else(|| panic!("{started}"));
+    assert!(name.ends_with("-test"), "{name}");
     let children = place.use_tool(&own, "thread_list", json!({}));
-    assert!(children.starts_with("test \"Test\": "), "{children}");
-    let waiting = json!({"for": "threads", "threads": ["test"], "minutes": 60});
+    assert!(
+        children.starts_with(&format!("{name} \"Test\": ")),
+        "{children}"
+    );
+    let waiting = json!({"for": "threads", "threads": [name], "minutes": 60});
     place.use_tool(&own, "wait", waiting);
     let elsewhere = place.use_tool(&own, "thread_read", json!({"thread": "nobody"}));
     assert_eq!(
@@ -58,7 +62,7 @@ async fn agents_reach_meh_through_mcp() {
     };
     place.until_event(race, was_stopped).await;
 
-    let message = json!({"thread": "test", "message": "Test the refresh too"});
+    let message = json!({"thread": name, "message": "Test the refresh too"});
     place.use_tool(&own, "thread_send", message);
     let was_told = |kind: &EventKind| {
         let EventKind::ThreadTold { title, message, .. } = kind else {

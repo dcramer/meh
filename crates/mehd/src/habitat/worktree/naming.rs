@@ -6,9 +6,14 @@ use crate::{
 use std::path::Path;
 
 const LONGEST: usize = 40;
+const ID: usize = 7;
+const LONGEST_WORDS: usize = LONGEST - ID - 1;
 
 pub fn slug(title: &str) -> String {
-    words(title).unwrap_or_else(|| "thread".to_owned())
+    let mut slug = words(title).unwrap_or_else(|| "thread".to_owned());
+    slug.truncate(LONGEST);
+    slug.truncate(slug.trim_end_matches('-').len());
+    slug
 }
 
 fn words(title: &str) -> Option<String> {
@@ -19,27 +24,32 @@ fn words(title: &str) -> Option<String> {
         } else if !out.is_empty() && !out.ends_with('-') {
             out.push('-');
         }
-        if out.len() >= LONGEST {
-            break;
-        }
     }
     let out = out.trim_end_matches('-');
     (!out.is_empty()).then(|| out.to_owned())
 }
 
-pub(super) fn numbered(slug: &str) -> impl Iterator<Item = String> {
-    (1_u32..).map(move |n| match n {
-        1 => slug.to_owned(),
-        n => format!("{slug}-{n}"),
+fn first_words(title: &str) -> Option<String> {
+    let mut words = words(title)?;
+    if words.len() > LONGEST_WORDS {
+        let end = words[..=LONGEST_WORDS].rfind('-');
+        words.truncate(end.unwrap_or(LONGEST_WORDS));
+    }
+    Some(words)
+}
+
+pub(super) fn new_names(title: &str) -> impl Iterator<Item = String> {
+    let words = first_words(title).unwrap_or_else(|| "thread".to_owned());
+    std::iter::repeat_with(move || {
+        let id = rand::random::<u32>() >> (u32::BITS as usize - 4 * ID);
+        format!("{id:0ID$x}-{words}")
     })
 }
 
-fn is_numbered(name: &str, slug: &str) -> bool {
-    let rest = name.strip_prefix(slug);
-    rest.is_some_and(|rest| {
-        let number = rest.strip_prefix('-').map(str::parse::<u32>);
-        rest.is_empty() || matches!(number, Some(Ok(2..)))
-    })
+fn id_in(name: &str) -> Option<&str> {
+    let (id, _) = name.split_once('-')?;
+    let is_hex = |c: u8| matches!(c, b'0'..=b'9' | b'a'..=b'f');
+    (id.len() == ID && id.bytes().all(is_hex)).then_some(id)
 }
 
 pub(super) fn is_taken(repo: &Path, name: &str) -> Result<bool> {
@@ -64,36 +74,27 @@ fn is_pushed(repo: &Path, branch: &str) -> Result<bool> {
 }
 
 pub fn name_branch(repo: &Path, tree: &Worktree, title: &str) -> Result<Option<String>> {
-    let Some(slug) = words(title) else {
+    let own = tree.branch.strip_prefix("meh/").and_then(id_in);
+    let (Some(id), Some(words)) = (own, first_words(title)) else {
         return Ok(None);
     };
-    one_at_a_time(repo, || rename(repo, tree, &slug))
+    one_at_a_time(repo, || rename(repo, tree, format!("meh/{id}-{words}")))
 }
 
-fn rename(repo: &Path, tree: &Worktree, slug: &str) -> Result<Option<String>> {
+fn rename(repo: &Path, tree: &Worktree, to: String) -> Result<Option<String>> {
     let Some(now) = checked_out(tree)? else {
         return Ok(None);
     };
-    let Some(name) = now.strip_prefix("meh/") else {
-        return Ok(None);
-    };
-    let has_that_name = is_numbered(name, slug);
     if now != tree.branch {
-        let was_renamed = has_that_name && !is_there(repo, &[&own_branch(&tree.branch)])?;
+        let was_renamed = now == to && !is_there(repo, &[&own_branch(&tree.branch)])?;
         return Ok(was_renamed.then_some(now));
     }
-    let is_known = has_commits(tree)? || is_pushed(repo, &now)? || was_put_away(repo, name)?;
-    if has_that_name || is_known {
+    let is_known = has_commits(tree)? || is_pushed(repo, &now)? || was_put_away(repo, &now)?;
+    if now == to || is_known {
         return Ok(None);
     }
-    for name in numbered(slug) {
-        if !is_taken(repo, &name)? {
-            let to = format!("meh/{name}");
-            git(repo, ["branch", "-m", "--", &now, &to])?;
-            return Ok(Some(to));
-        }
-    }
-    Ok(None)
+    git(repo, ["branch", "-m", "--", &now, &to])?;
+    Ok(Some(to))
 }
 
 #[cfg(test)]

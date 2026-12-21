@@ -106,8 +106,9 @@ async fn git_finds_what_a_new_worktree_needs() {
     std::fs::write(home.join(".profile"), line).unwrap();
     let look = place.start_a_thread("Look at it", "Look").await;
     place.until_in_a_turn(look).await;
-    let made = home.join(".meh/worktrees/api/look/a.big");
-    assert_eq!(std::fs::read_to_string(made).unwrap(), "big\n");
+    let mut made = std::fs::read_dir(home.join(".meh/worktrees/api")).unwrap();
+    let its = made.next().unwrap().unwrap().path();
+    assert_eq!(std::fs::read_to_string(its.join("a.big")).unwrap(), "big\n");
 }
 
 #[cfg(target_os = "linux")]

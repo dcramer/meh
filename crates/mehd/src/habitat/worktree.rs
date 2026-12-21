@@ -13,7 +13,7 @@ use crate::{
     passage::Passage,
     repository::one_at_a_time,
 };
-use naming::{is_taken, numbered};
+use naming::{is_taken, new_names};
 use std::{
     collections::HashSet,
     ffi::OsStr,
@@ -54,9 +54,7 @@ impl Worktree {
 }
 
 pub fn create(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Worktree> {
-    one_at_a_time(root, || {
-        one_at_a_time(repo, || add(repo, root, title, from))
-    })
+    one_at_a_time(repo, || add(repo, root, title, from))
 }
 
 fn add(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Worktree> {
@@ -69,7 +67,7 @@ fn add(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Worktree> {
             &format!("{from}^{{commit}}"),
         ],
     )?;
-    for name in numbered(&slug(title)) {
+    for name in new_names(title) {
         let (branch, path) = (format!("meh/{name}"), root.join(&name));
         if path.exists() || is_taken(repo, &name)? {
             continue;
@@ -137,7 +135,7 @@ fn own_name(branch: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::repository::fixture::{Repo, commit};
+    use crate::repository::fixture::{Repo, commit, words_in};
 
     #[test]
     fn threads_that_start_at_once_each_get_a_worktree() {
@@ -163,10 +161,11 @@ mod tests {
     fn threads_with_the_same_title_get_their_own_folder_and_branch() {
         let repo = Repo::new();
         let (a, b) = (repo.thread("Fix race"), repo.thread("Fix race"));
-        assert_eq!(
-            (a.branch.as_str(), b.branch.as_str()),
-            ("meh/fix-race", "meh/fix-race-2")
-        );
+        assert_ne!(a.branch, b.branch);
+        for tree in [&a, &b] {
+            assert_eq!(words_in(&tree.branch), "fix-race");
+            assert!(tree.path.ends_with(own_name(&tree.branch)));
+        }
         commit(&a.path, "only-in-a");
         assert!(!b.path.join("only-in-a").exists());
         assert!(!repo.repo().join("only-in-a").exists());
@@ -177,7 +176,7 @@ mod tests {
         let repo = Repo::new();
         let tree = repo.thread("Fix race");
         let now = || checked_out(&tree).unwrap();
-        assert_eq!(now().as_deref(), Some("meh/fix-race"));
+        assert_eq!(now().as_deref(), Some(tree.branch.as_str()));
         git(&tree.path, ["switch", "--quiet", "-c", "eng-123"]).unwrap();
         assert_eq!(now().as_deref(), Some("eng-123"));
         git(&tree.path, ["switch", "--quiet", "--detach"]).unwrap();

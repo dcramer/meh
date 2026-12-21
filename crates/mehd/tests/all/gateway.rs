@@ -2138,6 +2138,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         "it isn't on this device"
     );
     let its = there.worker().habitat(child).unwrap().runs_in();
+    let name = its.file_name().unwrap().to_str().unwrap();
     assert!(
         its.join("plan").exists(),
         "it starts from the parent's commits"
@@ -2151,9 +2152,9 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     let was_told = |said: &String| said.contains("You were waiting for \"Train it\".");
     let waited = meh_testing::until(said, was_told).await;
     assert!(
-        waited.contains(
-            "finished. It runs on gpu-01. Its commits are here as devices/gpu-01/train-it."
-        ),
+        waited.contains(&format!(
+            "finished. It runs on gpu-01. Its commits are here as devices/gpu-01/{name}."
+        )),
         "{waited}"
     );
     std::fs::write(its.join("model"), "weights").unwrap();
@@ -2171,12 +2172,9 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         |branches| branches.contains_key(&child),
     )
     .await;
-    use_tool(
-        "thread_send",
-        json!({"thread": "train-it", "message": "Again"}),
-    )
-    .await
-    .unwrap();
+    use_tool("thread_send", json!({"thread": name, "message": "Again"}))
+        .await
+        .unwrap();
     meh_testing::until(
         async || told(&here, parent),
         |told| told.matches("SubthreadFinished").count() == 2,
@@ -2184,9 +2182,9 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     .await;
     let wakes = there.worker().local(child).unwrap().wakes;
     assert_eq!(wakes, 1, "nobody asked for that turn, on any device");
-    git(&folder, "merge -q devices/gpu-01/train-it");
+    git(&folder, &format!("merge -q devices/gpu-01/{name}"));
     assert!(folder.join("model").exists(), "its commits came back");
-    let read = use_tool("thread_read", json!({"thread": "meh/train-it"}))
+    let read = use_tool("thread_read", json!({"thread": format!("meh/{name}")}))
         .await
         .unwrap();
     assert!(
@@ -2195,7 +2193,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     );
     let list = use_tool("thread_list", json!({})).await.unwrap();
     assert!(
-        list.starts_with("train-it \"Train it\": finished, on gpu-01"),
+        list.starts_with(&format!("{name} \"Train it\": finished, on gpu-01")),
         "{list}"
     );
     let from = Some(Sender {
