@@ -1,3 +1,5 @@
+mod pace;
+
 use super::session;
 use crate::{
     adapter::{Output, retrying},
@@ -7,8 +9,8 @@ use crate::{
 use meh_proto::{
     content::Block,
     event::{
-        EventKind, FileChange, Live, PlanItem, PlanStatus, Step, StepKind, StepStatus, TurnEnd,
-        Usage,
+        EventKind, FileChange, Live, PlanItem, PlanStatus, Response, Step, StepKind, StepStatus,
+        TurnEnd, Usage,
     },
     id::{MessageId, QuestionId},
     profile::Harness,
@@ -16,6 +18,7 @@ use meh_proto::{
     tally::Tally,
 };
 use meh_thread::Question;
+use pace::Pace;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -65,6 +68,15 @@ impl Tokens {
             output: self.output.saturating_sub(start.output),
         }
     }
+
+    fn usage(self) -> Usage {
+        Usage {
+            input: self.input.saturating_sub(self.cached),
+            output: self.output,
+            cache_read: self.cached,
+            ..Usage::default()
+        }
+    }
 }
 
 struct Starts {
@@ -82,6 +94,7 @@ pub struct Translator {
     helped: Tokens,
     started_by: HashMap<String, String>,
     starts: Vec<Starts>,
+    paces: HashMap<String, Pace>,
     readings: BTreeMap<(String, String), Reading>,
     pub on_plan: bool,
 }
@@ -109,6 +122,7 @@ impl Translator {
             helped: Tokens::default(),
             started_by: HashMap::new(),
             starts: vec![],
+            paces: HashMap::new(),
             readings: BTreeMap::new(),
             on_plan: false,
         }
@@ -119,6 +133,7 @@ impl Translator {
             .as_str()
             .filter(|id| *id != self.thread)
             .map(str::to_owned);
+        self.follows_the_pace(method, params, now_ms);
         match (method, &helper) {
             ("turn/started", None) => {
                 self.turn_start = self.total;
@@ -127,18 +142,21 @@ impl Translator {
             ("thread/tokenUsage/updated", None) => {
                 let usage = &params["tokenUsage"];
                 let total = Tokens::read(&usage["total"]);
-                self.turn_start
-                    .get_or_insert(total.since(Tokens::read(&usage["last"])));
-                self.total = Some(total);
-                vec![]
+                let before = total.since(Tokens::read(&usage["last"]));
+                self.turn_start.get_or_insert(before);
+                let before = self.total.replace(total).unwrap_or(before);
+                let thread = self.thread.clone();
+                self.responded(&thread, None, total.since(before), now_ms)
             }
             ("thread/tokenUsage/updated", Some(helper)) => {
                 let usage = &params["tokenUsage"];
                 let total = Tokens::read(&usage["total"]);
                 let before = self.helpers.insert(helper.clone(), total);
                 let before = before.unwrap_or_else(|| total.since(Tokens::read(&usage["last"])));
-                self.helped = self.helped.and(total.since(before));
-                vec![]
+                let used = total.since(before);
+                self.helped = self.helped.and(used);
+                let step = self.what_started(helper.clone());
+                self.responded(helper, Some(step), used, now_ms)
             }
             ("error", None) if params["willRetry"] == true => {
                 let (error, info) = (&params["error"], &params["error"]["codexErrorInfo"]);
@@ -193,6 +211,7 @@ impl Translator {
                 })]
             }
             ("turn/completed" | "thread/closed", Some(helper)) => {
+                self.paces.remove(helper);
                 let has_failed = params["turn"]["status"] == "failed";
                 self.helper_is_over(helper, has_failed)
             }
@@ -203,6 +222,58 @@ impl Translator {
             ("account/rateLimits/updated", _) => self.limits(&params["rateLimits"], now_ms),
             _ => vec![],
         }
+    }
+
+    fn follows_the_pace(&mut self, method: &str, params: &Value, now_ms: u64) {
+        let thread = params["threadId"].as_str().unwrap_or(&self.thread);
+        if method == "turn/started" {
+            self.paces.insert(thread.to_owned(), Pace::since(now_ms));
+        }
+        let Some(pace) = self.paces.get_mut(thread) else {
+            return;
+        };
+        match method {
+            "item/agentMessage/delta" => pace.writes(now_ms),
+            "item/started" | "item/completed" => {
+                pace.item(&params["item"], method == "item/completed", now_ms);
+            }
+            _ => {}
+        }
+    }
+
+    fn responded(
+        &mut self,
+        thread: &str,
+        helper: Option<String>,
+        used: Tokens,
+        now_ms: u64,
+    ) -> Vec<Output> {
+        if used == Tokens::default() {
+            return vec![];
+        }
+        let Some(pace) = self.paces.get_mut(thread) else {
+            return vec![];
+        };
+        let (began_ms, ended_ms) = pace.responded(now_ms);
+        vec![Output::Event(EventKind::responded(Response {
+            began_ms,
+            ended_ms,
+            usage: Some(used.usage()),
+            helper,
+            ..Response::default()
+        }))]
+    }
+
+    fn was_cut_off(&mut self, now_ms: u64) -> Option<Output> {
+        let pace = self.paces.remove(&self.thread);
+        let pace = pace.filter(Pace::has_begun)?;
+        let (began_ms, ended_ms) = pace.times(now_ms);
+        Some(Output::Event(EventKind::responded(Response {
+            began_ms,
+            ended_ms,
+            cut_off: !pace.is_waiting_for_tools(),
+            ..Response::default()
+        })))
     }
 
     pub fn limits(&mut self, snapshot: &Value, now_ms: u64) -> Vec<Output> {
@@ -242,19 +313,17 @@ impl Translator {
             _ => Tokens::default(),
         };
         let used = used.and(std::mem::take(&mut self.helped));
-        let usage = Usage {
-            input: used.input.saturating_sub(used.cached),
-            output: used.output,
-            cache_read: used.cached,
-            ..Usage::default()
-        };
-        let usage = Tally::from(usage);
+        let usage = Tally::from(used.usage());
+        let left = self
+            .was_cut_off(now_ms)
+            .filter(|_| turn["status"] != "completed");
         self.messages.clear();
 
         if turn["status"] == "failed" && is_signed_out(&turn["error"]["codexErrorInfo"]) {
             let end = TurnEnd::Interrupted;
             let over = EventKind::turn_finished(end, usage);
-            return vec![Output::SignedOut, Output::Event(over)];
+            let signed_out = [Output::SignedOut, Output::Event(over)];
+            return left.into_iter().chain(signed_out).collect();
         }
         let error = &turn["error"];
         let paused = match turn["status"].as_str() {
@@ -274,11 +343,8 @@ impl Translator {
             }
         };
         let over = EventKind::turn_finished(end, usage);
-        paused
-            .into_iter()
-            .chain([over])
-            .map(Output::Event)
-            .collect()
+        let ends = paused.into_iter().chain([over]).map(Output::Event);
+        left.into_iter().chain(ends).collect()
     }
 
     fn pause(&self, why: &Value, now_ms: u64) -> Option<EventKind> {
@@ -879,8 +945,7 @@ mod tests {
         let says = |codex: &mut Translator, who: &str, total, last| {
             let mut used = tokens(total, last);
             used["threadId"] = who.into();
-            let told = codex.notification("thread/tokenUsage/updated", &used, NOW);
-            assert_eq!(told, []);
+            codex.notification("thread/tokenUsage/updated", &used, NOW);
         };
         codex.notification("turn/started", &main, NOW);
         says(&mut codex, "main", [100, 40, 10], [100, 40, 10]);
@@ -894,6 +959,90 @@ mod tests {
         says(&mut codex, "helper", [90, 30, 8], [10, 0, 2]);
         let second = end_usage(&mut codex);
         assert_eq!((second.input, second.cache_read, second.output), (10, 0, 2));
+    }
+
+    #[test]
+    fn each_response_says_how_long_it_took_and_what_it_used() {
+        let mut codex = codex();
+        let mut told = vec![];
+        let mut says = |at_ms: u64, method: &str, params: Value| {
+            let outputs = codex.notification(method, &params, NOW + at_ms);
+            told.extend(outputs.into_iter().filter_map(|output| match output {
+                Output::Event(EventKind::Responded(response)) => Some(response),
+                _ => None,
+            }));
+        };
+        let on = |thread: &str, item: Value| json!({"threadId": thread, "item": item});
+        let run = || json!({"type": "commandExecution", "id": "c", "command": "make"});
+        let spawn =
+            json!({"type": STARTED, "id": "s", "kind": "started", "agentThreadId": "helper"});
+        let used = |thread: &str, total, last| {
+            let mut used = tokens(total, last);
+            used["threadId"] = thread.into();
+            used
+        };
+        let update = "thread/tokenUsage/updated";
+        says(0, update, used("main", [900, 0, 9], [900, 0, 9]));
+        says(5, "turn/started", json!({"threadId": "main"}));
+        says(40, "item/started", on("main", run()));
+        says(80, "item/completed", on("main", run()));
+        says(81, update, used("main", [1000, 40, 19], [100, 40, 10]));
+        says(82, update, used("main", [1000, 40, 19], [100, 40, 10]));
+        says(90, "item/started", on("main", spawn));
+        says(91, "turn/started", json!({"threadId": "helper"}));
+        says(95, update, used("helper", [50, 20, 5], [50, 20, 5]));
+        says(200, update, used("main", [1300, 90, 39], [300, 50, 20]));
+        let over = json!({"threadId": "main", "turn": {"status": "completed"}});
+        says(210, "turn/completed", over);
+        let one = |[began, ended]: [u64; 2], [input, cache_read, output]: [u64; 3]| Response {
+            began_ms: NOW + began,
+            ended_ms: NOW + ended,
+            usage: Some(Usage {
+                input,
+                cache_read,
+                output,
+                ..Usage::default()
+            }),
+            ..Response::default()
+        };
+        let helpers = Response {
+            helper: Some("s".into()),
+            ..one([91, 95], [30, 20, 5])
+        };
+        assert_eq!(
+            told,
+            [
+                one([5, 40], [60, 40, 10]),
+                helpers,
+                one([81, 90], [250, 50, 20])
+            ]
+        );
+    }
+
+    #[test]
+    fn a_response_that_was_cut_off_has_no_tokens() {
+        let mut codex = codex();
+        codex.notification("turn/started", &json!({"threadId": "main"}), NOW);
+        let over = json!({"threadId": "main", "turn": {"status": "interrupted"}});
+        let over = codex.notification("turn/completed", &over, NOW + 30);
+        let cut = Response {
+            began_ms: NOW,
+            ended_ms: NOW + 30,
+            cut_off: true,
+            ..Response::default()
+        };
+        assert_eq!(over[0], Output::Event(EventKind::Responded(cut)));
+        assert_eq!(over.len(), 2);
+
+        codex.notification("turn/started", &json!({"threadId": "main"}), NOW);
+        let run = json!({"type": "commandExecution", "id": "c", "command": "make"});
+        let run = json!({"threadId": "main", "item": run});
+        codex.notification("item/started", &run, NOW + 10);
+        let used = tokens([9, 0, 9], [9, 0, 9]);
+        codex.notification("thread/tokenUsage/updated", &used, NOW + 11);
+        let over = json!({"threadId": "main", "turn": {"status": "interrupted"}});
+        let over = codex.notification("turn/completed", &over, NOW + 30);
+        assert_eq!(over.len(), 1, "only the command was cut off");
     }
 
     fn out_of_room(codex: &mut Translator) -> Vec<Output> {

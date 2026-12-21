@@ -372,6 +372,7 @@ export class Turns {
       case "trying":
       case "noted":
       case "wake_ups":
+      case "responded":
       case "background":
       case "unknown":
         break;

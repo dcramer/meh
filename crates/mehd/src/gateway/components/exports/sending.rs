@@ -1,7 +1,7 @@
 use super::{
     destination::{Sender, Trouble},
     goes_to, store,
-    turn::{About, Queued, Turn},
+    turn::{About, Queued, Turn, told_by_response},
     wire::{From, Packer},
 };
 use crate::{
@@ -254,13 +254,15 @@ async fn send_one(gateway: &Gateway, to: &str, ready: &Ready) -> Result<(), Unse
     let used = &about.used;
     let (thread, at) = (used.thread, used.seq);
     let turn = reader.asks(order::Turn { thread, at }).await?;
-    let first = turn.ok_or(Unread::Gone)?.first;
+    let turn = turn.ok_or(Unread::Gone)?;
+    let first = turn.first;
+    let told = told_by_response(&turn.events);
     let from = From {
         version: VERSION,
         device,
     };
     let mut packer = Packer::new(sender.dialect, &from);
-    let mut turn = Turn::new(about.clone(), first);
+    let mut turn = Turn::new(about.clone(), first, told);
     let mut has_looked_back = false;
     let mut after = first - 1;
     let mut refused = None;

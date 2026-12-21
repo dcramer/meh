@@ -404,20 +404,31 @@ function looksForItsTitle(params) {
   };
 }
 
-function worthSending(message) {
-  if (message.type !== 'stream_event') return true;
-  const { type, delta, content_block: block } = message.event;
-  if (type === 'content_block_start') return block.type.endsWith('thinking');
-  return type === 'message_start' || (type === 'content_block_delta' && delta.type === 'text_delta');
+const hasSomething = ({ content_block: block, delta }) =>
+  Boolean(block?.name || delta?.text || delta?.thinking || delta?.partial_json);
+
+function choosy() {
+  let hasBegun = false;
+  return (message) => {
+    if (message.type !== 'stream_event') return true;
+    const { event } = message;
+    const { type, delta, content_block: block } = event;
+    if (type === 'message_start') hasBegun = false;
+    const isFirst = !hasBegun && hasSomething(event);
+    hasBegun ||= isFirst;
+    if (isFirst || type === 'message_start' || type === 'message_delta') return true;
+    return block?.type.endsWith('thinking') || delta?.type === 'text_delta';
+  };
 }
 
 async function pump(params, session) {
   const { run } = params;
+  const isWorthSending = choosy();
   let error = null;
   try {
     for await (const message of session.claude) {
       if (message.type === 'result') notify('on_disk', { run, wake_ups: plannedOnDisk(params.folder) });
-      if (worthSending(message)) notify('message', { run, message });
+      if (isWorthSending(message)) notify('message', { run, message });
     }
   } catch (cause) {
     error = cause.message;

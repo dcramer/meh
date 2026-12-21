@@ -7,8 +7,8 @@ use crate::{
 use meh_proto::{
     content::{Block, Data},
     event::{
-        BackgroundTask, EventKind, FileChange, Live, PlanItem, PlanStatus, Step, StepKind,
-        StepStatus, TurnEnd, Usage, WakeUp,
+        BackgroundTask, EventKind, FileChange, Live, PlanItem, PlanStatus, Response, Step,
+        StepKind, StepStatus, TurnEnd, Usage, WakeUp,
     },
     gist,
     id::MessageId,
@@ -30,6 +30,68 @@ pub const CAPABILITIES: Capabilities = Capabilities {
 
 const LATE_MS: u64 = 60 * 1000;
 
+struct Responding {
+    began_ms: u64,
+    first_chunk_ms: Option<u64>,
+    model: Option<String>,
+    asked_with: Value,
+}
+
+impl Responding {
+    fn since(began_ms: u64) -> Self {
+        Self {
+            began_ms,
+            first_chunk_ms: None,
+            model: None,
+            asked_with: Value::Null,
+        }
+    }
+
+    fn hears(&mut self, event: &Value, now_ms: u64) {
+        if event["type"] == "message_start" {
+            let message = &event["message"];
+            self.model = message["model"].as_str().map(str::to_owned);
+            self.asked_with = message["usage"].clone();
+        } else if has_something(event) {
+            let took = now_ms.saturating_sub(self.began_ms);
+            self.first_chunk_ms.get_or_insert(took);
+        }
+    }
+
+    fn used(&self, told: &Value) -> Option<Usage> {
+        let count = |key: &str| told[key].as_u64().or(self.asked_with[key].as_u64());
+        Some(Usage {
+            input: count("input_tokens")?,
+            output: told["output_tokens"].as_u64()?,
+            cache_read: count("cache_read_input_tokens").unwrap_or(0),
+            cache_write: count("cache_creation_input_tokens").unwrap_or(0),
+            cost_micros: None,
+        })
+    }
+
+    fn ends(self, usage: Option<Usage>, cut_off: bool, now_ms: u64) -> Output {
+        Output::Event(EventKind::responded(Response {
+            began_ms: self.began_ms,
+            ended_ms: now_ms,
+            first_chunk_ms: self.first_chunk_ms,
+            model: self.model,
+            usage,
+            helper: None,
+            cut_off,
+        }))
+    }
+}
+
+fn has_something(event: &Value) -> bool {
+    let (block, delta) = (&event["content_block"], &event["delta"]);
+    let written = ["text", "thinking", "partial_json"].map(|key| &delta[key]);
+    let names_a_tool = block["name"].is_string();
+    names_a_tool
+        || written
+            .iter()
+            .any(|it| it.as_str().is_some_and(|it| !it.is_empty()))
+}
+
 struct Unread {
     handover: String,
     is_begun: bool,
@@ -42,6 +104,7 @@ pub struct Translator {
     turns: u64,
     interrupting: bool,
     writing: Option<(u64, MessageId)>,
+    responding: Option<Responding>,
     steps: HashMap<String, Step>,
     tasks: BTreeMap<u64, PlanItem>,
     planning: HashMap<String, Value>,
@@ -74,6 +137,7 @@ impl Translator {
             turns: 0,
             interrupting: false,
             writing: None,
+            responding: None,
             steps: HashMap::new(),
             tasks: BTreeMap::new(),
             planning: HashMap::new(),
@@ -225,7 +289,12 @@ impl Translator {
     fn read(&mut self, message: &Value, now_ms: u64) -> Vec<Output> {
         let helper = message["parent_tool_use_id"].as_str();
         match message["type"].as_str() {
-            Some("stream_event") if helper.is_none() => self.live(&message["event"], now_ms),
+            Some("stream_event") if helper.is_none() => {
+                let event = &message["event"];
+                let mut out = self.live(event, now_ms);
+                out.extend(self.responds(event, now_ms));
+                out
+            }
             Some("assistant") if message["error"] == "authentication_failed" => {
                 self.signed_out = true;
                 vec![]
@@ -263,6 +332,7 @@ impl Translator {
             Some("system")
                 if message["subtype"] == "status" && message["status"] == "requesting" =>
             {
+                self.responding.get_or_insert(Responding::since(now_ms));
                 self.asks()
             }
             Some("system") if message["subtype"] == "init" => {
@@ -287,6 +357,16 @@ impl Translator {
             }
             _ => vec![],
         }
+    }
+
+    fn responds(&mut self, event: &Value, now_ms: u64) -> Option<Output> {
+        if event["type"] == "message_delta" {
+            let responding = self.responding.take()?;
+            let usage = responding.used(&event["usage"]);
+            return Some(responding.ends(usage, false, now_ms));
+        }
+        self.responding.as_mut()?.hears(event, now_ms);
+        None
     }
 
     fn goes_on_in(&mut self, session: &Value) -> Vec<Output> {
@@ -695,6 +775,8 @@ impl Translator {
         let stopped = std::mem::take(&mut self.interrupting);
         let failed = result["is_error"] == true || result["subtype"] != "success";
         let mut out = self.tell_what_it_plans();
+        let left = self.responding.take().filter(|_| failed);
+        out.extend(left.map(|left| left.ends(None, true, now_ms)));
         let end = match full {
             _ if !failed => TurnEnd::Finished,
             _ if stopped => TurnEnd::Interrupted,
@@ -946,6 +1028,95 @@ mod tests {
                 "Finished 4 342",
             ]
         );
+    }
+
+    fn streams(event: Value) -> Value {
+        json!({"type": "stream_event", "event": event})
+    }
+
+    fn asks() -> Value {
+        json!({"type": "system", "subtype": "status", "status": "requesting"})
+    }
+
+    fn starts() -> Value {
+        streams(
+            json!({"type": "message_start", "message": {"id": "m", "model": "big-20260101",
+            "usage": {"input_tokens": 3, "cache_read_input_tokens": 90,
+                "cache_creation_input_tokens": 7, "output_tokens": 1}}}),
+        )
+    }
+
+    fn responses(claude: &mut Translator, messages: Vec<(u64, Value)>) -> Vec<Response> {
+        let said = messages
+            .into_iter()
+            .flat_map(|(at_ms, message)| events(claude.message(&message, NOW + at_ms)));
+        said.filter_map(|kind| match kind {
+            EventKind::Responded(response) => Some(response),
+            _ => None,
+        })
+        .collect()
+    }
+
+    #[test]
+    fn each_response_says_how_long_it_took_and_what_it_used() {
+        let delta = |text: &str| {
+            let delta = json!({"type": "text_delta", "text": text});
+            streams(json!({"type": "content_block_delta", "index": 0, "delta": delta}))
+        };
+        let tool = json!({"type": "tool_use", "id": "t", "name": "Bash", "input": {}});
+        let tool = json!({"type": "content_block_start", "index": 0, "content_block": tool});
+        let ends = |usage: Value| streams(json!({"type": "message_delta", "usage": usage}));
+        let all = json!({"input_tokens": 4, "cache_read_input_tokens": 91,
+            "cache_creation_input_tokens": 8, "output_tokens": 50});
+        let told = responses(
+            &mut Translator::new("/work"),
+            vec![
+                (0, asks()),
+                (100, starts()),
+                (110, delta("")),
+                (150, delta("Hi")),
+                (160, delta(" there")),
+                (900, ends(all)),
+                (1000, asks()),
+                (1100, asks()),
+                (1200, starts()),
+                (1250, streams(tool)),
+                (2000, ends(json!({"output_tokens": 20}))),
+                (2100, json!({"type": "result", "subtype": "success"})),
+            ],
+        );
+        let one = |times: [u64; 3], used: [u64; 4]| Response {
+            began_ms: NOW + times[0],
+            ended_ms: NOW + times[2],
+            first_chunk_ms: Some(times[1]),
+            model: Some("big-20260101".into()),
+            usage: Some(Usage {
+                input: used[0],
+                cache_read: used[1],
+                cache_write: used[2],
+                output: used[3],
+                cost_micros: None,
+            }),
+            ..Response::default()
+        };
+        assert_eq!(
+            told,
+            [
+                one([0, 150, 900], [4, 91, 8, 50]),
+                one([1000, 250, 2000], [3, 90, 7, 20])
+            ]
+        );
+    }
+
+    #[test]
+    fn a_response_that_was_cut_off_has_no_tokens() {
+        let mut claude = Translator::new("/work");
+        let broke =
+            json!({"type": "result", "subtype": "error_during_execution", "is_error": true});
+        let told = responses(&mut claude, vec![(0, asks()), (5, starts()), (30, broke)]);
+        let [cut] = &told[..] else { panic!("{told:?}") };
+        assert_eq!((cut.cut_off, cut.usage), (true, None));
+        assert_eq!((cut.began_ms, cut.ended_ms), (NOW, NOW + 30));
     }
 
     #[test]

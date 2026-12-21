@@ -1,19 +1,26 @@
 #[cfg(test)]
 pub(super) mod tests;
+mod tokens;
 mod words;
 
 use super::span::{
-    CACHE_WRITTEN, Kind, Link, ROOT, Said, Span, SpanId, Trace, first_turn_of, span_of, trace_of,
+    CACHE_WRITTEN, Kind, Link, ROOT, Said, Span, SpanId, Trace, USAGE_OF, first_turn_of, span_of,
+    trace_of,
 };
 use meh_link::api::usage::TurnUsed;
 use meh_proto::{
     content::Block,
-    event::{CutOff, Event, EventKind, Step, StepStatus, TurnEnd, Usage},
+    event::{CutOff, Event, EventKind, Response, Step, StepStatus, TurnEnd, Usage},
     id::{MessageId, QuestionId, ThreadId},
+    tally::Tally,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
+pub(super) use tokens::told_by_response;
+use tokens::{is_credible, left_over, which};
 use words::{arguments, message, output, parts, result, tool_call, tool_name};
+
+const MODEL: &str = "gen_ai.response.model";
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct About {
@@ -43,6 +50,10 @@ pub(super) struct Turn {
     chat: Option<Chat>,
     last_chat: Option<Chat>,
     chats: usize,
+    tells_each_response: bool,
+    told: Option<Tally>,
+    may_respond_since_ms: u64,
+    meh_calls: Vec<(u64, Value)>,
     meh_tools: usize,
     tools: BTreeMap<String, Span>,
     subjects: BTreeMap<String, String>,
@@ -57,6 +68,7 @@ struct Chat {
     span: Span,
     input: Vec<Value>,
     parts: Vec<Value>,
+    was_cut_off: bool,
 }
 
 struct Helper {
@@ -99,7 +111,7 @@ impl Queued {
 }
 
 impl Turn {
-    pub(super) fn new(about: About, first_seq: u64) -> Self {
+    pub(super) fn new(about: About, first_seq: u64, told: Option<Tally>) -> Self {
         let trace = trace_of(about.used.thread, first_seq);
         Self {
             root: span_of(&trace, ROOT),
@@ -113,6 +125,10 @@ impl Turn {
             chat: None,
             last_chat: None,
             chats: 0,
+            tells_each_response: told.is_some(),
+            told: told.filter(|told| is_credible(&about.used, told)),
+            may_respond_since_ms: about.used.began_ms,
+            meh_calls: vec![],
             meh_tools: 0,
             tools: BTreeMap::new(),
             subjects: BTreeMap::new(),
@@ -163,6 +179,7 @@ impl Turn {
             }
             EventKind::AgentMessage { content, .. } => self.says(content, at_ms),
             EventKind::Step(step) => self.step(step, at_ms),
+            EventKind::Responded(response) => self.responded(response),
             EventKind::Paused { cut_off, .. } => self.stops(
                 match cut_off {
                     Some(CutOff::Agent) => "agent_stopped",
@@ -188,13 +205,65 @@ impl Turn {
             self.is_running = true;
             self.first_ms = self.first_ms.min(at_ms);
         }
-        self.chat(at_ms);
+        self.may_respond(at_ms);
+    }
+
+    fn may_respond(&mut self, since_ms: u64) {
+        self.may_respond_since_ms = since_ms;
+        if !self.tells_each_response {
+            self.chat(since_ms);
+        }
+    }
+
+    fn responded(&mut self, response: &Response) {
+        let (began_ms, ended_ms) = (response.began_ms, response.ended_ms);
+        let usage = response.usage.filter(|_| self.told.is_some());
+        let tells = |span: &mut Span| {
+            (span.start_ms, span.end_ms) = (began_ms, ended_ms.max(began_ms));
+            span.says_if(MODEL, response.model.clone());
+            let first = response.first_chunk_ms;
+            let first = first.map(|ms| Said::Amount(ms as f64 / 1000.0));
+            span.says_if("gen_ai.response.time_to_first_chunk", first);
+            if let Some(usage) = usage {
+                counted(span, &usage);
+                span.says(USAGE_OF, "response");
+            }
+        };
+        self.first_ms = self.first_ms.min(began_ms);
+        if let Some(of) = &response.helper {
+            self.helper(of, began_ms);
+            let parent = self.helper(of, ended_ms);
+            let mut span = self.next_chat(began_ms);
+            span.parent = Some(parent);
+            tells(&mut span);
+            self.done.push(span);
+            return;
+        }
+        self.gives_back_calls_before(began_ms);
+        let calls = std::mem::take(&mut self.meh_calls);
+        let chat = self.chat(began_ms);
+        let calls = calls.into_iter().map(|(_, call)| call);
+        chat.parts.splice(..0, calls);
+        chat.was_cut_off = response.cut_off;
+        tells(&mut chat.span);
+        self.ends_chat(ended_ms.max(began_ms));
+        self.may_respond_since_ms = ended_ms;
+    }
+
+    fn gives_back_calls_before(&mut self, began_ms: u64) {
+        let Some(last) = &mut self.last_chat else {
+            return;
+        };
+        let calls = std::mem::take(&mut self.meh_calls).into_iter();
+        let (its, later): (Vec<_>, Vec<_>) = calls.partition(|(at_ms, _)| *at_ms < began_ms);
+        last.parts.extend(its.into_iter().map(|(_, call)| call));
+        self.meh_calls = later;
     }
 
     fn hears(&mut self, heard: &[Value], at_ms: u64) {
         let heard = heard.iter().map(|parts| message("user", parts));
         self.unheard.extend(heard);
-        if self.is_running && !self.is_using_a_tool() {
+        if self.is_running && !self.is_using_a_tool() && !self.tells_each_response {
             if self.chat.as_ref().is_some_and(|it| !it.parts.is_empty()) {
                 self.ends_chat(at_ms);
             }
@@ -247,15 +316,18 @@ impl Turn {
 
     fn chat(&mut self, at_ms: u64) -> &mut Chat {
         if self.chat.is_none() {
-            self.lets_go_of_the_last_chat();
-            let model = self.about.used.choice.model.clone();
-            let mut span = self.span(&format!("chat {}", self.chats), "chat", &model, at_ms);
-            span.says("gen_ai.request.model", model);
-            self.chats += 1;
+            let since_ms = match self.tells_each_response {
+                true => self.may_respond_since_ms,
+                false => at_ms,
+            };
+            if !self.tells_each_response {
+                self.lets_go_of_the_last_chat();
+            }
             self.chat = Some(Chat {
-                span,
+                span: self.next_chat(since_ms),
                 input: vec![],
                 parts: vec![],
+                was_cut_off: false,
             });
         }
         let heard = std::mem::take(&mut self.unheard);
@@ -263,6 +335,14 @@ impl Turn {
         let chat = self.chat.as_mut().expect("it was just put there");
         chat.input.extend(heard);
         chat
+    }
+
+    fn next_chat(&mut self, at_ms: u64) -> Span {
+        let model = self.about.used.choice.model.clone();
+        let mut span = self.span(&format!("chat {}", self.chats), "chat", &model, at_ms);
+        span.says("gen_ai.request.model", model);
+        self.chats += 1;
+        span
     }
 
     fn ends_chat(&mut self, at_ms: u64) {
@@ -302,6 +382,7 @@ impl Turn {
             parent,
             about,
         });
+        helper.start_ms = helper.start_ms.min(at_ms);
         helper.end_ms = helper.end_ms.max(at_ms);
         id
     }
@@ -316,7 +397,10 @@ impl Turn {
             span.says("gen_ai.tool.name", name.as_str());
             span.says("gen_ai.tool.call.id", step.id.as_str());
             span.says("gen_ai.tool.type", "function");
-            if parent.is_none() {
+            if parent.is_none() && self.tells_each_response {
+                let call = tool_call(&step.id, &name, &arguments(step));
+                self.chat(at_ms).parts.push(call);
+            } else if parent.is_none() {
                 self.calls(&step.id, &name, &arguments(step), at_ms);
                 self.ends_chat(at_ms);
             }
@@ -336,7 +420,7 @@ impl Turn {
         }
         self.done.push(span);
         if parent.is_none() && self.is_running && !self.is_using_a_tool() {
-            self.chat(at_ms);
+            self.may_respond(at_ms);
         }
     }
 
@@ -351,7 +435,12 @@ impl Turn {
         }
         let id = format!("meh-{}", self.meh_tools);
         self.meh_tools += 1;
-        self.calls(&id, name, &arguments, at_ms);
+        if self.tells_each_response && self.chat.is_none() {
+            self.meh_calls
+                .push((at_ms, tool_call(&id, name, &arguments)));
+        } else {
+            self.calls(&id, name, &arguments, at_ms);
+        }
         let mut span = self.span(&format!("tool {id}"), "execute_tool", name, at_ms);
         span.says("gen_ai.tool.name", name);
         span.says("gen_ai.tool.call.id", id);
@@ -362,7 +451,7 @@ impl Turn {
     }
 
     fn stops(&mut self, why: &'static str, at_ms: u64) {
-        for (_, mut tool) in std::mem::take(&mut self.tools) {
+        for mut tool in std::mem::take(&mut self.tools).into_values() {
             tool.end_ms = at_ms;
             tool.fails(why, None);
             self.done.push(tool);
@@ -372,6 +461,10 @@ impl Turn {
             chat.span.fails(why, None);
             self.lets_go_of_the_last_chat();
             self.last_chat = Some(chat);
+        } else if let Some(last) = &mut self.last_chat
+            && std::mem::take(&mut last.was_cut_off)
+        {
+            last.span.fails(why, None);
         }
         self.is_running = false;
     }
@@ -387,7 +480,7 @@ impl Turn {
         match error {
             Some(error) => self.stops(error, ended_ms),
             None => {
-                for (_, mut tool) in std::mem::take(&mut self.tools) {
+                for mut tool in std::mem::take(&mut self.tools).into_values() {
                     tool.end_ms = ended_ms;
                     self.done.push(tool);
                 }
@@ -398,6 +491,7 @@ impl Turn {
             self.chat(ended_ms);
             self.ends_chat(ended_ms);
         }
+        self.gives_back_calls_before(u64::MAX);
         self.counts(ended_ms);
         self.lets_go_of_the_last_chat();
         for (of, helper) in std::mem::take(&mut self.helpers) {
@@ -414,28 +508,40 @@ impl Turn {
 
     fn counts(&mut self, ended_ms: u64) {
         let chosen = self.about.used.choice.model.clone();
-        let mut models = self.about.used.by_model();
-        let is_chosen = |model: &Option<&str>| *model == Some(&*chosen);
+        let mut models = left_over(&self.about.used, self.told.as_ref());
+        let is_chosen = |model: &Option<String>| model.as_ref() == Some(&chosen);
         models.sort_by_key(|(model, usage)| (!is_chosen(model), u64::MAX - usage.total()));
-        let models: Vec<_> = models
-            .into_iter()
-            .map(|(model, usage)| (model.map(str::to_owned), usage))
-            .collect();
+        let of_the_last = self.whose_is_the_last_chat(&models);
+        let is_the_rest = self.tells_each_response.then_some("rest");
         for (at, (model, usage)) in models.into_iter().enumerate() {
-            if at == 0 {
+            if of_the_last == Some(at) {
                 let last = self.last_chat.as_mut().expect("there is always one");
-                last.span.says_if("gen_ai.response.model", model);
+                let model = model.filter(|_| last.span.said(MODEL).is_none());
+                last.span.says_if(MODEL, model);
                 counted(&mut last.span, &usage);
+                last.span.says_if(USAGE_OF, is_the_rest);
                 continue;
             }
-            let model = model.unwrap_or_default();
-            let key = format!("chat with {model}");
-            let mut span = self.span(&key, "chat", &model, self.first_ms);
+            let asked = model.clone().unwrap_or_else(|| chosen.clone());
+            let key = format!("chat with {}", model.as_deref().unwrap_or_default());
+            let mut span = self.span(&key, "chat", &asked, self.first_ms);
             span.end_ms = ended_ms;
-            span.says("gen_ai.request.model", model.clone());
-            span.says("gen_ai.response.model", model);
+            span.says("gen_ai.request.model", asked);
+            span.says_if(MODEL, model);
             counted(&mut span, &usage);
+            span.says_if(USAGE_OF, is_the_rest);
             self.done.push(span);
+        }
+    }
+
+    fn whose_is_the_last_chat(&self, models: &[(Option<String>, Usage)]) -> Option<usize> {
+        if self.told.is_some() {
+            return None;
+        }
+        let last = self.last_chat.as_ref()?;
+        match last.span.said(MODEL) {
+            Some(Said::Text(said)) => which(models.iter().map(|(it, _)| it.as_deref()), said),
+            _ => (!models.is_empty()).then_some(0),
         }
     }
 
@@ -479,6 +585,7 @@ impl Chat {
             mut span,
             input,
             parts,
+            ..
         } = self;
         span.says_if("gen_ai.input.messages", some(input));
         let error = span.failed.as_ref().map(|failed| failed.is);

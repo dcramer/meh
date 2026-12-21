@@ -381,7 +381,7 @@ impl Summary {
             | EventKind::Trying { .. }
             | EventKind::Noted { .. } => true,
             EventKind::PrChanged { note, .. } => note.is_empty(),
-            _ => false,
+            kind => kind.is_a_measurement(),
         };
         if !is_silent {
             self.last_active_ms = event.at_ms;
@@ -485,7 +485,7 @@ mod tests {
     use super::*;
     use crate::{
         content::Block,
-        event::{Checks, PrState, PrStatus, Step, StepKind, WaitEnd},
+        event::{Checks, PrState, PrStatus, Response, Step, StepKind, WaitEnd},
         id::{DeviceId, MessageId, WaitId},
     };
 
@@ -726,6 +726,9 @@ mod tests {
         });
         assert!(log.0.is_unread());
         assert!(log.0.last_active_ms < last + 60, "reading isn't activity");
+        let last = log.0.last_active_ms;
+        log.push(EventKind::responded(Response::default()));
+        assert_eq!(log.0.last_active_ms, last, "nor is measuring");
     }
 
     #[test]

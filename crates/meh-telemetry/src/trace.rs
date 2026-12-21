@@ -1,9 +1,12 @@
 use crate::shape::{LEFT, UNSEEN};
-use sentry::{Hub, metrics, protocol::SpanStatus};
+use sentry::{
+    Hub, TransactionContext, metrics,
+    protocol::{SpanStatus, Value},
+};
 use std::{
     sync::Arc,
     thread::{Scope, ScopedJoinHandle},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tokio::task::{JoinHandle, spawn_blocking};
 use tracing::{Span, dispatcher, field::Empty};
@@ -42,6 +45,44 @@ pub fn apart<T>(make: impl FnOnce() -> T) -> T {
     let hub = Arc::new(Hub::new_from_top(Hub::current()));
     hub.configure_scope(|scope| scope.set_span(None));
     Hub::run(hub, make)
+}
+
+pub struct Past<'a> {
+    pub op: &'a str,
+    pub name: &'a str,
+    pub within: &'a str,
+    pub began_ms: u64,
+    pub ended_ms: u64,
+    pub about: Vec<(&'static str, Value)>,
+    pub error: Option<&'a str>,
+}
+
+impl Past<'_> {
+    pub fn tell(self) {
+        let at = |ms| SystemTime::UNIX_EPOCH + Duration::from_millis(ms);
+        let within = [("sentry-trace", self.within)];
+        let context = TransactionContext::continue_from_headers(self.name, self.op, within);
+        let hub = Hub::current();
+        let span = hub.start_transaction_with_timestamp(context, at(self.began_ms));
+        for (name, said) in self.about {
+            span.set_data(name, said);
+        }
+        if let Some(kind) = self.error {
+            span.set_data("error.type", kind.into());
+            span.set_data("otel.status_code", "ERROR".into());
+            span.set_status(status_of(kind));
+        }
+        span.finish_with_timestamp(at(self.ended_ms.max(self.began_ms)));
+    }
+}
+
+fn status_of(kind: &str) -> SpanStatus {
+    match kind {
+        "cancelled" | LEFT | UNSEEN => SpanStatus::Cancelled,
+        "timeout" => SpanStatus::DeadlineExceeded,
+        "restarted" => SpanStatus::Aborted,
+        _ => SpanStatus::InternalError,
+    }
 }
 
 pub fn process(program: &str, verb: &str) -> Span {
@@ -99,16 +140,10 @@ pub fn failed(span: &Span, kind: &str) {
     }
     span.record("error.type", kind);
     span.record("otel.status_code", "ERROR");
-    let status = match kind {
-        "cancelled" | LEFT | UNSEEN => SpanStatus::Cancelled,
-        "timeout" => SpanStatus::DeadlineExceeded,
-        "restarted" => SpanStatus::Aborted,
-        _ => SpanStatus::InternalError,
-    };
     span.in_scope(|| {
         sentry::configure_scope(|scope| {
             if let Some(span) = scope.get_span() {
-                span.set_status(status);
+                span.set_status(status_of(kind));
             }
         });
     });

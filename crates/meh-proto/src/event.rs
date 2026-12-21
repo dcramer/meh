@@ -146,6 +146,23 @@ impl std::iter::Sum for Usage {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct Response {
+    pub began_ms: u64,
+    pub ended_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_chunk_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<Usage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut_off: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "outcome", rename_all = "snake_case")]
@@ -186,7 +203,26 @@ pub struct Offer {
     pub prompt: String,
 }
 
+const LONGEST_NAME: usize = 200;
+
+fn is_short(name: &str) -> bool {
+    name.len() <= LONGEST_NAME
+}
+
 impl EventKind {
+    pub fn responded(response: Response) -> Self {
+        let first = |name: String| name.chars().take(LONGEST_NAME).collect();
+        Self::Responded(Response {
+            model: response.model.filter(|name| is_short(name)),
+            helper: response.helper.map(first),
+            ..response
+        })
+    }
+
+    pub fn is_a_measurement(&self) -> bool {
+        matches!(self, Self::Responded(_))
+    }
+
     pub fn note(text: impl Into<String>) -> Self {
         Self::Note {
             text: text.into(),
@@ -528,6 +564,7 @@ pub enum EventKind {
         note: String,
     },
     Step(Step),
+    Responded(Response),
     Background {
         tasks: Vec<BackgroundTask>,
     },

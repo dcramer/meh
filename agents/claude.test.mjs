@@ -64,6 +64,7 @@ put('node_modules/@anthropic-ai/claude-agent-sdk/sdk.js', `
       if (options.resume === 'dies') {
         throw await new Promise((resolve) => (options.dies = () => (resolve(new Error('killed')), new Error('killed'))));
       }
+      if (options.resume === 'streams') yield* JSON.parse(process.env.STREAMS).map((event) => ({ type: 'stream_event', event }));
       if (options.resume === 'strays') void Promise.reject(new Error('nobody looked at this'));
       if (options.resume === 'plans') {
         for (const input of JSON.parse(process.env.PLANS)) await options.hooks.Stop[0].hooks[0](input);
@@ -356,6 +357,36 @@ test('a plan token on the device keeps paying, whatever else is set up', async (
   assert.equal(settings.env.ANTHROPIC_API_KEY, '');
   assert.equal('CLAUDE_CODE_OAUTH_TOKEN' in settings.env, false);
   assert.deepEqual((await given({}, { as_it_is: true })).settings, {});
+});
+
+test('a response is heard when it begins, first says something and ends', async () => {
+  const delta = (delta) => ({ type: 'content_block_delta', delta });
+  const block = (content_block) => ({ type: 'content_block_start', content_block });
+  const heard = [
+    { type: 'message_start', message: {} },
+    block({ type: 'thinking' }),
+    delta({ type: 'thinking_delta', thinking: 'Hm' }),
+    delta({ type: 'text_delta', text: 'Hi' }),
+    { type: 'message_delta', usage: { output_tokens: 5 } },
+    { type: 'message_start', message: {} },
+    block({ type: 'tool_use', name: 'Bash' }),
+    { type: 'message_delta', usage: { output_tokens: 7 } },
+  ];
+  const all = heard.toSpliced(7, 0, delta({ type: 'input_json_delta', partial_json: '{}' }), { type: 'content_block_stop' })
+    .toSpliced(3, 0, delta({ type: 'thinking_delta', thinking: 'mm' }), delta({ type: 'signature_delta', signature: 'x' }))
+    .toSpliced(2, 0, delta({ type: 'thinking_delta', thinking: '' }));
+  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], {
+    stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, STREAMS: JSON.stringify(all) },
+  });
+  const params = { claude_code, run: 1, thread: 'one', resume: 'streams', as_it_is: true };
+  sidecar.stdin.write(JSON.stringify({ id: 1, method: 'start', params }) + '\n');
+  const came = [];
+  for await (const line of createInterface({ input: sidecar.stdout })) {
+    const { method, params } = JSON.parse(line);
+    if (method === 'closed') sidecar.stdin.end();
+    if (method === 'message' && params.message.type === 'stream_event') came.push(params.message.event);
+  }
+  assert.deepEqual(came, heard);
 });
 
 test('a thread that could not start says if its session is gone, and can be started again', async () => {

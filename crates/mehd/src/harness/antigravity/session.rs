@@ -329,6 +329,7 @@ struct Asked {
 #[derive(Default)]
 struct State {
     asked: Vec<Asked>,
+    asked_ms: u64,
     takes_no_more: bool,
     was_stopped: bool,
 }
@@ -433,6 +434,7 @@ impl Session {
         chosen.map_err(before_it_got_this)?;
         let mut state = self.state.lock().unwrap();
         state.was_stopped = false;
+        state.asked_ms = now_ms();
         self.ask(&mut state, handover, content, true)?;
         if let Some(outputs) = self.outputs.upgrade() {
             let _ = outputs.send(Output::Event(EventKind::TurnStarted));
@@ -492,11 +494,16 @@ impl Pump {
                 Incoming::Notification { method, params } => {
                     if method == "session/update" && params["sessionId"] == self.session.as_str() {
                         let update = &params["update"];
-                        let heard = works(update).then(|| {
+                        let (heard, asked_ms) = {
                             let mut state = self.state.lock().unwrap();
-                            state.hears_the_next()
-                        });
-                        self.tell(heard.flatten().into_iter().collect());
+                            let is_asked = !state.asked.is_empty();
+                            let heard = works(update).then(|| state.hears_the_next());
+                            (heard.flatten(), is_asked.then_some(state.asked_ms))
+                        };
+                        self.tell(heard.into_iter().collect());
+                        if let Some(asked_ms) = asked_ms {
+                            self.translator.begins(asked_ms);
+                        }
                         let outputs = self.translator.update(update, now_ms());
                         self.tell(outputs);
                     }
@@ -518,7 +525,7 @@ impl Pump {
             let outputs = self.translator.finish(gone, was_stopped, now_ms());
             return self.tell(outputs);
         }
-        let mut outputs = self.translator.finish_message();
+        let mut outputs = self.translator.is_gone(now_ms());
         outputs.push(Output::CutOff(error));
         self.tell(outputs);
     }
@@ -825,6 +832,7 @@ mod tests {
     async fn next(outputs: &mut mpsc::UnboundedReceiver<Output>) -> EventKind {
         loop {
             match meh_testing::soon(outputs.recv()).await.unwrap() {
+                Output::Event(EventKind::Responded(_)) => {}
                 Output::Event(kind) => return kind,
                 Output::SignedOut => panic!("signed out"),
                 _ => {}

@@ -1,4 +1,4 @@
-use crate::event::Usage;
+use crate::event::{Response, Usage};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -15,6 +15,17 @@ impl From<Usage> for Tally {
         Self {
             all,
             by_model: BTreeMap::new(),
+        }
+    }
+}
+
+impl From<Response> for Tally {
+    fn from(Response { model, usage, .. }: Response) -> Self {
+        let all = usage.unwrap_or_default();
+        let by_model = model.into_iter().map(|model| (model, all));
+        Self {
+            all,
+            by_model: by_model.filter(|_| all.total() > 0).collect(),
         }
     }
 }

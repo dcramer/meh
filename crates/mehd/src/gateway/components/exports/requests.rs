@@ -225,7 +225,7 @@ fn a_test(now_ms: u64) -> Vec<super::span::Span> {
         project: None,
         title: "A test from meh".into(),
     };
-    let mut turn = Turn::new(about, 1);
+    let mut turn = Turn::new(about, 1, None);
     let id = MessageId::made_at(now_ms);
     let kinds = [
         EventKind::UserMessage {

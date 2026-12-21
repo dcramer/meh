@@ -94,6 +94,7 @@ export type EventKind =
   | { "kind": "waiting" } & Wait
   | { "kind": "wait_over", id: Id, end: WaitEnd, note: string }
   | { "kind": "step" } & Step
+  | { "kind": "responded" } & Response
   | { "kind": "background", tasks: Array<BackgroundTask> }
   | { "kind": "wake_ups", wake_ups: Array<WakeUp> }
   | { "kind": "shown", content: Array<Block>, by: string }
@@ -203,6 +204,16 @@ export type PullRequest = {
   checks: Checks;
   changes_requested: boolean;
   status: PrStatus;
+};
+
+export type Response = {
+  began_ms: number;
+  ended_ms: number;
+  first_chunk_ms?: number;
+  model?: string;
+  usage?: Usage;
+  helper?: string;
+  cut_off?: boolean;
 };
 
 export type ScreenRef = { by: string, id: string };

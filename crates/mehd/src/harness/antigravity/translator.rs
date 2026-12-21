@@ -1,3 +1,5 @@
+mod pace;
+
 use crate::adapter::Output;
 use crate::harness::{shown, within};
 use crate::rpc::RpcError;
@@ -10,6 +12,7 @@ use meh_proto::{
     },
     id::MessageId,
 };
+use pace::Pace;
 use serde_json::{Map, Value};
 use std::{collections::HashMap, path::PathBuf};
 
@@ -32,6 +35,7 @@ pub struct Translator {
     said: Option<Said>,
     calls: HashMap<String, Map<String, Value>>,
     used: Usage,
+    pace: Pace,
 }
 
 impl Translator {
@@ -41,20 +45,30 @@ impl Translator {
             said: None,
             calls: HashMap::new(),
             used: Usage::default(),
+            pace: Pace::default(),
         }
+    }
+
+    pub fn begins(&mut self, asked_ms: u64) {
+        self.pace.begins(asked_ms);
     }
 
     pub fn update(&mut self, update: &Value, now_ms: u64) -> Vec<Output> {
         match update["sessionUpdate"].as_str() {
-            Some("agent_message_chunk") => self.chunk(update, now_ms),
+            Some("agent_message_chunk") => {
+                let mut outputs = told(self.pace.writes());
+                outputs.extend(self.chunk(update, now_ms));
+                outputs
+            }
             Some("agent_thought_chunk") => {
-                let mut outputs = self.finish_message();
+                let mut outputs = told(self.pace.writes());
+                outputs.extend(self.finish_message());
                 outputs.push(Output::Live(Live::Thinking));
                 outputs
             }
             Some("tool_call" | "tool_call_update") => {
                 let mut outputs = self.finish_message();
-                outputs.extend(self.step(update));
+                outputs.extend(self.step(update, now_ms));
                 outputs
             }
             Some("plan") => {
@@ -67,7 +81,11 @@ impl Translator {
                 .map(|said| Output::Title(said.to_owned()))
                 .into_iter()
                 .collect(),
-            Some("usage_update") => self.finish_message(),
+            Some("usage_update") => {
+                let mut outputs = self.finish_message();
+                outputs.extend(told(self.pace.has_responded(now_ms)));
+                outputs
+            }
             _ => vec![],
         }
     }
@@ -110,6 +128,12 @@ impl Translator {
         said.into_iter().collect()
     }
 
+    pub fn is_gone(&mut self, now_ms: u64) -> Vec<Output> {
+        let mut outputs = self.finish_message();
+        outputs.extend(told(self.pace.ends(true, now_ms)));
+        outputs
+    }
+
     pub fn count(&mut self, reply: &Value) {
         let count = |key: &str| reply["usage"][key].as_u64().unwrap_or(0);
         let (input, output) = (count("inputTokens"), count("outputTokens"));
@@ -139,6 +163,8 @@ impl Translator {
     ) -> Vec<Output> {
         let mut outputs = self.finish_message();
         outputs.extend(self.leave_calls());
+        let was_cut_off = was_stopped || reply.is_err();
+        outputs.extend(told(self.pace.ends(was_cut_off, now_ms)));
         let usage = std::mem::take(&mut self.used);
         let end = match reply {
             _ if was_stopped => TurnEnd::Interrupted,
@@ -183,7 +209,7 @@ impl Translator {
         left.collect()
     }
 
-    fn step(&mut self, update: &Value) -> Option<Output> {
+    fn step(&mut self, update: &Value, now_ms: u64) -> Option<Output> {
         let id = update["toolCallId"].as_str()?;
         let known = self.calls.get(id);
         let is_named = ["title", "name"].iter().any(|key| update[*key].is_string());
@@ -191,11 +217,16 @@ impl Translator {
             return None;
         }
         let before = known.and_then(|call| self.read(id, call));
+        let was = known.map(status);
         let mut call = known.cloned().unwrap_or_default();
         for (key, value) in update.as_object()? {
             if !value.is_null() {
                 call.insert(key.clone(), value.clone());
             }
+        }
+        let is = status(&call);
+        if was != Some(is) {
+            self.pace.runs(id, is == StepStatus::Running, now_ms);
         }
         let after = self.read(id, &call);
         self.calls.insert(id.to_owned(), call);
@@ -311,6 +342,10 @@ impl Translator {
     }
 }
 
+fn told(kinds: impl IntoIterator<Item = EventKind>) -> Vec<Output> {
+    kinds.into_iter().map(Output::Event).collect()
+}
+
 fn plan_item(entry: &Value) -> Option<PlanItem> {
     Some(PlanItem {
         text: entry["content"].as_str()?.to_owned(),
@@ -408,6 +443,7 @@ fn resets_in(error: &str) -> Option<u64> {
 mod tests {
     use super::*;
     use crate::harness::odd;
+    use meh_proto::event::Response;
     use rand::RngExt;
     use serde_json::json;
 
@@ -460,6 +496,38 @@ mod tests {
         let usage = json!({"sessionUpdate": "usage_update", "used": 1, "size": 2});
         assert_eq!(texts(agent.update(&usage, NOW)), ["Two."]);
         assert!(agent.update(&usage, NOW).is_empty());
+    }
+
+    #[test]
+    fn a_response_ends_where_its_calls_begin_and_has_no_tokens_of_its_own() {
+        let mut agent = translator();
+        agent.begins(NOW);
+        let call = |id: &str, status: &str| {
+            json!({"sessionUpdate": "tool_call", "toolCallId": id, "kind": "read",
+                "title": "Read it", "status": status})
+        };
+        let usage = json!({"sessionUpdate": "usage_update", "used": 1, "size": 2});
+        let mut said = vec![];
+        for (at_ms, update) in [
+            (500, chunk("Looking.", None)),
+            (600, call("1", "in_progress")),
+            (620, call("1", "completed")),
+            (650, call("2", "in_progress")),
+            (670, call("2", "completed")),
+            (671, usage),
+        ] {
+            said.extend(events(agent.update(&update, NOW + at_ms)));
+        }
+        let responded = Response {
+            began_ms: NOW,
+            ended_ms: NOW + 600,
+            ..Response::default()
+        };
+        assert_eq!(said.last(), Some(&EventKind::Responded(responded)));
+        let all = said
+            .iter()
+            .filter(|kind| matches!(kind, EventKind::Responded(_)));
+        assert_eq!(all.count(), 1);
     }
 
     #[test]

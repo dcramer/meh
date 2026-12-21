@@ -5,7 +5,7 @@ use std::sync::{LazyLock, RwLock};
 
 const LONGEST: usize = 400;
 
-const FACTS: [&str; 53] = [
+const FACTS: [&str; 55] = [
     "code.file.path",
     "code.function.name",
     "code.line.number",
@@ -17,6 +17,7 @@ const FACTS: [&str; 53] = [
     "gen_ai.operation.name",
     "gen_ai.provider.name",
     "gen_ai.request.model",
+    "gen_ai.response.time_to_first_chunk",
     "gen_ai.tool.name",
     "gen_ai.tool.type",
     "gen_ai.usage.cache_read.input_tokens",
@@ -39,6 +40,7 @@ const FACTS: [&str; 53] = [
     "meh.script_ms",
     "meh.thread",
     "meh.took_ms",
+    "meh.usage.of",
     "meh.was_here",
     "meh.way",
     "network.protocol.version",

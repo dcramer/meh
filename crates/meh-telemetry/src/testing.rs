@@ -8,7 +8,7 @@ use sentry::{
     protocol::{EnvelopeItem, SpanId, TraceId},
 };
 use serde_json::Value;
-use std::{cell::Cell, collections::BTreeMap};
+use std::{cell::Cell, collections::BTreeMap, time::SystemTime};
 use tracing_subscriber::prelude::*;
 
 thread_local! {
@@ -26,6 +26,8 @@ pub struct Recorded {
     pub trace: TraceId,
     pub id: SpanId,
     pub parent: Option<SpanId>,
+    pub began: SystemTime,
+    pub ended: Option<SystemTime>,
     pub data: BTreeMap<String, Value>,
 }
 
@@ -56,6 +58,8 @@ pub fn spans(content: bool, run: impl FnOnce()) -> Vec<Recorded> {
             parent: own.parent_span_id.filter(|parent| {
                 parent.to_string() != crate::trace::nobody_in(&own.trace_id.to_string())
             }),
+            began: sent.start_timestamp,
+            ended: sent.timestamp,
             data: own.data.clone().into_iter().collect(),
         });
         all.extend(sent.spans.iter().map(|span| Recorded {
@@ -64,6 +68,8 @@ pub fn spans(content: bool, run: impl FnOnce()) -> Vec<Recorded> {
             trace: span.trace_id,
             id: span.span_id,
             parent: span.parent_span_id,
+            began: span.start_timestamp,
+            ended: span.timestamp,
             data: span.data.clone().into_iter().collect(),
         }));
     }

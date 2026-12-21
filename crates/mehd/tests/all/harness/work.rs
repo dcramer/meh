@@ -2,11 +2,11 @@ use super::{
     bench::{Bench, ends},
     host::COMMAND,
     mind::{Does, Mind, Step},
-    network::without_the_internet,
+    network::{is_for_a_name, without_the_internet},
 };
 use meh_proto::{
     content::Block,
-    event::{Event, EventKind, StepKind, TurnEnd},
+    event::{Event, EventKind, Response, StepKind, TurnEnd, Usage},
     id::ThreadId,
     profile::Harness,
 };
@@ -101,6 +101,26 @@ fn last_said(worker: &Worker, thread: ThreadId) -> String {
     said.unwrap()
 }
 
+fn every_response_was_measured(log: &[Event], asked: Option<usize>) {
+    let responses = log.iter().filter_map(|event| match &event.kind {
+        EventKind::Responded(response) => Some(response),
+        _ => None,
+    });
+    let responses: Vec<_> = responses.collect();
+    assert!(responses.len() > 2, "{log:#?}");
+    assert_eq!(responses.len(), asked.unwrap_or(responses.len()));
+    let is_in_order = |pair: &[&Response]| pair[0].ended_ms <= pair[1].began_ms;
+    assert!(responses.windows(2).all(is_in_order), "{responses:#?}");
+    let used = responses.iter().map(|response| response.usage.unwrap());
+    let used: Usage = used.sum();
+    let total = log.iter().find_map(|event| match &event.kind {
+        EventKind::TurnFinished { usage, .. } => Some(usage.all),
+        _ => None,
+    });
+    let total = total.unwrap();
+    assert!(total.includes(&used), "{used:?} of {total:?}");
+}
+
 pub async fn does_its_work(bench: Bench) {
     let (agents, worker) = bench.start();
     let mut updates = worker.updates();
@@ -117,6 +137,13 @@ pub async fn does_its_work(bench: Bench) {
             println!("  {:?} {:?}: {}", step.status, step.kind, step.subject);
         }
     }
+    let is_pretend = bench.sign_in.api_key.as_deref() == Some("made-up");
+    let asked = bench.anthropic.heard().into_iter();
+    let asked = asked
+        .filter(|asked| asked.path == "/v1/messages" && !is_for_a_name(&asked.request))
+        .count();
+    let asked = asked + bench.openai.heard().len();
+    every_response_was_measured(&log, is_pretend.then_some(asked));
     let edit = log.iter().find_map(|event| match &event.kind {
         EventKind::Step(step) if step.kind == StepKind::Edit => step.files.first().cloned(),
         _ => None,

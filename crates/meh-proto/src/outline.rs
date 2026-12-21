@@ -39,6 +39,7 @@ pub fn outline(events: Vec<Event>) -> Vec<Event> {
         };
         match &event.kind {
             EventKind::AgentMessage { .. } if !answers.contains(&event.seq) => {}
+            EventKind::Responded(_) if ends_with_what_was_skipped(&outline) => {}
             EventKind::Step(step) if shows_something(step) => {
                 outline.push(event);
                 continue;
@@ -65,6 +66,11 @@ pub fn outline(events: Vec<Event>) -> Vec<Event> {
         }
     }
     outline
+}
+
+fn ends_with_what_was_skipped(outline: &[Event]) -> bool {
+    let last = outline.last().map(|event| &event.kind);
+    matches!(last, Some(EventKind::Skipped(_)))
 }
 
 impl Skipped {
@@ -138,7 +144,7 @@ mod tests {
     use super::*;
     use crate::{
         content::Data,
-        event::{StepKind, TurnEnd, Usage},
+        event::{Response, StepKind, TurnEnd, Usage},
         id::{MessageId, QuestionId},
     };
 
@@ -229,6 +235,25 @@ mod tests {
         };
         assert_eq!(left_out.files, [changed]);
         assert!(matches!(short[2].kind, EventKind::AgentMessage { .. }));
+    }
+
+    #[test]
+    fn what_was_measured_never_breaks_up_the_work_or_adds_to_it() {
+        let responded = || EventKind::Responded(Response::default());
+        let [starts, ends] = does("a");
+        let short = outline(log(vec![
+            EventKind::TurnStarted,
+            starts,
+            responded(),
+            ends,
+            responded(),
+            says(1, "Done."),
+            responded(),
+            over(),
+        ]));
+        assert_eq!(seqs(&short), [(1, 1), (2, 5), (6, 6), (7, 7), (8, 8)]);
+        assert_eq!(skipped(&short[1]).steps, 1);
+        assert_eq!(short[3].kind, responded());
     }
 
     #[test]

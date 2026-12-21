@@ -4,6 +4,8 @@ use sha2::{Digest, Sha256};
 
 pub(super) const CACHE_WRITTEN: &str = "gen_ai.usage.cache_write.input_tokens";
 
+pub(super) const USAGE_OF: &str = "meh.usage.of";
+
 pub(super) type Trace = [u8; 16];
 pub(super) type SpanId = [u8; 8];
 
@@ -57,6 +59,11 @@ impl Span {
         if let Some(said) = said {
             self.says(name, said);
         }
+    }
+
+    pub(super) fn said(&self, name: &str) -> Option<&Said> {
+        let its = self.about.iter().find(|(its, _)| *its == name);
+        its.map(|(_, said)| said)
     }
 
     pub(super) fn fails(&mut self, is: &'static str, why: Option<String>) {

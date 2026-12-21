@@ -1,7 +1,7 @@
 use super::*;
 use meh_link::api::usage::Ended;
 use meh_proto::{
-    event::{ModelChoice, StepKind, SubthreadEnd},
+    event::{ModelChoice, Response, StepKind, SubthreadEnd},
     id::{ProfileId, ProjectId},
     tally::Tally,
 };
@@ -49,6 +49,9 @@ fn usage(input: u64, output: u64) -> Usage {
 }
 
 fn traced(end: Ended, by_model: &[(&str, Usage)], kinds: Vec<(u64, EventKind)>) -> Vec<Span> {
+    let kinds = (1..).zip(kinds);
+    let events = kinds.map(|(seq, (at_ms, kind))| Event { seq, at_ms, kind });
+    let events: Vec<_> = events.collect();
     let about = About {
         used: used(end, by_model),
         agent: "Claude Code",
@@ -56,9 +59,9 @@ fn traced(end: Ended, by_model: &[(&str, Usage)], kinds: Vec<(u64, EventKind)>) 
         project: Some("shop".into()),
         title: "Fix it".into(),
     };
-    let mut turn = Turn::new(about, 1);
-    for (seq, (at_ms, kind)) in (1..).zip(kinds) {
-        turn.saw(&Event { seq, at_ms, kind });
+    let mut turn = Turn::new(about, 1, told_by_response(&events));
+    for event in &events {
+        turn.saw(event);
     }
     turn.ends()
 }
@@ -178,6 +181,8 @@ fn a_turn_is_a_trace_of_what_the_agent_was_asked_said_and_ran() {
     assert_eq!(parts[1]["arguments"], json!({"command": "run a"}));
     assert_eq!(first[0]["finish_reason"], "tool_call");
     assert_eq!(says_of(chats[0], "gen_ai.usage.output_tokens"), None);
+    let marked = spans.iter().any(|span| says_of(span, USAGE_OF).is_some());
+    assert!(!marked, "it's from before responses were measured");
     assert_eq!(
         says_of(chats[1], "gen_ai.usage.output_tokens"),
         Some(&Said::Count(7))
@@ -196,6 +201,255 @@ fn a_turn_is_a_trace_of_what_the_agent_was_asked_said_and_ran() {
     assert_eq!(tools[1].failed.as_ref().unwrap().is, "tool_failed");
     let ids: std::collections::BTreeSet<_> = spans.iter().map(|span| span.id).collect();
     assert_eq!(ids.len(), spans.len());
+}
+
+fn responded(times: [u64; 2], used: Option<Usage>) -> Response {
+    Response {
+        began_ms: times[0],
+        ended_ms: times[1],
+        usage: used,
+        ..Response::default()
+    }
+}
+
+fn output_of(spans: &[Span]) -> u64 {
+    let chats = spans.iter().filter(|span| span.name.starts_with("chat "));
+    let counts = chats.filter_map(|chat| match says_of(chat, "gen_ai.usage.output_tokens") {
+        Some(Said::Count(count)) => Some(*count),
+        _ => None,
+    });
+    counts.sum()
+}
+
+fn called(chat: &Span) -> Vec<Value> {
+    let said = json_of(chat, "gen_ai.output.messages");
+    let parts = said[0]["parts"].as_array().unwrap().iter();
+    parts.map(|part| part["id"].clone()).collect()
+}
+
+const OUTPUT: &str = "gen_ai.usage.output_tokens";
+
+#[test]
+fn each_response_is_one_chat_however_its_tools_take_turns() {
+    let model = || Some("big-20260101".to_owned());
+    let first = Response {
+        first_chunk_ms: Some(250),
+        model: model(),
+        ..responded([1001, 3000], Some(usage(5, 40)))
+    };
+    let last = Response {
+        model: model(),
+        ..responded([3500, 8000], Some(usage(6, 7)))
+    };
+    let stopped = EventKind::ThreadStopped {
+        thread: ThreadId::made_at(2),
+        title: "Look".into(),
+    };
+    let total = Usage {
+        cache_read: 250,
+        cache_write: 20,
+        ..usage(20, 50)
+    };
+    let spans = traced(
+        Ended::Finished,
+        &[("big", total), ("small", usage(1, 2))],
+        vec![
+            (990, told("Fix it", false).1),
+            (1000, EventKind::TurnStarted),
+            (2000, step("a", RUNNING, None)),
+            (2010, step("a", DONE, None)),
+            (2500, step("b", RUNNING, None)),
+            (3001, EventKind::Responded(first)),
+            (3100, step("b", DONE, None)),
+            (3200, stopped),
+            (7000, says("Fixed")),
+            (8001, EventKind::Responded(last)),
+            (9000, finished()),
+        ],
+    );
+    let chats = named(&spans, "chat big");
+    let [rest, first, last] = chats[..] else {
+        panic!("{chats:#?}")
+    };
+    let all = [rest, first, last].map(times);
+    assert_eq!(all, [(1000, 9000), (1001, 3000), (3500, 8000)]);
+    assert_eq!(called(first), ["a", "b", "meh-0"]);
+    let heard = json_of(first, "gen_ai.input.messages");
+    assert_eq!(heard[0]["parts"][0]["content"], "Fix it");
+    let whole = [rest, first, last].map(|chat| says_of(chat, OUTPUT).cloned());
+    assert_eq!(whole, [3, 40, 7].map(|count| Some(Said::Count(count))));
+    assert_eq!(output_of(&spans), 52, "nothing counts twice");
+    let of = [rest, first, last].map(|chat| says_of(chat, USAGE_OF).cloned());
+    let is = |of: &str| Some(Said::from(of));
+    assert_eq!(of, [is("rest"), is("response"), is("response")]);
+    assert_eq!(
+        says_of(first, "gen_ai.response.time_to_first_chunk"),
+        Some(&Said::Amount(0.25))
+    );
+    assert_eq!(
+        says_of(last, "gen_ai.response.model"),
+        Some(&Said::from("big-20260101"))
+    );
+}
+
+#[test]
+fn an_agent_that_only_knows_the_total_has_it_on_its_last_response() {
+    let kinds = |end: EventKind| {
+        vec![
+            (1000, EventKind::TurnStarted),
+            (2000, step("a", RUNNING, None)),
+            (2100, step("a", DONE, None)),
+            (2101, EventKind::Responded(responded([1000, 2000], None))),
+            (4000, says("Fixed")),
+            (4001, EventKind::Responded(responded([2100, 4000], None))),
+            (9000, end),
+        ]
+    };
+    let spans = traced(Ended::Finished, &[("big", usage(5, 7))], kinds(finished()));
+    let chats = named(&spans, "chat big");
+    let all: Vec<_> = chats.iter().map(|chat| times(chat)).collect();
+    assert_eq!(all, [(1000, 2000), (2100, 4000)]);
+    assert_eq!(says_of(chats[0], USAGE_OF), None);
+    assert_eq!(says_of(chats[1], USAGE_OF), Some(&Said::from("rest")));
+    assert_eq!(output_of(&spans), 7);
+}
+
+#[test]
+fn what_a_helper_used_is_on_its_own_chats_if_its_told_and_left_over_if_it_isnt() {
+    let kinds = |helpers: Option<Usage>| {
+        let its_own = Response {
+            helper: Some("ask".into()),
+            ..responded([2400, 2900], helpers)
+        };
+        vec![
+            (1000, EventKind::TurnStarted),
+            (2000, step("ask", RUNNING, None)),
+            (
+                2001,
+                EventKind::Responded(responded([1000, 2000], Some(usage(1, 10)))),
+            ),
+            (2500, step("in", RUNNING, Some("ask"))),
+            (2600, step("in", DONE, Some("ask"))),
+            (2900, EventKind::Responded(its_own)),
+            (4000, step("ask", DONE, None)),
+            (9000, finished()),
+        ]
+    };
+    let total = Usage {
+        cache_read: 200,
+        cache_write: 20,
+        ..usage(3, 30)
+    };
+    let told = traced(
+        Ended::Finished,
+        &[("big", total)],
+        kinds(Some(usage(2, 20))),
+    );
+    assert_eq!(output_of(&told), 30);
+    let agents = named(&told, "invoke_agent Claude Code");
+    assert_eq!(times(agents[1]), (2400, 2900));
+    let [own, helpers] = named(&told, "chat big")[..] else {
+        panic!("{told:#?}")
+    };
+    assert_eq!(own.parent, Some(agents[0].id));
+    assert_eq!(helpers.parent, Some(agents[1].id));
+    assert_eq!(says_of(helpers, OUTPUT), Some(&Said::Count(20)));
+
+    let untold = traced(Ended::Finished, &[("big", total)], kinds(None));
+    assert_eq!(output_of(&untold), 30);
+    let rest = named(&untold, "chat big");
+    let rest: Vec<_> = rest.iter().map(|chat| says_of(chat, OUTPUT)).collect();
+    assert!(rest.contains(&Some(&Said::Count(20))), "{rest:?}");
+}
+
+#[test]
+fn a_response_that_was_cut_off_failed_and_one_that_was_over_didnt() {
+    let cut = |cut_off| {
+        let response = Response {
+            cut_off,
+            ..responded([1000, 2000], None)
+        };
+        let kinds = vec![
+            (1000, EventKind::TurnStarted),
+            (2001, EventKind::Responded(response)),
+            (2002, finished()),
+        ];
+        let spans = traced(Ended::Interrupted, &[], kinds);
+        let [chat] = named(&spans, "chat big")[..] else {
+            panic!("{spans:#?}")
+        };
+        chat.failed.as_ref().map(|failed| failed.is)
+    };
+    assert_eq!([cut(true), cut(false)], [Some("cancelled"), None]);
+}
+
+#[test]
+fn what_is_left_over_is_never_put_on_a_response_of_another_model() {
+    let response = |model: &str| Response {
+        model: Some(model.into()),
+        ..responded([1000, 2000], None)
+    };
+    let of = |said: &str| {
+        let kinds = vec![
+            (1000, EventKind::TurnStarted),
+            (2001, EventKind::Responded(response(said))),
+            (9000, finished()),
+        ];
+        let used = [("big", usage(5, 70)), ("small", usage(5, 7))];
+        let spans = traced(Ended::Finished, &used, kinds);
+        let chats = spans.iter().filter(|span| span.name.starts_with("chat "));
+        let mut all: Vec<_> = chats
+            .map(|chat| {
+                let model = says_of(chat, "gen_ai.response.model").cloned();
+                (times(chat), model.unwrap(), says_of(chat, OUTPUT).cloned())
+            })
+            .collect();
+        all.sort_by_key(|(times, ..)| times.1);
+        all
+    };
+    let (its_own, whole) = ((1000, 2000), (1000, 9000));
+    let count = |count| Some(Said::Count(count));
+    assert_eq!(
+        of("small"),
+        [
+            (its_own, "small".into(), count(7)),
+            (whole, "big".into(), count(70))
+        ]
+    );
+    assert_eq!(
+        of("other"),
+        [
+            (its_own, "other".into(), None),
+            (whole, "big".into(), count(70)),
+            (whole, "small".into(), count(7))
+        ]
+    );
+}
+
+#[test]
+fn responses_an_older_worker_doesnt_know_take_nothing_away() {
+    let kinds = vec![
+        (1000, EventKind::TurnStarted),
+        (2001, EventKind::Unknown),
+        (4000, says("Fixed")),
+        (9000, finished()),
+    ];
+    let spans = traced(Ended::Finished, &[("big", usage(5, 7))], kinds);
+    assert_eq!(output_of(&spans), 7);
+}
+
+#[test]
+fn responses_that_add_up_to_more_than_the_turn_arent_counted() {
+    let kinds = vec![
+        (1000, EventKind::TurnStarted),
+        (
+            2001,
+            EventKind::Responded(responded([1000, 2000], Some(usage(1, 99)))),
+        ),
+        (2002, finished()),
+    ];
+    let spans = traced(Ended::Finished, &[("big", usage(5, 7))], kinds);
+    assert_eq!(output_of(&spans), 7);
 }
 
 #[test]
@@ -352,6 +606,7 @@ fn a_subthread_is_linked_to_the_trace_of_its_first_turn() {
             title: String::new(),
         },
         1,
+        None,
     );
     assert_eq!(theirs.ends().last().unwrap().id, starts.links[0].span);
     let heard = json_of(spans.last().unwrap(), "gen_ai.input.messages");

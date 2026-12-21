@@ -673,6 +673,10 @@ impl Desk {
                 event,
                 summary,
             } => {
+                if event.kind.is_a_measurement() {
+                    let event = watching(thread).then_some(Report::Event { thread, event });
+                    return event.into_iter().collect();
+                }
                 let alert = alert(&event.kind, &summary);
                 let mut reports = vec![Report::Thread {
                     thread,
