@@ -76,7 +76,6 @@ struct SidePane<Content: View>: View {
         let width = span.upperBound - span.lowerBound
         let column = Column.within(width)
         content
-            .environment(\.isSheet, isSheet)
             .environment(\.topLine, side.topLine(in: step))
             .environment(\.isOutOfSight, !isShown)
             .environment(\.column, column)

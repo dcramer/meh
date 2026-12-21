@@ -29,7 +29,6 @@ struct Columns<Main: View, Panel: View>: View {
             }
             if hasMain {
                 main
-                    .environment(\.isSheet, true)
                     .environment(
                         \.showSidebar,
                         hasList ? nil : .asColumn(

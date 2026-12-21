@@ -14,7 +14,6 @@ struct AboveAndBelow<Main: View, Panel: View>: View {
         let room = layout.room
         VStack(spacing: 0) {
             main
-                .environment(\.isSheet, true)
                 .frame(height: max(crease.lowerBound - SideLayout.besideCrease - room.top, 0))
                 .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
                 .padding(.top, room.top)

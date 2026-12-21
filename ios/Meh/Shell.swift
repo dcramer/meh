@@ -50,7 +50,7 @@ struct Layout {
         min(max(size.width * 0.37, Self.sidebar.lowerBound), Self.sidebar.upperBound) - room.leading
     }
 
-    func sheetWidth(sidebarOut: Bool, hasPanel: Bool = false) -> CGFloat {
+    func sheetWidth(sidebarOut: Bool, hasPanel: Bool) -> CGFloat {
         let rest = size.width - room.leading - room.trailing - (sidebarOut ? sidebarWidth + Self.gap : 0)
         return hasPanel ? max((rest - Self.gap) / 2, Self.readable) : rest
     }
@@ -58,7 +58,6 @@ struct Layout {
 
 extension EnvironmentValues {
     @Entry var showSidebar: ShowSidebar?
-    @Entry var isSheet = false
     @Entry var column = Column.narrow
     @Entry var isCovered = false
     @Entry var hasSideButtons = false
