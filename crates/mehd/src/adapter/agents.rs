@@ -86,6 +86,24 @@ impl Agents {
         profile.ok_or_else(|| "this profile isn't signed in on this device".to_owned())
     }
 
+    fn signs_in_apart(
+        &self,
+        thread: ThreadId,
+        id: ProfileId,
+    ) -> Result<Option<(Harness, SignInSpec)>, String> {
+        if !self.runtime.has_room(thread)? {
+            return Ok(None);
+        }
+        let on_its_plan = SignInSpec {
+            on_plan: true,
+            ..SignInSpec::default()
+        };
+        let waits = self.waits_for_a_sign_in(id).map(|of| (of, on_its_plan));
+        let its = waits.map_or_else(|| self.profile(id), Ok)?;
+        let is_lent = its.1.api_key.is_some() || its.1.plan.is_some();
+        Ok((!is_lent).then_some(its))
+    }
+
     async fn write_title(&self, profile: ProfileId, asked: &str) -> Result<String, String> {
         let (harness, sign_in) = self.profile(profile)?;
         let asked = title::ask(asked);
@@ -164,10 +182,14 @@ impl Agents {
     }
 
     async fn prepare_launch(&self, launch: Launch) -> Result<Prepared, NotStarted> {
-        if self.waits_for_a_sign_in(launch.profile).is_some() {
+        let apart = self.signs_in_apart(launch.thread, launch.profile)?;
+        if apart.is_none() && self.waits_for_a_sign_in(launch.profile).is_some() {
             return Ok(Prepared::NotSignedIn);
         }
-        let (harness, sign_in) = self.profile(launch.profile)?;
+        let (harness, sign_in) = match apart {
+            Some(its) => its,
+            None => self.profile(launch.profile)?,
+        };
         if let Some(session) = &launch.resume {
             self.bring(harness, &sign_in, session).await?;
         }
@@ -328,7 +350,12 @@ impl Catalog for Agents {
         self.shop.door.environment(thread, port)
     }
 
-    fn sign_in_words(&self, profile: ProfileId, device: &str) -> String {
+    fn sign_in_words(&self, thread: ThreadId, profile: ProfileId, device: &str) -> String {
+        let apart = self.signs_in_apart(thread, profile);
+        if let Ok(Some((harness, _))) = apart {
+            let agent = harness.short_name();
+            return format!("Sign in to {agent} on {device} for sandboxes");
+        }
         if let Some(harness) = self.waits_for_a_sign_in(profile) {
             return format!("Sign in to {} on {device}", harness.short_name());
         }

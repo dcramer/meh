@@ -60,6 +60,7 @@ pub use updates::{AskedUpdate, NewVersion, UpdateThere};
 
 use crate::{
     answer::{Answer, sent},
+    habitat::HabitatKind,
     icons::Icon,
     keys::PublicKey,
     known::those_known,
@@ -725,6 +726,8 @@ pub struct StartThread {
     pub message: Option<MessageId>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub may_wait: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub habitat: Option<HabitatKind>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

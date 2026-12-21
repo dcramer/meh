@@ -6,6 +6,7 @@ use crate::{
         devices::DeviceIs,
         extensions::{ExtensionThere, RunsOn},
     },
+    habitat::{self, HabitatKind},
     known::those_known,
     load::{Load, Short},
     pairing::DeviceKind,
@@ -240,6 +241,12 @@ pub fn can_have(index: &Index, id: DeviceId, project: ProjectId) -> Result<(), S
     ))
 }
 
+pub fn can_start(index: &Index, id: DeviceId, project: ProjectId) -> Result<(), String> {
+    let kind = index.state.habitat_of(project);
+    can_have(index, id, project)?;
+    habitat::suits_device(index, kind, id)
+}
+
 pub fn gets_connector(index: &Index, id: DeviceId, connector: ConnectorId) -> bool {
     let mut projects = index.state.projects.iter();
     projects.any(|(project, its)| {
@@ -355,7 +362,7 @@ fn why_none_has(index: &Index, tag: &str) -> String {
     }
 }
 
-fn kind(on: &Where, article: &str) -> String {
+fn kind_of(on: &Where, article: &str) -> String {
     match on {
         Where::Tag { tag } => format!("{article} {tag} device"),
         _ => format!("{article} device"),
@@ -383,7 +390,7 @@ pub fn may(index: &Index, project: ProjectId, on: &Where) -> Result<Vec<DeviceId
         let mut refusals = refusals.into_iter().filter_map(Result::err);
         return Err(match (on, refusals.next()) {
             (Where::Computer { .. }, Some(why)) => why,
-            _ => format!("{} is for another group's projects", kind(on, "Every")),
+            _ => format!("{} is for another group's projects", kind_of(on, "Every")),
         });
     }
     Ok(may.into_iter().flatten().collect())
@@ -438,12 +445,34 @@ pub fn pick(
     model: Option<&str>,
     on: &Where,
 ) -> Result<DeviceId, NotPlaced> {
+    let kind = index.state.habitat_of(project);
+    pick_signed_in(index, (project, kind), profile, model, on)
+}
+
+pub fn pick_signed_in(
+    index: &Index,
+    project: (ProjectId, HabitatKind),
+    profile: ProfileId,
+    model: Option<&str>,
+    on: &Where,
+) -> Result<DeviceId, NotPlaced> {
     choose(index, project, profile, model, on, |_| false)
 }
 
 pub fn pick_or_wait_for_a_sign_in(
     index: &Index,
     project: ProjectId,
+    profile: ProfileId,
+    model: Option<&str>,
+    on: &Where,
+) -> Result<DeviceId, NotPlaced> {
+    let kind = index.state.habitat_of(project);
+    pick_to_live_in(index, (project, kind), profile, model, on)
+}
+
+pub fn pick_to_live_in(
+    index: &Index,
+    project: (ProjectId, HabitatKind),
     profile: ProfileId,
     model: Option<&str>,
     on: &Where,
@@ -478,11 +507,36 @@ fn lacks_model(index: &Index, profile: ProfileId, model: &str, place: &str) -> N
 
 fn choose(
     index: &Index,
-    project: ProjectId,
+    project: (ProjectId, HabitatKind),
     profile: ProfileId,
     model: Option<&str>,
     on: &Where,
     may_wait: impl Fn(DeviceId) -> bool,
+) -> Result<DeviceId, NotPlaced> {
+    let among = |is_later: &dyn Fn(DeviceId) -> bool| {
+        choose_among(index, project, profile, model, on, (&may_wait, is_later))
+    };
+    let refused = match among(&|_| false) {
+        Err(why) if project.1 == HabitatKind::Sandbox && !why.may_be_later() => why,
+        picked => return picked,
+    };
+    let could = among(&|id| index.workers[&id].is_checking_for_sandboxes());
+    Err(NotPlaced {
+        why: match could.map_or_else(|why| why.may_be_later(), |_| true) {
+            true => Why::Offline,
+            false => refused.why,
+        },
+        ..refused
+    })
+}
+
+fn choose_among(
+    index: &Index,
+    (project, kind): (ProjectId, HabitatKind),
+    profile: ProfileId,
+    model: Option<&str>,
+    on: &Where,
+    (may_wait, is_later): (&dyn Fn(DeviceId) -> bool, &dyn Fn(DeviceId) -> bool),
 ) -> Result<DeviceId, NotPlaced> {
     let shared = index
         .state
@@ -494,6 +548,7 @@ fn choose(
     {
         return Err(format!("{} is only for {group} projects", shared.name).into());
     }
+    habitat::suits_agent(kind, shared.harness, &shared.account)?;
     let one = matches!(on, Where::Computer { .. });
     let name = |id: DeviceId| index.state.devices[&id].name.clone();
     let mut left = may(index, project, on)?;
@@ -505,24 +560,34 @@ fn choose(
         } else if index.state.is_for_chats(project) {
             format!(
                 "{} has to update before it can have chats",
-                kind(on, "Every")
+                kind_of(on, "Every")
             )
         } else {
             let project = &index.state.projects[&project].name;
             format!(
                 "{project} isn't on {}, and has no remote to clone it from",
-                kind(on, "any")
+                kind_of(on, "any")
             )
         };
         return Err(why.into());
     }
-    let signed_in = |id: &DeviceId| index.workers[id].agents.profiles.contains(&profile);
+    habitat::suits_project(index, kind, project)?;
+    let first = left[0];
+    left.retain(|id| habitat::suits_device(index, kind, *id).is_ok() || is_later(*id));
+    if left.is_empty() {
+        let why = habitat::suits_device(index, kind, first).err();
+        let none = || format!("{} can run sandboxes yet", kind_of(on, "No"));
+        return Err(why.filter(|_| one).unwrap_or_else(none).into());
+    }
+    let who = (profile, shared.harness, &shared.account);
+    let signed_in =
+        |id: &DeviceId| habitat::is_signed_in(&index.workers[id], kind, who) || is_later(*id);
     let online = |id: &DeviceId| index.workers[id].takes_messages();
     if !left.iter().any(online) {
         let words = if one {
             format!("{} is offline", name(first))
         } else {
-            format!("{} is online", kind(on, "No"))
+            format!("{} is online", kind_of(on, "No"))
         };
         let why = Why::Offline;
         return Err(NotPlaced { why, words });
@@ -534,8 +599,12 @@ fn choose(
     } else {
         left.retain(|id| may_wait(*id));
         if left.is_empty() {
-            let place = if one { name(first) } else { kind(on, "any") };
-            return Err(format!("{} isn't signed in on {place}", shared.name).into());
+            let place = if one { name(first) } else { kind_of(on, "any") };
+            let lacks = match kind {
+                HabitatKind::Sandbox => "isn't signed in for sandboxes",
+                HabitatKind::Worktree | HabitatKind::Unknown => "isn't signed in",
+            };
+            return Err(format!("{} {lacks} on {place}", shared.name).into());
         }
     }
     if let Some(model) = model {
@@ -545,7 +614,7 @@ fn choose(
         if left.is_empty() && !ready.is_empty() {
             let place = match ready[..] {
                 [only] => name(only),
-                _ => format!("{} that's online", kind(on, "any")),
+                _ => format!("{} that's online", kind_of(on, "any")),
             };
             let lacks = lacks_model(index, profile, model, &place);
             let is_on_one_thats_away = away.iter().any(takes_it);
@@ -583,7 +652,7 @@ fn choose(
         why: Why::Offline,
         words: format!(
             "{} where {} is signed in is offline",
-            kind(on, "Every"),
+            kind_of(on, "Every"),
             shared.name
         ),
     })
@@ -609,27 +678,32 @@ pub struct Computer {
     pub lacks: BTreeMap<String, String>,
 }
 
+fn is_ready(index: &Index, project: ProjectId, device: DeviceId, profile: ProfileId) -> bool {
+    let kind = index.state.habitat_of(project);
+    habitat::is_signed_in_on(index, kind, device, profile)
+}
+
 pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
     let mut all: Vec<_> = matching(index, &Where::Anywhere)
         .into_iter()
         .filter(|id| runs(index, *id, project).is_ok())
-        .filter(|id| can_have(index, *id, project).is_ok())
+        .filter(|id| can_start(index, *id, project).is_ok())
         .map(|id| {
-            let (info, its) = (&index.workers[&id], index.device(id));
+            let its = index.device(id);
             let name = |id: &ProfileId| Some(index.state.profiles.get(id)?.name.clone());
             let to_sign_in = allowed(&index.state, project).into_iter();
             let to_sign_in = to_sign_in.filter(|its| {
-                !info.agents.profiles.contains(its) && could_sign_in(index, id, *its)
+                !is_ready(index, project, id, *its) && could_sign_in(index, id, *its)
             });
-            let ready = info.agents.profiles.iter();
-            let ready = ready.filter(|its| allows(&index.state, project, **its));
+            let ready = allowed(&index.state, project).into_iter();
+            let ready = ready.filter(|its| is_ready(index, project, id, *its));
             let running = |l: &&crate::api::Listed| l.worker == id && l.status.is_running;
             Computer {
                 id,
                 name: index.state.devices[&id].name.clone(),
                 tags: tags(index, id),
                 online: its.is_online(),
-                profiles: ready.filter_map(name).collect(),
+                profiles: ready.filter_map(|its| name(&its)).collect(),
                 to_sign_in: to_sign_in.filter_map(|its| name(&its)).collect(),
                 running: index.threads.values().filter(running).count(),
                 load: index.loads.get(&id).cloned(),
@@ -646,9 +720,9 @@ pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
 pub fn profiles(index: &Index, project: ProjectId) -> BTreeMap<ProfileId, Vec<DeviceId>> {
     let mut all: BTreeMap<_, Vec<_>> = BTreeMap::new();
     for computer in computers(index, project) {
-        let signed_in = index.workers[&computer.id].agents.profiles.iter();
-        for profile in signed_in.filter(|its| allows(&index.state, project, **its)) {
-            all.entry(*profile).or_default().push(computer.id);
+        let ready = allowed(&index.state, project).into_iter();
+        for profile in ready.filter(|its| is_ready(index, project, computer.id, *its)) {
+            all.entry(profile).or_default().push(computer.id);
         }
     }
     all
@@ -722,6 +796,7 @@ mod tests {
             AgentFailure, Listed, OwnSignIn,
             agents::{ModelsOf, Offered},
         },
+        habitat::Sandboxes,
         keys::DeviceKey,
         shared::{Connector, For, McpServer, Profile},
     };
@@ -853,6 +928,7 @@ mod tests {
                 profile,
                 choice,
                 parent: None,
+                is_sandboxed: false,
             };
             let mut summary = Summary::start(&Event {
                 seq: 1,
@@ -878,17 +954,8 @@ mod tests {
         Err(reason.to_owned())
     }
 
-    #[test]
-    fn a_thread_isnt_placed_where_its_model_isnt() {
-        let mut bench = Bench::new();
-        let profile = bench.subscription(None);
-        let [idle, busy] = ["idle", "busy"].map(|name| {
-            let id = bench.computer(name, &[]);
-            bench.info(id).agents.profiles.insert(profile);
-            id
-        });
-        bench.running(busy, profile);
-        let model = |id: &str, only_on: Option<DeviceId>| Offered {
+    fn offered(id: &str, only_on: Option<DeviceId>) -> Offered {
+        Offered {
             model: Model {
                 id: id.into(),
                 name: format!("{id} 5.5"),
@@ -899,14 +966,26 @@ mod tests {
                 is_older: false,
             },
             only_on: only_on.map(|its| [its].into()),
-        };
+        }
+    }
+
+    #[test]
+    fn a_thread_isnt_placed_where_its_model_isnt() {
+        let mut bench = Bench::new();
+        let profile = bench.subscription(None);
+        let [idle, busy] = ["idle", "busy"].map(|name| {
+            let id = bench.computer(name, &[]);
+            bench.info(id).agents.profiles.insert(profile);
+            id
+        });
+        bench.running(busy, profile);
         let gone = DeviceId::made_at(9);
         let models = ModelsOf {
             said_by: [idle, busy, gone].into(),
             all: vec![
-                model("Haiku", None),
-                model("Opus", Some(busy)),
-                model("Sonnet", Some(gone)),
+                offered("Haiku", None),
+                offered("Opus", Some(busy)),
+                offered("Sonnet", Some(gone)),
             ],
         };
         bench.index.models.insert(profile, models);
@@ -943,6 +1022,90 @@ mod tests {
             &anywhere,
         );
         assert!(later.unwrap_err().may_be_later(), "once busy is back");
+    }
+
+    #[test]
+    fn a_sandbox_needs_a_device_a_project_and_an_account_that_can_have_one() {
+        let mut bench = Bench::new();
+        let [near, far] = ["near", "far"].map(|name| bench.computer(name, &[]));
+        let codex = bench.profile("OpenAI", None, &[near, far]);
+        let claude = bench.subscription(None);
+        for id in [near, far] {
+            let agents = &mut bench.info(id).agents;
+            agents.profiles.insert(claude);
+            agents.own_sign_ins = Some(BTreeMap::new());
+        }
+        let can = |bench: &mut Bench, id| {
+            bench.info(id).habitats.sandboxes = Some(Sandboxes::Ready);
+        };
+        bench.index.state.habitat = HabitatKind::Sandbox;
+        let project = bench.project;
+        let words = |words: &str| refused(words);
+        assert_eq!(
+            bench.pick(codex, "near"),
+            words("near has to update to run sandboxes")
+        );
+        bench.info(far).habitats.sandboxes = Some(Sandboxes::Checking);
+        let later = pick(&bench.index, project, codex, None, &Where::Anywhere);
+        assert!(later.unwrap_err().may_be_later(), "once far has checked");
+        bench.info(far).agents.profiles.remove(&codex);
+        let later = pick(&bench.index, project, codex, None, &Where::Anywhere);
+        assert!(later.unwrap_err().may_be_later(), "it just started");
+        bench.info(far).agents.profiles.insert(codex);
+        can(&mut bench, near);
+        let models = ModelsOf {
+            said_by: [near, far].into(),
+            all: vec![offered("Opus", Some(far))],
+        };
+        bench.index.models.insert(codex, models);
+        let wants = |bench: &Bench| {
+            let on = Where::Anywhere;
+            pick(&bench.index, project, codex, Some("Opus"), &on).unwrap_err()
+        };
+        assert!(wants(&bench).may_be_later(), "far has it, once it can");
+        bench.info(far).agents.profiles.remove(&codex);
+        assert!(wants(&bench).may_be_later(), "it just started too");
+        bench.info(far).agents.profiles.insert(codex);
+        bench.info(far).habitats.sandboxes = Some(Sandboxes::Refused("no".into()));
+        assert!(!wants(&bench).may_be_later());
+        bench.index.models.clear();
+        bench.index.state.habitat = HabitatKind::Worktree;
+        for id in [near, far] {
+            bench.info(id).habitats.sandboxes = Some(Sandboxes::Checking);
+            bench.info(id).agents.profiles.remove(&codex);
+        }
+        let on = Where::Anywhere;
+        let signed_out = pick(&bench.index, project, codex, None, &on);
+        assert!(
+            !signed_out.unwrap_err().may_be_later(),
+            "worktrees wait for no check"
+        );
+        for id in [near, far] {
+            bench.info(id).agents.profiles.insert(codex);
+        }
+        bench.index.state.habitat = HabitatKind::Sandbox;
+        bench.info(near).habitats.sandboxes = None;
+        can(&mut bench, far);
+        assert_eq!(bench.pick(codex, "anywhere"), Ok(far));
+        assert!(can_start(&bench.index, near, project).is_err());
+        assert!(can_have(&bench.index, near, project).is_ok());
+
+        assert_eq!(
+            bench.pick(claude, "far"),
+            words("Claude isn't signed in for sandboxes on far")
+        );
+        let far_is = Where::Computer { id: far };
+        let waits = pick_or_wait_for_a_sign_in(&bench.index, project, claude, None, &far_is);
+        assert_eq!(waits, Ok(far));
+        let kept = &mut bench.info(far).habitats.signed_in_for_sandboxes;
+        kept.insert(claude);
+        assert_eq!(bench.pick(claude, "far"), Ok(far));
+
+        bench.project().remote = Some("https://gitlab.com/acme/api.git".into());
+        let why = bench.pick(codex, "far").unwrap_err();
+        assert!(why.starts_with("api isn't on GitHub"), "{why}");
+        bench.project().habitat = Some(HabitatKind::Worktree);
+        assert_eq!(bench.pick(codex, "near"), Ok(near));
     }
 
     #[test]

@@ -54,6 +54,7 @@ impl DeviceRelay for StartAgentSignIn {
         SignIn {
             harness: self.harness,
             profile: self.profile,
+            habitat: self.habitat,
         }
     }
 }
@@ -91,8 +92,14 @@ pub(super) async fn install(gateway: Gateway, caller: Caller, asked: InstallAgen
     relayed(gateway, caller, asked).await
 }
 
-async fn found(gateway: &Gateway, caller: &Caller, device: DeviceId) -> Result<Vec<FoundAccount>> {
-    let found = asks(gateway, caller, device, FindAccounts {}, ANSWERS_WITHIN);
+async fn found(
+    gateway: &Gateway,
+    caller: &Caller,
+    device: DeviceId,
+    just_signed_in: Option<ProfileId>,
+) -> Result<Vec<FoundAccount>> {
+    let finds = FindAccounts { just_signed_in };
+    let found = asks(gateway, caller, device, finds, ANSWERS_WITHIN);
     let mut found = found.await?;
     found.retain(|its| !its.account.is_shared());
     Ok(found)
@@ -103,7 +110,7 @@ pub(super) async fn get_accounts(
     caller: Caller,
     asked: GetAccounts,
 ) -> Result<Vec<SignedInAccount>> {
-    let found = found(&gateway, &caller, asked.device).await?;
+    let found = found(&gateway, &caller, asked.device, None).await?;
     Ok(gateway.with(|core| {
         let mut view = core.view();
         remember_models(&mut view, asked.device, &found);
@@ -226,6 +233,14 @@ pub(super) async fn start(
     asked: StartAgentSignIn,
 ) -> Result<AgentSignInStarted> {
     is_wanted(&gateway, &caller, asked.device, asked.harness)?;
+    let habitat = asked.profile.map(|profile| {
+        gateway.with(|core| {
+            let view = core.view();
+            let lacks = || view.index().sign_in_lacks(asked.device, profile);
+            asked.habitat.unwrap_or_else(lacks)
+        })
+    });
+    let asked = StartAgentSignIn { habitat, ..asked };
     let started = relayed(gateway.clone(), caller.clone(), asked).await?;
     handoff::watch(
         &gateway,
@@ -248,7 +263,7 @@ pub(super) async fn finish(
         profile: id,
         group,
     } = asked;
-    let found = found(&gateway, &caller, device).await?;
+    let found = found(&gateway, &caller, device, Some(id)).await?;
     let its: Vec<_> = found
         .into_iter()
         .filter(|its| its.harness == harness)
@@ -275,5 +290,6 @@ pub(super) async fn finish(
         account,
         secret: None,
     };
-    adds(&gateway, &caller, new, Some((device, models)))
+    let models = (!models.is_empty()).then_some((device, models));
+    adds(&gateway, &caller, new, models)
 }

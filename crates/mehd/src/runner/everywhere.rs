@@ -11,6 +11,7 @@ use crate::{
 };
 use meh_link::{
     api::{Input, Open},
+    habitat::WhyNot,
     pairing::Bytes,
     release::Version,
 };
@@ -36,11 +37,12 @@ pub trait ItsRoom: Starts {
     fn opens(&self) -> Result<(), String>;
     fn leads_in(&self) -> Option<&'static str>;
     fn path(&self, given: String) -> String;
+    fn is_signed_in(&self) -> bool;
     fn fits(self: Arc<Self>, spec: StartSession) -> Reply<'static, StartSession>;
 }
 
 pub trait Rooms: Send + Sync {
-    fn check(&self) -> Reply<'_, ()>;
+    fn check(&self) -> Reply<'_, (), WhyNot>;
     fn made(&self) -> BTreeSet<ThreadId>;
     fn room_of(&self, thread: ThreadId) -> Result<Option<Arc<dyn ItsRoom>>, String>;
     fn leaves(&self, thread: ThreadId);
@@ -337,6 +339,7 @@ impl Runtime for Arc<Everywhere> {
     ) -> Reply<'_, StartResult> {
         Box::pin(async move {
             let spec = match self.rooms.room_of(spec.thread)? {
+                Some(room) if !room.is_signed_in() => return Ok(StartResult::NotSignedIn),
                 Some(room) => room.fits(spec).await?,
                 None => spec,
             };
@@ -389,7 +392,7 @@ impl Runtime for Arc<Everywhere> {
         }
     }
 
-    fn can_make_rooms(&self) -> Reply<'_, ()> {
+    fn can_make_rooms(&self) -> Reply<'_, (), WhyNot> {
         self.rooms.check()
     }
 

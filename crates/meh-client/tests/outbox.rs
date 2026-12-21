@@ -185,6 +185,7 @@ impl<'a> App<'a> {
             notes: Notes::new(),
             message: None,
             may_wait: false,
+            habitat: None,
         };
         let (thread, gateway) = (start.id, self.link.paired().gateway);
         self.outbox.start(gateway, start, self.atlas.now_ms());

@@ -21,8 +21,12 @@ if (process.argv.slice(2).join(' ') === 'auth login') {
     console.log('Login failed: Invalid code');
     process.exit(1);
   }
-  mkdirSync(join(homedir(), '.claude'), { recursive: true });
-  writeFileSync(join(homedir(), '.claude/.credentials.json'), '{}');
+  const own = process.env.CLAUDE_CONFIG_DIR;
+  const folder = own ?? join(homedir(), '.claude');
+  const emailAddress = code.trim() === 'another' ? 'someone@example.com' : 'you@example.com';
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(own ?? homedir(), '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress } }));
+  writeFileSync(join(folder, '.credentials.json'), '{}');
   console.log('Login successful.');
   process.exit();
 }

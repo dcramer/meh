@@ -94,6 +94,13 @@ const ANTIGRAVITY: Named = Named {
     },
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InASandbox {
+    ThroughMeh,
+    SignsInApart,
+    CantRun,
+}
+
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[error("not an agent meh knows")]
 pub struct UnknownHarness;
@@ -122,6 +129,15 @@ impl Harness {
             Self::ClaudeCode => &CLAUDE_CODE,
             Self::Codex => &CODEX,
             Self::Antigravity => &ANTIGRAVITY,
+        }
+    }
+
+    pub fn in_a_sandbox(self, account: &Account) -> InASandbox {
+        match (self, account) {
+            (Self::ClaudeCode | Self::Codex, Account::ApiKey { .. })
+            | (Self::Codex, Account::ChatGpt { .. }) => InASandbox::ThroughMeh,
+            (Self::ClaudeCode, Account::Subscription { .. }) => InASandbox::SignsInApart,
+            _ => InASandbox::CantRun,
         }
     }
 

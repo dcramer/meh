@@ -9,6 +9,7 @@ use crate::{
         settings::{Change, ChangeSettings, Grouped, Named},
     },
     concern::Concern,
+    habitat::HabitatKind,
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{
@@ -255,6 +256,26 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
                 limit: Limit::Temporary(TemporaryLimit::Bytes(100_000_000_000)),
             },
             "limited each device's temporary work to 100 GB",
+        ),
+        (
+            Change::Habitat {
+                habitat: HabitatKind::Sandbox,
+            },
+            "had new threads run in a sandbox",
+        ),
+        (
+            Change::ProjectHabitat {
+                project,
+                habitat: Some(HabitatKind::Worktree),
+            },
+            "had new threads of site run in a worktree",
+        ),
+        (
+            Change::ProjectHabitat {
+                project,
+                habitat: None,
+            },
+            "had site run threads as other projects do",
         ),
     ] {
         assert_eq!(all.does(&change), words);

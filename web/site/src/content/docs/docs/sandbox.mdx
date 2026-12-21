@@ -10,15 +10,15 @@ import Seq from "../../../drawings/Seq.astro";
 import Sky from "../../../drawings/Sky.astro";
 import Status from "../../../drawings/Status.astro";
 
-<Status is="planned">Until it is, [run agents where there's little to take](/docs/security/#what-you-can-do).</Status>
+<Status is="partial">It's experimental, and off until you pick it under **Habitat** in Settings › General.</Status>
 
-Agents never ask for permission, so today only your user's own limits hold them back. A sandbox is a
-[habitat](/docs/habitats/) that does, on your own devices.
+Agents never ask for permission, so in a worktree only your user's own limits hold them back. A sandbox is a
+[habitat](/docs/habitats/) that does more, on your own devices.
 
 <Plate name="jar" alt="A moon with a bored face, under a glass bell." />
 
 <Grid
-  columns={["Today", "In a sandbox"]}
+  columns={["In a worktree", "In a sandbox"]}
   rows={[
     ["Its own files, and what it runs", true, true],
     ["The internet", true, true],

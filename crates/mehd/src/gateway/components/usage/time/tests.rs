@@ -43,6 +43,7 @@ fn threads(all: &[(ThreadId, Option<ThreadId>, Said)]) -> Threads {
                 effort: None,
             },
             parent: *parent,
+            is_sandboxed: false,
         };
         let event = |seq, at, kind| Event {
             seq,

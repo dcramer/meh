@@ -4,6 +4,7 @@ mod connectors;
 mod devices;
 mod extensions;
 mod general;
+mod habitat;
 mod licenses;
 mod long_list;
 pub mod meters;

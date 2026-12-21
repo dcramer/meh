@@ -86,6 +86,7 @@ mod tests {
                 effort: None,
             },
             parent: None,
+            is_sandboxed: false,
         };
         let at_ms = last_active_ms;
         Summary::start(&Event {

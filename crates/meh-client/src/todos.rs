@@ -10,6 +10,7 @@ use meh_link::{
         todos::{Todo, What},
     },
     concern::Concern,
+    habitat::HabitatKind,
     place,
     shared::Whose,
 };
@@ -131,7 +132,12 @@ fn of_profile(index: &Index, profile: ProfileId, on: &[DeviceId]) -> Option<(Log
         [] | [_] => String::new(),
         several => format!(" on {}", words::count(several.len() as u64, "device")),
     };
-    let words = format!("{} is signed out{place}", its.name);
+    let lacks_one_for_sandboxes = |on| index.sign_in_lacks(on, profile) == HabitatKind::Sandbox;
+    let is = match !on.is_empty() && on.iter().all(|on| lacks_one_for_sandboxes(*on)) {
+        true => "isn't signed in for sandboxes",
+        false => "is signed out",
+    };
+    let words = format!("{} {is}{place}", its.name);
     Some((Logo::Agent(its.harness), words))
 }
 

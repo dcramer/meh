@@ -9,6 +9,7 @@ use meh_link::{
         agents::{self, Presence},
         profiles::Room,
     },
+    habitat::{HabitatKind, is_signed_in_on},
     place, recent,
     shared::{State, Where},
 };
@@ -54,7 +55,7 @@ impl Start {
         let could_run = |on: &Where| {
             let may = place::may(index, project, on).unwrap_or_default();
             let mut online = may.into_iter().filter(|id| index.device(*id).is_there());
-            online.any(|id| place::can_have(index, id, project).is_ok())
+            online.any(|id| place::can_start(index, id, project).is_ok())
         };
         let recent = recent::device(index, project).map(|id| Where::Computer { id });
         let mut used = last.cloned().into_iter().chain(recent);
@@ -138,7 +139,7 @@ impl Start {
         if let Some(on) = self.on.clone().filter(|_| self.picked.on) {
             let may = place::may(index, project, &on).unwrap_or_default();
             let mut may = may.into_iter();
-            if may.any(|id| place::can_have(index, id, project).is_ok()) {
+            if may.any(|id| place::can_start(index, id, project).is_ok()) {
                 start.pick_place(on);
             }
         }
@@ -399,7 +400,7 @@ pub fn places(index: &Index, project: ProjectId, last: Option<&Where>) -> [Vec<P
             (true, true) => String::new(),
             (true, false) => format!("Clones {project_name} there first"),
         };
-        let why = refused(&on).or_else(|| place::can_have(index, computer.worker, project).err());
+        let why = refused(&on).or_else(|| place::can_start(index, computer.worker, project).err());
         place(on, about, why)
     });
     let one = one.collect();
@@ -463,7 +464,7 @@ pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String
         let refused = place::pick(index, project, profile, model, on).err();
         let about_its_agent = worker
             .filter(|id| place::runs(index, *id, project).is_ok())
-            .filter(|id| place::can_have(index, *id, project).is_ok())
+            .filter(|id| place::can_start(index, *id, project).is_ok())
             .filter(|_| refused.is_none() || is_only_missing_a_sign_in(index, project, profile, on))
             .and_then(|id| about_its_agent(index, id, profile, refused.is_some()));
         if let Some(said) = about_its_agent.or(refused.map(|why| format!("{why}."))) {
@@ -471,7 +472,8 @@ pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String
         }
     }
     if info?.projects.has.contains(&project) {
-        return None;
+        let is_in_one = index.state.habitat_of(project) == HabitatKind::Sandbox;
+        return is_in_one.then(|| "Runs in a sandbox.".to_owned());
     }
     Some(match on {
         Where::Computer { .. } => {
@@ -589,8 +591,9 @@ pub fn is_signed_in(index: &Index, worker: DeviceId, profile: ProfileId) -> bool
 
 pub fn is_signed_in_at(index: &Index, project: ProjectId, profile: ProfileId, on: &Where) -> bool {
     let may = place::may(index, project, on).unwrap_or_default();
+    let kind = index.state.habitat_of(project);
     may.into_iter()
-        .any(|worker| is_signed_in(index, worker, profile))
+        .any(|worker| is_signed_in_on(index, kind, worker, profile))
 }
 
 #[cfg(test)]

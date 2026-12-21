@@ -12,6 +12,7 @@ pub use seatbelt::Seatbelt;
 
 use super::{door::Listens, room::Room};
 use crate::{adapter::Reply, processes::Environment};
+use meh_link::habitat::WhyNot;
 use std::{ffi::OsString, io, os::fd::OwnedFd, path::PathBuf, sync::Arc};
 
 pub struct Behind {
@@ -47,9 +48,16 @@ pub fn of_this_system(person: PathBuf) -> Arc<dyn Wall> {
     return Arc::new(Seatbelt { home: person });
 }
 
+pub fn away_from_the_keychain(command: Vec<String>) -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    return seatbelt::away_from_the_keychain(command);
+    #[cfg(not(target_os = "macos"))]
+    command
+}
+
 pub trait Wall: Send + Sync {
     fn first_part(&self) -> &'static str;
-    fn check(&self) -> Reply<'_, ()>;
+    fn check(&self) -> Reply<'_, (), WhyNot>;
     fn opens(&self, room: &Room) -> io::Result<WayOut>;
     fn path(&self, room: &Room, given: String) -> String;
     fn temporary(&self, room: &Room) -> PathBuf;

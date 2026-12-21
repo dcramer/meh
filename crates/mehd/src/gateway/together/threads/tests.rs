@@ -1,6 +1,7 @@
 mod answering;
 mod changing;
 mod delivering;
+mod habitats;
 mod putting_away;
 mod starting_later;
 mod waited_for;
@@ -116,6 +117,7 @@ impl Home {
             notes: Default::default(),
             message: Some(MessageId::made_at(1)),
             may_wait: false,
+            habitat: None,
         };
         let home = Self {
             bench,

@@ -1,5 +1,6 @@
 use super::{endpoint::endpoint, extensions::RunsOn};
 use crate::{
+    habitat::HabitatKind,
     load::MOST_TURNS,
     place,
     seen::on_one_line,
@@ -135,6 +136,20 @@ pub enum Change {
     Advanced {
         limit: Limit,
     },
+    Habitat {
+        habitat: HabitatKind,
+    },
+    ProjectHabitat {
+        project: ProjectId,
+        habitat: Option<HabitatKind>,
+    },
+}
+
+fn known_one(habitat: HabitatKind) -> Result<HabitatKind, CantSet> {
+    match habitat {
+        HabitatKind::Unknown => Err(CantSet::because("this gateway has to update first")),
+        habitat => Ok(habitat),
+    }
 }
 
 fn not_for_chats(state: &State, project: ProjectId) -> Result<(), CantSet> {
@@ -290,6 +305,12 @@ impl Setting for Change {
             Self::Advanced { limit } => {
                 state.advanced.set(*limit).map_err(CantSet::Refused)?;
             }
+            Self::Habitat { habitat } => state.habitat = known_one(*habitat)?,
+            Self::ProjectHabitat { project, habitat } => {
+                not_for_chats(state, *project)?;
+                let habitat = habitat.map(known_one).transpose()?;
+                there(&mut state.projects, project, "project")?.habitat = habitat;
+            }
         }
         Ok(())
     }
@@ -406,6 +427,20 @@ impl Setting for Change {
                 format!("turned automatic updates {did}")
             }
             Self::Advanced { limit } => limit.describe(),
+            Self::Habitat { habitat } => match habitat {
+                HabitatKind::Sandbox => "had new threads run in a sandbox".to_owned(),
+                _ => "had new threads run in a worktree".to_owned(),
+            },
+            Self::ProjectHabitat { project, habitat } => {
+                let project = state.project_name(*project);
+                match habitat {
+                    None => format!("had {project} run threads as other projects do"),
+                    Some(HabitatKind::Sandbox) => {
+                        format!("had new threads of {project} run in a sandbox")
+                    }
+                    Some(_) => format!("had new threads of {project} run in a worktree"),
+                }
+            }
         }
     }
 }

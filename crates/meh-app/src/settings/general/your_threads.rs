@@ -306,7 +306,7 @@ impl Shell {
             .detail(says(needs, chosen, now.as_ref(), trouble))
             .refused(trouble.is_some())
             .control(self.pick_of_your_threads(chosen, cx));
-        let mut rows = vec![to.render(cx)];
+        let mut rows = vec![self.habitat_row(None, cx), to.render(cx)];
         match needs {
             Needs::Nothing => {}
             Needs::SignIn(id) => rows.extend(self.sign_in_of_your_threads(id, cx)),

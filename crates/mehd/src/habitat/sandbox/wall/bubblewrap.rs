@@ -8,6 +8,7 @@ use crate::{
     runner::relay,
     scratch::Scratch,
 };
+use meh_link::habitat::WhyNot;
 use meh_proto::id::ThreadId;
 use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 use serde::Deserialize;
@@ -53,6 +54,40 @@ const OF_ETC: [&str; 20] = [
     "services",
     "ssl",
 ];
+
+const RESTRICTS: &str = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
+const LETS_IT: &str = "printf '%s\\n' 'abi <abi/4.0>,' 'include <tunables/global>' \
+'profile bwrap /usr/bin/bwrap flags=(unconfined) { userns, }' \
+| sudo tee /etc/apparmor.d/bwrap >/dev/null && sudo apparmor_parser -r /etc/apparmor.d/bwrap";
+const INSTALLS: [(&str, &str); 4] = [
+    ("/usr/bin/apt-get", "sudo apt-get install -y bubblewrap"),
+    ("/usr/bin/dnf", "sudo dnf install -y bubblewrap"),
+    ("/usr/bin/pacman", "sudo pacman -S --noconfirm bubblewrap"),
+    ("/usr/bin/zypper", "sudo zypper install -y bubblewrap"),
+];
+
+#[derive(Clone, Copy)]
+enum Lacks {
+    Program,
+    Leave,
+}
+
+fn lacks(what: Lacks) -> WhyNot {
+    match what {
+        Lacks::Leave => WhyNot {
+            why: "Run this there once. It needs your password".to_owned(),
+            command: Some(LETS_IT.to_owned()),
+        },
+        Lacks::Program => {
+            let mut all = INSTALLS.iter();
+            let installs = all.find(|(with, _)| Path::new(with).exists());
+            WhyNot {
+                why: "It needs bubblewrap, which installs with your password".to_owned(),
+                command: installs.map(|(_, command)| (*command).to_owned()),
+            }
+        }
+    }
+}
 
 #[derive(Deserialize)]
 struct Info {
@@ -212,12 +247,12 @@ impl Wall for Bubblewrap {
         "--room"
     }
 
-    fn check(&self) -> Reply<'_, ()> {
+    fn check(&self) -> Reply<'_, (), WhyNot> {
         Box::pin(async {
             if pc::is_wsl() {
-                return Err("sandboxes don't work in WSL yet".to_owned());
+                return Err("Sandboxes don't work in WSL yet".into());
             }
-            let said = |error: io::Error| error.to_string();
+            let said = |error: io::Error| WhyNot::from(error.to_string());
             let scratch = Scratch::new().map_err(said)?;
             let room = Room::of(&scratch, ThreadId::made_at(1));
             let work = scratch.join("work");
@@ -240,12 +275,18 @@ impl Wall for Bubblewrap {
                 .kill_on_drop(true);
             let done = timeout(WITHIN, command.output()).await;
             let done = done.map_err(|_| "bubblewrap doesn't answer")?;
-            let done = done.map_err(|error| format!("bubblewrap isn't here: {error}"))?;
-            let why = String::from_utf8_lossy(&done.stderr);
-            match done.status.success() {
-                true => Ok(()),
-                false => Err(format!("bubblewrap may not make one: {}", why.trim())),
+            let done = done.map_err(|_| lacks(Lacks::Program))?;
+            if done.status.success() {
+                return Ok(());
             }
+            let is_kept_from_it = fs::read_to_string(RESTRICTS).is_ok_and(|its| its.trim() == "1");
+            Err(match is_kept_from_it {
+                true => lacks(Lacks::Leave),
+                false => {
+                    let why = String::from_utf8_lossy(&done.stderr);
+                    format!("Bubblewrap can't make one: {}", why.trim()).into()
+                }
+            })
         })
     }
 

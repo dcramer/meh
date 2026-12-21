@@ -80,7 +80,7 @@ export type Ended = "done" | "taken" | "refused";
 export type Event = { seq: number, at_ms: number } & EventKind;
 
 export type EventKind =
-  | { "kind": "created", title: string, profile: Id, choice: ModelChoice, parent?: Id }
+  | { "kind": "created", title: string, profile: Id, choice: ModelChoice, parent?: Id, is_sandboxed?: boolean }
   | { "kind": "renamed", title: string }
   | { "kind": "user_message", id: Id, content: Array<Block>, device: Id | null, queued?: boolean, from?: Sender }
   | { "kind": "delivered", messages: Array<Id>, answers?: Array<Id> }

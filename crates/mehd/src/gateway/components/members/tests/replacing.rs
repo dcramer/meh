@@ -206,7 +206,12 @@ async fn a_thread_whose_start_wasnt_answered_goes_to_the_new_one() {
     let old = home.old.id;
     let placed = home.gateway().with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            threads::goes_to(step, late, old, None)
+            threads::goes_to(
+                step,
+                late,
+                old,
+                (None, meh_link::habitat::HabitatKind::Worktree),
+            )
         })
     });
     placed.unwrap();

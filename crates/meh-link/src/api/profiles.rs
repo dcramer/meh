@@ -7,9 +7,12 @@ use super::{
     endpoint::endpoint,
     settings::{Change, Grouped, Named},
 };
-use crate::shared::{
-    State,
-    setting::{CantSet, Setting},
+use crate::{
+    habitat::HabitatKind,
+    shared::{
+        State,
+        setting::{CantSet, Setting},
+    },
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
@@ -70,6 +73,8 @@ pub struct StartAgentSignIn {
     pub harness: Harness,
     #[serde(default)]
     pub profile: Option<ProfileId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub habitat: Option<HabitatKind>,
 }
 
 endpoint!(

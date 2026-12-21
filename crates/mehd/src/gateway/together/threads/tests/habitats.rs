@@ -1,0 +1,144 @@
+use super::super::start_thread;
+use super::*;
+use crate::gateway::shared::api::ToThread;
+use meh_link::{
+    api::{SuggestionAct, threads::ActOnSuggestion},
+    habitat::{HabitatKind, HabitatsThere, Sandboxes},
+};
+use meh_proto::id::SuggestionId;
+
+fn starts_in(kind: HabitatKind) -> impl Fn(&What) -> bool {
+    move |what| {
+        let its = match what {
+            What::Start(start) => (HabitatKind::Worktree, &start.start),
+            What::StartInSandbox(order::StartInSandbox { start }) => {
+                (HabitatKind::Sandbox, &start.start)
+            }
+            _ => return false,
+        };
+        its.0 == kind && its.1.habitat == Some(kind)
+    }
+}
+
+pub(super) fn says(home: &Home, on: &Worker, sandboxes: impl Into<Option<Sandboxes>>) {
+    let mut info = home.gateway.index().workers[&on.id].clone();
+    info.habitats = HabitatsThere {
+        sandboxes: sandboxes.into(),
+        ..HabitatsThere::default()
+    };
+    on.reports(&home.gateway, Report::Info { info });
+}
+
+pub(super) fn uses_sandboxes(home: &Home) {
+    let picked = home.bench.edits(|state| {
+        state.habitat = HabitatKind::Sandbox;
+        let mut projects = state.projects.values_mut();
+        projects.next().unwrap().remote = Some("https://github.com/acme/api.git".into());
+        let mut profiles = state.profiles.values_mut();
+        profiles.next().unwrap().account = Account::key("sk-1234");
+    });
+    picked.unwrap();
+}
+
+#[tokio::test]
+async fn a_thread_starts_in_the_projects_habitat_where_that_can_be() {
+    let mut home = Home::new();
+    let _started = home.starts();
+    home.near.is_asked(starts_in(HabitatKind::Worktree)).await;
+
+    uses_sandboxes(&home);
+    home.start.id = ThreadId::made_at(2);
+    let refused = home.starts().await.unwrap().unwrap_err();
+    assert_eq!(refused.to_string(), "No device can run sandboxes yet");
+    says(&home, &home.near, Sandboxes::Refused("no".into()));
+    says(&home, &home.far, Sandboxes::Ready);
+    let _started = home.starts();
+    home.far.is_asked(starts_in(HabitatKind::Sandbox)).await;
+}
+
+#[tokio::test]
+async fn a_subthread_lives_as_the_thread_above_it_whatever_was_picked_since() {
+    let mut home = Home::new();
+    home.lists();
+    let above = home.start.id;
+    home.start.parent = Some(above);
+    home.start.id = ThreadId::made_at(2);
+    uses_sandboxes(&home);
+    let _started = home.starts();
+    home.near.is_asked(starts_in(HabitatKind::Worktree)).await;
+
+    says(&home, &home.near, Sandboxes::Ready);
+    let mut sandboxed = home.its();
+    sandboxed.is_sandboxed = true;
+    home.has(&home.near, &[(above, sandboxed)]);
+    let back = home
+        .bench
+        .edits(|state| state.habitat = HabitatKind::Worktree);
+    back.unwrap();
+    home.start.id = ThreadId::made_at(3);
+    let _started = home.starts();
+    home.near.is_asked(starts_in(HabitatKind::Sandbox)).await;
+}
+
+#[tokio::test]
+async fn a_thread_goes_on_starting_in_the_habitat_it_was_sent_with() {
+    let mut home = Home::new();
+    uses_sandboxes(&home);
+    says(&home, &home.near, Sandboxes::Ready);
+    let _lost = home.starts();
+    home.near.is_asked(starts_in(HabitatKind::Sandbox)).await;
+    let back = home
+        .bench
+        .edits(|state| state.habitat = HabitatKind::Worktree);
+    back.unwrap();
+    home.restarts();
+    home.near.comes_back(&home.gateway);
+    let _again = home.starts();
+    home.near.is_asked(starts_in(HabitatKind::Sandbox)).await;
+}
+
+#[tokio::test]
+async fn a_thread_starts_as_the_app_showed_it_or_in_what_was_picked_since() {
+    let mut home = Home::new();
+    let picks = |home: &Home, habitat| {
+        let picked = home.bench.edits(|state| state.habitat = habitat);
+        picked.unwrap();
+    };
+    uses_sandboxes(&home);
+    says(&home, &home.near, Sandboxes::Ready);
+    for (at, shown, picked) in [
+        (2, Some(HabitatKind::Sandbox), HabitatKind::Worktree),
+        (3, Some(HabitatKind::Worktree), HabitatKind::Sandbox),
+        (4, None, HabitatKind::Sandbox),
+    ] {
+        picks(&home, picked);
+        home.start.id = ThreadId::made_at(at);
+        home.start.habitat = shown;
+        let asked = start_thread(home.gateway.clone(), home.someone(), home.start.clone());
+        let _starting = tokio::spawn(asked);
+        home.near.is_asked(starts_in(HabitatKind::Sandbox)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_device_that_knows_no_sandboxes_splits_off_nothing_that_needs_one() {
+    let home = Home::new();
+    home.lists();
+    uses_sandboxes(&home);
+    let splits_off = || {
+        let asked = ActOnSuggestion {
+            thread: home.start.id,
+            suggestion: SuggestionId::made_at(1),
+            act: SuggestionAct::Start,
+        };
+        relayed::<_, ToThread>(home.gateway.clone(), home.someone(), asked)
+    };
+    says(&home, &home.near, None);
+    let refused = splits_off().await.unwrap_err();
+    assert_eq!(refused.to_string(), "gpu-2 has to update to run sandboxes");
+    says(&home, &home.near, Sandboxes::Ready);
+    let asked = tokio::spawn(splits_off());
+    let mut near = home.near;
+    near.is_asked(|what| matches!(what, What::Thread(_))).await;
+    asked.abort();
+}

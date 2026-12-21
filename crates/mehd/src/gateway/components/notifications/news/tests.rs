@@ -29,6 +29,7 @@ impl Bench {
             profile: ProfileId::made_at(1),
             choice,
             parent: None,
+            is_sandboxed: false,
         };
         let created = Event {
             seq: 1,

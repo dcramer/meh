@@ -22,6 +22,7 @@ fn has_a_thread(index: &mut Index, title: &str) -> ThreadId {
             effort: None,
         },
         parent: None,
+        is_sandboxed: false,
     };
     let created = Event {
         seq: 1,

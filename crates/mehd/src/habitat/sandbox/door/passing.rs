@@ -2,7 +2,10 @@ use super::{Inside, QUIET_FOR, Target};
 use crate::{commands::door::HOP_BY_HOP, way::said};
 use axum::{
     body::Body,
-    http::{HeaderMap, Request, StatusCode, Uri},
+    http::{
+        HeaderMap, Request, StatusCode, Uri,
+        header::{CONNECTION, TE, TRAILER, UPGRADE},
+    },
     response::Response,
 };
 use hyper::{
@@ -19,7 +22,12 @@ async fn asks(there: TcpStream) -> hyper::Result<SendRequest<Incoming>> {
 }
 
 fn only_whats_for_it(headers: &mut HeaderMap) {
-    for name in &HOP_BY_HOP {
+    let named = headers.get_all(CONNECTION).iter();
+    let named = named.filter_map(|its| its.to_str().ok());
+    let named = named.flat_map(|its| its.split(','));
+    let named: Vec<_> = named.filter_map(|its| its.trim().parse().ok()).collect();
+    let all = named.into_iter().chain(HOP_BY_HOP);
+    for name in all.chain([TE, TRAILER, UPGRADE]) {
         headers.remove(name);
     }
 }
@@ -31,7 +39,7 @@ impl Inside {
             Err(refused) => return refused,
         };
         let path = request.uri().path_and_query();
-        *request.uri_mut() = path.map_or_else(Uri::default, |path| path.clone().into());
+        *request.uri_mut() = path.map_or_else(|| Uri::from_static("/"), |path| path.clone().into());
         only_whats_for_it(request.headers_mut());
         let answers = async { asks(there).await?.send_request(request).await };
         let why = match timeout(QUIET_FOR, answers).await {

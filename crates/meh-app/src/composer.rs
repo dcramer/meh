@@ -27,7 +27,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{StartThread, profiles::Room, threads::StopThread},
-    place,
+    habitat, place,
     shared::Where,
 };
 use meh_proto::{
@@ -373,7 +373,11 @@ impl Shell {
         }
         let (worker, summary) = (listed.worker, listed.summary.clone());
         let profile = summary.profile;
-        if !waits_on_the_gateway && !compose::is_signed_in(&hub.index, worker, profile) {
+        let kind = hub.index.lives_in(thread).unwrap_or_default();
+        if !waits_on_the_gateway && !habitat::is_signed_in_on(&hub.index, kind, worker, profile) {
+            if let Err(why) = habitat::suits_device(&hub.index, kind, worker) {
+                return self.cant(sentence(&why), cx);
+            }
             let Some(shared) = hub.index.state.profiles.get(&profile) else {
                 let words = "This thread's profile was removed, so it can't take new messages.";
                 return self.cant(words, cx);
@@ -482,6 +486,7 @@ impl Shell {
             notes: Notes::new(),
             message: None,
             may_wait: false,
+            habitat: None,
         };
         self.hub.update(cx, |hub, cx| {
             hub.remember(cx, |prefs| {
@@ -508,7 +513,9 @@ impl Shell {
         let on = Where::Computer { id: listed.worker };
         let (project, profile) = (listed.project, listed.summary.profile);
         let model = Some(&*listed.summary.choice.model);
-        let refused = place::pick(index, project, profile, model, &on).err();
+        let usual = index.state.habitat_of(project);
+        let kind = usual.max(index.lives_in(thread).unwrap_or_default());
+        let refused = place::pick_signed_in(index, (project, kind), profile, model, &on).err();
         if let Some(why) = refused.filter(|why| !why.may_be_later()) {
             return self.cant(sentence(&why.words), cx);
         }
@@ -525,6 +532,7 @@ impl Shell {
             notes,
             message: None,
             may_wait: false,
+            habitat: Some(kind),
         };
         self.launch(start, window, cx);
     }

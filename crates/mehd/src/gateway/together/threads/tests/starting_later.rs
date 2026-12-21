@@ -1,6 +1,7 @@
 use super::{
     super::{archive_thread, changing::pin_thread, start_thread},
     delivering::{Queue, big, id},
+    habitats::{says, uses_sandboxes},
     *,
 };
 use crate::gateway::{Keep, While};
@@ -11,6 +12,7 @@ use meh_link::api::{
     projects::RemoveProject,
     threads::{ArchiveThread, PinThread, StartedThread},
 };
+use meh_link::habitat::{HabitatKind, Sandboxes};
 use std::collections::BTreeSet;
 
 const HASNT_STARTED: &str = "this thread hasn't started yet";
@@ -32,7 +34,13 @@ fn words(content: &[Block]) -> String {
 async fn start_comes(worker: &mut Worker) -> Start {
     loop {
         let order = worker.next_order().await;
-        if let What::Start(its) = order.what {
+        let its = match order.what {
+            What::Start(its) | What::StartInSandbox(order::StartInSandbox { start: its }) => {
+                Some(its)
+            }
+            _ => None,
+        };
+        if let Some(its) = its {
             return Start {
                 order: order.id,
                 by: order.device,
@@ -43,11 +51,11 @@ async fn start_comes(worker: &mut Worker) -> Start {
 }
 
 fn is_about_it(what: &What) -> bool {
-    matches!(what, What::Start(_) | What::Thread(_))
+    is_a_start(what) || matches!(what, What::Thread(_))
 }
 
 fn is_a_start(what: &What) -> bool {
-    matches!(what, What::Start(_))
+    matches!(what, What::Start(_) | What::StartInSandbox(_))
 }
 
 impl Queue {
@@ -586,4 +594,30 @@ async fn its_picture_waits_apart_and_starts_with_it() {
     queue.home.lists();
     queue.its_all_there().await;
     assert_eq!(queue.files(), 0);
+}
+
+#[tokio::test]
+async fn a_thread_that_waits_keeps_the_habitat_it_was_written_for() {
+    let mut queue = Queue::while_all_are_off();
+    uses_sandboxes(&queue.home);
+    queue.near_is_back();
+    says(&queue.home, &queue.home.near, Sandboxes::Checking);
+    queue.home.is_off();
+    assert_eq!(queue.starts_it().await.unwrap().device, None);
+    let its = |queue: &Queue| queue.starting().and_then(|its| its.start.habitat);
+    assert_eq!(
+        its(&queue),
+        Some(HabitatKind::Sandbox),
+        "as the gateway says"
+    );
+
+    let picks = |habitat| queue.home.bench.edits(|state| state.habitat = habitat);
+    picks(HabitatKind::Worktree).unwrap();
+    queue.home.comes_back_with(&[]);
+    meh_testing::comes_to_rest().await;
+    assert!(queue.home.near.wasnt_asked(is_about_it));
+    assert_eq!(its(&queue), Some(HabitatKind::Sandbox), "it still waits");
+    says(&queue.home, &queue.home.near, Sandboxes::Ready);
+    let came = start_comes(&mut queue.home.near).await;
+    assert_eq!(came.start.habitat, Some(HabitatKind::Sandbox));
 }

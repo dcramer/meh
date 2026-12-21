@@ -160,6 +160,7 @@ pub fn every_kind() -> Vec<EventKind> {
             profile,
             choice: choice.clone(),
             parent: Some(thread),
+            is_sandboxed: false,
         },
         EventKind::Renamed { title: text() },
         EventKind::UserMessage {

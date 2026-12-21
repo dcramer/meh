@@ -22,6 +22,7 @@ pub mod parcels;
 mod prs;
 mod pushes;
 mod repos;
+mod sandboxes;
 mod skills;
 mod tags;
 mod trying;
@@ -79,6 +80,7 @@ use meh_link::{
         tools::ConnectorTools,
     },
     build::unpack,
+    habitat::{HabitatKind, HabitatsThere, Sandboxes},
     load::Load,
     pairing::Bytes,
     place,
@@ -139,6 +141,7 @@ struct Inner {
     asked: Mutex<Asked>,
     heard_prs: tokio::sync::Mutex<HashMap<ThreadId, u64>>,
     agents: Notify,
+    began_to_use_sandboxes: Notify,
     limits_due: limits::Due,
     linked: Notify,
     cloning: tokio::sync::Mutex<()>,
@@ -198,7 +201,16 @@ struct Held {
     chosen: BTreeMap<Harness, bool>,
     trouble: Vec<String>,
     refused_keys: BTreeSet<String>,
-    signing_in: Vec<(String, Harness, Option<PathBuf>)>,
+    signing_in: Vec<SigningIn>,
+    refused_in_sandboxes: BTreeSet<ProfileId>,
+    took_for_sandboxes: BTreeMap<ProfileId, (Profile, bool)>,
+}
+
+struct SigningIn {
+    id: String,
+    harness: Harness,
+    folder: Option<PathBuf>,
+    for_sandboxes: Option<ProfileId>,
 }
 
 impl Held {
@@ -264,6 +276,10 @@ impl Desk {
             machine: machine::id(&home),
             wsl: pc::here(),
             to_stay_on: service::to_stay_on(),
+            habitats: HabitatsThere {
+                sandboxes: Some(Sandboxes::Checking),
+                ..HabitatsThere::default()
+            },
             projects: ProjectsThere {
                 clones_to: Some(clones::shown(&clones_to, &user)),
                 ..ProjectsThere::default()
@@ -300,6 +316,8 @@ impl Desk {
             trouble: vec![],
             refused_keys: BTreeSet::new(),
             signing_in: vec![],
+            refused_in_sandboxes: BTreeSet::new(),
+            took_for_sandboxes: BTreeMap::new(),
         });
         let (reports, _) = broadcast::channel(1024);
         let watched = Mutex::default();
@@ -344,6 +362,7 @@ impl Desk {
             asked: Mutex::default(),
             heard_prs: tokio::sync::Mutex::default(),
             agents: Notify::new(),
+            began_to_use_sandboxes: Notify::new(),
             limits_due: limits::Due::default(),
             linked: Notify::new(),
             cloning: tokio::sync::Mutex::default(),
@@ -827,9 +846,16 @@ impl Desk {
             _ if is_chat => self.start_chat(start.id).await?,
             _ => self.repo_for(start.project, start.parent).await?,
         };
-        let lives_in = match &parent {
-            Some(Ok((parent, _))) => parent.lives_in.clone(),
-            _ => LivesIn::Host,
+        let habitat = start
+            .habitat
+            .unwrap_or_else(|| state.habitat_of(start.project));
+        let is_sandboxed = match (&parent, habitat) {
+            (Some(Ok((parent, _))), _) => parent.lives_in != LivesIn::Host,
+            (_, HabitatKind::Worktree) => false,
+            (_, HabitatKind::Sandbox) => true,
+            (_, HabitatKind::Unknown) => {
+                return Err("this device has to update to start that".to_owned().into());
+            }
         };
         let at = repo.clone();
         let from = match (parent, from) {
@@ -858,9 +884,9 @@ impl Desk {
             false => self.0.home.worktrees().join(habitat::slug(&project.name)),
         };
         std::fs::create_dir_all(&root).map_err(say)?;
-        let sandbox = match lives_in {
-            LivesIn::Host => None,
-            LivesIn::Sandbox(_) => Some(self.new_sandbox(start.id, start.profile, &repo).await?),
+        let sandbox = match is_sandboxed {
+            false => None,
+            true => Some(self.new_sandbox(start.id, start.profile, &repo).await?),
         };
         if let Some(parcel) = &parcel {
             let can_see = CanSee::of_one(sandbox.is_some());
@@ -891,6 +917,18 @@ impl Desk {
         Ok(thread)
     }
 
+    async fn starts(
+        &self,
+        asked: order::Start,
+        device: Option<DeviceId>,
+    ) -> Result<ThreadId, Failure> {
+        if let Some(extension) = &asked.extension {
+            self.works_here(extension).await?;
+        }
+        self.start(*asked.start, asked.from, asked.parcel, device)
+            .await
+    }
+
     async fn new_sandbox(
         &self,
         thread: ThreadId,
@@ -898,7 +936,8 @@ impl Desk {
         repo: &Path,
     ) -> Result<NewSandbox, String> {
         self.gets_to_its_models(profile)?;
-        self.0.runtime.can_make_rooms().await?;
+        let can = self.0.runtime.can_make_rooms().await;
+        can.map_err(|its| its.why)?;
         let home = &self.0.home;
         Ok(NewSandbox {
             room: Room::of(&home.rooms(), thread),
@@ -968,12 +1007,16 @@ impl Desk {
         self.follow_skills(&state);
         self.0.here.forget_whats_off(&state);
         let github_is_off = state.github_is_off();
+        if state.uses_sandboxes() && !held.state.uses_sandboxes() {
+            self.0.began_to_use_sandboxes.notify_one();
+        }
         held.state = state;
         held.has_heard_the_state = true;
         let moved = log_error(
             "couldn't follow where projects went",
             self.follow_projects(&mut held),
         );
+        self.forgets_sign_ins_for_sandboxes(&mut held);
         self.match_up(&mut held);
         self.0.agents.notify_one();
         self.0
@@ -1043,7 +1086,12 @@ impl Desk {
                     self.may_open(thread, &format!("http://localhost:{}/", its.fetch.port))
                         .await?;
                     let host = self.0.runtime.leads_in(thread);
-                    preview::fetch(host.ok_or("its dev server isn't running")?, its.fetch).await
+                    let host = host.ok_or("its dev server isn't running")?;
+                    let fetched = preview::fetch(host, its.fetch).await?;
+                    fine(match self.0.worker.is_sandboxed(thread) {
+                        Ok(false) => fetched,
+                        _ => preview::only_leading_out(fetched),
+                    })
                 })
                 .await
             }
@@ -1334,7 +1382,10 @@ impl Desk {
                 .await
             }
             WorkerCommand::FindAccounts(find) => {
-                answer(find, async |_| fine(self.look_for_accounts().await)).await
+                answer(find, async |its| {
+                    fine(self.finds_accounts(its.just_signed_in).await)
+                })
+                .await
             }
             WorkerCommand::FindServers(find) => {
                 answer(find, async |_| {
@@ -1374,7 +1425,10 @@ impl Desk {
                 .await
             }
             WorkerCommand::SignIn(sign_in) => {
-                answer(sign_in, |its| self.begin_sign_in(its.harness, its.profile)).await
+                answer(sign_in, |its| {
+                    self.begin_sign_in(its.harness, its.profile, its.habitat)
+                })
+                .await
             }
             WorkerCommand::CouldHost(could) => {
                 answer_now(could, |_| moving::could_host(self.home(), self.0.own))
@@ -1882,14 +1936,9 @@ impl Session {
                 })
                 .await
             }
-            What::Start(start) => {
-                pin!(answer(start, async |its| {
-                    if let Some(extension) = &its.extension {
-                        desk.works_here(extension).await?;
-                    }
-                    desk.start(*its.start, its.from, its.parcel, device).await
-                }))
-                .await
+            What::Start(start) => pin!(answer(start, |its| desk.starts(its, device))).await,
+            What::StartInSandbox(asked) => {
+                pin!(answer(asked, |its| desk.starts(its.start, device))).await
             }
             What::Thread(order::Thread {
                 thread,
@@ -2116,6 +2165,7 @@ mod tests {
                     effort: None,
                 },
                 parent: None,
+                is_sandboxed: false,
             };
             let message = EventKind::UserMessage {
                 id: MessageId::made_at(1),

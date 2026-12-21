@@ -15,7 +15,7 @@ use crate::{
 use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine, written},
     api::{
-        Ask, Index, Listed, Scope, ThreadCommand, UsableProfile, What,
+        Ask, Index, Listed, Scope, StartThread, ThreadCommand, UsableProfile, What,
         agents::{self, EVERY_DEVICE_TAKES, Has, Offered, has},
         ask::{self, KnownComputer, KnownThread},
         order,
@@ -171,7 +171,11 @@ async fn start_below(gateway: &Gateway, device: DeviceId, its: ask::Start) -> Re
     let did = format!("started subthread {}", start.id);
     let noted = gateway.with(|core| core.note(&by, &[did]));
     log_error("couldn't write the audit log", noted);
-    starts(gateway, None, *start, Some(from), parcel).await
+    let start = StartThread {
+        habitat: None,
+        ..*start
+    };
+    starts(gateway, None, start, Some(from), parcel).await
 }
 
 fn usable_profiles(index: &Index, asker: DeviceId, asked: &ask::Profiles) -> Vec<UsableProfile> {

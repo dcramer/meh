@@ -92,6 +92,7 @@ requests! {
             #[serde(default, skip_serializing_if = "Option::is_none")]
             parcel: Option<Parcel>,
         } => ThreadId;
+        StartInSandbox { start: Start } => ThreadId;
         Thread {
             thread: ThreadId,
             command: ForThread,

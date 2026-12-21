@@ -100,6 +100,9 @@ pub trait OnDevice: Sync {
     fn sign_out(&self) -> &'static str;
     fn seems_signed_in(&self) -> bool;
     fn sign_of_a_sign_in(&self, own: Option<&Path>) -> SignOfASignIn;
+    fn signed_in_as(&self, _: &Path) -> Option<String> {
+        None
+    }
     fn can_run_as_it_is(&self) -> bool;
     fn also_takes(&self) -> Option<AlsoTakes> {
         None

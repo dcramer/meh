@@ -23,6 +23,7 @@ fn add(store: &mut Store, n: u64, port: Option<u16>) -> (ThreadId, Option<u16>) 
             effort: None,
         },
         parent: None,
+        is_sandboxed: false,
     };
     let local = Local {
         worktree: Worktree::default(),

@@ -75,6 +75,7 @@ fn thread(parent: Option<ThreadId>) -> Summary {
             effort: None,
         },
         parent,
+        is_sandboxed: false,
     };
     let (seq, at_ms) = (1, 0);
     Summary::start(&Event { seq, at_ms, kind }).unwrap()

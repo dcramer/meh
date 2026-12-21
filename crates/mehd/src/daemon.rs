@@ -86,7 +86,7 @@ impl Daemon {
             home: home.clone(),
             person: home_folder(),
             program,
-            agents: vec![home.0.join("agents")],
+            agents: installer.where_they_are(),
             wall: wall::of_this_system(home_folder()),
             landlord: landlord.clone(),
             internet: Internet::that_can_switch_protocols(),
@@ -391,6 +391,7 @@ impl Daemon {
                 }
             }
         });
+        tokio::spawn(desk.clone().keeps_seeing_if_it_can_run_sandboxes());
         let its = desk.clone();
         keep("keeping agents up to date", move || {
             keep_agents(its.clone(), installer.clone())

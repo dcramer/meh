@@ -1235,6 +1235,7 @@ async fn a_thread_that_never_got_its_message_gets_it_when_started_again() {
         profile: new.profile,
         choice: new.choice.clone(),
         parent: None,
+        is_sandboxed: false,
     };
     let local = Local {
         repo: new.repo.clone(),

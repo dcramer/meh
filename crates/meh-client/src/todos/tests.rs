@@ -7,6 +7,7 @@ use meh_link::{
         members::Question,
         updates::{Act, UpdateState},
     },
+    habitat::{HabitatKind, Sandboxes},
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{Connector, Device, For, McpServer, Profile},
@@ -153,6 +154,15 @@ fn an_account_is_one_row_that_only_says_where_if_that_isnt_clear() {
     home.wants(home.signs_in_on(0..1));
     let on_atlas = said(&[("Claude is signed out on atlas", "Sign in")]);
     assert_eq!(home.says(), on_atlas);
+    let mut inside = Home::new(&["atlas", "forge"]);
+    inside.wants(inside.signs_in_on(0..1));
+    inside.index.state.habitat = HabitatKind::Sandbox;
+    let atlas = inside.devices[0];
+    let info = inside.index.workers.get_mut(&atlas).unwrap();
+    info.habitats.sandboxes = Some(Sandboxes::Ready);
+    info.agents.profiles = inside.index.state.profiles.keys().copied().collect();
+    let words = "Claude isn't signed in for sandboxes on atlas";
+    assert_eq!(inside.says(), said(&[(words, "Sign in")]));
     home.wants(home.signs_in_on(1..3));
     let on_all = said(&[("Claude is signed out on 3 devices", "Sign in")]);
     assert_eq!(home.says(), on_all);

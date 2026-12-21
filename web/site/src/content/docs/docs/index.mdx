@@ -111,7 +111,7 @@ an agent reads can tell it what to do too.
   rows={[
     ["Somebody on your network", { no: "No. Only devices you let in can connect" }],
     ["Somebody with your unlocked phone", { partly: "Unless meh has its own lock on" }],
-    ["Somebody who writes what an agent reads", { yes: "Yes, if the agent falls for it. There's no sandbox yet" }],
+    ["Somebody who writes what an agent reads", { yes: "Yes, if the agent falls for it outside a sandbox" }],
     ["Somebody who gets into the gateway", { yes: "Yes, on every worker, and they have every key" }],
   ]}
   caption="If agents run on the gateway too, as they do when it's all one computer, a tricked one can get into it."
@@ -126,7 +126,7 @@ So before you connect anything:
 - **Lock every device that has the app,** and [remove one](/docs/pairing/#removing-a-device) as soon as you miss it.
 
 [Security](/docs/security/) has how far a tricked agent gets, who holds which key and what goes online. A
-[sandbox](/docs/sandbox/) is planned.
+[sandbox](/docs/sandbox/) keeps one in, and is still experimental.
 
 ## The words
 

@@ -211,6 +211,10 @@ struct Updating {
 }
 
 impl Installer {
+    pub fn where_they_are(&self) -> Vec<PathBuf> {
+        vec![self.all.clone(), self.node.clone()]
+    }
+
     pub fn new(all: PathBuf, node: PathBuf, sources: Sources) -> Self {
         let installer = Self {
             all,

@@ -38,6 +38,10 @@ impl ItsRoom for CantStart {
         given
     }
 
+    fn is_signed_in(&self) -> bool {
+        true
+    }
+
     fn fits(self: Arc<Self>, spec: StartSession) -> Reply<'static, StartSession> {
         Box::pin(async { Ok(spec) })
     }
@@ -60,7 +64,7 @@ struct OneRoom {
 }
 
 impl Rooms for OneRoom {
-    fn check(&self) -> Reply<'_, ()> {
+    fn check(&self) -> Reply<'_, (), WhyNot> {
         Box::pin(async { Ok(()) })
     }
 

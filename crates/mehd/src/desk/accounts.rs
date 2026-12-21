@@ -1,4 +1,4 @@
-use super::{Desk, Held};
+use super::{Desk, Held, SigningIn, sandboxes::signs_in_apart};
 use crate::{
     harness::{AlsoTakes, SignOfASignIn, on_device, one_that_takes},
     log_error, now_ms, repository,
@@ -13,6 +13,7 @@ use meh_link::{
     api::{
         AgentFailure, AgentsThere, FoundAccount, Lent, OwnSignIn, ProjectsThere, Report, WorkerInfo,
     },
+    habitat::HabitatKind,
     shared::{Profile, State},
 };
 use meh_proto::{
@@ -167,6 +168,7 @@ impl Desk {
         }
         let mut held = self.0.held.lock().unwrap();
         let signed_in = self.take_finished_sign_ins(&mut held, &places);
+        self.takes_sign_ins_for_sandboxes(&mut held);
         held.asked.get_or_insert_default().extend(asked);
         for place in &mut places {
             let same = |held: &&mut Place| held.is_same(place);
@@ -259,9 +261,10 @@ impl Desk {
 
     fn is_signing_in(&self, harness: Harness) -> bool {
         let held = self.0.held.lock().unwrap();
-        let mut its = held.signing_in.iter().filter(|(_, its, _)| *its == harness);
-        its.any(|(id, ..)| {
-            self.0.runtime.is_terminal_open(id) || self.0.runtime.has_terminal_succeeded(id)
+        let mut its = held.signing_in.iter().filter(|its| its.harness == harness);
+        its.any(|its| {
+            self.0.runtime.is_terminal_open(&its.id)
+                || self.0.runtime.has_terminal_succeeded(&its.id)
         })
     }
 
@@ -370,13 +373,33 @@ impl Desk {
         self.match_up(&mut held);
     }
 
+    pub(super) fn sign_in_of_sandboxes_changed(&self, id: ProfileId, works: bool) {
+        let mut held = self.0.held.lock().unwrap();
+        let its = held.state.profiles.get(&id);
+        if its.is_some_and(|its| its.account.is_shared()) {
+            drop(held);
+            return self.sign_in_changed(id, works);
+        }
+        match works {
+            true => held.refused_in_sandboxes.remove(&id),
+            false => held.refused_in_sandboxes.insert(id),
+        };
+        self.match_up(&mut held);
+    }
+
     fn take_finished_sign_ins(
         &self,
         held: &mut Held,
         looked_at: &[Place],
     ) -> Vec<(Harness, Option<PathBuf>)> {
         let mut done = vec![];
-        held.signing_in.retain(|(id, harness, folder)| {
+        held.signing_in.retain(|its| {
+            let SigningIn {
+                id,
+                harness,
+                folder,
+                ..
+            } = its;
             let is_its = |place: &Place| place.harness == *harness && place.folder == *folder;
             if !looked_at.iter().any(is_its) {
                 return true;
@@ -467,8 +490,12 @@ impl Desk {
             info.agents.failed_agents = Some(failed.collect());
             info.problems = held.trouble.clone();
         }
+        info.habitats = self.habitats(held);
+        let (now, before) = (&info.habitats, &held.info.habitats);
+        let inside = now.signed_in_for_sandboxes.iter();
+        let inside = inside.filter(|id| !before.signed_in_for_sandboxes.contains(id));
         let back = info.agents.profiles.difference(&held.info.agents.profiles);
-        let back: BTreeSet<_> = back.copied().collect();
+        let back: BTreeSet<_> = back.chain(inside).copied().collect();
         if info != held.info {
             held.info = info.clone();
             self.report(Report::Info { info });
@@ -618,6 +645,7 @@ impl Desk {
         &self,
         harness: Harness,
         profile: Option<ProfileId>,
+        habitat: Option<HabitatKind>,
     ) -> Result<String, String> {
         let agents = self.0.catalog.agents();
         let is_new = agents.is_some_and(|agents| !agents.installed.contains(&harness));
@@ -626,18 +654,33 @@ impl Desk {
             self.look_for_accounts().await;
         }
         let id = format!("sign-in-{}", now_ms());
-        self.run_sign_in(harness, profile, &id).await?;
-        Ok(id)
+        let for_sandboxes = profile.filter(|id| {
+            let held = self.0.held.lock().unwrap();
+            let its = held.state.profiles.get(id);
+            habitat == Some(HabitatKind::Sandbox) && its.is_some_and(signs_in_apart)
+        });
+        let started = self.run_sign_in(harness, profile, for_sandboxes, &id).await;
+        if started.is_err() {
+            self.didnt_begin(&id);
+        }
+        started.map(|()| id)
     }
 
     async fn run_sign_in(
         &self,
         harness: Harness,
         profile: Option<ProfileId>,
+        for_sandboxes: Option<ProfileId>,
         id: &str,
     ) -> Result<(), String> {
         let the_usual = Place::usual(harness, &self.0.home.accounts());
-        let folder = {
+        if let Some(profile) = profile {
+            let mut held = self.0.held.lock().unwrap();
+            held.took_for_sandboxes.remove(&profile);
+        }
+        let folder = if for_sandboxes.is_some() {
+            Some(self.new_sign_in_for_sandboxes(id))
+        } else {
             let mut held = self.0.held.lock().unwrap();
             let again = profile.and_then(|id| held.state.profiles.get(&id));
             let own =
@@ -650,7 +693,7 @@ impl Desk {
                 let mut places = held.places.iter();
                 places.find(usual).filter(|_| has_one_account_a_device)
             });
-            let folder = if let Some(place) = known {
+            if let Some(place) = known {
                 place.folder.clone()
             } else {
                 let name = format!("{}-{}", harness.slug(), now_ms());
@@ -662,12 +705,20 @@ impl Desk {
                     .set_setting("places", &held.places)
                     .map_err(say)?;
                 Some(folder)
-            };
-            held.signing_in
-                .push((id.to_owned(), harness, folder.clone()));
-            folder
+            }
         };
-        let (command, mut environment) = self.0.catalog.sign_in(harness, folder.as_deref())?;
+        self.0.held.lock().unwrap().signing_in.push(SigningIn {
+            id: id.to_owned(),
+            harness,
+            folder: folder.clone(),
+            for_sandboxes,
+        });
+        let (command, mut environment) = match folder.as_deref() {
+            Some(folder) if for_sandboxes.is_some() => {
+                self.signs_in_for_sandboxes(harness, folder)?
+            }
+            folder => self.0.catalog.sign_in(harness, folder)?,
+        };
         environment.extend(search_path::latest());
         let at = self.0.user.clone();
         self.0

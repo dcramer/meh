@@ -339,6 +339,7 @@ mod tests {
                 effort: None,
             },
             parent: None,
+            is_sandboxed: false,
         };
         let change = Change {
             events: vec![EventKind::TurnStarted, finished(5), twice_created],

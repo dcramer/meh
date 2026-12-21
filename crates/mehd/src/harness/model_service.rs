@@ -80,6 +80,7 @@ impl Told {
 pub enum GetsToItsModels {
     Itself {
         kept_where: &'static str,
+        file: &'static str,
     },
     ThroughMeh {
         service: &'static ModelService,
@@ -94,6 +95,7 @@ pub fn gets_to_its_models(of: Harness, account: &Account) -> Option<GetsToItsMod
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_proto::profile::InASandbox;
 
     fn takes(of: Harness, method: Method, asked: &str) -> bool {
         let service = on_device(of).model_service().unwrap();
@@ -142,5 +144,31 @@ mod tests {
         assert!(gets_to_its_models(Harness::Codex, &person).is_none());
         let there = Account::on_device("bedrock");
         assert!(gets_to_its_models(Harness::ClaudeCode, &there).is_none());
+    }
+
+    #[test]
+    fn the_apps_and_the_device_agree_on_which_accounts_can_be_in_a_sandbox() {
+        let accounts = [
+            Account::Subscription {
+                email: None,
+                plan: None,
+            },
+            Account::key("sk-1234"),
+            Account::ChatGpt {
+                id: "team".into(),
+                email: None,
+            },
+            Account::on_device("bedrock"),
+        ];
+        for of in Harness::ALL {
+            for account in &accounts {
+                let says = match gets_to_its_models(of, account) {
+                    Some(GetsToItsModels::Itself { .. }) => InASandbox::SignsInApart,
+                    Some(GetsToItsModels::ThroughMeh { .. }) => InASandbox::ThroughMeh,
+                    None => InASandbox::CantRun,
+                };
+                assert_eq!(of.in_a_sandbox(account), says, "{of:?} with {account:?}");
+            }
+        }
     }
 }

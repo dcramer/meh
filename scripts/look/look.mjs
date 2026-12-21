@@ -138,8 +138,11 @@ function furnish({ agents, theme, wsl, ssh, signedIn, projects, found, connector
     put(join(base, 'bin/wslinfo'), '#!/bin/sh\necho nat\n', 0o755);
   }
   const node = JSON.stringify(process.execPath);
+  const whereSandboxesRead = join(base, 'agents/meh');
+  for (const its of ['scripts/look', 'crates/meh-extensions/examples']) fs.cpSync(join(here, '../..', its), join(whereSandboxesRead, its), { recursive: true });
+  const agent = (script) => join(whereSandboxesRead, 'scripts/look', script);
   const program = (folder, script) =>
-    put(join(base, 'agents', folder), `#!/bin/sh\nexec ${node} "${join(here, script)}" "$@"\n`, 0o755);
+    put(join(base, 'agents', folder), `#!/bin/sh\nexec ${node} "${agent(script)}" "$@"\n`, 0o755);
   program('node_modules/@anthropic-ai/claude/claude', 'claude.mjs');
   program('node_modules/@openai/codex/vendor/here/bin/codex', 'codex.mjs');
   const about = (folder, content) => put(join(base, 'agents/node_modules', folder, 'package.json'), JSON.stringify(content));
@@ -147,7 +150,7 @@ function furnish({ agents, theme, wsl, ssh, signedIn, projects, found, connector
   about('@openai/codex', { version: '0.178.0' });
   program('antigravity/antigravity', 'antigravity.mjs');
   put(join(base, 'agents/antigravity/version'), '1.5.32');
-  put(join(base, 'agents/claude.mjs'), `import ${JSON.stringify(join(here, 'claude.mjs'))};\n`);
+  put(join(base, 'agents/claude.mjs'), `import ${JSON.stringify(agent('claude.mjs'))};\n`);
   if (agents.includes('claude')) put(join(home, '.claude/.credentials.json'), '{}');
   for (const name of signedIn) put(join(base, 'ssh', name, '.claude/.credentials.json'), '{}');
   const lacks = process.env.LOOK_LACKS ?? (signedIn.length ? 'fable' : '');
@@ -155,6 +158,7 @@ function furnish({ agents, theme, wsl, ssh, signedIn, projects, found, connector
   if (agents.includes('codex')) put(join(home, '.meh/accounts/codex/auth.json'), '{}');
   if (agents.includes('antigravity')) put(join(home, '.meh/accounts/antigravity/.gemini/antigravity-cli/antigravity-oauth-token'), 'pretend');
   put(join(base, 'bin/xdg-open'), `#!/bin/sh\necho "$1" >> "${opened}"\ncase "$1" in https://github.com/login/oauth/authorize*|https://*/pretend/authorize*|https://sentry.io/oauth/authorize/*) (sleep 8; curl -sL "$1") >/dev/null 2>&1 & esac\n`, 0o755);
+  if (process.env.LOOK_NO_SANDBOXES) put(join(base, 'bin/bwrap'), '#!/bin/sh\nexit 1\n', 0o755);
   put(join(base, 'bin/systemctl'), '#!/bin/sh\nexit 1\n', 0o755);
   put(join(base, 'bin/ssh'), PRETEND_SSH(ssh), 0o755);
   put(join(base, 'bin/tickets'), `#!/bin/sh\nexec ${node} "${join(here, 'tickets.mjs')}" "$@"\n`, 0o755);

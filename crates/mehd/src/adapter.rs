@@ -212,7 +212,7 @@ pub trait Catalog: Send + Sync {
     }
     fn forget(&self, _: ProfileId, _session: &str) {}
     fn sign_in(&self, harness: Harness, home: Option<&Path>) -> Result<Command, String>;
-    fn sign_in_words(&self, _: ProfileId, _device: &str) -> String {
+    fn sign_in_words(&self, _: ThreadId, _: ProfileId, _device: &str) -> String {
         "Sign in again".to_owned()
     }
     fn sign_out(&self, _: Harness, _home: Option<&Path>) -> Option<String> {

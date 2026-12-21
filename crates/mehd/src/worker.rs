@@ -153,6 +153,7 @@ pub enum Update {
         readings: Vec<Reading>,
     },
     SignIn {
+        thread: ThreadId,
         profile: ProfileId,
         works: bool,
     },
@@ -997,6 +998,7 @@ impl Worker {
             profile,
             choice,
             parent,
+            is_sandboxed: lives_in != LivesIn::Host,
         };
         let setup = Some(new.setup).filter(|setup| *setup != Setup::default());
         let local = Local {

@@ -19,6 +19,7 @@ use tokio::{
     time::Sleep,
 };
 use tokio_rustls::{TlsAcceptor, server::TlsStream};
+use url::{Host, Url};
 
 const HANDSHAKE: Duration = Duration::from_secs(10);
 
@@ -204,6 +205,22 @@ fn is_beside(own: IpAddr, other: IpAddr) -> bool {
     }
 }
 
+pub fn leads_near(url: &str) -> bool {
+    let Ok(url) = Url::parse(url) else {
+        return true;
+    };
+    match url.host() {
+        Some(Host::Domain(name)) => {
+            let name = name.trim_end_matches('.');
+            let last = name.rsplit_once('.').map(|(_, last)| last);
+            last.is_none_or(|last| ["localhost", "local", "internal"].contains(&last))
+        }
+        Some(Host::Ipv4(v4)) => !is_public(v4.into()),
+        Some(Host::Ipv6(v6)) => !is_public(v6.into()),
+        None => false,
+    }
+}
+
 const AZURES_METADATA: Ipv4Addr = Ipv4Addr::new(168, 63, 129, 16);
 
 fn is_private(address: IpAddr) -> bool {
@@ -284,6 +301,29 @@ mod tests {
         assert!(!beside("192.168.1.24", "8.8.8.8"));
         assert_eq!(own_towards(LOCALHOST), Some(LOCALHOST));
         assert!(is_nearby(LOCALHOST));
+    }
+
+    #[test]
+    fn a_url_can_lead_near() {
+        for near in [
+            "http://localhost:7433/",
+            "http://app.localhost/",
+            "http://nas/",
+            "http://printer.local/",
+            "http://metadata.google.internal./",
+            "http://127.0.0.1/",
+            "http://2130706433/",
+            "https://192.168.1.1/",
+            "http://100.100.1.1/",
+            "http://[::1]/",
+            "http://[::ffff:10.0.0.5]/",
+            "http://",
+        ] {
+            assert!(leads_near(near), "{near}");
+        }
+        for away in ["https://acme.dev/", "https://8.8.8.8/", "about:blank"] {
+            assert!(!leads_near(away), "{away}");
+        }
     }
 
     #[test]

@@ -139,6 +139,7 @@ pub mod tests {
                 effort: None,
             },
             parent: None,
+            is_sandboxed: false,
         };
         let event = Event {
             seq: 1,

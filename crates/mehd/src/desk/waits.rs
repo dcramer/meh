@@ -266,6 +266,7 @@ mod tests {
             profile: ProfileId::made_at(1),
             choice,
             parent: None,
+            is_sandboxed: false,
         };
         let event = |kind| Event {
             seq: 1,

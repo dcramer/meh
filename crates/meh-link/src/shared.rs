@@ -7,6 +7,7 @@ mod whose;
 use crate::{
     api::extensions::RunsOn,
     concern::{Concern, Suspended},
+    habitat::HabitatKind,
     icons::sum_of,
     keys::PublicKey,
     known::known,
@@ -372,6 +373,8 @@ pub struct Project {
     pub connectors: BTreeSet<ConnectorId>,
     #[serde(default, skip_serializing_if = "Notes::is_empty")]
     pub choices: Notes,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub habitat: Option<HabitatKind>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -443,6 +446,8 @@ pub struct State {
     pub agreed_skills: AgreedSkills,
     #[serde(default)]
     pub install: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "HabitatKind::is_the_usual")]
+    pub habitat: HabitatKind,
 }
 
 pub fn shares(project: &Option<String>, its: &Option<String>) -> bool {

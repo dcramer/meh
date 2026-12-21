@@ -5,6 +5,7 @@ pub mod client;
 pub mod concern;
 pub mod disk;
 pub mod find;
+pub mod habitat;
 pub mod icons;
 pub mod keys;
 mod known;

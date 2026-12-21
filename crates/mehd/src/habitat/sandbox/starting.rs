@@ -134,7 +134,7 @@ impl InRoom {
 
     fn own_sign_in(&self, opened: &Opened) -> Option<(&'static str, PathBuf)> {
         let lodger = opened.door.lodger();
-        let GetsToItsModels::Itself { kept_where } = lodger.models else {
+        let GetsToItsModels::Itself { kept_where, .. } = lodger.models else {
             return None;
         };
         let all = self.grounds.home.sign_ins_of_sandboxes();
@@ -312,6 +312,20 @@ impl ItsRoom for InRoom {
 
     fn path(&self, given: String) -> String {
         self.grounds.wall.path(&self.room, given)
+    }
+
+    fn is_signed_in(&self) -> bool {
+        let Ok(opened) = self.door() else {
+            return true;
+        };
+        let GetsToItsModels::Itself { file, .. } = opened.door.lodger().models else {
+            return true;
+        };
+        let its = self.own_sign_in(&opened);
+        its.is_some_and(|(_, folder)| {
+            let kept = folder.join(file).symlink_metadata();
+            kept.is_ok_and(|kept| kept.is_file())
+        })
     }
 
     fn fits(self: Arc<Self>, spec: StartSession) -> Reply<'static, StartSession> {

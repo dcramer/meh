@@ -111,7 +111,10 @@ impl Shell {
             .action(more);
         let mut page = vec![
             head.render(),
-            group([self.group_row(Grouped::Project(id), cx)]),
+            group([
+                self.group_row(Grouped::Project(id), cx),
+                self.habitat_row(Some(id), cx),
+            ]),
             self.render_worktrees(id, &project.setup, window, cx),
             self.render_connectors_of(id, window, cx),
         ];

@@ -67,6 +67,7 @@ static PACKAGE: Package = Package {
 };
 
 const ITS_API: &str = "api.anthropic.com";
+const ITS_SIGN_IN: &str = ".credentials.json";
 const KEEPS_ITS_SIGN_IN_IN: &str = "CLAUDE_SECURESTORAGE_CONFIG_DIR";
 static MODELS: ModelService = ModelService {
     host: ITS_API,
@@ -77,6 +78,12 @@ static MODELS: ModelService = ModelService {
     may_add: &["beta"],
     key_in: KeyIn::Header("x-api-key"),
 };
+
+fn whose(folder: &Path) -> Value {
+    let about = std::fs::read(folder.join(".claude.json")).unwrap_or_default();
+    let mut about: Value = serde_json::from_slice(&about).unwrap_or_default();
+    about["oauthAccount"].take()
+}
 
 pub struct OnDevice;
 
@@ -101,6 +108,7 @@ impl super::OnDevice for OnDevice {
         match account {
             Account::Subscription { .. } => Some(GetsToItsModels::Itself {
                 kept_where: KEEPS_ITS_SIGN_IN_IN,
+                file: ITS_SIGN_IN,
             }),
             Account::ApiKey { .. } => Some(GetsToItsModels::ThroughMeh {
                 service: &MODELS,
@@ -177,13 +185,16 @@ impl super::OnDevice for OnDevice {
     fn sign_of_a_sign_in(&self, own: Option<&Path>) -> SignOfASignIn {
         let folder = own.map_or_else(|| self.settings_folder(), Path::to_owned);
         let about = own.map_or_else(|| folder_from(HOME, ""), Path::to_owned);
-        let about = std::fs::read(about.join(".claude.json")).unwrap_or_default();
-        let about: Value = serde_json::from_slice(&about).unwrap_or_default();
-        let account = about["oauthAccount"]["accountUuid"].as_str();
+        let about = whose(&about);
+        let account = about["accountUuid"].as_str();
         SignOfASignIn {
-            is_kept: folder.join(".credentials.json").is_file(),
+            is_kept: folder.join(ITS_SIGN_IN).is_file(),
             account: account.map(str::to_owned),
         }
+    }
+
+    fn signed_in_as(&self, folder: &Path) -> Option<String> {
+        Some(whose(folder)["emailAddress"].as_str()?.to_owned())
     }
 
     fn can_run_as_it_is(&self) -> bool {

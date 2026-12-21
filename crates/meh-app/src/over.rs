@@ -22,7 +22,11 @@ use meh_client::look::Theme;
 use meh_client::pleasantries::{Moment, say};
 use meh_client::{pull_request::Tone, search::Quoted, sidebar::Place};
 use meh_link::find::score;
-use meh_proto::{id::ThreadId, profile::Harness, thread::State};
+use meh_proto::{
+    id::{ProjectId, ThreadId},
+    profile::Harness,
+    thread::State,
+};
 use std::{
     cell::Cell,
     cmp::Reverse,
@@ -254,6 +258,7 @@ pub enum Kind {
     Models,
     Choices,
     Listeners,
+    Habitats(Option<ProjectId>),
     Themes,
     Skills,
 }
@@ -888,6 +893,7 @@ impl Shell {
             Kind::Models => self.model_lines(cx),
             Kind::Choices => self.choice_lines(cx),
             Kind::Listeners => self.listener_lines(cx),
+            Kind::Habitats(of) => self.habitat_lines(*of, cx),
             Kind::Themes => self.theme_lines(cx),
             Kind::Skills => self.skill_lines(cx),
         }
@@ -1111,6 +1117,7 @@ impl Shell {
             Kind::Projects | Kind::Computers => (px(340.), px(420.)),
             Kind::Choices => (px(300.), px(420.)),
             Kind::Listeners => (px(380.), px(420.)),
+            Kind::Habitats(_) => (px(310.), px(420.)),
             Kind::Themes => (themes::WIDTH, px(420.)),
             Kind::Skills => {
                 let room = self.spots.over_first(&["composer"]).y - AROUND_ROWS;
@@ -1123,7 +1130,10 @@ impl Shell {
                 (if roomy { px(290.) } else { ui::MENU }, px(420.))
             }
         };
-        let tall = matches!(list.kind, Kind::Profiles | Kind::Listeners);
+        let tall = matches!(
+            list.kind,
+            Kind::Profiles | Kind::Listeners | Kind::Habitats(_)
+        );
         let shape = match tall {
             true => Shape::Tall,
             false if has_preview => Shape::BesidePreview,
@@ -1227,11 +1237,12 @@ impl Shell {
                 .child(box_)
                 .into_any_element(),
             Kind::Jump | Kind::Keys => centred(px(80.), box_).into_any_element(),
-            Kind::Listeners | Kind::Themes => anchored()
+            Kind::Listeners | Kind::Habitats(_) | Kind::Themes => anchored()
                 .anchor(Anchor::TopRight)
                 .position(
                     self.spots.menu(match list.kind {
                         Kind::Themes => "theme",
+                        Kind::Habitats(_) => "habitat",
                         _ => "speech",
                     }) + point(ui::MENU, px(0.)),
                 )
@@ -1769,6 +1780,7 @@ impl Kind {
             | Self::Keys
             | Self::Choices
             | Self::Listeners
+            | Self::Habitats(_)
             | Self::Skills => {
                 return None;
             }

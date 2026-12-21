@@ -26,6 +26,7 @@ use crate::{
 };
 use meh_link::{
     api::{Input, Open},
+    habitat::WhyNot,
     pairing::Bytes,
     release::Version,
 };
@@ -247,8 +248,8 @@ pub trait Runtime: Send + Sync {
     fn leads_in(&self, _thread: ThreadId) -> Option<&'static str> {
         Some(LOCALHOST)
     }
-    fn can_make_rooms(&self) -> Reply<'_, ()> {
-        Box::pin(async { Err("this device can't make sandboxes".to_owned()) })
+    fn can_make_rooms(&self) -> Reply<'_, (), WhyNot> {
+        Box::pin(async { Err("this device can't make sandboxes".into()) })
     }
     fn ask_room(&self, _thread: ThreadId, _asked: Asked) -> Reply<'_, Value> {
         Box::pin(async { Err("that thread has no sandbox".to_owned()) })

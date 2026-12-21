@@ -1188,6 +1188,7 @@ fn start_log(
             profile,
             choice,
             parent,
+            is_sandboxed: false,
         },
     };
     let summary = Summary::start(&first).expect("valid created event");

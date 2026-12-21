@@ -247,6 +247,7 @@ mod tests {
                 effort: None,
             },
             parent: None,
+            is_sandboxed: false,
         };
         let created = Event {
             seq: 1,

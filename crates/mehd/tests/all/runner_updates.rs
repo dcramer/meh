@@ -1549,6 +1549,7 @@ async fn a_new_mehd_works_with_an_older_release_runner_and_drains_it() {
                 effort: None,
             },
             parent: None,
+            is_sandboxed: false,
         };
         let now = crate::place::now_ms();
         let mut local = mehd::store::Local {
@@ -2057,6 +2058,7 @@ async fn tool_calls_are_deleted_on_delivery_and_dropped_if_not_pending_at_attach
                         effort: None,
                     },
                     parent: None,
+                    is_sandboxed: false,
                 }],
                 &local,
             )

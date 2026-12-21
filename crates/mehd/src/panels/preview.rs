@@ -111,6 +111,18 @@ const HOP: [&str; 8] = [
     "upgrade",
 ];
 const LARGEST: usize = 32 * 1024 * 1024;
+const POLICY: &str = "content-security-policy";
+const ONLY_LEADS_OUT: &str = "default-src 'self' meh-preview: https: wss: data: blob: \
+     'unsafe-inline' 'unsafe-eval'; form-action 'self' meh-preview: https:";
+
+pub fn only_leading_out(mut fetched: Fetched) -> Fetched {
+    let is_policy = |(name, _): &mut (String, String)| name.eq_ignore_ascii_case(POLICY);
+    let its_own = fetched.headers.extract_if(.., is_policy);
+    let its_own = its_own.map(|(_, policy)| policy);
+    let all: Vec<_> = its_own.chain([ONLY_LEADS_OUT.to_owned()]).collect();
+    fetched.headers.push((POLICY.to_owned(), all.join(", ")));
+    fetched
+}
 
 pub async fn fetch(host: &str, fetch: Fetch) -> Result<Fetched, String> {
     static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
@@ -161,6 +173,29 @@ pub async fn fetch(host: &str, fetch: Fetch) -> Result<Fetched, String> {
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn a_sandboxes_page_reaches_nothing_nearby_and_keeps_its_own_policy() {
+        let said = |headers: &[(&str, &str)]| {
+            let headers = headers
+                .iter()
+                .map(|(name, its)| ((*name).into(), (*its).into()));
+            let fetched = only_leading_out(Fetched {
+                status: 200,
+                headers: headers.collect(),
+                body: Bytes(vec![]),
+            });
+            fetched.headers
+        };
+        let policy = |its: &str| (POLICY.to_owned(), its.to_owned());
+        assert_eq!(said(&[]), [policy(ONLY_LEADS_OUT)]);
+        let html = ("content-type", "text/html");
+        let its_own = said(&[("Content-Security-Policy", "img-src 'none'"), html]);
+        let both = policy(&format!("img-src 'none', {ONLY_LEADS_OUT}"));
+        assert_eq!(its_own, [(html.0.to_owned(), html.1.to_owned()), both]);
+        let mut sources = ONLY_LEADS_OUT.split([' ', ';']);
+        assert!(sources.all(|its| !["http:", "ws:", "*"].contains(&its)));
+    }
 
     #[tokio::test]
     async fn fetches_from_this_computer_only() {

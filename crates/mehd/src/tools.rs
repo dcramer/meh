@@ -1107,6 +1107,7 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
         notes: Notes::new(),
         message: None,
         may_wait: false,
+        habitat: None,
     };
     let thread = new.id;
     let title = gist::title(new.title.as_deref(), &new.content);

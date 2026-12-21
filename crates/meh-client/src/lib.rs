@@ -68,7 +68,10 @@ mod page_types;
 
 pub use meh_link::servers;
 
-use meh_link::api::{Index, Listed, Threads};
+use meh_link::{
+    api::{Index, Listed, Threads},
+    habitat::HabitatKind,
+};
 use meh_proto::{
     extension::ExtensionId,
     id::{ProjectId, ThreadId},
@@ -139,6 +142,14 @@ pub fn project_icon(index: &Index, project: ProjectId) -> &'static str {
     match index.state.is_for_chats(project) {
         true => "message-circle",
         false => "folder",
+    }
+}
+
+pub fn icon_within(index: &Index, thread: ThreadId) -> &'static str {
+    let project = index.threads.get(&thread).map(|listed| listed.project);
+    match index.lives_in(thread) {
+        Some(HabitatKind::Sandbox) => "box",
+        _ => project.map_or("folder", |project| project_icon(index, project)),
     }
 }
 

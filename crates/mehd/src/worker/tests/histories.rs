@@ -40,6 +40,7 @@ impl History {
                 effort: None,
             },
             parent: None,
+            is_sandboxed: false,
         };
         let local = Local { ..Local::default() };
         let project = ProjectId::made_at(1);

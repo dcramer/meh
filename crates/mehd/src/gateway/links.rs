@@ -8,11 +8,14 @@ use super::{
 };
 use crate::now_ms;
 use meh_link::{
-    answer::{Answer, Request, read},
-    api::{Lent, Order, Report, What, WorkerCommand, mcp, order},
-    place,
+    answer::{Answer, Failure, Request, read},
+    api::{
+        ForThread, Index, Lent, Order, Report, SuggestionAct, ThreadCommand, What, WorkerCommand,
+        mcp, order,
+    },
+    habitat, place,
 };
-use meh_proto::id::DeviceId;
+use meh_proto::{event::Offer, id::DeviceId};
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -105,6 +108,29 @@ impl Core {
         let sent = self.links.send(worker, device, what.into());
         sent.ok_or_else(|| GatewayError::Offline(self.device_name(worker)))
     }
+}
+
+fn starts_one_in_the_wrong_place(index: &Index, on: DeviceId, what: &What) -> Option<Failure> {
+    let What::Thread(order::Thread {
+        thread,
+        command: ForThread::ThreadCommand(command),
+        ..
+    }) = what
+    else {
+        return None;
+    };
+    let splits_off = match command {
+        ThreadCommand::Answer { answer, .. } => answer == Offer::NEW_THREAD,
+        ThreadCommand::Suggestion { act, .. } => *act == SuggestionAct::Start,
+        _ => false,
+    };
+    let its = index.threads.get(thread).filter(|_| splits_off)?;
+    let usual = index.state.habitat_of(its.project);
+    let kind = usual.max(index.lives_in(*thread).unwrap_or_default());
+    let its = index.workers.get(&on);
+    let says_nothing = its.is_none_or(|its| its.habitats.sandboxes.is_none());
+    let why = habitat::suits_device(index, kind, on).err();
+    why.filter(|_| says_nothing).map(Failure::from)
 }
 
 impl Gateway {
@@ -247,7 +273,13 @@ impl Gateway {
         what: What,
         within: Duration,
     ) -> Reached {
-        let sent = self.core().send(device, by, what);
+        let sent = {
+            let mut core = self.core();
+            if let Some(why) = starts_one_in_the_wrong_place(&core.index, device, &what) {
+                return Reached::Answered(Err(why.into()));
+            }
+            core.send(device, by, what)
+        };
         let Ok(wait) = sent else {
             return Reached::Not;
         };
@@ -275,7 +307,12 @@ impl Gateway {
         what: What,
         within: Duration,
     ) -> Result<Value> {
-        let wait = self.core().send(worker, device.into(), what)?;
+        let wait = {
+            let mut core = self.core();
+            let wrong = starts_one_in_the_wrong_place(&core.index, worker, &what);
+            wrong.map_or(Ok(()), Err)?;
+            core.send(worker, device.into(), what)?
+        };
         match self.answer_within(worker, wait, within).await {
             Some(answer) => answer,
             None => Err(GatewayError::CutOff(self.core().device_name(worker))),

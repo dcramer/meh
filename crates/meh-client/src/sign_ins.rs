@@ -1,6 +1,7 @@
 use crate::connectors;
 use meh_link::{
     api::{Index, sign_ins::SignInTo},
+    habitat::HabitatKind,
     place,
 };
 use meh_proto::id::{DeviceId, ProfileId};
@@ -52,7 +53,11 @@ pub fn of_profile(index: &Index, id: ProfileId) -> Vec<SignInTo> {
 pub fn not_signed_in(index: &Index, to: SignInTo) -> String {
     match to {
         SignInTo::Profile { profile, on } => {
-            format!("Not signed in{}", on_which(index, profile, on))
+            let what = match on.map(|on| index.sign_in_lacks(on, profile)) {
+                Some(HabitatKind::Sandbox) => " for sandboxes",
+                _ => "",
+            };
+            format!("Not signed in{what}{}", on_which(index, profile, on))
         }
         SignInTo::Connector { .. } => "Not signed in".to_owned(),
     }
@@ -63,6 +68,7 @@ mod tests {
     use super::*;
     use meh_link::{
         api::WorkerInfo,
+        habitat::Sandboxes,
         keys::DeviceKey,
         pairing::DeviceKind,
         shared::{Device, Profile},
@@ -97,5 +103,18 @@ mod tests {
         };
         assert_eq!(adds("atlas"), "Sign in to Claude");
         assert_eq!(adds("forge"), "Sign in to Claude on atlas");
+
+        let on = devices[0];
+        let to = SignInTo::Profile {
+            profile,
+            on: Some(on),
+        };
+        assert_eq!(not_signed_in(&index, to), "Not signed in on atlas");
+        index.state.habitat = HabitatKind::Sandbox;
+        let info = index.workers.get_mut(&on).unwrap();
+        info.habitats.sandboxes = Some(Sandboxes::Ready);
+        info.agents.profiles.insert(profile);
+        let words = not_signed_in(&index, to);
+        assert_eq!(words, "Not signed in for sandboxes on atlas");
     }
 }

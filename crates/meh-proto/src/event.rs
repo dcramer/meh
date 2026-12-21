@@ -533,6 +533,8 @@ pub enum EventKind {
         choice: ModelChoice,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent: Option<ThreadId>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_sandboxed: bool,
     },
     Renamed {
         title: String,

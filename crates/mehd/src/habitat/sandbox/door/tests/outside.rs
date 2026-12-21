@@ -70,6 +70,37 @@ async fn a_plain_request_is_passed_on_without_whats_for_the_door() {
 }
 
 #[tokio::test]
+async fn whats_only_for_the_door_stays_there_both_ways() {
+    let (listener, at) = listens().await;
+    let opened = opens(with_a_key(Harness::Codex), leads_to(at), Kept::default()).await;
+    let site = async {
+        let (mut there, _) = listener.accept().await.unwrap();
+        let heard = head_of(&mut there).await;
+        let answer = "HTTP/1.1 200 OK\r\nconnection: x-hop\r\nx-hop: 1\r\nx-kept: 2\r\n\
+             content-length: 0\r\n\r\n";
+        there.write_all(answer.as_bytes()).await.unwrap();
+        heard
+    };
+    let asked = format!(
+        "GET http://{SITE} HTTP/1.1\r\nhost: {SITE}\r\nconnection: close, X-Secret\r\n\
+         x-secret: 1\r\nte: trailers\r\nupgrade: h2c\r\nx-mine: 2\r\n\r\n"
+    );
+    let ((_, answer), heard) = soon(async { tokio::join!(opened.says(&asked), site) }).await;
+    let heard = heard.to_lowercase();
+    assert!(
+        heard.starts_with("get / http/1.1\r\n") && heard.contains("x-mine: 2"),
+        "{heard}"
+    );
+    for hop in ["x-secret", "te:", "upgrade", "connection"] {
+        assert!(!heard.contains(hop), "{hop} in {heard}");
+    }
+    assert!(
+        answer.contains("x-kept: 2") && !answer.contains("x-hop"),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
 async fn an_address_at_home_is_refused_as_a_name_is() {
     let looks_up = |name: &str| match name {
         "8.8.8.8" => vec!["8.8.8.8"],

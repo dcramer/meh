@@ -65,21 +65,23 @@ impl Names {
     }
 
     async fn safe_ones(&self, name: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
+        let found = (self.look_up)(name.to_owned()).await?;
+        Ok(self.safe_among(found, port).await)
+    }
+
+    async fn safe_among(&self, mut found: Vec<IpAddr>, port: u16) -> Vec<SocketAddr> {
         let port = self.pretend.map_or(port, |at| at.port());
-        let mut found = (self.look_up)(name.to_owned()).await?;
         self.leave_translated(&mut found).await;
         let all = found.into_iter().map(|ip| SocketAddr::new(ip, port));
-        Ok(all.filter(|address| self.is_safe(*address)).collect())
+        all.filter(|address| self.is_safe(*address)).collect()
     }
 
     async fn only_leads_out(&self, name: &str) -> bool {
-        let (Ok(found), Ok(safe)) = tokio::join!(
-            (self.look_up)(name.to_owned()),
-            self.safe_ones(name, ENCRYPTED)
-        ) else {
+        let Ok(found) = (self.look_up)(name.to_owned()).await else {
             return false;
         };
-        !found.is_empty() && found.len() == safe.len()
+        let all = found.len();
+        all > 0 && self.safe_among(found, ENCRYPTED).await.len() == all
     }
 
     async fn leave_translated(&self, found: &mut Vec<IpAddr>) {
@@ -94,7 +96,7 @@ impl Names {
             IpAddr::V4(_) => true,
             IpAddr::V6(v6) => {
                 let mut real = prefixes.iter().filter_map(|prefix| prefix.translates(*v6));
-                real.all(|v4| is_public(v4.into()))
+                real.all(|v4| is_public(v4.into()) && !(self.is_nearby)(v4.into()))
             }
         });
     }

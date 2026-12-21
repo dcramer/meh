@@ -1,7 +1,7 @@
 use crate::{
     look::look,
     setup::{Setup, Step, terminal_box},
-    shell::Shell,
+    shell::{At, Shell},
     terminal::Terminal,
     ui::{self, Hangs as _, Weight, busy, field, text},
 };
@@ -9,9 +9,13 @@ use gpui_kit::*;
 use meh_client::harness::{Site, about};
 use meh_link::{
     api::profiles::StartAgentSignIn,
+    habitat::{HabitatKind, is_signed_in_on, suits_device},
     sign_in::{find_complaint, read},
 };
-use meh_proto::{id::DeviceId, profile::Harness};
+use meh_proto::{
+    id::{DeviceId, ProfileId},
+    profile::Harness,
+};
 
 pub struct Handoff {
     terminal: Entity<Terminal>,
@@ -44,6 +48,22 @@ impl Shell {
         }
     }
 
+    fn missing_here(
+        &self,
+        device: DeviceId,
+        profile: ProfileId,
+        cx: &Context<Self>,
+    ) -> Option<HabitatKind> {
+        let index = &self.hub.read(cx).index;
+        let kind = match self.at {
+            At::Thread(thread) => index.lives_in(thread)?,
+            At::New(Some(project)) => index.state.habitat_of(project),
+            _ => return None,
+        };
+        suits_device(index, kind, device).ok()?;
+        (!is_signed_in_on(index, kind, device, profile)).then_some(kind)
+    }
+
     pub fn hand_off(
         &mut self,
         harness: Harness,
@@ -55,11 +75,13 @@ impl Shell {
     ) {
         let Some(link) = self.link(cx) else { return };
         let profile = self.signing_in_again();
+        let habitat = profile.and_then(|its| self.missing_here(worker, its, cx));
         let site = about(harness).site;
         let asked = link.ask(StartAgentSignIn {
             device: worker,
             harness,
             profile,
+            habitat,
         });
         self.ask_either(asked, window, cx, move |shell, started, window, cx| {
             let terminal = match started {

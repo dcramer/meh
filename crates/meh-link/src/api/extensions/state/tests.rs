@@ -302,6 +302,7 @@ fn the_newest_thread_still_setting_it_up_is_shown_until_its_ready() {
                 effort: None,
             },
             parent: None,
+            is_sandboxed: false,
         };
         let (seq, at_ms) = (1, 1);
         let mut summary = Summary::start(&Event { seq, at_ms, kind }).unwrap();

@@ -11,7 +11,7 @@ use std::{
 };
 use url::Url;
 
-const ONLY_YOU: u32 = 0o700;
+pub const ONLY_YOU: u32 = 0o700;
 
 #[derive(Clone, Debug)]
 pub struct Files(PathBuf);

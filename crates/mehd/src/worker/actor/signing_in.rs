@@ -29,7 +29,10 @@ impl Actor {
     pub(super) fn signed_out(&self) -> EventKind {
         let profile = self.summary.profile;
         let name = self.shared.name.lock().unwrap().clone();
-        let text = self.shared.catalog.sign_in_words(profile, &name);
+        let text = self
+            .shared
+            .catalog
+            .sign_in_words(self.thread, profile, &name);
         let told = self.shared.signed_out.lock().unwrap().contains(&profile);
         EventKind::SignInNeeded { text, told }
     }
@@ -54,7 +57,11 @@ impl Actor {
 
     pub(super) fn sign_in_works(&self, works: bool) {
         let profile = self.summary.profile;
-        let update = Update::SignIn { profile, works };
+        let update = Update::SignIn {
+            thread: self.thread,
+            profile,
+            works,
+        };
         let _ = self.shared.updates.send(update);
     }
 }

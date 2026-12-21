@@ -170,6 +170,7 @@ pub mod tests {
             profile,
             choice,
             parent: None,
+            is_sandboxed: false,
         };
         let mut summary = Summary::start(&Event {
             seq: 1,

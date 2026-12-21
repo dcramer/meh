@@ -222,9 +222,15 @@ async fn a_thread_in_a_sandbox_only_reaches_others_in_one() {
         let lives_in = json!({"sandbox": lodging}).to_string();
         let db = rusqlite::Connection::open(place.folder.join("home/.meh/threads.db")).unwrap();
         db.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
-        let set =
-            "UPDATE threads SET local = json_set(local, '$.lives_in', json(?2)) WHERE id = ?1";
-        assert_eq!(db.execute(set, (thread, lives_in)).unwrap(), 1);
+        let set = format!(
+            "UPDATE threads SET local = json_set(local, '$.lives_in', json('{lives_in}'))
+             WHERE id = '{thread}'"
+        );
+        let also_when_the_thread_saves = format!(
+            "CREATE TRIGGER \"{thread}\" AFTER UPDATE OF local ON threads BEGIN {set}; END"
+        );
+        db.execute_batch(&also_when_the_thread_saves).unwrap();
+        assert_eq!(db.execute(&set, ()).unwrap(), 1);
     };
     is_in_one(alone.to_string());
     let race_id = race.to_string();

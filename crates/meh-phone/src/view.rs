@@ -153,7 +153,7 @@ pub fn build(
                     "title": summary.title,
                     "project": listed.project,
                     "project_name": project_name(index, listed.project),
-                    "project_icon": meh_client::project_icon(index, listed.project),
+                    "project_icon": meh_client::icon_within(index, *id),
                     "worker": listed.worker,
                     "worker_name": device_name(index, listed.worker),
                     "worker_icon": icon(index, listed.worker),

@@ -640,6 +640,7 @@ pub(super) fn summary(profile: ProfileId) -> Summary {
             effort: None,
         },
         parent: None,
+        is_sandboxed: false,
     };
     let first = Event {
         seq: 1,

@@ -470,6 +470,18 @@ impl Shell {
         if let Some(words) = info.to_stay_on.clone().filter(|_| its.is_there()) {
             rows.push(Row::new("Keep it on").detail(words).render(cx));
         }
+        let uses_sandboxes = self.hub.read(cx).index.state.uses_sandboxes();
+        let why = info.why_no_sandboxes();
+        if let Some(why) = why.filter(|_| uses_sandboxes && its.is_there()) {
+            let copy = why.command.clone().map(|command| {
+                self.copy_button("allows-sandboxes", "Copy command", cx)
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.copy("allows-sandboxes", command.clone(), cx);
+                    }))
+            });
+            let row = Row::new("Can't run sandboxes yet").detail(sentence(&why.why));
+            rows.push(row.show_some(copy).render(cx));
+        }
         rows
     }
 

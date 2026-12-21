@@ -6,7 +6,10 @@ use crate::gateway::{
         kept::{KeptKind, keep, kept},
     },
 };
-use meh_link::answer::{Failure, FailureKind};
+use meh_link::{
+    answer::{Failure, FailureKind},
+    habitat::HabitatKind,
+};
 use meh_proto::id::{DeviceId, MessageId, ThreadId};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -25,6 +28,8 @@ struct Placed {
     is_deleted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     parent: Option<ThreadId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    habitat: Option<HabitatKind>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -56,6 +61,10 @@ impl Starts {
             }) => Err(Failure::new(FailureKind::Gone, "this thread was deleted").into()),
             its => Ok(its.and_then(|its| its.on)),
         }
+    }
+
+    pub fn lives_in(&self, thread: ThreadId) -> Option<HabitatKind> {
+        self.placed.get(&thread)?.habitat
     }
 
     pub fn not_deleted(&self) -> impl Iterator<Item = (ThreadId, (DeviceId, Option<ThreadId>))> {
@@ -123,7 +132,7 @@ pub fn goes_to(
     step: &mut Step,
     thread: ThreadId,
     on: DeviceId,
-    parent: Option<ThreadId>,
+    (parent, habitat): (Option<ThreadId>, HabitatKind),
 ) -> Result<()> {
     drop_old_ones(step)?;
     let (at_ms, is_deleted) = (step.now_ms(), false);
@@ -132,6 +141,7 @@ pub fn goes_to(
         at_ms,
         is_deleted,
         parent,
+        habitat: Some(habitat),
     };
     put(step, thread, its)
 }
@@ -152,6 +162,7 @@ pub fn are_deleted(
             at_ms,
             is_deleted,
             parent: None,
+            habitat: None,
         };
         put(step, thread, its)?;
     }

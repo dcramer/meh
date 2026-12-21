@@ -52,6 +52,7 @@ use meh_link::{
     },
     client::{ClientError, Paired},
     find::{titles, with_those_above},
+    habitat::HabitatKind,
     load::LoadReport,
     pairing::Bytes,
     search::{By, Hit, Results, Words},
@@ -799,6 +800,7 @@ impl Mock {
                 profile: start.profile,
                 choice: start.choice,
                 parent: start.parent,
+                is_sandboxed: start.habitat == Some(HabitatKind::Sandbox),
             },
         };
         let summary = Summary::start(&first).map_err(|e| ClientError::Unreadable(e.to_string()))?;

@@ -8,6 +8,7 @@ use crate::{
     habitat::{LivesIn, Worktree, measured},
     runner::everywhere::{ItsRoom, Rooms},
 };
+use meh_link::habitat::WhyNot;
 use meh_proto::id::ThreadId;
 use std::{
     collections::{BTreeSet, HashMap},
@@ -60,7 +61,7 @@ impl OnDevice {
 }
 
 impl Rooms for OnDevice {
-    fn check(&self) -> Reply<'_, ()> {
+    fn check(&self) -> Reply<'_, (), WhyNot> {
         self.grounds.wall.check()
     }
 

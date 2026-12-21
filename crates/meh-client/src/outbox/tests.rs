@@ -124,6 +124,7 @@ impl Trial {
             notes: Notes::new(),
             message: None,
             may_wait: false,
+            habitat: None,
         };
         let (thread, gateway) = (start.id, self.gateway());
         let id = self.outbox.start(gateway, start, WRITTEN);

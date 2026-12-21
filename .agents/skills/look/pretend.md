@@ -45,6 +45,9 @@ code `wrong` is refused, and Agent Platform only knows the project `acme-1`.
 
 ## Accounts, services and devices
 
+- Settings > General > Habitat > Sandbox runs the agents in real sandboxes, with `--github` because they need a project
+  that's there. Claude then wants a second sign-in, where the code `another` signs in someone else.
+  `LOOK_NO_SANDBOXES=1` before `./dev look start` makes a device that can't run any.
 - With `--github`, `acme/skills`, `acme/runbooks` and `dana/dotfiles` can be added under Settings > Skills. The last has no
   skills. One skill of the first changes once you sign in to GitHub. `acme/monorepo` is too big, and `acme/slow` takes
   8 seconds to download.

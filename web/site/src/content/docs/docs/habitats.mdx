@@ -15,7 +15,7 @@ A habitat has a thread's files and all that its agent runs. It also decides what
 <Kinds
   kinds={[
     { plate: "tree", name: "Worktree", to: "/docs/worktrees/", text: "A folder and a branch of its own. The agent can do anything you can." },
-    { plate: "jar", name: "Sandbox", to: "/docs/sandbox/", text: "The same, with a wall around it and one door out.", phase: "planned" },
+    { plate: "jar", name: "Sandbox", to: "/docs/sandbox/", text: "The same, with a wall around it and one door out.", phase: "partial" },
   ]}
 />
 
@@ -48,8 +48,8 @@ Everything else in meh works the same in both: changes, terminals, pull requests
 
 ## Which one a thread gets
 
-Today, always a worktree. Once there's a sandbox:
+A worktree, until you pick another under **Habitat** in Settings › General. A project can have its own.
 
-- **You turn it on,** and new threads start in one.
-- **A subthread lives as its parent does,** also on another device.
+- **Only new threads change.** One that's started stays where it is. Chats always get a worktree.
+- **A subthread lives as its parent does,** whatever you picked since.
 - **It's never swapped for less.** If a sandbox can't start, the thread doesn't either, and says why.

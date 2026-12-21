@@ -293,6 +293,7 @@ async fn an_agent_someone_sets_up_again_stays() {
             device,
             harness: CODEX,
             profile: None,
+            habitat: None,
         };
         tokio::spawn(async move { drop(adding::start(gateway, caller, asked).await) })
     };

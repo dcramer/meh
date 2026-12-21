@@ -2,7 +2,7 @@ use super::{
     CloneFolders, Diagnosis, FoundAccount, FoundRepository, FoundServer, Hidden, Moved,
     TerminalAction, TerminalChunk, Unstarted,
 };
-use crate::{answer::requests, build::Build, pairing::Bytes, release::name};
+use crate::{answer::requests, build::Build, habitat::HabitatKind, pairing::Bytes, release::name};
 use meh_proto::{
     id::{ProfileId, ProjectId, ThreadId},
     profile::{Harness, Model},
@@ -28,7 +28,10 @@ requests! {
             move_repo: bool,
         } => String;
         Checkout { project: ProjectId, path: String } => ();
-        FindAccounts {} => Vec<FoundAccount>;
+        FindAccounts {
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            just_signed_in: Option<ProfileId>,
+        } => Vec<FoundAccount>;
         FindServers {} => Vec<FoundServer>;
         UseAgent { harness: Harness, on: bool } => ();
         UpdateAgent { harness: Harness } => ();
@@ -44,6 +47,8 @@ requests! {
             harness: Harness,
             #[serde(default)]
             profile: Option<ProfileId>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            habitat: Option<HabitatKind>,
         } => String;
         UseAgentPlatform { project: String, location: String } => FoundAccount;
         DebugReport {} => String;

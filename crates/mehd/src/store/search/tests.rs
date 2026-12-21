@@ -36,6 +36,7 @@ impl Bench {
                 effort: None,
             },
             parent: None,
+            is_sandboxed: false,
         };
         let local = Local::default();
         self.store

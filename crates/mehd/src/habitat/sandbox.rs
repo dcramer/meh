@@ -20,3 +20,4 @@ pub use dialled::answers;
 pub use lives::{Lodging, NewSandbox, Sandbox};
 pub use on_device::{Landlord, Lodgers, OnDevice};
 pub use starting::{Grounds, InRoom};
+pub use wall::away_from_the_keychain;

@@ -12,7 +12,7 @@ use super::{
     threads::{Held, There, ThreadsThere},
     updates::UpdateThere,
 };
-use crate::load::LoadReport;
+use crate::{habitat::HabitatsThere, load::LoadReport};
 use meh_proto::{
     id::{DeviceId, ThreadId},
     profile::Harness,
@@ -93,6 +93,8 @@ pub struct WorkerInfo {
     pub threads: ThreadsThere,
     #[serde(flatten)]
     pub update: UpdateThere,
+    #[serde(flatten)]
+    pub habitats: HabitatsThere,
 }
 
 impl WorkerInfo {

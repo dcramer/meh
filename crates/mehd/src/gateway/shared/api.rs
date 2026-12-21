@@ -7,6 +7,8 @@ mod unread;
 #[cfg(test)]
 pub use live::listens;
 pub use live::{Goes, Listener, Software, event, once, stream};
+#[cfg(test)]
+pub use relay::ToThread;
 pub use relay::{
     DeviceRelay, LINKS_AGAIN_WITHIN, Reached, Relay, ThreadRelay, Words, asks, asks_about,
     comes_back, relayed, tells, where_it_runs, words,

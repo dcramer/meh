@@ -16,6 +16,7 @@ use crate::{
 use block::Block;
 use guard::Guarded;
 use kept::Kept;
+use meh_link::habitat::WhyNot;
 use of_apple::Apple;
 use std::{
     fs, io,
@@ -33,6 +34,18 @@ const WITHIN: Duration = Duration::from_secs(10);
 const BETWEEN_LOOKS: Duration = Duration::from_millis(3);
 const HAS_NO_DOOR: &str = "a sandbox has no door yet";
 pub const GUARDS: &str = "guard";
+const WITHOUT_THE_KEYCHAIN: &str = "(version 1)(allow default)(deny mach-lookup \
+(global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd.xpc\") \
+(global-name \"com.apple.security.agent\"))";
+
+pub fn away_from_the_keychain(command: Vec<String>) -> Vec<String> {
+    let behind = [guard::PUTS_IT_BEHIND, "-p", WITHOUT_THE_KEYCHAIN];
+    behind
+        .map(str::to_owned)
+        .into_iter()
+        .chain(command)
+        .collect()
+}
 
 pub struct Seatbelt {
     pub home: PathBuf,
@@ -155,8 +168,8 @@ impl Wall for Seatbelt {
         "--on-stdin"
     }
 
-    fn check(&self) -> Reply<'_, ()> {
-        Box::pin(self.tries_to_get_out())
+    fn check(&self) -> Reply<'_, (), WhyNot> {
+        Box::pin(async { Ok(self.tries_to_get_out().await?) })
     }
 
     fn opens(&self, room: &Room) -> io::Result<WayOut> {

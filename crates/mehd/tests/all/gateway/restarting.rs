@@ -67,6 +67,7 @@ impl Remote {
             notes: Default::default(),
             message: None,
             may_wait: false,
+            habitat: None,
         }
     }
 }

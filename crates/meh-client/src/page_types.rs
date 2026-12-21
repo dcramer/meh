@@ -404,6 +404,7 @@ fn told() -> Vec<Vec<Event>> {
                     effort: None,
                 },
                 parent: None,
+                is_sandboxed: false,
             },
             asks(1, "Fix the login page"),
             EventKind::TurnStarted,

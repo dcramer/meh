@@ -1,0 +1,301 @@
+use crate::{
+    api::{Index, Listed, WorkerInfo},
+    shared::{Project, State},
+};
+use meh_proto::{
+    id::{DeviceId, ProfileId, ProjectId, ThreadId},
+    profile::{Account, Harness, InASandbox},
+    remote::github_repository,
+    thread::Needs,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HabitatKind {
+    #[default]
+    Worktree,
+    Sandbox,
+    #[serde(other)]
+    Unknown,
+}
+
+impl HabitatKind {
+    pub const ALL: [Self; 2] = [Self::Worktree, Self::Sandbox];
+
+    pub fn is_the_usual(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Worktree => "Worktree",
+            Self::Sandbox => "Sandbox",
+            Self::Unknown => "Another kind",
+        }
+    }
+
+    pub fn about(self) -> &'static str {
+        match self {
+            Self::Worktree => "It can reach everything you can.",
+            Self::Sandbox => "Only its own files, and the internet.",
+            Self::Unknown => "",
+        }
+    }
+
+    pub fn is_experimental(self) -> bool {
+        self == Self::Sandbox
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Sandboxes {
+    Checking,
+    Ready,
+    Refused(WhyNot),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhyNot {
+    pub why: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+}
+
+impl From<String> for WhyNot {
+    fn from(why: String) -> Self {
+        Self { why, command: None }
+    }
+}
+
+impl From<&str> for WhyNot {
+    fn from(why: &str) -> Self {
+        why.to_owned().into()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HabitatsThere {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sandboxes: Option<Sandboxes>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub signed_in_for_sandboxes: BTreeSet<ProfileId>,
+}
+
+impl State {
+    pub fn habitat_of(&self, project: ProjectId) -> HabitatKind {
+        match self.projects.get(&project) {
+            Some(its) if its.is_for_chats => HabitatKind::Worktree,
+            Some(its) => its.habitat.unwrap_or(self.habitat),
+            None => self.habitat,
+        }
+    }
+
+    pub fn uses_sandboxes(&self) -> bool {
+        let mut all = self.real_projects();
+        self.habitat == HabitatKind::Sandbox
+            || all.any(|(_, its)| its.habitat == Some(HabitatKind::Sandbox))
+    }
+}
+
+impl Index {
+    pub fn lives_in(&self, thread: ThreadId) -> Option<HabitatKind> {
+        self.threads.get(&thread).map(kind_of)
+    }
+}
+
+impl Index {
+    fn is_used_there(&self, kind: HabitatKind, device: DeviceId) -> bool {
+        let mut there = self.threads.values().filter(|its| its.worker == device);
+        self.state.uses_sandboxes() || there.any(|its| kind_of(its) == kind)
+    }
+
+    pub fn sign_in_lacks(&self, device: DeviceId, profile: ProfileId) -> HabitatKind {
+        let its = self.state.profiles.get(&profile);
+        let Some((its, info)) = its.zip(self.workers.get(&device)) else {
+            return HabitatKind::Worktree;
+        };
+        let has = |kind| is_signed_in(info, kind, (profile, its.harness, &its.account));
+        let could = its.harness.in_a_sandbox(&its.account) == InASandbox::SignsInApart
+            && matches!(
+                info.habitats.sandboxes,
+                Some(Sandboxes::Ready | Sandboxes::Checking)
+            );
+        if !could || has(HabitatKind::Sandbox) {
+            return HabitatKind::Worktree;
+        }
+        let waiting = self.threads.values().filter(|its| {
+            its.worker == device
+                && its.summary.profile == profile
+                && its.status.needs == Some(Needs::SignIn)
+                && its.summary.archived.is_none()
+        });
+        let waiting = waiting.max_by_key(|its| its.status.needs_since_ms);
+        let has_the_usual = has(HabitatKind::Worktree);
+        let is_used = self.is_used_there(HabitatKind::Sandbox, device);
+        waiting
+            .map(kind_of)
+            .unwrap_or(match (has_the_usual, is_used) {
+                (true, true) => HabitatKind::Sandbox,
+                (true, false) => HabitatKind::Worktree,
+                (false, _) => self.state.habitat,
+            })
+    }
+}
+
+fn kind_of(listed: &Listed) -> HabitatKind {
+    match listed.summary.is_sandboxed {
+        true => HabitatKind::Sandbox,
+        false => HabitatKind::Worktree,
+    }
+}
+
+pub fn is_on_github(project: &Project) -> bool {
+    let remote = project.remote.as_deref();
+    remote.is_some_and(|its| github_repository(its).is_some())
+}
+
+pub fn suits_project(index: &Index, kind: HabitatKind, project: ProjectId) -> Result<(), String> {
+    let its = index.state.projects.get(&project);
+    let its = its.ok_or("That project was removed")?;
+    match kind {
+        HabitatKind::Worktree => Ok(()),
+        HabitatKind::Unknown => Err(format!("{} needs a newer meh to start here", its.name)),
+        HabitatKind::Sandbox => {
+            is_on_github(its).then_some(()).ok_or_else(|| {
+                let name = &its.name;
+                format!("{name} isn't on GitHub, which a sandbox needs. Its settings can have it in a worktree")
+            })
+        }
+    }
+}
+
+pub fn suits_device(index: &Index, kind: HabitatKind, id: DeviceId) -> Result<(), String> {
+    let device = || index.state.device_name(id);
+    match kind {
+        HabitatKind::Worktree => return Ok(()),
+        HabitatKind::Unknown => return Err(format!("{} has to update first", device())),
+        HabitatKind::Sandbox => {}
+    }
+    let info = index.workers.get(&id);
+    match info.and_then(|info| info.habitats.sandboxes.as_ref()) {
+        Some(Sandboxes::Ready) => Ok(()),
+        Some(Sandboxes::Refused(_)) => Err(format!("{} can't run sandboxes yet", device())),
+        Some(Sandboxes::Checking) => {
+            let device = device();
+            Err(format!(
+                "{device} is still checking if it can run sandboxes"
+            ))
+        }
+        None => Err(format!("{} has to update to run sandboxes", device())),
+    }
+}
+
+pub fn suits_agent(kind: HabitatKind, of: Harness, account: &Account) -> Result<(), String> {
+    match kind == HabitatKind::Sandbox && of.in_a_sandbox(account) == InASandbox::CantRun {
+        true => Err(format!(
+            "{} can't run in a sandbox with this account yet",
+            of.name()
+        )),
+        false => Ok(()),
+    }
+}
+
+impl WorkerInfo {
+    pub fn is_checking_for_sandboxes(&self) -> bool {
+        self.habitats.sandboxes == Some(Sandboxes::Checking)
+    }
+
+    pub fn is_signed_in_somehow(&self, profile: ProfileId) -> bool {
+        let inside = &self.habitats.signed_in_for_sandboxes;
+        self.agents.profiles.contains(&profile) || inside.contains(&profile)
+    }
+
+    pub fn why_no_sandboxes(&self) -> Option<&WhyNot> {
+        match self.habitats.sandboxes.as_ref()? {
+            Sandboxes::Refused(why) => Some(why),
+            Sandboxes::Ready | Sandboxes::Checking => None,
+        }
+    }
+}
+
+pub fn is_signed_in_on(
+    index: &Index,
+    kind: HabitatKind,
+    device: DeviceId,
+    profile: ProfileId,
+) -> bool {
+    let its = index.state.profiles.get(&profile);
+    let its = its.zip(index.workers.get(&device));
+    its.is_some_and(|(its, info)| is_signed_in(info, kind, (profile, its.harness, &its.account)))
+}
+
+pub fn is_signed_in(
+    info: &WorkerInfo,
+    kind: HabitatKind,
+    (id, of, account): (ProfileId, Harness, &Account),
+) -> bool {
+    let has_its_own =
+        kind == HabitatKind::Sandbox && of.in_a_sandbox(account) == InASandbox::SignsInApart;
+    match has_its_own {
+        true => info.habitats.signed_in_for_sandboxes.contains(&id),
+        false => info.agents.profiles.contains(&id),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shared::Profile;
+
+    #[test]
+    fn a_sign_in_is_for_what_lacks_one() {
+        let (device, profile) = (DeviceId::made_at(1), ProfileId::made_at(1));
+        let account = Account::Subscription {
+            email: None,
+            plan: None,
+        };
+        let claude = Profile {
+            name: "Claude".into(),
+            harness: Harness::ClaudeCode,
+            account,
+            group: None,
+        };
+        let mut index = Index::default();
+        index.state.profiles.insert(profile, claude);
+        index.workers.insert(device, WorkerInfo::default());
+        let lacks = |index: &Index| index.sign_in_lacks(device, profile);
+        let info = |index: &mut Index, change: fn(&mut WorkerInfo, ProfileId)| {
+            change(index.workers.get_mut(&device).unwrap(), profile);
+        };
+        index.state.habitat = HabitatKind::Sandbox;
+        assert_eq!(lacks(&index), HabitatKind::Worktree, "it can't run one");
+        info(&mut index, |its, _| {
+            its.habitats.sandboxes = Some(Sandboxes::Checking);
+        });
+        assert_eq!(
+            lacks(&index),
+            HabitatKind::Sandbox,
+            "it may once it has checked"
+        );
+        info(&mut index, |its, _| {
+            its.habitats.sandboxes = Some(Sandboxes::Ready)
+        });
+        assert_eq!(lacks(&index), HabitatKind::Sandbox);
+        index.state.habitat = HabitatKind::Worktree;
+        assert_eq!(lacks(&index), HabitatKind::Worktree);
+        info(&mut index, |its, id| {
+            its.agents.profiles.insert(id);
+        });
+        assert_eq!(lacks(&index), HabitatKind::Worktree, "nothing uses one");
+        index.state.habitat = HabitatKind::Sandbox;
+        assert_eq!(lacks(&index), HabitatKind::Sandbox);
+        info(&mut index, |its, id| {
+            its.habitats.signed_in_for_sandboxes.insert(id);
+        });
+        assert_eq!(lacks(&index), HabitatKind::Worktree);
+    }
+}

@@ -952,6 +952,7 @@ impl Remote {
             notes: Default::default(),
             message: None,
             may_wait: false,
+            habitat: None,
         };
         let id = start.id;
         for _ in ["once", "again"] {
@@ -1203,6 +1204,7 @@ async fn a_project_is_cloned_once_into_the_folder_you_chose() {
         notes: Default::default(),
         message: None,
         may_wait: false,
+        habitat: None,
     };
     let gone = r.app.ask(start).await;
     let why = gone.unwrap_err().to_string();
@@ -2100,6 +2102,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         notes: Default::default(),
         message: None,
         may_wait: false,
+        habitat: None,
     };
     let parent = remote.app.ask(start).await.unwrap().thread;
     let folder = here.worker().habitat(parent).unwrap().runs_in();
@@ -2376,6 +2379,7 @@ async fn a_computer_refuses_what_is_for_another_groups_projects() {
         notes: Default::default(),
         message: None,
         may_wait: false,
+        habitat: None,
     };
     let refused = async |on: Where| {
         let result = remote.app.ask(start(on)).await;
@@ -3243,6 +3247,7 @@ async fn a_dead_sign_in_leaves_the_device_until_you_sign_in_again() {
         device: remote.worker,
         harness: Harness::Codex,
         profile: Some(profile),
+        habitat: None,
     };
     let terminal = remote.app.ask(again).await.unwrap().terminal;
     meh_testing::until(
@@ -4141,6 +4146,7 @@ async fn a_device_where_someone_signs_in_keeps_its_agent() {
             device,
             harness: Harness::Codex,
             profile: None,
+            habitat: None,
         };
         app.ask(asked).await.unwrap().terminal
     };

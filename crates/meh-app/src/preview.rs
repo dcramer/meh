@@ -10,6 +10,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{Fetch, threads::FetchFromPort},
+    listen::leads_near,
     pairing::Bytes,
 };
 use meh_proto::id::ThreadId;
@@ -37,6 +38,7 @@ impl Preview {
         link: Link,
         thread: ThreadId,
         url: &str,
+        only_leads_out: bool,
         window: &mut Window,
         cx: &mut Context<Shell>,
     ) -> Self {
@@ -58,7 +60,7 @@ impl Preview {
                         opening.shown();
                     }
                 })
-                .with_navigation_handler(move |url| is_page(&url, port))
+                .with_navigation_handler(move |url| is_page(&url, port, only_leads_out))
                 .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
                 .with_url(first);
             let builder = match port {
@@ -179,7 +181,7 @@ fn inside(url: &str) -> String {
     }
 }
 
-fn is_page(url: &str, port: Option<u16>) -> bool {
+fn is_page(url: &str, port: Option<u16>, only_leads_out: bool) -> bool {
     let is_mehs = |scheme: &str| {
         let on_windows = |web: &str| url.starts_with(&format!("{web}://{scheme}.localhost"));
         url.starts_with(&format!("{scheme}:")) || on_windows("http") || on_windows("https")
@@ -188,7 +190,8 @@ fn is_page(url: &str, port: Option<u16>) -> bool {
         return port.is_some();
     }
     let is_web = url.starts_with("http://") || url.starts_with("https://");
-    url == "about:blank" || (is_web && !is_mehs("meh") && !is_mehs("meh-app"))
+    let is_too_near = only_leads_out && leads_near(url);
+    url == "about:blank" || (is_web && !is_too_near && !is_mehs("meh") && !is_mehs("meh-app"))
 }
 
 fn comes_from_elsewhere(headers: &HeaderMap, port: u16) -> bool {
@@ -309,24 +312,40 @@ mod tests {
     #[test]
     fn a_page_cannot_open_mehs_own() {
         for port in [None, Some(5173)] {
-            assert!(is_page("https://example.com/", port) && is_page("about:blank", port));
+            assert!(
+                is_page("https://example.com/", port, false) && is_page("about:blank", port, false)
+            );
             let names_one = "https://example.com/?to=http://meh-preview.localhost/22/";
-            assert!(is_page(names_one, port));
+            assert!(is_page(names_one, port, false));
             for url in [
                 "meh://page/",
                 "meh-app://frame/x",
                 "file:///etc/passwd",
                 "http://meh.localhost/",
             ] {
-                assert!(!is_page(url, port), "{url}");
+                assert!(!is_page(url, port, false), "{url}");
             }
+        }
+    }
+
+    #[test]
+    fn a_page_from_a_sandbox_leads_to_nothing_near() {
+        for near in ["http://192.168.1.1/", "http://localhost:7433/"] {
+            assert!(is_page(near, Some(5173), false), "{near}");
+            assert!(!is_page(near, Some(5173), true), "{near}");
+        }
+        for its in ["https://example.com/", &inside("http://localhost:5173/")] {
+            assert!(is_page(its, Some(5173), true), "{its}");
         }
     }
 
     #[test]
     fn a_website_cannot_reach_the_ports_of_a_device() {
         for url in ["meh-preview://5173/", "http://meh-preview.localhost/5173/"] {
-            assert!(is_page(url, Some(5173)) && !is_page(url, None), "{url}");
+            assert!(
+                is_page(url, Some(5173), false) && !is_page(url, None, false),
+                "{url}"
+            );
         }
         let asks = |name: &'static str, from: &str| {
             let headers = HeaderMap::from_iter([(

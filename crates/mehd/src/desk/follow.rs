@@ -47,7 +47,14 @@ impl Desk {
                         });
                     }
                 }
-                Ok(Update::SignIn { profile, works }) => self.sign_in_changed(profile, works),
+                Ok(Update::SignIn {
+                    thread,
+                    profile,
+                    works,
+                }) => match self.worker().is_sandboxed(thread) {
+                    Ok(true) => self.sign_in_of_sandboxes_changed(profile, works),
+                    _ => self.sign_in_changed(profile, works),
+                },
                 Ok(Update::BranchNamed) | Err(RecvError::Lagged(_)) => self.show_branches(),
                 Ok(_) => {}
                 Err(RecvError::Closed) => return,

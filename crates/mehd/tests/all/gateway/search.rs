@@ -50,6 +50,7 @@ impl Two {
             notes: Default::default(),
             message: None,
             may_wait: false,
+            habitat: None,
         };
         let id = start.id;
         let app = &self.remote.app;

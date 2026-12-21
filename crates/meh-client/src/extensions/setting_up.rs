@@ -104,5 +104,6 @@ pub fn sets_up(index: &Index, id: ExtensionId, device: DeviceId, now_ms: u64) ->
         notes: sets_up.notes(),
         message: None,
         may_wait: false,
+        habitat: None,
     }))
 }

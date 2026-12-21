@@ -1927,6 +1927,7 @@ impl Actor {
                     device,
                     harness,
                     profile,
+                    habitat: None,
                 });
                 self.asking(id, async move {
                     let started = asked.await?;
@@ -2319,6 +2320,7 @@ impl Actor {
             notes: Notes::new(),
             message: None,
             may_wait: false,
+            habitat: None,
         };
         let thread = start.id;
         self.starting = Starting::default();

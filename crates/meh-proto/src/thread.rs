@@ -74,6 +74,8 @@ pub struct Summary {
     pub profile: ProfileId,
     pub choice: ModelChoice,
     pub parent: Option<ThreadId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_sandboxed: bool,
     running: bool,
     pub question: Option<QuestionId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -170,6 +172,7 @@ impl Summary {
             profile,
             choice,
             parent,
+            is_sandboxed,
         } = &event.kind
         else {
             return Err(ApplyError::NotCreated);
@@ -180,6 +183,7 @@ impl Summary {
             profile: *profile,
             choice: choice.clone(),
             parent: *parent,
+            is_sandboxed: *is_sandboxed,
             running: false,
             question: None,
             asked: String::new(),
@@ -521,6 +525,7 @@ mod tests {
                         effort: None,
                     },
                     parent: None,
+                    is_sandboxed: false,
                 },
             };
             Self(Summary::start(&created).unwrap())

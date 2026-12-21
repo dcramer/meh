@@ -64,10 +64,13 @@ use meh_client::{
     words,
 };
 use meh_extensions::{Call, Extension, Say, ThreadInList, ours};
-use meh_link::api::{
-    OnScreen,
-    settings::Change,
-    threads::{KeepNote, ListPanels, UsePanel, WatchFolder},
+use meh_link::{
+    api::{
+        OnScreen,
+        settings::Change,
+        threads::{KeepNote, ListPanels, UsePanel, WatchFolder},
+    },
+    habitat::HabitatKind,
 };
 use meh_proto::{
     content::Block,
@@ -921,7 +924,9 @@ impl Shell {
             Key::Page(_) if self.side.pages.contains_key(&at) => return,
             Key::Block { .. } if self.side.larges.contains_key(&at) => return,
             Key::Page(url) => {
-                let page = Preview::new(link, thread, url, window, cx);
+                let lives_in = self.hub.read(cx).index.lives_in(thread);
+                let only_leads_out = lives_in != Some(HabitatKind::Worktree);
+                let page = Preview::new(link, thread, url, only_leads_out, window, cx);
                 self.side.pages.insert(at, page);
             }
             Key::Block { seq, index } => {

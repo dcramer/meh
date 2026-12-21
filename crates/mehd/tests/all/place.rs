@@ -262,6 +262,7 @@ impl Place {
             notes: Notes::new(),
             message: None,
             may_wait: false,
+            habitat: None,
         };
         let client = self.person();
         client.ask(start).await.unwrap().thread

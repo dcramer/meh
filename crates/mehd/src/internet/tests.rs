@@ -134,6 +134,29 @@ async fn an_address_that_is_translated_to_one_at_home_is_left() {
     assert_eq!(found, ["8.8.8.8:443"], "nobody can say what the other is");
 }
 
+#[tokio::test]
+async fn an_address_that_is_translated_to_this_network_is_left() {
+    let mut names = far_away(names(|name| match name {
+        "ipv4only.arpa" => vec!["2a02:8070::192.0.0.170"],
+        _ => vec!["2a02:8070::8.8.4.4", "2a02:8070::8.8.8.8"],
+    }));
+    names.is_nearby = |address| address == IpAddr::from([8, 8, 4, 4]);
+    let found = led_to(&names, "acme.dev").await;
+    assert_eq!(found, ["[2a02:8070::808:808]:443"]);
+}
+
+#[tokio::test]
+async fn a_name_that_only_leads_out_is_looked_up_once() {
+    let looked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let looks = looked.clone();
+    let names = far_away(names(move |_| {
+        looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        vec!["8.8.8.8"]
+    }));
+    assert!(names.only_leads_out("acme.dev").await);
+    assert_eq!(looked.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
 #[test]
 fn only_the_usual_port_of_a_public_address_will_do() {
     let names = far_away(names(|_| vec![]));

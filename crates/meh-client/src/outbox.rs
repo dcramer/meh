@@ -1,6 +1,7 @@
 use crate::to_thread::ToThread;
 use meh_link::{
     api::{HeldMessage, Index, Listed, NotSent, StartThread},
+    habitat::HabitatKind,
     place,
     shared::Where,
 };
@@ -954,6 +955,7 @@ fn listed(
             profile: start.profile,
             choice: start.choice.clone(),
             parent: start.parent,
+            is_sandboxed: start.habitat == Some(HabitatKind::Sandbox),
         },
     };
     let mut summary = Summary::not_created_yet(&created, goes).ok()?;

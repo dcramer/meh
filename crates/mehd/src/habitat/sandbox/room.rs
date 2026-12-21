@@ -33,6 +33,10 @@ impl Room {
         Self(rooms.join(thread.to_string()))
     }
 
+    pub fn folder(&self) -> PathBuf {
+        self.0.clone()
+    }
+
     pub fn is_made(&self) -> bool {
         self.0.symlink_metadata().is_ok()
     }

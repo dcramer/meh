@@ -18,9 +18,10 @@ use crate::{
 use meh_link::{
     answer::{Failure, FailureKind, read},
     api::{
-        Commits, HeldMessage, StartThread, Starting, agents, extensions::SetsUp, order,
+        Commits, HeldMessage, StartThread, Starting, What, agents, extensions::SetsUp, order,
         parcels::Parcel, threads::StartedThread,
     },
+    habitat::HabitatKind,
     place::{self, NotPlaced, Why},
     shared::Where,
 };
@@ -28,13 +29,29 @@ use meh_proto::id::{DeviceId, MessageId, ThreadId};
 use std::time::Duration;
 
 const NOT_BELOW: &str = "a thread can only start below another one in its project";
+const NOT_THERE_YET: &str = "the thread above it isn't there yet";
 
 struct Goes {
     thread: ThreadId,
     device: DeviceId,
     is_new: bool,
-    order: order::Start,
+    order: What,
     within: Duration,
+}
+
+fn lives_in(view: &View, start: &StartThread) -> Result<HabitatKind> {
+    let (index, starts) = (view.index(), &view.mine::<threads::State>().starts);
+    let its = |thread| index.lives_in(thread).or_else(|| starts.lives_in(thread));
+    if let Some(known) = its(start.id) {
+        return Ok(known);
+    }
+    match start.parent {
+        Some(above) => its(above).ok_or_else(|| Failure::from(NOT_THERE_YET).into()),
+        None => {
+            let usual = index.state.habitat_of(start.project);
+            Ok(start.habitat.unwrap_or(usual))
+        }
+    }
 }
 
 fn places(
@@ -60,6 +77,7 @@ fn places(
             starts.placed_on(start.id)?
         }
     };
+    let habitat = lives_in(&view, &start)?;
     let device = match known {
         Some(device) => {
             may_get(index, device, parcel.as_ref())?;
@@ -70,9 +88,9 @@ fn places(
                 let may = its.may_start(index, start.id);
                 may.map_err(Failure::from)?;
             }
-            let picked = place::pick_or_wait_for_a_sign_in(
+            let picked = place::pick_to_live_in(
                 index,
-                start.project,
+                (start.project, habitat),
                 start.profile,
                 Some(&start.choice.model),
                 &start.on,
@@ -80,7 +98,7 @@ fn places(
             let device = picked.map_err(Failure::from)?;
             may_get(index, device, parcel.as_ref())?;
             core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-                threads::goes_to(step, start.id, device, start.parent)?;
+                threads::goes_to(step, start.id, device, (start.parent, habitat))?;
                 threads::start_goes(step, start.id, device, start.message)
             })?;
             device
@@ -90,18 +108,29 @@ fn places(
     view.mine_mut::<threads::State>().starts.begins(start.id);
     start.choice = agents::resolved(view.index(), device, start.profile, start.choice);
     start.on = Where::Computer { id: device };
+    start.habitat = Some(habitat);
     Ok(Goes {
         thread: start.id,
         device,
         is_new: known.is_none(),
         within: long_enough_for(parcel.as_ref()),
-        order: order::Start {
-            start: Box::new(start),
-            from,
-            extension,
-            parcel,
-        },
+        order: ordered(
+            habitat,
+            order::Start {
+                start: Box::new(start),
+                from,
+                extension,
+                parcel,
+            },
+        ),
     })
+}
+
+fn ordered(habitat: HabitatKind, start: order::Start) -> What {
+    match habitat {
+        HabitatKind::Worktree => start.into(),
+        HabitatKind::Sandbox | HabitatKind::Unknown => order::StartInSandbox { start }.into(),
+    }
 }
 
 fn has_answered(core: &mut Core, placed: &Goes, passed: Passed) -> Result<DeviceId> {
@@ -144,7 +173,7 @@ pub async fn starts(
     parcel: Option<Parcel>,
 ) -> Result<DeviceId> {
     let goes = gateway.with(|core| places(core, start, from, parcel))?;
-    let (device, order) = (goes.device, goes.order.clone().into());
+    let (device, order) = (goes.device, goes.order.clone());
     let passed = passes_once_its_back(gateway, by, device, order, goes.within, |_| true).await;
     gateway.with(|core| has_answered(core, &goes, passed))
 }
@@ -182,9 +211,26 @@ async fn starts_or_waits(
     start: StartThread,
 ) -> Result<Option<DeviceId>> {
     let thread = start.id;
-    if gateway.with(|core| threads::is_starting(&core.view(), thread)) {
+    let habitat = gateway.with(|core| {
+        let view = core.view();
+        if threads::is_starting(&view, thread) {
+            return Ok(None);
+        }
+        let usual = view.index().state.habitat_of(start.project);
+        let wanted = start.habitat.unwrap_or_default().max(usual);
+        let start = StartThread {
+            habitat: Some(wanted),
+            ..start.clone()
+        };
+        lives_in(&view, &start).map(Some)
+    })?;
+    let Some(habitat) = habitat else {
         return Ok(None);
-    }
+    };
+    let start = StartThread {
+        habitat: Some(habitat),
+        ..start
+    };
     let may_wait = start.may_wait && start.parent.is_none();
     let Some(message) = start.message.filter(|_| may_wait) else {
         return starts(gateway, Some(by), start, None, None).await.map(Some);
@@ -241,7 +287,9 @@ fn waits(core: &mut Core, start: StartThread, message: MessageId, written: Writt
 fn picks(view: &View, start: &StartThread) -> std::result::Result<DeviceId, NotPlaced> {
     let (project, profile) = (start.project, start.profile);
     let model = Some(&*start.choice.model);
-    place::pick_or_wait_for_a_sign_in(view.index(), project, profile, model, &start.on)
+    let lives_in = lives_in(view, start).map_err(|error| error.to_string())?;
+    let project = (project, lives_in);
+    place::pick_to_live_in(view.index(), project, profile, model, &start.on)
 }
 
 pub fn can_start(view: &View, thread: ThreadId) -> bool {
@@ -300,7 +348,7 @@ pub async fn starts_it(gateway: &Gateway, thread: ThreadId) -> std::result::Resu
             goes,
             was_tried,
         } = begins;
-        let (device, order) = (goes.device, goes.order.clone().into());
+        let (device, order) = (goes.device, goes.order.clone());
         let passed = passes_if_its_there(gateway, Some(by), device, order, goes.within).await;
         gateway.with(|core| {
             let started = has_answered(core, &goes, passed);

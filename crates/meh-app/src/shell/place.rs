@@ -11,6 +11,7 @@ use meh_client::{
     find::is_many,
     pull_request::{Drawn, Together},
 };
+use meh_link::habitat::HabitatKind;
 use meh_proto::id::ThreadId;
 
 const AROUND: f32 = 4.;
@@ -83,6 +84,16 @@ impl Shell {
                 (within, (!is_chat).then_some(At::Project(project)))
             }
         };
+        let is_in_one = index.lives_in(thread) == Some(HabitatKind::Sandbox);
+        let room = is_in_one.then(|| {
+            div()
+                .id("in-a-sandbox")
+                .named("In a sandbox")
+                .flex_none()
+                .px(px(AROUND))
+                .child(small("box"))
+                .tooltip(ui::tip("In a sandbox", &self.holes))
+        });
         let device = (index.workers.len() > 1).then(|| {
             let device = listed.worker;
             let name = hub.device_name(device);
@@ -131,6 +142,7 @@ impl Shell {
             .line_height(px(16.))
             .text_color(look.quiet)
             .child(within)
+            .children(room)
             .children(device)
             .children(pr);
         Some(line)
