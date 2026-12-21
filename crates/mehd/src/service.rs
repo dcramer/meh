@@ -289,6 +289,10 @@ pub fn start(program: &Path, home: &Home) -> io::Result<Started> {
     }
 }
 
+pub fn starts_it_again() -> bool {
+    manager() != Manager::None
+}
+
 pub fn remove(home: &Home) -> io::Result<()> {
     let manager = manager();
     match manager {
@@ -430,7 +434,7 @@ pub fn not_as_root() -> io::Result<()> {
     Ok(())
 }
 
-fn is_running(pid: &str) -> bool {
+pub fn is_running(pid: &str) -> bool {
     let asked = Command::new("ps").args(["-o", "stat=", "-p", pid]).output();
     let state = asked.map(|asked| String::from_utf8_lossy(&asked.stdout).trim().to_owned());
     state.is_ok_and(|state| !state.is_empty() && !state.starts_with('Z'))

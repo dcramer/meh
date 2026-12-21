@@ -9,7 +9,7 @@ use crate::{
 };
 use meh_link::release::VERSION;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{cell::LazyCell, time::Duration};
 
 pub async fn start(out: Out) -> Result<()> {
     let home = config::home();
@@ -73,11 +73,15 @@ fn is_worth_keeping(status: &Value) -> bool {
 }
 
 pub async fn wait_for(home: &Home) -> Result<Value> {
+    let is_tried_again = LazyCell::new(service::starts_it_again);
     for _ in 0..100 {
         match owner(home, "status", Value::Null).await {
             Ok(status) if is_up(&status) => return Ok(status),
             Err(problem) if problem.exit == Exit::TimedOut => break,
             _ => {}
+        }
+        if home.last_failure().is_some() && !*is_tried_again {
+            break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
