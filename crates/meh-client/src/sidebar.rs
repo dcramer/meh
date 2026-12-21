@@ -306,7 +306,7 @@ pub fn in_a_box(index: &Index, showing: &Showing, thread: ThreadId) -> Option<Ro
     let its = row(index, showing, thread);
     let step = || listed.summary.step.clone().filter(|_| its.is_working);
     let detail = subthreads::asks(listed)
-        .or_else(|| more_urgent_than_its_pr(&listed.status).filter(|it| !it.is_empty()))
+        .or_else(|| more_urgent_than_its_pr(&listed.status))
         .or_else(step);
     Some(Row {
         detail: detail.unwrap_or_default(),
@@ -350,9 +350,8 @@ fn more_urgent_than_its_pr(status: &Status) -> Option<String> {
         _ if status.is_away => Some("offline".into()),
         Does::InLine => Some("queued".into()),
         Does::Paused => Some(at().unwrap_or_else(|| "paused".into())),
-        Does::CutOff if status.goes_on_ms.is_some() => Some(String::new()),
-        Does::CutOff => Some("paused".into()),
-        Does::Waits if status.is == State::Later => Some(at().unwrap_or_default()),
+        Does::CutOff if status.goes_on_ms.is_none() => Some("paused".into()),
+        Does::Waits if status.is == State::Later => at(),
         _ => None,
     }
 }
@@ -514,8 +513,8 @@ pub(crate) mod tests {
     };
     use meh_proto::{
         event::{
-            Archived, Awaited, BackgroundTask, Checks, Event, EventKind, ModelChoice, PrState,
-            PrStatus, PullRequest, Wait, WakeUp,
+            Archived, Awaited, BackgroundTask, Checks, CutOff, Event, EventKind, ModelChoice,
+            PrState, PrStatus, PullRequest, Wait, WakeUp,
         },
         id::{DeviceId, ProfileId, QuestionId, WaitId},
         thread::Summary,
@@ -1270,6 +1269,42 @@ pub(crate) mod tests {
         assert_eq!(says(Awaited::Time), words::clock(9));
         assert_eq!(says(Awaited::Checks), "");
         assert_eq!(says(Awaited::Threads { threads: vec![] }), "");
+    }
+
+    #[test]
+    fn only_a_word_in_its_place_hides_a_pull_request() {
+        let mut bench = Bench::new();
+        let mut shown = |change: &dyn Fn(&mut Summary)| {
+            let thread = bench.thread("t", |s| {
+                s.pr = Some(pr(239));
+                change(s);
+            });
+            let row = row(&bench.index, &Showing::default(), thread);
+            (row.pr.map(|pr| pr.number), row.detail)
+        };
+        let waits = |what: Awaited| {
+            move |s: &mut Summary| {
+                s.waits = vec![Wait {
+                    id: WaitId::made_at(1),
+                    what: what.clone(),
+                    text: String::new(),
+                    until_ms: 9,
+                }];
+            }
+        };
+        let its = (Some(239), "#239".to_owned());
+        assert_eq!(shown(&|_| {}), its);
+        assert_eq!(shown(&|s| s.pretend("running", true)), its);
+        assert_eq!(shown(&waits(Awaited::Checks)), its);
+        assert_eq!(shown(&waits(Awaited::Review)), its);
+        assert_eq!(shown(&waits(Awaited::Threads { threads: vec![] })), its);
+        let tries_again = |s: &mut Summary| {
+            s.pretend("paused_until_ms", 9);
+            s.pretend("auto_resume", true);
+            s.pretend("cut_off", CutOff::Meh);
+        };
+        assert_eq!(shown(&tries_again), its);
+        assert_eq!(shown(&waits(Awaited::Time)), (None, words::clock(9)));
     }
 
     #[test]

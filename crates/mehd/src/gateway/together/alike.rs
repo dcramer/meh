@@ -196,7 +196,11 @@ fn the_sidebar_the_bell_the_page_and_the_agents_say_the_same_of_a_thread() {
         (Here, &[FAILED, DUE], [starts, "", "", starts]),
         (Here, &[WAITS, DUE], [starts, "", "", starts]),
         (Here, &[WAITS], ["waiting", "", "", later]),
-        (Here, &[WAITS, MERGED, UNREAD], ["waiting", "", "", later]),
+        (
+            Here,
+            &[WAITS, MERGED, UNREAD],
+            ["waiting", "#482", "", later],
+        ),
         (Here, &[WAITS, FAILED], ["failed", "", "", "failed"]),
         (
             Here,
