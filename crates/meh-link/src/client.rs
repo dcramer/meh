@@ -183,11 +183,12 @@ pub async fn hand_in(
     to: &Moved,
     Hidden(ticket): &Hidden,
     asked: &SendGateway,
-    database: Bytes,
+    database: reqwest::Body,
 ) -> Result<()> {
     let expected = crate::shared::certificate(&to.certificate)
         .ok_or_else(|| ClientError::Tls("the gateway's certificate is damaged".to_owned()))?;
-    let http = http(tls::pinned(expected).map_err(|e| ClientError::Tls(e.to_string()))?)?;
+    let tls = tls::pinned(expected).map_err(|e| ClientError::Tls(e.to_string()))?;
+    let http = patient(tls)?;
     let address = to.addresses.first().ok_or(ClientError::Lost)?;
     let Written { path, .. } = written(asked)?;
     let asks = Asks::for_one_of::<SendGateway>(&path);
@@ -195,12 +196,16 @@ pub async fn hand_in(
         .request(asks.method.clone(), format!("https://{address}{path}"))
         .bearer_auth(ticket)
         .header("content-type", "application/octet-stream")
-        .body(database.0);
+        .body(database);
     read(send(request, &asks, address).await?).await
 }
 
 fn http(tls: rustls::ClientConfig) -> Result<reqwest::Client> {
     built(builder(tls).read_timeout(SILENCE))
+}
+
+fn patient(tls: rustls::ClientConfig) -> Result<reqwest::Client> {
+    built(builder(tls).tcp_keepalive(KEEP_ALIVE))
 }
 
 fn built(client: reqwest::ClientBuilder) -> Result<reqwest::Client> {
@@ -616,7 +621,7 @@ impl Client {
         let tls = tls::pinned(expected).map_err(|e| ClientError::Tls(e.to_string()))?;
         let token = Mutex::default();
         Ok(Self(Arc::new(Inner {
-            patient: built(builder(tls.clone()).tcp_keepalive(KEEP_ALIVE))?,
+            patient: patient(tls.clone())?,
             ways: Ways::new(tls, paired.addresses.clone()),
             paired,
             key,
@@ -731,6 +736,17 @@ impl Client {
         Ok(answer.response)
     }
 
+    pub async fn download(&self, path: &str) -> Result<Response> {
+        let way = self.0.ways.get().await?;
+        let asks = Asks::new(Method::GET, path);
+        let begins = async {
+            let sent = self.request_through(&self.0.patient, &way, &asks, None);
+            check(sent.await?).await
+        };
+        let answer = timeout(SLOWEST_READ, begins).await;
+        Ok(answer.map_err(|_| ClientError::Lost)??.response)
+    }
+
     pub async fn message(&self, path: &str, body: Vec<u8>) -> Result<Response> {
         let asks = Asks::new(Method::POST, path);
         let (answer, _) = self.request(&asks, Some(body)).await?;
@@ -758,6 +774,7 @@ impl Client {
             way,
             received: 0,
             buffer: vec![],
+            searched: 0,
             message: std::marker::PhantomData,
         })
     }
@@ -807,13 +824,23 @@ impl Client {
     }
 
     async fn request_on(&self, way: &Way, asks: &Asks<'_>, body: Option<&[u8]>) -> Result<Answer> {
-        let Asks { method, path, .. } = asks;
-        let address = &way.address;
         let is_big = body.is_some_and(|body| body.len() > BIG);
         let http = match is_big {
             true => &self.0.patient,
             false => &way.http,
         };
+        self.request_through(http, way, asks, body).await
+    }
+
+    async fn request_through(
+        &self,
+        http: &reqwest::Client,
+        way: &Way,
+        asks: &Asks<'_>,
+        body: Option<&[u8]>,
+    ) -> Result<Answer> {
+        let Asks { method, path, .. } = asks;
+        let address = &way.address;
         let mut fresh = false;
         loop {
             let token = self.token(way, fresh).await?;
@@ -885,6 +912,7 @@ pub struct Stream<T> {
     way: Arc<Way>,
     received: u64,
     buffer: Vec<u8>,
+    searched: usize,
     message: std::marker::PhantomData<fn() -> T>,
 }
 
@@ -895,7 +923,7 @@ impl<T: DeserializeOwned> Stream<T> {
 
     pub async fn next(&mut self) -> Result<T> {
         loop {
-            if let Some(message) = take_message(&mut self.buffer) {
+            if let Some(message) = take_message(&mut self.buffer, &mut self.searched) {
                 return serde_json::from_slice(&message)
                     .map_err(|e| ClientError::Unreadable(e.to_string()));
             }
@@ -919,10 +947,16 @@ impl<T: DeserializeOwned> Stream<T> {
     }
 }
 
-fn take_message(buffer: &mut Vec<u8>) -> Option<Vec<u8>> {
+fn take_message(buffer: &mut Vec<u8>, searched: &mut usize) -> Option<Vec<u8>> {
     loop {
-        let end = buffer.windows(2).position(|pair| pair == b"\n\n")?;
-        let block: Vec<u8> = buffer.drain(..end + 2).collect();
+        let from = searched.saturating_sub(1);
+        let mut rest = buffer[from..].windows(2);
+        let Some(end) = rest.position(|pair| pair == b"\n\n") else {
+            *searched = buffer.len();
+            return None;
+        };
+        *searched = 0;
+        let block: Vec<u8> = buffer.drain(..from + end + 2).collect();
         let data = block
             .split(|&b| b == b'\n')
             .filter_map(|line| line.strip_prefix(b"data:"))
@@ -1079,15 +1113,16 @@ mod tests {
         let wire =
             b": keep-alive\n\ndata: {\"a\":1}\n\nevent: x\ndata: one\ndata: two\n\ndata: par";
         for size in 1..wire.len() {
-            let (mut buffer, mut found) = (vec![], vec![]);
+            let (mut buffer, mut searched, mut found) = (vec![], 0, vec![]);
             for chunk in wire.chunks(size) {
                 buffer.extend_from_slice(chunk);
-                while let Some(message) = take_message(&mut buffer) {
+                while let Some(message) = take_message(&mut buffer, &mut searched) {
                     found.push(String::from_utf8(message).unwrap());
                 }
             }
             assert_eq!(found, ["{\"a\":1}", "one\ntwo"], "in chunks of {size}");
             assert_eq!(buffer, b"data: par", "the rest waits for more");
+            assert_eq!(searched, buffer.len(), "it's only searched once");
         }
     }
 }

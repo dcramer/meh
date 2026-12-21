@@ -30,7 +30,7 @@ use hyper_util::{
 };
 use meh_link::{
     answer::{Failure, FailureKind},
-    api::{ErrorCode, Linked, OLDEST_API, Problem, Report, Scope, door, mcp},
+    api::{ErrorCode, Linked, OLDEST_API, Problem, Report, Scope, door, mcp, moving::DATABASE},
     listen::{Encrypted, Limits, Strangers, encrypt},
     pairing::PairError,
     shared::setting::CantSet,
@@ -183,6 +183,7 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/link/reports", post(reports))
         .route("/link/screens/{to}", post(screen))
         .route("/link/skills/{sum}", get(pack))
+        .route(DATABASE, get(database))
         .route(mcp::PATH, post(connector))
         .route(door::PATH, any(through_door))
         .route("/link/git/{owner}/{repository}", get(carries))
@@ -320,6 +321,10 @@ async fn pack(
 ) -> Result<Response> {
     let pack = skills::pack_for(gateway, caller, sum).await?;
     Ok(Body::from(pack).into_response())
+}
+
+async fn database(State(gateway): State<Gateway>, Caller(worker): Caller) -> Result<Response> {
+    Ok(gateway.hands_over(worker).await?.into_response())
 }
 
 async fn orders(

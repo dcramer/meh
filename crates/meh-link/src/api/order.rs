@@ -69,7 +69,7 @@ requests! {
             commit: Option<String>,
         } => String;
         SecretsOfFound { found: String } => BTreeMap<String, String>;
-        TakeOver { to: Box<super::Moved>, database: Bytes, secrets: Lent } => ();
+        TakeOver { to: Box<super::Moved>, size: u64 } => ();
         Moved { to: Box<super::Moved> } => ();
         Pr { pr: Box<Known<PrDetail>> } => ();
         FoundPr { thread: ThreadId, pr: Box<Known<PrDetail>> } => ();

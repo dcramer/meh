@@ -1,3 +1,4 @@
+pub(crate) mod carrying;
 pub mod moving_out;
 mod reach;
 pub(crate) mod stepping_in;
@@ -10,13 +11,15 @@ use crate::{
     log_error,
     ports::{self, PORTS},
     private,
+    spare::why_not_written,
     update::trial,
     words::say,
 };
+use carrying::Carried;
 use meh_link::{
-    api::{ErrorCode, Index, Lent, Moved, devices::GetIndex, for_worker},
+    api::{ErrorCode, Index, Moved, devices::GetIndex, for_worker, order::TakeOver},
     client::{Client, ClientError, Paired},
-    keys::{DeviceKey, replace_private},
+    keys::DeviceKey,
     listen,
     pairing::Bytes,
     pretend,
@@ -37,10 +40,9 @@ use tokio::{
     time::{Instant, timeout},
 };
 
-const TRY_IT: Duration = Duration::from_secs(20);
+const TRY_IT: Duration = Duration::from_secs(2 * 60);
 const UNTIL_AGAIN: Duration = Duration::from_secs(5 * 60);
 const ASK: Duration = Duration::from_secs(5);
-const HAND: Duration = Duration::from_secs(10);
 const START: Duration = Duration::from_secs(15);
 const POINT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
@@ -127,7 +129,8 @@ pub fn reachable(addresses: &[SocketAddr]) -> Vec<String> {
     outside
 }
 
-pub fn take_over(desk: &Desk, to: &Moved, database: &Bytes, secrets: &Lent) -> Result<(), String> {
+pub async fn take_over(desk: &Desk, take: TakeOver) -> Result<(), String> {
+    let TakeOver { to, size } = take;
     let home = desk.home();
     let config = Config::load(home).map_err(say)?;
     let Role::Worker { paired, hosted } = config.role else {
@@ -142,19 +145,53 @@ pub fn take_over(desk: &Desk, to: &Moved, database: &Bytes, secrets: &Lent) -> R
     if !desk.worker().hold_turns() {
         return Err("a thread is running there. Wait for it, or stop it".into());
     }
+    let held = HELD.lock().unwrap().take();
+    let before = Before { paired, hosted };
+    let becomes = async {
+        let database = brings(desk, size).await;
+        let database =
+            database.map_err(|error| format!("couldn't get the gateway's data: {error}"))?;
+        becomes_it(home, &to, port, before, database)
+    };
+    if let Err(error) = becomes.await {
+        desk.worker().let_turns();
+        return Err(error);
+    }
+    if let Some(mut held) = held {
+        held.keep_for(UNTIL_AGAIN);
+        *HELD.lock().unwrap() = Some(held);
+    }
+    again_in(Duration::from_millis(500));
+    Ok(())
+}
+
+async fn brings(desk: &Desk, size: u64) -> Result<Carried, String> {
+    let way = desk.way().ok_or("it isn't linked to that gateway")?;
+    let database = way.database().await?;
+    let received = Carried::received(&desk.home().0, Some(size), database).await;
+    received.map_err(|error| why_not_written(&error))
+}
+
+fn becomes_it(
+    home: &Home,
+    to: &Moved,
+    port: u16,
+    before: Before,
+    database: Carried,
+) -> Result<(), String> {
+    not_on_trial(home)?;
+    let hosted = before.hosted.clone();
     let was_gateway = hosted.is_some();
     let role = Role::Gateway {
-        listen: hosted.as_ref().map_or_else(Vec::new, |h| h.listen.clone()),
+        listen: hosted.map(|its| its.listen).unwrap_or_default(),
         port,
-        from: Some(Before { paired, hosted }),
+        from: Some(before),
         to: None,
     };
     let keep = || {
         remove(&home.0.join("gateway.db-wal"));
         remove(&home.0.join("gateway.db-shm"));
-        replace_private(&home.0.join("gateway.db"), &database.0)?;
-        let secrets = serde_json::to_vec(&secrets.0)?;
-        replace_private(&home.0.join("secrets.json"), &secrets)?;
+        database.put(&home.0.join("gateway.db"))?;
         Config::change(home, |config| {
             config.name.clone_from(&to.name);
             config.role = role;
@@ -162,17 +199,16 @@ pub fn take_over(desk: &Desk, to: &Moved, database: &Bytes, secrets: &Lent) -> R
     };
     keep().map_err(|error| {
         forget(home, was_gateway);
-        desk.worker().let_turns();
         format!("couldn't keep the gateway's data: {error}")
-    })?;
-    if let Some(held) = HELD.lock().unwrap().as_mut() {
-        held.keep_for(UNTIL_AGAIN);
-    }
-    again_in(Duration::from_millis(500));
-    Ok(())
+    })
 }
 
-fn not_on_trial(home: &Home) -> Result<(), String> {
+pub(crate) fn not_kept(error: io::Error) -> GatewayError {
+    let why = why_not_written(&error);
+    refuse(format!("couldn't keep the gateway's data: {why}"))
+}
+
+pub(crate) fn not_on_trial(home: &Home) -> Result<(), String> {
     match trial::is_on(home) {
         true => Err("it was just updated. Try again in a few minutes".into()),
         false => Ok(()),
@@ -320,7 +356,7 @@ pub async fn hand_over(
         let home = Home(gateway.folder().to_owned());
         let paired = new.paired(gateway.id());
         heads_for(&home, &own, &paired, |_| ())?;
-        let handed = gateway.hand(to, new.clone(), database, HAND).await;
+        let handed = gateway.hand(to, new.clone(), database).await;
         let started = match &handed {
             Ok(()) => answers(&paired, gateway.key()).await,
             Err(_) => false,
@@ -425,6 +461,7 @@ fn keep_no_secrets(home: &Home) -> bool {
 
 pub(crate) fn forget_half_made(home: &Home) {
     trial::forget_half_made(home);
+    carrying::clear(home);
     for name in ["gateway.copy", "gateway.with", "gateway.new", "secrets.new"] {
         let file = home.0.join(name);
         private::beside(&file).for_each(|file| remove(&file));
@@ -573,7 +610,6 @@ mod tests {
             paired: Box::new(paired(device, "atlas")),
             hosted: None,
         });
-        std::fs::create_dir_all(home.0.join("gateway.db/full")).unwrap();
         let to = Moved {
             gateway: config.device,
             key: DeviceKey::generate().public(),
@@ -581,9 +617,23 @@ mod tests {
             addresses: vec!["127.0.0.1:1".into()],
             certificate: Bytes(vec![0; 32]),
         };
-        let refused = take_over(&desk, &to, &Bytes(vec![]), &Lent::default()).unwrap_err();
-        assert!(refused.starts_with("couldn't keep"), "{refused}");
+        let Role::Worker { paired, hosted } = config.role.clone() else {
+            unreachable!()
+        };
+        let take = TakeOver {
+            to: Box::new(to.clone()),
+            size: 1,
+        };
+        let refused = take_over(&desk, take).await.unwrap_err();
+        assert!(refused.starts_with("couldn't get"), "{refused}");
         assert_eq!(Config::load(home).unwrap(), config);
         assert!(desk.worker().hold_turns(), "it lets turns begin again");
+
+        std::fs::create_dir_all(home.0.join("gateway.db/full")).unwrap();
+        let database = Carried::empty(&home.0).unwrap();
+        let before = Before { paired, hosted };
+        let refused = becomes_it(home, &to, 1, before, database).unwrap_err();
+        assert!(refused.starts_with("couldn't keep"), "{refused}");
+        assert_eq!(Config::load(home).unwrap(), config);
     }
 }

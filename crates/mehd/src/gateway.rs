@@ -17,6 +17,7 @@ pub use components::{
     threads::hand_on as hand_on_screen,
     updates,
 };
+pub use moving::Arrival;
 pub use store::{StoreError, empty_secrets, has_secrets};
 
 use crate::{aside::Aside, install::Sources, internet::Internet, now_ms, worker::Worker};
@@ -149,6 +150,7 @@ struct Core {
     devices: Devices,
     secrets: Secrets,
     access: Access,
+    handing: Option<moving::Handing>,
 }
 
 pub struct Elsewhere {
@@ -251,6 +253,7 @@ impl Gateway {
             devices: Devices::default(),
             secrets,
             access: Access::new(identity, Challenges::new()?),
+            handing: None,
         };
         let name = name.to_owned();
         let inner = Arc::new_cyclic(|gateway: &Weak<Inner>| Inner {

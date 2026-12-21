@@ -140,9 +140,9 @@ fn a_ticket_is_for_one_gateway_and_one_move() {
     let first = access.expect(app, before);
     let ticket = access.expect(app, before);
     assert!(!access.expects(&first), "the last one asked for counts");
-    assert!(access.takes_from(before, &first).is_err());
+    assert!(access.begins_to_arrive(before, &first).is_err());
     assert!(access.expects(&ticket));
-    assert!(access.takes_from(another, &ticket).is_err());
+    assert!(access.begins_to_arrive(another, &ticket).is_err());
     assert!(!access.expects(&ticket), "it was used");
     access.is_the_gateway().unwrap();
 
@@ -152,8 +152,21 @@ fn a_ticket_is_for_one_gateway_and_one_move() {
     settings.0.devices.remove(&app);
     access.ends_for_who_is_out(&settings.0);
     assert!(!access.expects(&ticket), "who asked for it was removed");
+    let app = settings.joins(DeviceKind::App);
+    let ticket = access.expect(app, before);
+    access.begins_to_arrive(before, &ticket).unwrap();
+    settings.device(app).concerns = [(Concern::Joined, 1)].into();
+    access.ends_for_who_is_out(&settings.0);
+    assert!(access.takes_from(before, &ticket).is_err(), "also halfway");
+    settings.device(app).concerns.clear();
 
     let ticket = access.expect(app, before);
+    assert!(access.takes_from(before, &ticket).is_err(), "nothing came");
+    access.begins_to_arrive(before, &ticket).unwrap();
+    assert!(!access.expects(&ticket), "one at a time");
+    access.arrives_no_more(&ticket);
+    assert!(access.expects(&ticket), "it can be sent again");
+    access.begins_to_arrive(before, &ticket).unwrap();
     access.takes_from(before, &ticket).unwrap();
     assert!(matches!(access.moving(), Moving::Taking));
     let again = access.takes_from(before, &ticket);

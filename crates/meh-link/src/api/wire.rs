@@ -202,7 +202,7 @@ fn orders() -> Vec<Value> {
         json!({"what": "calls_of_connector", "connector": T, "most": 5}),
         json!({"what": "look_at_folder", "path": "/a"}),
         json!({"what": "secrets_of_found", "found": "f"}),
-        json!({"what": "take_over", "to": moved(), "database": "aGk=", "secrets": {}}),
+        json!({"what": "take_over", "to": moved(), "size": 5}),
         json!({"what": "moved", "to": moved()}),
         json!({"what": "pr", "pr": pr()}),
         json!({"what": "found_pr", "thread": T, "pr": pr()}),

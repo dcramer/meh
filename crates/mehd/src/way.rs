@@ -13,6 +13,7 @@ use meh_link::{
         ErrorCode, Problem,
         door::{AskThroughDoor, FROM_THE_SERVICE},
         mcp::AskConnector,
+        moving::DATABASE,
     },
     client::{Client, ClientError},
 };
@@ -58,6 +59,17 @@ impl Way {
                 let sent = client.bytes(&format!("/link/skills/{sum}")).await;
                 sent.map(|(_, pack)| pack)
                     .map_err(|error| error.to_string())
+            }
+        }
+    }
+
+    pub async fn database(&self) -> Result<Body, String> {
+        match self {
+            Self::Here(_) => Err("this device is the gateway already".to_owned()),
+            Self::There(client) => {
+                let sent = client.download(DATABASE).await;
+                let sent = sent.map_err(|error| error.to_string())?;
+                Ok(Body::from_stream(sent.bytes_stream()))
             }
         }
     }

@@ -280,11 +280,10 @@ mod tests {
         let mut bench = Bench::new();
         let first = bench.right("");
         let has = bench.right(&first);
-        let backup = bench.store.copy(&bench.folder).unwrap();
-        let has = bench.right(&has);
-        let has = bench.right(&has);
         let path = bench.folder.join("restored.db");
-        std::fs::write(&path, backup).unwrap();
+        bench.store.copy(&path).unwrap();
+        let has = bench.right(&has);
+        let has = bench.right(&has);
         bench.store = Store::open(&path).unwrap();
         bench.receipts = opened(&bench.store);
         let next = bench.right(&has);

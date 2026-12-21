@@ -2,7 +2,7 @@ use super::{Hidden, Moved, endpoint::endpoint};
 use meh_proto::id::DeviceId;
 use serde::{Deserialize, Serialize};
 
-pub const LARGEST_DATABASE: usize = 64 * 1024 * 1024;
+pub const DATABASE: &str = "/link/gateway";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckGateway {
@@ -48,10 +48,11 @@ endpoint!(MoveOut: POST "/v2/gateway/out" (), App => Moved);
 pub struct SendGateway {
     pub from: DeviceId,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
 }
 
 endpoint!(SendGateway: PUT "/v2/gateway/incoming" (), Ticket => () {
-    const MOST: usize = LARGEST_DATABASE;
     const SENDS_A_FILE: bool = true;
 });
 

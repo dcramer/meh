@@ -83,6 +83,7 @@ struct Expecting {
     from: DeviceId,
     ticket: Hidden,
     until: Instant,
+    is_arriving: bool,
 }
 
 pub struct Access {
@@ -157,7 +158,11 @@ impl Access {
     }
 
     pub fn ends_for_who_is_out(&mut self, settings: &State) {
-        self.expecting.take_if(|it| !is_in(settings, it.app));
+        let app = self.expecting.as_ref().map(|it| it.app);
+        let may_ask = |app| is_in(settings, app) && self.beyond_doubt(settings, app).is_ok();
+        if !app.is_some_and(may_ask) {
+            self.expecting = None;
+        }
         self.tokens
             .retain(|_, (device, _)| is_in(settings, *device));
         self.sessions.retain(|device, _| is_in(settings, *device));
@@ -182,21 +187,42 @@ impl Access {
             from,
             ticket: ticket.clone(),
             until: Instant::now() + TICKET_LIFE,
+            is_arriving: false,
         });
         ticket
     }
 
     pub fn expects(&self, ticket: &Hidden) -> bool {
         let expecting = self.expecting.as_ref();
-        expecting.is_some_and(|it| it.ticket == *ticket && it.until > Instant::now())
+        expecting
+            .is_some_and(|it| it.ticket == *ticket && !it.is_arriving && it.until > Instant::now())
+    }
+
+    pub fn begins_to_arrive(&mut self, from: DeviceId, ticket: &Hidden) -> Result<()> {
+        self.is_the_gateway()?;
+        let is_expected = self.expects(ticket);
+        let expected = self.expecting.take_if(|_| is_expected);
+        let mut expected = expected
+            .filter(|it| it.from == from)
+            .ok_or(GatewayError::SignedOut)?;
+        expected.is_arriving = true;
+        self.expecting = Some(expected);
+        Ok(())
+    }
+
+    pub fn arrives_no_more(&mut self, ticket: &Hidden) {
+        let expecting = self.expecting.as_mut();
+        if let Some(its) = expecting.filter(|it| it.ticket == *ticket) {
+            its.is_arriving = false;
+        }
     }
 
     pub fn takes_from(&mut self, from: DeviceId, ticket: &Hidden) -> Result<()> {
         self.is_the_gateway()?;
-        let is_expected = self.expects(ticket);
-        let expected = self.expecting.take_if(|_| is_expected);
-        let expected = expected.filter(|it| it.from == from);
-        expected.ok_or(GatewayError::SignedOut)?;
+        let arrived = self
+            .expecting
+            .take_if(|it| it.is_arriving && it.from == from && it.ticket == *ticket);
+        arrived.ok_or(GatewayError::SignedOut)?;
         self.moving = Moving::Taking;
         Ok(())
     }

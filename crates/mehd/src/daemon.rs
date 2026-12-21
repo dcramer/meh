@@ -656,16 +656,7 @@ async fn listen_on(
             Err(error) => return Err(format!("couldn't listen on {address}: {error}").into()),
         }
     }
-    let reachable = moving::reachable(addresses);
-    let state = gateway.index().state;
-    let own = state
-        .devices
-        .get(&gateway.id())
-        .and_then(|device| device.gateway.as_ref());
-    if own.is_none_or(|own| own.addresses != reachable) {
-        gateway.is_at(reachable)?;
-    }
-    Ok(())
+    Ok(gateway.is_at(moving::reachable(addresses))?)
 }
 
 fn owner(

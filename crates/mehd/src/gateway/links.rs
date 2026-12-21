@@ -285,10 +285,24 @@ impl Gateway {
         wait: oneshot::Receiver<Answer>,
         within: Duration,
     ) -> Option<Result<Value>> {
-        match tokio::time::timeout(within, wait).await {
-            Ok(Ok(answer)) => Some(answer.map_err(Into::into)),
-            Ok(Err(_)) => None,
-            Err(_) => {
+        let gives_up = tokio::time::sleep(within);
+        self.answer_unless(worker, wait, gives_up).await
+    }
+
+    pub(super) async fn answer_unless(
+        &self,
+        worker: DeviceId,
+        wait: oneshot::Receiver<Answer>,
+        gives_up: impl Future<Output = ()>,
+    ) -> Option<Result<Value>> {
+        let told = tokio::select! {
+            biased;
+            answer = wait => Some(answer),
+            () = gives_up => None,
+        };
+        match told {
+            Some(answer) => answer.ok().map(|answer| answer.map_err(Into::into)),
+            None => {
                 let mut core = self.core();
                 core.links.forget_who_gave_up(worker);
                 Some(Err(GatewayError::TooSlow(core.device_name(worker))))

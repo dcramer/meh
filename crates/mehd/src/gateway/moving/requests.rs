@@ -1,23 +1,23 @@
 use crate::{
     gateway::{
         Gateway, Result,
+        moving::Arrival,
         shared::{access::Caller, api::Routes},
     },
     moving::{
         self,
+        carrying::Carried,
         moving_out::{self, Incoming},
         stepping_in,
     },
 };
-use meh_link::{
-    api::{
-        Hidden, Moved,
-        moving::{
-            CheckGateway, CouldBeAt, ExpectGateway, Expected, JoinGateway, MoveGateway, MoveOut,
-            SendGateway, SettleMove,
-        },
+use axum::body::Body;
+use meh_link::api::{
+    Hidden, Moved,
+    moving::{
+        CheckGateway, CouldBeAt, ExpectGateway, Expected, JoinGateway, MoveGateway, MoveOut,
+        SendGateway, SettleMove,
     },
-    pairing::Bytes,
 };
 use meh_proto::id::DeviceId;
 
@@ -69,15 +69,17 @@ pub async fn move_out(
 async fn send_gateway(
     gateway: Gateway,
     ticket: Hidden,
-    SendGateway { from, name }: SendGateway,
-    database: Bytes,
+    SendGateway { from, name, size }: SendGateway,
+    database: Body,
 ) -> Result<()> {
+    let arrival = Arrival::begins(&gateway, from, ticket)?;
+    let database = Carried::received(gateway.folder(), size, database).await;
     let incoming = Incoming {
-        from,
+        arrival,
         name,
-        database,
+        database: database.map_err(moving::not_kept)?,
     };
-    moving_out::take_in(gateway, ticket, incoming).await
+    moving_out::take_in(gateway, incoming).await
 }
 
 pub async fn join_gateway(

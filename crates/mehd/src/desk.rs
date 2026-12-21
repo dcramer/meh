@@ -1858,9 +1858,7 @@ impl Session {
             What::DescribeConnector(describe) => {
                 answer_now(describe, |its| desk.describe_connector(its.connector))
             }
-            What::TakeOver(take) => answer_now(take, |its| {
-                moving::take_over(desk, &its.to, &its.database, &its.secrets)
-            }),
+            What::TakeOver(take) => answer(take, |its| moving::take_over(desk, its)).await,
             What::Moved(moved) => answer_now(moved, |_| fine(())),
             What::Pr(pr) => answer(pr, async |its| desk.take_prs(&its.pr).await).await,
             What::FoundPr(found) => {

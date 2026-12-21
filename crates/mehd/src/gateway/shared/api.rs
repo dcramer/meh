@@ -31,7 +31,6 @@ use meh_link::{
         error::{Detailed, PROBLEM},
     },
     listen::Guest,
-    pairing,
 };
 use std::{any::TypeId, io};
 use tokio::{sync::watch, task::JoinHandle};
@@ -98,7 +97,11 @@ impl Routes {
         A: Future<Output = Response> + Send + 'static,
     {
         let method = MethodFilter::try_from(E::METHOD).expect("it's one of the usual methods");
-        let route = on(method, answers).layer(DefaultBodyLimit::max(E::MOST));
+        let most = match E::SENDS_A_FILE {
+            true => DefaultBodyLimit::disable(),
+            false => DefaultBodyLimit::max(E::MOST),
+        };
+        let route = on(method, answers).layer(most);
         let router = std::mem::take(&mut self.router);
         self.router = router.route(E::PATH, route);
         self.all.push(Listed::of::<E>());
@@ -148,7 +151,7 @@ impl Routes {
     pub fn takes_file<E, F, A>(mut self, does: F) -> Self
     where
         E: Endpoint<Answer = ()>,
-        F: Fn(Gateway, Hidden, E, pairing::Bytes) -> A + Clone + Send + Sync + 'static,
+        F: Fn(Gateway, Hidden, E, Body) -> A + Clone + Send + Sync + 'static,
         A: Future<Output = Result<()>> + Send + 'static,
     {
         const {
@@ -163,8 +166,8 @@ impl Routes {
                 Span::current().record("rpc.method", E::NAME);
                 let answer = async {
                     let ticket = has_a_ticket(&gateway, &request)?;
-                    let (asked, file) = read_with_body(request).await?;
-                    let file = pairing::Bytes(file.into());
+                    let (parts, file) = request.into_parts();
+                    let asked = read(Request::from_parts(parts, Body::empty())).await?;
                     does(gateway, ticket, asked, file).await
                 };
                 let answer = answer.await;
@@ -276,11 +279,6 @@ async fn heard<T: 'static>(
 }
 
 async fn read<E: Endpoint>(request: Request) -> Result<E> {
-    let (asked, _) = read_with_body(request).await?;
-    Ok(asked)
-}
-
-async fn read_with_body<E: Endpoint>(request: Request) -> Result<(E, Bytes)> {
     let (mut parts, body) = request.into_parts();
     let unreadable = |why: String| GatewayError::Unreadable(why);
     let in_path = RawPathParams::from_request_parts(&mut parts, &()).await;
@@ -297,8 +295,7 @@ async fn read_with_body<E: Endpoint>(request: Request) -> Result<(E, Bytes)> {
         StatusCode::PAYLOAD_TOO_LARGE => GatewayError::TooLarge,
         _ => unreadable(error.body_text()),
     })?;
-    let asked = endpoint::read(&in_path, &query, &body).map_err(unreadable)?;
-    Ok((asked, body))
+    endpoint::read(&in_path, &query, &body).map_err(unreadable)
 }
 
 pub fn kept_forever(mime: &str, bytes: Vec<u8>) -> Response {

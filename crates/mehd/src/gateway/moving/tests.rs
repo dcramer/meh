@@ -1,15 +1,20 @@
 use super::*;
 use crate::{
     config::{Config, Role},
-    gateway::bench::{Bench, Laptop, Worker},
+    gateway::{
+        bench::{Bench, Laptop, Worker},
+        http,
+    },
     moving::{could_move, hand_over},
     no_agents,
 };
+use axum::{body::Body, extract::Request};
 use meh_link::{
-    api::{Report, What, WorkerCommand},
+    api::{Endpoint as _, Report, What, WorkerCommand, endpoint, moving::SendGateway, order},
     keys::DeviceKey,
 };
 use tokio::net::TcpListener;
+use tower_service::Service as _;
 
 fn at(gpu: &Worker, address: String) -> Moved {
     Moved {
@@ -30,9 +35,72 @@ async fn a_device_that_never_answers_is_slow_and_not_offline() {
     let asked = could_move(gateway, app, gpu.id).await.unwrap_err();
     assert_eq!(asked.to_string(), "gpu-2 took too long to answer");
     let there = at(&gpu, "127.0.0.1:1".into());
-    let handed = gateway.hand(gpu.id, there, Bytes(vec![]), Duration::from_secs(10));
+    let database = gateway.all_it_keeps().unwrap();
+    let handed = gateway.hand(gpu.id, there, database);
     let handed = handed.await.unwrap_err();
     assert_eq!(handed.to_string(), "gpu-2 took too long to answer");
+}
+
+#[tokio::test]
+async fn its_database_goes_once_and_only_to_who_takes_over() {
+    let bench = Bench::new();
+    let gateway = &bench.gateway;
+    let [mut gpu, other] = [2, 3].map(|at| Worker::joins(gateway, at));
+    let there = at(&gpu, "127.0.0.1:1".into());
+    let database = gateway.all_it_keeps().unwrap();
+    let size = database.size().unwrap();
+    let (hands, to) = (gateway.clone(), gpu.id);
+    let handing = tokio::spawn(async move { hands.hand(to, there, database).await });
+    let takes = |what: &What| matches!(what, What::TakeOver(take) if take.size == size);
+    let order = gpu.is_asked(takes).await;
+    assert!(gateway.hands_over(other.id).await.is_err());
+    let body = gateway.hands_over(gpu.id).await.unwrap();
+    assert!(gateway.hands_over(gpu.id).await.is_err());
+    let sent = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+    assert_eq!(sent.len() as u64, size);
+    assert!(sent.starts_with(b"SQLite format 3"));
+    gpu.answers(gateway, order, &());
+    meh_testing::soon(handing).await.unwrap().unwrap();
+
+    let there = at(&gpu, "127.0.0.1:1".into());
+    let database = gateway.all_it_keeps().unwrap();
+    let hands = gateway.clone();
+    let handing = tokio::spawn(async move { hands.hand(to, there, database).await });
+    gpu.is_asked(takes).await;
+    let body = gateway.hands_over(gpu.id).await.unwrap();
+    gateway.unlink(gpu.id, gpu.link);
+    let cut_off = meh_testing::soon(handing).await.unwrap().unwrap_err();
+    assert!(matches!(cut_off, GatewayError::CutOff(_)), "{cut_off}");
+    let cut_off = axum::body::to_bytes(body, usize::MAX).await;
+    assert!(cut_off.is_err(), "who comes too late doesn't get all of it");
+}
+
+#[tokio::test]
+async fn what_arrives_may_be_of_any_size_and_the_ticket_stays_good_until_its_taken() {
+    let bench = Bench::new();
+    let gateway = &bench.gateway;
+    let app = Laptop::joins(gateway).id;
+    let from = DeviceId::made_at(9);
+    let ticket = gateway.core().access.expect(app, from);
+    let sends = async |size: Option<u64>| {
+        let name = "atlas".to_owned();
+        let sent = endpoint::write(&SendGateway { from, name, size }).unwrap();
+        let bytes = vec![0; 2 * SendGateway::MOST];
+        let request = Request::put(sent.path)
+            .header("authorization", format!("Bearer {}", ticket.0))
+            .body(Body::from(bytes))
+            .unwrap();
+        let answer = http::router(gateway.clone()).call(request).await.unwrap();
+        let body = axum::body::to_bytes(answer.into_body(), usize::MAX).await;
+        String::from_utf8(body.unwrap().to_vec()).unwrap()
+    };
+    let short = sends(Some(1)).await;
+    assert!(short.contains("couldn't keep"), "{short}");
+    assert!(gateway.core().access.expects(&ticket));
+    let odd = sends(None).await;
+    assert!(odd.contains("couldn't keep"), "{odd}");
+    assert!(!gateway.core().access.expects(&ticket));
+    assert!(matches!(gateway.core().access.moving(), Moving::No));
 }
 
 #[tokio::test]

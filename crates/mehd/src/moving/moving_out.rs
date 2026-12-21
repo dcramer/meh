@@ -1,9 +1,13 @@
 use crate::{
     config::{Config, Role, Taken},
-    gateway::{Gateway, GatewayError},
+    gateway::{Arrival, Gateway, GatewayError},
     home::Home,
     log_error,
-    moving::{self, again_in, hold_still, let_go, reach, refuse},
+    moving::{
+        self, again_in,
+        carrying::{Carried, Sending},
+        hold_still, let_go, not_on_trial, reach, refuse,
+    },
     update::trial,
 };
 use meh_link::{
@@ -12,12 +16,12 @@ use meh_link::{
         moving::{Expected, SendGateway, SettleMove},
     },
     client::{self, Client, ClientError, Paired},
-    keys::{DeviceKey, replace_private},
-    pairing::Bytes,
+    keys::DeviceKey,
     release::Version,
 };
 use meh_proto::id::DeviceId;
 use std::{
+    future::pending,
     io,
     path::{Path, PathBuf},
     time::Duration,
@@ -30,9 +34,9 @@ const DATABASE: &str = "gateway.db";
 const SECRETS: &str = "secrets.json";
 
 pub struct Incoming {
-    pub from: DeviceId,
+    pub arrival: Arrival,
     pub name: String,
-    pub database: Bytes,
+    pub database: Carried,
 }
 
 fn folder(home: &Home) -> PathBuf {
@@ -116,8 +120,15 @@ async fn hand_everything(
     let asked = SendGateway {
         from: gateway.id(),
         name: new.name.clone(),
+        size: Some(database.size()?),
     };
-    let handed = client::hand_in(new, &ticket, &asked, database).await;
+    let sending = Sending::begins();
+    let body = database.sent(sending.clone(), pending()).await?;
+    let body = reqwest::Body::wrap_stream(body.into_data_stream());
+    let handed = tokio::select! {
+        handed = client::hand_in(new, &ticket, &asked, body) => handed,
+        () = sending.stalls() => Err(ClientError::Lost),
+    };
     let started = handed.is_ok() && moving::answers(&paired, gateway.key()).await;
     if !started {
         moving::step_back(home)?;
@@ -178,22 +189,19 @@ async fn call_one_off(home: Home, key: DeviceKey, to: Paired) {
     }
 }
 
-pub async fn take_in(
-    gateway: Gateway,
-    ticket: Hidden,
-    incoming: Incoming,
-) -> Result<(), GatewayError> {
+pub async fn take_in(gateway: Gateway, incoming: Incoming) -> Result<(), GatewayError> {
     let still = gateway.stands_still().await?;
     let keeps = meh_telemetry::blocking(move || {
         let _still = still;
-        keep_all(&gateway, &ticket, &incoming)
+        keep_all(&gateway, incoming)
     });
     keeps.await.map_err(io::Error::other)?
 }
 
-fn keep_all(gateway: &Gateway, ticket: &Hidden, take: &Incoming) -> Result<(), GatewayError> {
+fn keep_all(gateway: &Gateway, take: Incoming) -> Result<(), GatewayError> {
     let home = Home(gateway.folder().to_owned());
-    gateway.takes_from(take.from, ticket)?;
+    not_on_trial(&home).map_err(refuse)?;
+    take.arrival.is_taken()?;
     let worker = gateway.worker();
     if worker.is_some_and(|worker| !worker.hold_turns()) {
         gateway.carry_on();
@@ -210,24 +218,24 @@ fn keep_all(gateway: &Gateway, ticket: &Hidden, take: &Incoming) -> Result<(), G
     Ok(())
 }
 
-fn keep(gateway: &Gateway, home: &Home, take: &Incoming) -> Result<(), GatewayError> {
+fn keep(gateway: &Gateway, home: &Home, take: Incoming) -> Result<(), GatewayError> {
     let _ = std::fs::remove_dir_all(folder(home));
-    put(&before(home), &gateway.all_it_keeps()?)?;
-    put(&incoming(home), &take.database)?;
+    put(&before(home), gateway.all_it_keeps()?)?;
+    put(&incoming(home), take.database)?;
     gateway.is_known_in(&incoming(home))?;
     Ok(Config::change(home, |config| {
         config.taken = Some(Taken {
-            from: take.from,
-            name_before: std::mem::replace(&mut config.name, take.name.clone()),
+            from: take.arrival.from(),
+            name_before: std::mem::replace(&mut config.name, take.name),
             started: false,
             undo: false,
         });
     })?)
 }
 
-fn put(folder: &Path, database: &Bytes) -> io::Result<()> {
+fn put(folder: &Path, database: Carried) -> io::Result<()> {
     std::fs::create_dir_all(folder)?;
-    replace_private(&folder.join(DATABASE), &database.0)
+    database.put(&folder.join(DATABASE))
 }
 
 pub fn put_in_place(home: &Home) -> io::Result<()> {

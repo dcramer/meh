@@ -1,7 +1,9 @@
+mod handing;
 mod requests;
 #[cfg(test)]
 mod tests;
 
+pub use handing::{Arrival, Handing};
 pub use requests::routes;
 
 use super::{
@@ -12,10 +14,9 @@ use super::{
     shared::{access::Moving, devices::another_name, settings::StagedSettings, sign_ins},
     store,
 };
-use crate::{home::Home, log_error, update::trial};
+use crate::{home::Home, log_error, moving::carrying::Carried, update::trial};
 use meh_link::{
-    answer::read,
-    api::{Hidden, Lent, Moved, News, moving::Expected, order, work::Kind},
+    api::{Moved, News, moving::Expected, order, work::Kind},
     pairing::{Bytes, DeviceKind, Introduction},
     release::Version,
 };
@@ -106,10 +107,6 @@ impl Gateway {
         })
     }
 
-    pub fn takes_from(&self, from: DeviceId, ticket: &Hidden) -> Result<()> {
-        self.core().access.takes_from(from, ticket)
-    }
-
     pub fn let_nobody_in(&self) {
         self.core().moves(Moving::Taking);
     }
@@ -127,7 +124,8 @@ impl Gateway {
         }
     }
 
-    pub fn all_it_keeps_for(&self, new: &Moved) -> Result<(String, Bytes)> {
+    pub fn all_it_keeps_for(&self, new: &Moved) -> Result<(String, Carried)> {
+        let database = Carried::empty(&self.0.folder)?;
         let core = self.core();
         let state = core.settings.state();
         if let Some(known) = state.devices.get(&new.gateway) {
@@ -135,8 +133,8 @@ impl Gateway {
                 return Err(GatewayError::NotPaired);
             }
             let name = known.name.clone();
-            let database = core.store.copy(&self.0.folder)?;
-            return Ok((name, Bytes(database)));
+            core.store.copy(database.path())?;
+            return Ok((name, database));
         }
         let mut device = Introduction {
             id: new.gateway,
@@ -153,11 +151,22 @@ impl Gateway {
             state.add_device(device);
             Ok(())
         })?;
-        let database = core.store.copy_with(&self.0.folder, with_it)?;
-        Ok((name, Bytes(database)))
+        core.store.copy_with(database.path(), with_it)?;
+        Ok((name, database))
     }
 
     pub fn is_at(&self, addresses: Vec<String>) -> Result<()> {
+        let own = self
+            .core()
+            .settings
+            .state()
+            .devices
+            .get(&self.0.own)
+            .cloned();
+        let known = own.and_then(|own| own.gateway);
+        if known.is_some_and(|known| known.addresses == addresses) {
+            return Ok(());
+        }
         let certificate = Bytes(self.certificate().fingerprint().to_vec());
         let its = meh_link::shared::Gateway {
             addresses,
@@ -234,24 +243,10 @@ impl Gateway {
         self.audit(&mut self.core(), device, &what, false);
     }
 
-    pub fn all_it_keeps(&self) -> Result<Bytes> {
-        Ok(Bytes(self.core().store.copy(&self.0.folder)?))
-    }
-
-    pub async fn hand(
-        &self,
-        worker: DeviceId,
-        to: Moved,
-        database: Bytes,
-        within: Duration,
-    ) -> Result<()> {
-        let what = order::TakeOver {
-            to: Box::new(to),
-            database,
-            secrets: Lent::default(),
-        };
-        let answer = self.relay_within(worker, self.0.own, what.into(), within);
-        Ok(read::<order::TakeOver>(answer.await?)?)
+    pub fn all_it_keeps(&self) -> Result<Carried> {
+        let database = Carried::empty(&self.0.folder)?;
+        self.core().store.copy(database.path())?;
+        Ok(database)
     }
 
     pub fn step_down(&self, to: Moved) {

@@ -223,7 +223,12 @@ async fn a_gateway_whose_sender_gave_up_while_this_one_waited_isnt_taken() {
     let (app, from) = (bench.gateway.id(), DeviceId::made_at(2));
     let ticket = bench.gateway.core().access.expect(app, from);
     let name = "atlas".to_owned();
-    let sent = endpoint::write(&SendGateway { from, name }).unwrap();
+    let sent = endpoint::write(&SendGateway {
+        from,
+        name,
+        size: None,
+    })
+    .unwrap();
     let request = Request::put(sent.path)
         .header("authorization", format!("Bearer {}", ticket.0))
         .body(Body::from("a database"))

@@ -35,7 +35,7 @@ use meh_proto::{
 };
 use meh_telemetry::Uuid;
 use rusqlite::{Connection, OptionalExtension as _};
-use std::{cell::Cell, collections::BTreeMap, fs, path::Path};
+use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
@@ -254,29 +254,19 @@ impl Store {
         }
     }
 
-    pub fn copy(&self, beside: &Path) -> Result<Vec<u8>> {
-        self.copy_as(beside, |_| Ok(()))
+    pub fn copy(&self, to: &Path) -> Result<()> {
+        aside(|| copy(&self.durable.0, to))
     }
 
-    pub fn copy_with(&self, beside: &Path, settings: StagedSettings) -> Result<Vec<u8>> {
-        self.copy_as(beside, |copy| {
-            let db = Connection::open(copy)?;
+    pub fn copy_with(&self, to: &Path, settings: StagedSettings) -> Result<()> {
+        self.copy(to)?;
+        aside(|| {
+            let db = Connection::open(to)?;
             db.pragma_update(None, "journal_mode", "MEMORY")?;
             let tx = begin(&db)?;
             settings.write(&tx, now_ms())?;
             Ok(tx.commit()?)
         })
-    }
-
-    fn copy_as(&self, beside: &Path, change: impl FnOnce(&Path) -> Result<()>) -> Result<Vec<u8>> {
-        let path = beside.join("gateway.copy");
-        let bytes = aside(|| {
-            copy(&self.durable.0, &path)?;
-            change(&path)?;
-            Ok(fs::read(&path)?)
-        });
-        private::remove(&path)?;
-        bytes
     }
 
     pub fn settings(&self) -> Result<Settings> {
@@ -362,6 +352,7 @@ mod tests {
     use meh_proto::{extension::Package, id::ConnectorId};
     use rusqlite::params;
     use serde_json::{Value, json};
+    use std::fs;
 
     fn logged(store: &Store) -> Vec<(u64, String)> {
         let log = store.read(|db| log::read(db, 10, None)).unwrap();
@@ -1065,10 +1056,10 @@ mod tests {
         let (path, store) = with_a_secret();
         let folder = path.parent().unwrap();
         let before = folder.read_dir().unwrap().count();
-        let copy = store.copy(folder).unwrap();
         let other = meh_testing::Folder::new();
         let place = other.join("gateway.db");
-        fs::write(&place, copy).unwrap();
+        store.copy(&place).unwrap();
+        assert_eq!(other.read_dir().unwrap().count(), 1);
         let there = Store::open(&place).unwrap();
         assert_eq!(there.secrets().unwrap(), store.secrets().unwrap());
         assert_eq!(folder.read_dir().unwrap().count(), before);
