@@ -405,6 +405,11 @@ fn kept(db: &Connection, its: &Those) {
         ),
         (KeptKind::StillOpenAccount, is_on(its), json!({"1": null})),
         (
+            KeptKind::Changed,
+            thread.to_string(),
+            json!([{"to": {"do": "pin", "pinned": true}, "at_ms": now}]),
+        ),
+        (
             KeptKind::Wanted,
             thread.to_string(),
             json!({"archived": "by_hand", "at_ms": now}),

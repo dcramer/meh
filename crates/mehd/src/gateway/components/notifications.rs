@@ -124,9 +124,28 @@ pub fn thread_changed(
     before: Option<&Listed>,
     after: &Listed,
 ) -> Result<()> {
+    let is_put_back = step.mine::<State>().put_back.contains(&thread);
+    changed(step, thread, before, after, is_put_back)
+}
+
+pub fn is_marked_unread(
+    step: &mut Step,
+    thread: ThreadId,
+    before: &Listed,
+    after: &Listed,
+) -> Result<()> {
+    changed(step, thread, Some(before), after, true)
+}
+
+fn changed(
+    step: &mut Step,
+    thread: ThreadId,
+    before: Option<&Listed>,
+    after: &Listed,
+    is_put_back: bool,
+) -> Result<()> {
     let (state, index, now_ms) = (step.mine::<State>(), step.index(), step.now_ms());
     let summary = &after.summary;
-    let is_put_back = state.put_back.contains(&thread);
     let around = Around {
         now_ms,
         is_away: is_away(last_used_ms(state, index), now_ms),

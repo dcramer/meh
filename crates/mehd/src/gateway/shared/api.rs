@@ -9,7 +9,7 @@ pub use live::listens;
 pub use live::{Goes, Listener, Software, event, once, stream};
 pub use relay::{
     DeviceRelay, LINKS_AGAIN_WITHIN, Reached, Relay, ThreadRelay, Words, asks, asks_about,
-    comes_back, relayed, tells, tells_again_if_cut_off, where_it_runs, words,
+    comes_back, relayed, tells, where_it_runs, words,
 };
 pub use unread::hears_the_answer_while_sending;
 

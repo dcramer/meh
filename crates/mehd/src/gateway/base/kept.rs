@@ -38,6 +38,7 @@ macro_rules! kinds {
 kinds! {
     BroughtBy "brought_by" Stays,
     Build "build" Goes,
+    Changed "changed" Goes,
     ConnectorKey "connector_key" Stays,
     Handed "handed" Goes,
     Icon "icon" Goes,

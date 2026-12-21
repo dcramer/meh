@@ -1,4 +1,5 @@
 mod archiving;
+mod changing;
 mod copies;
 mod deleting;
 mod following;
@@ -13,6 +14,7 @@ mod store;
 mod terminals;
 
 pub use archiving::{Wanted, has_done, is_wanted, wanted_on, wants};
+pub use changing::{Changed, changes, changes_on, did_change, still_changes, waits_with};
 pub use deleting::{
     Due, delete, deletes_there, has_deleted, has_to_delete, is_to_delete, with_all_below,
 };
@@ -20,8 +22,8 @@ pub use deleting::{
 pub use following::follow_thread;
 pub use following::has_news;
 pub use held::{
-    Held, begin_edit, delivered, edit, has_held, hold, is_held, leave_edit, next_for_worker,
-    refused, remove, send_paused, show, workers_waiting,
+    Held, begin_edit, delivered, edit, has_held, has_to_change_first, hold, is_held, leave_edit,
+    next_for_worker, refused, remove, send_paused, show, workers_waiting,
 };
 pub use listing::{
     Left, Listing, Said, device_is, forget, is_listed, is_read, join, left, owed_reads,

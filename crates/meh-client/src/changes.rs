@@ -9,13 +9,12 @@ use meh_link::{
         members::Question,
         notifications::{ClearNotifications, Notifications, ReadNotifications, SeeNotifications},
         read_with,
-        threads::PinThread,
+        threads::{AsksAThread as _, PinThread},
     },
     shared::State,
 };
 use meh_proto::{
     event::{Archived, EventKind},
-    gist,
     id::{DeviceId, ThreadId},
     thread::Summary,
 };
@@ -367,22 +366,10 @@ fn restore(is_archived: bool) -> Vec<EventKind> {
 
 fn means(told: &ToThread, summary: &Summary) -> Option<EventKind> {
     match told {
-        ToThread::PinThread(asked) => {
-            (summary.pinned != asked.pinned).then_some(EventKind::Pinned {
-                pinned: asked.pinned,
-            })
-        }
-        ToThread::RenameThread(asked) => {
-            let title = gist::given(&asked.title)?;
-            (summary.title != title).then(|| EventKind::Renamed {
-                title: title.to_owned(),
-            })
-        }
-        ToThread::ChooseModel(asked) => {
-            (summary.choice != asked.choice).then(|| EventKind::ModelChanged {
-                choice: asked.choice.clone(),
-            })
-        }
+        ToThread::PinThread(asked) => asked.command().changes(summary),
+        ToThread::RenameThread(asked) => asked.clone().command().changes(summary),
+        ToThread::ChooseModel(asked) => asked.clone().command().changes(summary),
+        ToThread::MarkUnread(asked) => asked.command().changes(summary),
         ToThread::LetTrialRun(asked) => {
             let trying = summary.trying.as_ref()?;
             (trying.agreed.as_ref() != Some(&asked.mark)).then(|| EventKind::Trying {
@@ -399,13 +386,6 @@ fn means(told: &ToThread, summary: &Summary) -> Option<EventKind> {
             (kept.unwrap_or(&serde_json::Value::Null) != &asked.note).then(|| EventKind::Noted {
                 by: asked.by.clone(),
                 note: asked.note.clone(),
-            })
-        }
-        ToThread::MarkUnread(_) => {
-            let is_new = summary.unread.is_none() && summary.archived.is_none();
-            is_new.then_some(EventKind::Unread {
-                unread: true,
-                because: None,
             })
         }
         ToThread::ArchiveThread(_)

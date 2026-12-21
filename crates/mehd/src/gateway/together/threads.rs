@@ -1,4 +1,5 @@
 mod archiving;
+mod changing;
 mod deleting;
 pub mod delivering;
 mod marking;
@@ -10,8 +11,9 @@ mod starting;
 mod tests;
 
 pub use archiving::{archive_and_drop, archive_thread, restore_thread};
+pub use changing::{choose_model, mark_unread, pin_thread, rename_thread};
 pub use deleting::delete_thread;
-pub use marking::{Unheard, hear, mark_unread, read, read_thread};
+pub use marking::{Unheard, hear, read, read_thread};
 pub use reported::{follow_their_pull_requests, happened, is_gone, left_a_trail, says, says_hello};
 pub use searching::{search_threads, searches};
 pub use sending::{
@@ -42,6 +44,9 @@ pub fn routes() -> Routes {
         .on(remove_message)
         .on(use_panel)
         .on(read_thread)
+        .on(pin_thread)
+        .on(rename_thread)
+        .on(choose_model)
         .on(mark_unread)
         .on(archive_thread)
         .on(archive_and_drop)

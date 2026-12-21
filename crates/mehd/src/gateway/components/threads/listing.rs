@@ -1,6 +1,7 @@
 use super::{
     Copies, State,
     archiving::{Wanted, is_settled},
+    changing::{Changed, changes_nothing, isnt_unread_anymore},
     store,
 };
 use crate::gateway::{
@@ -24,6 +25,7 @@ pub struct Listing {
     pub copies: Copies,
     pub read: BTreeMap<ThreadId, u64>,
     pub wanted: BTreeMap<ThreadId, Wanted>,
+    pub changed: BTreeMap<ThreadId, Vec<Changed>>,
 }
 
 pub struct Said {
@@ -44,6 +46,9 @@ fn said(index: &Index, listing: &Listing, thread: ThreadId, listed: Listed) -> S
     let is_owed = read.is_some_and(|read| unread.is_some_and(|unread| unread <= *read));
     if is_owed {
         isnt_unread(&mut listed);
+    }
+    for changed in listing.changed.get(&thread).into_iter().flatten() {
+        changed.shows(&mut listed);
     }
     let wanted = listing.wanted.get(&thread);
     let settles = wanted.is_some_and(|wanted| wanted.is_settled_by(&listed.summary));
@@ -145,6 +150,7 @@ pub fn is_read(step: &mut Step, thread: ThreadId, upto: u64) -> Result<()> {
     step.change(move |state: &mut State| {
         state.listing.read.insert(thread, upto);
     });
+    isnt_unread_anymore(step, thread)?;
     put(step, thread, listed)
 }
 
@@ -180,6 +186,7 @@ pub fn forget(step: &mut Step, thread: ThreadId) -> Result<()> {
     owes_no_read(step, thread)?;
     super::held::forget_thread(step, thread);
     is_settled(step, thread)?;
+    changes_nothing(step, thread)?;
     step.show(News::ThreadGone { thread });
     Ok(())
 }
@@ -259,6 +266,7 @@ pub fn load(tx: &Tx) -> Result<Listing> {
     Ok(Listing {
         read: kept(tx, KeptKind::ReadUpto)?,
         wanted: kept(tx, KeptKind::Wanted)?,
+        changed: kept(tx, KeptKind::Changed)?,
         ..Listing::default()
     })
 }

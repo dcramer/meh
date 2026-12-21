@@ -18,7 +18,6 @@ use std::sync::LazyLock;
 
 const PR: &str = "https://github.com/acme/api/pull/7";
 
-static WRITTEN: LazyLock<MessageId> = LazyLock::new(|| MessageId::made_at(4));
 static CHILD: LazyLock<ThreadId> = LazyLock::new(|| ThreadId::made_at(2));
 
 fn child() -> ThreadId {
@@ -41,18 +40,6 @@ fn archives(drop_folders: Vec<UnsavedFolder>) -> impl Fn(&What) -> bool {
 }
 
 impl Home {
-    fn works(&self) {
-        tokio::spawn(self.gateway.clone().works());
-    }
-
-    fn is_off(&self) {
-        self.gateway.unlink(self.near.id, self.near.link);
-    }
-
-    fn its(&self) -> Summary {
-        summary(self.start.profile)
-    }
-
     fn below(&self) -> Summary {
         let mut its = self.its();
         its.parent = Some(self.start.id);
@@ -69,24 +56,6 @@ impl Home {
         on.reports(&self.gateway, report);
     }
 
-    fn has(&self, on: &Worker, threads: &[(ThreadId, Summary)]) {
-        let its = threads.iter().cloned();
-        let hello = Report::Hello {
-            info: self.gateway.index().workers[&on.id].clone(),
-            threads: its
-                .map(|(id, its)| (id, (self.start.project, its)))
-                .collect(),
-            projects: Default::default(),
-            profiles: Default::default(),
-        };
-        on.reports(&self.gateway, hello);
-    }
-
-    fn comes_back_with(&mut self, threads: &[(ThreadId, Summary)]) {
-        self.near.comes_back(&self.gateway);
-        self.has(&self.near, threads);
-    }
-
     fn archives(&self) -> impl Future<Output = Result<PutAway>> + Send + use<> {
         let asked = ArchiveThread {
             thread: self.start.id,
@@ -97,16 +66,6 @@ impl Home {
     fn restores(&self, thread: ThreadId) -> impl Future<Output = Result<()>> + Send + use<> {
         let asked = RestoreThread { thread };
         restore_thread(self.gateway.clone(), self.someone(), asked)
-    }
-
-    fn writes(&self, seen: Option<u64>) -> impl Future<Output = Result<()>> + Send + use<> {
-        let asked = SendMessage {
-            thread: self.start.id,
-            id: *WRITTEN,
-            content: vec![Block::text("Look again")],
-            seen,
-        };
-        send_message(self.gateway.clone(), self.someone(), asked)
     }
 
     fn archived(&self, thread: ThreadId) -> Option<Archived> {

@@ -1,19 +1,10 @@
 use crate::gateway::{
     Gateway, GatewayError, Keep, Result, Step, View, While,
     components::{notifications, threads},
-    shared::{
-        access::Caller,
-        api::{tells, where_it_runs},
-    },
+    shared::access::Caller,
 };
-use meh_link::api::{
-    ThreadCommand, order, read_with,
-    threads::{AsksAThread as _, MarkUnread, ReadThread},
-};
+use meh_link::api::{ThreadCommand, order, read_with, threads::ReadThread};
 use meh_proto::id::{DeviceId, ThreadId};
-use std::time::Duration;
-
-const MARKS_WITHIN: Duration = Duration::from_secs(2 * 60);
 
 pub struct Unheard {
     device: DeviceId,
@@ -78,27 +69,4 @@ pub async fn read_thread(gateway: Gateway, _: Caller, asked: ReadThread) -> Resu
         hear(&mut core.view(), unheard);
         Ok(())
     })
-}
-
-pub async fn mark_unread(gateway: Gateway, caller: Caller, asked: MarkUnread) -> Result<()> {
-    let thread = asked.thread;
-    let device = gateway.with(|core| {
-        let view = core.view();
-        let device = where_it_runs(&view, thread)?;
-        let is_archived = view.index().threads[&thread].summary.archived.is_some();
-        if !is_archived && !view.is_linked(device) {
-            let name = view.index().state.device_name(device);
-            return Err(GatewayError::Offline(name));
-        }
-        let is_done = core.save(While::ItsTheGateway, Keep::Soon, |step| {
-            threads::owes_no_read(step, thread)?;
-            notifications::put_back(step, thread)
-        })?;
-        Result::Ok((!is_done).then_some(device))
-    })?;
-    let Some(device) = device else { return Ok(()) };
-    let command = asked.command();
-    let what = order::Thread::new(thread, command).into();
-    let told = tells(&gateway, &caller, device, what, MARKS_WITHIN);
-    told.await.map(drop)
 }

@@ -173,7 +173,7 @@ pub async fn comes_back(gateway: &Gateway, within: Duration, is_away: impl Fn(&V
     let _ = tokio::time::timeout(within, is_back).await;
 }
 
-pub async fn tells_again_if_cut_off(
+async fn tells_again_if_cut_off(
     gateway: &Gateway,
     caller: &Caller,
     device: DeviceId,

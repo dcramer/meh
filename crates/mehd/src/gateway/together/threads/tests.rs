@@ -1,3 +1,4 @@
+mod changing;
 mod putting_away;
 
 use super::{
@@ -21,8 +22,9 @@ use meh_link::{
         WorkerInfo, order,
         parcels::Parcel,
         threads::{
-            BeginEdit, DeleteThread, EditMessage, FollowThread, Held, LeaveEdit, Line, MarkUnread,
-            PinThread, ReadThread, ReadTrail, RemoveMessage, SendMessage, StopThread, There,
+            AsksAThread as _, BeginEdit, DeleteThread, EditMessage, FollowThread, Held, KeepNote,
+            LeaveEdit, Line, MarkUnread, ReadThread, ReadTrail, RemoveMessage, SendMessage,
+            StopThread, There,
         },
     },
     shared::{Profile, Project, Where},
@@ -32,11 +34,12 @@ use meh_proto::{
     event::{Archived, Event, EventKind, ModelChoice},
     id::{DeviceId, EditId, MessageId, ParcelId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness},
-    thread::Trail,
+    thread::{Summary, Trail},
 };
 use meh_testing::soon;
 use rusqlite::Connection;
 use serde_json::{Value, json};
+use std::sync::LazyLock;
 use tokio::{sync::watch, task::JoinHandle};
 
 struct Home {
@@ -48,6 +51,8 @@ struct Home {
     start: StartThread,
     is_older: bool,
 }
+
+static WRITTEN: LazyLock<MessageId> = LazyLock::new(|| MessageId::made_at(4));
 
 fn start_of(thread: ThreadId) -> impl Fn(&What) -> bool {
     move |what| matches!(what, What::Start(order::Start { start, .. }) if start.id == thread)
@@ -198,6 +203,46 @@ impl Home {
             summary: Box::new(summary),
         };
         self.near.reports(&self.gateway, report);
+    }
+
+    fn works(&self) {
+        tokio::spawn(self.gateway.clone().works());
+    }
+
+    fn is_off(&self) {
+        self.gateway.unlink(self.near.id, self.near.link);
+    }
+
+    fn its(&self) -> Summary {
+        summary(self.start.profile)
+    }
+
+    fn has(&self, on: &Worker, threads: &[(ThreadId, Summary)]) {
+        let its = threads.iter().cloned();
+        let hello = Report::Hello {
+            info: self.gateway.index().workers[&on.id].clone(),
+            threads: its
+                .map(|(id, its)| (id, (self.start.project, its)))
+                .collect(),
+            projects: Default::default(),
+            profiles: Default::default(),
+        };
+        on.reports(&self.gateway, hello);
+    }
+
+    fn comes_back_with(&mut self, threads: &[(ThreadId, Summary)]) {
+        self.near.comes_back(&self.gateway);
+        self.has(&self.near, threads);
+    }
+
+    fn writes(&self, seen: Option<u64>) -> impl Future<Output = Result<()>> + Send + use<> {
+        let asked = SendMessage {
+            thread: self.start.id,
+            id: *WRITTEN,
+            content: vec![Block::text("Look again")],
+            seen,
+        };
+        send_message(self.gateway.clone(), self.someone(), asked)
     }
 
     fn deletes(&self) -> impl Future<Output = Result<()>> + Send + use<> {
@@ -966,15 +1011,19 @@ async fn a_held_message_refused_by_the_worker_is_marked_not_sent_and_holds_the_n
 async fn a_change_that_was_cut_off_goes_again_if_its_safe_and_is_never_said_to_be_undone() {
     let mut home = Home::new();
     home.lists();
-    let (thread, pinned) = (home.start.id, true);
-    let pin = || is_told(ThreadCommand::Pin { pinned });
-    let asked = PinThread { thread, pinned };
-    let pinning = tokio::spawn(relayed(home.gateway.clone(), home.someone(), asked));
-    home.near.is_asked(pin()).await;
+    let thread = home.start.id;
+    let asked = KeepNote {
+        thread,
+        by: "acme".into(),
+        note: json!(1),
+    };
+    let note = asked.clone().command();
+    let keeping = tokio::spawn(relayed(home.gateway.clone(), home.someone(), asked));
+    home.near.is_asked(is_told(note.clone())).await;
     home.link_drops();
-    let order = home.near.is_asked(pin()).await;
+    let order = home.near.is_asked(is_told(note)).await;
     home.near.answers(&home.gateway, order, &Value::Null);
-    soon(pinning).await.unwrap().unwrap();
+    soon(keeping).await.unwrap().unwrap();
 
     home.lists();
     let stop = || is_told(ThreadCommand::Interrupt);
@@ -985,20 +1034,6 @@ async fn a_change_that_was_cut_off_goes_again_if_its_safe_and_is_never_said_to_b
     let refused = soon(stopping).await.unwrap().unwrap_err();
     assert!(matches!(refused, GatewayError::CutOff(_)), "{refused}");
     assert!(home.near.wasnt_asked(stop()));
-}
-
-#[tokio::test]
-async fn what_cant_be_marked_unread_stays_as_it_was() {
-    let home = Home::new();
-    home.lists_as(Some(5));
-    home.reads(5).unwrap();
-    home.gateway.unlink(home.near.id, home.near.link);
-    let thread = home.start.id;
-    let asked = MarkUnread { thread };
-    let refused = mark_unread(home.gateway.clone(), home.someone(), asked).await;
-    assert!(matches!(refused, Err(GatewayError::Offline(_))));
-    let core = home.gateway.core();
-    assert_eq!(core.parts.threads.listing.read.get(&thread), Some(&5));
 }
 
 #[tokio::test]

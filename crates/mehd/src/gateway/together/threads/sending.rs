@@ -239,7 +239,7 @@ pub async fn send_message(gateway: Gateway, caller: Caller, asked: SendMessage) 
         comes_back_for(core, thread, asked.seen)?;
         let view = core.view();
         let has_to_wait =
-            threads::has_held(&view, thread) || threads::is_wanted(&view, thread).is_some();
+            threads::has_held(&view, thread) || threads::has_to_change_first(&view, thread);
         let hold_now = !view.is_linked(device) || has_to_wait;
         Result::Ok((device, hold_now))
     })?;

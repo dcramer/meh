@@ -21,6 +21,7 @@ pub enum Kind {
     HeldMessages,
     Deletions,
     Archiving,
+    Changes,
     Unknown,
 }
 
@@ -44,6 +45,7 @@ impl Kind {
             Self::HeldMessages => "held_messages",
             Self::Deletions => "deletions",
             Self::Archiving => "archiving",
+            Self::Changes => "changes",
             Self::Unknown => "",
         }
     }

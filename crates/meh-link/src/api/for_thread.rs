@@ -2,10 +2,12 @@ use super::{Fetched, Input, Open, PutAway, SuggestionAct, UnsavedFolder};
 use crate::answer::{Request, requests};
 use meh_proto::{
     content::Block,
-    event::{ModelChoice, Sender},
+    event::{EventKind, ModelChoice, Sender},
     extension::Tried,
     folder::{Look, Seen, Watched},
+    gist,
     id::{EditId, MessageId, QuestionId, SuggestionId, WaitId},
+    thread::Summary,
     ui::{Shown, Tab},
 };
 use serde::{Deserialize, Serialize};
@@ -102,6 +104,33 @@ impl Request for ThreadCommand {
 }
 
 impl ThreadCommand {
+    pub fn changes(&self, summary: &Summary) -> Option<EventKind> {
+        match self {
+            Self::Pin { pinned } => {
+                (summary.pinned != *pinned).then_some(EventKind::Pinned { pinned: *pinned })
+            }
+            Self::Rename { title } => {
+                let title = gist::given(title)?;
+                (summary.title != title).then(|| EventKind::Renamed {
+                    title: title.to_owned(),
+                })
+            }
+            Self::Choose { choice } => {
+                (summary.choice != *choice).then(|| EventKind::ModelChanged {
+                    choice: choice.clone(),
+                })
+            }
+            Self::Unread => {
+                let is_new = summary.unread.is_none() && summary.archived.is_none();
+                is_new.then_some(EventKind::Unread {
+                    unread: true,
+                    because: None,
+                })
+            }
+            _ => None,
+        }
+    }
+
     pub fn describe(&self) -> Option<&'static str> {
         Some(match self {
             Self::Send { .. } => "sent a message to",

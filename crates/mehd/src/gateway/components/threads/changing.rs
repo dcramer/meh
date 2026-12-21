@@ -1,0 +1,117 @@
+use super::{
+    State,
+    archiving::Turned,
+    listing::{owed_by, put},
+};
+use crate::gateway::{
+    GatewayError, Result, Step, View,
+    base::kept::{KeptKind, keep},
+};
+use meh_link::api::{Listed, ThreadCommand};
+use meh_proto::id::{DeviceId, ThreadId};
+use serde::{Deserialize, Serialize};
+use std::mem::discriminant;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Changed {
+    pub to: ThreadCommand,
+    pub at_ms: u64,
+}
+
+impl Changed {
+    fn is_instead_of(&self, other: &Self) -> bool {
+        discriminant(&self.to) == discriminant(&other.to)
+    }
+
+    pub fn shows(&self, listed: &mut Listed) -> bool {
+        let change = self.to.changes(&listed.summary);
+        let is_new = change.is_some();
+        let at_ms = self.at_ms.max(listed.summary.last_active_ms);
+        listed.happens(change.into_iter().collect(), at_ms);
+        is_new
+    }
+}
+
+pub(super) fn is_choosing(state: &State, thread: ThreadId) -> bool {
+    let its = state.listing.changed.get(&thread);
+    let mut its = its.into_iter().flatten();
+    its.any(|its| matches!(its.to, ThreadCommand::Choose { .. }))
+}
+
+fn keeps(step: &mut Step, thread: ThreadId, changed: Vec<Changed>) -> Result<()> {
+    let some = Some(&changed).filter(|all| !all.is_empty());
+    keep(step.tx(), KeptKind::Changed, &thread, some)?;
+    step.change(move |state: &mut State| {
+        let all = &mut state.listing.changed;
+        match changed.is_empty() {
+            true => drop(all.remove(&thread)),
+            false => drop(all.insert(thread, changed)),
+        }
+    });
+    Ok(())
+}
+
+fn known(step: &Step, thread: ThreadId) -> Vec<Changed> {
+    let its = step.mine::<State>().listing.changed.get(&thread);
+    its.cloned().unwrap_or_default()
+}
+
+pub fn still_changes(view: &View, thread: ThreadId, changed: &Changed) -> bool {
+    let its = view.mine::<State>().listing.changed.get(&thread);
+    its.is_some_and(|its| its.contains(changed))
+}
+
+pub fn waits_with(view: &View, thread: ThreadId, change: &Changed) -> bool {
+    let its = view.mine::<State>().listing.changed.get(&thread);
+    its.is_some_and(|its| its.iter().any(|its| change.is_instead_of(its)))
+}
+
+pub fn changes(step: &mut Step, thread: ThreadId, changed: Changed) -> Result<Option<Turned>> {
+    let before = step.index().threads.get(&thread);
+    let before = before.ok_or(GatewayError::NoThread)?.clone();
+    let mut now = before.clone();
+    if !changed.shows(&mut now) {
+        return Ok(None);
+    }
+    let mut all = known(step, thread);
+    all.retain(|its| !changed.is_instead_of(its));
+    all.push(changed);
+    keeps(step, thread, all)?;
+    put(step, thread, now.clone())?;
+    Ok(Some(Turned {
+        thread,
+        before,
+        now,
+    }))
+}
+
+pub fn did_change(step: &mut Step, thread: ThreadId, changed: &Changed) -> Result<()> {
+    let mut all = known(step, thread);
+    let before = all.len();
+    all.retain(|its| its != changed);
+    match all.len() == before {
+        true => Ok(()),
+        false => keeps(step, thread, all),
+    }
+}
+
+pub(super) fn isnt_unread_anymore(step: &mut Step, thread: ThreadId) -> Result<()> {
+    let mut all = known(step, thread);
+    let before = all.len();
+    all.retain(|its| its.to != ThreadCommand::Unread);
+    match all.len() == before {
+        true => Ok(()),
+        false => keeps(step, thread, all),
+    }
+}
+
+pub(super) fn changes_nothing(step: &mut Step, thread: ThreadId) -> Result<()> {
+    keeps(step, thread, vec![])
+}
+
+pub fn changes_on(view: &View, on: DeviceId) -> Vec<(ThreadId, Changed)> {
+    let owed = owed_by(view.index(), on, &view.mine::<State>().listing.changed);
+    let owed = owed.into_iter();
+    owed.flat_map(|(thread, all)| all.into_iter().map(move |its| (thread, its)))
+        .collect()
+}

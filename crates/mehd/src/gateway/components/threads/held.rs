@@ -1,4 +1,4 @@
-use super::{State, store};
+use super::{State, changing::is_choosing, store};
 use crate::gateway::{Result, Step, View, base::Tx};
 use meh_link::api::{HeldMessage, News};
 use meh_proto::{
@@ -69,10 +69,18 @@ fn all_ready<'a>(view: &'a View) -> impl Iterator<Item = (DeviceId, &'a HeldMess
     let held = state.held.by_thread.iter();
     held.filter_map(|(thread, messages)| {
         let first = messages.first().filter(|first| is_ready(first))?;
-        let is_turning = state.listing.wanted.contains_key(thread);
+        let is_turning = changes_first(state, *thread);
         let on = index.threads.get(thread)?.worker;
         (!is_turning).then_some((on, first))
     })
+}
+
+fn changes_first(state: &State, thread: ThreadId) -> bool {
+    state.listing.wanted.contains_key(&thread) || is_choosing(state, thread)
+}
+
+pub fn has_to_change_first(view: &View, thread: ThreadId) -> bool {
+    changes_first(view.mine::<State>(), thread)
 }
 
 pub fn next_for_worker(view: &View, worker: DeviceId) -> Option<HeldMessage> {

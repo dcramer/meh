@@ -1,5 +1,6 @@
 use super::{
     archiving::{archives_along, archives_there},
+    changing::changes_there,
     deleting::went,
     delivering,
     marking::hears_what_it_missed,
@@ -165,6 +166,7 @@ fn isnt_there_now(core: &mut Core, worker: DeviceId, thread: ThreadId) -> Result
             has_changed(core, thread, Some(&before), &now);
             threads::follow(&mut core.view());
             archives_there(&mut core.view(), now.worker);
+            changes_there(&mut core.view(), now.worker);
         }
         None => went(&mut core.view(), thread, &before),
     }
@@ -231,6 +233,7 @@ pub fn says_hello(
     archives_along(core, &its);
     let mut view = core.view();
     archives_there(&mut view, worker);
+    changes_there(&mut view, worker);
     hears_what_it_missed(&mut view, worker);
     delivering::poke(&mut view, worker);
     github::catch_up(&mut view, worker);

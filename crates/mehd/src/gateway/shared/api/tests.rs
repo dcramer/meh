@@ -8,7 +8,7 @@ use meh_link::{
     api::{
         ErrorCode, Order, Problem, Report,
         members::RemoveDevice,
-        threads::{PinThread, RenameThread},
+        threads::{DontResume, KeepThread, StopThread},
         usage::{GetUsage, UsageKept},
     },
     keys::DeviceKey,
@@ -259,9 +259,9 @@ impl Office {
         }
     }
 
-    fn pins(&self) -> Asked<Body> {
-        let path = format!("/v2/threads/{}/pinned", self.thread);
-        asks("PUT", &path, json!({ "pinned": true }).to_string())
+    fn stops(&self) -> Asked<Body> {
+        let path = format!("/v2/threads/{}/stop", self.thread);
+        asks("POST", &path, "{}")
     }
 
     async fn order(&mut self) -> (u64, Value) {
@@ -269,7 +269,7 @@ impl Office {
             loop {
                 let order = self.orders.recv().await.unwrap();
                 let what = serde_json::to_value(&order).unwrap();
-                if what.to_string().contains("\"pin\"") {
+                if what.to_string().contains("\"interrupt\"") {
                     return (order.id, what);
                 }
             }
@@ -287,7 +287,7 @@ impl Office {
 async fn a_relay_asks_the_threads_device_and_says_what_it_said() {
     let mut office = Office::new();
     let mut router = http::router(office.bench.gateway.clone());
-    let asking = tokio::spawn(router.call(office.pins()));
+    let asking = tokio::spawn(router.call(office.stops()));
     let (order, what) = office.order().await;
     assert!(what.to_string().contains(&office.thread.to_string()));
     let answered = Report::Answer {
@@ -301,7 +301,10 @@ async fn a_relay_asks_the_threads_device_and_says_what_it_said() {
     let answer = meh_testing::soon(asking).await.unwrap().unwrap();
     assert_eq!(answer.status(), StatusCode::NO_CONTENT);
     let noted = office.bench.audited().pop().unwrap();
-    assert_eq!(noted, format!("pinned thread {} \"Fix it\"", office.thread));
+    assert_eq!(
+        noted,
+        format!("interrupted thread {} \"Fix it\"", office.thread)
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -309,25 +312,25 @@ async fn a_device_that_never_answers_isnt_waited_for_forever() {
     let mut office = Office::new();
     let before = office.waiting();
     let mut router = http::router(office.bench.gateway.clone());
-    let request = office.pins();
+    let request = office.stops();
     let asking = tokio::spawn(async move { answers(&mut router, request).await });
     office.order().await;
     assert_eq!(office.waiting(), before + 1);
-    tokio::time::advance(<PinThread as ThreadRelay>::WAITS).await;
+    tokio::time::advance(<StopThread as ThreadRelay>::WAITS).await;
     let (status, _, body) = asking.await.unwrap();
     assert_eq!((status.as_u16(), &body["code"]), (504, &json!("too_slow")));
     assert_eq!(office.waiting(), 0, "nothing is left of it");
     let gateway = &office.bench.gateway;
     gateway.unlink(office.worker, office.link);
     let mut router = http::router(gateway.clone());
-    let (status, _, body) = answers(&mut router, office.pins()).await;
+    let (status, _, body) = answers(&mut router, office.stops()).await;
     assert_eq!((status.as_u16(), &body["code"]), (503, &json!("offline")));
 }
 
 #[test]
 fn each_route_is_listed_once_joined() {
-    let one = Routes::default().relay::<PinThread, _>();
-    let both = one.and(Routes::default().relay::<RenameThread, _>());
+    let one = Routes::default().relay::<KeepThread, _>();
+    let both = one.and(Routes::default().relay::<DontResume, _>());
     let names: Vec<_> = both.all().iter().map(|it| it.name).collect();
-    assert_eq!(names, ["PinThread", "RenameThread"]);
+    assert_eq!(names, ["KeepThread", "DontResume"]);
 }
