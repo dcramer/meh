@@ -5842,6 +5842,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "meh-mac-room"
+version = "0.1.0"
+
+[[package]]
 name = "meh-pages"
 version = "0.1.0"
 
@@ -5957,9 +5961,11 @@ dependencies = [
  "hyper-util",
  "image",
  "landlock",
+ "libc",
  "mdns-sd",
  "meh-client",
  "meh-link",
+ "meh-mac-room",
  "meh-proto",
  "meh-telemetry",
  "meh-testing",

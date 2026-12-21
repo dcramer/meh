@@ -47,6 +47,7 @@ debug = true
 [workspace.dependencies]
 meh-extensions = { path = "crates/meh-extensions" }
 meh-link = { path = "crates/meh-link" }
+meh-mac-room = { path = "crates/meh-mac-room" }
 meh-pages = { path = "crates/meh-pages" }
 meh-proto = { path = "crates/meh-proto" }
 meh-speech = { path = "crates/meh-speech", default-features = false }
@@ -78,6 +79,7 @@ rustls-native-certs = "0.8"
 sha2 = "0.11"
 flate2 = "1"
 tar = { version = "0.4", default-features = false }
+libc = "0.2"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 image = { version = "0.25", default-features = false, features = ["ico", "jpeg", "png", "webp"] }
 spake2 = { version = "0.4", features = ["getrandom"] }

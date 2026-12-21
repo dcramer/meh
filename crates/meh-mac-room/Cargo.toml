@@ -1,0 +1,10 @@
+[package]
+name = "meh-mac-room"
+description = "What programs in a sandbox on a Mac load, and one that tries to get out"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
