@@ -54,4 +54,8 @@ pub trait Wall: Send + Sync {
     fn path(&self, room: &Room, given: String) -> String;
     fn raise<'a>(&'a self, behind: &'a Behind, runs: Runs) -> Reply<'a, Raised>;
     fn ends<'a>(&'a self, room: &'a Room) -> Reply<'a, ()>;
+
+    fn runner_behind(&self, first: u32) -> u32 {
+        first
+    }
 }

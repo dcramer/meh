@@ -681,6 +681,10 @@ impl Runtime for Fake {
             Ok(())
         })
     }
+    fn runners(&self) -> Vec<u32> {
+        vec![]
+    }
+
     fn uses(&self) -> Reply<'_, Uses> {
         Box::pin(async { scripts::uses().await })
     }
@@ -913,6 +917,20 @@ impl Bench {
     fn is_settled(&self) -> impl Future<Output = ()> {
         meh_testing::soon(self.worker.settled())
     }
+}
+
+#[tokio::test]
+async fn an_agent_cant_say_what_only_meh_says() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.fake.say(EventKind::Pinned { pinned: true });
+    let why = meh_proto::event::Archived::ByHand;
+    bench.fake.say(EventKind::Archived { why });
+    bench.finish().await;
+    let forged =
+        |kind: &EventKind| matches!(kind, EventKind::Pinned { .. } | EventKind::Archived { .. });
+    assert_eq!(bench.times(thread, forged), 0);
 }
 
 #[tokio::test]

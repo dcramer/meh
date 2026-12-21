@@ -831,14 +831,17 @@ impl Worker {
         self.shared.brings_commits(of, to).await
     }
 
-    pub fn is_sandboxed(&self, thread: ThreadId) -> bool {
-        let lives_in = self.local(thread).map(|local| local.lives_in);
-        matches!(lives_in, Ok(LivesIn::Sandbox(_)))
+    pub fn is_sandboxed(&self, thread: ThreadId) -> Result<bool> {
+        let lives_in = self.local(thread)?.lives_in;
+        Ok(matches!(lives_in, LivesIn::Sandbox(_)))
     }
 
     pub fn can_reach(&self, from: ThreadId, to: ThreadId) -> bool {
-        let lives_in = self.local(from).map(|local| local.lives_in);
-        matches!(lives_in, Ok(LivesIn::Host)) || self.is_sandboxed(to)
+        match self.is_sandboxed(from) {
+            Ok(false) => true,
+            Ok(true) => self.is_sandboxed(to).unwrap_or(false),
+            Err(_) => false,
+        }
     }
 
     pub fn local(&self, thread: ThreadId) -> Result<Local> {

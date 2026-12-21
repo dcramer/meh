@@ -125,6 +125,10 @@ impl Files {
         let folder = self.of(thread).join(with).join(from);
         let own = folder.join(name);
         make(&folder)?;
+        if can_see == CanSee::OnlyItsOwn {
+            std::fs::copy(path, &own)?;
+            return Ok(own);
+        }
         match std::fs::hard_link(path, &own) {
             Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
             _ => Ok(own),

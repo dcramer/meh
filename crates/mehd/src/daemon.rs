@@ -125,7 +125,7 @@ impl Daemon {
             if let Ok(local) = store.local(thread)
                 && let Some(run) = local.run
             {
-                store_acked.insert(run.id, run.acked);
+                store_acked.insert(thread, (run.id, run.acked));
             }
             let goes_on =
                 attached.sessions.contains_key(&thread) || attached.scripts.contains_key(&thread);

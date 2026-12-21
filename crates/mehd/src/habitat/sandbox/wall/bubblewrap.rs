@@ -3,9 +3,12 @@ use crate::{
     adapter::Reply,
     door::bind_unix,
     habitat::sandbox::{door::Listens, room::Room},
-    private,
+    pc, private,
+    processes::Environment,
     runner::relay,
+    scratch::Scratch,
 };
+use meh_proto::id::ThreadId;
 use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 use serde::Deserialize;
 use std::{
@@ -212,10 +215,28 @@ impl Wall for Bubblewrap {
 
     fn check(&self) -> Reply<'_, ()> {
         Box::pin(async {
+            if pc::is_wsl() {
+                return Err("sandboxes don't work in WSL yet".to_owned());
+            }
+            let said = |error: io::Error| error.to_string();
+            let scratch = Scratch::new().map_err(said)?;
+            let room = Room::of(&scratch, ThreadId::made_at(1));
+            let work = scratch.join("work");
+            room.make()
+                .and_then(|()| fs::create_dir(&work))
+                .map_err(said)?;
+            let behind = Behind {
+                room,
+                work,
+                reads: vec![],
+                writes: vec![],
+                port: None,
+                environment: Environment::default(),
+            };
             let mut command = Command::new(PROGRAM);
             command
-                .args(["--unshare-all", "--ro-bind", "/", "/", "--proc", "/proc"])
-                .args(["--dev", "/dev", "true"])
+                .args(arguments(&behind, &self.home))
+                .arg("/usr/bin/true")
                 .stdin(Stdio::null())
                 .kill_on_drop(true);
             let done = timeout(WITHIN, command.output()).await;
@@ -265,5 +286,13 @@ impl Wall for Bubblewrap {
             let ended = timeout(WITHIN, ends).await;
             ended.map_err(|_| "a sandbox doesn't end".to_owned())
         })
+    }
+
+    fn runner_behind(&self, first: u32) -> u32 {
+        let oldest = fs::read_to_string(format!("/proc/{first}/task/{first}/children"));
+        let oldest = oldest
+            .ok()
+            .and_then(|all| all.split(' ').next()?.parse().ok());
+        oldest.unwrap_or(first)
     }
 }

@@ -7,6 +7,7 @@ pub(super) mod inbox;
 pub(super) mod process;
 mod question;
 mod resting;
+mod said;
 mod signing_in;
 pub(super) mod starting_over;
 mod stopping;
@@ -1127,6 +1128,10 @@ impl Actor {
     }
 
     fn agent_did(&mut self, kind: EventKind) {
+        if !said::is_for_an_agent_to_say(&kind) {
+            tracing::warn!("gen_ai.conversation.id" = %self.thread, "an agent said what only meh says");
+            return;
+        }
         let mut local = self.next_local();
         let mut change = Change::default();
         let changes_what_comes_next = matches!(

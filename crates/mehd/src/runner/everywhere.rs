@@ -1,7 +1,7 @@
 use super::{
-    Attached, CallContext, CallId, Followed, HostCall, LocalServerSpec, ProgramMatch, Refusal,
-    RunId, RunningScript, Runtime, StartResult, StartScript, StartSession, StartedLocalServer,
-    TerminalSpec, Uses, client::Runners, starting::Starts,
+    Attached, CallContext, CallId, Followed, HostCall, LOCALHOST, LocalServerSpec, ProgramMatch,
+    Refusal, RunId, RunningScript, Runtime, StartResult, StartScript, StartSession,
+    StartedLocalServer, TerminalSpec, Uses, client::Runners, starting::Starts,
 };
 use crate::{
     adapter::{Reply, Work},
@@ -34,6 +34,7 @@ const NOT_ITS_OWN: &str = "that's another thread";
 pub trait ItsRoom: Starts {
     fn sockets(&self) -> PathBuf;
     fn opens(&self) -> Result<(), String>;
+    fn leads_in(&self) -> Option<&'static str>;
     fn path(&self, given: String) -> String;
     fn fits(self: Arc<Self>, spec: StartSession) -> Reply<'static, StartSession>;
 }
@@ -283,13 +284,27 @@ impl Everywhere {
         Ok(attached)
     }
 
-    pub async fn begin_all(&self, acked: BTreeMap<RunId, u64>, tokens: BTreeMap<String, String>) {
-        self.on_host.begin_all(acked.clone(), tokens).await;
-        for (thread, runners) in self.in_rooms() {
+    pub async fn begin_all(
+        &self,
+        acked: BTreeMap<ThreadId, (RunId, u64)>,
+        tokens: BTreeMap<String, String>,
+    ) {
+        let mut in_rooms: BTreeMap<_, _> = self.in_rooms().into_iter().collect();
+        in_rooms.retain(|_, runners| runners.is_running());
+        let of = |only: Option<ThreadId>| {
+            let its = |thread| match only {
+                Some(only) => thread == only,
+                None => !in_rooms.contains_key(&thread),
+            };
+            let its = acked.iter().filter(|(thread, _)| its(**thread));
+            its.map(|(_, (run, seq))| (run.clone(), *seq)).collect()
+        };
+        self.on_host.begin_all(of(None), tokens).await;
+        for (&thread, runners) in &in_rooms {
             if let Err(error) = self.rooms.room_of(thread).and_then(opened) {
                 tracing::warn!(%thread, "exception.message" = %error, "couldn't open a sandbox's door");
             }
-            runners.begin_all(acked.clone(), BTreeMap::new()).await;
+            runners.begin_all(of(Some(thread)), BTreeMap::new()).await;
         }
     }
 
@@ -367,6 +382,13 @@ impl Runtime for Arc<Everywhere> {
         Ok(self.rooms.room_of(thread)?.is_some())
     }
 
+    fn leads_in(&self, thread: ThreadId) -> Option<&'static str> {
+        match self.rooms.room_of(thread).ok()? {
+            Some(room) => room.leads_in(),
+            None => Some(LOCALHOST),
+        }
+    }
+
     fn can_make_rooms(&self) -> Reply<'_, ()> {
         self.rooms.check()
     }
@@ -412,6 +434,12 @@ impl Runtime for Arc<Everywhere> {
 
     fn stop_server(&self, thread: ThreadId, port: u16) -> Reply<'_, ()> {
         Box::pin(async move { self.of(thread)?.stop_server(thread, port).await })
+    }
+
+    fn runners(&self) -> Vec<u32> {
+        let all = self.all().into_iter();
+        all.flat_map(|runners| runners.runtime().runners())
+            .collect()
     }
 
     fn uses(&self) -> Reply<'_, Uses> {

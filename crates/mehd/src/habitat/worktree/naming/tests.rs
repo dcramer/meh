@@ -93,6 +93,16 @@ fn a_branch_that_others_may_know_keeps_its_name() {
 }
 
 #[test]
+fn a_name_stays_taken_while_a_sandbox_has_it() {
+    let repo = Repo::new();
+    let is_taken = || is_taken(&repo.repo(), "a3f9c21-mine").unwrap();
+    assert!(!is_taken());
+    let home = came_home("meh/a3f9c21-mine");
+    git(&repo.repo(), ["update-ref", &home, "HEAD"]).unwrap();
+    assert!(is_taken());
+}
+
+#[test]
 fn a_branch_from_before_names_had_an_id_keeps_its_name() {
     let repo = Repo::new();
     let mut tree = repo.thread(SAID);

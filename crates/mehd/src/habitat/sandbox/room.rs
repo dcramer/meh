@@ -104,6 +104,18 @@ impl Room {
         self.outside().join("given")
     }
 
+    pub fn given_files(&self) -> PathBuf {
+        self.given().join("files")
+    }
+
+    pub fn data_of(&self, extension: &str) -> PathBuf {
+        self.home().join(".meh/extensions").join(extension)
+    }
+
+    pub fn cache_of(&self, extension: &str) -> PathBuf {
+        self.cache().join("of-extensions").join(extension)
+    }
+
     pub fn has_nothing_else(&self) -> PathBuf {
         self.outside().join("has-nothing-else")
     }

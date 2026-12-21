@@ -1,4 +1,5 @@
 use super::{
+    Lodging,
     dialled::DialledIn,
     door::{Keys, RoomDoor},
     on_device::Landlord,
@@ -14,7 +15,7 @@ use crate::{
     log_error,
     processes::Environment,
     runner::{
-        SignInSpec, StartSession,
+        LOCALHOST, SignInSpec, StartSession,
         everywhere::ItsRoom,
         server::runner_pid_file,
         starting::{New, Starts},
@@ -32,6 +33,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+const ONLY_THIS_ONE: &str = "127.0.0.1";
 const PLAIN_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 const LANGUAGE: &str = "C.UTF-8";
 const ONLY_YOU: u32 = 0o700;
@@ -50,6 +52,7 @@ struct Opened {
     door: RoomDoor,
     port: u16,
     relays_to: Option<PathBuf>,
+    leads_in: Option<&'static str>,
     _dialled: Option<DialledIn>,
 }
 
@@ -57,6 +60,7 @@ pub struct InRoom {
     grounds: Arc<Grounds>,
     thread: ThreadId,
     room: Room,
+    store: PathBuf,
     work: PathBuf,
     opened: Mutex<Option<Arc<Opened>>>,
 }
@@ -82,11 +86,12 @@ fn copy_all(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 impl InRoom {
-    pub fn new(grounds: Arc<Grounds>, thread: ThreadId, room: Room, work: PathBuf) -> Self {
+    pub fn new(grounds: Arc<Grounds>, thread: ThreadId, its: Lodging, work: PathBuf) -> Self {
         Self {
             grounds,
             thread,
-            room,
+            room: its.room,
+            store: its.store,
             work,
             opened: Mutex::default(),
         }
@@ -102,6 +107,7 @@ impl InRoom {
         self.room.make().map_err(said)?;
         let keys = Keys::kept_in(&self.room.keys()).map_err(said)?;
         let way = self.grounds.wall.opens(&self.room).map_err(said)?;
+        let binds_it_itself = way.dialled_at.is_none();
         let dialled = way.dialled_at.zip(lodger.port).and_then(|(at, port)| {
             let opened = DialledIn::open(port, &at);
             log_error("couldn't lead to what a sandbox serves", opened)
@@ -112,6 +118,10 @@ impl InRoom {
             door,
             port: way.port,
             relays_to: way.relays_to,
+            leads_in: match &dialled {
+                Some(_) => Some(ONLY_THIS_ONE),
+                None => binds_it_itself.then_some(LOCALHOST),
+            },
             _dialled: dialled,
         });
         *opened = Some(its.clone());
@@ -152,7 +162,7 @@ impl InRoom {
         let files = grounds.home.files().of(self.thread);
         fs::create_dir_all(&files)?;
         let mut reads = toolchains(&grounds.person);
-        reads.extend([grounds.program.clone(), grounds.home.stores(), files]);
+        reads.extend([grounds.program.clone(), self.store.clone(), files]);
         reads.push(grounds.home.code_of_extensions());
         reads.extend(grounds.agents.iter().cloned());
         reads.retain(|path| path.exists());
@@ -264,6 +274,10 @@ impl Starts for InRoom {
         fs::read_to_string(file).ok()?.trim().parse().ok()
     }
 
+    fn runner_behind(&self, first: u32) -> u32 {
+        self.grounds.wall.runner_behind(first)
+    }
+
     fn is_for_one(&self) -> bool {
         true
     }
@@ -284,6 +298,10 @@ impl ItsRoom for InRoom {
 
     fn opens(&self) -> Result<(), String> {
         self.door().map(drop)
+    }
+
+    fn leads_in(&self) -> Option<&'static str> {
+        self.opened.lock().unwrap().as_ref()?.leads_in
     }
 
     fn path(&self, given: String) -> String {

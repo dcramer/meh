@@ -288,6 +288,10 @@ impl Runtime for Crowd {
             Ok(())
         })
     }
+    fn runners(&self) -> Vec<u32> {
+        vec![]
+    }
+
     fn uses(&self) -> Reply<'_, Uses> {
         Box::pin(async { Ok(Uses::default()) })
     }

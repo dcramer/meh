@@ -190,6 +190,10 @@ impl Runtime for LocksUp {
     ) -> Reply<'a, ()> {
         self.fake.stop_processes(threads, program_match)
     }
+    fn runners(&self) -> Vec<u32> {
+        vec![]
+    }
+
     fn uses(&self) -> Reply<'_, Uses> {
         self.fake.uses()
     }

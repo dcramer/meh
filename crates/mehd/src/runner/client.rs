@@ -1575,7 +1575,7 @@ impl Runtime for Arc<Runners> {
                 threads: threads.to_vec(),
                 program_match: program_match.clone(),
             };
-            if !self.each_does(order).await {
+            if !self.each_does(order).await && !self.starts.is_for_one() {
                 scripts::stop_processes(threads, program_match).await;
             }
             Ok(())
@@ -1597,7 +1597,7 @@ impl Runtime for Arc<Runners> {
     fn stop_server(&self, thread: ThreadId, port: u16) -> Reply<'_, ()> {
         Box::pin(async move {
             let order = RunnerRequest::StopServer { thread, port };
-            if !self.each_does(order).await {
+            if !self.each_does(order).await && !self.starts.is_for_one() {
                 scripts::stop_server(thread, port).await;
             }
             Ok(())
@@ -1606,7 +1606,9 @@ impl Runtime for Arc<Runners> {
 
     fn runners(&self) -> Vec<u32> {
         let state = self.state.lock().unwrap();
-        state.runners.values().map(|runner| runner.pid).collect()
+        let all = state.runners.values();
+        all.map(|runner| self.starts.runner_behind(runner.pid))
+            .collect()
     }
 
     fn uses(&self) -> Reply<'_, Uses> {
@@ -1620,7 +1622,10 @@ impl Runtime for Arc<Runners> {
                 .cloned()
                 .collect();
             if runners.is_empty() {
-                return scripts::uses().await;
+                return match self.starts.is_for_one() {
+                    true => Ok(Uses::default()),
+                    false => scripts::uses().await,
+                };
             }
             let mut all = Uses::default();
             for runner in runners {

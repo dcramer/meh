@@ -1,0 +1,51 @@
+use meh_proto::event::EventKind;
+
+pub(super) fn is_for_an_agent_to_say(kind: &EventKind) -> bool {
+    match kind {
+        EventKind::TurnStarted
+        | EventKind::TurnFinished { .. }
+        | EventKind::AgentMessage { .. }
+        | EventKind::Plan { .. }
+        | EventKind::Compacted
+        | EventKind::Step(_)
+        | EventKind::Background { .. }
+        | EventKind::WakeUps { .. }
+        | EventKind::Note { .. }
+        | EventKind::Asked { .. }
+        | EventKind::Answered { .. }
+        | EventKind::Paused { .. }
+        | EventKind::SignInNeeded { .. }
+        | EventKind::Unknown => true,
+        EventKind::Created { .. }
+        | EventKind::Renamed { .. }
+        | EventKind::UserMessage { .. }
+        | EventKind::Delivered { .. }
+        | EventKind::MessageEdited { .. }
+        | EventKind::MessageRemoved { .. }
+        | EventKind::MessageHeld { .. }
+        | EventKind::MessageMoved { .. }
+        | EventKind::Replied { .. }
+        | EventKind::Waiting(_)
+        | EventKind::WaitOver { .. }
+        | EventKind::Shown { .. }
+        | EventKind::ScreenUsed { .. }
+        | EventKind::Suggested(_)
+        | EventKind::SuggestionOver { .. }
+        | EventKind::ThreadSplitOff { .. }
+        | EventKind::SubthreadStarted { .. }
+        | EventKind::SubthreadFinished { .. }
+        | EventKind::ThreadTold { .. }
+        | EventKind::ThreadRead { .. }
+        | EventKind::ThreadStopped { .. }
+        | EventKind::ModelChanged { .. }
+        | EventKind::Resumed
+        | EventKind::PrChanged { .. }
+        | EventKind::Pinned { .. }
+        | EventKind::Unread { .. }
+        | EventKind::Archived { .. }
+        | EventKind::Trying { .. }
+        | EventKind::Noted { .. }
+        | EventKind::Restored
+        | EventKind::Skipped(_) => false,
+    }
+}

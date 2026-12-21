@@ -47,13 +47,14 @@ impl Desk {
     }
 
     pub fn may_open(&self, thread: ThreadId, address: &str) -> Result<(), String> {
-        if !self.0.worker.is_sandboxed(thread) {
+        if !self.0.worker.is_sandboxed(thread).map_err(say)? {
             return Ok(());
         }
         let port = self.0.worker.local(thread).map_err(say)?.port;
+        let is_led_in = self.0.runtime.leads_in(thread).is_some();
         let its_own = |its: &Url| {
             let here = matches!(its.host_str(), Some("localhost" | "127.0.0.1"));
-            its.scheme() == "http" && here && its.port_or_known_default() == port
+            is_led_in && its.scheme() == "http" && here && its.port_or_known_default() == port
         };
         let is_listed = |its: &Url| {
             let (host, port) = (its.host_str(), its.port_or_known_default());

@@ -4,6 +4,7 @@ use meh_proto::id::ProfileId;
 use meh_proto::id::ThreadId;
 use mehd::{
     adapter::Reply,
+    habitat::Lodging,
     habitat::sandbox::{
         Grounds, InRoom, Landlord, answers,
         door::{Keeper, Lodger, Refused},
@@ -11,7 +12,7 @@ use mehd::{
     },
     home::Home,
     internet::Internet,
-    runner::{ScriptKind, StartScript},
+    runner::{ScriptKind, StartScript, everywhere::ItsRoom},
 };
 use std::{
     fs,
@@ -68,7 +69,18 @@ async fn its_dev_server_answers_outside_only_while_it_runs() {
         landlord: Arc::new(Serves(port)),
         ..grounds(Home(folder.join("meh")), Internet::nowhere())
     };
-    let its = Arc::new(InRoom::new(Arc::new(grounds), thread, room, work.clone()));
+    let lodging = Lodging {
+        room,
+        store: folder.join("store"),
+        repository: "acme/api".to_owned(),
+    };
+    let its = Arc::new(InRoom::new(
+        Arc::new(grounds),
+        thread,
+        lodging,
+        work.clone(),
+    ));
+    assert_eq!(its.leads_in(), None, "nobody runs there yet");
     let runners = runners(&its);
     let spec = StartScript {
         thread,
@@ -87,6 +99,7 @@ async fn its_dev_server_answers_outside_only_while_it_runs() {
     };
     let said = meh_testing::until(asks, Option::is_some).await;
     assert_eq!(said.as_deref(), Some("from inside"));
+    assert!(its.leads_in().is_some());
     assert!(
         meh_telemetry::blocking(move || answers(port))
             .await

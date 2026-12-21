@@ -31,8 +31,7 @@ impl Panel for Preview {
 
     fn tab(&self, context: &Context<'_>, tab: Tab) -> Option<Tab> {
         let port = context.desk.worker().local(context.thread).ok()?.port?;
-        let is_sandboxed = context.desk.worker().is_sandboxed(context.thread);
-        is_up(port, is_sandboxed).then(|| Tab {
+        is_up(port, is_apart(context).ok()?).then(|| Tab {
             url: Some(format!("http://localhost:{port}/")),
             ..tab
         })
@@ -61,13 +60,18 @@ impl Panel for Preview {
             }
             if url.is_none()
                 && let Some(port) = worker.local(context.thread).map_err(say)?.port
-                && serves(port, worker.is_sandboxed(context.thread)).await?
+                && serves(port, is_apart(&context)?).await?
             {
                 url = Some(format!("http://localhost:{port}/"));
             }
             Ok(show(View::Page { url }))
         })
     }
+}
+
+fn is_apart(context: &Context<'_>) -> Result<bool, String> {
+    let is_sandboxed = context.desk.worker().is_sandboxed(context.thread);
+    is_sandboxed.map_err(say)
 }
 
 async fn serves(port: u16, is_sandboxed: bool) -> Result<bool, String> {
@@ -90,8 +94,7 @@ async fn stop(context: &Context<'_>) -> Result<(), Failure> {
     };
     let runtime = context.desk.runtime();
     runtime.stop_server(context.thread, port).await?;
-    let is_sandboxed = context.desk.worker().is_sandboxed(context.thread);
-    if serves(port, is_sandboxed).await? {
+    if serves(port, is_apart(context)?).await? {
         return Err(format!("something still answers on port {port}").into());
     }
     Ok(())
@@ -109,7 +112,7 @@ const HOP: [&str; 8] = [
 ];
 const LARGEST: usize = 32 * 1024 * 1024;
 
-pub async fn fetch(fetch: Fetch) -> Result<Fetched, String> {
+pub async fn fetch(host: &str, fetch: Fetch) -> Result<Fetched, String> {
     static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
     let http = HTTP.get_or_init(|| {
         meh_link::tls::internet()
@@ -121,7 +124,7 @@ pub async fn fetch(fetch: Fetch) -> Result<Fetched, String> {
     });
     let method: reqwest::Method = fetch.method.parse().map_err(say)?;
     let path = fetch.path.trim_start_matches('/');
-    let mut request = http.request(method, format!("http://localhost:{}/{path}", fetch.port));
+    let mut request = http.request(method, format!("http://{host}:{}/{path}", fetch.port));
     for (name, value) in &fetch.headers {
         if !HOP.contains(&name.to_ascii_lowercase().as_str()) {
             request = request.header(name, value);
@@ -183,7 +186,7 @@ mod tests {
             headers,
             body: Bytes(vec![]),
         };
-        let fetched = fetch(request).await.unwrap();
+        let fetched = fetch("localhost", request).await.unwrap();
         assert_eq!(
             (fetched.status, fetched.body.0.as_slice()),
             (404, &b"no"[..])

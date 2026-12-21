@@ -18,6 +18,7 @@ use meh_proto::{
 };
 use mehd::{
     adapter::{Reply, Work},
+    habitat::Lodging,
     habitat::sandbox::{
         Grounds, InRoom, Landlord,
         door::{Keeper, Lodger, Refused},
@@ -121,7 +122,12 @@ fn in_room(
     internet: Internet,
 ) -> Arc<InRoom> {
     let grounds = Arc::new(grounds(Home(folder.join("meh")), internet));
-    Arc::new(InRoom::new(grounds, thread, room.clone(), work.to_owned()))
+    let lodging = Lodging {
+        room: room.clone(),
+        store: folder.join("stores/acme/api.git"),
+        repository: "acme/api".to_owned(),
+    };
+    Arc::new(InRoom::new(grounds, thread, lodging, work.to_owned()))
 }
 
 fn runners(its: &Arc<InRoom>) -> Arc<Runners> {
@@ -350,6 +356,21 @@ async fn what_a_thread_left_running_can_be_stopped_while_its_room_stays() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a system that may make a sandbox"]
+async fn only_what_it_left_is_stopped_from_outside() {
+    may_make_one().await;
+    let its = Sandboxed::new();
+    let runtime = its.runners.runtime();
+    its.runs("true").await.unwrap();
+    let stops = || runtime.stop_left(its.thread, None);
+    assert_eq!(stops().await.unwrap(), <[String; 0]>::default());
+    let left = its.leaves_one_running().await;
+    assert_eq!(stops().await.unwrap(), ["sleep 986"]);
+    all_end(&left).await;
+    assert_eq!(its.says("echo still here").await, "still here\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a system that may make a sandbox"]
 async fn a_thread_that_kills_its_runner_ends_its_room() {
     may_make_one().await;
     let its = Sandboxed::new();
@@ -550,6 +571,11 @@ async fn whats_attached_to_a_message_can_be_read_but_not_changed() {
     may_make_one().await;
     let its = Sandboxed::new();
     let files = Home(its.folder.join("meh")).files();
+    let stores = its.folder.join("stores/acme");
+    for store in ["api.git", "web.git"] {
+        fs::create_dir_all(stores.join(store)).unwrap();
+        fs::write(stores.join(store).join("config"), store).unwrap();
+    }
     assert!(its.runs("true").await.is_ok());
     let own = files.of(its.thread);
     fs::write(own.join("shot.txt"), "a picture").unwrap();
@@ -560,6 +586,10 @@ async fn whats_attached_to_a_message_can_be_read_but_not_changed() {
     let others = files.folder().join("..");
     let seen = its.says(&format!("ls -R {}", others.display())).await;
     assert!(!seen.contains("keys.json"), "{seen}");
+    let read = its
+        .says(&format!("cat {}/*/config", stores.display()))
+        .await;
+    assert_eq!(read, "api.git", "no other project's");
 }
 
 #[tokio::test(flavor = "multi_thread")]

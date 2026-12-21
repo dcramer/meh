@@ -30,6 +30,10 @@ impl ItsRoom for CantStart {
         Ok(())
     }
 
+    fn leads_in(&self) -> Option<&'static str> {
+        None
+    }
+
     fn path(&self, given: String) -> String {
         given
     }
@@ -242,6 +246,18 @@ async fn a_room_never_hears_a_token() {
     assert!(asked.contains("begin"), "{asked}");
     assert!(asked.contains("prepare_detach"), "{asked}");
     assert!(!asked.contains("token\""), "{asked}");
+}
+
+#[tokio::test]
+async fn a_room_hears_only_what_was_saved_of_its_own_thread() {
+    let it = Setting::new().await;
+    let saved = [(it.its, "its", 3), (it.other, "not-its", 7)];
+    let saved = saved.map(|(thread, run, seq)| (thread, (run.to_owned(), seq)));
+    let saved = BTreeMap::from(saved);
+    it.everywhere.begin_all(saved, BTreeMap::new()).await;
+    let asked = it.liar.asked.lock().unwrap();
+    let begins = asked.iter().find(|asked| asked["op"] == "begin").unwrap();
+    assert_eq!(begins["acked"], json!({ "its": 3 }));
 }
 
 #[tokio::test]

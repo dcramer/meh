@@ -51,7 +51,7 @@ impl OnDevice {
             LivesIn::Host => None,
             LivesIn::Sandbox(lodging) => {
                 let (grounds, work) = (self.grounds.clone(), measured(&tree));
-                Some(Arc::new(InRoom::new(grounds, thread, lodging.room, work)))
+                Some(Arc::new(InRoom::new(grounds, thread, lodging, work)))
             }
         };
         let mut known = self.known.lock().unwrap();

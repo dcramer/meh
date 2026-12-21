@@ -206,7 +206,7 @@ impl Sandboxed {
         let mut acked = BTreeMap::new();
         for thread in store.reads().all().unwrap().into_keys() {
             let run = store.local(thread).unwrap().run;
-            acked.extend(run.map(|run| (run.id, run.acked)));
+            acked.extend(run.map(|run| (thread, (run.id, run.acked))));
         }
         let runtime = everywhere.runtime();
         let limits = Limits::default();

@@ -1036,7 +1036,8 @@ impl Desk {
             ForThread::Fetch(fetch) => {
                 answer(fetch, async |its| {
                     self.may_open(thread, &format!("http://localhost:{}/", its.fetch.port))?;
-                    preview::fetch(its.fetch).await
+                    let host = self.0.runtime.leads_in(thread);
+                    preview::fetch(host.ok_or("its dev server isn't running")?, its.fetch).await
                 })
                 .await
             }
@@ -1497,7 +1498,7 @@ impl Desk {
         let state = self.state();
         let extensions = self.extensions(&state);
         let mut all = connectors::serving(&state, project, extensions, self.tried(thread));
-        if self.0.worker.is_sandboxed(thread) {
+        if self.0.worker.is_sandboxed(thread).unwrap_or(true) {
             all.retain(Serving::keeps_secrets_from_its_thread);
         }
         all

@@ -7,7 +7,7 @@ pub(in crate::desk) use tidying::keep_only;
 
 use super::Desk;
 use crate::{
-    habitat::LivesIn,
+    habitat::{LivesIn, Lodging},
     mcp::{self, Start},
     process::Process,
     processes::{self, Environment},
@@ -160,7 +160,9 @@ impl Desk {
                 let data = all.join(DATA).join(thread.to_string()).join(&folder);
                 (data, all.join(CACHE).join(folder))
             }
-            LivesIn::Sandbox(lodging) => (lodging.room.cache(), lodging.room.cache()),
+            LivesIn::Sandbox(Lodging { room, .. }) => {
+                (room.data_of(&folder), room.cache_of(&folder))
+            }
         };
         let ready = Ready {
             root,

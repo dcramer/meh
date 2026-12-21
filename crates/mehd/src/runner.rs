@@ -227,6 +227,8 @@ impl Drop for RunningScript {
     }
 }
 
+pub const LOCALHOST: &str = "localhost";
+
 pub trait Runtime: Send + Sync {
     fn start_session(
         &self,
@@ -241,6 +243,9 @@ pub trait Runtime: Send + Sync {
     ) -> Reply<'a, ()>;
     fn has_room(&self, _thread: ThreadId) -> Result<bool, String> {
         Ok(false)
+    }
+    fn leads_in(&self, _thread: ThreadId) -> Option<&'static str> {
+        Some(LOCALHOST)
     }
     fn can_make_rooms(&self) -> Reply<'_, ()> {
         Box::pin(async { Err("this device can't make sandboxes".to_owned()) })
@@ -264,9 +269,7 @@ pub trait Runtime: Send + Sync {
         })
     }
     fn uses(&self) -> Reply<'_, Uses>;
-    fn runners(&self) -> Vec<u32> {
-        vec![]
-    }
+    fn runners(&self) -> Vec<u32>;
     fn stop_left(&self, thread: ThreadId, only: Option<String>) -> Reply<'_, Vec<String>> {
         let runners = self.runners();
         let stops = move || processes::stop_left(thread, only.as_deref(), &runners);

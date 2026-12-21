@@ -18,6 +18,10 @@ pub trait Starts: Send + Sync {
     fn start<'a>(&'a self, new: New<'a>) -> Reply<'a, u32>;
     fn pid_of(&self, id: &str, said: u32, peer: Option<u32>) -> Option<u32>;
 
+    fn runner_behind(&self, first: u32) -> u32 {
+        first
+    }
+
     fn is_for_one(&self) -> bool {
         false
     }

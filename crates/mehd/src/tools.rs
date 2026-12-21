@@ -234,7 +234,7 @@ impl Tools {
                 let from = Some(from);
                 let why = if listed.worker == desk.own() {
                     let with = id.map(|id| id.to_string()).unwrap_or_default();
-                    let its = desk.share_files(to, &with, &files)?;
+                    let its = desk.share_files((to, to), &with, &files)?;
                     let content = its.into_iter().chain([words]).collect();
                     let said = Said {
                         id,
@@ -1041,7 +1041,7 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
         .on
         .as_deref()
         .map_or_else(|| here.clone(), |on| place::named(&state, on));
-    if on != here && worker.is_sandboxed(parent) {
+    if on != here && worker.is_sandboxed(parent).map_err(say)? {
         let why = "a thread in a sandbox only starts others on its own device";
         return Err(Problem::refused(why).hint("the same without on"));
     }
@@ -1065,7 +1065,7 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
     let title = gist::title(new.title.as_deref(), &new.content);
     let mut computer = desk.own();
     if on == here {
-        let its = desk.share_files(thread, &thread.to_string(), &files)?;
+        let its = desk.share_files((thread, parent), &thread.to_string(), &files)?;
         new.content.splice(0..0, its);
         desk.start(new, None, None, None).await?;
     } else {

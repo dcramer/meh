@@ -161,6 +161,10 @@ impl Runtime for Office {
     fn stop_processes<'a>(&'a self, _: &'a [ThreadId], _: Option<ProgramMatch>) -> Reply<'a, ()> {
         Box::pin(async { Ok(()) })
     }
+    fn runners(&self) -> Vec<u32> {
+        vec![]
+    }
+
     fn uses(&self) -> Reply<'_, Uses> {
         Box::pin(async { Ok(Uses::default()) })
     }

@@ -202,22 +202,22 @@ impl Desk {
 
     pub fn share_files(
         &self,
-        thread: ThreadId,
+        (thread, lives_like): (ThreadId, ThreadId),
         with: &str,
         files: &[Found],
     ) -> Result<Vec<Block>, String> {
         let paths = files.iter().map(|file| file.path.as_path());
-        self.share(thread, with, paths)
+        self.share((thread, lives_like), with, paths)
     }
 
     fn share<'a>(
         &self,
-        thread: ThreadId,
+        (thread, lives_like): (ThreadId, ThreadId),
         with: &str,
         paths: impl Iterator<Item = &'a Path>,
     ) -> Result<Vec<Block>, String> {
         let files = self.home().files();
-        let can_see = match self.worker().is_sandboxed(thread) {
+        let can_see = match self.worker().is_sandboxed(lives_like).map_err(say)? {
             true => CanSee::OnlyItsOwn,
             false => CanSee::Everything,
         };
@@ -246,7 +246,7 @@ impl Desk {
     ) -> Result<Vec<Block>, String> {
         if let Some(own) = self.on_offer(parcel.from, parcel.id) {
             let paths = own.files.iter().map(|file| file.path.as_path());
-            return self.share(thread, &parcel.id.to_string(), paths);
+            return self.share((thread, thread), &parcel.id.to_string(), paths);
         }
         let (files, mut names) = (self.home().files(), Names::default());
         let there = files.of_parcel(thread, parcel.id);

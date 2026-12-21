@@ -139,7 +139,8 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
     assert!(habitat.opened().is_err());
     let named = habitat.name_branch("Mend the race".to_owned()).await;
     let named = named.unwrap().unwrap();
-    assert_eq!(named, "meh/mend-the-race");
+    let id = &its.sandbox.tree.branch[.."meh/".len() + 7];
+    assert_eq!(named, format!("{id}-mend-the-race"));
     let mut sandbox = its.sandbox.clone();
     sandbox.tree.branch = named.clone();
     let its = Life { sandbox, ..its };

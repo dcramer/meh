@@ -10,6 +10,7 @@ use crate::{
     habitat::{
         Habitat, Leaving, Look, NewTree, NotTaken, OnUnsaved, Pushed, PutAway, Question, Reply,
         Repos, Restored, Taken,
+        taken::LARGEST_TAKEN_OUT,
         worktree::{self, Worktree},
     },
     passage::Passage,
@@ -27,7 +28,9 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
+use tokio::time::timeout;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lodging {
@@ -45,6 +48,7 @@ pub struct Sandbox {
     pub lodging: Lodging,
 }
 
+const ANSWERS_WITHIN: Duration = Duration::from_secs(10 * 60);
 const MOST_TRIES_TO_COME_HOME: usize = 5;
 const ASKED_WHILE_IT_RESTS: [Question; 2] = [Question::LastWorkedIn, Question::IsUntouched];
 
@@ -101,7 +105,9 @@ impl Sandbox {
     async fn inside<T: DeserializeOwned>(&self, what: Inside) -> Outcome<T> {
         let tree = self.tree.clone();
         let asked = self.runtime.ask_room(self.thread, Asked { tree, what });
-        serde_json::from_value(asked.await.map_err(WorkerError::Agent)?).map_err(agent)
+        let said = timeout(ANSWERS_WITHIN, asked).await;
+        let said = said.map_err(|_| agent("the sandbox doesn't answer"))?;
+        serde_json::from_value(said.map_err(WorkerError::Agent)?).map_err(agent)
     }
 
     fn is_awake(&self) -> bool {
@@ -280,8 +286,13 @@ impl Habitat for Sandbox {
 
     fn take_out(&self, file: String) -> Reply<'_, Result<Taken, NotTaken>> {
         Box::pin(async move {
-            let taken = self.inside(Inside::TakeOut { file }).await?;
-            Ok(Result::map(taken, |Bytes(bytes)| Taken::Copied(bytes)))
+            let taken: Result<Bytes, NotTaken> = self.inside(Inside::TakeOut { file }).await?;
+            Ok(taken.and_then(
+                |Bytes(bytes)| match bytes.len() as u64 > LARGEST_TAKEN_OUT {
+                    true => Err(NotTaken::IsTooBig),
+                    false => Ok(Taken::Copied(bytes)),
+                },
+            ))
         })
     }
 
@@ -384,10 +395,10 @@ impl Habitat for Sandbox {
 
     fn copy_in(&self, files: Vec<String>) -> Reply<'_, ()> {
         Box::pin(async move {
-            let from = self.lodging.room.given();
+            let from = self.lodging.room.given_files();
             let copied = files.clone();
             self.in_repo(move |repo, its| {
-                let given = its.lodging.room.given();
+                let given = its.lodging.room.given_files();
                 fs::create_dir_all(&given)
                     .and_then(|()| repository::copy(repo, &given, &copied))
                     .map_err(|error| agent(format!("couldn't copy the project's files: {error}")))

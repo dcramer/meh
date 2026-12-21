@@ -1,5 +1,5 @@
 use super::{super::fixture::Project, *};
-use crate::repository::fixture::commit;
+use crate::repository::fixture::{commit, words_in};
 use std::{
     os::unix::fs::{MetadataExt as _, symlink},
     path::PathBuf,
@@ -21,8 +21,9 @@ fn a_clone_is_on_its_branch_and_borrows_everything() {
     let project = Project::new();
     let room = project.room("Fix race", "main");
     let tree = &room.tree;
-    assert_eq!(tree.branch, "meh/fix-race");
-    assert_eq!(tree.path, project.fixture.dir.join("trees/fix-race"));
+    assert_eq!(words_in(&tree.branch), "fix-race");
+    let folder = tree.branch.strip_prefix("meh/").unwrap();
+    assert_eq!(tree.path, project.fixture.dir.join("trees").join(folder));
     assert_eq!(room.does(&["branch", "--show-current"]), tree.branch);
     assert_eq!(room.head(), tree.base);
     assert_eq!(room.does(&["status", "--porcelain"]), "");
@@ -137,17 +138,6 @@ fn a_branch_gets_another_name_with_all_thats_known_of_it() {
     };
     project.takes(&room, &project.packs(&room)).unwrap();
     assert_eq!(commit_at(&repo, "refs/heads/meh/new"), Some(room.head()));
-}
-
-#[test]
-fn a_name_stays_taken_while_a_room_has_it() {
-    let project = Project::new();
-    let room = project.room("Mine", "main");
-    git(&project.repo(), ["branch", "-D", &room.tree.branch]).unwrap();
-    fs::rename(&room.tree.path, project.fixture.dir.join("aside")).unwrap();
-    assert_eq!(project.fixture.thread("Mine").branch, "meh/mine-2");
-    discard(&project.repo(), &room.tree).unwrap();
-    assert_eq!(project.fixture.thread("Mine").branch, "meh/mine");
 }
 
 #[test]
