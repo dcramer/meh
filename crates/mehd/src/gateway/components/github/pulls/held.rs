@@ -4,7 +4,7 @@ use super::{
 };
 use crate::gateway::shared::trouble::Trouble;
 use meh_proto::{
-    id::DeviceId,
+    id::{DeviceId, ThreadId, WaitId},
     known::Known,
     pr::{PrDetail, PrId},
 };
@@ -20,9 +20,12 @@ pub struct Held {
     changed_ms: u64,
 }
 
+pub type LookedFor = BTreeMap<ThreadId, Vec<WaitId>>;
+
 #[derive(Clone, Debug, PartialEq)]
 struct Newest {
     held: Held,
+    looked_for: LookedFor,
     look: u64,
     answered: u64,
 }
@@ -31,6 +34,7 @@ struct Newest {
 pub struct Pulls {
     held: BTreeMap<PrId, Newest>,
     pub looked: BTreeMap<PrId, u64>,
+    pub soon: BTreeSet<PrId>,
     pub looks_at: BTreeSet<PrId>,
     pub to_tell: BTreeSet<(DeviceId, PrId)>,
     pub finding: Finding,
@@ -45,6 +49,7 @@ pub enum Answer {
 #[derive(Default)]
 pub struct Took {
     pub news: Vec<(PrId, Held)>,
+    pub to_tell: BTreeSet<PrId>,
     pub to_read: BTreeMap<PrId, String>,
 }
 
@@ -57,6 +62,7 @@ impl Pulls {
                 id,
                 Newest {
                     held,
+                    looked_for: LookedFor::new(),
                     look,
                     answered,
                 },
@@ -87,6 +93,12 @@ impl Pulls {
         self.held.get(id).map(|its| &its.held.known)
     }
 
+    pub fn looked_for(&self, id: &PrId) -> Option<&LookedFor> {
+        let its = self.held.get(id)?;
+        let has_failed_since = its.held.known.trouble.is_some();
+        (!has_failed_since).then_some(&its.looked_for)
+    }
+
     pub fn that_meets(&self, id: &PrId, wanted: Wanted, now_ms: u64) -> Option<Known<PrDetail>> {
         let its = self.held.get(id)?;
         let is_met = wanted.is_met_by(&its.held.known, its.look, now_ms);
@@ -101,7 +113,12 @@ impl Pulls {
         self.to_tell.retain(|(its, _)| *its != worker);
     }
 
-    pub fn takes(&mut self, look: &Look, answers: BTreeMap<PrId, Answer>) -> Took {
+    pub fn takes(
+        &mut self,
+        look: &Look,
+        looked_for: &BTreeMap<PrId, LookedFor>,
+        answers: BTreeMap<PrId, Answer>,
+    ) -> Took {
         let mut took = Took::default();
         for (id, answer) in answers {
             let its = self.held.get(&id);
@@ -113,6 +130,10 @@ impl Pulls {
             }
             let failed_since = its.filter(|_| tried > look.number);
             let failed_since = failed_since.and_then(|its| its.held.known.trouble.clone());
+            let looked_for = match its.filter(|_| has_failed) {
+                Some(its) => its.looked_for.clone(),
+                None => looked_for.get(&id).cloned().unwrap_or_default(),
+            };
             let before = its.map(|its| &its.held);
             let as_asked = |is: PrDetail, mark| Held {
                 changed_ms: before
@@ -149,11 +170,15 @@ impl Pulls {
             let is_news = before.is_none_or(|before| {
                 (&before.known.is, &before.known.trouble) != (&now.known.is, &now.known.trouble)
             });
+            if is_news || (!has_failed && !looked_for.is_empty()) {
+                took.to_tell.insert(id.clone());
+            }
             if is_news {
                 took.news.push((id.clone(), now.clone()));
             }
             let newest = Newest {
                 held: now,
+                looked_for,
                 look: tried.max(look.number),
                 answered: if has_failed { answered } else { look.number },
             };

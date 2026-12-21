@@ -11,25 +11,18 @@ use meh_link::{
     api::Listed,
 };
 use meh_proto::{
-    event::{Awaited, Checks, EventKind, Wait},
+    event::{Awaited, EventKind, Wait},
     id::{ThreadId, WaitId},
     thread::Summary,
 };
-use meh_thread::{Fact, Other, Others, gave_up};
+use meh_thread::{Fact, Other, Others, waits_for_its_pull_request};
 use serde::Deserialize;
-use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
-    time::Duration,
-};
-use tokio::{
-    sync::broadcast::{Receiver, error::RecvError},
-    task::AbortHandle,
-};
+use std::{collections::BTreeMap, time::Duration};
+use tokio::sync::broadcast::{Receiver, error::RecvError};
 
 const USUAL_MINUTES: f64 = 60.0;
 const MOST_MINUTES: f64 = 24.0 * 60.0;
 const LOOK: Duration = Duration::from_secs(3);
-const LOOK_AGAIN: Duration = Duration::from_secs(30);
 
 #[derive(Deserialize)]
 pub struct WaitFor {
@@ -47,18 +40,6 @@ enum What {
     Checks,
     Review,
     Time,
-}
-
-struct Looking {
-    waits: BTreeSet<WaitId>,
-    rests_since: Option<u64>,
-    task: Option<AbortHandle>,
-}
-
-fn waits_for_its_pull_request(summary: &Summary) -> impl Iterator<Item = WaitId> {
-    let waits = summary.waits.iter();
-    let waits = waits.filter(|wait| matches!(wait.what, Awaited::Checks | Awaited::Review));
-    waits.map(|wait| wait.id)
 }
 
 fn waits_for_others(summary: &Summary) -> bool {
@@ -195,92 +176,10 @@ impl Desk {
         self.worker().know(thread, fact).await
     }
 
-    async fn look_at_its_pull_request(self, thread: ThreadId) {
-        while let Ok(before) = self.worker().summary(thread) {
-            let waits: Vec<_> = waits_for_its_pull_request(&before).collect();
-            let looked = self.pr_at_most(thread, Duration::ZERO).await;
-            let looked = log_error("couldn't look at a pull request for a thread", looked);
-            let (mut is_told, mut is_current) = (false, false);
-            if looked.is_some() || waits.is_empty() {
-                let told = self.tell_that_it_looked(thread, waits).await;
-                let told = log_error("couldn't tell a thread that meh looked", told);
-                (is_told, is_current) = (told.is_some(), told.unwrap_or_default());
-            }
-            let Ok(after) = self.worker().summary(thread) else {
-                return;
-            };
-            let still_waits = waits_for_its_pull_request(&after).next().is_some();
-            let mut waits = after.waits.iter();
-            let waits_for_checks = waits.any(|wait| wait.what == Awaited::Checks);
-            let has_checks = after.pr.is_none_or(|pr| pr.checks != Checks::None);
-            let is_enough = is_current && (has_checks || !waits_for_checks);
-            if is_told && (is_enough || !still_waits) {
-                return;
-            }
-            tokio::time::sleep(LOOK_AGAIN).await;
-        }
-    }
-
-    async fn stop_following_its_pull_request(
-        &self,
-        thread: ThreadId,
-        summary: &Summary,
-        looking: &mut HashMap<ThreadId, Looking>,
-    ) -> Result<(), WorkerError> {
-        if let Some(task) = looking.remove(&thread).and_then(|before| before.task) {
-            task.abort();
-        }
-        match waits_for_its_pull_request(summary).next() {
-            Some(_) => self.worker().know(thread, Fact::GitHubIsOff).await,
-            None => Ok(()),
-        }
-    }
-
-    fn follow_its_pull_request(
-        &self,
-        thread: ThreadId,
-        summary: &Summary,
-        looking: &mut HashMap<ThreadId, Looking>,
-    ) -> Result<(), WorkerError> {
-        let waits: BTreeSet<_> = waits_for_its_pull_request(summary).collect();
-        let rests_since = gave_up(summary).then_some(summary.seq);
-        if waits.is_empty() && rests_since.is_none() {
-            looking.remove(&thread);
-            return Ok(());
-        }
-        let before = looking.get(&thread);
-        let is_the_same = before.is_some_and(|before| {
-            waits.is_subset(&before.waits) && rests_since == before.rests_since
-        });
-        if is_the_same {
-            return Ok(());
-        }
-        let has_to_look = !waits.is_empty() || self.worker().has_given_up_on_checks(thread)?;
-        if let Some(task) = before.and_then(|before| before.task.as_ref()) {
-            task.abort();
-        }
-        let task = has_to_look.then(|| {
-            let looks = self.clone().look_at_its_pull_request(thread);
-            tokio::spawn(looks).abort_handle()
-        });
-        looking.insert(
-            thread,
-            Looking {
-                waits,
-                rests_since,
-                task,
-            },
-        );
-        Ok(())
-    }
-
-    async fn bring_facts(
-        &self,
-        looking: &mut HashMap<ThreadId, Looking>,
-    ) -> Result<bool, WorkerError> {
+    async fn bring_facts(&self) -> Result<bool, WorkerError> {
         let open = self.worker().look_up(|reads| reads.open_and_kept())?;
         let open: BTreeMap<_, _> = open.into_iter().map(|(id, its, _)| (id, its)).collect();
-        looking.retain(|thread, _| open.contains_key(thread));
+        let github_is_off = self.uses_github().is_err();
         self.0.others.send_if_modified(|told| {
             told.retain(|thread, _| open.get(thread).is_some_and(waits_for_others));
             false
@@ -289,14 +188,11 @@ impl Desk {
         for (thread, summary) in &open {
             let told = self.tell_of_others(*thread, summary).await;
             looks_again |= log_error("couldn't tell a thread of others", told).is_none();
-            let followed = match self.uses_github() {
-                Ok(()) => self.follow_its_pull_request(*thread, summary, looking),
-                Err(_) => {
-                    self.stop_following_its_pull_request(*thread, summary, looking)
-                        .await
-                }
-            };
-            looks_again |= log_error("couldn't follow a thread's pull request", followed).is_none();
+            if github_is_off && !waits_for_its_pull_request(summary).is_empty() {
+                let told = self.worker().know(*thread, Fact::GitHubIsOff).await;
+                looks_again |=
+                    log_error("couldn't tell a thread that GitHub is off", told).is_none();
+            }
         }
         Ok(looks_again)
     }
@@ -305,9 +201,8 @@ impl Desk {
         let mut updates = self.worker().updates();
         let mut github_is_off = self.0.github_is_off.subscribe();
         let mut others = self.0.others.subscribe();
-        let mut looking = HashMap::new();
         loop {
-            let brought = self.bring_facts(&mut looking).await;
+            let brought = self.bring_facts().await;
             let looks_again = log_error("couldn't bring facts to threads", brought).unwrap_or(true);
             tokio::select! {
                 more = changed(&mut updates) => if !more { return },

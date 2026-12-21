@@ -7,6 +7,7 @@ use meh_proto::{
     pr::{Check, CheckState, MergeMethod, Mergeable, Merging, PrDetail, Review, Verdict},
 };
 use serde_json::json;
+use std::collections::BTreeMap;
 
 const MAY_HAVE_HAD_IT: &str = "You may already have had what comes with this.";
 const CUT_OFF: &str = "meh restarted while you were working";
@@ -544,7 +545,7 @@ async fn the_gateways_message_arrives_after_the_repository_is_renamed() {
     its.world.github.change(&failed(renamed));
     let desk = &its.world.devices[HERE];
     let news = its.world.github.look().unwrap();
-    desk.take_prs(&news).await.unwrap();
+    desk.take_prs(&news, &BTreeMap::new()).await.unwrap();
     its.until_told(FAILED).await;
 }
 

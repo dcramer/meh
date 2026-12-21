@@ -3970,7 +3970,6 @@ async fn you_hear_of_failed_checks_once_the_agent_gives_up() {
     let remote = remote().await;
     remote.net.works();
     let (mut news, _) = remote.ready().await;
-    tokio::spawn(remote.desk.clone().bring_facts_to_threads());
     let thread = remote.idle_with_a_pull_request().await;
     let (desk, worker) = (&remote.desk, remote.desk.worker());
     let still_fails = "Checks still fail on #482: test.";
@@ -3990,19 +3989,31 @@ async fn you_hear_of_failed_checks_once_the_agent_gives_up() {
         }
     };
 
+    let looked = async |commit: &str| {
+        let pr = PrDetail {
+            head: commit.to_owned(),
+            ..pull_request(CheckState::Failed)
+        };
+        let looked_for = [(thread, vec![])].into();
+        desk.take_prs(&just_now(&pr), &looked_for).await.unwrap();
+    };
+
     let first = push();
     fail(&first).await;
-    assert_eq!(alerted(&mut news).await, still_fails);
     remote.idle_after(thread, 1).await;
+    looked(&first).await;
+    assert_eq!(alerted(&mut news).await, still_fails);
 
     let fix = push();
     fail(&first).await;
     fail(&fix).await;
-    assert_eq!(alerted(&mut news).await, still_fails);
     remote.idle_after(thread, 2).await;
+    looked(&fix).await;
+    assert_eq!(alerted(&mut news).await, still_fails);
     for wakes in 3..=8 {
         fail(&fix).await;
         remote.idle_after(thread, wakes).await;
+        looked(&fix).await;
     }
     fail(&fix).await;
     let gave_up = alerted(&mut news).await;

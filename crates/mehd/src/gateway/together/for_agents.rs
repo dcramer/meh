@@ -119,7 +119,7 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
         Ask::Pr(pr) => {
             answer(pr, async |its| {
                 let at_most = Duration::from_millis(its.at_most_ms);
-                github::for_device(gateway, device, &its.pr, at_most).await
+                github::that_a_device_asks_for(gateway, device, &its.pr, at_most).await
             })
             .await
         }

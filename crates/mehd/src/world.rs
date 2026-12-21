@@ -31,8 +31,10 @@ use meh_proto::{
     profile::Harness,
 };
 use meh_testing::soon_or_say;
+use meh_thread::has_to_be_looked_for;
 use rusqlite::Connection;
 use std::{
+    collections::BTreeMap,
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -331,8 +333,29 @@ impl GitHub {
 async fn be_its_gateway(desk: Desk, github: GitHub) {
     let Some(pr) = github.look() else { return };
     let (_session, mut reports) = desk.open();
-    desk.take_prs(&pr).await.unwrap();
+    desk.take_prs(&pr, &BTreeMap::new()).await.unwrap();
+    let mut looks_for = BTreeMap::new();
     while let Some(report) = reports.recv().await {
+        let reported = match &report {
+            Report::Hello { threads, .. } => {
+                let threads = threads.iter();
+                threads.map(|(id, (_, its))| (*id, its)).collect()
+            }
+            Report::Thread {
+                thread, summary, ..
+            } => vec![(*thread, &**summary)],
+            _ => vec![],
+        };
+        for (thread, summary) in reported {
+            let waits = has_to_be_looked_for(summary);
+            let before = looks_for.insert(thread, waits.clone());
+            let Some(waits) = waits.filter(|waits| before != Some(Some(waits.clone()))) else {
+                continue;
+            };
+            let pr = github.look().unwrap();
+            let looked_for = BTreeMap::from([(thread, waits)]);
+            desk.take_prs(&pr, &looked_for).await.unwrap();
+        }
         let Report::Ask { ask, what } = report else {
             continue;
         };

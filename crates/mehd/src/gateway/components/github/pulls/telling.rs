@@ -3,7 +3,7 @@ use super::{
         State,
         rules::{knows_its_pr, repositories_for},
     },
-    held::Held,
+    held::{Held, LookedFor},
     pr_of,
 };
 use crate::gateway::{
@@ -54,11 +54,22 @@ fn may_be_told(view: &mut View, worker: DeviceId, id: &PrId) -> Option<bool> {
     let github = view.github();
     let now_called = |name: &str| github.now_called(name);
     let known = view.mine::<State>().pulls.known(id)?;
+    let threads = &view.index().threads;
+    let is_its_own = |thread| threads.get(thread).is_some_and(|its| its.worker == worker);
+    let looked_for = view
+        .mine::<State>()
+        .pulls
+        .looked_for(id)
+        .into_iter()
+        .flatten();
+    let looked_for = looked_for.filter(|(thread, _)| is_its_own(thread));
+    let looked_for = looked_for.map(|(thread, waits)| (*thread, waits.clone()));
+    let looked_for: LookedFor = looked_for.collect();
     let settings = &view.index().state;
     let may = knows_its_pr(settings, worker, id, &known.is, now_called);
     let pr = may.then(|| Box::new(known.clone()));
     if let Some(pr) = pr {
-        view.send(worker, order::Pr { pr });
+        view.send(worker, order::Pr { pr, looked_for });
     }
     Some(may)
 }

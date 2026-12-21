@@ -1,9 +1,14 @@
 use super::{
     super::Look,
-    held::{Answer, Held, Took},
+    super::tests::with,
+    held::{Answer, Held, LookedFor, Took},
     *,
 };
 use crate::gateway::shared::trouble::Trouble;
+use meh_proto::{
+    event::{Awaited, Checks, PrStatus},
+    id::ThreadId,
+};
 use std::collections::BTreeMap;
 
 fn id(number: u64) -> PrId {
@@ -34,7 +39,7 @@ fn read(title: &str) -> Answer {
 }
 
 fn takes(pulls: &mut Pulls, number: u64, answer: Answer) -> Took {
-    pulls.takes(&look(number), [(id(1), answer)].into())
+    pulls.takes(&look(number), &BTreeMap::new(), [(id(1), answer)].into())
 }
 
 fn is(pulls: &Pulls) -> (&str, u64, Option<&str>) {
@@ -149,4 +154,55 @@ fn whats_kept_is_read_as_it_was() {
     assert_eq!(is(&pulls), ("one", 7, Some("couldn't reach GitHub")));
     let same = takes(&mut pulls, 1, Answer::Peeked("one".into()));
     assert!(same.to_read.is_empty(), "it isn't read again");
+}
+
+#[test]
+fn only_a_look_that_worked_says_what_it_looked_for() {
+    let mut pulls = Pulls::default();
+    let wait = WaitId::made_at(1);
+    let its = LookedFor::from([(ThreadId::made_at(1), vec![wait])]);
+    let looked_for = BTreeMap::from([(id(1), its.clone())]);
+    let mut looks = |number, looked_for: &BTreeMap<_, _>, answer| {
+        let took = pulls.takes(&look(number), looked_for, [(id(1), answer)].into());
+        let is_told = took.to_tell.contains(&id(1));
+        (is_told, pulls.looked_for(&id(1)).cloned())
+    };
+    let nothing = BTreeMap::new();
+    let same = || Answer::Peeked("one".into());
+    let down = || Answer::Failed(Trouble::Unreachable("GitHub"));
+    assert_eq!(
+        looks(1, &nothing, read("one")),
+        (true, Some(LookedFor::new()))
+    );
+    assert_eq!(looks(2, &nothing, same()), (false, Some(LookedFor::new())));
+    assert_eq!(looks(3, &looked_for, same()), (true, Some(its.clone())));
+    assert_eq!(
+        looks(4, &looked_for, down()),
+        (true, None),
+        "its trouble is news"
+    );
+    assert_eq!(looks(5, &looked_for, down()), (false, None));
+    assert_eq!(looks(6, &looked_for, same()), (true, Some(its)));
+    assert_eq!(looks(7, &nothing, same()), (false, Some(LookedFor::new())));
+}
+
+#[test]
+fn a_thread_that_begins_to_wait_or_gives_up_wants_a_look() {
+    let begins = |before: &Summary, now: &Summary| begins_to_wait(Some(before), now);
+    let rests = with(1, None);
+    let waits = with(1, Some(Awaited::Checks));
+    assert!(begins(&rests, &waits) && begins_to_wait(None, &waits));
+    assert!(!begins(&waits, &waits) && !begins(&waits, &rests));
+    assert!(
+        begins(&with(2, Some(Awaited::Checks)), &waits),
+        "it's another one"
+    );
+
+    let mut gave_up = rests.clone();
+    let pr = gave_up.pr.as_mut().unwrap();
+    pr.status = PrStatus::of(PrState::Open, Checks::Failing, false);
+    assert!(begins(&rests, &gave_up) && begins(&waits, &gave_up));
+    let mut says_more = gave_up.clone();
+    says_more.seq += 1;
+    assert!(!begins(&gave_up, &says_more), "it's known already");
 }

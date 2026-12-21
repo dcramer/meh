@@ -1,6 +1,6 @@
 use super::{
     super::{LONGEST_LOOK, Look, NO_ANSWER, State, asking},
-    held::{Answer, Pulls},
+    held::{Answer, LookedFor, Pulls},
     is_open, is_waited_for, pr_of,
     telling::{shows, tells},
 };
@@ -27,6 +27,7 @@ use meh_proto::{
     pr::{PrDetail, PrId},
     thread::Summary,
 };
+use meh_thread::has_to_be_looked_for;
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -37,6 +38,7 @@ const SLOW: Duration = Duration::from_secs(5 * 60);
 const SLOWEST: Duration = Duration::from_secs(15 * 60);
 const QUIET_FOR_LOOKS: u32 = 10;
 const TOGETHER: Duration = Duration::from_secs(30);
+const AT_ONCE: Duration = Duration::from_secs(30);
 const PUT_AWAY: Duration = Duration::from_secs(60 * 60);
 const FORGOTTEN_AFTER: Duration = Duration::from_secs(60);
 const EVERY: Every = Every {
@@ -51,7 +53,8 @@ pub fn key() -> Key {
 }
 
 fn every(summary: &Summary, quiet: Duration, is_seen: bool, pace: Pace) -> Option<Duration> {
-    if !is_open(summary) || pace == Pace::Stopped {
+    let is_over = !is_open(summary) && !is_waited_for(summary);
+    if is_over || pace == Pace::Stopped {
         return None;
     }
     if summary.archived.is_some() {
@@ -64,6 +67,13 @@ fn every(summary: &Summary, quiet: Duration, is_seen: bool, pace: Pace) -> Optio
         (SLOW, SLOWEST)
     };
     Some((quiet / QUIET_FOR_LOOKS).clamp(least, most))
+}
+
+pub fn between(pace: Pace) -> Duration {
+    match pace {
+        Pace::Usual => AT_ONCE,
+        Pace::Slow | Pace::Stopped => SLOW,
+    }
 }
 
 pub fn was_quiet(before_ms: u64, now_ms: u64) -> bool {
@@ -82,6 +92,8 @@ fn how_often(index: &Index, pulls: &Pulls, is_seen: bool, pace: Pace, now_ms: u6
         let Some(every) = every(summary, quiet, is_seen, pace) else {
             continue;
         };
+        let is_soon = pace == Pace::Usual && pulls.soon.contains(&id);
+        let every = if is_soon { AT_ONCE } else { every };
         let soonest = all.entry(id).or_insert(every);
         *soonest = every.min(*soonest);
     }
@@ -93,6 +105,19 @@ fn of_threads(index: &Index) -> BTreeSet<PrId> {
     threads
         .filter_map(|listed| pr_of(&listed.summary))
         .collect()
+}
+
+fn looked_for(index: &Index, ids: &[PrId]) -> BTreeMap<PrId, LookedFor> {
+    let mut all = BTreeMap::<_, LookedFor>::new();
+    for (thread, listed) in &index.threads {
+        let Some(waits) = has_to_be_looked_for(&listed.summary) else {
+            continue;
+        };
+        if let Some(id) = pr_of(&listed.summary).filter(|id| ids.contains(id)) {
+            all.entry(id).or_default().insert(*thread, waits);
+        }
+    }
+    all
 }
 
 impl Pulls {
@@ -143,7 +168,9 @@ pub fn plan(view: &mut View) {
         return;
     }
     if !view.github().is_signed_in() {
-        view.mine_mut::<State>().pulls.looked.clear();
+        let pulls = &mut view.mine_mut::<State>().pulls;
+        pulls.looked.clear();
+        pulls.soon.clear();
         view.work(|work| work.stop(&key()));
         return;
     }
@@ -179,6 +206,7 @@ async fn looks_at_whats_due(gateway: Gateway, _: String) -> Did {
         let how_often = how_often(view.index(), pulls, is_seen, pace, now);
         let pulls = &mut view.mine_mut::<State>().pulls;
         pulls.looked.retain(|id, _| how_often.contains_key(id));
+        pulls.soon.retain(|id| how_often.contains_key(id));
         let due = pulls.due(&how_often, now);
         pulls.looks_at = due.iter().cloned().collect();
         due
@@ -240,24 +268,28 @@ pub async fn only_reads(gateway: &Gateway, id: &PrId) -> crate::gateway::Result<
 }
 
 async fn look(gateway: &Gateway, ids: &[PrId]) -> BTreeMap<PrId, Trouble> {
-    let (github, look) = gateway.with(|core| {
+    let (github, look, looked_for) = gateway.with(|core| {
         let mut view = core.view();
         let now = now_ms();
-        let looked = &mut view.mine_mut::<State>().pulls.looked;
-        looked.extend(ids.iter().map(|id| (id.clone(), now)));
-        (view.github().clone(), Look::begins(&mut view, now))
+        let looked_for = looked_for(view.index(), ids);
+        let pulls = &mut view.mine_mut::<State>().pulls;
+        pulls.looked.extend(ids.iter().map(|id| (id.clone(), now)));
+        pulls.soon.retain(|id| !ids.contains(id));
+        let look = Look::begins(&mut view, now);
+        (view.github().clone(), look, looked_for)
     });
     let mut troubles = BTreeMap::new();
     let peeked = of_each(ids, asking::peek(&github, ids).await);
     let answers = said(peeked, &mut troubles, |_, mark| Some(Answer::Peeked(mark)));
-    let mut marks = takes(gateway, &look, answers, &mut troubles);
+    let takes = |answers, troubles: &mut _| takes(gateway, &look, &looked_for, answers, troubles);
+    let mut marks = takes(answers, &mut troubles);
     if !marks.is_empty() {
         let ids: Vec<_> = marks.keys().cloned().collect();
         let read = of_each(&ids, asking::read(&github, &ids).await);
         let answers = said(read, &mut troubles, |id, pr| {
             Some(Answer::Read(Box::new(pr), marks.remove(id)?))
         });
-        takes(gateway, &look, answers, &mut troubles);
+        takes(answers, &mut troubles);
     }
     troubles
 }
@@ -291,6 +323,7 @@ fn said<T>(
 fn takes(
     gateway: &Gateway,
     look: &Look,
+    looked_for: &BTreeMap<PrId, LookedFor>,
     answers: BTreeMap<PrId, Answer>,
     troubles: &mut BTreeMap<PrId, Trouble>,
 ) -> BTreeMap<PrId, String> {
@@ -301,21 +334,25 @@ fn takes(
             troubles.extend(answers.into_keys().map(|id| (id, why.clone())));
             return BTreeMap::new();
         }
-        let took = view.mine_mut::<State>().pulls.takes(look, answers);
-        if took.news.is_empty() {
-            return took.to_read;
+        let took = view
+            .mine_mut::<State>()
+            .pulls
+            .takes(look, looked_for, answers);
+        if !took.news.is_empty() {
+            let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
+                for (id, held) in &took.news {
+                    keep(step.tx(), KeptKind::PullRequest, id, Some(held))?;
+                }
+                Ok(())
+            });
+            log_error("couldn't save a pull request", saved);
         }
-        let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
-            for (id, held) in &took.news {
-                keep(step.tx(), KeptKind::PullRequest, id, Some(held))?;
-            }
-            Ok(())
-        });
-        log_error("couldn't save a pull request", saved);
         let mut view = core.view();
         for (id, held) in took.news {
-            shows(&mut view, id.clone(), Some(&held));
-            tells(&mut view, &id);
+            shows(&mut view, id, Some(&held));
+        }
+        for id in &took.to_tell {
+            tells(&mut view, id);
         }
         took.to_read
     })
@@ -378,6 +415,8 @@ mod tests {
         );
         for over in [PrState::Merged, PrState::Closed] {
             assert_eq!(of(&with(1, over)), [None; 6]);
+            let waited_for = waits(with(1, over), Awaited::Checks);
+            assert_eq!(of(&waited_for), [soon, slow, None, soon, slow, None]);
         }
     }
 
@@ -413,6 +452,20 @@ mod tests {
         };
         assert_eq!(at(1), [(id(1), SLOW)].into());
         assert_eq!(at(now - 1), [(id(1), SOON)].into());
+    }
+
+    #[test]
+    fn a_new_wait_is_looked_for_at_once_unless_github_is_asked_too_much() {
+        let summary = waits(with(1, PrState::Open), Awaited::Checks);
+        let listed = Listed::new(DeviceId::made_at(1), ProjectId::made_at(1), summary);
+        let mut index = Index::default();
+        index.threads.insert(ThreadId::made_at(1), listed);
+        let mut pulls = Pulls::default();
+        pulls.soon.insert(id(1));
+        let at = |pace| how_often(&index, &pulls, false, pace, 1);
+        assert_eq!(at(Pace::Usual), [(id(1), AT_ONCE)].into());
+        assert_eq!(at(Pace::Slow), [(id(1), SLOW)].into());
+        assert_eq!(at(Pace::Stopped), HowOften::new());
     }
 
     #[test]

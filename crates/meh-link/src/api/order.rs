@@ -71,7 +71,11 @@ requests! {
         SecretsOfFound { found: String } => BTreeMap<String, String>;
         TakeOver { to: Box<super::Moved>, size: u64 } => ();
         Moved { to: Box<super::Moved> } => ();
-        Pr { pr: Box<Known<PrDetail>> } => ();
+        Pr {
+            pr: Box<Known<PrDetail>>,
+            #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+            looked_for: BTreeMap<ThreadId, Vec<WaitId>>,
+        } => ();
         Others {
             thread: ThreadId,
             waits: Vec<WaitId>,

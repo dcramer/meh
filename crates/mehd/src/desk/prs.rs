@@ -10,7 +10,11 @@ use meh_proto::{
     thread::Summary,
 };
 use meh_thread::Fact;
-use std::{collections::HashMap, path::Path, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+    time::Duration,
+};
 
 const RECENT: Duration = Duration::from_secs(60);
 
@@ -113,19 +117,39 @@ impl Desk {
         Ok(known.is)
     }
 
-    pub async fn take_prs(&self, pr: &Known<PrDetail>) -> Result<(), WorkerError> {
-        let id = PrId::of_url(&pr.is.url);
-        for (thread, (_, summary)) in self.worker().all()? {
-            let is_it = || {
-                let its = self.worker().pull_request(thread)?;
-                let is_known = its.is_some_and(|its| its.known.is_the_same_as(&pr.is));
-                Ok::<_, WorkerError>(is_known || (id.is_some() && pr_of(&summary) == id))
-            };
-            if summary.pr.as_ref().map(|its| its.number) == Some(pr.is.number) && is_it()? {
-                self.take_pr(thread, pr).await?;
-            }
+    pub async fn take_prs(
+        &self,
+        pr: &Known<PrDetail>,
+        looked_for: &BTreeMap<ThreadId, Vec<WaitId>>,
+    ) -> Result<(), WorkerError> {
+        let number = pr.is.number;
+        let its = self.worker().look_up(|reads| reads.with_pr(number))?;
+        let mut told = Ok(());
+        for (thread, summary) in its {
+            let took = self.takes_its(thread, &summary, pr, looked_for.get(&thread));
+            told = told.and(took.await);
         }
-        Ok(())
+        told
+    }
+
+    async fn takes_its(
+        &self,
+        thread: ThreadId,
+        summary: &Summary,
+        pr: &Known<PrDetail>,
+        looked_for: Option<&Vec<WaitId>>,
+    ) -> Result<(), WorkerError> {
+        let id = PrId::of_url(&pr.is.url);
+        let known = self.worker().pull_request(thread)?;
+        let is_known = known.is_some_and(|its| its.known.is_the_same_as(&pr.is));
+        if !is_known && (id.is_none() || pr_of(summary) != id) {
+            return Ok(());
+        }
+        self.take_pr(thread, pr).await?;
+        match looked_for {
+            Some(waits) => self.tell_that_it_looked(thread, waits.clone()).await,
+            None => Ok(()),
+        }
     }
 
     pub async fn take_pr(&self, thread: ThreadId, pr: &Known<PrDetail>) -> Result<(), WorkerError> {
@@ -163,19 +187,17 @@ impl Desk {
         self.worker().know(thread, fact).await
     }
 
-    pub(super) async fn tell_that_it_looked(
+    async fn tell_that_it_looked(
         &self,
         thread: ThreadId,
         waits: Vec<WaitId>,
-    ) -> Result<bool, WorkerError> {
+    ) -> Result<(), WorkerError> {
         let _one_at_a_time = self.0.heard_prs.lock().await;
         let Some(its) = self.worker().pull_request(thread)? else {
-            return Ok(true);
+            return Ok(());
         };
         let outdated = self.worker().outdated(thread, &its.known).await?;
-        let is_current = outdated.is_none();
         let looked = Fact::Looked { waits, outdated };
-        self.worker().know(thread, looked).await?;
-        Ok(is_current)
+        self.worker().know(thread, looked).await
     }
 }

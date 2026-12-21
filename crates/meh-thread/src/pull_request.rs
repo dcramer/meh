@@ -1,6 +1,7 @@
 use crate::{Decided, Hold};
 use meh_proto::{
-    event::{Checks, EventKind, PrState, PrStatus},
+    event::{Awaited, Checks, EventKind, PrState, PrStatus},
+    id::WaitId,
     pr::{Mergeable, PrDetail},
     thread::{Doing, Summary},
 };
@@ -161,7 +162,20 @@ fn what_is_left(pr: &PrDetail) -> String {
     }
 }
 
-pub fn gave_up(summary: &Summary) -> bool {
+pub fn waits_for_its_pull_request(summary: &Summary) -> Vec<WaitId> {
+    let waits = summary.waits.iter();
+    let waits = waits.filter(|wait| matches!(wait.what, Awaited::Checks | Awaited::Review));
+    waits.map(|wait| wait.id).collect()
+}
+
+pub fn has_to_be_looked_for(summary: &Summary) -> Option<Vec<WaitId>> {
+    let waits = waits_for_its_pull_request(summary);
+    let is_open = summary.archived.is_none() && summary.pr.is_some();
+    let wants_to_know = is_open && (!waits.is_empty() || gave_up(summary));
+    wants_to_know.then_some(waits)
+}
+
+fn gave_up(summary: &Summary) -> bool {
     let now = summary.now();
     let pr = summary.pr.as_ref();
     let is_left = pr.is_some_and(|pr| pr.status.is_for_the_agent());
@@ -169,7 +183,7 @@ pub fn gave_up(summary: &Summary) -> bool {
 }
 
 impl ItsPullRequest {
-    pub fn has_been_given_up(&self, summary: &Summary, hold: &Hold) -> bool {
+    fn has_been_given_up(&self, summary: &Summary, hold: &Hold) -> bool {
         let is_told = self.failure_told.as_ref() == Some(&self.known.head);
         self.known.status().is_for_the_agent()
             && !is_told

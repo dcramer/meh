@@ -498,6 +498,11 @@ impl Remote {
         change(&self.app, [Asks::Cloned { id, name, remote }]).await;
     }
 
+    async fn gateway_looks(&self) {
+        let looked = github::get(&self.net.gateway, &number(482), Duration::ZERO).await;
+        looked.unwrap();
+    }
+
     async fn clicks(&self, thread: ThreadId, action: Value) -> Result<Value, ClientError> {
         let click = UsePanel {
             thread,
@@ -791,7 +796,7 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
     let merge = || remote.clicks(thread, json!({"do": "merge"}));
     let stale = refusal(merge().await);
     assert!(stale.contains("Head branch was modified"), "{stale}");
-    desk.pr_at_most(thread, Duration::ZERO).await.unwrap();
+    remote.gateway_looks().await;
     merge().await.unwrap();
     until(&mut news, &mut index, is(PrState::Merged)).await;
     let told = github.told();
@@ -1035,10 +1040,7 @@ async fn a_worker_that_was_away_hears_what_it_missed_once() {
     let away = |index: &Index| !index.workers[&remote.worker].online;
     until(&mut news, &mut index, away).await;
     github.change(482, checked(Some("FAILURE")));
-    let gateway = &remote.net.gateway;
-    github::get(gateway, &number(482), Duration::ZERO)
-        .await
-        .unwrap();
+    remote.gateway_looks().await;
     let summary = || remote.desk.worker().summary(thread).unwrap();
     assert_eq!(summary().pr.unwrap().checks, Checks::Passing);
 
@@ -1276,11 +1278,7 @@ async fn a_pull_request_goes_through_the_merge_queue_where_there_is_one() {
     let dropped = json!({"nodes": [{"reason": "failed_checks"}]});
     github.change(482, json!({"timelineItems": dropped, "title": "Fix it"}));
     github.change(482, json!({"mergeStateStatus": "UNSTABLE"}));
-    remote
-        .desk
-        .pr_at_most(thread, Duration::ZERO)
-        .await
-        .unwrap();
+    remote.gateway_looks().await;
     until(&mut news, &mut index, is(PrStatus::Dropped)).await;
     remote.idle_after(thread, 1).await;
 }
@@ -1324,8 +1322,10 @@ async fn a_worker_only_sees_and_changes_pull_requests_of_its_projects() {
 
     let fork = json!({"headRepository": {"nameWithOwner": "Acme/Web"}});
     github.change(482, fork);
+    remote.gateway_looks().await;
     look().await.expect("it comes from its project");
     github.change(482, json!({"headRepository": null}));
+    remote.gateway_looks().await;
     look().await.unwrap_err();
     remote.is_on_github("acme/before").await;
     look().await.expect("its project was renamed on GitHub");

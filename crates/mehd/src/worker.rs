@@ -1192,13 +1192,6 @@ impl Worker {
         self.ask(thread, Command::Know(fact)).await
     }
 
-    pub fn has_given_up_on_checks(&self, thread: ThreadId) -> Result<bool> {
-        let summary = self.summary(thread)?;
-        let hold = self.local(thread)?.hold;
-        let its = self.pull_request(thread)?;
-        Ok(its.is_some_and(|its| its.has_been_given_up(&summary, &hold)))
-    }
-
     pub fn put_news(&self, finished: Finished, work: Option<String>) -> Result<()> {
         let (parent, store) = (finished.parent, &self.shared.store);
         if store.with(|store| store.put_news(finished, work))? {

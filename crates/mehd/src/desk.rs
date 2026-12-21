@@ -1863,7 +1863,12 @@ impl Session {
             }
             What::TakeOver(take) => answer(take, |its| moving::take_over(desk, its)).await,
             What::Moved(moved) => answer_now(moved, |_| fine(())),
-            What::Pr(pr) => answer(pr, async |its| desk.take_prs(&its.pr).await).await,
+            What::Pr(pr) => {
+                answer(pr, async |its| {
+                    desk.take_prs(&its.pr, &its.looked_for).await
+                })
+                .await
+            }
             What::Others(others) => answer_now(others, |its| {
                 desk.0.others.send_modify(|all| {
                     all.insert(its.thread, its);

@@ -23,12 +23,13 @@ use crate::{
 };
 use meh_link::api::work::{Key, Kind};
 use meh_proto::{
-    event::{Awaited, PrState},
-    id::DeviceId,
+    event::PrState,
+    id::{DeviceId, WaitId},
     known::Known,
     pr::{NewPr, PrChange, PrDetail, PrId},
     thread::Summary,
 };
+use meh_thread::{has_to_be_looked_for, waits_for_its_pull_request};
 use std::time::Duration;
 
 pub use finding::note_panel;
@@ -59,13 +60,24 @@ pub(super) fn pr_of(summary: &Summary) -> Option<PrId> {
 }
 
 fn is_waited_for(summary: &Summary) -> bool {
-    let mut waits = summary.waits.iter();
-    waits.any(|wait| matches!(wait.what, Awaited::Checks | Awaited::Review))
+    !waits_for_its_pull_request(summary).is_empty()
 }
 
 fn is_open(summary: &Summary) -> bool {
     let pr = summary.pr.as_ref();
     pr.is_some_and(|pr| matches!(pr.state, PrState::Draft | PrState::Open))
+}
+
+fn begins_to_wait(before: Option<&Summary>, now: &Summary) -> bool {
+    let Some(waits) = has_to_be_looked_for(now) else {
+        return false;
+    };
+    let before = before.filter(|before| pr_of(before) == pr_of(now));
+    let is_new = |before: Vec<WaitId>| {
+        let gives_up = waits.is_empty() && !before.is_empty();
+        gives_up || waits.iter().any(|wait| !before.contains(wait))
+    };
+    before.and_then(has_to_be_looked_for).is_none_or(is_new)
 }
 
 pub fn thread_changed(view: &mut View, before: Option<&Summary>, now: Option<&Summary>) {
@@ -74,9 +86,13 @@ pub fn thread_changed(view: &mut View, before: Option<&Summary>, now: Option<&Su
         let is_archived = summary.archived.is_some();
         Some((id, is_open(summary), is_archived, is_waited_for(summary)))
     };
+    let begins = now.filter(|now| begins_to_wait(before, now));
+    let looks_soon = begins.and_then(pr_of);
     let active_ms = |summary: Option<&Summary>| summary.map_or(0, |its| its.last_active_ms);
     let was_quiet = looking::was_quiet(active_ms(before), active_ms(now));
-    if was_quiet || before.and_then(matters) != now.and_then(matters) {
+    let has_to_look = looks_soon.is_some();
+    view.mine_mut::<State>().pulls.soon.extend(looks_soon);
+    if has_to_look || was_quiet || before.and_then(matters) != now.and_then(matters) {
         plan(view);
     }
 }
@@ -100,7 +116,17 @@ pub async fn get(gateway: &Gateway, id: &PrId, at_most: Duration) -> Result<Know
     found(gateway, find).await
 }
 
-pub async fn for_device(
+pub async fn that_a_device_asks_for(
+    gateway: &Gateway,
+    worker: DeviceId,
+    id: &PrId,
+    at_most: Duration,
+) -> Result<Known<PrDetail>> {
+    let pace = gateway.with(|core| core.view().github().pace());
+    for_device(gateway, worker, id, at_most.max(looking::between(pace))).await
+}
+
+async fn for_device(
     gateway: &Gateway,
     worker: DeviceId,
     id: &PrId,
