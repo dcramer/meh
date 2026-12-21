@@ -73,6 +73,7 @@ impl Remote {
 #[tokio::test(flavor = "multi_thread")]
 async fn what_you_send_while_a_device_restarts_gets_there_once_its_back() {
     let remote = remote().await;
+    remote.net.works();
     remote.ready().await;
     let old = remote.start(FIRST).await;
     settled(remote.desk.worker()).await;
@@ -80,20 +81,19 @@ async fn what_you_send_while_a_device_restarts_gets_there_once_its_back() {
 
     let start = remote.new_thread(NEW);
     let new = start.id;
-    let (app, sender) = (remote.app.clone(), remote.app.clone());
+    let app = remote.app.clone();
     let starting = tokio::spawn(async move { app.ask(start).await });
-    let sending = tokio::spawn(async move { sender.ask(next_for(old)).await });
+    remote.app.ask(next_for(old)).await.unwrap();
     let is_asked = async || {
         let audited = remote.net.gateway.audited(100).unwrap();
         let did = |what: &str| audited.iter().any(|it| it.what.contains(what));
         did(&new.to_string()) && did(&format!("sent a message to thread {old}"))
     };
     meh_testing::until(is_asked, |is_asked| *is_asked).await;
-    assert!(!starting.is_finished() && !sending.is_finished());
+    assert!(!starting.is_finished());
 
     let desk = remote.comes_back();
     soon(starting).await.unwrap().unwrap();
-    soon(sending).await.unwrap().unwrap();
     let both_ran = async || has_answered(&desk, old, 2) && has_answered(&desk, new, 1);
     meh_testing::until(both_ran, |ran| *ran).await;
     assert_eq!(said(&desk, old), [FIRST, NEXT]);
@@ -103,6 +103,7 @@ async fn what_you_send_while_a_device_restarts_gets_there_once_its_back() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_message_still_gets_there_when_its_app_closes_meanwhile() {
     let remote = remote().await;
+    remote.net.works();
     remote.ready().await;
     let thread = remote.start(FIRST).await;
     settled(remote.desk.worker()).await;
@@ -120,7 +121,7 @@ async fn a_message_still_gets_there_when_its_app_closes_meanwhile() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_device_that_stays_away_is_offline_and_takes_no_messages() {
+async fn a_message_to_a_device_that_stays_away_waits_on_the_gateway() {
     let remote = remote().await;
     remote.ready().await;
     let thread = remote.start(FIRST).await;
@@ -133,6 +134,6 @@ async fn a_device_that_stays_away_is_offline_and_takes_no_messages() {
     assert!(is_restarting(), "it may still roll back");
     gateway.tick(gone + 6 * 60_000 + 1);
     assert!(!is_restarting());
-    let refused = remote.send(thread, NEXT).await.unwrap_err();
-    assert_eq!(refused.to_string(), "gpu-01 is offline");
+    remote.send(thread, NEXT).await.unwrap();
+    assert_eq!(gateway.index().held_messages[&thread].len(), 1);
 }
