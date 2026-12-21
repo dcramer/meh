@@ -1,0 +1,55 @@
+---
+title: Habitats
+description: Where a thread lives. Each has a place of its own, so none gets in another's way, or in yours.
+---
+
+import Grid from "../../../drawings/Grid.astro";
+import Kinds from "../../../drawings/Kinds.astro";
+import Plate from "../../../drawings/Plate.astro";
+import Route from "../../../drawings/Route.astro";
+
+<Plate name="dovecote" alt="A dovecote on a post. A moon lives in every hole but one: two look out and two sleep. The last hole is free." />
+
+A habitat has a thread's files and all that its agent runs. It also decides what the agent can reach. There are two kinds:
+
+<Kinds
+  kinds={[
+    { plate: "tree", name: "Worktree", to: "/docs/worktrees/", text: "A folder and a branch of its own. The agent can do anything you can." },
+    { plate: "jar", name: "Sandbox", to: "/docs/sandbox/", text: "The same, with a wall around it and one door out.", phase: "planned" },
+  ]}
+/>
+
+<Grid
+  columns={["Worktree", "Sandbox"]}
+  rows={[
+    ["Its own path, branch and port", true, true],
+    ["Your setup script", true, true],
+    ["What the agent can reach", { yes: "All that you can" }, { partly: "Its files, and sites you allow" }],
+    ["Docker, simulators and extensions", true, false],
+    ["Where it runs", { yes: "Every worker" }, { partly: "Mac and Linux" }],
+  ]}
+/>
+
+## The same life in each
+
+<Route
+  wanes
+  stops={[
+    { name: "Made", text: "From the newest main branch" },
+    { name: "Ready", text: "Your files and your script" },
+    { name: "Lived in", text: "The agent, terminals, a dev server" },
+    { name: "Put away", text: "Once it's archived and nothing would be lost" },
+  ]}
+  turns={[{ from: 3, to: 1, name: "You restore it", text: "With what wasn't committed" }]}
+  caption="The conversation isn't in it. <a href='/docs/worker/'>The worker</a> keeps that, so it stays when the files go."
+/>
+
+Everything else in meh works the same in both: changes, terminals, pull requests and [connectors](/docs/mcp/).
+
+## Which one a thread gets
+
+Today, always a worktree. Once there's a sandbox:
+
+- **You turn it on,** and new threads start in one.
+- **A subthread lives as its parent does,** also on another device.
+- **It's never swapped for less.** If a sandbox can't start, the thread doesn't either, and says why.

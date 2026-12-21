@@ -139,6 +139,39 @@ export const programs = {
     },
   },
 
+  dovecote: {
+    size: [720, 340],
+    paint({ body, inside, hatch, loop, fill, tube, stars, star, line }) {
+      const [x, top, floor, half] = [348, 104, 286, 152];
+      const front = [[x - half, top], [x + half, top], [x + half, floor], [x - half, floor]];
+      const side = [[x + half, top], [x + half + 34, top - 16], [x + half + 34, floor - 16], [x + half, floor]];
+      tube([[x + 10, floor - 4], [x + 10, 334]], 13, { cut: true });
+      hatch(side, 0.3, { lean: 1.2 });
+      fill(front);
+      hatch(front, (at) => 0.97 - Math.max(0, at - x + half) / 1100, { gap: 7, lean: 0.01, outline: 1.8 });
+      const homes = [
+        [-98, 0, { lids: 0.35, gaze: [-0.07, 0.01] }], [0, 0, { lids: -1.5 }], [98, 0, { lids: 0.1, gaze: [0.06, 0.03] }],
+        [-98, 1, { lids: -1.5 }], [0, 1], [98, 1, { lids: 0.4, gaze: [-0.06, -0.04] }],
+      ];
+      for (const [across, down, looks] of homes) {
+        const [hx, hy] = [x + across, top + 46 + down * 88];
+        const round = (r) => ellipse(hx, hy, r, r, { steps: 44 }).slice(0, -1);
+        fill(round(42));
+        loop(round(42), 1.2);
+        if (looks) inside(round(37), () => body("moon", hx, hy + 5, 37, looks));
+        else hatch(round(37), 0.12, { lean: 0.6, gap: 2.6 });
+        loop(round(37), 1.8);
+      }
+      hatch([[x + half + 14, top + 4], [x + half + 50, top - 14], [x + 38, 12], [x, 20]], 0.25, { lean: 0.7 });
+      hatch([[x - half - 16, top + 4], [x + half + 16, top + 4], [x, 20]], (at) => 0.92 - Math.abs(at - x + 40) / 380, { lean: 0.02, outline: 1.8 });
+      hatch([[x - half - 12, floor], [x + half + 10, floor], [x + half + 10, floor + 12], [x - half - 12, floor + 12]], (at) => 0.95 - (at - x + half) / 420, { gap: 2.6, outline: 1.6 });
+      star(598, 110, 15);
+      line([[40, 332], [306, 332]], 1.2);
+      line([[416, 332], [680, 332]], 1.2);
+      stars([70, 70, 7], [140, 150, 5], [90, 250, 6], [190, 40, 4], [520, 40, 5], [660, 60, 7], [620, 220, 6], [680, 180, 4], [570, 290, 4]);
+    },
+  },
+
   telescope: {
     size: [720, 330],
     paint({ body, lathe, tube, stars, fill, hatch, loop }) {

@@ -135,6 +135,23 @@ answers and what worked around them.
 
 **Decide from what's known now, not because an event came.** One can be missed, or come while nothing can be saved.
 
+## Where a thread lives
+
+Its `Habitat`, in `mehd/src/habitat.rs`. Get it with `worker.habitat(thread)`. `Host` is a worktree and the only kind so far. The
+second is a sandbox, designed in [#395](https://github.com/dcramer/meh/issues/395). [The site](../web/site/src/content/docs/docs/habitats.mdx)
+says what it means to people.
+
+| You want to | Use |
+| --- | --- |
+| **Start a program there, or show its path** | `runs_in` |
+| **Open its files in `mehd`** | `opened`, which a sandbox will refuse |
+| **Know something that only takes the checkout,** such as what changed | A `Question`. A sandbox will answer it inside, with the same code |
+| **Do something that takes the repository or a sign-in too,** such as a push | A method of its own |
+
+- **Never open what `runs_in` gives.** That compiles, and is a way around the sandbox.
+- **An error is an error.** Don't look on the device instead when a habitat can't answer.
+- **How a worktree is made, saved and removed** is in `habitat/worktree`, and nothing else may know.
+
 ## The janitor
 
 What meh deletes on a device without being asked, so nobody has to look after their agents' leftovers.

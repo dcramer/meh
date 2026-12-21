@@ -1,6 +1,6 @@
 ---
 title: Sandbox
-description: A wall around each thread, so a tricked agent can't take much.
+description: A habitat with a wall around it, so a tricked agent can't take much.
 ---
 
 import Grid from "../../../drawings/Grid.astro";
@@ -12,8 +12,8 @@ import Status from "../../../drawings/Status.astro";
 
 <Status is="planned">Until it is, [run agents where there's little to take](/docs/security/#what-you-can-do).</Status>
 
-Agents never ask for permission, so today only your user's own limits hold them back. A sandbox is one more way to run a thread, on
-your own devices. You turn it on, and new threads start in one.
+Agents never ask for permission, so today only your user's own limits hold them back. A sandbox is a
+[habitat](/docs/habitats/) that does, on your own devices.
 
 <Plate name="jar" alt="A moon with a bored face, under a glass bell." />
 
@@ -72,8 +72,8 @@ send it to a site you allow. All sandboxes on a device share one sign-in, so you
 
 ## Its work comes home
 
-A thread keeps its path, its branch and its setup script. Instead of a [worktree](/docs/worktrees/) it has a clone, since a worktree
-writes into your repository, where what's written can run later.
+A sandbox has a clone, not a [worktree](/docs/worktrees/). A worktree writes into your repository, where what's written can run
+later.
 
 <Route
   stops={[
@@ -96,5 +96,5 @@ When a thread is put away, its files go. Its commits, stashes and what it hadn't
 ## What it can't run
 
 Anything that needs the rest of your device: Docker, the iOS Simulator, and extensions such as the [browser](/docs/extensions/browser/). At first
-also Antigravity, Git LFS, submodules, and projects that aren't on GitHub. Such a thread doesn't start, and says why. It never runs
-outside the sandbox instead.
+also Antigravity, Git LFS, submodules, and projects that aren't on GitHub. Such a thread
+[doesn't start, and says why](/docs/habitats/#which-one-a-thread-gets).
