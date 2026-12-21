@@ -184,6 +184,7 @@ impl Summary {
             Doing::Later(_) => Mark::Waiting,
             Doing::Over | Doing::Archived => match &self.pr {
                 Some(pr) if pr.state == PrState::Merged => Mark::Done,
+                _ if now.doing == Doing::Archived => Mark::Idle,
                 _ if now.failed => Mark::Failed,
                 Some(pr) if pr.status.needs_a_fix() => Mark::Failed,
                 _ => Mark::Idle,
@@ -192,7 +193,8 @@ impl Summary {
     }
 
     pub fn is_unread(&self) -> bool {
-        self.unread.is_some() && matches!(self.mark(), Mark::Idle | Mark::Done | Mark::Failed)
+        let is_news = self.unread.is_some() && self.archived.is_none();
+        is_news && matches!(self.mark(), Mark::Idle | Mark::Done | Mark::Failed)
     }
 }
 

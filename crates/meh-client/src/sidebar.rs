@@ -143,6 +143,10 @@ impl Showing {
             state => state,
         }
     }
+
+    fn is_put_away(&self, thread: ThreadId, listed: &Listed) -> bool {
+        listed.summary.archived.is_some() && !self.unsent.contains(&thread)
+    }
 }
 
 pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
@@ -151,7 +155,7 @@ pub fn sections(index: &Index, showing: &Showing) -> Vec<Section> {
     let mut by_project: BTreeMap<ProjectId, Vec<ThreadId>> = BTreeMap::new();
     for &top in families.keys().rev() {
         let listed = &index.threads[&top];
-        if listed.summary.archived.is_some() && !showing.unsent.contains(&top) {
+        if showing.is_put_away(top, listed) {
             continue;
         }
         if listed.summary.pinned {
@@ -229,7 +233,8 @@ fn family_rows(index: &Index, showing: &Showing, top: ThreadId, below: &[ThreadI
         let listed = &index.threads[id];
         let went_wrong = matches!(listed.status.went, Went::Failed | Went::NeedsAFix);
         let finished = showing.state(*id, listed) == State::Quiet && !went_wrong;
-        !finished || showing.open == Some(*id)
+        let is_over = finished || showing.is_put_away(*id, listed);
+        !is_over || showing.open == Some(*id)
     };
     let parent = |id: &ThreadId| index.threads.get(id)?.summary.parent;
     let stays = |id: &ThreadId| {
@@ -850,6 +855,44 @@ pub(crate) mod tests {
         assert_eq!(titles(&showing), ["api-server", "  Top"]);
         showing.open = Some(child);
         assert_eq!(titles(&showing), ["api-server", "  Top", "    Child"]);
+    }
+
+    #[test]
+    fn an_archived_subthread_goes_however_it_went() {
+        type Went = (&'static str, fn(&mut Summary));
+        let how: [Went; 3] = [
+            ("failed", |s| s.pretend("failed", true)),
+            ("unread", |s| s.unread = Some(1)),
+            ("needs a fix", |s| {
+                let (state, checks) = (PrState::Open, Checks::Failing);
+                s.pr = Some(PullRequest {
+                    checks,
+                    status: PrStatus::of(state, checks, false),
+                    ..pr(482)
+                });
+            }),
+        ];
+        for (name, went) in how {
+            let mut bench = Bench::new();
+            let top = bench.thread("Top", |_| {});
+            let child = bench.thread("Child", |s| {
+                s.parent = Some(top);
+                went(s);
+            });
+            let rows = |bench: &Bench, showing: &Showing| {
+                sections(&bench.index, showing).remove(0).rows.len()
+            };
+            let mut showing = Showing::default();
+            assert_eq!(rows(&bench, &showing), 2, "{name}");
+            let listed = bench.index.threads.get_mut(&child).unwrap();
+            listed.summary.archived = Some(Archived::ByHand);
+            assert_eq!(rows(&bench, &showing), 1, "{name}, archived");
+            showing.unsent = [child].into();
+            assert_eq!(rows(&bench, &showing), 2, "{name}, with a message not sent");
+            showing.unsent.clear();
+            showing.open = Some(child);
+            assert_eq!(rows(&bench, &showing), 2, "{name}, open");
+        }
     }
 
     #[test]
