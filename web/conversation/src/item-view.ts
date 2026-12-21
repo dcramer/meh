@@ -1,4 +1,5 @@
 import type { AppFrames } from "./app-frame.ts";
+import type { Asking } from "./asking.ts";
 import type { Asks, WholeSteps } from "./asks.ts";
 import type { Block, BlockRef, Names, PullRequest, Sender } from "./proto.ts";
 import { drawCard } from "./cards.ts";
@@ -21,6 +22,7 @@ export interface ViewContext {
   readonly mood: words.Mood;
   readonly wholeSteps: WholeSteps;
   readonly wholeTurns: Asks<true>;
+  readonly asking: Asking;
   opened: Set<string>;
   keep(node: Element, change: () => void, isGrowing?: boolean): void;
   reading(node: Element): boolean;

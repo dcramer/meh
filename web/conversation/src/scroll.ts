@@ -2,6 +2,10 @@ import type { Place } from "./proto.ts";
 
 const NEAR_BOTTOM_PX = 48;
 const STILL_MS = 150;
+const IN_SIGHT_PX = 64;
+const BELOW_THE_FADE_PX = 20;
+
+export type Way = "up" | "down";
 
 export interface Anchor {
   node: Element;
@@ -29,6 +33,7 @@ export class Scroll {
   #waiting: (() => void)[] = [];
   #resting = 0;
   #checking = 0;
+  covered = 0;
 
   constructor(box: HTMLElement, content: HTMLElement, above: HTMLElement, reader: Reader) {
     this.#box = box;
@@ -56,6 +61,15 @@ export class Scroll {
     const { top, bottom } = node.getBoundingClientRect();
     const box = this.#box.getBoundingClientRect();
     return bottom > box.top && top < box.bottom;
+  }
+
+  wayTo(node: Element): Way | null {
+    if (!node.isConnected) return this.#following ? "up" : "down";
+    const { top, bottom, height } = node.getBoundingClientRect();
+    const box = this.#box.getBoundingClientRect();
+    const enough = Math.min(IN_SIGHT_PX, height);
+    if (top > box.bottom - this.covered - enough) return "down";
+    return bottom < box.top + enough ? "up" : null;
   }
 
   settle() {
@@ -153,6 +167,20 @@ export class Scroll {
   toBottom() {
     this.#follow(true);
     this.#land();
+  }
+
+  bring(node: Element) {
+    this.toBottom();
+    this.startAt(node);
+  }
+
+  startAt(node: Element) {
+    const isCut = node.getBoundingClientRect().top < this.#box.getBoundingClientRect().top;
+    if (this.#following && isCut) this.goTo(node, BELOW_THE_FADE_PX);
+  }
+
+  get room(): number {
+    return this.#box.clientHeight - this.covered;
   }
 
   whenStill(change: () => void) {

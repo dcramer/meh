@@ -125,6 +125,7 @@ export class TurnView {
     const folds = new Set<string>();
     let isAway = false;
     let brief: HTMLElement | null = null;
+    let asks: HTMLElement | null = null;
     for (const stretch of all) {
       const key = `work ${stretch.key}`;
       const open = opened.has(key);
@@ -139,7 +140,11 @@ export class TurnView {
         brief.classList.add("aside", "brief");
       }
       for (const item of stretch.items) {
-        if (isElsewhere(item) || item === latest) continue;
+        if (isAnswered(item) || item === latest) continue;
+        if (item.is === "question" && item.state === "open") {
+          asks = this.#item(item, news);
+          continue;
+        }
         const isWork = stretch.work.has(item);
         const stays = isWork && this.#stays(item);
         if (isWork && !open && !stays) continue;
@@ -166,6 +171,7 @@ export class TurnView {
       this.#now.show(turn, opened.has(`work ${all.at(-1)!.key}`));
       nodes.push(...(brief ? [brief] : []), this.#now.el);
     }
+    if (asks) nodes.push(asks);
     this.nodes = nodes.filter((node) => node !== this.#now?.el && node !== planNode && node !== brief);
     const made = new Set(turn.items.filter(isMade).map(({ key }) => this.#items.get(key)?.view.el));
     this.steady = this.nodes.filter((node) => node !== this.#made && !made.has(node));
@@ -233,11 +239,12 @@ export class TurnView {
 
   #item(item: Item, news: boolean): HTMLElement {
     const drawn = this.#items.get(item.key);
-    if (drawn) {
+    if (drawn && !(drawn.view instanceof QuestionView && item.is === "question" && item.state !== "open")) {
       if (drawn.rev !== item.rev) drawn.view.update(item, this.turn);
       drawn.rev = item.rev;
       return drawn.view.el;
     }
+    drawn?.view.el.remove();
     const view = this.#create(item);
     this.#items.set(item.key, { view, rev: item.rev });
     if (view.placed) this.#fresh.push(view);
@@ -268,10 +275,22 @@ export class TurnView {
         return new ResultsView(item, context);
       case "suggestions":
         return new SuggestionsView(item, context);
+      case "question":
+        return item.state === "open" ? new QuestionView(item, context) : new LineView(item, context);
       default:
         return new LineView(item, context);
     }
   }
+}
+
+class QuestionView implements ItemView {
+  readonly el: HTMLElement;
+
+  constructor(item: ItemOf<"question">, { asking, agent }: ViewContext) {
+    this.el = el("div", { class: "entry", key: item.key }, asking.cardOf(item, agent).el);
+  }
+
+  update() {}
 }
 
 function lastWord(turn: Turn, all: Stretch[]): Item | null {
@@ -288,7 +307,7 @@ function close(item: Item, opened: Set<string>) {
   for (const { id } of item.steps) opened.delete(`step ${id}`);
 }
 
-const isElsewhere = (item: Item) => item.is === "question" && item.state !== "dropped";
+const isAnswered = (item: Item) => item.is === "question" && item.state === "answered";
 
 class Fold {
   readonly el: HTMLElement;
@@ -384,7 +403,7 @@ export function guess(turn: Turn, width: number): number {
     "content" in item ? item.content.reduce((sum, { block }) => {
       if (block.type !== "text") return sum + 260;
       return sum + 24 * Math.ceil(block.text.length / across) + 14 * (block.text.split("\n").length - 1);
-    }, 14 + quoted(item)) : item.is === "gallery" ? 144 : item.is === "card" ? 300 : item.is === "screen" ? 72 : item.is === "suggestions" ? 32 + 64 * item.all.length : isElsewhere(item) ? 0 : 40;
+    }, 14 + quoted(item)) : item.is === "gallery" ? 144 : item.is === "card" ? 300 : item.is === "screen" ? 72 : item.is === "suggestions" ? 32 + 64 * item.all.length : isAnswered(item) ? 0 : 40;
   const all = stretches(turn);
   const shown = [...lead(turn), ...all.flatMap(({ items, work }) => items.filter((item) => !work.has(item))), ...all.flatMap(({ plan }) => plan ?? [])];
   const quiet = all.some(saying) ? 54 : 0;

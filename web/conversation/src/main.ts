@@ -1,10 +1,10 @@
 import { Aloud } from "./aloud.ts";
 import { AppFrames } from "./app-frame.ts";
+import { Asking } from "./asking.ts";
 import { Asks, WholeSteps } from "./asks.ts";
 import type { Page, Posted } from "./bridge.ts";
 import { clock, stopClock } from "./clock.ts";
 import { drawWhole } from "./cards.ts";
-import { Dock } from "./dock.ts";
 import { el, icon, setIcon } from "./dom.ts";
 import { GoingBox } from "./going.ts";
 import { HeldLine } from "./held.ts";
@@ -39,6 +39,7 @@ declare global {
 
 const ASK_AGAIN_MS = 3000;
 const MINUTES_CHANGE_MS = 10_000;
+const LINE_GAP_PX = 8;
 
 let token: string | null = null;
 let thread: Id | null = null;
@@ -98,8 +99,8 @@ function openWhole(block: Block, ref: BlockRef) {
 }
 
 const wholePage = new WholePage(send, frames, () => {
-  dock.overPage(wholePage.isOpen);
   box.inert = tray.el.inert = wholePage.isOpen;
+  showWays();
   tellClosable();
 });
 const viewer = new Viewer(send, tellClosable);
@@ -108,11 +109,21 @@ const opened = new Set<string>();
 const wholeSteps = new WholeSteps((seq) => send({ call: "needStep", seq }));
 const wholeTurns = new Asks<true>((seq) => send({ call: "needTurn", seq }));
 const mood: Mood = { trouble: "", isAway: false };
+let answered: Id | null = null;
+const answer = (call: Call) => {
+  if (call.call === "answer") answered = call.question;
+  send(call);
+};
+const asking = new Asking(answer, ({ block, ref }) => openWhole(block, ref), () => bringQuestion(), () => {
+  tellClosable();
+  if (asking.card?.isWarning) bringQuestion(asking.card.warning);
+});
 const context: ViewContext = {
   send,
   frames,
   wholeSteps,
   wholeTurns,
+  asking,
   opened,
   mood,
   get hasPanel() {
@@ -151,35 +162,52 @@ const fade = el("div", { class: "fade" });
 const box = el("div", { class: "scroll" }, el("div", { class: "fade-top" }), column, fade);
 box.tabIndex = -1;
 const root = document.documentElement;
-const answer = (call: Call) => {
-  if (call.call === "answer") {
-    wholePage.close();
-    scroll.toBottom();
-  }
-  send(call);
-};
-let dockHeight = 0;
-const dock = new Dock([tray.el, latest], answer, ({ block, ref }) => openWhole(block, ref), (full, seen) => {
-  for (const node of [fade, latest, tray.el, wholePage.el]) node.style.setProperty("--dock-seen", `${seen}px`);
-  if (full === dockHeight) return;
-  dockHeight = full;
-  scroll.resize(() => root.style.setProperty("--dock", `${full}px`));
-}, tellClosable);
-document.body.append(box, latest, tray.el, wholePage.el, dock.el, menu.el, aloud.el);
+document.body.append(box, latest, tray.el, wholePage.el, asking.line, menu.el, aloud.el);
 
 const scroll = new Scroll(box, column, conversation.el, {
   first: () => conversation.first(),
-  moved: fill,
-  followed: (following) => {
-    dock.follow(following);
-    showLatest();
+  moved: () => {
+    fill();
+    showWays();
   },
+  followed: () => showWays(),
 });
 redrawsWith((change) => scroll.resize(change));
-new ResizeObserver(() => {
-  const height = tray.el.offsetHeight;
-  scroll.resize(() => root.style.setProperty("--tray", `${height}px`));
-}).observe(tray.el);
+let inset = 0;
+function cover(change: () => void) {
+  scroll.resize(() => {
+    change();
+    scroll.covered = inset + tray.el.offsetHeight;
+  });
+  showWays();
+}
+new ResizeObserver(() => cover(() => root.style.setProperty("--tray", `${tray.el.offsetHeight}px`))).observe(tray.el);
+
+function startAtQuestion() {
+  const card = asking.card?.el;
+  if (card && !scroll.wayTo(card)) scroll.startAt(card);
+}
+
+let room = 0;
+let hadRoom = false;
+
+function keepQuestion(card: HTMLElement) {
+  const { room: now } = scroll;
+  const hasRoom = card.offsetHeight <= now;
+  const lostRoom = hadRoom && !hasRoom && now < room;
+  [room, hadRoom] = [now, hasRoom];
+  if (lostRoom) startAtQuestion();
+}
+
+function bringQuestion(part = asking.card?.el) {
+  const { card } = asking;
+  if (!card || !part) return;
+  wholePage.close();
+  conversation.find(card.id);
+  scroll.bring(part);
+  fill();
+  showWays();
+}
 
 for (const face of document.fonts) face.load().then(() => conversation.fit());
 
@@ -189,10 +217,22 @@ function fill() {
 
 let seen = 0;
 
-function showLatest() {
+let drawnWay = "";
+
+function showWays() {
+  const card = asking.card?.el;
+  if (card) keepQuestion(card);
+  const way = card ? (wholePage.isOpen ? "down" : scroll.wayTo(card)) : null;
+  asking.point(way);
+  const height = way ? `${asking.line.offsetHeight + LINE_GAP_PX}px` : "0px";
+  if (`${way} ${height}` !== drawnWay) {
+    drawnWay = `${way} ${height}`;
+    for (const node of [fade, latest, wholePage.el]) node.style.setProperty("--asking", height);
+    scroll.resize(() => column.style.setProperty("--asking", way === "up" ? height : "0px"));
+  }
   if (scroll.following) seen = turns.news;
   const more = turns.news - seen;
-  latest.hidden = scroll.following;
+  latest.hidden = scroll.following || way === "down";
   latest.lastElementChild!.textContent = more > 0 ? `Latest, ${more} new` : "Latest";
 }
 
@@ -206,19 +246,23 @@ function drawNow() {
   cancelAnimationFrame(drawing);
   drawing = 0;
   if (!summary) return;
+  const before = asking.card?.id;
   scroll.resize(() => {
+    asking.update(turns.question?.item ?? null, agentName(names, summary!.profile));
     conversation.update(hasLanded);
     drawSending();
     drawHeld();
   });
+  const now = asking.card?.id;
+  if (before && before !== now && before === answered) scroll.toBottom();
   hasLanded = false;
-  dock.update(turns.question?.item ?? null, agentName(names, summary.profile), !opening);
   drawAside();
   if (document.title !== summary.title) document.title = summary.title;
   askForMissing();
   scroll.settle();
+  if (now && before !== now) startAtQuestion();
   fill();
-  showLatest();
+  showWays();
   keepTime();
   goToWanted();
 }
@@ -262,15 +306,15 @@ function drawAside() {
 function dismiss(): boolean {
   if (menu.isOpen) menu.close();
   else if (viewer.open) viewer.close();
-  else if (wholePage.isOpen && !dock.isWarning) wholePage.close();
-  else if (dock.isWarning) dock.dontSend();
+  else if (wholePage.isOpen) wholePage.close();
+  else if (asking.card?.isWarning) asking.card.dontSend();
   else if (tray.isBusy) tray.cancel();
   else return false;
   return true;
 }
 
 function tellClosable() {
-  const on = menu.isOpen || viewer.open || wholePage.isOpen || dock.isWarning || tray.isBusy;
+  const on = menu.isOpen || viewer.open || wholePage.isOpen || !!asking.card?.isWarning || tray.isBusy;
   if (on === toldClosable) return;
   toldClosable = on;
   send({ call: "closable", on });
@@ -299,13 +343,13 @@ document.addEventListener("visibilitychange", () => {
 });
 
 let asked: { after: number; at: number } | null = null;
-let asking: ReturnType<typeof setTimeout> | undefined;
+let askingAgain: ReturnType<typeof setTimeout> | undefined;
 function askForMissing() {
   const after = log.missingAfter;
   catchingUp.hidden = after === null;
-  clearTimeout(asking);
+  clearTimeout(askingAgain);
   if (after === null) return void (asked = null);
-  asking = setTimeout(askForMissing, ASK_AGAIN_MS);
+  askingAgain = setTimeout(askForMissing, ASK_AGAIN_MS);
   if (asked?.after === after && Date.now() - asked.at < ASK_AGAIN_MS) return;
   asked = { after, at: Date.now() };
   send({ call: "needEvents", after });
@@ -381,12 +425,13 @@ let returning: Place | null = null;
 
 function openAt(place: Place | null | undefined) {
   scroll.toBottom();
+  startAtQuestion();
   fill();
-  const node = place && !dock.isOpen && conversation.find(place.key);
+  const node = place && !asking.card && conversation.find(place.key);
   if (node) scroll.goTo(node, place.offset);
   returning = place && !node && log.first > 1 ? place : null;
   fill();
-  showLatest();
+  showWays();
 }
 
 let wanted: { seq: number; words: string[]; isAway?: boolean } | null = null;
@@ -425,7 +470,7 @@ function goToWanted() {
   pointedOut = { spot, words };
   scroll.goTo(pointAgain()!, box.clientHeight / 4);
   fill();
-  showLatest();
+  showWays();
 }
 
 function tellDrawn(began: number) {
@@ -563,9 +608,10 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     draw();
   },
   inset({ bottom, joined }) {
-    scroll.resize(() => {
+    cover(() => {
+      inset = Math.max(0, bottom);
       root.toggleAttribute("data-joined", joined);
-      root.style.setProperty("--inset", `${Math.max(0, bottom)}px`);
+      root.style.setProperty("--inset", `${inset}px`);
     });
   },
   covered({ covered }) {
@@ -576,14 +622,15 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     if (!isOffline) triesAgain();
   },
   answering({ answer }) {
-    dock.sending(answer);
+    asking.sending(answer);
   },
   reply({ text }) {
     scroll.toBottom();
-    dock.answer(text);
+    asking.answer(text);
   },
   choose({ number }) {
-    dock.choose(number);
+    const option = asking.choose(number);
+    if (option && (wholePage.isOpen || scroll.wayTo(option))) bringQuestion(option);
   },
   settled(told) {
     tray.settled(told);

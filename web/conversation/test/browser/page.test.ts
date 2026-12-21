@@ -169,7 +169,7 @@ test("the end stays in view when the window changes size", async () => {
 test("cards, the queue and a question end where the composer does, beside a scrollbar", async () => {
   const edges = (tab: Tab, selector: string) =>
     tab.run<number[]>(`const { left, right } = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [left, right]`);
-  for (const [scene, onComposer] of [["queue", ".tray"], ["asksInLong", ".dock"]] as const) {
+  for (const [scene, onComposer] of [["queue", ".tray"], ["asksInLong", ".question"]] as const) {
     for (const [width, height, left, right] of [[1000, 300, 138, 862], [837, 300, 56.5, 780.5]] as const) {
       const { tab } = await host.open(scene, { width, height });
       await tab.until(`return document.querySelector(${JSON.stringify(onComposer)})?.offsetHeight`);
@@ -409,9 +409,11 @@ test("a phone opens a page over the thread, with the question it's about below i
   await tab.run("document.querySelector('.asks-about').click()");
   await tab.until("return document.querySelector('.whole-page iframe')");
   await tab.run(atRest);
-  const isOver = await tab.run("const { top, bottom } = document.querySelector('.whole-page .stage').getBoundingClientRect(); const line = document.querySelector('.dock-line'); return [top < 60, !line.hidden, bottom <= line.getBoundingClientRect().top, document.querySelector('.scroll').inert]");
+  const isOver = await tab.run("const { top, bottom } = document.querySelector('.whole-page .stage').getBoundingClientRect(); const line = document.querySelector('.asking-line'); return [top < 60, !line.hidden, bottom <= line.getBoundingClientRect().top, document.querySelector('.scroll').inert]");
   assert.deepEqual(isOver, [true, true, true, true]);
-  await tab.run("document.querySelector('.dock-line').click(); document.querySelector('.option').click()");
+  await tab.run("document.querySelector('.asking-line').click()");
+  assert.equal(await tab.run("const { top, bottom } = document.querySelector('.question').getBoundingClientRect(); return top >= 0 && bottom <= innerHeight"), true);
+  await tab.run("document.querySelector('.option').click()");
   assert.equal((await calls(tab)).filter((call) => call.call === "answer").length, 1);
   assert.deepEqual(await tab.run("return [document.querySelector('.whole-page').hidden, document.querySelector('.scroll').inert, document.querySelectorAll('.whole-page iframe').length]"), [true, false, 0]);
 });

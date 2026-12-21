@@ -1,10 +1,10 @@
-import { nameOf } from "./cards.ts";
-import { el, icon } from "./dom.ts";
-import { standOut } from "./headline.ts";
-import type { ItemOf, Placed } from "./items.ts";
-import { MarkdownView, type Send, drawSaid } from "./markdown-view.ts";
-import type { Answering, Id } from "./proto.ts";
-import { looksSecret } from "./secret.ts";
+import { nameOf } from "../cards.ts";
+import { el, icon } from "../dom.ts";
+import { standOut } from "../headline.ts";
+import type { ItemOf, Placed } from "../items.ts";
+import { MarkdownView, type Send, drawSaid } from "../markdown-view.ts";
+import type { Answering, Id } from "../proto.ts";
+import { looksSecret } from "../secret.ts";
 
 export class QuestionCard {
   readonly el: HTMLElement;
@@ -17,7 +17,7 @@ export class QuestionCard {
   #agent = "";
   #options: { button: HTMLButtonElement; about: HTMLElement }[];
   #sent = el("p", { class: "hint", hidden: true });
-  #warning = el("div", { class: "warning", hidden: true });
+  readonly warning = el("div", { class: "warning", hidden: true });
 
   constructor(asked: ItemOf<"question">, agent: string, send: Send, open: (page: Placed) => void, changed: () => void) {
     this.id = asked.id;
@@ -46,19 +46,19 @@ export class QuestionCard {
       el(
         "div",
         { class: "asking" },
-        el("div", { class: "context" }, el("div", { class: "asks" }, el("span", { class: "needs-you" }), question.el)),
+        el("div", { class: "asks" }, el("span", { class: "needs-you" }), question.el),
         page && el("button", { class: "asks-about", label: `Open ${nameOf(page.block)}`, onclick: () => open(page) }, el("span", {}, nameOf(page.block)), icon("expand")),
         this.#options.length > 0 && el("div", { class: "options" }, ...this.#options.map(({ button }) => button)),
       ),
       this.#sent,
-      this.#warning,
+      this.warning,
     );
     this.el.setAttribute("role", "group");
     this.rename(agent);
   }
 
   get isWarning(): boolean {
-    return !this.#warning.hidden;
+    return !this.warning.hidden;
   }
 
   rename(agent: string) {
@@ -71,23 +71,23 @@ export class QuestionCard {
   answer(text: string, typed?: string) {
     if (!text.trim() || this.#sending) return;
     if (!looksSecret(text)) return this.#go(text, typed);
-    this.#warning.replaceChildren(
+    this.warning.replaceChildren(
       el("p", {}, "That looks like a password or a key. The agent would see it, and it would stay in this thread."),
       el("button", { class: "button", onclick: () => this.#go(text, typed) }, "Send it anyway"),
       el("button", { class: "button main", onclick: () => this.dontSend() }, "Don't send it"),
     );
     this.#warned(true);
-    this.#warning.querySelector<HTMLButtonElement>(".main")!.focus();
+    this.warning.querySelector<HTMLButtonElement>(".main")!.focus({ preventScroll: true });
   }
 
   dontSend() {
     this.#warned(false);
   }
 
-  choose(number: number | null): boolean {
+  choose(number: number | null): HTMLElement | null {
     this.#chosen = number !== null && number <= this.choices.length ? number - 1 : -1;
     if (!this.#sending) this.#label(null);
-    return this.#chosen >= 0;
+    return this.#options[this.#chosen]?.button ?? null;
   }
 
   get #sending() {
@@ -95,7 +95,7 @@ export class QuestionCard {
   }
 
   #warned(on: boolean) {
-    this.#warning.hidden = !on;
+    this.warning.hidden = !on;
     this.#changed();
   }
 

@@ -1301,7 +1301,7 @@ test("a card's name shows without pointing at it", async () => {
   assert.deepEqual(names.filter(Boolean), []);
 });
 
-test("Latest counts messages and questions, and stays above what covers the page", async () => {
+test("Latest counts messages, a question has a line of its own, and both stay above what covers the page", async () => {
   const height = 400;
   const { tab, scene } = await host.open("queue", { height });
   const tell = teller(tab, scene);
@@ -1312,70 +1312,92 @@ test("Latest counts messages and questions, and stays above what covers the page
   for (let i = 0; i < 4; i++) await tell({ kind: "step", id: `z${i}`, action: "read", subject: `z${i}`, status: "done" });
   assert.equal(await latest(), "Latest");
   await tell({ kind: "replied", id: "y1", content: [{ type: "text", text: "One." }] });
-  await tell({ kind: "asked", id: "q", question: "Two?", choices: [], pick: null });
   assert.equal(await latest(), "Latest, 1 new");
-  const [button_, tray] = await tab.run<{ top: number; bottom: number }[]>("return ['.latest', '.tray'].map((s) => document.querySelector(s).getBoundingClientRect().toJSON())");
+  await tell({ kind: "asked", id: "q", question: "Two?", choices: [], pick: null });
+  await tab.run(atRest);
+  assert.equal(await latest(), "", "the question's line takes its place");
+  const [button_, tray] = await tab.run<{ top: number; bottom: number }[]>("return ['.asking-line', '.tray'].map((s) => document.querySelector(s).getBoundingClientRect().toJSON())");
   assert.ok(tray!.bottom <= height - 120 && button_!.bottom <= tray!.top, JSON.stringify([button_, tray]));
-  await tab.run(`document.querySelector('.latest').click(); ${atRest}`);
+  await tab.run(`document.querySelector('.asking-line').click(); ${atRest}`);
   assert.equal(await latest(), "");
-  const [dock, over, end] = await tab.run<{ top: number; bottom: number }[]>("return ['.dock', '.tray', '.turn:last-child > :last-child'].map((s) => document.querySelector(s).getBoundingClientRect().toJSON())");
-  assert.ok(end!.bottom <= over!.top && over!.bottom <= dock!.top && dock!.bottom <= height - 120, JSON.stringify([end, over, dock]));
+  const [card, over] = await tab.run<{ top: number; bottom: number }[]>("return ['.question', '.tray'].map((s) => document.querySelector(s).getBoundingClientRect().toJSON())");
+  assert.ok(card!.bottom <= over!.top && over!.bottom <= height - 120, JSON.stringify([card, over]));
 });
 
 const back = (by: number) => `document.querySelector(".scroll").scrollTop -= ${by}; ${atRest}`;
-const folded = "return document.querySelector('.dock').classList.contains('folded')";
-const room = "const b = document.querySelector('.scroll'); return [b.scrollHeight, b.clientHeight]";
+const lineShows = "return !document.querySelector('.asking-line').hidden";
+const box = (selector: string) => `document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect()`;
+const inSight = (selector: string, covered = 120) => `const { top, bottom } = ${box(selector)}; return top >= 0 && bottom <= innerHeight - ${covered}`;
 
-test("a question sits on the composer, and nothing is under it", async () => {
+test("a question is the last thing in the thread, above the composer", async () => {
   const { tab } = await host.open("asksInLong");
   await tab.run(`meh.hear({ tell: "inset", bottom: 120, joined: true }); ${atRest}`);
-  const [dock, end] = await tab.run<{ top: number; bottom: number }[]>("return ['.dock', '.turn:last-child > :last-child'].map((s) => document.querySelector(s).getBoundingClientRect().toJSON())");
-  assert.equal(dock!.bottom, await tab.run("return innerHeight - 120"));
-  assert.ok(end!.bottom <= dock!.top);
-  assert.equal(await tab.run("return document.querySelectorAll('.log .question').length"), 0);
-  assert.equal(await tab.run(folded), false);
+  assert.equal(await tab.run("return document.querySelector('.turn:last-child > :last-child > .question') !== null"), true);
+  assert.equal(await tab.run(inSight(".question")), true);
+  assert.equal(await tab.run(lineShows), false);
 });
 
-test("a question folds to one line while you read back, without moving what you read", async () => {
-  const { tab } = await host.open("asksInLong");
-  await tab.run(`meh.hear({ tell: "inset", bottom: 120, joined: true }); ${atRest}`);
-  const before = await tab.run(room);
-  await tab.run(back(60));
-  assert.equal(await tab.run(folded), true);
-  assert.deepEqual(await tab.run(room), before);
-  assert.match(await tab.run("return document.querySelector('.dock').innerText.replace(/\\s+/g, ' ').trim()"), /^How should I fix the 11 that fail\? 3 choices$/);
-  assert.ok((await tab.run<number>("return document.querySelector('.dock').offsetHeight")) < 50);
-  const top = await tab.run("return document.querySelector('.scroll').scrollTop");
-  await tab.run(`document.querySelector(".dock-line").click(); ${atRest}`);
-  assert.equal(await tab.run(folded), false);
-  assert.equal(await tab.run("return document.querySelector('.scroll').scrollTop"), top);
-  await tab.run(`document.querySelector(".dock-fold").click(); ${atRest}`);
-  assert.equal(await tab.run(folded), true);
-  await tab.run(`document.querySelector(".latest").click(); ${atRest}`);
-  assert.equal(await tab.run(folded), false);
-  assert.deepEqual(await tab.run(room), before);
+test("a drag that starts on a question scrolls the thread, and a tap on its line comes back", async () => {
+  const { tab } = await host.open("asksInLong", { width: 375, height: 529, platform: "mobile" });
+  await tab.run(`meh.hear({ tell: "inset", bottom: 8, joined: false }); ${atRest}`);
+  const top = () => tab.run<number>(`return ${box(".question")}.top`);
+  const before = await top();
+  await tab.fingers(".question", [{ x: 0, y: -80 }], [{ x: 0, y: 80 }]);
+  await tab.run(atRest);
+  assert.ok((await top()) > before + 100, `${before} to ${await top()}`);
+  await tab.run(back(400));
+  assert.equal(await tab.run(lineShows), true);
+  assert.equal(await tab.run("return document.querySelector('.asking-line').innerText.trim()"), "How should I fix the 11 that fail?");
+  assert.equal(await tab.run("return document.querySelector('.latest').hidden"), true);
+  await tab.run(`document.querySelector(".asking-line").click(); ${atRest}`);
+  assert.equal(await top(), before);
+  assert.equal(await tab.run(lineShows), false);
 });
 
-test("a question sinks into the composer as it folds, and rises as it opens", async () => {
-  const { tab } = await host.open("asksInLong");
+test("what you read stays where it is as a question's line comes and goes", async () => {
+  const { tab } = await host.open("asksInLong", { height: 600 });
   await tab.run(`meh.hear({ tell: "inset", bottom: 120, joined: true }); ${atRest}`);
-  const top = "document.querySelector('.dock-sheet').getBoundingClientRect().top";
-  const passes = (change: string) => tab.run<{ from: number; on: number[]; to: number }>(`
-    const from = ${top};
-    ${change};
-    for (let n = 0; n < 2; n++) await new Promise(requestAnimationFrame);
-    const moves = document.getAnimations().filter(({ transitionProperty }) => transitionProperty === "translate");
-    const on = [0, 60].map((ms) => { for (const move of moves) { move.pause(); move.currentTime = ms; } return ${top}; });
-    for (const move of moves) move.finish();
-    ${atRest}
-    return { from, on, to: ${top} };`);
-  const down = await passes("document.querySelector('.scroll').scrollTop -= 60");
-  assert.equal(await tab.run(folded), true);
-  assert.ok(Math.abs(down.on[0]! - down.from) < 1 && down.from < down.on[1]! && down.on[1]! < down.to, JSON.stringify(down));
-  assert.equal(await tab.run("return document.querySelector('.option').checkVisibility({ visibilityProperty: true })"), false);
-  const up = await passes("document.querySelector('.dock-line').click()");
-  assert.ok(Math.abs(up.on[0]! - down.to) < 1 && up.to < up.on[1]! && up.on[1]! < up.from, JSON.stringify(up));
-  assert.equal(up.to, down.from);
+  const moved = await tab.run<number[]>(`
+    const box = document.querySelector(".scroll"), entry = document.querySelector(".question"), off = [];
+    for (const by of [...Array(12).fill(-40), ...Array(12).fill(40)]) {
+      const before = entry.getBoundingClientRect().top, from = box.scrollTop;
+      box.scrollTop += by;
+      const went = box.scrollTop - from;
+      ${frame}
+      off.push(Math.abs(before - went - entry.getBoundingClientRect().top));
+    }
+    return off;`);
+  assert.ok(Math.max(...moved) < 1, `${moved}`);
+});
+
+test("a question that came before what you see has its line point up, over nothing", async () => {
+  const { tab, scene } = await host.open("asksInLong", { height: 500 });
+  await tab.run(`meh.hear({ tell: "inset", bottom: 120, joined: true }); ${atRest}`);
+  const tell = teller(tab, scene);
+  for (let i = 0; i < 9; i++) await tell({ kind: "note", text: `One more thing, ${i}.` });
+  await tab.run(`document.querySelector(".log").style.marginBottom = "600px"; ${atRest}`);
+  assert.equal(await tab.run("return document.querySelector('.asking-line').matches('.up:not([hidden])')"), true);
+  const [end, line] = await tab.run<number[]>(`return [${box("main")}.bottom - parseFloat(getComputedStyle(document.querySelector("main")).paddingBottom), ${box(".asking-line")}.top]`);
+  assert.ok(end! <= line!, `${end} ${line}`);
+  await tab.run(`document.querySelector(".asking-line").click(); ${atRest}`);
+  assert.equal(await tab.run(lineShows), false);
+});
+
+test("a question taller than what's seen starts at its top, also once a keyboard takes the room", async () => {
+  const much = await host.open("asksMuch", { width: 375, height: 460, platform: "mobile" });
+  await much.tab.run(atRest);
+  assert.equal(await much.tab.run(inSight(".asks > .needs-you", 0)), true);
+
+  const { tab } = await host.open("asksInLong", { width: 375, height: 529, platform: "mobile" });
+  await tab.run(atRest);
+  assert.equal(await tab.run(inSight(".question", 0)), true);
+  await tab.size(375, 240);
+  await tab.run(atRest);
+  assert.equal(await tab.run(inSight(".headline", 0)), true);
+  await tab.size(375, 529);
+  await tab.run(atRest);
+  assert.equal(await tab.run(inSight(".question", 0)), true);
+  assert.equal(await tab.run("return document.querySelector('.latest').hidden"), true);
 });
 
 test("you're still at the end when the work folds and a question comes", async () => {
@@ -1386,7 +1408,7 @@ test("you're still at the end when the work folds and a question comes", async (
     for (let i = 0; i < 9; i++) await tell({ kind: "agent_message", id: `n${i}`, content: [{ type: "text", text: "One more thing to know about it." }] });
     await tell({ kind: "asked", id: "q", question: "Two?", choices: ["A", "B", "C"], pick: null });
     await tab.run(atRest);
-    assert.equal(await tab.run(folded), false);
+    assert.equal(await tab.run(lineShows), false);
     assert.equal(await tab.run("return document.querySelector('.latest').hidden"), true);
     await tell({ kind: "answered", id: "q", answer: "A", device: "phone" });
     for (let i = 0; i < 9; i++) await tell({ kind: "agent_message", id: `o${i}`, content: [{ type: "text", text: "One more thing to know about it." }] });
@@ -1395,23 +1417,24 @@ test("you're still at the end when the work folds and a question comes", async (
 });
 
 test("you're still at the end when the thread gets shorter just before it grows", async () => {
-  const shorten = (by: number) => `
+  const lengthen = `document.querySelector(".log").style.marginBottom = "100px"; ${atRest}`;
+  const shorten = `
     const box = document.querySelector(".scroll"), top = box.scrollTop;
-    document.querySelector(".log").style.marginBottom = "${-by}px";
-    if (box.scrollTop !== top - ${by}) throw new Error("The browser didn't move the thread.");`;
+    document.querySelector(".log").style.marginBottom = "";
+    if (box.scrollTop !== top - 100) throw new Error("The browser didn't move the thread.");`;
   const atEnd = "const b = document.querySelector('.scroll'); return b.scrollHeight - b.scrollTop - b.clientHeight <= 1 && document.querySelector('.latest').hidden";
 
   const asking = await host.open("asksInLong");
-  await asking.tab.run(atRest);
-  await asking.tab.run(`${shorten(100)} meh.hear({ tell: "inset", bottom: 120, joined: true }); ${atRest}`);
-  assert.equal(await asking.tab.run(folded), false);
+  await asking.tab.run(lengthen);
+  await asking.tab.run(`${shorten} meh.hear({ tell: "inset", bottom: 120, joined: true }); ${atRest}`);
+  assert.equal(await asking.tab.run(lineShows), false);
   assert.equal(await asking.tab.run(atEnd), true);
 
   const { tab, scene } = await host.open("queue", { height: 300 });
-  await tab.run(atRest);
+  await tab.run(lengthen);
   const seq = scene.events.length + 1;
   const reply: Event = { seq, at_ms: Date.now(), kind: "replied", id: "long", content: [{ type: "text", text: Array(9).fill("One more thing to know about it.").join("\n\n") }] };
-  await tab.run(`${shorten(100)} meh.hear({ tell: "append", event: ${JSON.stringify(reply)}, summary: ${JSON.stringify({ ...scene.summary, seq })} }); ${atRest}`);
+  await tab.run(`${shorten} meh.hear({ tell: "append", event: ${JSON.stringify(reply)}, summary: ${JSON.stringify({ ...scene.summary, seq })} }); ${atRest}`);
   assert.equal(await tab.run(atEnd), true);
 });
 
@@ -1434,57 +1457,31 @@ test("an answer waits above the composer while the agent finishes what it's sayi
 test("an answer you give while you read back takes you to it", async () => {
   const { tab, scene } = await host.open("asksInLong");
   await tab.run(back(400));
-  await tab.run(`document.querySelector(".dock-line").click(); document.querySelector(".option").click(); ${atRest}`);
+  await tab.run(`document.querySelector(".option").click(); ${atRest}`);
   await teller(tab, scene)({ kind: "answered", id: "q1", answer: "Check them against the dev database", device: "phone" });
   assert.equal(await tab.run("return document.querySelector('.latest').hidden"), true);
   const [answer, end] = await tab.run<number[]>("return ['.you:has(.asked)', '.scroll'].map((s) => document.querySelector(s).getBoundingClientRect().bottom)");
   assert.ok(answer! > 0 && answer! <= end!, `${answer} of ${end}`);
 });
 
-test("a number typed while a question is folded opens it", async () => {
+test("a number typed while a question is out of sight goes to it", async () => {
   const { tab } = await host.open("asksInLong");
-  await tab.run(back(400));
-  await tab.run("meh.hear({ tell: 'choose', number: 9 })");
-  assert.equal(await tab.run(folded), true);
-  await tab.run("meh.hear({ tell: 'choose', number: 2 })");
-  assert.equal(await tab.run(folded), false);
+  await tab.run(back(900));
+  await tab.run(`meh.hear({ tell: 'choose', number: 9 }); ${atRest}`);
+  assert.equal(await tab.run(lineShows), true);
+  await tab.run(`meh.hear({ tell: 'choose', number: 2 }); ${atRest}`);
+  assert.equal(await tab.run(inSight(".option.chosen", 0)), true);
 });
 
 test("the composer's number and words answer too, and a key it warns about is in sight", async () => {
   const { tab } = await host.open("asksInLong");
   const answers = () => tab.run<string[]>("return posted.filter((m) => m.call === 'answer').map((m) => m.text)");
-  await tab.run(back(400));
+  await tab.run(back(900));
   await tab.run(`meh.hear({ tell: "reply", text: "the password is hunter2" }); ${atRest}`);
   assert.deepEqual(await answers(), []);
-  assert.equal(await tab.run(folded), false);
-  assert.equal(await tab.run("return document.querySelector('.warning').checkVisibility()"), true);
+  assert.equal(await tab.run(inSight(".warning", 0)), true);
   await tab.run("document.querySelector('.warning .main').click(); meh.hear({ tell: 'reply', text: '3' })");
   assert.deepEqual(await answers(), ["Leave `billing` on 0.8"]);
-});
-
-test("a question longer than the window scrolls, and leaves some of the thread in sight", async () => {
-  const { tab } = await host.open("asksMuch", { height: 500 });
-  await tab.run(`meh.hear({ tell: "inset", bottom: 120, joined: true }); ${atRest}`);
-  const { top, bottom } = await tab.run<{ top: number; bottom: number }>("return document.querySelector('.dock').getBoundingClientRect().toJSON()");
-  assert.ok(top >= 70 && bottom === 380, JSON.stringify([top, bottom]));
-  await tab.run(`document.querySelector(".option:last-child").scrollIntoView(); ${atRest}`);
-  assert.ok((await tab.run<number>("return document.querySelector('.option:last-child').getBoundingClientRect().bottom")) <= bottom);
-});
-
-test("choices stay in sight under a long explanation, and what's asked stands out", async () => {
-  const { tab } = await host.open("asksInLong", {
-    height: 600,
-    edit: (scene) => {
-      const asked = scene.events.findLast((event) => event.kind === "asked")!;
-      Object.assign(asked, { question: `Which first?\n\n${"It takes a while to explain. ".repeat(80)}` });
-    },
-  });
-  await tab.run(`meh.hear({ tell: "inset", bottom: 120, joined: true }); ${atRest}`);
-  assert.equal(await tab.run("return document.querySelector('.headline').innerText"), "Which first?");
-  const seen = await tab.run<boolean>(`const dock = document.querySelector(".dock").getBoundingClientRect();
-    return [...document.querySelectorAll(".option")].every((option) => { const { top, bottom } = option.getBoundingClientRect(); return top >= dock.top && bottom <= dock.bottom; })`);
-  assert.equal(seen, true);
-  assert.equal(await tab.run("const it = document.querySelector('.context'); return it.scrollHeight > it.clientHeight"), true);
 });
 
 const asksThis = (question: string) => ({
@@ -1492,6 +1489,15 @@ const asksThis = (question: string) => ({
 });
 const asksIn = "return [...document.querySelectorAll('.asks .md > *')].map((block) => [block.className, block.innerText.trim()])";
 const WHY = "The build needs a database now, and CI has none, so every query has to be checked some other way before anything is merged. Nothing in CI has changed yet, and it can wait.";
+
+test("typing more under a tall question you've read to its end doesn't move it", async () => {
+  const { tab } = await host.open("asksMuch", { height: 500 });
+  const inset = (bottom: number) => tab.run(`meh.hear({ tell: "inset", bottom: ${bottom}, joined: false }); ${atRest}`);
+  await inset(100);
+  await tab.run(`document.querySelector(".latest").click(); ${atRest}`);
+  await inset(123);
+  assert.equal(await tab.run(inSight(".option:last-child", 123)), true);
+});
 
 test("what's asked is set apart from the paragraph it's in", async () => {
   const cases: [string, [string, string][]][] = [
@@ -1514,18 +1520,6 @@ test("a link beside what's asked still opens", async () => {
   await tab.run("document.querySelectorAll('.asks .link').forEach((link) => link.click())");
   const opened = (await calls(tab)).flatMap((call) => (call.call === "openLink" ? [call.url] : []));
   assert.deepEqual(opened, ["https://example.com/plan", "https://example.com/log"]);
-});
-
-test("what's asked at the end of a long explanation is in sight, above the choices", async () => {
-  const { tab } = await host.open("asksMuch", { height: 760 });
-  await tab.run(`meh.hear({ tell: "inset", bottom: 96, joined: true }); ${atRest}`);
-  const [asked, context] = await tab.run<{ top: number; bottom: number }[]>("return ['.headline', '.context'].map((s) => document.querySelector(s).getBoundingClientRect().toJSON())");
-  assert.ok(asked!.top > context!.top + 24 && asked!.bottom <= context!.bottom, JSON.stringify([asked, context]));
-});
-
-test("three choices fit in a short window without scrolling", async () => {
-  const { tab } = await host.open("question", { width: 700, height: 436 });
-  assert.equal(await tab.run("const it = document.querySelector('.options'); return it.scrollHeight - it.clientHeight"), 0);
 });
 
 test("a link to this computer says which computer it means", async () => {
@@ -1602,9 +1596,9 @@ test("what's done and what isn't in a list are told apart, also to someone who c
 
 test("what's beside a question and a queued message lines up with it, and never touches it", async () => {
   const asked = await host.open("asksInLong");
-  await asked.tab.run(`document.querySelector(".scroll").scrollTop -= 700; ${frame}`);
-  const line = await asked.tab.run<number[]>(`const all = [...document.querySelectorAll(".dock-line > *")].map((node) => node.getBoundingClientRect()); return all.slice(1).map((at, i) => at.left - all[i].right)`);
-  assert.equal(line.length, 3);
+  await asked.tab.run(`document.querySelector(".scroll").scrollTop -= 900; ${frame}`);
+  const line = await asked.tab.run<number[]>(`const all = [...document.querySelectorAll(".asking-line > *")].map((node) => node.getBoundingClientRect()); return all.slice(1).map((at, i) => at.left - all[i].right)`);
+  assert.equal(line.length, 2);
   assert.ok(line.every((gap) => gap >= 8), `${line}`);
 
   const { tab } = await host.open("queue");

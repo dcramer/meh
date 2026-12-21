@@ -44,7 +44,7 @@ function find(least: number, squeezed: typeof SQUEEZED): string[] {
   };
 
   if (document.documentElement.scrollWidth > innerWidth) found.add(`the page is ${document.documentElement.scrollWidth} wide`);
-  for (const box of document.querySelectorAll(".scroll, .dock, .tray, .tray ul, .context, .options")) {
+  for (const box of document.querySelectorAll(".scroll, .tray, .tray ul")) {
     if (box.scrollWidth > box.clientWidth) found.add(`${name(box)} scrolls sideways`);
   }
 

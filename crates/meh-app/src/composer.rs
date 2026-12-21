@@ -820,7 +820,7 @@ impl Shell {
             _ => None,
         });
         self.can_join = notice.is_none();
-        let joined = self.can_join && (self.has_a_queue(cx) || self.question(cx).is_some());
+        let joined = self.can_join && self.has_a_queue(cx);
         let number = self.number_typed(cx);
         self.page.update(cx, |page, _| page.set_number(number));
         let send_at = match left {
