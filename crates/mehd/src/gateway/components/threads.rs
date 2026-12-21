@@ -29,9 +29,9 @@ pub use deleting::{
 pub use following::follow_thread;
 pub use following::has_news;
 pub use held::{
-    Written, Wrote, begin_edit, edit, forget_writers, has_ahead, has_to_change_first, held, hold,
-    is_as_wanted, is_paused, leave_edit, next_to_go, next_to_pause, remove, seen_by_now,
-    send_paused, was_refused, with_held,
+    Written, Wrote, attached, begin_edit, edit, forget_writers, has_ahead, has_to_change_first,
+    held, hold, is_as_wanted, is_paused, leave_edit, next_to_go, next_to_pause, remove,
+    seen_by_now, send_paused, was_refused, with_held,
 };
 pub use listing::{
     Left, Listing, Said, device_is, forget, is_listed, is_read, join, left, owed_reads,
@@ -40,6 +40,8 @@ pub use listing::{
 };
 pub use owed::{has_no_such_thread, hears_it, tells_each, wakes};
 #[cfg(test)]
+pub use reading::get_blob;
+#[cfg(test)]
 pub use reading::read_trail;
 pub use reading::{PAGE, keeps_trail, list_events};
 pub use requests::routes;
@@ -47,6 +49,7 @@ pub use screens::hand_on;
 pub use starts::{OneAtATime, Starts, are_deleted, didnt_start, goes_to};
 pub use store::{
     DELETIONS_BY_WORKER, HELD_MESSAGES, TRAILS, WHY_NOT_SENT, held_answers, held_messages,
+    keeps_held_files_apart,
 };
 pub use terminals::has_output;
 

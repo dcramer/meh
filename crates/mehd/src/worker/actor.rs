@@ -34,7 +34,7 @@ use folder::{Cleaning, SettingUp, Unpacking, finished};
 use handing::wasnt_taken;
 use meh_link::api::ThreadCommand;
 use meh_proto::{
-    content::Block,
+    content::{Block, reworded, words},
     event::{Archived, CutOff, EventKind, Offer, Sender, StepStatus, TurnEnd},
     gist,
     id::{DeviceId, EditId, MessageId, QuestionId, ThreadId},
@@ -688,18 +688,18 @@ impl Actor {
     }
 
     fn reword(&mut self, id: MessageId, content: Vec<Block>, edit: Option<EditId>) -> Result<()> {
+        let store = &self.shared.store;
+        let said = store.with(|store| store.said(self.thread, id))?;
+        let said = said.ok_or(WorkerError::NoMessage)?;
+        let (before, now) = (words(&said), words(&content));
+        let content = reworded(&said, &now);
         if content.is_empty() {
             return Err(WorkerError::Empty);
-        }
-        if !self.knows(Some(id))? {
-            return Err(WorkerError::NoMessage);
         }
         if edit.is_some_and(|edit| self.next_local().edits.has_ended(edit)) {
             return Ok(());
         }
-        let store = &self.shared.store;
-        let says_it = store.with(|store| store.says(self.thread, id, &content))?;
-        let edited = (!says_it).then_some(EventKind::MessageEdited { id, content });
+        let edited = (now != before).then_some(EventKind::MessageEdited { id, content });
         self.send_again(id, edited, edit)
     }
 

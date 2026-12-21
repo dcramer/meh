@@ -16,13 +16,6 @@ pub fn decode(text: &str) -> Option<Vec<u8>> {
     BASE64_STANDARD_NO_PAD.decode(text).ok()
 }
 
-pub fn reworded(content: &[Block], text: &str) -> Vec<Block> {
-    let is_text = |block: &&Block| matches!(block, Block::Text { .. });
-    let others = content.iter().filter(|block| !is_text(block)).cloned();
-    let text = Some(text.trim()).filter(|text| !text.is_empty());
-    others.chain(text.map(Block::text)).collect()
-}
-
 fn data(block: Block) -> Data {
     match block {
         Block::Image { data, .. } | Block::Audio { data, .. } | Block::Resource { data, .. } => {

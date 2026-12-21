@@ -18,6 +18,7 @@ mod turns;
 use crate::{
     habitat::{LivesIn, Worktree},
     home::Home,
+    lifted::{File, is_big, lift, put_back},
     log_error,
     migrate::{Failure, MigrateError, Step, migrate},
     spare::Spare,
@@ -690,20 +691,10 @@ impl Store {
     }
 
     pub fn whole(&self, thread: ThreadId, content: &mut [Block]) -> Result<()> {
-        for (_, data) in content.iter_mut().filter_map(data) {
-            let Data::Blob { id, text, .. } = data else {
-                continue;
-            };
-            let Some((_, bytes)) = self.blob(*id, thread)? else {
-                continue;
-            };
-            *data = if *text {
-                Data::Text(String::from_utf8_lossy(&bytes).into_owned())
-            } else {
-                Data::Base64(STANDARD.encode(bytes))
-            };
-        }
-        Ok(())
+        put_back(content, |id| {
+            let file = self.blob(id, thread)?;
+            Ok(file.map(|(_, bytes)| bytes))
+        })
     }
 
     pub fn blob(&self, id: BlobId, thread: ThreadId) -> Result<Option<(String, Vec<u8>)>> {
@@ -899,7 +890,7 @@ fn add(
     let under_way = summary.pace.turn.clone();
     summary.apply(&event)?;
     measure(&mut event);
-    let files = lift(&mut event);
+    let files = lift_from(&mut event);
     put(db, output, thread, &event, &files)?;
     search::note(db, thread, &event)?;
     turns::note(db, thread, &event)?;
@@ -908,16 +899,6 @@ fn add(
     }
     inbox::follow(db, thread, &event)?;
     Ok(event)
-}
-
-fn data(block: &mut Block) -> Option<(&str, &mut Data)> {
-    match block {
-        Block::Image { mime, data, .. }
-        | Block::Audio { mime, data }
-        | Block::Resource { mime, data, .. } => Some((mime, data)),
-        Block::App { html, .. } => Some(("text/html", html)),
-        Block::Text { .. } | Block::ResourceLink { .. } | Block::Structured { .. } => None,
-    }
 }
 
 fn content(kind: &mut EventKind) -> &mut [Block] {
@@ -965,7 +946,7 @@ fn keep_whats_big_apart(tx: &Transaction) -> std::result::Result<(), Failure> {
         let (Ok(mut event), Ok(id)) = (serde_json::from_str::<Event>(&body), thread.parse()) else {
             continue;
         };
-        let files = lift(&mut event);
+        let files = lift_from(&mut event);
         keep_here(tx, id, &files)?;
         tx.execute(
             "UPDATE events SET body = ?3 WHERE thread = ?1 AND seq = ?2",
@@ -974,17 +955,6 @@ fn keep_whats_big_apart(tx: &Transaction) -> std::result::Result<(), Failure> {
     }
     tx.execute("DELETE FROM settings WHERE key = 'lifted'", [])?;
     Ok(())
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct File {
-    id: BlobId,
-    mime: String,
-    bytes: Vec<u8>,
-}
-
-fn is_big(data: &Data) -> bool {
-    matches!(data, Data::Text(text) | Data::Base64(text) if text.len() > INLINE_LIMIT)
 }
 
 fn is_for_an_agent(kind: &EventKind) -> bool {
@@ -999,34 +969,12 @@ fn has_files_apart(kind: &EventKind) -> bool {
         return false;
     }
     let mut kind = kind.clone();
-    let mut files = content(&mut kind).iter_mut().filter_map(data);
+    let mut files = content(&mut kind).iter_mut().filter_map(Block::data_mut);
     files.any(|(_, data)| is_big(data))
 }
 
-fn lift(event: &mut Event) -> Vec<File> {
-    let at_ms = event.at_ms;
-    let mut files = vec![];
-    for (mime, data) in content(&mut event.kind).iter_mut().filter_map(data) {
-        if !is_big(data) {
-            continue;
-        }
-        let (bytes, text) = match &*data {
-            Data::Text(text) => (text.clone().into_bytes(), true),
-            Data::Base64(base64) => match STANDARD.decode(base64) {
-                Ok(bytes) => (bytes, false),
-                Err(_) => continue,
-            },
-            Data::Blob { .. } => continue,
-        };
-        let (id, mime) = (BlobId::made_at(at_ms), mime.to_owned());
-        *data = Data::Blob {
-            id,
-            bytes: bytes.len() as u64,
-            text,
-        };
-        files.push(File { id, mime, bytes });
-    }
-    files
+fn lift_from(event: &mut Event) -> Vec<File> {
+    lift(content(&mut event.kind), event.at_ms)
 }
 
 fn keep_here(db: &Connection, thread: ThreadId, files: &[File]) -> Result<()> {

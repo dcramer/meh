@@ -223,3 +223,79 @@ async fn a_paused_message_can_be_removed() {
     bench.is_settled().await;
     assert_eq!(bench.fake.heard(), ["send one"]);
 }
+
+fn picture(data: Data) -> Block {
+    Block::Image {
+        mime: "image/png".into(),
+        data,
+        name: None,
+        size: None,
+    }
+}
+
+#[tokio::test]
+async fn new_words_keep_the_picture_whatever_an_app_calls_it() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let big = Data::Base64("aGlo".repeat(10_000));
+    let said = Said {
+        id: Some(id()),
+        ..Said::new(
+            vec![picture(big), Block::text("two")],
+            Some(DeviceId::made_at(1)),
+        )
+    };
+    bench.worker.hear(thread, said).await.unwrap();
+    let elsewhere = || {
+        picture(Data::Blob {
+            id: BlobId::made_at(1),
+            bytes: 30_000,
+            text: false,
+        })
+    };
+    let its_picture = |bench: &Bench| {
+        let content = |event: Event| match event.kind {
+            EventKind::UserMessage { content, .. } | EventKind::MessageEdited { content, .. } => {
+                Some(content)
+            }
+            _ => None,
+        };
+        let last = bench
+            .log(thread)
+            .into_iter()
+            .filter_map(content)
+            .next_back();
+        last.unwrap()[0].clone()
+    };
+    let before = its_picture(&bench);
+    let edits = async |bench: &Bench, text: Option<&str>| {
+        let content = [elsewhere()].into_iter().chain(text.map(Block::text));
+        let content = content.collect();
+        bench.worker.edit(thread, id(), content, None).await
+    };
+    edits(&bench, Some("three")).await.unwrap();
+    assert_eq!(its_picture(&bench), before);
+    edits(&bench, None).await.unwrap();
+    assert_eq!(its_picture(&bench), before, "without any words");
+    edits(&bench, Some("four")).await.unwrap();
+
+    let before = bench.log(thread).len();
+    edits(&bench, Some(" four ")).await.unwrap();
+    assert_eq!(bench.log(thread).len(), before);
+    bench.finish().await;
+    bench.started().await;
+    edits(&bench, Some("four")).await.unwrap();
+    let refused = edits(&bench, Some("five")).await;
+    assert!(refused.is_err(), "the agent has it");
+}
+
+#[tokio::test]
+async fn one_taken_back_before_it_came_has_nothing_to_reword() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.worker.remove(thread, id()).await.unwrap();
+    let edited = bench.worker.edit(thread, id(), words("two"), None).await;
+    assert!(matches!(edited, Err(WorkerError::NoMessage)));
+}

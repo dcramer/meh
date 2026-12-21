@@ -1,4 +1,4 @@
-use super::store;
+use super::{held, store};
 use crate::gateway::{
     Gateway, GatewayError, Result, Step,
     shared::{access::Caller, api::asks_about},
@@ -15,6 +15,7 @@ use meh_link::{
         },
     },
     find::{titles, with_those_above},
+    pairing::Bytes,
 };
 use meh_proto::{brief::in_brief, id::ThreadId, outline::Turn, thread::Trail};
 use std::ops::Bound::{Excluded, Unbounded};
@@ -144,6 +145,10 @@ pub async fn list_events(gateway: Gateway, caller: Caller, asked: ListEvents) ->
 
 pub async fn get_blob(gateway: Gateway, caller: Caller, asked: GetBlob) -> Result<File> {
     let GetBlob { thread, blob } = asked;
+    if let Some((mime, bytes)) = gateway.with(|core| held::file(&core.view(), thread, blob))? {
+        let bytes = Bytes(bytes);
+        return Ok(File { mime, bytes });
+    }
     let its = asks_about(&gateway, &caller, thread, order::Blob { thread, blob }).await?;
     let (mime, bytes) = (its.mime, its.bytes);
     Ok(File { mime, bytes })

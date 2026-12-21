@@ -19,6 +19,7 @@ pub mod home;
 pub mod install;
 pub mod internet;
 mod json_lines;
+mod lifted;
 pub mod link;
 mod load;
 pub mod log;

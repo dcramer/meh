@@ -39,7 +39,7 @@ use std::{cell::Cell, collections::BTreeMap, fs, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 38] = [
+const STEPS: [Step; 39] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -138,6 +138,7 @@ const STEPS: [Step; 38] = [
     Step::Sql(skills::NOTHING_FROM_CONNECTORS),
     Step::Sql(connectors::FROM_SETTINGS),
     Step::Sql(threads::WHY_NOT_SENT),
+    Step::Code(threads::keeps_held_files_apart),
 ];
 const SECRETS: [(&str, &str); 2] = [("secrets", "true"), ("ending", "true")];
 const KEYS: [(&str, &str); 3] = [SECRETS[0], SECRETS[1], members::RECEIPT_KEYS];
@@ -377,7 +378,7 @@ mod tests {
                 "981e08df", "36ae1914", "e94281ae", "bcfebf7e", "bcfebf7e", "bcfebf7e", "2be21c49",
                 "2be21c49", "2be21c49", "b6a7d7d5", "4be12ec0", "d910017c", "ff3d9c40", "ff3d9c40",
                 "0b649f18", "a12db7f8", "5e2c5fdf", "7c60f701", "7c60f701", "14cfdf0b", "14cfdf0b",
-                "14cfdf0b", "05d7c02e", "05d7c02e",
+                "14cfdf0b", "05d7c02e", "05d7c02e", "a418361b",
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -492,6 +493,44 @@ mod tests {
             assert_eq!(matches!(now, NotSent::Refused(_)), why == whys[6]);
         }
         assert_eq!(others.map(message), others);
+    }
+
+    #[test]
+    fn what_older_held_messages_have_attached_goes_apart() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.pragma_update(None, "foreign_keys", true).unwrap();
+        migrate(&mut db, None, &STEPS[..38]).unwrap();
+        db.execute("INSERT INTO threads VALUES ('one', '{}')", [])
+            .unwrap();
+        let picture = |base64: String| json!({"type": "image", "mime": "image/png", "data": {"base64": base64}});
+        let small = json!({"id": "small", "content": [picture("aGk=".into())]}).to_string();
+        let big = json!({"id": "big", "later": 1, "content": [picture("aGlo".repeat(5000)), {"type": "text", "text": "Look"}]});
+        let (big, broken) = (big.to_string(), "{".repeat(20_000));
+        let add = "INSERT INTO held_messages VALUES (?1, 'one', 1, ?2)";
+        for (id, message) in [("small", &small), ("big", &big), ("broken", &broken)] {
+            db.execute(add, [id, message]).unwrap();
+        }
+        let garbled = "INSERT INTO held_messages
+                       SELECT 'garbled', 'one', 1, CAST(zeroblob(20000) || x'ff' AS TEXT)";
+        db.execute(garbled, []).unwrap();
+        migrate(&mut db, None, &STEPS).unwrap();
+        let message = |id: &str| -> String {
+            let its = "SELECT message FROM held_messages WHERE id = ?1";
+            db.query_row(its, [id], |row| row.get(0)).unwrap()
+        };
+        assert_eq!([message("small"), message("broken")], [small, broken]);
+        let now: Value = serde_json::from_str(&message("big")).unwrap();
+        let blob = &now["content"][0]["data"]["blob"];
+        assert_eq!((&now["later"], &blob["bytes"]), (&json!(1), &json!(15_000)));
+        assert_eq!(now["content"][1]["text"], "Look");
+        let its = "SELECT message, mime, bytes FROM held_files WHERE id = ?1";
+        let id = blob["id"].as_str().unwrap();
+        let file = db.query_row(its, [id], |row| <(String, String, Vec<u8>)>::try_from(row));
+        let bytes = "hih".repeat(5000).into_bytes();
+        assert_eq!(file.unwrap(), ("big".into(), "image/png".into(), bytes));
+        db.execute("DELETE FROM threads", []).unwrap();
+        let left = "SELECT count(*) FROM held_files";
+        assert_eq!(db.query_row(left, [], |row| row.get(0)), Ok(0));
     }
 
     #[test]

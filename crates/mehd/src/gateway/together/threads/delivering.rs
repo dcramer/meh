@@ -2,11 +2,14 @@ use super::{
     reported::asks_again,
     sending::{GIVES_UP_AFTER, hears_once, is_restarting, knows_edits},
 };
-use crate::gateway::{
-    Core, Gateway, GatewayError, Keep, Result, Step, View, While,
-    base::work::{Did, Failed, Next},
-    components::threads::{self, wakes},
-    shared::api::{Reached, where_it_runs},
+use crate::{
+    gateway::{
+        Core, Gateway, GatewayError, Keep, Result, Step, View, While,
+        base::work::{Did, Failed, Next},
+        components::threads::{self, wakes},
+        shared::api::{Reached, where_it_runs},
+    },
+    lifted::put_back,
 };
 use meh_link::{
     answer::FailureKind,
@@ -16,8 +19,14 @@ use meh_link::{
         work::{Key, Kind},
     },
 };
-use meh_proto::id::{DeviceId, EditId, MessageId, ThreadId};
-use std::collections::BTreeSet;
+use meh_proto::{
+    content::Block,
+    id::{BlobId, DeviceId, EditId, MessageId, ThreadId},
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    convert::Infallible,
+};
 
 pub fn follow(view: &mut View) {
     for thread in threads::with_held(view) {
@@ -87,9 +96,10 @@ fn next(core: &mut Core, thread: ThreadId, there: Option<MessageId>) -> Result<O
         return Ok(None);
     };
     let (pauses, hears_once) = (knows_edits(&view, on), hears_once(&view, on));
-    let goes = |its, what| {
+    let goes = |its, attached, what| {
         let goes = Goes {
             its,
+            attached,
             what,
             on,
             pauses,
@@ -98,10 +108,11 @@ fn next(core: &mut Core, thread: ThreadId, there: Option<MessageId>) -> Result<O
         Ok(Some(goes))
     };
     if let Some(its) = there.and_then(|id| threads::held(&view, thread, id)) {
-        return goes(its, Goal::Changes);
+        let attached = threads::attached(&view, &its).unwrap_or_default();
+        return goes(its, attached, Goal::Changes);
     }
     if let Some(its) = threads::next_to_pause(&view, thread).filter(|_| pauses) {
-        return goes(its, Goal::Pauses);
+        return goes(its, BTreeMap::new(), Goal::Pauses);
     }
     let Some(its) = threads::next_to_go(&view, thread) else {
         return Ok(None);
@@ -110,13 +121,20 @@ fn next(core: &mut Core, thread: ThreadId, there: Option<MessageId>) -> Result<O
     let is_older = |archived_at_ms| its.at_ms <= archived_at_ms;
     let was_archived_since =
         summary.archived.is_some() && summary.archived_at_ms.is_none_or(is_older);
-    if its.from.is_some() && was_archived_since {
-        core.save(While::ItMoves, Keep::ForSure, |step| {
-            threads::was_refused(step, &its, NotSent::Archived)
-        })?;
-        return Ok(None);
+    let attached = match threads::attached(&view, &its) {
+        _ if its.from.is_some() && was_archived_since => Err(NotSent::Archived),
+        Some(attached) => Ok(attached),
+        None => Err(NotSent::Refused("What's attached can't be read".into())),
+    };
+    match attached {
+        Ok(attached) => goes(its, attached, Goal::Sends),
+        Err(why) => {
+            core.save(While::ItMoves, Keep::ForSure, |step| {
+                threads::was_refused(step, &its, why)
+            })?;
+            next(core, thread, None)
+        }
     }
-    goes(its, Goal::Sends)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -128,6 +146,7 @@ enum Goal {
 
 struct Goes {
     its: HeldMessage,
+    attached: BTreeMap<BlobId, Vec<u8>>,
     what: Goal,
     on: DeviceId,
     pauses: bool,
@@ -158,6 +177,14 @@ async fn tells(
 }
 
 impl Goes {
+    fn content(&self) -> Vec<Block> {
+        let mut content = self.its.content.clone();
+        let Ok(()) = put_back(&mut content, |id| {
+            Ok::<_, Infallible>(self.attached.get(&id).cloned())
+        });
+        content
+    }
+
     fn at(&self) -> (ThreadId, DeviceId) {
         (self.its.thread, self.on)
     }
@@ -168,7 +195,7 @@ impl Goes {
         let by = its.by.or_else(|| its.from.is_none().then(own));
         let send = ThreadCommand::Send {
             id: Some(its.id),
-            content: its.content.clone(),
+            content: self.content(),
             from: its.from.clone(),
             seen: its.by.and(its.seen),
             saw: its.saw.clone(),
@@ -183,7 +210,7 @@ impl Goes {
         }
         let edit = ThreadCommand::Edit {
             message: its.id,
-            content: its.content.clone(),
+            content: self.content(),
             edit: None,
         };
         match tells(gateway, self.at(), its.by, edit).await? {

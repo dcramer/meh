@@ -266,6 +266,9 @@ fn threads(db: &Connection, its: &Those) {
         "held_messages",
         json!({"id": held.id, "thread": its.thread, "at_ms": 6, "message": held}),
     );
+    let file = "INSERT INTO held_files (id, message, mime, bytes) VALUES (?1, ?2, ?3, x'00')";
+    let of = (its.named("file"), held.id.to_string(), "image/png");
+    db.execute(file, of).unwrap();
     let call = json!({
         "connector": its.connector, "thread": its.thread, "tool": "find", "at_ms": 5,
         "took_ms": 1,

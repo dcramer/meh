@@ -1,14 +1,20 @@
-use crate::gateway::base::{
-    Tx,
-    db::{Stored, id, json, parse, those_read},
-    kept::{KeptKind, kept},
+use crate::{
+    gateway::base::{
+        Tx,
+        db::{Stored, id, json, parse, those_read},
+        kept::{KeptKind, kept},
+    },
+    lifted::{File, lift},
+    migrate::Failure,
 };
 use meh_link::api::{HeldAnswer, HeldMessage, Listed};
 use meh_proto::{
-    id::{DeviceId, MessageId, ThreadId},
+    content::{Block, INLINE_LIMIT},
+    id::{BlobId, DeviceId, MessageId, ThreadId},
     thread::Trail,
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension as _, Transaction, params};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 pub const DELETIONS_BY_WORKER: &str = "CREATE TABLE deletions_by_worker (
@@ -44,6 +50,73 @@ pub const WHY_NOT_SENT: &str = "UPDATE held_messages
          ELSE json_object('refused', message ->> '$.not_sent')
      END))
      WHERE iif(json_valid(message), json_type(message, '$.not_sent'), NULL) = 'text';";
+
+const HELD_FILES: &str = "CREATE TABLE held_files (
+         id TEXT PRIMARY KEY,
+         message TEXT NOT NULL REFERENCES held_messages (id) ON DELETE CASCADE,
+         mime TEXT NOT NULL,
+         bytes BLOB NOT NULL
+     ) STRICT;
+     CREATE INDEX held_files_by_message ON held_files (message);";
+
+pub fn keeps_held_files_apart(tx: &Transaction) -> Result<(), Failure> {
+    tx.execute_batch(HELD_FILES)?;
+    let big = {
+        let its = "SELECT id, at_ms, message FROM held_messages WHERE length(message) > ?1";
+        let mut query = tx.prepare(its)?;
+        let rows = query.query_map([INLINE_LIMIT as i64], |row| {
+            Ok(<(String, i64, String)>::try_from(row).ok())
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (id, at_ms, message) in big.into_iter().flatten() {
+        let Ok(mut message) = serde_json::from_str::<Value>(&message) else {
+            continue;
+        };
+        let content = message.get("content").cloned().unwrap_or_default();
+        let Ok(mut content) = serde_json::from_value::<Vec<Block>>(content) else {
+            continue;
+        };
+        let files = lift(&mut content, at_ms.unsigned_abs());
+        put_files(tx, &id, &files)?;
+        message["content"] = serde_json::to_value(content)?;
+        let put = "UPDATE held_messages SET message = ?2 WHERE id = ?1";
+        tx.execute(put, [id, message.to_string()])?;
+    }
+    Ok(())
+}
+
+fn put_files(tx: &Transaction, message: &str, files: &[File]) -> rusqlite::Result<()> {
+    let put = "INSERT INTO held_files (id, message, mime, bytes) VALUES (?1, ?2, ?3, ?4)";
+    for File { id, mime, bytes } in files {
+        tx.execute(put, params![id.to_string(), message, mime, bytes])?;
+    }
+    Ok(())
+}
+
+pub fn put_held_files(tx: &Tx, message: MessageId, files: &[File]) -> Stored<()> {
+    Ok(put_files(tx, &message.to_string(), files)?)
+}
+
+pub fn held_files_go_to(tx: &Tx, now: MessageId, before: MessageId) -> Stored<()> {
+    let go = "UPDATE held_files SET message = ?1 WHERE message = ?2";
+    tx.execute(go, [now.to_string(), before.to_string()])?;
+    Ok(())
+}
+
+pub fn held_file(
+    db: &Connection,
+    thread: ThreadId,
+    id: BlobId,
+) -> Stored<Option<(String, Vec<u8>)>> {
+    let its = "SELECT mime, bytes FROM held_files
+               JOIN held_messages ON held_messages.id = held_files.message
+               WHERE held_files.id = ?1 AND thread = ?2";
+    let its = db.query_row(its, [id.to_string(), thread.to_string()], |row| {
+        row.try_into()
+    });
+    Ok(its.optional()?)
+}
 
 pub fn put_held(tx: &Tx, message: &HeldMessage) -> Stored<()> {
     let put = "INSERT INTO held_messages (id, thread, at_ms, message) VALUES (?1, ?2, ?3, ?4)

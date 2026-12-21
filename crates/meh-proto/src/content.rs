@@ -128,7 +128,33 @@ pub enum Block {
     },
 }
 
+pub fn words(content: &[Block]) -> String {
+    let text = |block: &Block| match block {
+        Block::Text { text } => Some(text.trim().to_owned()),
+        _ => None,
+    };
+    let all: Vec<_> = content.iter().filter_map(text).collect();
+    all.join("\n\n").trim().to_owned()
+}
+
+pub fn reworded(content: &[Block], text: &str) -> Vec<Block> {
+    let is_text = |block: &&Block| matches!(block, Block::Text { .. });
+    let others = content.iter().filter(|block| !is_text(block)).cloned();
+    let text = Some(text.trim()).filter(|text| !text.is_empty());
+    others.chain(text.map(Block::text)).collect()
+}
+
 impl Block {
+    pub fn data_mut(&mut self) -> Option<(&str, &mut Data)> {
+        match self {
+            Self::Image { mime, data, .. }
+            | Self::Audio { mime, data }
+            | Self::Resource { mime, data, .. } => Some((mime, data)),
+            Self::App { html, .. } => Some(("text/html", html)),
+            Self::Text { .. } | Self::ResourceLink { .. } | Self::Structured { .. } => None,
+        }
+    }
+
     pub fn text(text: impl Into<String>) -> Self {
         Self::Text { text: text.into() }
     }
@@ -181,6 +207,22 @@ impl Block {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn new_words_leave_what_is_attached() {
+        let picture = || Block::Image {
+            mime: "image/png".into(),
+            data: Data::Base64("aGk=".into()),
+            name: None,
+            size: None,
+        };
+        let before = [Block::text("Look"), picture(), Block::text(" here ")];
+        assert_eq!(words(&before), "Look\n\nhere");
+        let now = vec![picture(), Block::text("There")];
+        assert_eq!(reworded(&before, " There "), now);
+        assert_eq!(reworded(&before, " "), [picture()]);
+        assert_eq!(words(&[picture()]), "");
+    }
 
     #[test]
     fn reads_mcp_results_and_skips_what_it_does_not_know() {

@@ -1,5 +1,5 @@
 use super::super::{
-    APART, STEPS, Store, StoreError, insert_body, insert_event, keep_here, lift,
+    APART, STEPS, Store, StoreError, insert_body, insert_event, keep_here, lift_from,
     tests::{with_old_thread, with_thread},
 };
 use super::*;
@@ -195,7 +195,7 @@ fn reads(store: &mut Store, thread: ThreadId) -> Reads {
 fn blobs(event: &Event) -> Vec<BlobId> {
     let mut kind = event.kind.clone();
     let files = super::super::content(&mut kind).iter_mut();
-    let files = files.filter_map(super::super::data);
+    let files = files.filter_map(Block::data_mut);
     let ids = files.filter_map(|(_, data)| match data {
         Data::Blob { id, .. } => Some(*id),
         _ => None,
@@ -804,7 +804,7 @@ fn threads_are_made_small_once_everything_moved() {
                 vec![Block::text("y".repeat(30_000)), picture(&noise(20_000))],
             ),
         };
-        let files = lift(&mut event);
+        let files = lift_from(&mut event);
         keep_here(&store.db, old.thread, &files).unwrap();
         insert_event(&store.db, old.thread, &event).unwrap();
     }

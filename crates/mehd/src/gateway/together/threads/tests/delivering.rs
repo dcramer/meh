@@ -5,7 +5,7 @@ use super::{
 use crate::gateway::{
     Keep, Step, While,
     bench::Adds,
-    components::threads::Written,
+    components::threads::{Written, get_blob},
     together::{
         for_agents,
         threads::{Sent, sends_or_holds},
@@ -16,12 +16,16 @@ use meh_link::{
     api::{
         Ask, HeldMessage, PutAway, ask,
         members::{RemoveDevice, ReplaceDevice, ResumeDevice, SuspendDevice},
-        threads::{ArchiveThread, SendPaused},
+        threads::{ArchiveThread, GetBlob, SendPaused},
     },
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
 };
-use meh_proto::event::{Archived, Sender};
+use meh_proto::{
+    content::Data,
+    event::{Archived, Sender},
+    id::BlobId,
+};
 use std::collections::BTreeSet;
 
 const MOVED_ON: &str = "There's a newer message.";
@@ -442,6 +446,7 @@ async fn a_replaced_devices_messages_go_as_the_new_ones() {
         from: None,
         asked_by: None,
         content: vec![Block::text("First")],
+        files: vec![],
         seen: Some(5),
         saw_those_ahead: true,
     };
@@ -753,6 +758,7 @@ async fn a_message_removed_before_its_first_request_gives_up_stays_removed() {
         from: None,
         asked_by: None,
         content: vec![Block::text("First")],
+        files: vec![],
         seen: Some(5),
         saw_those_ahead: true,
     };
@@ -1019,4 +1025,144 @@ async fn files_are_refused_while_the_device_is_off_and_reopen_nothing() {
     assert!(soon(told).await.unwrap_err().is_off());
     assert!(queue.held().is_empty());
     assert!(queue.home.listed().summary.archived.is_some());
+}
+
+fn picture(base64: impl Into<String>) -> Block {
+    Block::Image {
+        mime: "image/png".into(),
+        data: Data::Base64(base64.into()),
+        name: None,
+        size: None,
+    }
+}
+
+fn big() -> Block {
+    picture("aGlo".repeat(5000))
+}
+
+fn with(what: Block, command: ThreadCommand) -> ThreadCommand {
+    let mut command = command;
+    if let ThreadCommand::Send { content, .. } | ThreadCommand::Edit { content, .. } = &mut command
+    {
+        content.insert(0, what);
+    }
+    command
+}
+
+impl Queue {
+    async fn sends_a_picture(&self, by: DeviceId, at: u64, words: &str) {
+        let asked = SendMessage {
+            thread: self.home.start.id,
+            id: id(at),
+            content: vec![big(), Block::text(words)],
+            seen: None,
+        };
+        let sent = send_message(self.home.gateway.clone(), self.who(by), asked);
+        soon(sent).await.unwrap();
+    }
+
+    fn blob(&self) -> BlobId {
+        let held = &self.held()[0].content[0];
+        let Block::Image {
+            data: Data::Blob { id, bytes, .. },
+            ..
+        } = held
+        else {
+            panic!("{held:?}");
+        };
+        assert_eq!(*bytes, 15_000);
+        *id
+    }
+
+    async fn reads(&self, thread: ThreadId, blob: BlobId) -> Result<Vec<u8>> {
+        let who = self.who(self.laptop());
+        let asked = GetBlob { thread, blob };
+        let file = soon(get_blob(self.home.gateway.clone(), who, asked)).await?;
+        Ok(file.bytes.0)
+    }
+
+    fn files(&self) -> i64 {
+        let db = Connection::open(self.home.bench.database()).unwrap();
+        let count = "SELECT count(*) FROM held_files";
+        db.query_row(count, [], |row| row.get(0)).unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_held_picture_is_apart_and_arrives_whole_with_the_words_it_has_by_then() {
+    let mut queue = Queue::while_its_off();
+    let (laptop, thread) = (queue.laptop(), queue.home.start.id);
+    queue.sends_a_picture(laptop, 10, "Look").await;
+    queue.sends_a_picture(laptop, 10, "Look").await;
+    assert_eq!(queue.files(), 1, "the same one again");
+    let blob = queue.blob();
+    let bytes = "hih".repeat(5000).into_bytes();
+    assert_eq!(queue.reads(thread, blob).await.unwrap(), bytes);
+    let elsewhere = queue.reads(ThreadId::made_at(9), blob).await;
+    elsewhere.unwrap_err();
+
+    queue.edits(laptop, 10, "Look here").await.unwrap();
+    assert_eq!((queue.blob(), queue.files()), (blob, 1));
+    queue.comes_back_at(5);
+    let came = queue.comes().await;
+    let sent = with(big(), send(10, "Look here", Some(5)));
+    assert_eq!(came.command, sent);
+    queue.edits(laptop, 10, "Look there").await.unwrap();
+    queue.answers(came.order).await;
+    let edit = with(big(), rewords(10, "Look there"));
+    queue.takes(laptop, edit).await;
+    assert_eq!((queue.rows(), queue.files()), (0, 0));
+}
+
+#[tokio::test]
+async fn a_picture_goes_with_its_message_also_under_a_new_id() {
+    let queue = Queue::while_its_off();
+    queue.sends_a_picture(queue.laptop(), 10, "Look").await;
+    queue.removes(10).await.unwrap();
+    assert_eq!(queue.files(), 0);
+
+    let mut queue = Queue::while_its_off();
+    let laptop = queue.laptop();
+    queue.sends_a_picture(laptop, 10, "Look").await;
+    queue.edits(laptop, 10, "Look here").await.unwrap();
+    queue.comes_back_at(5);
+    let came = queue.comes().await;
+    queue.answers(came.order).await;
+    let came = queue.comes().await;
+    queue.refuses(came.order, FailureKind::Taken).await;
+    let before = queue.held()[0].id;
+
+    queue.home.is_off();
+    queue.sends_again(laptop, 10).await.unwrap();
+    let now = queue.held()[0].id;
+    assert!(now != before);
+    assert_eq!(queue.files(), 1);
+    queue.comes_back_at(6);
+    let ThreadCommand::Send { id, content, .. } = queue.comes().await.command else {
+        panic!("it's sent anew");
+    };
+    assert_eq!((id, &content[0]), (Some(now), &big()));
+}
+
+#[tokio::test]
+async fn a_message_whose_picture_cant_be_read_isnt_sent_without_it() {
+    let missing = "DELETE FROM held_files";
+    let damaged = "UPDATE held_files SET mime = CAST(x'ff' AS TEXT)";
+    for harm in [missing, damaged] {
+        let mut queue = Queue::while_its_off();
+        queue.has_a_parent_elsewhere();
+        queue.sends_a_picture(queue.laptop(), 10, "Look").await;
+        queue.tells(11, "Second").await;
+        let db = Connection::open(queue.home.bench.database()).unwrap();
+        db.execute(harm, []).unwrap();
+        queue.comes_back_at(5);
+        let came = queue.comes().await;
+        assert_eq!(
+            came.command,
+            tell(11, "Second"),
+            "it doesn't hold up others"
+        );
+        let why = Some("What's attached can't be read.".to_owned());
+        assert_eq!(queue.why_not(), [why, None]);
+    }
 }

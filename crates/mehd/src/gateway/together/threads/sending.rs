@@ -13,6 +13,8 @@ use crate::{
         },
         together::devices::COMES_BACK_WITHIN,
     },
+    lifted::lift,
+    now_ms,
     worker::WorkerError,
 };
 use meh_link::{
@@ -338,6 +340,8 @@ pub async fn sends_or_holds(
             return Err(error);
         }
     }
+    let mut sent = sent;
+    let files = lift(&mut sent.content, now_ms());
     gateway.with(|core| {
         let view = core.view();
         if let Some(answer) = is_known(&view, thread, sent.id) {
@@ -351,6 +355,7 @@ pub async fn sends_or_holds(
             from: sent.from,
             asked_by: sent.asked_by,
             content: sent.content,
+            files,
             seen: by.map(|_| sent.seen.unwrap_or(goes.seen_by_now)),
             saw_those_ahead: by.is_some() && sent.seen.is_none(),
         };

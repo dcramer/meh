@@ -1,4 +1,4 @@
-use crate::{blocks::reworded, to_thread::ToThread};
+use crate::to_thread::ToThread;
 use meh_link::api::{
     HeldMessage, SuggestionAct,
     threads::{
@@ -7,7 +7,7 @@ use meh_link::api::{
     },
 };
 use meh_proto::{
-    content::Block,
+    content::{Block, reworded},
     event::{Event, EventKind},
     id::{EditId, MessageId, QuestionId, SuggestionId, ThreadId, WaitId},
 };

@@ -6,6 +6,8 @@ use super::{
 };
 use crate::{
     gateway::{Result, Step, View, shared::access::is_in},
+    lifted::{File, blobs},
+    log_error,
     worker::WorkerError,
 };
 use meh_link::{
@@ -13,17 +15,18 @@ use meh_link::{
     api::{HeldAnswer, HeldMessage, Index, News, NotSent, ThreadCommand},
 };
 use meh_proto::{
-    content::Block,
+    content::{Block, reworded, words},
     event::Sender,
-    id::{DeviceId, EditId, MessageId, ThreadId},
+    id::{BlobId, DeviceId, EditId, MessageId, ThreadId},
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub struct Written {
     pub by: Option<DeviceId>,
     pub from: Option<Sender>,
     pub asked_by: Option<DeviceId>,
     pub content: Vec<Block>,
+    pub files: Vec<File>,
     pub seen: Option<u64>,
     pub saw_those_ahead: bool,
 }
@@ -112,11 +115,16 @@ fn changes(
         return Ok(());
     }
     let is_gone = |was: &&HeldMessage| now.iter().all(|its| its.id != was.id);
-    for gone in before.iter().filter(is_gone) {
-        store::forget_held(step.tx(), gone.id)?;
-    }
+    let is_new = |its: &&HeldMessage| before.iter().all(|was| was.id != its.id);
     for its in now.iter().filter(|its| !before.contains(its)) {
         store::put_held(step.tx(), its)?;
+    }
+    let renamed = before.iter().filter(is_gone).zip(now.iter().filter(is_new));
+    for (was, its) in renamed {
+        store::held_files_go_to(step.tx(), its.id, was.id)?;
+    }
+    for gone in before.iter().filter(is_gone) {
+        store::forget_held(step.tx(), gone.id)?;
     }
     let messages = now;
     step.show(News::HeldMessages { thread, messages });
@@ -203,13 +211,32 @@ fn joins(
 }
 
 pub fn hold(step: &mut Step, thread: ThreadId, id: MessageId, written: Written) -> Result<()> {
-    let now_ms = step.now_ms();
+    let (now_ms, mut written) = (step.now_ms(), written);
+    let files = std::mem::take(&mut written.files);
+    if of(step.index(), thread).iter().any(|its| its.id == id) {
+        return Ok(());
+    }
     changes(step, thread, |all| {
-        if all.iter().all(|its| its.id != id) {
-            joins(all, now_ms, (thread, id), written);
-        }
+        joins(all, now_ms, (thread, id), written);
         Ok(())
-    })
+    })?;
+    Ok(store::put_held_files(step.tx(), id, &files)?)
+}
+
+pub fn attached(view: &View, its: &HeldMessage) -> Option<BTreeMap<BlobId, Vec<u8>>> {
+    let bytes = |id| {
+        let file = file(view, its.thread, id);
+        log_error(
+            "couldn't read what's attached to a held message",
+            file.as_ref().map(drop),
+        );
+        Some((id, file.ok()??.1))
+    };
+    blobs(&its.content).into_iter().map(bytes).collect()
+}
+
+pub fn file(view: &View, thread: ThreadId, id: BlobId) -> Result<Option<(String, Vec<u8>)>> {
+    view.read(|db| store::held_file(db, thread, id))
 }
 
 pub(super) fn keeps_words(
@@ -223,6 +250,7 @@ pub(super) fn keeps_words(
         from: None,
         asked_by: None,
         content: vec![Block::text(answer.answer.trim())],
+        files: vec![],
         seen: Some(seen_by_now(step.index(), thread)),
         saw_those_ahead: false,
     };
@@ -242,10 +270,14 @@ pub fn edit(
     content: Vec<Block>,
     by: DeviceId,
 ) -> Result<()> {
+    is_from_a_person(step, thread, id)?;
+    let mut all = of(step.index(), thread).iter();
+    let before = all.find(|its| its.id == id);
+    let before = before.map_or(&[][..], |its| &its.content);
+    let content = reworded(before, &words(&content));
     if content.is_empty() {
         return Err(Failure::from(WorkerError::Empty).into());
     }
-    is_from_a_person(step, thread, id)?;
     is_sent_anew(step, thread, id, by, Some(content))
 }
 

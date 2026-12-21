@@ -593,18 +593,8 @@ impl Store {
         Ok(false)
     }
 
-    pub fn says(&self, thread: ThreadId, id: MessageId, content: &[Block]) -> Result<bool> {
-        let Some(mut said) = queue::said(&self.db, thread, id)? else {
-            return Ok(false);
-        };
-        self.whole(thread, &mut said)?;
-        let mut content = content.to_vec();
-        for block in said.iter_mut().chain(&mut content) {
-            if let Block::Image { size, .. } = block {
-                *size = None;
-            }
-        }
-        Ok(said == content)
+    pub fn said(&self, thread: ThreadId, id: MessageId) -> Result<Option<Vec<Block>>> {
+        queue::said(&self.db, thread, id)
     }
 
     pub fn was_told_anything(&self, thread: ThreadId) -> Result<bool> {
