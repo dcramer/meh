@@ -1,14 +1,24 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { newest, wanted } from './node.mjs';
 
 const NOW = Date.parse('2026-12-21');
+
+test('everything that names a Node line names the one meh brings', () => {
+  const read = (file) => readFileSync(resolve(import.meta.dirname, '..', file), 'utf8');
+  const [line] = read('.node-version').split('.');
+  const [conversation, site] = ['conversation', 'site'].map((page) => JSON.parse(read(`web/${page}/package.json`)));
+  assert.equal(conversation.engines.node, `${line}.x`);
+  assert.equal(site.engines.node, `${line}.x`);
+  assert.ok(conversation.devDependencies['@types/node'].startsWith(`^${line}.`));
+  assert.match(read('README.md'), new RegExp(`\\[Node ${line}\\]`));
+});
 
 test('Node stays on its line, and a new one waits three days unless it fixes security', () => {
   const releases = [
