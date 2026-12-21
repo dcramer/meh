@@ -395,7 +395,7 @@ fn nothing_leads_the_real_one_past_the_door_with_its_key() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn one_that_somebody_installed_there_is_the_one_that_runs() {
-    let runs = Runs::begins("/bin/true".into()).await;
+    let runs = Runs::begins("/usr/bin/true".into()).await;
     let own = runs.folder.join("bin/gh");
     std::fs::write(&own, "#!/bin/sh\necho mine $GH_TOKEN $1\n").unwrap();
     std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -404,7 +404,7 @@ async fn one_that_somebody_installed_there_is_the_one_that_runs() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn somebodys_own_git_settings_never_take_its_key_past_the_door() {
-    let runs = Runs::begins("/bin/true".into()).await;
+    let runs = Runs::begins("/usr/bin/true".into()).await;
     let run = runs.asks_to_run().await.unwrap();
     let (port, key) = (run.port, run.key.clone());
     let held = meh_telemetry::blocking(move || hold(port, &key));
@@ -474,7 +474,7 @@ async fn somebodys_own_git_settings_never_take_its_key_past_the_door() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_is_cut_off_once_it_may_not_any_more() {
-    let mut runs = Runs::begins("/bin/true".into()).await;
+    let mut runs = Runs::begins("/usr/bin/true".into()).await;
     let app = runs.remote.app.clone();
     let device = runs.remote.worker;
     let extension = || GITHUB.to_owned();
@@ -570,7 +570,7 @@ async fn a_run_is_cut_off_once_it_may_not_any_more() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_in_a_group_has_no_gh_at_all() {
-    let runs = Runs::begins("/bin/true".into()).await;
+    let runs = Runs::begins("/usr/bin/true".into()).await;
     let desk = &runs.remote.desk;
     let has_it = async || {
         desk.with_commands("/usr/bin".to_owned());

@@ -212,7 +212,7 @@ fn the_real_one_gets_no_further_once_you_sign_out() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stream_goes_through_as_it_comes_and_ends_when_its_turned_off() {
-    let runs = Runs::begins("/bin/true".into()).await;
+    let runs = Runs::begins("/usr/bin/true".into()).await;
     let run = runs.asks_to_run().await.unwrap();
     let (port, key) = (run.port, run.key.clone());
     let held = meh_telemetry::blocking(move || hold(port, &key))
