@@ -1,5 +1,8 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
-use meh_link::release::{FetchError, Version, download, fetch};
+use meh_link::{
+    api::agents::AgentFile,
+    release::{FetchError, Version, fetch},
+};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -12,8 +15,6 @@ pub enum GoogleError {
     Fetch(#[from] FetchError),
     #[error("Google didn't say which Antigravity is the newest")]
     Unreadable,
-    #[error("Google has a newer Antigravity than a moment ago, so this one wasn't installed")]
-    Moved,
 }
 
 #[derive(Debug, Deserialize)]
@@ -54,14 +55,16 @@ impl Downloads {
         Ok(self.manifest(system).await?.0)
     }
 
-    pub async fn get(&self, version: Version, system: &str, to: &Path) -> Result<(), GoogleError> {
-        let (newest, manifest) = self.manifest(system).await?;
-        if newest != version {
-            return Err(GoogleError::Moved);
-        }
+    pub async fn file(&self, system: &str) -> Result<(Version, AgentFile), GoogleError> {
+        let (version, manifest) = self.manifest(system).await?;
         let sum = bytes(&manifest.sha512).ok_or(GoogleError::Unreadable)?;
-        let sum = format!("sha512-{}", STANDARD.encode(sum));
-        Ok(download(&manifest.url, &sum, to).await?)
+        let file = AgentFile {
+            version: version.to_string(),
+            url: manifest.url,
+            sum: format!("sha512-{}", STANDARD.encode(sum)),
+            signature: None,
+        };
+        Ok((version, file))
     }
 }
 

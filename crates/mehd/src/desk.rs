@@ -119,7 +119,7 @@ use tokio::{
 use tracing::{Instrument, Span, field::Empty};
 use trying::Trials;
 
-const NO_GATEWAY: &str = "this device has no gateway";
+pub const NO_GATEWAY: &str = "this device has no gateway";
 const KNOWN_PROFILES: &str = "profiles";
 const TRY_AGAIN: Duration = Duration::from_secs(60);
 const THREADS_AT_ONCE: usize = 8;

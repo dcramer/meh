@@ -1,17 +1,19 @@
 use super::State;
 use crate::{
     gateway::{
-        Gateway, GatewayError, View,
+        Gateway, Result, View,
         base::work::{Did, Every, Job, Next},
         shared::{access::Caller, api::asks},
     },
-    install::Sources,
+    install::{Sources, knows_system, oldest, on_offer},
     now_ms,
 };
 use meh_link::{
     answer::Failure,
     api::{
-        NewestAgent, News, for_worker, order,
+        NewestAgent, News,
+        agents::{AgentFile, AskForAgent},
+        for_worker, order,
         work::{Key, Kind},
     },
     release::Version,
@@ -29,6 +31,7 @@ const EVERY: Every = Every {
 const LONGEST_LOOK: Duration = Duration::from_secs(2 * 60);
 const JUST_NOW: Duration = Duration::from_secs(5);
 const PATIENCE: Duration = Duration::from_secs(30);
+const NOT_KNOWN: &str = "couldn't find out which one is the newest";
 
 #[derive(Clone, Copy)]
 struct Looked {
@@ -59,10 +62,9 @@ impl From<Sources> for NewestAgents {
 impl NewestAgents {
     fn of(&self, of: Harness) -> NewestAgent {
         let known = self.known.get(&of);
-        let version = known.map(|known| {
-            let most = self.most.get(&of).copied().unwrap_or(known.is);
-            known.is.min(most).to_string()
-        });
+        let most = self.most.get(&of).copied();
+        let version = known.and_then(|its| on_offer(of, its.is, most, oldest(of)).ok());
+        let version = version.map(|version| version.to_string());
         NewestAgent {
             version: version.unwrap_or_default(),
             as_of_ms: known.map(|known| known.at_ms).unwrap_or_default(),
@@ -168,9 +170,7 @@ pub fn hold_back(view: &mut View, most: BTreeMap<Harness, Version>) {
 
 pub fn tell(view: &mut View, worker: DeviceId) {
     let newest = versions(&view.index().newest_agents);
-    if !newest.is_empty() {
-        view.send(worker, order::NewestAgents { newest });
-    }
+    view.send(worker, order::NewestAgents { newest });
 }
 
 pub async fn check(gateway: &Gateway, of: Harness) -> NewestAgent {
@@ -194,6 +194,27 @@ pub async fn check(gateway: &Gateway, of: Harness) -> NewestAgent {
     gateway.with(|core| core.view().mine::<State>().agents.of(of))
 }
 
+async fn find(gateway: &Gateway, asked: AskForAgent) -> std::result::Result<AgentFile, String> {
+    let of = asked.harness;
+    knows_system(&asked.system).map_err(|error| error.to_string())?;
+    let its = check(gateway, of).await;
+    let (sources, known, most) = gateway.with(|core| {
+        let view = core.view();
+        let agents = &view.mine::<State>().agents;
+        let known = agents.known.get(&of).map(|known| known.is);
+        (agents.sources.clone(), known, agents.most.get(&of).copied())
+    });
+    let newest = known.ok_or_else(|| its.trouble.unwrap_or_else(|| NOT_KNOWN.to_owned()))?;
+    let file = sources.file(&asked, newest, most).await;
+    file.map_err(|error| error.to_string())
+}
+
+pub async fn file(gateway: &Gateway, asked: AskForAgent) -> Result<AgentFile> {
+    let found = tokio::time::timeout(LONGEST_LOOK, find(gateway, asked)).await;
+    let found = found.unwrap_or_else(|_| Err(NOT_KNOWN.to_owned()));
+    Ok(found.map_err(Failure::from)?)
+}
+
 fn behind_with(view: &View, of: Harness) -> Vec<DeviceId> {
     let index = view.index();
     let workers = index.workers.keys().copied();
@@ -212,7 +233,7 @@ pub async fn update(gateway: &Gateway, caller: &Caller, of: Harness) -> BTreeMap
     let mut problems = BTreeMap::new();
     for worker in behind {
         let update = for_worker::UpdateAgent { harness: of };
-        let asked: Result<_, GatewayError> = asks(gateway, caller, worker, update, PATIENCE).await;
+        let asked = asks(gateway, caller, worker, update, PATIENCE).await;
         if let Err(problem) = asked {
             problems.insert(worker, problem.to_string());
         }
@@ -369,6 +390,61 @@ mod tests {
         hold_agents_back(&bench.gateway, BTreeMap::new());
         let shown = &bench.gateway.index().newest_agents[CODEX.name()];
         assert_eq!(shown.version, "0.201.0");
+    }
+
+    fn wants(harness: Harness, system: &str, oldest: &str) -> AskForAgent {
+        AskForAgent {
+            harness,
+            system: system.into(),
+            oldest: oldest.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_device_gets_the_file_of_the_version_on_offer_before_anyone_has_a_profile() {
+        let bench = Bench::new().await;
+        assert!(bench.used().is_empty());
+        tokio::spawn(bench.gateway.clone().works());
+        let asks = async |oldest: &str| {
+            let file = file(&bench.gateway, wants(CODEX, "darwin-arm64", oldest)).await;
+            file.map(|file| file.version)
+                .map_err(|error| error.to_string())
+        };
+        assert_eq!(asks("0.150.0").await.unwrap(), "0.200.0");
+        hold_agents_back(&bench.gateway, [(CODEX, Version::new(0, 199, 0))].into());
+        assert_eq!(asks("0.150.0").await.unwrap(), "0.199.0");
+        let needs_newer = asks("0.200.0").await.unwrap();
+        assert_eq!(needs_newer, "0.200.0", "the hold is for an older meh");
+        let too_old = asks("0.201.0").await.unwrap_err();
+        assert_eq!(too_old, "the newest one there is, 0.200.0, is too old");
+        let odd = file(&bench.gateway, wants(CODEX, "../x", "0.150.0")).await;
+        assert_eq!(odd.unwrap_err().to_string(), "meh has no agents for ../x");
+    }
+
+    #[tokio::test]
+    async fn antigravity_isnt_offered_while_its_held_back() {
+        let of = Harness::Antigravity;
+        let bench = Bench::new().await;
+        let _ = look(bench.gateway.clone(), of).await;
+        let shown = || {
+            bench.gateway.index().newest_agents[of.name()]
+                .version
+                .clone()
+        };
+        assert_eq!(shown(), "1.5.99");
+        let mut worker = bench.worker(2, "0.200.0");
+        assert_eq!(told(&mut worker), ["1.5.99"]);
+        let most = oldest(of);
+        hold_agents_back(&bench.gateway, [(of, most)].into());
+        assert_eq!(shown(), "", "Google only has its newest");
+        let mut orders = std::iter::from_fn(|| worker.try_recv().ok());
+        let takes_it_back =
+            |order: Order| matches!(order.what, What::NewestAgents(its) if its.newest.is_empty());
+        assert!(orders.any(takes_it_back));
+        tokio::spawn(bench.gateway.clone().works());
+        let asked = wants(of, "linux-x64", &most.to_string());
+        let held = file(&bench.gateway, asked).await.unwrap_err();
+        assert_eq!(held.to_string(), "the newest one doesn't work with meh yet");
     }
 
     #[tokio::test]

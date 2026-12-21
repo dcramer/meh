@@ -39,7 +39,7 @@ use underway::Following;
 
 use ages::is_current;
 pub use ages::{is_outdated, who_is_outdated};
-pub use newest_agents::follow;
+pub use newest_agents::{file as agent_file, follow};
 pub use requests::routes;
 pub use sending::{hand_out, handed_out};
 

@@ -1,5 +1,7 @@
+mod file;
 mod state;
 
+pub use file::{AgentFile, AskForAgent, PATH};
 pub use state::{AgentState, AgentUpdate, Presence};
 
 use super::{

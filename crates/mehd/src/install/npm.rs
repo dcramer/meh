@@ -1,5 +1,8 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
-use meh_link::release::{FetchError, Version, download, fetch, is_signed};
+use meh_link::{
+    api::agents::AgentFile,
+    release::{FetchError, Version, fetch, is_signed},
+};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -36,6 +39,22 @@ struct Dist {
 struct Signature {
     keyid: String,
     sig: String,
+}
+
+struct Sum<'a> {
+    integrity: &'a str,
+    signature: Option<&'a str>,
+}
+
+impl Dist {
+    fn sum(&self) -> Sum<'_> {
+        let mut signatures = self.signatures.iter();
+        let its = signatures.find(|its| its.keyid == KEY_NAME);
+        Sum {
+            integrity: &self.integrity,
+            signature: its.map(|its| its.sig.as_str()),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -75,16 +94,33 @@ impl Registry {
             .ok()
             .filter(|listing| listing.name == name)
             .ok_or_else(|| NpmError::Unreadable(name.to_owned()))?;
-        let Listing { version, dist, .. } = &listing;
-        let signed = format!("{name}@{version}:{}", dist.integrity);
-        let is_npms = dist.signatures.iter().any(|signature| {
-            let bytes = STANDARD.decode(&signature.sig).unwrap_or_default();
-            signature.keyid == KEY_NAME && is_signed(signed.as_bytes(), &bytes, &self.key)
-        });
-        let is_hashed = dist.integrity.starts_with("sha512-");
+        self.vouches(name, &listing.version, &listing.dist.sum())?;
+        Ok(listing)
+    }
+
+    fn vouches(&self, name: &str, version: &str, sum: &Sum) -> Result<(), NpmError> {
+        let signed = format!("{name}@{version}:{}", sum.integrity);
+        let bytes = sum.signature.and_then(|its| STANDARD.decode(its).ok());
+        let is_npms = is_signed(signed.as_bytes(), &bytes.unwrap_or_default(), &self.key);
+        let is_hashed = sum.integrity.starts_with("sha512-");
         (is_npms && is_hashed)
-            .then_some(listing)
+            .then_some(())
             .ok_or_else(|| NpmError::Signature(name.to_owned()))
+    }
+
+    pub fn made(
+        &self,
+        of: &Package,
+        version: Version,
+        system: &str,
+        file: &AgentFile,
+    ) -> Result<(), NpmError> {
+        let (name, version) = (of.for_system)(of.name, version, system);
+        let sum = Sum {
+            integrity: &file.sum,
+            signature: file.signature.as_deref(),
+        };
+        self.vouches(&name, &version, &sum)
     }
 
     pub async fn newest(&self, of: &Package) -> Result<Version, NpmError> {
@@ -93,19 +129,24 @@ impl Registry {
         version.map_err(|()| NpmError::Unreadable(listing.name))
     }
 
-    pub async fn get(
+    pub async fn file(
         &self,
         of: &Package,
         version: Version,
         system: &str,
-        to: &Path,
-    ) -> Result<(), NpmError> {
-        let (name, version) = (of.for_system)(of.name, version, system);
-        let listing = self.listing(&name, &version).await?;
-        if listing.version != version {
+    ) -> Result<AgentFile, NpmError> {
+        let (name, its) = (of.for_system)(of.name, version, system);
+        let listing = self.listing(&name, &its).await?;
+        if listing.version != its {
             return Err(NpmError::Unreadable(name));
         }
-        Ok(download(&listing.dist.tarball, &listing.dist.integrity, to).await?)
+        let signature = listing.dist.sum().signature.map(str::to_owned);
+        Ok(AgentFile {
+            version: version.to_string(),
+            url: listing.dist.tarball,
+            sum: listing.dist.integrity,
+            signature,
+        })
     }
 }
 

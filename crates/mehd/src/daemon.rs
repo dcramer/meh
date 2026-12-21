@@ -146,6 +146,7 @@ impl Daemon {
         desk.attach_servers(live_servers);
         tools.connect(desk.clone());
         landlord.connect(desk.clone());
+        installer.asks(desk.asks_for_agents());
         runners.begin_all(store_acked, desk.chatgpt_tokens()).await;
 
         let hosts = matches!(config.role, Role::Gateway { .. });

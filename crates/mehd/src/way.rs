@@ -1,5 +1,7 @@
 use crate::{
-    gateway::{Gateway, ask_connector, enclosed, github, go_through_door, hand_on_stream},
+    gateway::{
+        Gateway, agent_file, ask_connector, enclosed, github, go_through_door, hand_on_stream,
+    },
     mcp::{Answer, answer_of_the_gateway, gateway_lost},
     passage::{Errand, back, there},
 };
@@ -12,6 +14,7 @@ use meh_link::{
     answer::{Failure, FailureKind},
     api::{
         ErrorCode, Problem,
+        agents::{AgentFile, AskForAgent},
         door::{AskThroughDoor, FROM_THE_SERVICE},
         files::{About, GetEnclosed},
         mcp::AskConnector,
@@ -22,6 +25,7 @@ use meh_link::{
 use serde_json::{Value, json};
 
 const ONLY: u64 = 1;
+const GATEWAY_IS_OLDER: &str = "your gateway has to update first";
 
 pub fn said(status: StatusCode, words: impl Into<String>) -> Response {
     (status, format!("{}\n", words.into())).into_response()
@@ -70,6 +74,22 @@ impl Way {
         }
     }
 
+    pub async fn agent(&self, asked: AskForAgent) -> Result<AgentFile, String> {
+        match self {
+            Self::Here(gateway) => {
+                let file = agent_file(gateway, asked).await;
+                file.map_err(|error| error.to_string())
+            }
+            Self::There(client) => match client.get(&asked.path()).await {
+                Err(ClientError::Refused {
+                    code: ErrorCode::UnknownRequest,
+                    ..
+                }) => Err(GATEWAY_IS_OLDER.to_owned()),
+                answer => answer.map_err(|error| error.to_string()),
+            },
+        }
+    }
+
     pub async fn database(&self) -> Result<Body, String> {
         match self {
             Self::Here(_) => Err("this device is the gateway already".to_owned()),
@@ -98,7 +118,7 @@ impl Way {
             Err(ClientError::Refused {
                 code: ErrorCode::UnknownRequest,
                 ..
-            }) => Err("your gateway has to update first".into()),
+            }) => Err(GATEWAY_IS_OLDER.into()),
             Err(error) => Err(error.to_string().into()),
         }
     }
@@ -211,7 +231,7 @@ fn whats_wrong(words: &str) -> String {
         Ok(Problem {
             code: Some(ErrorCode::UnknownRequest),
             ..
-        }) => "your gateway has to update first".to_owned(),
+        }) => GATEWAY_IS_OLDER.to_owned(),
         Ok(problem) => problem.error,
         Err(_) => words.trim().to_owned(),
     }

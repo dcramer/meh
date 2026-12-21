@@ -1,5 +1,11 @@
 use crate::{
-    desk::Desk, passage::Passage, repository::Toward, way::Way, words::say, worker::WorkerError,
+    desk::{Desk, NO_GATEWAY},
+    install::Asks,
+    passage::Passage,
+    repository::Toward,
+    way::Way,
+    words::say,
+    worker::WorkerError,
 };
 use meh_link::{answer::Failure, api::ask, shared::GITHUB_IS_OFF};
 use meh_proto::{
@@ -13,6 +19,7 @@ use meh_thread::Fact;
 use std::{
     collections::{BTreeMap, HashMap},
     path::Path,
+    sync::Arc,
     time::Duration,
 };
 
@@ -49,6 +56,14 @@ impl Desk {
 
     pub fn way(&self) -> Option<Way> {
         self.0.way.lock().unwrap().clone()
+    }
+
+    pub fn asks_for_agents(&self) -> Asks {
+        let desk = Arc::downgrade(&self.0);
+        Box::new(move |asked| {
+            let way = desk.upgrade().and_then(|desk| Desk(desk).way());
+            Box::pin(async move { way.ok_or(NO_GATEWAY)?.agent(asked).await })
+        })
     }
 
     pub fn reach_through(&self, way: Way) {

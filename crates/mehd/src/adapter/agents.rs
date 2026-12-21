@@ -28,7 +28,7 @@ use std::{
     time::Duration,
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Programs {
     pub openai: String,
     pub installer: Arc<Installer>,
@@ -485,17 +485,18 @@ fn for_a_shell(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::install::{Sources, agent_versions::tests::pretend};
+    use crate::install::agent_versions::tests::pretend;
 
     #[tokio::test]
     async fn a_thread_that_cant_start_says_whether_its_agent_is_missing_or_too_old() {
         let folder = meh_testing::Folder::new();
-        let mut sources = Sources::default();
-        sources.npm.at = "http://127.0.0.1:1".to_owned();
-        let node = folder.join("node");
+        let installer = Installer::new(folder.to_path_buf(), folder.join("node"));
+        installer.asks(Box::new(|_| {
+            Box::pin(async { Err("couldn't reach 127.0.0.1".to_owned()) })
+        }));
         let programs = Programs {
             openai: String::new(),
-            installer: Arc::new(Installer::new(folder.to_path_buf(), node, sources)),
+            installer: Arc::new(installer),
         };
         let why = async || programs.need(Harness::Codex).await.unwrap_err();
         assert_eq!(

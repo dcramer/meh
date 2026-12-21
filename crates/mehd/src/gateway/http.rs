@@ -1,7 +1,7 @@
 pub use super::shared::api::Listed;
 use super::{
     Gateway, GatewayError,
-    components::{connectors, github, skills, threads::described},
+    components::{connectors, github, skills, threads::described, updates},
     moving,
     shared::{
         access,
@@ -32,7 +32,9 @@ use hyper_util::{
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        ErrorCode, Linked, OLDEST_API, Problem, Scope, THREADS_AT_ONCE, door,
+        ErrorCode, Linked, OLDEST_API, Problem, Scope, THREADS_AT_ONCE,
+        agents::{self, AgentFile, AskForAgent},
+        door,
         files::{ENCLOSED, GetEnclosed},
         mcp,
         moving::DATABASE,
@@ -191,6 +193,7 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/link/streams/{to}", post(streamed))
         .route(ENCLOSED, get(enclosed))
         .route("/link/skills/{sum}", get(pack))
+        .route(agents::PATH, get(agent))
         .route(DATABASE, get(database))
         .route(mcp::PATH, post(connector))
         .route(door::PATH, any(through_door))
@@ -345,6 +348,13 @@ async fn pack(
 ) -> Result<Response> {
     let pack = skills::pack_for(gateway, caller, sum).await?;
     Ok(Body::from(pack).into_response())
+}
+
+async fn agent(
+    State(gateway): State<Gateway>,
+    Query(asked): Query<AskForAgent>,
+) -> Result<Json<AgentFile>> {
+    updates::agent_file(&gateway, asked).await.map(Json)
 }
 
 async fn database(State(gateway): State<Gateway>, Caller(worker): Caller) -> Result<Response> {
