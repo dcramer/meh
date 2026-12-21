@@ -1,11 +1,9 @@
 use super::{block::PORTS, of_apple::Apple};
 use crate::{
     habitat::sandbox::{room::Room, wall::Behind},
-    harness::on_device,
     processes::Environment,
     search_path::all_in,
 };
-use meh_proto::profile::Harness;
 use std::{
     env::{join_paths, split_paths},
     fs, io,
@@ -108,9 +106,6 @@ pub fn give(behind: &Behind, name: &str, block: u16, apple: &Apple) -> io::Resul
         ("GIT_CONFIG_NOSYSTEM", "1".to_owned()),
     ];
     environment.extend(its.map(|(name, value)| (name.to_owned(), value)));
-    let agents = Harness::ALL.into_iter();
-    let agents = agents.filter_map(|of| on_device(of).temporary_variable());
-    environment.extend(agents.map(|name| (name.to_owned(), text(&room.temporary()))));
     let developer = [
         ("DEVELOPER_DIR", apple.developer.clone()),
         ("SDKROOT", apple.headers()),

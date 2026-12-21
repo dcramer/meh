@@ -174,6 +174,10 @@ impl Wall for Seatbelt {
         given::path(room, &given, &Apple::here())
     }
 
+    fn temporary(&self, room: &Room) -> PathBuf {
+        room.temporary()
+    }
+
     fn raise<'a>(&'a self, behind: &'a Behind, runs: Runs) -> Reply<'a, Raised> {
         Box::pin(self.raises(behind, runs))
     }

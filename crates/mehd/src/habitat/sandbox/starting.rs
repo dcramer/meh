@@ -149,7 +149,7 @@ impl InRoom {
         let its = [
             ("PATH", path),
             ("HOME", own(&self.room.home())),
-            ("TMPDIR", own(&self.room.temporary())),
+            ("TMPDIR", own(&self.grounds.wall.temporary(&self.room))),
             ("XDG_CACHE_HOME", own(&self.room.cache())),
             ("LANG", LANGUAGE.to_owned()),
         ];
@@ -248,6 +248,11 @@ impl InRoom {
         let models = self.gives_models(&spec).map_err(said)?;
         spec.told = opened.door.tells(models.as_deref());
         if let Some((name, folder)) = self.own_sign_in(&opened) {
+            let folder = folder.display().to_string();
+            spec.told.environment.insert(name.to_owned(), folder);
+        }
+        if let Some(name) = on_device(spec.harness).temporary_variable() {
+            let folder = self.grounds.wall.temporary(&self.room);
             let folder = folder.display().to_string();
             spec.told.environment.insert(name.to_owned(), folder);
         }

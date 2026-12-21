@@ -52,6 +52,7 @@ pub trait Wall: Send + Sync {
     fn check(&self) -> Reply<'_, ()>;
     fn opens(&self, room: &Room) -> io::Result<WayOut>;
     fn path(&self, room: &Room, given: String) -> String;
+    fn temporary(&self, room: &Room) -> PathBuf;
     fn raise<'a>(&'a self, behind: &'a Behind, runs: Runs) -> Reply<'a, Raised>;
     fn ends<'a>(&'a self, room: &'a Room) -> Reply<'a, ()>;
 

@@ -142,7 +142,6 @@ fn arguments(behind: &Behind, home: &Path) -> Vec<OsString> {
     for (key, value) in &behind.environment {
         its.add([SETS.as_ref(), key.as_ref(), value.as_ref()]);
     }
-    its.add([SETS.as_ref(), "TMPDIR".as_ref(), TEMPORARY.as_ref()]);
     its.add(["--chdir".as_ref(), behind.work.as_ref()]);
     its.add(["--remount-ro".as_ref(), "/".as_ref()]);
     its.flag("--");
@@ -266,6 +265,10 @@ impl Wall for Bubblewrap {
 
     fn path(&self, _: &Room, given: String) -> String {
         given
+    }
+
+    fn temporary(&self, _: &Room) -> PathBuf {
+        TEMPORARY.into()
     }
 
     fn raise<'a>(&'a self, behind: &'a Behind, runs: Runs) -> Reply<'a, Raised> {
