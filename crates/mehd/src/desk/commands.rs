@@ -69,6 +69,7 @@ impl Getting {
 struct Brought {
     extension: ExtensionId,
     command: Command,
+    mark: String,
     download: Download,
 }
 
@@ -149,10 +150,13 @@ fn all_brought(state: &State) -> BTreeMap<String, Brought> {
         };
         for (name, command) in ours.commands {
             let is_its = state.whose_command(&name) == Some(extension);
+            let mark = command.mark();
+            let command = state.newest_of(extension, &name, command);
             if let Some(download) = command.download(system).cloned().filter(|_| is_its) {
                 let brought = Brought {
                     extension,
                     command,
+                    mark,
                     download,
                 };
                 all.insert(name, brought);
@@ -165,8 +169,8 @@ fn all_brought(state: &State) -> BTreeMap<String, Brought> {
 fn named(name: &str, command: &Command, download: &Download) -> String {
     let sum = download.sha256.get(..12).unwrap_or_default();
     let its = format!("{name}-{}-{sum}", command.version());
-    match download.packed() {
-        Some((_, file)) => {
+    match &download.file {
+        Some(file) => {
             let file = Sha256::digest(file);
             let file = file.iter().take(6).map(|byte| format!("{byte:02x}"));
             format!("{its}-{}", file.collect::<String>())
@@ -176,11 +180,11 @@ fn named(name: &str, command: &Command, download: &Download) -> String {
 }
 
 fn unpacks(download: &Download, coming: PathBuf) -> io::Result<PathBuf> {
-    let Some((kind, file)) = download.packed() else {
+    let Some(how) = download.packed() else {
         return Ok(coming);
     };
     let unpacked = coming.with_extension("unpacked");
-    unpacking::takes_out(kind, &coming, file, &unpacked)?;
+    unpacking::takes_out(how, &coming, &unpacked)?;
     fs::remove_file(coming)?;
     Ok(unpacked)
 }
@@ -341,7 +345,7 @@ impl Desk {
             Ok::<_, String>((state, brought, opened_for))
         };
         let (state, brought, opened_for) = looks()?;
-        let (extension, mark) = (brought.extension, brought.command.mark());
+        let (extension, mark) = (brought.extension, brought.mark.clone());
         let kept = state.extensions.get(extension.as_str());
         let kept = kept.ok_or_else(|| format!("{name} was removed from meh"))?;
         let servers = kept.service.as_ref().map(|its| its.host().to_owned());
@@ -354,7 +358,7 @@ impl Desk {
         let runs = self.runs_of_commands();
         let runs = self.0.commands.ready(&name, &brought, &root, &runs).await?;
         let (_, now, now_opened_for) = looks()?;
-        let is_the_same = now.extension == extension && now.command.mark() == mark;
+        let is_the_same = now.extension == extension && now.mark == mark;
         if !is_the_same || now_opened_for != opened_for {
             return Err(CHANGED.to_owned());
         }
@@ -428,6 +432,7 @@ mod tests {
         Brought {
             extension: "own:acme".parse().unwrap(),
             command: serde_json::from_value(command).unwrap(),
+            mark: String::new(),
             download: Download {
                 url: url.to_owned(),
                 sha256,

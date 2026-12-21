@@ -91,6 +91,7 @@ impl GitHub {
         git_there(&github.repositories, "acme/api.git");
         let router = Router::new()
             .route("/graphql", post(graphql))
+            .route("/repos/cli/cli/releases", get(async || Json(json!([]))))
             .route("/repos/{*rest}", get(page))
             .route("/{owner}/{repository}/{*rest}", any(serve_git))
             .with_state(github.clone());

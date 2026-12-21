@@ -73,6 +73,7 @@ Every gateway and app reads the signed `meh.tools/releases/notice` every 6 hours
 | --- | --- |
 | `version latest` | The version on offer. To withdraw a release, name the one before. Who has the new one keeps it |
 | `agent codex 0.200.3` | The newest version meh installs of an agent. Nobody goes back to an older one |
+| `command gh 2.108.0` | The newest version of a command that agents get. A newer one is taken back |
 | `reports none` | Where reports go, instead of the address that was built in |
 
 It only chooses between things a release already allows. It never says what to run, where to get it or whose signature

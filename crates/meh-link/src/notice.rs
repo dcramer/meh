@@ -16,6 +16,7 @@ pub struct Notice {
     pub at: u64,
     pub version: Version,
     pub newest_agents: BTreeMap<Harness, Version>,
+    pub newest_commands: BTreeMap<String, Version>,
     pub reports: Ours,
     pub text: String,
 }
@@ -42,11 +43,13 @@ impl Notice {
             .filter(|(meh, _)| *meh == "meh")
             .and_then(|(_, about)| about.strip_prefix("notice ")?.parse().ok());
         let (mut version, mut newest_agents) = (None, BTreeMap::new());
+        let mut newest_commands = BTreeMap::new();
         let mut reports = Ours::BuiltIn;
         for (about, says) in lines {
             match about {
                 "version" => version = says.parse().ok(),
                 "agent" => newest_agents.extend(read_agent(says)),
+                "command" => newest_commands.extend(read_command(says)),
                 "reports" if says == "none" => reports = Ours::Nowhere,
                 "reports" => reports = Ours::At(says.to_owned()),
                 _ => {}
@@ -59,6 +62,7 @@ impl Notice {
             at,
             version,
             newest_agents,
+            newest_commands,
             reports,
             text: text.to_owned(),
         })
@@ -74,6 +78,11 @@ fn read_agent(says: &str) -> Option<(Harness, Version)> {
     let (agent, newest) = says.split_once(' ')?;
     let agent = serde_json::from_value(agent.into()).ok()?;
     Some((agent, newest.parse().ok()?))
+}
+
+fn read_command(says: &str) -> Option<(String, Version)> {
+    let (command, newest) = says.split_once(' ')?;
+    Some((command.to_owned(), newest.parse().ok()?))
 }
 
 #[derive(Clone, Debug)]
@@ -140,12 +149,14 @@ mod tests {
         let (first, spare, other) = (Signer::new(), Signer::new(), Signer::new());
         let keys = format!("{} {}", first.public(), spare.public());
         let said = "meh notice 20\nversion 0.4.2\nsomething from later 7\n\
-                    agent codex 0.200.3\nagent from_later 1.0.0\nagent claude_code\n";
+                    agent codex 0.200.3\nagent from_later 1.0.0\nagent claude_code\n\
+                    command gh 2.108.0\ncommand sentry newest\n";
         let expected = |text: &str| Notice {
             text: text.to_owned(),
             at: 20,
             version: Version::new(0, 4, 2),
             newest_agents: [(Harness::Codex, Version::new(0, 200, 3))].into(),
+            newest_commands: [("gh".to_owned(), Version::new(2, 108, 0))].into(),
             reports: Ours::BuiltIn,
         };
         for signer in [&first, &spare] {

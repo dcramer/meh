@@ -1,5 +1,6 @@
 pub mod advanced;
 mod agreed_skill;
+mod newer_command;
 pub mod setting;
 mod used_by;
 mod whose;
@@ -23,6 +24,7 @@ use meh_proto::{
     skills::Picked,
 };
 use meh_telemetry::Uuid;
+pub use newer_command::{NewerCommand, NewerCommands, is_newer_than};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -469,6 +471,8 @@ pub struct State {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub agreed_skills: AgreedSkills,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub newer_commands: NewerCommands,
     #[serde(default)]
     pub install: Option<Uuid>,
     #[serde(default, skip_serializing_if = "HabitatKind::is_the_usual")]

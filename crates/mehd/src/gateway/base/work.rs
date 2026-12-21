@@ -27,7 +27,7 @@ fn most(of: Kind) -> Option<usize> {
     match of {
         Kind::Skills | Kind::SignIns | Kind::NewestAgents => Some(4),
         Kind::Icons => Some(6),
-        Kind::SkillPacks | Kind::ExtensionUpdates | Kind::Unknown => Some(2),
+        Kind::SkillPacks | Kind::ExtensionUpdates | Kind::NewerCommands | Kind::Unknown => Some(2),
         Kind::AgentSkills
         | Kind::FinishedSignIns
         | Kind::EndingSignIns

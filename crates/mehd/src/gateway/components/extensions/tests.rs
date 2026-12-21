@@ -434,6 +434,7 @@ fn whats_newer_and_wants_more_is_judged_by_release_and_contents() {
             packages: [(mark, had)].into(),
             offered: vec![],
             shipped: vec![],
+            newest_commands: BTreeMap::new(),
         };
         let settings = shared::State {
             extensions: kept,

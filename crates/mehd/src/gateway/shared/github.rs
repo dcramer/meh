@@ -19,6 +19,7 @@ use std::{
 const NAME: &str = "GitHub";
 const SIGNED_OUT: Trouble = Trouble::SignedOut(NAME);
 const NAMED_AT_ONCE: usize = 100;
+const MOST_OF_RELEASES: usize = 8 * 1024 * 1024;
 const NAMES_LAST: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Clone)]
@@ -240,6 +241,27 @@ impl GitHub {
             Ok(token) => ask.bearer_auth(token.0),
             Err(_) => ask,
         }
+    }
+
+    pub async fn releases(&self, repository: &str) -> Result<Vec<Value>> {
+        let api = &self.0.places.api;
+        let url = format!("{api}/repos/{repository}/releases?per_page=30");
+        let as_nobody = self.0.http.get(url).send().await;
+        let mut reply = as_nobody.map_err(unreachable)?;
+        match reply.status().as_u16() {
+            200 => {}
+            403 | 429 => return Err(Trouble::Limited(NAME)),
+            404 => return Err(refused(format!("GitHub can't find {repository}"))),
+            _ => return Err(Trouble::Unreachable(NAME)),
+        }
+        let mut all = vec![];
+        while let Some(more) = reply.chunk().await.map_err(unreachable)? {
+            all.extend_from_slice(&more);
+            if all.len() > MOST_OF_RELEASES {
+                return Err(refused(format!("{repository} has too much to read")));
+            }
+        }
+        serde_json::from_slice(&all).map_err(unreachable)
     }
 
     pub async fn answered(&self, ask: RequestBuilder) -> Result<Response> {

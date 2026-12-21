@@ -35,37 +35,37 @@ pub struct Download {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Archive {
-    TarGz,
-    Zip,
-}
-
-impl Archive {
-    fn at(url: &str) -> Option<Self> {
-        let ends = [
-            (".tar.gz", Self::TarGz),
-            (".tgz", Self::TarGz),
-            (".zip", Self::Zip),
-        ];
-        let its = ends.into_iter().find(|(end, _)| url.ends_with(end));
-        its.map(|(_, its)| its)
-    }
+pub enum Packed<'a> {
+    TarGz(&'a str),
+    Zip(&'a str),
+    Gz,
 }
 
 impl Download {
-    pub fn packed(&self) -> Option<(Archive, &str)> {
-        Archive::at(&self.url).zip(self.file.as_deref())
+    pub fn packed(&self) -> Option<Packed<'_>> {
+        let file = self.file.as_deref();
+        match &self.url {
+            url if is_a_tar(url) => file.map(Packed::TarGz),
+            url if url.ends_with(".zip") => file.map(Packed::Zip),
+            url if url.ends_with(".gz") => Some(Packed::Gz),
+            _ => None,
+        }
     }
 
     fn is_one_program(&self) -> Result<(), &'static str> {
-        match (Archive::at(&self.url), &self.file) {
-            (None, None) => Ok(()),
-            (Some(_), Some(file)) if is_a_path(file) => Ok(()),
-            (Some(_), Some(_)) => Err("file isn't a path in its archive"),
-            (Some(_), None) => Err("file says which one to take from its archive"),
-            (None, Some(_)) => Err("file is only for a .tar.gz, .tgz or .zip"),
+        let is_an_archive = is_a_tar(&self.url) || self.url.ends_with(".zip");
+        match &self.file {
+            None if is_an_archive => Err("file says which one to take from its archive"),
+            None => Ok(()),
+            Some(_) if !is_an_archive => Err("file is only for a .tar.gz, .tgz or .zip"),
+            Some(file) if is_a_path(file) => Ok(()),
+            Some(_) => Err("file isn't a path in its archive"),
         }
     }
+}
+
+fn is_a_tar(url: &str) -> bool {
+    url.ends_with(".tar.gz") || url.ends_with(".tgz")
 }
 
 pub struct FilledIn<'a> {
@@ -159,6 +159,18 @@ impl Command {
 
     pub fn download(&self, system: &str) -> Option<&Download> {
         self.get.get(system)
+    }
+
+    pub fn downloads(&self) -> &BTreeMap<String, Download> {
+        &self.get
+    }
+
+    pub fn at(self, version: String, get: BTreeMap<String, Download>) -> Self {
+        Self {
+            version,
+            get,
+            ..self
+        }
     }
 
     pub fn env(&self, with: &FilledIn) -> BTreeMap<String, String> {
@@ -313,23 +325,22 @@ mod tests {
             }
             with("get", json!({"linux-x64": its}))
         };
-        for (url, file, archive) in [
-            (
-                "https://acme.dev/a.tar.gz",
-                "acme_1/bin/acme",
-                Archive::TarGz,
-            ),
-            ("https://acme.dev/a.tgz", "acme", Archive::TarGz),
-            ("https://acme.dev/a.zip", "acme", Archive::Zip),
+        let deep = "acme_1/bin/acme";
+        for (name, file, packed) in [
+            ("a.tar.gz", Some(deep), Some(Packed::TarGz(deep))),
+            ("a.tgz", Some("acme"), Some(Packed::TarGz("acme"))),
+            ("a.zip", Some("acme"), Some(Packed::Zip("acme"))),
+            ("a.gz", None, Some(Packed::Gz)),
+            ("a", None, None),
         ] {
-            let it = at(url, Some(file)).unwrap();
-            let download = it.download("linux-x64").unwrap();
-            assert_eq!(download.packed(), Some((archive, file)));
+            let it = at(&format!("https://acme.dev/{name}"), file).unwrap();
+            assert_eq!(it.download("linux-x64").unwrap().packed(), packed);
         }
         let tar = "https://acme.dev/a.tar.gz";
         for (url, file, why) in [
             (tar, None, "says which one"),
             ("https://acme.dev/a", Some("acme"), "only for a .tar.gz"),
+            ("https://acme.dev/a.gz", Some("acme"), "only for a .tar.gz"),
             (tar, Some("../acme"), "isn't a path"),
             (tar, Some("/bin/acme"), "isn't a path"),
             (tar, Some("bin//acme"), "isn't a path"),

@@ -92,6 +92,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
         destinations,
         skills,
         agreed_skills,
+        newer_commands,
         install,
         habitat,
     } = &state;
@@ -100,6 +101,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
     assert_eq!((export, *habitat), (&None, HabitatKind::Worktree));
     assert!(diagnostics.is_on() && *no_updates && install.is_some());
     assert_eq!(*advanced, Advanced::USUAL);
+    assert!(newer_commands.is_empty());
     assert_eq!(extensions_off.iter().collect::<Vec<_>>(), ["own:quiet"]);
     assert_eq!(extensions.keys().collect::<Vec<_>>(), ["own:notes"]);
     let gone: Vec<_> = extensions_gone.keys().collect();

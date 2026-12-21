@@ -38,7 +38,7 @@ notice() {
     { echo "$3 has to say which version is on offer" >&2; exit 1; }
   number='[0-9]+\.[0-9]+\.[0-9]+'
   wrong=$(printf '%s\n' "$says" | grep -vxE -e "version $number" \
-    -e "agent (claude_code|codex|antigravity) $number" -e "reports (none|$dsn)" || true)
+    -e "agent (claude_code|codex|antigravity) $number" -e "command [a-z0-9-]+ $number" -e "reports (none|$dsn)" || true)
   [ -z "$wrong" ] || { echo "meh wouldn't understand: $wrong" >&2; exit 1; }
   printf 'meh notice %s\n%s\n' "$(date +%s)" "$says" > "$2"
   openssl dgst -sha256 -sign "$1" -out "$2.sig" "$2"

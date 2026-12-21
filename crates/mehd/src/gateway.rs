@@ -12,7 +12,7 @@ mod together;
 
 pub use components::{
     connectors::{ask as ask_connector, carry as go_through_door, icons},
-    extensions::{App, Apps},
+    extensions::{App, Apps, hold_commands_back},
     github,
     threads::hand_on as hand_on_screen,
     updates,

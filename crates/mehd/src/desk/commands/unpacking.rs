@@ -1,5 +1,5 @@
 use flate2::read::GzDecoder;
-use meh_proto::extension::Archive;
+use meh_proto::extension::Packed;
 use std::{
     fs::{self, File},
     io::{self, Read},
@@ -39,20 +39,18 @@ fn keeps(mut its: impl Read, to: &Path) -> io::Result<()> {
     kept.map(drop)
 }
 
-pub fn takes_out(kind: Archive, archive: &Path, file: &str, to: &Path) -> io::Result<()> {
-    takes_at_most(LARGEST_UNPACKED, kind, archive, file, to)
+pub fn takes_out(how: Packed, archive: &Path, to: &Path) -> io::Result<()> {
+    takes_at_most(LARGEST_UNPACKED, how, archive, to)
 }
 
-fn takes_at_most(
-    left: u64,
-    kind: Archive,
-    archive: &Path,
-    file: &str,
-    to: &Path,
-) -> io::Result<()> {
+fn takes_at_most(left: u64, how: Packed, archive: &Path, to: &Path) -> io::Result<()> {
     let packed = File::open(archive)?;
-    match kind {
-        Archive::TarGz => {
+    match how {
+        Packed::Gz => {
+            let of = GzDecoder::new(packed);
+            keeps(AtMost { of, left }, to)
+        }
+        Packed::TarGz(file) => {
             let mut all = tar::Archive::new(AtMost {
                 of: GzDecoder::new(packed),
                 left,
@@ -70,7 +68,7 @@ fn takes_at_most(
             }
             Err(isnt_there(file))
         }
-        Archive::Zip => {
+        Packed::Zip(file) => {
             let mut all = ZipArchive::new(packed).map_err(io::Error::other)?;
             let entry = all.by_name(file).map_err(|why| match why {
                 ZipError::FileNotFound => isnt_there(file),
@@ -130,21 +128,22 @@ mod tests {
         let (tar, zip) = (all.join("a.tar.gz"), all.join("a.zip"));
         in_a_tar(&tar);
         in_a_zip(&zip);
-        for (kind, archive) in [(Archive::TarGz, &tar), (Archive::Zip, &zip)] {
+        let kinds: [fn(&str) -> Packed; 2] = [|file| Packed::TarGz(file), |file| Packed::Zip(file)];
+        for (kind, archive) in kinds.into_iter().zip([&tar, &zip]) {
             let out = meh_testing::Folder::new();
             let to = out.join("acme");
-            takes_out(kind, archive, PROGRAM, &to).unwrap();
+            takes_out(kind(PROGRAM), archive, &to).unwrap();
             assert_eq!(fs::read(&to).unwrap(), b"it");
             assert_eq!(fs::read_dir(&*out).unwrap().count(), 1);
             let another = out.join("another");
-            let refused = |file: &str| takes_out(kind, archive, file, &another).unwrap_err();
+            let refused = |file: &str| takes_out(kind(file), archive, &another).unwrap_err();
             for (file, why) in [
                 ("bin/acme", "isn't in it"),
                 ("acme_1/link", "isn't a file in it"),
                 ("acme_1/bin", "isn't"),
             ] {
                 let said = refused(file).to_string();
-                assert!(said.contains(why), "{kind:?} {file}: {said}");
+                assert!(said.contains(why), "{:?}: {said}", kind(file));
             }
             assert!(!another.exists());
         }
@@ -154,7 +153,7 @@ mod tests {
     fn what_grows_too_big_is_given_up_and_leaves_nothing() {
         const MIB: usize = 1024 * 1024;
         let all = meh_testing::Folder::new();
-        let (tar, zip, to) = (all.join("a.tgz"), all.join("a.zip"), all.join("acme"));
+        let [tar, zip, gz, to] = ["a.tgz", "a.zip", "a.gz", "acme"].map(|name| all.join(name));
         let mut packed = tar::Builder::new(GzEncoder::new(vec![], Compression::fast()));
         for (path, size) in [("before", MIB), ("acme", 2 * MIB)] {
             let mut header = tar::Header::new_gnu();
@@ -171,14 +170,21 @@ mod tests {
             .unwrap();
         packed.write_all(&vec![0; 2 * MIB]).unwrap();
         packed.finish().unwrap();
-        for (kind, archive) in [(Archive::TarGz, &tar), (Archive::Zip, &zip)] {
+        let mut packed = GzEncoder::new(vec![], Compression::fast());
+        packed.write_all(&vec![0; 2 * MIB]).unwrap();
+        fs::write(&gz, packed.finish().unwrap()).unwrap();
+        for (how, archive) in [
+            (Packed::TarGz("acme"), &tar),
+            (Packed::Zip("acme"), &zip),
+            (Packed::Gz, &gz),
+        ] {
             for most in [MIB / 2, 2 * MIB - 1] {
-                let given_up = takes_at_most(most as u64, kind, archive, "acme", &to);
+                let given_up = takes_at_most(most as u64, how, archive, &to);
                 let why = given_up.unwrap_err().to_string();
-                assert!(why.contains("too big"), "{kind:?}: {why}");
-                assert!(!to.exists(), "{kind:?}");
+                assert!(why.contains("too big"), "{how:?}: {why}");
+                assert!(!to.exists(), "{how:?}");
             }
-            takes_at_most(4 * MIB as u64, kind, archive, "acme", &to).unwrap();
+            takes_at_most(4 * MIB as u64, how, archive, &to).unwrap();
             assert_eq!(fs::metadata(&to).unwrap().len(), 2 * MIB as u64);
             fs::remove_file(&to).unwrap();
         }

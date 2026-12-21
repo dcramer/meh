@@ -21,6 +21,7 @@ macro_rules! from {
 }
 
 mod keeping;
+mod newer_commands;
 mod offers;
 mod requests;
 mod shipped;
@@ -30,13 +31,14 @@ mod tests;
 mod updating;
 
 pub use keeping::fit;
+pub use newer_commands::hold_back as hold_commands_back;
 pub use requests::routes;
 pub use shipped::{App, Apps};
 pub use store::packages_of_their_own;
-pub use updating::{follow, put_in};
+pub use updating::put_in;
 
 use crate::gateway::{Result, View, base::Tx};
-use meh_link::{api::Index, place, shared};
+use meh_link::{api::Index, place, release::Version, shared};
 use meh_proto::{
     extension::{Kept, Package, ours_in},
     id::DeviceId,
@@ -49,6 +51,7 @@ pub struct State {
     packages: BTreeMap<String, Package>,
     offered: Vec<Offer>,
     shipped: Vec<Offer>,
+    newest_commands: BTreeMap<String, Version>,
 }
 
 pub fn load(tx: &Tx, apps: &Apps) -> Result<State> {
@@ -56,7 +59,13 @@ pub fn load(tx: &Tx, apps: &Apps) -> Result<State> {
         packages: store::packages(tx)?,
         offered: offers::all(),
         shipped: shipped::all(apps),
+        newest_commands: BTreeMap::new(),
     })
+}
+
+pub fn follow(view: &mut View) {
+    updating::follow(view);
+    newer_commands::follow(view);
 }
 
 pub fn without_newer(state: &mut shared::State, knows: u32) {
