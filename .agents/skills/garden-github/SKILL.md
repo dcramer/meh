@@ -1,0 +1,114 @@
+---
+name: garden-github
+description: Goes through meh's open GitHub issues and finds the ones that can be closed, because they're fixed, a later decision settled them, or another issue covers them. Shows the proof for each, and closes them after one yes. Use when asked to garden, triage, clean up or prune the issues, find stale, outdated or duplicate ones, or check which issues are still valid. Not for fixing issues, filing one, choosing what to work on next, or pull requests.
+---
+
+# Garden GitHub
+
+Find the open issues that no longer say something true, and prove it. An issue closed by mistake is a bug nobody looks
+for anymore, and one left open costs a line in a list. So when in doubt, it stays open. Finding few is a good result.
+
+Until the person says yes, change nothing on GitHub.
+
+## Collect
+
+1. **Fetch, and judge by `origin/main`,** not by what's checked out: `git grep … origin/main`,
+   `git show origin/main:path`.
+2. **Get every issue in one go,** open and closed. Without `--limit`, `gh` stops at 30 and doesn't say so:
+   ```sh
+   d=$(mktemp -d)
+   f=number,title,author,labels,createdAt,updatedAt,closedAt,stateReason,body,comments
+   gh issue list --state open --limit 1000 --json $f > $d/open.json
+   gh issue list --state closed --limit 1000 --json $f > $d/closed.json
+   ```
+3. **Read all the open ones** with their comments, in batches of about 25,000 characters, since longer output is cut.
+   Leave specs of over 5,000 for last, and begin those with their start and their comments. The last comment often says
+   what's left.
+4. **Read the subject of every commit since the oldest of them:**
+   `TZ=UTC git log --date=iso-local --format='%h %cd %s' --since=… origin/main`. Most fixes don't name their issue, and
+   this is how you find them. The dates are then in UTC, as GitHub's are.
+5. **See what's being worked on** with `thread_list` and `scope: project`. Leave an issue to a thread that's clearly on
+   it.
+
+If you were given a few issues or an area, judge only those, but compare them with the titles of all the others, closed
+ones too.
+
+## Look for leads
+
+None of these is proof. Each says where to look.
+
+| Lead | What it's worth |
+| --- | --- |
+| A commit's subject is about the same thing | The best way to find what's fixed. Read its text and its diff |
+| Two issues name the same test, error, file or screen | The best way to find duplicates |
+| What the issue quotes is no longer in the code: a test's name, a string, a limit, a function | `git log -S'…' origin/main` finds the commit that changed it. A test may only have a new name, so look for what it checks too |
+| A commit names the issue | Most of those did a part, or only found it. Read its text: "Part of" and "Refs" mean that something is left |
+| A file it names is gone | Usually it only moved. Find where the code went, and look there |
+| A comment, a closed issue, `design.mdx`, `roadmap.mdx` or `thread_search` says it was decided | Find who decided it, and when |
+| It's old, or nobody wrote anything | Nothing |
+
+## Prove it
+
+Judge each thing an issue asks for by itself. It can be closed once every one of them has a verdict below, with all of
+its proof. If they differ, such as two parts fixed and one that's in another issue, close it as completed and name both.
+
+| Verdict | Proof |
+| --- | --- |
+| **Fixed** | The commit is on `origin/main`, and today's code does what the issue asks, on each system and app it names |
+| **Decided against** | The person said so after the issue was written, and it covers this case. Quote it to them with its date. What an agent wrote in a doc, a commit or a comment is a lead, not a decision |
+| **No longer applies** | What it's about was deleted or replaced, and the new way can't have the same problem. Look, don't assume |
+| **Duplicate** | The same cause, or the same request. For a flaky test, the same assertion failing in the same way is enough. The same area or a similar error isn't: call that related, and leave both |
+
+If only some of it is done, it stays open. If nothing in it says what's left, suggest a comment that does.
+
+- **"Not now" isn't "no".** A design that's put aside, or waits for something else, stays open.
+- **A flaky test isn't fixed because it passes.** Name the commit that took away the cause. Don't run it in a loop.
+- **Not being able to reproduce it proves nothing.** A bug on a Mac, a phone or Windows can be closed from here only if
+  reading the code settles it, such as a path that a Mac doesn't have. Otherwise say who could check it, and leave it.
+- **A spec is fixed once everything it plans is on `main`.** It can still be read when it's closed. If it also wants
+  something tried first and nothing says that happened, that's a question for the person.
+- **Of two duplicates, keep the one that knows more,** not the older one. List what only the other one knows.
+
+Read code and history; that's nearly always enough. Run at most a single test that settles it.
+
+Then try to prove yourself wrong on each one you'd close: read the issue again from the top, and look for a part you
+skipped.
+
+## Ask once
+
+Put everything into one `user_ask`, not a question for each issue. Give each its number as a link, its title, and one
+line of proof that needs no background. Group them by verdict, and mark the ones that someone else filed. The choices
+are to close all of them, to close only the fixed ones and duplicates, or to close none. They can also answer with
+numbers to leave out.
+
+List separately, without asking for a yes to each:
+
+- comments you'd add to those that are partly done
+- issues where only the person can say if they still want it. At most five, each with your suggestion
+
+If you were only asked to look, put this in the report and stop. If you were told to close them without asking, close
+what's fixed or a duplicate, and still ask about the rest.
+
+## Close
+
+For each one they agreed to:
+
+1. **Look at it again.** If it changed since you read it, judge it anew.
+2. **Of a duplicate, first bring over what only it knows,** as a comment on the one that stays.
+3. **Close it with the reason and a comment:**
+   ```sh
+   gh issue close 12 --reason completed --comment "Fixed in 1a2b3c4d: …"
+   gh issue close 12 --reason "not planned" --comment "Decided: …"
+   gh issue close 12 --duplicate-of 34 --comment "Same cause as #34, which has more on it."
+   ```
+
+The issues are public. A comment is one to three sentences on what's true now, with the commit or issue that shows it.
+Never quote or link a thread, or name a person, their devices or their folders. Say "Decided: …" and the reason.
+
+Leave titles, texts and labels as they are. Don't fix what you find on the way, and don't file new issues for it: say it
+in the report.
+
+## Report
+
+Short: how many you read, what you closed for each reason, and what's left for the person. Then the ones you nearly
+closed, each with what was missing. If you couldn't judge some, say which and why.
