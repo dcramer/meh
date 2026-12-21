@@ -17,6 +17,10 @@ const SHIMMED_BY_APPLE: &str = "/usr/bin";
 const DROPPED_BY_A_SHELL: [&str; 8] = [
     "bun", "cargo", "deno", "node", "npm", "python", "python3", "uv",
 ];
+const FOLDERS_OF_ITS_OWN: &str = "DIRHELPER_USER_DIR_SUFFIX";
+const SWIFT: &str = "swiftc";
+const WITHOUT_ITS_OWN_SANDBOX: &str = "-disable-sandbox";
+const WHO_IT_IS: [&str; 2] = ["LOGNAME", "USER"];
 const SHELL_READS: [&str; 2] = [".zshrc", ".zprofile"];
 const NOHUP_WITHOUT_LAUNCHD: &str = r#"trap '' HUP
 [ ! -t 1 ] || exec >> nohup.out
@@ -77,6 +81,29 @@ fn wrap(room: &Room, path: &str, loads: &str) -> io::Result<()> {
     place(&own.join("nohup"), nohup.as_bytes(), 0o755)
 }
 
+fn builds_with_xcode(room: &Room, name: &str, path: &str) -> io::Result<Option<PathBuf>> {
+    let own = programs(room);
+    let mut found = all_in(path, SWIFT).filter(|found| !found.starts_with(&own));
+    let Some(swift) = found.next() else {
+        return Ok(None);
+    };
+    let (swift, temporary) = (for_a_shell(&swift)?, for_a_shell(&room.temporary())?);
+    let script = format!(
+        "#!/bin/sh\nexport TMPDIR={temporary} {FOLDERS_OF_ITS_OWN}={name}\nexec {swift} {WITHOUT_ITS_OWN_SANDBOX} \"$@\"\n"
+    );
+    let wrapped = own.join(SWIFT);
+    place(&wrapped, script.as_bytes(), 0o755)?;
+    let settings = room.on_a_mac().join("room.xcconfig");
+    let says = format!(
+        "OTHER_SWIFT_FLAGS = $(inherited) {WITHOUT_ITS_OWN_SANDBOX}\n\
+         ENABLE_USER_SCRIPT_SANDBOXING = NO\n\
+         SWIFT_EXEC = {}\n",
+        wrapped.display()
+    );
+    place(&settings, says.as_bytes(), 0o644)?;
+    Ok(Some(settings))
+}
+
 pub fn give(behind: &Behind, name: &str, block: u16, apple: &Apple) -> io::Result<Environment> {
     let room = &behind.room;
     let own = room.on_a_mac();
@@ -102,11 +129,18 @@ pub fn give(behind: &Behind, name: &str, block: u16, apple: &Apple) -> io::Resul
         ("BASH_ENV", text(&bash)),
         ("ZDOTDIR", text(&own)),
         ("MEH_PORTS", format!("{block}+{PORTS}:{}", turn.display())),
-        ("DIRHELPER_USER_DIR_SUFFIX", name.to_owned()),
+        (FOLDERS_OF_ITS_OWN, name.to_owned()),
         ("GIT_CONFIG_NOSYSTEM", "1".to_owned()),
     ];
     environment.extend(its.map(|(name, value)| (name.to_owned(), value)));
+    let who = WHO_IT_IS.map(|name| (name.to_owned(), std::env::var(name)));
+    environment.extend(
+        who.into_iter()
+            .filter_map(|(name, is)| Some((name, is.ok()?))),
+    );
+    let settings = builds_with_xcode(room, name, &path)?;
     let developer = [
+        ("XCODE_XCCONFIG_FILE", settings),
         ("DEVELOPER_DIR", apple.developer.clone()),
         ("SDKROOT", apple.headers()),
     ];

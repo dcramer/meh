@@ -29,6 +29,10 @@ fn links_into(its: &Sandboxed) -> Vec<PathBuf> {
         .collect()
 }
 
+const WITH_A_MACRO: &str = "import Observation
+@Observable class Its { var word = \"went well\" }
+print(Its().word)
+";
 const BLOCKS: std::ops::Range<u16> = 30_000..49_152;
 
 #[tokio::test(flavor = "multi_thread")]
@@ -132,6 +136,21 @@ async fn the_next_mehd_ends_what_a_room_left_even_if_nothing_guards_it() {
     let kept = fs::read_dir(its.room.wall()).unwrap().flatten();
     let kept: Vec<_> = kept.map(|entry| entry.file_name()).collect();
     assert_eq!(kept, ["kept.json"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a system that may make a sandbox"]
+async fn swift_runs_macros_also_when_xcode_starts_it_without_a_temporary_folder() {
+    may_make_one().await;
+    let its = Sandboxed::new();
+    fs::write(its.work.join("main.swift"), WITH_A_MACRO).unwrap();
+    for swift in [
+        "swiftc",
+        "env -i HOME=$HOME $(sed -n 's/^SWIFT_EXEC = //p' $XCODE_XCCONFIG_FILE) -sdk $SDKROOT",
+    ] {
+        let builds = format!("{swift} -o its main.swift && ./its && rm its");
+        assert_eq!(its.says(&builds).await, "went well\n", "{swift}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
