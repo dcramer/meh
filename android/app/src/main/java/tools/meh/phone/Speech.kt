@@ -186,11 +186,9 @@ class Speech(private val gateway: Gateway) {
                 val text = event.str("text")
                 if (text.isNotEmpty() || session.written != null) write(session, text)
                 finish()
-                val sends = session.sends
-                if (sends != null && (!gateway.drafts[draft].isNullOrBlank() || !gateway.attached[draft].isNullOrEmpty())) {
-                    sends()
-                } else if (text.isEmpty()) {
-                    gateway.trouble = "meh didn't hear any words."
+                if (text.isEmpty()) does("no_words", "listener" to "nemotron")
+                if (!gateway.drafts[draft].isNullOrBlank() || !gateway.attached[draft].isNullOrEmpty()) {
+                    session.sends?.invoke()
                 }
             }
             event.has("failed") -> {

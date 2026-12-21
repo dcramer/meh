@@ -58,6 +58,9 @@ enum Does {
     },
     Stop,
     Cancel,
+    NoWords {
+        listener: String,
+    },
     Front,
     Back,
     Tight,
@@ -257,6 +260,7 @@ impl Actor {
             Does::Start { talk } => self.start(talk),
             Does::Stop => self.stop(),
             Does::Cancel => self.give_up(),
+            Does::NoWords { listener } => tracing::info!(listener, "heard no words"),
             Does::Front if self.gate.is_open() => {}
             Does::Front => {
                 self.gate.open();

@@ -33,6 +33,7 @@ final class Speech {
         var written: Any?
         var isOver = false
         var sends: (() -> Void)?
+        var sendsOnlyWords = false
     }
 
     var model: Model { PretendTalk.says != nil ? .here : engine == .apple ? apples : ours }
@@ -203,7 +204,12 @@ final class Speech {
         guard isHeld, let draft = talk?.draft else { return }
         isHeld = false
         guard held >= Self.aTap else { return }
-        if let sends { send(draft, sends) } else { stop() }
+        if let sends {
+            talk?.sendsOnlyWords = true
+            send(draft, sends)
+        } else {
+            stop()
+        }
     }
 
     func tap(in draft: String) {
@@ -268,7 +274,9 @@ final class Speech {
         } else if let text = said["text"] as? String {
             if !text.isEmpty || talk.written != nil { write(text) }
             finish()
-            if text.isEmpty { trouble = "meh didn't hear any words." } else { talk.sends?() }
+            if text.isEmpty { does(["does": "no_words", "listener": engine.rawValue]) }
+            let hasWhatToSend = talk.sendsOnlyWords ? !text.isEmpty : gateway?.isEmpty(talk.draft) == false
+            if hasWhatToSend { talk.sends?() }
         } else if let why = said["failed"] as? String {
             trouble = why
             finish()
