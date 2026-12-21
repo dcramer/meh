@@ -16,6 +16,7 @@ use crate::{habitat::HabitatsThere, load::LoadReport};
 use meh_proto::{
     id::{DeviceId, ThreadId},
     profile::Harness,
+    system::System,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -122,8 +123,8 @@ impl WorkerInfo {
         Some(if self.is_away() { Held::Away } else { held })
     }
 
-    pub fn system_of_agents(&self) -> Option<&str> {
-        self.update.build.as_ref()?.file.strip_prefix("mehd-")
+    pub fn system(&self) -> Option<System> {
+        System::that_runs(&self.update.build.as_ref()?.file)
     }
 
     pub fn agent_failure(&self, harness: Harness) -> Option<String> {

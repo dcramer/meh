@@ -1,5 +1,4 @@
 use crate::{
-    carried::BUILT_HERE,
     said,
     standing::{self, Standing},
 };
@@ -12,7 +11,7 @@ use meh_link::{
     release::Version,
     shared::{State, same_remote},
 };
-use meh_proto::{id::DeviceId, profile::Account};
+use meh_proto::{id::DeviceId, profile::Account, system::System};
 use std::path::{Path, PathBuf};
 use tokio::sync::watch;
 
@@ -160,7 +159,7 @@ fn find_mehd() -> Result<PathBuf, LocalError> {
     }
     let home = std::env::home_dir().ok_or(LocalError::Missing)?;
     let installed = home.join(".local/bin/mehd");
-    if let Some(brought) = brought(BUILT_HERE)
+    if let Some(brought) = brought(System::OF_THE_MEHD_HERE.mehd())
         && version_of(&installed) < version_of(&brought)
     {
         install(&brought, &installed).map_err(|error| LocalError::Install {

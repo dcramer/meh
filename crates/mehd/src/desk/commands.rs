@@ -11,7 +11,7 @@ use crate::{
         door::{self, Leads, Opened},
         stand_in,
     },
-    install, log_error,
+    log_error,
     private::{bring_folder_to_disk, bring_to_disk},
     search_path,
     words::say,
@@ -24,6 +24,7 @@ use meh_link::{
 use meh_proto::{
     extension::{Command, Download, ExtensionId, FilledIn, is_own, ours_in},
     id::{DeviceId, ThreadId},
+    system::System,
 };
 use sha2::{Digest as _, Sha256};
 use std::{
@@ -138,7 +139,7 @@ impl Drop for Runs {
 }
 
 fn all_brought(state: &State) -> BTreeMap<String, Brought> {
-    let Ok(system) = install::system() else {
+    let Some(system) = System::HERE else {
         return BTreeMap::new();
     };
     let mut all = BTreeMap::new();
@@ -476,7 +477,10 @@ mod tests {
             let its = json!({"url": "https://acme.dev/a", "sha256": "0a".repeat(32)});
             (system.to_owned(), its)
         };
-        let get: Map<_, _> = [install::system().unwrap()].map(get).into_iter().collect();
+        let get: Map<_, _> = [System::OF_THE_MEHD_HERE.name()]
+            .map(get)
+            .into_iter()
+            .collect();
         let account = json!({
             "authorize": "https://acme.dev/authorize", "token": "https://acme.dev/token",
             "client": "c", "scopes": ["all"], "hosts": {"acme.dev": "Bearer"},

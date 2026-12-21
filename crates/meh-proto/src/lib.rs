@@ -15,6 +15,7 @@ pub mod readable;
 pub mod remote;
 pub mod skills;
 pub mod speech;
+pub mod system;
 pub mod tally;
 pub mod thread;
 pub mod ui;

@@ -1,12 +1,10 @@
 use super::{HERE, World};
-use crate::{
-    home::Home,
-    update::{Updates, file_name},
-};
+use crate::{home::Home, update::Updates};
 use meh_link::{
     api::NewVersion,
     build::{Build, sum_of},
 };
+use meh_proto::system::System;
 use meh_testing::until;
 use std::time::Duration;
 
@@ -27,7 +25,7 @@ async fn turns_start_again_when_a_new_version_cant_be_put_in_place() {
     let program = world.dir.join("newer");
     std::fs::write(&program, NEWER).unwrap();
     let build = Build {
-        file: file_name(),
+        file: System::OF_THE_MEHD_HERE.mehd().to_owned(),
         version: "99.0.0".into(),
         sum: sum_of(&program).unwrap(),
         size: NEWER.len() as u64,

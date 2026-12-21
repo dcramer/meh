@@ -11,12 +11,6 @@ use std::{
 };
 
 pub const MOST_REPEATS: u32 = 3;
-pub const KINDS: [&str; 4] = [
-    "mehd-linux-x64",
-    "mehd-linux-arm64",
-    "mehd-darwin-x64",
-    "mehd-darwin-arm64",
-];
 pub const PART: usize = 512 * 1024;
 pub const MOST: u64 = 1024 * 1024 * 1024;
 

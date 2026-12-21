@@ -1,5 +1,5 @@
 use crate::{
-    build::{Build, KINDS, Proof},
+    build::{Build, Proof},
     notice::Notice,
     pairing::Bytes,
 };
@@ -8,6 +8,7 @@ use aws_lc_rs::{
     signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+use meh_proto::system::System;
 use std::{
     collections::BTreeMap,
     io::{self, Write as _},
@@ -145,10 +146,10 @@ impl Feed {
             signature: Bytes(signature),
             notice: notice.text.clone(),
         };
-        let listed = KINDS.iter().filter_map(|kind| {
-            let Listed { sum, size } = release.files.get(*kind)?;
+        let listed = System::ALL.iter().filter_map(|system| {
+            let Listed { sum, size } = release.files.get(system.mehd())?;
             Some(Build {
-                file: (*kind).to_owned(),
+                file: system.mehd().to_owned(),
                 version: release.version.to_string(),
                 sum: sum.clone(),
                 size: *size,

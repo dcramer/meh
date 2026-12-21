@@ -5,10 +5,10 @@ use meh_link::{
         updates::{Percent, UpdateState, Updates},
         work::{Doing, Key, Kind},
     },
-    build::{Build, KINDS},
+    build::Build,
     release::{Version, name},
 };
-use meh_proto::id::DeviceId;
+use meh_proto::{id::DeviceId, system::System};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -638,7 +638,10 @@ impl<'a> Fleet<'a> {
 
 pub fn is_whole(build: &Build) -> bool {
     let is_sum = build.sum.len() == 64 && build.sum.bytes().all(|it| it.is_ascii_hexdigit());
-    KINDS.contains(&build.file.as_str()) && is_sum && build.size > 0 && build.version().is_some()
+    System::that_runs(&build.file).is_some()
+        && is_sum
+        && build.size > 0
+        && build.version().is_some()
 }
 
 #[cfg(test)]

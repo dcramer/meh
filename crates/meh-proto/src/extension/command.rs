@@ -1,4 +1,5 @@
 use super::{account::host_of, is_name, program::is_exact_version};
+use crate::system::System;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::{collections::BTreeMap, fmt::Write as _};
@@ -9,7 +10,6 @@ const KEY: &str = "${KEY}";
 const FILES: &str = "${FILES}";
 const LONGEST: usize = 500;
 const LONGEST_FILE: usize = 100;
-const SYSTEMS: [&str; 4] = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"];
 const MEHS_OWN: &str = "MEH_";
 const PAST_THE_DOOR: &str = "no_proxy";
 
@@ -105,8 +105,8 @@ impl TryFrom<Said> for Command {
         }
         for (system, download) in &get {
             let Download { url, sha256, .. } = download;
-            if !SYSTEMS.contains(&system.as_str()) {
-                let all = SYSTEMS.join(", ");
+            if System::named(system).is_none() {
+                let all = System::ALL.map(System::name).join(", ");
                 return refused(format!("{system} isn't a system. They're {all}"));
             }
             if let Err(why) = host_of(url) {
@@ -157,8 +157,8 @@ impl Command {
         &self.version
     }
 
-    pub fn download(&self, system: &str) -> Option<&Download> {
-        self.get.get(system)
+    pub fn download(&self, system: System) -> Option<&Download> {
+        self.get.get(system.name())
     }
 
     pub fn downloads(&self) -> &BTreeMap<String, Download> {
@@ -280,9 +280,9 @@ mod tests {
     fn it_says_where_it_is_and_what_its_started_with() {
         let it: Command = serde_json::from_value(said()).unwrap();
         assert_eq!(it.version(), "4.8.0");
-        let url = &it.download("linux-x64").unwrap().url;
+        let url = &it.download(System::LinuxX64).unwrap().url;
         assert_eq!(url, "https://acme.dev/acme%404.8.0");
-        assert!(it.download("darwin-x64").is_none());
+        assert!(it.download(System::DarwinX64).is_none());
         assert!(!it.takes_a_socket());
         let env = it.env(&FILLED_IN);
         let env: Vec<_> = env.iter().map(|(name, its)| (&**name, &**its)).collect();
@@ -334,7 +334,7 @@ mod tests {
             ("a", None, None),
         ] {
             let it = at(&format!("https://acme.dev/{name}"), file).unwrap();
-            assert_eq!(it.download("linux-x64").unwrap().packed(), packed);
+            assert_eq!(it.download(System::LinuxX64).unwrap().packed(), packed);
         }
         let tar = "https://acme.dev/a.tar.gz";
         for (url, file, why) in [

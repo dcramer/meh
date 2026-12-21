@@ -135,8 +135,8 @@ async fn look(gateway: Gateway, of: Harness) -> Did {
     let (sources, systems) = gateway.with(|core| {
         let view = core.view();
         let workers = view.index().workers.values();
-        let systems = workers.filter_map(|info| info.system_of_agents());
-        let systems: BTreeSet<_> = systems.map(str::to_owned).collect();
+        let systems = workers.filter_map(|info| info.system());
+        let systems: BTreeSet<_> = systems.collect();
         (view.mine::<State>().agents.sources.clone(), systems)
     });
     let at_ms = now_ms();
@@ -311,6 +311,7 @@ mod tests {
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
     };
+    use meh_proto::system::System;
     use std::sync::Arc;
     use tokio::sync::mpsc;
 
@@ -506,11 +507,11 @@ mod tests {
     async fn a_device_hears_what_is_newest_for_its_own_system() {
         let of = Harness::Antigravity;
         let bench = Bench::new().await;
-        let other = match crate::install::system().unwrap() {
-            "linux-arm64" => "linux-x64",
-            _ => "linux-arm64",
+        let other = match System::OF_THE_MEHD_HERE {
+            System::LinuxArm64 => System::LinuxX64,
+            _ => System::LinuxArm64,
         };
-        *bench.npm.lags_on.lock().unwrap() = Some(other);
+        *bench.npm.lags_on.lock().unwrap() = Some(other.name());
         let mut orders = bench.worker(2, "0.200.0");
         {
             let mut core = bench.gateway.core();
@@ -518,7 +519,7 @@ mod tests {
             let its = |info: &&mut WorkerInfo| info.agents.versions.contains_key(CODEX.name());
             let info = workers.find(its).unwrap();
             info.update.build = Some(Running {
-                file: format!("mehd-{other}"),
+                file: other.mehd().to_owned(),
                 ..Running::default()
             });
         }
@@ -527,7 +528,7 @@ mod tests {
         assert_eq!(told(&mut orders), ["1.5.98"]);
         let index = bench.gateway.index();
         assert_eq!(index.newest_agents[of.name()].version, "1.5.99");
-        let file = file(&bench.gateway, wants(of, other, "1.0.0")).await;
+        let file = file(&bench.gateway, wants(of, other.name(), "1.0.0")).await;
         assert_eq!(file.unwrap().version, "1.5.98");
     }
 

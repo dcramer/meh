@@ -1,7 +1,8 @@
 use meh_link::{
-    build::{Build, KINDS, PART, Proof, pack, sum_of},
+    build::{Build, PART, Proof, pack, sum_of},
     release::VERSION,
 };
+use meh_proto::system::System;
 use std::{
     io::{self, SeekFrom},
     path::{Path, PathBuf},
@@ -9,13 +10,6 @@ use std::{
 use tokio::{
     fs::File,
     io::{AsyncReadExt, AsyncSeekExt},
-};
-
-pub const BUILT_HERE: &str = match (cfg!(target_os = "macos"), cfg!(target_arch = "aarch64")) {
-    (false, false) => KINDS[0],
-    (false, true) => KINDS[1],
-    (true, false) => KINDS[2],
-    (true, true) => KINDS[3],
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -57,7 +51,7 @@ impl Parts {
 
 pub fn all() -> Vec<Carried> {
     let version = version();
-    let paths = KINDS.iter().filter_map(|name| find(name));
+    let paths = System::ALL.iter().filter_map(|system| find(system.mehd()));
     paths.filter_map(|path| read(&path, &version)).collect()
 }
 

@@ -193,8 +193,8 @@ pub struct NewestAgent {
 
 impl NewestAgent {
     pub fn on(&self, info: &WorkerInfo) -> &str {
-        let its = info.system_of_agents();
-        let its = its.and_then(|system| self.elsewhere.get(system));
+        let its = info.system();
+        let its = its.and_then(|system| self.elsewhere.get(system.name()));
         its.unwrap_or(&self.version)
     }
 }

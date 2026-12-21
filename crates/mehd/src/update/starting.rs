@@ -1,8 +1,8 @@
-use super::file_name;
 use meh_link::{
     build::{Build, sum_of},
     release::Version,
 };
+use meh_proto::system::System;
 use rustix::io::Errno;
 use std::{
     io,
@@ -113,7 +113,7 @@ pub async fn build_at(program: &Path) -> Result<Build, Broken> {
     let program = &program.canonicalize()?;
     let (_, version) = says_it_is(program).await?;
     Ok(Build {
-        file: file_name(),
+        file: System::OF_THE_MEHD_HERE.mehd().to_owned(),
         version,
         sum: sum_of(program)?,
         size: program.metadata()?.len(),

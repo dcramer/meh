@@ -200,6 +200,7 @@ async fn program(
 mod tests {
     use super::*;
     use meh_link::build::{Build, sum_of};
+    use meh_proto::system::System;
     use std::{path::PathBuf, process::Output};
 
     struct Place(meh_testing::Folder);
@@ -221,18 +222,10 @@ mod tests {
         }
 
         fn carries(&self, version: &str) -> Carried {
-            let chip = match cfg!(target_arch = "aarch64") {
-                true => "arm64",
-                false => "x64",
-            };
-            let system = match cfg!(target_os = "macos") {
-                true => "darwin",
-                false => "linux",
-            };
             let path = self.mehd("carried", version);
             Carried {
                 build: Build {
-                    file: format!("mehd-{system}-{chip}"),
+                    file: System::OF_THE_MEHD_HERE.mehd().to_owned(),
                     version: version.into(),
                     sum: sum_of(&path).unwrap(),
                     size: 7,

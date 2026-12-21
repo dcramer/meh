@@ -36,6 +36,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_proto::system::System;
     use serde_json::json;
 
     fn at(version: &str) -> serde_json::Value {
@@ -65,7 +66,7 @@ mod tests {
             };
             let its = state.newest_of(of.parse().unwrap(), "acme", ships.clone());
             assert_eq!(its.version(), runs, "{version} of {of}");
-            let url = &its.download("linux-x64").unwrap().url;
+            let url = &its.download(System::LinuxX64).unwrap().url;
             assert_eq!(*url, format!("https://acme.dev/{runs}"));
             let same = its.at("2.8.0".to_owned(), ships.downloads().clone());
             assert_eq!(same, ships, "all else stays");

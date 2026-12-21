@@ -6,7 +6,7 @@ use meh_link::{
     problem::{Exit, Problem, Reason},
     release::Version,
 };
-use meh_proto::id::DeviceId;
+use meh_proto::{id::DeviceId, system::System};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -333,18 +333,18 @@ impl There {
         format!("{system} on {chip}")
     }
 
-    fn file(&self) -> Option<String> {
-        let system = match self.system.as_str() {
-            "Linux" => "linux",
-            "Darwin" => "darwin",
+    fn file(&self) -> Option<&'static str> {
+        let is_mac = match self.system.as_str() {
+            "Linux" => false,
+            "Darwin" => true,
             _ => return None,
         };
-        let chip = match self.chip.as_str() {
-            "x86_64" | "amd64" => "x64",
-            "aarch64" | "arm64" => "arm64",
+        let is_arm = match self.chip.as_str() {
+            "x86_64" | "amd64" => false,
+            "aarch64" | "arm64" => true,
             _ => return None,
         };
-        Some(format!("mehd-{system}-{chip}"))
+        Some(System::of(is_mac, is_arm).mehd())
     }
 }
 
@@ -707,20 +707,10 @@ esac
         }
 
         fn carries(&self, version: &str) -> Carried {
-            let chip = if cfg!(target_arch = "aarch64") {
-                "arm64"
-            } else {
-                "x64"
-            };
-            let system = if cfg!(target_os = "macos") {
-                "darwin"
-            } else {
-                "linux"
-            };
             let path = self.mehd("carried", version);
             Carried {
                 build: Build {
-                    file: format!("mehd-{system}-{chip}"),
+                    file: System::OF_THE_MEHD_HERE.mehd().to_owned(),
                     version: version.into(),
                     sum: sum_of(&path).unwrap(),
                     size: 7,

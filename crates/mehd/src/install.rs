@@ -21,7 +21,7 @@ use meh_link::{
     },
     release::{FetchError, Version, download},
 };
-use meh_proto::profile::Harness;
+use meh_proto::{profile::Harness, system::System};
 use npm::{NpmError, Registry};
 use serde_json::Value;
 use std::{
@@ -40,7 +40,6 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 const NODE: &str = include_str!("../../../.node-version").trim_ascii();
 const NODE_SUMS: &str = include_str!("../../../agents/node.sums");
-const SYSTEMS: [&str; 4] = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum InstallError {
@@ -74,14 +73,11 @@ pub enum InstallError {
 
 type Result<T> = std::result::Result<T, InstallError>;
 
-pub fn system() -> Result<&'static str> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => Ok("darwin-arm64"),
-        ("macos", "x86_64") => Ok("darwin-x64"),
-        ("linux", "aarch64") => Ok("linux-arm64"),
-        ("linux", "x86_64") => Ok("linux-x64"),
-        (os, arch) => Err(InstallError::System(format!("{os} on {arch}"))),
-    }
+fn system() -> Result<&'static str> {
+    let unknown = || format!("{} on {}", std::env::consts::OS, std::env::consts::ARCH);
+    System::HERE
+        .map(System::name)
+        .ok_or_else(|| InstallError::System(unknown()))
 }
 
 pub fn is_one_for_all(of: Harness) -> bool {
@@ -89,9 +85,8 @@ pub fn is_one_for_all(of: Harness) -> bool {
 }
 
 pub fn knows_system(system: &str) -> Result<()> {
-    SYSTEMS
-        .contains(&system)
-        .then_some(())
+    System::named(system)
+        .map(drop)
         .ok_or_else(|| InstallError::System(system.to_owned()))
 }
 
@@ -155,18 +150,18 @@ impl Sources {
     pub async fn elsewhere(
         &self,
         of: Harness,
-        systems: BTreeSet<String>,
+        systems: BTreeSet<System>,
     ) -> BTreeMap<String, Version> {
         let mut found = BTreeMap::new();
         if is_one_for_all(of) {
             return found;
         }
-        for system in systems.into_iter().filter(|its| knows_system(its).is_ok()) {
+        for system in systems.into_iter().map(System::name) {
             if let Some(version) = log_error(
                 "couldn't look for an agent for another system",
-                self.google.newest(&system).await,
+                self.google.newest(system).await,
             ) {
-                found.insert(system, version);
+                found.insert(system.to_owned(), version);
             }
         }
         found
@@ -1091,7 +1086,7 @@ pub(crate) mod tests {
 
     #[test]
     fn every_system_has_a_checksum_for_the_node_it_gets() {
-        for system in SYSTEMS {
+        for system in System::ALL.map(System::name) {
             let (_, sum) = node_for(system).expect("run: node scripts/node.mjs");
             assert_eq!(sum.len(), 64, "{system}");
         }

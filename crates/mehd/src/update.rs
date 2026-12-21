@@ -16,6 +16,7 @@ use meh_link::{
     notice::{Notice, Notices},
     release::{Coming, Feed, FetchError, KEYS, LOOK, ReleaseError, TAKES_ANY, Version},
 };
+use meh_proto::system::System;
 use starting::starts;
 use std::{
     io,
@@ -56,20 +57,6 @@ impl From<Broken> for UpdateError {
 
 fn takes_own(home: &Path) -> PathBuf {
     home.join("takes-own-builds")
-}
-
-pub fn file_name() -> String {
-    let system = if cfg!(target_os = "macos") {
-        "darwin"
-    } else {
-        "linux"
-    };
-    let chip = if cfg!(target_arch = "aarch64") {
-        "arm64"
-    } else {
-        "x64"
-    };
-    format!("mehd-{system}-{chip}")
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -190,7 +177,7 @@ impl Updates {
             return None;
         }
         let running = Running {
-            file: file_name(),
+            file: System::OF_THE_MEHD_HERE.mehd().to_owned(),
             sum: sum_of(&own).ok()?,
             takes_any: *self.takes_any.borrow(),
             unpacks: true,
@@ -582,7 +569,7 @@ mod tests {
 
     fn running(takes_any: bool) -> Running {
         Running {
-            file: file_name(),
+            file: System::OF_THE_MEHD_HERE.mehd().to_owned(),
             sum: "own".into(),
             takes_any,
             unpacks: true,
@@ -600,7 +587,7 @@ mod tests {
 
     fn sent(program: &Path, version: &str) -> Build {
         Build {
-            file: file_name(),
+            file: System::OF_THE_MEHD_HERE.mehd().to_owned(),
             version: version.into(),
             sum: sum_of(program).unwrap(),
             size: program.metadata().unwrap().len(),

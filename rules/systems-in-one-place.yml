@@ -1,0 +1,20 @@
+id: systems-in-one-place
+language: rust
+severity: error
+message: >-
+  Which systems meh runs on, what each is called and which one this is, is in meh_proto::system::System. A second list or
+  name lets a new system get a mehd whose agents are refused. Use System::ALL, System::HERE, name() or mehd().
+ignores: ['crates/meh-proto/src/system.rs', '**/tests/**', '**/tests.rs']
+rule:
+  any:
+    - kind: string_literal
+      has: { kind: string_content, regex: '^mehd-(\{[^}]*\}-\{|$)' }
+    - all:
+        - any:
+            - kind: array_expression
+            - kind: match_expression
+            - kind: if_expression
+            - kind: macro_invocation
+              has: { field: macro, regex: '^(vec|matches|concat)$' }
+        - has: { kind: string_content, stopBy: end, regex: '^(mehd-)?linux-(x64|arm64)$' }
+        - has: { kind: string_content, stopBy: end, regex: '^(mehd-)?darwin-(x64|arm64)$' }
