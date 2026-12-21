@@ -15,7 +15,9 @@ usage() {
 ./dev android build                  build a debug APK for the emulator
   --abi arm64-v8a                    build for a phone instead
 ./dev android shot <screen> <look>   build it, render a screen to target/android-shots and quit.
-                                     The screen is pair, sidebar, jump, thread, new or all.
+                                     Use pair, sidebar, jump, thread, new, settings, themes, usage,
+                                     profiles, profile, devices, device, notifications, speech, about,
+                                     live, changes, files, lock, locked, milestone2 or all.
                                      The look is dark, light or both
   --mock <scenario>                  typical (default), empty, offline, error, crowd or long
   --thread words                     the thread whose title has these words
@@ -36,7 +38,7 @@ build() {
   echo "built $apk"
 }
 
-device() { timeout 60 adb -s "$serial" "$@"; }
+device() { timeout 90 adb -s "$serial" "$@"; }
 
 cleanup() {
   if [ -n "${pid:-}" ] && kill -0 "$pid" 2>/dev/null; then
@@ -106,10 +108,19 @@ case "$command" in
     ;;
   shot)
     [ $# -ge 2 ] || fail 'shot takes a screen and a look'
+    core="pair sidebar thread new"
+    more="settings themes usage devices device profiles profile notifications speech about live changes files lock locked"
     case "$1" in
-      all) screens="pair sidebar thread new" ;;
-      pair | sidebar | jump | thread | new) screens=$1 ;;
-      *) fail "don't know the screen $1" ;;
+      all) screens="$core $more" ;;
+      milestone2) screens=$more ;;
+      jump | panel) screens=$1 ;;
+      *" "* | '') fail "give one screen" ;;
+      *)
+        case " $core $more " in
+          *" $1 "*) screens=$1 ;;
+          *) fail "don't know the screen $1" ;;
+        esac
+        ;;
     esac
     case "$2" in
       both) looks="dark light" ;;
@@ -143,7 +154,7 @@ case "$command" in
     build x86_64
     mkdir -p "$shots"
     boot
-    device install "$apk"
+    device install "$apk" || fail "couldn't install the APK on $serial"
     for look in $looks; do
       for screen in $screens; do
         capture "$@"
