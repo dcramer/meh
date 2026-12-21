@@ -14,12 +14,16 @@ key.
 3. Write `release-notes/<version>.md` and commit it. It's the release's page on GitHub, and what **Changelog** in the app opens:
    what people can do now, what changed for them and what doesn't work yet, at a high level. No list of commits.
 4. `git tag v0.2.0 && git push origin main v0.2.0`. This starts nothing.
-5. Make the draft, in one of the two ways below.
-6. Install the draft's files on a Mac, on Windows and on Linux.
-7. Publish the draft on GitHub. Never mark it as a pre-release: the links on meh.tools and the updates would skip it.
-8. Go back to `main` and put the next version in `Cargo.toml` and `Cargo.lock`, or a clone without the new tag makes builds that
-   count as older than the release.
-9. [Sign the notice](#changing-something-without-a-release), commit it all and push. Gateways and apps then update.
+5. Put the next version in `Cargo.toml` and `Cargo.lock` on `main`, or a clone without the new tag makes builds that count as
+   older than the release.
+6. Make the draft, in one of the two ways below.
+7. `./dev release verify ~/meh-0.2.0` installs, uses and updates the draft's files in throwaway VMs. What it can't try yet, try
+   by hand on a computer where it can replace nothing: the Mac and Windows apps, and Linux on ARM.
+8. Publish the draft on GitHub. New downloads get it at once. Never mark it as a pre-release: the links on meh.tools would skip
+   it.
+9. On `main`, `./dev release offer ~/meh-0.2.0` puts the notice that was verified on the site. Commit it and push. Gateways and
+   apps then update.
+10. `./dev release verify ~/meh-0.2.0 site` checks what meh.tools serves by now.
 
 ### On your own computers
 
@@ -27,7 +31,7 @@ key.
 | --- | --- |
 | **A Mac** with Apple silicon | `./dev setup`, and [what signs for Apple](#signing-and-releasing-from-a-mac) |
 | **Linux on x64,** also in WSL | Docker that works without `sudo`, 16 GB of memory, and the first release key |
-| **Linux on ARM,** only for its app | Docker. An Apple silicon Mac with Docker does too |
+| **Linux on ARM,** for its app | Docker. An Apple silicon Mac with Docker does too |
 
 All of them need the repository, `gh auth login`, and `npx sentry@4.8.0 auth login`. Check out the tag on each: every step
 refuses files from another commit.
@@ -36,11 +40,13 @@ refuses files from another commit.
 ./dev release mac ~/meh-0.2.0                       # on the Mac: every mehd, and both Mac apps
 scp -r ~/meh-0.2.0 linux:                           # any way to copy the folder will do
 ./dev release apps ~/meh-0.2.0                      # on Linux: the Linux app, and on x64 the Windows app
+./dev release verify ~/meh-0.2.0                    # on Linux on x64: inspect the files before you sign them
 ./dev release draft ~/meh-0.2.0 ~/primary-key.pem   # sign it all, and make the draft
+./dev release verify ~/meh-0.2.0                    # now also install, use and update them in VMs
 ```
 
 The Mac goes first because each app carries every `mehd`, and those for a Mac have to be signed before that. For the Linux
-app for ARM, run `apps` there too, and copy its `.tar.gz` into the folder before the draft.
+app for ARM, run `apps` there too, and copy its `.tar.gz` into the folder: there's no draft without it.
 
 Before there's a tag, `mac` and `apps` make a test build. It has the release keys, so on a device that got it, only signed
 builds can replace it.

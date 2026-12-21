@@ -1,0 +1,96 @@
+#!/bin/sh
+
+set -eu
+cd "$(dirname "$0")/../.."
+
+fail() { echo "$*" >&2; exit 1; }
+
+from=$(cd "$1" && pwd)
+only=${2:-inspect,command,app,update}
+is_asked() { case ",$only," in *",$1,"*) ;; *) return 1 ;; esac; }
+uses_vms() { is_asked command || is_asked app || is_asked update; }
+
+report=$from.verified
+kept=${XDG_CACHE_HOME:-$HOME/.cache}/meh-dev/verify
+mkdir -p "$report" "$kept"
+[ -f "$from/build" ] || fail "$from has no finished build"
+read -r version commit < "$from/build"
+verify() {
+  node scripts/verify/verify.mjs "$@" --version "$version" --commit "$commit" --keys "$MEH_RELEASE_KEYS" --report "$report"
+}
+
+answer=$(gh release view "v$version" --json isDraft --jq .isDraft 2>&1) || {
+  [ "$answer" = 'release not found' ] || fail "GitHub didn't say if there's a draft of $version: $answer"
+  [ ! -f "$from/notice" ] || fail "$from is signed, but gh finds no draft of $version. Is it signed in as someone who may see it?"
+  [ -z "${2:-}" ] || [ "$only" = inspect ] || fail "there's no draft of $version yet, so there's nothing to run $only on"
+  answer=unsigned
+  only=inspect
+}
+[ "$answer" != false ] || [ -n "${2:-}" ] || only=$only,site
+
+if is_asked inspect || uses_vms; then
+  docker info > /dev/null 2>&1 || fail "this needs Docker, running and open to $(id -un)"
+  docker build --quiet --tag meh-verify scripts/verify > /dev/null
+  git show "$commit:scripts/install.sh" > "$report/install.sh" || fail "git fetch --tags first, for $commit"
+fi
+if [ "$answer" = unsigned ]; then
+  verify "$from" --unsigned --installer "$report/install.sh" --only inspect
+  echo "Only the files were read. Once there's a draft, run this again to install them"
+  exit 0
+fi
+[ -f "$from/notice" ] || fail "there's no $from/notice. ./dev release draft puts it in the folder that it signs"
+if [ "$only" = site ]; then
+  verify "$from" --only site
+  exit
+fi
+
+if uses_vms; then
+  [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] || fail "the VMs need Linux on x64"
+  [ -c /dev/kvm ] || fail "the VMs need /dev/kvm"
+fi
+exec 9> "$kept/lock"
+flock -n 9 || fail "another ./dev release verify runs on this computer. Wait for it"
+run=$(mktemp -d "$kept/run-XXXXXX")
+trap 'rm -rf "$run"' EXIT
+trap 'exit 1' HUP INT TERM
+
+download() {
+  mkdir "$run/$1"
+  gh release download "v$1" --dir "$run/$1"
+}
+download "$version"
+for file in "$from"/mehd-* "$from"/meh-*; do
+  [ ! -f "$file" ] || cmp "$file" "$run/$version/$(basename "$file")" || fail "GitHub has another $(basename "$file") than $from"
+done
+cp "$from/notice" "$run/$version/notice"
+git fetch --quiet origin main
+main=$(git rev-parse FETCH_HEAD)
+gh release view "v$version" --json body --jq .body > "$run/notes"
+git show "$main:release-notes/$version.md" > "$run/notes-on-main" || fail "main has no release-notes/$version.md"
+
+previous=''
+if is_asked update; then
+  published=$(gh release list --limit 1000 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName')
+  previous=$(printf '%s\nv%s\n' "$published" "$version" | sed 's/^v//' | grep -xE '[0-9]+\.[0-9]+\.[0-9]+' | sort -Vu |
+    awk -v now="$version" '$0 == now { exit } { last = $0 } END { print last }')
+fi
+if [ -n "$previous" ]; then
+  download "$previous"
+  offers_it() { grep -qx "version $previous" "$run/$previous/notice" 2> /dev/null; }
+  for commit_of_notice in $(git rev-list "$main" -- web/site/public/releases/notice); do
+    git show "$commit_of_notice:web/site/public/releases/notice" 2> /dev/null > "$run/$previous/notice" || continue
+    ! offers_it || break
+  done
+  offers_it || fail "main never had a notice that offers $previous"
+fi
+
+if uses_vms; then
+  recipe=$(cat scripts/verify/linux-image.sh scripts/verify/linux-setup.yaml scripts/verify/Dockerfile .node-version | sha256sum)
+  [ -f "$kept/linux.qcow2" ] && [ "$(cat "$kept/linux.recipe" 2> /dev/null)" = "$recipe" ] || {
+    scripts/verify/linux-image.sh
+    echo "$recipe" > "$kept/linux.recipe"
+  }
+  scripts/verify/client.sh
+fi
+verify "$run/$version" --installer "$report/install.sh" --notes "$run/notes" --written-notes "$run/notes-on-main" --only "$only" \
+  ${previous:+--previous "$run/$previous"}

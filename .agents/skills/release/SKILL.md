@@ -1,178 +1,106 @@
 ---
 name: release
-description: Makes a whole meh release (every app and mehd, signed, as a draft on GitHub), signs and notarizes macOS builds (mehd, meh.app, DMG) and uploads iOS builds to TestFlight on a Mac using ~/meh_secrets.env or local Apple credentials. Use when asked to make, build or upload a release, sign a Mac binary or DMG, notarize a Mac build, release or upload to TestFlight, load meh_secrets.env, configure a Mac or GitHub secrets for signing and releasing, or verify macOS code signing.
+description: Runs a whole meh release - builds and signs every app and mehd, inspects every file, installs, uses and updates the Linux ones in throwaway VMs that can't touch anybody's computer, drafts it on GitHub and offers it on meh.tools. Also signs and notarizes macOS builds and uploads iOS builds to TestFlight. Use when asked to make, build, test, verify, try or upload a release or its installers, check a draft before publishing, sign or notarize a Mac build, release to TestFlight, load meh_secrets.env, or set up a Mac or GitHub for signing.
 ---
 
-# Release and sign on macOS
+# Release meh
 
-Use this skill for signed & notarized macOS builds (`./dev package mac --sign`) and iOS TestFlight uploads
-(`./dev ios testflight`). See [`docs/releasing.md`](../../../docs/releasing.md) for full details.
+[`docs/releasing.md`](../../../docs/releasing.md) has the commands and what's set up once. This says who does what, and what
+counts as proof.
 
 ## Rules
 
-- **Never print, log, or commit secrets.** Do not run `cat`, `env`, `printenv`, `set -x`, or paste values from
-  `~/meh_secrets.env`, `.p8`, or `.p12` files.
-- **Never override existing config or env vars.** If the user already configured `meh.*` in git config, an existing
-  `.p8` file, a `Developer ID Application` cert in their keychain, or `SENTRY_AUTH_TOKEN` / Sentry login, keep what
-  they have.
-- **Ask the user before** creating git tags, publishing a GitHub release, or triggering `.github/workflows/release.yml`.
-- **Never touch the user's running meh** (`~/.meh`, `~/.local/bin/mehd`, port 7433).
+- **Ask before each of these, every time:** pushing a tag, running the Release workflow, making the draft, publishing it,
+  uploading to TestFlight. A yes to one isn't a yes to the next.
+- **Only the person signs.** `draft` and `notice` need their release key. Never open, copy or try the key, and never ask for
+  its passphrase.
+- **Release files are only installed in the VMs.** Never on a computer somebody uses, also not to check quickly. Never touch
+  `~/.meh`, `~/.local/bin/mehd`, `/Applications/meh.app` or port 7433.
+- **What was verified is what gets published.** Don't rebuild or replace a file after `verify`. If one has to change, it's
+  the next version.
+- **Never print, log or commit secrets,** such as what's in `~/meh_secrets.env`, a `.p8` or a `.p12`. Keep settings that are
+  there already.
+- **A check that didn't run isn't a pass.** Say which failed, which were blocked and why.
 
-## A whole release
+## Steps
 
-Follow [the playbook](../../../docs/releasing.md#a-release). `./dev release` has three steps, and each computer can do
-those it has the tools for. If the computers are meh devices, start a thread on each one, give it only its step, and pass
-the folder on as files or with `scp`. Making the draft and publishing it each need the user's yes.
+You coordinate. Start a thread on each computer for its step, and give it only that: the exact commit, the folder, and what it
+may not touch. Every computer checks out the tag: a step refuses files from another commit.
 
-## 1. One-time install from `~/meh_secrets.env`
+1. **Days before:** `./dev audit`. A fix for what it finds needs time, and a full round of checks.
+2. **Look before you build.** On each computer: `./dev setup --check`, `docker info` (in WSL it's a setting of Docker Desktop),
+   `gh auth status`, `npx sentry@4.8.0 auth status`, free disk, that nothing else is building, and that it won't fall asleep
+   (`caffeinate` on a Mac). The one that verifies is Linux on x64, and needs `/dev/kvm` and
+   `rustup target add x86_64-unknown-linux-musl`. Compare the devices' versions of meh: files don't travel between ones that are
+   too far apart. Never update a device yourself, ask the person to. Ask which computer has the release key.
+3. **Set the version** in `Cargo.toml` and `Cargo.lock`, if it isn't the one they want.
+4. **Write the release notes:** `release-notes/<version>.md`, like [the first](../../../release-notes/0.1.0.md). The app's
+   **Changelog** opens them, so they're for people who use meh, not for who works on it. Read every commit since the last tag,
+   `git log v<last>..`, and say at a high level what people can do now, what changed for them, and what doesn't work yet. Leave out
+   what they can't notice, and take every claim from the code, not from a commit's title. Show them to the person before the tag:
+   it has to contain them.
+5. **Check the code:** `./dev test --clean` on the commit that gets the tag, with the notes in it. What lands later goes in
+   the next version.
+6. **Tag,** once they say yes. Then put the next version in `Cargo.toml` and `Cargo.lock` on `main`.
+7. **Build:** `./dev release mac` on the Mac, about 45 minutes. Send the `mehd`s and `build` to the others, then run
+   `./dev release apps` on Linux on x64, about 20, and on ARM, which can be the Mac with Docker. There's no draft without all five
+   apps.
+8. **Gather everything** on the computer that verifies. A message to a thread takes 256 MB of files, so send each `.dmg` by
+   itself. Compare every sha256 on arrival.
+9. **Inspect:** `./dev release verify <folder>`. Without a draft it only reads the files, in about a minute. Solve everything
+   it finds before you ask anybody to sign. Then send the folder on to the computer with the key.
+10. **Draft:** the key has a passphrase, so the person runs this in their own terminal on that computer. Give them every line
+    to paste: `cd` to the worktree, the checkout of the tag, and `./dev release draft <folder> <key>`. If it stops halfway, look
+    at what's on GitHub before anybody runs it again. Then bring `<folder>/notice` back, and compare its sha256 too.
+11. **Verify:** `./dev release verify <folder>` again. Now it downloads the draft, and installs, uses and updates it in VMs, in
+    about 10 minutes. The first time it makes a VM image, which takes 10 more. `<folder>.verified` keeps what it found, and `offer`
+    needs it.
+12. **Look at every picture** in `<folder>.verified`. The scripts know that a button is there and painted, not that it looks
+    right. Compare with [`DESIGN.md`](../../../DESIGN.md) if something seems off.
+13. **Report:** what passed, failed and was blocked, with the pictures that matter, and [what this can't
+    try](#what-this-cant-try). If something failed or was blocked, say not to publish it. If the notes promise too much, correct
+    the file on `main` and the draft's text on GitHub: `verify` compares them.
+14. **They publish it** on GitHub, never as a pre-release. From then on `/install` and the downloads for Mac and Windows give
+    people the new version.
+15. **Offer it right after,** or the app looks for a notice that isn't there. On `main`: `./dev release offer <folder>`, commit,
+    push. It uses the notice that was verified, so nobody has to sign again. Installed apps and devices then update.
+16. **Check the site:** once it deployed, `./dev release verify <folder> site`.
 
-If the user gave a secrets file at another path, move it to `~/meh_secrets.env` and set `chmod 600` first.
+## What this can't try
 
-Check that expected keys in `~/meh_secrets.env` are present and have no `<PASTE_...>` placeholders — without printing
-values (`SENTRY_AUTH_TOKEN` is optional and not required in the file):
+Say so in the report, and never call these tested:
 
-```sh
-sh -eu -c '
-  sh -n ~/meh_secrets.env
-  set -a && . ~/meh_secrets.env && set +a
-  for key in MAC_CERTIFICATE MAC_CERTIFICATE_PASSWORD APPLE_KEY APPLE_KEY_ID APPLE_ISSUER MEH_SENTRY_DSN MEH_GITHUB_APP MEH_SENTRY_APP; do
-    eval "val=\${$key:-}"
-    case "$val" in
-      "" | "<"*) echo "missing or placeholder: $key" ;;
-      *) echo "ok: $key" ;;
-    esac
-  done
-'
-```
+- **Mac, Windows and Linux on ARM:** their files are inspected, but not installed or opened.
+- Real agent accounts, microphones, a graphics card, and updating from anything older than the last release.
 
-Install once into this clone's `git config`, `~/.appstoreconnect/private_keys/`, and the login keychain — skipping
-anything already set so nothing is overridden:
+## When a check fails
 
-```sh
-sh -eu -c '
-  chmod 600 ~/meh_secrets.env
-  set -a && . ~/meh_secrets.env && set +a
-  set_if_missing() {
-    git config "$1" > /dev/null 2>&1 || [ -z "${2:-}" ] || git config "$1" "$2"
-  }
-  set_if_missing meh.sentryDsn "${MEH_SENTRY_DSN:-}"
-  set_if_missing meh.githubApp "${MEH_GITHUB_APP:-}"
-  set_if_missing meh.sentryApp "${MEH_SENTRY_APP:-}"
-  set_if_missing meh.appleKey "${APPLE_KEY_ID:-}"
-  set_if_missing meh.appleIssuer "${APPLE_ISSUER:-}"
-  if [ -n "${APPLE_KEY:-}" ] && [ -n "${APPLE_KEY_ID:-}" ]; then
-    mkdir -p -m 700 ~/.appstoreconnect/private_keys
-    p8="$HOME/.appstoreconnect/private_keys/AuthKey_$APPLE_KEY_ID.p8"
-    if [ ! -f "$p8" ]; then
-      (
-        umask 077
-        case "$APPLE_KEY" in
-          *"BEGIN PRIVATE KEY"*) printf "%s\n" "$APPLE_KEY" > "$p8" ;;
-          *) printf "%s" "$APPLE_KEY" | base64 --decode > "$p8" ;;
-        esac
-      )
-    fi
-  fi
-  if [ -n "${MAC_CERTIFICATE:-}" ] && [ -n "${MAC_CERTIFICATE_PASSWORD:-}" ] &&
-     ! security find-identity -v -p codesigning | grep -q "\"Developer ID Application: "; then
-    p12=$(mktemp)
-    trap "rm -f \"$p12\"" EXIT
-    (umask 077 && printf "%s" "$MAC_CERTIFICATE" | base64 --decode > "$p12")
-    security import "$p12" -k ~/Library/Keychains/login.keychain-db -P "$MAC_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-  fi
-'
-```
+Read the report and `*-failed-*.png` before you run it again, and never repeat a check until it passes. Run only that part with
+`./dev release verify <folder> app`, find out if it's meh or the VM, and say which. A fault in meh is an issue, and usually stops
+the release: let the person decide.
 
-After this one-time install, `./dev package mac --sign` and `./dev ios testflight` work directly without loading
-`~/meh_secrets.env` on every run.
-
-### Optional GitHub Actions secrets setup
-
-Only when the user asks to configure GitHub Actions secrets on `dcramer/meh` (skips any secret already set on the
-repo):
+To work on the verifier, `scripts/verify/practice.sh` makes two small releases for Linux, signed with keys of its own, and
+`scripts/verify/client.sh` what it talks to meh with:
 
 ```sh
-sh -eu -c '
-  set -a && . ~/meh_secrets.env && set +a
-  existing=$(gh secret list -R dcramer/meh --json name -q ".[].name")
-  for name in MAC_CERTIFICATE MAC_CERTIFICATE_PASSWORD APPLE_KEY APPLE_KEY_ID APPLE_ISSUER; do
-    if printf "%s\n" "$existing" | grep -qx "$name"; then
-      echo "already set on GitHub, skipping: $name"
-      continue
-    fi
-    eval "val=\${$name:-}"
-    [ -n "$val" ] || continue
-    printf "%s" "$val" | gh secret set "$name" -R dcramer/meh
-  done
-'
+made=~/.cache/meh-dev/practice
+node scripts/verify/verify.mjs $made/releases/0.0.9 --version 0.0.9 --previous $made/releases/0.0.8 \
+  --keys "$(cat $made/keys)" --report /tmp/verified --only command,update
 ```
 
-## 2. Preflight checks
+## Only a Mac build, or TestFlight
 
-Run these before compiling so missing tools fail in seconds:
+| | |
+| --- | --- |
+| Signed and notarized Mac app | `./dev package mac --sign` |
+| Check one that's built | `scripts/mac-verify.sh --dmg <file>`, or `--binary tools.meh.mehd <file>` |
+| iPhone app to TestFlight | `./dev ios testflight`. It uploads, so ask first. Processing takes about 15 minutes |
 
-- **macOS host:** `uname -s` must be `Darwin`.
-- **For macOS signing (`./dev package mac --sign`):**
-  - Needs a `Developer ID Application` certificate in the login keychain
-    (`security find-identity -v -p codesigning | grep "Developer ID Application:"`), or `MAC_CERTIFICATE` +
-    `MAC_CERTIFICATE_PASSWORD` in env when the screen is locked.
-  - Needs `meh.appleKey` + `meh.appleIssuer` + `~/.appstoreconnect/private_keys/AuthKey_<id>.p8` (or `APPLE_KEY*` env
-    vars).
-- **For iOS TestFlight (`./dev ios testflight`):**
-  - Needs Xcode (`xcodebuild -version`), `xcodegen` (`command -v xcodegen || brew install xcodegen`), and Rust iOS
-    target (`rustup target list --installed | grep -qx aarch64-apple-ios || rustup target add aarch64-apple-ios`).
-  - Needs `meh.appleKey` + `meh.appleIssuer` + `.p8` file (Xcode makes the certificate with it), `meh.sentryDsn`, and
-    Sentry auth (already logged in or `SENTRY_AUTH_TOKEN` set).
-
-## 3. Build, sign, notarize, and verify the macOS package
-
-```sh
-./dev package mac --sign
-```
-
-*(If the Mac's screen is locked and login keychain access fails, load only `MAC_CERTIFICATE` and
-`MAC_CERTIFICATE_PASSWORD` from `~/meh_secrets.env` without overriding existing env vars:)*
-
-```sh
-sh -eu -c '
-  while IFS= read -r line; do
-    case "$line" in
-      MAC_CERTIFICATE=* | MAC_CERTIFICATE_PASSWORD=*)
-        key=${line%%=*}
-        eval "[ -n \"\${$key+set}\" ] || export $line"
-        ;;
-    esac
-  done < ~/meh_secrets.env
-  ./dev package mac --sign
-'
-```
-
-This builds `mehd`, `meh-app`, and `meh-speech`, signs them with Hardened Runtime + secure timestamp, creates
-`target/packages/meh-mac-<chip>.dmg`, signs and notarizes the `.dmg` with the `.p8` key, staples it, and runs
-`scripts/mac-verify.sh` (`codesign --verify --deep --strict`, Developer ID & team consistency, entitlements, system
-libraries, unchanged `mehd` checksum, `xcrun stapler validate`, and Gatekeeper's answer).
-
-To verify an already-built DMG or standalone `mehd` binary:
-
-```sh
-scripts/mac-verify.sh --dmg target/packages/meh-mac-arm64.dmg
-scripts/mac-verify.sh --binary tools.meh.mehd path/to/mehd-darwin-arm64
-```
-
-## 4. Release iOS to TestFlight
-
-```sh
-./dev ios testflight
-```
-
-This builds `meh-phone` for `aarch64-apple-ios`, archives and uploads `tools.meh.phone` to App Store Connect using the
-`.p8` key (build number = commit count), and uploads dSYMs to Sentry. TestFlight finishes processing in ~15 minutes.
-
-## Troubleshooting
+For the first time on a Mac, follow [Signing and releasing from a Mac](../../../docs/releasing.md#signing-and-releasing-from-a-mac).
 
 | Symptom | Fix |
 | --- | --- |
-| Keychain prompt or error on a locked Mac | Pass `MAC_CERTIFICATE` + `MAC_CERTIFICATE_PASSWORD` from `~/meh_secrets.env` in env so `./dev package mac --sign` uses a temp keychain |
-| `MAC_CERTIFICATE has no valid Developer ID Application certificate` | Wrong password, expired cert, wrong cert type, or `.p12` exported on OpenSSL 3 without `-legacy` |
-| `Apple didn't accept ...` | Read the `notarytool log` JSON printed to stderr; fix the cited binary, entitlement, or dylib |
-| `Sentry didn't get the debug files` | Set `SENTRY_AUTH_TOKEN` or have the user run `npx sentry@4.8.0 auth login` |
+| Keychain prompt or error on a locked Mac | Put `MAC_CERTIFICATE` and `MAC_CERTIFICATE_PASSWORD` from `~/meh_secrets.env` in the environment, and it uses a keychain of its own |
+| `MAC_CERTIFICATE has no valid Developer ID Application certificate` | Wrong password, expired, another kind of certificate, or a `.p12` exported by OpenSSL 3 without `-legacy` |
+| `Apple didn't accept ...` | Read the `notarytool log` it printed, and fix the program, entitlement or library it names |
+| `Sentry didn't get the debug files` | `npx sentry@4.8.0 auth login`, or set `SENTRY_AUTH_TOKEN` |

@@ -7,9 +7,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { after, before, test } from 'node:test';
+import { NEEDED, sumsIn, write } from './verify/record.mjs';
 
 const SCRIPTS = ['release-here', 'release', 'in-ubuntu', 'built-in', 'version', 'install', 'mac-identity', 'bootstrap'];
-const DOWNLOADS = ['mehd-linux-x64', 'mehd-linux-arm64', 'mehd-darwin-x64', 'mehd-darwin-arm64', 'meh-mac-arm64.dmg', 'meh-mac-x64.dmg', 'meh-windows-x64.exe', 'meh-linux-x64.tar.gz'];
+const DOWNLOADS = ['mehd-linux-x64', 'mehd-linux-arm64', 'mehd-darwin-x64', 'mehd-darwin-arm64', 'meh-mac-arm64.dmg', 'meh-mac-x64.dmg', 'meh-windows-x64.exe', 'meh-linux-x64.tar.gz', 'meh-linux-arm64.tar.gz'];
 let folder, repo, built, key, keys;
 
 const git = (...args) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', ...args], { cwd: repo, encoding: 'utf8' }).trim();
@@ -51,6 +52,7 @@ before(async () => {
   built = join(folder, 'built');
   for (const each of ['bin', 'repo/scripts', 'built']) await mkdir(join(folder, each), { recursive: true });
   for (const name of SCRIPTS) await cp(resolve(import.meta.dirname, `${name}.sh`), join(repo, `scripts/${name}.sh`));
+  await cp(resolve(import.meta.dirname, 'verify/record.mjs'), join(repo, 'scripts/verify/record.mjs'));
   await cp(resolve(import.meta.dirname, 'release-image'), join(repo, 'scripts/release-image'), { recursive: true });
   for (const name of ['.node-version', 'rust-toolchain.toml']) await cp(resolve(import.meta.dirname, '..', name), join(repo, name));
   await writeFile(join(repo, 'scripts/notice.txt'), 'version latest\n');
@@ -98,20 +100,72 @@ test('only a pushed tag with everything people download becomes a draft', async 
   await writeFile(join(built, 'build'), `0.1.0 ${git('rev-parse', 'HEAD')}\n`);
   await refuses(['draft', built, key], /git push origin v0\.1\.0/);
   git('push', '-q', 'origin', 'v0.1.0');
-  await rm(join(built, 'meh-windows-x64.exe'));
-  await refuses(['draft', built, key], /no .*meh-windows-x64\.exe/);
-  await writeFile(join(built, 'meh-windows-x64.exe'), 'exe');
+  for (const name of ['meh-windows-x64.exe', 'meh-linux-arm64.tar.gz']) {
+    await rm(join(built, name));
+    await refuses(['draft', built, key], new RegExp(`no .*${name}`));
+    await writeFile(join(built, name), name);
+  }
+  const tagAgain = async () => {
+    git('tag', '-f', 'v0.1.0');
+    git('push', '-qf', 'origin', 'v0.1.0');
+    await writeFile(join(built, 'build'), `0.1.0 ${git('rev-parse', 'HEAD')}\n`);
+  };
+  await writeFile(join(repo, 'scripts/notice.txt'), 'version 0.0.9\n');
+  git('commit', '-qam', 'hold');
+  await tagAgain();
+  await refuses(['draft', built, key], /holds everybody at another version/);
+  git('reset', '-q', '--hard', 'HEAD~1');
+  await tagAgain();
   await refuses(['draft', built, makeKey('another.pem')[0]], /belongs to none of these/);
-  const { status, stdout, stderr, calls } = await release('draft', built, key);
+  const { status, stderr, calls } = await release('draft', built, key);
   assert.equal(status, 0, stderr);
-  assert.match(stdout, /without the Linux app for ARM/);
   const [, files] = calls.match(/gh release create v0\.1\.0 --verify-tag --draft (.*)/);
   for (const name of [...DOWNLOADS, 'release.txt', 'release.txt.sig', 'install']) assert.ok(files.includes(`/${name}`), name);
-  assert.doesNotMatch(files, /\/build( |$)/);
+  assert.doesNotMatch(files, /\/(build|notice)( |$)/);
+  assert.match(await readFile(join(built, 'notice'), 'utf8'), /^version 0\.1\.0$/m, 'trying an update before publishing needs it');
   assert.match(files, /--notes-file release-notes\/0\.1\.0\.md /);
   assert.match(calls, /the key is gone/);
   await program('gh', 'exit 0');
   await refuses(['draft', built, key], /already has a release or a draft of 0\.1\.0/);
+});
+
+test('only what was verified and published goes on the site, and without the key', async () => {
+  const on = join(repo, 'web/site/public/releases/notice');
+  const signed = await readFile(join(built, 'notice'), 'utf8');
+  const cargo = join(repo, 'Cargo.toml');
+  const text = join(repo, 'scripts/notice.txt');
+  await writeFile(text, 'version latest\nagent codex 0.200.3\n');
+  await refuses(['offer', built], /says something else by now/);
+  await writeFile(text, 'version latest\n');
+  const published = join(folder, 'published');
+  await mkdir(published);
+  await writeFile(join(published, 'release.txt'), 'mehd 0.1.0\n');
+  await cp(join(built, 'notice'), join(published, 'notice'));
+  const says = (latest) => program('gh', `case "$*" in *download*) cp '${published}/release.txt' "$7/" ;; *tagName*) echo ${latest} ;; *) echo false ;; esac`);
+  await says('v0.0.9');
+  await refuses(['offer', built], /latest release is v0\.0\.9/);
+  await says('v0.1.0');
+  await refuses(['offer', built], /nobody verified it/);
+  const checks = Object.fromEntries(NEEDED.map((scenario) => [scenario, [{ name: 'it works', outcome: 'passed' }]]));
+  const verified = (more, sums = sumsIn(published)) => write(`${built}.verified`, { sums, checks: { ...checks, ...more } });
+  await mkdir(`${built}.verified`);
+  verified({}, { ...sumsIn(published), 'release.txt': 'another' });
+  await refuses(['offer', built], /isn't what was verified/);
+  verified({ app: [{ name: 'it opens', outcome: 'blocked' }] });
+  await refuses(['offer', built], /app: it opens \(blocked\)/);
+  verified({ update: undefined });
+  await refuses(['offer', built], /update never ran/);
+  verified({});
+  git('push', '-q', 'origin', `${git('commit-tree', '-p', 'HEAD', '-m', 'theirs', 'HEAD^{tree}')}:refs/heads/main`);
+  await refuses(['offer', built], /isn't on top of main/);
+  git('push', '-qf', 'origin', 'HEAD:main');
+  await refuses(['offer', built], /says 0\.1\.0\. It needs a version after/);
+  await writeFile(cargo, '[workspace.package]\nversion = "0.1.1"\n');
+  const { status, stderr } = await release('offer', built);
+  assert.equal(status, 0, stderr);
+  assert.equal(await readFile(on, 'utf8'), signed);
+  await refuses(['offer', built], /has a newer notice/);
+  await rm(on);
 });
 
 test('the notice offers only what is published, and asks for the passphrase of its key once', async () => {
@@ -126,7 +180,7 @@ test('the notice offers only what is published, and asks for the passphrase of i
   await assert.rejects(readFile(signed), { code: 'ENOENT' });
   await writeFile(join(repo, 'scripts/notice.txt'), 'version latest\nagent codex 0.200.3\n');
   await writeFile(join(repo, 'Cargo.toml'), '[workspace.package]\nversion = "0.2.0"\n');
-  await refuses(['notice', key], /still says 0\.2\.0/);
+  await refuses(['notice', key], /says 0\.2\.0\. It needs a version after/);
   await writeFile(join(repo, 'Cargo.toml'), '[workspace.package]\nversion = "0.2.1"\n');
   const { status, stdout, stderr } = await releaseTyping('only you know\n', 'notice', locked);
   assert.equal(status, 0, stderr);
