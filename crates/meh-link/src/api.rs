@@ -62,7 +62,7 @@ use crate::{
 };
 use meh_proto::{
     content::Block,
-    event::{Event, Live, ModelChoice, Sender, SubthreadEnd},
+    event::{Archived, Event, EventKind, Live, ModelChoice, Sender, SubthreadEnd, TurnEnd, Usage},
     extension::Notes,
     id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, ThreadId},
     outline::Turn,
@@ -234,19 +234,26 @@ pub enum Step {
 
 pub type Threads = BTreeMap<ThreadId, Listed>;
 
-pub fn family(all: &Threads, thread: ThreadId) -> Vec<ThreadId> {
+pub fn below(
+    thread: ThreadId,
+    parents: impl Iterator<Item = (ThreadId, Option<ThreadId>)> + Clone,
+) -> Vec<ThreadId> {
     let mut found = vec![thread];
     let mut next = 0;
     while let Some(&parent) = found.get(next) {
         next += 1;
-        found.extend(
-            all.iter()
-                .filter(|(_, l)| l.summary.parent == Some(parent))
-                .map(|(id, _)| *id),
-        );
+        let its = parents.clone().filter(|(_, above)| *above == Some(parent));
+        found.extend(its.map(|(id, _)| id));
     }
     found.remove(0);
     found
+}
+
+pub fn family(all: &Threads, thread: ThreadId) -> Vec<ThreadId> {
+    below(
+        thread,
+        all.iter().map(|(id, its)| (*id, its.summary.parent)),
+    )
 }
 
 pub fn read_with(index: &Index, thread: ThreadId) -> Vec<(ThreadId, u64)> {
@@ -310,6 +317,33 @@ impl Listed {
     pub fn changes(&mut self, change: impl FnOnce(&mut Summary)) {
         change(&mut self.summary);
         self.says_how_it_is(self.status.is_away);
+    }
+
+    pub fn happens(&mut self, events: Vec<EventKind>, at_ms: u64) {
+        self.changes(|summary| {
+            let seq = summary.seq;
+            for kind in events {
+                let event = Event {
+                    seq: summary.seq + 1,
+                    at_ms,
+                    kind,
+                };
+                let _ = summary.apply(&event);
+            }
+            summary.seq = seq;
+        });
+    }
+
+    pub fn once_archived(&self, why: Archived) -> Vec<EventKind> {
+        if self.summary.archived.is_some() {
+            return vec![];
+        }
+        let stops = self
+            .status
+            .is_in_a_turn()
+            .then(|| EventKind::turn_finished(TurnEnd::Interrupted, Usage::default()));
+        let archived = EventKind::Archived { why };
+        stops.into_iter().chain([archived]).collect()
     }
 
     fn says_how_it_is(&mut self, is_away: bool) {

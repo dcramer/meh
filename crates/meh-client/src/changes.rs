@@ -14,7 +14,7 @@ use meh_link::{
     shared::State,
 };
 use meh_proto::{
-    event::{Archived, Event, EventKind, TurnEnd},
+    event::{Archived, EventKind},
     gist,
     id::{DeviceId, ThreadId},
     thread::Summary,
@@ -236,11 +236,11 @@ impl Real {
             ToThread::ReadThread(asked) => self.read(index, thread, asked.upto, at_ms),
             ToThread::ArchiveThread(_) | ToThread::ArchiveAndDrop(_) => {
                 let mut changed = self.happens(index, thread, at_ms, |listed| {
-                    archive(listed, Archived::ByHand)
+                    listed.once_archived(Archived::ByHand)
                 });
                 for child in family(&index.threads, thread) {
                     changed |= self.happens(index, child, at_ms, |listed| {
-                        archive(listed, Archived::WithParent)
+                        listed.once_archived(Archived::WithParent)
                     });
                 }
                 changed
@@ -342,33 +342,9 @@ impl Real {
         self.threads
             .entry(thread)
             .or_insert_with(|| Some(listed.clone()));
-        listed.changes(|summary| {
-            let seq = summary.seq;
-            for kind in events {
-                let event = Event {
-                    seq: summary.seq + 1,
-                    at_ms,
-                    kind,
-                };
-                let _ = summary.apply(&event);
-            }
-            summary.seq = seq;
-        });
+        listed.happens(events, at_ms);
         true
     }
-}
-
-fn archive(listed: &Listed, why: Archived) -> Vec<EventKind> {
-    if listed.summary.archived.is_some() {
-        return vec![];
-    }
-    let stops = listed.status.is_in_a_turn().then(|| {
-        EventKind::turn_finished(TurnEnd::Interrupted, meh_proto::event::Usage::default())
-    });
-    stops
-        .into_iter()
-        .chain([EventKind::Archived { why }])
-        .collect()
 }
 
 fn read(summary: &Summary, upto: u64) -> Vec<EventKind> {

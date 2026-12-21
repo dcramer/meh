@@ -64,7 +64,7 @@ use meh_link::{
         BlobReply, CloneFolders, Commits, ConnectorUse, ErrorCode, FoundRepository, KnownProject,
         Lent, Order, ProjectsThere, PutAway, Report, SeenFolder, StartThread, TerminalAction,
         TerminalChunk, ThreadCommand, ThreadsThere, UnsavedFolder, UpdateThere, What, Why,
-        WorkerCommand, WorkerInfo,
+        WorkerCommand, WorkerInfo, below,
         extensions::ExtensionsThere,
         for_thread::{self, ForThread},
         order,
@@ -1244,17 +1244,8 @@ impl Desk {
 
     pub fn family(&self, thread: ThreadId) -> Result<Vec<ThreadId>, WorkerError> {
         let all = self.0.worker.all()?;
-        let mut found = vec![thread];
-        let mut next = 0;
-        while let Some(&parent) = found.get(next) {
-            next += 1;
-            let its = all
-                .iter()
-                .filter(|(_, (_, summary))| summary.parent == Some(parent));
-            found.extend(its.map(|(id, _)| *id));
-        }
-        found.remove(0);
-        Ok(found)
+        let parents = all.iter().map(|(id, (_, summary))| (*id, summary.parent));
+        Ok(below(thread, parents))
     }
 
     async fn own_command(&self, command: WorkerCommand) -> Answer {
