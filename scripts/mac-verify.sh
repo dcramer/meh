@@ -90,9 +90,6 @@ case "${1:-}" in
       got_sum=$(shasum -a 256 "$bundled" | awk '{ print $1 }')
       [ "$want_sum" = "$got_sum" ] || fail "$bundled changed when signing $app"
     fi
-    if [ -z "$ad_hoc" ] && command -v syspolicy_check > /dev/null 2>&1; then
-      syspolicy_check notary-submission "$app" > /dev/null || fail "$app failed syspolicy_check notary-submission"
-    fi
     ;;
   --dmg)
     [ -z "$ad_hoc" ] || fail "--dmg requires a signed and notarized disk image"

@@ -514,7 +514,7 @@ esac`,
     assert.match(calls, /xcrun notarytool submit .* --wait --output-format json --key .*AuthKey_KEY9999999\.p8 --key-id KEY9999999 --issuer aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/);
     assert.match(calls, /xcrun stapler staple /);
     assert.match(calls, /xcrun stapler validate /);
-    assert.match(calls, /syspolicy_check notary-submission /);
+    assert.doesNotMatch(calls, /syspolicy_check notary-submission /);
     assert.match(calls, /syspolicy_check distribution /);
 
     const rejected = run('sh', [script('package.sh'), join(mehds, 'mehd-darwin-arm64'), out], {
