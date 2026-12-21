@@ -38,10 +38,19 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import androidx.lifecycle.compose.LifecycleResumeEffect
-import com.google.zxing.BarcodeFormat
-import com.journeyapps.barcodescanner.BarcodeView
-import com.journeyapps.barcodescanner.DefaultDecoderFactory
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.PlanarYUVLuminanceSource
+import com.google.zxing.ReaderException
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeReader
+import java.util.concurrent.Executors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -143,7 +152,7 @@ fun PairScreen(gateway: Gateway) {
 }
 
 @Composable
-private fun QuietButton(words: String, action: () -> Unit) {
+fun QuietButton(words: String, action: () -> Unit) {
     Box(Modifier.heightIn(min = Size.row).press(action = action), contentAlignment = Alignment.CenterStart) {
         Text(words, style = Type.control, color = LocalLook.current.quiet)
     }
@@ -207,33 +216,74 @@ private fun Viewfinder(pairing: Boolean, scan: (String) -> Unit) {
         return
     }
 
-    val scanner = remember(context) {
-        BarcodeView(context).apply {
-            setUseTextureView(true)
-            decoderFactory = DefaultDecoderFactory(listOf(BarcodeFormat.QR_CODE))
-            var previous: String? = null
-            decodeContinuous { result ->
-                val link = result.text
-                if (link.startsWith("meh://pair/") && '#' in link && link != previous) {
-                    previous = link
-                    scan(link)
-                }
-            }
-        }
+    val owner = LocalLifecycleOwner.current
+    val preview = remember(context) {
+        PreviewView(context).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE }
+    }
+    var failed by remember { mutableStateOf(false) }
+    if (failed) {
+        FailedLine("Couldn't open the camera. Paste the link instead.")
+        return
     }
     Box(
         Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(Rounded.control))
             .semantics { contentDescription = if (pairing) "Pairing" else "Camera, looking for the code" },
         contentAlignment = Alignment.Center
     ) {
-        AndroidView(factory = { scanner }, modifier = Modifier.fillMaxSize())
+        AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
         if (pairing) {
             Spacer(Modifier.matchParentSize().background(look.deep.copy(alpha = 0.7f)))
             Text("Pairing", style = Type.heading, color = look.text)
         }
     }
-    LifecycleResumeEffect(scanner) {
-        scanner.resume()
-        onPauseOrDispose { scanner.pause() }
+    val onLink by rememberUpdatedState(scan)
+    DisposableEffect(owner, preview) {
+        val ready = ProcessCameraProvider.getInstance(context)
+        val executor = Executors.newSingleThreadExecutor()
+        val camera = Preview.Builder().build().also { it.surfaceProvider = preview.surfaceProvider }
+        val frames = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
+        var provider: ProcessCameraProvider? = null
+        var disposed = false
+        var previous: String? = null
+        val reader = QRCodeReader()
+        frames.setAnalyzer(executor) { image ->
+            val link = image.use { reader.find(it) }
+            if (link != null && link.startsWith("meh://pair/") && '#' in link && link != previous) {
+                previous = link
+                context.mainExecutor.execute { if (!disposed) onLink(link) }
+            }
+        }
+        ready.addListener({
+            if (!disposed) try {
+                val available = ready.get()
+                provider = available
+                val lens = if (available.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
+                    CameraSelector.DEFAULT_BACK_CAMERA
+                } else CameraSelector.DEFAULT_FRONT_CAMERA
+                available.bindToLifecycle(owner, lens, camera, frames)
+            } catch (_: Exception) {
+                failed = true
+            }
+        }, context.mainExecutor)
+        onDispose {
+            disposed = true
+            frames.clearAnalyzer()
+            provider?.unbind(camera, frames)
+            executor.shutdown()
+        }
+    }
+}
+
+private fun QRCodeReader.find(image: ImageProxy): String? {
+    val plane = image.planes.first()
+    val bytes = ByteArray(plane.buffer.remaining())
+    plane.buffer.get(bytes)
+    val source = PlanarYUVLuminanceSource(bytes, plane.rowStride, image.height, 0, 0, image.width, image.height, false)
+    return try {
+        decode(BinaryBitmap(HybridBinarizer(source))).text
+    } catch (_: ReaderException) {
+        null
+    } finally {
+        reset()
     }
 }
