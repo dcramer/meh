@@ -1,7 +1,7 @@
 use super::{archiving::comes_back_for, delivering};
 use crate::{
     gateway::{
-        Gateway, GatewayError, Keep, Result, View,
+        Gateway, GatewayError, Keep, Result, Step, View,
         components::{
             github::{note_click, note_panel},
             threads::{self, PAGE, list_events},
@@ -323,145 +323,89 @@ fn can_pause(gateway: &Gateway, thread: ThreadId) -> Result<()> {
     })
 }
 
-pub async fn begin_edit(gateway: Gateway, caller: Caller, asked: BeginEdit) -> Result<()> {
-    let handled = gateway.with(|core| {
+fn changes_held<R>(
+    gateway: &Gateway,
+    caller: &Caller,
+    asked: &R,
+    message: MessageId,
+    change: impl FnOnce(&mut Step) -> Result<()>,
+) -> Result<bool>
+where
+    R: AsksAThread<Command = ThreadCommand>,
+{
+    let thread = asked.thread();
+    gateway.with(|core| {
         let view = core.view();
-        if !threads::is_held(&view, asked.thread, asked.message) {
-            return Result::Ok(false);
+        if !threads::is_held(&view, thread, message) {
+            return Ok(false);
         }
-        let device = where_it_runs(&view, asked.thread)?;
-        let what: What = order::Thread::new(asked.thread, asked.command()).into();
-        let log_words = words(view.index(), device, &what);
-        core.act(&caller, Keep::ForSure, |step| {
-            let ok = threads::begin_edit(step, asked.thread, asked.message, asked.edit)?;
-            if ok {
-                log_words.into_iter().for_each(|it| step.log_anyway(it.did));
-            }
-            Ok(ok)
-        })
-    })?;
-    if handled {
+        let device = where_it_runs(&view, thread)?;
+        let what = order::Thread::new(thread, asked.clone().command()).into();
+        let words = words(view.index(), device, &what);
+        core.act(caller, Keep::ForSure, |step| {
+            words.into_iter().for_each(|it| step.log_anyway(it.did));
+            change(step)
+        })?;
+        delivering::poke(&mut core.view(), device);
+        Ok(true)
+    })
+}
+
+pub async fn begin_edit(gateway: Gateway, caller: Caller, asked: BeginEdit) -> Result<()> {
+    let BeginEdit {
+        thread,
+        message,
+        edit,
+    } = asked;
+    let change = |step: &mut Step| threads::begin_edit(step, thread, message, edit);
+    if changes_held(&gateway, &caller, &asked, message, change)? {
         return Ok(());
     }
-    can_pause(&gateway, asked.thread)?;
-    changes_it(gateway, caller, asked, asked.message).await
+    can_pause(&gateway, thread)?;
+    changes_it(gateway, caller, asked, message).await
 }
 
 pub async fn leave_edit(gateway: Gateway, caller: Caller, asked: LeaveEdit) -> Result<()> {
-    let handled = gateway.with(|core| {
-        let view = core.view();
-        if !threads::is_held(&view, asked.thread, asked.message) {
-            return Result::Ok(false);
-        }
-        let device = where_it_runs(&view, asked.thread)?;
-        let what: What = order::Thread::new(asked.thread, asked.command()).into();
-        let log_words = words(view.index(), device, &what);
-        let ok = core.act(&caller, Keep::ForSure, |step| {
-            let ok = threads::leave_edit(step, asked.thread, asked.message, asked.edit)?;
-            if ok {
-                log_words.into_iter().for_each(|it| step.log_anyway(it.did));
-            }
-            Ok(ok)
-        })?;
-        if ok {
-            delivering::poke(&mut core.view(), device);
-        }
-        Result::Ok(ok)
-    })?;
-    if handled {
+    let LeaveEdit {
+        thread,
+        message,
+        edit,
+    } = asked;
+    let change = |step: &mut Step| threads::leave_edit(step, thread, message, edit);
+    if changes_held(&gateway, &caller, &asked, message, change)? {
         return Ok(());
     }
-    can_pause(&gateway, asked.thread)?;
-    changes_it(gateway, caller, asked, asked.message).await
+    can_pause(&gateway, thread)?;
+    changes_it(gateway, caller, asked, message).await
 }
 
 pub async fn send_paused(gateway: Gateway, caller: Caller, asked: SendPaused) -> Result<()> {
-    let handled = gateway.with(|core| {
-        let view = core.view();
-        if !threads::is_held(&view, asked.thread, asked.message) {
-            return Result::Ok(false);
-        }
-        let device = where_it_runs(&view, asked.thread)?;
-        let what: What = order::Thread::new(asked.thread, asked.command()).into();
-        let log_words = words(view.index(), device, &what);
-        let ok = core.act(&caller, Keep::ForSure, |step| {
-            let ok = threads::send_paused(step, asked.thread, asked.message)?;
-            if ok {
-                log_words.into_iter().for_each(|it| step.log_anyway(it.did));
-            }
-            Ok(ok)
-        })?;
-        if ok {
-            delivering::poke(&mut core.view(), device);
-        }
-        Result::Ok(ok)
-    })?;
-    if handled {
+    let SendPaused { thread, message } = asked;
+    let change = |step: &mut Step| threads::send_paused(step, thread, message);
+    if changes_held(&gateway, &caller, &asked, message, change)? {
         return Ok(());
     }
-    can_pause(&gateway, asked.thread)?;
-    changes_it(gateway, caller, asked, asked.message).await
+    can_pause(&gateway, thread)?;
+    changes_it(gateway, caller, asked, message).await
 }
 
 pub async fn edit_message(gateway: Gateway, caller: Caller, asked: EditMessage) -> Result<()> {
-    let handled = gateway.with(|core| {
-        let view = core.view();
-        if !threads::is_held(&view, asked.thread, asked.message) {
-            return Result::Ok(false);
-        }
-        let device = where_it_runs(&view, asked.thread)?;
-        let what: What = order::Thread::new(asked.thread, asked.clone().command()).into();
-        let log_words = words(view.index(), device, &what);
-        let ok = core.act(&caller, Keep::ForSure, |step| {
-            let ok = threads::edit(
-                step,
-                asked.thread,
-                asked.message,
-                asked.content.clone(),
-                asked.edit,
-            )?;
-            if ok {
-                log_words.into_iter().for_each(|it| step.log_anyway(it.did));
-            }
-            Ok(ok)
-        })?;
-        if ok {
-            delivering::poke(&mut core.view(), device);
-        }
-        Result::Ok(ok)
-    })?;
-    if handled {
+    let (thread, message, edit) = (asked.thread, asked.message, asked.edit);
+    let content = asked.content.clone();
+    let change = |step: &mut Step| threads::edit(step, thread, message, content, edit);
+    if changes_held(&gateway, &caller, &asked, message, change)? {
         return Ok(());
     }
-    let message = asked.message;
     changes_it(gateway, caller, asked, message).await
 }
 
 pub async fn remove_message(gateway: Gateway, caller: Caller, asked: RemoveMessage) -> Result<()> {
-    let handled = gateway.with(|core| {
-        let view = core.view();
-        if !threads::is_held(&view, asked.thread, asked.message) {
-            return Result::Ok(false);
-        }
-        let device = where_it_runs(&view, asked.thread)?;
-        let what: What = order::Thread::new(asked.thread, asked.command()).into();
-        let log_words = words(view.index(), device, &what);
-        let ok = core.act(&caller, Keep::ForSure, |step| {
-            let ok = threads::remove(step, asked.thread, asked.message)?;
-            if ok {
-                log_words.into_iter().for_each(|it| step.log_anyway(it.did));
-            }
-            Ok(ok)
-        })?;
-        if ok {
-            delivering::poke(&mut core.view(), device);
-        }
-        Result::Ok(ok)
-    })?;
-    if handled {
+    let RemoveMessage { thread, message } = asked;
+    let change = |step: &mut Step| threads::remove(step, thread, message);
+    if changes_held(&gateway, &caller, &asked, message, change)? {
         return Ok(());
     }
-    changes_it(gateway, caller, asked, asked.message).await
+    changes_it(gateway, caller, asked, message).await
 }
 
 pub async fn use_panel(gateway: Gateway, caller: Caller, asked: UsePanel) -> Result<Shown> {

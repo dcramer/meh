@@ -85,7 +85,6 @@ pub fn show(view: &mut View) {
     github::show(view);
     notifications::show(view, now_ms());
     skills::show(view);
-    threads::show(view);
     its_threads::delivering::follow(view);
     updates::follow(view);
     updates::changed(view);

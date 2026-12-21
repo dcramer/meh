@@ -22,8 +22,8 @@ pub use deleting::{
 pub use following::follow_thread;
 pub use following::has_news;
 pub use held::{
-    Held, begin_edit, delivered, edit, has_held, has_to_change_first, hold, is_held, leave_edit,
-    next_for_worker, refused, remove, send_paused, show, workers_waiting,
+    begin_edit, delivered, edit, has_held, has_to_change_first, hold, is_held, leave_edit,
+    next_for_worker, refused, remove, send_paused, workers_waiting,
 };
 pub use listing::{
     Left, Listing, Said, device_is, forget, is_listed, is_read, join, left, owed_reads,
@@ -36,7 +36,7 @@ pub use reading::{PAGE, keeps_trail, list_events};
 pub use requests::routes;
 pub use screens::hand_on;
 pub use starts::{OneAtATime, Starts, are_deleted, didnt_start, goes_to};
-pub use store::{DELETIONS_BY_WORKER, HELD_MESSAGES, TRAILS};
+pub use store::{DELETIONS_BY_WORKER, HELD_MESSAGES, TRAILS, held_messages};
 pub use terminals::has_output;
 
 use crate::gateway::{Result, Step, View, base::Tx};
@@ -51,7 +51,6 @@ pub struct State {
     pub starts: Starts,
     pub sending: OneAtATime,
     pub listing: Listing,
-    pub held: Held,
     followed: Followed,
     terminals: Terminals,
     screens: Asked,
@@ -61,7 +60,6 @@ pub fn load(tx: &Tx) -> Result<State> {
     Ok(State {
         starts: starts::load(tx)?,
         listing: listing::load(tx)?,
-        held: held::load(tx)?,
         ..State::default()
     })
 }

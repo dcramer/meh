@@ -24,8 +24,8 @@ use crate::{internet::Internet, now_ms};
 use axum::{Router, extract::Request, response::Response};
 use meh_link::{
     api::{
-        Index, Listed, Notifications, Order, Report, States, There, Threads, What, WorkerInfo,
-        agents::Models, mcp::Links, tools::ConnectorTools,
+        HeldMessage, Index, Listed, Notifications, Order, Report, States, There, Threads, What,
+        WorkerInfo, agents::Models, mcp::Links, tools::ConnectorTools,
     },
     keys::DeviceKey,
     listen::encrypt,
@@ -429,7 +429,8 @@ struct Kept {
     brought_by: BTreeMap<ProjectId, Option<DeviceId>>,
     receipts: BTreeMap<DeviceId, String>,
     starts: threads::Starts,
-    read: BTreeMap<ThreadId, u64>,
+    held_messages: BTreeMap<ThreadId, Vec<HeldMessage>>,
+    listing: threads::Listing,
 }
 
 impl Kept {
@@ -453,7 +454,11 @@ impl Kept {
             brought_by: core.parts.projects.brought_by().clone(),
             receipts: core.parts.members.holds().1,
             starts: core.parts.threads.starts.clone(),
-            read: core.parts.threads.listing.read.clone(),
+            held_messages: index.held_messages.clone(),
+            listing: threads::Listing {
+                copies: Default::default(),
+                ..core.parts.threads.listing.clone()
+            },
         }
     }
 }

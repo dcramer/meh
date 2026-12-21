@@ -8,6 +8,7 @@ use meh_proto::{
     thread::Trail,
 };
 use rusqlite::{Connection, params};
+use std::collections::BTreeMap;
 
 pub const DELETIONS_BY_WORKER: &str = "CREATE TABLE deletions_by_worker (
          thread TEXT NOT NULL,
@@ -54,10 +55,15 @@ pub fn forget_held(tx: &Tx, message: MessageId) -> Stored<()> {
     Ok(())
 }
 
-pub fn held_messages(db: &Connection) -> Stored<Vec<HeldMessage>> {
+pub fn held_messages(db: &Connection) -> Stored<BTreeMap<ThreadId, Vec<HeldMessage>>> {
     let all = "SELECT message FROM held_messages ORDER BY at_ms, id";
     let read = |(message,): (String,)| parse(&message);
-    those_read(db, "held_messages", all, [], read)
+    let all: Vec<HeldMessage> = those_read(db, "held_messages", all, [], read)?;
+    let mut by_thread: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for message in all {
+        by_thread.entry(message.thread).or_default().push(message);
+    }
+    Ok(by_thread)
 }
 
 pub fn put_trail(tx: &Tx, thread: ThreadId, trail: &Trail) -> Stored<()> {

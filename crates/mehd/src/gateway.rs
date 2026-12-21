@@ -221,6 +221,7 @@ impl Gateway {
         let mut index = Index {
             state: settings.state().clone(),
             threads: store.threads()?,
+            held_messages: store.read(components::threads::held_messages)?,
             workers: known.workers,
             quotas: store.quotas()?,
             apps: known.apps,
