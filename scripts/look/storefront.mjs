@@ -1,3 +1,6 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
 const patch = (added, removed) => ({ structuredPatch: [{ lines: [...Array(removed).fill('-old'), ...Array(added).fill('+new')] }] });
 const edit = (file, added = 9, removed = 2) => ['Edit', { file_path: file, old_string: 'a', new_string: 'b' }, 'ok', patch(added, removed)];
 const run = (command, description, output) => ['Bash', { command, description }, output];
@@ -80,7 +83,7 @@ export const storefront = {
     ['Build the page', edit('web/wait/Page.tsx', 74, 0)],
   ), ...asks('Who gets in first when the shop is full?', 'Who came first', 'Who has something in the cart') },
   tillsdown: { title: 'Take orders while the till is down', ...works(read('api/till/client.rs'), find('fn send_order'), edit('api/till/outbox.rs'), run('cargo test outbox', 'Test the outbox')) },
-  checkout: { title: 'Rewrite the checkout', waits: ['cartapi', 'payment'], starts: ['cartapi', 'cartpage', 'payment', 'oldcarts', 'checkoutdocs'] },
+  checkout: { title: 'Rewrite the checkout', said: 'Rewrite the checkout', waits: ['cartapi', 'payment'], starts: ['cartapi', 'cartpage', 'payment', 'oldcarts', 'checkoutdocs'] },
   cartapi: { title: 'Cart API', ...works(read('api/cart/mod.rs'), run('cargo test cart'), find('fn total'), edit('api/cart/prices.ts')), starts: ['loadtest', 'rounding'] },
   loadtest: { title: 'Load test the cart', ...works(read('k6/cart.js'), run('k6 run cart.js')) },
   rounding: { title: 'Price rounding', ...asks('Round each line, or only the total?', 'Each line', 'Only the total') },
@@ -110,17 +113,31 @@ export const storefront = {
   staging: { title: 'Why is staging slow?', ...says('Its disk was full.') },
   sku: { title: 'Rename the SKU fields', ...asks('Can I drop the old column now?') },
   footer: { title: 'Footer links', ...says('They all work.') },
+  iosapp: { title: 'Try the coupon in the iOS app', on: 'macbook', said: 'Build the iOS app from this commit', prompt: 'Build the iOS app from this commit. Add a coupon, sign in, and see if it stays.', pace: 6000, ...plans(
+    ['Build the app', run('xcodebuild -scheme Storefront', 'Build the iOS app', 'BUILD SUCCEEDED')],
+    ['Add a coupon and sign in', run('idb ui tap 201 640', 'Tap Sign in', 'ok')],
+  ), ...says('The coupon is still there after signing in. I tried it on a simulated iPhone 17 Pro and iPhone Duo.') },
+  lost: { title: '', said: 'The checkout forgets the coupon', writes: { 'web/cart/coupon.ts': 'export const keep = (coupon, cart) => ({ ...cart, coupon });\n' }, ...plans(
+    ['Find where the coupon goes', find('coupon'), read('api/cart/merge.rs')],
+    ['Keep it when someone signs in', edit('api/cart/merge.rs', 14, 3)],
+    ['Test it', run('cargo test coupon', 'Test the coupon', 'test result: ok. 9 passed; 0 failed')],
+  ), ...says("Signing in made a new cart, without the coupon. It's kept now, and a test checks it.") },
+  onmac: { title: '', said: 'Try it in the iOS app, on my Mac', starts: ['iosapp'], tells: 'A subthread on your Mac is on it.', waits: ['iosapp'] },
 };
 
-export const known = (words) => storefront[/#(\w+)/.exec(words)?.[1]];
+export const known = (words) => storefront[/#(\w+)/.exec(words)?.[1]] ?? Object.values(storefront).find(({ said }) => said && words.includes(said));
 
-export async function works_on(it, { tool, step, say, end, message, wait }) {
+export async function works_on(it, { tool, step, say, end, message, wait, folder }) {
   const started = {};
+  for (const [file, text] of Object.entries(it.writes ?? {})) {
+    mkdirSync(dirname(join(folder, file)), { recursive: true });
+    writeFileSync(join(folder, file), text);
+  }
   for (const key of it.starts ?? []) {
-    const { title } = storefront[key];
+    const { title, on, prompt } = storefront[key];
     for (let tries = 0; !started[key] && tries < 40; tries += 1) {
       if (tries) await wait(500);
-      const said = await tool('thread_start', { title, prompt: `${title} #${key}` });
+      const said = await tool('thread_start', { title, prompt: prompt ?? `${title} #${key}`, ...(on && tries < 2 && { on }) });
       started[key] = / as ([\w-]+)\./.exec(said?.content?.[0]?.text)?.[1];
     }
   }
@@ -130,13 +147,13 @@ export async function works_on(it, { tool, step, say, end, message, wait }) {
     await tool('plan_update', { items, scope: 'continuation' });
     for (const [name, input, output, detail] of steps) {
       const goes_on = !it.says && !it.asks && at === plan.length - 2 && input === steps.at(-1)[1];
-      await step(name, input, output ?? 'ok', goes_on ? 3_000_000 : 900, detail);
+      await step(name, input, output ?? 'ok', goes_on ? 3_000_000 : (it.pace ?? 900), detail);
     }
   }
   if (it.waits) {
     const threads = it.waits.map((key) => started[key]);
     await tool('wait', threads.length ? { for: 'threads', threads, deadline: '2h' } : { for: 'time', deadline: '40m' });
-    await say("I'll carry on when they're done.");
+    await say(it.tells ?? "I'll carry on when they're done.");
     return end();
   }
   for (const [description, steps] of Object.entries(it.helps ?? {})) {

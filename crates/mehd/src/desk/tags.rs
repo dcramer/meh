@@ -2,7 +2,8 @@ use crate::{pc::is_wsl, search_path};
 use std::{collections::BTreeSet, path::Path};
 
 pub fn automatic() -> BTreeSet<String> {
-    let system = match std::env::consts::OS {
+    let system = meh_link::pretend::system();
+    let system = match system.as_str() {
         "macos" => "mac",
         other => other,
     };

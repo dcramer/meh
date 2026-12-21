@@ -274,7 +274,7 @@ impl Desk {
         let clones_to = repos::clones_folder(&worker, &home)?;
         let here = Here::load(&worker)?;
         let info = WorkerInfo {
-            system: std::env::consts::OS.to_owned(),
+            system: meh_link::pretend::system(),
             tags: tags::automatic(),
             extensions: ExtensionsThere {
                 checked: Some(here.there()),

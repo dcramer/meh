@@ -12,6 +12,12 @@ pub fn name() -> Option<String> {
     (cfg!(debug_assertions) && !name.is_empty()).then_some(name)
 }
 
+pub fn system() -> String {
+    let system = std::env::var("MEH_PRETEND_SYSTEM").ok();
+    let system = system.filter(|_| cfg!(debug_assertions));
+    system.unwrap_or_else(|| std::env::consts::OS.to_owned())
+}
+
 pub fn crowd() -> Option<usize> {
     let size = std::env::var("MEH_PRETEND_MANY").ok()?;
     let size = cfg!(debug_assertions).then(|| size.parse())?;

@@ -135,7 +135,7 @@ async function turn(run, words, handover) {
   const what = kind(words);
   try {
     const it = known(words);
-    if (it) return await works_on(it, { tool, step, say, end, message, wait });
+    if (it) return await works_on(it, { tool, step, say, end, message, wait, folder: folders.get(run) });
     const [, skill] = /"text":"\/([\w:-]+)/.exec(words) ?? [];
     if (skills(folders.get(run), packs.get(run)).some(({ name }) => name === skill)) await step('Skill', { skill }, `Launching skill: ${skill}`, 300);
     if (/answered your question/.test(words)) {

@@ -19,7 +19,8 @@ const USAGE = `./dev look start            build meh and open it as someone new 
   --theme dracula           or meh_light and others. It's meh_dark without this
   --size 1280x860           the window's size
   --wsl Ubuntu,Debian       as on Windows, with these systems in WSL. The first is the default
-  --ssh forge,office        devices you can reach with SSH. meh gets installed on them for real
+  --ssh forge,office        devices you can reach with SSH. meh gets installed on them for real.
+                            One whose name starts with mac says it is a Mac
   --signed-in forge         which of those Claude Code is signed in on too. It has Fable 5.2 there,
                             and this device doesn't yet
   --reach anywhere          who can connect to the gateway: itself, network or anywhere. network without this
@@ -102,6 +103,7 @@ for host in ${hosts.join(' ')}; do
   home="${base}/ssh/$host"
   mkdir -p "$home/.run"
   cd "$home"
+  case "$host" in mac*) export MEH_PRETEND_SYSTEM=macos ;; esac
   exec env -u MEH_APP_HOME -u MEH_PRETEND_REACH -u MEH_CARRIES -u MEHD HOME="$home" MEH_HOME="$home/mehd" MEH_PRETEND="$host" \\
     XDG_RUNTIME_DIR="$home/.run" SSH_CONNECTION='127.0.0.1 50000 127.0.0.1 22' /bin/sh -c "$3"
 done
