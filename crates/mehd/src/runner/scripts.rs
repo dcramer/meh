@@ -1,8 +1,7 @@
 use super::{ProgramMatch, RunningScript, StartScript};
-use crate::processes;
+use crate::processes::{self, Uses};
 use meh_proto::id::ThreadId;
 use std::{
-    collections::BTreeMap,
     path::Path,
     sync::{Arc, Mutex},
     time::Duration,
@@ -32,8 +31,8 @@ pub async fn stop_processes(threads: &[ThreadId], program_match: Option<ProgramM
     .await;
 }
 
-pub async fn memory() -> Result<BTreeMap<ThreadId, u64>, String> {
-    meh_telemetry::blocking(processes::memory_of_each)
+pub async fn uses() -> Result<Uses, String> {
+    meh_telemetry::blocking(processes::used_by_each)
         .await
         .map_err(|error| error.to_string())
 }

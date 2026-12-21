@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     answer::{Request, requests},
-    disk::{CleanUp, Taken},
+    disk::{CleanUp, Own, Taken},
     load::{Load, Moment},
     place::Computer,
     search,
@@ -76,7 +76,11 @@ requests! {
             moments: Vec<Moment>,
             memory: BTreeMap<ThreadId, u64>,
             #[serde(default)]
+            cpu: Option<BTreeMap<ThreadId, u8>>,
+            #[serde(default)]
             taken: Option<BTreeMap<ThreadId, Taken>>,
+            #[serde(default)]
+            own: Option<Own>,
             #[serde(default)]
             cleaned: Option<Vec<CleanUp>>,
         } => ();

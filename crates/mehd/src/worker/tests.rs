@@ -17,7 +17,7 @@ use crate::runner::{
     Capabilities, CloseOutcome, CloseWhen, DurableOutput, EphemeralOutput, InterruptOutcome,
     NotSent, NumberedOutput, ProgramMatch, ProgramSpec, RunningScript, Runtime,
     Session as RunnerSession, SessionOutput, SignInSpec, StartResult, StartScript, StartSession,
-    StartedSession, scripts,
+    StartedSession, Uses, scripts,
 };
 use crate::spare::Spare;
 use meh_link::api::{Line, UnsavedFolder};
@@ -680,8 +680,8 @@ impl Runtime for Fake {
             Ok(())
         })
     }
-    fn memory(&self) -> Reply<'_, BTreeMap<ThreadId, u64>> {
-        Box::pin(async { scripts::memory().await })
+    fn uses(&self) -> Reply<'_, Uses> {
+        Box::pin(async { scripts::uses().await })
     }
 }
 

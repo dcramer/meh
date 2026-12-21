@@ -160,7 +160,7 @@ end
     meh_testing::until(async || old.into_iter().any(runs), |runs| !runs).await;
     assert!(!runs(nobodys));
     assert!(runs(server) && runs(its));
-    let memory = next.runtime().memory().await.unwrap();
+    let memory = next.runtime().uses().await.unwrap().memory;
     assert!(memory.contains_key(&thread), "{memory:?}");
     let stops = next.runtime();
     stops.stop_processes(&[thread], None).await.unwrap();

@@ -26,13 +26,13 @@ use crate::{
     shell::{At, Shell},
     ui,
 };
-use devices::Measure;
 use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
 use meh_client::{settings::Wanted, sidebar::Page};
-use meh_proto::profile::Harness;
+use meh_link::load::Short;
+use meh_proto::{id::DeviceId, profile::Harness};
 use page::page;
 use size_row::Saves;
 use std::{
@@ -54,7 +54,7 @@ pub struct Fields {
     pub in_view: InputsInView,
     pub is_getting_a_report: bool,
     pub asks_load: Option<Task<()>>,
-    pub measure: Measure,
+    pub meter: Option<(DeviceId, Short)>,
     pub check: Option<devices::Check>,
     pub asked_agent: Option<Harness>,
     pub checking_skills: BTreeSet<Option<String>>,
@@ -76,7 +76,7 @@ impl Fields {
         Self {
             connectors: self.connectors.start_over(),
             extensions: self.extensions.start_over(),
-            measure: self.measure,
+            meter: self.meter,
             searches: self.searches,
             checking_skills: self.checking_skills,
             ..Self::default()

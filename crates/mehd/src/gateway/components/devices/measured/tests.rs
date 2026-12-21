@@ -10,6 +10,7 @@ fn database() -> Connection {
     let db = Connection::open_in_memory().unwrap();
     db.execute_batch(TABLES).unwrap();
     db.execute_batch(CLEAN_UPS).unwrap();
+    db.execute_batch(CPU_AND_OWN).unwrap();
     db
 }
 
@@ -17,6 +18,7 @@ fn moment(at_ms: u64, cpu_percent: u8, memory_bytes: u64, threads_bytes: u64) ->
     Moment {
         at_ms,
         cpu_percent,
+        threads_cpu_percent: Some(cpu_percent / 2),
         memory_bytes,
         threads_bytes,
     }
@@ -30,7 +32,9 @@ fn with(moments: Vec<Moment>) -> ask::Measured {
         },
         moments,
         memory: BTreeMap::new(),
+        cpu: None,
         taken: None,
+        own: None,
         cleaned: None,
     }
 }
@@ -132,6 +136,52 @@ fn sizes_from_before_extensions_counted_are_measured_again() {
     db.execute("INSERT INTO measured VALUES (?1, ?2, ?3, ?4)", old)
         .unwrap();
     db.execute_batch(CLEAN_UPS).unwrap();
+    db.execute_batch(CPU_AND_OWN).unwrap();
     let kept = measured(&db, worker).unwrap().unwrap();
     assert!(kept.taken.is_empty() && kept.cleaned.is_empty());
+}
+
+#[test]
+fn a_device_that_cant_measure_its_cpu_and_own_space_says_nothing_of_it() {
+    let (db, worker) = (Connection::open_in_memory().unwrap(), DeviceId::made_at(1));
+    db.execute_batch(TABLES).unwrap();
+    db.execute_batch(CLEAN_UPS).unwrap();
+    let id = worker.to_string();
+    let load = json(&Load::default());
+    db.execute(
+        "INSERT INTO measured VALUES (?1, ?2, '{}', '{}', '[]')",
+        params![id, load],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO moments VALUES (?1, ?2, 30, 80, 60)",
+        params![id, whole(NOW)],
+    )
+    .unwrap();
+    db.execute_batch(CPU_AND_OWN).unwrap();
+    let kept = || measured(&db, worker).unwrap().unwrap();
+    assert_eq!((kept().cpu, kept().own), (None, None));
+    let before = moments(&db, worker, NOW).unwrap();
+    assert_eq!(before[0].threads_cpu_percent, None);
+
+    let (thread, own) = (
+        ThreadId::made_at(1),
+        Own {
+            agents_bytes: 7,
+            ..Own::default()
+        },
+    );
+    let cpu = BTreeMap::from([(thread, 40)]);
+    let its = ask::Measured {
+        cpu: Some(cpu.clone()),
+        own: Some(own),
+        ..with(vec![moment(NOW, 30, 80, 60)])
+    };
+    put(&db, worker, &its, NOW).unwrap();
+    assert_eq!((kept().cpu, kept().own), (Some(cpu), Some(own)));
+    let after = moments(&db, worker, NOW).unwrap();
+    assert_eq!(after, [moment(NOW, 30, 80, 60)]);
+
+    put(&db, worker, &with(vec![]), NOW).unwrap();
+    assert_eq!((kept().cpu, kept().own), (None, Some(own)));
 }

@@ -1,77 +1,58 @@
 use crate::{
-    Named, project_name,
-    words::{ago, all, bytes, count, day, local, span},
+    Named,
+    load::ThreadLine,
+    words::{ago, all, bytes, local, span},
 };
 use meh_link::{
     api::{Index, Listed},
-    disk::{CleanUp, Why},
+    disk::Why,
     load::{LoadReport, ThreadLoad},
 };
-use meh_proto::{
-    id::{DeviceId, ThreadId},
-    thread::Does,
-};
+use meh_proto::{id::DeviceId, thread::Does};
 use std::{cmp::Reverse, collections::BTreeMap};
 
-pub const DAYS: usize = 14;
-const DAY_MS: u64 = 24 * 60 * 60 * 1000;
-const WORTH_SAYING: u64 = 1_000_000;
-const NAMED: usize = 3;
-const BIGGEST: usize = 5;
+const DAYS: i32 = 14;
+pub(crate) const WORTH_SAYING: u64 = 1_000_000;
+pub const NAMED: usize = 5;
 const NEWEST: usize = 5;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Part {
     pub name: String,
     pub bytes: u64,
+    pub holds: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Breakdown {
+    pub title: &'static str,
+    pub bytes: u64,
+    pub parts: Vec<Part>,
 }
 
 impl Part {
+    fn new(name: &str, bytes: u64, holds: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            bytes,
+            holds: holds.to_owned(),
+        }
+    }
+
     pub fn says(&self) -> String {
         format!("{} {}", self.name, bytes(self.bytes))
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Big {
-    pub thread: ThreadId,
-    pub title: String,
-    pub about: String,
-    pub goes: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Freed {
-    pub bytes: u64,
-    pub words: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Gone {
-    pub thread: ThreadId,
-    pub title: String,
-    pub about: String,
-    pub size: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CleanedUp {
-    pub sums: Vec<(String, String)>,
-    pub days: Vec<Freed>,
-    pub newest: Vec<Gone>,
+    pub freed: String,
+    pub newest: Vec<ThreadLine>,
 }
 
-pub fn is_measured(report: &LoadReport) -> bool {
-    let taken = report.threads.iter().any(|its| its.taken.all_bytes() > 0);
-    taken || !report.cleaned.is_empty()
-}
-
-pub fn temporary_bytes(report: &LoadReport) -> u64 {
-    report.threads.iter().map(|its| its.taken.all_bytes()).sum()
-}
-
-pub fn parts(report: &LoadReport, name_of: impl Fn(&str) -> String) -> Vec<Part> {
-    let (mut worktrees, mut files) = (0, 0);
+pub fn breakdown(report: &LoadReport, name_of: impl Fn(&str) -> String) -> Breakdown {
+    let own = report.own.unwrap_or_default();
+    let (mut worktrees, mut files) = (own.worktrees_bytes, 0);
     let mut extensions = BTreeMap::<&str, u64>::new();
     for its in report.threads.iter().map(|its| &its.taken) {
         worktrees += its.worktree_bytes;
@@ -80,28 +61,63 @@ pub fn parts(report: &LoadReport, name_of: impl Fn(&str) -> String) -> Vec<Part>
             *extensions.entry(id).or_default() += held.goes_bytes + held.stays_bytes;
         }
     }
-    let mut extensions: Vec<_> = extensions.into_iter().collect();
-    extensions.sort_by_key(|(_, bytes)| Reverse(*bytes));
-    let rest = extensions.iter().skip(NAMED).map(|(_, bytes)| bytes).sum();
-    let part = |name: &str, bytes| Part {
-        name: name.to_owned(),
+    let extensions = extensions.into_iter().map(|(id, bytes)| {
+        let name = name_of(id);
+        Part::new(&name, bytes, &format!("What {name} keeps for threads"))
+    });
+    let mut parts = vec![
+        Part::new("Worktrees", worktrees, "What threads work in"),
+        Part::new("Files", files, "What was sent to threads"),
+        Part::new(
+            "Conversations",
+            own.conversations_bytes,
+            "Threads and their output",
+        ),
+        Part::new("Agents", own.agents_bytes, "The agents that meh installed"),
+        Part::new(
+            "Accounts",
+            own.accounts_bytes,
+            "What agents keep per account",
+        ),
+        Part::new(
+            "Repositories",
+            own.repositories_bytes,
+            "Clones that worktrees are made from",
+        ),
+        Part::new(
+            "Updates",
+            own.updates_bytes,
+            "Downloads, and versions to go back to",
+        ),
+    ];
+    parts.extend(extensions);
+    let bytes = parts.iter().map(|part| part.bytes).sum::<u64>() + own.other_bytes;
+    parts.retain(|part| part.bytes >= WORTH_SAYING);
+    parts.sort_by_key(|part| Reverse(part.bytes));
+    let folded = parts.split_off(parts.len().min(NAMED));
+    let named: u64 = parts.iter().map(|part| part.bytes).sum();
+    parts.extend(other(&folded, bytes - named));
+    Breakdown {
+        title: match report.own {
+            Some(_) => "Used by meh",
+            None => "Temporary work",
+        },
         bytes,
-    };
-    let named = extensions.iter().take(NAMED);
-    let named = named.map(|(id, bytes)| part(&name_of(id), *bytes));
-    let used = report.load.disk.used_bytes();
-    let others = used.saturating_sub(temporary_bytes(report));
-    let parts = std::iter::once(part("Worktrees", worktrees))
-        .chain(named)
-        .chain([
-            part("Other extensions", rest),
-            part("Files sent to threads", files),
-            part("Everything else", others),
-        ]);
-    parts.filter(|part| part.bytes >= WORTH_SAYING).collect()
+        parts,
+    }
 }
 
-fn how_it_is(listed: &Listed, now_ms: u64) -> String {
+fn other(folded: &[Part], in_all: u64) -> Option<Part> {
+    let rest = in_all - folded.iter().map(|part| part.bytes).sum::<u64>();
+    let mut holds: Vec<_> = folded.iter().map(Part::says).collect();
+    if rest >= WORTH_SAYING {
+        holds.push(format!("{} of small things", bytes(rest)));
+    }
+    let is_worth_it = in_all >= WORTH_SAYING;
+    is_worth_it.then(|| Part::new("Other", in_all, &all(&holds)))
+}
+
+pub(crate) fn how_it_is(listed: &Listed, now_ms: u64) -> String {
     let (summary, status) = (&listed.summary, &listed.status);
     if let Some(at_ms) = summary.archived.and(summary.archived_at_ms) {
         return format!("archived {}", ago(at_ms, now_ms));
@@ -115,31 +131,12 @@ fn how_it_is(listed: &Listed, now_ms: u64) -> String {
     }
 }
 
-fn when_it_goes(its: &ThreadLoad, now_ms: u64) -> String {
+pub(crate) fn when_it_goes(its: &ThreadLoad, now_ms: u64) -> String {
     match its.goes_at_ms {
         None => "Stays".to_owned(),
         Some(at_ms) if at_ms <= now_ms => "Goes next".to_owned(),
         Some(at_ms) => format!("Goes in {}", span(at_ms - now_ms)),
     }
-}
-
-pub fn biggest(index: &Index, report: &LoadReport, now_ms: u64) -> Vec<Big> {
-    let mut threads: Vec<_> = report.threads.iter().collect();
-    threads.retain(|its| its.taken.all_bytes() >= WORTH_SAYING);
-    threads.sort_by_key(|its| Reverse(its.taken.all_bytes()));
-    let named = Named::new(index, &report.not_on_the_list);
-    let big = threads.into_iter().filter_map(|its| {
-        let listed = named.get(its.thread)?;
-        let project = project_name(index, listed.project);
-        let size = bytes(its.taken.all_bytes());
-        Some(Big {
-            thread: its.thread,
-            title: listed.summary.title.clone(),
-            about: format!("{project}, {}", how_it_is(listed, now_ms)),
-            goes: format!("{}, {size}", when_it_goes(its, now_ms)),
-        })
-    });
-    big.take(BIGGEST).collect()
 }
 
 fn because(why: Why) -> &'static str {
@@ -148,25 +145,6 @@ fn because(why: Why) -> &'static str {
         Why::Unused => "finished and unused",
         Why::LowDisk => "the disk was low",
         Why::OverLimit => "past the limit",
-    }
-}
-
-fn freed_on(its: &[&CleanUp], at_ms: u64, now_ms: u64) -> Freed {
-    let mut by_why = BTreeMap::<&str, u64>::new();
-    for it in its {
-        *by_why.entry(because(it.why)).or_default() += it.bytes;
-    }
-    let bytes_freed = its.iter().map(|it| it.bytes).sum();
-    let mostly = if by_why.len() > 1 { "mostly " } else { "" };
-    let most = by_why.into_iter().max_by_key(|(_, bytes)| *bytes);
-    let on = sentence(&day(at_ms, now_ms));
-    let words = match most {
-        None => format!("{on}: nothing"),
-        Some((why, _)) => format!("{on}: {}, {mostly}{why}", bytes(bytes_freed)),
-    };
-    Freed {
-        bytes: bytes_freed,
-        words,
     }
 }
 
@@ -181,22 +159,12 @@ pub fn cleaned_up(
     report: &LoadReport,
     name_of: impl Fn(&str) -> String,
     now_ms: u64,
-) -> CleanedUp {
+) -> Option<CleanedUp> {
     let today = local(now_ms).date();
     let days_ago = |at_ms| (today - local(at_ms).date()).get_days();
     let recent = report.cleaned.iter();
-    let recent = recent.filter(|it| (0..DAYS as i32).contains(&days_ago(it.at_ms)));
+    let recent = recent.filter(|it| (0..DAYS).contains(&days_ago(it.at_ms)));
     let recent: Vec<_> = recent.collect();
-    if recent.is_empty() {
-        return CleanedUp::default();
-    }
-    let days = (0..DAYS as u64).rev().map(|back| {
-        let its = recent.iter().copied();
-        let its: Vec<_> = its.filter(|it| days_ago(it.at_ms) == back as i32).collect();
-        let at_ms = its.first().map(|it| it.at_ms);
-        freed_on(&its, at_ms.unwrap_or(now_ms - back * DAY_MS), now_ms)
-    });
-    let days = days.collect();
     let named = Named::new(index, &report.not_on_the_list);
     let newest = recent.iter().rev().filter_map(|it| {
         let title = named.get(it.thread)?.summary.title.clone();
@@ -208,30 +176,22 @@ pub fn cleaned_up(
             ""
         };
         let when = sentence(&ago(it.at_ms, now_ms));
-        Some(Gone {
+        Some(ThreadLine {
             thread: it.thread,
             title,
             about: format!("{}, {}{back}", all(&what), because(it.why)),
-            size: match it.bytes {
+            says: match it.bytes {
                 0 => when,
                 freed => format!("{when}, {}", bytes(freed)),
             },
         })
     });
-    let newest = newest.take(NEWEST).collect();
-    let freed = recent.iter().map(|it| it.bytes).sum();
-    let back = recent.iter().filter(|it| it.came_back).count();
-    let times = count(recent.len() as u64, "clean-up");
-    let (number, clean_ups) = times.split_once(' ').unwrap_or((&times, ""));
-    CleanedUp {
-        sums: vec![
-            (bytes(freed), format!("freed in {DAYS} days")),
-            (number.to_owned(), clean_ups.to_owned()),
-            (back.to_string(), "brought back".to_owned()),
-        ],
-        days,
+    let newest: Vec<_> = newest.take(NEWEST).collect();
+    let freed = bytes(recent.iter().map(|it| it.bytes).sum());
+    (!newest.is_empty()).then(|| CleanedUp {
+        freed: format!("{freed} in {DAYS} days"),
         newest,
-    }
+    })
 }
 
 pub fn on_devices(index: &Index) -> Vec<(DeviceId, String, String)> {
@@ -251,21 +211,23 @@ pub fn on_devices(index: &Index) -> Vec<(DeviceId, String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sidebar::tests::Bench;
+    use crate::{load::lines, sidebar::tests::Bench};
     use meh_link::{
-        disk::{Held, Taken},
-        load::{Load, Room},
+        disk::{CleanUp, Held, Own, Taken},
+        load::Short,
     };
-    use meh_proto::event::Archived;
+    use meh_proto::{event::Archived, id::ThreadId};
     use meh_testing::Pretend as _;
 
     const GB: u64 = 1_000_000_000;
     const HOUR: u64 = 60 * 60 * 1000;
+    const DAY_MS: u64 = 24 * HOUR;
     const NOW: u64 = 1_797_300_000_000;
 
     fn load(thread: ThreadId, taken: Taken, goes_at_ms: Option<u64>) -> ThreadLoad {
         ThreadLoad {
             thread,
+            cpu_percent: None,
             memory_bytes: 0,
             taken,
             goes_at_ms,
@@ -276,45 +238,61 @@ mod tests {
         id.to_uppercase()
     }
 
+    fn told(report: &LoadReport) -> Vec<String> {
+        let its = breakdown(report, name);
+        let parts = its.parts.iter().map(Part::says);
+        let all = format!("{} {}", its.title, bytes(its.bytes));
+        std::iter::once(all).chain(parts).collect()
+    }
+
     #[test]
-    fn a_disk_is_split_into_what_threads_left_and_everything_else() {
+    fn what_meh_uses_is_told_by_its_five_biggest_parts() {
         let held = |goes_bytes, stays_bytes| Held {
             goes_bytes: goes_bytes * GB,
             stays_bytes: stays_bytes * GB,
         };
         let taken = Taken {
             worktree_bytes: 50 * GB,
-            extensions: [
-                ("a".to_owned(), held(1, 1)),
-                ("b".to_owned(), held(3, 0)),
-                ("c".to_owned(), held(0, 4)),
-                ("d".to_owned(), held(0, 1)),
-            ]
-            .into(),
+            extensions: [("a".to_owned(), held(2, 4)), ("b".to_owned(), held(1, 0))].into(),
             ..Taken::default()
         };
-        let report = LoadReport {
-            load: Load {
-                disk: Room {
-                    left_bytes: 40 * GB,
-                    all_bytes: 200 * GB,
-                },
-                ..Load::default()
-            },
+        let own = Own {
+            worktrees_bytes: 10 * GB,
+            conversations_bytes: 5 * GB,
+            agents_bytes: 7 * GB,
+            updates_bytes: 3 * GB,
+            accounts_bytes: 2 * GB,
+            repositories_bytes: 400_000,
+            other_bytes: GB / 2,
+        };
+        let mut report = LoadReport {
             threads: vec![load(ThreadId::made_at(1), taken, None)],
+            own: Some(own),
             ..LoadReport::default()
         };
-        let said: Vec<_> = parts(&report, name).iter().map(Part::says).collect();
         let wanted = [
-            "Worktrees 50 GB",
-            "C 4.0 GB",
-            "B 3.0 GB",
-            "A 2.0 GB",
-            "Other extensions 1.0 GB",
-            "Everything else 100 GB",
+            "Used by meh 85 GB",
+            "Worktrees 60 GB",
+            "Agents 7.0 GB",
+            "A 6.0 GB",
+            "Conversations 5.0 GB",
+            "Updates 3.0 GB",
+            "Other 3.5 GB",
         ];
-        assert_eq!(said, wanted);
-        assert!(is_measured(&report) && !is_measured(&LoadReport::default()));
+        assert_eq!(told(&report), wanted);
+        let other = breakdown(&report, name).parts.pop().unwrap();
+        let holds = "Accounts 2.0 GB, B 1.0 GB and 500 MB of small things";
+        assert_eq!(other.holds, holds);
+
+        report.own = None;
+        let from_an_older_mehd = [
+            "Temporary work 57 GB",
+            "Worktrees 50 GB",
+            "A 6.0 GB",
+            "B 1.0 GB",
+        ];
+        assert_eq!(told(&report), from_an_older_mehd);
+        assert_eq!(told(&LoadReport::default()), ["Temporary work 0 bytes"]);
     }
 
     #[test]
@@ -336,8 +314,8 @@ mod tests {
             ],
             ..LoadReport::default()
         };
-        let big = biggest(&bench.index, &report, NOW);
-        let said: Vec<_> = big.iter().map(|it| (&*it.about, &*it.goes)).collect();
+        let big = lines(&bench.index, &report, Short::Disk, NOW);
+        let said: Vec<_> = big.iter().map(|it| (&*it.about, &*it.says)).collect();
         let wanted = [
             (
                 "api-server, finished 3 hours ago",
@@ -360,7 +338,7 @@ mod tests {
     }
 
     #[test]
-    fn clean_ups_are_summed_by_day_and_the_newest_are_named() {
+    fn clean_ups_are_summed_and_the_newest_are_named() {
         let mut bench = Bench::new();
         let thread = bench.thread("Port the parser", |_| {});
         let clean_up = |back_ms: u64, why, size: u64, came_back| CleanUp {
@@ -379,27 +357,12 @@ mod tests {
             ],
             ..LoadReport::default()
         };
-        let cleaned = cleaned_up(&bench.index, &report, name, NOW);
-        let sums: Vec<_> = cleaned
-            .sums
-            .iter()
-            .map(|(n, of)| format!("{n} {of}"))
-            .collect();
-        assert_eq!(
-            sums,
-            ["32 GB freed in 14 days", "2 clean-ups", "1 brought back"]
-        );
-        assert_eq!(cleaned.days.len(), DAYS);
-        assert_eq!(cleaned.days[DAYS - 2].bytes, 32 * GB);
-        assert_eq!(
-            cleaned.days[DAYS - 2].words,
-            "Yesterday: 32 GB, mostly finished and unused"
-        );
-        assert_eq!(cleaned.days[DAYS - 1].words, "Today: nothing");
+        let cleaned = cleaned_up(&bench.index, &report, name, NOW).unwrap();
+        assert_eq!(cleaned.freed, "32 GB in 14 days");
         let newest: Vec<_> = cleaned
             .newest
             .iter()
-            .map(|it| (&*it.about, &*it.size))
+            .map(|it| (&*it.about, &*it.says))
             .collect();
         let wanted = [
             (
@@ -413,6 +376,6 @@ mod tests {
         ];
         assert_eq!(newest, wanted);
         let none = cleaned_up(&bench.index, &LoadReport::default(), name, NOW);
-        assert_eq!(none, CleanedUp::default());
+        assert_eq!(none, None);
     }
 }

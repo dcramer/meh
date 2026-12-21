@@ -59,7 +59,7 @@ use mehd::{
         Capabilities, CloseOutcome, CloseWhen, Cloud, DurableOutput, InterruptOutcome,
         LocalServerSpec, NotSent, NumberedOutput, ProgramMatch, ProgramSpec, Refusal,
         RunningScript, Runtime, Session, SessionOutput, SignInSpec, StartResult, StartScript,
-        StartSession, StartedLocalServer, StartedSession, TerminalSpec, Used, scripts,
+        StartSession, StartedLocalServer, StartedSession, TerminalSpec, Used, Uses, scripts,
         services::{LocalServices, ServiceCallbacks},
     },
     store::Store,
@@ -412,8 +412,8 @@ impl Runtime for Echoes {
     fn stop_processes<'a>(&'a self, _: &'a [ThreadId], _: Option<ProgramMatch>) -> Reply<'a, ()> {
         Box::pin(async { Ok(()) })
     }
-    fn memory(&self) -> Reply<'_, BTreeMap<ThreadId, u64>> {
-        Box::pin(async { Ok(BTreeMap::new()) })
+    fn uses(&self) -> Reply<'_, Uses> {
+        Box::pin(async { Ok(Uses::default()) })
     }
     fn start_local_server(&self, spec: LocalServerSpec) -> Reply<'_, StartedLocalServer, Refusal> {
         let services = self.services().services.clone();
@@ -580,8 +580,8 @@ impl Runtime for Stocked {
     fn stop_processes<'a>(&'a self, _: &'a [ThreadId], _: Option<ProgramMatch>) -> Reply<'a, ()> {
         Box::pin(async { Ok(()) })
     }
-    fn memory(&self) -> Reply<'_, BTreeMap<ThreadId, u64>> {
-        Box::pin(async { Ok(BTreeMap::new()) })
+    fn uses(&self) -> Reply<'_, Uses> {
+        Box::pin(async { Ok(Uses::default()) })
     }
 }
 
@@ -1837,7 +1837,9 @@ async fn info_shows_the_memory_its_device_last_measured_until_everything_is_stop
     let thread = remote.start("hello").await;
     let memory = [(thread, 640_000_000), (ThreadId::made_at(2), 1 << 30)];
     let load = nearly_out_of_memory();
-    remote.desk.has_measured(1, &load, memory.into());
+    remote
+        .desk
+        .has_measured(1, &load, load::of_memory(memory.into()));
     let says = async || {
         let tabs = remote.app.ask(ListPanels { thread }).await.unwrap();
         let info = tabs.into_iter().find(|tab| tab.id == "info").unwrap();

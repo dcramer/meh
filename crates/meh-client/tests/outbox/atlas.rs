@@ -28,13 +28,12 @@ use mehd::{
     runner::{
         Capabilities, CloseOutcome, CloseWhen, DurableOutput, InterruptOutcome, NotSent,
         NumberedOutput, ProgramMatch, ProgramSpec, RunningScript, Runtime, Session, SessionOutput,
-        SignInSpec, StartResult, StartScript, StartSession, StartedSession, scripts,
+        SignInSpec, StartResult, StartScript, StartSession, StartedSession, Uses, scripts,
     },
     store::Store,
     worker::Worker,
 };
 use std::{
-    collections::BTreeMap,
     path::Path,
     sync::{
         Arc,
@@ -196,8 +195,8 @@ impl Runtime for Echoes {
     fn stop_processes<'a>(&'a self, _: &'a [ThreadId], _: Option<ProgramMatch>) -> Reply<'a, ()> {
         Box::pin(async { Ok(()) })
     }
-    fn memory(&self) -> Reply<'_, BTreeMap<ThreadId, u64>> {
-        Box::pin(async { Ok(BTreeMap::new()) })
+    fn uses(&self) -> Reply<'_, Uses> {
+        Box::pin(async { Ok(Uses::default()) })
     }
 }
 

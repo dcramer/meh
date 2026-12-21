@@ -29,6 +29,7 @@ fn busy(cores: u32) -> Measured {
         },
         moments: vec![moment],
         memory: [(ThreadId::made_at(1), 5)].into(),
+        cpu: None,
         taken: Some(
             [(
                 ThreadId::made_at(1),
@@ -36,6 +37,7 @@ fn busy(cores: u32) -> Measured {
             )]
             .into(),
         ),
+        own: None,
         cleaned: None,
     }
 }

@@ -190,8 +190,8 @@ impl Runtime for LocksUp {
     ) -> Reply<'a, ()> {
         self.fake.stop_processes(threads, program_match)
     }
-    fn memory(&self) -> Reply<'_, BTreeMap<ThreadId, u64>> {
-        self.fake.memory()
+    fn uses(&self) -> Reply<'_, Uses> {
+        self.fake.uses()
     }
 }
 

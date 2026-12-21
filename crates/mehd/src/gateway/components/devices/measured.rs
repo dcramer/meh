@@ -4,7 +4,7 @@ use crate::gateway::{
 };
 use meh_link::{
     api::ask,
-    disk::{CleanUp, Taken},
+    disk::{CleanUp, Own, Taken},
     load::{DAY_MS, Load, LoadReport, Moment, ThreadLoad, day_until, moment_of},
     pairing::DeviceKind,
 };
@@ -31,10 +31,16 @@ pub const TABLES: &str = "CREATE TABLE measured (
 pub const CLEAN_UPS: &str = "UPDATE measured SET disk = '{}';
      ALTER TABLE measured ADD COLUMN cleaned TEXT NOT NULL DEFAULT '[]';";
 
+pub const CPU_AND_OWN: &str = "ALTER TABLE measured ADD COLUMN cpu TEXT;
+     ALTER TABLE measured ADD COLUMN own TEXT;
+     ALTER TABLE moments ADD COLUMN threads_cpu_percent INTEGER;";
+
 struct Measured {
     load: Load,
     memory: BTreeMap<ThreadId, u64>,
+    cpu: Option<BTreeMap<ThreadId, u8>>,
     taken: BTreeMap<ThreadId, Taken>,
+    own: Option<Own>,
     cleaned: Vec<CleanUp>,
 }
 
@@ -55,6 +61,7 @@ pub fn load_of(view: &View, worker: DeviceId, now_ms: u64) -> Result<LoadReport>
         return Ok(LoadReport::default());
     };
     let (memory, taken) = (&measured.memory, &measured.taken);
+    let cpu = measured.cpu.as_ref();
     let threads: BTreeSet<ThreadId> = memory.keys().chain(taken.keys()).copied().collect();
     let stays_ms = view.index().state.advanced.finished_stays_ms();
     let goes_at_ms = |thread: &ThreadId, taken: &Taken| {
@@ -80,6 +87,7 @@ pub fn load_of(view: &View, worker: DeviceId, now_ms: u64) -> Result<LoadReport>
         let taken = taken.get(&thread).cloned().unwrap_or_default();
         ThreadLoad {
             thread,
+            cpu_percent: cpu.map(|cpu| cpu.get(&thread).copied().unwrap_or(0)),
             memory_bytes: memory.get(&thread).copied().unwrap_or(0),
             goes_at_ms: goes_at_ms(&thread, &taken),
             taken,
@@ -95,6 +103,7 @@ pub fn load_of(view: &View, worker: DeviceId, now_ms: u64) -> Result<LoadReport>
         threads,
         moments: view.read(|db| moments(db, worker, now_ms))?,
         load: measured.load,
+        own: measured.own,
         cleaned,
     })
 }
@@ -106,20 +115,31 @@ fn put(db: &Connection, worker: DeviceId, its: &ask::Measured, now_ms: u64) -> S
     let is_kept = |it: &&Moment| kept.contains(&it.at_ms) && moment_of(it.at_ms) == it.at_ms;
     let taken = its.taken.as_ref().map(json);
     let cleaned = its.cleaned.as_ref().map(json);
+    let (cpu, own) = (its.cpu.as_ref().map(json), its.own.as_ref().map(json));
     db.execute(
-        "INSERT INTO measured (worker, load, memory, disk, cleaned)
-         VALUES (?1, ?2, ?3, coalesce(?4, '{}'), coalesce(?5, '[]'))
+        "INSERT INTO measured (worker, load, memory, disk, cleaned, cpu, own)
+         VALUES (?1, ?2, ?3, coalesce(?4, '{}'), coalesce(?5, '[]'), ?6, ?7)
          ON CONFLICT (worker) DO UPDATE SET
              load = excluded.load, memory = excluded.memory, disk = coalesce(?4, disk),
-             cleaned = coalesce(?5, cleaned)",
-        params![id, json(&its.load), json(&its.memory), taken, cleaned],
+             cleaned = coalesce(?5, cleaned), cpu = excluded.cpu, own = coalesce(?7, own)",
+        params![
+            id,
+            json(&its.load),
+            json(&its.memory),
+            taken,
+            cleaned,
+            cpu,
+            own
+        ],
     )?;
     for moment in its.moments.iter().filter(is_kept) {
         db.execute(
-            "INSERT INTO moments (worker, at_ms, cpu_percent, memory_bytes, threads_bytes)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO moments
+                 (worker, at_ms, cpu_percent, memory_bytes, threads_bytes, threads_cpu_percent)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT (worker, at_ms) DO UPDATE SET
                  cpu_percent = excluded.cpu_percent,
+                 threads_cpu_percent = excluded.threads_cpu_percent,
                  threads_bytes = iif(excluded.memory_bytes >= memory_bytes,
                      excluded.threads_bytes, threads_bytes),
                  memory_bytes = max(excluded.memory_bytes, memory_bytes)",
@@ -129,6 +149,7 @@ fn put(db: &Connection, worker: DeviceId, its: &ask::Measured, now_ms: u64) -> S
                 moment.cpu_percent,
                 whole(moment.memory_bytes),
                 whole(moment.threads_bytes),
+                moment.threads_cpu_percent,
             ],
         )?;
     }
@@ -140,9 +161,19 @@ fn put(db: &Connection, worker: DeviceId, its: &ask::Measured, now_ms: u64) -> S
 }
 
 fn measured(db: &Connection, worker: DeviceId) -> Stored<Option<Measured>> {
-    let its = "SELECT load, memory, disk, cleaned FROM measured WHERE worker = ?1";
-    let read = |(load, memory, taken, cleaned): (String, String, String, String)| {
+    let its = "SELECT load, memory, disk, cleaned, cpu, own FROM measured WHERE worker = ?1";
+    type Row = (
+        String,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+    );
+    let read = |(load, memory, taken, cleaned, cpu, own): Row| {
         Ok(Measured {
+            cpu: cpu.map(|cpu| parse(&cpu)).transpose()?,
+            own: own.map(|own| parse(&own)).transpose()?,
             load: parse(&load)?,
             memory: parse(&memory)?,
             taken: parse(&taken)?,
@@ -155,7 +186,7 @@ fn measured(db: &Connection, worker: DeviceId) -> Stored<Option<Measured>> {
 
 fn moments(db: &Connection, worker: DeviceId, now_ms: u64) -> Stored<Vec<Moment>> {
     let mut query = db.prepare(
-        "SELECT at_ms, cpu_percent, memory_bytes, threads_bytes FROM moments
+        "SELECT at_ms, cpu_percent, memory_bytes, threads_bytes, threads_cpu_percent FROM moments
          WHERE worker = ?1 AND at_ms >= ?2 ORDER BY at_ms",
     )?;
     let since = whole(*day_until(now_ms).start());
@@ -165,6 +196,7 @@ fn moments(db: &Connection, worker: DeviceId, now_ms: u64) -> Stored<Vec<Moment>
             cpu_percent: row.get(1)?,
             memory_bytes: row.get::<_, i64>(2)? as u64,
             threads_bytes: row.get::<_, i64>(3)? as u64,
+            threads_cpu_percent: row.get(4)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

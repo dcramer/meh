@@ -1,6 +1,6 @@
 use crate::{
     api::Threads,
-    disk::{CleanUp, Taken},
+    disk::{CleanUp, Own, Taken},
 };
 use meh_proto::id::ThreadId;
 use serde::{Deserialize, Serialize};
@@ -51,6 +51,7 @@ pub struct LoadReport {
     pub load: Load,
     pub moments: Vec<Moment>,
     pub threads: Vec<ThreadLoad>,
+    pub own: Option<Own>,
     pub cleaned: Vec<CleanUp>,
     pub not_on_the_list: Threads,
 }
@@ -60,6 +61,7 @@ pub struct LoadReport {
 pub struct Moment {
     pub at_ms: u64,
     pub cpu_percent: u8,
+    pub threads_cpu_percent: Option<u8>,
     pub memory_bytes: u64,
     pub threads_bytes: u64,
 }
@@ -67,6 +69,8 @@ pub struct Moment {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThreadLoad {
     pub thread: ThreadId,
+    #[serde(default)]
+    pub cpu_percent: Option<u8>,
     #[serde(default)]
     pub memory_bytes: u64,
     #[serde(default)]

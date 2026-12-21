@@ -63,6 +63,18 @@ impl Taken {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Own {
+    pub worktrees_bytes: u64,
+    pub repositories_bytes: u64,
+    pub conversations_bytes: u64,
+    pub agents_bytes: u64,
+    pub accounts_bytes: u64,
+    pub updates_bytes: u64,
+    pub other_bytes: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Why {

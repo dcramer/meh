@@ -297,12 +297,12 @@ fn devices(db: &Connection, its: &Those) {
     add(db, "models", models);
     let measured = json!({
         "worker": its.device, "load": meh_link::load::Load::default(), "memory": {},
-        "disk": {},
+        "disk": {}, "cpu": {}, "own": meh_link::disk::Own::default(),
     });
     add(db, "measured", measured);
     let moment = json!({
         "worker": its.device, "at_ms": 1, "cpu_percent": 1, "memory_bytes": 1,
-        "threads_bytes": 1,
+        "threads_bytes": 1, "threads_cpu_percent": 1,
     });
     add(db, "moments", moment);
     let line = json!({"at_ms": 5, "device": its.device, "what": "paired"});

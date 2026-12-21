@@ -62,6 +62,10 @@ pub fn meters(id: ProfileId, limits: Vec<Limit>, cx: &App) -> AnyElement {
 }
 
 pub fn bar(share: f32, level: Rgba, cx: &App) -> Div {
+    bar_on(look(cx).raise_3, share, level, cx)
+}
+
+pub fn bar_on(track: Rgba, share: f32, level: Rgba, cx: &App) -> Div {
     let level = motion::follow(
         div().h_full().rounded_full().bg(level),
         "level",
@@ -69,6 +73,6 @@ pub fn bar(share: f32, level: Rgba, cx: &App) -> Div {
         |level, share| level.w(relative(share)),
         cx,
     );
-    let track = div().h(px(6.)).rounded_full().overflow_hidden();
-    track.bg(look(cx).raise_3).child(level)
+    let line = div().h(px(6.)).rounded_full().overflow_hidden();
+    line.bg(track).child(level)
 }

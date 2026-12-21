@@ -34,7 +34,7 @@ use std::{cell::Cell, collections::BTreeMap, fs, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 30] = [
+const STEPS: [Step; 31] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -125,6 +125,7 @@ const STEPS: [Step; 30] = [
     ),
     Step::Sql(exports::GOES_TO),
     Step::Sql(threads::TRAILS),
+    Step::Sql(devices::measured::CPU_AND_OWN),
 ];
 const SECRETS: [(&str, &str); 2] = [("secrets", "true"), ("ending", "true")];
 const KEYS: [(&str, &str); 3] = [SECRETS[0], SECRETS[1], members::RECEIPT_KEYS];
@@ -360,7 +361,7 @@ mod tests {
                 "5d7af68a", "dd5f20e6", "004d88f1", "2f509fd0", "44a1bc95", "6a96d9ef", "981e08df",
                 "981e08df", "36ae1914", "e94281ae", "bcfebf7e", "bcfebf7e", "bcfebf7e", "2be21c49",
                 "2be21c49", "2be21c49", "b6a7d7d5", "4be12ec0", "d910017c", "ff3d9c40", "ff3d9c40",
-                "0b649f18", "a12db7f8"
+                "0b649f18", "a12db7f8", "5e2c5fdf",
             ],
             "add a step instead of changing one, and its shape here"
         );

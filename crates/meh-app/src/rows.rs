@@ -13,6 +13,7 @@ const FIELD: Pixels = px(300.);
 const STAYS_IN_VIEW: Pixels = px(40.);
 pub const CORNER: Pixels = px(10.);
 pub const TWO_LINES: Pixels = px(48.);
+pub const BETWEEN_ROWS: f32 = 2.;
 
 type Open = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -305,7 +306,7 @@ pub fn group(rows: impl IntoIterator<Item = Stateful<Div>>) -> AnyElement {
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(2.))
+        .gap(px(BETWEEN_ROWS))
         .child(first)
         .children(rows)
         .into_any_element()
@@ -476,6 +477,11 @@ pub fn segments(choices: impl IntoIterator<Item = Stateful<Div>>, cx: &App) -> D
         .children(choices)
 }
 
+pub fn chosen_segment(cx: &App) -> Rgba {
+    let look = look(cx);
+    if look.dark { look.raise_3 } else { look.ink }
+}
+
 pub fn segment(
     id: impl Into<ElementId>,
     words: impl Into<SharedString>,
@@ -484,7 +490,6 @@ pub fn segment(
 ) -> Stateful<Div> {
     let look = look(cx);
     let words = words.into();
-    let chosen = if look.dark { look.raise_3 } else { look.ink };
     div()
         .id(id.into())
         .role(Role::RadioButton)
@@ -500,7 +505,7 @@ pub fn segment(
         .text_size(ui::CONTROL)
         .cursor_pointer()
         .text_color(if on { look.text } else { look.quiet })
-        .when(on, |it| it.bg(chosen))
+        .when(on, |it| it.bg(chosen_segment(cx)))
         .hover(|style| style.text_color(look.text))
         .ring(look.focus)
         .child(ui::steady(words, on))

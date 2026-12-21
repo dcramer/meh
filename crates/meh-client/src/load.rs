@@ -1,17 +1,18 @@
 use crate::{
     Named,
     cache::{Cache, Shelf, pack, unpack},
-    project_name,
+    disk, project_name,
+    words::bytes,
 };
 use meh_link::{
-    api::Index,
-    load::{Load, LoadReport, MOMENT_MS, MOMENTS, Moment, memory_size},
+    api::{Index, devices::DeviceState},
+    load::{Load, LoadReport, MOMENT_MS, MOMENTS, Moment, Short, ThreadLoad, memory_size},
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use std::{cmp::Reverse, collections::BTreeMap};
 
-const WORTH_SAYING: u64 = 100_000_000;
-const HEAVIEST: usize = 5;
+const MEMORY_WORTH_SAYING: u64 = 100_000_000;
+const MOST_LISTED: usize = 5;
 const KEPT: &str = "load";
 pub(crate) const KEPT_BYTES: u64 = 1 << 20;
 
@@ -73,12 +74,18 @@ pub struct Step {
     pub moment: Option<Moment>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct Heavy {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThreadLine {
     pub thread: ThreadId,
     pub title: String,
     pub about: String,
-    pub uses: String,
+    pub says: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Split {
+    pub threads: String,
+    pub others: String,
 }
 
 pub fn day(report: &LoadReport, now_ms: u64) -> Vec<Step> {
@@ -98,32 +105,106 @@ pub fn agents_running(index: &Index, id: DeviceId, load: &Load) -> String {
     format!("{running} of {} agents running", load.most_turns)
 }
 
-pub fn heaviest(index: &Index, report: &LoadReport) -> Vec<Heavy> {
+pub fn opens_on(device: &DeviceState) -> Short {
+    device.short_of.first().copied().unwrap_or(Short::Memory)
+}
+
+pub fn heading(what: Short) -> &'static str {
+    match what {
+        Short::Cpu => "Busiest threads",
+        Short::Memory => "Hungriest threads",
+        Short::Disk => "Biggest threads",
+    }
+}
+
+pub fn knows_threads_cpu(report: &LoadReport) -> bool {
+    let last = report.moments.last();
+    last.is_some_and(|it| it.threads_cpu_percent.is_some())
+}
+
+pub fn says_none(report: &LoadReport, what: Short) -> &'static str {
+    match what {
+        Short::Cpu if !knows_threads_cpu(report) => "Not measured yet",
+        Short::Cpu => "No thread is busy",
+        Short::Memory => "No thread uses much memory",
+        Short::Disk => "No thread takes up space",
+    }
+}
+
+pub fn split(report: &LoadReport, load: &Load, what: Short) -> Option<Split> {
+    let threads = report.threads.iter();
+    match what {
+        Short::Cpu if knows_threads_cpu(report) => {
+            let each = threads.filter_map(|its| its.cpu_percent).map(u32::from);
+            let threads = each.sum::<u32>().min(load.cpu_percent.into());
+            Some(Split {
+                threads: format!("{threads}%"),
+                others: format!("{}%", u32::from(load.cpu_percent) - threads),
+            })
+        }
+        Short::Memory => {
+            let used = load.memory.used_bytes();
+            let threads = threads.map(|its| its.memory_bytes).sum::<u64>().min(used);
+            Some(Split {
+                threads: memory_size(threads),
+                others: memory_size(used - threads),
+            })
+        }
+        Short::Cpu | Short::Disk => None,
+    }
+}
+
+pub fn lines(index: &Index, report: &LoadReport, what: Short, now_ms: u64) -> Vec<ThreadLine> {
+    let uses = |its: &ThreadLoad| match what {
+        Short::Cpu => its.cpu_percent.unwrap_or(0).into(),
+        Short::Memory => its.memory_bytes,
+        Short::Disk => its.taken.all_bytes(),
+    };
+    let worth_saying = match what {
+        Short::Cpu => 1,
+        Short::Memory => MEMORY_WORTH_SAYING,
+        Short::Disk => disk::WORTH_SAYING,
+    };
     let mut threads: Vec<_> = report.threads.iter().collect();
-    threads.retain(|its| its.memory_bytes >= WORTH_SAYING);
-    threads.sort_by_key(|its| Reverse(its.memory_bytes));
+    threads.retain(|its| uses(its) >= worth_saying);
+    threads.sort_by_key(|its| Reverse(uses(its)));
     let named = Named::new(index, &report.not_on_the_list);
-    let heavy = threads.into_iter().filter_map(|its| {
+    let lines = threads.into_iter().filter_map(|its| {
         let listed = named.get(its.thread)?;
         let project = project_name(index, listed.project);
-        Some(Heavy {
+        let about = match what {
+            Short::Disk => format!("{project}, {}", disk::how_it_is(listed, now_ms)),
+            _ if listed.summary.archived.is_some() => format!("{project}, archived"),
+            _ => project,
+        };
+        Some(ThreadLine {
             thread: its.thread,
             title: listed.summary.title.clone(),
-            about: match listed.summary.archived {
-                Some(_) => format!("{project}, archived"),
-                None => project,
+            about,
+            says: match what {
+                Short::Cpu => format!("{}%", uses(its)),
+                Short::Memory => memory_size(its.memory_bytes),
+                Short::Disk => {
+                    let size = bytes(its.taken.all_bytes());
+                    format!("{}, {size}", disk::when_it_goes(its, now_ms))
+                }
             },
-            uses: format!("{} of memory", memory_size(its.memory_bytes)),
         })
     });
-    heavy.take(HEAVIEST).collect()
+    lines.take(MOST_LISTED).collect()
+}
+
+pub fn most_lines(index: &Index, report: &LoadReport, now_ms: u64) -> usize {
+    let all = [Short::Cpu, Short::Memory, Short::Disk];
+    let counts = all.map(|what| lines(index, report, what, now_ms).len());
+    counts.into_iter().max().unwrap_or(0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{cache::tests::Folder, sidebar::tests::Bench};
-    use meh_link::{disk::Taken, load::ThreadLoad};
+    use meh_link::{disk::Taken, load::Room};
     use meh_proto::event::Archived;
 
     const GIB: u64 = 1 << 30;
@@ -203,38 +284,89 @@ mod tests {
         assert_eq!(reports.last_load(&bench.index, id), Some(&load(16)));
     }
 
+    fn uses(thread: ThreadId, cpu_percent: u8, memory_bytes: u64) -> ThreadLoad {
+        ThreadLoad {
+            thread,
+            cpu_percent: Some(cpu_percent),
+            memory_bytes,
+            taken: Taken::default(),
+            goes_at_ms: None,
+        }
+    }
+
     #[test]
-    fn the_threads_that_take_the_most_memory_come_first() {
+    fn each_meter_lists_the_threads_that_use_the_most_of_it() {
         let mut bench = Bench::new();
         let small = bench.thread("Fix a typo", |_| {});
         let big = bench.thread("Port the parser", |_| {});
         let old = bench.thread("Try pnpm", |it| it.archived = Some(Archived::Merged));
         let gone = ThreadId::made_at(9);
-        let uses = |thread, memory_bytes| ThreadLoad {
-            thread,
-            memory_bytes,
-            taken: Taken::default(),
-            goes_at_ms: None,
-        };
         let report = LoadReport {
             threads: vec![
-                uses(small, 40_000_000),
-                uses(old, 2 * GIB),
-                uses(big, 9 * GIB),
-                uses(gone, 20 * GIB),
+                uses(small, 60, 40_000_000),
+                uses(old, 0, 2 * GIB),
+                uses(big, 5, 9 * GIB),
+                uses(gone, 9, 20 * GIB),
             ],
             ..LoadReport::default()
         };
-        let heavy = |thread, title: &str, about: &str, uses: &str| Heavy {
-            thread,
-            title: title.into(),
-            about: about.into(),
-            uses: uses.into(),
+        let told = |what| {
+            let lines = lines(&bench.index, &report, what, 0).into_iter();
+            lines
+                .map(|it| [it.title, it.about, it.says].join(" | "))
+                .collect::<Vec<_>>()
         };
-        let told = [
-            heavy(big, "Port the parser", "api-server", "9 GB of memory"),
-            heavy(old, "Try pnpm", "api-server, archived", "2 GB of memory"),
+        let hungriest = [
+            "Port the parser | api-server | 9 GB",
+            "Try pnpm | api-server, archived | 2 GB",
         ];
-        assert_eq!(heaviest(&bench.index, &report), told);
+        let busiest = [
+            "Fix a typo | api-server | 60%",
+            "Port the parser | api-server | 5%",
+        ];
+        assert_eq!(told(Short::Memory), hungriest);
+        assert_eq!(told(Short::Cpu), busiest);
+        assert_eq!(told(Short::Disk), [""; 0]);
+        assert_eq!(most_lines(&bench.index, &report, 0), 2);
+    }
+
+    #[test]
+    fn what_threads_use_is_told_from_everything_else() {
+        let load = Load {
+            cpu_percent: 98,
+            memory: Room {
+                left_bytes: 24 * GIB,
+                all_bytes: 64 * GIB,
+            },
+            ..Load::default()
+        };
+        let thread = ThreadId::made_at(1);
+        let mut report = LoadReport {
+            threads: vec![uses(thread, 60, 30 * GIB)],
+            moments: vec![Moment::default()],
+            ..LoadReport::default()
+        };
+        let told = |report: &LoadReport, what| {
+            split(report, &load, what).map(|it| [it.threads, it.others].join(" and "))
+        };
+        let memory = Some("30 GB and 10 GB".to_owned());
+        assert_eq!(told(&report, Short::Memory), memory);
+        assert_eq!(told(&report, Short::Cpu), None, "an older mehd can't say");
+        assert_eq!(says_none(&report, Short::Cpu), "Not measured yet");
+        report.moments[0].threads_cpu_percent = Some(50);
+        assert_eq!(told(&report, Short::Cpu), Some("60% and 38%".to_owned()));
+        assert_eq!(says_none(&report, Short::Cpu), "No thread is busy");
+        report.threads[0] = uses(thread, 100, 90 * GIB);
+        assert_eq!(told(&report, Short::Cpu), Some("98% and 0%".to_owned()));
+        let all = Some("40 GB and 0 GB".to_owned());
+        assert_eq!(told(&report, Short::Memory), all);
+    }
+
+    #[test]
+    fn it_opens_on_what_the_device_is_short_of() {
+        let mut device = DeviceState::default();
+        assert_eq!(opens_on(&device), Short::Memory);
+        device.short_of = vec![Short::Disk, Short::Cpu];
+        assert_eq!(opens_on(&device), Short::Disk);
     }
 }

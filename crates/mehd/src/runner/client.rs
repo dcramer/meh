@@ -17,6 +17,7 @@ use crate::{
     log,
     mcp::Refusal,
     now_ms, ports,
+    processes::Uses,
     screens::{Followed, Sending, Used},
     search_path,
 };
@@ -1533,7 +1534,7 @@ impl Runtime for Arc<Runners> {
         })
     }
 
-    fn memory(&self) -> Reply<'_, BTreeMap<ThreadId, u64>> {
+    fn uses(&self) -> Reply<'_, Uses> {
         Box::pin(async move {
             let runners: Vec<Arc<ConnectedRunner>> = self
                 .state
@@ -1544,25 +1545,20 @@ impl Runtime for Arc<Runners> {
                 .cloned()
                 .collect();
             if runners.is_empty() {
-                return scripts::memory().await;
+                return scripts::uses().await;
             }
-            let mut total = BTreeMap::<ThreadId, u64>::new();
+            let mut all = Uses::default();
             for runner in runners {
-                if let Ok(RunnerReply::Memory { memory }) = runner
+                if let Ok(RunnerReply::Memory(uses)) = runner
                     .conn
                     .request::<RunnerRequest, RunnerReply>(&RunnerRequest::Memory)
                     .await
                 {
-                    for (thread, bytes) in memory {
-                        total
-                            .entry(thread)
-                            .and_modify(|existing| *existing = (*existing).max(bytes))
-                            .or_insert(bytes);
-                    }
+                    all.or_what_another_saw(uses);
                 }
                 self.spawn_drain_check(runner.id.clone());
             }
-            Ok(total)
+            Ok(all)
         })
     }
 

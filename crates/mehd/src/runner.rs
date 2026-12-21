@@ -8,6 +8,7 @@ pub mod transport;
 pub mod wire;
 
 pub use crate::mcp::Refusal;
+pub use crate::processes::Uses;
 pub use crate::screens::{Followed, Used};
 pub use wire::*;
 
@@ -222,7 +223,7 @@ pub trait Runtime: Send + Sync {
         threads: &'a [ThreadId],
         program_match: Option<ProgramMatch>,
     ) -> Reply<'a, ()>;
-    fn memory(&self) -> Reply<'_, BTreeMap<ThreadId, u64>>;
+    fn uses(&self) -> Reply<'_, Uses>;
     fn ack(&self, _run_id: &str, _seq: u64) {}
     fn ack_script(&self, _script_id: &str) {}
     fn is_runner_old(&self, _runner_id: &str) -> bool {

@@ -1,9 +1,10 @@
-use super::{Environment, PROGRAM_AND_SCRIPT, marked};
+use super::{Environment, PROGRAM_AND_SCRIPT, Spent, marked};
 use rustix::process::{Pid as Id, getpgid, getpgrp, getuid};
 use std::{
     collections::BTreeMap,
     fmt,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 use sysinfo::{Process, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
 
@@ -28,6 +29,7 @@ struct Seen {
     group: u32,
     tells: Tells,
     memory: u64,
+    spent: Duration,
     first_words: Vec<String>,
 }
 
@@ -49,6 +51,7 @@ impl Own {
 pub struct Pid {
     number: u32,
     memory: u64,
+    spent: Duration,
     first_words: Vec<String>,
 }
 
@@ -60,6 +63,13 @@ impl fmt::Display for Pid {
 
 pub fn memory_of(pid: &Pid) -> u64 {
     pid.memory
+}
+
+pub fn spent_by(pid: &Pid) -> Spent {
+    Spent {
+        itself: pid.spent,
+        with_what_it_ran: pid.spent,
+    }
 }
 
 pub fn first_words(pid: &Pid) -> Vec<String> {
@@ -119,6 +129,7 @@ fn marks_of_each() -> Vec<(Pid, Marks)> {
             let pid = Pid {
                 number,
                 memory: its.memory,
+                spent: its.spent,
                 first_words: its.first_words.clone(),
             };
             (pid, marks)
@@ -181,6 +192,7 @@ fn everything() -> Everything {
     };
     let what = ProcessRefreshKind::nothing()
         .with_memory()
+        .with_cpu()
         .with_cmd(UpdateKind::Always)
         .with_environ(UpdateKind::Always);
     system.refresh_processes_specifics(ProcessesToUpdate::All, true, what);
@@ -207,6 +219,7 @@ fn seen(id: u32, process: &Process) -> Option<Seen> {
             _ => Tells::Marks(marks(variables)),
         },
         memory: process.memory(),
+        spent: Duration::from_millis(process.accumulated_cpu_time()),
         first_words: first_words
             .map(|word| word.to_string_lossy().into_owned())
             .collect(),
@@ -228,6 +241,7 @@ mod tests {
             group,
             tells,
             memory: 0,
+            spent: Duration::ZERO,
             first_words: vec![],
         };
         (id, its)

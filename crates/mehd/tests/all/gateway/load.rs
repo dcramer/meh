@@ -1,17 +1,21 @@
 use super::*;
 use meh_link::{
     api::devices::GetLoad,
-    disk::{Taken, Why},
+    disk::{Own, Taken, Why},
     load::{LoadReport, MOMENT_MS, Moment, ThreadLoad, moment_of},
     shared::advanced::{Limit, TemporaryLimit},
 };
-use mehd::desk::Tried;
+use mehd::{desk::Tried, runner::Uses};
 
 const GIB: u64 = 1 << 30;
 
 fn now_ms() -> u64 {
     let since = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap();
     since.as_millis() as u64
+}
+
+pub fn of_memory(memory: BTreeMap<ThreadId, u64>) -> Uses {
+    Uses { memory, cpu: None }
 }
 
 async fn load_of(app: &Client, worker: DeviceId) -> LoadReport {
@@ -46,15 +50,23 @@ async fn a_devices_day_is_there_while_its_off_with_what_it_measured_alone() {
     let thread = remote.start("hello").await;
     let now = moment_of(now_ms());
     let at = [3, 2, 1, 0].map(|back| now - back * MOMENT_MS);
-    let memory = |bytes: u64| BTreeMap::from([(thread, bytes), (ThreadId::made_at(9), GIB)]);
+    let uses = |bytes: u64| Uses {
+        memory: [(thread, bytes), (ThreadId::made_at(9), GIB)].into(),
+        cpu: Some([(thread, 20), (ThreadId::made_at(9), 3)].into()),
+    };
+    let own = Own {
+        agents_bytes: GIB,
+        ..Own::default()
+    };
     remote.desk.set_load(load.clone());
     remote
         .desk
-        .has_measured_folders([(thread, Taken::by_a_worktree(12 * GIB))].into());
-    remote.desk.has_measured(at[0], &load, memory(9 * GIB));
+        .has_measured_folders([(thread, Taken::by_a_worktree(12 * GIB))].into(), own);
+    remote.desk.has_measured(at[0], &load, uses(9 * GIB));
     let first = until_moments(&remote, &at[..1]).await;
     let its = |memory_bytes| ThreadLoad {
         thread,
+        cpu_percent: Some(20),
         memory_bytes,
         taken: Taken::by_a_worktree(12 * GIB),
         goes_at_ms: None,
@@ -62,16 +74,18 @@ async fn a_devices_day_is_there_while_its_off_with_what_it_measured_alone() {
     let moment = Moment {
         at_ms: at[0],
         cpu_percent: 34,
+        threads_cpu_percent: Some(23),
         memory_bytes: 61 * GIB,
         threads_bytes: 10 * GIB,
     };
     assert_eq!((&first.load, &first.moments), (&load, &vec![moment]));
     assert_eq!(first.threads, [its(9 * GIB)], "only its own threads");
+    assert_eq!(first.own, Some(own));
 
     leaves(&remote, &mut news, &mut index).await;
     assert_eq!(load_of(&remote.app, worker).await, first);
     for (at, gib) in [(at[1], 5), (at[2], 6), (at[3], 7)] {
-        remote.desk.has_measured(at, &load, memory(gib * GIB));
+        remote.desk.has_measured(at, &load, uses(gib * GIB));
     }
     comes_back(&mut remote);
     let all = until_moments(&remote, &at).await;
@@ -92,10 +106,10 @@ async fn what_a_thread_uses_goes_once_its_stopped_or_deleted() {
     remote.desk.set_load(load.clone());
     remote
         .desk
-        .has_measured_folders([(thread, Taken::by_a_worktree(GIB))].into());
+        .has_measured_folders([(thread, Taken::by_a_worktree(GIB))].into(), Own::default());
     remote
         .desk
-        .has_measured(now_ms(), &load, [(thread, GIB)].into());
+        .has_measured(now_ms(), &load, of_memory([(thread, GIB)].into()));
     let uses = async || {
         let threads = load_of(&remote.app, remote.worker).await.threads;
         threads
@@ -145,8 +159,9 @@ async fn worktrees_over_the_limit_you_set_go_least_recently_used_first() {
             .iter()
             .map(|it| (*it, Taken::by_a_worktree(2 * GB)))
             .collect(),
+        Own::default(),
     );
-    desk.has_measured(now_ms(), &nearly_out_of_memory(), BTreeMap::new());
+    desk.has_measured(now_ms(), &nearly_out_of_memory(), Uses::default());
     let hours_later = now_ms() + 2 * 60 * 60 * 1000;
     let removed = async || {
         let mut tried = Tried::default();
@@ -188,8 +203,8 @@ async fn a_finished_threads_worktree_goes_after_a_day_unless_someone_works_in_it
     until(&mut news, &mut index, finished).await;
     settled(worker).await;
     desk.set_load(nearly_out_of_memory());
-    desk.has_measured_folders([(thread, Taken::by_a_worktree(GIB))].into());
-    desk.has_measured(now_ms(), &nearly_out_of_memory(), BTreeMap::new());
+    desk.has_measured_folders([(thread, Taken::by_a_worktree(GIB))].into(), Own::default());
+    desk.has_measured(now_ms(), &nearly_out_of_memory(), Uses::default());
     let folder = worker.local(thread).unwrap().worktree.path;
     let edited = folder.join("notes.txt");
     std::fs::write(&edited, "by hand").unwrap();

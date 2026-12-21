@@ -1,8 +1,8 @@
 use super::{Desk, TRY_AGAIN};
-use crate::{load::Day, words::say};
+use crate::{load::Day, runner::Uses, words::say};
 use meh_link::{
     api::{Report, ask},
-    disk::{CleanUp, Taken},
+    disk::{CleanUp, Own, Taken},
     load::Load,
 };
 use meh_proto::id::ThreadId;
@@ -14,14 +14,16 @@ type Sizes = BTreeMap<ThreadId, Taken>;
 #[derive(Default)]
 pub(super) struct Measured {
     day: Day,
-    memory: Option<BTreeMap<ThreadId, u64>>,
+    uses: Option<Uses>,
     folders: Option<Sizes>,
+    own: Option<Own>,
     cleaned: Option<Vec<CleanUp>>,
 }
 
 #[derive(Default)]
 struct Had {
     folders: Option<Sizes>,
+    own: Option<Own>,
     cleaned: Option<Vec<CleanUp>>,
 }
 
@@ -50,10 +52,10 @@ impl Desk {
         }
     }
 
-    pub fn has_measured(&self, now_ms: u64, load: &Load, memory: BTreeMap<ThreadId, u64>) {
+    pub fn has_measured(&self, now_ms: u64, load: &Load, uses: Uses) {
         self.0.measured.send_modify(|measured| {
-            measured.day.add(now_ms, load, memory.values().sum());
-            measured.memory = Some(memory);
+            measured.day.add(now_ms, load, &uses);
+            measured.uses = Some(uses);
         });
     }
 
@@ -63,18 +65,22 @@ impl Desk {
 
     pub(super) fn known_memory_of(&self, thread: ThreadId) -> Option<u64> {
         let measured = self.0.measured.borrow();
-        let memory = measured.memory.as_ref()?;
-        Some(memory.get(&thread).copied().unwrap_or(0))
+        let uses = measured.uses.as_ref()?;
+        Some(uses.memory.get(&thread).copied().unwrap_or(0))
     }
 
     pub fn has_stopped_all_of(&self, thread: ThreadId) {
         self.0.measured.send_if_modified(|measured| {
-            let memory = measured.memory.as_mut();
-            memory.is_some_and(|memory| memory.remove(&thread).is_some())
+            let Some(uses) = measured.uses.as_mut() else {
+                return false;
+            };
+            let had = uses.memory.contains_key(&thread);
+            uses.keep_only(|its| its != thread);
+            had
         });
     }
 
-    pub fn has_measured_folders(&self, mut sizes: Sizes) {
+    pub fn has_measured_folders(&self, mut sizes: Sizes, own: Own) {
         self.0.measured.send_modify(|measured| {
             for (thread, had) in measured.folders.take().unwrap_or_default() {
                 if let Some(its) = sizes.get_mut(&thread) {
@@ -82,6 +88,7 @@ impl Desk {
                 }
             }
             measured.folders = Some(sizes);
+            measured.own = Some(own);
         });
         self.says_whats_taken();
     }
@@ -157,13 +164,16 @@ impl Desk {
         let measured = {
             let measured = self.0.measured.borrow();
             let (folders, cleaned) = (measured.folders.as_ref(), measured.cleaned.as_ref());
+            let uses = measured.uses.clone().unwrap_or_default();
             ask::Measured {
                 load,
                 moments: measured.day.moments().to_vec(),
-                memory: measured.memory.clone().unwrap_or_default(),
+                memory: uses.memory,
+                cpu: uses.cpu,
                 taken: folders
                     .filter(|now| had.folders.as_ref() != Some(now))
                     .cloned(),
+                own: measured.own.filter(|now| had.own != Some(*now)),
                 cleaned: cleaned
                     .filter(|now| had.cleaned.as_ref() != Some(now))
                     .cloned(),
@@ -173,8 +183,10 @@ impl Desk {
             return Ok(());
         };
         let (taken, cleaned) = (measured.taken.clone(), measured.cleaned.clone());
+        let own = measured.own;
         self.ask(measured).await.map_err(say)?;
         had.folders = taken.or(had.folders.take());
+        had.own = own.or(had.own);
         had.cleaned = cleaned.or(had.cleaned.take());
         self.0.measured.send_if_modified(|measured| {
             measured.day.is_handed_over_until(last);

@@ -2,16 +2,18 @@
 mod mac;
 
 use meh_proto::id::ThreadId;
+use serde::{Deserialize, Serialize};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     process::Command,
+    sync::Mutex,
     thread::sleep,
     time::{Duration, Instant},
 };
 
 #[cfg(not(target_os = "linux"))]
-use mac::{all, first_words, memory_of, under};
+use mac::{all, first_words, memory_of, spent_by, under};
 
 const MARK: &str = "MEH_THREAD";
 const GRACE: Duration = Duration::from_secs(5);
@@ -183,12 +185,96 @@ fn stop_as_time_passes(
     }
 }
 
-pub fn memory_of_each() -> BTreeMap<ThreadId, u64> {
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Uses {
+    pub memory: BTreeMap<ThreadId, u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<BTreeMap<ThreadId, u8>>,
+}
+
+impl Uses {
+    pub fn keep_only(&mut self, stays: impl Fn(ThreadId) -> bool) {
+        self.memory.retain(|thread, _| stays(*thread));
+        if let Some(cpu) = &mut self.cpu {
+            cpu.retain(|thread, _| stays(*thread));
+        }
+    }
+
+    pub fn all_memory(&self) -> u64 {
+        self.memory.values().sum()
+    }
+
+    pub fn all_cpu(&self) -> Option<u8> {
+        let each = self.cpu.as_ref()?.values().copied().map(u32::from);
+        Some(each.sum::<u32>().min(100) as u8)
+    }
+
+    pub fn or_what_another_saw(&mut self, other: Self) {
+        for (thread, bytes) in other.memory {
+            let known = self.memory.entry(thread).or_default();
+            *known = bytes.max(*known);
+        }
+        for (thread, percent) in other.cpu.iter().flatten() {
+            let cpu = self.cpu.get_or_insert_default();
+            let known = cpu.entry(*thread).or_default();
+            *known = (*percent).max(*known);
+        }
+        if other.cpu.is_some() {
+            self.cpu.get_or_insert_default();
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Spent {
+    itself: Duration,
+    with_what_it_ran: Duration,
+}
+
+struct Reading {
+    at: Instant,
+    each: BTreeMap<String, (ThreadId, Spent)>,
+}
+
+static LAST_READING: Mutex<Option<Reading>> = Mutex::new(None);
+
+impl Reading {
+    fn cpu_since(&self, before: &Self, cores: usize) -> BTreeMap<ThreadId, u8> {
+        let mut itself = BTreeMap::<ThreadId, Duration>::new();
+        let mut in_all = BTreeMap::<ThreadId, [Duration; 2]>::new();
+        for (pid, (thread, spent)) in &self.each {
+            let had = before.each.get(pid).map_or_else(Spent::default, |it| it.1);
+            *itself.entry(*thread).or_default() += spent.itself.saturating_sub(had.itself);
+            in_all.entry(*thread).or_default()[1] += spent.with_what_it_ran;
+        }
+        for (thread, spent) in before.each.values() {
+            in_all.entry(*thread).or_default()[0] += spent.with_what_it_ran;
+        }
+        let could = self.at.saturating_duration_since(before.at).as_secs_f64() * cores as f64;
+        let percent = |(thread, itself): (ThreadId, Duration)| {
+            let [had, has] = in_all[&thread];
+            let spent = itself.max(has.saturating_sub(had)).as_secs_f64();
+            let percent = if could > 0. { spent / could * 100. } else { 0. };
+            (thread, percent.round().min(100.) as u8)
+        };
+        itself.into_iter().map(percent).collect()
+    }
+}
+
+pub fn used_by_each() -> Uses {
+    let mut memory = BTreeMap::new();
     let mut each = BTreeMap::new();
     for (pid, thread) in all(marked) {
-        *each.entry(thread).or_default() += memory_of(&pid);
+        *memory.entry(thread).or_default() += memory_of(&pid);
+        each.insert(pid.to_string(), (thread, spent_by(&pid)));
     }
-    each
+    let at = Instant::now();
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let now = Reading { at, each };
+    let mut last = LAST_READING.lock().unwrap();
+    let cpu = last.as_ref().map(|before| now.cpu_since(before, cores));
+    *last = Some(now);
+    Uses { memory, cpu }
 }
 
 fn find(is_theirs: impl Fn(&str) -> bool) -> Vec<String> {
@@ -222,6 +308,29 @@ fn first_words(pid: &Pid) -> Vec<String> {
 fn memory_of(pid: &Pid) -> u64 {
     let read = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup"));
     not_given_back(&read.unwrap_or_default()) * 1024
+}
+
+#[cfg(target_os = "linux")]
+fn spent_by(pid: &Pid) -> Spent {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"));
+    spent_in(&stat.unwrap_or_default()).unwrap_or_default()
+}
+
+#[cfg(target_os = "linux")]
+fn spent_in(stat: &str) -> Option<Spent> {
+    const FIRST_TIME: usize = 11;
+    let (_, after_its_name) = stat.rsplit_once(") ")?;
+    let times = after_its_name.split(' ').skip(FIRST_TIME).take(4);
+    let ticks: Vec<u64> = times.map_while(|it| it.parse().ok()).collect();
+    let [user, system, user_of_others, system_of_others] = ticks[..] else {
+        return None;
+    };
+    let a_second = rustix::param::clock_ticks_per_second().max(1);
+    let time = |ticks: u64| Duration::from_millis(ticks * 1000 / a_second);
+    Some(Spent {
+        itself: time(user + system),
+        with_what_it_ran: time(user + system + user_of_others + system_of_others),
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -304,7 +413,7 @@ mod tests {
     }
 
     fn memory(thread: ThreadId) -> u64 {
-        memory_of_each().remove(&thread).unwrap_or(0)
+        used_by_each().memory.remove(&thread).unwrap_or(0)
     }
 
     async fn has_two(thread: ThreadId) {
@@ -338,6 +447,87 @@ mod tests {
         assert_eq!(not_given_back(rollup), 320);
         assert_eq!(not_given_back("Rss: 9 kB\nPss: 5 kB\n"), 5);
         assert_eq!(not_given_back(""), 0);
+    }
+
+    #[test]
+    fn a_threads_cpu_is_what_its_programs_spent_since_the_last_reading() {
+        let (one, other) = (ThreadId::made_at(1), ThreadId::made_at(2));
+        let start = Instant::now();
+        let seconds = Duration::from_secs;
+        let reading = |at, each: &[(&str, ThreadId, u64, u64)]| Reading {
+            at: start + seconds(at),
+            each: each
+                .iter()
+                .map(|(pid, thread, itself, in_all)| {
+                    let spent = Spent {
+                        itself: seconds(*itself),
+                        with_what_it_ran: seconds(*in_all),
+                    };
+                    ((*pid).to_owned(), (*thread, spent))
+                })
+                .collect(),
+        };
+        let before = reading(0, &[("1", one, 100, 100), ("2", one, 30, 30)]);
+        let goes_on = reading(60, &[("1", one, 160, 160), ("2", one, 90, 90)]);
+        assert_eq!(goes_on.cpu_since(&before, 4), [(one, 50)].into());
+        let has_ended = reading(60, &[("1", one, 100, 190)]);
+        assert_eq!(has_ended.cpu_since(&before, 4), [(one, 25)].into());
+        let left_nothing = reading(60, &[("1", one, 100, 100), ("3", one, 24, 24)]);
+        assert_eq!(left_nothing.cpu_since(&before, 4), [(one, 10)].into());
+        let began = reading(60, &[("9", other, 120, 120)]);
+        assert_eq!(began.cpu_since(&before, 4), [(other, 50)].into());
+        let too_much = reading(60, &[("9", other, 900, 900)]);
+        assert_eq!(too_much.cpu_since(&before, 4), [(other, 100)].into());
+        assert_eq!(before.cpu_since(&before, 4), [(one, 0)].into());
+    }
+
+    #[tokio::test]
+    async fn what_a_thread_runs_counts_as_its_cpu() {
+        let thread = ThreadId::made_at(1);
+        assert_eq!(used_by_each().cpu, None, "there's nothing to compare with");
+        let mut busy = start(thread, "while :; do :; done");
+        let spent = async || {
+            let its = all(marked)
+                .into_iter()
+                .filter(|(_, whose)| *whose == thread);
+            its.map(|(pid, _)| spent_by(&pid).itself).sum::<Duration>()
+        };
+        until(spent, |spent| *spent >= Duration::from_millis(50)).await;
+        assert!(used_by_each().cpu.unwrap().contains_key(&thread));
+        busy.kill().unwrap();
+        busy.wait().unwrap();
+    }
+
+    #[test]
+    fn what_two_runners_saw_isnt_counted_twice() {
+        let (one, other) = (ThreadId::made_at(1), ThreadId::made_at(2));
+        let mut uses = Uses {
+            memory: [(one, 5)].into(),
+            cpu: None,
+        };
+        uses.or_what_another_saw(Uses {
+            memory: [(one, 7), (other, 1)].into(),
+            cpu: Some([(one, 3)].into()),
+        });
+        uses.or_what_another_saw(Uses {
+            memory: [(one, 6)].into(),
+            cpu: Some([(one, 2), (other, 4)].into()),
+        });
+        let all = Uses {
+            memory: [(one, 7), (other, 1)].into(),
+            cpu: Some([(one, 3), (other, 4)].into()),
+        };
+        assert_eq!(uses, all);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_a_process_spent_includes_what_it_waited_for() {
+        let stat = "42 (a) b) S 17 42 42 0 -1 4194304 9 9 0 0 100 50 300 50 20 0 1 0";
+        let spent = spent_in(stat).unwrap();
+        assert_eq!(spent.with_what_it_ran, spent.itself.saturating_mul(10) / 3);
+        assert_eq!(spent_in("42 (gone) Z 17"), None);
+        assert_eq!(spent_in(""), None);
     }
 
     #[cfg(target_os = "linux")]

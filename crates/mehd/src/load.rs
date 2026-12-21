@@ -33,8 +33,8 @@ pub async fn measure(desk: Desk) {
         });
         let (back, load) = measured.await.expect("measuring doesn't panic");
         meter = back;
-        let memory = match is_a_minute_on {
-            true => desk.runtime().memory().await.ok(),
+        let uses = match is_a_minute_on {
+            true => desk.runtime().uses().await.ok(),
             false => None,
         };
         let load = Load {
@@ -42,9 +42,9 @@ pub async fn measure(desk: Desk) {
             ..pretend::load().unwrap_or(load)
         };
         desk.set_load(load.clone());
-        if let Some(mut memory) = memory {
-            memory.retain(|thread, _| desk.worker().summary(*thread).is_ok());
-            desk.has_measured(now_ms(), &load, memory);
+        if let Some(mut uses) = uses {
+            uses.keep_only(|thread| desk.worker().summary(thread).is_ok());
+            desk.has_measured(now_ms(), &load, uses);
         }
     }
 }

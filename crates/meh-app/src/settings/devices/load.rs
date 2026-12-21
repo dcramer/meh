@@ -1,17 +1,31 @@
 use crate::{
     look::look,
-    rows::{needs_you, panel, section, section_with},
-    settings::meters::bar,
-    shell::Shell,
-    ui,
+    names::Named as _,
+    rows::{
+        BETWEEN_ROWS, Row, chosen_segment, group, needs_you, panel, section_of, section_with,
+        segments,
+    },
+    settings::meters::bar_on,
+    shell::{At, Shell},
+    ui::{self, Ring as _},
 };
-use gpui_kit::*;
-use meh_client::load::agents_running;
-use meh_link::{
-    api::devices::DeviceState,
-    load::{Load, Short},
+use gpui_kit::{prelude::FluentBuilder as _, *};
+use meh_client::{
+    load::{self, ThreadLine},
+    words::bytes,
 };
+use meh_link::load::{Load, LoadReport, Short, disk_size};
 use meh_proto::id::DeviceId;
+use std::time::Duration;
+
+pub(super) const PANE: f32 = 126.;
+const THREAD_ROW: f32 = 60.;
+const THREAD_LINE: f32 = 20.;
+const WIDEST_NAME: f32 = 54.;
+const WIDEST_NUMBER: f32 = 80.;
+const AGAIN: Duration = Duration::from_secs(60);
+
+type Pane = (&'static str, Div, AnyElement);
 
 pub(super) struct Says {
     pub percent_used: u8,
@@ -51,86 +65,284 @@ fn wanted(load: &Load) -> String {
     format!("Load {:.0} on {cores}", load.average)
 }
 
+fn meter(load: &Load, what: Short) -> (&'static str, &'static str, String) {
+    match what {
+        Short::Cpu => ("CPU", "", wanted(load)),
+        Short::Memory => ("Memory", " left", format!("Of {}", load.memory_in_all())),
+        Short::Disk => ("Disk", " left", format!("Of {}", load.disk_in_all())),
+    }
+}
+
+fn swatch(colour: Rgba) -> Div {
+    div().flex_none().size(px(8.)).rounded(px(2.)).bg(colour)
+}
+
+pub(super) fn thread_list(
+    list: &'static str,
+    lines: Vec<ThreadLine>,
+    cx: &mut Context<Shell>,
+) -> Vec<Stateful<Div>> {
+    let rows = lines.into_iter().enumerate().map(|(at, line)| {
+        let to = At::Thread(line.thread);
+        let title = div().font_weight(FontWeight::MEDIUM).truncate();
+        let who = div()
+            .flex_1()
+            .min_w_0()
+            .text_size(ui::CONTROL)
+            .line_height(px(THREAD_LINE))
+            .child(title.child(line.title.clone()))
+            .child(ui::quiet(line.about, cx).truncate());
+        let says = ui::quiet(line.says, cx).flex_none().into_any_element();
+        Row::new(line.title)
+            .two_lines(who, vec![says], true)
+            .opens(
+                (list, at),
+                cx.listener(move |shell, _, window, cx| shell.go(to, window, cx)),
+            )
+            .render(cx)
+            .h(px(THREAD_ROW))
+    });
+    rows.collect()
+}
+
 impl Shell {
+    pub fn follow_load(&mut self, id: DeviceId, cx: &mut Context<Self>) {
+        if self.fields.meter.is_none_or(|(device, _)| device != id) {
+            let opens_on = load::opens_on(&self.hub.read(cx).index.device(id));
+            self.fields.meter = Some((id, opens_on));
+        }
+        self.fields.asks_load = Some(cx.spawn(async move |shell, cx| {
+            loop {
+                let asked = shell.update(cx, |shell, cx| {
+                    let is_there = shell.at == At::Device(id);
+                    if is_there {
+                        shell.hub.update(cx, |hub, cx| hub.ask_load(id, cx));
+                    }
+                    is_there
+                });
+                if !asked.unwrap_or(false) {
+                    return;
+                }
+                cx.background_executor().timer(AGAIN).await;
+            }
+        }));
+    }
+
+    fn meter_of(&self, id: DeviceId) -> Short {
+        let chosen = self.fields.meter.filter(|(device, _)| *device == id);
+        chosen.map_or(Short::Memory, |(_, what)| what)
+    }
+
     pub(super) fn render_load(&self, id: DeviceId, cx: &mut Context<Self>) -> Option<AnyElement> {
         let hub = self.hub.read(cx);
         let load = hub.loads.last_load(&hub.index, id)?.clone();
         let is_now = hub.index.loads.contains_key(&id);
-        let day = self.render_day(id, &load, cx);
-        if !is_now {
-            return Some(section("Load", [day?]));
-        }
-        let turns = agents_running(&self.hub.read(cx).index, id, &load);
-        let its = self.hub.read(cx).index.device(id).into_owned();
-        let meters = meters(&load, &its, cx);
-        let rows: Vec<_> = std::iter::once(meters).chain(day).collect();
-        Some(section_with("Load", ui::quiet(turns, cx), rows))
+        let turns = is_now.then(|| load::agents_running(&hub.index, id, &load));
+        let shown = self.meter_of(id);
+        let meters = [Short::Cpu, Short::Memory, Short::Disk];
+        let meters = meters.map(|what| self.meter(id, what, &load, is_now, cx));
+        let card = panel(cx)
+            .id("load")
+            .flex_col()
+            .items_stretch()
+            .gap(px(0.))
+            .p(px(6.))
+            .child(segments(meters, cx).w_full())
+            .child(self.render_pane(id, shown, &load, is_now, cx));
+        let turns = ui::quiet(turns.unwrap_or_default(), cx);
+        Some(section_with("Load", turns, [card]))
     }
-}
 
-fn meters(load: &Load, its: &DeviceState, cx: &App) -> Stateful<Div> {
-    let meters = [
-        (Short::Cpu, "CPU", "", wanted(load)),
-        (
-            Short::Memory,
-            "Memory",
-            " left",
-            format!("Of {}", load.memory_in_all()),
-        ),
-        (
-            Short::Disk,
-            "Disk",
-            " left",
-            format!("Of {}", load.disk_in_all()),
-        ),
-    ];
-    let meters = meters.map(|(what, name, left, note)| {
+    fn meter(
+        &self,
+        id: DeviceId,
+        what: Short,
+        load: &Load,
+        is_now: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let look = look(cx);
-        let says = says(load, what);
-        let level = match its.is_short_of(what) {
-            true => look.text,
-            false => look.quiet,
+        let on = self.meter_of(id) == what;
+        let its = self.hub.read(cx).index.device(id).into_owned();
+        let (name, left, note) = meter(load, what);
+        let says = is_now.then(|| says(load, what));
+        let is_short = is_now && its.is_short_of(what);
+        let level = if is_short { look.text } else { look.quiet };
+        let track = if on == look.dark {
+            look.bar
+        } else {
+            look.raise_3
         };
-        let has_low_disk = what == Short::Disk && its.is_short_of(what);
-        let dot = has_low_disk.then(|| needs_you(cx));
+        let share = says.as_ref().map_or(0, |says| says.percent_used);
+        let number = says.as_ref().map(|says| format!("{}{left}", says.number));
+        let dot = (is_short && what == Short::Disk).then(|| needs_you(cx));
+        let name_and_dot = div()
+            .min_w(px(WIDEST_NAME))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .text_color(if on { look.text } else { look.quiet })
+            .child(name)
+            .children(dot);
         let number = div()
-            .flex_none()
+            .flex_1()
+            .min_w(px(WIDEST_NUMBER))
+            .text_right()
+            .whitespace_nowrap()
             .font_weight(FontWeight::SEMIBOLD)
-            .child(format!("{}{left}", says.number));
+            .children(number);
+        let note = if is_now || what != Short::Cpu {
+            note
+        } else {
+            String::new()
+        };
         div()
             .id(name)
-            .role(Role::Meter)
-            .aria_label(says.whole)
+            .role(Role::RadioButton)
+            .aria_selected(on)
+            .named(name)
+            .aria_description(says.map(|says| says.whole).unwrap_or_default())
+            .tab_index(0)
+            .relative()
             .flex_1()
-            .min_w(px(170.))
+            .min_w_0()
             .flex()
             .flex_col()
             .gap(px(6.))
+            .px(px(11.))
+            .py(px(9.))
+            .rounded(px(6.))
             .text_size(ui::CONTROL)
+            .line_height(px(20.))
+            .cursor_pointer()
+            .when(on, |it| it.bg(chosen_segment(cx)))
+            .hover(|style| style.text_color(look.text))
+            .ring(look.focus)
             .child(
                 div()
                     .flex()
-                    .justify_between()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(ui::quiet(name, cx))
-                            .children(dot),
-                    )
+                    .flex_wrap()
+                    .gap_x(px(8.))
+                    .child(name_and_dot)
                     .child(number),
             )
-            .child(bar(f32::from(says.percent_used) / 100., level, cx))
-            .child(ui::quiet(note, cx))
-    });
-    panel(cx)
-        .id("load")
-        .py(px(14.))
-        .gap_x(px(24.))
-        .gap_y(px(16.))
-        .children(meters)
+            .child(bar_on(track, f32::from(share) / 100., level, cx))
+            .child(ui::quiet(note, cx).h(px(20.)).truncate())
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.fields.meter = Some((id, what));
+                cx.notify();
+            }))
+    }
+
+    fn render_pane(&self, id: DeviceId, what: Short, load: &Load, is_now: bool, cx: &App) -> Div {
+        let report = self.hub.read(cx).loads.of(id);
+        let (title, beside, drawn) = match report {
+            None => ("", div(), div().into_any_element()),
+            Some(report) if what == Short::Disk => self.pane_of_the_disk(report, cx),
+            Some(report) => self.pane_of_a_day(what, report, load, is_now, cx),
+        };
+        div()
+            .px(px(11.))
+            .pt(px(14.))
+            .pb(px(9.))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(
+                div()
+                    .h(px(20.))
+                    .line_height(px(20.))
+                    .flex()
+                    .justify_between()
+                    .gap(px(16.))
+                    .overflow_hidden()
+                    .child(ui::quiet(title, cx).min_w_0().truncate())
+                    .child(beside.flex_none()),
+            )
+            .child(div().h(px(PANE)).overflow_hidden().child(drawn))
+    }
+
+    fn pane_of_the_disk(&self, report: &LoadReport, cx: &App) -> Pane {
+        let its = self.breakdown(report, cx);
+        let used = disk_size(report.load.disk.used_bytes());
+        let beside = div()
+            .flex()
+            .gap(px(4.))
+            .text_size(ui::CONTROL)
+            .child(bytes(its.bytes))
+            .child(ui::quiet(format!("of {used} used"), cx));
+        if its.parts.is_empty() {
+            return (its.title, div(), nothing_yet(cx));
+        }
+        (its.title, beside, self.draw_breakdown(&its, cx))
+    }
+
+    fn pane_of_a_day(
+        &self,
+        what: Short,
+        report: &LoadReport,
+        load: &Load,
+        is_now: bool,
+        cx: &App,
+    ) -> Pane {
+        const TITLE: &str = "Last 24 hours";
+        let day = load::day(report, meh_client::now_ms());
+        if day.iter().all(|step| step.moment.is_none()) {
+            return (TITLE, div(), nothing_yet(cx));
+        }
+        let look = look(cx);
+        let split = load::split(report, load, what);
+        let key = split.into_iter().flat_map(|its| {
+            let each = [
+                ("Threads", look.quiet, its.threads),
+                ("Everything else", look.bar, its.others),
+            ];
+            each.map(|(name, colour, much)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(ui::CONTROL)
+                    .child(swatch(colour))
+                    .child(name)
+                    .children(is_now.then(|| ui::quiet(much, cx)))
+            })
+        });
+        let beside = div().flex().gap(px(16.)).children(key);
+        (TITLE, beside, self.draw_day(what, load, &day, cx))
+    }
+
+    pub(super) fn render_threads(
+        &self,
+        id: DeviceId,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let hub = self.hub.read(cx);
+        let (report, now_ms) = (hub.loads.of(id)?, meh_client::now_ms());
+        let what = self.meter_of(id);
+        let most = load::most_lines(&hub.index, report, now_ms);
+        let lines = load::lines(&hub.index, report, what, now_ms);
+        let none = load::says_none(report, what);
+        if most == 0 {
+            return None;
+        }
+        let rows = match lines.is_empty() {
+            true => vec![
+                panel(cx)
+                    .h(px(THREAD_ROW))
+                    .id("none")
+                    .child(ui::quiet(none, cx)),
+            ],
+            false => thread_list("threads", lines, cx),
+        };
+        let height = most as f32 * (THREAD_ROW + BETWEEN_ROWS) - BETWEEN_ROWS;
+        let rows = div().h(px(height)).child(group(rows));
+        Some(section_of(load::heading(what), div(), rows))
+    }
+}
+
+fn nothing_yet(cx: &App) -> AnyElement {
+    ui::quiet("Not measured yet", cx).into_any_element()
 }
 
 #[cfg(test)]

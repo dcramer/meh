@@ -1,4 +1,4 @@
-use crate::screens::Used;
+use crate::{processes::Uses, screens::Used};
 use meh_link::{
     api::{Input, Open},
     pairing::Bytes,
@@ -657,9 +657,7 @@ pub enum RunnerReply {
     ScriptStarted {
         script_id: ScriptId,
     },
-    Memory {
-        memory: BTreeMap<ThreadId, u64>,
-    },
+    Memory(Uses),
     LocalServerStarted {
         era: String,
         hello: Value,
@@ -1413,6 +1411,20 @@ mod tests {
         let message: MessageId = "01ARZ3NDEKTSV4RRFFQ69G5FAX".parse().unwrap();
 
         assert_wire_json(r#"{"reply":"ok"}"#, &RunnerReply::Ok);
+        let uses = |cpu| {
+            RunnerReply::Memory(Uses {
+                memory: [(thread, 7)].into(),
+                cpu,
+            })
+        };
+        assert_wire_json(
+            r#"{"reply":"memory","memory":{"01ARZ3NDEKTSV4RRFFQ69G5FAV":7}}"#,
+            &uses(None),
+        );
+        assert_wire_json(
+            r#"{"reply":"memory","memory":{"01ARZ3NDEKTSV4RRFFQ69G5FAV":7},"cpu":{"01ARZ3NDEKTSV4RRFFQ69G5FAV":3}}"#,
+            &uses(Some([(thread, 3)].into())),
+        );
         assert_wire_json(
             r#"{"reply":"inventory","protocol_version":1,"runner_id":"r0","version":"1.2.0","started_at_ms":100,"pid":42,"using_paths":["/opt/claude"],"sessions":[{"run_id":"run1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","harness":"codex","session_id":"s1","program_version":"0.150.0","program_match":null,"capabilities":{"steer":true,"steers_at_once":false,"names_threads":false},"has_skills":false,"in_turn":true,"ended":false,"pending_question":"01ARZ3NDEKTSV4RRFFQ69G5FAW","in_flight":["h1"],"sent":["h0"],"last_seq":5,"acked":3}],"scripts":[{"script_id":"sc1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","kind":"Setup","finished":{"Ok":null}}],"servers":[{"slot":"s1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","config_hash":"h","era":"e1","hello":{"serverInfo":{"name":"gh"}},"tools_changed":true,"is_closed":false,"has_screen":true}],"screens":[{"thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","open":{"at":2,"all":[]}}],"terminals":[{"id":"t1","end":12}],"succeeded_terminals":["t0"],"pending_calls":[{"call_id":"c1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","run_id":"run1","after_seq":5}]}"#,
             &RunnerReply::Inventory(Box::new(Inventory {

@@ -9,9 +9,9 @@ use meh_link::{
         usage::{UsageKept, Used},
     },
     client::Paired,
-    disk::{CleanUp, Held, Taken, Why},
+    disk::{CleanUp, Held, Own, Taken, Why},
     keys::DeviceKey,
-    load::{Load, LoadReport, MOMENT_MS, Moment, Room, ThreadLoad},
+    load::{Load, LoadReport, MOMENT_MS, Moment, Room, ThreadLoad, moment_of},
     pairing::{Bytes, DeviceKind},
     shared::{Connector, Device, For, Gateway, McpServer, Profile, Project, Skills},
 };
@@ -1034,7 +1034,18 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
     let mut loads = HashMap::new();
     loads.insert(
         gateway_id,
-        sample_load_report(mac_load, &[q_thread, pr_thread], now),
+        sample_load_report(mac_load.clone(), &[q_thread, pr_thread], now),
+    );
+    loads.insert(
+        home_id,
+        sample_load_report(
+            Load {
+                cores: 4,
+                ..mac_load.clone()
+            },
+            &[],
+            now.saturating_sub(3 * 60 * 60 * 1000),
+        ),
     );
     loads.insert(
         studio_id,
@@ -1172,11 +1183,12 @@ fn sample_load_report(load: Load, thread_ids: &[ThreadId], now: u64) -> LoadRepo
     let moments = (0..24u64)
         .rev()
         .map(|back| {
-            let at_ms = now.saturating_sub(back * MOMENT_MS);
+            let at_ms = moment_of(now).saturating_sub(back * MOMENT_MS);
             let wave = ((back * 17) % 30) as u8;
             Moment {
                 at_ms,
                 cpu_percent: load.cpu_percent.saturating_sub(15).saturating_add(wave),
+                threads_cpu_percent: Some(load.cpu_percent.saturating_sub(15) / 2 + wave / 2),
                 memory_bytes: load.memory.used_bytes(),
                 threads_bytes: (thread_ids.len() as u64) * 320 * (1 << 20),
             }
@@ -1195,6 +1207,7 @@ fn sample_load_report(load: Load, thread_ids: &[ThreadId], now: u64) -> LoadRepo
             taken.extensions.insert("ios-simulator".to_owned(), phone);
             ThreadLoad {
                 thread,
+                cpu_percent: Some((11 / (i + 1)) as u8),
                 memory_bytes: (240 + i * 90) * (1 << 20),
                 goes_at_ms: (i > 0).then(|| now + 8 * 60 * 60 * 1000),
                 taken,
@@ -1210,8 +1223,9 @@ fn sample_load_report(load: Load, thread_ids: &[ThreadId], now: u64) -> LoadRepo
     let cleaned = cleaned
         .into_iter()
         .enumerate()
-        .map(|(at, (back, why))| CleanUp {
-            thread: thread_ids[at % thread_ids.len()],
+        .zip(thread_ids.iter().cycle())
+        .map(|((at, (back, why)), &thread)| CleanUp {
+            thread,
             at_ms: now.saturating_sub(back * DAY),
             why,
             bytes: (6 + at as u64 * 5) * 1_000_000_000,
@@ -1222,6 +1236,15 @@ fn sample_load_report(load: Load, thread_ids: &[ThreadId], now: u64) -> LoadRepo
         load,
         moments,
         threads,
+        own: Some(Own {
+            repositories_bytes: 160_000_000,
+            conversations_bytes: 950_000_000,
+            agents_bytes: 1_500_000_000,
+            accounts_bytes: 230_000_000,
+            updates_bytes: 750_000_000,
+            other_bytes: 20_000_000,
+            ..Own::default()
+        }),
         cleaned: cleaned.collect(),
         ..LoadReport::default()
     }

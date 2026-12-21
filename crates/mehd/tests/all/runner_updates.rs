@@ -2887,7 +2887,7 @@ async fn what_a_thread_left_running_outlives_the_old_runner_and_ends_with_the_th
     meh_testing::until(old, |runs| !runs).await;
     assert_eq!(find_runner_socket(&run_dir), None);
     assert!(runs(left));
-    let memory = inst2.runners.runtime().memory().await.unwrap();
+    let memory = inst2.runners.runtime().uses().await.unwrap().memory;
     assert!(memory.contains_key(&thread), "{memory:?}");
 
     let by_hand = meh_proto::event::Archived::ByHand;
@@ -2935,7 +2935,7 @@ async fn an_agent_that_was_starting_when_mehd_left_doesnt_keep_the_old_runner() 
     next.begin_all(BTreeMap::new(), BTreeMap::new()).await;
     std::fs::write(state_dir.join("may-start"), "").unwrap();
     let still_runs = async || {
-        next.runtime().memory().await.unwrap();
+        next.runtime().uses().await.unwrap();
         runs(runner)
     };
     meh_testing::until(still_runs, |runs| !runs).await;

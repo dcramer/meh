@@ -48,8 +48,6 @@ use meh_link::{
 use meh_proto::id::DeviceId;
 use std::{collections::BTreeSet, time::Instant};
 
-pub use day::Measure;
-
 const UNINSTALL: &str = "meh setup uninstall";
 
 pub enum Check {
@@ -410,8 +408,7 @@ impl Shell {
         let waiting = self.what_needs_you(id, &info, &its, &update, cx);
         content.extend((!waiting.is_empty()).then(|| group(waiting)));
         content.extend(self.render_load(id, cx));
-        content.extend(self.render_heaviest(id, cx));
-        content.extend(self.render_disk(id, cx));
+        content.extend(self.render_threads(id, cx));
         content.push(group(self.device_settings(id, &device, &info, cx)));
         if gateway == Some(id) {
             let addresses = device.gateway.map(|its| its.addresses).unwrap_or_default();
@@ -420,6 +417,7 @@ impl Shell {
         if let Some(row) = self.update_row(id, &update, cx) {
             content.push(section("Updates", [row]));
         }
+        content.extend(self.render_cleaned_up(id, cx));
         let versions = devices::versions(&info);
         if !versions.is_empty() {
             let versions = ui::quiet(versions, cx).text_size(px(12.));

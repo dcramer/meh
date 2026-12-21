@@ -4,6 +4,7 @@ use crate::{
     home::Home,
     runner::{
         ProgramMatch, RunningScript, Runtime, SignInSpec, StartResult, StartScript, StartSession,
+        Uses,
     },
     store::Store,
     worker::Worker,
@@ -12,7 +13,7 @@ use meh_proto::{
     id::{DeviceId, ProfileId, ThreadId},
     profile::Harness,
 };
-use std::{collections::BTreeMap, path::Path, sync::Arc};
+use std::{path::Path, sync::Arc};
 
 struct NoAgents;
 
@@ -39,8 +40,8 @@ impl Runtime for NoAgents {
     fn stop_processes<'a>(&'a self, _: &'a [ThreadId], _: Option<ProgramMatch>) -> Reply<'a, ()> {
         Box::pin(async { Ok(()) })
     }
-    fn memory(&self) -> Reply<'_, BTreeMap<ThreadId, u64>> {
-        Box::pin(async { Ok(BTreeMap::new()) })
+    fn uses(&self) -> Reply<'_, Uses> {
+        Box::pin(async { Ok(Uses::default()) })
     }
 }
 
