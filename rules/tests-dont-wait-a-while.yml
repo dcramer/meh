@@ -3,8 +3,8 @@ language: rust
 severity: error
 message: >-
   A set time is too short on a busy computer and too long on any other. Wait for what should come with
-  meh_testing::until or soon. That nothing comes is certain after Worker::settled or Gateway::handed_out, or after
-  something that comes later. Let time pass with meh_testing::passes, or what takes long go by with quickly, and
+  meh_testing::until or soon. That nothing comes is certain after meh_testing::comes_to_rest, Worker::settled or
+  updates::handed_out, or after something that comes later. Let time pass with meh_testing::passes, or what takes long go by with quickly, and
   never with passes inside quickly. What you pretend is slow does pretend_it_takes, or holds until the test lets it go.
 files: ['**/tests/**/*.rs', '**/tests.rs']
 ignores:
@@ -29,8 +29,8 @@ language: rust
 severity: error
 message: >-
   A set time is too short on a busy computer and too long on any other. Wait for what should come with
-  meh_testing::until or soon. That nothing comes is certain after Worker::settled or Gateway::handed_out, or after
-  something that comes later. Let time pass with meh_testing::passes, or what takes long go by with quickly, and
+  meh_testing::until or soon. That nothing comes is certain after meh_testing::comes_to_rest, Worker::settled or
+  updates::handed_out, or after something that comes later. Let time pass with meh_testing::passes, or what takes long go by with quickly, and
   never with passes inside quickly. What you pretend is slow does pretend_it_takes, or holds until the test lets it go.
 rule:
   kind: call_expression
@@ -88,3 +88,45 @@ rule:
           kind: call_expression
           stopBy: end
           has: { field: function, regex: '(^|::)quickly$' }
+---
+id: unit-tests-have-no-stopwatch
+language: rust
+severity: error
+message: >-
+  How long it took says how busy the computer is. Let what hangs hang for far longer than a test may take, so that a
+  test which waits for it never passes, or measure on a clock that stands still with start_paused or quickly.
+ignores: ['crates/meh-testing/src/timeline.rs']
+rule:
+  any:
+    - { kind: call_expression, has: { field: function, regex: '\.elapsed$', not: { regex: 'UNIX_EPOCH' } } }
+    - { kind: macro_invocation, regex: '\.elapsed\(\)', not: { regex: 'UNIX_EPOCH' } }
+  inside:
+    kind: mod_item
+    stopBy: end
+    has: { field: name, regex: '^tests$' }
+  not:
+    any:
+      - inside:
+          kind: function_item
+          stopBy: end
+          follows: { kind: attribute_item, regex: '"a measurement"' }
+      - inside:
+          kind: function_item
+          stopBy: end
+          follows: { kind: attribute_item, regex: 'start_paused = true' }
+      - inside:
+          kind: call_expression
+          stopBy: end
+          has: { field: function, regex: '(^|::)quickly$' }
+---
+id: tests-let-everything-come-to-rest
+language: rust
+severity: error
+message: >-
+  One turn is too little for what takes several, and then the test passes without having checked anything. Before you
+  say that nothing happened, wait with meh_testing::comes_to_rest, or sleep where the clock is paused. Wait for what
+  should come with meh_testing::until or soon, and never by asking in a loop.
+ignores: ['crates/meh-testing/src/timeline.rs']
+rule:
+  kind: call_expression
+  has: { field: function, regex: '(^|::)yield_now$' }

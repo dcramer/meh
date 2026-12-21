@@ -605,7 +605,7 @@ async fn a_second_try_waits_for_the_first_and_so_does_a_removal_on_an_older_devi
             true => home.removes(id),
             false => home.sends(Some(home.someone()), say(id, None)),
         };
-        tokio::task::yield_now().await;
+        meh_testing::comes_to_rest().await;
         assert!(
             home.near
                 .wasnt_asked(|what| matches!(what, What::Thread(_)))

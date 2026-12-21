@@ -343,7 +343,7 @@ async fn a_program_that_the_question_breaks_starts_afresh_and_isnt_asked() {
 }
 
 async fn passes_once_the_client_waits(time: Duration) {
-    tokio::task::yield_now().await;
+    meh_testing::comes_to_rest().await;
     meh_testing::passes(time).await;
 }
 

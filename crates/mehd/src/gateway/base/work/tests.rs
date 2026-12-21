@@ -337,7 +337,7 @@ async fn held_still_none_begins_and_only_some_may_finish() {
     assert!(soon(run).await.unwrap_err().is_cancelled());
     let stands = tokio::spawn(still.stands());
     office.work.ended(&key("a"), End::Stopped, office.now_ms);
-    tokio::task::yield_now().await;
+    meh_testing::comes_to_rest().await;
     assert!(!stands.is_finished() && !lasts.is_finished());
     office
         .work

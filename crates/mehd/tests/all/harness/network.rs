@@ -148,7 +148,7 @@ async fn pass_on(mut client: TcpStream, tls: TlsAcceptor, api: SocketAddr) -> st
         match client.peek(&mut start).await? {
             0 => return Ok(()),
             8 => break,
-            _ => tokio::task::yield_now().await,
+            _ => meh_testing::pretend_it_takes(Duration::from_millis(1)).await,
         }
     }
     let mut api = TcpStream::connect(api).await?;

@@ -529,7 +529,7 @@ mod tests {
         let (reader, writer) = split(ours);
         let (peer, _incoming) = connect(reader, writer, None);
         let call = tokio::spawn(async move { peer.request("a", Value::Null).await });
-        tokio::task::yield_now().await;
+        meh_testing::comes_to_rest().await;
         drop(theirs);
         assert_eq!(call.await.unwrap(), Err(RpcError::Unanswered));
     }

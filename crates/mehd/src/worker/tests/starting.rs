@@ -368,9 +368,7 @@ async fn an_agent_that_refused_its_first_message_has_ended_before_the_next_start
         .await;
     bench.wont_listen(None);
     bench.say_as_a_person(thread, "two").await;
-    for _ in 0..100 {
-        tokio::task::yield_now().await;
-    }
+    meh_testing::comes_to_rest().await;
     assert_eq!(bench.launches().len(), 1);
     ends.notify_one();
     bench.started().await;

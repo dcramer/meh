@@ -87,7 +87,7 @@ async fn wait_saved_blocks_until_target_seq_is_committed() {
     let target = current + 1;
     let worker = bench.worker.clone();
     let waiting = tokio::spawn(async move { worker.wait_saved(thread, run_id, target).await });
-    tokio::task::yield_now().await;
+    meh_testing::comes_to_rest().await;
     assert!(!waiting.is_finished());
 
     bench.fake.say(EventKind::AgentMessage {
@@ -435,7 +435,7 @@ async fn attach_keeps_cleanup_script_running_and_adopts_clean() {
         Worker::start_with_attached(store, both.clone(), both, Limits::default(), attached)
             .unwrap();
     bench.updates = bench.worker.updates();
-    tokio::task::yield_now().await;
+    meh_testing::comes_to_rest().await;
 
     assert!(
         !cancelled.load(Ordering::SeqCst),
@@ -448,7 +448,7 @@ async fn attach_keeps_cleanup_script_running_and_adopts_clean() {
             .clean(thread, Some("true".into()), None, OnUnsaved::Keep)
             .await
     });
-    tokio::task::yield_now().await;
+    meh_testing::comes_to_rest().await;
     assert!(
         !clean_task.is_finished(),
         "subsequent clean must wait on the attached cleanup script"

@@ -572,7 +572,7 @@ async fn moving_waits_for_one_thats_being_renewed_and_keeps_it() {
         let _still = gateway.stands_still().await?;
         gateway.hold("desk")
     });
-    tokio::task::yield_now().await;
+    meh_testing::comes_to_rest().await;
     assert!(!stands.is_finished());
     held.add_permits(permits);
     meh_testing::soon(stands).await.unwrap().unwrap();
@@ -597,7 +597,7 @@ async fn none_is_renewed_on_trial_but_you_can_sign_out() {
     assert!(!office.signs_out().await);
     office.service.until_revoked(&["refresh-0"]).await;
     office.holds(office.service.session(1, now_ms() + 60_000, true));
-    tokio::task::yield_now().await;
+    meh_testing::comes_to_rest().await;
     assert_eq!(office.renewals(), Vec::<String>::new());
     drop(on_trial);
     meh_testing::until(async || office.renewals(), |all| all == &["refresh-1"]).await;
@@ -610,7 +610,7 @@ async fn the_one_you_had_isnt_ended_on_trial_by_signing_in_again() {
     let on_trial = office.bench.gateway.holds_what_cant_go_back();
     let _works = office.works();
     office.signs_in().await;
-    tokio::task::yield_now().await;
+    meh_testing::comes_to_rest().await;
     assert_eq!(office.lent().as_deref(), Some("access-1"));
     assert_eq!(office.service.seen.lock().unwrap().revoked.len(), 0);
     assert_eq!(office.to_end(), 1);

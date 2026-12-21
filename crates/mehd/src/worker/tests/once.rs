@@ -231,7 +231,7 @@ async fn a_second_start_waits_until_its_known_how_the_first_went() {
         let _only = worker.only_start(thread).await;
         worker.has_begun(thread)
     });
-    tokio::task::yield_now().await;
+    meh_testing::comes_to_rest().await;
     assert!(!second.is_finished());
     assert!(!bench.worker.has_begun(thread).unwrap());
     bench.worker.create_alone(new, &only).await.unwrap();

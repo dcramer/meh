@@ -965,9 +965,7 @@ mod tests {
             .await
             .unwrap();
         assert!(inboxes[1].recv().await.is_none());
-        while !sidecar.is_closed() {
-            tokio::task::yield_now().await;
-        }
+        meh_testing::until(async || sidecar.is_closed(), |is_closed| *is_closed).await;
     }
 
     struct Node {
@@ -1046,7 +1044,7 @@ mod tests {
             tokio::select! {
                 biased;
                 _ = &mut start => panic!("it was answered"),
-                () = tokio::task::yield_now() => {}
+                () = std::future::ready(()) => {}
             }
             sidecar.runs.load(Ordering::Relaxed)
         };
@@ -1159,9 +1157,8 @@ mod tests {
             assert!(claude.may_begin_what_it_hasnt_read(), "it doesn't have it");
             let said = json!({"has": has, "would_show_the_rest": true});
             node.says(json!({"id": asked["id"], "result": said})).await;
-            while claude.looks.is_looking.load(Ordering::SeqCst) {
-                tokio::task::yield_now().await;
-            }
+            let looks = async || claude.looks.is_looking.load(Ordering::SeqCst);
+            meh_testing::until(looks, |looks| !looks).await;
         }
         is_named("h-2", true).await;
         assert!(!claude.may_begin_what_it_hasnt_read());
@@ -1319,9 +1316,7 @@ mod tests {
             method: "tool".into(),
             params: json!({"run": 1, "name": "user_ask"}),
         });
-        for _ in 0..50 {
-            tokio::task::yield_now().await;
-        }
+        meh_testing::comes_to_rest().await;
         assert!(called.try_recv().is_err(), "nothing it said is through yet");
 
         let (say, mut outputs) = mpsc::unbounded_channel();

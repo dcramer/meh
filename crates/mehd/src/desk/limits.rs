@@ -100,10 +100,10 @@ mod tests {
             }
         };
         let following = tokio::spawn(desk.clone().follow_limits());
-        let began = Instant::now();
 
         desk.0.limits_due.add([works_it_out]);
-        tokio::task::yield_now().await;
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        let began = Instant::now();
         desk.0.limits_due.add([asked]);
         desk.0.limits_due.add([asked]);
         assert_eq!(said().await, (asked, began), "the other one costs no wait");

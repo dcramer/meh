@@ -24,11 +24,15 @@ async fn a_step_passes_once_nothing_blocks() {
     resume();
 }
 
+pub async fn comes_to_rest() {
+    whats_ready_is_done().await;
+    a_step_passes_once_nothing_blocks().await;
+}
+
 pub async fn lives_through(time: Duration) {
     let over = Instant::now() + time;
     while Instant::now() < over {
-        whats_ready_is_done().await;
-        a_step_passes_once_nothing_blocks().await;
+        comes_to_rest().await;
     }
 }
 
@@ -196,6 +200,20 @@ mod tests {
         .await
         .unwrap()
         .unwrap();
+    }
+
+    #[tokio::test]
+    #[expect(clippy::disallowed_methods, reason = "nobody reads its trace")]
+    async fn what_another_thread_works_on_is_done_once_it_comes_to_rest() {
+        let does = tokio::spawn(async {
+            for _ in 0..3 {
+                let works = spawn_blocking(|| std::process::Command::new("true").status());
+                works.await.unwrap().unwrap();
+            }
+        });
+        let waits = tokio::spawn(std::future::pending::<()>());
+        comes_to_rest().await;
+        assert!(does.is_finished() && !waits.is_finished());
     }
 
     #[test]

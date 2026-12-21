@@ -522,7 +522,7 @@ async fn one_thats_removed_before_its_updated_stays_removed() {
     let _works = its.works();
     let old = toy(&json!({}), "1");
     its.has(from(OLD, old.clone()));
-    tokio::task::yield_now().await;
+    meh_testing::comes_to_rest().await;
     assert_eq!(its.mark(), old.mark(), "not on trial");
     its.removes();
     let update = Key::new(Kind::ExtensionUpdates, "");
@@ -556,7 +556,7 @@ async fn an_update_waits_until_a_new_mehd_is_known_to_work() {
     let _works = its.works();
     let old = toy(&json!({}), "1");
     its.has(from(OLD, old.clone()));
-    tokio::task::yield_now().await;
+    meh_testing::comes_to_rest().await;
     assert_eq!(its.mark(), old.mark());
     drop(on_trial);
     its.is_updated_to(&newer.mark()).await;

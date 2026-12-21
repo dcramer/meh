@@ -16,9 +16,12 @@ use meh_link::{
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use serde_json::{Value, json};
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
 };
 use tokio::sync::{Notify, mpsc::UnboundedReceiver};
 use tower_service::Service;
@@ -211,7 +214,7 @@ async fn who_is_removed_meanwhile_hears_nothing_more() {
 async fn who_leaves_hears_that_it_worked() {
     fn later<T: Send + 'static>(answer: T) -> JoinHandle<Result<T>> {
         tokio::spawn(async {
-            tokio::task::yield_now().await;
+            meh_testing::pretend_it_takes(Duration::from_millis(1)).await;
             Ok(answer)
         })
     }

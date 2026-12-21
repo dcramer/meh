@@ -48,9 +48,7 @@ async fn stays_linked(gateway: Gateway, desk: Desk, worker: DeviceId, loses_answ
 
 async fn ends(link: &mut JoinHandle<()>) {
     link.abort();
-    while !link.is_finished() {
-        tokio::task::yield_now().await;
-    }
+    meh_testing::until(async || link.is_finished(), |is_over| *is_over).await;
 }
 
 impl Office {

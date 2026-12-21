@@ -50,6 +50,9 @@ Use `--workspace`, and choose tests with `-E`.
 - No comments in code, doc comments included. Names, types and tests say it, and the commit says why.
 - A new way of doing something replaces the old one everywhere, in the same change: agents copy whatever they find. Leave
   no old uses for later and no exceptions in a rule, also when others have those files open. They'll rebase.
+- **Every test runs at every commit,** in one process if it can. Start a real `mehd` once for each flow that needs one.
+  Only what needs an account, the network, a real agent or Windows, or gives a number, is `#[ignore = "why"]`. A slow
+  test gets faster, not a suite of its own.
 - When something fails, read its trace before you guess or repeat it. Others share this computer, and a loop breaks
   their tests.
 - The app and `mehd` can be different versions: a new field between them needs `#[serde(default)]`. Say so when a change

@@ -381,7 +381,7 @@ mod tests {
             let conn = conn_a.clone();
             async move { conn.request_value(json!("never")).await }
         });
-        tokio::task::yield_now().await;
+        meh_testing::comes_to_rest().await;
         conn_b.close();
         meh_testing::soon(conn_a.closed()).await;
         assert!(meh_testing::soon(pending).await.unwrap().is_err());

@@ -331,7 +331,7 @@ mod tests {
         assert!(!left.is_empty() && first.iter().all(|pid| !left.contains(pid)));
 
         let newest = bench.check();
-        tokio::task::yield_now().await;
+        meh_testing::comes_to_rest().await;
         let checks = bench.checks.clone();
         let stopped = tokio::spawn(async move { checks.stop().await });
         meh_testing::lives_through(process::GRACE).await;

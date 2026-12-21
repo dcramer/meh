@@ -9,7 +9,7 @@ pub use folder::{Folder, Within};
 pub use pretend::Pretend;
 pub use programs::lasting_program;
 use std::{fmt::Debug, panic::Location, time::Duration};
-pub use timeline::{Timeline, lives_through, quickly};
+pub use timeline::{Timeline, comes_to_rest, lives_through, quickly};
 use tokio::time::{Instant, advance, pause, resume, sleep, timeout};
 
 const IS_STUCK: Duration = Duration::from_secs(60);
