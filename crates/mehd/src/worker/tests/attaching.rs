@@ -404,7 +404,7 @@ async fn attach_keeps_cleanup_script_running_and_adopts_clean() {
     bench.worker.detach().await;
 
     let store = Store::open(&bench.dir.join("threads.db")).unwrap();
-    let worktree_path = store.local(thread).unwrap().worktree.path.clone();
+    let worktree_path = store.local(thread).unwrap().worktree.folder().to_owned();
     assert!(worktree_path.exists());
 
     let (done_tx, done_rx) = oneshot::channel::<std::result::Result<(), String>>();

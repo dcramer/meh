@@ -151,12 +151,12 @@ mod tests {
     use super::*;
     use crate::{
         git::git,
+        habitat::{OnUnsaved, comes_back_at, discard},
         repository::{
             clone, fetch,
             fixture::{Repo, commit, give_identity},
             has_no_commits, would_start_at,
         },
-        worktree::{OnUnsaved, comes_back_at, discard},
     };
     use std::fs::read_to_string;
 
@@ -297,8 +297,8 @@ mod tests {
     fn a_thread_without_its_worktree_has_the_skills_it_comes_back_with() {
         let repo = Repo::new();
         let tree = repo.thread("Ship");
-        create_dir_all(tree.path.join(".agents/skills/own")).unwrap();
-        commit(&tree.path, ".agents/skills/own/SKILL.md");
+        create_dir_all(tree.folder().join(".agents/skills/own")).unwrap();
+        commit(tree.folder(), ".agents/skills/own/SKILL.md");
         assert!(repo.puts_away(&tree, OnUnsaved::Keep));
         let has_its_own = || {
             let at = comes_back_at(&repo.repo(), &tree).unwrap();

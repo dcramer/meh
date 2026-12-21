@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
+    habitat::worktree::{OnUnsaved, look, look::Look, restore},
     repository::fixture::{Repo, commit, give_identity},
-    worktree::{OnUnsaved, look, look::Look, restore},
 };
 use std::fs;
 

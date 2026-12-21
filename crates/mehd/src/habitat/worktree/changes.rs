@@ -142,8 +142,8 @@ pub fn diff(tree: &Worktree, path: &str) -> Result<String> {
 mod tests {
     use super::*;
     use crate::{
+        habitat::worktree::{create, has_commits},
         repository::fixture::{Repo, commit},
-        worktree::{create, has_commits},
     };
     use std::fs;
 

@@ -39,7 +39,8 @@ impl Panel for Info {
                 "Cleaned up. Send a message to bring it back.".to_owned()
             } else {
                 code.extend(["Folder", "Worktree"].map(str::to_owned));
-                local.worktree.path.display().to_string()
+                let habitat = desk.worker().habitat_of(thread, &local);
+                habitat.runs_in().display().to_string()
             };
             let mut rows = vec![];
             if local.is_chat {

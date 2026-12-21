@@ -1,6 +1,6 @@
 use crate::{
     git::git,
-    worktree::{OnUnsaved, Worktree, create, put_away},
+    habitat::{OnUnsaved, Worktree, create, put_away},
 };
 use std::{
     fs,

@@ -203,7 +203,7 @@ async fn a_finished_threads_worktree_goes_after_a_day_unless_someone_works_in_it
     desk.set_load(nearly_out_of_memory());
     desk.has_measured_folders([(thread, Taken::by_a_worktree(GIB))].into(), Own::default());
     desk.has_measured(now_ms(), &nearly_out_of_memory(), Uses::default());
-    let folder = worker.local(thread).unwrap().worktree.path;
+    let folder = worker.habitat(thread).unwrap().runs_in();
     let edited = folder.join("notes.txt");
     std::fs::write(&edited, "by hand").unwrap();
     let is_removed_in = async |hours: u64| {

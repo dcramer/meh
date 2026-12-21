@@ -22,7 +22,6 @@ use crate::{
     traced,
     words::{self, say},
     worker::Said,
-    worktree,
 };
 use definitions::{CHAT_INSTRUCTIONS, INSTRUCTIONS, as_now, definitions};
 use meh_link::{
@@ -38,7 +37,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    event::{EventKind, ModelChoice, Sender},
+    event::{EventKind, FileChange, ModelChoice, Sender},
     extension::{Notes, tags_which},
     gist,
     id::{DeviceId, MessageId, ThreadId},
@@ -1015,12 +1014,9 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
         None => profiles::usual_choice(desk, parent, profile, start.effort).await?,
     };
     if worker.is_chat(parent) {
-        let tree = worker.local(parent).map_err(say)?.worktree;
-        let commit = move || worktree::commit_all(&tree, "What a subthread starts from");
-        meh_telemetry::blocking(commit)
-            .await
-            .map_err(say)?
-            .map_err(say)?;
+        let habitat = worker.habitat(parent).map_err(say)?;
+        let commit = habitat.commit_all("What a subthread starts from");
+        commit.await.map_err(say)?;
     }
     let files = desk.find_files(parent, &start.files)?;
     let shown = links(&files)?;
@@ -1108,14 +1104,24 @@ pub async fn describe(
     limit: usize,
     at: Option<u64>,
 ) -> Result<String, String> {
+    let local = desk.worker().local(thread).map_err(say)?;
+    let changes = match local.removed {
+        true => None,
+        false => {
+            let habitat = desk.worker().habitat_of(thread, &local);
+            Some(habitat.changes().await.unwrap_or_default())
+        }
+    };
     let desk = desk.clone();
-    let describing = meh_telemetry::blocking(move || described(&desk, thread, limit, at));
+    let describing =
+        meh_telemetry::blocking(move || described(&desk, thread, changes.as_deref(), limit, at));
     describing.await.map_err(say)?
 }
 
 fn described(
     desk: &Desk,
     thread: ThreadId,
+    changes: Option<&[FileChange]>,
     limit: usize,
     at: Option<u64>,
 ) -> Result<String, String> {
@@ -1151,20 +1157,17 @@ fn described(
         .collect();
     let wanted = wanted.join("\n\n");
     let local = worker.local(thread).map_err(say)?;
-    let (tree, is_cleaned_up) = (local.worktree, local.removed);
-    let changes = crate::worktree::changes(&tree).unwrap_or_default();
-    let changes = changes
-        .iter()
-        .map(|f| format!("  {} +{} -{}", f.path, f.added, f.removed));
-    let changes = changes.collect::<Vec<_>>().join("\n");
-    let changes = if is_cleaned_up {
-        "  its worktree was cleaned up. What it committed is on its branch".to_owned()
-    } else if changes.is_empty() {
-        "  none".to_owned()
-    } else {
-        changes
+    let line = |f: &FileChange| format!("  {} +{} -{}", f.path, f.added, f.removed);
+    let changes = match changes {
+        None => "  its worktree was cleaned up. What it committed is on its branch".to_owned(),
+        Some([]) => "  none".to_owned(),
+        Some(changes) => changes.iter().map(line).collect::<Vec<_>>().join("\n"),
     };
-    let (title, state, branch) = (&listed.summary.title, state(&listed.status), &tree.branch);
+    let (title, state, branch) = (
+        &listed.summary.title,
+        state(&listed.status),
+        &local.worktree.branch,
+    );
     Ok(format!(
         "\"{title}\", {state}, on branch {branch}\n\nChanged files:\n{changes}\n\n{wanted}"
     ))

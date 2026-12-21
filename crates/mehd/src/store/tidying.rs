@@ -1,4 +1,5 @@
 use super::{Local, Reads, Result, Store, StoreError};
+use crate::habitat::Worktree;
 use meh_proto::{
     id::{ProjectId, ThreadId},
     thread::Summary,
@@ -101,9 +102,9 @@ impl Reads<'_> {
         })
     }
 
-    pub fn folders(&self) -> Result<Vec<(ThreadId, PathBuf)>> {
+    pub fn worktrees(&self) -> Result<Vec<(ThreadId, Worktree)>> {
         self.each("SELECT id, local FROM threads", [], |row| {
-            Ok((id(row)?, json::<Local>(row, 1)?.worktree.path))
+            Ok((id(row)?, json::<Local>(row, 1)?.worktree))
         })
     }
 }

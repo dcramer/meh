@@ -1494,6 +1494,17 @@ async fn a_pinned_thread_stays_while_its_finished_subthreads_go() {
         empty_after_ms: Some(0),
     };
     let archived = || all.map(|id| remote.desk.worker().summary(id).unwrap().archived);
+    let work = remote
+        .desk
+        .worker()
+        .habitat(below_pinned)
+        .unwrap()
+        .runs_in();
+    let work = work.join("work");
+    std::fs::write(&work, "w").unwrap();
+    remote.desk.archive_finished(&at_once).await.unwrap();
+    assert_eq!(archived(), [None; 4], "it has work and no pull request");
+    std::fs::remove_file(work).unwrap();
     remote.desk.archive_finished(&at_once).await.unwrap();
     assert_eq!(archived(), [None, Some(Archived::Empty), None, None]);
 
@@ -1521,7 +1532,7 @@ async fn archiving_deletes_the_folders_you_agreed_to_and_loses_nothing_else() {
 
     let worker = remote.desk.worker();
     for id in [thread, below] {
-        let folder = worker.local(id).unwrap().worktree.path;
+        let folder = worker.habitat(id).unwrap().runs_in();
         std::fs::write(folder.join("work.txt"), "unsaved").unwrap();
     }
     let changed = |thread| UnsavedFolder {
@@ -1564,7 +1575,7 @@ async fn archiving_passes_over_the_subthreads_that_already_are() {
     until(&mut news, &mut index, finished).await;
     let worker = remote.desk.worker();
     for id in all {
-        let folder = worker.local(id).unwrap().worktree.path;
+        let folder = worker.habitat(id).unwrap().runs_in();
         std::fs::write(folder.join("work.txt"), "unsaved").unwrap();
     }
     worker.archive(done, Archived::ByHand).await.unwrap();
@@ -2066,7 +2077,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         message: None,
     };
     let parent = remote.app.ask(start).await.unwrap().thread;
-    let folder = here.worker().local(parent).unwrap().worktree.path;
+    let folder = here.worker().habitat(parent).unwrap().runs_in();
     std::fs::write(folder.join("plan"), "plan").unwrap();
     git(
         &folder,
@@ -2123,7 +2134,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         here.worker().summary(child).is_err(),
         "it isn't on this device"
     );
-    let its = there.worker().local(child).unwrap().worktree.path;
+    let its = there.worker().habitat(child).unwrap().runs_in();
     assert!(
         its.join("plan").exists(),
         "it starts from the parent's commits"
@@ -3934,7 +3945,7 @@ async fn you_hear_of_failed_checks_once_the_agent_gives_up() {
     let thread = remote.idle_with_a_pull_request().await;
     let (desk, worker) = (&remote.desk, remote.desk.worker());
     let still_fails = "Checks still fail on #482: test.";
-    let folder = worker.local(thread).unwrap().worktree.path;
+    let folder = worker.habitat(thread).unwrap().runs_in();
     let push = || {
         git(&folder, "commit --quiet --allow-empty -m more");
         git(&folder, "update-ref refs/remotes/origin/meh/fix-it HEAD");

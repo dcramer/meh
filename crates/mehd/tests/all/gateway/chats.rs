@@ -41,7 +41,7 @@ impl Chats {
     }
 
     fn folder(&self, chat: ThreadId) -> PathBuf {
-        self.worker().local(chat).unwrap().worktree.path
+        self.worker().habitat(chat).unwrap().runs_in()
     }
 
     fn repository(&self, chat: ThreadId) -> PathBuf {

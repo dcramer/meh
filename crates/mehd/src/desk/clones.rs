@@ -1,5 +1,5 @@
 use super::guarded::Guard;
-use crate::{passage::Passage, repository, worktree};
+use crate::{habitat, passage::Passage, repository};
 use meh_link::{
     api::{CloneFolder, FoundRepository},
     shared::{self, same_remote},
@@ -73,7 +73,7 @@ pub fn repository_name(remote: &str, project: &str) -> String {
     let is_fine = !last.is_empty() && !last.starts_with(['.', '-']) && last.chars().all(is_plain);
     match is_fine {
         true => last.to_owned(),
-        false => worktree::slug(project),
+        false => habitat::slug(project),
     }
 }
 

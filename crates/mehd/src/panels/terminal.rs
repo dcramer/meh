@@ -32,12 +32,12 @@ impl Panel for Terminal {
             }
             let id = format!("thread-{thread}");
             let environment = desk.environment(thread, local.port);
-            let folder = &local.worktree.path;
+            let habitat = desk.worker().habitat_of(thread, &local);
             desk.runtime()
                 .start_terminal(TerminalSpec {
                     id: id.clone(),
                     command: vec![],
-                    folder: folder.clone(),
+                    folder: habitat.runs_in(),
                     environment,
                 })
                 .await?;

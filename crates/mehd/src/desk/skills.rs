@@ -9,10 +9,8 @@ use crate::{
     log_error,
     packs::{Pack, about::shortened, is_a_sum, sum_of},
     repository::{self, ForAgents, Toward, for_agents},
-    store::Local,
     way::Way,
     words::say,
-    worktree,
 };
 use meh_link::{api::for_worker, shared::State};
 use meh_proto::{
@@ -280,17 +278,6 @@ impl Desk {
         .await
     }
 
-    async fn as_it_comes_back(&self, local: Local) -> Result<PathBuf, String> {
-        self.lay_out_for_agents(move || {
-            if local.is_chat && !local.repo.exists() {
-                return Ok(ForAgents::default());
-            }
-            let at = worktree::comes_back_at(&local.repo, &local.worktree)?;
-            for_agents(local.repo, &at, &[])
-        })
-        .await
-    }
-
     async fn lay_out_for_agents(
         &self,
         find: impl FnOnce() -> Result<ForAgents, GitError> + Send + 'static,
@@ -311,12 +298,13 @@ impl Desk {
     }
 
     async fn its_folder(&self, of: &for_worker::Skills) -> Result<PathBuf, String> {
-        let local = of
-            .thread
-            .and_then(|thread| self.0.worker.local(thread).ok());
-        match local {
-            Some(local) if local.worktree.path.is_dir() => Ok(local.worktree.path),
-            Some(local) => self.as_it_comes_back(local).await,
+        let its = |thread| self.0.worker.habitat(thread).ok();
+        match of.thread.and_then(its) {
+            Some(habitat) if habitat.is_there() => habitat.opened().map_err(say),
+            Some(habitat) => {
+                let its = habitat.for_agents().await.map_err(say)?;
+                self.lay_out_for_agents(|| Ok(its)).await
+            }
             None => self.as_a_new_thread_has_it(of.project).await,
         }
     }

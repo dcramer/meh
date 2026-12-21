@@ -753,7 +753,7 @@ impl Trial {
         remote.ready().await;
         tokio::spawn(remote.desk.clone().follow_trials());
         let thread = remote.start("One").await;
-        let folder = remote.desk.worker().local(thread).unwrap().worktree.path;
+        let folder = remote.desk.worker().habitat(thread).unwrap().runs_in();
         let trial = Self {
             folder: folder.join("panels/toy"),
             remote,

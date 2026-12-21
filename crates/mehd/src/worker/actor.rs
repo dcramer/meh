@@ -25,7 +25,6 @@ use crate::{
         inbox::{self as items, Body, GoesOn, Id, ItemChange, Known, NewItem},
     },
     traced::Traced,
-    worktree,
 };
 use asking::{Asking, its_answer};
 use folder::{Cleaning, SettingUp, Unpacking, finished};
@@ -913,10 +912,7 @@ impl Actor {
         ends.events
             .extend(self.summary.as_stored().running.then(stopped));
         self.happened(ends);
-        let (shared, thread) = (self.shared.clone(), self.thread);
-        let tree = self.local.worktree.clone();
-        let discard = move || shared.in_repo(thread, |repo| worktree::discard(repo, &tree));
-        meh_telemetry::blocking(discard).await???;
+        self.habitat().discard().await?;
         if let Some(session) = self.local.session.clone() {
             let (catalog, profile) = (self.shared.catalog.clone(), self.summary.profile);
             meh_telemetry::blocking(move || catalog.forget(profile, &session)).await?;

@@ -25,7 +25,7 @@ pub use submodules::tests::Project;
 
 pub use changes::{changes, diff};
 pub use chat::{commit_all, start_chat, start_chat_over};
-pub use look::{OnUnsaved, last_worked_in_ms, look};
+pub use look::{Look, OnUnsaved, last_worked_in_ms, look};
 pub use naming::{name_branch, slug};
 pub use put_away::{
     Leaving, comes_back_at, delete_whats_left, discard, drop_branch_merged_at, forget, put_away,
@@ -34,9 +34,23 @@ pub use put_away::{
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Worktree {
-    pub path: PathBuf,
+    pub(in crate::habitat) path: PathBuf,
     pub branch: String,
     pub base: String,
+}
+
+#[cfg(test)]
+impl Worktree {
+    pub fn at(path: PathBuf) -> Self {
+        Self {
+            path,
+            ..Self::default()
+        }
+    }
+
+    pub fn folder(&self) -> &Path {
+        &self.path
+    }
 }
 
 pub fn create(repo: &Path, root: &Path, title: &str, from: &str) -> Result<Worktree> {

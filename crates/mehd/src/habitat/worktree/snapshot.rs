@@ -98,8 +98,8 @@ fn put_back(tree: &Worktree, started: &str, saved: &str, to: &str) -> Result<()>
 mod tests {
     use super::*;
     use crate::{
+        habitat::worktree::{look::Unsaved, *},
         repository::fixture::{Repo, commit, give_identity},
-        worktree::{look::Unsaved, *},
     };
     use std::{ffi::OsStr, fs};
 

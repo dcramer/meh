@@ -5,7 +5,7 @@ pub mod plans;
 mod slots;
 mod trails;
 
-pub use crate::worktree::OnUnsaved;
+pub use crate::habitat::OnUnsaved;
 pub use actor::cut_off::was_at_work;
 
 use crate::{
@@ -13,6 +13,7 @@ use crate::{
     aside::Aside,
     files::Files,
     git::GitError,
+    habitat::{self, Habitat, Host, NewTree, Repo, Repos, Worktree},
     log_error, now_ms, repository,
     runner::{Attached, RunId, Runtime, ScriptKind},
     store::{
@@ -21,7 +22,6 @@ use crate::{
         connector_names::Names,
         inbox::{Body, Id, Item, Letter, Letters, NewItem, Told},
     },
-    worktree::{self, Worktree},
 };
 use actor::Actor;
 use meh_link::{
@@ -348,21 +348,25 @@ struct Shared {
     trails: trails::Trails,
 }
 
+impl Repos for Shared {
+    fn repo_of(&self, thread: ThreadId) -> Result<Repo<'_>> {
+        let turn = self.repos_stay.read();
+        let stays = turn.unwrap_or_else(PoisonError::into_inner);
+        let path = self.store.with(|store| store.local(thread))?.repo;
+        Ok(Repo::while_it_stays(path, stays))
+    }
+}
+
 impl Shared {
+    fn habitat(self: &Arc<Self>, thread: ThreadId, local: &Local) -> Arc<dyn Habitat> {
+        Arc::new(Host::new(thread, self.clone(), local))
+    }
+
     fn look_up<T>(&self, work: impl FnOnce(Reads<'_>) -> T) -> T {
         match &self.reader {
             Some(reader) => reader.with(|reader| work(reader.reads())),
             None => self.store.with(|store| work(store.reads())),
         }
-    }
-
-    fn in_repo<T>(&self, thread: ThreadId, work: impl FnOnce(&Path) -> T) -> Result<T> {
-        let _stays = self
-            .repos_stay
-            .read()
-            .unwrap_or_else(PoisonError::into_inner);
-        let repo = self.store.with(|store| store.local(thread))?.repo;
-        Ok(work(&repo))
     }
 
     fn advanced(&self) -> Advanced {
@@ -802,6 +806,14 @@ impl Worker {
         Ok(self.shared.store.with(|store| store.local(thread))?)
     }
 
+    pub fn habitat(&self, thread: ThreadId) -> Result<Arc<dyn Habitat>> {
+        Ok(self.habitat_of(thread, &self.local(thread)?))
+    }
+
+    pub fn habitat_of(&self, thread: ThreadId, local: &Local) -> Arc<dyn Habitat> {
+        self.shared.habitat(thread, local)
+    }
+
     pub fn search(&self, search: &SearchThreads) -> Result<Vec<Hit>> {
         Ok(self.shared.look_up(|reads| reads.search(search))?)
     }
@@ -928,9 +940,13 @@ impl Worker {
         }
         let titled = new.title.as_deref().and_then(gist::given).is_some();
         let title = gist::title(new.title.as_deref(), &new.content);
-        let (repo, root, from, name) = (new.repo.clone(), new.root, new.from, title.clone());
-        let tree =
-            meh_telemetry::blocking(move || worktree::create(&repo, &root, &name, &from)).await??;
+        let its = NewTree {
+            repo: new.repo.clone(),
+            root: new.root,
+            title: title.clone(),
+            from: new.from,
+        };
+        let tree = meh_telemetry::blocking(move || habitat::make(&its)).await??;
 
         let (profile, choice, parent) = (new.profile, new.choice, new.parent);
         let kind = EventKind::Created {
@@ -1402,8 +1418,7 @@ impl Worker {
             return Ok(None);
         }
         let merged = summary.pr.is_some_and(|pr| pr.state == PrState::Merged);
-        let tree = local.worktree;
-        let look = meh_telemetry::blocking(move || worktree::look(&local.repo, &tree)).await??;
+        let look = self.shared.habitat(thread, &local).look().await?;
         let unpushed = match local.is_chat || merged {
             true => 0,
             false => look.unsaved.unpushed,

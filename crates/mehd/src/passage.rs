@@ -1,6 +1,7 @@
 use crate::{
     gateway::random,
-    repository::Remote,
+    log_error,
+    repository::{Remote, Toward, on_github},
     way::{Way, said},
 };
 use axum::{
@@ -16,7 +17,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use std::io;
+use std::{io, path::Path};
 use tokio::{net::TcpListener, task::AbortHandle};
 
 const GIT_PROTOCOL: HeaderName = HeaderName::from_static("git-protocol");
@@ -107,7 +108,18 @@ struct Porter {
 }
 
 impl Passage {
-    pub async fn open(way: Way, remote: Remote) -> io::Result<Self> {
+    pub async fn toward(way: Way, folder: &Path, toward: Toward) -> Option<Self> {
+        let folder = folder.to_owned();
+        let find = move || on_github(&folder, &toward);
+        let remote = meh_telemetry::blocking(find).await.ok().flatten()?;
+        if !way.carries(&remote.repository).await {
+            return None;
+        }
+        let passage = Self::open(way, remote).await;
+        log_error("couldn't open a way to GitHub", passage)
+    }
+
+    async fn open(way: Way, remote: Remote) -> io::Result<Self> {
         let Remote {
             written,
             repository,

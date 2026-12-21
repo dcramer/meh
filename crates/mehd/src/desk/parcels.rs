@@ -114,7 +114,11 @@ impl Desk {
     }
 
     pub fn find_files(&self, thread: ThreadId, paths: &[String]) -> Result<Vec<Found>, Problem> {
-        let tree = self.worker().local(thread).map_err(say)?.worktree.path;
+        if paths.is_empty() {
+            return Ok(vec![]);
+        }
+        let habitat = self.worker().habitat(thread).map_err(say)?;
+        let tree = habitat.opened().map_err(say)?;
         let find = |given: &String| {
             let path = tree.join(given);
             let found = path.canonicalize();

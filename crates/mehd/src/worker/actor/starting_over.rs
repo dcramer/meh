@@ -158,7 +158,7 @@ impl Actor {
             thread: self.thread,
             title: local.titled.then_some(title),
             profile: self.summary.profile,
-            folder: local.worktree.path.clone(),
+            folder: self.shared.habitat(self.thread, local).runs_in(),
             resume: local.session.clone(),
             counted: local.counted.clone(),
             has_no_plans: local.has_no_plans,

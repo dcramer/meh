@@ -131,7 +131,7 @@ impl Janitor {
                 let spare = desk.home().spare();
                 Ok(meh_telemetry::blocking(move || spare.keep()).await??)
             }
-            Chore::FindStale => desk.find_stale(),
+            Chore::FindStale => desk.find_stale().await,
             Chore::MeasureFolders => desk.measure_folders().await,
             Chore::CleanWorktrees => desk.clean_worktrees(&mut self.worktrees, now_ms()).await,
             Chore::DeleteWhatsLeft => desk.delete_whats_left().await,

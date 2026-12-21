@@ -1569,7 +1569,8 @@ async fn a_new_mehd_works_with_an_older_release_runner_and_drains_it() {
             }),
             ..Default::default()
         };
-        local.worktree.path = repo.clone();
+        local.worktree =
+            serde_json::from_value(json!({"path": repo, "branch": "", "base": ""})).unwrap();
         store
             .create(
                 t_old,
@@ -1962,7 +1963,7 @@ async fn cleanup_script_survives_mehd_detach_and_removes_worktree() {
         .archive(thread, meh_proto::event::Archived::ByHand)
         .await
         .unwrap();
-    let worktree_path = inst1.worker.local(thread).unwrap().worktree.path.clone();
+    let worktree_path = inst1.worker.habitat(thread).unwrap().runs_in();
     assert!(worktree_path.exists());
 
     let count_file = state_dir.join("cleanup-count");
@@ -2050,7 +2051,8 @@ async fn tool_calls_are_deleted_on_delivery_and_dropped_if_not_pending_at_attach
             repo: repo.clone(),
             ..Default::default()
         };
-        local.worktree.path = repo.clone();
+        local.worktree =
+            serde_json::from_value(json!({"path": repo, "branch": "", "base": ""})).unwrap();
         store
             .create(
                 thread,
@@ -2563,13 +2565,7 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
         "{ext_reply}"
     );
     assert!(
-        !worker
-            .local(t)
-            .unwrap()
-            .worktree
-            .path
-            .join("my-ext")
-            .exists(),
+        !worker.habitat(t).unwrap().runs_in().join("my-ext").exists(),
         "replayed extension_try must not recreate or re-run"
     );
 

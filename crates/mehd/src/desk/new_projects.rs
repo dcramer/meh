@@ -1,7 +1,7 @@
 use super::{Desk, clones, say};
 use crate::{
+    habitat,
     repository::{self, LooseFilesError},
-    worktree,
 };
 use meh_link::{
     answer::{Failure, FailureKind},
@@ -95,7 +95,7 @@ fn folder_name(project: &str) -> String {
     } else if project.chars().all(is_plain) && !project.starts_with(['.', '-']) {
         project.to_owned()
     } else {
-        worktree::slug(project)
+        habitat::slug(project)
     }
 }
 

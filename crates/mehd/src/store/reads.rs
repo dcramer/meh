@@ -1,5 +1,5 @@
 use super::{Result, StoreError, WAITS, exists, search::Marks};
-use crate::worktree::Worktree;
+use crate::habitat::Worktree;
 use meh_proto::{
     brief::in_brief,
     event::{Event, EventKind, Usage},

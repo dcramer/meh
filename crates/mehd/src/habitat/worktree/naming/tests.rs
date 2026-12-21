@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
+    habitat::worktree::{OnUnsaved, drop_branch_merged_at, push, restore},
     repository::fixture::{Repo, commit},
-    worktree::{OnUnsaved, drop_branch_merged_at, push, restore},
 };
 
 const SAID: &str = "I wonder if we should rename it";

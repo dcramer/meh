@@ -327,7 +327,7 @@ async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
     has_a_skill(&repository, "not-committed");
     let cleaned = remote.start("two").await;
     let worker = remote.desk.worker();
-    let worktree = |thread| worker.local(thread).unwrap().worktree.path;
+    let worktree = |thread| worker.habitat(thread).unwrap().runs_in();
     has_a_skill(&worktree(thread), "own");
     has_a_skill(&worktree(cleaned), "back");
     git(&worktree(cleaned), "add .");

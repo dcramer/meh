@@ -3614,7 +3614,7 @@ async fn a_new_folder_is_set_up_before_the_agent_starts() {
     bench.started().await;
     assert_eq!(bench.fake.heard(), ["send one"]);
     let local = bench.worker.local(thread).unwrap();
-    let seen = std::fs::read_to_string(local.worktree.path.join("seen")).unwrap();
+    let seen = std::fs::read_to_string(local.worktree.folder().join("seen")).unwrap();
     assert_eq!(seen, format!("KEY=1port={}\n", local.port.unwrap()));
     assert_eq!(local.setup, None, "only once");
 }
@@ -3631,7 +3631,7 @@ async fn a_folder_that_comes_back_is_set_up_again() {
         .local(thread)
         .unwrap()
         .worktree
-        .path
+        .folder()
         .join(".git-ignored");
     assert!(made.exists());
     worker.archive(thread, Archived::ByHand).await.unwrap();
@@ -3660,7 +3660,7 @@ async fn an_archived_thread_keeps_its_port_until_its_worktree_goes() {
     let worker = bench.worker.clone();
     let port = || worker.local(thread).unwrap().port;
     let told = || {
-        let folder = worker.local(thread).unwrap().worktree.path;
+        let folder = worker.local(thread).unwrap().worktree.folder().to_owned();
         let told = std::fs::read_to_string(folder.join("port")).unwrap();
         told.trim().parse::<u16>().ok()
     };
@@ -3694,7 +3694,13 @@ async fn a_setup_script_can_be_stopped() {
     );
     assert_eq!(bench.fake.heard(), [""; 0]);
 
-    let folder = bench.worker.local(thread).unwrap().worktree.path;
+    let folder = bench
+        .worker
+        .local(thread)
+        .unwrap()
+        .worktree
+        .folder()
+        .to_owned();
     std::fs::write(folder.join("go"), "").unwrap();
     bench.say_as_a_person(thread, "two").await;
     bench
@@ -3719,7 +3725,13 @@ async fn a_setup_script_that_hangs_is_stopped_and_the_agent_starts() {
     bench.setup.script = Some("echo fetching; touch began; sleep 600".into());
     let thread = bench.thread("one").await;
     bench.started().await;
-    let folder = bench.worker.local(thread).unwrap().worktree.path;
+    let folder = bench
+        .worker
+        .local(thread)
+        .unwrap()
+        .worktree
+        .folder()
+        .to_owned();
     appears(&folder.join("began")).await;
     passes(SETUP_LIMIT).await;
     bench
@@ -3739,7 +3751,13 @@ async fn a_setup_script_can_leave_something_running() {
     bench.started().await;
     bench.started().await;
     assert_eq!(bench.fake.heard(), ["send one"]);
-    let folder = bench.worker.local(thread).unwrap().worktree.path;
+    let folder = bench
+        .worker
+        .local(thread)
+        .unwrap()
+        .worktree
+        .folder()
+        .to_owned();
     let left = std::fs::read_to_string(folder.join("left")).unwrap();
     let signal = Process::new("kill").args(["-0", left.trim()]).status();
     assert!(signal.unwrap().success(), "it's still running");
@@ -3752,7 +3770,13 @@ async fn archived(bench: &mut Bench) -> (ThreadId, PathBuf) {
     bench.finish().await;
     let archive = bench.worker.archive(thread, Archived::ByHand);
     archive.await.unwrap();
-    let folder = bench.worker.local(thread).unwrap().worktree.path;
+    let folder = bench
+        .worker
+        .local(thread)
+        .unwrap()
+        .worktree
+        .folder()
+        .to_owned();
     (thread, folder)
 }
 
@@ -4429,7 +4453,7 @@ async fn an_archived_folder_goes_only_when_nothing_is_lost_and_comes_back() {
         (Some(Archived::ByHand), false)
     );
 
-    std::fs::write(tree.path.join("work.txt"), "unsaved").unwrap();
+    std::fs::write(tree.folder().join("work.txt"), "unsaved").unwrap();
     assert_eq!(
         worker
             .clean(thread, None, None, OnUnsaved::Keep)
@@ -4437,10 +4461,10 @@ async fn an_archived_folder_goes_only_when_nothing_is_lost_and_comes_back() {
             .unwrap(),
         Cleanup::Kept
     );
-    assert!(tree.path.join("work.txt").exists());
+    assert!(tree.folder().join("work.txt").exists());
     let commit = "git add -A && git -c user.name=a -c user.email=a@b commit -qm work";
     let mut git = Process::new("sh");
-    git.args(["-c", commit]).current_dir(&tree.path);
+    git.args(["-c", commit]).current_dir(tree.folder());
     assert!(git.output().unwrap().status.success());
     assert_eq!(worker.unsaved_folder(thread).await.unwrap(), None);
     assert_eq!(
@@ -4450,12 +4474,12 @@ async fn an_archived_folder_goes_only_when_nothing_is_lost_and_comes_back() {
             .unwrap(),
         Cleanup::Removed
     );
-    assert!(!tree.path.exists());
+    assert!(!tree.folder().exists());
 
     bench.tell(thread, "two").await;
     bench.started().await;
     assert!(
-        tree.path.join("work.txt").exists(),
+        tree.folder().join("work.txt").exists(),
         "a message brings it back"
     );
     assert_eq!(worker.summary(thread).unwrap().archived, None);
@@ -4468,7 +4492,7 @@ async fn a_folder_with_unsaved_work_goes_once_you_say_so() {
     bench.started().await;
     let worker = bench.worker.clone();
     let tree = worker.local(thread).unwrap().worktree;
-    let work = tree.path.join("work.txt");
+    let work = tree.folder().join("work.txt");
     std::fs::write(&work, "unsaved").unwrap();
     let unsaved = Some(UnsavedFolder {
         thread,
@@ -4495,9 +4519,9 @@ async fn a_folder_with_unsaved_work_goes_once_you_say_so() {
     worker.drop_folder(thread).await.unwrap();
     assert_eq!(worker.unsaved_folder(thread).await.unwrap(), None);
     assert_eq!(clean().await.unwrap(), Cleanup::Removed);
-    assert!(!tree.path.exists());
+    assert!(!tree.folder().exists());
     worker.restore(thread).await.unwrap();
-    assert!(tree.path.exists() && !work.exists());
+    assert!(tree.folder().exists() && !work.exists());
 }
 
 #[tokio::test]
@@ -4544,9 +4568,9 @@ async fn deleting_stops_the_agent_and_leaves_the_branch() {
     let thread = bench.thread("one").await;
     bench.started().await;
     let tree = bench.worker.local(thread).unwrap().worktree;
-    std::fs::write(tree.path.join("work.txt"), "unsaved").unwrap();
+    std::fs::write(tree.folder().join("work.txt"), "unsaved").unwrap();
     bench.worker.delete(thread).await.unwrap();
-    assert!(!tree.path.exists());
+    assert!(!tree.folder().exists());
     assert!(bench.worker.summary(thread).is_err());
     assert!(
         bench

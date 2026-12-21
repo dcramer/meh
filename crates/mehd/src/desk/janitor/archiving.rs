@@ -1,4 +1,4 @@
-use crate::{desk::Desk, log_error, now_ms, words::say, worker::WorkerError, worktree};
+use crate::{desk::Desk, log_error, now_ms, words::say, worker::WorkerError};
 use meh_link::{
     api::{Threads, family, root},
     shared::Archiving,
@@ -12,12 +12,7 @@ use std::collections::BTreeSet;
 
 const STALE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
-fn due(
-    summary: &Summary,
-    rules: &Archiving,
-    now_ms: u64,
-    empty: impl FnOnce() -> bool,
-) -> Option<Archived> {
+fn due(summary: &Summary, rules: &Archiving, now_ms: u64) -> Option<Archived> {
     let wanted = summary.pinned || summary.restored;
     if wanted || summary.now().doing != Doing::Over {
         return None;
@@ -29,7 +24,7 @@ fn due(
         Some(PrState::Closed) => waited(rules.closed_after_ms).then_some(Archived::Closed),
         Some(PrState::Open | PrState::Draft) => None,
         None if summary.unread.is_some() => None,
-        None => (waited(rules.empty_after_ms) && empty()).then_some(Archived::Empty),
+        None => waited(rules.empty_after_ms).then_some(Archived::Empty),
     }
 }
 
@@ -74,10 +69,12 @@ impl Desk {
                 if !goes_by_itself(&all, thread) {
                     continue;
                 }
-                let nothing_to_keep = || self.nothing_to_keep(thread).unwrap_or(false);
-                let Some(why) = due(&listed.summary, times, now_ms(), nothing_to_keep) else {
+                let Some(why) = due(&listed.summary, times, now_ms()) else {
                     continue;
                 };
+                if why == Archived::Empty && !self.nothing_to_keep(thread).await.unwrap_or(false) {
+                    continue;
+                }
                 let busy = |id: ThreadId| {
                     let summary = self.worker().summary(id);
                     self.is_open(id)
@@ -103,10 +100,11 @@ impl Desk {
         Ok(goes_by_itself(&all, thread))
     }
 
-    pub(super) fn find_stale(&self) -> Result<(), WorkerError> {
+    pub(super) async fn find_stale(&self) -> Result<(), WorkerError> {
         let mut found = BTreeSet::new();
         for (thread, summary, kept) in self.worker().look_up(|reads| reads.open_and_kept())? {
-            if stale(&summary, kept, now_ms()) && !self.nothing_to_keep(thread).unwrap_or(true) {
+            let is_stale = stale(&summary, kept, now_ms());
+            if is_stale && !self.nothing_to_keep(thread).await.unwrap_or(true) {
                 found.insert(thread);
             }
         }
@@ -122,13 +120,13 @@ impl Desk {
         Ok(())
     }
 
-    fn nothing_to_keep(&self, thread: ThreadId) -> Result<bool, WorkerError> {
+    async fn nothing_to_keep(&self, thread: ThreadId) -> Result<bool, WorkerError> {
         let local = self.worker().local(thread)?;
-        let tree = local.worktree;
-        if local.removed {
-            return Ok(worktree::has_nothing_saved(&local.repo, &tree)?);
+        let habitat = self.worker().habitat_of(thread, &local);
+        match local.removed {
+            true => habitat.has_nothing_saved().await,
+            false => habitat.is_untouched().await,
         }
-        Ok(worktree::changes(&tree)?.is_empty() && !worktree::has_commits(&tree)?)
     }
 }
 
@@ -185,32 +183,18 @@ pub mod tests {
     #[test]
     fn each_kind_of_finished_has_its_own_wait() {
         let rules = Archiving::default();
-        let at = |pr, now, empty| due(&thread(pr), &rules, now, || empty);
-        assert_eq!(at(Some(PrState::Merged), HOUR - 1, false), None);
-        assert_eq!(
-            at(Some(PrState::Merged), HOUR, false),
-            Some(Archived::Merged)
-        );
-        assert_eq!(at(Some(PrState::Closed), 71 * HOUR, true), None);
-        assert_eq!(
-            at(Some(PrState::Closed), 72 * HOUR, true),
-            Some(Archived::Closed)
-        );
-        assert_eq!(at(None, 24 * HOUR, true), Some(Archived::Empty));
-        assert_eq!(
-            at(None, 1000 * HOUR, false),
-            None,
-            "it has work and no pull request"
-        );
-        assert_eq!(at(Some(PrState::Open), 1000 * HOUR, true), None);
+        let at = |pr, now| due(&thread(pr), &rules, now);
+        assert_eq!(at(Some(PrState::Merged), HOUR - 1), None);
+        assert_eq!(at(Some(PrState::Merged), HOUR), Some(Archived::Merged));
+        assert_eq!(at(Some(PrState::Closed), 71 * HOUR), None);
+        assert_eq!(at(Some(PrState::Closed), 72 * HOUR), Some(Archived::Closed));
+        assert_eq!(at(None, 24 * HOUR), Some(Archived::Empty));
+        assert_eq!(at(Some(PrState::Open), 1000 * HOUR), None);
         let off = Archiving {
             merged_after_ms: None,
             ..rules
         };
-        assert_eq!(
-            due(&thread(Some(PrState::Merged)), &off, 1000 * HOUR, || true),
-            None
-        );
+        assert_eq!(due(&thread(Some(PrState::Merged)), &off, 1000 * HOUR), None);
     }
 
     #[test]
@@ -235,7 +219,7 @@ pub mod tests {
             },
         ];
         let long = 1000 * HOUR;
-        let goes = |summary: &Summary| due(summary, &Archiving::default(), long, || true);
+        let goes = |summary: &Summary| due(summary, &Archiving::default(), long);
         for pr in [Some(PrState::Merged), Some(PrState::Closed), None] {
             for (at, change) in goes_on.iter().enumerate() {
                 let mut summary = thread(pr);
@@ -288,7 +272,7 @@ pub mod tests {
         let unread = |pr| {
             let mut unread = thread(pr);
             unread.unread = Some(1);
-            due(&unread, &Archiving::default(), 1000 * HOUR, || true)
+            due(&unread, &Archiving::default(), 1000 * HOUR)
         };
         assert_eq!(unread(None), None, "its answer is all there is");
         assert_eq!(unread(Some(PrState::Merged)), Some(Archived::Merged));
@@ -380,10 +364,7 @@ pub mod tests {
         for make_busy in busy {
             let mut summary = thread(None);
             make_busy(&mut summary);
-            assert_eq!(
-                due(&summary, &Archiving::default(), 1000 * HOUR, || true),
-                None
-            );
+            assert_eq!(due(&summary, &Archiving::default(), 1000 * HOUR), None);
         }
     }
 }

@@ -1,9 +1,8 @@
 use super::Tried;
 use crate::{
     desk::Desk,
-    load, log_error, now_ms,
+    habitat, load, log_error, now_ms,
     worker::{Cleanup, OnUnsaved, WorkerError},
-    worktree,
 };
 use meh_link::{
     disk::{Taken, Why},
@@ -122,7 +121,7 @@ impl Desk {
             let projects = std::fs::read_dir(projects)?.flatten();
             for root in projects.map(|it| it.path()).chain([chats]) {
                 if root.is_dir() {
-                    worktree::delete_whats_left(&root)?;
+                    habitat::delete_whats_left(&root)?;
                 }
             }
             Ok::<_, std::io::Error>(())
@@ -167,8 +166,8 @@ impl Desk {
         stays_ms: Option<u64>,
         now_ms: u64,
     ) -> Result<bool, WorkerError> {
-        let tree = self.worker().local(folder.thread)?.worktree;
-        let last_ms = meh_telemetry::blocking(move || worktree::last_worked_in_ms(&tree)).await?;
+        let habitat = self.worker().habitat(folder.thread)?;
+        let last_ms = habitat.last_worked_in_ms().await;
         let last_ms = log_error("couldn't tell when a worktree was used", last_ms);
         let Some(last_ms) = last_ms else {
             return Ok(false);

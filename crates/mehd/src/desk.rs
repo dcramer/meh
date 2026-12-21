@@ -31,7 +31,7 @@ pub use crate::proxy::At;
 use crate::{
     adapter::Catalog,
     connectors::{self, Connectors, Secrets, Serving, Source},
-    doctor,
+    doctor, habitat,
     harness::on_device,
     home::Home,
     log_error, machine,
@@ -51,7 +51,6 @@ use crate::{
     way::Way,
     words::say,
     worker::{NewThread, Said, Update, Worker, WorkerError},
-    worktree,
 };
 use accounts::Place;
 use extensions::Here;
@@ -800,21 +799,20 @@ impl Desk {
         search_path::to_start(start.id).await;
         let is_chat = project.is_for_chats;
         let _its_repo_stays = self.0.repos_stay.read().await;
-        let parent = start.parent.map(|parent| self.0.worker.local(parent));
+        let worker = &self.0.worker;
+        let parent = start.parent.map(|parent| {
+            let local = worker.local(parent)?;
+            let habitat = worker.habitat_of(parent, &local);
+            Ok::<_, WorkerError>((local, habitat))
+        });
         let repo = match &parent {
-            Some(Ok(parent)) if is_chat => parent.repo.clone(),
+            Some(Ok((parent, _))) if is_chat => parent.repo.clone(),
             _ if is_chat => self.start_chat(start.id).await?,
             _ => self.repo_for(start.project, start.parent).await?,
         };
         let at = repo.clone();
         let from = match (parent, from) {
-            (Some(Ok(parent)), _) => {
-                let starts = move || worktree::comes_back_at(&at, &parent.worktree);
-                meh_telemetry::blocking(starts)
-                    .await
-                    .map_err(say)?
-                    .map_err(say)?
-            }
+            (Some(Ok((_, habitat))), _) => habitat.comes_back_at().await.map_err(say)?,
             (Some(Err(_)), Some(commits)) => {
                 let commit = commits.commit.clone();
                 let passage = self.passage(&at, Toward::Fetching).await;
@@ -836,7 +834,7 @@ impl Desk {
         };
         let root = match is_chat {
             true => self.0.home.chats(),
-            false => self.0.home.worktrees().join(worktree::slug(&project.name)),
+            false => self.0.home.worktrees().join(habitat::slug(&project.name)),
         };
         std::fs::create_dir_all(&root).map_err(say)?;
         if let Some(parcel) = &parcel {
@@ -869,7 +867,7 @@ impl Desk {
     async fn start_chat(&self, thread: ThreadId) -> Result<PathBuf, String> {
         let repo = self.0.home.chat_repositories().join(thread.to_string());
         let at = repo.clone();
-        let started = meh_telemetry::blocking(move || worktree::start_chat(&at)).await;
+        let started = meh_telemetry::blocking(move || habitat::start_chat(&at)).await;
         started.map_err(say)?.map_err(say)?;
         Ok(repo)
     }
@@ -1608,7 +1606,7 @@ impl Desk {
             serving,
             secrets,
             token,
-            folder: local.worktree.path,
+            folder: self.0.worker.habitat_of(thread, &local).runs_in(),
             port: local.port,
         })
     }

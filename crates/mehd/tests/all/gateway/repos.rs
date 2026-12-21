@@ -73,7 +73,8 @@ impl Repos {
 
     fn repo_of(&self, thread: ThreadId) -> PathBuf {
         let local = self.r.desk.worker().local(thread).unwrap();
-        git(&local.worktree.path, "status --porcelain");
+        let habitat = self.r.desk.worker().habitat(thread).unwrap();
+        git(&habitat.runs_in(), "status --porcelain");
         local.repo.canonicalize().unwrap()
     }
 }
@@ -117,10 +118,9 @@ async fn threads_stay_with_their_repo_when_a_project_gets_another() {
         .r
         .desk
         .worker()
-        .local(repos.first)
+        .habitat(repos.first)
         .unwrap()
-        .worktree
-        .path;
+        .runs_in();
     git(
         &tree,
         "-c user.name=T -c user.email=t@e.co commit -q --allow-empty -m its-own",
@@ -168,6 +168,7 @@ async fn a_move_that_was_cut_off_is_finished_at_the_next_start() {
     let desk = repos.r.comes_back();
     let local = desk.worker().local(repos.first).unwrap();
     assert_eq!(local.repo, new);
-    git(&local.worktree.path, "status --porcelain");
+    let habitat = desk.worker().habitat(repos.first).unwrap();
+    git(&habitat.runs_in(), "status --porcelain");
     repos.is_shown_at(&new, None).await;
 }

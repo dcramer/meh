@@ -13,6 +13,7 @@ pub mod door;
 mod files;
 pub mod gateway;
 pub mod git;
+mod habitat;
 pub mod harness;
 pub mod home;
 pub mod install;
@@ -60,7 +61,6 @@ mod traced;
 pub mod update;
 mod words;
 pub mod worker;
-mod worktree;
 #[cfg(test)]
 mod world;
 

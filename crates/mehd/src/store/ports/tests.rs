@@ -1,9 +1,9 @@
 use super::*;
 use crate::store::Change;
 use crate::{
+    habitat::Worktree,
     migrate::migrate,
     store::{STEPS, Store},
-    worktree::Worktree,
 };
 use meh_proto::{
     event::{EventKind, ModelChoice},

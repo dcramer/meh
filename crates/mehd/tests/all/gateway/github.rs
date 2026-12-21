@@ -592,7 +592,7 @@ async fn reaches(by: &ByHand, name: &str) -> bool {
 
 async fn catch_what_a_hook_sees(remote: &Remote, thread: ThreadId) -> PathBuf {
     remote.is_on_github("acme/api").await;
-    let folder = remote.desk.worker().local(thread).unwrap().worktree.path;
+    let folder = remote.desk.worker().habitat(thread).unwrap().runs_in();
     let hooks = remote.net.dir.join("hooks");
     std::fs::create_dir_all(&hooks).unwrap();
     let seen = remote.net.dir.join("seen");
@@ -731,22 +731,17 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
     let thread = remote.start("one").await;
     remote.idle_after(thread, 0).await;
     let there = github.repositories.join("acme/api.git");
-    let tree = desk.worker().local(thread).unwrap().worktree;
-    git(
-        &tree.path,
-        "remote add origin https://github.com/acme/api.git",
-    );
+    let tree = desk.worker().habitat(thread).unwrap().runs_in();
+    let branch = desk.worker().local(thread).unwrap().worktree.branch;
+    git(&tree, "remote add origin https://github.com/acme/api.git");
     let nearby = format!("config remote.origin.pushurl '{}'", there.display());
-    git(&tree.path, &nearby);
+    git(&tree, &nearby);
     let before = git(&there, "rev-parse main");
 
     let why = desk.open_pr(thread, "Fix it", "", true).await.unwrap_err();
     assert!(why.words.contains("GitHub isn't signed in"), "{why}");
-    git(&tree.path, "config --unset remote.origin.pushurl");
-    git(
-        &there,
-        &format!("update-ref -d 'refs/heads/{}'", tree.branch),
-    );
+    git(&tree, "config --unset remote.origin.pushurl");
+    git(&there, &format!("update-ref -d 'refs/heads/{}'", branch));
     let seen = catch_what_a_hook_sees(&remote, thread).await;
     sign_in(&github, app, &mut news, &mut index).await;
     let opened = desk.open_pr(thread, "Fix it", "Why", true).await.unwrap();
@@ -763,8 +758,8 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
         !remote.net.dir.join("saved").exists(),
         "git was told to forget the key"
     );
-    let pushed = git(&there, &format!("rev-parse '{}'", tree.branch));
-    assert_eq!(pushed, git(&tree.path, "rev-parse HEAD"));
+    let pushed = git(&there, &format!("rev-parse '{}'", branch));
+    assert_eq!(pushed, git(&tree, "rev-parse HEAD"));
     {
         let how = github.how.lock().unwrap();
         let (_, input) = &how.told[0];
@@ -772,7 +767,7 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
             (&input["baseRefName"], &input["draft"]),
             (&json!("main"), &json!(true))
         );
-        assert_eq!(input["headRefName"], tree.branch);
+        assert_eq!(input["headRefName"], branch);
     }
     let is =
         |state: PrState| move |index: &Index| card(index).is_some_and(|its| its.state == state);
@@ -827,18 +822,16 @@ async fn a_pull_request_opened_without_meh_is_the_threads_too() {
     tokio::spawn(remote.desk.clone().notice_pushes());
     let thread = remote.start("one").await;
     remote.idle_after(thread, 0).await;
-    let tree = remote.desk.worker().local(thread).unwrap().worktree;
+    let tree = remote.desk.worker().habitat(thread).unwrap().runs_in();
+    let branch = remote.desk.worker().local(thread).unwrap().worktree.branch;
     let there = github.repositories.join("acme/api.git");
-    git(
-        &tree.path,
-        "remote add origin https://github.com/acme/api.git",
-    );
+    git(&tree, "remote add origin https://github.com/acme/api.git");
     let nearby = format!("config remote.origin.pushurl '{}'", there.display());
-    git(&tree.path, &nearby);
+    git(&tree, &nearby);
     let pushes = |what: &str| {
-        git(&tree.path, &format!("commit -q --allow-empty -m {what}"));
-        let to = format!("push -q origin 'HEAD:refs/heads/{}'", tree.branch);
-        git(&tree.path, &to);
+        git(&tree, &format!("commit -q --allow-empty -m {what}"));
+        let to = format!("push -q origin 'HEAD:refs/heads/{}'", branch);
+        git(&tree, &to);
     };
     let has = |number: u64, state: PrState| {
         move |index: &Index| {
@@ -849,7 +842,7 @@ async fn a_pull_request_opened_without_meh_is_the_threads_too() {
             its.is_some_and(|its| (its.number, its.state) == (number, state))
         }
     };
-    let opens = |number| github.change(number, json!({"headRefName": tree.branch}));
+    let opens = |number| github.change(number, json!({"headRefName": branch}));
 
     pushes("first");
     opens(481);

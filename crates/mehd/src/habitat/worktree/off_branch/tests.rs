@@ -1,7 +1,7 @@
 use crate::{
     git::git,
+    habitat::worktree::{OnUnsaved, Worktree, commit_all, look, restore},
     repository::fixture::{Repo, commit},
-    worktree::{OnUnsaved, Worktree, commit_all, look, restore},
 };
 use std::fs;
 

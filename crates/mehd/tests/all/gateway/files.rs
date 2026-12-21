@@ -19,7 +19,7 @@ use std::{fs, path::Path, time::SystemTime};
 const TASK: &str = "Look at the build";
 
 fn folder_of(desk: &Desk, thread: ThreadId) -> PathBuf {
-    desk.worker().local(thread).unwrap().worktree.path
+    desk.worker().habitat(thread).unwrap().runs_in()
 }
 
 fn paths_said(desk: &Desk, thread: ThreadId, nth: usize) -> Vec<PathBuf> {

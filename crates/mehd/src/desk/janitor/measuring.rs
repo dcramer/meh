@@ -1,4 +1,4 @@
-use crate::{desk::Desk, home::Home, worker::WorkerError};
+use crate::{desk::Desk, habitat::measured, home::Home, worker::WorkerError};
 use meh_link::disk::{Own, Taken};
 use meh_proto::id::ThreadId;
 use std::{
@@ -38,8 +38,8 @@ impl Desk {
     pub(super) async fn measure_folders(&self) -> Result<(), WorkerError> {
         let files = self.home().files();
         let mut owners = Owners::new();
-        for (thread, tree) in self.worker().look_up(|reads| reads.folders())? {
-            owners.insert(tree, (thread, Part::Worktree));
+        for (thread, tree) in self.worker().look_up(|reads| reads.worktrees())? {
+            owners.insert(measured(&tree), (thread, Part::Worktree));
             owners.insert(files.of(thread), (thread, Part::Files));
         }
         let find = self.finds_what_extensions_leave();

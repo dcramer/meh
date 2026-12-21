@@ -1,13 +1,5 @@
 use crate::{
-    desk::Desk,
-    log_error,
-    passage::Passage,
-    repository::{self, Toward},
-    search_path,
-    way::Way,
-    words::say,
-    worker::WorkerError,
-    worktree::{self, Worktree},
+    desk::Desk, passage::Passage, repository::Toward, way::Way, words::say, worker::WorkerError,
 };
 use meh_link::{answer::Failure, api::ask, shared::GITHUB_IS_OFF};
 use meh_proto::{
@@ -60,25 +52,7 @@ impl Desk {
     }
 
     pub(super) async fn passage(&self, folder: &Path, toward: Toward) -> Option<Passage> {
-        let way = self.way()?;
-        let folder = folder.to_owned();
-        let find = move || repository::on_github(&folder, &toward);
-        let remote = meh_telemetry::blocking(find).await.ok().flatten()?;
-        if !way.carries(&remote.repository).await {
-            return None;
-        }
-        let passage = Passage::open(way, remote).await;
-        log_error("couldn't open a way to GitHub", passage)
-    }
-
-    async fn push(&self, tree: &Worktree) -> Result<(), String> {
-        let passage = self.passage(&tree.path, Toward::Pushing).await;
-        let tree = tree.clone();
-        search_path::now().await;
-        meh_telemetry::blocking(move || worktree::push(&tree, passage.as_ref()))
-            .await
-            .map_err(say)?
-            .map_err(say)
+        Passage::toward(self.way()?, folder, toward).await
     }
 
     pub async fn open_pr(
@@ -89,22 +63,19 @@ impl Desk {
         draft: bool,
     ) -> Result<PrDetail, Failure> {
         self.uses_github()?;
-        let tree = self.worker().local(thread).map_err(say)?.worktree;
+        let habitat = self.worker().habitat(thread).map_err(say)?;
         let known = self.known_pr(thread).filter(PrDetail::is_open);
-        self.push(&tree).await?;
+        let pushed = habitat.push(self.way()).await.map_err(say)?;
         if known.is_some() {
             let pr = self.pr_at_most(thread, Duration::ZERO).await?;
             return Ok(pr.ok_or("this thread has no pull request")?.is);
         }
-        let on_github = |remote: &str| {
-            let url = repository::remote_called(&tree.path, remote)?;
-            github_repository(&url)
-        };
-        let from = on_github("origin").ok_or("this project's origin isn't on GitHub")?;
+        let from = pushed.origin;
+        let from = from.ok_or("this project's origin isn't on GitHub")?;
         let new = Box::new(NewPr {
-            repository: on_github("upstream").unwrap_or_else(|| from.clone()),
+            repository: pushed.upstream.unwrap_or_else(|| from.clone()),
             from,
-            branch: tree.branch,
+            branch: pushed.branch,
             title: title.to_owned(),
             body: body.to_owned(),
             draft,

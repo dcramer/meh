@@ -82,7 +82,7 @@ fn each_question_is_answered_with_only_the_threads_it_is_about() {
     let these: Vec<_> = these.map(|(id, _, local)| (id, local.removed)).collect();
     assert_eq!(these.len(), 2);
     assert!(these.contains(&(later, false)) && these.contains(&(forgotten, true)));
-    assert_eq!(reads.folders().unwrap().len(), 6);
+    assert_eq!(reads.worktrees().unwrap().len(), 6);
 }
 
 #[test]

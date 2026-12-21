@@ -16,11 +16,11 @@ mod trails;
 mod turns;
 
 use crate::{
+    habitat::Worktree,
     home::Home,
     log_error,
     migrate::{Failure, MigrateError, Step, migrate},
     spare::Spare,
-    worktree::Worktree,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use inbox::{ItemChange, Told};
@@ -1180,11 +1180,8 @@ pub mod tests {
 
     pub fn with_thread(store: &mut Store) -> (ThreadId, ProjectId) {
         let (thread, project) = (ThreadId::made_at(1), ProjectId::made_at(1));
-        let worktree = Worktree {
-            path: "/w".into(),
-            branch: "meh/x".into(),
-            base: "0".into(),
-        };
+        let mut worktree = Worktree::at("/w".into());
+        (worktree.branch, worktree.base) = ("meh/x".into(), "0".into());
         let local = Local {
             repo: "/r".into(),
             worktree,

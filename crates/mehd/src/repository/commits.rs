@@ -91,11 +91,11 @@ fn take_in(repo: &Path, branch: &str, bundle: &[u8]) -> Result<()> {
 mod tests {
     use super::*;
     use crate::{
+        habitat::{create, look},
         repository::{
             DEVICES, clone,
             fixture::{Repo, commit, give_identity},
         },
-        worktree::{create, look},
     };
 
     #[test]
@@ -109,14 +109,14 @@ mod tests {
         assert!(nothing.bundle.0.is_empty());
         receive(&there, &nothing, None, None).unwrap();
 
-        commit(&parent.path, "from-parent");
+        commit(parent.folder(), "from-parent");
         let sent = pack(&here.repo(), &parent.branch).unwrap();
         receive(&there, &sent, None, None).unwrap();
         let trees = here.dir.join("trees-there");
         let child = create(&there, &trees, "Child", &sent.commit).unwrap();
-        assert!(child.path.join("from-parent").exists());
+        assert!(child.folder().join("from-parent").exists());
 
-        commit(&child.path, "from-child");
+        commit(child.folder(), "from-child");
         let name = format!("{DEVICES}/gpu-01/child");
         receive(
             &here.repo(),
@@ -125,8 +125,8 @@ mod tests {
             None,
         )
         .unwrap();
-        git(&parent.path, ["merge", "--quiet", &name]).unwrap();
-        assert!(parent.path.join("from-child").exists());
+        git(parent.folder(), ["merge", "--quiet", &name]).unwrap();
+        assert!(parent.folder().join("from-child").exists());
         assert_eq!(
             look(&here.repo(), &parent).unwrap().unsaved.unpushed,
             2,

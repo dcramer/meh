@@ -1,8 +1,8 @@
 use crate::{
     desk::{Desk, janitor::has_family_to_stay_for},
+    habitat,
     repository::{self, Toward},
     words::say,
-    worktree,
 };
 use meh_link::{
     answer::{Answer, Failure, FailureKind, Request, read},
@@ -132,11 +132,8 @@ impl Desk {
     }
 
     pub async fn commits(&self, thread: ThreadId) -> Result<Commits, String> {
-        let local = self.worker().local(thread).map_err(say)?;
-        meh_telemetry::blocking(move || repository::pack(&local.repo, &local.worktree.branch))
-            .await
-            .map_err(say)?
-            .map_err(say)
+        let habitat = self.worker().habitat(thread).map_err(say)?;
+        habitat.pack().await.map_err(say)
     }
 
     pub async fn bring(
@@ -147,7 +144,7 @@ impl Desk {
     ) -> Result<String, Failure> {
         let commits = self.ask(order::Commits { thread }).await?;
         let repo = self.worker().local(here).map_err(say)?.repo;
-        let computer = worktree::slug(&self.computer(listed));
+        let computer = habitat::slug(&self.computer(listed));
         let name = format!(
             "{}/{computer}/{}",
             repository::DEVICES,

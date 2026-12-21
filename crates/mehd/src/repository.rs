@@ -281,30 +281,34 @@ mod tests {
         let repo = Repo::new();
         let tree = repo.thread("Fix it");
         let head = || {
-            git(&tree.path, ["rev-parse", "HEAD"])
+            git(tree.folder(), ["rev-parse", "HEAD"])
                 .unwrap()
                 .trim()
                 .to_owned()
         };
         let push = |more: &str| {
             let to = format!("HEAD:refs/heads/{}", tree.branch);
-            git(&tree.path, ["push", "--quiet", more, "origin", &to]).unwrap();
+            git(tree.folder(), ["push", "--quiet", more, "origin", &to]).unwrap();
         };
         let is_replaced = |commit: &str| has_pushed_since(&repo.repo(), &tree.branch, commit);
-        commit(&tree.path, "one");
+        commit(tree.folder(), "one");
         let first = head();
         assert!(!is_replaced(&first));
         push("--no-force");
         assert!(!is_replaced(&first));
-        commit(&tree.path, "two");
+        commit(tree.folder(), "two");
         assert!(!is_replaced(&first));
         push("--no-force");
         let second = head();
         assert!(is_replaced(&first) && !is_replaced(&second));
-        git(&tree.path, ["commit", "--quiet", "--amend", "-m", "again"]).unwrap();
+        git(
+            tree.folder(),
+            ["commit", "--quiet", "--amend", "-m", "again"],
+        )
+        .unwrap();
         push("--force");
         assert!(is_replaced(&second) && !is_replaced(&head()));
-        commit(&tree.path, "three");
+        commit(tree.folder(), "three");
         assert!(!is_replaced(&head()), "it was pushed by another name");
         let of_someone_else = "b".repeat(40);
         assert!(!is_replaced(&of_someone_else) && !is_replaced(""));
@@ -337,16 +341,23 @@ mod tests {
         fs::write(repo.repo().join("config/.env"), "A=1").unwrap();
         copy(
             &repo.repo(),
-            &tree.path,
+            tree.folder(),
             &["config/.env".into(), "missing".into()],
         )
         .unwrap();
         assert_eq!(
-            fs::read_to_string(tree.path.join("config/.env")).unwrap(),
+            fs::read_to_string(tree.folder().join("config/.env")).unwrap(),
             "A=1"
         );
-        assert!(copy(&repo.repo(), &tree.path, &["../remote.git/config".into()]).is_err());
-        assert!(copy(&repo.repo(), &tree.path, &["/etc/passwd".into()]).is_err());
+        assert!(
+            copy(
+                &repo.repo(),
+                tree.folder(),
+                &["../remote.git/config".into()]
+            )
+            .is_err()
+        );
+        assert!(copy(&repo.repo(), tree.folder(), &["/etc/passwd".into()]).is_err());
     }
 
     #[test]

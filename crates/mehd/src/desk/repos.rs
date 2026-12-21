@@ -5,10 +5,10 @@ use super::{
     repository_at, say,
 };
 use crate::{
+    habitat,
     home::Home,
     log_error, repository,
     worker::{Worker, WorkerError},
-    worktree,
 };
 use meh_link::{api::projects::ProjectFolder, shared::same_remote};
 use meh_proto::id::{ProjectId, ThreadId};
@@ -305,7 +305,7 @@ impl Desk {
                 )
             })
             .collect();
-        let is_it = |path: &Path| worktree::has_any_of(path, &trees).unwrap_or(false);
+        let is_it = |path: &Path| habitat::has_any_of(path, &trees).unwrap_or(false);
         if let Some((path, _)) = found.iter().find(|(path, _)| is_it(path)) {
             follow(&self.0.worker, &gone, path).map_err(say)?;
             let mut held = self.0.held.lock().unwrap();

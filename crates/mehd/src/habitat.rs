@@ -1,0 +1,127 @@
+mod host;
+mod question;
+#[cfg(test)]
+mod tests;
+mod worktree;
+
+use crate::{adapter, git, repository::ForAgents, way::Way, worker::WorkerError};
+pub use host::Host;
+use meh_link::api::Commits;
+use meh_proto::{event::FileChange, folder::Look as InFolder, id::ThreadId};
+pub use question::{Question, read_file, within};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use std::{
+    ops::Deref,
+    path::{Path, PathBuf},
+    sync::RwLockReadGuard,
+};
+pub use worktree::{
+    Leaving, Look, OnUnsaved, Worktree, delete_whats_left, has_any_of, slug, start_chat,
+};
+#[cfg(test)]
+pub use worktree::{
+    Project, checked_out, comes_back_at, create, discard, has_nothing_saved, look, put_away,
+    restore,
+};
+
+type Reply<'a, T> = adapter::Reply<'a, T, WorkerError>;
+
+pub trait Habitat: Send + Sync {
+    fn is_there(&self) -> bool;
+    fn runs_in(&self) -> PathBuf;
+    fn opened(&self) -> Result<PathBuf, WorkerError>;
+    fn ask(&self, question: Question) -> Reply<'_, Value>;
+
+    fn look(&self) -> Reply<'_, Look>;
+    fn has_nothing_saved(&self) -> Reply<'_, bool>;
+    fn comes_back_at(&self) -> Reply<'_, String>;
+    fn push(&self, way: Option<Way>) -> Reply<'_, Pushed>;
+    fn pack(&self) -> Reply<'_, Commits>;
+    fn for_agents(&self) -> Reply<'_, ForAgents>;
+    fn name_branch(&self, title: String) -> Reply<'_, Option<String>>;
+    fn copy_in(&self, files: Vec<String>) -> Reply<'_, ()>;
+
+    fn put_away(&self, how: PutAway) -> Reply<'_, Option<Leaving>>;
+    fn restore(&self) -> Reply<'_, Restored>;
+    fn forget(&self) -> Reply<'_, ()>;
+    fn discard(&self) -> Reply<'_, ()>;
+}
+
+impl dyn Habitat {
+    pub async fn changes(&self) -> Result<Vec<FileChange>, WorkerError> {
+        self.answer(Question::Folder(InFolder::Changes)).await
+    }
+
+    pub async fn last_worked_in_ms(&self) -> Result<u64, WorkerError> {
+        self.answer(Question::LastWorkedIn).await
+    }
+
+    pub async fn is_untouched(&self) -> Result<bool, WorkerError> {
+        self.answer(Question::IsUntouched).await
+    }
+
+    pub async fn commit_all(&self, why: &str) -> Result<(), WorkerError> {
+        let why = why.to_owned();
+        self.answer(Question::CommitAll { why }).await
+    }
+
+    async fn answer<T: DeserializeOwned>(&self, question: Question) -> Result<T, WorkerError> {
+        let said = self.ask(question).await?;
+        serde_json::from_value(said).map_err(|error| WorkerError::Agent(error.to_string()))
+    }
+}
+
+pub struct PutAway {
+    pub on_unsaved: OnUnsaved,
+    pub merged_at: Option<String>,
+}
+
+pub struct Pushed {
+    pub branch: String,
+    pub origin: Option<String>,
+    pub upstream: Option<String>,
+}
+
+pub enum Restored {
+    AsItWas,
+    StartedOver(Worktree),
+}
+
+pub struct NewTree {
+    pub repo: PathBuf,
+    pub root: PathBuf,
+    pub title: String,
+    pub from: String,
+}
+
+pub fn make(new: &NewTree) -> git::Result<Worktree> {
+    worktree::create(&new.repo, &new.root, &new.title, &new.from)
+}
+
+pub fn measured(tree: &Worktree) -> PathBuf {
+    tree.path.clone()
+}
+
+pub trait Repos: Send + Sync {
+    fn repo_of(&self, thread: ThreadId) -> Result<Repo<'_>, WorkerError>;
+}
+
+pub struct Repo<'a> {
+    path: PathBuf,
+    _stays: RwLockReadGuard<'a, ()>,
+}
+
+impl<'a> Repo<'a> {
+    pub fn while_it_stays(path: PathBuf, _stays: RwLockReadGuard<'a, ()>) -> Self {
+        Self { path, _stays }
+    }
+}
+
+impl Deref for Repo<'_> {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}

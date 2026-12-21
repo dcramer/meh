@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
+    habitat::{Worktree, checked_out},
     store::Change,
-    worktree::{Worktree, checked_out},
 };
 
 impl Bench {
@@ -30,7 +30,10 @@ async fn a_threads_first_title_names_its_branch_while_the_agent_works() {
     bench.agent_calls_it("Fix the race").await;
     let after = bench.tree(thread);
     assert_eq!(after.branch, "meh/fix-the-race");
-    assert_eq!((after.path, after.base), (before.path, before.base));
+    assert_eq!(
+        (after.folder(), &after.base),
+        (before.folder(), &before.base)
+    );
     let is_told = |update| matches!(update, Update::BranchNamed);
     assert!(std::iter::from_fn(|| updates.try_recv().ok()).any(is_told));
 

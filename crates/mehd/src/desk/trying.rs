@@ -1,11 +1,11 @@
-use super::{Desk, folder::within};
+use super::Desk;
 use crate::{
     connectors::{self, Serving},
+    habitat::within,
     log_error,
     problem::{self, Problem},
     words::say,
     worker::WorkerError,
-    worktree::Worktree,
 };
 use meh_link::pairing::DeviceKind;
 use meh_proto::{
@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
+    path::Path,
     sync::Mutex,
     time::Duration,
 };
@@ -154,7 +155,8 @@ impl Desk {
             let words = "the folder's name can only have lowercase letters, digits and hyphens";
             return Err(Problem::usage(words).hint("coverage"));
         }
-        let tree = self.worker().local(thread).map_err(say)?.worktree;
+        let habitat = self.worker().habitat(thread).map_err(say)?;
+        let tree = habitat.opened().map_err(say)?;
         let kept = self.state().extensions.remove(&own_id(name));
         let kept = kept.and_then(|kept| kept.package());
         let made = {
@@ -402,7 +404,7 @@ enum Made {
     FromKept,
 }
 
-fn make(tree: &Worktree, folder: &str, name: &str, kept: Option<&Package>) -> Result<Made, String> {
+fn make(tree: &Path, folder: &str, name: &str, kept: Option<&Package>) -> Result<Made, String> {
     let root = within(tree, folder)?;
     let (manifest, code) = (root.join(MANIFEST), root.join(CODE));
     if manifest.exists() || code.exists() {
@@ -447,17 +449,10 @@ fn starting_with(name: &str) -> Value {
 mod tests {
     use super::*;
 
-    fn tree() -> meh_testing::Within<Worktree> {
-        meh_testing::Folder::new().holds(|path| Worktree {
-            path,
-            ..Worktree::default()
-        })
-    }
-
     #[test]
     fn the_first_try_makes_one_and_later_ones_leave_it_alone() {
-        let tree = tree();
-        let at = |file: &str| fs::read_to_string(tree.path.join("ui/test-coverage").join(file));
+        let tree = meh_testing::Folder::new();
+        let at = |file: &str| fs::read_to_string(tree.join("ui/test-coverage").join(file));
         let make = || make(&tree, "ui/test-coverage", "test-coverage", None);
         assert_eq!(make(), Ok(Made::New));
         let manifest: Value = serde_json::from_str(&at(MANIFEST).unwrap()).unwrap();
@@ -465,24 +460,24 @@ mod tests {
         let ours = &manifest["extensions"]["tools.meh"];
         assert_eq!(ours["panel"]["name"], "Test coverage");
         assert_eq!(at(TYPES).unwrap(), ALL_TYPES);
-        fs::write(tree.path.join("ui/test-coverage").join(CODE), "mine").unwrap();
+        fs::write(tree.join("ui/test-coverage").join(CODE), "mine").unwrap();
         assert_eq!(make(), Ok(Made::Already));
         assert_eq!(at(CODE).unwrap(), "mine");
     }
 
     #[test]
     fn one_they_kept_is_what_a_new_try_of_it_starts_from() {
-        let tree = tree();
+        let tree = meh_testing::Folder::new();
         let kept = Package::new("{}", "kept");
         let made = make(&tree, "coverage", "coverage", Some(&kept));
         assert_eq!(made, Ok(Made::FromKept));
-        let code = fs::read_to_string(tree.path.join("coverage").join(CODE));
+        let code = fs::read_to_string(tree.join("coverage").join(CODE));
         assert_eq!(code.unwrap(), "kept");
     }
 
     #[test]
     fn nothing_is_made_outside_the_thread_s_folder() {
-        let tree = tree();
+        let tree = meh_testing::Folder::new();
         for folder in ["../coverage", "/tmp/coverage", ".git/coverage"] {
             let why = make(&tree, folder, "coverage", None).unwrap_err();
             assert!(why.starts_with("that's outside"), "{folder}: {why}");

@@ -41,7 +41,13 @@ async fn finished_with_work(bench: &mut Bench) -> (ThreadId, PathBuf) {
     let thread = bench.thread("one").await;
     bench.started().await;
     bench.finish().await;
-    let folder = bench.worker.local(thread).unwrap().worktree.path;
+    let folder = bench
+        .worker
+        .local(thread)
+        .unwrap()
+        .worktree
+        .folder()
+        .to_owned();
     std::fs::write(folder.join("notes"), "not committed").unwrap();
     (thread, folder)
 }
@@ -61,7 +67,7 @@ async fn a_finished_threads_worktree_makes_room_and_comes_back_with_its_work() {
     let summary = worker.summary(thread).unwrap();
     assert_eq!((summary.archived, summary.now().doing), (None, Doing::Over));
     let local = worker.local(thread).unwrap();
-    let is_empty = worktree::has_nothing_saved(&local.repo, &local.worktree);
+    let is_empty = habitat::has_nothing_saved(&local.repo, &local.worktree);
     assert!(!is_empty.unwrap(), "it isn't archived as an empty one");
 
     bench.say_as_a_person(thread, "go on").await;
@@ -80,7 +86,7 @@ async fn a_worktree_with_nothing_in_it_is_still_known_to_be_empty_once_its_gone(
     bench.worker.make_room(thread, None).await.unwrap();
     let local = bench.worker.local(thread).unwrap();
     assert!(local.removed);
-    let is_empty = worktree::has_nothing_saved(&local.repo, &local.worktree);
+    let is_empty = habitat::has_nothing_saved(&local.repo, &local.worktree);
     assert!(is_empty.unwrap());
 }
 

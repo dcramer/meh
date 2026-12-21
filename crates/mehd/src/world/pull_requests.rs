@@ -164,7 +164,11 @@ impl Watched {
         let worker = self.world.devices[HERE].worker();
         let tree = worker.local(self.thread).unwrap().worktree;
         let git = |args: &[&str]| {
-            let ran = git::command().arg("-C").arg(&tree.path).args(args).output();
+            let ran = git::command()
+                .arg("-C")
+                .arg(tree.folder())
+                .args(args)
+                .output();
             let ran = ran.unwrap();
             assert!(ran.status.success(), "{ran:?}");
             String::from_utf8(ran.stdout).unwrap().trim().to_owned()

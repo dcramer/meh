@@ -3,8 +3,8 @@ use super::{
     Actor,
 };
 use crate::{
-    git::GitError,
-    now_ms, repository,
+    habitat::{Habitat, Leaving, OnUnsaved, PutAway, Restored},
+    now_ms,
     runner::{AttachedScript, ScriptId, ScriptKind, StartScript},
     search_path,
     store::{
@@ -12,14 +12,13 @@ use crate::{
         inbox::{Body, Id, ItemChange, NewItem},
     },
     worker::WorkerError,
-    worktree::{self, Leaving, OnUnsaved, Worktree},
 };
 use meh_proto::{
     content::Block,
     event::{EventKind, SETUP_STEP, Step, StepKind, StepStatus},
     thread::{Doing, OnItsDevice, Status},
 };
-use std::{future::Future, path::Path, pin::Pin, time::Duration};
+use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 use tokio::sync::oneshot;
 use tracing::Instrument as _;
 
@@ -30,12 +29,7 @@ const CLEAN_AGAIN_MS: u64 = 24 * 60 * 60 * 1000;
 type Beside<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 pub(super) type SettingUp = Beside<(Option<ScriptId>, std::result::Result<(), String>)>;
 pub(super) type CleaningRun = Beside<(Option<ScriptId>, std::result::Result<(), String>)>;
-pub(super) type Unpacking = Beside<Result<Unpacked>>;
-
-pub(super) enum Unpacked {
-    AsItWas,
-    StartedOver(Worktree),
-}
+pub(super) type Unpacking = Beside<Result<Restored>>;
 
 pub(super) struct Cleaning {
     script: Option<String>,
@@ -45,13 +39,14 @@ pub(super) struct Cleaning {
 }
 
 impl Actor {
+    pub(super) fn habitat(&self) -> Arc<dyn Habitat> {
+        self.shared.habitat(self.thread, &self.local)
+    }
+
     pub(super) async fn forget_folder(&mut self, now_ms: u64) -> Result<()> {
         let is_saved = self.local.removed && !self.local.forgotten && !self.local.is_wanted_back;
         if is_saved && self.unpacking.is_none() && self.may_let_go(now_ms)? {
-            let (shared, thread) = (self.shared.clone(), self.thread);
-            let tree = self.local.worktree.clone();
-            let forget = move || shared.in_repo(thread, |repo| worktree::forget(repo, &tree));
-            meh_telemetry::blocking(forget).await???;
+            self.habitat().forget().await?;
             let mut local = self.next_local();
             local.forgotten = true;
             self.commit(Change {
@@ -121,15 +116,11 @@ impl Actor {
         }
         self.halt().await;
         self.happened(self.what_it_leaves(None));
-        let can_run = self.local.worktree.path.is_dir();
-        let Some(script) = cleanup.filter(|_| can_run) else {
+        let habitat = self.habitat();
+        let Some(script) = cleanup.filter(|_| habitat.is_there()) else {
             return self.remove_folder(how, Some(done)).await;
         };
-        let (folder, thread, port) = (
-            self.local.worktree.path.clone(),
-            self.thread,
-            self.local.port,
-        );
+        let (folder, thread, port) = (habitat.runs_in(), self.thread, self.local.port);
         let runs = script.clone();
         let runtime = self.shared.runtime.clone();
         self.cleaning = Some(Cleaning {
@@ -176,11 +167,8 @@ impl Actor {
         if self.is_dropped() {
             return Ok(None);
         }
-        let (shared, thread) = (self.shared.clone(), self.thread);
-        let (tree, is_chat) = (self.local.worktree.clone(), self.local.is_chat);
-        let look = move || shared.in_repo(thread, |repo| worktree::look(repo, &tree));
-        let look = meh_telemetry::blocking(look).await???;
-        Ok((!look.may_go(how.on_unsaved, is_chat)).then_some(Cleanup::Kept))
+        let look = self.habitat().look().await?;
+        Ok((!look.may_go(how.on_unsaved, self.local.is_chat)).then_some(Cleanup::Kept))
     }
 
     pub(super) async fn cleaned_up(
@@ -313,23 +301,15 @@ impl Actor {
     }
 
     async fn put_away(&mut self, how: Cleaned) -> Result<Option<Leaving>> {
-        let (shared, thread) = (self.shared.clone(), self.thread);
-        let (tree, is_chat) = (self.local.worktree.clone(), self.local.is_chat);
         let on_unsaved = match self.is_dropped() {
             true => OnUnsaved::Lose,
             false => how.on_unsaved,
         };
-        let put_away = move |repo: &Path| {
-            let leaving = worktree::put_away(repo, &tree, on_unsaved, is_chat)?;
-            if leaving.is_some()
-                && let Some(commit) = how.merged_at
-                && let Err(error) = worktree::drop_branch_merged_at(repo, &tree, &commit)
-            {
-                tracing::warn!("exception.message" = %error, "couldn't delete a merged branch");
-            }
-            Ok::<_, GitError>(leaving)
+        let how = PutAway {
+            on_unsaved,
+            merged_at: how.merged_at,
         };
-        Ok(meh_telemetry::blocking(move || shared.in_repo(thread, put_away)).await???)
+        self.habitat().put_away(how).await
     }
 
     pub(super) async fn name_branch(&mut self) {
@@ -352,31 +332,23 @@ impl Actor {
     }
 
     async fn branch_for_its_title(&mut self) -> Result<Option<String>> {
-        let (shared, thread) = (self.shared.clone(), self.thread);
-        let has_subthreads = shared.store.with(|store| store.has_subthreads(thread))?;
+        let store = &self.shared.store;
+        let has_subthreads = store.with(|store| store.has_subthreads(self.thread))?;
         if self.local.removed || self.summary.parent.is_some() || has_subthreads {
             return Ok(None);
         }
-        let (tree, title) = (self.local.worktree.clone(), self.summary.title.clone());
-        let name = move |repo: &Path| worktree::name_branch(repo, &tree, &title);
-        Ok(meh_telemetry::blocking(move || shared.in_repo(thread, name)).await???)
+        let title = self.summary.title.clone();
+        self.habitat().name_branch(title).await
     }
 
     pub(super) fn unpack(&mut self) {
         let mut local = self.next_local();
         local.is_wanted_back = true;
         self.keep(local);
-        let (shared, tree) = (self.shared.clone(), self.local.worktree.clone());
-        let (thread, is_chat) = (self.thread, self.local.is_chat);
+        let (thread, habitat) = (self.thread, self.habitat());
         self.unpacking = Some(Box::pin(async move {
             search_path::to_start(thread).await;
-            let unpack = move |repo: &Path| {
-                if is_chat && !repo.exists() {
-                    return worktree::start_chat_over(repo, &tree).map(Unpacked::StartedOver);
-                }
-                worktree::restore(repo, &tree).map(|()| Unpacked::AsItWas)
-            };
-            Ok(meh_telemetry::blocking(move || shared.in_repo(thread, unpack)).await???)
+            habitat.restore().await
         }));
     }
 
@@ -387,11 +359,11 @@ impl Actor {
         }
     }
 
-    pub(super) fn unpacked(&mut self, result: Result<Unpacked>) {
+    pub(super) fn unpacked(&mut self, result: Result<Restored>) {
         self.unpacking = None;
         let restores = std::mem::take(&mut self.restores);
-        let unpacked = match result {
-            Ok(unpacked) => unpacked,
+        let restored = match result {
+            Ok(restored) => restored,
             Err(error) => {
                 let error = error.to_string();
                 if !self.would_rest() {
@@ -405,7 +377,7 @@ impl Actor {
         };
         let mut local = self.next_local();
         let mut items = vec![];
-        if let Unpacked::StartedOver(worktree) = unpacked {
+        if let Restored::StartedOver(worktree) = restored {
             local.worktree = worktree;
             let item = NewItem {
                 id: Id::NextOf("emptied".to_owned()),
@@ -480,22 +452,13 @@ impl Actor {
                 return true;
             }
         }
-        let (shared, tree) = (self.shared.clone(), self.local.worktree.clone());
+        let habitat = self.habitat();
         let (thread, port) = (self.thread, self.local.port);
         let runtime = self.shared.runtime.clone();
         self.setup = Some(Box::pin(async move {
-            let (folder, files) = (tree.path.clone(), setup.copy);
-            let copy =
-                move || shared.in_repo(thread, |repo| repository::copy(repo, &tree.path, &files));
-            if let Err(error) = meh_telemetry::blocking(copy)
-                .await
-                .map_err(|e| e.to_string())
-                .and_then(|copied| copied.map_err(|e| e.to_string()))
-                .and_then(|copied| {
-                    copied.map_err(|e| format!("couldn't copy the project's files: {e}"))
-                })
-            {
-                return (None, Err(error));
+            let folder = habitat.runs_in();
+            if let Err(error) = habitat.copy_in(setup.copy).await {
+                return (None, Err(error.to_string()));
             }
             match setup.script {
                 Some(script) => {

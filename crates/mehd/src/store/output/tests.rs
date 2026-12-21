@@ -3,7 +3,7 @@ use super::super::{
     tests::{with_old_thread, with_thread},
 };
 use super::*;
-use crate::{home::Home, update::trial, worktree::Worktree};
+use crate::{habitat::Worktree, home::Home, update::trial};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_link::release::Version;
 use meh_proto::{

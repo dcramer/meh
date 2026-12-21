@@ -88,9 +88,10 @@ async fn a_name_and_a_device_are_enough_to_start_a_first_thread() {
 
     r.project = id;
     let thread = r.start("one").await;
-    let tree = r.desk.worker().local(thread).unwrap().worktree;
-    assert!(tree.path.join(".git").exists());
-    assert_eq!(tree.base, git(&repo, "rev-parse HEAD"));
+    let tree = r.desk.worker().habitat(thread).unwrap().runs_in();
+    let base = r.desk.worker().local(thread).unwrap().worktree.base;
+    assert!(tree.join(".git").exists());
+    assert_eq!(base, git(&repo, "rev-parse HEAD"));
 
     let second = r.make(&new(r.worker, "My App")).await;
     assert!(r.checkout(second).ends_with("my-app-2"));
