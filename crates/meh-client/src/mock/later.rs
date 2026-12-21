@@ -161,6 +161,9 @@ fn index_with_everything() -> Index {
             }},
             "underway": [{"of": {"kind": "device", "device": &worker}, "is": {"stage": "waits"}}],
             "newest_agents": {agent: {"version": "1.0"}},
+            "agent_sign_ins": {&profile: {"run": 1, "device": worker, "harness": agent,
+                "terminal": "sign-in-1",
+                "is": {"stage": "open", "url": "https://x.dev", "code": "AB12-CD34"}}},
             "icons": {"X": {"sum": "A1"}},
             "connector_tools": {&connector: "A1"},
             "connectors": {&connector: state}, "services": {"X": state},
@@ -198,6 +201,7 @@ fn index_with_everything() -> Index {
     are_full!(&read, Index {
         state, threads, workers, quotas, sign_ins, keys, signed_out, may_still_be_let_in, apps,
         loads, prs, github, skills, updates, underway, notifications, newest_agents, icons, models,
+        agent_sign_ins,
         connector_tools, connectors, services, todos, states, work, questions, waiting,
         may_answer, holds_messages, held_messages, held_answers, starting; but handouts
     });

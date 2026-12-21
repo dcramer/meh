@@ -1,5 +1,5 @@
-pub use meh_link::sign_in::{Ends, Site};
 use meh_proto::profile::{Account, Harness};
+pub use meh_proto::profile::{Ends, Site};
 
 pub struct About {
     pub ways: &'static [Way],

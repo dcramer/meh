@@ -3,7 +3,7 @@ use meh_link::{
     answer::{Failure, Request as Asks, read},
     api::{
         Endpoint, ForThread, Index, PutAway, TerminalChunk, What, for_worker::WorkerCommand, order,
-        profiles::AgentSignInStarted, threads::AsksAThread,
+        threads::AsksAThread,
     },
 };
 use meh_proto::id::{DeviceId, ThreadId};
@@ -61,12 +61,6 @@ impl Says<PutAway> for Option<PutAway> {
 
 impl Says<()> for Option<TerminalChunk> {
     fn says(self) {}
-}
-
-impl Says<AgentSignInStarted> for String {
-    fn says(self) -> AgentSignInStarted {
-        AgentSignInStarted { terminal: self }
-    }
 }
 
 pub trait ThreadRelay: AsksAThread<Command: Asks<Reply: Says<Self::Answer>>> {

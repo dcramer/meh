@@ -15,7 +15,7 @@ use meh_client::link::{Following, Link};
 use meh_link::{
     api::{
         Endpoint,
-        terminals::{CloseTerminal, ResizeTerminal, TerminalNews, TypeInTerminal},
+        terminals::{ResizeTerminal, TerminalNews, TypeInTerminal},
     },
     pairing::Bytes,
 };
@@ -142,17 +142,6 @@ impl Terminal {
     fn ask(&self, asked: impl Endpoint<Answer = ()>) {
         let asked = self.link.ask(asked);
         self.link.spawn(async move { drop(asked.await) });
-    }
-
-    pub fn close(&self) {
-        self.ask(CloseTerminal {
-            device: self.device,
-            terminal: self.id.clone(),
-        });
-    }
-
-    pub fn enter(&self, line: &str) {
-        self.write(format!("{line}\r").into_bytes());
     }
 
     fn typed(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
@@ -306,19 +295,6 @@ impl Terminal {
         rows.into_iter()
             .map(|(text, runs)| (text.into(), runs))
             .collect()
-    }
-
-    pub fn text_shown(&self) -> String {
-        let mut text = String::new();
-        for item in self.term.renderable_content().display_iter {
-            text.push(item.cell.c);
-            let ends = item.point.column.0 + 1 == self.dims.columns
-                && !item.cell.flags.contains(Flags::WRAPLINE);
-            if ends {
-                text.push('\n');
-            }
-        }
-        text
     }
 
     fn cursor(&self) -> Option<(usize, usize)> {

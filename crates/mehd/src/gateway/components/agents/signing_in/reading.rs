@@ -1,12 +1,12 @@
-pub use meh_proto::profile::{Ends, Site};
+use meh_proto::profile::{Ends, Site};
 
-pub fn owns(site: &Site, link: &str) -> bool {
+fn owns(site: &Site, link: &str) -> bool {
     let rest = link.strip_prefix("https://").unwrap_or_default();
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
     site.hosts.contains(&host)
 }
 
-pub fn read(site: &Site, shown: &str) -> Option<(String, Option<String>)> {
+pub(super) fn read(site: &Site, shown: &str) -> Option<(String, Option<String>)> {
     let links = shown.match_indices("https://");
     let mut links = links.filter_map(|(at, _)| find_link(&shown[at..]));
     let page = links.find(|link| owns(site, link))?;
@@ -18,7 +18,7 @@ pub fn read(site: &Site, shown: &str) -> Option<(String, Option<String>)> {
     }
 }
 
-pub fn find_link(text: &str) -> Option<String> {
+fn find_link(text: &str) -> Option<String> {
     let start = text.find("https://")?;
     let mut link = String::new();
     for line in text[start..].lines() {
@@ -31,7 +31,7 @@ pub fn find_link(text: &str) -> Option<String> {
     Some(link)
 }
 
-pub fn find_code(text: &str) -> Option<String> {
+fn find_code(text: &str) -> Option<String> {
     let is_code = |word: &&str| {
         let part = |part: &str| {
             let plain = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit();
@@ -45,19 +45,36 @@ pub fn find_code(text: &str) -> Option<String> {
 
 const ANY_PROGRAM_SAYS: [&str; 2] = ["error: ", "failed to "];
 
-pub fn find_complaint(site: &Site, text: &str) -> Option<String> {
+fn where_it_complains(site: &Site, text: &str) -> Option<usize> {
     let starts = site.refuses_with.iter().chain(&ANY_PROGRAM_SAYS);
-    let at = starts.filter_map(|start| text.rfind(start)).max()?;
+    starts.filter_map(|start| text.rfind(start)).max()
+}
+
+pub(super) fn find_complaint(site: &Site, text: &str) -> Option<String> {
+    let at = where_it_complains(site, text)?;
     let said = text[at..].split_whitespace().collect::<Vec<_>>().join(" ");
     let its = site.refuses_with.iter().filter(|its| its.ends_with(": "));
     let bare = its.filter_map(|its| said.strip_prefix(its)).next();
     Some(bare.unwrap_or(&said).to_owned())
 }
 
+pub(super) fn asks_again(site: &Site, text: &str) -> bool {
+    let Ends::WithACodeToPaste { asked_for_with } = site.ends else {
+        return false;
+    };
+    where_it_complains(site, text).is_some_and(|at| text[at..].contains(asked_for_with))
+}
+
+pub(super) fn is_about_the_code(complaint: &str) -> bool {
+    let said = complaint.to_lowercase().replace("status code", "");
+    let mut words = said.split(|c: char| !c.is_alphanumeric() && c != '_');
+    words.any(|word| ["code", "invalid_grant"].contains(&word))
+}
+
 const MOST_TEXT: usize = 64 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PlainText {
+pub(super) struct PlainText {
     text: String,
     escape: Escape,
     csi: Vec<u8>,
@@ -74,7 +91,7 @@ enum Escape {
 }
 
 impl PlainText {
-    pub fn push(&mut self, bytes: &[u8]) {
+    pub(super) fn push(&mut self, bytes: &[u8]) {
         let text = String::from_utf8_lossy(bytes);
         for ch in text.chars() {
             match self.escape {
@@ -152,7 +169,7 @@ impl PlainText {
         }
     }
 
-    pub fn shown(&self) -> &str {
+    pub(super) fn shown(&self) -> &str {
         &self.text
     }
 }
@@ -227,6 +244,34 @@ mod tests {
             Some(shown.trim())
         );
         assert_eq!(find_complaint(&PASTE_SITE, shown), None);
+    }
+
+    #[test]
+    fn only_words_about_the_code_refuse_it() {
+        for refused in [
+            "That code wasn't accepted.",
+            "error: invalid_grant",
+            "Invalid code, copy all of it",
+        ] {
+            assert!(is_about_the_code(refused), "{refused}");
+        }
+        for else_wrong in [
+            "Request failed with status code 503",
+            "error: connection refused",
+            "failed to write to the keychain",
+            "This account has no plan",
+        ] {
+            assert!(!is_about_the_code(else_wrong), "{else_wrong}");
+        }
+    }
+
+    #[test]
+    fn it_only_asks_again_after_it_complained() {
+        let echoed = "abc123\nPaste code here if prompted > ";
+        assert!(!asks_again(&PASTE_SITE, echoed));
+        let again = format!("Couldn't log in: That code is wrong.\n{echoed}");
+        assert!(asks_again(&PASTE_SITE, &again));
+        assert!(!asks_again(&DEVICE_SITE, &again));
     }
 
     #[test]

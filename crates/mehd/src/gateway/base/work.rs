@@ -31,6 +31,7 @@ fn most(of: Kind) -> Option<usize> {
         Kind::AgentSkills
         | Kind::FinishedSignIns
         | Kind::EndingSignIns
+        | Kind::AgentSignIns
         | Kind::TriedConnectors
         | Kind::PullRequests
         | Kind::Repositories

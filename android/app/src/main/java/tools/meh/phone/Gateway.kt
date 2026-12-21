@@ -79,6 +79,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var deviceLoad by mutableStateOf<JSONObject?>(null)
     var signIn by mutableStateOf<JSONObject?>(null)
     var callback by mutableStateOf<String?>(null)
+    var agentSignIn by mutableStateOf<JSONObject?>(null)
     var you by mutableStateOf("")
     var isDemo by mutableStateOf(false)
         private set
@@ -324,6 +325,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                     deviceLoad = null
                     signIn = null
                     callback = null
+                    agentSignIn = null
                     screens = null
                     state = JSONObject()
                     start = null
@@ -355,6 +357,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             }
             "sign_in_alert" -> notifications.alertToSignIn(event)
             "chatgpt_callback" -> callback = event.str("back")
+            "agent_sign_in" -> agentSignIn = event
             "start" -> start = event
             "models" -> {
                 val menus = event.rows("menus")

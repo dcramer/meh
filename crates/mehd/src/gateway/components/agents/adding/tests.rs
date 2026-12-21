@@ -100,16 +100,6 @@ impl Office {
         meh_testing::soon(adding).await.unwrap()
     }
 
-    fn finishes(&self, profile: ProfileId, group: Option<&str>) -> JoinHandle<Result<ProfileId>> {
-        let asked = FinishAgentSignIn {
-            device: self.atlas.id,
-            harness: CLAUDE,
-            profile,
-            group: group.map(str::to_owned),
-        };
-        tokio::spawn(finish(self.bench.gateway.clone(), self.caller(), asked))
-    }
-
     fn key_of(&self, profile: ProfileId) -> Option<String> {
         self.bench.holds(&SecretId::Key { profile })
     }
@@ -308,36 +298,6 @@ async fn a_cloud_project_is_tried_before_its_added() {
 }
 
 #[tokio::test]
-async fn a_finished_sign_in_is_a_new_profile_or_the_account_it_had() {
-    let mut office = Office::new();
-    let [one, two] = [1, 2].map(ProfileId::made_at);
-    let dana = found(CLAUDE, person("dana@acme.dev"));
-    let sam = found(CLAUDE, person("sam@client.co"));
-
-    let finishes = office.finishes(one, Some("Work"));
-    office.says(finds, &[&dana]).await;
-    let is = meh_testing::soon(finishes).await.unwrap();
-    assert_eq!(is.unwrap(), one);
-    assert_eq!(office.profiles()[&one].group.as_deref(), Some("Work"));
-
-    let finishes = office.finishes(two, None);
-    office.says(finds, &[&dana]).await;
-    let refused = meh_testing::soon(finishes).await.unwrap();
-    assert_eq!(why(refused), NOBODY_NEW);
-
-    let again = office.finishes(one, None);
-    office.says(finds, &[&sam]).await;
-    let refused = why(meh_testing::soon(again).await.unwrap());
-    assert!(refused.contains("isn't dana@acme.dev"), "{refused}");
-
-    let again = office.finishes(one, None);
-    office.says(finds, &[&sam, &dana]).await;
-    let is = meh_testing::soon(again).await.unwrap();
-    assert_eq!(is.unwrap(), one);
-    assert_eq!(office.profiles().len(), 1);
-}
-
-#[tokio::test]
 async fn a_removed_profile_never_comes_back_by_its_id() {
     let mut office = Office::new();
     let id = ProfileId::made_at(1);
@@ -376,13 +336,7 @@ async fn adding_a_profile_lists_its_models_right_away() {
         Some(all.all[0].model.id.clone())
     };
 
-    let [signed_in, by_key, by_cloud, existing] = [1, 2, 3, 4].map(ProfileId::made_at);
-
-    let finishes = office.finishes(signed_in, None);
-    let dana = with_model(CLAUDE, person("dana@acme.dev"), "opus");
-    office.says(finds, &[&dana]).await;
-    meh_testing::soon(finishes).await.unwrap().unwrap();
-    assert_eq!(listed(&office, signed_in).as_deref(), Some("opus"));
+    let [by_key, by_cloud, existing] = [1, 2, 3].map(ProfileId::made_at);
 
     let adding = office.adds(by_key, None, office.a_key(KEY));
     let key = with_model(CLAUDE, Account::key(KEY), "sonnet");

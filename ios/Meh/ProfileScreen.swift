@@ -237,7 +237,7 @@ private struct FoundAccount: Identifiable {
 private enum SignInStep: Equatable {
     case choose
     case installing(by: String)
-    case oauth(terminal: String, state: AgentSignInState)
+    case oauth
     case chatgpt(url: String?)
     case key
     case cloud
@@ -261,7 +261,6 @@ struct AddProfileSheet: View {
     @State private var chatGptBack = ""
     @State private var busy = false
     @State private var trouble: String?
-    @State private var activeTerminal: String?
     @State private var pendingFound: FoundAccount?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -296,6 +295,8 @@ struct AddProfileSheet: View {
         case .choose:
             existing == nil ? "Add profile" : "Sign in to \(existing?.name ?? "profile")"
         case .installing:
+            "Installing \(currentAgent?.name ?? "agent")"
+        case .oauth where gateway.agentSignIn?.stage == "installing":
             "Installing \(currentAgent?.name ?? "agent")"
         case .oauth:
             "Sign in on \(currentDevice?.name ?? "device")"
@@ -340,7 +341,7 @@ struct AddProfileSheet: View {
         }
         .tint(look.text)
         .onAppear { startUp() }
-        .onDisappear { cancelTerminal() }
+        .onDisappear { endOAuth() }
         .onChange(of: deviceId) { _, next in
             if !next.isEmpty, existing == nil {
                 loadAccounts(on: next)
@@ -353,6 +354,9 @@ struct AddProfileSheet: View {
             {
                 beginAfterInstall(by: by)
             }
+        }
+        .onChange(of: gateway.agentSignIn) { _, its in
+            if case .oauth = step, let its { hearOAuth(its) }
         }
         .onChange(of: gateway.chatGptCallback) { _, back in
             if case .chatgpt = step, let back {
@@ -368,15 +372,9 @@ struct AddProfileSheet: View {
         case .choose:
             chooseView
         case .installing:
-            HStack(spacing: 12) {
-                ProgressView()
-                Text("Installing \(currentAgent?.name ?? "agent") on \(currentDevice?.name ?? "device"). This can take a minute.")
-                    .font(.control)
-                    .foregroundStyle(look.quiet)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        case .oauth(let terminal, let state):
-            oauthView(terminal: terminal, state: state)
+            installingView
+        case .oauth:
+            oauthView(gateway.agentSignIn)
         case .chatgpt(let url):
             chatGptView(url: url)
         case .key:
@@ -390,6 +388,16 @@ struct AddProfileSheet: View {
                     .font(.control)
                     .foregroundStyle(look.quiet)
             }
+        }
+    }
+
+    private var installingView: some View {
+        HStack(spacing: 12) {
+            ProgressView()
+            Text("Installing \(currentAgent?.name ?? "agent") on \(currentDevice?.name ?? "device"). This can take a minute.")
+                .font(.control)
+                .foregroundStyle(look.quiet)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -540,10 +548,12 @@ struct AddProfileSheet: View {
     }
 
     @ViewBuilder
-    private func oauthView(terminal: String, state: AgentSignInState) -> some View {
+    private func oauthView(_ state: AgentSignInState?) -> some View {
         let site = currentAgent?.siteName ?? "the provider"
         VStack(alignment: .leading, spacing: 18) {
-            switch state.stage {
+            switch state?.stage ?? "starting" {
+            case "installing":
+                installingView
             case "starting":
                 HStack(spacing: 12) {
                     ProgressView()
@@ -552,7 +562,7 @@ struct AddProfileSheet: View {
                         .foregroundStyle(look.quiet)
                 }
             case "open":
-                if let deviceCode = state.code, let urlString = state.url, let url = URL(string: urlString) {
+                if let deviceCode = state?.code, let urlString = state?.url, let url = URL(string: urlString) {
                     Text("Sign in on \(site)'s page in Safari, and enter this code there.")
                         .font(.reading)
                         .foregroundStyle(look.quiet)
@@ -576,7 +586,7 @@ struct AddProfileSheet: View {
                             .font(.control)
                             .foregroundStyle(look.quiet)
                     }
-                } else if let urlString = state.url, let url = URL(string: urlString) {
+                } else if let urlString = state?.url, let url = URL(string: urlString) {
                     Text("Sign in on \(site)'s page in Safari, then paste the code or callback URL back here.")
                         .font(.reading)
                         .foregroundStyle(look.quiet)
@@ -584,7 +594,7 @@ struct AddProfileSheet: View {
                     MainButton(words: "Open \(site) sign-in page") { openURL(url) }
                     Field(words: "Code or callback URL", text: $code, prompt: "Paste code or URL")
                     MainButton(words: busy ? "Sending" : "Continue", busy: busy) {
-                        sendOAuthCode(terminal: terminal)
+                        sendOAuthCode()
                     }
                     .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
                 }
@@ -603,9 +613,6 @@ struct AddProfileSheet: View {
                         .foregroundStyle(look.quiet)
                 }
             }
-        }
-        .task(id: terminal) {
-            await pollOAuth(terminal: terminal)
         }
     }
 
@@ -732,7 +739,7 @@ struct AddProfileSheet: View {
             trouble = "None of your devices are online."
             return
         }
-        if !device.agents.contains(harness) {
+        if by != "subscription", !device.agents.contains(harness) {
             step = .installing(by: by)
             Task {
                 do {
@@ -761,7 +768,8 @@ struct AddProfileSheet: View {
         guard let device = currentDevice else { return }
         trouble = nil
         code = ""
-        step = .checking
+        gateway.agentSignIn = nil
+        step = .oauth
         Task {
             var ask: [String: Any] = [
                 "ask": "start_agent_sign_in",
@@ -769,16 +777,9 @@ struct AddProfileSheet: View {
                 "harness": harness,
             ]
             if let existing { ask["profile"] = existing.id }
+            if let group { ask["group"] = group }
             do {
-                let reply = try await gateway.askObject(ask)
-                guard let terminal = reply["terminal"] as? String else {
-                    throw Trouble(text: "Couldn't start sign-in")
-                }
-                activeTerminal = terminal
-                step = .oauth(
-                    terminal: terminal,
-                    state: AgentSignInState(stage: "starting", url: nil, code: nil, complaint: nil)
-                )
+                try await gateway.ask(ask)
             } catch {
                 trouble = error.localizedDescription
                 step = .choose
@@ -786,77 +787,33 @@ struct AddProfileSheet: View {
         }
     }
 
-    private func pollOAuth(terminal: String) async {
-        guard let device = currentDevice else { return }
-        while !Task.isCancelled && activeTerminal == terminal {
-            do {
-                let data = try await gateway.ask([
-                    "ask": "poll_agent_sign_in",
-                    "device": device.id,
-                    "terminal": terminal,
-                ])
-                guard let next = Gateway.read(AgentSignInState.self, from: data) else { break }
-                if next.stage == "done" {
-                    activeTerminal = nil
-                    finishOAuth(complaint: next.complaint)
-                    return
-                }
-                step = .oauth(terminal: terminal, state: next)
-            } catch {
-                if activeTerminal == terminal {
-                    activeTerminal = nil
-                    trouble = error.localizedDescription
-                    step = .choose
-                }
-                return
-            }
-            try? await Task.sleep(for: .milliseconds(400))
+    private func hearOAuth(_ its: AgentSignInState) {
+        switch its.stage {
+        case "open":
+            trouble = its.refused
+            if its.refused != nil { code = "" }
+        case "done":
+            finishSuccess(profileId: its.profile)
+        case "failed":
+            trouble = its.why
+            step = .choose
+        default:
+            break
         }
     }
 
-    private func sendOAuthCode(terminal: String) {
-        guard let device = currentDevice else { return }
+    private func sendOAuthCode() {
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         busy = true
         trouble = nil
         Task {
             do {
-                try await gateway.ask([
-                    "ask": "send_agent_sign_in_code",
-                    "device": device.id,
-                    "terminal": terminal,
-                    "code": trimmed,
-                ])
-                step = .oauth(
-                    terminal: terminal,
-                    state: AgentSignInState(stage: "checking", url: nil, code: nil, complaint: nil)
-                )
+                try await gateway.ask(["ask": "send_agent_sign_in_code", "code": trimmed])
             } catch {
                 trouble = error.localizedDescription
             }
             busy = false
-        }
-    }
-
-    private func finishOAuth(complaint: String?) {
-        guard let device = currentDevice else { return }
-        step = .checking
-        Task {
-            var ask: [String: Any] = [
-                "ask": "finish_agent_sign_in",
-                "device": device.id,
-                "harness": harness,
-            ]
-            if let existing { ask["profile"] = existing.id }
-            if let group { ask["group"] = group }
-            do {
-                let reply = try await gateway.askObject(ask)
-                finishSuccess(profileId: reply["profile"] as? String)
-            } catch {
-                trouble = complaint ?? error.localizedDescription
-                step = .choose
-            }
         }
     }
 
@@ -949,25 +906,22 @@ struct AddProfileSheet: View {
     }
 
     private func finishSuccess(profileId: String?) {
-        activeTerminal = nil
         dismiss()
         if let profileId { onDone(profileId) }
     }
 
-    private func cancelTerminal() {
-        guard let terminal = activeTerminal, let device = currentDevice else { return }
-        activeTerminal = nil
-        gateway.tell(["ask": "cancel_agent_sign_in", "device": device.id, "terminal": terminal])
+    private func endOAuth() {
+        if case .oauth = step { gateway.tell(["ask": "end_agent_sign_in"]) }
     }
 
     private func goBack() {
-        cancelTerminal()
+        endOAuth()
         trouble = nil
         step = .choose
     }
 
     private func close() {
-        cancelTerminal()
+        endOAuth()
         dismiss()
     }
 }

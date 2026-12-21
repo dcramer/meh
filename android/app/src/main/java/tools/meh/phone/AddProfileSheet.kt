@@ -28,6 +28,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import java.util.UUID
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 
@@ -59,17 +60,18 @@ internal class SignIn(
     var group by mutableStateOf(existing?.str("group").orEmpty())
     var method by mutableStateOf(existing?.str("sign_in_method").orEmpty())
     var step by mutableStateOf(SignInStep.Choose)
-    var terminal by mutableStateOf("")
     var reply by mutableStateOf(JSONObject())
     var busy by mutableStateOf(false)
     var trouble by mutableStateOf<String?>(null)
     val device get() = workers.find { it.str("id") == deviceId }
     val agent get() = agents.find { it.str("harness") == harness }
+    val agentStage get() = gateway.agentSignIn?.str("stage") ?: "starting"
+    private val installing get() = "Installing ${agent?.str("name") ?: "agent"}"
     val title get() = when (step) {
         SignInStep.Choose -> if (existing == null) "Add profile" else "Sign in to ${existing.str("name")}"
-        SignInStep.Installing -> "Installing ${agent?.str("name") ?: "agent"}"
+        SignInStep.Installing -> installing
         SignInStep.Checking -> "Checking sign-in"
-        SignInStep.Agent -> "Sign in on ${device?.str("name") ?: "device"}"
+        SignInStep.Agent -> if (agentStage == "installing") installing else "Sign in on ${device?.str("name") ?: "device"}"
         SignInStep.ChatGpt -> "Sign in to ChatGPT"
         SignInStep.Key -> agent?.str("key_title") ?: "Add an API key"
         SignInStep.Cloud -> "Use a Google Cloud project"
@@ -91,9 +93,8 @@ internal class SignIn(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            val message = reply.str("complaint").ifEmpty { error.message ?: "Couldn't sign in." }
-            if (step == SignInStep.Installing || step == SignInStep.Checking || step == SignInStep.Agent && terminal.isEmpty()) choose()
-            trouble = message
+            if (step == SignInStep.Installing || step == SignInStep.Checking) choose()
+            trouble = error.message ?: "Couldn't sign in."
         }
     }
 
@@ -111,7 +112,7 @@ internal class SignIn(
             trouble = "None of your devices are online."
             return
         }
-        if (harness !in selected.strings("agents")) {
+        if (method != "subscription" && harness !in selected.strings("agents")) {
             step = SignInStep.Installing
             if (harness !in selected.strings("installing_agents")) {
                 gateway.request(json("ask" to "install_agent", "device" to deviceId, "harness" to harness))
@@ -163,40 +164,29 @@ internal class SignIn(
     }
 
     suspend fun sendCode(code: String) {
-        if (terminal.isEmpty()) return
-        gateway.request(json(
-            "ask" to "send_agent_sign_in_code", "device" to deviceId,
-            "terminal" to terminal, "code" to code.trim()
-        ))
-        reply = json("stage" to "checking")
+        gateway.request(json("ask" to "send_agent_sign_in_code", "code" to code.trim()))
     }
 
     private suspend fun subscription() {
-        val selected = deviceId
+        gateway.agentSignIn = null
         step = SignInStep.Checking
-        val asked = json(
-            "ask" to "start_agent_sign_in", "device" to selected,
-            "harness" to harness, "profile" to existing?.str("id")
-        )
-        val started = withContext(NonCancellable) { gateway.request(asked) as JSONObject }
-        val id = started.getString("terminal")
-        var ended = false
+        var isOver = false
         try {
-            currentCoroutineContext().ensureActive()
-            terminal = id
+            gateway.request(json(
+                "ask" to "start_agent_sign_in", "device" to deviceId, "harness" to harness,
+                "profile" to existing?.str("id"), "group" to group.ifBlank { null }
+            ))
             step = SignInStep.Agent
-            while (true) {
-                snapshotFlow { gateway.lock.active }.first { it }
-                reply = gateway.request(json("ask" to "poll_agent_sign_in", "device" to selected, "terminal" to id)) as JSONObject
-                if (reply.str("stage") == "done") break
-                delay(400)
+            val ended = snapshotFlow { gateway.agentSignIn }.filterNotNull().first { its ->
+                if (its.str("stage") == "open") trouble = its.str("refused").ifEmpty { null }
+                its.str("stage") == "done" || its.str("stage") == "failed"
             }
-            ended = true
+            isOver = true
             step = SignInStep.Checking
-            submit("finish_agent_sign_in", "device" to selected, "harness" to harness)
+            check(ended.str("stage") == "done") { ended.str("why") }
+            added = ended.str("profile")
         } finally {
-            if (!ended) gateway.ask("cancel_agent_sign_in", "device" to selected, "terminal" to id)
-            if (terminal == id) terminal = ""
+            if (!isOver) gateway.ask("end_agent_sign_in")
         }
     }
 }
@@ -263,9 +253,7 @@ fun AddProfileSheet(
                         }
                     }
                 }
-                SignInStep.Installing -> Waiting(
-                    "Installing ${signIn.agent?.str("name")} on ${signIn.device?.str("name")}. This can take a minute."
-                )
+                SignInStep.Installing -> Installing(signIn)
                 SignInStep.Checking -> Waiting("Checking who's signed in…")
                 SignInStep.Agent -> AgentSignIn(signIn)
                 SignInStep.ChatGpt -> PlanSignIn(signIn) { back -> scope.launch { signIn.attempt { signIn.finishPlan(back) } } }
@@ -364,11 +352,14 @@ private fun SubmitButton(words: String, enabled: Boolean = true, action: () -> U
 }
 
 @Composable
-private fun OpenSignIn(signIn: SignIn, site: String) {
-    SubmitButton("Open $site sign-in page") {
-        signIn.gateway.ask("open_link", "url" to signIn.reply.str("url"))
-    }
+private fun OpenSignIn(gateway: Gateway, site: String, url: String) {
+    SubmitButton("Open $site sign-in page") { gateway.ask("open_link", "url" to url) }
 }
+
+@Composable
+private fun Installing(signIn: SignIn) = Waiting(
+    "Installing ${signIn.agent?.str("name")} on ${signIn.device?.str("name")}. This can take a minute."
+)
 
 @Composable
 private fun AgentSignIn(signIn: SignIn) {
@@ -376,9 +367,11 @@ private fun AgentSignIn(signIn: SignIn) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val site = signIn.agent?.str("site_name") ?: "the provider"
-    val deviceCode = signIn.reply.str("code")
-    when (signIn.reply.str("stage")) {
-        "", "starting" -> Waiting("Getting the page to sign in on…")
+    val deviceCode = signIn.gateway.agentSignIn?.str("code").orEmpty()
+    val url = signIn.gateway.agentSignIn?.str("url").orEmpty()
+    when (signIn.agentStage) {
+        "installing" -> Installing(signIn)
+        "starting" -> Waiting("Getting the page to sign in on…")
         "open" -> if (deviceCode.isNotEmpty()) {
             Text("Sign in on $site's page in your browser, and enter this code there.", style = Type.reading, color = look.quiet)
             SettingsGroup {
@@ -394,7 +387,7 @@ private fun AgentSignIn(signIn: SignIn) {
                     }
                 }
             }
-            OpenSignIn(signIn, site)
+            OpenSignIn(signIn.gateway, site, url)
             Waiting("Waiting for you to finish there…")
         } else {
             var code by remember { mutableStateOf("") }
@@ -402,7 +395,7 @@ private fun AgentSignIn(signIn: SignIn) {
                 "Sign in on $site's page in your browser, then paste the code or callback URL back here.",
                 style = Type.reading, color = look.quiet
             )
-            OpenSignIn(signIn, site)
+            OpenSignIn(signIn.gateway, site, url)
             ProfileField("Code or callback URL", "Paste code or URL", code) { code = it }
             SubmitButton(if (signIn.busy) "Sending" else "Continue", code.isNotBlank() && !signIn.busy) {
                 scope.launch { signIn.send { signIn.sendCode(code) } }
@@ -420,7 +413,7 @@ private fun PlanSignIn(signIn: SignIn, submit: (String) -> Unit) {
         "Sign in on ChatGPT's page in your browser. If it doesn't hand you back automatically, paste the final page address below.",
         style = Type.reading, color = LocalLook.current.quiet
     )
-    OpenSignIn(signIn, "ChatGPT")
+    OpenSignIn(signIn.gateway, "ChatGPT", signIn.reply.str("url"))
     ProfileField("Callback URL", "http://127.0.0.1:…", back) { back = it }
     SubmitButton(if (signIn.busy) "Checking" else "Continue", back.isNotBlank() && !signIn.busy) {
         submit(back)

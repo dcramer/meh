@@ -58,6 +58,7 @@ fn could_change_any(news: &News) -> bool {
         | News::LeftTheList { .. }
         | News::NotOnTheList { .. }
         | News::SignIns { .. }
+        | News::AgentSignIn { .. }
         | News::Icons { .. }
         | News::ConnectorTools { .. }
         | News::Connector { .. }

@@ -116,7 +116,9 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
             });
         }
         Report::Terminal { terminal, chunk } => {
-            threads::has_output(&core.view(), worker, &terminal, chunk);
+            let view = core.view();
+            agents::has_output(&view, worker, &terminal, &chunk);
+            threads::has_output(&view, worker, &terminal, chunk);
         }
         _ => {}
     }

@@ -139,6 +139,12 @@ pub struct Index {
     pub icons: BTreeMap<String, Icon>,
     #[serde(default)]
     pub models: agents::Models,
+    #[serde(
+        default,
+        deserialize_with = "known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub agent_sign_ins: BTreeMap<ProfileId, profiles::AgentSignIn>,
     #[serde(default)]
     pub connector_tools: BTreeMap<ConnectorId, String>,
     #[serde(default, deserialize_with = "known")]
@@ -502,6 +508,9 @@ impl Index {
                 Some(state) => drop(self.services.insert(extension, *state)),
                 None => drop(self.services.remove(&extension)),
             },
+            News::AgentSignIn { profile, is } => {
+                states::keep(&mut self.agent_sign_ins, profile, is);
+            }
             News::Todos { todos } => self.todos = todos,
             News::Pr { pr, card } => match card {
                 Some(card) => drop(self.prs.insert(pr, *card)),
@@ -593,6 +602,10 @@ pub enum News {
     Models {
         profile: ProfileId,
         models: Option<agents::ModelsOf>,
+    },
+    AgentSignIn {
+        profile: ProfileId,
+        is: Option<profiles::AgentSignIn>,
     },
     SignIns {
         sign_ins: BTreeMap<ConnectorId, ConnectorSignIn>,

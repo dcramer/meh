@@ -23,7 +23,7 @@ impl Catalog for NoAgents {
     }
     fn set_profile(&self, _: ProfileId, _: Harness, _: SignInSpec) {}
     fn inspect<'a>(&'a self, _: Harness, _: &'a SignInSpec) -> Reply<'a, Inspected> {
-        unreachable!()
+        Box::pin(async { Err("there are no agents".to_owned()) })
     }
     fn sign_in(&self, _: Harness, _: Option<&Path>) -> Result<Command, String> {
         unreachable!()
@@ -70,4 +70,11 @@ pub fn desk_with(folder: &Path, catalog: Arc<dyn Catalog>) -> Desk {
         Arc::new(NoAgents),
     )
     .unwrap()
+}
+
+pub fn after_a_restart(before: &Desk) -> Desk {
+    let none = Arc::new(NoAgents);
+    let (home, worker) = (before.home().clone(), before.worker().clone());
+    let user = home.0.with_file_name("user");
+    Desk::new(before.own(), home, user, worker, none.clone(), none).unwrap()
 }

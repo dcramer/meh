@@ -257,9 +257,15 @@ pub fn requests() -> Vec<Listed> {
 async fn nothing_here(uri: Uri) -> Response {
     match api_version(uri.path()) {
         Some(asked) if asked < OLDEST_API => GatewayError::TooOld.into_response(),
+        Some(2) if is_from_an_older_app(uri.path()) => problem(&GatewayError::TooOld),
         Some(2) => problem(&GatewayError::UnknownRequest),
         _ => GatewayError::UnknownRequest.into_response(),
     }
+}
+
+fn is_from_an_older_app(path: &str) -> bool {
+    let mut parts = path.split('/').skip(2);
+    parts.next() == Some("devices") && parts.nth(1) == Some("sign-ins")
 }
 
 fn api_version(path: &str) -> Option<u32> {

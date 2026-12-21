@@ -1,10 +1,10 @@
 mod adding;
 mod chatgpt;
-mod handoff;
 mod leftover;
 mod profiles;
 mod quotas;
 mod requests;
+mod signing_in;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -19,7 +19,7 @@ pub use requests::routes;
 use crate::gateway::{Result, Step, View, base::Tx};
 use meh_link::{
     api::{
-        FoundAccount, News, WorkerInfo,
+        FoundAccount, News, TerminalChunk, WorkerInfo,
         agents::{ModelsOf, ModelsSaid, Offered},
     },
     place,
@@ -35,8 +35,8 @@ use std::{
 };
 
 use chatgpt::ChatGpt;
-use handoff::Handoffs;
 use leftover::Leftover;
+use signing_in::SignIns;
 pub use store::{MODELS, a_key_of_its_own_for_each_profile};
 
 const MOST_MODELS: usize = 100;
@@ -52,7 +52,7 @@ pub struct State {
     said: BTreeMap<ProfileId, SaidBy>,
     found: Vec<FoundModels>,
     chatgpt: ChatGpt,
-    handoffs: Handoffs,
+    sign_ins: SignIns,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -83,7 +83,7 @@ pub fn load(tx: &Tx, openai: OpenAi) -> Result<State> {
         said: store::models(tx)?,
         found: vec![],
         chatgpt: ChatGpt::at(openai),
-        handoffs: Handoffs::default(),
+        sign_ins: SignIns::default(),
     })
 }
 
@@ -103,6 +103,11 @@ pub fn follow(view: &mut View) {
 
 pub fn connected(view: &mut View, worker: DeviceId) {
     leftover::is_linked_anew(view, worker);
+    signing_in::is_back(view, worker);
+}
+
+pub fn has_output(view: &View, device: DeviceId, terminal: &str, chunk: &TerminalChunk) {
+    signing_in::has_output(view, device, terminal, chunk);
 }
 
 pub fn has_said_what_it_has(view: &mut View, worker: DeviceId) {
@@ -121,7 +126,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
     leftover::replace_device(step, old, new)?;
     forget_found(step, &[old]);
     chatgpt::forget(step, &[old]);
-    handoff::forget(step, &[old]);
+    signing_in::forget(step, &[old], &[]);
     models_forgotten(step, &[old], &[])
 }
 
@@ -130,7 +135,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
     quotas::forget(step, profiles)?;
     forget_found(step, devices);
     chatgpt::forget(step, devices);
-    handoff::forget(step, devices);
+    signing_in::forget(step, devices, profiles);
     models_forgotten(step, devices, profiles)
 }
 

@@ -1,4 +1,4 @@
-use super::super::{adding, is_set_up_again};
+use super::super::{adding, is_set_up_again, signing_in};
 use super::*;
 use crate::gateway::{
     Gateway, Keep,
@@ -12,7 +12,7 @@ use meh_link::{
         agents::InstallAgent,
         members::{RemoveDevice, ReplaceDevice},
         order::What,
-        profiles::{AddProfile, GetAccounts, ProfileSource, RemoveProfile, StartAgentSignIn},
+        profiles::{AddProfile, GetAccounts, ProfileSource, RemoveProfile, SignInToAgent},
     },
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
@@ -289,13 +289,14 @@ async fn an_agent_someone_sets_up_again_stays() {
         tokio::spawn(async move { drop(adding::install(gateway, caller, asked).await) })
     };
     let signs_in: Asks = |gateway, caller, device| {
-        let asked = StartAgentSignIn {
+        let asked = SignInToAgent {
+            profile: ProfileId::made_at(9),
             device,
             harness: CODEX,
-            profile: None,
+            group: None,
             habitat: None,
         };
-        tokio::spawn(async move { drop(adding::start(gateway, caller, asked).await) })
+        tokio::spawn(async move { drop(signing_in::start(gateway, caller, asked).await) })
     };
     let adds_a_key: Asks = |gateway, caller, device| {
         let from = ProfileSource::Key {
@@ -319,6 +320,7 @@ async fn an_agent_someone_sets_up_again_stays() {
     ] {
         let bench = Bench::new();
         let gateway = &bench.gateway;
+        let works = tokio::spawn(gateway.clone().works());
         let laptop = Laptop::joins(gateway);
         let caller = gateway.lets_in(laptop.id, &[Scope::Admin]).unwrap();
         let (id, profile) = (join(gateway, 2), add(gateway, 1));
@@ -343,6 +345,7 @@ async fn an_agent_someone_sets_up_again_stays() {
             }
         }
         assert_eq!(is_off, !stays);
+        works.abort();
     }
 }
 

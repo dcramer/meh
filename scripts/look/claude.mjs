@@ -18,7 +18,7 @@ if (process.argv.slice(2).join(' ') === 'auth login') {
   console.log('Paste code here if prompted >');
   const code = await new Promise((done) => createInterface({ input: process.stdin }).once('line', done));
   if (code.trim() === 'wrong') {
-    console.log('Login failed: Invalid code');
+    console.log("Couldn't log in: That code wasn't accepted.");
     process.exit(1);
   }
   const own = process.env.CLAUDE_CONFIG_DIR;
@@ -514,11 +514,15 @@ const methods = {
     await sleep(1000);
     return { skills: skills(params.folder, params.skills) };
   },
-  inspect: () => ({
-    account: existsSync(join(homedir(), '.claude/.credentials.json')) ? { email: 'you@example.com', subscriptionType: 'max' } : {},
-    models,
-  }),
+  inspect: (params) => ({ account: whoSignedIn(params.config_dir), models }),
 };
+
+function whoSignedIn(own) {
+  if (!existsSync(join(own ?? join(homedir(), '.claude'), '.credentials.json'))) return {};
+  const about = join(own ?? homedir(), '.claude.json');
+  const its = existsSync(about) ? JSON.parse(readFileSync(about, 'utf8')).oauthAccount : undefined;
+  return { email: its?.emailAddress ?? 'you@example.com', subscriptionType: 'max' };
+}
 
 createInterface({ input: process.stdin })
   .on('line', async (line) => {

@@ -9,7 +9,6 @@ use crate::{
 use gpui_kit::{component::input::InputState, *};
 use meh_client::{
     harness::{By, CHATGPT, about},
-    link::Asked,
     now_ms, words,
 };
 use meh_desktop::{browser::Door, setup};
@@ -18,7 +17,7 @@ use meh_link::{
         Hidden,
         agents::{InstallAgent, Presence},
         profiles::{
-            AddProfile, FinishAgentSignIn, FinishChatGptSignIn, GetAccounts, ProfileSource,
+            AddProfile, AgentSignInIs, FinishChatGptSignIn, GetAccounts, ProfileSource,
             SignedInAccount, StartChatGptSignIn,
         },
         sign_ins::SignInTo,
@@ -63,14 +62,14 @@ enum Stage {
         url: Option<String>,
         _waiting: Task<()>,
     },
-    Handoff(Option<Handoff>),
+    Handoff(Handoff),
     Checking,
 }
 
 impl Adding {
     pub fn handoff(&mut self) -> Option<&mut Handoff> {
         match &mut self.stage {
-            Stage::Handoff(handoff) => handoff.as_mut(),
+            Stage::Handoff(handoff) => Some(handoff),
             _ => None,
         }
     }
@@ -93,7 +92,12 @@ impl Adding {
 
     pub fn is_getting_a_page(&self) -> bool {
         match &self.stage {
-            Stage::Handoff(handoff) => !handoff.as_ref().is_some_and(Handoff::has_page),
+            Stage::Handoff(its) => {
+                matches!(
+                    its.is(),
+                    AgentSignInIs::Installing | AgentSignInIs::Starting
+                )
+            }
             _ => false,
         }
     }
@@ -130,10 +134,6 @@ impl Shell {
             }) => Some(adding),
             _ => None,
         }
-    }
-
-    pub fn signing_in_again(&mut self) -> Option<ProfileId> {
-        self.adding().and_then(|adding| adding.again)
     }
 
     pub fn add_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -271,10 +271,11 @@ impl Shell {
         let (worker, harness) = (adding.worker, adding.harness);
         let hub = self.hub.read(cx);
         let is_known = hub.index.workers.contains_key(&worker);
-        if is_known && hub.index.device(worker).presence(harness) != Presence::Here {
+        let has_it = !is_known || hub.index.device(worker).presence(harness) == Presence::Here;
+        let Some(adding) = self.adding() else { return };
+        if !has_it && adding.how != How::Signing(By::Subscription) {
             return self.install_agent(cx);
         }
-        let Some(adding) = self.adding() else { return };
         if let How::Here(at) = adding.how {
             if let Some(account) = adding.here.get(at).cloned() {
                 self.found_account(account, window, cx);
@@ -299,24 +300,28 @@ impl Shell {
             }
             return cx.notify();
         }
-        adding.stage = Stage::Handoff(None);
+        let profile = adding.profile();
+        adding.stage = Stage::Handoff(Handoff::new(profile, harness));
         let field = cx.new(|cx| InputState::new(window, cx));
         listen(&field, window, cx);
-        if let Some(setup) = &mut self.setup {
+        let group = self.setup.as_mut().and_then(|setup| {
             (setup.field, setup.trouble) = (field, None);
+            setup.group.clone()
+        });
+        self.hand_off((profile, harness), worker, group, window, cx);
+        cx.notify();
+    }
+
+    pub fn handoff_ended(
+        &mut self,
+        ended: Result<ProfileId, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match ended {
+            Ok(profile) => self.use_profile(profile, window, cx),
+            Err(why) => self.profile_failed(Stage::Kind, why, cx),
         }
-        self.hand_off(
-            harness,
-            worker,
-            window,
-            cx,
-            |shell, handoff, cx| match (handoff, shell.adding()) {
-                (Ok(handoff), Some(adding)) => adding.stage = Stage::Handoff(Some(handoff)),
-                (Ok(handoff), None) => handoff.close(cx),
-                (Err(error), _) => shell.profile_failed(Stage::Kind, error, cx),
-            },
-            |shell, complaint, window, cx| shell.look_who(complaint, window, cx),
-        );
     }
 
     fn ask_for_a_cloud(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -349,26 +354,6 @@ impl Shell {
         cx.notify();
     }
 
-    fn asks_for_profile(
-        &mut self,
-        asked: Asked<ProfileId>,
-        back: Stage,
-        complaint: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.ask_either(
-            asked,
-            window,
-            cx,
-            move |shell, profile, window, cx| match profile {
-                Ok(id) => shell.use_profile(id, window, cx),
-                Err(error) => shell.profile_failed(back, complaint.unwrap_or(error), cx),
-            },
-        );
-        cx.notify();
-    }
-
     fn tries(
         &mut self,
         from: ProfileSource,
@@ -382,7 +367,16 @@ impl Shell {
         };
         let group = self.setup.as_ref().and_then(|setup| setup.group.clone());
         let asked = link.ask(AddProfile { id, group, from });
-        self.asks_for_profile(asked, back, None, window, cx);
+        self.ask_either(
+            asked,
+            window,
+            cx,
+            move |shell, added, window, cx| match added {
+                Ok(id) => shell.use_profile(id, window, cx),
+                Err(error) => shell.profile_failed(back, error, cx),
+            },
+        );
+        cx.notify();
     }
 
     fn install_agent(&mut self, cx: &mut Context<Self>) {
@@ -401,33 +395,10 @@ impl Shell {
     }
 
     pub fn agent_installed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(link) = self.link(cx) else { return };
-        let Some(adding) = self.adding() else { return };
-        adding.stage = Stage::Checking;
-        let (worker, harness, again) = (adding.worker, adding.harness, adding.again);
-        if adding.how != How::Signing(By::Subscription) {
-            return self.begin(window, cx);
+        if let Some(adding) = self.adding() {
+            adding.stage = Stage::Checking;
         }
-        let asked = link.ask(GetAccounts { device: worker });
-        self.ask_either(asked, window, cx, move |shell, found, window, cx| {
-            let mut found = found.unwrap_or_default();
-            if let Some(id) = again {
-                if found.iter().any(|its| its.profiles.contains(&id)) {
-                    return shell.use_profile(id, window, cx);
-                }
-                return shell.begin(window, cx);
-            }
-            found.retain(|account| account.profiles.is_empty());
-            let Some(adding) = shell.adding() else { return };
-            let own = found.iter().find(|account| account.harness == harness);
-            let own = own.cloned();
-            adding.here = found;
-            match own {
-                Some(account) => shell.found_account(account, window, cx),
-                None => shell.begin(window, cx),
-            }
-        });
-        cx.notify();
+        self.begin(window, cx);
     }
 
     fn continue_with_chatgpt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -517,38 +488,6 @@ impl Shell {
         cx.notify();
     }
 
-    fn look_who(&mut self, complaint: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(link) = self.link(cx) else { return };
-        let group = self.setup.as_ref().and_then(|setup| setup.group.clone());
-        let Some(adding) = self.adding() else { return };
-        let was_refused = adding
-            .handoff()
-            .is_some_and(|handoff| handoff.sent_a_code())
-            && complaint
-                .as_ref()
-                .is_some_and(|words| words.contains("code"));
-        adding.stage = Stage::Checking;
-        let harness = adding.harness;
-        let finish = FinishAgentSignIn {
-            device: adding.worker,
-            harness,
-            profile: adding.profile(),
-            group,
-        };
-        if was_refused {
-            self.begin(window, cx);
-            if let Some(setup) = &mut self.setup {
-                let who = about(harness).site.name;
-                setup.trouble = Some(format!(
-                    "{who} refused that code. Use the one from the page that just opened."
-                ));
-            }
-            return;
-        }
-        let asked = link.ask(finish);
-        self.asks_for_profile(asked, Stage::Kind, complaint, window, cx);
-    }
-
     fn found_account(
         &mut self,
         found: SignedInAccount,
@@ -619,7 +558,7 @@ impl Shell {
                 self.waits_for_an_answer();
                 self.tries(from, Stage::AgentPlatform { location }, window, cx);
             }
-            Stage::Handoff(_) => self.send_code(&typed, cx),
+            Stage::Handoff(_) => self.send_code(typed, window, cx),
             Stage::Browser { .. } | Stage::Checking | Stage::Installing => {}
         }
         cx.notify();
@@ -680,9 +619,7 @@ impl Shell {
     }
 
     fn pick_an_account_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(handoff) = self.handoff() {
-            handoff.close(cx);
-        }
+        self.end_handoff(cx);
         if let Some(adding) = self.adding() {
             adding.stage = Stage::Kind;
         }
@@ -716,16 +653,10 @@ impl Shell {
                 "Add a profile".into(),
                 self.render_kind(adding, &device, cx),
             ),
-            Stage::Installing => {
-                let agent = adding.harness.name();
-                let its = self.hub.read(cx).index.device(adding.worker);
-                let why = its.agent(adding.harness).map(|its| its.problems.clone());
-                let why = why.into_iter().flatten();
-                let mut content: Vec<_> = why.map(|why| failed(why, cx)).collect();
-                content.push(busy("This can take a minute", cx));
-                content.push(self.foot(None, vec![], cx));
-                (format!("Installing {agent} on {device}"), content)
+            Stage::Handoff(its) if *its.is() == AgentSignInIs::Installing => {
+                self.render_installing(adding, &device, cx)
             }
+            Stage::Installing => self.render_installing(adding, &device, cx),
             Stage::Key => {
                 let kept = "Your gateway keeps it for all your devices. It can't be read back.";
                 let label = if *waiting { "Checking it" } else { "Add" };
@@ -772,7 +703,7 @@ impl Shell {
                 ];
                 (title, content)
             }
-            Stage::Handoff(handoff) => (sign_in, self.render_handoff(handoff.as_ref(), cx)),
+            Stage::Handoff(handoff) => (sign_in, self.render_handoff(handoff, cx)),
             Stage::Checking if adding.how == How::Signing(By::Plan) => {
                 let checking = busy("Checking what your plan has", cx);
                 (
@@ -785,6 +716,22 @@ impl Shell {
                 (sign_in, vec![checking, self.foot(None, vec![], cx)])
             }
         }
+    }
+
+    fn render_installing(
+        &self,
+        adding: &Adding,
+        device: &str,
+        cx: &mut Context<Self>,
+    ) -> (String, Vec<AnyElement>) {
+        let agent = adding.harness.name();
+        let its = self.hub.read(cx).index.device(adding.worker);
+        let why = its.agent(adding.harness).map(|its| its.problems.clone());
+        let why = why.into_iter().flatten();
+        let mut content: Vec<_> = why.map(|why| failed(why, cx)).collect();
+        content.push(busy("This can take a minute", cx));
+        content.push(self.foot(None, vec![], cx));
+        (format!("Installing {agent} on {device}"), content)
     }
 
     pub fn back_to_accounts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

@@ -674,9 +674,7 @@ impl Shell {
     }
 
     pub fn close_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(handoff) = self.handoff() {
-            handoff.close(cx);
-        }
+        self.end_handoff(cx);
         self.leave_bring(cx);
         self.setup = self
             .setup

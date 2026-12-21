@@ -27,6 +27,7 @@ mod prs;
 mod pushes;
 mod repos;
 mod sandboxes;
+mod signing_in;
 mod skills;
 mod tags;
 mod trying;
@@ -208,16 +209,9 @@ struct Held {
     chosen: BTreeMap<Harness, bool>,
     trouble: Vec<String>,
     refused_keys: BTreeSet<String>,
-    signing_in: Vec<SigningIn>,
+    signing_in: Vec<signing_in::SigningIn>,
+    begun: signing_in::Begun,
     refused_in_sandboxes: BTreeSet<ProfileId>,
-    took_for_sandboxes: BTreeMap<ProfileId, (Profile, bool)>,
-}
-
-struct SigningIn {
-    id: String,
-    harness: Harness,
-    folder: Option<PathBuf>,
-    for_sandboxes: Option<ProfileId>,
 }
 
 impl Held {
@@ -326,9 +320,9 @@ impl Desk {
             chosen: worker.setting("agents")?,
             trouble: vec![],
             refused_keys: BTreeSet::new(),
-            signing_in: vec![],
+            signing_in: worker.setting(signing_in::KEPT)?,
+            begun: signing_in::Begun::default(),
             refused_in_sandboxes: BTreeSet::new(),
-            took_for_sandboxes: BTreeMap::new(),
         });
         let (reports, _) = broadcast::channel(1024);
         let watched = Mutex::default();
@@ -390,6 +384,7 @@ impl Desk {
         };
         let desk = Self(Arc::new(inner));
         desk.knows_every_branch();
+        desk.takes_up_sign_ins();
         Ok(desk)
     }
 
@@ -1068,7 +1063,7 @@ impl Desk {
             "couldn't follow where projects went",
             self.follow_projects(&mut held),
         );
-        self.forgets_sign_ins_for_sandboxes(&mut held);
+        self.forgets_sign_ins_for_sandboxes(&held);
         self.match_up(&mut held);
         self.0.agents.notify_one();
         self.0
@@ -1436,10 +1431,7 @@ impl Desk {
                 .await
             }
             WorkerCommand::FindAccounts(find) => {
-                answer(find, async |its| {
-                    fine(self.finds_accounts(its.just_signed_in).await)
-                })
-                .await
+                answer(find, async |_| fine(self.look_for_accounts().await)).await
             }
             WorkerCommand::FindServers(find) => {
                 answer(find, async |_| {
@@ -1478,11 +1470,11 @@ impl Desk {
                 })
                 .await
             }
-            WorkerCommand::SignIn(sign_in) => {
-                answer(sign_in, |its| {
-                    self.begin_sign_in(its.harness, its.profile, its.habitat)
-                })
-                .await
+            WorkerCommand::BeginAgentSignIn(begin) => {
+                answer(begin, |its| self.begin_agent_sign_in(its)).await
+            }
+            WorkerCommand::WhoSignedIn(who) => {
+                answer(who, async |its| self.who_signed_in(its.id).await).await
             }
             WorkerCommand::CouldHost(could) => {
                 answer_now(could, |_| moving::could_host(self.home(), self.0.own))

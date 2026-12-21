@@ -3,7 +3,7 @@ mod state;
 pub use state::{Meter, ProfileState, Room};
 
 use super::{
-    Hidden,
+    FoundAccount, Hidden,
     endpoint::endpoint,
     settings::{Change, Grouped, Named},
 };
@@ -67,84 +67,84 @@ pub enum ProfileSource {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StartAgentSignIn {
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInToAgent {
+    pub profile: ProfileId,
     pub device: DeviceId,
     pub harness: Harness,
-    #[serde(default)]
-    pub profile: Option<ProfileId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub habitat: Option<HabitatKind>,
 }
 
-endpoint!(
-    StartAgentSignIn: POST "/v2/devices/{device}/sign-ins" (device), Profiles => AgentSignInStarted
-);
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AgentSignInStarted {
-    pub terminal: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "stage", rename_all = "snake_case")]
-pub enum AgentSignInState {
-    Starting,
-    Open {
-        url: String,
-        #[serde(default)]
-        code: Option<String>,
-    },
-    Checking,
-    Done {
-        #[serde(default)]
-        complaint: Option<String>,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GetAgentSignIn {
-    pub device: DeviceId,
-    pub terminal: String,
-}
-
-endpoint!(
-    GetAgentSignIn: GET "/v2/devices/{device}/sign-ins/{terminal}" (device, terminal), Profiles => AgentSignInState
-);
+endpoint!(SignInToAgent: POST "/v2/agent-sign-ins" (), Profiles => u64);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SendAgentSignInCode {
-    pub device: DeviceId,
-    pub terminal: String,
+    pub profile: ProfileId,
     pub code: Hidden,
 }
 
 endpoint!(
-    SendAgentSignInCode: POST "/v2/devices/{device}/sign-ins/{terminal}/code" (device, terminal), Profiles => ()
+    SendAgentSignInCode: POST "/v2/agent-sign-ins/{profile}/code" (profile), Profiles => ()
 );
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CancelAgentSignIn {
-    pub device: DeviceId,
-    pub terminal: String,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndAgentSignIn {
+    pub profile: ProfileId,
+    pub run: u64,
 }
 
 endpoint!(
-    CancelAgentSignIn: DELETE "/v2/devices/{device}/sign-ins/{terminal}" (device, terminal), Profiles => ()
+    EndAgentSignIn: DELETE "/v2/agent-sign-ins/{profile}/{run}" (profile, run), Profiles => ()
 );
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FinishAgentSignIn {
+pub struct AgentSignIn {
+    pub run: u64,
     pub device: DeviceId,
     pub harness: Harness,
-    pub profile: ProfileId,
-    #[serde(default)]
-    pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
+    pub is: AgentSignInIs,
 }
 
-endpoint!(
-    FinishAgentSignIn: POST "/v2/devices/{device}/sign-ins/finish" (device), Profiles => ProfileId
-);
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "stage", rename_all = "snake_case")]
+pub enum AgentSignInIs {
+    Installing,
+    Starting,
+    Open {
+        url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
+        #[serde(default)]
+        codes_refused: usize,
+    },
+    Checking,
+    Done {
+        profile: ProfileId,
+    },
+    Failed {
+        why: String,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+impl AgentSignInIs {
+    pub fn is_over(&self) -> bool {
+        matches!(self, Self::Done { .. } | Self::Failed { .. })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Began {
+    Opened,
+    SignedIn { found: FoundAccount },
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartChatGptSignIn {
@@ -265,8 +265,7 @@ mod tests {
             group: None,
         };
         let code = SendAgentSignInCode {
-            device,
-            terminal: "sign-in-1".into(),
+            profile,
             code: Hidden("4/hush".into()),
         };
         let shown = format!("{add:?} {finish:?} {code:?}");

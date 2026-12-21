@@ -1,9 +1,8 @@
-use super::{Desk, Held, SigningIn, sandboxes::signs_in_apart};
+use super::{Desk, Held};
 use crate::{
     harness::{AlsoTakes, SignOfASignIn, on_device, one_that_takes},
-    log_error, now_ms, repository,
-    runner::{Cloud, SignInSpec, TerminalSpec},
-    search_path,
+    log_error, repository,
+    runner::{Cloud, SignInSpec},
     secrets::{
         account_name, chatgpt_name, cloud_name, is_chatgpt, is_profile_key, key_name, key_of,
     },
@@ -13,7 +12,6 @@ use meh_link::{
     api::{
         AgentFailure, AgentsThere, FoundAccount, Lent, OwnSignIn, ProjectsThere, Report, WorkerInfo,
     },
-    habitat::HabitatKind,
     shared::{Profile, State},
 };
 use meh_proto::{
@@ -145,18 +143,19 @@ impl Desk {
         self.look_at(places).await
     }
 
+    pub(super) async fn asks_who(&self, place: &mut Place) -> Result<(), String> {
+        let sign_in = place.sign_in();
+        let (account, models) = self.0.catalog.inspect(place.harness, &sign_in).await?;
+        (place.account, place.models) = (account, models);
+        place.agent = self.version_of(place.harness);
+        Ok(())
+    }
+
     pub(super) async fn look_at(&self, mut places: Vec<Place>) -> Vec<FoundAccount> {
         let mut asked = BTreeSet::new();
         for place in &mut places {
-            match self
-                .0
-                .catalog
-                .inspect(place.harness, &place.sign_in())
-                .await
-            {
-                Ok((account, models)) => {
-                    (place.account, place.models) = (account, models);
-                    place.agent = self.version_of(place.harness);
+            match self.asks_who(place).await {
+                Ok(()) => {
                     asked.insert(place.harness);
                 }
                 Err(error) => tracing::warn!(
@@ -166,8 +165,16 @@ impl Desk {
                 ),
             }
         }
+        self.has_looked_at(places, asked)
+    }
+
+    pub(super) fn has_looked_at(
+        &self,
+        mut places: Vec<Place>,
+        asked: BTreeSet<Harness>,
+    ) -> Vec<FoundAccount> {
         let mut held = self.0.held.lock().unwrap();
-        let signed_in = self.take_finished_sign_ins(&mut held, &places);
+        let signed_in = self.how_sign_ins_ended(&mut held, &places);
         self.takes_sign_ins_for_sandboxes(&mut held);
         held.asked.get_or_insert_default().extend(asked);
         for place in &mut places {
@@ -259,15 +266,6 @@ impl Desk {
         }
     }
 
-    fn is_signing_in(&self, harness: Harness) -> bool {
-        let held = self.0.held.lock().unwrap();
-        let mut its = held.signing_in.iter().filter(|its| its.harness == harness);
-        its.any(|its| {
-            self.0.runtime.is_terminal_open(&its.id)
-                || self.0.runtime.has_terminal_succeeded(&its.id)
-        })
-    }
-
     pub fn used_agent(&self, harness: Harness) {
         let mut held = self.0.held.lock().unwrap();
         if held.chosen.contains_key(&harness) {
@@ -278,7 +276,7 @@ impl Desk {
         log_error("couldn't save which agents are used", saved);
     }
 
-    async fn need_agent(&self, harness: Harness) -> Result<(), String> {
+    pub(super) async fn need_agent(&self, harness: Harness) -> Result<(), String> {
         self.use_agent(harness, true);
         self.0.catalog.install(harness).await
     }
@@ -385,32 +383,6 @@ impl Desk {
             false => held.refused_in_sandboxes.insert(id),
         };
         self.match_up(&mut held);
-    }
-
-    fn take_finished_sign_ins(
-        &self,
-        held: &mut Held,
-        looked_at: &[Place],
-    ) -> Vec<(Harness, Option<PathBuf>)> {
-        let mut done = vec![];
-        held.signing_in.retain(|its| {
-            let SigningIn {
-                id,
-                harness,
-                folder,
-                ..
-            } = its;
-            let is_its = |place: &Place| place.harness == *harness && place.folder == *folder;
-            if !looked_at.iter().any(is_its) {
-                return true;
-            }
-            if self.0.runtime.take_terminal_success(id) {
-                done.push((*harness, folder.clone()));
-                return false;
-            }
-            self.0.runtime.is_terminal_open(id)
-        });
-        done
     }
 
     pub(super) fn match_up(&self, held: &mut Held) {
@@ -640,97 +612,6 @@ impl Desk {
             .filter(|(name, _)| is_chatgpt(name))
             .map(|(name, token)| (name.clone(), token.clone()))
             .collect()
-    }
-
-    pub(super) async fn begin_sign_in(
-        &self,
-        harness: Harness,
-        profile: Option<ProfileId>,
-        habitat: Option<HabitatKind>,
-    ) -> Result<String, String> {
-        let agents = self.0.catalog.agents();
-        let is_new = agents.is_some_and(|agents| !agents.installed.contains(&harness));
-        self.need_agent(harness).await?;
-        if is_new {
-            self.look_for_accounts().await;
-        }
-        let id = format!("sign-in-{}", now_ms());
-        let for_sandboxes = profile.filter(|id| {
-            let held = self.0.held.lock().unwrap();
-            let its = held.state.profiles.get(id);
-            habitat == Some(HabitatKind::Sandbox) && its.is_some_and(signs_in_apart)
-        });
-        let started = self.run_sign_in(harness, profile, for_sandboxes, &id).await;
-        if started.is_err() {
-            self.didnt_begin(&id);
-        }
-        started.map(|()| id)
-    }
-
-    async fn run_sign_in(
-        &self,
-        harness: Harness,
-        profile: Option<ProfileId>,
-        for_sandboxes: Option<ProfileId>,
-        id: &str,
-    ) -> Result<(), String> {
-        let the_usual = Place::usual(harness, &self.0.home.accounts());
-        if let Some(profile) = profile {
-            let mut held = self.0.held.lock().unwrap();
-            held.took_for_sandboxes.remove(&profile);
-        }
-        let folder = if for_sandboxes.is_some() {
-            Some(self.new_sign_in_for_sandboxes(id))
-        } else {
-            let mut held = self.0.held.lock().unwrap();
-            let again = profile.and_then(|id| held.state.profiles.get(&id));
-            let own =
-                again.and_then(|profile| held.places.iter().find(|place| place.is_for(profile)));
-            let is_free = |place: &&Place| place.is_same(&the_usual) && place.account.is_none();
-            let known = own.or_else(|| held.places.iter().find(is_free));
-            let has_one_account_a_device = on_device(harness).has_one_account_a_device();
-            let usual = |place: &&Place| place.is_same(&the_usual);
-            let known = known.or_else(|| {
-                let mut places = held.places.iter();
-                places.find(usual).filter(|_| has_one_account_a_device)
-            });
-            if let Some(place) = known {
-                place.folder.clone()
-            } else {
-                let name = format!("{}-{}", harness.slug(), now_ms());
-                let folder = self.0.home.accounts().join(name);
-                std::fs::create_dir_all(&folder).map_err(say)?;
-                held.places.push(Place::new(harness, Some(folder.clone())));
-                self.0
-                    .worker
-                    .set_setting("places", &held.places)
-                    .map_err(say)?;
-                Some(folder)
-            }
-        };
-        self.0.held.lock().unwrap().signing_in.push(SigningIn {
-            id: id.to_owned(),
-            harness,
-            folder: folder.clone(),
-            for_sandboxes,
-        });
-        let (command, mut environment) = match folder.as_deref() {
-            Some(folder) if for_sandboxes.is_some() => {
-                self.signs_in_for_sandboxes(harness, folder)?
-            }
-            folder => self.0.catalog.sign_in(harness, folder)?,
-        };
-        environment.extend(search_path::latest());
-        let at = self.0.user.clone();
-        self.0
-            .runtime
-            .start_terminal(TerminalSpec {
-                id: id.to_owned(),
-                command,
-                folder: at,
-                environment,
-            })
-            .await
     }
 
     pub fn model_name(&self, harness: Harness, id: &str) -> String {

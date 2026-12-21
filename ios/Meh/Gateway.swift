@@ -197,7 +197,9 @@ struct AgentSignInState: Codable, Equatable, Sendable {
     let stage: String
     let url: String?
     let code: String?
-    let complaint: String?
+    let refused: String?
+    let profile: String?
+    let why: String?
 }
 
 private struct ViewHeard: Codable {
@@ -319,6 +321,7 @@ final class Gateway {
     private(set) var signIns: [String] = []
     var signInSheet: SignInSheet?
     var chatGptCallback: String?
+    var agentSignIn: AgentSignInState?
     var panelOpen: OpenPanel?
     private var openScreens: OpenScreens?
     private(set) var start: StartChoices?
@@ -618,6 +621,7 @@ final class Gateway {
             if let back = said["back"] as? String {
                 chatGptCallback = back
             }
+        case "agent_sign_in": agentSignIn = Self.read(AgentSignInState.self, from: data)
         case "screens": openScreens = Self.read(OpenScreens.self, from: data)
         case "open_panel":
             if let thread = said["thread"] as? String, let name = said["panel"] as? String {

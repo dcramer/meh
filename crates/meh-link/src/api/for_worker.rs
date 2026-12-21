@@ -1,6 +1,6 @@
 use super::{
     CloneFolders, Diagnosis, FoundAccount, FoundRepository, FoundServer, Hidden, Moved,
-    TerminalAction, TerminalChunk, Unstarted,
+    TerminalAction, TerminalChunk, Unstarted, profiles::Began,
 };
 use crate::{answer::requests, build::Build, habitat::HabitatKind, pairing::Bytes, release::name};
 use meh_proto::{
@@ -28,10 +28,7 @@ requests! {
             move_repo: bool,
         } => String;
         Checkout { project: ProjectId, path: String } => ();
-        FindAccounts {
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            just_signed_in: Option<ProfileId>,
-        } => Vec<FoundAccount>;
+        FindAccounts {} => Vec<FoundAccount>;
         FindServers {} => Vec<FoundServer>;
         UseAgent { harness: Harness, on: bool } => ();
         UpdateAgent { harness: Harness } => ();
@@ -43,13 +40,14 @@ requests! {
             thread: Option<ThreadId>,
         } => Vec<Skill>;
         SetKey { harness: Harness, key: Hidden } => FoundAccount;
-        SignIn {
+        BeginAgentSignIn {
+            id: u64,
             harness: Harness,
-            #[serde(default)]
-            profile: Option<ProfileId>,
+            profile: ProfileId,
             #[serde(default, skip_serializing_if = "Option::is_none")]
             habitat: Option<HabitatKind>,
-        } => String;
+        } => Began;
+        WhoSignedIn { id: u64 } => Option<FoundAccount>;
         UseAgentPlatform { project: String, location: String } => FoundAccount;
         DebugReport {} => String;
         Diagnose {} => Diagnosis;
@@ -67,6 +65,10 @@ requests! {
         CheckExtension { extension: String } => ();
         Terminal { terminal: String, action: TerminalAction } => Option<TerminalChunk>;
     }
+}
+
+pub fn terminal_of_sign_in(id: u64) -> String {
+    format!("sign-in-{id}")
 }
 
 impl WorkerCommand {
@@ -103,7 +105,7 @@ impl WorkerCommand {
             Self::SetKey(SetKey { harness, .. }) => {
                 format!("added an API key for {}", harness.name())
             }
-            Self::SignIn(SignIn { harness, .. }) => {
+            Self::BeginAgentSignIn(BeginAgentSignIn { harness, .. }) => {
                 format!("started signing in to {}", harness.name())
             }
             Self::UseAgentPlatform(UseAgentPlatform { project, .. }) => {
@@ -132,6 +134,7 @@ impl WorkerCommand {
             | Self::KnownCloneFolders(_)
             | Self::LookForNew(_)
             | Self::FindAccounts(_)
+            | Self::WhoSignedIn(_)
             | Self::FindServers(_)
             | Self::Models(_)
             | Self::Skills(_)

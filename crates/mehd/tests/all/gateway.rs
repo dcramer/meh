@@ -12,8 +12,8 @@ use meh_link::{
         devices::{FollowNews, GetIndex, UseCloneFolder},
         members::{MakeCode, NewCode, ReplaceDevice, TypeCode},
         profiles::{
-            AddProfile, CancelAgentSignIn, FinishChatGptSignIn, ProfileSource, StartAgentSignIn,
-            StartChatGptSignIn,
+            AddProfile, AgentSignInIs, EndAgentSignIn, FinishChatGptSignIn, ProfileSource,
+            SignInToAgent, StartChatGptSignIn,
         },
         settings::{Change, Grouped, Named},
         threads::*,
@@ -1893,7 +1893,8 @@ async fn stopping_a_threads_server_leaves_the_rest_it_runs() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_app_from_before_this_api_is_told_to_update() {
     let remote = remote().await;
-    for path in ["/v0/index", "/v1/index", "/v1/challenge"] {
+    let signs_in = format!("/v2/devices/{}/sign-ins", remote.worker);
+    for path in ["/v0/index", "/v1/index", "/v1/challenge", &signs_in] {
         let too_old = remote.app.get::<Value>(path).await;
         assert!(matches!(too_old, Err(ClientError::TooOld)), "{too_old:?}");
     }
@@ -3195,6 +3196,7 @@ async fn a_device_follows_the_limit_you_set_and_says_so() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_dead_sign_in_leaves_the_device_until_you_sign_in_again() {
     let remote = remote_in(Net::new().await).await;
+    remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     let (desk, profile) = (&remote.desk, remote.profile);
     let is_here = |index: &Index| {
@@ -3211,22 +3213,23 @@ async fn a_dead_sign_in_leaves_the_device_until_you_sign_in_again() {
     assert!(found.is_empty(), "what the agent says isn't enough");
     assert!(!desk.info().agents.profiles.contains(&profile));
 
-    let again = StartAgentSignIn {
+    let again = SignInToAgent {
+        profile,
         device: remote.worker,
         harness: Harness::Codex,
-        profile: Some(profile),
+        group: None,
         habitat: None,
     };
-    let terminal = remote.app.ask(again).await.unwrap().terminal;
-    meh_testing::until(
-        async || desk.runtime().is_terminal_open(&terminal),
-        |is_open| !is_open,
-    )
+    remote.app.ask(again).await.unwrap();
+    let is_done = |index: &Index| {
+        let its = index.agent_sign_ins.get(&profile);
+        its.is_some_and(|its| its.is == AgentSignInIs::Done { profile })
+    };
+    until(&mut news, &mut index, |index| {
+        is_done(index) && is_here(index)
+    })
     .await;
-    let other = ProfileId::made_at(9);
-    desk.look_for_models_of(&[other].into()).await;
     assert_eq!(desk.look_for_accounts().await.len(), 1);
-    until(&mut news, &mut index, is_here).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -4107,34 +4110,43 @@ async fn a_device_thats_back_removes_an_agent_whose_last_profile_went() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_where_someone_signs_in_keeps_its_agent() {
     let remote = remote().await;
+    remote.net.works();
     remote.ready().await;
     has_codex(&remote);
-    let (device, app) = (remote.worker, &remote.app);
+    let app = &remote.app;
+    let profile = ProfileId::made_at(9);
     let signs_in = async || {
-        let asked = StartAgentSignIn {
-            device,
+        let asked = SignInToAgent {
+            profile,
+            device: remote.worker,
             harness: Harness::Codex,
-            profile: None,
+            group: None,
             habitat: None,
         };
-        app.ask(asked).await.unwrap().terminal
+        app.ask(asked).await.unwrap()
+    };
+    let sign_in = async || {
+        let index = app.ask(GetIndex {}).await.unwrap();
+        index.agent_sign_ins.get(&profile).cloned()
     };
     let is_let_go = || {
         remote.desk.lets_go_of(Harness::Codex);
         !remote.desk.used_agents().contains(&Harness::Codex)
     };
     signs_in().await;
-    assert!(!is_let_go());
-    let is_over = async || {
-        finds_accounts(app, device).await;
-        is_let_go()
-    };
-    meh_testing::until(is_over, |gone| *gone).await;
+    meh_testing::until(sign_in, |its| {
+        its.as_ref().is_some_and(|its| its.is.is_over())
+    })
+    .await;
+    assert!(is_let_go());
 
     *remote.net.echoes.sign_in.lock().unwrap() = Some("cat");
-    let terminal = signs_in().await;
+    let run = signs_in().await;
+    meh_testing::until(sign_in, |its| {
+        its.as_ref().is_some_and(|its| its.terminal.is_some())
+    })
+    .await;
     assert!(!is_let_go());
-    let closes = CancelAgentSignIn { device, terminal };
-    app.ask(closes).await.unwrap();
+    app.ask(EndAgentSignIn { profile, run }).await.unwrap();
     meh_testing::until(async || is_let_go(), |gone| *gone).await;
 }

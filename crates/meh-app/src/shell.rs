@@ -638,6 +638,7 @@ impl Shell {
             let step = setup.hub_changed(&self.hub, cx);
             self.setup_moved(step, window, cx);
         }
+        self.follow_handoff(window, cx);
         self.follow_the_door(window, cx);
         self.see_if_its_front(window, cx);
         self.read_open(window, cx);

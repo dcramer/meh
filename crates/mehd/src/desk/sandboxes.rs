@@ -1,4 +1,4 @@
-use super::{Desk, Held, SigningIn};
+use super::{Desk, Held};
 use crate::{
     files::ONLY_YOU,
     habitat::{delete, sandbox::away_from_the_keychain},
@@ -7,7 +7,6 @@ use crate::{
     words::say,
 };
 use meh_link::{
-    api::FoundAccount,
     habitat::{HabitatsThere, Sandboxes},
     shared::Profile,
 };
@@ -69,71 +68,14 @@ impl Desk {
         self.0.home.sign_ins_of_sandboxes().join(id)
     }
 
-    pub(super) fn didnt_begin(&self, id: &str) {
-        let mut held = self.0.held.lock().unwrap();
-        for its in held.signing_in.extract_if(.., |its| its.id == id) {
-            if let Some(folder) = its.folder.filter(|_| its.for_sandboxes.is_some()) {
-                log_error("couldn't delete where someone signed in", delete(&folder));
-            }
-        }
-    }
-
-    pub(super) fn takes_sign_ins_for_sandboxes(&self, held: &mut Held) {
-        let runtime = &self.0.runtime;
-        let over = held.signing_in.extract_if(.., |its| {
-            its.for_sandboxes.is_some()
-                && (runtime.has_terminal_succeeded(&its.id) || !runtime.is_terminal_open(&its.id))
-        });
-        for its in over.collect::<Vec<_>>() {
-            let (Some(id), Some(folder)) = (its.for_sandboxes, its.folder) else {
-                continue;
-            };
-            if runtime.take_terminal_success(&its.id)
-                && let Some(profile) = held.state.profiles.get(&id).cloned()
-            {
-                let took = self.takes_one(id, &profile, &folder);
-                let took = log_error("couldn't keep a sign-in for sandboxes", took).is_some();
-                if took {
-                    held.refused_in_sandboxes.remove(&id);
-                }
-                held.took_for_sandboxes.insert(id, (profile, took));
-            }
-            log_error("couldn't delete where someone signed in", delete(&folder));
-        }
-    }
-
-    pub(super) async fn finds_accounts(&self, whose: Option<ProfileId>) -> Vec<FoundAccount> {
-        let found = self.look_for_accounts().await;
-        self.with_how_it_ended(found, whose)
-    }
-
-    fn with_how_it_ended(
+    pub(super) fn takes_one(
         &self,
-        mut found: Vec<FoundAccount>,
-        whose: Option<ProfileId>,
-    ) -> Vec<FoundAccount> {
-        let held = self.0.held.lock().unwrap();
-        let took = whose.and_then(|id| held.took_for_sandboxes.get(&id));
-        let Some((profile, is_its)) = took else {
-            return found;
-        };
-        let is_there =
-            |its: &FoundAccount| its.harness == profile.harness && profile.account.is(&its.account);
-        if !is_its {
-            found.retain(|its| !is_there(its));
-        } else if !found.iter().any(is_there) {
-            found.push(FoundAccount {
-                harness: profile.harness,
-                account: profile.account.clone(),
-                models: vec![],
-            });
-        }
-        found
-    }
-
-    fn takes_one(&self, id: ProfileId, profile: &Profile, from: &Path) -> Result<(), String> {
+        id: ProfileId,
+        profile: &Profile,
+        from: &Path,
+    ) -> Result<(), String> {
         if !is_whose(profile, from) {
-            return Err("it's another account".to_owned());
+            return Err("that isn't the account it had".to_owned());
         }
         let to = self.kept_for_sandboxes(id, profile);
         let to = to.ok_or("that account has no sign-in for sandboxes")?;
@@ -145,10 +87,7 @@ impl Desk {
         std::fs::rename(from.join(file), &to).map_err(say)
     }
 
-    pub(super) fn forgets_sign_ins_for_sandboxes(&self, held: &mut Held) {
-        let profiles = &held.state.profiles;
-        held.took_for_sandboxes
-            .retain(|id, _| profiles.contains_key(id));
+    pub(super) fn forgets_sign_ins_for_sandboxes(&self, held: &Held) {
         let all = std::fs::read_dir(self.0.home.sign_ins_of_sandboxes());
         for entry in all.into_iter().flatten().flatten() {
             let id = entry
@@ -157,8 +96,8 @@ impl Desk {
                 .and_then(|name| name.parse().ok());
             let is_known = |id: ProfileId| held.state.profiles.contains_key(&id);
             let path = entry.path();
-            let is_under_way = |its: &SigningIn| its.folder.as_ref() == Some(&path);
-            let is_left = || !held.signing_in.iter().any(is_under_way);
+            let mut all = held.signing_in.iter();
+            let is_left = || !all.any(|its| its.is_under_way_in(&path));
             if id.map_or_else(is_left, |id| !is_known(id)) {
                 let deleted = delete(&entry.path());
                 log_error("couldn't delete a sign-in for sandboxes", deleted);
@@ -309,30 +248,6 @@ mod tests {
         assert!(!left.exists(), "nobody signs in there any more");
         desk.set_state(State::default());
         assert!(!kept.parent().unwrap().exists());
-    }
-
-    #[test]
-    fn how_a_sign_in_for_sandboxes_ended_is_only_said_about_that_one() {
-        let folder = meh_testing::Folder::new();
-        let desk = no_agents::desk(&folder);
-        let id = ProfileId::made_at(1);
-        let profile = with_claude(&desk, id);
-        let took = |is_its| {
-            let mut held = desk.0.held.lock().unwrap();
-            let its = (profile.clone(), is_its);
-            held.took_for_sandboxes.insert(id, its);
-        };
-        let says = |whose| desk.with_how_it_ended(vec![], whose);
-        took(true);
-        assert_eq!(says(Some(id)).len(), 1);
-        assert_eq!(says(None), []);
-        let other = Some(ProfileId::made_at(2));
-        assert_eq!(says(other), []);
-        took(false);
-        assert_eq!(says(Some(id)), []);
-        took(true);
-        desk.set_state(State::default());
-        assert_eq!(says(Some(id)), [], "it was removed");
     }
 
     #[tokio::test]
