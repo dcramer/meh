@@ -248,6 +248,10 @@ impl Desk {
         its.is_some_and(|project| project.is_for_chats)
     }
 
+    pub(super) fn is_folder(&self, project: ProjectId) -> bool {
+        self.state().is_folder(project)
+    }
+
     fn is_only_here(&self, project: ProjectId) -> impl Fn(&Skill) -> bool {
         let known = self.0.skills.known.lock().unwrap();
         let picked = known.wanted.get(&project).into_iter().flatten();
@@ -273,6 +277,11 @@ impl Desk {
     }
 
     async fn as_a_new_thread_has_it(&self, project: ProjectId) -> Result<PathBuf, String> {
+        if self.is_folder(project) {
+            return self
+                .known_checkout(project)?
+                .ok_or_else(|| "that project isn't on this device".to_owned());
+        }
         let Some(repo) = self.find_checkout(project).await? else {
             return match self.is_for_chats(project) {
                 true => self.lay_out_for_agents(|| Ok(ForAgents::default())).await,
@@ -315,7 +324,7 @@ impl Desk {
     async fn its_folder(&self, of: &for_worker::Skills) -> Result<PathBuf, String> {
         let its = |thread| {
             let local = self.0.worker.local(thread).ok()?;
-            let is_on_the_host = local.lives_in == LivesIn::Host;
+            let is_on_the_host = matches!(local.lives_in, LivesIn::Host | LivesIn::Folder);
             is_on_the_host.then(|| self.0.worker.habitat_of(thread, &local))
         };
         match of.thread.and_then(its) {

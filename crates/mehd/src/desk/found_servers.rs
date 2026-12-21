@@ -73,12 +73,18 @@ impl Places {
         }
         for (project, folder) in &self.checkouts {
             let mut its: Vec<Server> = vec![];
-            for read in [repository::if_uncommitted, repository::at_the_start] {
-                let settings = read(folder, IN_REPOSITORY).unwrap_or_default();
+            if !folder.join(".git").exists() {
+                let settings = text_of(&folder.join(IN_REPOSITORY));
                 let settings = serde_json::from_str(&settings).unwrap_or_default();
-                for server in servers::all_in_json(&settings) {
-                    if its.iter().all(|known| known.name != server.name) {
-                        its.push(server);
+                its.extend(servers::all_in_json(&settings));
+            } else {
+                for read in [repository::if_uncommitted, repository::at_the_start] {
+                    let settings = read(folder, IN_REPOSITORY).unwrap_or_default();
+                    let settings = serde_json::from_str(&settings).unwrap_or_default();
+                    for server in servers::all_in_json(&settings) {
+                        if its.iter().all(|known| known.name != server.name) {
+                            its.push(server);
+                        }
                     }
                 }
             }

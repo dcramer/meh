@@ -92,7 +92,7 @@ pub struct HabitatsThere {
 impl State {
     pub fn habitat_of(&self, project: ProjectId) -> HabitatKind {
         match self.projects.get(&project) {
-            Some(its) if its.is_for_chats => HabitatKind::Worktree,
+            Some(its) if its.is_for_chats || its.is_folder => HabitatKind::Worktree,
             Some(its) => its.habitat.unwrap_or(self.habitat),
             None => self.habitat,
         }
@@ -169,6 +169,12 @@ pub fn suits_project(index: &Index, kind: HabitatKind, project: ProjectId) -> Re
         HabitatKind::Worktree => Ok(()),
         HabitatKind::Unknown => Err(format!("{} needs a newer meh to start here", its.name)),
         HabitatKind::Sandbox => {
+            if its.is_folder {
+                let name = &its.name;
+                return Err(format!(
+                    "{name} is a folder, not a repository, so it can't run in a sandbox"
+                ));
+            }
             is_on_github(its).then_some(()).ok_or_else(|| {
                 let name = &its.name;
                 format!("{name} isn't on GitHub, which a sandbox needs. Its settings can have it in a worktree")
@@ -301,5 +307,27 @@ mod tests {
             its.habitats.signed_in_for_sandboxes.insert(id);
         });
         assert_eq!(lacks(&index), HabitatKind::Worktree);
+    }
+
+    #[test]
+    fn a_folder_project_stays_out_of_sandboxes() {
+        let project = ProjectId::made_at(1);
+        let mut index = Index::default();
+        index.state.habitat = HabitatKind::Sandbox;
+        index.state.projects.insert(
+            project,
+            Project {
+                name: "code".into(),
+                is_folder: true,
+                ..Project::default()
+            },
+        );
+        assert_eq!(index.state.habitat_of(project), HabitatKind::Worktree);
+        assert!(suits_project(&index, HabitatKind::Worktree, project).is_ok());
+        assert!(
+            suits_project(&index, HabitatKind::Sandbox, project)
+                .unwrap_err()
+                .contains("is a folder")
+        );
     }
 }

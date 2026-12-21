@@ -158,7 +158,7 @@ impl Desk {
             .join(here::code_of(id))
             .join(mark);
         let (data, cache) = match self.worker().local(thread).map_err(say)?.lives_in {
-            LivesIn::Host => {
+            LivesIn::Host | LivesIn::Folder => {
                 let data = all.join(DATA).join(thread.to_string()).join(&folder);
                 (data, all.join(CACHE).join(folder))
             }

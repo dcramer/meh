@@ -116,7 +116,10 @@ impl Desk {
         let mut found = BTreeMap::new();
         for (thread, summary, kept) in self.worker().look_up(|reads| reads.open_and_kept())? {
             let is_stale = stale(&summary, kept, now_ms());
-            if is_stale && !self.nothing_to_keep(thread).await.unwrap_or(true) {
+            if is_stale
+                && !self.worker().is_folder(thread)
+                && !self.nothing_to_keep(thread).await.unwrap_or(true)
+            {
                 found.insert(thread, true);
             }
         }

@@ -75,6 +75,13 @@ impl Shell {
         let workers = hub.index.workers.iter();
         let on = workers.filter(|(_, info)| info.projects.has.contains(&id));
         let on: Vec<_> = on.map(|(worker, _)| hub.device_name(*worker)).collect();
+        if project.is_folder {
+            return if on.is_empty() {
+                "Folder".into()
+            } else {
+                format!("Folder on {}", words::all(&on))
+            };
+        }
         if on.is_empty() {
             "No remote".into()
         } else {
@@ -109,15 +116,15 @@ impl Shell {
             .below(self.at, &cx.weak_entity(), cx)
             .about(from)
             .action(more);
-        let mut page = vec![
-            head.render(),
-            group([
-                self.group_row(Grouped::Project(id), cx),
-                self.habitat_row(Some(id), cx),
-            ]),
-            self.render_worktrees(id, &project.setup, window, cx),
-            self.render_connectors_of(id, window, cx),
-        ];
+        let mut settings = vec![self.group_row(Grouped::Project(id), cx)];
+        if !project.is_folder {
+            settings.push(self.habitat_row(Some(id), cx));
+        }
+        let mut page = vec![head.render(), group(settings)];
+        if !project.is_folder {
+            page.push(self.render_worktrees(id, &project.setup, window, cx));
+        }
+        page.push(self.render_connectors_of(id, window, cx));
         page.extend(self.render_folders_of(id, cx));
         page
     }

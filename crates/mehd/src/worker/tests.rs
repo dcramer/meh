@@ -812,6 +812,7 @@ impl Bench {
             sandbox: None,
             message: None,
             is_chat: false,
+            is_folder: false,
             id: ThreadId::made_at(now_ms()),
             title: None,
             setup: self.setup.clone(),

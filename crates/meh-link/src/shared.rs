@@ -103,6 +103,10 @@ impl State {
             .is_some_and(|it| it.is_for_chats)
     }
 
+    pub fn is_folder(&self, project: ProjectId) -> bool {
+        self.projects.get(&project).is_some_and(|it| it.is_folder)
+    }
+
     pub fn chats_of(&self, profile: ProfileId) -> Option<ProjectId> {
         let group = &self.profiles.get(&profile)?.group;
         self.chats().find(|id| self.projects[id].group == *group)
@@ -367,6 +371,8 @@ pub struct Project {
     pub name: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_for_chats: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_folder: bool,
     pub remote: Option<String>,
     #[serde(default)]
     pub group: Option<String>,

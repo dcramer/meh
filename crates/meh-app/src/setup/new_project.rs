@@ -196,7 +196,11 @@ impl Shell {
         let next = match files {
             None => {
                 let ready = !setup.field.read(cx).value().trim().is_empty();
-                vec![self.next_button("Create", ready, cx)]
+                let label = match making.at.as_ref().is_some_and(|at| at.has_repositories) {
+                    true => "Add",
+                    false => "Create",
+                };
+                vec![self.next_button(label, ready, cx)]
             }
             Some(files) => {
                 let first = named(&files.worth_a_look);
@@ -280,6 +284,11 @@ impl Shell {
 
 fn whats_there(at: &Unstarted, on: &str) -> String {
     let shown = &at.shown;
+    if at.has_repositories {
+        return format!(
+            "{shown} on {on} has repositories in it. Threads will run directly in this folder, without worktrees."
+        );
+    }
     match &at.files {
         None if at.is_there => format!("{shown} on {on} is empty."),
         None => format!("{shown} doesn't exist on {on} yet."),
@@ -313,7 +322,7 @@ mod tests {
     use super::*;
     use std::prelude::v1::test;
 
-    fn seen(is_there: bool, files: Option<(usize, bool)>) -> String {
+    fn seen(is_there: bool, files: Option<(usize, bool)>, has_repositories: bool) -> String {
         let at = Unstarted {
             path: "/home/dana/notes".into(),
             shown: "~/notes".into(),
@@ -325,23 +334,31 @@ mod tests {
                 worth_a_look: vec![],
                 mark: can_commit.then(|| "1".into()),
             }),
+            has_repositories,
         };
         whats_there(&at, "atlas")
     }
 
     #[test]
     fn says_what_is_at_a_path_before_anything_is_made() {
-        assert_eq!(seen(false, None), "~/notes doesn't exist on atlas yet.");
-        assert_eq!(seen(true, None), "~/notes on atlas is empty.");
         assert_eq!(
-            seen(true, Some((14, true))),
+            seen(false, None, false),
+            "~/notes doesn't exist on atlas yet."
+        );
+        assert_eq!(seen(true, None, false), "~/notes on atlas is empty.");
+        assert_eq!(
+            seen(true, None, true),
+            "~/notes on atlas has repositories in it. Threads will run directly in this folder, without worktrees."
+        );
+        assert_eq!(
+            seen(true, Some((14, true)), false),
             "~/notes on atlas has 14 files (2.3 MB) that aren't in git."
         );
         assert_eq!(
-            seen(true, Some((1, true))),
+            seen(true, Some((1, true)), false),
             "~/notes on atlas has 1 file (2.3 MB) that isn't in git."
         );
-        assert!(seen(true, Some((0, false))).contains("too many"));
+        assert!(seen(true, Some((0, false)), false).contains("too many"));
     }
 
     #[test]

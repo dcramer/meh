@@ -77,9 +77,11 @@ impl Desk {
         let its = its.filter(|(id, path)| held.state.projects.contains_key(id) && path.is_dir());
         let own = self.0.home.repositories();
         let its = its.map(|(id, path)| {
-            let is_with_clones = clones.as_ref().is_some_and(|clones| is_in(path, clones));
+            let is_folder = held.state.is_folder(*id);
+            let is_with_clones =
+                !is_folder && clones.as_ref().is_some_and(|clones| is_in(path, clones));
             let chosen = clones.as_ref().filter(|clones| **clones != own);
-            let moves_to = chosen.filter(|_| !is_with_clones);
+            let moves_to = chosen.filter(|_| !is_folder && !is_with_clones);
             let folder = ProjectFolder {
                 shown: self.shown(path),
                 is_with_clones,
@@ -131,7 +133,10 @@ impl Desk {
         let held = self.0.held.lock().unwrap();
         let its = held.checkouts.iter();
         let its = its.filter(|(id, path)| {
-            held.state.projects.contains_key(id) && path.is_dir() && is_in(path, folder)
+            held.state.projects.contains_key(id)
+                && !held.state.is_folder(**id)
+                && path.is_dir()
+                && is_in(path, folder)
         });
         let its = its.filter_map(|(id, path)| Some((*id, to.join(path.file_name()?))));
         Ok(its.collect())
@@ -186,6 +191,9 @@ impl Desk {
         path: Option<String>,
         move_repo: bool,
     ) -> Result<String, String> {
+        if self.is_folder(project) {
+            return Err("this project is a folder, not a repository".to_owned());
+        }
         let now = self.known_checkout(project)?;
         let now = now.ok_or("that project isn't on this device")?;
         let to = match path {
@@ -289,6 +297,9 @@ impl Desk {
     }
 
     fn follow_to_where_it_is(&self, project: ProjectId) -> Result<(), String> {
+        if self.is_folder(project) {
+            return Ok(());
+        }
         let (_, its) = self.name_and_remote(project)?;
         let gone = self.0.held.lock().unwrap().checkouts.get(&project).cloned();
         let Some(gone) = gone.filter(|path| !path.is_dir()) else {

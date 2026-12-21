@@ -222,6 +222,7 @@ async fn a_slow_thread_hears_of_every_subthread_however_much_others_say() {
         sandbox: None,
         message: None,
         is_chat: false,
+        is_folder: false,
         id,
         title: Some("Work".into()),
         setup: Setup::default(),

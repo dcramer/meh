@@ -21,7 +21,7 @@ use std::{
 
 pub use commits::{pack, receive};
 pub use fetching::fetch;
-pub use first_commit::{LooseFilesError, has_no_commits, init, loose_files, make_the_first_commit};
+pub use first_commit::{FoundInFolder, has_no_commits, init, loose_files, make_the_first_commit};
 pub use for_agents::{ForAgents, for_agents};
 pub use moved::{can_move, is_free, move_to, was_moved};
 pub use uncommitted::uncommitted_skills;

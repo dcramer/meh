@@ -23,8 +23,8 @@ fn link(skills: &BTreeMap<String, PathBuf>, sum: &str, folder: &Path) -> io::Res
 
 impl Desk {
     pub(super) async fn uncommitted(&self, project: ProjectId) -> Result<Option<PathBuf>, String> {
-        let is_for_chats = self.is_for_chats(project);
-        let Some(repo) = self.known_checkout(project)?.filter(|_| !is_for_chats) else {
+        let skips = self.is_for_chats(project) || self.is_folder(project);
+        let Some(repo) = self.known_checkout(project)?.filter(|_| !skips) else {
             return Ok(None);
         };
         let copied = self.copied(project);

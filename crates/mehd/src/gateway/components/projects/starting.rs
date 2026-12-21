@@ -66,14 +66,19 @@ pub async fn start_project(
         path,
         commit,
     };
-    let made = asks::<order::MakeProject>(&gateway, &caller, device, None, make.into());
-    let path = made.await?;
+    let made = asks::<order::MakeProject>(&gateway, &caller, device, None, make.into()).await?;
     let caller = gateway.lets_in(caller.device(), &[Scope::Operate])?;
-    let did = format!("started a repository in {path} for project {project} on {on}");
+    let did = match made.is_folder {
+        true => format!("added folder {} for project {project} on {on}", made.path),
+        false => format!(
+            "started a repository in {} for project {project} on {on}",
+            made.path
+        ),
+    };
     gateway.with(|core| {
         core.note(&caller, &[did])?;
         core.act(&caller, Keep::ForSure, |step| {
-            start(step, project, device, name)
+            start(step, project, device, name, made.is_folder)
         })
     })?;
     Ok(is)
@@ -86,7 +91,13 @@ fn is_still_wanted(step: &Step, project: ProjectId) -> Result<()> {
     }
 }
 
-fn start(step: &mut Step, project: ProjectId, device: DeviceId, name: String) -> Result<()> {
+fn start(
+    step: &mut Step,
+    project: ProjectId,
+    device: DeviceId,
+    name: String,
+    is_folder: bool,
+) -> Result<()> {
     if step.settings().projects.contains_key(&project) {
         return Ok(());
     }
@@ -98,6 +109,7 @@ fn start(step: &mut Step, project: ProjectId, device: DeviceId, name: String) ->
         name,
         remote: None,
         is_for_chats: false,
+        is_folder,
     };
     let group = group_of(step.settings(), device);
     put(step, project, repository, group)?;

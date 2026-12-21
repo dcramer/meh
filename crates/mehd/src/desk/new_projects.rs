@@ -1,11 +1,11 @@
 use super::{Desk, clones, say};
 use crate::{
     habitat,
-    repository::{self, LooseFilesError},
+    repository::{self, FoundInFolder},
 };
 use meh_link::{
     answer::{Failure, FailureKind},
-    api::{Unstarted, order::MakeProject},
+    api::{MadeProject, Unstarted, order::MakeProject},
 };
 use meh_proto::id::ProjectId;
 use std::{
@@ -141,6 +141,15 @@ impl Desk {
         }
     }
 
+    pub(super) fn uses_folder(&self, path: &Path) -> Option<(ProjectId, String)> {
+        let held = self.0.held.lock().unwrap();
+        let mut checkouts = held.checkouts.iter().filter(|(_, at)| *at == path);
+        checkouts.find_map(|(id, _)| {
+            let project = held.state.projects.get(id)?;
+            project.is_folder.then(|| (*id, project.name.clone()))
+        })
+    }
+
     fn uses(&self, path: &Path) -> Option<(ProjectId, String)> {
         let held = self.0.held.lock().unwrap();
         let mut checkouts = held.checkouts.iter().filter(|(_, at)| *at == path);
@@ -156,16 +165,17 @@ impl Desk {
         let at = path.clone();
         let ground = meh_telemetry::blocking(move || places.ground(&at));
         let ground = ground.await.map_err(say)??;
-        let files = match ground {
-            Ground::Nothing => None,
+        let (files, has_repositories) = match ground {
+            Ground::Nothing => (None, false),
             Ground::Folder | Ground::Repository => {
-                let files = repository::loose_files(&path, ground == Ground::Repository).await;
-                files.map_err(|error| match error {
-                    LooseFilesError::HasRepositories(_) => {
-                        format!("{shown} can't be one project: {error}")
-                    }
-                    LooseFilesError::Unreadable(_) => format!("couldn't look in {shown}: {error}"),
-                })?
+                let found = repository::loose_files(&path, ground == Ground::Repository)
+                    .await
+                    .map_err(|error| format!("couldn't look in {shown}: {error}"))?;
+                match found {
+                    FoundInFolder::Empty => (None, false),
+                    FoundInFolder::Files(files) => (Some(files), false),
+                    FoundInFolder::HasRepositories => (None, true),
+                }
             }
         };
         let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -175,6 +185,7 @@ impl Desk {
             shown,
             is_there: ground != Ground::Nothing,
             files,
+            has_repositories,
         };
         Ok((ground, unstarted))
     }
@@ -194,7 +205,7 @@ impl Desk {
             return Ok(());
         }
         let files = repository::loose_files(top, true).await;
-        if files.is_ok_and(|files| files.is_none()) {
+        if matches!(files, Ok(FoundInFolder::Empty)) {
             return Ok(());
         }
         let shown = clones::shown(top, &self.0.user);
@@ -202,7 +213,7 @@ impl Desk {
         Err(Failure::new(FailureKind::NotARepository, why))
     }
 
-    pub(super) async fn make_project(&self, make: MakeProject) -> Result<String, String> {
+    pub(super) async fn make_project(&self, make: MakeProject) -> Result<MadeProject, String> {
         let _one_at_a_time = self.0.making.lock().await;
         let made_before = self
             .0
@@ -213,42 +224,66 @@ impl Desk {
             .get(&make.project)
             .cloned();
         if let Some(path) = made_before {
-            return Ok(path.display().to_string());
+            let at = path.clone();
+            let is_folder = meh_telemetry::blocking(move || {
+                !at.join(".git").exists() || repository::has_no_commits(&at)
+            })
+            .await
+            .map_err(say)?;
+            return Ok(MadeProject {
+                path: path.display().to_string(),
+                is_folder,
+            });
         }
         let name = make.name;
-        let path = match make.path {
+        let (path, is_folder) = match make.path {
             None => {
                 let within = self.clones_folder()?;
                 let folder = folder_name(&name);
-                meh_telemetry::blocking(move || {
+                let path = meh_telemetry::blocking(move || {
                     let path = make_a_folder_called(&folder, &within)?;
                     start(&path, Ground::Nothing, false)?;
                     repository::top(&path).map_err(say)
                 })
-                .await
+                .await;
+                (path, false)
             }
             Some(path) => {
                 let path = clones::read(&path, &self.0.user)?;
                 let (ground, is) = self.look_on(path.clone()).await?;
+                if is.has_repositories {
+                    if make.commit.is_some() {
+                        return Err(format!("the files in {} just changed", is.shown));
+                    }
+                    self.set_checkout(make.project, path.clone())?;
+                    return Ok(MadeProject {
+                        path: path.display().to_string(),
+                        is_folder: true,
+                    });
+                }
                 let mark = is.files.and_then(|files| files.mark);
                 let with_files = make.commit.is_some();
                 if with_files && make.commit != mark {
                     return Err(format!("the files in {} just changed", is.shown));
                 }
-                meh_telemetry::blocking(move || {
+                let path = meh_telemetry::blocking(move || {
                     if ground == Ground::Nothing {
                         std::fs::create_dir_all(&path).map_err(say)?;
                     }
                     start(&path, ground, with_files)?;
                     repository::top(&path).map_err(say)
                 })
-                .await
+                .await;
+                (path, false)
             }
         };
         let path = path.map_err(say)?;
         let path = path.map_err(|why: String| format!("couldn't start {name}: {why}"))?;
         self.set_checkout(make.project, path.clone())?;
-        Ok(path.display().to_string())
+        Ok(MadeProject {
+            path: path.display().to_string(),
+            is_folder,
+        })
     }
 }
 

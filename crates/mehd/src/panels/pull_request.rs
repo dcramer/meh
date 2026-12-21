@@ -52,7 +52,10 @@ impl Panel for PullRequest {
     }
 
     fn tab(&self, context: &Context<'_>, tab: Tab) -> Option<Tab> {
-        if context.desk.worker().is_chat(context.thread) || context.desk.uses_github().is_err() {
+        if context.desk.worker().is_chat(context.thread)
+            || context.desk.worker().is_folder(context.thread)
+            || context.desk.uses_github().is_err()
+        {
             return None;
         }
         let pr = context.desk.known_pr(context.thread);

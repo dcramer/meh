@@ -868,6 +868,54 @@ pub struct Unstarted {
     pub is_there: bool,
     #[serde(default)]
     pub files: Option<LooseFiles>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_repositories: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MadeProject {
+    pub path: String,
+    pub is_folder: bool,
+}
+
+impl Serialize for MadeProject {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Full<'a> {
+            path: &'a str,
+            is_folder: bool,
+        }
+        match self.is_folder {
+            false => serializer.serialize_str(&self.path),
+            true => Full {
+                path: &self.path,
+                is_folder: true,
+            }
+            .serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for MadeProject {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Wire {
+            Path(String),
+            Full {
+                path: String,
+                #[serde(default)]
+                is_folder: bool,
+            },
+        }
+        Ok(match Wire::deserialize(deserializer)? {
+            Wire::Path(path) => Self {
+                path,
+                is_folder: false,
+            },
+            Wire::Full { path, is_folder } => Self { path, is_folder },
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -940,6 +988,8 @@ pub struct KnownProject {
     pub remote: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_for_chats: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_folder: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

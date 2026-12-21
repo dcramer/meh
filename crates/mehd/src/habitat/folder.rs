@@ -1,0 +1,137 @@
+use super::{
+    Habitat, NotTaken, Pushed, PutAway, Question, Reply, Restored, Taken,
+    taken::find_file,
+    worktree::{Leaving, Look},
+};
+use crate::{repository::ForAgents, store::Local, way::Way, worker::WorkerError};
+use meh_link::api::Commits;
+use serde_json::Value;
+use std::path::PathBuf;
+
+#[derive(Clone)]
+pub struct Folder {
+    path: PathBuf,
+}
+
+impl Folder {
+    pub fn new(local: &Local) -> Self {
+        Self {
+            path: local.worktree.path.clone(),
+        }
+    }
+
+    fn does<T, E>(
+        &self,
+        work: impl FnOnce(&PathBuf) -> Result<T, E> + Send + 'static,
+    ) -> Reply<'_, T>
+    where
+        T: Send + 'static,
+        E: Into<WorkerError> + Send + 'static,
+    {
+        let path = self.path.clone();
+        Box::pin(
+            async move { meh_telemetry::blocking(move || work(&path).map_err(E::into)).await? },
+        )
+    }
+}
+
+impl Habitat for Folder {
+    fn is_there(&self) -> bool {
+        self.path.is_dir()
+    }
+
+    fn is_away(&self) -> bool {
+        false
+    }
+
+    fn runs_in(&self) -> PathBuf {
+        self.path.clone()
+    }
+
+    fn opened(&self) -> Result<PathBuf, WorkerError> {
+        Ok(self.path.clone())
+    }
+
+    fn ask(&self, question: Question) -> Reply<'_, Value> {
+        self.does(move |path| question.answer_in_folder(path))
+    }
+
+    fn take_out(&self, file: String) -> Reply<'_, Result<Taken, NotTaken>> {
+        self.does(move |path| {
+            let found = find_file(path, &file);
+            Ok::<_, WorkerError>(found.map(Taken::At))
+        })
+    }
+
+    fn look(&self) -> Reply<'_, Look> {
+        Box::pin(async { Ok(Look::NOTHING_IS_THERE) })
+    }
+
+    fn has_nothing_saved(&self) -> Reply<'_, bool> {
+        Box::pin(async { Ok(true) })
+    }
+
+    fn comes_back_at(&self) -> Reply<'_, String> {
+        Box::pin(async { Ok(String::new()) })
+    }
+
+    fn comes_home(&self) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn was_pushed(&self, _way: Option<Way>) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn push(&self, _way: Option<Way>) -> Reply<'_, Pushed> {
+        Box::pin(async {
+            Err(WorkerError::Agent(
+                "this project is a folder, not a git repository".to_owned(),
+            ))
+        })
+    }
+
+    fn pack(&self) -> Reply<'_, Commits> {
+        Box::pin(async {
+            Err(WorkerError::Agent(
+                "this project is a folder, not a git repository".to_owned(),
+            ))
+        })
+    }
+
+    fn hears_of(&self, _branch: String) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn for_agents(&self) -> Reply<'_, ForAgents> {
+        Box::pin(async { Ok(ForAgents::default()) })
+    }
+
+    fn name_branch(&self, _title: String) -> Reply<'_, Option<String>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn copy_in(&self, _files: Vec<String>) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn rests(&self) -> Reply<'_, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
+    fn put_away(&self, _how: PutAway) -> Reply<'_, Option<Leaving>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn restore(&self) -> Reply<'_, Restored> {
+        Box::pin(async { Ok(Restored::AsItWas) })
+    }
+
+    fn forget(&self) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn discard(&self) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+}

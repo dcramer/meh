@@ -108,7 +108,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 const WAITS: Duration = Duration::from_secs(5);
 
-const STEPS: [Step; 29] = [
+const STEPS: [Step; 30] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -169,6 +169,7 @@ const STEPS: [Step; 29] = [
     Step::Code(turns::keep_all_that_was_said),
     Step::Code(keep_what_apps_were_given_apart),
     Step::Saves(&["Archived: unknown"]),
+    Step::Saves(&["LivesIn: folder"]),
 ];
 
 const KEEPS_AN_OLDER_MEHD_FROM_RUNNING_A_SANDBOXED_THREAD_OUTSIDE: &str = "
@@ -1238,7 +1239,7 @@ pub mod tests {
                 "1d2cacb0", "1d2cacb0", "51b5b416", "a74232b4", "a74232b4", "a74232b4", "efb79cac",
                 "147ab009", "e8fe2721", "99f1978a", "9cf0fed0", "00b8868d", "63f7b585", "50619220",
                 "50619220", "50619220", "c229d752", "c229d752", "c229d752", "c229d752", "c229d752",
-                "c229d752"
+                "c229d752", "c229d752"
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -1274,6 +1275,30 @@ pub mod tests {
 
         let mut db = Connection::open(&path).unwrap();
         assert!(migrate(&mut db, None, &STEPS[..23]).is_err());
+    }
+
+    #[test]
+    fn a_thread_in_a_folder_keeps_an_older_mehd_out() {
+        let folder = meh_testing::Folder::new();
+        let path = folder.join("threads.db");
+        let mut store = Store::of(made_by_an_older_mehd(&path, 29), None);
+        let (thread, _) = with_thread(&mut store);
+        drop(store);
+
+        let mut store = Store::open(&path).unwrap();
+        let mut local = store.local(thread).unwrap();
+        assert_eq!(local.lives_in, LivesIn::Host);
+        local.lives_in = LivesIn::Folder;
+        let change = Change {
+            local: Some(local.clone()),
+            ..Change::default()
+        };
+        store.commit(thread, 2, &change).unwrap();
+        assert_eq!(store.local(thread).unwrap(), local);
+        drop(store);
+
+        let mut db = Connection::open(&path).unwrap();
+        assert!(migrate(&mut db, None, &STEPS[..29]).is_err());
     }
 
     #[test]

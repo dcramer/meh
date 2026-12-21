@@ -130,6 +130,7 @@ fn put(
         name,
         remote,
         is_for_chats,
+        is_folder,
     } = repository;
     let mut lines = vec![format!("added project {name}")];
     if remote.is_some() {
@@ -141,6 +142,7 @@ fn put(
     let project = Project {
         name,
         is_for_chats,
+        is_folder,
         remote,
         group,
         ..Project::default()

@@ -1,6 +1,5 @@
 use super::{Context, Panel, show};
-use crate::adapter::Reply;
-use crate::words::say;
+use crate::{adapter::Reply, habitat::LivesIn, words::say};
 use meh_link::answer::Failure;
 use meh_proto::ui::{Glance, Shown, Tab, View};
 use serde_json::Value;
@@ -43,7 +42,7 @@ impl Panel for Info {
                 habitat.runs_in().display().to_string()
             };
             let mut rows = vec![];
-            if local.is_chat {
+            if local.is_chat || local.lives_in == LivesIn::Folder {
                 rows.push(("Folder".to_owned(), folder));
             } else {
                 rows.push(("Branch".to_owned(), local.worktree.branch));

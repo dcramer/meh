@@ -85,7 +85,8 @@ impl Shell {
         let listed = index.threads.get(&thread);
         let started = listed.filter(|listed| !is_starting(listed));
         let is_online = started.is_some_and(|listed| sidebar::is_online(index, listed));
-        let Some(link) = self.link(cx).filter(|_| is_online) else {
+        let is_folder = listed.is_some_and(|listed| index.state.is_folder(listed.project));
+        let Some(link) = self.link(cx).filter(|_| is_online && !is_folder) else {
             return self.archiving.found(thread, vec![]);
         };
         let asked = link.ask(ListUnsaved { thread });

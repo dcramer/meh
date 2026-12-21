@@ -17,12 +17,22 @@ const MOST_FILES: usize = 10_000;
 const MOST_WORTH_A_LOOK: usize = 20;
 const BIG: u64 = 10_000_000;
 
-#[derive(Debug, thiserror::Error)]
-pub enum LooseFilesError {
-    #[error("{0}")]
-    Unreadable(String),
-    #[error("it has repositories in it, such as {0}")]
-    HasRepositories(String),
+#[derive(Debug, PartialEq)]
+pub enum FoundInFolder {
+    Empty,
+    Files(LooseFiles),
+    HasRepositories,
+}
+
+fn has_child_repository(folder: &Path) -> bool {
+    std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| {
+            let path = entry.path();
+            path.is_dir() && path.join(".git").symlink_metadata().is_ok()
+        })
 }
 
 pub fn init(folder: &Path) -> Result<()> {
@@ -70,8 +80,17 @@ fn empty_repository() -> Result<Scratch> {
 pub async fn loose_files(
     folder: &Path,
     is_a_repository: bool,
-) -> std::result::Result<Option<LooseFiles>, LooseFilesError> {
-    let unreadable = |error: &dyn std::fmt::Display| LooseFilesError::Unreadable(error.to_string());
+) -> std::result::Result<FoundInFolder, String> {
+    let unreadable = |error: &dyn std::fmt::Display| error.to_string();
+    if !is_a_repository {
+        let at = folder.to_owned();
+        if meh_telemetry::blocking(move || has_child_repository(&at))
+            .await
+            .map_err(|error| unreadable(&error))?
+        {
+            return Ok(FoundInFolder::HasRepositories);
+        }
+    }
     let scratch = move || (!is_a_repository).then(empty_repository).transpose();
     let scratch = meh_telemetry::blocking(scratch).await;
     let scratch = scratch.map_err(|error| unreadable(&error))?;
@@ -93,7 +112,7 @@ pub async fn loose_files(
     let mut git = tokio::process::Command::from(git);
     let listed = tokio::time::timeout(LOOK_LIMIT, git.kill_on_drop(true).output()).await;
     let Ok(listed) = listed else {
-        return Ok(Some(too_many(0, 0)));
+        return Ok(FoundInFolder::Files(too_many(0, 0)));
     };
     let listed = listed.map_err(|error| unreadable(&error))?;
     if !listed.status.success() {
@@ -101,7 +120,7 @@ pub async fn loose_files(
     }
     let folder = folder.to_owned();
     let counted = meh_telemetry::blocking(move || count(&folder, &listed.stdout)).await;
-    counted.map_err(|error| unreadable(&error))?
+    counted.map_err(|error| unreadable(&error))
 }
 
 fn too_many(count: usize, bytes: u64) -> LooseFiles {
@@ -113,19 +132,17 @@ fn too_many(count: usize, bytes: u64) -> LooseFiles {
     }
 }
 
-fn count(folder: &Path, listed: &[u8]) -> std::result::Result<Option<LooseFiles>, LooseFilesError> {
+fn count(folder: &Path, listed: &[u8]) -> FoundInFolder {
     let names = listed.split(|byte| *byte == 0);
     let names: Vec<_> = names.filter(|name| !name.is_empty()).collect();
-    if let Some(repository) = names.iter().find(|name| name.ends_with(b"/")) {
-        let name = String::from_utf8_lossy(repository);
-        let name = name.trim_end_matches('/').to_owned();
-        return Err(LooseFilesError::HasRepositories(name));
+    if names.iter().any(|name| name.ends_with(b"/")) {
+        return FoundInFolder::HasRepositories;
     }
     if names.is_empty() {
-        return Ok(None);
+        return FoundInFolder::Empty;
     }
     if names.len() > MOST_FILES {
-        return Ok(Some(too_many(names.len(), 0)));
+        return FoundInFolder::Files(too_many(names.len(), 0));
     }
     let mut mark = Sha256::new();
     let mut all = LooseFiles {
@@ -147,7 +164,7 @@ fn count(folder: &Path, listed: &[u8]) -> std::result::Result<Option<LooseFiles>
     }
     all.worth_a_look.truncate(MOST_WORTH_A_LOOK);
     all.mark = Some(hex(mark));
-    Ok(Some(all))
+    FoundInFolder::Files(all)
 }
 
 fn may_be_secret(path: &str) -> bool {
@@ -261,7 +278,10 @@ mod tests {
     #[tokio::test]
     async fn what_a_commit_would_take_in_is_listed_without_touching_the_folder() {
         let folder = Folder::new();
-        assert_eq!(loose_files(&folder.0, false).await.unwrap(), None);
+        assert_eq!(
+            loose_files(&folder.0, false).await.unwrap(),
+            FoundInFolder::Empty
+        );
         folder.has(&[
             (".gitignore", "*.log\n"),
             (".env", "KEY=1"),
@@ -270,7 +290,10 @@ mod tests {
             ("deep/id_ed25519.pub", "key"),
             ("run.log", "x"),
         ]);
-        let look = async || loose_files(&folder.0, false).await.unwrap().unwrap();
+        let look = async || match loose_files(&folder.0, false).await.unwrap() {
+            FoundInFolder::Files(files) => files,
+            other => panic!("{other:?}"),
+        };
         let files = look().await;
         assert!(!folder.0.join(".git").exists());
         assert_eq!((files.count, files.bytes), (5, 6 + 5 + 4 + 3 + 3));
@@ -282,14 +305,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_folder_of_repositories_isnt_one_project() {
-        let folder = Folder::new();
-        folder.has(&[("readme", "x"), ("api/main.rs", "x")]);
-        git(&folder.0.join("api"), ["init", "--quiet"]).unwrap();
-        let refused = loose_files(&folder.0, false).await.unwrap_err();
-        assert_eq!(
-            refused.to_string(),
-            "it has repositories in it, such as api"
-        );
+    async fn a_folder_of_repositories_is_recognized_as_such() {
+        for nested in ["api", "org/api"] {
+            let folder = Folder::new();
+            folder.has(&[("readme", "x"), (&format!("{nested}/main.rs"), "x")]);
+            git(&folder.0.join(nested), ["init", "--quiet"]).unwrap();
+            assert_eq!(
+                loose_files(&folder.0, false).await.unwrap(),
+                FoundInFolder::HasRepositories,
+                "{nested}"
+            );
+            assert!(!folder.0.join(".git").exists());
+        }
     }
 }

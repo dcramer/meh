@@ -945,7 +945,7 @@ impl Actor {
             .extend(self.summary.as_stored().running.then(stopped));
         self.happened(ends);
         self.habitat().discard().await?;
-        if self.local.lives_in == LivesIn::Host
+        if matches!(self.local.lives_in, LivesIn::Host | LivesIn::Folder)
             && let Some(session) = self.local.session.clone()
         {
             let (catalog, profile) = (self.shared.catalog.clone(), self.summary.profile);
@@ -972,7 +972,8 @@ impl Actor {
             return Change::default();
         }
         let mut local = self.next_local();
-        (local.titled, local.names_its_branch) = (true, true);
+        local.titled = true;
+        local.names_its_branch = self.local.lives_in != LivesIn::Folder;
         let is_new = title != self.summary.title;
         let renamed = is_new.then_some(EventKind::Renamed { title });
         Change {

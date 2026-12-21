@@ -71,6 +71,7 @@ fn repository(name: &str, remote: Option<&str>) -> KnownProject {
         name: name.into(),
         remote: remote.map(str::to_owned),
         is_for_chats: false,
+        is_folder: false,
     }
 }
 

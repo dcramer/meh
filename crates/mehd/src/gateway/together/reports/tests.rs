@@ -181,6 +181,7 @@ fn what_a_device_brings_is_saved_with_the_device_or_not_at_all() {
         name: name.into(),
         remote: None,
         is_for_chats: false,
+        is_folder: false,
     };
     let (first, second) = (ProjectId::made_at(1), ProjectId::made_at(2));
     let report = Report::Hello {

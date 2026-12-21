@@ -3,7 +3,7 @@ use super::{
     Actor,
 };
 use crate::{
-    habitat::{Habitat, Leaving, OnUnsaved, PutAway, Restored},
+    habitat::{Habitat, Leaving, LivesIn, OnUnsaved, PutAway, Restored},
     now_ms,
     runner::{AttachedScript, ScriptId, ScriptKind, StartScript},
     search_path,
@@ -153,6 +153,9 @@ impl Actor {
     }
 
     async fn can_clean(&mut self, cleanup: Option<&str>, how: &Cleaned) -> Result<Option<Cleanup>> {
+        if self.local.lives_in == LivesIn::Folder {
+            return Ok(Some(Cleanup::Kept));
+        }
         let is_coming_back = self.unpacking.is_some();
         if self.local.removed && !is_coming_back {
             return Ok(Some(Cleanup::Removed));

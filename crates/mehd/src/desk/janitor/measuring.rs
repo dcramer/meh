@@ -1,6 +1,6 @@
 use crate::{
     desk::Desk,
-    habitat::{measured, sandbox::room::Room},
+    habitat::{LivesIn, measured, sandbox::room::Room},
     home::Home,
     worker::WorkerError,
 };
@@ -43,8 +43,10 @@ impl Desk {
     pub(super) async fn measure_folders(&self) -> Result<(), WorkerError> {
         let (files, rooms) = (self.home().files(), self.home().rooms());
         let mut owners = Owners::new();
-        for (thread, tree) in self.worker().look_up(|reads| reads.worktrees())? {
-            owners.insert(measured(&tree), (thread, Part::Worktree));
+        for (thread, tree, lives_in) in self.worker().look_up(|reads| reads.worktrees())? {
+            if lives_in != LivesIn::Folder {
+                owners.insert(measured(&tree), (thread, Part::Worktree));
+            }
             owners.insert(files.of(thread), (thread, Part::Files));
             owners.insert(Room::of(&rooms, thread).folder(), (thread, Part::Worktree));
         }

@@ -442,9 +442,10 @@ impl Desk {
         }
         let here = |id: &&ProjectId| held.checkouts.get(id).is_some_and(|path| path.is_dir());
         let mut projects: BTreeSet<_> = held.state.projects.keys().filter(here).copied().collect();
-        let unknown = projects
-            .iter()
-            .filter(|id| held.state.projects[id].remote.is_none());
+        let unknown = projects.iter().filter(|id| {
+            let project = &held.state.projects[id];
+            project.remote.is_none() && !project.is_folder
+        });
         let remotes = unknown
             .filter_map(|id| Some((*id, repository::remote(&held.checkouts[id])?)))
             .collect();

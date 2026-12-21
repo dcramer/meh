@@ -14,7 +14,8 @@ use crate::{
     files::Files,
     git::GitError,
     habitat::{
-        self, Habitat, Host, LivesIn, NewSandbox, NewTree, Repo, Repos, Worktree, sandbox::Sandbox,
+        self, Folder, Habitat, Host, LivesIn, NewSandbox, NewTree, Repo, Repos, Worktree,
+        sandbox::Sandbox,
     },
     log_error, now_ms, repository,
     runner::{Attached, RunId, Runtime, ScriptKind},
@@ -180,6 +181,7 @@ pub struct NewThread {
     pub choice: ModelChoice,
     pub repo: PathBuf,
     pub is_chat: bool,
+    pub is_folder: bool,
     pub root: PathBuf,
     pub from: String,
     pub sandbox: Option<NewSandbox>,
@@ -366,6 +368,7 @@ impl Shared {
     fn habitat(self: &Arc<Self>, thread: ThreadId, local: &Local) -> Arc<dyn Habitat> {
         match &local.lives_in {
             LivesIn::Host => Arc::new(Host::new(thread, self.clone(), local)),
+            LivesIn::Folder => Arc::new(Folder::new(local)),
             LivesIn::Sandbox(lodging) => Arc::new(Sandbox {
                 thread,
                 repos: self.clone(),
@@ -829,6 +832,11 @@ impl Worker {
         self.local(thread).is_ok_and(|local| local.is_chat)
     }
 
+    pub fn is_folder(&self, thread: ThreadId) -> bool {
+        self.local(thread)
+            .is_ok_and(|local| local.lives_in == LivesIn::Folder)
+    }
+
     pub async fn brings_commits(&self, of: ThreadId, to: ThreadId) -> Result<()> {
         self.shared.brings_commits(of, to).await
     }
@@ -984,15 +992,19 @@ impl Worker {
         }
         let titled = new.title.as_deref().and_then(gist::given).is_some();
         let title = gist::title(new.title.as_deref(), &new.content);
-        let its = NewTree {
-            repo: new.repo.clone(),
-            root: new.root,
-            title: title.clone(),
-            from: new.from,
+        let (tree, lives_in) = if new.is_folder {
+            let repo = new.repo.clone();
+            meh_telemetry::blocking(move || habitat::open_folder(&repo)).await??
+        } else {
+            let its = NewTree {
+                repo: new.repo.clone(),
+                root: new.root,
+                title: title.clone(),
+                from: new.from,
+            };
+            let sandbox = new.sandbox;
+            meh_telemetry::blocking(move || habitat::make(&its, sandbox)).await??
         };
-        let sandbox = new.sandbox;
-        let made = meh_telemetry::blocking(move || habitat::make(&its, sandbox)).await?;
-        let (tree, lives_in) = made?;
 
         let (profile, choice, parent) = (new.profile, new.choice, new.parent);
         let kind = EventKind::Created {
@@ -1000,7 +1012,7 @@ impl Worker {
             profile,
             choice,
             parent,
-            is_sandboxed: lives_in != LivesIn::Host,
+            is_sandboxed: matches!(lives_in, LivesIn::Sandbox(_)),
         };
         let setup = Some(new.setup).filter(|setup| *setup != Setup::default());
         let local = Local {
@@ -1457,7 +1469,7 @@ impl Worker {
 
     pub async fn unsaved_folder(&self, thread: ThreadId) -> Result<Option<UnsavedFolder>> {
         let (summary, local) = (self.summary(thread)?, self.local(thread)?);
-        if local.removed || local.is_dropped(&summary) {
+        if local.removed || local.lives_in == LivesIn::Folder || local.is_dropped(&summary) {
             return Ok(None);
         }
         let merged = summary.pr.is_some_and(|pr| pr.state == PrState::Merged);

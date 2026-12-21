@@ -1,7 +1,8 @@
 use super::Tried;
 use crate::{
     desk::{Desk, folders},
-    habitat, load, log_error, now_ms,
+    habitat::{self, LivesIn},
+    load, log_error, now_ms,
     worker::{Cleanup, OnUnsaved, WorkerError},
 };
 use meh_link::{
@@ -143,7 +144,12 @@ impl Desk {
         &self,
         size: impl Fn(ThreadId) -> u64,
     ) -> Result<Vec<Folder>, WorkerError> {
-        let there = self.worker().look_up(|reads| reads.with_a_folder())?;
+        let there: Vec<_> = self
+            .worker()
+            .look_up(|reads| reads.with_a_folder())?
+            .into_iter()
+            .filter(|(_, _, _, local)| local.lives_in != LivesIn::Folder)
+            .collect();
         let archived = there.iter().filter(|(_, _, its, _)| its.archived.is_some());
         let archived = archived.map(|(thread, ..)| *thread);
         let unsaved = self.unsaved_among(archived).await;

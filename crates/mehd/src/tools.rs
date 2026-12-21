@@ -470,6 +470,9 @@ impl Tools {
             "pr_open" if worker.is_chat(thread) => Err(Problem::refused(
                 "a chat has no repository to open a pull request in",
             )),
+            "pr_open" if worker.is_folder(thread) => Err(Problem::refused(
+                "this project is a folder, not a repository, so it has no pull request of its own",
+            )),
             "pr_open" => {
                 let Open { title, body, ready } = read(arguments)?;
                 let pr = desk.open_pr(thread, &title, &body, !ready).await?;
@@ -1081,6 +1084,10 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
         let why = "a thread in a sandbox only starts others on its own device";
         return Err(Problem::refused(why).hint("the same without on"));
     }
+    if on != here && worker.is_folder(parent) {
+        let why = "a thread in a folder project only starts others on its own device";
+        return Err(Problem::refused(why).hint("the same without on"));
+    }
     let mut new = StartThread {
         id: new_id,
         on: on.clone(),
@@ -1226,9 +1233,11 @@ fn described(
         state(&listed.status),
         &local.worktree.branch,
     );
-    Ok(format!(
-        "\"{title}\", {state}, on branch {branch}\n\nChanged files:\n{changes}\n\n{wanted}"
-    ))
+    let head = match branch.is_empty() {
+        true => format!("\"{title}\", {state}"),
+        false => format!("\"{title}\", {state}, on branch {branch}"),
+    };
+    Ok(format!("{head}\n\nChanged files:\n{changes}\n\n{wanted}"))
 }
 
 fn around<T>(messages: &[(u64, T)], at: Option<u64>, limit: usize) -> &[(u64, T)] {

@@ -1,5 +1,5 @@
 use super::Desk;
-use crate::{log_error, worker::Update};
+use crate::{habitat::LivesIn, log_error, worker::Update};
 use meh_proto::{
     event::{CheckedOut, Event, EventKind},
     id::{ProjectId, ThreadId},
@@ -101,7 +101,11 @@ impl Desk {
         let Ok(local) = self.worker().local(thread) else {
             return;
         };
-        if local.is_chat || local.removed || asked.is_too_late() {
+        if local.is_chat
+            || local.lives_in == LivesIn::Folder
+            || local.removed
+            || asked.is_too_late()
+        {
             return;
         }
         let state = self.state();

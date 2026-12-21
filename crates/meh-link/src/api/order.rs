@@ -67,7 +67,7 @@ requests! {
             path: Option<String>,
             #[serde(default, skip_serializing_if = "Option::is_none")]
             commit: Option<String>,
-        } => String;
+        } => super::MadeProject;
         SecretsOfFound { found: String } => BTreeMap<String, String>;
         TakeOver { to: Box<super::Moved>, size: u64 } => ();
         Moved { to: Box<super::Moved> } => ();

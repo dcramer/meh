@@ -30,6 +30,16 @@ impl Question {
             Self::CommitAll { why } => json!(worktree::commit_all(tree, why)?),
         })
     }
+
+    pub(super) fn answer_in_folder(&self, root: &Path) -> Result<Value, WorkerError> {
+        Ok(match self {
+            Self::Folder(look) => look_in_folder(root, look).map_err(WorkerError::Agent)?,
+            Self::LastWorkedIn => json!(0_u64),
+            Self::IsUntouched => json!(false),
+            Self::CheckedOut => json!(Option::<(String, Option<String>)>::None),
+            Self::CommitAll { .. } => json!(()),
+        })
+    }
 }
 
 fn is_untouched(tree: &Worktree) -> Result<bool, GitError> {
@@ -43,10 +53,24 @@ fn look_in(tree: &Worktree, look: &Look) -> Result<Value, String> {
             within(&tree.path, path)?;
             json!(worktree::diff(tree, path).map_err(say)?)
         }
-        Look::List { path } => json!(entries(&there(tree, path)?)?),
-        Look::Read { path } => json!(read_file(&there(tree, path)?)?),
-        Look::Find { link } => json!(find(tree, link)?),
+        Look::List { path } => json!(entries(&there(&tree.path, path)?)?),
+        Look::Read { path } => json!(read_file(&there(&tree.path, path)?)?),
+        Look::Find { link } => json!(find(&tree.path, link)?),
         Look::Branch => json!(worktree::checked_out(tree).map_err(say)?),
+    })
+}
+
+fn look_in_folder(root: &Path, look: &Look) -> Result<Value, String> {
+    Ok(match look {
+        Look::Changes => json!(Vec::<meh_proto::event::FileChange>::new()),
+        Look::Diff { path } => {
+            within(root, path)?;
+            json!("")
+        }
+        Look::List { path } => json!(entries(&there(root, path)?)?),
+        Look::Read { path } => json!(read_file(&there(root, path)?)?),
+        Look::Find { link } => json!(find(root, link)?),
+        Look::Branch => json!(Option::<String>::None),
     })
 }
 
@@ -67,16 +91,16 @@ pub fn within(root: &Path, path: &str) -> Result<PathBuf, String> {
     }
 }
 
-fn find(tree: &Worktree, link: &str) -> Result<Place, String> {
-    let written = inside(tree, link);
+fn find(root: &Path, link: &str) -> Result<Place, String> {
+    let written = inside(root, link);
     if let Ok(path) = &written
-        && tree.path.join(path).exists()
+        && root.join(path).exists()
     {
         let path = path.clone();
         return Ok(Place { path, line: None });
     }
     let (path, line) = match without_line(link) {
-        Some((path, line)) => (inside(tree, path)?, Some(line)),
+        Some((path, line)) => (inside(root, path)?, Some(line)),
         None => (written?, None),
     };
     Ok(Place { path, line })
@@ -97,18 +121,18 @@ fn without_line(link: &str) -> Option<(&str, u32)> {
     })
 }
 
-fn inside(tree: &Worktree, path: &str) -> Result<String, String> {
+fn inside(folder: &Path, path: &str) -> Result<String, String> {
     let path = in_wsl(path).unwrap_or_else(|| path.to_owned());
     let path = Path::new(&path);
-    let root = tree.path.canonicalize().map_err(say)?;
-    let relative = [&tree.path, &root]
+    let root = folder.canonicalize().map_err(say)?;
+    let relative = [folder, root.as_path()]
         .iter()
         .find_map(|root| path.strip_prefix(root).ok())
         .unwrap_or(path);
     let parts = relative.components().filter(|it| *it != Component::CurDir);
     let parts = parts.map(|it| it.as_os_str().to_string_lossy());
     let relative = parts.collect::<Vec<_>>().join("/");
-    within(&tree.path, &relative)?;
+    within(folder, &relative)?;
     Ok(relative)
 }
 
@@ -132,8 +156,8 @@ fn in_wsl(path: &str) -> Option<String> {
     Some(path.replace('\\', "/"))
 }
 
-fn there(tree: &Worktree, path: &str) -> Result<PathBuf, String> {
-    let full = within(&tree.path, path)?;
+fn there(root: &Path, path: &str) -> Result<PathBuf, String> {
+    let full = within(root, path)?;
     if full.exists() {
         Ok(full)
     } else {
@@ -235,7 +259,7 @@ mod tests {
             ..Worktree::default()
         };
         let found = |link: &str| {
-            let place = find(&tree, link).unwrap();
+            let place = find(&tree.path, link).unwrap();
             (place.path, place.line)
         };
         let a = |line| ("src/a.rs".to_owned(), line);
@@ -286,7 +310,7 @@ mod tests {
             path: std::env::temp_dir(),
             ..Worktree::default()
         };
-        assert!(find(&tree, r"C:\work\a.rs:4").is_err());
+        assert!(find(&tree.path, r"C:\work\a.rs:4").is_err());
     }
 
     #[test]

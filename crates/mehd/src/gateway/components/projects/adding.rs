@@ -67,6 +67,7 @@ fn at_an_address(typed: &str) -> Result<KnownProject> {
         name,
         remote: Some(remote),
         is_for_chats: false,
+        is_folder: false,
     })
 }
 

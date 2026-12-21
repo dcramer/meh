@@ -53,7 +53,8 @@ fn may_say_the_remote_of(step: &Step, device: DeviceId, project: ProjectId) -> b
     } = step.mine();
     let settings = step.settings();
     let its = settings.projects.get(&project);
-    let has_none = its.is_some_and(|its| its.remote.is_none() && !its.is_for_chats);
+    let has_none =
+        its.is_some_and(|its| its.remote.is_none() && !its.is_for_chats && !its.is_folder);
     let made_on = made_on.get(&project);
     has_none
         && is_for(settings, device, project)
@@ -79,7 +80,7 @@ fn take_in(
             continue;
         }
         room -= 1;
-        if !brings_its_history || repository.is_for_chats {
+        if !brings_its_history || repository.is_for_chats || repository.is_folder {
             repository.remote = None;
         }
         if !brings_its_history {

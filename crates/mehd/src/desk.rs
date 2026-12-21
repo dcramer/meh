@@ -221,10 +221,12 @@ impl Held {
     fn knows(&self, project: ProjectId) -> Option<KnownProject> {
         self.known.get(&project).cloned().or_else(|| {
             let path = self.checkouts.get(&project)?;
+            let is_folder = self.state.is_folder(project) || !path.join(".git").exists();
             Some(KnownProject {
                 name: path.file_name()?.to_string_lossy().into_owned(),
-                remote: repository::remote(path),
+                remote: (!is_folder).then(|| repository::remote(path)).flatten(),
                 is_for_chats: false,
+                is_folder,
             })
         })
     }
@@ -542,6 +544,7 @@ impl Desk {
                 name: project.name.clone(),
                 remote: project.remote.clone(),
                 is_for_chats: project.is_for_chats,
+                is_folder: project.is_folder,
             };
             known.insert(*id, its);
         }
@@ -864,6 +867,7 @@ impl Desk {
         }
         search_path::to_start(start.id).await;
         let is_chat = project.is_for_chats;
+        let is_folder = project.is_folder;
         let _its_repo_stays = self.0.repos_stay.read().await;
         let worker = &self.0.worker;
         let parent = start.parent.map(|parent| {
@@ -879,8 +883,16 @@ impl Desk {
         let habitat = start
             .habitat
             .unwrap_or_else(|| state.habitat_of(start.project));
+        if is_folder && habitat == HabitatKind::Sandbox {
+            return Err(format!(
+                "{} is a folder, not a repository, so it can't run in a sandbox",
+                project.name
+            )
+            .into());
+        }
         let is_sandboxed = match (&parent, habitat) {
-            (Some(Ok((parent, _))), _) => parent.lives_in != LivesIn::Host,
+            _ if is_folder => false,
+            (Some(Ok((parent, _))), _) => matches!(parent.lives_in, LivesIn::Sandbox(_)),
             (_, HabitatKind::Worktree) => false,
             (_, HabitatKind::Sandbox) => true,
             (_, HabitatKind::Unknown) => {
@@ -888,32 +900,40 @@ impl Desk {
             }
         };
         let at = repo.clone();
-        let from = match (parent, from) {
-            (Some(Ok((_, habitat))), _) => habitat.comes_back_at().await.map_err(say)?,
-            (Some(Err(_)), Some(commits)) => {
-                let commit = commits.commit.clone();
-                let passage = self.passage(&at, Toward::Fetching).await;
-                let receive = move || repository::receive(&at, &commits, None, passage.as_ref());
-                meh_telemetry::blocking(receive)
-                    .await
-                    .map_err(say)?
-                    .map_err(say)?;
-                commit
-            }
-            (Some(Err(error)), None) => return Err(say(error).into()),
-            (None, _) => {
-                let passage = self.passage(&at, Toward::Fetching).await;
-                meh_telemetry::blocking(move || repository::start_point(&at, passage.as_ref()))
-                    .await
-                    .map_err(say)?
-                    .map_err(say)?
+        let from = if is_folder {
+            String::new()
+        } else {
+            match (parent, from) {
+                (Some(Ok((_, habitat))), _) => habitat.comes_back_at().await.map_err(say)?,
+                (Some(Err(_)), Some(commits)) => {
+                    let commit = commits.commit.clone();
+                    let passage = self.passage(&at, Toward::Fetching).await;
+                    let receive =
+                        move || repository::receive(&at, &commits, None, passage.as_ref());
+                    meh_telemetry::blocking(receive)
+                        .await
+                        .map_err(say)?
+                        .map_err(say)?;
+                    commit
+                }
+                (Some(Err(error)), None) => return Err(say(error).into()),
+                (None, _) => {
+                    let passage = self.passage(&at, Toward::Fetching).await;
+                    meh_telemetry::blocking(move || repository::start_point(&at, passage.as_ref()))
+                        .await
+                        .map_err(say)?
+                        .map_err(say)?
+                }
             }
         };
-        let root = match is_chat {
-            true => self.0.home.chats(),
-            false => self.0.home.worktrees().join(habitat::slug(&project.name)),
+        let root = match (is_folder, is_chat) {
+            (true, _) => PathBuf::new(),
+            (false, true) => self.0.home.chats(),
+            (false, false) => self.0.home.worktrees().join(habitat::slug(&project.name)),
         };
-        std::fs::create_dir_all(&root).map_err(say)?;
+        if !is_folder {
+            std::fs::create_dir_all(&root).map_err(say)?;
+        }
         let sandbox = match is_sandboxed {
             false => None,
             true => Some(self.new_sandbox(start.id, start.profile, &repo).await?),
@@ -923,6 +943,10 @@ impl Desk {
             let links = self.receive((start.id, can_see), parcel).await?;
             start.content.splice(0..0, links);
         }
+        let setup = match is_folder {
+            true => meh_link::shared::Setup::default(),
+            false => project.setup.clone(),
+        };
         let new = NewThread {
             sandbox,
             id: start.id,
@@ -932,6 +956,7 @@ impl Desk {
             choice: start.choice,
             repo,
             is_chat,
+            is_folder,
             root,
             from,
             parent: start.parent,
@@ -939,7 +964,7 @@ impl Desk {
             message: start.message,
             content: start.content,
             device,
-            setup: project.setup.clone(),
+            setup,
             notes: start.notes,
         };
         let thread = self.0.worker.create_alone(new, &only).await?;
@@ -1512,6 +1537,13 @@ impl Desk {
 
     async fn use_checkout(&self, project: ProjectId, path: String) -> Result<(), String> {
         let user = self.0.user.clone();
+        if self.is_folder(project) {
+            let folder = clones::read(&path, &user)?;
+            if !folder.is_dir() {
+                return Err(format!("{} isn't a folder", clones::shown(&folder, &user)));
+            }
+            return self.set_checkout(project, folder);
+        }
         let top = meh_telemetry::blocking(move || repository_at(&path, &user));
         let top = top.await.map_err(say)?.map_err(say)?;
         self.set_checkout(project, top)
@@ -1519,6 +1551,20 @@ impl Desk {
 
     async fn look_at_folder(&self, path: String) -> Result<SeenFolder, Failure> {
         let user = self.0.user.clone();
+        if let Ok(read) = clones::read(&path, &user)
+            && let Some((id, name)) = self.uses_folder(&read)
+        {
+            return Ok(SeenFolder {
+                path: read.display().to_string(),
+                repository: KnownProject {
+                    name,
+                    remote: None,
+                    is_for_chats: false,
+                    is_folder: true,
+                },
+                used_for: Some(id),
+            });
+        }
         let looking = meh_telemetry::blocking(move || {
             let top = repository_at(&path, &user)?;
             let remote = repository::remote(&top);
@@ -1538,6 +1584,7 @@ impl Desk {
                 name,
                 remote,
                 is_for_chats: false,
+                is_folder: false,
             },
             used_for: used_for.map(|(id, _)| *id),
         })
@@ -2104,6 +2151,7 @@ mod tests {
             },
             repo: folder.repository("repo"),
             is_chat: false,
+            is_folder: false,
             root: desk.0.home.0.clone(),
             from: "HEAD".into(),
             parent: None,

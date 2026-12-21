@@ -49,7 +49,7 @@ impl OnDevice {
             };
         };
         let place = match lives_in {
-            LivesIn::Host => None,
+            LivesIn::Host | LivesIn::Folder => None,
             LivesIn::Sandbox(lodging) => {
                 let (grounds, work) = (self.grounds.clone(), measured(&tree));
                 Some(Arc::new(InRoom::new(grounds, thread, lodging, work)))

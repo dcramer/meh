@@ -159,6 +159,15 @@ fn not_for_chats(state: &State, project: ProjectId) -> Result<(), CantSet> {
     }
 }
 
+fn not_a_folder(state: &State, project: ProjectId) -> Result<(), CantSet> {
+    match state.is_folder(project) {
+        true => Err(CantSet::because(
+            "that project is a folder without worktrees",
+        )),
+        false => Ok(()),
+    }
+}
+
 fn group_in(state: &State, typed: Option<&String>) -> Result<Option<String>, CantSet> {
     let Some(typed) = typed else {
         return Ok(None);
@@ -224,6 +233,7 @@ impl Setting for Change {
             }
             Self::ProjectSetup { project, setup } => {
                 not_for_chats(state, *project)?;
+                not_a_folder(state, *project)?;
                 there(&mut state.projects, project, "project")?.setup = setup.clone();
             }
             Self::ProjectChoice {
@@ -308,6 +318,7 @@ impl Setting for Change {
             Self::Habitat { habitat } => state.habitat = known_one(*habitat)?,
             Self::ProjectHabitat { project, habitat } => {
                 not_for_chats(state, *project)?;
+                not_a_folder(state, *project)?;
                 let habitat = habitat.map(known_one).transpose()?;
                 there(&mut state.projects, project, "project")?.habitat = habitat;
             }

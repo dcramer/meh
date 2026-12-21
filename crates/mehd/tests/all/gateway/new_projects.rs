@@ -2,10 +2,20 @@ use super::{
     adding::{ByHand, uses},
     *,
 };
-use meh_link::api::{
-    ProjectsThere, Report, Unstarted, What, WorkerInfo,
-    projects::{AddProject, AddProjectFrom, GetProjectOffers, GetUnstarted, LookIn, StartProject},
+use meh_link::{
+    api::{
+        ProjectsThere, Report, Unstarted, What, WorkerInfo,
+        projects::{
+            AddProject, AddProjectFrom, GetProjectOffers, GetUnstarted, LookIn, StartProject,
+            UseProjectFolder,
+        },
+        settings::Change,
+    },
+    habitat::HabitatKind,
+    shared::Setup,
 };
+use meh_proto::folder::{Found, Look};
+use mehd::habitat::LivesIn;
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
 fn new(device: DeviceId, name: &str) -> StartProject {
@@ -203,7 +213,6 @@ async fn some_places_cant_be_a_project() {
     for (path, why) in [
         ("~", "too much for one project"),
         ("/", "too much for one project"),
-        ("~/src", "it has repositories in it"),
         ("~/src/api", "is a repository already"),
         ("~/src/api/new", "is inside another repository, ~/src/api"),
         ("~/file", "isn't a folder"),
@@ -325,4 +334,137 @@ async fn a_phone_starts_one_as_the_desktop_app_does() {
     r.project = named;
     let thread = r.start("one").await;
     assert!(r.desk.worker().local(thread).is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_of_repositories_becomes_a_plain_folder_project() {
+    let mut r = remote().await;
+    drop(r.ready().await);
+    let user = r.user();
+    let code = user.join("code");
+    for repository in [".github", "api", "web"] {
+        let dir = code.join(repository);
+        fs::create_dir_all(&dir).unwrap();
+        git(&dir, "init -q");
+        fs::write(dir.join("file.txt"), repository).unwrap();
+    }
+    fs::write(code.join("README.md"), "workspace").unwrap();
+
+    is_no_repository(r.add_folder("~/code").await);
+    let seen = r.look("~/code").await;
+    assert!(seen.is_there);
+    assert!(seen.has_repositories);
+    assert_eq!(seen.files, None);
+    assert_eq!((&*seen.name, &*seen.shown), ("code", "~/code"));
+    assert!(!code.join(".git").exists());
+
+    let stale = StartProject {
+        path: Some("~/code".into()),
+        commit: Some("stale".into()),
+        ..new(r.worker, "code")
+    };
+    assert_eq!(r.why_not(&stale).await, "the files in ~/code just changed");
+    assert!(!code.join(".git").exists());
+
+    let made = StartProject {
+        path: Some("~/code".into()),
+        commit: None,
+        ..new(r.worker, "code")
+    };
+    let id = r.make(&made).await;
+    assert_eq!(r.make(&made).await, id, "retried start stays idempotent");
+    let project = &r.net.gateway.index().state.projects[&id];
+    assert!(project.is_folder);
+    assert_eq!(project.remote, None);
+    assert_eq!(r.checkout(id), code);
+    assert!(!code.join(".git").exists());
+    assert_eq!(r.add_folder("~/code").await.unwrap(), id);
+    uses(&r, id).await;
+
+    let changes = [
+        Change::ProjectSetup {
+            project: id,
+            setup: Setup {
+                script: Some("true".into()),
+                ..Setup::default()
+            },
+        },
+        Change::ProjectHabitat {
+            project: id,
+            habitat: Some(HabitatKind::Sandbox),
+        },
+    ];
+    for change in changes {
+        let refused = r
+            .app
+            .ask(meh_link::api::settings::ChangeSettings {
+                changes: vec![change],
+            })
+            .await;
+        assert!(refused.is_err());
+    }
+    let moved = r
+        .app
+        .ask(UseProjectFolder {
+            project: id,
+            device: r.worker,
+            path: Some("~/elsewhere".into()),
+            move_repo: true,
+        })
+        .await;
+    assert!(moved.is_err());
+
+    r.project = id;
+    let thread = r.start("work across repos").await;
+    let local = r.desk.worker().local(thread).unwrap();
+    assert_eq!(local.lives_in, LivesIn::Folder);
+    assert!(local.worktree.branch.is_empty());
+    let habitat = r.desk.worker().habitat(thread).unwrap();
+    assert_eq!(habitat.runs_in(), code);
+    assert!(!code.join(".git").exists());
+
+    let read = r
+        .desk
+        .look_in_folder(
+            thread,
+            Look::Read {
+                path: "api/file.txt".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(read.found, Found::Answer(json!({"text": "api"})));
+    let changes = r.desk.look_in_folder(thread, Look::Changes).await.unwrap();
+    assert_eq!(changes.found, Found::Answer(json!([])));
+    assert_eq!(r.desk.worker().unsaved_folder(thread).await.unwrap(), None);
+
+    r.desk
+        .worker()
+        .archive(thread, meh_proto::event::Archived::ByHand)
+        .await
+        .unwrap();
+    let cleaned = r
+        .desk
+        .worker()
+        .clean(
+            thread,
+            Some("false".into()),
+            None,
+            mehd::worker::OnUnsaved::Lose,
+        )
+        .await
+        .unwrap();
+    assert_eq!(cleaned, mehd::worker::Cleanup::Kept);
+    assert!(!r.desk.worker().local(thread).unwrap().removed);
+    assert!(code.join("api/file.txt").exists());
+
+    let mut tried = mehd::desk::Tried::default();
+    r.desk.clean_worktrees(&mut tried, u64::MAX).await.unwrap();
+    assert!(!r.desk.worker().local(thread).unwrap().removed);
+    assert!(code.join("api/file.txt").exists());
+
+    r.desk.worker().delete(thread).await.unwrap();
+    assert!(code.join("api/file.txt").exists());
+    assert!(code.join(".github/file.txt").exists());
+    assert!(code.join("README.md").exists());
 }

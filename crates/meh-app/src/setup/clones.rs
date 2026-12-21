@@ -242,9 +242,10 @@ impl Shell {
         let mut its: Vec<_> = its.collect();
         its.sort_by_key(|(name, ..)| name.to_lowercase());
         let rows = its.into_iter().enumerate();
+        let is_folder = hub.index.state.is_folder(project);
         let rows = rows.map(|(at, (name, worker, is_on, folder))| {
             let row = Row::new(name.clone()).code(folder.shown.clone());
-            if !is_on {
+            if !is_on || is_folder {
                 return row.render(cx);
             }
             let moves = folder.moves_to.map(|to| {

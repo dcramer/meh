@@ -1,3 +1,4 @@
+mod folder;
 mod host;
 mod question;
 pub mod sandbox;
@@ -7,6 +8,7 @@ mod tests;
 mod worktree;
 
 use crate::{adapter, repository::ForAgents, way::Way, worker::WorkerError};
+pub use folder::Folder;
 pub use host::Host;
 use meh_link::api::Commits;
 use meh_proto::{event::FileChange, folder::Look as InFolder, id::ThreadId};
@@ -108,6 +110,7 @@ pub enum Restored {
 pub enum LivesIn {
     #[default]
     Host,
+    Folder,
     Sandbox(Lodging),
 }
 
@@ -128,6 +131,21 @@ pub fn make(
     }
     let tree = worktree::create(&new.repo, &new.root, &new.title, &new.from)?;
     Ok((tree, LivesIn::Host))
+}
+
+pub fn open_folder(folder: &Path) -> Result<(Worktree, LivesIn), WorkerError> {
+    if !folder.is_dir() {
+        return Err(WorkerError::Agent(format!(
+            "{} isn't there anymore",
+            folder.display()
+        )));
+    }
+    let tree = Worktree {
+        path: folder.to_owned(),
+        branch: String::new(),
+        base: String::new(),
+    };
+    Ok((tree, LivesIn::Folder))
 }
 
 pub fn measured(tree: &Worktree) -> PathBuf {

@@ -559,6 +559,7 @@ fn brings(projects: &[(ProjectId, Option<&str>)]) -> Report {
             name,
             remote,
             is_for_chats,
+            is_folder: false,
         };
         (*id, project)
     };
