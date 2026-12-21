@@ -3,7 +3,6 @@ use rustix::process::{Pid as Id, getpgid, getpgrp, getuid};
 use std::{
     collections::BTreeMap,
     fmt,
-    process::Command,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -94,28 +93,16 @@ pub fn all<T>(read: impl Fn(&str) -> Option<T>) -> Vec<(Pid, T)> {
         .collect()
 }
 
-pub fn under(tops: &[u32]) -> Vec<String> {
-    let everything = everything();
-    let is_under = |id: &&u32| ancestors(&everything, **id).any(|its| tops.contains(&its.parent));
-    let found = everything.keys().filter(is_under);
-    found.map(u32::to_string).collect()
-}
-
 pub fn parents() -> BTreeMap<u32, u32> {
     let everything = everything().into_iter();
     everything.map(|(id, its)| (id, its.parent)).collect()
 }
 
-pub fn listening_on(port: u16, pids: &[String]) -> Vec<String> {
-    if pids.is_empty() {
-        return vec![];
-    }
-    let mut lsof = Command::new("/usr/sbin/lsof");
-    lsof.args(["-nP", "-t", "-a", "-sTCP:LISTEN", "-p", &pids.join(",")]);
-    let said = lsof.arg(format!("-iTCP:{port}")).output();
-    let said = said.map(|said| said.stdout).unwrap_or_default();
-    let said = String::from_utf8_lossy(&said);
-    said.lines().map(str::to_owned).collect()
+pub fn under(tops: &[u32]) -> Vec<String> {
+    let everything = everything();
+    let is_under = |id: &&u32| ancestors(&everything, **id).any(|its| tops.contains(&its.parent));
+    let found = everything.keys().filter(is_under);
+    found.map(u32::to_string).collect()
 }
 
 pub fn only_this_one_knows_whose_something_is() -> bool {

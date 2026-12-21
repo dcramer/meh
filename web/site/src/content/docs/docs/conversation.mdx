@@ -28,9 +28,9 @@ they're facts: what changed, and the pull request.
 You see the latest the agent said and what it's doing now. The rest folds into the line above, which opens everything so far.
 
 You can keep writing. A message waits above the composer until the agent's next step, and until then you can change it, take it
-back or reorder it. **Stop and send** doesn't wait. Type `$` or `/` to [pick a skill](/docs/skills/#asking-for-one-by-name).
+back or reorder it. **Stop and send** doesn't wait, and only ends the turn. Type `$` or `/` to [pick a skill](/docs/skills/#asking-for-one-by-name).
 
-**Stop**, or **Esc** twice, ends the turn. **Resume** has the agent carry on where it left off.
+**Stop**, or **Esc** twice, ends the turn and everything the agent left running. **Resume** has the agent carry on where it left off.
 
 If the gateway or the thread's device can't be reached, your message isn't lost:
 
@@ -43,8 +43,8 @@ If the gateway or the thread's device can't be reached, your message isn't lost:
   turns={[{ from: 1, is: "you", name: "The thread moved on", text: "It asked you something, or was archived. So you decide" }]}
 />
 
-An agent can leave something running, such as tests or a dev server. It's under the conversation, with its latest output and a
-button to stop it.
+An agent can leave something running, such as tests or a dev server. The panel lists it under **Running**, where you can
+stop only that. What the agent keeps track of is also under the conversation, with its latest output.
 
 ## When it starts subthreads
 

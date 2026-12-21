@@ -353,6 +353,7 @@ pub mod tests {
                     id: "b1".into(),
                     subject: "Run the tests".into(),
                     since_ms: None,
+                    is_left: false,
                 }];
             },
             |s| s.question = Some(meh_proto::id::QuestionId::made_at(1)),

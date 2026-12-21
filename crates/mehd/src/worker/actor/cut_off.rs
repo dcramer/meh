@@ -232,10 +232,11 @@ impl Actor {
             let texts = wake_ups.iter().map(|wake_up| wake_up.text.clone());
             texts.filter(|text| !text.is_empty()).collect::<Vec<_>>()
         });
+        let has_plans = plans.is_some();
         if !ran.is_empty() {
             change.events.push(EventKind::Background { tasks: vec![] });
         }
-        if plans.is_some() {
+        if has_plans {
             change.events.push(EventKind::WakeUps { wake_ups: vec![] });
         }
         if let Some(says) = says.filter(|_| !ran.is_empty()) {
@@ -243,13 +244,15 @@ impl Actor {
             change.events.push(EventKind::note(text));
         }
         let background = if tells_what_ran { ran } else { vec![] };
-        if !background.is_empty() || plans.is_some() {
+        if !background.is_empty() || has_plans {
             let body = Body::Lost {
                 by,
                 background,
                 plans,
             };
             let id = Id::OfItsLine("lost");
+            let goes_on = has_plans || self.summary.waits_for_its_background();
+            let starts = starts && goes_on;
             change.items.push(ItemChange::Put {
                 item: NewItem { id, body, starts },
                 shown_by: Some(0),

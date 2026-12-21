@@ -1063,6 +1063,7 @@ mod tests {
                     id: (*subject).into(),
                     subject: (*subject).into(),
                     since_ms: None,
+                    is_left: false,
                 })
                 .collect(),
         };
@@ -1088,6 +1089,7 @@ mod tests {
                     id: (*id).into(),
                     subject: (*id).into(),
                     since_ms: None,
+                    is_left: false,
                 })
                 .collect(),
         };
@@ -1155,6 +1157,7 @@ mod tests {
                     id: (*subject).into(),
                     subject: (*subject).into(),
                     since_ms: None,
+                    is_left: false,
                 })
                 .collect(),
         };

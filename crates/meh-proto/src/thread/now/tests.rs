@@ -43,6 +43,7 @@ fn a_task() -> Vec<BackgroundTask> {
         id: "b".into(),
         subject: "Run the tests".into(),
         since_ms: None,
+        is_left: false,
     }]
 }
 
@@ -66,6 +67,10 @@ const BLOCKED: Change = ("held up", |it| {
     it.question = Some(QuestionId::made_at(1));
 });
 const TASK: Change = ("task", |it| it.background = a_task());
+const LEFT: Change = ("left", |it| {
+    it.background = a_task();
+    it.background[0].is_left = true;
+});
 const ASKS: Change = ("asks", |it| it.question = Some(QuestionId::made_at(1)));
 const SIGNED_OUT: Change = ("signed out", |it| it.sign_in = Some("Sign in".into()));
 const LIMIT: Change = ("limit", |it| {
@@ -121,6 +126,17 @@ fn every_state_and_what_comes_before_what() {
             &[BLOCKED, TASK],
             Some(Answer),
             Working(Turn),
+            false,
+            NeedsYou,
+        ),
+        (&[LEFT], None, Over, false, Idle),
+        (&[LEFT, FAILED], None, Over, false, Failed),
+        (&[LEFT, WAITS], None, waiting, true, Mark::Waiting),
+        (&[LEFT, RUNS], None, Working(Turn), true, Running),
+        (
+            &[BLOCKED, LEFT],
+            Some(Answer),
+            Working(HeldUp),
             false,
             NeedsYou,
         ),

@@ -1,5 +1,10 @@
+mod left;
 #[cfg(not(target_os = "linux"))]
 mod mac;
+mod ports;
+
+pub use left::{left_running, stop_left};
+use ports::listening_on;
 
 use meh_proto::id::ThreadId;
 use serde::{Deserialize, Serialize};
@@ -13,7 +18,7 @@ use std::{
 };
 
 #[cfg(not(target_os = "linux"))]
-use mac::{all, first_words, listening_on, memory_of, parents, spent_by, under};
+use mac::{all, first_words, memory_of, parents, spent_by, under};
 
 const MARK: &str = "MEH_THREAD";
 const GRACE: Duration = Duration::from_secs(5);
@@ -164,7 +169,6 @@ fn parents() -> BTreeMap<u32, u32> {
     stats.filter_map(|stat| with_its_parent(&stat)).collect()
 }
 
-#[cfg(target_os = "linux")]
 fn ancestors(parents: &BTreeMap<u32, u32>, id: u32) -> impl Iterator<Item = u32> {
     let and_up = std::iter::successors(parents.get(&id).copied(), |id| parents.get(id).copied());
     and_up.take(parents.len())
@@ -337,33 +341,6 @@ fn first_words(pid: &Pid) -> Vec<String> {
     words
         .map(|word| String::from_utf8_lossy(word).into_owned())
         .collect()
-}
-
-#[cfg(target_os = "linux")]
-fn listening_on(port: u16, pids: &[Pid]) -> Vec<Pid> {
-    let tables = ["/proc/net/tcp", "/proc/net/tcp6"].map(std::fs::read_to_string);
-    let tables = tables.iter().flatten();
-    let sockets: BTreeSet<_> = tables.flat_map(|it| listeners_in(it, port)).collect();
-    let listens = |pid: &&Pid| {
-        let open = std::fs::read_dir(format!("/proc/{pid}/fd"));
-        let mut open = open.into_iter().flatten().flatten();
-        open.any(|it| {
-            let what = std::fs::read_link(it.path()).unwrap_or_default();
-            what.to_str().is_some_and(|what| sockets.contains(what))
-        })
-    };
-    pids.iter().filter(listens).cloned().collect()
-}
-
-#[cfg(target_os = "linux")]
-fn listeners_in(table: &str, port: u16) -> impl Iterator<Item = String> {
-    const LISTENS: &str = "0A";
-    table.lines().skip(1).filter_map(move |line| {
-        let fields: Vec<_> = line.split_whitespace().collect();
-        let (_, at) = fields.get(1)?.rsplit_once(':')?;
-        let is_it = u16::from_str_radix(at, 16) == Ok(port) && *fields.get(3)? == LISTENS;
-        is_it.then(|| Some(format!("socket:[{}]", fields.get(9)?)))?
-    })
 }
 
 #[cfg(target_os = "linux")]

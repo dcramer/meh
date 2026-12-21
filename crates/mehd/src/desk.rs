@@ -10,6 +10,7 @@ mod guarded;
 mod janitor;
 mod known_folders;
 mod last_used;
+mod left;
 mod limits;
 mod load;
 pub mod models;
@@ -1675,7 +1676,9 @@ fn alert(kind: &EventKind, summary: &Summary) -> Option<(Why, String)> {
             nothing_for_you: false,
             ..
         } if summary.now().needs.is_none() => {
-            let text = match (summary.now().doing, summary.background.first()) {
+            let mut background = summary.background.iter();
+            let runs = background.find(|task| !task.is_left);
+            let text = match (summary.now().doing, runs) {
                 (Doing::Starting, _) => return None,
                 (_, Some(task)) => format!("{title} still has something running: {}", task.subject),
                 (Doing::Later(_), _) => format!("{title} carries on later by itself"),

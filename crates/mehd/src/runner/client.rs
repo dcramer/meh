@@ -1495,6 +1495,11 @@ impl Runtime for Arc<Runners> {
         })
     }
 
+    fn runners(&self) -> Vec<u32> {
+        let state = self.state.lock().unwrap();
+        state.runners.values().map(|runner| runner.pid).collect()
+    }
+
     fn uses(&self) -> Reply<'_, Uses> {
         Box::pin(async move {
             let runners: Vec<Arc<ConnectedRunner>> = self

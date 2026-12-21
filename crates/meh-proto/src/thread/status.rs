@@ -68,6 +68,7 @@ pub enum Went {
 pub struct OnItsDevice {
     pub is_in_line: bool,
     pub is_away: bool,
+    pub has_left_something: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,6 +155,8 @@ impl Status {
         let is_busy = now.is_running() || is_about_to;
         let is_known = summary.seq > 0;
         let is_away = there.is_away && is_busy;
+        let runs = now.is_running() || (is_known && is_about_to);
+        let has_left_something = there.has_left_something || !summary.background.is_empty();
         Self {
             is: match does {
                 _ if needs.is_some() => State::NeedsYou,
@@ -173,7 +176,7 @@ impl Status {
             is_unread,
             is_running: now.is_running(),
             is_away,
-            can_stop: !is_away && (now.is_running() || (is_known && is_about_to)),
+            can_stop: !there.is_away && (runs || (is_open && has_left_something)),
             goes_on_ms: match now.doing {
                 _ if is_in_line => None,
                 Doing::Later(Later::Paused(pause)) => pause.goes_on.then_some(pause.until_ms),

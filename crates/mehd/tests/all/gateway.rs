@@ -1843,7 +1843,7 @@ async fn how_busy_a_device_is_reaches_apps_and_is_forgotten_when_it_leaves() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn info_shows_the_memory_its_device_last_measured_until_everything_is_stopped() {
+async fn info_shows_the_memory_its_device_last_measured() {
     let remote = remote().await;
     remote.ready().await;
     let thread = remote.start("hello").await;

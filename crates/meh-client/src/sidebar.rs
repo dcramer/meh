@@ -825,6 +825,7 @@ pub(crate) mod tests {
                 id: "b1".into(),
                 subject: "Run the tests".into(),
                 since_ms: None,
+                is_left: false,
             }]
         });
         assert_eq!(stops(&bench), "It's running, and so is 1 subthread.");
@@ -1107,6 +1108,7 @@ pub(crate) mod tests {
                 id: "1".into(),
                 subject: "Tests".into(),
                 since_ms: Some(1),
+                is_left: false,
             }];
         });
         bench.thread("Out", |s| {
@@ -1169,6 +1171,7 @@ pub(crate) mod tests {
                 id: "b1".into(),
                 subject: "Run the tests".into(),
                 since_ms: None,
+                is_left: false,
             }];
         });
         bench.thread("Talking", |s| {
@@ -1215,6 +1218,7 @@ pub(crate) mod tests {
                     id: "b1".into(),
                     subject: "Run the tests".into(),
                     since_ms: Some(60_000),
+                    is_left: false,
                 }];
                 change(s);
             });
@@ -1333,6 +1337,7 @@ pub(crate) mod tests {
                     id: "b".into(),
                     subject: "./dev test".into(),
                     since_ms: Some(1),
+                    is_left: false,
                 }];
             });
             bench.device_is(|info| {

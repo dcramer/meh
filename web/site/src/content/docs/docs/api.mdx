@@ -154,7 +154,7 @@ What you do to one is below `/v2/threads/{thread}`:
 | --- | --- | --- |
 | `POST …/messages` | `content`, and an `id` you make up | A message. If the agent is working, it gets it on the way. Send it again with the same `id` if you got no answer. If it waited, add `seen`, the last event you know, and it's refused if the thread moved on |
 | `POST …/questions/{question}/answer` | `answer` | Answer what it asked |
-| `POST …/stop` | | Stop this turn |
+| `POST …/stop` | | Stop this turn and all it left running |
 | `POST …/read` | `upto` | You've read up to that event |
 | `POST …/archive` | | Stops it, with its subthreads |
 

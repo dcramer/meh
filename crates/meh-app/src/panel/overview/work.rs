@@ -32,34 +32,60 @@ pub struct Up {
     pub task: Option<String>,
 }
 
+impl Up {
+    fn called(name: String) -> Self {
+        Self {
+            name,
+            about: String::new(),
+            since_ms: None,
+            opens: None,
+            task: None,
+        }
+    }
+}
+
 impl Shell {
     pub(super) fn what_is_up(&self, cx: &App) -> Vec<Up> {
         let threads = &self.hub.read(cx).index.threads;
         let listed = self.side.thread.and_then(|thread| threads.get(&thread));
         let background = listed.map(|listed| listed.summary.background.as_slice());
         let background = background.unwrap_or_default().iter().map(|task| Up {
-            name: task.subject.clone(),
-            about: String::new(),
             since_ms: task.since_ms,
-            opens: None,
             task: Some(task.id.clone()),
+            ..Up::called(task.subject.clone())
         });
+        let left = listed.map(|listed| listed.there.left.as_slice());
+        let left = left.unwrap_or_default();
+        let is_listed = |url: &str| left.iter().any(|its| its.port == local_port(url));
         let servers = self.side.plugins.iter().filter_map(|plugin| {
-            let url = plugin.url.as_deref()?;
-            let port = local_port(url);
-            let is_it = |key: &Key| matches!(key, Key::Page(page) if local_port(page) == port);
-            let mut things = self.side.things.newest_first();
-            let shown = things.find(|thing| is_it(&thing.tab.key));
-            let tab = shown.map_or_else(|| Tab::page(url), |thing| thing.tab.clone());
-            Some(Up {
-                name: shown.map_or_else(|| plugin.name.clone(), |thing| thing.tab.name.clone()),
-                about: address(url).to_owned(),
-                since_ms: None,
-                opens: Some(tab),
-                task: None,
-            })
+            let url = plugin.url.as_deref().filter(|url| !is_listed(url))?;
+            Some(self.serves(url, plugin.name.clone()))
         });
-        background.chain(servers).collect()
+        let left = left.iter().map(|its| {
+            let url = its.port.map(|port| format!("http://localhost:{port}/"));
+            let serves = url.map(|url| self.serves(&url, its.name.clone()));
+            Up {
+                since_ms: its.since_ms,
+                task: Some(its.id.clone()),
+                ..serves.unwrap_or_else(|| Up::called(its.name.clone()))
+            }
+        });
+        background.chain(servers).chain(left).collect()
+    }
+
+    fn serves(&self, url: &str, name: String) -> Up {
+        let port = local_port(url);
+        let is_it = |key: &Key| matches!(key, Key::Page(page) if local_port(page) == port);
+        let mut things = self.side.things.newest_first();
+        let shown = things.find(|thing| is_it(&thing.tab.key));
+        let shown = shown.map(|thing| thing.tab.clone());
+        Up {
+            name: shown.as_ref().map_or(name, |tab| tab.name.clone()),
+            about: address(url).to_owned(),
+            since_ms: None,
+            opens: Some(shown.unwrap_or_else(|| Tab::page(url))),
+            task: None,
+        }
     }
 
     pub(super) fn memory(&self) -> Option<String> {

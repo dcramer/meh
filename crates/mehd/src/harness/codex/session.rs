@@ -1,10 +1,10 @@
 use super::{
     terms,
-    translator::{CAPABILITIES, Translator},
+    translator::{CAPABILITIES, Translator, unwrapped},
 };
 use crate::{
     adapter::{
-        self, Asks, ItsSkills, Known, NotStarted, Output, Reply, skills::as_it_reads_them,
+        Asks, ItsSkills, Known, NotStarted, Output, Reply, skills::as_it_reads_them,
         terms::unlisted_setting,
     },
     harness::{LiveAgent, models as harness_models},
@@ -16,14 +16,15 @@ use crate::{
 };
 use meh_proto::{
     content::{Block, Data},
-    event::{EventKind, ModelChoice},
+    event::{BackgroundTask, EventKind, ModelChoice},
+    gist,
     id::QuestionId,
     profile::{Account, Model},
     skills::Skill,
 };
 use serde_json::{Map, Value, json};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashSet, VecDeque},
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex},
@@ -103,6 +104,23 @@ struct Unread {
     turn: Option<String>,
 }
 
+struct Running {
+    thread: String,
+    process: Option<String>,
+    subject: String,
+}
+
+impl Running {
+    fn read(thread: &str, item: &Value) -> Self {
+        let line = unwrapped(item["command"].as_str().unwrap_or_default());
+        Self {
+            thread: thread.to_owned(),
+            process: item["processId"].as_str().map(str::to_owned),
+            subject: gist::line(&line).unwrap_or_else(|| "something".to_owned()),
+        }
+    }
+}
+
 #[derive(Default)]
 struct State {
     turn: Option<String>,
@@ -110,7 +128,8 @@ struct State {
     unread: Option<Unread>,
     answered: Option<String>,
     asking: VecDeque<Asking>,
-    commands: HashSet<String>,
+    commands: BTreeMap<String, Running>,
+    left: BTreeSet<String>,
     helpers: HashSet<String>,
 }
 
@@ -127,7 +146,10 @@ impl State {
             .as_str()
             .filter(|_| item["type"] == "commandExecution");
         match (method, command) {
-            ("item/started", Some(id)) => drop(self.commands.insert(id.to_owned())),
+            ("item/started", Some(id)) => {
+                self.commands
+                    .insert(id.to_owned(), Running::read(thread, item));
+            }
             ("item/completed", Some(id)) => drop(self.commands.remove(id)),
             _ => {}
         }
@@ -143,6 +165,22 @@ impl State {
             }
             _ => {}
         }
+    }
+
+    fn still_runs(&mut self, main: &str, thread: &str, method: &str) -> Option<Output> {
+        let before = self.left.clone();
+        if thread == main && method == "turn/completed" {
+            self.left = self.commands.keys().cloned().collect();
+        }
+        self.left.retain(|id| self.commands.contains_key(id));
+        let tasks = self.left.iter().map(|id| BackgroundTask {
+            id: id.clone(),
+            subject: self.commands[id].subject.clone(),
+            since_ms: None,
+            is_left: true,
+        });
+        let tasks = tasks.collect();
+        (self.left != before).then_some(Output::Event(EventKind::Background { tasks }))
     }
 
     fn heard_or_dropped(&mut self, main: &str, method: &str, params: &Value) -> Vec<Output> {
@@ -795,6 +833,22 @@ impl Session {
         Ok(())
     }
 
+    async fn stop_task(&self, id: &str) -> Result<()> {
+        let command = {
+            let state = self.state.lock().unwrap();
+            let command = state.commands.get(id).ok_or(SessionError::NotRunning)?;
+            let process = command.process.clone();
+            process.map(|process| json!({"threadId": command.thread, "processId": process}))
+        };
+        let command = command.ok_or(SessionError::Unexpected("a command without a process"))?;
+        let method = "thread/backgroundTerminals/terminate";
+        let answer = self.peer.request(method, command).await?;
+        match answer["terminated"] == false {
+            true => Err(SessionError::NotRunning),
+            false => Ok(()),
+        }
+    }
+
     pub fn can_rest(&self) -> bool {
         self.state.lock().unwrap().can_rest()
     }
@@ -851,8 +905,8 @@ impl LiveAgent for Codex {
         })
     }
 
-    fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
-        adapter::runs_nothing_in_the_background()
+    fn stop_task<'a>(&'a self, id: &'a str) -> Reply<'a, ()> {
+        Box::pin(async { self.session.stop_task(id).await.map_err(|e| e.to_string()) })
     }
 
     fn answer(&self, question: QuestionId, answer: &str) -> std::result::Result<(), String> {
@@ -940,7 +994,9 @@ impl Pump {
         if let Some(thread) = params["threadId"].as_str() {
             let mut state = self.state.lock().unwrap();
             state.saw(&self.thread, thread, method, params);
-            for said in state.heard_or_dropped(&self.thread, method, params) {
+            let mut all = state.heard_or_dropped(&self.thread, method, params);
+            all.extend(state.still_runs(&self.thread, thread, method));
+            for said in all {
                 let _ = self.outputs.send(said);
             }
         }
@@ -1465,6 +1521,63 @@ mod tests {
         assert!(saw("helper", "item/completed", command));
         assert!(!saw("helper", "thread/status/changed", status("active")));
         assert!(saw("helper", "thread/status/changed", status("idle")));
+    }
+
+    #[test]
+    fn what_codex_or_a_helper_left_running_is_said_until_it_ends() {
+        let mut state = State::default();
+        let mut saw = |thread: &str, method: &str, params: Value| {
+            state.saw("main", thread, method, &params);
+            let said = state.still_runs("main", thread, method)?;
+            let Output::Event(EventKind::Background { tasks }) = said else {
+                panic!("{said:?}")
+            };
+            assert!(tasks.iter().all(|task| task.is_left));
+            let each = tasks.into_iter().map(|task| (task.id, task.subject));
+            Some(each.collect::<Vec<_>>())
+        };
+        let command = |id: &str, line: &str| json!({"item": {"type": "commandExecution", "id": id, "command": line}});
+        let turn = json!({"turn": {"id": "t1"}});
+        let is = |id: &str, subject: &str| (id.to_owned(), subject.to_owned());
+
+        assert_eq!(saw("main", "turn/started", turn.clone()), None);
+        let server = command("c1", "/bin/zsh -lc 'npm run dev'");
+        assert_eq!(saw("main", "item/started", server.clone()), None);
+        assert_eq!(saw("helper", "item/started", command("c2", "make")), None);
+        assert_eq!(saw("helper", "turn/completed", turn.clone()), None);
+        let left = [is("c1", "npm run dev"), is("c2", "make")];
+        assert_eq!(saw("main", "turn/completed", turn.clone()).unwrap(), left);
+
+        assert_eq!(saw("main", "turn/started", turn.clone()), None);
+        assert_eq!(saw("main", "item/started", command("c3", "ls")), None);
+        let ended = saw("helper", "item/completed", command("c2", "make"));
+        assert_eq!(ended.unwrap(), [is("c1", "npm run dev")]);
+        assert_eq!(saw("main", "item/completed", command("c3", "ls")), None);
+        assert_eq!(saw("main", "turn/completed", turn), None);
+        assert_eq!(saw("main", "item/completed", server).unwrap(), []);
+    }
+
+    #[tokio::test]
+    async fn one_command_codex_left_running_can_be_stopped() {
+        let (session, _outputs, mut fake, _) = start(None).await;
+        let item = json!({"type": "commandExecution", "id": "c1", "command": "npm run dev",
+            "processId": "p7"});
+        let started = json!({"threadId": session.id(), "item": item});
+        fake.say(json!({"method": "item/started", "params": started}))
+            .await;
+        let is_known = async || session.state.lock().unwrap().commands.contains_key("c1");
+        meh_testing::until(is_known, |known| *known).await;
+        let method = "thread/backgroundTerminals/terminate";
+        let refuses = fake.serve(method, json!({"terminated": false}));
+        let (stopped, _) = tokio::join!(session.stop_task("c1"), refuses);
+        assert!(stopped.is_err(), "it still runs");
+        let (stopped, asked) = tokio::join!(
+            session.stop_task("c1"),
+            fake.serve(method, json!({"terminated": true}))
+        );
+        stopped.unwrap();
+        assert_eq!(asked, json!({"threadId": session.id(), "processId": "p7"}));
+        assert!(session.stop_task("c2").await.is_err());
     }
 
     #[tokio::test]

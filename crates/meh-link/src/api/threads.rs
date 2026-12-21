@@ -63,6 +63,15 @@ pub struct Pushed {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct Left {
+    pub id: String,
+    pub name: String,
+    pub port: Option<u16>,
+    pub since_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ThreadsThere {
     pub stale: BTreeSet<ThreadId>,
     pub unsaved: Vec<UnsavedFolder>,
@@ -71,6 +80,8 @@ pub struct ThreadsThere {
     pub branches: BTreeMap<ThreadId, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub pushed: BTreeMap<ThreadId, Pushed>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub left: BTreeMap<ThreadId, Vec<Left>>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hears_once: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -92,6 +103,8 @@ pub struct There {
     pub held: Option<Held>,
     pub is_stale: bool,
     pub unsaved: Option<UnsavedFolder>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left: Vec<Left>,
 }
 
 impl There {

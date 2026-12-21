@@ -110,6 +110,7 @@ impl WorkerInfo {
             held: self.keeps_waiting(thread),
             is_stale: self.online && self.threads.stale.contains(&thread),
             unsaved: unsaved.find(|it| it.thread == thread).cloned(),
+            left: self.threads.left.get(&thread).cloned().unwrap_or_default(),
         }
     }
 
@@ -191,6 +192,9 @@ mod tests {
             "is_proving": true,
             "branches": named(&thread, json!("fix")),
             "pushed": named(&thread, json!({ "commit": "0f", "turn": 7 })),
+            "left": named(&thread, json!([
+                { "id": "12", "name": "node server.js", "port": 5173, "since_ms": 7 }
+            ])),
             "connectors": named(&connector, json!({})),
             "machine": "m",
             "versions": { "codex": {} },

@@ -101,6 +101,7 @@ impl Shared {
             is_quitting: false,
             settling: vec![],
             rests_at: None,
+            stops_the_rest: false,
             writes_at: None,
             pending_ack: None,
             pending_script_acks: vec![],
@@ -203,6 +204,7 @@ pub(super) struct Actor {
     is_quitting: bool,
     settling: Vec<oneshot::Sender<Result<()>>>,
     rests_at: Option<Instant>,
+    stops_the_rest: bool,
     writes_at: Option<Instant>,
     pending_ack: Option<(RunId, u64)>,
     pending_script_acks: Vec<ScriptId>,
@@ -458,6 +460,7 @@ impl Actor {
             }
             self.stop_if_full().await;
             self.name_branch().await;
+            self.stop_the_rest().await;
             if self.looks.is_none() {
                 break;
             }
@@ -559,10 +562,10 @@ impl Actor {
             Command::CancelWait(id) => self.cancel_wait(id)?,
             Command::StopTask(id) => {
                 let found = self.summary.background.iter().find(|task| task.id == id);
-                let subject = found.map(|task| task.subject.clone());
-                let (Some(subject), Some(session)) = (subject, self.process.session()) else {
-                    return Err(WorkerError::NotRunning);
+                let Some(subject) = found.map(|task| task.subject.clone()) else {
+                    return self.stop_what_it_left(Some(id)).await;
                 };
+                let session = self.process.session().ok_or(WorkerError::NotRunning)?;
                 session.stop_task(&id).await.map_err(WorkerError::Agent)?;
                 let text = format!("Stopped this in the background: {subject}.");
                 self.record(EventKind::note(text));
@@ -1215,7 +1218,7 @@ impl Actor {
         }
         let planned = self.summary.wake_ups.iter().filter_map(|it| it.at_ms);
         let is_due = |at: u64| at <= now_ms() + MAY_BE_EARLY_MS;
-        self.summary.background.is_empty() || planned.min().is_some_and(is_due)
+        !self.summary.waits_for_its_background() || planned.min().is_some_and(is_due)
     }
 
     fn had_nothing_for_you(&self) -> bool {
@@ -1228,7 +1231,7 @@ impl Actor {
             || self.next_local().asks.is_some()
             || !self.summary.waits.is_empty()
             || !self.summary.wake_ups.is_empty()
-            || !self.summary.background.is_empty();
+            || self.summary.waits_for_its_background();
         if goes_on {
             return None;
         }

@@ -230,6 +230,7 @@ pub fn every_kind() -> Vec<EventKind> {
                 id: text(),
                 subject: text(),
                 since_ms: Some(1),
+                is_left: false,
             }],
         },
         EventKind::Shown {

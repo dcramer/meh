@@ -87,12 +87,16 @@ impl Summary {
             needs,
             doing: self.doing(needs),
             failed: self.failed,
-            has_background: self.archived.is_none() && !self.background.is_empty(),
+            has_background: self.archived.is_none() && self.waits_for_its_background(),
         }
     }
 
+    pub fn waits_for_its_background(&self) -> bool {
+        self.background.iter().any(|task| !task.is_left)
+    }
+
     fn doing(&self, needs: Option<Need>) -> Doing {
-        let has_background = !self.background.is_empty();
+        let has_background = self.waits_for_its_background();
         if self.archived.is_some() {
             return Doing::Archived;
         }

@@ -13,6 +13,7 @@ use crate::{
 use meh_proto::{
     event::{Archived, EventKind},
     thread::WaitsForYou,
+    words,
 };
 use meh_thread::{Hold, now_waits_for_you};
 
@@ -26,7 +27,7 @@ impl Actor {
         let is_about_to = is_running || is_starting || self.summary.as_stored().due;
         let runs_beside = !is_running && !self.summary.background.is_empty();
         if !is_about_to && !runs_beside {
-            return Err(WorkerError::NotRunning);
+            return self.stop_what_it_left(None).await;
         }
         let before = self.next_local();
         if is_running {
@@ -37,7 +38,10 @@ impl Actor {
         }
         if is_running && is_in_use {
             match self.process.interrupt(self.unread().is_some()).await {
-                InterruptOutcome::Interrupted => return Ok(()),
+                InterruptOutcome::Interrupted => {
+                    self.stops_the_rest = true;
+                    return Ok(());
+                }
                 InterruptOutcome::MustEnd => {}
                 InterruptOutcome::NotRunning => {
                     self.keep(before);
@@ -65,7 +69,37 @@ impl Actor {
         }
         change.local = Some(local);
         self.happened(change);
+        self.stops_the_rest = true;
         self.look_soon(false);
+        Ok(())
+    }
+
+    pub(super) async fn stop_the_rest(&mut self) {
+        let hold = self.next_local().hold;
+        if hold.is_stopping() || !std::mem::take(&mut self.stops_the_rest) {
+            return;
+        }
+        let what_you_wrote_goes_next = hold.why().is_none();
+        if self.is_running() || what_you_wrote_goes_next {
+            return;
+        }
+        if !self.summary.background.is_empty() {
+            self.close_agent(CloseWhen::Always).await;
+            self.catch_up().await;
+            self.end(false).await;
+            self.happened(self.what_it_leaves(Some("Stopped this in the background")));
+        }
+        let _ = self.stop_what_it_left(None).await;
+    }
+
+    pub(super) async fn stop_what_it_left(&mut self, only: Option<String>) -> Result<()> {
+        let stopped = self.shared.runtime.stop_left(self.thread, only).await;
+        let stopped = stopped.map_err(WorkerError::Agent)?;
+        if stopped.is_empty() {
+            return Err(WorkerError::NotRunning);
+        }
+        let text = format!("Stopped what it left running: {}.", words::all(&stopped));
+        self.record(EventKind::note(text));
         Ok(())
     }
 
@@ -174,7 +208,7 @@ impl Actor {
 
     pub(super) async fn drop_what_it_planned(&mut self) {
         let is_held = self.local.hold.why() == Some(WaitsForYou::OutOfTurns);
-        let is_at_it = self.is_running() || !self.summary.background.is_empty();
+        let is_at_it = self.is_running() || self.summary.waits_for_its_background();
         if !is_held || is_at_it || self.summary.wake_ups.is_empty() {
             return;
         }

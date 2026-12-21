@@ -344,6 +344,10 @@ impl Daemon {
             load::measure(its.clone())
         });
         let its = desk.clone();
+        keep("looking for what threads left running", move || {
+            its.clone().follow_what_is_left()
+        });
+        let its = desk.clone();
         keep("following threads", move || its.clone().follow());
         let its = desk.clone();
         keep("reading what's left of limits", move || {

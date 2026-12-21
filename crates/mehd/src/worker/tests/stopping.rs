@@ -39,6 +39,10 @@ impl DevServer {
     fn is_running(&mut self) -> bool {
         self.0.try_wait().unwrap().is_none()
     }
+
+    async fn ends(&mut self) {
+        meh_testing::until(async || self.is_running(), |runs| !runs).await;
+    }
 }
 
 impl Drop for DevServer {
@@ -147,7 +151,7 @@ async fn a_worktree_that_cant_come_back_leaves_its_thread_archived() {
 }
 
 #[tokio::test]
-async fn stop_with_an_unread_message_leaves_a_dev_server_running() {
+async fn a_dev_server_runs_on_when_what_you_wrote_goes_next() {
     let mut bench = Bench::new();
     let thread = bench.has_an_unread_message().await;
     let mut server = bench.dev_server(thread);
@@ -171,7 +175,7 @@ async fn what_you_wrote_goes_next_though_mehd_is_killed_before_the_session_answe
 }
 
 #[tokio::test]
-async fn stop_before_a_turn_begins_leaves_a_dev_server_running() {
+async fn stop_before_a_turn_begins_ends_a_dev_server_too() {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
@@ -184,11 +188,73 @@ async fn stop_before_a_turn_begins_leaves_a_dev_server_running() {
     }
     bench.say_as_a_person(thread, "two").await;
     bench.is_settled().await;
-    bench.worker.interrupt(thread).await.unwrap();
+    let worker = bench.worker.clone();
+    let stops = tokio::spawn(async move { worker.interrupt(thread).await });
+    server.ends().await;
+    stops.await.unwrap().unwrap();
     bench.is_settled().await;
-    assert!(server.is_running());
     let summary = bench.worker.summary(thread).unwrap();
     assert_eq!(summary.waits_for_you, Some(YouStoppedIt));
+}
+
+#[tokio::test]
+async fn stop_ends_a_turn_its_tasks_and_what_it_left_running() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let tests = BackgroundTask {
+        id: "b1".into(),
+        subject: "Run the tests".into(),
+        since_ms: None,
+        is_left: false,
+    };
+    bench.fake.say(EventKind::Background { tasks: vec![tests] });
+    let mut server = bench.dev_server(thread);
+    bench.worker.interrupt(thread).await.unwrap();
+    server.ends().await;
+    bench.is_settled().await;
+    let summary = bench.worker.summary(thread).unwrap();
+    assert!(summary.background.is_empty() && !summary.now().is_running());
+    let hold = bench.worker.local(thread).unwrap().hold;
+    assert_eq!(hold.why(), Some(YouStoppedIt));
+    let says = |words: &str| {
+        let is_it =
+            |kind: &EventKind| matches!(kind, EventKind::Note { text, .. } if text == words);
+        bench.times(thread, is_it)
+    };
+    assert_eq!(says("Stopped this in the background: Run the tests."), 1);
+    assert_eq!(says("Stopped what it left running: sleep 600."), 1);
+
+    bench.say_as_a_person(thread, "two").await;
+    bench.started().await;
+    assert_eq!(bench.fake.heard().pop().unwrap(), "send two");
+}
+
+#[tokio::test]
+async fn a_thread_thats_done_can_be_stopped_while_it_left_something_running() {
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    let stopped = bench.worker.interrupt(thread).await;
+    assert!(matches!(stopped, Err(WorkerError::NotRunning)));
+    let mut server = bench.dev_server(thread);
+    let worker = bench.worker.clone();
+    let stops = tokio::spawn(async move { worker.interrupt(thread).await });
+    server.ends().await;
+    stops.await.unwrap().unwrap();
+    let hold = bench.worker.local(thread).unwrap().hold;
+    assert_eq!(hold.why(), None, "a failed check still starts it");
+}
+
+#[tokio::test]
+async fn one_thing_it_left_running_can_be_stopped_without_the_rest() {
+    let mut bench = Bench::new();
+    let thread = bench.idle_thread().await;
+    let mut servers = [bench.dev_server(thread), bench.dev_server(thread)];
+    let (worker, one) = (bench.worker.clone(), servers[0].0.id().to_string());
+    let stops = tokio::spawn(async move { worker.stop_task(thread, one).await });
+    servers[0].ends().await;
+    stops.await.unwrap().unwrap();
+    assert!(servers[1].is_running());
 }
 
 #[tokio::test]

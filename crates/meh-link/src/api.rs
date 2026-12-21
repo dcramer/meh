@@ -51,7 +51,7 @@ pub use screen::{
     Button, Choice, Frame, Held, Input, MouseButton, MouseIs, OnScreen, Open, Picture,
 };
 pub use states::States;
-pub use threads::{HeldMessage, Line, Pushed, There, ThreadsThere, UnsavedFolder};
+pub use threads::{HeldMessage, Left, Line, Pushed, There, ThreadsThere, UnsavedFolder};
 pub use updates::{AskedUpdate, NewVersion, UpdateThere};
 
 use crate::{
@@ -355,6 +355,7 @@ impl Listed {
         let there = OnItsDevice {
             is_in_line,
             is_away,
+            has_left_something: !self.there.left.is_empty(),
         };
         self.status = Status::of(&self.summary, there);
     }

@@ -731,6 +731,7 @@ async fn a_thread_comes_with_what_its_device_has_of_it() {
         held: Some(held),
         is_stale,
         unsaved: Some(unsaved.clone()),
+        left: vec![],
     };
     let in_line = Held::Limit { most: 2, ahead: 1 };
     assert_eq!(home.listed().there, has(in_line, true));

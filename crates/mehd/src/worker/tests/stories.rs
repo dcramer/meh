@@ -539,6 +539,7 @@ impl Story {
                         id: "b1".into(),
                         subject: "Run the tests".into(),
                         since_ms: None,
+                        is_left: false,
                     };
                     self.history
                         .fake

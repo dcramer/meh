@@ -421,6 +421,7 @@ impl Translator {
                     subject: gist::line(task["description"].as_str().unwrap_or_default())
                         .unwrap_or_else(|| "something".to_owned()),
                     since_ms: None,
+                    is_left: false,
                 })
             })
             .collect();
@@ -1137,6 +1138,7 @@ mod tests {
             id: "b1".into(),
             subject: "Run the tests".into(),
             since_ms: None,
+            is_left: false,
         };
         assert_eq!(
             events(claude.message(&changed(json!([tests, watcher])), NOW)),

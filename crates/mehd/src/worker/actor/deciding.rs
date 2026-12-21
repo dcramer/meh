@@ -76,7 +76,7 @@ impl Actor {
             next_turn_is_free: local.hold.next_turn_is_free,
             is_out_of_turns: local.wakes >= self.shared.advanced().turns_alone,
             has_planned: !self.summary.wake_ups.is_empty(),
-            runs_something: !self.summary.background.is_empty(),
+            runs_something: self.summary.waits_for_its_background(),
             has_session: local.session.is_some(),
             has_place: self.slot.is_some(),
             account: self.account(),

@@ -57,6 +57,10 @@ pub const RULES: Rules = &[
         &["threadId", "expectedTurnId", "input", "clientUserMessageId"],
     ),
     ("turn/interrupt", &["threadId", "turnId"]),
+    (
+        "thread/backgroundTerminals/terminate",
+        &["threadId", "processId"],
+    ),
 ];
 
 pub const SETTINGS: [&str; 7] = [

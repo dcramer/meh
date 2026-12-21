@@ -350,7 +350,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "thread_stop",
-        about: "Interrupt a thread you started.",
+        about: "Stop a thread you started, and all it left running.",
         arguments: &[THREAD],
         before: &[],
     },

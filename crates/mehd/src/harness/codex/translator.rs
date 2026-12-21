@@ -560,7 +560,7 @@ fn count_changes(diff: &str) -> (u32, u32) {
     })
 }
 
-fn unwrapped(command: &str) -> String {
+pub fn unwrapped(command: &str) -> String {
     let words = shlex::split(command).unwrap_or_default();
     match words.as_slice() {
         [shell, flag, script] if shell.ends_with("sh") && matches!(flag.as_str(), "-c" | "-lc") => {

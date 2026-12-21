@@ -285,6 +285,7 @@ fn a_helper_goes_on_after_the_turn_only_while_something_runs_behind_it() {
             id: (*id).into(),
             subject: String::new(),
             since_ms: None,
+            is_left: false,
         };
         EventKind::Background {
             tasks: ids.iter().map(task).collect(),

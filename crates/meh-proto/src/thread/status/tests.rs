@@ -42,6 +42,7 @@ const TASK: Change = |it| {
         id: "b".into(),
         subject: String::new(),
         since_ms: None,
+        is_left: false,
     }];
 };
 const DUE: Change = |it| it.due = true;
@@ -72,6 +73,7 @@ const YOU_STOPPED_IT: Change = |it| it.waits_for_you = Some(WaitsForYou::YouStop
 const HERE: OnItsDevice = OnItsDevice {
     is_in_line: false,
     is_away: false,
+    has_left_something: false,
 };
 const IN_LINE: OnItsDevice = OnItsDevice {
     is_in_line: true,
@@ -164,6 +166,39 @@ fn what_runs_on_a_device_thats_gone_doesnt_move_and_cant_be_stopped() {
         assert_eq!((away.is, away.does), (here.is, here.does));
     }
     assert!(!status(AWAY, &[UNREAD]).is_away, "that's as true as before");
+}
+
+#[test]
+fn a_thread_that_left_something_running_can_be_stopped_but_isnt_at_work() {
+    let left = OnItsDevice {
+        has_left_something: true,
+        ..HERE
+    };
+    for changes in [vec![], vec![UNREAD], vec![WAITS], vec![RUNS]] {
+        let (with, without) = (status(left, &changes), status(HERE, &changes));
+        assert!(with.can_stop);
+        let same = Status {
+            can_stop: without.can_stop,
+            ..with
+        };
+        assert_eq!(same, without);
+    }
+    let codex_left: Change = |it| {
+        it.background = vec![BackgroundTask {
+            id: "c1".into(),
+            subject: "npm run dev".into(),
+            since_ms: None,
+            is_left: true,
+        }];
+    };
+    let its = status(HERE, &[codex_left]);
+    assert!(its.can_stop && !its.is_running);
+    assert!(!status(left, &[ARCHIVED]).can_stop);
+    let away = OnItsDevice {
+        is_away: true,
+        ..left
+    };
+    assert!(!status(away, &[]).can_stop);
 }
 
 #[test]

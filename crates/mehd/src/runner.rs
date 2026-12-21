@@ -15,8 +15,10 @@ pub use wire::*;
 use crate::{
     adapter::{ItsSkills, Reply, Work},
     commands::{AskToRun, Run},
+    processes,
     rpc::RpcError,
     tools::definitions::INSTRUCTIONS,
+    words::say,
 };
 use meh_link::{
     api::{Input, Open},
@@ -240,6 +242,14 @@ pub trait Runtime: Send + Sync {
         })
     }
     fn uses(&self) -> Reply<'_, Uses>;
+    fn runners(&self) -> Vec<u32> {
+        vec![]
+    }
+    fn stop_left(&self, thread: ThreadId, only: Option<String>) -> Reply<'_, Vec<String>> {
+        let runners = self.runners();
+        let stops = move || processes::stop_left(thread, only.as_deref(), &runners);
+        Box::pin(async { meh_telemetry::blocking(stops).await.map_err(say) })
+    }
     fn ack(&self, _run_id: &str, _seq: u64) {}
     fn ack_script(&self, _script_id: &str) {}
     fn is_runner_old(&self, _runner_id: &str) -> bool {

@@ -13,7 +13,7 @@ export type Awaited =
   | { "what": "time" }
   | { "what": "unknown" };
 
-export type BackgroundTask = { id: string, subject: string, since_ms?: number };
+export type BackgroundTask = { id: string, subject: string, since_ms?: number, is_left?: boolean };
 
 export type Block =
   | { "type": "text", text: string }

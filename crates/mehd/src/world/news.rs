@@ -122,6 +122,7 @@ async fn a_subthread_isnt_finished_while_something_runs_or_it_has_plans() {
         id: "b1".into(),
         subject: "Run the tests".into(),
         since_ms: None,
+        is_left: false,
     };
     let look_again = WakeUp {
         id: "w1".into(),
@@ -148,12 +149,29 @@ async fn a_subthread_isnt_finished_while_something_runs_or_it_has_plans() {
 }
 
 #[tokio::test]
+async fn a_subthread_is_finished_beside_what_its_agent_left() {
+    let its = Family::new().await;
+    let server = BackgroundTask {
+        id: "b1".into(),
+        subject: "npm run dev".into(),
+        since_ms: None,
+        is_left: true,
+    };
+    its.says(EventKind::Background {
+        tasks: vec![server],
+    });
+    its.ends().await;
+    its.hears(1).await;
+}
+
+#[tokio::test]
 async fn a_failure_is_told_at_once_whatever_runs() {
     let its = Family::new().await;
     let server = BackgroundTask {
         id: "b1".into(),
         subject: "npm run dev".into(),
         since_ms: None,
+        is_left: false,
     };
     its.says(EventKind::Background {
         tasks: vec![server],
@@ -474,6 +492,7 @@ async fn a_question_that_blocks_is_news_whatever_runs_in_the_background() {
         id: "b1".into(),
         subject: "npm run dev".into(),
         since_ms: None,
+        is_left: false,
     };
     its.says(EventKind::Background {
         tasks: vec![server],
@@ -641,6 +660,7 @@ async fn a_subthread_that_asks_beside_a_dev_server_needs_the_person() {
         id: "b1".into(),
         subject: "npm run dev".into(),
         since_ms: None,
+        is_left: false,
     };
     its.says(EventKind::Background {
         tasks: vec![server],

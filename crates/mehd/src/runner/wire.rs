@@ -1700,6 +1700,7 @@ mod tests {
                         id: "b1".to_owned(),
                         subject: "cargo test".to_owned(),
                         since_ms: Some(50),
+                        is_left: false,
                     }],
                 },
             ),
