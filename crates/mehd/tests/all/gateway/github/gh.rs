@@ -4,8 +4,8 @@ use super::{
 };
 use crate::harness::network::{listen, without_the_internet};
 use axum::http::request::Parts;
-use mehd::commands::door::hold;
-use std::{ops::Deref, os::unix::fs::PermissionsExt, path::Path};
+use mehd::commands::{door::hold, stand_in};
+use std::{io::Write as _, ops::Deref, os::unix::fs::PermissionsExt, path::Path, process::Stdio};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional},
     net::TcpStream,
@@ -414,6 +414,46 @@ async fn theirs_runs_only_while_mehs_has_no_sign_in() {
     assert!(has_ours(&none), "it says where to sign in");
     sign_in(&runs.github, &app, &mut runs.news, &mut runs.index).await;
     meh_testing::until(async || has_ours(&folder), |ours| *ours).await;
+}
+
+#[test]
+fn git_outside_a_run_signs_in_with_the_devices_own() {
+    let folder = meh_testing::Folder::new();
+    let [ours, theirs] = ["ours", "theirs"].map(|name| folder.join(name));
+    let mehd = Path::new(env!("CARGO_BIN_EXE_mehd"));
+    stand_in::lay_out(&ours, mehd, &[GH.to_owned()].into()).unwrap();
+    let helper = "[credential \"https://github.com\"]\n\thelper = !gh auth git-credential\n";
+    std::fs::write(folder.join(".gitconfig"), helper).unwrap();
+    let asks = || {
+        let path = format!("{}:/usr/bin:/bin", theirs.display());
+        let mut git = std::process::Command::new("git")
+            .args(["credential", "fill"])
+            .env_clear()
+            .env("PATH", stand_in::before(&ours, &path))
+            .env("HOME", &*folder)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut asked = git.stdin.take().unwrap();
+        asked
+            .write_all(b"protocol=https\nhost=github.com\n\n")
+            .unwrap();
+        drop(asked);
+        String::from_utf8(git.wait_with_output().unwrap().stdout).unwrap()
+    };
+    std::fs::create_dir(&theirs).unwrap();
+    let own = theirs.join(GH);
+    let says = "#!/bin/sh\necho username=dana\necho \"password=$1-$2-$3\"\n";
+    std::fs::write(&own, says).unwrap();
+    std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let signed_in = asks();
+    assert!(
+        signed_in.contains("password=auth-git-credential-get\n"),
+        "{signed_in}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
