@@ -87,10 +87,7 @@ async fn changes(
         return Ok(PanelAnswer {
             title: "Changes".into(),
             subtitle: None,
-            view: View::Nothing {
-                title: "No changes yet".into(),
-                text: "Files the agent edits show up here.".into(),
-            },
+            view: View::nothing("No changes yet", "Files the agent edits show up here."),
         });
     }
     let count = all.len();
@@ -140,14 +137,8 @@ async fn files(
         let subtitle = (name != path).then(|| path.clone());
         let view = match file {
             File::Text(text) => View::Code { path, text, line },
-            File::TooBig(_) => View::Nothing {
-                title: name.clone(),
-                text: "Too big to show here.".into(),
-            },
-            File::NotText(_) => View::Nothing {
-                title: name.clone(),
-                text: "Not a text file.".into(),
-            },
+            File::TooBig(_) => View::nothing(name.clone(), "Too big to show here."),
+            File::NotText(_) => View::nothing(name.clone(), "Not a text file."),
         };
         return Ok(PanelAnswer {
             title: name,

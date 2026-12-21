@@ -199,18 +199,12 @@ fn one_without_a_session_was_signed_out_of_or_never_signed_in_to() {
 }
 
 #[test]
-fn one_that_turns_you_away_without_a_key_wants_a_sign_in_or_a_token() {
+fn one_that_turns_you_away_without_a_key_wants_a_sign_in() {
     let index = refuses(Index::default());
     let header = adds(KeyGoes::Header);
     let its = shown(&index, remote(&[], false));
     assert_eq!(its.way_in, WayIn::TurnedAway);
-    assert_eq!(its.can, [Act::SignIn, header.clone()]);
-    let made_at = GITHUB_TOKENS.to_owned();
-    let paste = Act::PasteToken { made_at };
-    let its = shown(&index, at("https://api.githubcopilot.com/mcp/", &[], false));
-    assert_eq!(its.way_in, WayIn::TurnedAway);
-    assert_eq!(its.can, [paste, header]);
-    assert_eq!(its.known_as.as_deref(), Some("GitHub"));
+    assert_eq!(its.can, [Act::SignIn, header]);
     let its = shown(&index, command(&[]));
     assert_eq!(its.way_in, WayIn::Nothing);
     assert_eq!(its.can, [adds(KeyGoes::Variable)]);
@@ -484,4 +478,27 @@ async fn an_extension_with_settings_and_no_server_says_who_is_signed_in() {
     acme.removes();
     let left = acme.gateway.index().services;
     assert!(!left.contains_key(acme.id.as_str()));
+}
+
+#[test]
+fn githubs_page_has_the_connectors_that_go_to_github_and_says_who_by_their_login() {
+    let bench = Bench::with_github("http://127.0.0.1:1");
+    bench.is_in_github("dana", 1, u64::MAX);
+    let gateway = &bench.gateway;
+    let ids = [1, 2, 3].map(ConnectorId::made_at);
+    let urls = [
+        "https://api.githubcopilot.com/mcp/",
+        "https://API.githubcopilot.com/mcp/readonly",
+        LINEAR,
+    ];
+    for (id, url) in ids.into_iter().zip(urls) {
+        let (name, server) = (id.to_string(), at(url, &[], false));
+        gateway.set(Adds::Connector { id, name, server }).unwrap();
+    }
+    let its = gateway.index().services["github"].clone();
+    assert_eq!(its.also, ids[..2]);
+    let WayIn::SignedIn { who, .. } = its.way_in else {
+        panic!("{its:?}");
+    };
+    assert_eq!(who.as_deref(), Some("dana"));
 }

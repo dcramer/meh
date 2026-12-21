@@ -55,7 +55,7 @@ pub(super) fn account(view: &View) -> Account {
     }
     let its = sign_ins::of(view, whose());
     Account {
-        is_over: its.is_some() && !sign_ins::can_come_back(view, whose()),
+        is_over: its.as_ref().is_some_and(|its| its.is_over),
         who: its.and_then(|its| its.who),
         cannot_sign_in: !can_sign_in,
     }

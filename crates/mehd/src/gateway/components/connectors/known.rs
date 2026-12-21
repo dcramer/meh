@@ -2,8 +2,6 @@ use meh_link::shared::McpServer;
 use std::collections::BTreeMap;
 use url::{Host, Url};
 
-const DRAWN_BY_US: &str = "github.com";
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reach {
     Address(&'static str),
@@ -22,7 +20,6 @@ pub struct Site {
 pub enum Needs {
     Nothing,
     SignIn,
-    Token,
     Node,
 }
 
@@ -35,7 +32,7 @@ pub struct Popular {
     pub needs: Needs,
 }
 
-pub const ALL: [Popular; 12] = [
+pub const ALL: [Popular; 11] = [
     Popular {
         name: "Linear",
         about: "Issues and projects",
@@ -43,7 +40,6 @@ pub const ALL: [Popular; 12] = [
         reach: Reach::Address("https://mcp.linear.app/mcp"),
         needs: Needs::SignIn,
     },
-    GITHUB,
     Popular {
         name: "Context7",
         about: "Up-to-date docs for libraries",
@@ -154,18 +150,6 @@ const DATADOG: &[Site] = &[
     },
 ];
 
-const GITHUB_ADDRESS: &str = "https://api.githubcopilot.com/mcp/";
-
-pub const GITHUB: Popular = Popular {
-    name: "GitHub",
-    about: "Pull requests, issues and code",
-    site: "github.com",
-    reach: Reach::Address(GITHUB_ADDRESS),
-    needs: Needs::Token,
-};
-
-pub const GITHUB_TOKENS: &str = "https://github.com/settings/personal-access-tokens/new";
-
 impl Popular {
     pub fn sites(&self) -> &'static [Site] {
         match self.reach {
@@ -241,15 +225,10 @@ pub fn whose(host: &str) -> Option<&'static Popular> {
 }
 
 pub fn popular_sites() -> impl Iterator<Item = &'static str> {
-    let all = ALL.iter().map(|it| it.site);
-    all.filter(|site| *site != DRAWN_BY_US)
+    ALL.iter().map(|it| it.site)
 }
 
 pub fn site_of(server: &McpServer) -> Option<String> {
-    site_behind(server).filter(|site| site != DRAWN_BY_US)
-}
-
-fn site_behind(server: &McpServer) -> Option<String> {
     match server {
         McpServer::Command { command, args, .. } => {
             let is_it = |known: &McpServer| {

@@ -1,4 +1,4 @@
-use super::{State, known::GITHUB_TOKENS, servers, serving};
+use super::{State, servers, serving};
 use crate::{
     gateway::{View, shared::sign_ins},
     mcp::shortened,
@@ -13,7 +13,7 @@ use meh_link::{
     },
     place, seen,
     servers::secrets,
-    shared::{McpServer, State as Settings, Whose},
+    shared::{GITHUB, McpServer, State as Settings, Whose},
 };
 use meh_proto::{
     extension::{ExtensionId, Kept},
@@ -198,17 +198,21 @@ impl<'a> Known<'a> {
             called_ms: self.services.get(&whose).and_then(|its| its.called_ms),
             also: match whose {
                 Whose::Connector(_) => vec![],
-                Whose::Extension(_) if !self.services.contains_key(&whose) => vec![],
-                Whose::Extension(_) => self.connectors_inside(server),
+                Whose::Extension(id) => self.connectors_beside(id, server),
             },
             way_in,
         }
     }
 
-    fn connectors_inside(&self, service: &McpServer) -> Vec<ConnectorId> {
+    fn connectors_beside(&self, id: ExtensionId, service: &McpServer) -> Vec<ConnectorId> {
+        let is_served = self.services.contains_key(&id.into());
+        let is_beside = |server: &McpServer| match id.as_str() {
+            GITHUB => servers::is_githubs(server),
+            _ => is_served && servers::is_inside(service, server),
+        };
         let all = self.index.state.connectors.iter();
-        let inside = all.filter(|(_, its)| servers::is_inside(service, &its.server));
-        inside.map(|(id, _)| *id).collect()
+        let beside = all.filter(|(_, its)| is_beside(&its.server));
+        beside.map(|(id, _)| *id).collect()
     }
 
     fn can_with_its_account(&self, id: ExtensionId, way_in: &WayIn, was_refused: bool) -> Vec<Act> {
@@ -257,7 +261,7 @@ impl<'a> Known<'a> {
     fn way_in(&self, whose: Whose, server: &McpServer, was_refused: bool) -> WayIn {
         if let McpServer::Http { sign_in: true, .. } = server {
             return match self.sign_ins.get(&whose) {
-                Some(its) => signed_in(its),
+                Some(its) => signed_in(whose, its),
                 None if self.signed_out.contains(&whose) => WayIn::SignedOut,
                 None => WayIn::NotSignedIn,
             };
@@ -311,8 +315,12 @@ fn how(its: &ConnectorUse) -> How {
     }
 }
 
-fn signed_in(its: &ConnectorSignIn) -> WayIn {
-    let who = its.who.clone().filter(|who| is_an_address(who));
+fn signed_in(whose: Whose, its: &ConnectorSignIn) -> WayIn {
+    let fits = |who: &String| match whose {
+        Whose::Connector(_) => is_an_address(who),
+        Whose::Extension(_) => is_an_address(who) || is_a_login(who),
+    };
+    let who = its.who.clone().filter(fits);
     match its.is_over {
         true => WayIn::Expired { who },
         false => WayIn::SignedIn {
@@ -323,17 +331,14 @@ fn signed_in(its: &ConnectorSignIn) -> WayIn {
 }
 
 fn can(server: &McpServer, way_in: &WayIn, was_refused: bool) -> Vec<Act> {
-    let takes_a_token = servers::takes_a_token(server);
     let secrets = secrets(server);
     let is_http = matches!(server, McpServer::Http { .. });
     let has_a_session = matches!(way_in, WayIn::SignedIn { .. } | WayIn::Expired { .. });
     let signs_in = match way_in {
         WayIn::SignedIn { .. } => was_refused,
-        WayIn::Expired { .. } => true,
-        WayIn::NotSignedIn | WayIn::SignedOut => !takes_a_token,
-        _ => is_http && secrets.is_empty() && !takes_a_token,
+        WayIn::Expired { .. } | WayIn::NotSignedIn | WayIn::SignedOut => true,
+        _ => is_http && secrets.is_empty(),
     };
-    let made_at = GITHUB_TOKENS.to_owned();
     let as_a = match is_http {
         true => KeyGoes::Header,
         false => KeyGoes::Variable,
@@ -341,7 +346,6 @@ fn can(server: &McpServer, way_in: &WayIn, was_refused: bool) -> Vec<Act> {
     let sign_ins = [
         signs_in.then_some(Act::SignIn),
         has_a_session.then_some(Act::SignOut),
-        takes_a_token.then_some(Act::PasteToken { made_at }),
     ];
     let sets = secrets.into_iter().map(|name| Act::SetKey { name });
     let sign_ins = sign_ins.into_iter().flatten();
@@ -355,6 +359,11 @@ fn shown_as(server: &McpServer, secret: &str) -> String {
     let mut headers = secrets.iter();
     let header = headers.find(|(_, held)| *held == secret);
     header.map_or(secret, |(header, _)| header).to_owned()
+}
+
+fn is_a_login(who: &str) -> bool {
+    let is_in_a_login = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+    (1..=LONGEST_MAILBOX).contains(&who.len()) && who.chars().all(is_in_a_login)
 }
 
 fn is_an_address(who: &str) -> bool {

@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { png } from './png.mjs';
 
 const LIST = resolve(import.meta.dirname, '../../crates/mehd/src/gateway/components/connectors/known.rs');
-const OWN = ['mcp.acme.example', 'acme.example', 'leadstolinear.example', 'copylinear.example'];
+const OWN = ['githubcopilot.com', 'mcp.acme.example', 'acme.example', 'leadstolinear.example', 'copylinear.example'];
 const NOTHING = [0, 0, 0, 0];
 const WHITE = [255, 255, 255, 255];
 const INK = [24, 23, 23, 255];
@@ -32,7 +32,7 @@ const PAGES = {
   'linear.app/favicon.ico': LINEARS,
   'copylinear.example/favicon.ico': LINEARS,
   'leadstolinear.example/favicon.ico': { status: 302, headers: { location: 'https://linear.app/favicon.ico' } },
-  'github.com/favicon.ico': icon(drawn(64, 'ring', INK)),
+  'githubcopilot.com/favicon.ico': icon(drawn(64, 'ring', INK)),
   'context7.com/favicon.ico': icon(drawn(64, 'bars', WHITE)),
   'notion.com/': page('/named.png'),
   'notion.com/named.png': icon(drawn(64, 'square', INK, WHITE)),

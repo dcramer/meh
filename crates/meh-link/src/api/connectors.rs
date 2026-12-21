@@ -113,9 +113,6 @@ pub enum Act {
     AddKey {
         as_a: KeyGoes,
     },
-    PasteToken {
-        made_at: String,
-    },
     #[default]
     #[serde(other)]
     Unknown,
@@ -257,9 +254,6 @@ pub enum OfferFrom {
 pub enum Needs {
     Nothing,
     SignIn,
-    Token {
-        made_at: String,
-    },
     Program {
         name: String,
     },

@@ -66,14 +66,9 @@ impl Shell {
         let cover = self.cover(&shown, window, cx);
         let Shown {
             yours,
-            github,
             mut offers,
             mut found,
         } = shown;
-        if let Some(offer) = github.takes_a_token.filter(|_| github.is_yours) {
-            offers.insert(0, offer);
-        }
-        found.splice(0..0, github.offers);
         let has_none = offers.is_empty() && found.is_empty();
         let count = offers.len() + found.len();
         let search = self.search_for(SEARCH, "Search connectors", count, window, cx);
@@ -88,8 +83,7 @@ impl Shell {
             .action(self.add_your_own(cx));
         let mut content = vec![head.render()];
         content.extend(search.field);
-        let added = yours.into_iter().chain(github.tools);
-        let added = added.filter(|it| self.is_new(it.id));
+        let added = yours.into_iter().filter(|it| self.is_new(it.id));
         let added = added.map(|it| self.render_connector_line(it, window, cx));
         let added: Vec<_> = added.collect();
         if !added.is_empty() {

@@ -4,12 +4,10 @@ use super::fit::{Act, Entry};
 use crate::{
     emblem::{self, emblem},
     groups::PickFor,
-    look::look,
-    names::Named as _,
     over::{Line, then},
-    rows::{TWO_LINES, chevron, grid, panel, section_of},
+    rows::{TWO_LINES, grid, panel, section_of},
     shell::{At, Shell},
-    ui::{self, Ring as _},
+    ui,
 };
 use gpui_kit::*;
 use meh_client::connectors::{self, Offer};
@@ -104,13 +102,8 @@ impl Shell {
     ) -> Div {
         let (name, key) = (offer.is.name.clone(), offer.is.id.clone());
         let (says, host) = (offer.says(), offer.is.leads_to.clone());
-        let icon = match offer.is_githubs() {
-            true => emblem::githubs(emblem::IN_A_ROW, cx),
-            false => {
-                let icon = self.hub.read(cx).icon(offer.is.site.as_ref());
-                emblem(icon, emblem::IN_A_ROW, cx)
-            }
-        };
+        let icon = self.hub.read(cx).icon(offer.is.site.as_ref());
+        let icon = emblem(icon, emblem::IN_A_ROW, cx);
         let needs = offer.needs_first();
         let is_for_one = matches!(self.at, At::AddConnector(_));
         let tip = [Some(&*says), needs.as_deref()];
@@ -137,19 +130,6 @@ impl Shell {
             }),
             ..entry
         };
-        if offer.has_a_page() {
-            let open = cx.listener(|shell, _, window, cx| shell.go(At::GitHub, window, cx));
-            let chevron = under_the_icons(chevron(cx)).into_any_element();
-            let drawn = entry(chevron).draw(room, window, cx);
-            return cell(cx).child(
-                opening(&key, name, cx)
-                    .on_click(open)
-                    .aria_description(described)
-                    .tooltip(tip)
-                    .child(drawn.who)
-                    .children(drawn.ends),
-            );
-        }
         let id = SharedString::from(format!("add-{key}"));
         let asks_first = match offer.asks_first() {
             true => "…",
@@ -212,7 +192,7 @@ impl Shell {
     ) {
         if self.shown_connectors(cx).still_offers(&offer.is.id) {
             let is_for = self.fields.connectors.adds_to.clone();
-            self.set_up_connector(offer, place, is_for, None, window, cx);
+            self.set_up_connector(offer, place, is_for, window, cx);
         }
     }
 }
@@ -258,8 +238,6 @@ fn cell(cx: &App) -> Div {
     panel(cx).p(px(0.)).gap(px(0.)).items_stretch()
 }
 
-const RING: f32 = 1.;
-
 fn inside() -> Div {
     div()
         .w_full()
@@ -269,32 +247,6 @@ fn inside() -> Div {
         .gap(px(8.))
         .pl(px(LEFT))
         .pr(px(RIGHT))
-}
-
-fn opening(key: &str, name: String, cx: &App) -> Stateful<Div> {
-    let look = look(cx);
-    inside()
-        .id(SharedString::from(format!("open-{key}")))
-        .role(Role::Link)
-        .named(name)
-        .relative()
-        .tab_index(0)
-        .pl(px(LEFT - RING))
-        .pr(px(RIGHT - RING))
-        .rounded(px(10.))
-        .cursor_pointer()
-        .hover(|style| style.bg(look.raise_2))
-        .ring(look.focus)
-}
-
-fn under_the_icons(chevron: Svg) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .size(px(28.))
-        .items_center()
-        .justify_center()
-        .child(chevron)
 }
 
 #[cfg(test)]

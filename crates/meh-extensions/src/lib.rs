@@ -415,10 +415,7 @@ impl Extension {
     {
         if self.is.panel.is_none() {
             return Ok(Drawn {
-                view: View::Nothing {
-                    title: "Nothing open yet".to_owned(),
-                    text: "What it opens gets a panel of its own.".to_owned(),
-                },
+                view: View::nothing("Nothing open yet", "What it opens gets a panel of its own."),
                 up: Value::Null,
             });
         }

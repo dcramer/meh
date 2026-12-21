@@ -66,8 +66,15 @@ mod page_types;
 pub use meh_link::servers;
 
 use meh_link::api::{Index, Listed, Threads};
-use meh_proto::id::{ProjectId, ThreadId};
-use std::time::{SystemTime, UNIX_EPOCH};
+use meh_proto::{
+    extension::ExtensionId,
+    id::{ProjectId, ThreadId},
+    ui::EXTENSION_PAGE,
+};
+use std::{
+    str::FromStr,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 pub fn now_ms() -> u64 {
     SystemTime::now()
@@ -145,9 +152,29 @@ pub fn link_to(thread: ThreadId) -> String {
 }
 
 pub fn read_link(link: &str) -> Option<ThreadId> {
-    link.trim()
-        .strip_prefix("meh://thread/")?
-        .trim_end_matches('/')
-        .parse()
-        .ok()
+    read_after("meh://thread/", link)
+}
+
+pub fn read_extension_page(link: &str) -> Option<ExtensionId> {
+    read_after(EXTENSION_PAGE, link)
+}
+
+fn read_after<T: FromStr>(start: &str, link: &str) -> Option<T> {
+    let its = link.trim().strip_prefix(start)?;
+    its.trim_end_matches('/').parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_opens_the_thread_or_the_extensions_page_it_names() {
+        let thread = ThreadId::made_at(1);
+        assert_eq!(read_link(&link_to(thread)), Some(thread));
+        let page = read_extension_page("meh://extension/github");
+        assert_eq!(page.unwrap().as_str(), "github");
+        assert_eq!(read_link("meh://extension/github"), None);
+        assert_eq!(read_extension_page("https://github.com"), None);
+    }
 }

@@ -1,7 +1,10 @@
 use super::{Context, Panel, plural, show};
 use crate::adapter::Reply;
 use crate::words::{say, whole_sentence};
-use meh_link::{answer::Failure, shared::Archiving};
+use meh_link::{
+    answer::Failure,
+    shared::{Archiving, GITHUB},
+};
 use meh_proto::{
     content::Block,
     event::{PrState, PrStatus},
@@ -10,7 +13,7 @@ use meh_proto::{
         CheckState, Comment, Dropped, Mergeable, PULL_REQUEST_PANEL, PrChange, PrDetail, Verdict,
         all_passed,
     },
-    ui::{Button, Glance, Icon, Row, Shown, Tab, View},
+    ui::{Button, EXTENSION_PAGE, Glance, Icon, Row, Shown, Tab, View},
 };
 use meh_thread::{FIND_OUT_WHY, ONLY_ITS_OWN, RESOLVE};
 use serde::{Deserialize, Serialize};
@@ -59,6 +62,7 @@ impl Panel for PullRequest {
             .summary(context.thread)
             .is_ok_and(|summary| summary.now().is_running());
         let next = match &pr {
+            _ if context.desk.state().github_is_signed_out() => None,
             Some(pr) => next(pr, is_running),
             None => (!is_running && context.desk.is_on_github(context.thread))
                 .then(|| Button::new("Open a pull request", json!(Tell::Open))),
@@ -219,20 +223,28 @@ fn fix(comment: &Comment) -> String {
     )
 }
 
+fn signed_out() -> View {
+    let its_page = format!("{EXTENSION_PAGE}{GITHUB}");
+    View::Nothing {
+        title: "GitHub isn't signed in".into(),
+        text: "Pull requests show up here once it is.".into(),
+        button: Some(Button::link("Sign in", its_page)),
+    }
+}
+
 async fn overview(context: &Context<'_>) -> Result<View, Failure> {
     let Context { desk, thread, .. } = *context;
+    if desk.state().github_is_signed_out() {
+        return Ok(signed_out());
+    }
     let Some(Known {
         is: pr, trouble, ..
     }) = desk.read_pr(thread).await?
     else {
-        let (title, text) = (
+        return Ok(View::nothing(
             "No pull request yet",
             "Once the agent opens one, it shows up here.",
-        );
-        return Ok(View::Nothing {
-            title: title.into(),
-            text: text.into(),
-        });
+        ));
     };
     let summary = desk.worker().summary(thread).map_err(say)?;
     let stays = summary.pinned || summary.restored || summary.archived.is_some();

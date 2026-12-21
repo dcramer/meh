@@ -74,6 +74,7 @@ use meh_proto::{
     extension::is_own,
     folder::Watched,
     id::ThreadId,
+    pr::PULL_REQUEST_PANEL,
     thread,
     ui::{Button, Does, Icon, Row, Shown, Tab as Plugin, View},
 };
@@ -674,6 +675,16 @@ impl Shell {
         self.open_clicked(id, action, None, window, cx);
     }
 
+    pub fn open_pull_request(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let index = &self.hub.read(cx).index;
+        let listed = self.side.thread.and_then(|it| index.threads.get(&it));
+        let pr = listed.and_then(|listed| listed.summary.pr.as_ref());
+        match pr.filter(|_| index.state.github_is_off()) {
+            Some(pr) => self.open_link(&pr.url.clone(), window, cx),
+            None => self.open_tool(PULL_REQUEST_PANEL, Value::Null, window, cx),
+        }
+    }
+
     fn open_clicked(
         &mut self,
         id: &str,
@@ -711,6 +722,9 @@ impl Shell {
         let (name, icon) = match its {
             Some(its) => (its.name.clone(), its.icon.clone()),
             None if id == TERMINAL => ("Terminal".to_owned(), "terminal".to_owned()),
+            None if id == PULL_REQUEST_PANEL => {
+                ("Pull request".to_owned(), "git-pull-request".to_owned())
+            }
             None => (sentence(id).trim_end_matches('.').to_owned(), String::new()),
         };
         Plugin {
@@ -1554,7 +1568,11 @@ impl Shell {
             View::Meter { label, percent } => {
                 render_meter(format!("{:?}.{key}", self.at), label, *percent, cx)
             }
-            View::Nothing { title, text } => div()
+            View::Nothing {
+                title,
+                text,
+                button,
+            } => div()
                 .pt(px(48.))
                 .flex()
                 .flex_col()
@@ -1562,6 +1580,12 @@ impl Shell {
                 .gap(px(6.))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(title.clone()))
                 .child(ui::quiet(text.clone(), cx).text_center())
+                .children(button.as_ref().map(|button| {
+                    let key = format!("{key}.button");
+                    div()
+                        .pt(px(8.))
+                        .child(self.render_view_button(button, key, cx))
+                }))
                 .into_any_element(),
             View::Page { .. } => ui::quiet("Nothing is running.", cx).into_any_element(),
             View::Terminal { .. } => div().into_any_element(),

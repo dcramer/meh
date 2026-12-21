@@ -75,7 +75,6 @@ pub enum At {
     Connector(ConnectorId),
     ConnectorTools(Whose),
     ConnectorCalls(Whose),
-    GitHub,
     FoundConnectors,
     AddConnector(ProjectId),
     Skills(skills::Id),
@@ -92,10 +91,7 @@ impl At {
     pub fn offers_connectors(self) -> bool {
         matches!(
             self,
-            Self::Settings(Page::Connectors)
-                | Self::GitHub
-                | Self::FoundConnectors
-                | Self::AddConnector(_)
+            Self::Settings(Page::Connectors) | Self::FoundConnectors | Self::AddConnector(_)
         )
     }
 
@@ -133,7 +129,6 @@ impl At {
             Self::Connector(_)
             | Self::ConnectorTools(_)
             | Self::ConnectorCalls(_)
-            | Self::GitHub
             | Self::FoundConnectors => Some(Page::Connectors),
             Self::Skills(_) => Some(Page::Skills),
             Self::Device(_) => Some(Page::Devices),
@@ -1129,6 +1124,9 @@ impl Shell {
     pub fn open_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(thread) = meh_client::read_link(url) {
             return self.go(At::Thread(thread), window, cx);
+        }
+        if let Some(id) = meh_client::read_extension_page(url) {
+            return self.go(At::ExtensionSettings(id), window, cx);
         }
         if local_port(url).is_some() && self.side.has_a_thread() {
             return self.open_page(url, window, cx);

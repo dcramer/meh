@@ -3,7 +3,6 @@ mod calls;
 mod devices;
 mod fit;
 mod found;
-mod github;
 mod lines;
 mod offers;
 mod page;
@@ -18,15 +17,15 @@ use crate::{
     rows::{Head, group},
     settings::search::Search,
     setup::Setup,
-    shell::{At, Shell},
+    shell::Shell,
     ui::{self, Weight, field, mono},
 };
 pub use adding::SEARCH as ADDING;
 pub use found::SEARCH as FOUND;
 use gpui_kit::*;
-use lines::{Mine, Pointed};
+use lines::Pointed;
 use meh_client::{
-    connectors::{self, Act, GitHub, JustAdded, Offer, Row as Connector, Shown},
+    connectors::{self, Act, JustAdded, Offer, Row as Connector, Shown},
     link::Link,
     servers,
     sidebar::Page,
@@ -36,8 +35,8 @@ use meh_link::{
     api::{
         Hidden,
         connectors::{
-            AddConnector, AddFrom, Added, FinishSignIn, NewKey, Next, RemoveConnector,
-            SetConnectorKey, StartSignIn, TryConnector,
+            AddConnector, AddFrom, Added, FinishSignIn, Next, RemoveConnector, SetConnectorKey,
+            StartSignIn, TryConnector,
         },
         settings::{Change, Named},
     },
@@ -114,7 +113,7 @@ impl State {
         it.is_being_tried || self.trying.contains_key(&it.id) || self.is_adding(it.id)
     }
 
-    fn how_far_it_is(&self, id: Whose) -> Option<&'static str> {
+    pub fn how_far_it_is(&self, id: Whose) -> Option<&'static str> {
         let adding = id.connector().and_then(|id| self.adding.get(&id));
         if adding.is_some_and(|it| it.signs_in) {
             return Some(OPENING);
@@ -123,7 +122,7 @@ impl State {
         Some(if it.is_in_browser { WAITING } else { OPENING })
     }
 
-    fn is_signing_in(&self, id: Whose) -> bool {
+    pub fn is_signing_in(&self, id: Whose) -> bool {
         self.signing_in.contains_key(&id)
     }
 
@@ -165,13 +164,13 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut shown = self.shown_connectors(cx);
-        let has_none = shown.yours.is_empty() && shown.github.tools.is_empty();
+        let has_none = shown.yours.is_empty();
         let offered = shown.offers.len() + shown.found.len();
-        let count = shown.yours.len() + offered + usize::from(shown.github.is_yours);
+        let count = shown.yours.len() + offered;
         let search = self.search_page(Page::Connectors, count, window, cx);
         let cover = self.cover(&shown, window, cx);
         shown.yours.retain(|it| {
-            let is_pointed_at = self.focus_of(Mine::Connector(it.id)).is_some();
+            let is_pointed_at = self.focus_of(it.id).is_some();
             let about = [
                 Some(&*it.address),
                 Some(it.leads_to.as_str()),
@@ -181,13 +180,9 @@ impl Shell {
         });
         shown.offers.retain(|it| found::is_match(&search, it));
         shown.found.retain(|it| found::is_match(&search, it));
-        let github = &shown.github;
-        let has_github =
-            github.is_yours && search.finds(connectors::GITHUB, &[Some(&inside_github(github))]);
-        let github = has_github.then(|| self.github_row(github, window, cx));
         let rows = shown.yours.into_iter();
         let rows = rows.map(|it| self.render_connector_line(it, window, cx));
-        let rows: Vec<_> = github.into_iter().chain(rows).collect();
+        let rows: Vec<_> = rows.collect();
 
         let mut head = Head::new("Connectors").action(self.add_your_own(cx));
         if has_none {
@@ -234,13 +229,8 @@ impl Shell {
                 let at = shell.spots.menu("connector");
                 shell.show_connector_menu(id, at, window, cx)
             }));
-        let icon = match it.takes_a_token {
-            true => emblem::githubs(emblem::ON_ITS_OWN, cx),
-            false => {
-                let icon = self.hub.read(cx).icon(it.site.as_ref());
-                emblem(icon, emblem::ON_ITS_OWN, cx)
-            }
-        };
+        let icon = self.hub.read(cx).icon(it.site.as_ref());
+        let icon = emblem(icon, emblem::ON_ITS_OWN, cx);
         let about = mono(it.address.clone()).text_color(look(cx).quiet);
         let way_in = self.way_in_rows(&it, cx);
         let how_it_goes = self.how_it_goes(&it, cx);
@@ -350,7 +340,7 @@ impl Shell {
                     is_for,
                 });
                 self.goes_on(id, &next, window, cx);
-                self.stand_at(Mine::Connector(id.into()), window, cx);
+                self.stand_at(id.into(), window, cx);
             }
             Err(error) => {
                 if matches!(error, ClientError::Lost) {
@@ -372,7 +362,6 @@ impl Shell {
         offer: &Offer,
         place: Option<String>,
         is_for: For,
-        key: Option<NewKey>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -382,12 +371,12 @@ impl Shell {
             place,
         };
         let id = self.fields.connectors.id_for(&from, &is_for);
-        let signs_in = offer.signs_in() && key.is_none();
+        let signs_in = offer.signs_in();
         let asked = link.ask_again(AddConnector {
             connector: id,
             from: from.clone(),
             is_for: is_for.clone(),
-            key,
+            key: None,
             agreed: offer.is.ask_first.is_some(),
         });
         let goes_to = offer.is.is_for.clone().unwrap_or_else(|| is_for.clone());
@@ -421,12 +410,7 @@ impl Shell {
             offer: Some(offer.is.clone()),
             is_for: goes_to,
         });
-        let is_inside_github = offer.is_githubs() && self.at == At::Settings(Page::Connectors);
-        let there = match is_inside_github {
-            true => Mine::GitHub,
-            false => Mine::Connector(id.into()),
-        };
-        self.stand_at(there, window, cx);
+        self.stand_at(id.into(), window, cx);
     }
 
     fn goes_on(
@@ -454,7 +438,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn sign_in_to_connector(&mut self, id: Whose, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn sign_in_to_connector(&mut self, id: Whose, window: &mut Window, cx: &mut Context<Self>) {
         let is_there = connectors::row_of(&self.hub.read(cx).index, id).is_some();
         if !is_there || self.fields.connectors.is_busy_with(id) {
             return;
@@ -646,15 +630,6 @@ impl Shell {
     }
 }
 
-fn inside_github(github: &GitHub) -> String {
-    let tools = github.tools.iter();
-    let tools = tools.flat_map(|it| [&*it.name, &*it.address]);
-    let all = [github.about, connectors::GITHUBS_SITE]
-        .into_iter()
-        .chain(tools);
-    all.collect::<Vec<_>>().join(" ")
-}
-
 async fn open_the_browser(link: &Link, id: Whose) -> Result<(Door, String), String> {
     let door = link.run(async { Ok(Door::open().await) }).await;
     let door = door.map_err(said)?.map_err(lost)?;
@@ -686,33 +661,7 @@ fn lost(error: std::io::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::api::{
-        Index,
-        connectors::{Agree, Offer as Offered},
-    };
     use std::prelude::v1::test;
-
-    #[test]
-    fn a_search_finds_what_is_inside_github() {
-        let offer = Offered {
-            name: "acme-code".into(),
-            known_as: Some(connectors::GITHUB.into()),
-            ask_first: Some(Agree {
-                runs: "https://api.githubcopilot.com/mcp/".into(),
-                ..Agree::default()
-            }),
-            ..Offered::default()
-        };
-        let added = JustAdded {
-            id: ConnectorId::made_at(1),
-            offer: Some(offer),
-            is_for: For::Every,
-        };
-        let shown = connectors::shown(&Index::default(), &[], &For::Every, &[added]);
-        let words = inside_github(&shown.github);
-        assert!(words.contains("acme-code") && words.contains("api.githubcopilot.com"));
-        assert!(words.contains(shown.github.about));
-    }
 
     fn started() -> SigningIn {
         SigningIn {

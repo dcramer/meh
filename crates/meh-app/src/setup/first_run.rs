@@ -24,6 +24,7 @@ use meh_desktop::{
 use meh_link::{
     api::{WorkerInfo, projects::LookIn},
     client,
+    shared::{self, GITHUB},
 };
 use meh_proto::id::DeviceId;
 
@@ -60,6 +61,16 @@ fn plain_row(
     detail: impl Into<SharedString>,
     cx: &App,
 ) -> Stateful<Div> {
+    led_by(None, id, title, detail, cx)
+}
+
+fn led_by(
+    lead: Option<AnyElement>,
+    id: impl Into<ElementId>,
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    cx: &App,
+) -> Stateful<Div> {
     let look = look(cx);
     let detail = detail.into();
     div()
@@ -72,6 +83,7 @@ fn plain_row(
         .py(px(10.))
         .bg(look.raise)
         .ring(look.focus)
+        .children(lead)
         .child(
             div()
                 .flex_1()
@@ -672,18 +684,31 @@ impl Shell {
         if github.is_signed_in() || github.cannot_sign_in {
             return None;
         }
-        let why = match github.is_over {
-            true => "Its sign-in ran out.",
-            false => "Lists your repos here.",
+        let its = shared::Whose::Extension(GITHUB.parse().ok()?);
+        let title = "Sign in to GitHub";
+        let row = match self.fields.connectors.how_far_it_is(its) {
+            Some(words) => {
+                let cancel = ui::button("stop-github", "Cancel", Weight::Plain, cx)
+                    .on_click(cx.listener(move |shell, _, _, cx| shell.stop_waiting_for(its, cx)))
+                    .named("Stop signing in to GitHub");
+                let spinner = ui::spinner("signing-in", &look(cx));
+                led_by(Some(spinner), "github", title, words, cx).child(cancel)
+            }
+            None => {
+                let why = match github.is_over {
+                    true => "Its sign-in expired",
+                    false => "Lists your repos here.",
+                };
+                answer("github", title, why, waiting, cx)
+                    .when(waiting, |row| row.opacity(0.5))
+                    .child(chevron(cx))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        if !waiting {
+                            shell.sign_in_to_connector(its, window, cx);
+                        }
+                    }))
+            }
         };
-        let row = answer("github", "Sign in to GitHub", why, waiting, cx)
-            .when(waiting, |row| row.opacity(0.5))
-            .child(chevron(cx))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                if !waiting {
-                    shell.sign_in_to_github(window, cx);
-                }
-            }));
         Some(group(vec![row]).into_any_element())
     }
 

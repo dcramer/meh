@@ -102,24 +102,11 @@ fn site_at(url: &str) -> Option<String> {
 fn each_popular_one_leads_to_its_own_site() {
     for it in &ALL {
         for server in it.servers() {
-            assert_eq!(site_behind(&server).as_deref(), Some(it.site));
-            let is_asked = popular_sites().any(|site| site == it.site);
-            assert_eq!(site_of(&server).is_some(), is_asked, "{}", it.name);
+            assert_eq!(site_of(&server).as_deref(), Some(it.site));
         }
     }
     let linear = site_at("https://MCP.linear.app/mcp/readonly");
     assert_eq!(linear.as_deref(), Some("linear.app"));
-}
-
-#[test]
-fn githubs_is_never_asked_for_since_we_draw_it() {
-    assert_eq!(popular_sites().count(), ALL.len() - 1);
-    for url in [
-        "https://API.githubcopilot.com/mcp/readonly",
-        "https://github.com/mcp",
-    ] {
-        assert_eq!(site_at(url), None, "{url}");
-    }
 }
 
 #[test]

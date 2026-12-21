@@ -20,7 +20,7 @@ use meh_link::{
         ConnectorKey, Scope,
         connectors::{AddConnector, AddFrom, Added, NewConnector, NewKey, Next},
     },
-    servers::{AUTHORIZATION, secrets},
+    servers::secrets,
     shared::{For, McpServer, State as Settings},
 };
 use meh_proto::id::ConnectorId;
@@ -151,12 +151,7 @@ fn next(server: &McpServer, mut has: impl FnMut(&str) -> bool) -> Next {
     if let Some(name) = keys.find(|name| !has(name)) {
         return Next::SetKey { name };
     }
-    match super::servers::takes_a_token(server) && secrets(server).is_empty() {
-        true => Next::SetKey {
-            name: AUTHORIZATION.to_owned(),
-        },
-        false => Next::Nothing,
-    }
+    Next::Nothing
 }
 
 pub(super) fn a_free_name(settings: &Settings, name: &str, is_for: &For) -> String {

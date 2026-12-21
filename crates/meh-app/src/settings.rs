@@ -125,10 +125,7 @@ impl Shell {
             }
             At::Profile(_) => self.hub.update(cx, Hub::ask_usage),
             At::Device(id) => self.follow_load(id, cx),
-            At::Settings(Page::Connectors)
-            | At::GitHub
-            | At::FoundConnectors
-            | At::AddConnector(_) => {
+            At::Settings(Page::Connectors) | At::FoundConnectors | At::AddConnector(_) => {
                 match self.at {
                     At::AddConnector(project) => self.fields.connectors.adds_only_for(project),
                     At::Settings(_) => self.fields.connectors.adds_as_before(),
@@ -272,7 +269,6 @@ impl Shell {
             At::Settings(Page::Connectors) => self.render_connectors(window, cx),
             At::Connector(id) => self.render_connector(id, cx),
             At::ExtensionSettings(id) => self.render_extension_page(id, window, cx),
-            At::GitHub => self.render_github_page(window, cx),
             At::FoundConnectors => self.render_found_connectors(window, cx),
             At::AddConnector(project) => self.render_add_connector_for(project, window, cx),
             At::Settings(Page::Skills) => self.render_skills(window, cx),

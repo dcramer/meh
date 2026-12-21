@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import { createServer as createProxy } from 'node:http';
 import { createServer } from 'node:https';
 import { join, resolve } from 'node:path';
+import * as github from './github.mjs';
 import * as icons from './icons.mjs';
 import * as sentry from './sentry.mjs';
 import { answers } from './tickets.mjs';
@@ -68,14 +69,14 @@ export const ODD = {
   variables: { command: 'tickets', env: Object.fromEntries(many(150, (at) => [`VARIABLE_${at}`, '1'])) },
 };
 
-export const hosts = () => [...new Set([SENTRY, ...sentry.hosts(), ...[...fs.readFileSync(LIST, 'utf8').matchAll(/"https:\/\/((?:mcp|api)\.[^/"]+)/g)].map(([, host]) => host)])];
+export const hosts = () => [...new Set([SENTRY, TAKES_A_TOKEN, ...sentry.hosts(), ...[...fs.readFileSync(LIST, 'utf8').matchAll(/"https:\/\/((?:mcp|api)\.[^/"]+)/g)].map(([, host]) => host)])];
 
 export function certify(folder) {
   const at = (name) => join(folder, name);
   const openssl = (...args) => execFileSync('openssl', args, { stdio: 'ignore' });
   const key = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '2'];
   openssl('req', '-x509', ...key, '-subj', '/CN=meh look', '-keyout', at('ca.key'), '-out', at('ca.pem'));
-  const names = `subjectAltName=${[...hosts(), ...icons.sites()].map((host) => `DNS:${host}`).join()}`;
+  const names = `subjectAltName=${[...hosts(), ...github.hosts(), ...icons.sites()].map((host) => `DNS:${host}`).join()}`;
   openssl('req', '-x509', ...key, '-subj', '/CN=pretend', '-addext', names, '-addext', 'basicConstraints=critical,CA:FALSE', '-CA', at('ca.pem'), '-CAkey', at('ca.key'), '-keyout', at('site.key'), '-out', at('site.pem'));
   return at('ca.pem');
 }
@@ -103,6 +104,10 @@ async function answer(request, response) {
   const say = (it, status = 200) => response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(it));
   let body = '';
   for await (const part of request.setEncoding('utf8')) body += part;
+  if (github.hosts().includes(host)) {
+    const { status, body: its, headers } = github.answers(new URL(request.url, here), request, body);
+    return response.writeHead(status, { 'content-type': 'application/json', ...headers }).end(its);
+  }
   const signsIn = !LETS_EVERYBODY_IN.includes(host) && host !== TAKES_A_TOKEN;
   if (signsIn && pathname.startsWith('/.well-known/oauth-protected-resource')) return say({ resource: here, authorization_servers: [here] });
   if (signsIn && pathname === '/.well-known/oauth-authorization-server') {
@@ -142,10 +147,10 @@ async function answer(request, response) {
   return say({ jsonrpc: '2.0', id, result: (host === SENTRY ? sentry.does : answers)[method]?.(params ?? {}) ?? {} });
 }
 
-export async function serve(folder) {
+export async function serve(folder, hasConnectors) {
   const read = (name) => fs.readFileSync(join(folder, name));
   const site = createServer({ key: read('site.key'), cert: read('site.pem') }, answer);
-  const known = hosts().filter((host) => host !== IS_DOWN);
+  const known = [...github.hosts(), ...(hasConnectors ? hosts().filter((host) => host !== IS_DOWN) : [])];
   const proxy = createProxy((_, response) => response.writeHead(502).end());
   proxy.on('connect', ({ url }, socket) => {
     socket.on('error', () => {});

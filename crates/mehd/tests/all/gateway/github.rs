@@ -1531,4 +1531,11 @@ async fn turned_off_nothing_waits_for_github_and_an_agent_hears_that_its_off() {
     assert!(github::carries(gateway, remote.worker, "acme/api"));
     uses("pr_status", json!({})).await.unwrap();
     assert_eq!(github.how.lock().unwrap().issued, 1, "still signed in");
+
+    remote.app.ask(SignOutOfGitHub {}).await.unwrap();
+    let is_out = async || desk.state().github_is_signed_out();
+    meh_testing::until(is_out, |is_out| *is_out).await;
+    let shown = remote.clicks(thread, Value::Null).await.unwrap();
+    let link = json!({"label": "Sign in", "link": "meh://extension/github", "primary": false});
+    assert_eq!(shown["view"]["button"], link, "{shown}");
 }

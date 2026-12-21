@@ -17,20 +17,14 @@ use std::{cell::Cell, rc::Rc};
 const ROOM_AROUND: Pixels = px(12.);
 const SIDES: f32 = 16.;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Mine {
-    GitHub,
-    Connector(Whose),
-}
-
 pub struct Pointed {
-    at: Mine,
+    at: Whose,
     focus: FocusHandle,
     is_in_view: Rc<Cell<bool>>,
 }
 
 impl Shell {
-    pub(super) fn stand_at(&mut self, at: Mine, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn stand_at(&mut self, at: Whose, window: &mut Window, cx: &mut Context<Self>) {
         if !self.at.offers_connectors() {
             return cx.notify();
         }
@@ -44,7 +38,7 @@ impl Shell {
         cx.notify();
     }
 
-    pub(super) fn focus_of(&self, it: Mine) -> Option<FocusHandle> {
+    pub(super) fn focus_of(&self, it: Whose) -> Option<FocusHandle> {
         let pointed = self.fields.connectors.pointed.as_ref();
         let pointed = pointed.filter(|pointed| pointed.at == it)?;
         Some(pointed.focus.clone())
@@ -57,18 +51,12 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let its = &self.fields.connectors;
-        let github = &shown.github;
-        let yours = github.tools.iter().chain(&shown.yours).map(|it| {
+        let yours = shown.yours.iter().map(|it| {
             let buttons = (its.is_signing_in(it.id), self.can_sign_in(it));
             (it.id, buttons, self.can_be_taken_away(it))
         });
         let offers = shown.all_offers().map(|it| (&it.is.name, it.says()));
-        let drawn = (
-            github.is_yours,
-            github.needs_you,
-            yours.collect::<Vec<_>>(),
-            offers.collect::<Vec<_>>(),
-        );
+        let drawn = (yours.collect::<Vec<_>>(), offers.collect::<Vec<_>>());
         let still = &mut self.fields.connectors.still;
         still.drew(&drawn, window.mouse_position());
         if !still.is_waiting() || window.last_input_was_touch() {
@@ -120,7 +108,6 @@ impl Shell {
             self.take_connector_away(id, &it.name, cx)
                 .into_any_element()
         });
-        let mine = Mine::Connector(id);
         let standing = self.standing(&it, cx);
         let has_failed = problem.is_some();
         let says = match &standing {
@@ -142,7 +129,7 @@ impl Shell {
             opens: true,
         };
         let row = self.connector_row(entry, window, cx);
-        let row = row.focus(self.focus_of(mine)).opens(
+        let row = row.focus(self.focus_of(id)).opens(
             key("connector"),
             cx.listener(move |shell, _, window, cx| {
                 if connectors::row_of(&shell.hub.read(cx).index, id).is_some() {
@@ -157,7 +144,7 @@ impl Shell {
         let row = row
             .render(cx)
             .aria_description(described)
-            .children(self.brings_into_view(mine));
+            .children(self.brings_into_view(id));
         match problem {
             Some(problem) => row.tooltip(ui::tip(problem, &self.holes)),
             None => row,
@@ -195,13 +182,8 @@ impl Shell {
     }
 
     fn icon_of(&self, it: &Connector, cx: &App) -> Div {
-        match it.takes_a_token {
-            true => emblem::githubs(emblem::IN_A_ROW, cx),
-            false => {
-                let icon = self.hub.read(cx).icon(it.site.as_ref());
-                emblem(icon, emblem::IN_A_ROW, cx)
-            }
-        }
+        let icon = self.hub.read(cx).icon(it.site.as_ref());
+        emblem(icon, emblem::IN_A_ROW, cx)
     }
 
     pub(super) fn connector_row(&self, entry: Entry, window: &Window, cx: &App) -> Row {
@@ -240,7 +222,7 @@ impl Shell {
 
     fn can_sign_in(&self, it: &Connector) -> bool {
         let is_signing_in = self.fields.connectors.is_signing_in(it.id);
-        is_signing_in || (it.wants_sign_in.is_some() && !it.takes_a_token)
+        is_signing_in || it.wants_sign_in.is_some()
     }
 
     fn can_be_taken_away(&self, it: &Connector) -> bool {
@@ -251,7 +233,7 @@ impl Shell {
             && (it.was_never_signed_in || (self.is_new(it.id) && waits_or_failed))
     }
 
-    pub(super) fn brings_into_view(&self, it: Mine) -> Option<impl IntoElement> {
+    pub(super) fn brings_into_view(&self, it: Whose) -> Option<impl IntoElement> {
         let pointed = self.fields.connectors.pointed.as_ref();
         let pointed = pointed.filter(|pointed| pointed.at == it && !pointed.is_in_view.get())?;
         let is_in_view = pointed.is_in_view.clone();
@@ -311,13 +293,18 @@ impl Shell {
             }
             shell.fields.connectors.still.signs_in(id);
             shell.sign_in_to_connector(id, window, cx);
-            shell.stand_at(Mine::Connector(id), window, cx);
+            shell.stand_at(id, window, cx);
         }))
     }
 
     fn stop_signing_in(&mut self, id: Whose, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_waiting_for(id, cx);
+        self.stand_at(id, window, cx);
+    }
+
+    pub fn stop_waiting_for(&mut self, id: Whose, cx: &mut Context<Self>) {
         self.fields.connectors.signing_in.remove(&id);
-        self.stand_at(Mine::Connector(id), window, cx);
+        cx.notify();
     }
 
     fn take_connector_away(&self, id: Whose, name: &str, cx: &Context<Self>) -> Stateful<Div> {
@@ -341,22 +328,12 @@ impl Shell {
         ))
     }
 
-    fn beside(&self, id: Whose, cx: &App) -> Option<Mine> {
+    fn beside(&self, id: Whose, cx: &App) -> Option<Whose> {
         let shown = self.shown_connectors(cx);
-        let github = &shown.github;
-        let no_tools = [].as_slice();
-        let (yours, tools, has_github) = match self.at {
-            At::GitHub => (no_tools, &*github.tools, false),
-            At::FoundConnectors => (&*shown.yours, no_tools, false),
-            At::AddConnector(_) => (&*shown.yours, &*github.tools, false),
-            _ => (&*shown.yours, no_tools, github.is_yours),
-        };
         let only_new = matches!(self.at, At::FoundConnectors | At::AddConnector(_));
         let is_here = |it: &&Connector| !only_new || self.is_new(it.id);
-        let first = has_github.then_some(Mine::GitHub);
-        let yours = yours.iter().chain(tools).filter(is_here);
-        let yours = yours.map(|it| Mine::Connector(it.id));
-        next_to(&first.into_iter().chain(yours).collect::<Vec<_>>(), id)
+        let yours = shown.yours.iter().filter(is_here).map(|it| it.id);
+        next_to(&yours.collect::<Vec<_>>(), id)
     }
 }
 
@@ -364,11 +341,7 @@ fn stop(id: Whose) -> SharedString {
     format!("stop-{id}").into()
 }
 
-pub(super) fn described(
-    host: &str,
-    says: Option<SharedString>,
-    only_for: Option<&str>,
-) -> SharedString {
+fn described(host: &str, says: Option<SharedString>, only_for: Option<&str>) -> SharedString {
     let only_for = only_for.map(|name| format!("For {name}"));
     let says = says.map(|says| says.to_string());
     let all = [says, only_for, Some(host.to_owned())];
@@ -379,8 +352,8 @@ pub(super) fn described(
         .into()
 }
 
-fn next_to(all: &[Mine], gone: Whose) -> Option<Mine> {
-    let at = all.iter().position(|it| *it == Mine::Connector(gone))?;
+fn next_to(all: &[Whose], gone: Whose) -> Option<Whose> {
+    let at = all.iter().position(|it| *it == gone)?;
     all.get(at + 1).or(all[..at].last()).copied()
 }
 
@@ -405,12 +378,10 @@ mod tests {
     #[test]
     fn after_one_goes_the_keyboard_is_on_a_row_and_never_on_an_add_button() {
         let [before, gone, after] = [1, 2, 3].map(|at| ConnectorId::made_at(at).into());
-        let next = |all: &[Mine]| next_to(all, gone);
-        let [first, second, third] = [before, gone, after].map(Mine::Connector);
-        assert_eq!(next(&[first, second, third]), Some(third));
-        assert_eq!(next(&[first, second]), Some(first));
-        assert_eq!(next(&[Mine::GitHub, second]), Some(Mine::GitHub));
-        assert_eq!(next(&[second]), None);
+        let next = |all: &[Whose]| next_to(all, gone);
+        assert_eq!(next(&[before, gone, after]), Some(after));
+        assert_eq!(next(&[before, gone]), Some(before));
+        assert_eq!(next(&[gone]), None);
     }
 
     #[test]

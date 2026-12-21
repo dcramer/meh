@@ -2,7 +2,6 @@ pub mod add_device;
 mod bring;
 mod clones;
 pub mod first_run;
-mod github;
 mod handoff;
 mod installer;
 mod let_in;
@@ -67,7 +66,6 @@ use std::{
 use {
     add_device::NewDevice,
     bring::Bring,
-    github::SigningIn,
     let_in::LetIn,
     like_ssh::Place,
     meet::Looking,
@@ -124,7 +122,6 @@ pub enum Step {
     Profile(Adding),
     Connector,
     Skills,
-    GitHub(SigningIn),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -802,11 +799,6 @@ impl Shell {
             Step::Profile(_) => self.profile_next(window, cx),
             Step::Connector => self.connector_next(&typed, window, cx),
             Step::Skills => self.skills_next(&typed, window, cx),
-            Step::GitHub(SigningIn::Failed) => self.sign_in_to_github(window, cx),
-            Step::GitHub(SigningIn::Browser { .. }) if !typed.is_empty() => {
-                self.back_from_github(typed, window, cx);
-            }
-            Step::GitHub(_) => {}
         }
         cx.notify();
     }
@@ -1234,7 +1226,6 @@ impl Shell {
             Step::Skills => self.render_add_skills(setup, cx),
             Step::Computer(_) => self.render_add_device(window, cx),
             Step::Joined { worker, agents } => self.render_joined(*worker, agents, cx),
-            Step::GitHub(signing_in) => self.render_github(signing_in, cx),
             Step::Bring(_) => self.render_bring(cx),
             Step::Clones {
                 worker,

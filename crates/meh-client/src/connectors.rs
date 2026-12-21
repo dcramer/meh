@@ -41,8 +41,6 @@ pub struct Row {
     pub in_the_menu: Vec<Act>,
     pub wants_sign_in: Option<&'static str>,
     pub was_never_signed_in: bool,
-    pub takes_a_token: bool,
-    pub token_made_at: Option<String>,
     pub problems: Vec<String>,
     pub problem_everywhere: Option<String>,
     pub is_on_the_device: bool,
@@ -51,8 +49,6 @@ pub struct Row {
     pub page: String,
 }
 
-pub const GITHUB: &str = "GitHub";
-pub const GITHUBS_SITE: &str = "github.com";
 const EXPIRED: &str = "Expired";
 
 impl Row {
@@ -161,8 +157,6 @@ fn drawn(index: &Index, id: Whose, connector: &Connector, account: Option<&Accou
         in_the_menu: in_the_menu(&state, &way_in),
         wants_sign_in: wants_sign_in(&state, account),
         was_never_signed_in,
-        takes_a_token: way_in::takes_a_token(&state),
-        token_made_at: way_in::token_made_at(&state),
         problems: problems(index, &state.trouble),
         problem_everywhere: everywhere.map(|its| capital(&its.what)),
         is_on_the_device,
@@ -204,10 +198,7 @@ fn wants_sign_in(state: &ConnectorState, account: Option<&Account>) -> Option<&'
         api::WayIn::NotSignedIn => Some("Not signed in"),
         api::WayIn::SignedOut => Some("Signed out"),
         api::WayIn::Expired { .. } => Some(EXPIRED),
-        api::WayIn::TurnedAway => Some(match way_in::takes_a_token(state) {
-            true => "Needs a token",
-            false => "Needs sign-in",
-        }),
+        api::WayIn::TurnedAway => Some("Needs sign-in"),
         _ => None,
     }
 }
@@ -280,14 +271,6 @@ impl Offer {
         all.join(". ")
     }
 
-    pub fn is_githubs(&self) -> bool {
-        self.is.known_as.as_deref() == Some(GITHUB)
-    }
-
-    pub fn has_a_page(&self) -> bool {
-        matches!(self.is.needs, Needs::Token { .. })
-    }
-
     pub fn signs_in(&self) -> bool {
         self.is.needs == Needs::SignIn
     }
@@ -330,8 +313,6 @@ impl JustAdded {
             in_the_menu: vec![],
             wants_sign_in: None,
             was_never_signed_in: false,
-            takes_a_token: offer.known_as.as_deref() == Some(GITHUB),
-            token_made_at: None,
             problems: vec![],
             problem_everywhere: None,
             is_on_the_device: true,
@@ -342,41 +323,15 @@ impl JustAdded {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct GitHub {
-    pub about: &'static str,
-    pub state: Option<&'static str>,
-    pub is_yours: bool,
-    pub needs_you: bool,
-    pub tools: Vec<Row>,
-    pub offers: Vec<Offer>,
-    pub takes_a_token: Option<Offer>,
-}
-
-impl GitHub {
-    pub fn token_made_at(&self) -> Option<&str> {
-        let offered = self.takes_a_token.as_ref();
-        let offered = offered.and_then(|offer| match &offer.is.needs {
-            Needs::Token { made_at } => Some(&**made_at),
-            _ => None,
-        });
-        let tools = self.tools.iter();
-        let mut added = tools.filter_map(|it| it.token_made_at.as_deref());
-        offered.or_else(|| added.next())
-    }
-}
-
 pub struct Shown {
     pub yours: Vec<Row>,
-    pub github: GitHub,
     pub offers: Vec<Offer>,
     pub found: Vec<Offer>,
 }
 
 impl Shown {
     pub fn all_offers(&self) -> impl Iterator<Item = &Offer> {
-        let listed = self.offers.iter().chain(&self.github.offers);
-        listed.chain(&self.found)
+        self.offers.iter().chain(&self.found)
     }
 
     pub fn still_offers(&self, id: &str) -> bool {
@@ -390,9 +345,6 @@ pub fn shown(
     adds_to: &For,
     just_added: &[JustAdded],
 ) -> Shown {
-    let is_githubs = |it: &Row| it.known_as.as_deref() == Some(GITHUB);
-    let all = with_just_added(index, just_added).into_iter();
-    let (tools, yours): (Vec<_>, Vec<_>) = all.partition(is_githubs);
     let is_taken = |offer: &api::Offer| {
         let is_for = offer.is_for.as_ref().unwrap_or(adds_to);
         let is_it = |its: &api::Offer| its.id == offer.id;
@@ -401,33 +353,9 @@ pub fn shown(
     };
     let offers = offers.iter().filter(|offer| !is_taken(offer));
     let offers = offers.map(|offer| Offer::of(index, offer));
-    let (of_github, offers): (Vec<_>, Vec<_>) =
-        offers.partition(|it| it.is_githubs() && !it.has_a_page());
-    let (found, offers): (Vec<_>, Vec<_>) = offers.into_iter().partition(|it| it.is.is_found());
-    let takes_a_token = offers.iter().find(|offer| offer.has_a_page()).cloned();
-    let github = GitHub {
-        takes_a_token,
-        ..github(index, tools, of_github)
-    };
-    let offers = offers
-        .into_iter()
-        .filter(|offer| !offer.has_a_page() || !github.is_yours)
-        .map(
-            |offer| match offer.has_a_page() && !github.offers.is_empty() {
-                true => Offer {
-                    is: api::Offer {
-                        about: FOUND_TOOLS.to_owned(),
-                        ..offer.is
-                    },
-                    ..offer
-                },
-                false => offer,
-            },
-        );
-    let offers = offers.collect();
+    let (found, offers) = offers.partition(|it| it.is.is_found());
     Shown {
-        yours,
-        github,
+        yours: with_just_added(index, just_added),
         offers,
         found,
     }
@@ -441,34 +369,6 @@ fn with_just_added(index: &Index, just_added: &[JustAdded]) -> Vec<Row> {
         there.map_or_else(|| it.drawn(index), |there| Some(row(index, it.id, there)))
     });
     before.chain(new).collect()
-}
-
-const FOUND_TOOLS: &str = "Tools found on your devices";
-
-fn github(index: &Index, tools: Vec<Row>, offers: Vec<Offer>) -> GitHub {
-    let github = &index.github;
-    let needs_you = index.needs_github();
-    let about = match (github.is_signed_in(), tools.is_empty()) {
-        (false, _) if needs_you || github.is_over => "To follow, open and merge pull requests",
-        (true, false) => "Pull requests and tools",
-        (true, true) if !offers.is_empty() => "Pull requests. Tools found on your devices",
-        (true, true) => "Pull requests",
-        (false, _) => "Tools for agents",
-    };
-    let state = match (github.is_over, github.cannot_sign_in) {
-        (true, true) => Some(CANT_SIGN_IN),
-        (true, false) => Some(EXPIRED),
-        (false, _) => needs_you.then_some("Not signed in"),
-    };
-    GitHub {
-        about,
-        state,
-        is_yours: needs_you || github.is_signed_in() || github.is_over || !tools.is_empty(),
-        needs_you,
-        tools,
-        offers,
-        takes_a_token: None,
-    }
 }
 
 #[cfg(test)]
@@ -524,27 +424,6 @@ mod tests {
     }
 
     #[test]
-    fn github_is_needed_once_a_project_is_there_and_nobody_is_signed_in() {
-        let mut index = Index::default();
-        let mut add = |at, remote: &str| {
-            let project = Project {
-                remote: Some(remote.into()),
-                ..Project::default()
-            };
-            index.state.projects.insert(ProjectId::made_at(at), project);
-            index.needs_github()
-        };
-        assert!(!add(1, "git@gitlab.com:acme/calc.git"));
-        assert!(add(2, "git@github.com:acme/calc.git"));
-        index.github.who = Some("dana".into());
-        assert!(!index.needs_github());
-        index.github.is_over = true;
-        assert!(index.needs_github());
-        index.github.cannot_sign_in = true;
-        assert!(!index.needs_github(), "there's nothing to do about it");
-    }
-
-    #[test]
     fn a_connector_shows_what_the_gateway_says_of_it() {
         let (mut index, id) = with(remote(true));
         let mut says = |state: ConnectorState| {
@@ -568,14 +447,6 @@ mod tests {
         assert_eq!(row.wants_sign_in, Some(EXPIRED));
         let row = says(is(api::WayIn::TurnedAway));
         assert_eq!(row.wants_sign_in, Some("Needs sign-in"));
-        let made_at = "https://github.com/settings".to_owned();
-        let token = ConnectorState {
-            can: vec![api::Act::PasteToken { made_at }],
-            ..is(api::WayIn::TurnedAway)
-        };
-        let row = says(token);
-        assert_eq!(row.wants_sign_in, Some("Needs a token"));
-        assert!(row.takes_a_token && row.token_made_at.is_some());
         assert_eq!(says(is(api::WayIn::Nothing)).wants_sign_in, None);
     }
 
@@ -643,12 +514,7 @@ mod tests {
             about: "Issues and projects".into(),
             known_as: Some(name.into()),
             from: OfferFrom::Known,
-            needs: match name {
-                GITHUB => Needs::Token {
-                    made_at: "https://github.com/settings".into(),
-                },
-                _ => Needs::SignIn,
-            },
+            needs: Needs::SignIn,
             ..api::Offer::default()
         }
     }
@@ -675,15 +541,6 @@ mod tests {
             file: ".mcp.json".into(),
             on: DeviceId::made_at(1),
             project,
-        }
-    }
-
-    fn githubs(from: OfferFrom) -> api::Offer {
-        api::Offer {
-            known_as: Some(GITHUB.into()),
-            has_a_key: true,
-            needs: Needs::Nothing,
-            ..found("gh", from)
         }
     }
 
@@ -756,81 +613,6 @@ mod tests {
         );
         assert_eq!(found.needs_first().as_deref(), Some("Needs Node"));
         assert!(found.asks_first());
-    }
-
-    #[test]
-    fn github_says_in_a_few_words_what_it_waits_for() {
-        let mut index = Index::default();
-        let state = |index: &Index| shown(index, &[], &For::Every, &[]).github.state;
-        assert_eq!(state(&index), None);
-        let remote = Some("git@github.com:acme/calc.git".into());
-        let calc = Project {
-            remote,
-            ..Project::default()
-        };
-        index.state.projects.insert(ProjectId::made_at(1), calc);
-        assert_eq!(state(&index), Some("Not signed in"));
-        index.github.who = Some("dana".into());
-        assert_eq!(state(&index), None);
-        index.github.is_over = true;
-        assert_eq!(state(&index), Some(EXPIRED));
-        index.github.cannot_sign_in = true;
-        assert_eq!(state(&index), Some("This build of meh can't sign in"));
-    }
-
-    #[test]
-    fn there_is_one_github_with_its_tools_inside() {
-        let mut index = Index::default();
-        let offers = [known(GITHUB), githubs(in_settings("Codex", None))];
-        let see = |index: &Index| shown(index, &offers, &For::Every, &[]);
-        let there = see(&index);
-        let [offer] = &there.offers[..] else {
-            panic!("one GitHub");
-        };
-        assert!(offer.has_a_page() && !there.github.is_yours);
-        let made_at = there.github.token_made_at();
-        assert_eq!(made_at, Some("https://github.com/settings"));
-        assert_eq!(offer.says(), "Tools found on your devices");
-        assert_eq!(names(&there.github.offers), ["gh"]);
-
-        index.github.who = Some("dana".into());
-        let there = see(&index);
-        assert!(there.offers.is_empty() && there.github.is_yours);
-        assert_eq!(
-            there.github.about,
-            "Pull requests. Tools found on your devices"
-        );
-
-        let (mut index, id) = with(remote(false));
-        let known_as = Some(GITHUB.to_owned());
-        let state = ConnectorState {
-            known_as,
-            ..is(api::WayIn::Nothing)
-        };
-        index.connectors.insert(id, state);
-        let there = shown(&index, &[], &For::Every, &[]);
-        assert!(there.yours.is_empty() && there.github.is_yours);
-        assert_eq!(there.github.about, "Tools for agents");
-        assert_eq!(there.github.tools[0].id, id.into());
-        index.github.who = Some("dana".into());
-        let about = shown(&index, &[], &For::Every, &[]).github.about;
-        assert_eq!(about, "Pull requests and tools");
-    }
-
-    #[test]
-    fn one_that_is_only_called_github_is_a_connector_like_any_other() {
-        let (mut index, id) = with(remote(false));
-        index.state.connectors.get_mut(&id).unwrap().name = GITHUB.into();
-        let there = shown(
-            &index,
-            &[found(GITHUB, in_repository(None))],
-            &For::Every,
-            &[],
-        );
-        assert_eq!(there.yours[0].id, id.into());
-        assert!(there.github.tools.is_empty() && there.github.offers.is_empty());
-        assert!(there.offers.is_empty());
-        assert_eq!(names(&there.found), [GITHUB]);
     }
 
     #[test]
@@ -974,19 +756,6 @@ mod tests {
     }
 
     #[test]
-    fn github_is_yours_as_soon_as_its_tools_are_added() {
-        let just_added = [added(ConnectorId::made_at(1), known(GITHUB))];
-        let there = shown(
-            &Index::default(),
-            &[known(GITHUB)],
-            &just_added[0].is_for,
-            &just_added,
-        );
-        assert!(there.github.is_yours && there.yours.is_empty());
-        assert!(there.offers.is_empty() && there.github.tools[0].takes_a_token);
-    }
-
-    #[test]
     fn one_that_waits_for_you_comes_first() {
         let (mut index, waiting) = with(remote(true));
         let another = Connector {
@@ -1088,18 +857,11 @@ mod tests {
     }
 
     #[test]
-    fn one_with_settings_and_no_server_still_has_a_place_to_sign_in() {
+    fn an_account_is_enough_for_a_place_to_sign_in() {
         let (mut index, whose) = acme("c1", ACME);
         let id = whose.extension().unwrap();
         let kept = index.state.extensions.get_mut(id.as_str()).unwrap();
         kept.service = None;
-        assert_eq!(row_of(&index, whose), None);
-        assert!(!crate::extensions::has_settings(&index.state, id));
-        let kept = index.state.extensions.get_mut(id.as_str()).unwrap();
-        let had = r#""account":"#;
-        assert!(kept.manifest.contains(had), "{}", kept.manifest);
-        let its = kept.manifest.replace(had, r#""settings":true,"account":"#);
-        kept.manifest = its.into();
         let row = row_of(&index, whose).unwrap();
         assert_eq!(row.wants_sign_in, Some("Not signed in"));
         assert_eq!(row.host.as_deref(), Some("acme.dev"));

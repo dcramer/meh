@@ -52,7 +52,8 @@ code `wrong` is refused, and Agent Platform only knows the project `acme-1`.
   also `web-style`. Claude opens the one a message starts with, and Codex says which it uses. Both are in the work behind
   the answer.
 - With `--github`, `LOOK_REPOS=130` gives the pretend account that many more repositories, and `LOOK_GITHUB=down` makes
-  its lists fail.
+  its lists fail. Its sign-in is approved after 8 seconds: `LOOK_GITHUB=no` refuses it the first time, and
+  `LOOK_GITHUB_LASTS=60` makes it expire after that many seconds, for good. `LOOK_GITHUB_APP=` is a build that can't sign in.
 - Agents are up to date. For one that isn't, start it with `MEH_PRETEND_NEWEST_AGENT=9.0.0`. **Update now** says why it can't.
 - `LOOK_LACKS=fable,haiku` leaves out some of Claude's models on this device. `LOOK_LACKS=all` is an agent that hasn't listed any.
 - With `--connectors`, each sign-in is another case: a Sentry connector never says who you are, Cloudflare lets you do a lot,

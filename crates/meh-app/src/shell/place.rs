@@ -8,11 +8,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::pull_request::Drawn;
-use meh_proto::{
-    id::{ProjectId, ThreadId},
-    pr::PULL_REQUEST_PANEL,
-};
-use serde_json::Value;
+use meh_proto::id::{ProjectId, ThreadId};
 
 const AROUND: f32 = 4.;
 
@@ -75,7 +71,7 @@ impl Shell {
         let pr = pr.map(|part| {
             self.lead(part, cx)
                 .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.open_tool(PULL_REQUEST_PANEL, Value::Null, window, cx);
+                    shell.open_pull_request(window, cx);
                 }))
         });
         let line = div()

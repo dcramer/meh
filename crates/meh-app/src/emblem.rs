@@ -21,10 +21,6 @@ pub fn emblem(icon: Option<Picture>, size: Pixels, cx: &App) -> Div {
     space(size).relative().child(goes).child(comes)
 }
 
-pub fn githubs(size: Pixels, cx: &App) -> Div {
-    tile("github", size, cx)
-}
-
 fn drawn(icon: &Picture, size: Pixels, cx: &App) -> Div {
     let look = look(cx);
     let fades = icon.fades(look.dark);

@@ -227,7 +227,7 @@ fn is_its(settings: &shared::State, whose: Whose, session: &Session) -> bool {
 pub fn of(view: &View, whose: Whose) -> Option<ConnectorSignIn> {
     let (_, session) = held(view.secrets(), whose)?;
     Some(ConnectorSignIn {
-        is_over: session.is_over(),
+        is_over: !can_come_back(view, whose),
         since_ms: session.since_ms,
         scopes: session.scopes(),
         who: session.who,
@@ -255,7 +255,7 @@ pub fn waits_to_be_renewed(view: &View, whose: Whose) -> bool {
     held(view.secrets(), whose).is_some_and(|(_, session)| session.needs_renewing())
 }
 
-pub fn can_come_back(view: &View, whose: Whose) -> bool {
+fn can_come_back(view: &View, whose: Whose) -> bool {
     let held = held(view.secrets(), whose);
     let mine = view.mine::<State>();
     held.is_some_and(|(_, session)| {

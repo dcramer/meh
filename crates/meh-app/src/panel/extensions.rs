@@ -178,10 +178,10 @@ fn settle(drawn: Result<meh_extensions::Drawn, String>, trail: Trail) -> Drawn {
 }
 
 fn no_folder() -> View {
-    View::Nothing {
-        title: "No folder".into(),
-        text: "It's been cleaned up. Send a message to bring it back.".into(),
-    }
+    View::nothing(
+        "No folder",
+        "It's been cleaned up. Send a message to bring it back.",
+    )
 }
 
 pub async fn glances(

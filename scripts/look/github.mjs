@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import * as skills from './skills.mjs';
 
@@ -23,9 +24,76 @@ add(2, 3)
 
 ![A screenshot](https://example.com/broken.png) See [the docs](https://example.com/docs).`;
 
+const SITE = 'github.com';
+const API = 'api.github.com';
+export const hosts = () => [SITE, API];
+
+const APP = { id: 'pretend', secret: 'pretend' };
+const SCOPES = new Set(['repo', 'workflow', 'read:org', 'gist', 'user', 'read:user']);
+const LASTS = Number(process.env.LOOK_GITHUB_LASTS ?? 0);
+
+const access = (at) => `gho_pretend_${at}`;
+const renews = (at) => `ghr_pretend_${at}`;
+const live = new Set();
+let asked;
+let last = 0;
+let denied = false;
+
+const isLive = (authorization) => live.has(authorization?.replace(/^Bearer /, ''));
+
+function authorizes(it) {
+  const scopes = it.get('scope').split(' ');
+  const isRight = it.get('client_id') === APP.id && it.get('state') && it.get('code_challenge_method') === 'S256' && it.get('code_challenge')?.length === 43 && scopes.every((scope) => SCOPES.has(scope));
+  if (!isRight) return { status: 404 };
+  asked = { redirect: it.get('redirect_uri'), challenge: it.get('code_challenge'), scope: scopes.join(',') };
+  denied = !denied && process.env.LOOK_GITHUB === 'no';
+  const back = new URL(asked.redirect);
+  back.search = new URLSearchParams({ ...(denied ? { error: 'access_denied' } : { code: 'pretend' }), state: it.get('state') });
+  return { status: 302, headers: { location: back.href } };
+}
+
+function grants(it) {
+  const no = (error) => ({ error, error_description: 'See the docs.', error_uri: 'https://docs.github.com' });
+  if (it.get('client_id') !== APP.id || it.get('client_secret') !== APP.secret) return no('incorrect_client_credentials');
+  const isRenewed = it.get('grant_type') === 'refresh_token';
+  if (isRenewed && (LASTS || it.get('refresh_token') !== renews(last) || !live.has(access(last)))) return no('bad_refresh_token');
+  const proof = createHash('sha256').update(it.get('code_verifier') ?? '').digest('base64url');
+  if (!isRenewed && (it.get('code') !== 'pretend' || proof !== asked?.challenge)) return no('bad_verification_code');
+  if (!isRenewed && it.get('redirect_uri') !== asked.redirect) return no('redirect_uri_mismatch');
+  if (isRenewed) live.delete(access(last));
+  last += 1;
+  live.add(access(last));
+  if (LASTS) setTimeout(live.delete.bind(live), LASTS * 1000, access(last));
+  const { scope } = asked;
+  asked.challenge = undefined;
+  return { access_token: access(last), expires_in: LASTS || 28800, refresh_token: renews(last), refresh_token_expires_in: 15897600, token_type: 'bearer', scope: isRenewed ? '' : scope };
+}
+
+function ends(what, authorization, body) {
+  const basic = Buffer.from(`${APP.id}:${APP.secret}`).toString('base64');
+  if (authorization !== `Basic ${basic}`) return { status: 401 };
+  const token = JSON.parse(body).access_token;
+  if (!live.has(token)) return { status: 422 };
+  if (what === 'grant') live.clear();
+  live.delete(token);
+  return { status: 204 };
+}
+
+export function answers({ host, pathname, searchParams }, { method, headers }, body) {
+  if (!headers['user-agent']) return { status: 403 };
+  if (host === SITE && pathname === '/login/oauth/authorize') return authorizes(searchParams);
+  if (host === SITE && pathname === '/login/oauth/access_token' && method === 'POST') {
+    const said = grants(new URLSearchParams(body));
+    return headers.accept === 'application/json' ? { status: 200, body: JSON.stringify(said) } : { status: 200, body: String(new URLSearchParams(said)) };
+  }
+  if (host === API && pathname === '/user') return isLive(headers.authorization) ? { status: 200, body: JSON.stringify({ login: 'dana', id: 1, email: null }) } : { status: 401 };
+  const [, what] = new RegExp(`^/applications/${APP.id}/(grant|token)$`).exec(pathname) ?? [];
+  if (host === API && what && method === 'DELETE') return ends(what, headers.authorization, body);
+  return { status: 404 };
+}
+
 export async function serve() {
   const prs = new Map();
-  let denied = false;
 
   const seconds = (pr) => (Date.now() - pr.opened) / 1000;
   const check = (pr, name, takes, conclusion = 'SUCCESS') => {
@@ -90,32 +158,19 @@ export async function serve() {
     return { data: Object.fromEntries(each), errors };
   }
 
-  function answer(path, body) {
-    if (path === '/graphql') return graphql(JSON.parse(body));
-    if (path === '/user') return { login: 'dana' };
-    if (path.startsWith('/applications/')) return {};
-    return { access_token: 'pretend', refresh_token: 'pretend', expires_in: 8 * 60 * 60 };
-  }
-
-  function sendBack(asked) {
-    denied = !denied && process.env.LOOK_GITHUB === 'no';
-    const back = new URL(asked.get('redirect_uri'));
-    back.search = new URLSearchParams({ ...(denied ? { error: 'access_denied' } : { code: 'pretend' }), state: asked.get('state') });
-    return back.href;
-  }
-
   const server = createServer(async (request, response) => {
-    const { pathname, searchParams } = new URL(request.url, 'http://github');
-    if (pathname === '/login/oauth/authorize') return response.writeHead(302, { location: sendBack(searchParams) }).end();
+    const { pathname } = new URL(request.url, 'http://github');
     if (pathname === '/graphql' && process.env.LOOK_GITHUB === 'down') return response.writeHead(502).end();
     if (pathname.startsWith('/repos/') && !pathname.startsWith(`/repos/${repository}/`)) {
-      const said = await skills.answer(pathname, Boolean(request.headers.authorization));
+      const said = await skills.answer(pathname, isLive(request.headers.authorization));
       return response.writeHead(said === undefined ? 404 : 200).end(said);
     }
+    if (pathname !== '/graphql') return response.writeHead(404).end();
     let body = '';
     for await (const part of request.setEncoding('utf8')) body += part;
+    if (!isLive(request.headers.authorization)) return response.writeHead(401).end();
     response.setHeader('content-type', 'application/json');
-    response.end(JSON.stringify(answer(request.url, body)));
+    response.end(JSON.stringify(graphql(JSON.parse(body))));
   });
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   return `http://127.0.0.1:${server.address().port}`;

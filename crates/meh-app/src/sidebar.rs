@@ -76,7 +76,7 @@ impl Shell {
             }
             Page::Connectors => {
                 let mut connectors = connectors::rows(index).into_iter();
-                index.needs_github() || connectors.any(|connector| connector.waits_for_you())
+                connectors.any(|connector| connector.waits_for_you())
             }
             Page::Devices => self.a_device_needs_you(cx),
             Page::Extensions => !extensions::work_nowhere(index).is_empty(),

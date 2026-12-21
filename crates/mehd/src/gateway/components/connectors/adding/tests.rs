@@ -384,26 +384,16 @@ async fn a_known_one_says_what_it_needs_next_and_is_added_once() {
 }
 
 #[tokio::test]
-async fn a_token_that_is_given_is_saved_as_its_sent_and_is_nowhere_else() {
+async fn a_key_that_is_given_is_nowhere_else() {
     let office = Office::new();
-    let token = "github_pat_hush";
-    let asked = with(offered("known-github"), None, &format!(" {token}\n"));
+    let asked = with(offered("known-linear"), None, " lin_api_hush\n");
     assert!(!format!("{asked:?}").contains("hush"));
     let added = office.adds(asked.clone()).await.unwrap();
     assert_eq!(added.next, Next::Nothing);
-    let id = asked.connector;
-    let held = office.held(id, "GitHub Authorization");
-    assert_eq!(held, Some(format!("Bearer {token}")));
+    let held = office.held(asked.connector, "Linear Authorization");
+    assert_eq!(held.as_deref(), Some("lin_api_hush"));
     let index = serde_json::to_string(&office.bench.gateway.index()).unwrap();
     assert!(!index.contains("hush") && !office.bench.audited().join(" ").contains("hush"));
-
-    let bare = AddConnector {
-        connector: ConnectorId::made_at(2),
-        ..typed("https://api.githubcopilot.com/mcp/")
-    };
-    let next = office.adds(bare).await.unwrap().next;
-    let name = AUTHORIZATION.to_owned();
-    assert_eq!(next, Next::SetKey { name });
 }
 
 #[tokio::test]

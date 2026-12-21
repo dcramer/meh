@@ -20,7 +20,6 @@ pub enum Act {
     AddKey,
     SetKey(String),
     ChangeKey(String),
-    PasteToken,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -55,25 +54,13 @@ impl WayIn {
 
     fn takes_a_first_key(&self) -> bool {
         let mut acts = self.acts.iter();
-        acts.any(|act| matches!(act, Act::AddKey | Act::PasteToken))
+        acts.any(|act| *act == Act::AddKey)
     }
 
     fn sets_a_key(&self) -> bool {
         let mut acts = self.acts.iter();
         acts.any(|act| matches!(act, Act::SetKey(_) | Act::ChangeKey(_)))
     }
-}
-
-pub(super) fn token_made_at(state: &ConnectorState) -> Option<String> {
-    let mut can = state.can.iter();
-    can.find_map(|act| match act {
-        api::Act::PasteToken { made_at } => Some(made_at.clone()),
-        _ => None,
-    })
-}
-
-pub(super) fn takes_a_token(state: &ConnectorState) -> bool {
-    token_made_at(state).is_some()
 }
 
 pub(super) fn in_the_menu(state: &ConnectorState, way: &WayIn) -> Vec<Act> {
@@ -84,7 +71,7 @@ pub(super) fn in_the_menu(state: &ConnectorState, way: &WayIn) -> Vec<Act> {
         api::Act::SignIn => (!way.signs_in()).then_some(Act::SignIn),
         api::Act::SetKey { name } => (!is_in_its_row).then(|| Act::SetKey(name.clone())),
         api::Act::AddKey { .. } => (!way.takes_a_first_key()).then_some(Act::AddKey),
-        api::Act::SignOut | api::Act::PasteToken { .. } | api::Act::Unknown => None,
+        api::Act::SignOut | api::Act::Unknown => None,
     });
     acts.collect()
 }
@@ -96,14 +83,6 @@ pub(super) fn way_in(
     state: &ConnectorState,
     now: u64,
 ) -> WayIn {
-    let gets_in = || match takes_a_token(state) {
-        true => Act::PasteToken,
-        false => Act::SignIn,
-    };
-    let turned_away = match takes_a_token(state) {
-        true => "Needs a token",
-        false => "Needs sign-in",
-    };
     let is_http = matches!(connector.server, McpServer::Http { .. });
     let way = match &state.way_in {
         api::WayIn::SignedIn { who, since_ms } => {
@@ -131,10 +110,10 @@ pub(super) fn way_in(
         }
         api::WayIn::SignedOut => WayIn {
             in_a_list: Some(SIGNED_OUT),
-            ..WayIn::says(SIGNED_OUT, [gets_in()])
+            ..WayIn::says(SIGNED_OUT, [Act::SignIn])
         },
-        api::WayIn::NotSignedIn => WayIn::asks("Not signed in", gets_in()),
-        api::WayIn::TurnedAway => WayIn::asks(turned_away, gets_in()),
+        api::WayIn::NotSignedIn => WayIn::asks("Not signed in", Act::SignIn),
+        api::WayIn::TurnedAway => WayIn::asks("Needs sign-in", Act::SignIn),
         api::WayIn::Nothing if !is_http => WayIn::says("No key", [Act::AddKey]),
         api::WayIn::Nothing if state.has_answered => WayIn::says("No sign-in needed", []),
         api::WayIn::Nothing => WayIn::says("No sign-in", []),
@@ -440,13 +419,10 @@ mod tests {
         let one = [set("KEY"), add.clone()];
         assert_eq!(menu(api::WayIn::Keys { each }, &one), [Act::AddKey]);
         let each = vec![key("KEY"), key("SITE")];
-        let several = [set("KEY"), set("SITE"), add.clone()];
+        let several = [set("KEY"), set("SITE"), add];
         let sets = ["KEY", "SITE"].map(|name| Act::SetKey(name.into()));
         let mut all = sets.to_vec();
         all.push(Act::AddKey);
         assert_eq!(menu(api::WayIn::Keys { each }, &several), all);
-        let made_at = String::new();
-        let token = [api::Act::PasteToken { made_at }, add];
-        assert_eq!(menu(api::WayIn::TurnedAway, &token), []);
     }
 }

@@ -401,7 +401,6 @@ impl Index {
             News::ExtensionIs { extension, state } => {
                 states::keep(&mut self.said().extensions, extension, state);
             }
-            News::NeedsGitHub { needs } => self.said().needs_github = needs,
             News::Icons { icons } => self.icons = icons,
             News::ConnectorTools { connector, sum } => match sum {
                 Some(sum) => drop(self.connector_tools.insert(connector, sum)),
@@ -510,10 +509,6 @@ pub enum News {
     ExtensionIs {
         extension: String,
         state: Option<extensions::ExtensionState>,
-    },
-    #[serde(rename = "needs_github")]
-    NeedsGitHub {
-        needs: bool,
     },
     Icons {
         icons: BTreeMap<String, Icon>,

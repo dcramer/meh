@@ -185,6 +185,11 @@ impl State {
         first?.0.parse().ok()
     }
 
+    pub fn github_is_signed_out(&self) -> bool {
+        let is_in = GITHUB.parse().is_ok_and(|id| self.is_signed_in(id));
+        self.extensions.contains_key(GITHUB) && !is_in
+    }
+
     pub fn github_is_off(&self) -> bool {
         let kept = self.extensions.get(GITHUB);
         self.extensions_off.contains(GITHUB) && kept.is_some_and(|kept| kept.is_known_to(API))

@@ -289,9 +289,7 @@ impl Shell {
                     .child(div().truncate().text_color(look.quiet).child(about)),
             )
             .child(on_github)
-            .on_click(cx.listener(|shell, _, window, cx| {
-                shell.open_tool(PULL_REQUEST_PANEL, Value::Null, window, cx);
-            }));
+            .on_click(cx.listener(|shell, _, window, cx| shell.open_pull_request(window, cx)));
         Some(row.into_any_element())
     }
 

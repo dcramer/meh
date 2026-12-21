@@ -1,9 +1,11 @@
-use super::known::{self, ALL, Needs, Popular};
+use super::known::{self, ALL, Popular, host_of};
 use meh_link::{
     servers::{AUTHORIZATION, LeadsTo, after_its_host, host_in_sight, package, runs},
     shared::McpServer,
 };
 use std::collections::{BTreeMap, BTreeSet};
+
+const GITHUBS_HOST: &str = "api.githubcopilot.com";
 
 pub fn read(typed: &str) -> Option<(String, McpServer)> {
     let typed = typed.trim();
@@ -377,8 +379,8 @@ pub fn as_listed(server: &McpServer) -> Option<(&'static Popular, McpServer)> {
     })
 }
 
-pub fn takes_a_token(server: &McpServer) -> bool {
-    known(server).is_some_and(|it| it.needs == Needs::Token)
+pub fn is_githubs(server: &McpServer) -> bool {
+    matches!(server, McpServer::Http { url, .. } if host_of(url).is_some_and(|host| host.eq_ignore_ascii_case(GITHUBS_HOST)))
 }
 
 pub fn as_sent(server: &McpServer, secret: &str, value: String) -> String {
@@ -387,7 +389,7 @@ pub fn as_sent(server: &McpServer, secret: &str, value: String) -> String {
     };
     let mut headers = secrets.iter().filter(|(_, held)| *held == secret);
     let says_who = headers.any(|(header, _)| header.eq_ignore_ascii_case(AUTHORIZATION));
-    if takes_a_token(server) && says_who && !value.contains(' ') {
+    if is_githubs(server) && says_who && !value.contains(' ') {
         format!("Bearer {value}")
     } else {
         value

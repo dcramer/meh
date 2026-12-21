@@ -1,4 +1,3 @@
-use super::github::together;
 use crate::{
     look::look,
     names::Named as _,
@@ -11,6 +10,10 @@ use meh_client::connectors::{self, Act, Row as Connector};
 use meh_link::{api::connectors::SignOut, client::ClientError, shared::Whose};
 
 const SCOPES_IN_SIGHT: usize = 12;
+
+fn together<E: IntoElement>(controls: impl IntoIterator<Item = E>) -> Div {
+    div().flex().items_center().gap(px(8.)).children(controls)
+}
 
 impl Shell {
     pub(in crate::settings) fn way_in_rows(
@@ -27,7 +30,9 @@ impl Shell {
         }
         let is_leaving = its.signing_out.contains(&id) && way.acts.contains(&Act::SignOut);
         let row = Row::new(way.words.clone()).detail(way.about.clone());
-        let row = match way.needs_you {
+        let settings = &self.hub.read(cx).index.state;
+        let is_on = id.extension().is_none_or(|id| settings.has_on(id.as_str()));
+        let row = match way.needs_you && is_on {
             true => row.lead(needs_you(cx)),
             false => row,
         };
@@ -88,11 +93,6 @@ impl Shell {
                     if let Some(id) = id.connector() {
                         shell.add_connector_key(id, window, cx);
                     }
-                }))
-            }
-            Act::PasteToken => {
-                button("Paste a token…", cx).on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.paste_github_token(id.connector(), window, cx)
                 }))
             }
             Act::SetKey(secret) | Act::ChangeKey(secret) => {

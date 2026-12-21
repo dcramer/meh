@@ -28,10 +28,7 @@ impl Panel for Terminal {
                     "No folder",
                     "It's been cleaned up. Send a message to bring it back.",
                 );
-                return Ok(show(View::Nothing {
-                    title: title.into(),
-                    text: text.into(),
-                }));
+                return Ok(show(View::nothing(title, text)));
             }
             let id = format!("thread-{thread}");
             let environment = desk.environment(thread, local.port);

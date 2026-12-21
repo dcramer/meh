@@ -2,10 +2,7 @@ use super::{
     Index, News, devices::DeviceState, extensions::ExtensionState, profiles::ProfileState,
 };
 use crate::shared::State;
-use meh_proto::{
-    id::{DeviceId, ProfileId},
-    remote::github_repository,
-};
+use meh_proto::id::{DeviceId, ProfileId};
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::BTreeMap};
 
@@ -15,7 +12,6 @@ pub struct States {
     pub devices: BTreeMap<DeviceId, DeviceState>,
     pub profiles: BTreeMap<ProfileId, ProfileState>,
     pub extensions: BTreeMap<String, ExtensionState>,
-    pub needs_github: bool,
 }
 
 pub(super) fn keep<K: Ord, V>(all: &mut BTreeMap<K, V>, id: K, state: Option<V>) {
@@ -36,17 +32,6 @@ fn differing<K: Ord + Clone, V: PartialEq>(
     gone.into_iter().chain(changed).collect()
 }
 
-fn needs_github(index: &Index) -> bool {
-    let mut remotes = index
-        .state
-        .projects
-        .values()
-        .filter_map(|it| it.remote.as_ref());
-    remotes.any(|remote| github_repository(remote).is_some())
-        && !index.github.is_signed_in()
-        && !index.github.cannot_sign_in
-}
-
 fn could_change_any(news: &News) -> bool {
     match news {
         News::All { .. }
@@ -62,7 +47,6 @@ fn could_change_any(news: &News) -> bool {
         News::DeviceIs { .. }
         | News::ProfileIs { .. }
         | News::ExtensionIs { .. }
-        | News::NeedsGitHub { .. }
         | News::Thread { .. }
         | News::ThreadGone { .. }
         | News::LeftTheList { .. }
@@ -97,7 +81,6 @@ impl States {
             devices: devices.collect(),
             profiles: profiles.collect(),
             extensions: extensions.collect(),
-            needs_github: needs_github(index),
         }
     }
 
@@ -115,13 +98,7 @@ impl States {
         let extensions = differing(&self.extensions, now.extensions).into_iter();
         let extensions =
             extensions.map(|(extension, state)| News::ExtensionIs { extension, state });
-        let needs = now.needs_github;
-        let github = (needs != self.needs_github).then_some(News::NeedsGitHub { needs });
-        devices
-            .chain(profiles)
-            .chain(extensions)
-            .chain(github)
-            .collect()
+        devices.chain(profiles).chain(extensions).collect()
     }
 }
 
@@ -173,11 +150,6 @@ impl Index {
             self.states.as_ref().map(|all| all.extensions.get(id)),
             || Some(ExtensionState::of(self, id)),
         )
-    }
-
-    pub fn needs_github(&self) -> bool {
-        let said = self.states.as_ref().map(|all| all.needs_github);
-        said.unwrap_or_else(|| needs_github(self))
     }
 }
 

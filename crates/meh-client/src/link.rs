@@ -6,10 +6,6 @@ use meh_link::{
         devices::{FollowNews, GetIndex},
         endpoint::File,
         extensions::GetExtensionPackage,
-        github::{
-            FinishGitHubSignIn, GitHubSignInStarted, SignOutOfGitHub, SignedOutOfGitHub,
-            StartGitHubSignIn,
-        },
         icons::GetIcon,
         members::{Leave, MakeCode, NewCode, TypeCode},
         screen::FollowScreen,
@@ -51,19 +47,6 @@ mod surroundings;
 use absence::Absence;
 pub use fake::{BoxFuture, Fake, unavailable};
 use patience::Patience;
-
-const STILL_ALLOWED: &str = "you're signed out here, but GitHub couldn't be told. To end meh's access, \
-                             revoke it on GitHub, under Settings, Applications";
-
-fn is_out(out: SignedOutOfGitHub) -> Result<()> {
-    match out.may_still_be_live {
-        true => Err(ClientError::Refused {
-            code: ErrorCode::Refused,
-            message: STILL_ALLOWED.into(),
-        }),
-        false => Ok(()),
-    }
-}
 
 pub fn needs_a_newer_mehd(gateway: &str) -> String {
     let gateway = gateway.to_owned();
@@ -655,15 +638,6 @@ impl Link {
         })
     }
 
-    pub fn begin_github(&self, redirect: String) -> Asked<GitHubSignInStarted> {
-        self.ask(StartGitHubSignIn { redirect })
-    }
-
-    pub fn finish_github(&self, back: String) -> Asked<()> {
-        let back = Hidden(back);
-        self.ask(FinishGitHubSignIn { back })
-    }
-
     pub fn skills_there(&self, want: WantSkills) -> Asked<SkillsThere> {
         let WantSkills { of, wait } = want;
         match of {
@@ -687,11 +661,6 @@ impl Link {
 
     pub fn update_skills(&self, repository: String, to: String) -> Asked<()> {
         self.ask(UpdateSkills { repository, to })
-    }
-
-    pub fn leave_github(&self) -> Asked<()> {
-        let asked = self.ask(SignOutOfGitHub {});
-        self.run(async move { is_out(asked.await?) })
     }
 
     pub fn icon(&self, sum: String) -> Asked<Vec<u8>> {
@@ -807,14 +776,6 @@ mod tests {
         assert_eq!(nobody, "It may be off, asleep or on another network");
         let stranger = why_away(&ClientError::WrongGateway { address: address() });
         assert_eq!(stranger, "A different gateway answers at 192.168.1.24:7433");
-    }
-
-    #[test]
-    fn a_github_sign_in_that_may_still_be_live_is_said() {
-        let out = |may_still_be_live| is_out(SignedOutOfGitHub { may_still_be_live });
-        assert!(out(false).is_ok());
-        let said = out(true).unwrap_err().to_string();
-        assert!(said.contains("you're signed out here") && said.contains("revoke it"));
     }
 
     fn maximus() -> Paired {

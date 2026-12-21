@@ -103,9 +103,6 @@ fn needs(it: &Popular) -> Needs {
     match it.needs {
         known::Needs::Nothing => Needs::Nothing,
         known::Needs::SignIn => Needs::SignIn,
-        known::Needs::Token => Needs::Token {
-            made_at: known::GITHUB_TOKENS.to_owned(),
-        },
         known::Needs::Node => Needs::Program {
             name: "Node".to_owned(),
         },
@@ -284,10 +281,9 @@ fn offers(index: &Index, there: &FoundThere, picked: &For) -> Vec<Offer> {
             && !is_yours(&index.state, &it.server, &to)
     };
     let (own, theirs): (Vec<_>, Vec<_>) = all.filter(is_new).partition(|it| it.is_own);
-    let mut own = each_once(own, |one, other| {
+    let own = each_once(own, |one, other| {
         is_same(&one.server, &other.server) && one.offer.is_for == other.offer.is_for
     });
-    own.retain(|it| !matches!(it.offer.needs, Needs::Token { .. }));
     let is_in_own = |server: &McpServer, to: &For| {
         let mut own = own
             .iter()
@@ -297,10 +293,8 @@ fn offers(index: &Index, there: &FoundThere, picked: &For) -> Vec<Offer> {
     let mut theirs = each_once(theirs, |one, other| one.same_as == other.same_as);
     theirs.retain(|it| it.offer.ask_first.is_some() && !is_in_own(&it.server, &goes_to(it)));
     let is_left = |it: &Popular| {
-        let has_a_page = it.needs == known::Needs::Token;
-        let is_there = |its: &McpServer| {
-            is_yours(&index.state, its, picked) || (is_in_own(its, picked) && !has_a_page)
-        };
+        let is_there =
+            |its: &McpServer| is_yours(&index.state, its, picked) || is_in_own(its, picked);
         !it.servers().iter().any(is_there)
     };
     let left: Vec<_> = ALL.iter().map(|it| (it, is_left(it))).collect();

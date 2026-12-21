@@ -2,6 +2,8 @@ use crate::id::ThreadId;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
+pub const EXTENSION_PAGE: &str = "meh://extension/";
+
 fn that_is_there<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Value>, D::Error> {
     Value::deserialize(from).map(Some)
 }
@@ -88,6 +90,8 @@ pub enum View {
     Nothing {
         title: String,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        button: Option<Button>,
     },
     #[serde(other)]
     Unknown,
@@ -189,6 +193,7 @@ impl View {
         match self {
             Self::Column { children } => children.iter().any(Self::has_actions),
             Self::Buttons { buttons } => buttons.iter().any(acts),
+            Self::Nothing { button, .. } => button.iter().any(acts),
             Self::Rows { rows, .. } => rows.iter().any(|row| row.buttons.iter().any(acts)),
             Self::Pick { does, .. } => does.is_some(),
             Self::Input { .. } => true,
@@ -198,6 +203,14 @@ impl View {
 
     pub fn rows(rows: Vec<Row>) -> Self {
         Self::Rows { rows, find: None }
+    }
+
+    pub fn nothing(title: impl Into<String>, text: impl Into<String>) -> Self {
+        Self::Nothing {
+            title: title.into(),
+            text: text.into(),
+            button: None,
+        }
     }
 }
 

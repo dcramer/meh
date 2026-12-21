@@ -25,7 +25,7 @@ const USAGE = `./dev look start            build meh and open it as someone new 
   --reach anywhere          who can connect to the gateway: itself, network or anywhere. network without this
   --github                  calc is on a pretend GitHub, which approves a sign-in after 8 seconds
   --connectors              the popular connectors answer. A sign-in is approved after 8 seconds, but
-                            Notion says no and Neon is down. GitHub takes a token like github_pat_1.
+                            Notion says no and Neon is down.
                             Their websites have made-up icons. Supabase's is slow, and Atlassian, Neon
                             and DeepWiki have none. LOOK_ICONS=folder has your own, as linear.app.png
   --found linear,github     what Claude Code already has: any of linear, sentry, github, tickets and
@@ -154,12 +154,12 @@ function furnish({ agents, theme, wsl, ssh, signedIn, projects, found, connector
   if (lacks) put(join(home, '.claude/lacks'), lacks);
   if (agents.includes('codex')) put(join(home, '.codex/auth.json'), '{}');
   if (agents.includes('antigravity')) put(join(home, '.gemini/antigravity-cli/antigravity-oauth-token'), 'pretend');
-  put(join(base, 'bin/xdg-open'), `#!/bin/sh\necho "$1" >> "${opened}"\ncase "$1" in http://127.0.0.1:*/login/oauth/authorize*) (sleep 8; curl -sL --noproxy '*' "$1") >/dev/null 2>&1 & ;;\nhttps://*/pretend/authorize*|https://sentry.io/oauth/authorize/*) (sleep 8; curl -sL "$1") >/dev/null 2>&1 & esac\n`, 0o755);
+  put(join(base, 'bin/xdg-open'), `#!/bin/sh\necho "$1" >> "${opened}"\ncase "$1" in https://github.com/login/oauth/authorize*|https://*/pretend/authorize*|https://sentry.io/oauth/authorize/*) (sleep 8; curl -sL "$1") >/dev/null 2>&1 & esac\n`, 0o755);
   put(join(base, 'bin/systemctl'), '#!/bin/sh\nexit 1\n', 0o755);
   put(join(base, 'bin/ssh'), PRETEND_SSH(ssh), 0o755);
   put(join(base, 'bin/tickets'), `#!/bin/sh\nexec ${node} "${join(here, 'tickets.mjs')}" "$@"\n`, 0o755);
+  if (hasConnectors || isOnGitHub) connectors.certify(base);
   if (hasConnectors) {
-    connectors.certify(base);
     put(join(base, 'bin/npx'), `#!/bin/sh\nexec ${node} "${join(here, 'tickets.mjs')}"\n`, 0o755);
   }
   const isFound = found ?? ['tickets', 'board'];
@@ -238,7 +238,7 @@ const KEYS = {
 };
 
 async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: isOnGitHub, connectors: hasConnectors, browser: hasNpm }) {
-  const its = hasConnectors ? await connectors.serve(base) : undefined;
+  const its = hasConnectors || isOnGitHub ? await connectors.serve(base, hasConnectors) : undefined;
   const itsGitHub = isOnGitHub ? await github.serve() : nowhere;
   const [width, height] = size;
   const log = (name) => fs.openSync(join(base, `${name}.log`), 'a');
@@ -260,7 +260,7 @@ async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: 
     const own = { MEH_CARRIES: base, MEH_CARRIES_VERSION: execFileSync(mehd, ['--version'], { encoding: 'utf8' }).trim().split(' ').pop() };
     const { MEH_CARRIES, MEH_CARRIES_VERSION, MEH_LOG, MEH_PRETEND_LOAD, MEH_PRETEND_NEWEST_AGENT, MEH_SPEECH_HEARS, MEH_SPEECH_MODELS } = process.env;
     const env = { ...environment(display), MEH_PRETEND: beside ?? (wsl ? 'desk' : 'atlas'), ...(beside && { MEH_PRETEND_NEARBY: nearby() }), MEH_GITHUB: itsGitHub, ...(!wsl && { MEHD: mehd }), ...own, ...(wsl && { MEH_PRETEND_WSL: '1' }), ...(many && { MEH_PRETEND_MANY: many }), ...(whoConnects && { MEH_PRETEND_REACH: whoConnects }), ...(MEH_CARRIES && { MEH_CARRIES, MEH_CARRIES_VERSION }), ...(MEH_LOG && { MEH_LOG }), ...(hasNpm && npmOfThisComputer()), ...(MEH_PRETEND_LOAD && { MEH_PRETEND_LOAD }), ...(MEH_PRETEND_NEWEST_AGENT && { MEH_PRETEND_NEWEST_AGENT }), ...(MEH_SPEECH_HEARS && { MEH_SPEECH_HEARS }), ...(MEH_SPEECH_MODELS && { MEH_SPEECH_MODELS }) };
-    if (hasConnectors) Object.assign(env, { https_proxy: its.proxy, HTTPS_PROXY: its.proxy, MEH_PRETEND_INTERNET: its.icons, SSL_CERT_FILE: join(base, 'ca.pem') });
+    if (its) Object.assign(env, { https_proxy: its.proxy, HTTPS_PROXY: its.proxy, MEH_PRETEND_INTERNET: its.icons, SSL_CERT_FILE: join(base, 'ca.pem') });
     running = spawn(app, { cwd: home, env, stdio: ['ignore', log('app'), log('app')] });
   };
   open();

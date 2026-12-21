@@ -645,8 +645,4 @@ fn a_name_from_our_list_at_another_address_is_told_apart() {
         real("datadog", "https://mcp.ap1.datadoghq.com/v1/mcp"),
         None
     );
-    assert_eq!(
-        real("github", evil).unwrap(),
-        "GitHub's own address is api.githubcopilot.com."
-    );
 }

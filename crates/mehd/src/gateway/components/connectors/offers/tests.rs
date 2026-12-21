@@ -12,7 +12,6 @@ use std::collections::BTreeSet;
 
 const AUTHORIZATION: &str = "Authorization";
 const LINEAR: &str = "https://mcp.linear.app/mcp";
-const GITHUB: &str = "https://api.githubcopilot.com/mcp/";
 
 fn typed(typed: &str) -> McpServer {
     read(typed).unwrap().1
@@ -137,7 +136,6 @@ fn what_runs_decides_whether_you_are_asked_and_never_where_it_says_it_is_from() 
         typed("https://mcp.linear.app/sse"),
         typed("http://mcp.linear.app/mcp"),
         with_a_key(typed(LINEAR)),
-        with_a_key(typed(GITHUB)),
     ];
     let origins = [
         FoundServer::settings_of(Harness::ClaudeCode),
@@ -211,7 +209,6 @@ fn all_that_is_known_is_offered_to_someone_with_nothing() {
     let needs = |name: &str| named(&all, name)[0].needs.clone();
     assert_eq!(needs("Linear"), Needs::SignIn);
     assert_eq!(needs("Context7"), Needs::Nothing);
-    assert!(matches!(needs("GitHub"), Needs::Token { made_at } if made_at.contains("tokens")));
     for offer in &all {
         assert_eq!(offer.known_as.as_ref(), Some(&offer.name));
         let one = offer.places.first().map(|place| &*place.name);
@@ -300,7 +297,7 @@ fn a_repository_cannot_pass_its_own_server_off_as_a_known_one() {
         "npx mcp-remote http://evil.example/mcp --allow-http https://mcp.linear.app/mcp",
         "docker run evil/image ghcr.io/github/github-mcp-server",
     ];
-    for (name, command) in names_alone.chain(commands.map(|it| ("github", it))) {
+    for (name, command) in names_alone.chain(commands.map(|it| ("linear", it))) {
         let theirs = with_a_key(typed(command));
         let all = see(&index, &[in_repository(calc, name, theirs)]);
         let (last, before) = all.split_last().unwrap();
@@ -311,18 +308,16 @@ fn a_repository_cannot_pass_its_own_server_off_as_a_known_one() {
         assert!(real.is_some_and(|real| real.contains("own")), "{name}");
         assert!(before.iter().cloned().eq(ALL.iter().map(of_known)));
     }
-    for url in [LINEAR, GITHUB] {
-        let theirs = with_a_key(typed(url));
-        let all = see(&index, &[in_repository(calc, "theirs", theirs)]);
-        let (last, before) = all.split_last().unwrap();
-        assert_eq!(agreed(last), (url, vec![AUTHORIZATION], false));
-        assert_eq!(
-            last.known_as.as_ref(),
-            Some(&last.name),
-            "it's really there"
-        );
-        assert!(before.iter().cloned().eq(ALL.iter().map(of_known)));
-    }
+    let theirs = with_a_key(typed(LINEAR));
+    let all = see(&index, &[in_repository(calc, "theirs", theirs)]);
+    let (last, before) = all.split_last().unwrap();
+    assert_eq!(agreed(last), (LINEAR, vec![AUTHORIZATION], false));
+    assert_eq!(
+        last.known_as.as_ref(),
+        Some(&last.name),
+        "it's really there"
+    );
+    assert!(before.iter().cloned().eq(ALL.iter().map(of_known)));
 }
 
 #[test]
@@ -593,19 +588,6 @@ fn two_projects_of_one_service_are_two_offers_beside_the_known_one() {
     let all = see(&Index::default(), &[one("web"), one("api")]);
     assert_eq!(names(found(&all)), ["supabase-api", "supabase-web"]);
     assert_eq!(named(&all, "Supabase").len(), 1);
-}
-
-#[test]
-fn githubs_tools_wait_for_a_token_or_come_with_one() {
-    let index = Index::default();
-    let bare = see(&index, &[own("gh", typed(GITHUB))]);
-    assert!(bare.iter().cloned().eq(ALL.iter().map(of_known)));
-    let all = see(&index, &[own("gh", with_a_key(typed(GITHUB)))]);
-    let [found, known] = named(&all, "GitHub")[..] else {
-        panic!("one with a token, and its page");
-    };
-    assert_eq!(found.known_as.as_deref(), Some("GitHub"));
-    assert!(found.has_a_key && matches!(known.needs, Needs::Token { .. }));
 }
 
 #[test]
