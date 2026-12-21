@@ -5703,7 +5703,7 @@ dependencies = [
 
 [[package]]
 name = "meh-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "accesskit 0.24.1",
  "alacritty_terminal",
@@ -5749,7 +5749,7 @@ dependencies = [
 
 [[package]]
 name = "meh-client"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -5772,7 +5772,7 @@ dependencies = [
 
 [[package]]
 name = "meh-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "mdns-sd",
@@ -5793,7 +5793,7 @@ dependencies = [
 
 [[package]]
 name = "meh-extensions"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "meh-proto",
  "rand 0.10.5",
@@ -5807,7 +5807,7 @@ dependencies = [
 
 [[package]]
 name = "meh-link"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -5843,15 +5843,15 @@ dependencies = [
 
 [[package]]
 name = "meh-mac-room"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "meh-pages"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "meh-phone"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "jiff 1.1.1",
@@ -5870,7 +5870,7 @@ dependencies = [
 
 [[package]]
 name = "meh-proto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "jiff 1.1.1",
  "rand 0.10.5",
@@ -5883,7 +5883,7 @@ dependencies = [
 
 [[package]]
 name = "meh-speech"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "cpal",
@@ -5894,7 +5894,7 @@ dependencies = [
 
 [[package]]
 name = "meh-telemetry"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "jiff 1.1.1",
  "meh-version",
@@ -5911,7 +5911,7 @@ dependencies = [
 
 [[package]]
 name = "meh-testing"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "meh-proto",
  "serde",
@@ -5921,7 +5921,7 @@ dependencies = [
 
 [[package]]
 name = "meh-thread"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "meh-proto",
  "meh-testing",
@@ -5932,11 +5932,11 @@ dependencies = [
 
 [[package]]
 name = "meh-version"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "meh-video"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.23.1",
  "objc2-core-foundation",
@@ -5949,7 +5949,7 @@ dependencies = [
 
 [[package]]
 name = "mehd"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "aws-lc-rs",

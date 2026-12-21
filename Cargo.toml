@@ -5,7 +5,7 @@ exclude = ["crates/meh-extensions/engine"]
 default-members = ["crates/meh-client", "crates/meh-desktop", "crates/meh-extensions", "crates/meh-link", "crates/meh-proto", "crates/meh-telemetry", "crates/meh-testing", "crates/meh-thread", "crates/meh-version", "crates/meh-video", "crates/mehd"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "Apache-2.0"
 
