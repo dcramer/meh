@@ -1193,6 +1193,7 @@ impl Actor {
                 let went_well = *end == TurnEnd::Finished;
                 let question = local.asks.take().filter(|_| went_well);
                 let nothing_for_you = went_well && question.is_none() && self.had_nothing_for_you();
+                let question = self.shows_or_holds_back(&mut local, question);
                 change
                     .events
                     .extend(self.finished_plan().filter(|_| went_well));

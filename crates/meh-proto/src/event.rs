@@ -631,6 +631,10 @@ pub enum EventKind {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         queued: bool,
     },
+    QuestionWithdrawn {
+        id: QuestionId,
+        question: String,
+    },
     Suggested(Suggestion),
     SuggestionOver {
         id: SuggestionId,

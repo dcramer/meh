@@ -589,6 +589,25 @@ test("a question nobody can answer any more isn't left open", () => {
   assert.equal(last(finished, { kind: "archived", why: "by_hand" }), "dropped");
 });
 
+test("a question asked before your message was read becomes a line above it", () => {
+  const withdrawn: EventKind = { kind: "question_withdrawn", id: "q", question: "Which?" };
+  const between = turnsOf(you("a"), started, said("l"), queued("b"), finished, started, withdrawn, delivered("b"), said("m"), finished);
+  assert.equal(between.question, null);
+  assert.deepEqual(between.all.map((turn) => is(shown(turn))), [["message", "said", "question"], ["message", "said"]]);
+  assert.deepEqual(lead(between.all[1]!).map((item) => item.key), ["b"]);
+  const midTurn = turnsOf(you("a"), started, said("l"), queued("b"), withdrawn, delivered("b"), said("m"), finished);
+  assert.deepEqual(is(shown(midTurn.last!)), ["message", "said", "question", "message", "said"]);
+  const seen = turnsOf(you("a"), started, queued("b"), asked, finished, started, withdrawn, delivered("b"));
+  assert.equal(seen.question, null);
+  assert.equal(only(seen.all.flatMap((turn) => turn.items), "question").state, "withdrawn");
+});
+
+test("only a message of yours closes a question", () => {
+  const news = you("b", "Done.", { device: null });
+  assert.equal(turnsOf(started, asked, finished, news, started).question?.item.id, "q");
+  assert.equal(turnsOf(started, asked, finished, you("b"), started).question, null);
+});
+
 test("a question asked just before finishing stays open", () => {
   assert.equal(turnsOf(started, asked).question?.item.id, "q");
   assert.equal(turnsOf(started, asked, finished).question?.item.id, "q");

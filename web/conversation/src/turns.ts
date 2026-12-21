@@ -141,6 +141,7 @@ export class Turns {
         break;
       case "user_message": {
         const { id, device, from: sender } = event;
+        if (device !== null && !event.queued) this.#dropQuestions();
         this.#heard.set(id, { text: textOf(event.content), at, isYours: device !== null });
         this.#isTold ||= device !== null;
         const message: Queued = { id, from: device === null ? "thread" : "you", ...(sender && { sender }), content: withoutIntroduction(event.content, sender), seq };
@@ -271,6 +272,18 @@ export class Turns {
           this.queue.push(message);
           this.asideRev++;
         } else this.#take([message], at);
+        break;
+      }
+      case "question_withdrawn": {
+        const { id, question } = event;
+        const asked = this.#questions.get(id);
+        if (!asked) {
+          this.#say({ key: id, is: "question", id, question, choices: [], pick: null, page: null, state: "withdrawn" }, at, this.#askedIn());
+          break;
+        }
+        this.#questions.delete(id);
+        asked.item.state = "withdrawn";
+        this.#touch(asked.turn, asked.item);
         break;
       }
       case "suggested": {
@@ -462,6 +475,12 @@ export class Turns {
     return all.every((one) => one) && all.some((one) => one!.turn === this.last);
   }
 
+  #askedIn(): Turn {
+    const [before, last] = [this.all.at(-2), this.#working()];
+    const hasDoneNothing = !last.begun || last.items.length === last.leadCount;
+    return hasDoneNothing && before ? before : last;
+  }
+
   #between(seq: number): Turn {
     const last = this.last;
     return last && last.state !== "done" ? last : this.#open(String(seq));
@@ -499,7 +518,6 @@ export class Turns {
   #taking(seq: number): Turn {
     const { last } = this;
     if (last?.state === "running") return last;
-    this.#dropQuestions();
     const joins = last?.state === "ahead" && (!last.items.length || last.items.some((item) => item.is === "message"));
     return joins ? last : this.#open(String(seq));
   }

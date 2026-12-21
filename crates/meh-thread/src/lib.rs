@@ -17,13 +17,14 @@ pub use hold::{Hold, now_waits_for_you, waits_for_you};
 pub use late::{HadSeen, TooLate, too_late};
 pub use letting_go::{Due, makes_room, may_let_go, may_make_room};
 pub use next::{
-    Account, Arrival, Coming, Item, Next, State, Thread, Told, What, arrives, coming, next,
+    Account, Arrival, Coming, Item, Next, State, Thread, Told, What, arrives, coming,
+    hears_a_person_next, may_show_its_question, next,
 };
 pub use pull_request::{
     FIND_OUT_WHY, ItsPullRequest, ONLY_ITS_OWN, PrNews, RESOLVE, has_to_be_looked_for,
     waits_for_its_pull_request,
 };
-pub use question::Question;
+pub use question::{Question, Withdraws};
 pub use waits::{
     MOST_WAITS, News, Other, Others, Over, Seen, Unheard, begins, look_again_at, would_end,
 };

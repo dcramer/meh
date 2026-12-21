@@ -57,6 +57,7 @@ mod starting;
 mod stopping;
 mod stories;
 mod unread;
+mod withdrawing;
 
 fn waits_for_you() -> String {
     meh_thread::waits_for_you(WaitsForYou::OutOfTurns)

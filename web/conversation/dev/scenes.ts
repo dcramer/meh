@@ -306,6 +306,20 @@ export function scenes(now: number): Record<string, Scene> {
       [1, { kind: "step", id: "s3", action: "run", subject: "cargo sqlx prepare --workspace", status: "running" }],
     ], now),
 
+    withdrawn: scene("Bump sqlx to 0.9", [
+      [19, { kind: "user_message", id: "m1", device: DESK, content: text("Bump sqlx to 0.9 across the workspace and fix whatever breaks.") }],
+      [19, { kind: "turn_started" }],
+      [16, { kind: "step", id: "s1", action: "run", subject: "cargo build", status: "failed" }],
+      [15, { kind: "user_message", id: "m2", device: DESK, queued: true, content: text("Can CI just start Postgres? It used to.") }],
+      [14, { kind: "agent_message", id: "a1", content: text("The build needs a database now, and CI has none. I've sent you that as a question and will build the one you choose.") }],
+      [14, { kind: "turn_finished", outcome: "finished", usage }],
+      [14, { kind: "turn_started" }],
+      [14, { kind: "question_withdrawn", id: "q1", question: "How should CI get its query data?\n\nsqlx 0.9 removes the offline mode it uses now." }],
+      [14, { kind: "delivered", messages: ["m2"] }],
+      [13, { kind: "agent_message", id: "a2", content: text("Checking how CI started Postgres before.") }],
+      [13, { kind: "step", id: "s2", action: "run", subject: "git log -- .github/workflows/ci.yml", status: "running" }],
+    ], now),
+
     paused: scene("Settings page redesign", [
       [70, { kind: "user_message", id: "m1", device: PHONE, content: text("Rebuild the settings page with the new form components.") }],
       [70, { kind: "turn_started" }],

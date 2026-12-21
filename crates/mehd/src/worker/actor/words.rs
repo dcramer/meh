@@ -1,3 +1,4 @@
+use super::question::Unanswered;
 use crate::{
     harness::on_device,
     store::inbox::{Body, GoesOn, Item},
@@ -95,6 +96,24 @@ impl Body {
             | Self::Note { .. }
             | Self::Past { .. } => None,
         }
+    }
+}
+
+pub(super) fn withdrawn(question: &Unanswered) -> String {
+    let why = match question.was_shown {
+        true => "This message came without an answer to it",
+        false => "The person wrote this message before they could see it",
+    };
+    match &question.offer {
+        Some(offer) => format!(
+            "Your offer to start \"{}\" in its own thread is withdrawn. {why}. If it's still a \
+             task of its own, call thread_offer again.",
+            offer.title
+        ),
+        None => format!(
+            "Your question \"{}\" is withdrawn. {why}. If you still need an answer, ask again.",
+            question.text
+        ),
     }
 }
 

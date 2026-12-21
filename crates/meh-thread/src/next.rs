@@ -98,6 +98,14 @@ pub enum Arrival {
     Waits(WaitsForYou),
 }
 
+impl What {
+    #[must_use]
+    pub fn is_a_persons_message(self) -> bool {
+        let from_a_person = true;
+        self == Self::Message { from_a_person }
+    }
+}
+
 impl Item {
     fn may_go(&self) -> bool {
         match self.what {
@@ -181,6 +189,23 @@ pub fn coming(
         Some(why) if !goes_on => Coming::Held(why),
         Some(_) | None => Coming::Starts,
     }
+}
+
+#[must_use]
+pub fn hears_a_person_next(thread: &Thread) -> bool {
+    let is_put_off = matches!(
+        thread.state,
+        State::Paused | State::SignedOut | State::Archived | State::Stopping
+    );
+    let is_held = is_put_off || thread.waits_for_you.is_some();
+    let mut starts = thread.waiting.iter().filter(|item| item.starts);
+    !is_held && starts.any(|item| item.what.is_a_persons_message())
+}
+
+#[must_use]
+pub fn may_show_its_question(thread: &Thread) -> bool {
+    let is_told = thread.told == Told::Heard;
+    is_told && !thread.is_behind && !hears_a_person_next(thread)
 }
 
 fn settle_the_doubt(thread: &Thread, can_be_asked: bool, is_put_off: bool) -> Next {

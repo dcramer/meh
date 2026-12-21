@@ -152,6 +152,8 @@ impl Actor {
             match doubt.verdict {
                 Verdict::HasIt => {
                     if self.handed.contains(&handover) {
+                        let withdrawn = self.withdrawn(&mut local, &handover, &doubt.items);
+                        change.events.extend(withdrawn);
                         change.events.extend(delivered(&doubt.items));
                         change.items.push(ItemChange::Heard(handover.clone()));
                     }
@@ -220,7 +222,10 @@ impl Actor {
         let told = store.with(|store| store.told_in(self.thread, &handover));
         let mut local = self.next_local();
         let mut change = self.is_sure(&mut local);
-        change.events.extend(delivered(&told.unwrap_or_default()));
+        let told = told.unwrap_or_default();
+        let withdrawn = self.withdrawn(&mut local, &handover, &told);
+        change.events.extend(withdrawn);
+        change.events.extend(delivered(&told));
         change.items.push(ItemChange::Heard(handover.clone()));
         if is_saved {
             change.items.push(ItemChange::Sure(handover));

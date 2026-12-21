@@ -59,6 +59,10 @@ impl Actor {
         if change.events.iter().any(ends_a_turn) {
             local.asks = None;
         }
+        let archives = |kind: &EventKind| matches!(kind, EventKind::Archived { .. });
+        if change.events.iter().any(archives) {
+            local.unshown = None;
+        }
         if local.hold.is_stopping() {
             self.goes_on_stopping(&change, &mut local);
         }
@@ -249,7 +253,7 @@ impl Actor {
                     self.waiting = None;
                 }
             }
-            EventKind::Asked { .. } => self.outlived = false,
+            EventKind::Asked { .. } => self.outlived = !self.summary.as_stored().running,
             EventKind::TurnFinished { end, .. } => {
                 let went_well = *end == TurnEnd::Finished;
                 self.native = None;

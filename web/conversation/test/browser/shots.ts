@@ -81,6 +81,7 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "opened", scene: "finished", height: 1000, do: unfold },
   { name: "steps", scene: "failure", height: 1100, do: `${unfold} document.querySelectorAll(".step-line").forEach((b) => b.click()); document.querySelectorAll(".steps .step-line").forEach((b) => b.click())` },
   { name: "question", scene: "question", height: 760, inset: 96, joined: true },
+  { name: "question-withdrawn", scene: "withdrawn", height: 460 },
   { name: "question-apart", scene: "question", height: 760, inset: 130 },
   { name: "question-reading", scene: "asksInLong", height: 760, inset: 96, joined: true, do: `document.querySelector(".scroll").scrollTop -= 700` },
   { name: "question-phone", scene: "asksInLong", height: 460, inset: 8, platform: "mobile" },

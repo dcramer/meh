@@ -16,6 +16,9 @@ impl Actor {
         let sign_in = self.newest_sign_in();
         let waiting = self.waiting();
         let thread = self.known(&waiting, &self.local, between);
+        if self.shows_what_it_held_back(&thread) {
+            return self.look_soon(between);
+        }
         let all = waiting.unwrap_or_default();
         let these = |ids: Vec<String>| {
             let its = all.into_iter().filter(|item| ids.contains(&item.id));

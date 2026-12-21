@@ -105,6 +105,7 @@ export type EventKind =
   | { "kind": "note", text: string, waits_for_you?: boolean }
   | { "kind": "asked", id: Id, question: string, choices: Array<string>, pick: number | null, blocks?: boolean, offer?: Offer }
   | { "kind": "answered", id: Id, answer: string, device: Id, queued?: boolean }
+  | { "kind": "question_withdrawn", id: Id, question: string }
   | { "kind": "suggested" } & Suggestion
   | { "kind": "suggestion_over", id: Id } & ({ "end": "started", thread: Id } | { "end": "here" } | { "end": "dismissed" } | { "end": "withdrawn" } | { "end": "unknown" })
   | { "kind": "thread_split_off", thread: Id, title: string }

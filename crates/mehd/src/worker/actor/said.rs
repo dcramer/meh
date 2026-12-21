@@ -30,6 +30,7 @@ pub(super) fn is_for_an_agent_to_say(kind: &EventKind) -> bool {
         | EventKind::WaitOver { .. }
         | EventKind::Shown { .. }
         | EventKind::ScreenUsed { .. }
+        | EventKind::QuestionWithdrawn { .. }
         | EventKind::Suggested(_)
         | EventKind::SuggestionOver { .. }
         | EventKind::ThreadSplitOff { .. }

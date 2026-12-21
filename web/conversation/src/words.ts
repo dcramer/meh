@@ -281,6 +281,8 @@ export function pictures(all: Picture[], name: string): string {
 
 export const unanswered = (question: string, agent: string): Part[] => [`${agent} asked, “`, { said: question }, "” It stopped before you answered."];
 
+export const withdrawn = (question: string, agent: string): Part[] => [`${agent} asked, “`, { said: asks(question) }, "” before it read your message."];
+
 export function paused(pause: Omit<ItemOf<"pause">, "is" | "key" | "rev" | "workedMs">, profile: string, now: number): string {
   if (pause.signIn) {
     if (pause.resumed === null) return `${pause.signIn}, and it carries on.`;

@@ -281,6 +281,9 @@ impl Summary {
                 self.stop_waiting();
                 self.read();
             }
+            EventKind::QuestionWithdrawn { id, .. } if self.question == Some(*id) => {
+                self.stop_waiting();
+            }
             EventKind::ModelChanged { choice } => self.choice = choice.clone(),
             EventKind::Paused {
                 until_ms,
@@ -378,13 +381,13 @@ impl Summary {
                 self.restore();
                 self.restored = true;
             }
-            EventKind::UserMessage { device, .. } => {
+            EventKind::UserMessage { device, queued, .. } => {
                 self.restore();
                 if device.is_some() {
                     self.read();
                 }
                 self.due = true;
-                if !self.running {
+                if device.is_some() && !queued {
                     self.stop_waiting();
                 }
             }
@@ -812,19 +815,39 @@ mod tests {
             });
             log
         };
-        let message = EventKind::UserMessage {
+        let message = |device, queued| EventKind::UserMessage {
             id: MessageId::made_at(1),
             content: vec![],
-            device: None,
-            queued: false,
+            device,
+            queued,
             from: None,
         };
+        let person = Some(DeviceId::made_at(1));
         assert_eq!(asked().push(finished(TurnEnd::Interrupted)), Mark::Idle);
         let mut log = asked();
-        assert_eq!(log.push(message.clone()), Mark::NeedsYou, "it's queued");
+        assert_eq!(log.push(message(person, true)), Mark::NeedsYou);
         assert_eq!(log.push(finished(TurnEnd::Finished)), Mark::NeedsYou);
-        assert_eq!(log.push(message), Mark::Running, "it starts on that");
+        assert_eq!(
+            log.push(message(None, false)),
+            Mark::NeedsYou,
+            "a thread wrote that"
+        );
+        assert_eq!(
+            log.push(message(person, false)),
+            Mark::Running,
+            "it starts on that"
+        );
         assert_eq!(log.0.now().needs, None);
+        let mut log = asked();
+        log.push(finished(TurnEnd::Finished));
+        let withdrawn = |id| EventKind::QuestionWithdrawn {
+            id,
+            question: "?".into(),
+        };
+        let another = withdrawn(QuestionId::made_at(2));
+        assert_eq!(log.push(another), Mark::NeedsYou);
+        let its = withdrawn(log.0.question.unwrap());
+        assert_eq!(log.push(its), Mark::Idle);
         let mut log = asked();
         log.push(finished(TurnEnd::Finished));
         let why = Archived::ByHand;

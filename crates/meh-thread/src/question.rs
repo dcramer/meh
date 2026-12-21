@@ -14,6 +14,13 @@ pub struct Question {
     pub offer: Option<Offer>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct Withdraws {
+    pub handover: String,
+    pub questions: Vec<QuestionId>,
+}
+
 impl Question {
     pub fn and(self, next: Self) -> Self {
         Self {

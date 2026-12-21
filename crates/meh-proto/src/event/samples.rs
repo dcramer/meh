@@ -277,6 +277,10 @@ pub fn every_kind() -> Vec<EventKind> {
                 prompt: text(),
             }),
         },
+        EventKind::QuestionWithdrawn {
+            id: question,
+            question: text(),
+        },
         EventKind::Suggested(Suggestion {
             id: suggestion,
             title: text(),
@@ -432,8 +436,9 @@ pub fn every_kind() -> Vec<EventKind> {
             EventKind::MessageHeld { .. } => 44,
             EventKind::Responded(_) => 45,
             EventKind::CheckedOut(_) => 46,
+            EventKind::QuestionWithdrawn { .. } => 47,
         });
     }
-    assert_eq!(seen.len(), 47, "a kind is missing from the list");
+    assert_eq!(seen.len(), 48, "a kind is missing from the list");
     kinds
 }

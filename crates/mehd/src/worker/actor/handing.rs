@@ -58,6 +58,10 @@ impl Going {
         self.said.iter().chain(&self.along)
     }
 
+    pub(super) fn said(&self) -> &[Item] {
+        &self.said
+    }
+
     fn ids(&self) -> Vec<String> {
         self.items().map(|item| item.id.clone()).collect()
     }
@@ -211,7 +215,13 @@ impl Actor {
     pub(super) async fn steer(&mut self, items: Vec<Item>) {
         let going = Going::new(items, true);
         let handover = new_uuid();
-        if !self.hand(Change::default(), going.ids(), &handover) {
+        let mut local = self.next_local();
+        local.withdraws = self.would_withdraw(&going, &handover);
+        let change = Change {
+            local: Some(local),
+            ..Change::default()
+        };
+        if !self.hand(change, going.ids(), &handover) {
             return;
         }
         self.brings_what_finished(&going).await;
@@ -380,6 +390,7 @@ impl Actor {
         local.session = local.session.take().or(session);
         local.hold.next_turn_is_free = false;
         local.began_with = Some(handover.to_owned());
+        local.withdraws = self.would_withdraw(going, handover);
         change.local = Some(local.clone());
         self.hand(change, ids, handover)
     }
@@ -452,6 +463,7 @@ impl Actor {
         if going.said.iter().any(|item| self.may_be_known(item, going)) {
             along.push(MESSAGE_MAY_BE_KNOWN.to_owned());
         }
+        along.extend(self.says_whats_withdrawn(going));
         along.extend(self.shared.catalog.about_skills(self.thread, &content));
         content.extend(joined(along).as_deref().map(note));
         Ok(content)
@@ -484,7 +496,7 @@ impl Actor {
                 if going.items().any(|item| item.is_doubtful) {
                     words.push_str(" You may already have had what comes with this.");
                 }
-                let open = self.what_is_open();
+                let open = self.what_is_open(going);
                 words.extend(open.map(|open| format!(" {open}")));
             }
             if self.may_be_known(item, going) {

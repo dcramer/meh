@@ -225,10 +225,14 @@ impl Trail {
             EventKind::UserMessage {
                 id,
                 content,
+                device,
                 queued,
                 ..
             } => {
                 let text = gist::asked(content);
+                if device.is_some() && !queued {
+                    self.now.question = None;
+                }
                 if *queued {
                     self.now.unheard.insert(*id, text);
                     while self.now.unheard.len() > UNHEARD {
@@ -287,7 +291,9 @@ impl Trail {
                 self.part(event.seq, at_ms);
             }
             EventKind::Asked { id, .. } => self.now.question = Some(*id),
-            EventKind::Answered { id, .. } if self.now.question == Some(*id) => {
+            EventKind::Answered { id, .. } | EventKind::QuestionWithdrawn { id, .. }
+                if self.now.question == Some(*id) =>
+            {
                 self.now.question = None;
             }
             EventKind::TurnFinished { end, .. } => {
@@ -331,7 +337,6 @@ impl Trail {
     fn asks_for(&mut self, id: u64, text: String, at_ms: u64) {
         self.now.was_asked = true;
         self.now.is_new = true;
-        self.now.question = None;
         let Some(last) = self.asks.last_mut() else {
             return self.begins(id, text, at_ms);
         };

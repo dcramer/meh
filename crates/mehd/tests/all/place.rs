@@ -4,7 +4,7 @@ use meh_link::{
         Index, StartThread,
         devices::GetIndex,
         settings::{Change, SetupPart},
-        threads::{AnswerQuestion, ArchiveThread, ListEvents, SendMessage},
+        threads::{AnswerQuestion, ArchiveThread, ListEvents},
     },
     client::{Client, Paired},
     keys::DeviceKey,
@@ -15,7 +15,7 @@ use meh_proto::{
     content::Block,
     event::{Event, EventKind, ModelChoice},
     extension::Notes,
-    id::{MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
+    id::{ProfileId, ProjectId, QuestionId, ThreadId},
     profile::{Account, Harness},
     thread::Summary,
 };
@@ -285,13 +285,8 @@ impl Place {
     }
 
     pub async fn ends_its_turn(&self, thread: ThreadId, own: &[(&str, String)]) {
-        let message = SendMessage {
-            thread,
-            id: MessageId::made_at(now_ms()),
-            content: vec![Block::text("Wrap it up.")],
-            seen: None,
-        };
-        self.person().ask(message).await.unwrap();
+        let message = json!({"thread": thread.to_string(), "message": "Wrap it up."});
+        self.use_tool(own, "thread_send", message);
         let own: Vec<_> = own.iter().map(|(name, its)| (*name, &**its)).collect();
         assert_eq!(self.run_with("mehd hook", &own).json(), json!({}));
         let ended = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });

@@ -104,7 +104,7 @@ export class LineView implements ItemView {
     const { send, names, profile, agent } = this.#context;
     switch (item.is) {
       case "question":
-        return ["note", ...drawParts(words.unanswered(item.question, agent), send)];
+        return ["note", ...drawParts((item.state === "withdrawn" ? words.withdrawn : words.unanswered)(item.question, agent), send)];
       case "pause": {
         const said = words.paused(item, words.profileName(names, profile), now);
         const signIn = el("button", { class: "button", onclick: () => send({ call: "signIn" }) }, "Sign in");

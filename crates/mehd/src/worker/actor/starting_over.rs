@@ -194,8 +194,8 @@ impl Actor {
                 }
             }
         }
-        let asks = !going.carries_on();
-        Ok(record.has_begun().then(|| self.tell_so_far(record, asks)))
+        let open = self.what_is_open(going).filter(|_| !going.carries_on());
+        Ok(record.has_begun().then(|| self.tell_so_far(record, open)))
     }
 
     fn recall(&self, record: &mut Record, seq: u64, kind: EventKind) {
@@ -248,6 +248,9 @@ impl Actor {
                 let answer = [Block::text(answer)];
                 let entry = record.said(seq, "The person answered", &answer);
                 entry.heard = Some(Heard::Answer(id));
+            }
+            EventKind::QuestionWithdrawn { question, .. } => {
+                record.done(seq, "Your question was withdrawn unanswered", &question);
             }
             EventKind::Step(step) if step.id != SETUP_STEP => {
                 if let Some(doing) = doing(&step) {
@@ -309,7 +312,7 @@ impl Actor {
         }
     }
 
-    fn tell_so_far(&self, mut record: Record, asks: bool) -> String {
+    fn tell_so_far(&self, mut record: Record, open: Option<String>) -> String {
         let left_out = record.leave_out_the_oldest();
         let mut about = "You worked on this thread before, but your own record of it is gone, so \
                          this is a new session. Here is what meh wrote down, oldest first. What \
@@ -332,7 +335,6 @@ impl Actor {
         let plan = record.plan.map(|plan| format!("Your plan:\n{plan}"));
         let pr = self.summary.pr.as_ref();
         let pr = pr.map(|pr| format!("Your pull request: {}", pr.url));
-        let open = self.what_is_open().filter(|_| asks);
         let waits = self.summary.waits.iter().map(|wait| {
             let what = &wait.text;
             format!("You're still waiting for {what}. meh tells you, so don't wait again.")
