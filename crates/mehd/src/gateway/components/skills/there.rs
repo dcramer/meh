@@ -14,7 +14,7 @@ use crate::{
 use meh_link::{
     answer::read,
     api::{
-        Index, SkillsThere, Whose, for_worker, order,
+        Index, OffSkill, SkillsThere, Whose, for_worker, order,
         work::{Key, Kind},
     },
     place,
@@ -115,7 +115,7 @@ impl Lists {
 
 fn given(index: &Index, project: ProjectId) -> Vec<Skill> {
     let repositories = index.state.skills_for(project);
-    let given = repositories.flat_map(|(repository, picked)| {
+    let picked = repositories.flat_map(|(repository, picked)| {
         let known = index.skills.get(repository);
         let its = known.into_iter().flat_map(|known| &known.skills);
         its.filter(|skill| picked.has(&skill.name))
@@ -125,10 +125,15 @@ fn given(index: &Index, project: ProjectId) -> Vec<Skill> {
                 ..Skill::default()
             })
     });
-    let from_connectors = given::given(&index.state, project, &BTreeSet::new()).into_iter();
-    given
-        .chain(from_connectors.map(|its| its.shown()))
-        .collect()
+    picked.collect()
+}
+
+fn add_connectors(index: &Index, project: ProjectId, skills: &mut Vec<Skill>) -> Vec<OffSkill> {
+    let from = skills.iter().filter_map(|its| its.name.rsplit_once(':'));
+    let taken: BTreeSet<_> = from.map(|(from, _)| from.to_owned()).collect();
+    let on = given::given(&index.state, project, &taken).into_iter();
+    skills.extend(on.map(|its| its.shown()));
+    given::that_are_off(index, project, &taken)
 }
 
 struct Asked {
@@ -211,7 +216,7 @@ fn now(view: &mut View, asked: &Asked) -> SkillsThere {
     let list = says_it_itself.and_then(|of| state.lists.of(of, given));
     let its = list.and_then(|list| list.its.clone());
     let is_all = its.is_some() && asked.is_sure;
-    let skills = its.unwrap_or_else(|| {
+    let mut skills = its.unwrap_or_else(|| {
         let index = view.index();
         let has_no_clone = |of: &Of| {
             let info = index.workers.get(&of.worker);
@@ -223,7 +228,7 @@ fn now(view: &mut View, asked: &Asked) -> SkillsThere {
     });
     let key = asked.asks.map(|of| of.key(given));
     SkillsThere {
-        off: given::that_are_off(view.index(), asked.of.project),
+        off: add_connectors(view.index(), asked.of.project, &mut skills),
         skills,
         is_all,
         is_looking: key.is_some_and(|key| view.work(|work| work.joins(&key).is_some())),
@@ -254,7 +259,11 @@ pub async fn there(
     if let Some(asking) = asking.filter(|_| wait) {
         let _ = asking.ends().await;
     }
-    Ok(gateway.with(|core| now(&mut core.view(), &asked)))
+    gateway.with(|core| {
+        let mut view = core.view();
+        let asked = whose(view.index(), &whose_are_they)?;
+        Ok(now(&mut view, &asked))
+    })
 }
 
 async fn ask(

@@ -2,7 +2,7 @@ use super::{KEEP_UNUSED, last_used, make_a_plugin, uncommitted::UNCOMMITTED};
 use crate::{
     connectors::{
         Serving,
-        given::{Given, given, labelled},
+        given::{Given, given},
     },
     desk::Desk,
     harness::on_device,
@@ -26,12 +26,15 @@ use std::{
 
 const LONGEST_ABOUT: usize = 1000;
 const SUM: usize = 16;
+const FROM: &str = "From the connector ";
+
+pub(super) fn is_a_connectors(skill: &Skill) -> bool {
+    skill.name.contains(':') && skill.about.starts_with(FROM)
+}
 
 fn about(its: &Given) -> String {
-    let from = format!(" (From the connector {})", its.serving.name);
-    let room = LONGEST_ABOUT.saturating_sub(from.chars().count());
-    let about: String = its.is.about.chars().take(room).collect();
-    about + &from
+    let all = format!("{FROM}{}. {}", its.serving.name, its.is.about);
+    all.chars().take(LONGEST_ABOUT).collect()
 }
 
 fn stub(its: &Given) -> String {
@@ -66,20 +69,12 @@ fn folder_of(serving: &Serving) -> String {
 
 impl Desk {
     fn plugins(&self, project: ProjectId) -> BTreeSet<String> {
-        let (places, checkout) = {
-            let held = self.0.held.lock().unwrap();
-            let own = held.places.iter();
-            let own = own.filter_map(|place| Some((place.harness, place.folder.clone()?)));
-            let own: Vec<_> = own.collect();
-            (own, held.checkouts.get(&project).cloned())
-        };
-        let usual = Harness::ALL.map(|of| (of, on_device(of).settings_folder()));
+        let checkout = self.0.held.lock().unwrap().checkouts.get(&project).cloned();
         let in_the_project = Harness::ALL.into_iter().filter_map(|of| {
             let folder = on_device(of).folder_in_a_project()?;
-            Some((of, checkout.as_ref()?.join(folder)))
+            Some(on_device(of).plugins_in(&checkout.as_ref()?.join(folder)))
         });
-        let all = usual.into_iter().chain(places).chain(in_the_project);
-        let all = all.flat_map(|(of, folder)| on_device(of).plugins_in(&folder));
+        let all = in_the_project.flatten();
         all.chain([UNCOMMITTED.to_owned()]).collect()
     }
 
@@ -99,10 +94,10 @@ impl Desk {
         let shown: Vec<_> = all.iter().map(Given::shown).collect();
         let its = called(name, &shown).map(|its| its.name.clone());
         let as_elsewhere = || {
-            let elsewhere = given(&self.state(), project, &BTreeSet::new());
-            let its = elsewhere.into_iter().find(|its| its.called() == name)?;
-            let is_it = |here: &&Given| here.uri == its.uri && here.serving == its.serving;
-            all.iter().find(is_it).map(Given::called)
+            let mut its = all.iter().filter(|its| its.is_called_so_elsewhere(name));
+            its.next()
+                .filter(|_| its.next().is_none())
+                .map(Given::called)
         };
         let its = its.or_else(as_elsewhere)?;
         let at = all.iter().position(|given| given.called() == its)?;
@@ -133,17 +128,6 @@ impl Desk {
         let on = self.given(project).iter().map(Given::called).collect();
         let mut all = self.0.skills.began_with.lock().unwrap();
         all.insert(thread, on);
-    }
-
-    pub(super) fn only_whats_on(&self, project: ProjectId, listed: &mut Vec<Skill>) {
-        let on: Vec<_> = self.given(project).iter().map(Given::shown).collect();
-        let labels = labelled(&self.state(), project, &self.plugins(project));
-        let labels: BTreeSet<_> = labels.into_iter().map(|its| its.label).collect();
-        listed.retain(|its| {
-            let from = its.name.rsplit_once(':').map(|(from, _)| from);
-            !from.is_some_and(|from| labels.contains(from))
-        });
-        listed.extend(on);
     }
 
     pub fn about_skills(&self, thread: ThreadId, said: &[Block]) -> Option<String> {
@@ -240,14 +224,15 @@ mod tests {
         put_stubs(&[&its], "sentry", &sum_of(b"it"), &folder).unwrap();
         let listed = in_packs(&[folder.join("")]);
         assert_eq!(listed[0].name, "sentry:debug-issue");
-        assert!(listed[0].about.starts_with("Say \"why\": long"));
+        let about = &listed[0].about;
+        assert!(about.starts_with("From the connector Sentry. Say \"why\": long"));
+        assert!(is_a_connectors(&listed[0]));
         let sheet = fs::read_to_string(folder.join(".agents/skills/debug-issue/SKILL.md"));
         let sheet = sheet.unwrap();
         assert!(sheet.contains(r#"{"skill":"sentry:debug-issue"}"#));
         let mut lines = sheet.lines();
         let said = lines.find_map(|line| line.strip_prefix("description: "));
         let said: String = serde_json::from_str(said.unwrap()).unwrap();
-        assert!(said.ends_with("(From the connector Sentry)"));
         assert_eq!(said.chars().count(), LONGEST_ABOUT);
     }
 }

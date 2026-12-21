@@ -1422,6 +1422,10 @@ impl Actor {
                 let learns = matches!(news, News::All { .. } | News::State { .. });
                 let is_back = matches!(news, News::All { .. });
                 self.board.hears(news);
+                let want = self.offers.keep_up(self.board.skills_as_of());
+                if let (Some(want), Some(link)) = (want, &self.board.link) {
+                    self.look_for_skills(link, want);
+                }
                 if learns {
                     self.follow_diagnostics();
                 }
@@ -1790,8 +1794,9 @@ impl Actor {
                 };
                 let thread = thread.map(|thread| Whose::Thread { thread });
                 let of = thread.or_else(|| project.and_then(new));
-                let (menu, want) =
-                    skills::read(&mut self.offers, &self.board.index, of, &text, cursor);
+                let as_of = self.board.skills_as_of();
+                let index = &self.board.index;
+                let (menu, want) = skills::read(&mut self.offers, index, of, &text, cursor, as_of);
                 self.reply(id, Ok(menu));
                 if let Some(want) = want {
                     self.look_for_skills(&link, want);

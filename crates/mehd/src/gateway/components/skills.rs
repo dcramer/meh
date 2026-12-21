@@ -30,7 +30,7 @@ use std::{
 
 pub use packs::pack_for;
 pub use requests::routes;
-pub use store::{NOTHING_PERSONAL, WITHOUT_MARKS};
+pub use store::{NOTHING_FROM_CONNECTORS, NOTHING_PERSONAL, WITHOUT_MARKS};
 
 const OPEN: Duration = Duration::from_secs(5 * 60);
 const CLOSED: Duration = Duration::from_secs(60 * 60);

@@ -129,11 +129,19 @@ impl Shell {
 
     pub fn offer_skills(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let naming = self.being_typed(cx);
-        if let Some(want) = self.composer.skills.offers.follow(naming) {
+        let as_of = self.hub.read(cx).skills_as_of();
+        if let Some(want) = self.composer.skills.offers.follow(naming, as_of) {
             self.ask_for_skills(want, window, cx);
         }
         self.show_skills(window, cx);
         self.choose_a_likely_skill(cx);
+    }
+
+    pub fn keep_up_with_skills(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let as_of = self.hub.read(cx).skills_as_of();
+        if let Some(want) = self.composer.skills.offers.keep_up(as_of) {
+            self.ask_for_skills(want, window, cx);
+        }
     }
 
     fn likely_skill(&self, cx: &App) -> usize {

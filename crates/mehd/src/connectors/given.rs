@@ -29,12 +29,29 @@ impl Given {
         format!("{}:{}", self.label, self.is.name)
     }
 
+    pub fn is_called_so_elsewhere(&self, name: &str) -> bool {
+        name.rsplit_once(':').is_some_and(|(label, short)| {
+            short == self.is.name && without_a_number(label) == without_a_number(&self.label)
+        })
+    }
+
     pub fn shown(&self) -> Skill {
         Skill {
             name: self.called(),
             about: self.is.about.clone(),
             ..Skill::default()
         }
+    }
+}
+
+fn without_a_number(label: &str) -> &str {
+    let is_a_number = |rest: &str| {
+        let number = rest.strip_prefix('-').unwrap_or_default();
+        rest.is_empty() || number.parse::<usize>().is_ok()
+    };
+    match label.rsplit_once("-mcp") {
+        Some((own, rest)) if is_a_number(rest) => own,
+        _ => label,
     }
 }
 
@@ -79,8 +96,12 @@ pub fn given(state: &State, project: ProjectId, plugins: &BTreeSet<String>) -> V
     all.collect()
 }
 
-pub fn that_are_off(index: &Index, project: ProjectId) -> Vec<OffSkill> {
-    let all = labelled(&index.state, project, &BTreeSet::new());
+pub fn that_are_off(
+    index: &Index,
+    project: ProjectId,
+    plugins: &BTreeSet<String>,
+) -> Vec<OffSkill> {
+    let all = labelled(&index.state, project, plugins);
     let all = all.into_iter().filter_map(|its| {
         let whose = its.serving.whose()?;
         let state = match whose {
@@ -177,5 +198,26 @@ mod tests {
                 "acme-skills-mcp-2:refunds"
             ]
         );
+    }
+
+    #[test]
+    fn a_skill_is_known_by_what_its_called_where_something_else_was_there_first() {
+        let (state, project) = with(&["Sentry"]);
+        let its = &given(&state, project, &BTreeSet::new())[0];
+        for name in [
+            "sentry:refunds",
+            "sentry-mcp:refunds",
+            "sentry-mcp-2:refunds",
+        ] {
+            assert!(its.is_called_so_elsewhere(name), "{name}");
+        }
+        for name in [
+            "refunds",
+            "sentry-mcp:billing",
+            "sentry-mcp-x:refunds",
+            "acme:refunds",
+        ] {
+            assert!(!its.is_called_so_elsewhere(name), "{name}");
+        }
     }
 }

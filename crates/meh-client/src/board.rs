@@ -73,11 +73,23 @@ pub struct Board {
     is_online: bool,
     is_looking: bool,
     happens: UnboundedSender<Happened>,
+    skills_as_of: u64,
     unread_again: Vec<u64>,
     answers: Answers,
     has_changed: bool,
     beside: Beside,
     stopping: BTreeSet<ThreadId>,
+}
+
+fn may_change_skills(news: &News) -> bool {
+    matches!(
+        news,
+        News::All { .. }
+            | News::State { .. }
+            | News::Skills { .. }
+            | News::Connector { .. }
+            | News::Service { .. }
+    )
 }
 
 pub struct Happened(What);
@@ -164,6 +176,7 @@ impl Board {
             is_online: false,
             is_looking: false,
             happens,
+            skills_as_of: 0,
             unread_again: vec![],
             answers,
             has_changed: false,
@@ -497,6 +510,7 @@ impl Board {
             _ => {}
         }
         let is_back = matches!(news, News::All { .. });
+        self.skills_as_of += u64::from(may_change_skills(&news));
         let beside = &mut self.beside;
         self.index.beneath(|index| beside.hears(index, news));
         if is_back {
@@ -542,6 +556,10 @@ impl Board {
                 let _ = happens.send(Happened(came));
             });
         }
+    }
+
+    pub fn skills_as_of(&self) -> u64 {
+        self.skills_as_of
     }
 
     pub fn is_cut_off(&mut self) {

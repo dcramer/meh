@@ -371,10 +371,17 @@ impl Catalog for Echoes {
         let folders = [own.clone(), own].into_iter().chain(packs);
         let named = folders.flat_map(|(from, folder)| {
             let found = std::fs::read_dir(folder).into_iter().flatten().flatten();
-            found.map(move |its| Skill {
-                name: format!("{from}{}", its.file_name().into_string().unwrap()),
-                about: "Looks for what could go wrong. ".repeat(100),
-                ..Skill::default()
+            found.map(move |its| {
+                let sheet = std::fs::read_to_string(its.path().join("SKILL.md"));
+                let sheet = sheet.unwrap_or_default();
+                let mut lines = sheet.lines();
+                let about = lines.find_map(|line| line.strip_prefix("description: "));
+                let about = about.and_then(|about| serde_json::from_str(about).ok());
+                Skill {
+                    name: format!("{from}{}", its.file_name().into_string().unwrap()),
+                    about: about.unwrap_or_else(|| "Looks for what could go wrong. ".repeat(100)),
+                    ..Skill::default()
+                }
             })
         });
         let mut named: Vec<_> = named.collect();

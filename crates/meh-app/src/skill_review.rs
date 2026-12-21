@@ -5,8 +5,8 @@ use crate::{
     ui::{self, mono},
 };
 use gpui_kit::*;
-use meh_client::connectors::ToReview;
-use meh_link::api::connector_skills::SkillToReview;
+use meh_client::connectors::{Skill, ToReview};
+use meh_link::api::connector_skills::{SkillToReview, TurnConnectorSkill};
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Default)]
@@ -103,10 +103,25 @@ impl Shell {
         });
     }
 
+    pub fn switch_skill(&mut self, it: &Skill, cx: &mut Context<Self>) {
+        if let Some(turn) = it.switched() {
+            self.turn_skill(&it.is.name, turn, cx);
+        }
+    }
+
     pub fn turn_skill_off(&mut self, it: &ToReview, cx: &mut Context<Self>) {
+        self.turn_skill(&it.name, it.turns_off(), cx);
+    }
+
+    fn turn_skill(&mut self, name: &str, turn: TurnConnectorSkill, cx: &mut Context<Self>) {
         let Some(link) = self.link(cx) else { return };
-        let asked = link.ask(it.turns_off());
-        let failed = format!("Couldn't turn {} off", it.name);
+        let way = if turn.agreed_to.is_some() {
+            "on"
+        } else {
+            "off"
+        };
+        let failed = format!("Couldn't turn {name} {way}");
+        let asked = link.ask(turn);
         self.hub
             .update(cx, |hub, cx| hub.report(asked, &failed, cx));
     }

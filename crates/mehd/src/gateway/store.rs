@@ -39,7 +39,7 @@ use std::{cell::Cell, collections::BTreeMap, fs, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 35] = [
+const STEPS: [Step; 36] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -135,6 +135,7 @@ const STEPS: [Step; 35] = [
     Step::Code(sign_ins::githubs_own_is_its_extensions),
     Step::Sql(threads::HELD_MESSAGES),
     Step::Sql(skills::NOTHING_PERSONAL),
+    Step::Sql(skills::NOTHING_FROM_CONNECTORS),
 ];
 const SECRETS: [(&str, &str); 2] = [("secrets", "true"), ("ending", "true")];
 const KEYS: [(&str, &str); 3] = [SECRETS[0], SECRETS[1], members::RECEIPT_KEYS];
@@ -371,6 +372,7 @@ mod tests {
                 "981e08df", "36ae1914", "e94281ae", "bcfebf7e", "bcfebf7e", "bcfebf7e", "2be21c49",
                 "2be21c49", "2be21c49", "b6a7d7d5", "4be12ec0", "d910017c", "ff3d9c40", "ff3d9c40",
                 "0b649f18", "a12db7f8", "5e2c5fdf", "7c60f701", "7c60f701", "14cfdf0b", "14cfdf0b",
+                "14cfdf0b",
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -484,23 +486,25 @@ mod tests {
     }
 
     #[test]
-    fn a_gateway_from_before_personal_skills_stayed_out_offers_none_it_was_told_of() {
-        let mut db = Connection::open_in_memory().unwrap();
-        migrate(&mut db, None, &STEPS[..34]).unwrap();
-        let its = r#"INSERT INTO kept VALUES
-             ('skills brought', 'p/p', '[{"name": "look"}]'),
-             ('skills brought', 'p/p/laptop', '[{"name": "pstack:how", "is_only_here": true}]'),
-             ('skills in use', 'acme/skills', '{}'), ('skills', 'acme/skills', '{}');"#;
-        db.execute_batch(its).unwrap();
-        migrate(&mut db, None, &STEPS).unwrap();
-        let mut left = db.prepare("SELECT kind FROM kept ORDER BY kind").unwrap();
-        let left = left.query_map([], |row| row.get(0)).unwrap();
-        let left: Vec<String> = left.map(|kind| kind.unwrap()).collect();
-        assert_eq!(
-            left,
-            ["skills", "skills in use"],
-            "what people picked stays"
-        );
+    fn a_gateway_from_before_offers_no_personal_or_connectors_skills_it_was_told_of() {
+        for before in [34, 35] {
+            let mut db = Connection::open_in_memory().unwrap();
+            migrate(&mut db, None, &STEPS[..before]).unwrap();
+            let its = r#"INSERT INTO kept VALUES
+                 ('skills brought', 'p/p', '[{"name": "sentry-mcp:triage"}]'),
+                 ('skills brought', 'p/p/laptop', '[{"name": "pstack:how", "is_only_here": true}]'),
+                 ('skills in use', 'acme/skills', '{}'), ('skills', 'acme/skills', '{}');"#;
+            db.execute_batch(its).unwrap();
+            migrate(&mut db, None, &STEPS).unwrap();
+            let mut left = db.prepare("SELECT kind FROM kept ORDER BY kind").unwrap();
+            let left = left.query_map([], |row| row.get(0)).unwrap();
+            let left: Vec<String> = left.map(|kind| kind.unwrap()).collect();
+            assert_eq!(
+                left,
+                ["skills", "skills in use"],
+                "what people picked stays"
+            );
+        }
     }
 
     #[test]

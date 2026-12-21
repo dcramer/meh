@@ -250,9 +250,7 @@ impl Desk {
     fn is_only_here(&self, project: ProjectId) -> impl Fn(&Skill) -> bool {
         let known = self.0.skills.known.lock().unwrap();
         let picked = known.wanted.get(&project).into_iter().flatten();
-        let picked = picked.map(|its| pack_name(&its.repository));
-        let from_connectors = self.given(project).into_iter().map(|its| its.label);
-        let picked: BTreeSet<_> = picked.chain(from_connectors).collect();
+        let picked: BTreeSet<_> = picked.map(|its| pack_name(&its.repository)).collect();
         let copied = self.copied(project).into_iter().filter_map(|file| {
             let skill = Path::new(&file)
                 .parent()
@@ -336,8 +334,7 @@ impl Desk {
     }
 
     pub(super) async fn list_skills(&self, of: for_worker::Skills) -> Result<Vec<Skill>, String> {
-        let (project, has_begun) = (of.project, of.thread.is_some());
-        let is_only_here = self.is_only_here(project);
+        let is_only_here = self.is_only_here(of.project);
         let list = async {
             let its_agents = match of.thread {
                 Some(thread) => self.0.worker.skills(thread).await,
@@ -349,13 +346,11 @@ impl Desk {
             }
         };
         let listed = tokio::time::timeout(LIST, list).await;
-        let mut listed = listed.map_err(|_| "the agent took too long to list its skills")??;
-        if has_begun {
-            self.only_whats_on(project, &mut listed);
-        }
+        let listed = listed.map_err(|_| "the agent took too long to list its skills")??;
         let mut names = BTreeSet::new();
         let first = listed
             .into_iter()
+            .filter(|its| !served::is_a_connectors(its))
             .filter(|its| names.insert(its.name.clone()));
         let short = first.map(|its| Skill {
             about: shortened(&its.about),

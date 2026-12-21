@@ -3,7 +3,9 @@ use meh_link::{
     api::connector_skills::{
         ConnectorSkill, Difference, GetConnectorSkill, SkillToReview, Standing, TurnConnectorSkill,
     },
-    shared::Whose,
+    api::connectors::RemoveConnector,
+    api::skills::{GetProjectSkills, On},
+    shared::{Where, Whose},
 };
 use meh_proto::content::Block;
 use sha2::{Digest, Sha256};
@@ -245,4 +247,50 @@ async fn an_agent_is_told_how_to_get_a_skill_only_if_it_began_without_it() {
     assert!(has_it(&folders));
     assert_eq!(told("$triage now"), None, "it has it");
     assert_eq!(told("$tracker:triage now"), None, "it has it");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_connector_brings_is_offered_and_goes_as_soon_as_the_gateway_says_so() {
+    let mut bench = Bench::new().await;
+    let tracker = bench.tracker;
+    bench.service.puts(URI, SHEET);
+    bench.looks_again(tracker).await;
+    let its = bench.listed(tracker, Standing::Off).await;
+    let offered = async |bench: &Bench, wait| {
+        let of = GetProjectSkills {
+            project: bench.remote.project,
+            profile: bench.remote.profile,
+            on: On(Where::Computer {
+                id: bench.remote.worker,
+            }),
+            wait,
+        };
+        let there = bench.remote.app.ask(of).await.unwrap();
+        let on: Vec<_> = there.skills.into_iter().map(|its| its.name).collect();
+        let off: Vec<_> = there.off.into_iter().map(|its| its.name).collect();
+        (on.join(" "), off.join(" "))
+    };
+    let triage = || "tracker:triage".to_owned();
+    let nothing = String::new;
+    assert_eq!(offered(&bench, true).await, (nothing(), triage()));
+
+    let turn = |agreed_to| TurnConnectorSkill {
+        connector: tracker.into(),
+        uri: URI.to_owned(),
+        agreed_to,
+    };
+    let app = bench.remote.app.clone();
+    app.ask(turn(its.sum.clone())).await.unwrap();
+    assert_eq!(offered(&bench, false).await, (triage(), nothing()));
+    app.ask(turn(None)).await.unwrap();
+    assert_eq!(offered(&bench, false).await, (nothing(), triage()));
+
+    bench.turns(tracker, URI, its.sum).await;
+    assert_eq!(offered(&bench, true).await, (triage(), nothing()));
+    let connector = tracker;
+    app.ask(RemoveConnector { connector }).await.unwrap();
+    assert_eq!(offered(&bench, false).await, (nothing(), nothing()));
+    bench.remote.link.abort();
+    bench.remote.is_offline().await;
+    assert_eq!(offered(&bench, true).await, (nothing(), nothing()));
 }

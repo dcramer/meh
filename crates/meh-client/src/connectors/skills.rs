@@ -18,6 +18,16 @@ pub struct Skill {
     pub about: String,
     pub is_on: bool,
     pub can_be_used: bool,
+    sum: Option<String>,
+}
+
+impl Skill {
+    pub fn switched(&self) -> Option<TurnConnectorSkill> {
+        match self.is_on {
+            true => Some(self.is.turns_off()),
+            false => Some(self.is.turns_on(self.sum.clone()?)),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,6 +134,7 @@ impl Skills {
             about: its.about,
             is_on: its.standing == Standing::On,
             can_be_used: its.standing != Standing::CantBeUsed,
+            sum: its.sum,
         };
         Self {
             all: all.into_iter().map(read).collect(),
@@ -188,6 +199,7 @@ mod tests {
             name: (*name).to_owned(),
             about: String::new(),
             standing: *standing,
+            sum: Some(format!("what's in {name}")),
         };
         let connector = ConnectorId::made_at(1).into();
         Skills::of(connector, "Sentry", all.iter().map(skill).collect())
@@ -212,5 +224,15 @@ mod tests {
         );
         assert_eq!(none.all[0].is.title(), "Turn on a?");
         assert!(!none.all[1].can_be_used);
+    }
+
+    #[test]
+    fn a_switch_says_yes_to_exactly_whats_listed() {
+        let changed = Standing::Changed { since_ms: 1 };
+        let all = skills(&[("a", Standing::On), ("b", changed), ("c", Standing::Off)]).all;
+        let agreed = all.iter().map(|skill| skill.switched().unwrap().agreed_to);
+        let agreed: Vec<_> = agreed.collect();
+        let yes = |name: &str| Some(format!("what's in {name}"));
+        assert_eq!(agreed, [None, yes("b"), yes("c")]);
     }
 }

@@ -13,12 +13,13 @@ pub fn read(
     of: Option<Whose>,
     text: &str,
     cursor: usize,
+    as_of: u64,
 ) -> (Value, Option<WantSkills>) {
     let named = being_named(text, cursor).zip(of);
     let naming = named
         .as_ref()
         .map(|((place, _), of)| (of.clone(), place.start));
-    let want = offers.follow(naming);
+    let want = offers.follow(naming, as_of);
     let menu = named.map(|((place, _), of)| {
         let menu = offers.menu(&of, text, cursor);
         shown(index, place, menu.as_ref())
@@ -76,7 +77,7 @@ mod tests {
 
     fn offers(of: &Whose) -> Offers {
         let mut offers = Offers::default();
-        let asked = offers.follow(Some((of.clone(), 0))).expect("a question");
+        let asked = offers.follow(Some((of.clone(), 0)), 0).expect("a question");
         let skill = |name: &str| Skill {
             name: format!("acme-skills:{name}"),
             about: format!("What {name} is for."),
@@ -93,7 +94,15 @@ mod tests {
 
     fn read_at(text: &str, cursor: usize) -> Value {
         let of = whose();
-        read(&mut offers(&of), &Index::default(), Some(of), text, cursor).0
+        read(
+            &mut offers(&of),
+            &Index::default(),
+            Some(of),
+            text,
+            cursor,
+            0,
+        )
+        .0
     }
 
     fn names(menu: &Value) -> Vec<&str> {
@@ -123,14 +132,14 @@ mod tests {
     #[test]
     fn one_thats_off_comes_with_what_to_review_first() {
         let (of, mut offers) = (whose(), Offers::default());
-        let asked = offers.follow(Some((of.clone(), 0))).expect("a question");
+        let asked = offers.follow(Some((of.clone(), 0)), 0).expect("a question");
         let connector = ConnectorId::made_at(1);
         let there = json!({"skills": [], "is_all": true, "off": [{
             "connector": connector, "uri": "skill://triage/SKILL.md",
             "name": "tickets:triage", "has_changed": true,
         }]});
         offers.hear(asked, serde_json::from_value(there).expect("skills"));
-        let (menu, _) = read(&mut offers, &Index::default(), Some(of), "$", 1);
+        let (menu, _) = read(&mut offers, &Index::default(), Some(of), "$", 1, 0);
         let off = &menu["choices"][0];
         assert_eq!(off["written"], "$tickets:triage ");
         assert_eq!(off["review"]["has_changed"], true);
@@ -183,6 +192,7 @@ mod tests {
             Some(another.clone()),
             "/",
             1,
+            0,
         );
         assert_eq!(names(&elsewhere), [""; 0]);
         assert_eq!(want.expect("a question").of, another);

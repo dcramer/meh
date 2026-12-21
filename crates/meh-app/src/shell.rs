@@ -642,6 +642,7 @@ impl Shell {
         self.see_if_its_front(window, cx);
         self.read_open(window, cx);
         self.learn_notifications(cx);
+        self.keep_up_with_skills(window, cx);
         self.learn_page(cx);
         self.learn_offers(cx);
         self.learn_offered_extensions(cx);

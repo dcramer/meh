@@ -20,6 +20,8 @@ pub struct ConnectorSkill {
     pub name: String,
     pub about: String,
     pub standing: Standing,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sum: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

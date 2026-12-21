@@ -92,12 +92,11 @@ impl Shell {
             let why = "Can't be used, since its connector doesn't say what's in it";
             return row.detail(why).render(cx);
         }
-        let (its, is_on) = (skill.is.clone(), skill.is_on);
-        let id = SharedString::from(format!("skill-{}", its.uri));
-        let switch = ui::switch(id, its.name.clone(), is_on, cx);
-        let switch = switch.on_click(cx.listener(move |shell, _, window, cx| match is_on {
-            true => shell.turn_skill_off(&its, cx),
-            false => shell.review_skill(its.clone(), then(|_, _, _| {}), window, cx),
+        let its = skill.clone();
+        let id = SharedString::from(format!("skill-{}", its.is.uri));
+        let switch = ui::switch(id, its.is.name.clone(), its.is_on, cx);
+        let switch = switch.on_click(cx.listener(move |shell, _, _, cx| {
+            shell.switch_skill(&its, cx);
         }));
         row.detail(skill.about.clone()).control(switch).render(cx)
     }

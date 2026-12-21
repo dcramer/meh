@@ -93,6 +93,7 @@ pub(super) fn shown(settings: &Settings, listed: &Listed, whose: Whose) -> Vec<C
             name: agreed.map_or(&its.name, |its| &its.name).clone(),
             about: its.about.clone(),
             standing: standing(agreed.copied(), its.sum.is_some()),
+            sum: its.sum.clone(),
         }
     });
     let gone = agreed.iter().filter(|(uri, _)| !names.contains(*uri));
@@ -101,6 +102,7 @@ pub(super) fn shown(settings: &Settings, listed: &Listed, whose: Whose) -> Vec<C
         name: its.name.clone(),
         about: its.about.clone(),
         standing: standing(Some(its), true),
+        sum: None,
     });
     let mut all: Vec<_> = there.chain(gone).collect();
     all.sort_by(|a, b| a.name.cmp(&b.name));
