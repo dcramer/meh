@@ -243,6 +243,8 @@ fn threads(db: &Connection, its: &Those) {
         seen: None,
         edits: Default::default(),
         not_sent: None,
+        may_be_there: false,
+        is_reworded: false,
     };
     add(
         db,

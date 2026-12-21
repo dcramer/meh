@@ -54,7 +54,7 @@ pub async fn tells_each<T>(
         };
         match gateway.reaches(None, on, what, within).await {
             Reached::Not | Reached::Lost => return Ok(Next::Never),
-            Reached::Answered(Err(why)) if !has_no_such_thread(&why) => {
+            Reached::Answered(Err(why)) if !leaves_nothing_to_do(&why) => {
                 tracing::warn!("exception.message" = %why, "gen_ai.conversation.id" = %thread, "a device couldn't do yet what's owed to a thread");
                 went_wrong = Some(why);
             }
@@ -62,6 +62,11 @@ pub async fn tells_each<T>(
         }
     }
     went_wrong.map_or(Ok(Next::Never), |why| Err(why.into()))
+}
+
+fn leaves_nothing_to_do(why: &GatewayError) -> bool {
+    let is_too_late = matches!(why, GatewayError::Worker(why) if matches!(why.kind, FailureKind::Taken | FailureKind::NoMessage));
+    is_too_late || has_no_such_thread(why)
 }
 
 pub fn has_no_such_thread(why: &GatewayError) -> bool {

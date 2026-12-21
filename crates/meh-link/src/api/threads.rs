@@ -299,6 +299,10 @@ pub struct HeldMessage {
     pub edits: BTreeSet<EditId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_sent: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub may_be_there: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_reworded: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

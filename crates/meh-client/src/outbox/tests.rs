@@ -1513,6 +1513,8 @@ fn a_message_goes_to_a_gateway_that_holds_messages_even_while_the_worker_is_offl
             seen: None,
             edits: BTreeSet::new(),
             not_sent: None,
+            may_be_there: false,
+            is_reworded: false,
         }],
     );
     let rows = trial

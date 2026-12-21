@@ -22,7 +22,7 @@ pub use deleting::{
 pub use following::follow_thread;
 pub use following::has_news;
 pub use held::{
-    begin_edit, delivered, edit, has_held, has_to_change_first, hold, is_held, leave_edit,
+    begin_edit, delivered, edit, goes, has_held, has_to_change_first, hold, is_held, leave_edit,
     next_for_worker, refused, remove, send_paused,
 };
 pub use listing::{

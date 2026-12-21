@@ -1,6 +1,10 @@
-use super::{State, changing::is_choosing, store};
+use super::{
+    State,
+    changing::{is_choosing, owes},
+    store,
+};
 use crate::gateway::{Result, Step, View};
-use meh_link::api::{HeldMessage, Index, News};
+use meh_link::api::{HeldMessage, Index, News, ThreadCommand};
 use meh_proto::{
     content::Block,
     id::{DeviceId, EditId, MessageId, ThreadId},
@@ -83,6 +87,7 @@ pub fn hold(
     id: MessageId,
     content: Vec<Block>,
     seen: Option<u64>,
+    may_be_there: bool,
 ) -> Result<()> {
     let mut messages = of(step.index(), thread).to_vec();
     if messages.iter().any(|its| its.id == id) {
@@ -97,6 +102,8 @@ pub fn hold(
         seen,
         edits: BTreeSet::new(),
         not_sent: blocked.then(|| HELD_BEHIND.into()),
+        may_be_there,
+        is_reworded: false,
     });
     are_now(step, thread, messages)
 }
@@ -111,6 +118,7 @@ pub fn edit(
     changes(step, thread, id, |all, at| {
         let its = &mut all[at];
         its.content = content;
+        its.is_reworded |= its.may_be_there;
         if let Some(edit) = edit {
             its.edits.remove(&edit);
         }
@@ -138,6 +146,10 @@ pub fn send_paused(step: &mut Step, thread: ThreadId, id: MessageId) -> Result<(
 }
 
 pub fn remove(step: &mut Step, thread: ThreadId, id: MessageId) -> Result<()> {
+    let mut held = of(step.index(), thread).iter();
+    if held.any(|its| its.id == id && its.may_be_there) {
+        owes(step, thread, ThreadCommand::Remove { message: id })?;
+    }
     changes(step, thread, id, |all, at| {
         all.remove(at);
         let waiting = all[at..].iter_mut();
@@ -145,6 +157,10 @@ pub fn remove(step: &mut Step, thread: ThreadId, id: MessageId) -> Result<()> {
             its.not_sent = Some(ALONE.into());
         }
     })
+}
+
+pub fn goes(step: &mut Step, thread: ThreadId, id: MessageId) -> Result<()> {
+    changes(step, thread, id, |all, at| all[at].may_be_there = true)
 }
 
 pub fn delivered(step: &mut Step, thread: ThreadId, id: MessageId) -> Result<()> {
@@ -157,9 +173,16 @@ pub fn delivered(step: &mut Step, thread: ThreadId, id: MessageId) -> Result<()>
     })
 }
 
-pub fn refused(step: &mut Step, thread: ThreadId, id: MessageId, why: String) -> Result<()> {
+pub fn refused(
+    step: &mut Step,
+    thread: ThreadId,
+    id: MessageId,
+    why: String,
+    may_be_there: bool,
+) -> Result<()> {
     changes(step, thread, id, |all, at| {
         all[at].not_sent = Some(why);
+        all[at].may_be_there = may_be_there;
         let after = all[at + 1..].iter_mut();
         for its in after.filter(|its| its.not_sent.is_none()) {
             its.not_sent = Some(HELD_BEHIND.into());

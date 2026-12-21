@@ -20,7 +20,10 @@ pub struct Changed {
 
 impl Changed {
     fn is_instead_of(&self, other: &Self) -> bool {
-        discriminant(&self.to) == discriminant(&other.to)
+        match &self.to {
+            ThreadCommand::Remove { .. } => self.to == other.to,
+            to => discriminant(to) == discriminant(&other.to),
+        }
     }
 
     pub fn shows(&self, listed: &mut Listed) -> bool {
@@ -73,16 +76,25 @@ pub fn changes(step: &mut Step, thread: ThreadId, changed: Changed) -> Result<Op
     if !changed.shows(&mut now) {
         return Ok(None);
     }
-    let mut all = known(step, thread);
-    all.retain(|its| !changed.is_instead_of(its));
-    all.push(changed);
-    keeps(step, thread, all)?;
+    waits(step, thread, changed)?;
     put(step, thread, now.clone())?;
     Ok(Some(Turned {
         thread,
         before,
         now,
     }))
+}
+
+fn waits(step: &mut Step, thread: ThreadId, changed: Changed) -> Result<()> {
+    let mut all = known(step, thread);
+    all.retain(|its| !changed.is_instead_of(its));
+    all.push(changed);
+    keeps(step, thread, all)
+}
+
+pub(super) fn owes(step: &mut Step, thread: ThreadId, to: ThreadCommand) -> Result<()> {
+    let at_ms = step.now_ms();
+    waits(step, thread, Changed { to, at_ms })
 }
 
 pub fn did_change(step: &mut Step, thread: ThreadId, changed: &Changed) -> Result<()> {
