@@ -41,10 +41,12 @@ fn has_a_thread(index: &mut Index, title: &str) -> ThreadId {
 fn told(thread: ThreadId, took_ms: u64, error: Option<&str>) -> OnADevice {
     let call = Told {
         thread,
-        tool: "find\u{202e}_ticket".into(),
-        at_ms: NOW - 4 * 60 * 1000,
-        took_ms,
-        error: error.map(str::to_owned),
+        did: Did {
+            tool: "find\u{202e}_ticket".into(),
+            at_ms: NOW - 4 * 60 * 1000,
+            took_ms,
+            error: error.map(str::to_owned),
+        },
     };
     let worker = DeviceId::made_at(1);
     OnADevice { worker, call }
@@ -66,7 +68,7 @@ fn a_call_says_what_its_thread_is_called_and_how_it_went() {
     };
     let shown = calls(&index, &its, NOW);
     let first = Call {
-        thread,
+        thread: Some(thread),
         at_ms: NOW - 4 * 60 * 1000,
         tool: "find_ticket".into(),
         title: "Fix race".into(),
@@ -81,6 +83,28 @@ fn a_call_says_what_its_thread_is_called_and_how_it_went() {
         .collect();
     let expected = [("1.2 s", "Not allowed"), ("62 s", "It didn't say why")];
     assert_eq!(how, expected, "one from a thread that's gone isn't shown");
+}
+
+#[test]
+fn a_change_from_its_settings_is_listed_among_them_without_a_thread() {
+    let mut index = Index::default();
+    let thread = has_a_thread(&mut index, "Fix race");
+    let change = |at_ms| Did {
+        tool: "POST acme.dev/things".into(),
+        at_ms,
+        took_ms: 1,
+        error: None,
+    };
+    let its = ConnectorCalls {
+        calls: vec![told(thread, 320, None)],
+        from_settings: vec![change(NOW), change(1)],
+        ..ConnectorCalls::default()
+    };
+    let shown = calls(&index, &its, NOW);
+    let shown: Vec<_> = shown.iter().map(|it| (it.thread, &*it.title)).collect();
+    let from_settings = (None, "From its settings");
+    let all = [from_settings, (Some(thread), "Fix race"), from_settings];
+    assert_eq!(shown, all, "newest first");
 }
 
 #[test]

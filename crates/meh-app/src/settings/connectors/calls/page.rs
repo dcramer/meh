@@ -123,7 +123,7 @@ impl Shell {
             .on_action(cx.listener(|shell, _: &Confirm, window, cx| {
                 let listed = shell.fields.connectors.calls.listed.as_ref();
                 let chosen = listed.and_then(|(all, lines)| all.get(lines.chosen()?));
-                if let Some(thread) = chosen.map(|call| call.thread) {
+                if let Some(thread) = chosen.and_then(|call| call.thread) {
                     shell.go(At::Thread(thread), window, cx);
                 }
             }))

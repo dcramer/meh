@@ -1,4 +1,11 @@
-use crate::{look::look, over::Line, rows::Row, shell::Shell, ui};
+use super::surface::Clicked;
+use crate::{
+    look::look,
+    over::{Line, Sits},
+    rows::Row,
+    shell::Shell,
+    ui,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_proto::ui::{Choice, View};
@@ -11,6 +18,24 @@ pub struct Pick {
     pub chosen: Option<Value>,
     pub does: Option<String>,
     pub none: Option<String>,
+    pub create: Option<Choice>,
+    pub detail: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Picks {
+    Create(Choice),
+    Nothing,
+    One(Choice),
+}
+
+impl Picks {
+    fn value(&self) -> Option<&Value> {
+        match self {
+            Self::Create(its) | Self::One(its) => Some(&its.value),
+            Self::Nothing => None,
+        }
+    }
 }
 
 impl Pick {
@@ -21,6 +46,8 @@ impl Pick {
             chosen,
             does,
             none,
+            create,
+            detail,
         } = view
         else {
             return None;
@@ -31,21 +58,26 @@ impl Pick {
             chosen: chosen.clone(),
             does: does.clone(),
             none: none.clone(),
+            create: create.clone(),
+            detail: detail.clone(),
         })
     }
 
     fn says(&self, chosen: Option<&Value>) -> String {
-        let its = self.choices.iter().find(|its| Some(&its.value) == chosen);
+        let all = self.create.iter().chain(&self.choices);
+        let its = all.into_iter().find(|its| Some(&its.value) == chosen);
         let its = its.map(|its| its.label.clone());
         its.or_else(|| self.none.clone().filter(|_| chosen.is_none()))
             .unwrap_or_else(|| "Choose".to_owned())
     }
 
-    fn all(&self) -> Vec<(String, Option<Choice>)> {
-        let none = self.none.clone().map(|none| (none, None));
-        let choices = self.choices.iter().cloned();
-        let choices = choices.map(|its| (its.label.clone(), Some(its)));
-        none.into_iter().chain(choices).collect()
+    fn all(&self) -> Vec<(String, Picks)> {
+        let one =
+            |its: &Choice, picks: fn(Choice) -> Picks| (its.label.clone(), picks(its.clone()));
+        let create = self.create.iter().map(|its| one(its, Picks::Create));
+        let none = self.none.iter().map(|none| (none.clone(), Picks::Nothing));
+        let choices = self.choices.iter().map(|its| one(its, Picks::One));
+        create.chain(none).chain(choices).collect()
     }
 }
 
@@ -56,7 +88,8 @@ impl Shell {
         let chosen = picked.unwrap_or(its.chosen.as_ref()).cloned();
         let words = its.says(chosen.as_ref());
         let id = SharedString::from(format!("pick-{key}"));
-        let label = its.label.clone();
+        let (label, detail) = (its.label.clone(), its.detail.clone());
+        let clicked = self.view_now();
         let waiting =
             is_slow.then(|| ui::spinner(SharedString::from(format!("{id}-waits")), &look(cx)));
         let select = ui::select(id.clone(), waiting, words.clone(), &self.spots, cx)
@@ -66,40 +99,50 @@ impl Shell {
                 if shell.waits_in_view() {
                     return;
                 }
-                let lines = its.all().into_iter().map(|(label, choice)| {
-                    let value = choice.as_ref().map(|its| its.value.clone());
-                    let (does, key) = (its.does.clone(), key.clone());
+                let lines = its.all().into_iter().map(|(label, picks)| {
+                    let (does, key, clicked) = (its.does.clone(), key.clone(), clicked.clone());
+                    let (icon, sits) = match picks {
+                        Picks::Create(_) => (Some("plus"), Sits::First),
+                        Picks::Nothing | Picks::One(_) => (None, Sits::default()),
+                    };
                     Line {
-                        on: value == chosen,
+                        on: picks.value() == chosen.as_ref(),
+                        icon,
+                        sits,
                         ..Line::new(label, move |shell, window, cx| {
-                            shell.picks(does.clone(), choice.clone(), &key, window, cx);
+                            let does = does.clone();
+                            shell.picks(does, picks.clone(), &key, &clicked, window, cx);
                         })
                     }
                 });
                 let at = shell.spots.menu(id.clone());
                 shell.show_menu_of("", at, lines.collect(), window, cx);
             }));
-        Row::new(label).control(select).render(cx)
+        let row = Row::new(label).detail(detail.unwrap_or_default());
+        row.control(select).render(cx)
     }
 
     fn picks(
         &mut self,
         does: Option<String>,
-        choice: Option<Choice>,
+        picks: Picks,
         key: &str,
+        clicked: &Clicked,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let value = choice.as_ref().map(|its| its.value.clone());
+        let value = picks.value().cloned();
         if self.at.draws_settings_of_one() {
             self.shows_as_picked(key, value.clone(), cx);
         }
-        match (does, choice) {
-            (Some(does), None) => self.acts(json!({"does": does}), window, cx),
-            (Some(does), choice) => {
-                self.acts(json!({"does": does, "about": choice}), window, cx);
+        match (does, picks) {
+            (Some(does), Picks::Nothing) => {
+                self.acts(json!({"does": does}), clicked, window, cx);
             }
-            (None, _) => self.look_at(value, window, cx),
+            (Some(does), Picks::One(choice)) => {
+                self.acts(json!({"does": does, "about": choice}), clicked, window, cx);
+            }
+            (_, Picks::Create(_)) | (None, _) => self.look_at(value, clicked, window, cx),
         }
     }
 }
@@ -123,6 +166,8 @@ mod tests {
             chosen: None,
             does: Some("send".to_owned()),
             none: none.map(str::to_owned),
+            create: None,
+            detail: None,
         })
         .unwrap()
     }
@@ -141,7 +186,8 @@ mod tests {
     fn choosing_none_comes_first_so_its_never_out_of_sight() {
         let labels = |its: Pick| {
             let all = its.all().into_iter();
-            all.map(|(label, its)| (label, its.is_some())).collect()
+            all.map(|(label, its)| (label, its.value().is_some()))
+                .collect()
         };
         let all: Vec<_> = labels(projects(Some("Off")));
         let (off, shop, desk) = ("Off".to_owned(), "shop".to_owned(), "desk".to_owned());
@@ -150,5 +196,25 @@ mod tests {
             [(off, false), (shop.clone(), true), (desk.clone(), true)]
         );
         assert_eq!(labels(projects(None)), [(shop, true), (desk, true)]);
+    }
+
+    #[test]
+    fn a_new_one_comes_before_all_and_can_be_whats_chosen() {
+        let create = Choice {
+            label: "New project".to_owned(),
+            value: json!({"creates_in": "acme"}),
+        };
+        let its = Pick {
+            create: Some(create.clone()),
+            ..projects(Some("Off"))
+        };
+        let all = its.all();
+        assert_eq!(all[0], ("New project".to_owned(), Picks::Create(create)));
+        assert_eq!(all[1], ("Off".to_owned(), Picks::Nothing));
+        assert_eq!(
+            its.says(Some(&json!({"creates_in": "acme"}))),
+            "New project"
+        );
+        assert_eq!(its.says(None), "Off");
     }
 }

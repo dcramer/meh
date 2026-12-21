@@ -7,16 +7,17 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::{connectors, link::Link};
-use meh_extensions::{Account, Ask, Extension, OfAccount, SendsTo, Settings};
+use meh_client::{connectors, link::Link, now_ms};
+use meh_extensions::{Account, Ask, Destination, Extension, OfAccount, SendsTo, Settings};
 use meh_link::{
     api::{
-        exports::{EndDestination, SendThreadsTo},
-        extensions::ReadAccount,
+        exports::{EndDestination, RemoveExport, SendThreadsTo},
+        extensions::{ReadAccount, WriteToAccount, Written},
     },
+    client::ClientError,
     shared,
 };
-use meh_proto::{extension::ExtensionId, ui::View};
+use meh_proto::{extension::ExtensionId, id::ClickId, ui::View};
 use serde_json::{Value, json};
 use std::{
     rc::Rc,
@@ -25,11 +26,17 @@ use std::{
 };
 
 const IS_SLOW: Duration = Duration::from_millis(400);
+const STOPPED: &str = "It was stopped";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrawnBy {
+    mark: String,
+    sign_in: String,
+}
 
 #[derive(Clone, PartialEq)]
 struct DrawnFor {
-    mark: String,
-    sign_in: String,
+    by: DrawnBy,
     settings: Settings,
 }
 
@@ -65,11 +72,14 @@ pub struct ItsView {
     good: Option<Good>,
     trouble: Option<Trouble>,
     looking: Option<Value>,
+    before_a_new_one: Option<Option<Value>>,
     drawn_for: Option<DrawnFor>,
     picked: Option<Picked>,
     told: Option<Told>,
     acting: Option<Rc<()>>,
     drawing: Option<Task<()>>,
+    is_outdated: bool,
+    connection: u64,
     slow: Option<Task<()>>,
     is_slow: bool,
 }
@@ -80,8 +90,12 @@ struct Drawn {
 }
 
 impl ItsView {
+    pub fn drawn_by(&self) -> Option<DrawnBy> {
+        self.good.as_ref().map(|good| good.drawn_for.by.clone())
+    }
+
     pub fn waits(&self) -> bool {
-        self.acting.is_some() || self.picked.is_some()
+        self.acting.is_some() || self.picked.is_some() || self.is_outdated
     }
 
     pub fn is_slow(&self) -> bool {
@@ -99,6 +113,33 @@ impl ItsView {
         self.is_slow = false;
     }
 
+    fn is_outdated_until_drawn(&mut self) {
+        self.is_outdated = self.drawing.is_some();
+    }
+
+    fn should_draw(&mut self, now: &DrawnFor, connection: u64) -> bool {
+        if self.acting.is_some() {
+            return false;
+        }
+        let is_back = self.connection != connection && self.drawing.is_none();
+        let changed = self.drawn_for.as_ref() != Some(now);
+        if let Some(trouble) = self
+            .trouble
+            .as_ref()
+            .filter(|_| is_back || self.is_outdated)
+        {
+            self.looking = trouble.at.clone();
+            return changed || is_back;
+        }
+        changed
+    }
+
+    fn leaves_the_new_one(&mut self) {
+        if let Some(before) = self.before_a_new_one.take() {
+            self.looking = before;
+        }
+    }
+
     fn sends_to(&self, known: Sent) -> Sent {
         match &self.told {
             Some(told) if told.before == known => told.now.clone(),
@@ -113,7 +154,11 @@ impl ItsView {
         match (drawn, now) {
             (Ok(view), Some(drawn_for)) => {
                 self.trouble = None;
+                self.is_outdated = false;
                 let at = self.looking.clone();
+                let shown_before = self.good.take().and_then(|good| good.at);
+                let before = self.before_a_new_one.take().unwrap_or(shown_before);
+                self.before_a_new_one = view.makes_a_new_one().then_some(before);
                 self.good = Some(Good {
                     view,
                     at,
@@ -134,66 +179,178 @@ impl ItsView {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+enum Asked {
+    #[default]
+    No,
+    Refused,
+    Done,
+    MayHaveWorked(String),
+}
+
+impl Asked {
+    fn failed(error: &ClientError) -> Self {
+        match error.may_have_arrived() {
+            true => Self::MayHaveWorked(error.to_string()),
+            false => Self::Refused,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Did {
+    post: Asked,
+    place: Option<ClickId>,
+    choice: Asked,
+    told: Option<Sent>,
+}
+
+impl Did {
+    fn posted(&mut self, click: ClickId, answer: &Result<Written, ClientError>) {
+        self.post = match answer {
+            Ok(Written::Answered { status, .. }) => match status {
+                200..300 => Asked::Done,
+                _ => Asked::Refused,
+            },
+            Ok(Written::MayHaveWorked { why }) => Asked::MayHaveWorked(why.clone()),
+            Err(error) => Asked::failed(error),
+        };
+        let has_a_place = answer.is_ok() || self.post != Asked::Refused;
+        self.place = has_a_place.then_some(click);
+    }
+
+    fn chose(&mut self, to: Sent, answer: &Result<(), ClientError>) {
+        self.choice = match answer {
+            Ok(()) => Asked::Done,
+            Err(error) => Asked::failed(error),
+        };
+        match self.choice {
+            Asked::Done => self.told = Some(to),
+            Asked::MayHaveWorked(_) => self.told = None,
+            Asked::No | Asked::Refused => {}
+        }
+    }
+
+    fn may_have_worked(&self) -> Option<&str> {
+        [&self.post, &self.choice].into_iter().find_map(|asked| {
+            let Asked::MayHaveWorked(why) = asked else {
+                return None;
+            };
+            Some(why.as_str())
+        })
+    }
+
+    fn may_have_changed_something(&self) -> bool {
+        self.told.is_some() || self.post == Asked::Done || self.may_have_worked().is_some()
+    }
+}
+
 struct Asker {
     link: Link,
     extension: ExtensionId,
-    drawn_for: String,
-    told: Arc<Mutex<Option<Sent>>>,
+    drawn_by: DrawnBy,
+    click: ClickId,
+    off_is_for_all: bool,
+    did: Arc<Mutex<Did>>,
 }
 
 impl Asker {
+    fn new(link: &Link, extension: ExtensionId, drawn_by: DrawnBy, off_is_for_all: bool) -> Self {
+        Self {
+            link: link.clone(),
+            extension,
+            drawn_by,
+            click: ClickId::made_at(now_ms()),
+            off_is_for_all,
+            did: Arc::default(),
+        }
+    }
+
+    async fn posts(&self, url: String, body: Value) -> Result<Value, String> {
+        let DrawnBy { mark, sign_in } = self.drawn_by.clone();
+        self.did.lock().unwrap().post = Asked::MayHaveWorked(STOPPED.to_owned());
+        let asked = WriteToAccount {
+            extension: self.extension,
+            drawn_for: sign_in,
+            mark,
+            click: self.click,
+            url,
+            body,
+        };
+        let answer = self.link.ask(asked).await;
+        self.did.lock().unwrap().posted(self.click, &answer);
+        match answer {
+            Ok(Written::Answered { status, json }) => Ok(json!({"status": status, "json": json})),
+            Ok(Written::MayHaveWorked { why }) => Err(why),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    async fn sends_threads_to(&self, to: Option<Destination>) -> Result<Value, String> {
+        let (extension, drawn_for) = (self.extension, self.drawn_by.sign_in.clone());
+        let sent = to.as_ref().map(|to| SendsTo {
+            label: to.label.clone(),
+            value: to.value.clone(),
+        });
+        let click = {
+            let mut did = self.did.lock().unwrap();
+            did.choice = Asked::MayHaveWorked(STOPPED.to_owned());
+            did.place
+        };
+        let answer = match to {
+            Some(to) => {
+                let asked = SendThreadsTo {
+                    extension,
+                    drawn_for,
+                    url: to.url,
+                    pointer: to.pointer,
+                    label: to.label,
+                    value: to.value,
+                    click,
+                };
+                self.link.ask(asked).await
+            }
+            None if self.off_is_for_all => self.link.ask(RemoveExport { click }).await,
+            None => {
+                let asked = EndDestination {
+                    extension,
+                    drawn_for,
+                    click,
+                };
+                self.link.ask(asked).await
+            }
+        };
+        self.did.lock().unwrap().chose(sent, &answer);
+        answer
+            .map(|()| Value::Null)
+            .map_err(|error| error.to_string())
+    }
+
     async fn answer(self: Arc<Self>, ask: Ask) -> Result<Value, String> {
-        let (extension, drawn_for) = (self.extension, self.drawn_for.clone());
-        let done = match ask {
+        match ask {
             Ask::Account(OfAccount::Get {
                 url,
                 most_requests,
                 within_ms,
             }) => {
                 let asked = ReadAccount {
-                    extension,
-                    drawn_for,
+                    extension: self.extension,
+                    drawn_for: self.drawn_by.sign_in.clone(),
                     url,
                     most_requests,
                     within_ms,
                 };
-                self.link.ask(asked).await.map(|answer| json!(answer))
+                let answer = self.link.ask(asked).await;
+                answer
+                    .map(|answer| json!(answer))
+                    .map_err(|error| error.to_string())
             }
-            Ask::Account(OfAccount::SendThreadsTo { to }) => {
-                let sent = to.as_ref().map(|to| SendsTo {
-                    label: to.label.clone(),
-                    value: to.value.clone(),
-                });
-                let done = match to {
-                    Some(to) => {
-                        let asked = SendThreadsTo {
-                            extension,
-                            drawn_for,
-                            url: to.url,
-                            pointer: to.pointer,
-                            label: to.label,
-                            value: to.value,
-                        };
-                        self.link.ask(asked).await
-                    }
-                    None => {
-                        let asked = EndDestination {
-                            extension,
-                            drawn_for,
-                        };
-                        self.link.ask(asked).await
-                    }
-                };
-                if done.is_ok() {
-                    *self.told.lock().unwrap() = Some(sent);
-                }
-                done.map(|()| Value::Null)
-            }
+            Ask::Account(OfAccount::Post { url, body }) => self.posts(url, body).await,
+            Ask::Account(OfAccount::SendThreadsTo { to }) => self.sends_threads_to(to).await,
             Ask::Look(_) | Ask::List(_) | Ask::Say(_) => {
-                return Err("settings can't ask for that".to_owned());
+                Err("settings can't ask for that".to_owned())
             }
-        };
-        done.map_err(|error| error.to_string())
+        }
     }
 }
 
@@ -213,8 +370,10 @@ impl Shell {
         let signed_in = connectors::is_signed_in(index, id);
         let sends_to = known_to_send_to(&index.state, id);
         let now = DrawnFor {
-            mark: it.mark.clone(),
-            sign_in: index.state.drawn_for(id).unwrap_or_default(),
+            by: DrawnBy {
+                mark: it.mark.clone(),
+                sign_in: index.state.drawn_for(id).unwrap_or_default(),
+            },
             settings: Settings {
                 account: Account { signed_in },
                 sends_to: self.fields.its_view.sends_to(sends_to),
@@ -243,8 +402,8 @@ impl Shell {
             };
         }
         let Some((_, now)) = its else { return };
-        let its = &self.fields.its_view;
-        if its.acting.is_none() && its.drawn_for.as_ref() != Some(&now) {
+        let connection = self.hub.read(cx).board.connection();
+        if self.fields.its_view.should_draw(&now, connection) {
             self.draw_its_settings(window, cx);
         }
     }
@@ -257,31 +416,59 @@ impl Shell {
         let (Some((it, now)), Some(link)) = (drawn, link) else {
             return;
         };
+        let connection = self.hub.read(cx).board.connection();
         let its = &mut self.fields.its_view;
         let (settings, at) = (now.settings.clone(), its.looking.clone());
-        let asker = Arc::new(Asker {
-            link: link.clone(),
-            extension: id,
-            drawn_for: now.sign_in.clone(),
-            told: Arc::default(),
-        });
+        let asker = Arc::new(Asker::new(&link, id, now.by.clone(), false));
         its.drawn_for = Some(now);
+        its.connection = connection;
         let drawn = link.run(async move {
             let answers = |ask| asker.clone().answer(ask);
             Ok(it.settings(&settings, at, answers).await)
         });
         its.drawing = Some(cx.spawn_in(window, async move |shell, cx| {
             let drawn = drawn.await;
-            let _ = shell.update_in(cx, |shell, _, cx| {
+            let _ = shell.update_in(cx, |shell, window, cx| {
                 let drawn = drawn.map_err(|error| shell.hub.read(cx).why(&error));
                 shell.fields.its_view.drew(drawn.flatten());
+                shell.its_settings_changed(window, cx);
                 cx.notify();
             });
         }));
         cx.notify();
     }
 
-    pub fn look_in_its_settings(
+    fn is_still_in(
+        &mut self,
+        clicked: Option<&DrawnBy>,
+        cx: &mut Context<Self>,
+    ) -> Option<(ExtensionId, Arc<Extension>, DrawnFor)> {
+        let id = self.has_its_settings_here(cx);
+        let its = id.and_then(|id| Some((id, self.that_draws_settings(id, cx)?)));
+        match its {
+            Some((id, (it, now))) if clicked == Some(&now.by) => Some((id, it, now)),
+            _ => {
+                self.fields.its_view.has_ended();
+                self.failed("Couldn't do that", "That changed meanwhile", cx);
+                cx.notify();
+                None
+            }
+        }
+    }
+
+    pub fn looks_in_its_settings(
+        &mut self,
+        at: Option<Value>,
+        clicked: Option<&DrawnBy>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_still_in(clicked, cx).is_some() {
+            self.look_in_its_settings(at, window, cx);
+        }
+    }
+
+    fn look_in_its_settings(
         &mut self,
         at: Option<Value>,
         window: &mut Window,
@@ -309,12 +496,14 @@ impl Shell {
     pub fn act_in_its_settings(
         &mut self,
         action: &Value,
+        clicked: Option<&DrawnBy>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let its = self.has_its_settings_here(cx);
-        let its = its.and_then(|id| Some((id, self.that_draws_settings(id, cx)?)));
-        let (Some((id, (it, now))), Some(link)) = (its, self.link(cx)) else {
+        let Some((id, it, now)) = self.is_still_in(clicked, cx) else {
+            return;
+        };
+        let Some(link) = self.link(cx) else {
             self.fields.its_view.has_ended();
             return;
         };
@@ -324,13 +513,10 @@ impl Shell {
         let mine = Rc::new(());
         let its = &mut self.fields.its_view;
         its.acting = Some(mine.clone());
-        let told = Arc::<Mutex<Option<Sent>>>::default();
-        let asker = Arc::new(Asker {
-            link: link.clone(),
-            extension: id,
-            drawn_for: now.sign_in,
-            told: told.clone(),
-        });
+        let in_general = self.at == At::Settings(Page::General);
+        let went_to = self.where_threads_went(cx);
+        let asker = Arc::new(Asker::new(&link, id, now.by, in_general));
+        let done = asker.did.clone();
         let did = link.run(async move {
             let answers = |ask| asker.clone().answer(ask);
             Ok(it
@@ -340,7 +526,11 @@ impl Shell {
         self.ask_either(did, window, cx, move |shell, did, window, cx| {
             let its = &mut shell.fields.its_view;
             let is_here = its.acting.take_if(|now| Rc::ptr_eq(now, &mine)).is_some();
-            let now = told.lock().unwrap().take().filter(|_| is_here);
+            let done = std::mem::take(&mut *done.lock().unwrap());
+            let (may_have_changed, has_posted) =
+                (done.may_have_changed_something(), done.post != Asked::No);
+            let may_have_worked = done.may_have_worked().map(str::to_owned);
+            let now = done.told.filter(|_| is_here);
             let picked_off = matches!(now, Some(None));
             if let Some(now) = now {
                 its.told = Some(Told { before, now });
@@ -350,16 +540,27 @@ impl Shell {
                 if did.is_err() {
                     its.has_ended();
                 }
-                match did.is_ok() {
-                    true => shell.draw_its_settings(window, cx),
+                if may_have_changed {
+                    its.leaves_the_new_one();
+                }
+                if may_have_changed || did.is_ok() {
+                    shell.fields.in_view.clear();
+                }
+                match did.is_ok() || has_posted || may_have_changed {
+                    true => {
+                        shell.draw_its_settings(window, cx);
+                        shell.fields.its_view.is_outdated_until_drawn();
+                    }
                     false => shell.its_settings_changed(window, cx),
                 }
             }
-            if let Err(why) = did {
-                shell.failed("Couldn't do that", &why, cx);
+            match (may_have_worked, did) {
+                (Some(why), _) => shell.failed("That may have worked", &why, cx),
+                (_, Err(why)) => shell.failed("Couldn't do that", &why, cx),
+                (_, Ok(())) => {}
             }
-            if picked_off && shell.at == At::Settings(Page::General) {
-                shell.sends_nowhere(window, cx);
+            if picked_off && in_general {
+                shell.threads_go_nowhere_now(went_to, window, cx);
             }
         });
         cx.notify();
@@ -437,12 +638,16 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::api::ErrorCode;
+    use meh_proto::ui::Choice;
     use std::prelude::v1::test;
 
     fn drawn_for(signed_in: bool) -> DrawnFor {
         DrawnFor {
-            mark: String::new(),
-            sign_in: String::new(),
+            by: DrawnBy {
+                mark: String::new(),
+                sign_in: String::new(),
+            },
             settings: Settings {
                 account: Account { signed_in },
                 sends_to: None,
@@ -473,6 +678,160 @@ mod tests {
         its.drew(Err("it answered 503".to_owned()));
         assert!(its.good.is_none(), "it's no longer true");
         assert_eq!(its.looking, Some(json!("acme")));
+    }
+
+    #[test]
+    fn what_a_click_changed_cant_be_clicked_again_until_its_drawn() {
+        let mut its = ItsView {
+            drawn_for: Some(drawn_for(true)),
+            drawing: Some(Task::ready(())),
+            ..ItsView::default()
+        };
+        assert!(!its.waits(), "drawing by itself keeps nobody waiting");
+        its.is_outdated_until_drawn();
+        assert!(its.waits());
+        its.drew(Err("it answered 503".to_owned()));
+        assert!(its.waits(), "it still shows what was there before");
+        its.drew(Ok(text("acme")));
+        assert!(!its.waits());
+        its.is_outdated_until_drawn();
+        assert!(!its.waits(), "nothing would end it");
+    }
+
+    #[test]
+    fn what_couldnt_be_drawn_is_drawn_once_the_gateway_is_back() {
+        let now = drawn_for(true);
+        let mut its = ItsView {
+            drawn_for: Some(now.clone()),
+            ..ItsView::default()
+        };
+        its.looking = Some(json!("its team"));
+        its.drew(Ok(text("its team")));
+        its.looking = Some(json!("acme"));
+        its.drew(Err("the connection was lost".to_owned()));
+        assert!(!its.should_draw(&now, 0), "it's the same connection");
+        assert_eq!(its.looking, Some(json!("its team")));
+        its.acting = Some(Rc::new(()));
+        assert!(!its.should_draw(&now, 1), "a click draws it by itself");
+        its.acting = None;
+        its.drawing = Some(Task::ready(()));
+        assert!(!its.should_draw(&now, 1), "it's being drawn");
+        its.drawing = None;
+        assert!(its.should_draw(&now, 1), "however short it was gone");
+        assert_eq!(
+            its.looking,
+            Some(json!("acme")),
+            "that's what it couldn't draw"
+        );
+        its.connection = 1;
+        assert!(!its.should_draw(&now, 1), "once is enough");
+        assert!(its.should_draw(&drawn_for(false), 1));
+
+        its.drew(Ok(text("acme")));
+        assert!(!its.should_draw(&now, 2), "nothing is missing");
+    }
+
+    fn refused() -> ClientError {
+        ClientError::Refused {
+            code: ErrorCode::Refused,
+            message: "No".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_lost_answer_isnt_a_no() {
+        let shop = Some(SendsTo {
+            label: "acme/shop".to_owned(),
+            value: Value::Null,
+        });
+        let mut did = Did::default();
+        did.chose(shop.clone(), &Err(refused()));
+        assert_eq!(did.may_have_worked(), None);
+        assert!(!did.may_have_changed_something());
+
+        did.chose(shop.clone(), &Ok(()));
+        assert_eq!(did.told, Some(shop.clone()));
+        did.chose(None, &Err(refused()));
+        assert_eq!(did.told, Some(shop.clone()), "it still goes there");
+        did.chose(None, &Err(ClientError::Lost));
+        assert_eq!(did.told, None, "nobody knows");
+        let lost = ClientError::Lost.to_string();
+        assert_eq!(did.may_have_worked(), Some(lost.as_str()));
+        assert!(did.may_have_changed_something());
+    }
+
+    #[test]
+    fn a_choice_after_a_post_has_its_place_if_the_gateway_may_know_the_click() {
+        let click = ClickId::made_at(1);
+        let answered = |status| {
+            Ok(Written::Answered {
+                status,
+                json: Value::Null,
+            })
+        };
+        let lost = Ok(Written::MayHaveWorked {
+            why: "acme.dev answered 502".to_owned(),
+        });
+        for (answer, place, post) in [
+            (answered(201), Some(click), Asked::Done),
+            (answered(409), Some(click), Asked::Refused),
+            (
+                lost,
+                Some(click),
+                Asked::MayHaveWorked("acme.dev answered 502".to_owned()),
+            ),
+            (
+                Err(ClientError::Lost),
+                Some(click),
+                Asked::MayHaveWorked(ClientError::Lost.to_string()),
+            ),
+            (Err(refused()), None, Asked::Refused),
+        ] {
+            let mut did = Did::default();
+            did.posted(click, &answer);
+            assert_eq!((did.place, &did.post), (place, &post), "{answer:?}");
+        }
+    }
+
+    #[test]
+    fn once_a_new_one_is_made_its_back_where_it_was_picked() {
+        let making = |at: &str| {
+            let create = Choice {
+                label: "New".to_owned(),
+                value: json!("new"),
+            };
+            let its = View::Pick {
+                label: at.to_owned(),
+                choices: vec![],
+                chosen: Some(json!("new")),
+                does: None,
+                none: None,
+                create: Some(create),
+                detail: None,
+            };
+            View::Column {
+                children: vec![its],
+            }
+        };
+        let mut its = ItsView {
+            drawn_for: Some(drawn_for(true)),
+            looking: Some(json!("acme")),
+            ..ItsView::default()
+        };
+        its.drew(Ok(text("acme")));
+        for at in ["new", "its team"] {
+            its.looking = Some(json!(at));
+            its.drew(Ok(making(at)));
+        }
+        its.leaves_the_new_one();
+        assert_eq!(its.looking, Some(json!("acme")));
+
+        its.looking = Some(json!("new"));
+        its.drew(Ok(making("new")));
+        its.looking = Some(json!("berlin"));
+        its.drew(Ok(text("berlin")));
+        its.leaves_the_new_one();
+        assert_eq!(its.looking, Some(json!("berlin")), "it was left before");
     }
 
     #[test]

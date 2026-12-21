@@ -637,6 +637,10 @@ impl Board {
         self.cache.clear();
     }
 
+    pub fn connection(&self) -> u64 {
+        self.known.connection()
+    }
+
     pub fn connects(&mut self, link: Link) {
         (self.link, self.is_online, self.is_away) = (Some(link), false, false);
         self.send_what_waits();

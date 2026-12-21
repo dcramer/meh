@@ -52,6 +52,7 @@ pub fn who_they_were(view: &mut View) {
 
 pub fn follow(view: &mut View) {
     let Components {
+        account: _,
         agents: _,
         connectors: _,
         exports: _,

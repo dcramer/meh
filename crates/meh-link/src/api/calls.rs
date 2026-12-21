@@ -10,6 +10,12 @@ pub const LONGEST_TOOL: usize = 200;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Call {
     pub thread: ThreadId,
+    #[serde(flatten)]
+    pub did: Did,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Did {
     pub tool: String,
     pub at_ms: u64,
     pub took_ms: u64,
@@ -30,6 +36,8 @@ pub struct ConnectorCalls {
     pub calls: Vec<OnADevice>,
     pub silent: Vec<DeviceId>,
     pub not_on_the_list: Threads,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub from_settings: Vec<Did>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

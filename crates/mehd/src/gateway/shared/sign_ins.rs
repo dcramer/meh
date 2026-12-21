@@ -53,7 +53,7 @@ use unsaved::Unsaved;
 
 pub use built_in::{App, BuiltIn, WithASecret};
 pub use moved::githubs_own_is_its_extensions;
-pub use renewing::{renew_if_over, renew_now, was_refused};
+pub use renewing::{renew_if_over, renew_now, was_refused, wasnt_let_in};
 pub use service::Error;
 pub use unsaved::keep_unsaved;
 

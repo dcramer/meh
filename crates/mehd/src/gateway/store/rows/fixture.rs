@@ -233,6 +233,10 @@ fn connectors(db: &Connection, its: &Those) {
         let day = json!({"connector": whose, "day": now_ms() / DAY_MS, "calls": 3});
         add(db, "connector_days", day);
     }
+    let change = json!({
+        "extension": is_on(its), "tool": "POST a.dev/b", "at_ms": 5, "took_ms": 1,
+    });
+    add(db, "calls_from_settings", change);
 }
 
 fn threads(db: &Connection, its: &Those) {

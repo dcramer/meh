@@ -267,6 +267,7 @@ impl Bench {
     pub(super) fn everything(&self) -> Everything {
         let core = self.gateway.core();
         let Components {
+            account: _,
             agents,
             connectors,
             exports: _,

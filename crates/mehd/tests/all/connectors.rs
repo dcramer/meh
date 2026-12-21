@@ -592,7 +592,7 @@ async fn how_each_call_went_is_known_without_what_was_said() {
     let went: BTreeMap<_, _> = all
         .iter()
         .rev()
-        .map(|it| (&*it.tool, it.error.as_deref()))
+        .map(|it| (&*it.did.tool, it.did.error.as_deref()))
         .collect();
     assert_eq!(went["close"], Some("Not allowed with •••"));
     assert!(went["find"].is_some_and(|why| why.ends_with("bad key •••")));

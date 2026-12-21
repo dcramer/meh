@@ -262,6 +262,7 @@ async fn an_offer_is_added_as_it_was_shown_and_only_once() {
         account: Value::Null,
         commands: Value::Null,
         sends_threads: false,
+        settings_writes: false,
         runs: None,
         needs: None,
         mark: package.mark(),
@@ -471,17 +472,22 @@ fn whats_newer_and_wants_more_is_judged_by_release_and_contents() {
     let further = reaching("https://mcp.toy.dev/all", reads);
     assert_eq!(is(had(), &further), older(true));
     assert_eq!(is(had(), &reaching(at, "org:write")), older(true));
-    let sending = |sends: bool| {
-        let mut its = acme::package(|its| its["sends_threads"] = json!(sends));
+    let saying = |what: &str, says: bool| {
+        let mut its = acme::package(|its| {
+            its["api"] = json!(3);
+            its[what] = json!(says);
+        });
         its.manifest = its
             .manifest
             .replace(r#""name":"acme""#, r#""name":"toy""#)
             .into();
         from(before, its)
     };
-    let (reads, sends) = (|| sending(false), || sending(true));
-    assert_eq!(is(reads(), &sends()), older(true));
-    assert_eq!(is(sends(), &reads()), older(false));
+    for more in ["sends_threads", "settings_writes"] {
+        let (without, with) = (|| saying(more, false), || saying(more, true));
+        assert_eq!(is(without(), &with()), older(true), "{more}");
+        assert_eq!(is(with(), &without()), older(false), "{more}");
+    }
     assert_eq!(is(old.clone(), &old), Yours::Current);
 }
 

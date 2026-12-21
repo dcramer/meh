@@ -1,5 +1,4 @@
 use super::{
-    State,
     destination::{Sender, Trouble},
     follow, key,
     turn::{About, Turn},
@@ -29,7 +28,7 @@ use meh_proto::{
     content::Block,
     event::{Event, EventKind, ModelChoice, TurnEnd, Usage},
     extension::ExtensionId,
-    id::{MessageId, ProfileId, ProjectId, ThreadId},
+    id::{ClickId, MessageId, ProfileId, ProjectId, ThreadId},
 };
 use reqwest::header::HeaderValue;
 use serde_json::Value;
@@ -77,19 +76,23 @@ pub(super) async fn set_export(gateway: Gateway, caller: Caller, asked: SetExpor
             }
             Ok(())
         })?;
-        starts_again(&mut core.view());
+        chose(&mut core.view(), None);
         Ok(())
     })
 }
 
+fn chose(view: &mut View, click: Option<ClickId>) {
+    account::chooses(view, click);
+    starts_again(view);
+}
+
 fn starts_again(view: &mut View) {
-    view.mine_mut::<State>().picks += 1;
     follow(view);
     view.work(|work| work.again(&key()));
 }
 
 pub(super) async fn remove_export(gateway: Gateway, by: Caller, asked: RemoveExport) -> Result<()> {
-    ends(&gateway, &by, &asked, |_| Ok(()))
+    ends(&gateway, &by, &asked, asked.click, |_| Ok(()))
 }
 
 pub(super) async fn end_destination(
@@ -97,7 +100,7 @@ pub(super) async fn end_destination(
     by: Caller,
     asked: EndDestination,
 ) -> Result<()> {
-    ends(&gateway, &by, &asked, |settings| {
+    ends(&gateway, &by, &asked, asked.click, |settings| {
         account::is_still(settings, asked.extension, &asked.drawn_for)
     })
 }
@@ -106,14 +109,16 @@ fn ends(
     gateway: &Gateway,
     by: &Caller,
     asked: &impl Setting,
+    click: Option<ClickId>,
     may: impl FnOnce(&shared::State) -> Result<()>,
 ) -> Result<()> {
     gateway.with(|core| {
+        account::may_choose(&core.view(), click)?;
         core.act(by, Keep::ForSure, |step| {
             may(step.settings())?;
             step.set(asked)
         })?;
-        starts_again(&mut core.view());
+        chose(&mut core.view(), click);
         Ok(())
     })
 }
@@ -138,13 +143,13 @@ pub(super) async fn send_threads_to(
         pointer,
         label,
         value,
+        click,
     } = asked;
-    let picks = gateway.with(|core| {
+    let choice = gateway.with(|core| {
         let mut view = core.view();
         may_say_where(&view.index().state, extension, &drawn_for)?;
-        let mine = view.mine_mut::<State>();
-        mine.picks += 1;
-        Result::Ok(mine.picks)
+        account::may_choose(&view, click)?;
+        Result::Ok(account::chooses(&mut view, click))
     })?;
     let answer = account::read_one_page(&gateway, extension, &drawn_for, &url).await?;
     let dsn = answer.pointer(&pointer).and_then(Value::as_str);
@@ -156,9 +161,7 @@ pub(super) async fn send_threads_to(
         dsn,
     };
     gateway.with(|core| {
-        if core.view().mine::<State>().picks != picks {
-            return Ok(());
-        }
+        choice.still_counts(&core.view())?;
         core.act(&by, Keep::ForSure, |step| {
             may_say_where(step.settings(), extension, &drawn_for)?;
             step.set(&picked)

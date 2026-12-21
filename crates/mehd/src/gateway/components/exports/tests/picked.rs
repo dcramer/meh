@@ -3,16 +3,19 @@ use crate::{
     gateway::{
         Gateway, Result,
         bench::acme::{Acme, Asked, package},
+        shared::account,
     },
     now_ms,
 };
 use meh_link::{
     api::{
         exports::{EndDestination, GoesTo, SendThreadsTo},
+        extensions::{WriteToAccount, Written},
         settings::Change,
     },
     shared::Destination,
 };
+use meh_proto::id::ClickId;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
@@ -46,15 +49,68 @@ impl Desk {
     }
 
     fn picking(&self, url: &str) -> impl Future<Output = Result<()>> + use<> {
-        let asked = SendThreadsTo {
+        let asked = self.asking(url);
+        requests::send_threads_to(self.gateway(), self.acme.caller(), asked)
+    }
+
+    fn asking(&self, url: &str) -> SendThreadsTo {
+        SendThreadsTo {
             extension: self.acme.id,
             drawn_for: self.acme.drawn_for(),
             url: url.to_owned(),
             pointer: "/0/dsn/public".to_owned(),
             label: url.to_owned(),
             value: json!(url),
+            click: None,
+        }
+    }
+
+    fn picking_after(&self, click: ClickId, url: &str) -> impl Future<Output = Result<()>> + use<> {
+        let asked = SendThreadsTo {
+            click: Some(click),
+            ..self.asking(url)
         };
         requests::send_threads_to(self.gateway(), self.acme.caller(), asked)
+    }
+
+    fn that_writes(&self) {
+        self.acme.keeps(package(|its| {
+            its["api"] = json!(3);
+            its["settings_writes"] = json!(true);
+        }));
+    }
+
+    async fn writes(&self, click: ClickId) {
+        let wrote = self.writing(click).await;
+        assert!(matches!(wrote, Ok(Written::Answered { .. })), "{wrote:?}");
+    }
+
+    fn writing(&self, click: ClickId) -> impl Future<Output = Result<Written>> + use<> {
+        let extension = self.acme.id;
+        let kept = self.gateway().index().state.extensions[extension.as_str()].clone();
+        let asked = WriteToAccount {
+            extension,
+            drawn_for: self.acme.drawn_for(),
+            mark: kept.mark,
+            click,
+            url: DESK.to_owned(),
+            body: json!({}),
+        };
+        let gateway = self.gateway();
+        async move { account::write(&gateway, asked, |_| ()).await }
+    }
+
+    async fn ends_after(&self, click: ClickId, all: bool) -> Result<()> {
+        let (gateway, by, click) = (self.gateway(), self.acme.caller(), Some(click));
+        if all {
+            return requests::remove_export(gateway, by, RemoveExport { click }).await;
+        }
+        let asked = EndDestination {
+            extension: self.acme.id,
+            drawn_for: self.acme.drawn_for(),
+            click,
+        };
+        requests::end_destination(gateway, by, asked).await
     }
 
     async fn picks(&self, url: &str) {
@@ -191,6 +247,7 @@ async fn what_waited_goes_with_the_choice_it_waited_for() {
             let end = EndDestination {
                 extension,
                 drawn_for,
+                click: None,
             };
             at_once(requests::end_destination(
                 desk.gateway(),
@@ -200,8 +257,11 @@ async fn what_waited_goes_with_the_choice_it_waited_for() {
             .unwrap();
         },
         &|desk| {
-            let removes =
-                requests::remove_export(desk.gateway(), desk.acme.caller(), RemoveExport {});
+            let removes = requests::remove_export(
+                desk.gateway(),
+                desk.acme.caller(),
+                RemoveExport::default(),
+            );
             at_once(removes).unwrap();
         },
         &|desk| {
@@ -357,7 +417,8 @@ async fn the_last_of_two_choices_counts_and_none_from_a_sign_in_thats_over() {
     let second = tokio::spawn(desk.picking(DESK));
     desk.acme.is_asked_for(DESK).await;
     desk.acme.answers_again();
-    meh_testing::soon(first).await.unwrap().unwrap();
+    let older = meh_testing::soon(first).await.unwrap().unwrap_err();
+    assert!(older.to_string().contains("picked meanwhile"), "{older}");
     meh_testing::soon(second).await.unwrap().unwrap();
     assert_eq!(desk.destination().unwrap().value, json!(DESK));
 
@@ -371,6 +432,120 @@ async fn the_last_of_two_choices_counts_and_none_from_a_sign_in_thats_over() {
     let why = meh_testing::soon(late).await.unwrap().unwrap_err();
     assert!(why.to_string().contains("changed meanwhile"), "{why}");
     assert_eq!(desk.destination(), None);
+}
+
+#[tokio::test]
+async fn a_choice_after_a_change_counts_unless_somebody_chose_since_that_click() {
+    let desk = Desk::opens().await;
+    desk.that_writes();
+    let click = ClickId::made_at(1);
+    let unknown = desk.picking_after(click, SHOP).await.unwrap_err();
+    assert!(unknown.to_string().contains("changed meanwhile"));
+    desk.writes(click).await;
+    for _ in 0..2 {
+        desk.picking_after(click, DESK).await.unwrap();
+        assert_eq!(desk.destination().unwrap().value, json!(DESK));
+    }
+
+    let click = ClickId::made_at(2);
+    desk.writes(click).await;
+    desk.picks(SHOP).await;
+    let why = desk.picking_after(click, DESK).await.unwrap_err();
+    assert_eq!(why.to_string(), "somewhere else was picked meanwhile");
+    assert_eq!(desk.destination().unwrap().value, json!(SHOP));
+
+    let click = ClickId::made_at(3);
+    desk.writes(click).await;
+    let off = requests::remove_export(desk.gateway(), desk.acme.caller(), RemoveExport::default());
+    off.await.unwrap();
+    desk.picking_after(click, DESK).await.unwrap_err();
+    assert_eq!(desk.destination(), None, "off was the newer choice");
+}
+
+#[tokio::test]
+async fn a_click_has_its_place_before_its_sign_in_is_renewed() {
+    let desk = Desk::opens().await;
+    desk.that_writes();
+    desk.acme.renews();
+    desk.acme.signs_in_for(0).await;
+    desk.acme.grants_for(9999);
+    let click = ClickId::made_at(1);
+    let writes = tokio::spawn(desk.writing(click));
+    meh_testing::comes_to_rest().await;
+    assert!(!writes.is_finished(), "it waits for a new token");
+    let to = collector("localhost:4318", None);
+    desk.office.sets(to.clone(), None).unwrap();
+    let wrote = desk.acme.while_it_works(writes).await.unwrap();
+    assert!(matches!(wrote, Ok(Written::Answered { .. })), "{wrote:?}");
+    let why = desk.picking_after(click, DESK).await.unwrap_err();
+    assert_eq!(why.to_string(), "somewhere else was picked meanwhile");
+    assert_eq!(desk.gateway().index().state.export.unwrap().to, to);
+}
+
+#[tokio::test]
+async fn off_after_a_change_leaves_whats_newer_than_its_click() {
+    let desk = Desk::opens().await;
+    desk.that_writes();
+    for (at, all) in (1..).zip([true, false]) {
+        let click = ClickId::made_at(at);
+        desk.writes(click).await;
+        desk.picks(SHOP).await;
+        let why = desk.ends_after(click, all).await.unwrap_err();
+        assert_eq!(why.to_string(), "somewhere else was picked meanwhile");
+        assert_eq!(desk.destination().unwrap().value, json!(SHOP));
+
+        let click = ClickId::made_at(at + 10);
+        desk.writes(click).await;
+        desk.ends_after(click, all).await.unwrap();
+        assert_eq!(desk.destination(), None);
+        desk.picking_after(click, DESK).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_update_of_the_extension_ends_what_a_click_of_the_older_one_began() {
+    let desk = Desk::opens().await;
+    let updates = |code: &str| {
+        let mut newer = package(|its| {
+            its["api"] = json!(3);
+            its["settings_writes"] = json!(true);
+        });
+        newer.code = code.into();
+        desk.acme.keeps(newer);
+    };
+    updates("export default { first: true };");
+    let click = ClickId::made_at(1);
+    desk.writes(click).await;
+    updates("export default { second: true };");
+    let changed = "that changed meanwhile. Look again";
+    let picked = desk.picking_after(click, DESK).await.unwrap_err();
+    assert_eq!(picked.to_string(), changed);
+    for all in [true, false] {
+        let ended = desk.ends_after(click, all).await.unwrap_err();
+        assert_eq!(ended.to_string(), changed);
+    }
+
+    let click = ClickId::made_at(2);
+    desk.writes(click).await;
+    desk.acme.asked();
+    desk.acme.holds_its_answers();
+    let late = tokio::spawn(desk.picking_after(click, DESK));
+    desk.acme.is_asked().await;
+    updates("export default { third: true };");
+    desk.acme.answers_again();
+    let why = meh_testing::soon(late).await.unwrap().unwrap_err();
+    assert_eq!(why.to_string(), changed);
+    assert_eq!(desk.destination(), None);
+}
+
+#[tokio::test]
+async fn the_audit_log_says_the_host_and_never_what_its_called() {
+    let desk = Desk::opens().await;
+    desk.picks(SHOP).await;
+    let database = Connection::open(desk.office.bench.database()).unwrap();
+    let last = "SELECT what FROM audit ORDER BY id DESC LIMIT 1";
+    let what: String = database.query_row(last, [], |row| row.get(0)).unwrap();
+    assert_eq!(what, "sends threads to o1.ingest.acme.dev");
 }
 
 #[tokio::test]

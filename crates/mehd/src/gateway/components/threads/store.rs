@@ -130,7 +130,7 @@ mod tests {
         gateway::{Keep, bench::summary, store::Store},
         store::connector_calls,
     };
-    use meh_link::api::calls::Call;
+    use meh_link::api::calls::{Call, Did};
     use meh_proto::id::{ConnectorId, ProfileId, ProjectId};
 
     #[test]
@@ -147,10 +147,12 @@ mod tests {
         put(&tx, thread, &listed(1)).unwrap();
         let call = Call {
             thread,
-            tool: "find".into(),
-            at_ms: 5,
-            took_ms: 1,
-            error: None,
+            did: Did {
+                tool: "find".into(),
+                at_ms: 5,
+                took_ms: 1,
+                error: None,
+            },
         };
         connector_calls::put(&tx, connector.into(), &call).unwrap();
         let export = "INSERT INTO exporting VALUES (?1, 1, 1, '{}', 'yours/1')";

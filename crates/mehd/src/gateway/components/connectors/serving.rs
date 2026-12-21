@@ -24,12 +24,17 @@ use crate::{
 };
 use axum::response::Response;
 use meh_link::{
-    api::{ConnectorUse, calls::Call, mcp::AskConnector, tools::ConnectorTools},
+    api::{
+        ConnectorUse,
+        calls::{Call, Did},
+        mcp::AskConnector,
+        tools::ConnectorTools,
+    },
     place,
     shared::{McpServer, State as Settings, Whose},
 };
 use meh_proto::{
-    extension::ExtensionId,
+    extension::{ExtensionId, ours_in},
     id::{DeviceId, ProjectId, ThreadId},
 };
 use serde_json::{Value, json};
@@ -110,8 +115,7 @@ impl Services {
     pub(super) fn load(tx: &Tx) -> Result<Self> {
         Ok(Self {
             known: store::services(tx)?,
-            called: connector_calls::counted(tx, now_ms())
-                .map_err(crate::gateway::StoreError::from)?,
+            called: store::counted(tx, now_ms()).map_err(crate::gateway::StoreError::from)?,
             live: Live::default(),
         })
     }
@@ -158,17 +162,19 @@ pub(super) fn everyone(settings: &Settings) -> impl Iterator<Item = Whose> {
     connectors.chain(extensions)
 }
 
-fn with_commands(settings: &Settings) -> impl Iterator<Item = ExtensionId> {
+fn that_call_by_themselves(settings: &Settings) -> impl Iterator<Item = ExtensionId> {
     let extensions = settings.extensions.iter();
-    let extensions = extensions.filter(|(_, kept)| !kept.commands().is_empty());
+    let extensions = extensions.filter(|(_, kept)| {
+        ours_in(&kept.manifest).is_ok_and(|its| its.settings_writes || !its.commands.is_empty())
+    });
     extensions.filter_map(|(id, _)| id.parse().ok())
 }
 
-fn has_calls(settings: &Settings, whose: Whose) -> bool {
-    let has_a_command = whose
+pub(super) fn has_calls(settings: &Settings, whose: Whose) -> bool {
+    let calls_by_itself = whose
         .extension()
-        .is_some_and(|id| with_commands(settings).any(|its| its == id));
-    has_a_command || of(settings, whose).is_some()
+        .is_some_and(|id| that_call_by_themselves(settings).any(|its| its == id));
+    calls_by_itself || of(settings, whose).is_some()
 }
 
 pub(super) fn is_on(settings: &Settings, whose: Whose) -> bool {
@@ -231,15 +237,15 @@ pub(super) fn forget(step: &mut Step) -> Result<()> {
     let keys: BTreeSet<_> = all.iter().map(Serving::key).collect();
     let unread = step.unread();
     let ids = all.iter().filter_map(Serving::whose);
-    let with_commands = with_commands(settings).map(Whose::Extension);
-    let ids = ids.chain(with_commands);
+    let by_themselves = that_call_by_themselves(settings).map(Whose::Extension);
+    let ids = ids.chain(by_themselves);
     let ids: BTreeSet<_> = ids.chain(unread.iter().copied()).collect();
     let is_there = move |key: &str| {
         let of_unread = whose_is(key).is_some_and(|whose| unread.contains(&whose));
         of_unread || keys.contains(key)
     };
     store::keep_services(step.tx(), &is_there)?;
-    connector_calls::keep_only(step.tx(), &ids).map_err(crate::gateway::StoreError::from)?;
+    store::keep_calls_only_of(step.tx(), &ids).map_err(crate::gateway::StoreError::from)?;
     step.change(move |state: &mut State| {
         let Services { known, called, .. } = &mut state.services;
         known.retain(|key, _| is_there(key));
@@ -249,7 +255,7 @@ pub(super) fn forget(step: &mut Step) -> Result<()> {
 }
 
 pub(super) fn counts_again(view: &mut View) -> Result<()> {
-    let called = view.read(|db| Ok(connector_calls::counted(db, now_ms())?))?;
+    let called = view.read(|db| Ok(store::counted(db, now_ms())?))?;
     view.mine_mut::<State>().services.called = called;
     Ok(())
 }
@@ -410,14 +416,15 @@ impl<'a> Reached<'a> {
 
     async fn call(&self, thread: ThreadId, params: Value) -> Answer {
         let whose = self.serving.whose();
-        let keeps = |call: &Call| {
+        let keeps = |did: &Did| {
+            let did = did.clone();
             if let Some(whose) = whose {
                 called(&self.gateway, whose, |db| {
-                    connector_calls::put(db, whose, call)
+                    connector_calls::put(db, whose, &Call { thread, did })
                 });
             }
         };
-        let calling = Calling::begins(thread, &params, self.hidden(), keeps);
+        let calling = Calling::begins(&params, self.hidden(), keeps);
         let answer = self.request("tools/call", params).await;
         calling.ends(&answer);
         answer

@@ -10,12 +10,14 @@ mod remembered;
 mod strip;
 mod surface;
 mod trial;
+mod typed;
 
 use self::{
     extensions::{Drawn, draw, draw_page, glances, in_order, is_an_extension, place_of},
     line::Line,
     remembered::Remembered,
     trial::Trial,
+    typed::Typed,
 };
 pub use self::{
     extensions::{Listed, Loaded, Stands, in_words},
@@ -33,7 +35,6 @@ use crate::{
     look::{Look, look},
     motion,
     names::{self, Named as _},
-    over::then,
     page::Page,
     preview::Preview,
     rows::{group, panel},
@@ -1507,42 +1508,29 @@ impl Shell {
                 });
                 render_code(path, text, line, &key, &look)
             }
-            View::Buttons { buttons } => {
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .children(buttons.iter().enumerate().map(|(at, button)| {
-                        self.render_view_button(button, format!("{key}.{at}"), cx)
-                    }))
-                    .into_any_element()
-            }
+            View::Buttons { buttons } => div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .children(buttons.iter().enumerate().map(|(at, button)| {
+                    let key = format!("{key}.{at}");
+                    match Typed::asked_by(button) {
+                        Some(typed) => {
+                            let its = self.render_typed(typed, &key, window, cx);
+                            its.into_any_element()
+                        }
+                        None => self.render_view_button(button, key, cx),
+                    }
+                }))
+                .into_any_element(),
             View::Input {
                 placeholder,
                 button,
                 action,
             } => {
-                let field = self.view_field(&key, placeholder, action, window, cx);
-                let send = (key.clone(), action.clone());
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(div().flex_1().child(ui::input(&field)))
-                    .child(
-                        ui::button(
-                            SharedString::from(format!("send-{key}")),
-                            button.clone(),
-                            Weight::Plain,
-                            cx,
-                        )
-                        .on_click(cx.listener(
-                            move |shell, _, window, cx| {
-                                shell.send_field(&send.0, &send.1, window, cx)
-                            },
-                        )),
-                    )
-                    .into_any_element()
+                let typed = Typed::comment(placeholder, button, action);
+                let its = self.render_typed(typed, &key, window, cx);
+                its.into_any_element()
             }
             View::Pick { .. } => {
                 let pick = Pick::of(view).map(|pick| self.render_pick(pick, key, cx));
@@ -1599,13 +1587,31 @@ impl Shell {
             });
             return rows.collect();
         }
-        if let Some(pick) = Pick::of(view) {
-            return vec![self.render_pick(pick, key, cx)];
+        if let Some(row) = self.render_as_a_row(view, &key, window, cx) {
+            return vec![row];
         }
-        let id = SharedString::from(format!("row-{key}"));
-        let its = self.render_view(view, key, window, cx);
-        let its = div().flex_1().min_w_0().child(its);
-        vec![panel(cx).min_h(px(52.)).id(id).child(its)]
+        let its = self.render_view(view, key.clone(), window, cx);
+        vec![row_of(its, &key, cx)]
+    }
+
+    fn render_as_a_row(
+        &mut self,
+        view: &View,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        if let Some(pick) = Pick::of(view) {
+            return Some(self.render_pick(pick, key.to_owned(), cx));
+        }
+        let View::Buttons { buttons } = view else {
+            return None;
+        };
+        let asks = matches!(&buttons[..], [Button { ask: Some(_), .. }]);
+        asks.then(|| {
+            let its = self.render_view(view, key.to_owned(), window, cx);
+            row_of(its, key, cx)
+        })
     }
 
     fn render_each(
@@ -1616,19 +1622,19 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut parts = vec![];
-        let mut picks = vec![];
+        let mut rows = vec![];
         for (at, child) in children.iter().enumerate() {
             let key = format!("{key}.{at}");
-            if let Some(pick) = Pick::of(child) {
-                picks.push(self.render_pick(pick, key, cx));
+            if let Some(row) = self.render_as_a_row(child, &key, window, cx) {
+                rows.push(row);
                 continue;
             }
-            if !picks.is_empty() {
-                parts.push(group(std::mem::take(&mut picks)));
+            if !rows.is_empty() {
+                parts.push(group(std::mem::take(&mut rows)));
             }
             parts.push(self.render_view(child, key, window, cx));
         }
-        parts.extend((!picks.is_empty()).then(|| group(picks)));
+        parts.extend((!rows.is_empty()).then(|| group(rows)));
         parts
     }
 
@@ -1655,50 +1661,6 @@ impl Shell {
         field
     }
 
-    fn view_field(
-        &mut self,
-        key: &str,
-        placeholder: &str,
-        action: &Value,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<InputState> {
-        if let Some(field) = self.inputs_in_view().get(key) {
-            return field.clone();
-        }
-        let placeholder = placeholder.to_owned();
-        let field = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
-        let send = (key.to_owned(), action.clone());
-        cx.subscribe_in(&field, window, move |shell, _, event, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                shell.send_field(&send.0, &send.1, window, cx);
-            }
-        })
-        .detach();
-        self.inputs_in_view().insert(key.to_owned(), field.clone());
-        field
-    }
-
-    fn send_field(
-        &mut self,
-        key: &str,
-        action: &Value,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(field) = self.inputs_in_view().get(key).cloned() else {
-            return;
-        };
-        let text = field.read(cx).value().trim().to_owned();
-        if text.is_empty() {
-            return;
-        }
-        let mut action = action.clone();
-        action["text"] = Value::String(text);
-        field.update(cx, |field, cx| field.set_value("", window, cx));
-        self.acts(action, window, cx);
-    }
-
     fn render_view_button(
         &self,
         button: &Button,
@@ -1715,6 +1677,7 @@ impl Shell {
             button.confirm.clone(),
             button.label.clone(),
         );
+        let clicked = self.view_now();
         ui::button(
             SharedString::from(format!("does-{key}")),
             label.clone(),
@@ -1727,15 +1690,9 @@ impl Shell {
             match (&does, &confirm) {
                 (Does::Link(url), _) => shell.open_link(url, window, cx),
                 (Does::Action(_), _) if shell.waits_in_view() => {}
-                (Does::Action(action), None) => shell.acts(action.clone(), window, cx),
-                (Does::Action(action), Some(question)) => {
-                    let action = action.clone();
-                    let run = then(
-                        move |shell: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                            shell.acts(action.clone(), window, cx);
-                        },
-                    );
-                    shell.confirm(question.clone(), "", &label, run, window, cx);
+                (Does::Action(action), confirm) => {
+                    let (action, confirm) = (action.clone(), confirm.as_deref());
+                    shell.acts_once_sure(action, confirm, &label, &clicked, window, cx);
                 }
             }
         }))
@@ -1817,6 +1774,7 @@ impl Shell {
             .child(head)
             .children(body)
             .children(buttons);
+        let clicked = self.view_now();
         match row.open.clone() {
             Some(open) => line
                 .role(Role::Button)
@@ -1828,7 +1786,7 @@ impl Shell {
                 .hover(|style| style.bg(look.raise_2))
                 .ring(look.focus)
                 .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.look_at(open.clone(), window, cx);
+                    shell.look_at(open.clone(), &clicked, window, cx);
                 }))
                 .into_any_element(),
             None => line.into_any_element(),
@@ -1842,6 +1800,12 @@ fn has_words(row: &Row, words: &str) -> bool {
         .to_lowercase()
         .split_whitespace()
         .all(|word| text.contains(word))
+}
+
+fn row_of(its: AnyElement, key: &str, cx: &App) -> Stateful<Div> {
+    let id = SharedString::from(format!("row-{key}"));
+    let its = div().flex_1().min_w_0().child(its);
+    panel(cx).min_h(px(52.)).id(id).child(its)
 }
 
 fn render_markdown(text: &str, key: &str, cx: &mut Context<Shell>) -> AnyElement {

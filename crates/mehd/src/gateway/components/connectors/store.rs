@@ -11,10 +11,20 @@ use crate::gateway::{
         db::{Stored, id, json, pair, parse, text, those_read},
     },
 };
-use meh_link::api::tools::ConnectorTools;
-use meh_proto::id::ConnectorId;
-use rusqlite::{Connection, params};
-use std::{collections::BTreeMap, sync::Arc};
+use crate::store::connector_calls::{self, Called};
+use meh_link::{
+    api::{
+        calls::{Did, MOST},
+        tools::ConnectorTools,
+    },
+    shared::Whose,
+};
+use meh_proto::{extension::ExtensionId, id::ConnectorId};
+use rusqlite::{Connection, Row, params};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 pub const TOOLS: &str = "CREATE TABLE connector_tools (
          connector TEXT PRIMARY KEY,
@@ -56,6 +66,89 @@ pub const LEARNED: &str = "CREATE TABLE learned (
      ) STRICT;
      INSERT INTO learned SELECT key, learned FROM services WHERE learned IS NOT NULL;
      ALTER TABLE services DROP COLUMN learned;";
+
+pub const FROM_SETTINGS: &str = "CREATE TABLE calls_from_settings (
+         id INTEGER PRIMARY KEY,
+         extension TEXT NOT NULL,
+         tool TEXT NOT NULL,
+         at_ms INTEGER NOT NULL,
+         took_ms INTEGER NOT NULL,
+         error TEXT
+     ) STRICT;
+     CREATE INDEX newest_from_its_settings ON calls_from_settings (extension, id);";
+
+pub(super) fn put_from_settings(
+    db: &Connection,
+    extension: ExtensionId,
+    did: &Did,
+) -> rusqlite::Result<()> {
+    let extension = Whose::Extension(extension).to_string();
+    let (at_ms, took_ms) = (did.at_ms.cast_signed(), did.took_ms.cast_signed());
+    db.execute(
+        "INSERT INTO calls_from_settings (extension, tool, at_ms, took_ms, error)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![extension, did.tool, at_ms, took_ms, did.error],
+    )?;
+    db.execute(
+        "DELETE FROM calls_from_settings WHERE extension = ?1 AND id <= (
+             SELECT id FROM calls_from_settings WHERE extension = ?1
+             ORDER BY id DESC LIMIT 1 OFFSET ?2
+         )",
+        params![extension, MOST as i64],
+    )?;
+    Ok(())
+}
+
+pub(super) fn from_settings(
+    db: &Connection,
+    whose: Whose,
+    most: usize,
+) -> rusqlite::Result<Vec<Did>> {
+    let mut query = db.prepare_cached(
+        "SELECT tool, at_ms, took_ms, error FROM calls_from_settings
+         WHERE extension = ?1 ORDER BY id DESC LIMIT ?2",
+    )?;
+    let one = |row: &Row| {
+        Ok(Did {
+            tool: row.get(0)?,
+            at_ms: row.get::<_, i64>(1)?.cast_unsigned(),
+            took_ms: row.get::<_, i64>(2)?.cast_unsigned(),
+            error: row.get(3)?,
+        })
+    };
+    let rows = query.query_map(params![whose.to_string(), most.min(MOST) as i64], one)?;
+    rows.collect()
+}
+
+pub(super) fn counted(db: &Connection, now_ms: u64) -> rusqlite::Result<BTreeMap<Whose, Called>> {
+    let mut all = connector_calls::counted(db, now_ms)?;
+    let mut of_each = db.prepare_cached(
+        "SELECT extension, max(at_ms + took_ms), sum(at_ms + took_ms >= ?1)
+         FROM calls_from_settings GROUP BY extension",
+    )?;
+    let one = |row: &Row| {
+        let extension = String::from_utf8_lossy(row.get_ref(0)?.as_bytes()?).into_owned();
+        Ok((extension, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?))
+    };
+    for row in of_each.query_map([connector_calls::week_starts_ms(now_ms)], one)? {
+        let (extension, ended_ms, this_week) = row?;
+        if let Ok(whose) = extension.parse() {
+            let its = all.entry(whose).or_default();
+            its.last_ms = its.last_ms.max(Some(ended_ms.cast_unsigned()));
+            its.this_week += this_week.cast_unsigned();
+        }
+    }
+    Ok(all)
+}
+
+pub(super) fn keep_calls_only_of(db: &Connection, there: &BTreeSet<Whose>) -> rusqlite::Result<()> {
+    connector_calls::keep_only(db, there)?;
+    let there: Vec<_> = there.iter().map(ToString::to_string).collect();
+    let forget = "DELETE FROM calls_from_settings
+                  WHERE extension NOT IN (SELECT value FROM json_each(?1))";
+    db.execute(forget, [json(&there)])?;
+    Ok(())
+}
 
 pub(super) fn services(tx: &Tx) -> Stored<BTreeMap<String, Known>> {
     let all = "SELECT key, tried, spoke FROM services";

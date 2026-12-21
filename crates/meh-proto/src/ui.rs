@@ -70,6 +70,10 @@ pub enum View {
         does: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         none: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        create: Option<Choice>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
     },
     Bars {
         label: String,
@@ -162,6 +166,25 @@ pub struct Button {
     pub primary: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirm: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<Asks>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Asks {
+    pub label: String,
+    #[serde(default)]
+    pub initial: String,
+}
+
+impl Asks {
+    pub const LONGEST: usize = 80;
+
+    pub fn takes(typed: &str) -> Option<&str> {
+        let text = typed.trim();
+        let fits = !text.is_empty() && text.chars().count() <= Self::LONGEST;
+        fits.then_some(text)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -176,6 +199,29 @@ impl View {
         match self {
             Self::Page { .. } | Self::Terminal { .. } => true,
             Self::Column { children } => children.iter().any(Self::is_only_for_meh),
+            _ => false,
+        }
+    }
+
+    pub fn asks_out_of_place(&self) -> bool {
+        match self {
+            Self::Column { children } => children.iter().any(Self::asks_out_of_place),
+            Self::Rows { rows, .. } => {
+                let mut buttons = rows.iter().flat_map(|row| &row.buttons);
+                buttons.any(|button| button.ask.is_some())
+            }
+            Self::Nothing { button, .. } => button.as_ref().is_some_and(|its| its.ask.is_some()),
+            _ => false,
+        }
+    }
+
+    pub fn makes_a_new_one(&self) -> bool {
+        match self {
+            Self::Column { children } => children.iter().any(Self::makes_a_new_one),
+            Self::Pick { create, chosen, .. } => {
+                let create = create.as_ref().map(|its| &its.value);
+                create.is_some() && create == chosen.as_ref()
+            }
             _ => false,
         }
     }
@@ -221,6 +267,7 @@ impl Button {
             does: Does::Action(action),
             primary: false,
             confirm: None,
+            ask: None,
         }
     }
 
@@ -230,6 +277,7 @@ impl Button {
             does: Does::Link(url.into()),
             primary: false,
             confirm: None,
+            ask: None,
         }
     }
 

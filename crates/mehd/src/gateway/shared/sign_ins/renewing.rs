@@ -197,6 +197,13 @@ pub fn was_refused(view: &mut View, whose: Whose) {
     });
 }
 
+pub fn wasnt_let_in(view: &mut View, whose: Whose, token: &str) {
+    let now = super::token(&view.index().state, view.secrets(), whose);
+    if now.is_some_and(|now| now == token) {
+        was_refused(view, whose);
+    }
+}
+
 pub async fn renew_if_over(gateway: &Gateway, whose: Whose) {
     let asking = gateway.with(|core| {
         let mut view = core.view();

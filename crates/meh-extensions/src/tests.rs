@@ -883,7 +883,10 @@ fn the_spec_has_all_that_an_extension_can_use() {
         "export interface SettingsClick extends SettingsKnow {\n",
     ];
     let settings = of.map(|of| members(types, of)).concat();
-    assert_eq!(settings, ["account", "sends_to", "get", "send_threads_to"]);
+    assert_eq!(
+        settings,
+        ["account", "sends_to", "get", "post", "send_threads_to"]
+    );
     let settings = settings.iter().map(|name| format!("`its.{name}"));
     let thread = thread.chain(project).chain(settings);
     let ui = ui.iter().map(|name| format!("`ui.{name}("));
@@ -969,12 +972,19 @@ fn all_that_meh_ships_and_every_example_can_be_kept() {
 }
 
 fn with_settings(sends_threads: bool, code: &str) -> Extension {
+    settings_that(json!({"sends_threads": sends_threads}), code)
+}
+
+fn settings_that(also: Value, code: &str) -> Extension {
     let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
         "client": "1", "hosts": {"acme.dev": "Bearer"}});
-    let manifest = json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": {
-        "api": 2, "name": "Toy", "icon": "box", "account": account, "settings": true,
-        "panel": {}, "sends_threads": sends_threads, "scopes": {"say": true, "threads": true},
-    }}});
+    let mut its = json!({
+        "api": 3, "name": "Toy", "icon": "box", "account": account, "settings": true,
+        "panel": {}, "scopes": {"say": true, "threads": true},
+    });
+    let also = also.as_object().unwrap().clone();
+    its.as_object_mut().unwrap().extend(also);
+    let manifest = json!({"name": "toy", "description": "A toy", "extensions": {"tools.meh": its}});
     let code = format!(
         "import {{ extension, ui }} from \"meh\";\nlet seen = \"nothing\";\nexport default extension({{ {code} }});"
     );
@@ -1109,6 +1119,21 @@ async fn what_fails_counts_too_and_all_of_a_drawing_shares_its_seconds() {
 }
 
 #[tokio::test]
+async fn only_ui_buttons_can_ask_for_text() {
+    let ask = "ui.button(\"Create\", \"create\", { ask: { label: \"Name\", initial: \"\" } })";
+    let draws = async |view: &str| {
+        let it = with_settings(false, &format!("settings: () => {view}"));
+        it.settings(&signed_in(), None, nothing).await
+    };
+    let row = format!("ui.column(ui.rows([{{ title: \"a\", buttons: [{ask}] }}]))");
+    let why = "a button can only ask for text in ui.buttons";
+    assert_eq!(draws(&row).await, Err(why.to_owned()));
+    let nothing_yet = format!("({{ ...ui.nothing(\"a\", \"b\"), button: {ask} }})");
+    assert_eq!(draws(&nothing_yet).await, Err(why.to_owned()));
+    assert!(draws(&format!("ui.buttons({ask})")).await.is_ok());
+}
+
+#[tokio::test]
 async fn null_is_a_value_in_settings_and_none_isnt() {
     let it = with_settings(
         false,
@@ -1172,6 +1197,72 @@ async fn only_a_click_in_settings_says_where_threads_go_and_only_if_it_may() {
 }
 
 #[tokio::test]
+async fn a_click_posts_once_and_hears_what_the_service_says() {
+    let code = "settings: () => ui.text(\"\"),
+        settings_actions: {
+            async once({ post, send_threads_to }, { text, about }) {
+                const { id } = await post(\"https://acme.dev/things\", { name: text, in: about });
+                await send_threads_to({ url: \"https://acme.dev/keys\", pointer: \"/0\", label: text, value: id });
+            },
+            async says({ post }) {
+                await post(\"https://acme.dev/things\", {}).catch(({ status, json, message }) => {
+                    throw new Error([status, json.detail, message].join());
+                });
+            },
+            async twice({ post }) {
+                await post(\"https://acme.dev/things\", {});
+                await post(\"https://acme.dev/things\", {});
+            },
+            breaks: () => undefined.at,
+            reads: ({ get }) => { if (get) throw new Error(\"it can read\"); },
+        }";
+    let asked = RefCell::new(vec![]);
+    let clicks = async |it: &Extension, does: &str, status: u16| {
+        let host = |ask| {
+            asked.borrow_mut().push(ask);
+            async move { answers(status, json!({"id": "7", "detail": "No"})) }
+        };
+        let about = json!({"text": "mine", "about": "a"});
+        it.click_in_settings(&signed_in(), does.to_owned(), Some(about), host)
+            .await
+    };
+    let may = settings_that(
+        json!({"settings_writes": true, "sends_threads": true}),
+        code,
+    );
+    clicks(&may, "once", 201).await.unwrap();
+    let post = |body| {
+        let url = "https://acme.dev/things".to_owned();
+        Ask::Account(OfAccount::Post { url, body })
+    };
+    let to = Destination {
+        url: "https://acme.dev/keys".into(),
+        pointer: "/0".into(),
+        label: "mine".into(),
+        value: json!("7"),
+    };
+    let sends = Ask::Account(OfAccount::SendThreadsTo { to: Some(to) });
+    assert_eq!(
+        asked.take(),
+        [post(json!({"name": "mine", "in": "a"})), sends]
+    );
+    let no = clicks(&may, "says", 409).await;
+    assert_eq!(no, Err("409,No,acme.dev answered 409".to_owned()));
+    asked.take();
+    let twice = clicks(&may, "twice", 201).await.unwrap_err();
+    assert!(twice.contains("once"), "{twice}");
+    assert_eq!(asked.take(), [post(json!({}))]);
+    clicks(&may, "reads", 200).await.unwrap();
+    let broke = clicks(&may, "breaks", 200).await.unwrap_err();
+    assert!(broke.contains("(main.ts:"), "its author's to fix: {broke}");
+
+    let may_not = settings_that(json!({}), code);
+    let why = clicks(&may_not, "once", 201).await.unwrap_err();
+    assert!(why.contains("didn't say in plugin.json"), "{why}");
+    assert!(asked.take().is_empty());
+}
+
+#[tokio::test]
 async fn settings_and_its_other_views_know_nothing_of_each_other() {
     let it = with_settings(
         true,
@@ -1209,6 +1300,10 @@ async fn settings_and_its_other_views_know_nothing_of_each_other() {
         within_ms: 0,
     });
     let sends = Ask::Account(OfAccount::SendThreadsTo { to: None });
+    let posts = Ask::Account(OfAccount::Post {
+        url: "https://acme.dev".to_owned(),
+        body: Value::Null,
+    });
     let at = Value::Null;
     for other in [
         Call::Glance,
@@ -1216,7 +1311,9 @@ async fn settings_and_its_other_views_know_nothing_of_each_other() {
         Call::Page { at },
     ] {
         assert!(!get.is_for(&other) && !sends.is_for(&other), "{other:?}");
+        assert!(!posts.is_for(&other), "{other:?}");
     }
+    assert!(!posts.is_for(&Call::Settings { at: None }), "only a click");
 }
 
 #[tokio::test]

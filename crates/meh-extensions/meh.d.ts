@@ -55,6 +55,9 @@ declare module "meh" {
     | { id?: string; title: string; detail?: string; open?: At }
   );
   export type Choice<T extends Json = Json> = { label: string; value: T };
+  export type Asks = { label: string; initial?: string };
+  export type Typed<T extends Json = Json> = { text: string; about?: T };
+  export type Refused = Error & { status?: number; json?: Json };
   export type Glance = { says?: string; more?: string; counts?: [added: number, removed: number]; badge?: number; failed?: boolean };
 
   type Action<Its> = { does(its: Its, about?: Json): Promise<void> | void }["does"];
@@ -79,6 +82,7 @@ declare module "meh" {
 
   export type Destination = { url: string; pointer: string; label: string; value: Json };
   export interface SettingsClick extends SettingsKnow {
+    post<T = Json>(url: string, body: Json): Promise<T>;
     send_threads_to(it: Destination | undefined): Promise<void>;
   }
 
@@ -109,9 +113,9 @@ declare module "meh" {
     code(path: string, text: string, more?: { line?: number }): View;
     meter(label: string, percent: number): View;
     nothing(title: string, text: string): View;
-    pick(label: string, choices: Choice[], more?: { chosen?: Json; does?: string; none?: string }): View;
+    pick(label: string, choices: Choice[], more?: { chosen?: Json; does?: string; none?: string; create?: Choice; detail?: string }): View;
     buttons(...buttons: Some<Button>[]): View;
-    button(label: string, does: string, more?: { about?: Json; primary?: boolean; confirm?: string }): Button;
+    button(label: string, does: string, more?: { about?: Json; primary?: boolean; confirm?: string; ask?: Asks }): Button;
     link(label: string, url: string): Button;
   };
 }

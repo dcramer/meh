@@ -32,6 +32,7 @@ const WHAT_IS_SENT: &str = "All of each turn, once it's done.";
 #[derive(Default)]
 pub struct Unsent {
     chose: Option<To>,
+    ended: Option<String>,
     draft: Draft,
     refused: Option<(Typed, String)>,
     test: Option<TestReport>,
@@ -91,6 +92,10 @@ impl To {
 }
 
 impl Unsent {
+    fn known(&self, now: Option<GoesTo>) -> Option<GoesTo> {
+        now.filter(|now| self.ended.as_ref() != Some(&now.mark()))
+    }
+
     fn chosen(&self, now: Option<&GoesTo>) -> To {
         self.chose.unwrap_or_else(|| To::now(now))
     }
@@ -187,7 +192,12 @@ impl Draft {
 
 impl Shell {
     fn your_threads_go_to(&self, cx: &App) -> Option<GoesTo> {
-        self.hub.read(cx).index.state.threads_go_to()
+        let now = self.hub.read(cx).index.state.threads_go_to();
+        self.fields.your_threads.known(now)
+    }
+
+    pub(in crate::settings) fn where_threads_went(&self, cx: &App) -> Option<String> {
+        Some(self.your_threads_go_to(cx)?.mark())
     }
 
     fn you_typed(&self, cx: &App) -> Option<ExportTo> {
@@ -198,15 +208,15 @@ impl Shell {
     }
 
     pub fn your_threads_changed(&mut self, cx: &App) {
+        let now = self.your_threads_go_to(cx);
         let state = &self.hub.read(cx).index.state;
         let is_on = |id: ExtensionId| state.has_on(id.as_str());
-        let now = state.threads_go_to();
         self.fields.your_threads.follow(now.as_ref(), is_on);
     }
 
     fn what_your_threads_need(&self, cx: &App) -> Needs {
         let index = &self.hub.read(cx).index;
-        let now = index.state.threads_go_to();
+        let now = self.your_threads_go_to(cx);
         let chosen = self.fields.your_threads.chosen(now.as_ref());
         chosen.needs(|id| connectors::is_signed_in(index, id))
     }
@@ -377,7 +387,7 @@ impl Shell {
         };
         let Some(asks) = asks else {
             if had.is_some() && typed != Typed::Header {
-                self.change(RemoveExport {}, cx);
+                self.change(RemoveExport::default(), cx);
             }
             return;
         };
@@ -399,8 +409,8 @@ impl Shell {
     }
 
     fn sends(&mut self, to: To, window: &mut Window, cx: &mut Context<Self>) {
+        let now = To::now(self.your_threads_go_to(cx).as_ref());
         let state = &self.hub.read(cx).index.state;
-        let now = To::now(state.threads_go_to().as_ref());
         let is_off = |id: ExtensionId| !state.has_on(id.as_str());
         let turns_on = match to {
             To::Extension(id) if is_off(id) => Some(id),
@@ -412,7 +422,7 @@ impl Shell {
             ..Unsent::default()
         };
         if to == To::Off || has_picked {
-            self.change(RemoveExport {}, cx);
+            self.change(RemoveExport::default(), cx);
         }
         if let Some(id) = turns_on {
             let extension = id.to_string();
@@ -428,12 +438,18 @@ impl Shell {
         cx.notify();
     }
 
-    pub(in crate::settings) fn sends_nowhere(
+    pub(in crate::settings) fn threads_go_nowhere_now(
         &mut self,
+        ended: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.sends(To::Off, window, cx);
+        self.fields.your_threads = Unsent {
+            ended,
+            ..Unsent::default()
+        };
+        self.its_settings_changed(window, cx);
+        cx.notify();
     }
 
     fn export_test_row(&self, cx: &mut Context<Self>) -> Row {
@@ -596,6 +612,18 @@ mod tests {
         assert_eq!(left(Some(&to_a_collector()), true), chose);
         assert_eq!(left(Some(&to_the_shop()), true), None);
         assert_eq!(left(None, false), None);
+    }
+
+    #[test]
+    fn whats_ended_is_gone_before_the_gateway_says_it_too_but_nothing_newer_is() {
+        let (shop, collector) = (to_the_shop(), to_a_collector());
+        let unsent = Unsent {
+            ended: Some(shop.mark()),
+            ..Unsent::default()
+        };
+        assert_eq!(unsent.known(Some(shop.clone())), None);
+        assert_eq!(unsent.known(Some(collector.clone())), Some(collector));
+        assert_eq!(Unsent::default().known(Some(shop.clone())), Some(shop));
     }
 
     #[test]

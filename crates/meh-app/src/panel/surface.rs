@@ -1,31 +1,51 @@
-use crate::shell::{At, Shell};
+use crate::{
+    settings::DrawnBy,
+    shell::{At, Shell},
+};
 use gpui_kit::{component::input::InputState, *};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+pub type Clicked = Option<DrawnBy>;
 pub type InputsInView = BTreeMap<String, Entity<InputState>>;
 
 impl Shell {
     pub(super) fn look_at(
         &mut self,
         open: impl Into<Option<Value>>,
+        clicked: &Clicked,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let open = open.into();
         match self.at {
             At::Extension(..) => self.look_in_page(open.unwrap_or_default(), window, cx),
-            at if at.draws_settings_of_one() => self.look_in_its_settings(open, window, cx),
+            at if at.draws_settings_of_one() => {
+                self.looks_in_its_settings(open, clicked.as_ref(), window, cx)
+            }
             _ => self.show_tool(open.unwrap_or_default(), window, cx),
         }
     }
 
-    pub(super) fn acts(&mut self, action: Value, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn acts(
+        &mut self,
+        action: Value,
+        clicked: &Clicked,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match self.at {
             At::Extension(..) => {}
-            at if at.draws_settings_of_one() => self.act_in_its_settings(&action, window, cx),
+            at if at.draws_settings_of_one() => {
+                self.act_in_its_settings(&action, clicked.as_ref(), window, cx)
+            }
             _ => self.run_tool(action, window, cx),
         }
+    }
+
+    pub(super) fn view_now(&self) -> Clicked {
+        let draws = self.at.draws_settings_of_one();
+        draws.then(|| self.fields.its_view.drawn_by()).flatten()
     }
 
     pub(super) fn waits_in_view(&self) -> bool {

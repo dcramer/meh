@@ -33,7 +33,6 @@ const LONGEST_POST: Duration = Duration::from_secs(60);
 
 pub struct State {
     http: reqwest::Client,
-    picks: u64,
 }
 
 pub fn load() -> Result<State> {
@@ -42,7 +41,7 @@ pub fn load() -> Result<State> {
         .redirect(Policy::none())
         .build();
     let http = http.map_err(|error| GatewayError::Worker(error.to_string().into()))?;
-    Ok(State { http, picks: 0 })
+    Ok(State { http })
 }
 
 fn key() -> Key {

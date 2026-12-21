@@ -179,7 +179,7 @@ impl Shell {
                 .text_color(quiet)
                 .child(ui::icon("arrow-left").text_color(quiet))
                 .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.look_at(up.clone(), window, cx);
+                    shell.look_at(up.clone(), &None, window, cx);
                 }));
             div()
                 .flex()

@@ -9,7 +9,7 @@ use crate::shared::{
 };
 use meh_proto::{
     extension::{self, Brings, ExtensionId, Kept, Package, Works, is_own},
-    id::DeviceId,
+    id::{ClickId, DeviceId},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -45,6 +45,7 @@ pub struct OfferedExtension {
     pub account: Value,
     pub commands: Value,
     pub sends_threads: bool,
+    pub settings_writes: bool,
     pub runs: Option<String>,
     pub needs: Option<String>,
     pub mark: String,
@@ -114,6 +115,37 @@ pub struct AccountAnswer {
 
 endpoint!(
     ReadAccount: GET "/v2/extensions/{extension}/account" (extension), Admin => AccountAnswer
+);
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WriteToAccount {
+    pub extension: ExtensionId,
+    pub drawn_for: String,
+    pub mark: String,
+    pub click: ClickId,
+    pub url: String,
+    pub body: Value,
+}
+
+impl WriteToAccount {
+    pub const LARGEST_BODY: usize = 64 * 1024;
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Written {
+    Answered {
+        status: u16,
+        #[serde(default)]
+        json: Value,
+    },
+    MayHaveWorked {
+        why: String,
+    },
+}
+
+endpoint!(
+    WriteToAccount: POST "/v2/extensions/{extension}/account" (extension), Admin => Written
 );
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

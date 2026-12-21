@@ -64,6 +64,7 @@ pub fn then(run: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Sits {
+    First,
     #[default]
     InTheList,
     BelowUntilYouSearch,
@@ -1160,7 +1161,9 @@ impl Shell {
                 self.render_line(Level::List, at, line, chosen, shape, cx)
             })
             .collect();
-        let above = lines.iter().take_while(|line| line.sits == Sits::InTheList);
+        let above = lines
+            .iter()
+            .take_while(|line| matches!(line.sits, Sits::First | Sits::InTheList));
         let below = rows.split_off(above.count());
         let nothing_found = rows.is_empty() && list.field.is_some();
         let most = most.min(room);
@@ -1920,6 +1923,20 @@ mod tests {
         let likely = only_likely(below(lines, [named("Add")]));
         let expected = ["Runs on", "chosen", "1", "2", "3", "4", "", "Add"];
         assert_eq!(titles(&likely), expected);
+    }
+
+    #[test]
+    fn what_sits_first_stays_there_whatever_is_chosen() {
+        let on = Line {
+            on: true,
+            ..named("chosen")
+        };
+        let mut lines = vec![named("New").sits(Sits::First)];
+        lines.extend(["1", "2", "3", "4", "5"].map(named));
+        lines.push(on);
+        let expected = ["New", "chosen", "1", "2", "3", "4"];
+        assert_eq!(titles(&only_likely(lines.clone())), expected);
+        assert_eq!(titles(&found(lines, "new")), ["New"]);
     }
 
     #[test]

@@ -3,18 +3,16 @@ use crate::{
     now_ms,
 };
 use meh_link::{
-    api::calls::{Call, LONGEST_ERROR, LONGEST_TOOL},
+    api::calls::{Did, LONGEST_ERROR, LONGEST_TOOL},
     seen,
 };
-use meh_proto::id::ThreadId;
 use serde_json::Value;
 use std::time::Instant;
 
 pub const LOOK_IN_SETTINGS: &str = ". What it printed is in Settings, under Connectors";
 const STOPPED: &str = "It was stopped before it answered";
 
-pub struct Calling<Keeps: Fn(&Call)> {
-    thread: ThreadId,
+pub struct Calling<Keeps: Fn(&Did)> {
     tool: String,
     pub hidden: Hidden,
     at_ms: u64,
@@ -23,10 +21,9 @@ pub struct Calling<Keeps: Fn(&Call)> {
     keeps: Keeps,
 }
 
-impl<Keeps: Fn(&Call)> Calling<Keeps> {
-    pub fn begins(thread: ThreadId, params: &Value, hidden: Hidden, keeps: Keeps) -> Self {
+impl<Keeps: Fn(&Did)> Calling<Keeps> {
+    pub fn begins(params: &Value, hidden: Hidden, keeps: Keeps) -> Self {
         Self {
-            thread,
             tool: params["name"].as_str().unwrap_or_default().to_owned(),
             hidden,
             at_ms: now_ms(),
@@ -54,8 +51,7 @@ impl<Keeps: Fn(&Call)> Calling<Keeps> {
             let start = self.hidden.out_of_at_most(text, most);
             seen::on_one_line(&start.text)
         };
-        (self.keeps)(&Call {
-            thread: self.thread,
+        (self.keeps)(&Did {
             tool: clean(&self.tool, LONGEST_TOOL),
             at_ms: self.at_ms,
             took_ms: self.began.elapsed().as_millis() as u64,
@@ -64,7 +60,7 @@ impl<Keeps: Fn(&Call)> Calling<Keeps> {
     }
 }
 
-impl<Keeps: Fn(&Call)> Drop for Calling<Keeps> {
+impl<Keeps: Fn(&Did)> Drop for Calling<Keeps> {
     fn drop(&mut self) {
         if !self.has_ended {
             self.keep(Some(STOPPED.to_owned()));

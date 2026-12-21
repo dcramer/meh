@@ -9,6 +9,7 @@ use crate::{
     shell::{At, Shell},
     ui::{self, Lit as _, Ring as _, mono},
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     connectors::{
@@ -39,10 +40,13 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let index = &self.hub.read(cx).index;
-        if !it.has_answered || !calls::are_known(index, it.id) {
+        if !calls::are_known(index, it.id) {
             return None;
         }
         if Called::so_far(index, it.id).is_nothing() {
+            if !it.has_answered {
+                return None;
+            }
             let never = Row::new("Not called yet").render(cx);
             return Some(section_with("Calls", div(), [never]));
         }
@@ -84,7 +88,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let look = look(cx);
-        let to = At::Thread(call.thread);
+        let to = call.thread.map(At::Thread);
         let why = call.why_it_failed.as_ref().map(|why| {
             let mark = ui::icon("x").size(px(13.)).mt(px(3.));
             div()
@@ -108,16 +112,20 @@ impl Shell {
         let chosen = is_chosen.unwrap_or_default().then_some(look.raise_3);
         let row = panel(cx)
             .id(("call", at))
-            .role(Role::Button)
             .named(format!("{}, {}", call.tool, call.title))
             .flex_nowrap()
             .items_start()
             .relative()
+            .child(words)
+            .children(ends);
+        let Some(to) = to else {
+            return row.when_some(chosen, Styled::bg);
+        };
+        let row = row
+            .role(Role::Button)
             .cursor_pointer()
             .ring(look.focus)
             .lit(chosen, look.raise_2)
-            .child(words)
-            .children(ends)
             .on_action(cx.listener(move |shell, _: &Confirm, window, cx| shell.go(to, window, cx)))
             .on_click(cx.listener(move |shell, _, window, cx| shell.go(to, window, cx)));
         match is_chosen {

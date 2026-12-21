@@ -17,7 +17,11 @@ use crate::{
 };
 use checks::Checks;
 use meh_link::{
-    api::{ConnectorUse, calls::Call, order},
+    api::{
+        ConnectorUse,
+        calls::{Call, Did},
+        order,
+    },
     seen,
     servers::CONNECTORS,
     shared::McpServer,
@@ -742,11 +746,12 @@ impl Proxy {
         let serving = serving.filter(|its| !its.is_a_service());
         let connector = serving.and_then(|its| Some((its.connector_id()?, its)));
         let mut calling = connector.map(|(id, serving)| {
-            let keeps = move |call: &Call| {
-                desk.connectors().called(id.into(), call);
+            let keeps = move |did: &Did| {
+                let did = did.clone();
+                desk.connectors().called(id.into(), &Call { thread, did });
                 desk.tell_connectors();
             };
-            Calling::begins(thread, &params, desk.hidden_for(&serving), keeps)
+            Calling::begins(&params, desk.hidden_for(&serving), keeps)
         });
         let hides = calling.as_mut().map(|its| &mut its.hidden);
         let name = call.at.name.clone();

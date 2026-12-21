@@ -60,6 +60,11 @@ pub enum OfAccount {
     SendThreadsTo {
         to: Option<Destination>,
     },
+    Post {
+        url: String,
+        #[serde(default)]
+        body: Value,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -123,6 +128,7 @@ impl Ask {
             Self::Say(Say::Keep { .. } | Say::Choose { .. }) => true,
             Self::Account(OfAccount::Get { .. }) => is.account.is_some(),
             Self::Account(OfAccount::SendThreadsTo { .. }) => is.sends_threads,
+            Self::Account(OfAccount::Post { .. }) => is.settings_writes,
         }
     }
 
@@ -134,7 +140,7 @@ impl Ask {
                 matches!(call, Call::Glance | Call::Panel { .. } | Call::Act { .. })
             }
             Self::Account(OfAccount::Get { .. }) => matches!(call, Call::Settings { .. }),
-            Self::Account(OfAccount::SendThreadsTo { .. }) => {
+            Self::Account(OfAccount::SendThreadsTo { .. } | OfAccount::Post { .. }) => {
                 matches!(call, Call::ClickInSettings { .. })
             }
         }
@@ -269,6 +275,7 @@ struct SoFar {
     requests: u32,
     began: Option<Instant>,
     has_told_an_agent: bool,
+    has_posted: bool,
 }
 
 impl SoFar {
@@ -496,6 +503,9 @@ impl Extension {
         if drawn.view.is_only_for_meh() {
             return Err("an extension can't open a page or a terminal".to_owned());
         }
+        if drawn.view.asks_out_of_place() {
+            return Err("a button can only ask for text in ui.buttons".to_owned());
+        }
         Ok(drawn)
     }
 
@@ -584,6 +594,10 @@ impl Extension {
         }
         if ask.reaches_an_agent() && std::mem::replace(&mut so_far.has_told_an_agent, true) {
             return Err("a click can send one message, or start one thread".to_owned());
+        }
+        let posts = matches!(ask, Ask::Account(OfAccount::Post { .. }));
+        if posts && std::mem::replace(&mut so_far.has_posted, true) {
+            return Err("a click can post once".to_owned());
         }
         if let Ask::Account(OfAccount::Get {
             most_requests,

@@ -19,6 +19,7 @@ pub const COMES_BACK_WITHIN: Duration = REACHES_WITHIN.saturating_add(Duration::
 
 pub fn connected(view: &mut View, worker: DeviceId) {
     let Components {
+        account: _,
         agents: _,
         connectors: _,
         exports: _,
@@ -86,6 +87,7 @@ pub fn disconnected(core: &mut Core, worker: DeviceId) {
     }
     let mut view = core.view();
     let Components {
+        account: _,
         agents: _,
         connectors: _,
         exports: _,

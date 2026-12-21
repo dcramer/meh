@@ -2,7 +2,7 @@ mod its_view;
 mod offers;
 mod page;
 
-pub use its_view::ItsView;
+pub use its_view::{DrawnBy, ItsView};
 pub use offers::State;
 use offers::{Take, to_add, updates};
 

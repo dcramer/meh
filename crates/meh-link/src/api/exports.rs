@@ -6,7 +6,10 @@ use crate::{
         setting::{CantSet, Setting},
     },
 };
-use meh_proto::extension::{Account, ExtensionId, Kept, ours_in};
+use meh_proto::{
+    extension::{Account, ExtensionId, Kept, ours_in},
+    id::ClickId,
+};
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HOST, HeaderName};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -26,8 +29,11 @@ pub struct SetExport {
 
 endpoint!(SetExport: PUT "/v2/export" (), Admin => ());
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RemoveExport {}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoveExport {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub click: Option<ClickId>,
+}
 
 endpoint!(RemoveExport: DELETE "/v2/export" (), Admin => ());
 
@@ -45,6 +51,8 @@ pub struct SendThreadsTo {
     pub label: String,
     #[serde(default)]
     pub value: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub click: Option<ClickId>,
 }
 
 endpoint!(
@@ -55,6 +63,8 @@ endpoint!(
 pub struct EndDestination {
     pub extension: ExtensionId,
     pub drawn_for: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub click: Option<ClickId>,
 }
 
 endpoint!(
@@ -228,8 +238,7 @@ impl Setting for Picked {
     }
 
     fn describe(&self, _: &State) -> String {
-        let label = seen::on_one_line(&self.label);
-        format!("sends threads to {label} at {}", self.host())
+        format!("sends threads to {}", self.host())
     }
 }
 

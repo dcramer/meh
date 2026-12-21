@@ -81,6 +81,27 @@ async fn it_goes_to_the_hosts_of_the_account_and_nowhere_else() {
 }
 
 #[tokio::test]
+async fn it_never_reads_from_the_host_of_its_own_server() {
+    let (acme, _bench) = Acme::opens().await;
+    let mut its = package(|_| ());
+    let server = json!({"type": "http", "url": "https://eu.acme.dev/mcp"});
+    let servers = json!({"mcpServers": {"acme": server}}).to_string();
+    its.files.insert("mcp.json".to_owned(), servers.into());
+    acme.keeps(its);
+    acme.signs_in().await;
+    let next = "<https://eu.acme.dev/2>; rel=\"next\"";
+    acme.says(THINGS, 200, Some(next), json!([1]));
+    acme.asked();
+    for url in ["https://eu.acme.dev/a", THINGS] {
+        let why = why(&acme, url).await;
+        assert!(why.contains("only for its server's tools"), "{why}");
+    }
+    let asked = acme.asked().into_iter().map(|it| it.url);
+    let asked: Vec<_> = asked.filter(|url| !url.ends_with("/mcp")).collect();
+    assert_eq!(asked, [THINGS]);
+}
+
+#[tokio::test]
 async fn a_list_comes_with_every_page_on_the_accounts_hosts() {
     let (acme, _bench) = Acme::opens().await;
     acme.signs_in().await;

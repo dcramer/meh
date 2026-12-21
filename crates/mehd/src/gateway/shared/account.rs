@@ -1,6 +1,11 @@
+mod clicks;
 mod pages;
 #[cfg(test)]
 mod tests;
+mod writing;
+
+pub use clicks::{State, chooses, may_choose};
+pub use writing::write;
 
 use super::sign_ins;
 use crate::{
@@ -30,6 +35,10 @@ pub fn refused(why: impl Into<String>) -> GatewayError {
     GatewayError::Worker(why.into().into())
 }
 
+fn changed_meanwhile() -> GatewayError {
+    refused("that changed meanwhile. Look again")
+}
+
 pub fn that_is_on(settings: &Settings, id: ExtensionId) -> Result<Ours> {
     let kept = settings.extensions.get(id.as_str());
     let kept = kept.ok_or(CantSet::Gone("extension"))?;
@@ -39,10 +48,18 @@ pub fn that_is_on(settings: &Settings, id: ExtensionId) -> Result<Ours> {
     ours_in(&kept.manifest).map_err(refused)
 }
 
+fn is_the_one_it_was_drawn_by(settings: &Settings, id: ExtensionId, mark: &str) -> Result<()> {
+    let kept = settings.extensions.get(id.as_str());
+    match kept.is_some_and(|kept| kept.mark == mark) {
+        true => Ok(()),
+        false => Err(changed_meanwhile()),
+    }
+}
+
 pub fn is_still(settings: &Settings, id: ExtensionId, drawn_for: &str) -> Result<()> {
     match settings.drawn_for(id) {
         Some(now) if now == drawn_for => Ok(()),
-        Some(_) => Err(refused("that changed meanwhile. Look again")),
+        Some(_) => Err(changed_meanwhile()),
         None => Err(refused("sign in again")),
     }
 }
@@ -59,6 +76,11 @@ fn asking(view: &View, id: ExtensionId, drawn_for: &str, at: &Url) -> Result<Ask
     let account = ours.account.filter(|_| ours.settings);
     let account = account.ok_or_else(|| refused("it has no settings with an account"))?;
     let host = at.host_str().unwrap_or_default();
+    let kept = settings.extensions.get(id.as_str());
+    let server = kept.and_then(|kept| kept.service.as_ref());
+    if server.is_some_and(|its| its.host() == host) {
+        return Err(refused(format!("{host} is only for its server's tools")));
+    }
     let word = account.word_for(host).filter(|_| is_usual(at));
     let word =
         word.ok_or_else(|| refused(format!("{host} isn't one of the hosts its account is for")))?;

@@ -378,7 +378,7 @@ impl Shell {
                     (Some(thread), _) if event.click_count() > 1 => {
                         shell.go(At::Thread(thread), window, cx);
                     }
-                    (_, Some(open)) => shell.look_at(open.clone(), window, cx),
+                    (_, Some(open)) => shell.look_at(open.clone(), &None, window, cx),
                     _ => shell.picks_a_card(&key, Some(&id), cx),
                 }
             }))

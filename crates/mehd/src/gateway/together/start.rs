@@ -8,7 +8,7 @@ use crate::{
             connectors, exports, extensions, github, members, notifications, projects, skills,
             threads, updates, usage, wanted_sign_ins,
         },
-        shared::sign_ins,
+        shared::{account, sign_ins},
     },
     install::Sources,
     internet::Internet,
@@ -31,6 +31,7 @@ pub fn load(tx: &Tx, usage: usage::Book, home: &Path, from: From) -> Result<Comp
         apps,
     } = from;
     Ok(Components {
+        account: account::State::default(),
         agents: agents::load(tx, openai)?,
         connectors: connectors::load(tx, internet.clone())?,
         exports: exports::load()?,
@@ -64,6 +65,7 @@ pub fn settle(core: &mut Core) {
 
 pub fn show(view: &mut View) {
     let Components {
+        account: _,
         agents: _,
         connectors: _,
         exports: _,

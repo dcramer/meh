@@ -25,7 +25,7 @@ use axum::{
 };
 use meh_link::{
     api::{
-        calls::Call,
+        calls::{Call, Did},
         door::{AskThroughDoor, FROM_THE_SERVICE, opened_for},
     },
     shared::Whose,
@@ -204,14 +204,18 @@ pub async fn carry(
         Err(why) => return no(&why),
     };
     let hidden = Hidden::new([], Some(&token));
-    let keeps = |call: &Call| {
+    let keeps = |did: &Did| {
+        let call = Call {
+            thread: asked.thread,
+            did: did.clone(),
+        };
         called(&gateway, whose, |db| {
-            connector_calls::put_change(db, whose, call)
+            connector_calls::put_change(db, whose, &call)
         });
     };
     let calling = changes_something(&method).then(|| {
         let named = json!({"name": what_it_does(&method, &at)});
-        Calling::begins(asked.thread, &named, hidden, keeps)
+        Calling::begins(&named, hidden, keeps)
     });
     let moved = Moved::now();
     let body = passed_on_if_any(body, &moved);
@@ -244,7 +248,7 @@ pub async fn carry(
     }
     match answer {
         Ok(answer) if answer.status() == StatusCode::UNAUTHORIZED => {
-            gateway.with(|core| wasnt_let_in(&mut core.view(), whose, &token));
+            gateway.with(|core| sign_ins::wasnt_let_in(&mut core.view(), whose, &token.value));
             let host = at.host_str().unwrap_or_default();
             no(&format!(
                 "{host} doesn't accept your sign-in. Run it again, or sign in to it again in meh"
@@ -259,13 +263,6 @@ pub async fn carry(
         }
         Ok(answer) => back(answer, &token, ends, moved),
         Err(why) => said(StatusCode::BAD_GATEWAY, why),
-    }
-}
-
-fn wasnt_let_in(view: &mut View, whose: Whose, token: &Token) {
-    let now = sign_ins::token(&view.index().state, view.secrets(), whose);
-    if now.is_some_and(|now| now == token.value) {
-        sign_ins::was_refused(view, whose);
     }
 }
 

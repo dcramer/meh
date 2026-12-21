@@ -53,6 +53,7 @@ impl Offer {
             account: its["account"].clone(),
             commands: its["commands"].clone(),
             sends_threads: its["sends_threads"] == true,
+            settings_writes: its["settings_writes"] == true,
             runs: program.map(|program| program.words()),
             needs: text(&its["needs"]),
             mark: self.mark.clone(),
@@ -114,5 +115,6 @@ pub(super) fn is_within(offered: &Package, had: &Package) -> bool {
         && has_no_other_command
         && signs_in_nowhere_else
         && (!new.sends_threads || had.sends_threads)
+        && (!new.settings_writes || had.settings_writes)
         && new.scopes.is_within(&had.scopes)
 }

@@ -1,16 +1,24 @@
 use super::{keys::set_connector_key, *};
 use crate::gateway::{
     Gateway, Keep, While,
-    bench::{Adds, Bench, Laptop, allow, allow_writes, at_once},
+    bench::{
+        Adds, Bench, Laptop,
+        acme::{Acme, package},
+        allow, allow_writes, at_once,
+    },
 };
 use meh_link::{
     api::{
         Hidden, Scope,
+        calls::GetConnectorCalls,
         connectors::{RemoveConnector, SetConnectorKey},
+        extensions::WriteToAccount,
         tools::ConnectorTool,
     },
     shared::McpServer,
 };
+use meh_proto::id::ClickId;
+use serde_json::json;
 use std::sync::LazyLock;
 
 fn connector() -> ConnectorId {
@@ -159,4 +167,60 @@ fn where_a_key_is_from_outlasts_a_restart_and_goes_with_the_key() {
     for gateway in [gateway, &bench.opened_again()] {
         assert!(gateway.core().parts.connectors.keys.is_empty());
     }
+}
+
+#[tokio::test]
+async fn what_settings_change_is_among_the_calls_without_a_server_until_its_removed() {
+    let (acme, bench) = Acme::opens().await;
+    acme.keeps(package(|its| {
+        its["api"] = json!(3);
+        its["settings_writes"] = json!(true);
+    }));
+    acme.signs_in().await;
+    let url = "https://acme.dev/things";
+    let whose = Whose::Extension(acme.id);
+    let writes = async |click| {
+        let state = acme.gateway.index().state;
+        let asked = WriteToAccount {
+            extension: acme.id,
+            drawn_for: acme.drawn_for(),
+            mark: state.extensions[acme.id.as_str()].mark.clone(),
+            click: ClickId::made_at(click),
+            url: url.to_owned(),
+            body: json!({"name": "hush"}),
+        };
+        let wrote = requests::write_to_account(acme.gateway.clone(), acme.caller(), asked);
+        meh_testing::soon(wrote).await.unwrap()
+    };
+    let calls = async || {
+        let (connector, most) = (whose, 9);
+        let asked = GetConnectorCalls { connector, most };
+        requests::get_connector_calls(acme.gateway.clone(), acme.caller(), asked).await
+    };
+    acme.says(url, 201, None, "");
+    writes(1).await;
+    acme.says(url, 409, None, "");
+    writes(2).await;
+    let listed = calls().await.unwrap();
+    assert!(listed.calls.is_empty());
+    let did = listed.from_settings.iter();
+    let did: Vec<_> = did.map(|it| (&*it.tool, it.error.as_deref())).collect();
+    let tool = "POST acme.dev/things";
+    assert_eq!(did, [(tool, Some("It answered 409")), (tool, None)]);
+    let counted = |now_ms| {
+        let kept = acme
+            .gateway
+            .with(|core| core.view().read(|db| Ok(store::counted(db, now_ms)?)));
+        kept.unwrap().get(&whose).copied()
+    };
+    let (now, days) = (crate::now_ms(), 24 * 60 * 60 * 1000);
+    let its = counted(now).unwrap();
+    assert!(its.last_ms.is_some());
+    assert_eq!(its.this_week, 2);
+    assert_eq!(counted(now + 8 * days).unwrap().this_week, 0);
+
+    acme.removes();
+    assert!(calls().await.is_err());
+    assert_eq!(counted(now), None);
+    drop(bench);
 }

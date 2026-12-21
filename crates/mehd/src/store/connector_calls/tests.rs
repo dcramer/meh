@@ -18,10 +18,12 @@ fn one_of(at: u64) -> Whose {
 fn call(thread: ThreadId, at_ms: u64) -> Call {
     Call {
         thread,
-        tool: format!("find-{at_ms}"),
-        at_ms,
-        took_ms: 5,
-        error: None,
+        did: Did {
+            tool: format!("find-{at_ms}"),
+            at_ms,
+            took_ms: 5,
+            error: None,
+        },
     }
 }
 
@@ -61,11 +63,9 @@ fn a_change_that_goes_on_in_several_requests_is_one_call() {
     let (thread, _) = with_thread(&mut store);
     let one = one_of(1);
     let put = |store: &Store, tool: &str, at_ms, error: Option<&str>| {
-        let call = Call {
-            tool: tool.to_owned(),
-            error: error.map(str::to_owned),
-            ..call(thread, TODAY_MS + at_ms)
-        };
+        let mut call = call(thread, TODAY_MS + at_ms);
+        call.did.tool = tool.to_owned();
+        call.did.error = error.map(str::to_owned);
         put_change(&store.db, one, &call).unwrap();
     };
     put(&store, "POST a", 0, None);
@@ -78,7 +78,7 @@ fn a_change_that_goes_on_in_several_requests_is_one_call() {
     let kept: Vec<_> = kept
         .iter()
         .rev()
-        .map(|it| (&*it.tool, it.took_ms, it.error.is_some()))
+        .map(|it| (&*it.did.tool, it.did.took_ms, it.did.error.is_some()))
         .collect();
     let all = [
         ("POST a", 18_005, true),
@@ -130,10 +130,8 @@ fn a_connectors_calls_take_little_room() {
     };
     let before = size(&store);
     for at_ms in 0..2 * MOST as u64 {
-        let failed = Call {
-            error: Some("x".repeat(LONGEST_ERROR)),
-            ..call(thread, TODAY_MS + at_ms)
-        };
+        let mut failed = call(thread, TODAY_MS + at_ms);
+        failed.did.error = Some("x".repeat(LONGEST_ERROR));
         store.put_call(connector, &failed).unwrap();
     }
     let took = size(&store) - before;

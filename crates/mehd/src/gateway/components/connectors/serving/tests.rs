@@ -323,7 +323,10 @@ async fn the_gateway_calls_a_service_with_its_key_and_keeps_how_it_went() {
     assert_eq!(called, [("find".to_owned(), KEY.to_owned())]);
 
     let kept = office.kept();
-    assert_eq!((&*kept[0].tool, kept[0].thread), ("find", office.thread));
+    assert_eq!(
+        (&*kept[0].did.tool, kept[0].thread),
+        ("find", office.thread)
+    );
     let told = office.told();
     assert_eq!(told.tools, ["find", "slow", "leaves"]);
     assert_eq!((told.calls_this_week, told.problem), (1, None));
@@ -442,7 +445,7 @@ async fn a_call_whose_answer_is_lost_isnt_made_again_and_may_have_happened() {
     for way in ways {
         let lost = why(office.calls(way).await);
         assert!(lost.contains("It may have happened anyway"), "{lost}");
-        assert!(office.kept()[0].error.is_some());
+        assert!(office.kept()[0].did.error.is_some());
     }
     assert_eq!(office.service.called(), ways);
 }
@@ -503,7 +506,7 @@ async fn a_call_nobody_waits_for_ends_at_the_service() {
     let (given_up, slow) = meh_testing::until(given_up, |(all, _)| !all.is_empty()).await;
     assert_eq!(given_up, slow, "it's told which one");
     let kept = office.kept();
-    let why = kept[0].error.as_deref();
+    let why = kept[0].did.error.as_deref();
     assert_eq!(why, Some("It was stopped before it answered"));
 }
 

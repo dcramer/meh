@@ -18,6 +18,7 @@ pub struct Wants {
     account: Option<Account>,
     commands: Commands,
     sends_threads: bool,
+    settings_writes: bool,
 }
 
 impl From<&Extension> for Wants {
@@ -29,6 +30,7 @@ impl From<&Extension> for Wants {
             account: it.is.account.clone(),
             commands: it.is.commands.clone(),
             sends_threads: it.is.sends_threads,
+            settings_writes: it.is.settings_writes,
         }
     }
 }
@@ -60,6 +62,7 @@ impl Wants {
             account,
             commands,
             sends_threads: offer.sends_threads,
+            settings_writes: offer.settings_writes,
         })
     }
 }
@@ -69,6 +72,7 @@ enum Permission {
     SignIn(Account),
     Command(String, Command),
     SendsThreads(String),
+    Writes(String),
     Program(String),
     ReadAll,
     ReadSome(Vec<String>),
@@ -86,6 +90,7 @@ impl Permission {
             account,
             commands,
             sends_threads,
+            settings_writes,
         } = it;
         let Scopes {
             read,
@@ -99,7 +104,10 @@ impl Permission {
             Reads::All(false) | Reads::Under(_) => None,
         };
         let mut all = Vec::new();
-        let sends_to = account.as_ref().filter(|_| *sends_threads);
+        let its_site = |is: bool| {
+            let account = account.as_ref().filter(|_| is);
+            account.map(|its| its.signs_in_at().to_owned())
+        };
         all.extend(account.clone().map(Self::SignIn));
         all.extend(
             commands
@@ -107,7 +115,8 @@ impl Permission {
                 .into_iter()
                 .map(|(name, it)| Self::Command(name, it)),
         );
-        all.extend(sends_to.map(|its| Self::SendsThreads(its.signs_in_at().to_owned())));
+        all.extend(its_site(*sends_threads).map(Self::SendsThreads));
+        all.extend(its_site(*settings_writes).map(Self::Writes));
         all.extend(runs.clone().map(Self::Program));
         all.extend(reads);
         all.extend(changes.then_some(Self::Changes));
@@ -135,6 +144,10 @@ impl From<&Permission> for Says {
             Permission::SendsThreads(host) => Self::new(
                 "send",
                 format!("Choose where at {host} your threads are sent"),
+            ),
+            Permission::Writes(host) => Self::new(
+                "pencil",
+                format!("Make changes at {host} from its settings"),
             ),
             Permission::Program(_) => Self::new("square-terminal", "Run a program on your devices"),
             Permission::ReadAll => Self::new("file-text", "Read any file in a thread's worktree"),
@@ -311,6 +324,7 @@ mod tests {
             account: Some(acme(hosts)),
             commands: Commands::new(),
             sends_threads: false,
+            settings_writes: false,
         };
         let had = wants(&["acme.dev"]);
         let is_new = |now| Permissions::since(now, had.clone()).may[0].1;
@@ -326,6 +340,7 @@ mod tests {
             account: None,
             commands: Commands::new(),
             sends_threads: false,
+            settings_writes: false,
         })
     }
 
@@ -343,10 +358,17 @@ mod tests {
             account: Some(acme(&["acme.dev"])),
             commands: Commands::new(),
             sends_threads,
+            settings_writes: false,
         };
         let row = "Choose where at acme.dev your threads are sent";
         assert_eq!(all_of(&wants(true)), ["Sign in to acme.dev", row]);
         assert_eq!(all_of(&wants(false)), ["Sign in to acme.dev"]);
+        let writes = Wants {
+            settings_writes: true,
+            ..wants(false)
+        };
+        let row = "Make changes at acme.dev from its settings";
+        assert_eq!(all_of(&writes), ["Sign in to acme.dev", row]);
         let may = Permissions::since(wants(true), wants(false)).may;
         assert_eq!(
             may.iter().map(|its| its.1).collect::<Vec<_>>(),
@@ -368,6 +390,7 @@ mod tests {
             account: Some(acme(&["acme.dev"])),
             commands,
             sends_threads: false,
+            settings_writes: false,
         };
         let row = "Give your agents the acme command: It can do anything your sign-in can";
         let had = wants(command("1.2.3"));
@@ -409,6 +432,7 @@ mod tests {
             account: Some(acme(&["mcp.acme.dev", "eu.acme.dev"])),
             commands: command("1.2.3"),
             sends_threads: true,
+            settings_writes: true,
         });
         for (it, is_new) in all.brings.iter().chain(&all.may) {
             let path = format!("icons/{}.svg", it.icon);
@@ -437,6 +461,7 @@ mod tests {
             account: None,
             commands: Commands::new(),
             sends_threads: false,
+            settings_writes: false,
         };
         let had = it(false, "node server.mjs", false);
         let new = |now: Wants| {

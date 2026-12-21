@@ -3,19 +3,20 @@ use crate::{Named, limits::capital, servers, words};
 use meh_link::{
     api::{
         Index,
-        calls::{ConnectorCalls, OnADevice},
+        calls::{ConnectorCalls, Did, OnADevice},
     },
     seen,
     shared::Whose,
 };
 use meh_proto::id::{DeviceId, ThreadId};
 use serde::Serialize;
+use std::cmp::Reverse;
 
 pub const FEW: usize = 5;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Call {
-    pub thread: ThreadId,
+    pub thread: Option<ThreadId>,
     pub at_ms: u64,
     pub tool: String,
     pub title: String,
@@ -72,21 +73,30 @@ pub fn calls(index: &Index, its: &ConnectorCalls, now: u64) -> Vec<Call> {
     let named = Named::new(index, &its.not_on_the_list);
     let shown = its.calls.iter().filter_map(|OnADevice { call, .. }| {
         let title = named.get(call.thread)?.summary.title.clone();
-        let why = call.error.as_deref().map(seen::on_one_line);
-        Some(Call {
-            thread: call.thread,
-            at_ms: call.at_ms,
-            tool: seen::on_one_line(&call.tool),
-            title,
-            took: took(call.took_ms),
-            when: words::ago(call.at_ms, now),
-            why_it_failed: why.map(|why| match why.trim() {
-                "" => "It didn't say why".to_owned(),
-                why => capital(why),
-            }),
-        })
+        Some(shown_as(Some(call.thread), title, &call.did, now))
     });
-    shown.collect()
+    let from_settings = its.from_settings.iter();
+    let from_settings =
+        from_settings.map(|did| shown_as(None, "From its settings".to_owned(), did, now));
+    let mut all: Vec<_> = shown.chain(from_settings).collect();
+    all.sort_by_key(|call| Reverse(call.at_ms));
+    all
+}
+
+fn shown_as(thread: Option<ThreadId>, title: String, did: &Did, now: u64) -> Call {
+    let why = did.error.as_deref().map(seen::on_one_line);
+    Call {
+        thread,
+        at_ms: did.at_ms,
+        tool: seen::on_one_line(&did.tool),
+        title,
+        took: took(did.took_ms),
+        when: words::ago(did.at_ms, now),
+        why_it_failed: why.map(|why| match why.trim() {
+            "" => "It didn't say why".to_owned(),
+            why => capital(why),
+        }),
+    }
 }
 
 pub fn whose_are_missing(index: &Index, its: &ConnectorCalls) -> Option<String> {

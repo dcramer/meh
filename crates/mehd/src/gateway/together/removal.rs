@@ -14,6 +14,7 @@ use meh_proto::id::{DeviceId, ProfileId};
 
 pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> Result<()> {
     let Components {
+        account: _,
         agents: _,
         connectors: _,
         exports: _,
@@ -50,6 +51,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
 
 pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<()> {
     let Components {
+        account: _,
         agents: _,
         connectors: _,
         exports: _,

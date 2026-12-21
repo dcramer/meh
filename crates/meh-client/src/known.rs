@@ -233,6 +233,10 @@ impl Known {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    pub(crate) fn connection(&self) -> u64 {
+        self.all().connection
+    }
+
     pub(crate) fn is_back(&self) {
         let mut all = self.all();
         all.connection += 1;

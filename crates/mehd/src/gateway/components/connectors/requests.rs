@@ -6,14 +6,14 @@ use super::{
     serving,
     skills::{get_connector_skill, get_connector_skill_file, is_there, turn_connector_skill},
     state::Known,
-    tools_of,
+    store, tools_of,
     trying::{again, try_connector},
     was_removed,
 };
 use crate::{
     gateway::{
         Gateway, Result, View,
-        shared::{access::Caller, api::Routes, settings::set, sign_ins},
+        shared::{access::Caller, account, api::Routes, settings::set, sign_ins},
     },
     mcp::shortened,
     now_ms,
@@ -23,9 +23,11 @@ use meh_link::{
     answer::read,
     api::{
         calls::{
-            Call, ConnectorCalls, GetConnectorCalls, LONGEST_ERROR, LONGEST_TOOL, MOST, OnADevice,
+            Call, ConnectorCalls, Did, GetConnectorCalls, LONGEST_ERROR, LONGEST_TOOL, MOST,
+            OnADevice,
         },
         connectors::{ChangeConnector, ConnectorPage, FinishSignIn, GetConnector, RemoveConnector},
+        extensions::{WriteToAccount, Written},
         order::CallsOfConnector,
         tools::{ConnectorTools, GetConnectorTools},
     },
@@ -48,6 +50,7 @@ pub fn routes() -> Routes {
         .on(get_connector_skill)
         .on(get_connector_skill_file)
         .on(turn_connector_skill)
+        .on(write_to_account)
         .on(add_connector)
         .on(get_offers)
         .on(set_connector_key)
@@ -60,6 +63,20 @@ pub fn routes() -> Routes {
         .file(get_icon)
         .on(set::<ChangeConnector>)
         .on(set::<RemoveConnector>)
+}
+
+pub(super) async fn write_to_account(
+    gateway: Gateway,
+    _: Caller,
+    asked: WriteToAccount,
+) -> Result<Written> {
+    let id = asked.extension;
+    let keeps = |did: &Did| {
+        serving::called(&gateway, id.into(), |db| {
+            store::put_from_settings(db, id, did)
+        });
+    };
+    account::write(&gateway, asked, keeps).await
 }
 
 async fn finish(gateway: Gateway, caller: Caller, asked: FinishSignIn) -> Result<()> {
@@ -106,19 +123,23 @@ fn who_called(view: &View, connector: ConnectorId) -> Result<Vec<DeviceId>> {
 }
 
 fn of_a_service(view: &View, connector: Whose, most: usize) -> Option<Result<ConnectorCalls>> {
-    serving::of(&view.index().state, connector)?;
-    let kept = view.read(|db| Ok(connector_calls::of(db, connector, most)?));
+    serving::has_calls(&view.index().state, connector).then_some(())?;
+    let kept = view.read(|db| {
+        let calls = connector_calls::of(db, connector, most)?;
+        Ok((calls, store::from_settings(db, connector, most)?))
+    });
     let now = now_ms();
     let told = |call: Call| {
         let worker = view.index().threads.get(&call.thread)?.worker;
         cleaned(view, worker, call, now)
     };
-    Some(kept.map(|calls| {
+    Some(kept.map(|(calls, from_settings)| {
         let calls: Vec<_> = calls.into_iter().filter_map(told).collect();
         ConnectorCalls {
             not_on_the_list: view.not_on_the_list(calls.iter().map(|its| its.call.thread)),
             calls,
             silent: vec![],
+            from_settings,
         }
     }))
 }
@@ -128,9 +149,12 @@ fn cleaned(view: &View, worker: DeviceId, call: Call, now: u64) -> Option<OnADev
         |text: &str, most| shortened(&seen::on_one_line(text), most * MOST_BYTES_IN_A_CHARACTER);
     let listed = view.index().threads.get(&call.thread)?;
     let call = Call {
-        tool: clean(&call.tool, LONGEST_TOOL),
-        error: call.error.map(|error| clean(&error, LONGEST_ERROR)),
-        at_ms: call.at_ms.min(now),
+        did: Did {
+            tool: clean(&call.did.tool, LONGEST_TOOL),
+            error: call.did.error.map(|error| clean(&error, LONGEST_ERROR)),
+            at_ms: call.did.at_ms.min(now),
+            ..call.did
+        },
         ..call
     };
     (listed.worker == worker).then_some(OnADevice { worker, call })
@@ -177,7 +201,7 @@ pub async fn get_connector_calls(
                 None => all.silent.push(worker),
             }
         }
-        all.calls.sort_by_key(|its| Reverse(its.call.at_ms));
+        all.calls.sort_by_key(|its| Reverse(its.call.did.at_ms));
         all.calls.truncate(most);
         all.silent.sort();
         all.not_on_the_list = view.not_on_the_list(all.calls.iter().map(|its| its.call.thread));
@@ -243,10 +267,12 @@ mod tests {
     fn call(thread: ThreadId, at_ms: u64) -> Call {
         Call {
             thread,
-            tool: "find".into(),
-            at_ms,
-            took_ms: 5,
-            error: None,
+            did: Did {
+                tool: "find".into(),
+                at_ms,
+                took_ms: 5,
+                error: None,
+            },
         }
     }
 
@@ -283,9 +309,12 @@ mod tests {
         };
         let asked = ask();
         let strange = Call {
-            tool: "a\u{200b}\nb".into(),
-            error: Some("x".repeat(LONGEST_ERROR * 9)),
-            ..call(its, u64::MAX)
+            did: Did {
+                tool: "a\u{200b}\nb".into(),
+                error: Some("x".repeat(LONGEST_ERROR * 9)),
+                ..call(its, u64::MAX).did
+            },
+            thread: its,
         };
         let order = is_asked(&mut one).await;
         one.answers(
@@ -305,9 +334,9 @@ mod tests {
             .map(|its| (its.worker, its.call.thread))
             .collect();
         assert_eq!(from, [(one.id, its), (other.id, others), (one.id, its)]);
-        assert!(calls[0].call.at_ms <= now_ms());
-        assert_eq!(calls[0].call.tool, "a b");
-        assert!(calls[0].call.error.as_ref().unwrap().len() < LONGEST_ERROR * 5);
+        assert!(calls[0].call.did.at_ms <= now_ms());
+        assert_eq!(calls[0].call.did.tool, "a b");
+        assert!(calls[0].call.did.error.as_ref().unwrap().len() < LONGEST_ERROR * 5);
         assert_eq!(silent, []);
         assert!(never.wasnt_asked(|what| matches!(what, What::CallsOfConnector(_))));
 

@@ -321,7 +321,9 @@ async fn what_a_command_changed_is_in_the_list_of_calls() {
     let gone = "https://acme.dev/gone?secret=1";
     assert_eq!(runs.sends(Method::DELETE, gone, &[]).await.0, 404);
     let kept = runs.kept();
-    let told = kept.iter().map(|it| (&*it.tool, it.error.as_deref()));
+    let told = kept
+        .iter()
+        .map(|it| (&*it.did.tool, it.did.error.as_deref()));
     let told: Vec<_> = told.collect();
     let deleted = ("DELETE acme.dev/gone", Some("It answered 404"));
     assert_eq!(told, [deleted, ("PUT acme.dev/things", None)]);

@@ -403,7 +403,7 @@ async fn a_test_goes_the_same_way_and_says_what_went_wrong() {
         tries().await.unwrap_err(),
         "127.0.0.1 didn't accept the key"
     );
-    let removes = super::requests::remove_export(gateway.clone(), you(), RemoveExport {});
+    let removes = super::requests::remove_export(gateway.clone(), you(), RemoveExport::default());
     at_once(removes).unwrap();
     assert_eq!(gateway.index().state.export, None);
 }

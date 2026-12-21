@@ -129,7 +129,9 @@ impl Runs {
             most: 20,
         };
         let calls = self.remote.app.ask(asked).await.unwrap().calls.into_iter();
-        calls.map(|it| (it.call.tool, it.call.error)).collect()
+        calls
+            .map(|it| (it.call.did.tool, it.call.did.error))
+            .collect()
     }
 }
 

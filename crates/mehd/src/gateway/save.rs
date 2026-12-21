@@ -14,6 +14,7 @@ use super::{
     links::Links,
     shared::{
         access::{Access, Caller, Moving, is_in, not_suspended},
+        account,
         devices::Devices,
         github::GitHub,
         settings::{self, Id, StagedSettings},
@@ -39,6 +40,7 @@ use std::{collections::BTreeSet, time::Duration};
 use tokio::sync::{broadcast::Receiver, watch};
 
 pub struct Components {
+    pub(super) account: account::State,
     pub(super) agents: agents::State,
     pub(super) connectors: connectors::State,
     pub(super) exports: exports::State,
@@ -58,6 +60,16 @@ pub struct Components {
 pub trait Part: Sized + 'static {
     fn of(all: &Components) -> &Self;
     fn of_mut(all: &mut Components) -> &mut Self;
+}
+
+impl Part for account::State {
+    fn of(all: &Components) -> &Self {
+        &all.account
+    }
+
+    fn of_mut(all: &mut Components) -> &mut Self {
+        &mut all.account
+    }
 }
 
 impl Part for agents::State {

@@ -269,7 +269,7 @@ async fn every_project_has_it_and_its_server_gets_the_accounts_token_with_its_ow
     let most = 5;
     let calls = GetConnectorCalls { connector, most };
     let calls = get_connector_calls(shop.gateway(), shop.caller(), calls).await;
-    assert_eq!(calls.unwrap().calls[0].call.tool, "find");
+    assert_eq!(calls.unwrap().calls[0].call.did.tool, "find");
 }
 
 #[tokio::test]

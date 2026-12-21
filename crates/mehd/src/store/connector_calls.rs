@@ -1,6 +1,6 @@
 use super::{Result, Store};
 use meh_link::{
-    api::calls::{Call, MOST},
+    api::calls::{Call, Did, MOST},
     shared::Whose,
 };
 use meh_proto::id::ThreadId;
@@ -20,7 +20,7 @@ pub struct Called {
 
 pub fn put(db: &Connection, whose: Whose, call: &Call) -> rusqlite::Result<()> {
     let connector = whose.to_string();
-    let (at_ms, took_ms) = (call.at_ms.cast_signed(), call.took_ms.cast_signed());
+    let (at_ms, took_ms) = (call.did.at_ms.cast_signed(), call.did.took_ms.cast_signed());
     let ended_ms = at_ms.saturating_add(took_ms);
     let today = ended_ms / DAY_MS;
     db.execute(
@@ -38,10 +38,10 @@ pub fn put(db: &Connection, whose: Whose, call: &Call) -> rusqlite::Result<()> {
         params![
             connector,
             call.thread.to_string(),
-            call.tool,
+            call.did.tool,
             at_ms,
             took_ms,
-            call.error
+            call.did.error
         ],
     )?;
     db.execute(
@@ -55,7 +55,7 @@ pub fn put(db: &Connection, whose: Whose, call: &Call) -> rusqlite::Result<()> {
 }
 
 pub fn put_change(db: &Connection, whose: Whose, call: &Call) -> rusqlite::Result<()> {
-    let (at_ms, took_ms) = (call.at_ms.cast_signed(), call.took_ms.cast_signed());
+    let (at_ms, took_ms) = (call.did.at_ms.cast_signed(), call.did.took_ms.cast_signed());
     let goes_on = db.execute(
         "UPDATE connector_calls SET took_ms = max(took_ms, ?4 + ?5 - at_ms), error = ?6
          WHERE id = (
@@ -65,10 +65,10 @@ pub fn put_change(db: &Connection, whose: Whose, call: &Call) -> rusqlite::Resul
         params![
             whose.to_string(),
             call.thread.to_string(),
-            call.tool,
+            call.did.tool,
             at_ms,
             took_ms,
-            call.error,
+            call.did.error,
             GOES_ON_WITHIN_MS
         ],
     )?;
@@ -90,14 +90,24 @@ pub fn of(db: &Connection, whose: Whose, most: usize) -> rusqlite::Result<Vec<Ca
         let (at_ms, took_ms) = (ms(2)?, ms(3)?);
         Ok(thread.parse::<ThreadId>().ok().map(|thread| Call {
             thread,
-            tool,
-            at_ms,
-            took_ms,
-            error,
+            did: Did {
+                tool,
+                at_ms,
+                took_ms,
+                error,
+            },
         }))
     };
     let rows = query.query_map(params![whose.to_string(), most.min(MOST) as i64], one)?;
     rows.filter_map(rusqlite::Result::transpose).collect()
+}
+
+fn day_before_the_week(now_ms: u64) -> i64 {
+    now_ms.cast_signed() / DAY_MS - DAYS_COUNTED
+}
+
+pub fn week_starts_ms(now_ms: u64) -> i64 {
+    (day_before_the_week(now_ms) + 1) * DAY_MS
 }
 
 pub fn counted(db: &Connection, now_ms: u64) -> rusqlite::Result<BTreeMap<Whose, Called>> {
@@ -111,8 +121,7 @@ pub fn counted(db: &Connection, now_ms: u64) -> rusqlite::Result<BTreeMap<Whose,
     let mut days = db.prepare_cached(
         "SELECT connector, sum(calls) FROM connector_days WHERE day > ?1 GROUP BY connector",
     )?;
-    let since = now_ms.cast_signed() / DAY_MS - DAYS_COUNTED;
-    for row in days.query_map([since], pair)? {
+    for row in days.query_map([day_before_the_week(now_ms)], pair)? {
         let (connector, calls) = row?;
         if let Ok(whose) = connector.parse() {
             all.entry(whose).or_default().this_week = calls;

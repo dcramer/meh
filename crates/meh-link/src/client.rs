@@ -128,6 +128,10 @@ pub enum ClientError {
 type Result<T> = std::result::Result<T, ClientError>;
 
 impl ClientError {
+    pub fn may_have_arrived(&self) -> bool {
+        matches!(self, Self::Lost | Self::Unreadable(_))
+    }
+
     pub fn is_no_answer(&self) -> bool {
         match self {
             Self::Unreachable { .. } | Self::Lost => true,

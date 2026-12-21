@@ -7,7 +7,7 @@ use axum::{
     Json,
     body::to_bytes,
     extract::Request,
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
 };
 use meh_link::{
@@ -47,6 +47,7 @@ pub struct Asked {
 struct Known {
     says: BTreeMap<String, Says>,
     asked: Vec<Asked>,
+    wrote: Vec<(String, Value)>,
     granted: usize,
     who: Option<&'static str>,
     user_id: Option<&'static str>,
@@ -84,7 +85,12 @@ impl Service {
             sentry: sent(request.headers(), "x-sentry-auth"),
         };
         self.known.lock().unwrap().asked.push(asked);
-        let _ = to_bytes(request.into_body(), usize::MAX).await;
+        let is_a_post = request.method() == Method::POST;
+        let body = to_bytes(request.into_body(), usize::MAX).await;
+        let body = body.ok().filter(|_| is_a_post);
+        if let Some(body) = body.and_then(|body| serde_json::from_slice(&body).ok()) {
+            self.known.lock().unwrap().wrote.push((url.clone(), body));
+        }
         drop(self.lets.acquire().await.unwrap());
         let says = self.known.lock().unwrap().says.get(&url).cloned();
         let Some(Says {
@@ -130,6 +136,7 @@ impl Acme {
         let known = Known {
             says: BTreeMap::new(),
             asked: vec![],
+            wrote: vec![],
             granted: 0,
             who: None,
             user_id: None,
@@ -261,6 +268,10 @@ impl Acme {
 
     pub fn asked(&self) -> Vec<Asked> {
         std::mem::take(&mut self.service.known.lock().unwrap().asked)
+    }
+
+    pub fn wrote(&self) -> Vec<(String, Value)> {
+        std::mem::take(&mut self.service.known.lock().unwrap().wrote)
     }
 
     pub fn holds_its_answers(&self) {

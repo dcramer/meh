@@ -196,15 +196,19 @@ A bar, from 0 to 100.
 </Part>
 
 <Part is="pick">
-`ui.pick(label, choices, { chosen, does, none })`
+`ui.pick(label, choices, { chosen, does, none, create, detail })`
 
 A menu with a search. Each choice has a `label` and a `value`. `does` is the action that gets the choice. Without it, the view is drawn again with the `value` as `at`. `none` is the first choice, for nothing.
+
+`create` is a choice with a plus, above all others. It only draws the view again with its `value` as `at`: ask there for what a new one needs. `detail` is a quiet line below the label.
 </Part>
 
 <Part is="buttons">
 `ui.buttons(…)`
 
-Holds `ui.button(label, action, { about, primary, confirm })` and `ui.link(label, url)`. `confirm` is a question to ask first.
+Holds `ui.button(label, action, { about, primary, confirm, ask })` and `ui.link(label, url)`. `confirm` is a question to ask first.
+
+`ask: { label, initial }` puts a field beside the button, for one line of up to 80 characters, such as a name. The action then gets `{ text, about }`, and `text` is never empty. Never ask for a key: that's what the [account](#account) is for.
 </Part>
 
 <Part is="code">
@@ -544,7 +548,7 @@ You see where you sign in and which other hosts get it before you add the extens
 
 ## Settings<a id="its-settings" />
 
-A view on the extension's page in **Settings > Extensions**, for what somebody chooses once. It's the only view that can read from a service.
+A view on the extension's page in **Settings > Extensions**, for what somebody chooses once. It's the only view that can reach a service.
 It needs an [account](#account), and `"settings": true`.
 
 ```ts
@@ -581,9 +585,27 @@ export default extension({
 | `at` | What was picked in a `ui.pick` without `does`, and `undefined` at first. Its type is the second of `extension<At, SettingsAt>` |
 
 An action in `settings_actions` gets `its.account` and `its.sends_to` too, but can't `get`. From a `ui.pick`, it also gets the `Choice` with
-its `label` and `value`, or `undefined` for `none`.
+its `label` and `value`, or `undefined` for `none`. An `Error` that it throws is shown as you wrote it.
+
+With `"settings_writes": true`, it can also change something at the service:
+
+```ts
+async create(its, { text, about }: Typed<string>) {
+  const url = `https://acme.dev/api/teams/${encodeURIComponent(about!)}/projects`;
+  const { id } = await its.post<Project>(url, { name: text });
+}
+```
+
+- **`its.post(url, body)` works once for each click,** on one of the account's `hosts`. It sends JSON, and returns what comes back. The action can call
+  `its.send_threads_to` after it.
+- **Read what it needs while you draw,** and pass it on in `about`. If the sign-in or the extension changed since, nothing is sent.
+- **Anything but a 2xx throws,** with its `status` and `json`.
+- **If the answer is lost, it may have worked.** meh says so, never sends it again by itself, and draws the view again. So send what makes a
+  second one fail, such as a name that's taken by then.
+- **People see that it was sent,** with its host and path, in the extension's list of calls.
 
 - **It runs apart from the panel and the page,** and knows no thread, project or note. Nothing it reads reaches them.
+- **`get` and `post` never reach the host of its own server.** Only agents call its tools.
 - **`get` only reads.** If the answer is a list with a `Link` to its next page, on any of the account's `hosts`, the gateway adds that page.
 - **Anything but a 2xx fails,** with its `status`. If you don't catch it, the page keeps what it showed before, and says so with **Try again**.
 - **It's drawn when its page opens,** after a click, and when the sign-in or `sends_to` changes.
@@ -705,6 +727,7 @@ A field that isn't here is refused.
 | `checks` | `true`, if [a device can lack](#checking-a-device) what its program depends on | A program |
 | `account` | A service that you [sign in to](#account) | `"api": 2`, or `3` with its `who` or `Basic` |
 | `settings` | `true`, for [a view in Settings](#settings) | `"api": 2`, `account` |
+| `settings_writes` | `true`, if a click in that view [changes something](#settings) at the service | `"api": 3`, `settings` |
 | `sends_threads` | `true`, if that view chooses [where your threads are sent](#sending-threads) | `"api": 2`, `settings` |
 | `commands` | [Commands](#commands) that agents can run | `"api": 3`, `account` |
 
@@ -737,6 +760,7 @@ Some parts get a row by themselves:
 | [An account](#account) | Sign in to acme.dev |
 | [A command](#commands) | Give your agents the acme command |
 | `sends_threads` | Choose where at acme.dev your threads are sent |
+| `settings_writes` | Make changes at acme.dev from its settings |
 
 There's no scope for sending without a click, using the network, reading a conversation, starting a program or seeing a sign-in. A meh that
 doesn't know a scope doesn't load the extension, and says which one it is.
@@ -753,6 +777,7 @@ doesn't know a scope doesn't load the extension, and says which one it is.
 | **What it returns or asks at once** | 4 MB, and 256 questions. 1,024 questions for each call |
 | **A click** | One message, or one new thread |
 | **What its settings read** | 2 MB for each `get`, with all its pages. 20 requests and 30 seconds for each drawing. Each page is a request, and one that fails is too |
+| **What its settings send** | One `post` for each click: 64 KB, 2 MB back, 30 seconds |
 | **Notes** | 1 KB for each extension on a thread, and 16 extensions |
 
 ## Errors<a id="when-somethings-wrong" />
@@ -765,6 +790,7 @@ doesn't know a scope doesn't load the extension, and says which one it is.
 | `<name> didn't say in plugin.json that it does that` | Add the [scope](#scopes) that the call needs |
 | `only a click can do that` | Move the call to `actions`, and draw a button for it |
 | `a click can send one message, or start one thread` | Put it all in one message, or ask for a second click |
+| `a click can post once` | Send it all in one `post`, or ask for a second click |
 | `it can't ask for that here` | That call is for another view. `its.get` is only for `settings`, and `project.threads` only for `page` |
 | `a page can't have buttons with an action, only a panel can` | Use `ui.link`, or a panel |
 | `It never finished.` | It waits for a promise that nothing answers |

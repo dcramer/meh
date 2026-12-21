@@ -391,6 +391,7 @@ async fn a_finished_turn_goes_to_the_project_you_picked_in_sentry() {
         pointer: "/0/dsn/public".to_owned(),
         label: "shop-42".to_owned(),
         value: json!({"project": "42"}),
+        click: None,
     };
     remote.app.ask(asked).await.unwrap();
     let goes_to = remote.net.gateway.index().state.threads_go_to();

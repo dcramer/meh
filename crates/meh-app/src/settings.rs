@@ -18,6 +18,8 @@ pub mod themes;
 mod trail;
 mod usage;
 
+pub use extensions::DrawnBy;
+
 use crate::{
     hub::Hub,
     notifications::AllNotifications,

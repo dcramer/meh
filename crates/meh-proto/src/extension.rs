@@ -25,6 +25,7 @@ pub const API: u32 = 3;
 const SINCE_ACCOUNTS: u32 = 2;
 const SINCE_WHO: u32 = 3;
 const SINCE_COMMANDS: u32 = 3;
+const SINCE_WRITES: u32 = 3;
 const OWN: &str = "own:";
 const LONGEST_NAME: usize = 40;
 const LARGEST_NOTE: usize = 1024;
@@ -179,6 +180,7 @@ pub struct Ours {
     pub checks: bool,
     pub account: Option<Account>,
     pub settings: bool,
+    pub settings_writes: bool,
     pub sends_threads: bool,
     pub commands: Commands,
     is_named: bool,
@@ -212,6 +214,8 @@ struct Said {
     #[serde(default)]
     settings: bool,
     #[serde(default)]
+    settings_writes: bool,
+    #[serde(default)]
     sends_threads: bool,
     #[serde(default)]
     commands: Commands,
@@ -234,6 +238,7 @@ impl From<Said> for Ours {
             checks,
             account,
             settings,
+            settings_writes,
             sends_threads,
             commands,
             others,
@@ -273,6 +278,7 @@ impl From<Said> for Ours {
             checks,
             account,
             settings,
+            settings_writes,
             sends_threads,
             commands,
             is_named,
@@ -311,12 +317,18 @@ impl Ours {
         if self.api < SINCE_COMMANDS && !self.commands.is_empty() {
             return Err(needs_api("commands", SINCE_COMMANDS));
         }
+        if self.api < SINCE_WRITES && self.settings_writes {
+            return Err(needs_api("settings_writes", SINCE_WRITES));
+        }
         command::are_named(&self.commands).map_err(|why| format!("{MANIFEST}: {why}"))?;
         if !self.commands.is_empty() && self.account.is_none() {
             return Err(format!("{MANIFEST}: commands need an account"));
         }
         if self.settings && self.account.is_none() {
             return Err(format!("{MANIFEST}: settings needs an account"));
+        }
+        if self.settings_writes && !self.settings {
+            return Err(format!("{MANIFEST}: settings_writes needs settings"));
         }
         if self.sends_threads && !self.settings {
             return Err(format!("{MANIFEST}: sends_threads needs settings"));
@@ -610,7 +622,9 @@ impl Kept {
     pub fn as_known_to(&self, api: u32) -> Option<Self> {
         let mut manifest: Value = serde_json::from_str(&self.manifest).ok()?;
         let ours = manifest["extensions"]["tools.meh"].as_object_mut()?;
-        ours.remove("commands");
+        for newer in ["commands", "settings_writes"] {
+            ours.remove(newer);
+        }
         ours.insert("api".to_owned(), api.into());
         let mut kept = Self {
             manifest: manifest.to_string().into(),
@@ -946,6 +960,32 @@ mod tests {
         }
         let odd = known(&with_a_command("a/b")).unwrap_err();
         assert!(odd.contains("lowercase"), "{odd}");
+    }
+
+    #[test]
+    fn settings_that_write_need_settings_and_an_older_meh_gets_them_without() {
+        let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
+            "client": "1", "hosts": {"acme.dev": "Bearer"}});
+        let its = |api: u32, settings: bool| {
+            let its = json!({"api": api, "account": account, "settings": settings,
+                "settings_writes": true});
+            let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
+            Package::new(manifest, "")
+        };
+        assert_eq!(its(3, true).can_be_yours(), Ok(()));
+        for (it, why) in [
+            (its(2, true), r#""api": 3"#),
+            (its(3, false), "needs settings"),
+        ] {
+            let said = it.is_all_known().unwrap_err();
+            assert!(
+                said.contains("settings_writes") && said.contains(why),
+                "{said}"
+            );
+        }
+        let kept = Kept::without_files(&its(3, true)).with_files_of(&its(3, true));
+        let older = kept.as_known_to(2).unwrap();
+        assert!(older.has_settings() && !ours_in(&older.manifest).unwrap().settings_writes);
     }
 
     #[test]

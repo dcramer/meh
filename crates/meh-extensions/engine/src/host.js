@@ -43,17 +43,19 @@
 
   const knownTo = ({ account, sends_to }) => ({ account, sends_to: sends_to ?? undefined });
 
+  const answered = (url, { status, json }) => {
+    if (status >= 200 && status < 300) return json;
+    throw Object.assign(new Error(`${hostOf(url)} answered ${status}`), { status, json: json ?? undefined });
+  };
+
   const settingsOf = (known) => ({
     ...knownTo(known),
-    async get(url) {
-      const { status, json } = await wants("get", { url: String(url) });
-      if (status >= 200 && status < 300) return json;
-      throw Object.assign(new Error(`${hostOf(String(url))} answered ${status}`), { status });
-    },
+    get: async (url) => answered(String(url), await wants("get", { url: String(url) })),
   });
 
   const clickedOf = (known) => ({
     ...knownTo(known),
+    post: async (url, body) => answered(String(url), await wants("post", { url: String(url), body: body ?? null })),
     send_threads_to: (to) => wants("send_threads_to", { to: to ?? null }),
   });
 
@@ -84,7 +86,11 @@
     if (call === "page") return draws("page")(projectOf(project), at ?? undefined);
     if (call === "settings") return isInSettings(await draws("settings")(settingsOf(settings), at));
     if (call === "click_in_settings") {
-      await actionOf(it.settings_actions, does)(clickedOf(settings), about);
+      try {
+        await actionOf(it.settings_actions, does)(clickedOf(settings), about);
+      } catch (error) {
+        throw error?.constructor === Error ? error.message : error;
+      }
       return null;
     }
     const thread = threadOf(known);

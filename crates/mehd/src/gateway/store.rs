@@ -39,7 +39,7 @@ use std::{cell::Cell, collections::BTreeMap, fs, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 36] = [
+const STEPS: [Step; 37] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -136,6 +136,7 @@ const STEPS: [Step; 36] = [
     Step::Sql(threads::HELD_MESSAGES),
     Step::Sql(skills::NOTHING_PERSONAL),
     Step::Sql(skills::NOTHING_FROM_CONNECTORS),
+    Step::Sql(connectors::FROM_SETTINGS),
 ];
 const SECRETS: [(&str, &str); 2] = [("secrets", "true"), ("ending", "true")];
 const KEYS: [(&str, &str); 3] = [SECRETS[0], SECRETS[1], members::RECEIPT_KEYS];
@@ -349,7 +350,10 @@ mod tests {
         store::connector_calls,
     };
     use meh_link::{
-        api::{WorkerInfo, calls::Call},
+        api::{
+            WorkerInfo,
+            calls::{Call, Did},
+        },
         release::Version,
     };
     use meh_proto::{extension::Package, id::ConnectorId};
@@ -372,7 +376,7 @@ mod tests {
                 "981e08df", "36ae1914", "e94281ae", "bcfebf7e", "bcfebf7e", "bcfebf7e", "2be21c49",
                 "2be21c49", "2be21c49", "b6a7d7d5", "4be12ec0", "d910017c", "ff3d9c40", "ff3d9c40",
                 "0b649f18", "a12db7f8", "5e2c5fdf", "7c60f701", "7c60f701", "14cfdf0b", "14cfdf0b",
-                "14cfdf0b",
+                "14cfdf0b", "05d7c02e",
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -571,10 +575,12 @@ mod tests {
         let db = &store.durable.0;
         let call = Call {
             thread,
-            tool: "find".into(),
-            at_ms: 5,
-            took_ms: 1,
-            error: None,
+            did: Did {
+                tool: "find".into(),
+                at_ms: 5,
+                took_ms: 1,
+                error: None,
+            },
         };
         connector_calls::put(db, connector.into(), &call).unwrap();
         let kept = || connector_calls::of(db, connector.into(), 9).unwrap();
