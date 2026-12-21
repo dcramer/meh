@@ -8,7 +8,7 @@ use crate::shared::{
     setting::{CantSet, Setting, has_room},
 };
 use meh_proto::{
-    extension::{self, Brings, ExtensionId, Kept, Package, Works},
+    extension::{self, Brings, ExtensionId, Kept, Package, Works, is_own},
     id::DeviceId,
 };
 use serde::{Deserialize, Serialize};
@@ -166,8 +166,9 @@ impl Setting for KeepExtension {
             let why = format!("An extension can have {most} KB at most.");
             return Err(CantSet::because(why));
         }
-        if !state.extensions.contains_key(&self.extension) {
-            has_room(state.extensions.len(), "extensions")?;
+        if is_own(&self.extension) && !state.extensions.contains_key(&self.extension) {
+            let own = state.extensions.keys().filter(|id| is_own(id));
+            has_room(own.count(), "extensions of your own")?;
         }
         let installation = state.installation(&self.extension);
         let had = state.extensions.get(&self.extension);

@@ -21,7 +21,10 @@ use meh_proto::{
 use meh_telemetry::Uuid;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Not,
+};
 use url::{Host, Url};
 pub use used_by::For;
 pub(crate) use used_by::as_older_ones_read_it;
@@ -410,6 +413,8 @@ pub struct SignedIn {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub installation: Option<String>,
     pub since_ms: u64,
+    #[serde(skip_serializing_if = "Not::not")]
+    pub is_over: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

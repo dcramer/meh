@@ -1,5 +1,6 @@
 use super::*;
 use crate::gateway::{
+    Keep, While,
     base::secrets::SecretId,
     bench::{Bench, allow, project},
     components::github::{
@@ -264,19 +265,171 @@ async fn a_token_github_refuses_is_renewed_and_not_used_again() {
 }
 
 #[tokio::test]
-async fn signing_out_during_a_renewal_ends_what_it_brings_too() {
+async fn signing_out_during_a_renewal_waits_for_it_and_ends_what_it_brings() {
+    for ends_ms in [now_ms() + HOUR / 4, now_ms() - HOUR] {
+        let github = Pretend::starts().await;
+        let bench = github.bench();
+        github.answers_nothing_yet();
+        is_signed_in(&bench, ends_ms);
+        has_asked(&github, 1).await;
+        let answers = async {
+            let is_out = async || bench.holds(&its()).is_none();
+            meh_testing::until(is_out, |is_out| *is_out).await;
+            github.may_answer.add_permits(1);
+        };
+        let (left, ()) = tokio::join!(leaves(&bench), answers);
+        assert!(!left.may_still_be_live);
+        let seen = github.seen.lock().unwrap();
+        assert_eq!(seen.revoked, ["grant gho-2"]);
+        assert_eq!(seen.renewals, ["ghr-1"]);
+        assert_eq!((bench.holds(&its()), to_end(&bench)), (None, None));
+    }
+}
+
+fn to_end(bench: &Bench) -> Option<(u64, String)> {
+    let all = bench.gateway.with(|core| {
+        let all = core.view().secrets().to_end().clone();
+        all.into_iter()
+            .map(|(id, its)| (id, its.value.reveal().to_owned()))
+            .collect::<Vec<_>>()
+    });
+    assert!(all.len() < 2, "one session ends once");
+    all.into_iter().next()
+}
+
+fn ends_it_now(bench: &Bench) {
+    let (id, _) = to_end(bench).expect("there's one to end");
+    let key = Key::new(Kind::EndingSignIns, id.to_string());
+    bench.gateway.with(|core| {
+        core.view().work(|work| drop(work.now(&key, now_ms())));
+    });
+}
+
+async fn runs_out_while_github_is_down(github: &Pretend, bench: &Bench) {
+    github.set(|seen| seen.is_down = true);
+    is_signed_in(bench, now_ms() - HOUR);
+    has_asked(github, 1).await;
+    it_ends(bench).await;
+    github.set(|seen| seen.is_down = false);
+}
+
+#[tokio::test]
+async fn one_renewed_to_end_it_is_kept_until_it_is_ended() {
     let github = Pretend::starts().await;
     let bench = github.bench();
+    runs_out_while_github_is_down(&github, &bench).await;
+    github.set(|seen| seen.cant_end = true);
+    assert!(leaves(&bench).await.may_still_be_live);
+    let (_, kept) = to_end(&bench).unwrap();
+    assert!(kept.contains("gho-3"), "it can be renewed only once");
+
+    github.set(|seen| seen.cant_end = false);
+    ends_it_now(&bench);
+    has_revoked(&github, &["grant gho-3"]).await;
+    assert_eq!(github.seen.lock().unwrap().renewals, ["ghr-1", "ghr-1"]);
+    assert!(!leaves(&bench).await.may_still_be_live);
+}
+
+#[tokio::test]
+async fn the_gateway_waits_for_one_that_is_renewed_to_end_it() {
+    let github = Pretend::starts().await;
+    let bench = github.bench();
+    runs_out_while_github_is_down(&github, &bench).await;
+    github.set(|seen| seen.cant_end = true);
     github.answers_nothing_yet();
-    is_signed_in(&bench, now_ms() + HOUR / 4);
+    let goes = async {
+        has_asked(&github, 2).await;
+        let goes = async { drop(bench.gateway.stands_still().await.unwrap()) };
+        let answers = async { github.may_answer.add_permits(1) };
+        tokio::join!(goes, answers);
+    };
+    tokio::join!(leaves(&bench), goes);
+    assert!(to_end(&bench).unwrap().1.contains("gho-3"));
+}
+
+#[tokio::test]
+async fn an_old_one_ends_everything_unless_somebody_signed_in_since() {
+    let github = Pretend::starts().await;
+    let bench = github.bench();
+    let leaves_one = async |number| {
+        github.set(|seen| seen.cant_end = true);
+        bench.is_in_github("dana", number, now_ms() + 8 * HOUR);
+        assert!(leaves(&bench).await.may_still_be_live);
+    };
+    leaves_one(7).await;
+    let given_up = begins(&bench).await;
+    github.set(|seen| seen.cant_end = false);
+    ends_it_now(&bench);
+    has_revoked(&github, &["grant gho-7"]).await;
+    drop(given_up);
+
+    leaves_one(8).await;
+    let back = begins(&bench).await;
+    finishes_with(&bench, &back).await.unwrap();
+    github.set(|seen| seen.cant_end = false);
+    ends_it_now(&bench);
+    has_revoked(&github, &["grant gho-7", "token gho-8"]).await;
+    assert_eq!(token(&bench), has("gho-1"));
+}
+
+#[tokio::test]
+async fn a_wrong_app_ends_nothing_and_says_so() {
+    let github = Pretend::starts().await;
+    let bench = github.bench();
+    github.set(|seen| seen.refuses = Some("incorrect_client_credentials"));
+    is_signed_in(&bench, now_ms() - HOUR);
     has_asked(&github, 1).await;
-    let answers = async { github.may_answer.add_permits(1) };
-    let (left, ()) = tokio::join!(leaves(&bench), answers);
-    assert!(left.may_still_be_live, "a newer one is on its way");
-    assert_eq!(bench.holds(&its()), None);
+    it_ends(&bench).await;
+    assert_eq!(kept_token(&bench), has("gho-1"));
+    assert!(!bench.gateway.index().github.is_over);
+    assert!(leaves(&bench).await.may_still_be_live);
+    assert!(to_end(&bench).unwrap().1.contains("ghr-1"));
+
+    github.set(|seen| seen.refuses = None);
+    ends_it_now(&bench);
+    has_revoked(&github, &["grant gho-4"]).await;
+}
+
+#[tokio::test]
+async fn a_sign_in_waits_for_what_ships_with_meh() {
+    let github = Pretend::starts().await;
+    let bench = github.bench();
+    is_signed_in(&bench, now_ms() + 8 * HOUR);
+    let edits = |change: &dyn Fn(&mut State)| {
+        let saved = bench.gateway.with(|core| {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                step.edit(|state| {
+                    change(state);
+                    Ok(())
+                })
+            })
+        });
+        saved.unwrap();
+    };
+    let kept = bench.gateway.index().state.extensions[GITHUB].clone();
+    edits(&|state| drop(state.extensions.remove(GITHUB)));
     assert_eq!(token(&bench), None);
-    has_revoked(&github, &["token gho-1", "grant gho-2"]).await;
-    assert!(!bench.gateway.index().github.is_signed_in());
+    assert_eq!(kept_token(&bench), has("gho-1"));
+    edits(&|state| drop(state.extensions.insert(GITHUB.to_owned(), kept.clone())));
+    assert_eq!(token(&bench), has("gho-1"));
+    assert_eq!(to_end(&bench), None);
+}
+
+#[tokio::test]
+async fn a_build_without_an_app_keeps_the_sign_in() {
+    let github = Pretend::starts().await;
+    let bench = github.bench_with(None);
+    is_signed_in(&bench, now_ms() - HOUR);
+    renew_now(&bench.gateway).await;
+    assert_eq!(kept_token(&bench), has("gho-1"));
+    let account = bench.gateway.index().github.clone();
+    assert!(account.cannot_sign_in && !account.is_over);
+    let why = "This build of meh can't sign in to GitHub";
+    assert_eq!(asks(&bench).await, why);
+    assert!(leaves(&bench).await.may_still_be_live);
+    assert!(to_end(&bench).unwrap().1.contains("ghr-1"));
+    let seen = github.seen.lock().unwrap();
+    assert!(seen.renewals.is_empty() && seen.revoked.is_empty());
 }
 
 #[tokio::test]

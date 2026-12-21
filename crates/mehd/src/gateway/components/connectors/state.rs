@@ -31,6 +31,7 @@ const LONGEST_PROBLEM: usize = 2000;
 const LONGEST_PRINTED: usize = 8 * 1024;
 const LONGEST_SUM: usize = 200;
 const MOST_SCOPES: usize = 200;
+const LONGEST_WHO: usize = 100;
 const LONGEST_MAILBOX: usize = 64;
 const LONGEST_DOMAIN: usize = 100;
 
@@ -316,11 +317,10 @@ fn how(its: &ConnectorUse) -> How {
 }
 
 fn signed_in(whose: Whose, its: &ConnectorSignIn) -> WayIn {
-    let fits = |who: &String| match whose {
+    let who = its.who.clone().filter(|who| match whose {
         Whose::Connector(_) => is_an_address(who),
-        Whose::Extension(_) => is_an_address(who) || is_a_login(who),
-    };
-    let who = its.who.clone().filter(fits);
+        Whose::Extension(_) => is_a_name(who),
+    });
     match its.is_over {
         true => WayIn::Expired { who },
         false => WayIn::SignedIn {
@@ -361,9 +361,9 @@ fn shown_as(server: &McpServer, secret: &str) -> String {
     header.map_or(secret, |(header, _)| header).to_owned()
 }
 
-fn is_a_login(who: &str) -> bool {
-    let is_in_a_login = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
-    (1..=LONGEST_MAILBOX).contains(&who.len()) && who.chars().all(is_in_a_login)
+fn is_a_name(who: &str) -> bool {
+    let length = who.chars().count();
+    (1..=LONGEST_WHO).contains(&length) && seen::on_one_line(who) == who
 }
 
 fn is_an_address(who: &str) -> bool {

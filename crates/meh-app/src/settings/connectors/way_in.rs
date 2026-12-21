@@ -36,6 +36,12 @@ impl Shell {
             true => row.lead(needs_you(cx)),
             false => row,
         };
+        let says_so_elsewhere = settings.extensions.get(&id.to_string());
+        let says_so_elsewhere = says_so_elsewhere.is_none_or(|kept| kept.service.is_some());
+        let row = match is_on || says_so_elsewhere {
+            true => row,
+            false => row.state("Off", cx),
+        };
         let row = if is_leaving {
             row.show(ui::busy("Signing out", cx))
         } else if way.acts.is_empty() {

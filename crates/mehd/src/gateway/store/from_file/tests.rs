@@ -190,6 +190,7 @@ fn before() -> State {
     let signed_in = SignedIn {
         installation: None,
         since_ms: 0,
+        is_over: false,
     };
     state.accounts.insert(GITHUB.parse().unwrap(), signed_in);
     state

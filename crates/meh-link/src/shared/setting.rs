@@ -185,9 +185,9 @@ impl State {
         first?.0.parse().ok()
     }
 
-    pub fn github_is_signed_out(&self) -> bool {
-        let is_in = GITHUB.parse().is_ok_and(|id| self.is_signed_in(id));
-        self.extensions.contains_key(GITHUB) && !is_in
+    pub fn has_expired(&self, id: ExtensionId) -> bool {
+        let its = self.accounts.get(&id);
+        self.is_signed_in(id) && its.is_some_and(|its| its.is_over)
     }
 
     pub fn github_is_off(&self) -> bool {

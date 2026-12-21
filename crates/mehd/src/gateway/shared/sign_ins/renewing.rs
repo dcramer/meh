@@ -1,11 +1,11 @@
 use super::{
-    EVERY, Error, State, are_shown, everyone, got_nothing, held, is_its,
+    AT_MOST, EVERY, Error, State, are_shown, everyone, got_nothing, held, is_its,
     service::{Services, Session},
     unsaved::{Unsaved, save},
 };
 use crate::{
     gateway::{
-        Gateway, View,
+        Gateway, Result, View,
         base::{
             secrets::Secret,
             work::{Did, Failed, Job, Next},
@@ -21,7 +21,6 @@ use meh_link::{
 };
 use std::time::Duration;
 
-const LONGEST: Duration = Duration::from_secs(2 * 60);
 const TRIES_AGAIN_AFTER: Duration = Duration::from_secs(60);
 
 enum Does {
@@ -33,8 +32,6 @@ enum Does {
 struct Renewing {
     was: Secret,
     session: Session,
-    services: Services,
-    exchange: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -64,7 +61,7 @@ fn job(whose: Whose) -> Job {
         key: key(whose),
         every: EVERY,
         last_ms: None,
-        limit: LONGEST,
+        limit: AT_MOST,
         is_shown: false,
     }
 }
@@ -100,11 +97,24 @@ async fn looks_after(gateway: Gateway, which: String) -> Did {
         return Ok(Next::Never);
     };
     are_shown(&gateway);
-    let does = gateway.with(|core| does(&mut core.view(), whose));
+    let services = services(&gateway);
+    let _one_at_a_time = services.gets_one(whose).await;
+    let does = gateway.with(|core| does(&core.view(), whose));
     match does {
         Does::Rests(next) => return Ok(next),
         Does::Saves => save(&gateway, whose, None)?,
-        Does::Renews(its) => renews(&gateway, whose, *its).await?,
+        Does::Renews(its) => {
+            let Renewing { was, session } = *its;
+            let is_over = session.is_over();
+            let renewed = renews(&gateway, whose, was, session).await;
+            renewed.map_err(|error| {
+                let soon = now_ms() + TRIES_AGAIN_AFTER.as_millis() as u64;
+                Failed {
+                    why: Failure::from(error),
+                    next: (!is_over).then_some(Next::At(soon)),
+                }
+            })?;
+        }
     }
     let now = now_ms();
     Ok(gateway.with(|core| {
@@ -113,7 +123,7 @@ async fn looks_after(gateway: Gateway, which: String) -> Did {
     }))
 }
 
-fn does(view: &mut View, whose: Whose) -> Does {
+fn does(view: &View, whose: Whose) -> Does {
     let now = now_ms();
     if (view.mine::<State>().unsaved).contains_key(&whose) {
         return Does::Saves;
@@ -123,38 +133,36 @@ fn does(view: &mut View, whose: Whose) -> Does {
     let Some((was, session)) = held else {
         return Does::Rests(Next::Never);
     };
-    let mine = view.mine_mut::<State>();
-    let refused = mine.refused.get(&whose);
+    let refused = view.mine::<State>().refused.get(&whose);
     let was_refused = refused.is_some_and(|refused| refused.is(&session));
     if !session.needs_renewing() && !was_refused {
         return Does::Rests(next(Some(&session), now));
     }
-    Does::Renews(Box::new(Renewing {
-        was,
-        session,
-        services: mine.services.clone(),
-        exchange: mine.exchanges.begins(whose),
-    }))
+    Does::Renews(Box::new(Renewing { was, session }))
 }
 
-async fn renews(gateway: &Gateway, whose: Whose, its: Renewing) -> std::result::Result<(), Failed> {
-    let Renewing {
-        was,
-        mut session,
-        services,
-        exchange,
-    } = its;
+fn services(gateway: &Gateway) -> Services {
+    gateway.with(|core| core.view().mine::<State>().services.clone())
+}
+
+pub(super) async fn renews(
+    gateway: &Gateway,
+    whose: Whose,
+    was: Secret,
+    mut session: Session,
+) -> Result<Session> {
+    let (services, exchange) = gateway.with(|core| {
+        let mut view = core.view();
+        let mine = view.mine_mut::<State>();
+        (mine.services.clone(), mine.exchanges.begins(whose))
+    });
     match services.renew(whose, &mut session).await {
         Ok(()) => {}
         Err(Error::Over) => session.end(),
         Err(error) => {
             tracing::warn!("exception.message" = %error, "couldn't renew a sign-in");
             got_nothing(gateway, exchange, &error);
-            let soon = now_ms() + TRIES_AGAIN_AFTER.as_millis() as u64;
-            return Err(Failed {
-                why: Failure::from(error.to_string()),
-                next: (!session.is_over()).then_some(Next::At(soon)),
-            });
+            return Err(error.into());
         }
     }
     let renewed = Unsaved {
@@ -162,7 +170,8 @@ async fn renews(gateway: &Gateway, whose: Whose, its: Renewing) -> std::result::
         is: Some(Secret::new(session.kept())),
         exchange,
     };
-    Ok(save(gateway, whose, Some(renewed))?)
+    save(gateway, whose, Some(renewed))?;
+    Ok(session)
 }
 
 pub fn was_refused(view: &mut View, whose: Whose) {

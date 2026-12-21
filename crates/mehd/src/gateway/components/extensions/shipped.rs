@@ -84,7 +84,7 @@ mod tests {
             assert_ne!(with.mark, without.mark);
             assert_eq!(account(&with).client(), "c1");
             assert!(!account(&without).can_sign_in());
-            assert!(account(&without).is_what_was_signed_in_to(&account(&with)));
+            assert!(account(&without).is_that_of_another_build(&account(&with)));
             with.package.is_all_known().unwrap();
             assert!(with.package.fits());
             for never in [SENTRYS, GITHUBS, "hush"] {

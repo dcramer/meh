@@ -58,7 +58,11 @@ pub fn githubs_own_is_its_extensions(tx: &Transaction) -> Result<(), Failure> {
     });
     let moved = "UPDATE secrets SET name = ?2, value = ?3 WHERE name = ?1";
     tx.execute(moved, [BEFORE, NOW, &session.to_string()])?;
-    let row = json!({"since_ms": since_ms.unwrap_or_default()});
+    let since_ms = since_ms.unwrap_or_default();
+    let row = match before.is_over {
+        true => json!({"since_ms": since_ms, "is_over": true}),
+        false => json!({"since_ms": since_ms}),
+    };
     tx.execute(
         "INSERT INTO settings (kind, id, json) VALUES ('account', 'github', ?1)",
         params![row.to_string()],

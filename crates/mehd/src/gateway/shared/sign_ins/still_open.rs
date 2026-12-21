@@ -41,10 +41,6 @@ impl Exchanges {
         self.under_way.insert(self.last, Exchange { whose, left });
         self.last
     }
-
-    pub(super) fn has(&self, whose: Whose) -> bool {
-        self.under_way.values().any(|its| its.whose == whose)
-    }
 }
 
 pub(super) fn whose(all: &StillOpen, now: u64) -> impl Iterator<Item = Whose> {

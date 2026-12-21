@@ -107,6 +107,14 @@ pub fn is_signed_in(index: &Index, id: ExtensionId) -> bool {
     }
 }
 
+pub fn who_uses(index: &Index, id: &str) -> Option<String> {
+    let its = index.services.get(id).filter(|_| index.state.has_on(id))?;
+    match &its.way_in {
+        api::WayIn::SignedIn { who, .. } => Some(who.clone().unwrap_or_default()),
+        _ => None,
+    }
+}
+
 pub fn row_of(index: &Index, whose: Whose) -> Option<Row> {
     match whose {
         Whose::Connector(id) => Some(row(index, id, index.state.connectors.get(&id)?)),
@@ -851,9 +859,39 @@ mod tests {
             (CANT_SIGN_IN, &[Act::SignOut][..])
         );
         assert_eq!(over.wants_sign_in, Some(EXPIRED));
+        let is_in = api::WayIn::SignedIn {
+            who: Some("dana".into()),
+            since_ms: Some(1),
+        };
+        let is_in = seen(&mut index, whose, is(is_in));
+        assert_eq!(
+            (&*is_in.way_in.words, &*is_in.way_in.about),
+            ("Signed in as dana", "This build of meh can't renew it")
+        );
         index.services.clear();
         let unheard_of = row_of(&index, whose).unwrap();
         assert_eq!(unheard_of.wants_sign_in, Some(CANT_SIGN_IN));
+    }
+
+    #[test]
+    fn an_account_is_used_while_its_signed_in_and_on() {
+        let (mut index, whose) = acme("c1", ACME);
+        let id = whose.to_string();
+        let who = Some("dana".to_owned());
+        let expired = api::WayIn::Expired { who: who.clone() };
+        for way_in in [api::WayIn::NotSignedIn, expired] {
+            seen(&mut index, whose, is(way_in));
+            assert_eq!(who_uses(&index, &id), None);
+        }
+        let since_ms = None;
+        seen(
+            &mut index,
+            whose,
+            is(api::WayIn::SignedIn { who, since_ms }),
+        );
+        assert_eq!(who_uses(&index, &id).as_deref(), Some("dana"));
+        index.state.extensions_off.insert(id.clone());
+        assert_eq!(who_uses(&index, &id), None);
     }
 
     #[test]

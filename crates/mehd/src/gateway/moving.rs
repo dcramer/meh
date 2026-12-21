@@ -195,7 +195,7 @@ impl Gateway {
     }
 
     fn begins_nothing(&self) -> Still {
-        let finish = [Kind::SignIns, Kind::FinishedSignIns];
+        let finish = [Kind::SignIns, Kind::FinishedSignIns, Kind::EndingSignIns];
         self.core().view().work(|work| work.hold_still(&finish))
     }
 

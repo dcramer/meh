@@ -31,7 +31,7 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
-use meh_client::{compose, now_ms, words};
+use meh_client::{compose, connectors, now_ms, words};
 use meh_desktop::{
     installer::Installer,
     setup::{self, Listing, Offer, Sources},
@@ -53,7 +53,7 @@ use meh_link::{
     keys::DeviceKey,
     pairing::Code,
     problem::Reason,
-    shared::For,
+    shared::{For, GITHUB},
 };
 use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId},
@@ -417,7 +417,7 @@ impl Setup {
                 worker, listing, ..
             } => {
                 *worker = worker.or_else(|| online(hub).first().copied());
-                let asks = listing.asks(*worker, &hub.index.github);
+                let asks = listing.asks(*worker, connectors::who_uses(&hub.index, GITHUB));
                 asks.map_or(Moved::No, Moved::AskProjects)
             }
             _ => Moved::No,
@@ -638,7 +638,7 @@ impl Shell {
             listing: Listing::default(),
             chosen: None,
         };
-        let like = "Search, or paste a GitHub URL or a folder's path";
+        let like = "Search, or paste a repo URL or a folder's path";
         Setup::new(step, like, window, cx)
     }
 
@@ -1105,7 +1105,7 @@ impl Shell {
             } = &mut setup.step
         {
             (*on, *chosen, *listing) = (Some(worker), None, Listing::default());
-            let github = &self.hub.read(cx).index.github;
+            let github = connectors::who_uses(&self.hub.read(cx).index, GITHUB);
             asks = listing.asks(*on, github);
             setup.trouble = None;
             setup.field.update(cx, |field, cx| field.focus(window, cx));

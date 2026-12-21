@@ -22,7 +22,13 @@ use reqwest::{
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, fmt, time::Duration};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 use url::{Host, Url};
 
 const LONGEST: Duration = Duration::from_secs(30);
@@ -34,12 +40,14 @@ const USUAL_CODES: [&str; 6] = [
     "unsupported_grant_type",
     "slow_down",
 ];
-const OVER: [&str; 6] = [
+const OVER: [&str; 3] = [
     "invalid_grant",
-    "invalid_client",
-    "unauthorized_client",
     "bad_verification_code",
     "bad_refresh_token",
+];
+const WRONG_APP: [&str; 3] = [
+    "invalid_client",
+    "unauthorized_client",
     "incorrect_client_credentials",
 ];
 const MARGIN_MS: u64 = 20 * 60 * 1000;
@@ -55,6 +63,8 @@ pub enum Error {
     Unreachable(String),
     #[error("it wants you to sign in again")]
     Over,
+    #[error("this build of meh can't sign in there")]
+    WrongApp,
     #[error("{0}")]
     Refused(String),
 }
@@ -141,6 +151,15 @@ impl Session {
         }
     }
 
+    pub fn can_be_renewed(&self) -> bool {
+        let tokens = self.tokens.as_ref();
+        tokens.is_some_and(|tokens| tokens.refresh.is_some())
+    }
+
+    pub fn has_ended(&self) -> bool {
+        self.tokens.is_none()
+    }
+
     pub fn end(&mut self) {
         self.tokens = None;
     }
@@ -205,7 +224,7 @@ fn resource<'a>(made_for: Option<&Account>, server: &'a str) -> Option<(&'static
 
 fn begin_with(account: Account, redirect: String) -> Result<(String, Attempt)> {
     if !account.can_sign_in() {
-        return Err(refused("this build of meh can't sign in there"));
+        return Err(Error::WrongApp);
     }
     let at = safe(account.authorize())?;
     let scopes: Vec<_> = account.scopes().collect();
@@ -323,11 +342,14 @@ impl Granted {
     }
 }
 
+type Turns = Arc<Mutex<BTreeMap<Whose, Arc<RwLock<()>>>>>;
+
 #[derive(Clone, Debug)]
 pub struct Services {
     http: reqwest::Client,
     internet: Internet,
     built_in: BuiltIn,
+    turns: Turns,
 }
 
 impl PartialEq for Services {
@@ -353,7 +375,21 @@ impl Services {
             http: http.build().expect("the client's settings are fixed"),
             internet,
             built_in,
+            turns: Turns::default(),
         }
+    }
+
+    fn turn(&self, whose: Whose) -> Arc<RwLock<()>> {
+        let mut turns = self.turns.lock().expect("nothing here panics");
+        turns.entry(whose).or_default().clone()
+    }
+
+    pub async fn gets_one(&self, whose: Whose) -> OwnedRwLockReadGuard<()> {
+        self.turn(whose).read_owned().await
+    }
+
+    pub async fn ends_one(&self, whose: Whose) -> OwnedRwLockWriteGuard<()> {
+        self.turn(whose).write_owned().await
     }
 
     pub fn guarded(&self) -> Option<&reqwest::Client> {
@@ -374,7 +410,7 @@ impl Services {
         }
         match place {
             Place::Server(server) => self.begin_at(&server, redirect).await,
-            Place::Account(account) => begin_with(*account, redirect),
+            Place::Account(account) | Place::Shipped(account) => begin_with(*account, redirect),
             Place::Nowhere => Err(refused("there's nothing to sign in to")),
         }
     }
@@ -530,13 +566,15 @@ impl Services {
             session.scope = granted.scope_or(None);
         }
         session.tokens = Some(tokens(granted, Some(old)));
+        if let Some(its) = self.built_in.of(whose, session.made_for.as_ref()) {
+            session.client.id.clone_from(&its.app()?.id);
+        }
         Ok(())
     }
 
-    pub fn can_renew(&self, whose: Whose, session: &Session) -> bool {
-        let its = self.built_in.of(whose, session.made_for.as_ref());
-        let tokens = session.tokens.as_ref();
-        tokens.is_some_and(|its| its.refresh.is_some()) && its.is_none_or(|its| its.app().is_ok())
+    pub fn is_renewed_to_end(&self, whose: Whose, session: &Session) -> bool {
+        let is_ended_with_its_token = self.built_in.of(whose, session.made_for.as_ref()).is_some();
+        is_ended_with_its_token && session.is_over() && session.can_be_renewed()
     }
 
     pub async fn revoke(&self, whose: Whose, session: &Session, ends: Ends) -> Result<Ended> {
@@ -569,20 +607,11 @@ impl Services {
         ends: Ends,
     ) -> Result<Ended> {
         let made_for = session.made_for.as_ref();
-        let its = self.built_in.of(whose, made_for);
-        let Some((its, app)) = its.and_then(|its| Some((its, its.app().ok()?))) else {
-            return Ok(Ended::OnlyHere);
+        let (Some(its), Some(access)) = (self.built_in.of(whose, made_for), session.access())
+        else {
+            return Ok(Ended::There);
         };
-        let mut session = session.clone();
-        let was_over = session.is_over();
-        if was_over {
-            match self.renew(whose, &mut session).await {
-                Ok(()) => {}
-                Err(Error::Over) => return Ok(Ended::There),
-                Err(error) => return Err(error),
-            }
-        }
-        let access = session.access().unwrap_or_default();
+        let app = its.app_of(&session.client.id)?;
         let at = safe(&its.ends_at(app, ends))?;
         let asking = self.client_for(made_for)?.delete(at.clone());
         let asking = asking
@@ -591,19 +620,13 @@ impl Services {
             .header(ACCEPT, "application/json")
             .header(CONTENT_TYPE, "application/json")
             .body(json!({"access_token": access}).to_string());
-        let ended = match asking.send().await {
-            Ok(reply) if reply.status().is_success() || reply.status() == StatusCode::NOT_FOUND => {
-                Ok(Ended::There)
-            }
-            Ok(reply) => Err(refused(format!("it answered {}", reply.status()))),
-            Err(_) => Err(unreachable(&at)),
-        };
-        match ended {
-            Err(error) if was_over => {
-                tracing::warn!("exception.message" = %error, "couldn't end a renewed sign-in");
-                Ok(Ended::OnlyHere)
-            }
-            ended => ended,
+        let reply = asking.send().await.map_err(|_| unreachable(&at))?;
+        let is_its_app = !session.client.id.is_empty();
+        match reply.status() {
+            status if status.is_success() => Ok(Ended::There),
+            StatusCode::NOT_FOUND if is_its_app => Ok(Ended::There),
+            StatusCode::NOT_FOUND => Ok(Ended::OnlyHere),
+            status => Err(refused(format!("it answered {status}"))),
         }
     }
 
@@ -616,7 +639,7 @@ impl Services {
         let Some(its) = self.built_in.of(whose, made_for) else {
             return Ok(client.clone());
         };
-        let app = its.app()?;
+        let app = its.app_of(&client.id)?;
         Ok(ClientAt {
             id: app.id.clone(),
             secret: Some(app.secret.clone()),
@@ -771,6 +794,10 @@ impl Services {
             return granted.ok_or_else(away);
         }
         match code.unwrap_or_default() {
+            code if WRONG_APP.contains(&code) => match self.built_in.of(whose, made_for) {
+                Some(_) => Err(Error::WrongApp),
+                None => Err(Error::Over),
+            },
             code if OVER.contains(&code) => Err(Error::Over),
             _ if status.is_server_error() || matches!(status.as_u16(), 408 | 429) => Err(away()),
             code => {

@@ -165,17 +165,17 @@ impl Bench {
     }
 
     pub(super) fn with_github(at: &str) -> Self {
-        Self::with_github_and(at, Internet::nowhere())
+        Self::with_github_and(at, Internet::nowhere(), App::read("meh-app its-secret"))
     }
 
-    pub(super) fn with_github_and(at: &str, internet: Internet) -> Self {
+    pub(super) fn with_github_and(at: &str, internet: Internet, github: Option<App>) -> Self {
         Self::in_a(Elsewhere {
             github: Places {
                 site: at.to_owned(),
                 api: at.to_owned(),
             },
             apps: Apps {
-                github: App::read("meh-app its-secret"),
+                github,
                 ..Apps::default()
             },
             internet,

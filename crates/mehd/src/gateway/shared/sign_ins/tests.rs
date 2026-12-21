@@ -508,10 +508,7 @@ async fn one_that_was_renewed_but_not_saved_is_ended_once_you_sign_in_again() {
     allow(&database);
     office.signs_in().await;
     assert_eq!(office.lent().as_deref(), Some("access-2"));
-    office
-        .service
-        .until_revoked(&["refresh-0", "refresh-1"])
-        .await;
+    office.service.until_revoked(&["refresh-1"]).await;
 }
 
 #[tokio::test]
@@ -557,10 +554,7 @@ async fn one_that_was_renewed_after_another_took_its_place_is_ended() {
     held.add_permits(permits);
     meh_testing::soon(renews).await.unwrap();
     assert_eq!(office.lent().as_deref(), Some("access-7"));
-    office
-        .service
-        .until_revoked(&["refresh-0", "refresh-1"])
-        .await;
+    office.service.until_revoked(&["refresh-1"]).await;
     meh_testing::until(async || office.to_end(), |left| *left == 0).await;
 }
 

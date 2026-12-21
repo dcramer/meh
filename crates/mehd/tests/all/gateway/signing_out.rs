@@ -61,6 +61,21 @@ impl Bench {
         sign_out(&self.remote.app, self.id).await.unwrap()
     }
 
+    async fn signs_out_while_its_renewed(&self) -> SignedOut {
+        let held = self.tracker.holds("/token");
+        let gateway = self.remote.net.gateway.clone();
+        let renews = tokio::spawn(async move { gateway.renew_sign_ins().await });
+        held.arrives().await;
+        let (app, id) = (self.remote.app.clone(), self.id);
+        let leaving = tokio::spawn(async move { sign_out(&app, id).await.unwrap() });
+        meh_testing::until(async || self.is_signed_in(), |is_in| !is_in).await;
+        assert!(self.may_still_be_let_in() && !self.keeps_tokens());
+        assert!(self.tracker.seen.lock().unwrap().revoked.is_empty());
+        held.goes_on();
+        renews.await.unwrap();
+        leaving.await.unwrap()
+    }
+
     fn is_signed_in(&self) -> bool {
         let index = self.remote.net.gateway.index();
         index.sign_ins.contains_key(&self.id)
@@ -246,35 +261,21 @@ async fn a_late_sign_in_that_cant_be_ended_may_still_be_live() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_renewal_that_was_under_way_doesnt_outlast_signing_out() {
+async fn signing_out_ends_what_a_renewal_that_was_under_way_got() {
     let bench = Bench::signed_in().await;
-    let held = bench.tracker.holds("/token");
-    let gateway = bench.remote.net.gateway.clone();
-    let renews = tokio::spawn(async move { gateway.renew_sign_ins().await });
-    held.arrives().await;
-    assert!(bench.sign_out().await.may_still_be_live);
-    held.goes_on();
-    renews.await.unwrap();
-    bench.until_revoked("refresh-2").await;
-    bench.until_nothing_is_let_in().await;
+    let leaving = bench.signs_out_while_its_renewed().await;
+    assert!(!leaving.may_still_be_live);
+    assert_eq!(bench.tracker.seen.lock().unwrap().revoked, ["refresh-2"]);
+    assert!(!bench.may_still_be_let_in() && !bench.is_remembered_to_be_let_in());
     assert!(!bench.is_signed_in() && !bench.keeps_tokens());
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn one_of_several_that_cant_be_ended_is_enough() {
+async fn a_renewal_that_cant_be_ended_may_still_be_live() {
     let bench = Bench::signed_in().await;
-    let held = bench.tracker.holds("/token");
-    let gateway = bench.remote.net.gateway.clone();
-    let renews = tokio::spawn(async move { gateway.renew_sign_ins().await });
-    held.arrives().await;
-    bench.sign_out().await;
-    assert_eq!(bench.tracker.seen.lock().unwrap().revoked, ["refresh-1"]);
     bench.revokes(false);
-    let ends = bench.tracker.holds("/revoke");
-    held.goes_on();
-    renews.await.unwrap();
-    ends.arrives().await;
-    ends.goes_on();
+    let leaving = bench.signs_out_while_its_renewed().await;
+    assert!(leaving.may_still_be_live);
     assert!(bench.may_still_be_let_in() && bench.is_remembered_to_be_let_in());
 
     bench.revokes(true);

@@ -270,6 +270,26 @@ impl<'a> StagedSecrets<'a> {
         self.ends(id.to_string(), Secret(value))
     }
 
+    pub fn renew_to_end(&mut self, id: EndingId, value: String) {
+        let its = match self.ending.get(&id) {
+            Some(change) => change.as_ref(),
+            None => self.before.ending.get(&id),
+        };
+        if let Some(its) = its.cloned() {
+            let value = Secret(value);
+            self.ending.insert(id, Some(Ending { value, ..its }));
+        }
+    }
+
+    pub fn to_end_with(&self, value: &Secret) -> Option<EndingId> {
+        let before = self.before.ending.iter();
+        let before = before.filter(|(id, _)| !self.ending.contains_key(id));
+        let new = self.ending.iter();
+        let new = new.filter_map(|(id, its)| Some((id, its.as_ref()?)));
+        let mut all = before.chain(new);
+        all.find(|(_, its)| its.value == *value).map(|(id, _)| *id)
+    }
+
     pub fn has_ended(&mut self, id: EndingId) {
         self.ending.insert(id, None);
     }
@@ -348,7 +368,8 @@ impl<'a> StagedSecrets<'a> {
             takes_away |= was_there;
             match change {
                 Some(its) => tx.execute(
-                    "INSERT INTO ending (id, name, value, since_ms) VALUES (?1, ?2, ?3, ?4)",
+                    "INSERT INTO ending (id, name, value, since_ms) VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT (id) DO UPDATE SET value = excluded.value",
                     params![*id as i64, its.name, its.value.0, its.since_ms as i64],
                 )?,
                 None if was_there => {

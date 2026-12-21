@@ -166,11 +166,12 @@ impl Account {
     }
 
     pub fn is_what_was_signed_in_to(&self, then: &Self) -> bool {
-        let both_said = self.can_sign_in() && then.can_sign_in();
-        let is_the_same_client = !both_said || self.client == then.client;
-        is_the_same_client
-            && (&self.authorize, &self.token, &self.scopes, &self.hosts)
-                == (&then.authorize, &then.token, &then.scopes, &then.hosts)
+        self.client == then.client && self.is_that_of_another_build(then)
+    }
+
+    pub fn is_that_of_another_build(&self, then: &Self) -> bool {
+        (&self.authorize, &self.token, &self.scopes, &self.hosts)
+            == (&then.authorize, &then.token, &then.scopes, &then.hosts)
     }
 
     pub fn is_within(&self, had: &Self) -> bool {
@@ -188,7 +189,8 @@ fn is_plain(text: &str) -> bool {
 
 fn is_word(word: &str) -> bool {
     let is_fine = |c: char| c.is_ascii_alphanumeric() || c == '-';
-    (1..=LONGEST_WORD).contains(&word.len()) && word.chars().all(is_fine)
+    let has_a_name_too = word.eq_ignore_ascii_case(BASIC.trim_end());
+    (1..=LONGEST_WORD).contains(&word.len()) && word.chars().all(is_fine) && !has_a_name_too
 }
 
 pub fn name_in(word: &str) -> Option<&str> {
@@ -327,6 +329,8 @@ mod tests {
             ("hosts", json!({"Acme.dev": "Bearer"}), "public name"),
             ("hosts", json!({"acme.dev": "Bearer x"}), "before a token"),
             ("hosts", json!({"acme.dev": ""}), "before a token"),
+            ("hosts", json!({"acme.dev": "Basic"}), "before a token"),
+            ("hosts", json!({"acme.dev": "basic"}), "before a token"),
         ] {
             let refused = with(field, value.clone()).unwrap_err();
             assert!(refused.contains(why), "{field} {value}: {refused}");
@@ -353,8 +357,10 @@ mod tests {
         }
         let cannot_sign_in = with("client", json!("")).unwrap();
         assert!(!cannot_sign_in.can_sign_in());
-        assert!(cannot_sign_in.is_what_was_signed_in_to(&then));
-        assert!(then.is_what_was_signed_in_to(&cannot_sign_in));
+        assert!(cannot_sign_in.is_that_of_another_build(&then));
+        assert!(then.is_that_of_another_build(&cannot_sign_in));
+        let elsewhere = with("token", json!("https://acme.dev/token")).unwrap();
+        assert!(!elsewhere.is_that_of_another_build(&then));
     }
 
     #[test]

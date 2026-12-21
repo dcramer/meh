@@ -185,6 +185,43 @@ fn only_a_whole_address_names_who_signed_in() {
 }
 
 #[test]
+fn an_extension_names_who_signed_in_however_its_service_does() {
+    let named = |who: &str| {
+        let its = ConnectorSignIn {
+            who: Some(who.to_owned()),
+            ..ConnectorSignIn::default()
+        };
+        let whose = Whose::Extension("acme".parse().unwrap());
+        match signed_in(whose, &its) {
+            WayIn::SignedIn { who, .. } => who,
+            other => panic!("{other:?}"),
+        }
+    };
+    let longest = "é".repeat(LONGEST_WHO);
+    for who in [
+        "dana",
+        "Dana Smith",
+        "acme/dana",
+        "dana@acme.dev",
+        "デーナ",
+        &longest,
+    ] {
+        assert_eq!(named(who).as_deref(), Some(who));
+    }
+    let too_long = "a".repeat(LONGEST_WHO + 1);
+    for other in [
+        "",
+        " ",
+        "dana\nsmith",
+        "dana\u{202e}",
+        "dana\u{7}",
+        &too_long,
+    ] {
+        assert_eq!(named(other), None, "{other:?}");
+    }
+}
+
+#[test]
 fn one_without_a_session_was_signed_out_of_or_never_signed_in_to() {
     let mut index = refuses(Index::default());
     let both = [Act::SignIn, adds(KeyGoes::Header)];

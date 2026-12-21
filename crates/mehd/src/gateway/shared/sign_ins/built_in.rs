@@ -1,4 +1,4 @@
-use super::service::{Error, Result, refused};
+use super::service::{Error, Result};
 use meh_link::shared::Whose;
 use meh_proto::extension::{Account, ExtensionId};
 use std::{collections::BTreeMap, fmt};
@@ -46,8 +46,13 @@ impl BuiltIn {
 
 impl WithASecret {
     pub(super) fn app(&self) -> Result<&App> {
-        let none = || -> Error { refused("this build of meh can't sign in there") };
-        self.app.as_ref().ok_or_else(none)
+        self.app.as_ref().ok_or(Error::WrongApp)
+    }
+
+    pub(super) fn app_of(&self, id: &str) -> Result<&App> {
+        let app = self.app()?;
+        let is_its = id.is_empty() || id == app.id;
+        is_its.then_some(app).ok_or(Error::WrongApp)
     }
 
     pub(super) fn ends_at(&self, app: &App, what: Ends) -> String {
@@ -103,5 +108,18 @@ mod tests {
         assert_eq!(of("own:acme", Some(&there)), None, "whatever its name");
         assert_eq!(of("acme", Some(&account("https://evil.dev/token"))), None);
         assert_eq!(of("acme", None), None);
+    }
+
+    #[test]
+    fn what_another_app_got_isnt_given_to_this_one() {
+        let with = |app: &str| WithASecret {
+            app: App::read(app),
+            token: String::new(),
+            applications: String::new(),
+        };
+        let one = with("one its-secret");
+        assert!(one.app_of("one").is_ok() && one.app_of("").is_ok());
+        assert!(matches!(one.app_of("other"), Err(Error::WrongApp)));
+        assert!(matches!(with("none").app_of("one"), Err(Error::WrongApp)));
     }
 }

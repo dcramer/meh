@@ -4,10 +4,7 @@ use crate::{
     standing::{self, Standing},
 };
 use meh_link::{
-    api::{
-        GitHub,
-        projects::{GetProjectOffers, LookIn, ProjectOffer, ProjectOffers},
-    },
+    api::projects::{GetProjectOffers, LookIn, ProjectOffer, ProjectOffers},
     client::{self, ClientError, Paired},
     keys::DeviceKey,
     pairing::{Code, DeviceKind, Introduction},
@@ -404,8 +401,7 @@ pub struct Listing {
 }
 
 impl Listing {
-    pub fn asks(&mut self, device: Option<DeviceId>, github: &GitHub) -> Option<Sources> {
-        let github = github.who.clone().filter(|_| github.is_signed_in());
+    pub fn asks(&mut self, device: Option<DeviceId>, github: Option<String>) -> Option<Sources> {
         let of = Sources { device, github };
         if self.of.as_ref() == Some(&of) {
             return None;
@@ -707,10 +703,7 @@ case $* in *far*) echo '{"error":{"exit":"unreachable","text":"it is far"}}' >&2
     #[test]
     fn each_source_is_shown_as_it_answers_and_its_trouble_stays() {
         let device = Some(DeviceId::made_at(1));
-        let github = |who: Option<&str>| GitHub {
-            who: who.map(str::to_owned),
-            ..GitHub::default()
-        };
+        let github = |who: &str| Some(who.to_owned());
         let said = |offers: &[ProjectOffer], as_of_ms| {
             Ok(ProjectOffers {
                 offers: offers.to_vec(),
@@ -720,10 +713,10 @@ case $* in *far*) echo '{"error":{"exit":"unreachable","text":"it is far"}}' >&2
         };
         let (api, web) = (folder_at("/srv/api", None), on_github("web"));
         let mut listing = Listing::default();
-        assert_eq!(listing.asks(None, &github(None)), None);
-        let of = listing.asks(device, &github(Some("dana"))).unwrap();
+        assert_eq!(listing.asks(None, None), None);
+        let of = listing.asks(device, github("dana")).unwrap();
         assert_eq!(of.looks().count(), 3);
-        assert_eq!(listing.asks(device, &github(Some("dana"))), None);
+        assert_eq!(listing.asks(device, github("dana")), None);
         assert_eq!(listing.is_looking(), Some(LookIn::Device));
         listing.heard(&of, None, Err("too old".into()));
         assert!(listing.troubles.is_empty(), "a look says it too");
@@ -736,12 +729,12 @@ case $* in *far*) echo '{"error":{"exit":"unreachable","text":"it is far"}}' >&2
         listing.heard(&of, Some(LookIn::GitHub), Err("no answer".into()));
         assert_eq!((listing.is_looking(), listing.troubles.len()), (None, 1));
 
-        let other = listing.asks(device, &github(Some("bob"))).unwrap();
+        let other = listing.asks(device, github("bob")).unwrap();
         assert!(listing.known.offers.is_empty() && listing.troubles.is_empty());
         listing.heard(&of, Some(LookIn::GitHub), said(&both, 3));
         assert!(listing.known.offers.is_empty(), "it was somebody else's");
         listing.heard(&other, Some(LookIn::GitHub), said(&both, 4));
-        assert_eq!(listing.asks(None, &github(None)), None);
+        assert_eq!(listing.asks(None, None), None);
         assert!(listing.known.offers.is_empty(), "nobody is signed in");
     }
 

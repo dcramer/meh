@@ -1,5 +1,6 @@
 use super::*;
 use crate::gateway::bench::{Adds, Bench, Worker, on_the_internet, project, summary};
+use crate::gateway::components::extensions::App;
 use crate::{internet::Internet, passage::Errand};
 use axum::{
     Json, Router,
@@ -61,7 +62,9 @@ pub(super) struct Seen {
     pub(super) renewals: Vec<String>,
     pub(super) revoked: Vec<String>,
     granted: Vec<String>,
+    renewed: Vec<String>,
     pub(super) is_down: bool,
+    pub(super) cant_end: bool,
     pub(super) refuses: Option<&'static str>,
     pub(super) forgets_who: bool,
     title: String,
@@ -94,7 +97,11 @@ impl Pretend {
     }
 
     pub(super) fn bench(&self) -> Bench {
-        let bench = Bench::with_github_and(&self.at, self.internet.clone());
+        self.bench_with(App::read("meh-app its-secret"))
+    }
+
+    pub(super) fn bench_with(&self, app: Option<App>) -> Bench {
+        let bench = Bench::with_github_and(&self.at, self.internet.clone(), app);
         tokio::spawn(bench.gateway.clone().works());
         bench
     }
@@ -195,6 +202,12 @@ impl Pretend {
         if let Some(why) = seen.refuses {
             return says_no(why);
         }
+        if let Some(token) = asked.get("refresh_token") {
+            if seen.renewed.contains(token) {
+                return says_no("bad_refresh_token");
+            }
+            seen.renewed.push(token.clone());
+        }
         let access = format!("gho-{number}");
         seen.granted.push(access.clone());
         let granted = json!({
@@ -208,8 +221,11 @@ impl Pretend {
     fn revokes(&self, what: &str, token: &str) -> StatusCode {
         assert!(["grant", "token"].contains(&what));
         let mut seen = self.seen.lock().unwrap();
-        if seen.is_down {
+        if seen.is_down || seen.cant_end {
             return StatusCode::BAD_GATEWAY;
+        }
+        if seen.renewed.contains(&token.replace("gho-", "ghr-")) {
+            return StatusCode::NOT_FOUND;
         }
         seen.revoked.push(format!("{what} {token}"));
         StatusCode::NO_CONTENT

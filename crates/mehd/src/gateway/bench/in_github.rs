@@ -22,6 +22,7 @@ impl Bench {
         let signed_in = SignedIn {
             installation: state.installation(GITHUB),
             since_ms: 1,
+            is_over: false,
         };
         let saved = self.gateway.with(|core| {
             core.save(While::ItsTheGateway, Keep::ForSure, |step| {

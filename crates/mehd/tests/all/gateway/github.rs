@@ -690,7 +690,8 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
     without.lose_github_token();
     without.renew_sign_ins().await;
     let account = without.index().github.clone();
-    assert!(account.is_over, "it can't get another");
+    assert!(!account.is_over, "another build can get another");
+    assert_eq!(without.github_token(), None);
     drop(without);
 
     github.set(|how| how.live.clear());
@@ -1532,10 +1533,23 @@ async fn turned_off_nothing_waits_for_github_and_an_agent_hears_that_its_off() {
     uses("pr_status", json!({})).await.unwrap();
     assert_eq!(github.how.lock().unwrap().issued, 1, "still signed in");
 
+    let says = async |title: &str| {
+        let link = json!({"label": "Sign in", "link": "meh://extension/github", "primary": false});
+        let shown = remote.clicks(thread, Value::Null).await.unwrap();
+        assert_eq!(shown["view"]["title"], title);
+        assert_eq!(shown["view"]["button"], link, "{shown}");
+    };
+    github.set(|how| how.live.clear());
+    gateway.lose_github_token();
+    gateway.renew_sign_ins().await;
+    let is_in = async || desk.state().accounts.values().any(|its| !its.is_over);
+    meh_testing::until(is_in, |is_in| !is_in).await;
+    says("GitHub's sign-in expired").await;
     remote.app.ask(SignOutOfGitHub {}).await.unwrap();
-    let is_out = async || desk.state().github_is_signed_out();
+    let is_out = async || desk.state().accounts.is_empty();
     meh_testing::until(is_out, |is_out| *is_out).await;
-    let shown = remote.clicks(thread, Value::Null).await.unwrap();
-    let link = json!({"label": "Sign in", "link": "meh://extension/github", "primary": false});
-    assert_eq!(shown["view"]["button"], link, "{shown}");
+    says("GitHub isn't signed in").await;
+    turned(false).await;
+    let why = remote.clicks(thread, Value::Null).await.unwrap_err();
+    assert!(why.to_string().contains("GitHub is turned off"), "{why}");
 }

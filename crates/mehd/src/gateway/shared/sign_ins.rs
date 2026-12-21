@@ -37,7 +37,10 @@ use meh_link::{
     servers::AUTHORIZATION,
     shared::{self, McpServer, Whose},
 };
-use meh_proto::{extension::ours_in, id::DeviceId};
+use meh_proto::{
+    extension::{is_own, ours_in},
+    id::DeviceId,
+};
 use place::Place;
 use renewing::Refused;
 use service::{Attempt, Ended, Services, Session};
@@ -60,6 +63,7 @@ const SIGNED_OUT: Kinds = Kinds {
 };
 const STAYS_OPEN: Duration = Duration::from_secs(10 * 60);
 const LONGEST: Duration = Duration::from_secs(2 * 60);
+const AT_MOST: Duration = Duration::from_secs(4 * 60);
 const HOURLY: Option<Duration> = Some(Duration::from_secs(60 * 60));
 const EVERY: Every = Every {
     open: HOURLY,
@@ -262,7 +266,7 @@ fn can_come_back(view: &View, whose: Whose) -> bool {
         let refused = mine.refused.get(&whose);
         let was_refused = refused.is_some_and(|refused| refused.is(&session));
         let works = !session.is_over() && !was_refused;
-        works || mine.services.can_renew(whose, &session)
+        works || session.can_be_renewed()
     })
 }
 
@@ -309,7 +313,10 @@ fn forget_those_for_another_place(step: &mut Step) -> Result<()> {
     let unread = step.unread();
     let known = everyone(settings).filter(|whose| !unread.contains(whose));
     let places = known.map(|whose| {
-        let is_the_same = whose.extension().is_none_or(|id| settings.is_signed_in(id));
+        let is_the_same = whose.extension().is_none_or(|id| {
+            let is_coming = !is_own(id.as_str()) && !is_there(settings, whose);
+            is_coming || settings.is_signed_in(id)
+        });
         (whose, is_the_same, Place::of(settings, whose))
     });
     let places: Vec<_> = places.collect();
@@ -420,14 +427,14 @@ pub async fn finish(
         };
         let finishes = finishes(gateway.clone(), caller, finishing);
         Ok(Some(
-            view.work(|work| work.once(key, LONGEST, finishes, now)),
+            view.work(|work| work.once(key, AT_MOST, finishes, now)),
         ))
     })?;
     let Some(finishing) = finishing else {
         return Ok(());
     };
     let too_slow = |_| refused("that took too long. Start again");
-    Ok(timeout(LONGEST * 2, finishing.ends())
+    Ok(timeout(AT_MOST, finishing.ends())
         .await
         .map_err(too_slow)??)
 }
@@ -441,6 +448,7 @@ async fn finishes(gateway: Gateway, caller: Caller, it: Finishing) -> Result<()>
         then,
     } = it;
     let services = gateway.with(|core| core.view().mine::<State>().services.clone());
+    let _one_at_a_time = services.gets_one(whose).await;
     let Begun {
         attempt,
         installation,
@@ -502,6 +510,7 @@ fn is_signed_in(step: &mut Step, whose: Whose, began: &Began, session: &Session)
         let signed_in = shared::SignedIn {
             installation,
             since_ms,
+            is_over: false,
         };
         state
             .accounts

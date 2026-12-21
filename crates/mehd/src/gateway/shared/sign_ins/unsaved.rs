@@ -32,12 +32,31 @@ fn keeps(step: &mut Step, whose: Whose, it: &Unsaved) -> Result<()> {
     let id = SecretId::SignIn { whose };
     let secrets = step.secrets();
     let is_yours = it.was.is_some() && secrets.get(&id) == it.was.as_ref();
+    let to_end = it.was.as_ref().and_then(|was| secrets.to_end_with(was));
+    let has_ended = it.is.as_ref().and_then(|is| Session::read(is.reveal()));
+    let has_ended = has_ended.is_some_and(|session| session.has_ended());
     match it.is.as_ref().map(|is| is.reveal().to_owned()) {
         Some(is) if is_yours => secrets.renew(&id.to_string(), is),
-        Some(is) => drop(secrets.must_end(&id, is)),
+        Some(is) => match to_end {
+            Some(ending) => secrets.renew_to_end(ending, is),
+            None => drop(secrets.must_end(&id, is)),
+        },
         None => {}
     }
+    if is_yours && has_ended {
+        is_over(step, whose)?;
+    }
     still_open::has_exchanged(step, it.exchange, true)
+}
+
+fn is_over(step: &mut Step, whose: Whose) -> Result<()> {
+    step.edit(|state| {
+        let its = whose.extension().and_then(|id| state.accounts.get_mut(&id));
+        if let Some(its) = its {
+            its.is_over = true;
+        }
+        Ok(())
+    })
 }
 
 pub(super) fn save(gateway: &Gateway, whose: Whose, new: Option<Unsaved>) -> Result<()> {

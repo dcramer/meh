@@ -15,7 +15,11 @@ use crate::{
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::{find::is_many, words};
+use meh_client::{
+    connectors::{self, Act},
+    find::is_many,
+    words,
+};
 use meh_desktop::{
     setup::{self, Offer},
     standing::Standing,
@@ -578,7 +582,7 @@ impl Shell {
             .children(later);
         let mut content = vec![head.into_any_element()];
         content.extend(which_device);
-        let box_name = "Search, or paste a GitHub URL or a folder's path";
+        let box_name = "Search, or paste a repo URL or a folder's path";
         content.push(
             names::field(
                 box_name,
@@ -680,11 +684,14 @@ impl Shell {
     }
 
     fn offer_to_sign_in(&self, waiting: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let github = &self.hub.read(cx).index.github;
-        if github.is_signed_in() || github.cannot_sign_in {
+        let its = shared::Whose::Extension(GITHUB.parse().ok()?);
+        let index = &self.hub.read(cx).index;
+        let github = connectors::row_of(index, its).filter(|_| index.state.has_on(GITHUB))?;
+        github.wants_sign_in?;
+        let expired = github.way_in.acts.contains(&Act::SignInAgain);
+        if !expired && !github.way_in.acts.contains(&Act::SignIn) {
             return None;
         }
-        let its = shared::Whose::Extension(GITHUB.parse().ok()?);
         let title = "Sign in to GitHub";
         let row = match self.fields.connectors.how_far_it_is(its) {
             Some(words) => {
@@ -695,8 +702,8 @@ impl Shell {
                 led_by(Some(spinner), "github", title, words, cx).child(cancel)
             }
             None => {
-                let why = match github.is_over {
-                    true => "Its sign-in expired",
+                let why = match expired {
+                    true => &*github.way_in.words,
                     false => "Lists your repos here.",
                 };
                 answer("github", title, why, waiting, cx)

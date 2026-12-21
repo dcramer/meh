@@ -258,13 +258,7 @@ async fn it_ends_when_its_file_says_another_account() {
     let shop = Shop::new().await;
     let _works = shop.office.works();
     shop.signs_in().await;
-    let token = shop.token();
-
-    shop.keeps(manifest(|its| its["client"] = "".into()));
-    assert_eq!(shop.token(), token, "a build that can't sign in keeps it");
-    renew_now(&shop.office.bench.gateway).await;
-    let asked = shop.acme.asked();
-    assert_eq!(asked[0]["client_id"], "c1");
+    shop.acme.asked();
     shop.keeps(manifest(|_| ()));
     assert!(shop.token().is_some());
 

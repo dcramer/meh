@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 
 const SIGNED_OUT: &str = "Signed out";
 pub(super) const CANT_SIGN_IN: &str = "This build of meh can't sign in";
+const CANT_RENEW: &str = "This build of meh can't renew it";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
@@ -86,7 +87,14 @@ pub(super) fn way_in(
     let is_http = matches!(connector.server, McpServer::Http { .. });
     let way = match &state.way_in {
         api::WayIn::SignedIn { who, since_ms } => {
-            return signed_in(state, who.as_deref(), *since_ms, now);
+            let way = signed_in(state, who.as_deref(), *since_ms, now);
+            return match cant_sign_in(account) {
+                true => WayIn {
+                    about: CANT_RENEW.to_owned(),
+                    ..way
+                },
+                false => way,
+            };
         }
         api::WayIn::Expired { who } => {
             return WayIn {

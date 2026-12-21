@@ -3,7 +3,7 @@ use crate::adapter::Reply;
 use crate::words::{say, whole_sentence};
 use meh_link::{
     answer::Failure,
-    shared::{Archiving, GITHUB},
+    shared::{Archiving, GITHUB, State},
 };
 use meh_proto::{
     content::Block,
@@ -62,7 +62,7 @@ impl Panel for PullRequest {
             .summary(context.thread)
             .is_ok_and(|summary| summary.now().is_running());
         let next = match &pr {
-            _ if context.desk.state().github_is_signed_out() => None,
+            _ if not_signed_in(&context.desk.state()).is_some() => None,
             Some(pr) => next(pr, is_running),
             None => (!is_running && context.desk.is_on_github(context.thread))
                 .then(|| Button::new("Open a pull request", json!(Tell::Open))),
@@ -223,19 +223,40 @@ fn fix(comment: &Comment) -> String {
     )
 }
 
-fn signed_out() -> View {
-    let its_page = format!("{EXTENSION_PAGE}{GITHUB}");
-    View::Nothing {
-        title: "GitHub isn't signed in".into(),
-        text: "Pull requests show up here once it is.".into(),
-        button: Some(Button::link("Sign in", its_page)),
+fn not_signed_in(settings: &State) -> Option<View> {
+    let kept = settings.extensions.get(GITHUB)?;
+    let id = GITHUB.parse().ok()?;
+    let has_expired = settings.has_expired(id);
+    if settings.is_signed_in(id) && !has_expired {
+        return None;
     }
+    let (title, text) = match has_expired {
+        true => (
+            "GitHub's sign-in expired",
+            "Pull requests show up here once you sign in again.",
+        ),
+        false => (
+            "GitHub isn't signed in",
+            "Pull requests show up here once it is.",
+        ),
+    };
+    let its_page = format!("{EXTENSION_PAGE}{GITHUB}");
+    let can_sign_in = kept.account().is_some_and(|its| its.can_sign_in());
+    Some(match can_sign_in {
+        true => View::Nothing {
+            title: title.into(),
+            text: text.into(),
+            button: Some(Button::link("Sign in", its_page)),
+        },
+        false => View::nothing(title, "This build of meh can't sign in."),
+    })
 }
 
 async fn overview(context: &Context<'_>) -> Result<View, Failure> {
     let Context { desk, thread, .. } = *context;
-    if desk.state().github_is_signed_out() {
-        return Ok(signed_out());
+    desk.uses_github()?;
+    if let Some(view) = not_signed_in(&desk.state()) {
+        return Ok(view);
     }
     let Some(Known {
         is: pr, trouble, ..
@@ -473,7 +494,51 @@ fn pull_request(pr: &PrDetail, rules: Option<&Archiving>) -> Vec<View> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::pr::{Check, MergeMethod, Merging, Queued};
+    use meh_link::shared::SignedIn;
+    use meh_proto::{
+        extension::{Kept, Package},
+        pr::{Check, MergeMethod, Merging, Queued},
+    };
+
+    #[test]
+    fn it_says_why_github_shows_nothing_and_offers_to_sign_in_if_it_can() {
+        let shows = |client: &str, its: Option<SignedIn>| {
+            let account = json!({"authorize": "https://github.com/a",
+                "token": "https://github.com/t", "client": client,
+                "hosts": {"github.com": "Bearer"}});
+            let ours = json!({"api": 3, "account": account});
+            let manifest = json!({"extensions": {"tools.meh": ours}}).to_string();
+            let kept = Kept::without_files(&Package::new(manifest, ""));
+            let mut settings = State::default();
+            settings.extensions.insert(GITHUB.to_owned(), kept);
+            let its = its.map(|its| (GITHUB.parse().unwrap(), its));
+            settings.accounts.extend(its);
+            match not_signed_in(&settings)? {
+                View::Nothing {
+                    title,
+                    text,
+                    button,
+                } => Some((title, text, button.is_some())),
+                other => panic!("{other:?}"),
+            }
+        };
+        let signed_in = SignedIn::default();
+        let over = SignedIn {
+            is_over: true,
+            ..SignedIn::default()
+        };
+        assert_eq!(not_signed_in(&State::default()), None);
+        assert_eq!(shows("c1", Some(signed_in.clone())), None);
+        assert_eq!(shows("", Some(signed_in)), None);
+        let cant = "This build of meh can't sign in.";
+        let (out, expired) = ("GitHub isn't signed in", "GitHub's sign-in expired");
+        for (its, title) in [(None, out), (Some(over), expired)] {
+            let (said, _, has_a_button) = shows("c1", its.clone()).unwrap();
+            assert_eq!((&*said, has_a_button), (title, true));
+            let (said, text, has_a_button) = shows("", its).unwrap();
+            assert_eq!((&*said, &*text, has_a_button), (title, cant, false));
+        }
+    }
 
     fn open() -> PrDetail {
         PrDetail {

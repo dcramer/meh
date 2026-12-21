@@ -393,7 +393,7 @@ renews it. No device, agent or code of the extension gets it.
 | `authorize`, `token` | Where you sign in, with OAuth and PKCE. Both on the same host, without a `?` |
 | `client` | The ID of the app you made at the service. It has no secret, and allows `http://127.0.0.1/auth/callback` with any port |
 | `scopes` | What it asks the service for. Leave it out if the service needs none |
-| `who` | Where the service says who signed in, as a [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) into the answer: `{ "url": "https://api.acme.dev/me", "at": "/login" }`. On one of the `hosts`. Without it, meh only shows since when |
+| `who` | Where the service says who signed in, as a [JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) into the answer: `{ "url": "https://api.acme.dev/me", "at": "/login" }`. On one of the `hosts`. A name, a login or an email: one line of 100 characters at most, or meh doesn't show it. Without it, meh only shows since when |
 | `hosts` | Who gets the sign-in, and the word before it: `Bearer`, unless the service says another. `Basic acme` sends it as the password of `acme`. Whole names, 16 at most. A server on any other host is called without it |
 
 You see where you sign in and which other hosts get it before you add the extension. If an update changes any of this, you

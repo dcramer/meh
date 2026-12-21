@@ -1,7 +1,7 @@
 use super::{STEPS, Store, open};
 use crate::{
     gateway::{
-        Apps, Elsewhere, Gateway,
+        Apps, Elsewhere, Gateway, Keep, While,
         base::secrets::SecretId,
         bench::opened,
         shared::{github::whose, sign_ins::App},
@@ -95,12 +95,37 @@ fn whoever_was_signed_in_to_github_stays_signed_in_whatever_the_build_can_do() {
 }
 
 #[test]
+fn github_ships_whatever_number_of_your_own_you_have() {
+    let office = Office::with(Some(&session(|_| ())));
+    let gateway = office.opened(None);
+    let kept = gateway.index().state.extensions[GITHUB].clone();
+    let own = (0..500).map(|number| (format!("own:its-{number}"), kept.clone()));
+    let own: Vec<_> = own.collect();
+    let saved = gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            step.edit(|state| {
+                state.extensions.remove(GITHUB);
+                state.extensions.extend(own);
+                Ok(())
+            })
+        })
+    });
+    saved.unwrap();
+    drop(gateway);
+    let gateway = office.opened(None);
+    assert!(gateway.index().state.extensions.contains_key(GITHUB));
+    assert_eq!(gateway.github_token().unwrap().0, "gho-1");
+}
+
+#[test]
 fn one_that_ran_out_says_so_and_one_that_cant_be_read_is_gone() {
     let over = Office::with(Some(&session(|its| its["is_over"] = json!(true))));
     let gateway = over.opened(Some("one its-secret"));
     let account = gateway.index().github;
     assert_eq!(account.who.as_deref(), Some("dana"));
     assert!(account.is_over && gateway.github_token().is_none());
+    let settings = gateway.index().state;
+    assert!(settings.has_expired(GITHUB.parse().unwrap()));
     assert!(!over.holds("account/github").unwrap().contains("gho-1"));
 
     let for_good = session(|its| {

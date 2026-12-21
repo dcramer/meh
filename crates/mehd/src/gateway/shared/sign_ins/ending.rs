@@ -1,15 +1,17 @@
 use super::{
-    EVERY, State,
+    AT_MOST, EVERY, State,
     built_in::Ends,
     held,
+    renewing::renews,
     service::{Ended, Session},
     still_open,
+    unsaved::save,
 };
 use crate::{
     gateway::{
-        Gateway, Keep, View, While,
+        Gateway, Keep, Result, View, While,
         base::{
-            secrets::{EndingId, Secrets},
+            secrets::{Ending, EndingId, Secret, Secrets},
             work::{Did, Failed, Job, Next},
         },
     },
@@ -24,7 +26,6 @@ use meh_link::{
 use std::time::Duration;
 
 const GIVES_UP_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
-const LONGEST: Duration = Duration::from_secs(60);
 
 pub(super) fn key(id: EndingId) -> Key {
     Key::new(Kind::EndingSignIns, id.to_string())
@@ -37,12 +38,6 @@ pub(super) fn still_live(secrets: &Secrets, now: u64) -> impl Iterator<Item = Wh
     })
 }
 
-fn may_have_a_newer_one(view: &View, whose: Whose) -> bool {
-    let mine = view.mine::<State>();
-    let is_signed_in = held(view.secrets(), whose).is_some();
-    is_signed_in || mine.begun.keys().any(|(its, _)| *its == whose) || mine.exchanges.has(whose)
-}
-
 pub(super) fn want(view: &mut View) {
     let all = view.secrets().to_end().iter();
     let its = all.filter(|(_, its)| whose_sign_in(&its.name).is_some());
@@ -50,7 +45,7 @@ pub(super) fn want(view: &mut View) {
         key: key(*id),
         every: EVERY,
         last_ms: None,
-        limit: LONGEST,
+        limit: AT_MOST,
         is_shown: false,
     });
     let jobs: Vec<_> = jobs.collect();
@@ -58,31 +53,30 @@ pub(super) fn want(view: &mut View) {
 }
 
 async fn ends(gateway: Gateway, which: String) -> Did {
-    let found = gateway.with(|core| {
-        let view = core.view();
-        let id: EndingId = which.parse().ok()?;
-        let its = view.secrets().to_end().get(&id)?.clone();
-        let whose = whose_sign_in(&its.name)?;
-        let services = view.mine::<State>().services.clone();
-        let ends = match may_have_a_newer_one(&view, whose) {
-            true => Ends::OnlyIt,
-            false => Ends::All,
-        };
-        Some((id, its, whose, services, ends))
+    let found = which.parse().ok().and_then(|id| {
+        let (whose, _) = to_end(&gateway, id)?;
+        Some((id, whose))
     });
-    let Some((id, its, whose, services, ends)) = found else {
+    let Some((id, whose)) = found else {
+        return Ok(Next::Never);
+    };
+    let services = gateway.with(|core| core.view().mine::<State>().services.clone());
+    let _alone = services.ends_one(whose).await;
+    save(&gateway, whose, None)?;
+    let Some((_, its)) = to_end(&gateway, id) else {
         return Ok(Next::Never);
     };
     let now = now_ms();
     let session = Session::read(its.value.reveal());
-    let still_open = session
-        .as_ref()
-        .and_then(|session| Some((session, session.still_open(now)?)));
+    let still_open = session.and_then(|session| {
+        let open = session.still_open(now)?;
+        Some((session, open))
+    });
     let is_too_old = now.saturating_sub(its.since_ms) > GIVES_UP_AFTER.as_millis() as u64;
     let left = match still_open {
         None => None,
         Some((_, open)) if is_too_old => Some(open),
-        Some((session, open)) => match services.revoke(whose, session, ends).await {
+        Some((session, open)) => match revokes(&gateway, whose, its.value, session).await {
             Ok(Ended::There) => None,
             Ok(Ended::OnlyHere) => Some(open),
             Err(error) => {
@@ -101,4 +95,25 @@ async fn ends(gateway: Gateway, which: String) -> Did {
         })
     })?;
     Ok(Next::Never)
+}
+
+fn to_end(gateway: &Gateway, id: EndingId) -> Option<(Whose, Ending)> {
+    gateway.with(|core| {
+        let its = core.view().secrets().to_end().get(&id)?.clone();
+        Some((whose_sign_in(&its.name)?, its))
+    })
+}
+
+async fn revokes(gateway: &Gateway, whose: Whose, was: Secret, it: Session) -> Result<Ended> {
+    let services = gateway.with(|core| core.view().mine::<State>().services.clone());
+    let session = match services.is_renewed_to_end(whose, &it) {
+        true => renews(gateway, whose, was, it).await?,
+        false => it,
+    };
+    let has_a_newer_one = gateway.with(|core| held(core.view().secrets(), whose).is_some());
+    let ends = match has_a_newer_one {
+        true => Ends::OnlyIt,
+        false => Ends::All,
+    };
+    Ok(services.revoke(whose, &session, ends).await?)
 }
