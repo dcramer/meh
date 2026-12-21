@@ -66,6 +66,7 @@ How far it gets depends on where it runs:
     ["Push code", { partly: "To meh's branches" }, true, true],
     ["Merge a pull request", false, true, true],
     ["Change devices, keys and settings", false, true, true],
+    ["Act as you where a connector or extension is signed in", { partly: "While you leave it on" }, true, true],
     ["Read your keys", { partly: "Those it was lent" }, { partly: "Those it was lent" }, true],
   ]}
   caption="A script's key on a device counts as the app. A <a href='/docs/profiles/#keeping-work-and-personal-apart'>group</a> decides which projects a worker has."
@@ -118,9 +119,10 @@ what you can in your [repositories](/docs/pull-requests/#security).
 | Pushes and pull requests | GitHub |
 | What an agent looks up, fetches or sends | Anywhere. Nothing stops it yet |
 | What it passes to a [connector](/docs/mcp/) | That connector's server |
+| What an [extension's command](/docs/extension-spec/#a-command) asks its service | That service, from the gateway. Anything else it looks up, from the device |
 | Which repositories you add [skills](/docs/skills/) from | GitHub |
 | Requests for connectors' icons | The websites of those services |
-| Updates, and installing agents | meh.tools and GitHub, and where the agents come from |
+| Updates, and installing agents and commands | meh.tools and GitHub, and where the agents and commands come from |
 | Errors and traces | Nobody, [unless you turn it on](/docs/logs/) |
 
 There's no account with us, and none of your data passes through a server of ours.

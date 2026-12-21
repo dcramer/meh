@@ -25,7 +25,7 @@ long-files/
 
 It's a plugin in the open [Agent Plugins](https://agent-plugins.org/specification) format, with meh's part in `tools.meh`.
 The code is one TypeScript file that can only import `"meh"`. There's nothing to build. It can also bring
-[a server with tools for agents](#tools-for-agents). To keep one, all its files together can be 64 KB at most.
+[a server with tools for agents](#tools-for-agents), and [a command](#a-command). To keep one, all its files together can be 64 KB at most.
 
 ## plugin.json
 
@@ -48,9 +48,10 @@ The code is one TypeScript file that can only import `"meh"`. There's nothing to
 | --- | --- |
 | `name` | Lowercase letters, digits and hyphens, 40 at most. Keeping one with the same name replaces it |
 | `description` | One line |
-| `api` | `1`, or `2` with a `name`, an `icon`, `settings`, an `account` or a server at an address. A meh that's older than the number says so, and doesn't load it |
+| `api` | `1`, or `2` with a `name`, an `icon`, `settings`, an `account` or a server at an address, or `3` with `commands`. A meh that's older than the number says so, and doesn't load it |
 | `name`, `icon` | What it's called in Settings. Its `panel`, `page` and `screens` get the same unless they say another |
 | `account` | A service that you [sign in to](#an-account) |
+| `commands` | [Commands](#a-command) that agents can run, signed in with its `account` |
 | `settings` | `true`, for [a view on its page in Settings](#its-settings). Needs an `account` |
 | `sends_threads` | `true`, if that view chooses [where your threads are sent](#where-your-threads-are-sent) |
 | `panel.name` | What its tab says |
@@ -263,7 +264,63 @@ renews it. No device, agent or code of the extension gets it.
 You see where you sign in and which other hosts get it before you add the extension. If an update changes any of this, you
 sign in again.
 
-An account needs a use: a server at an address, or settings.
+An account needs a use: a server at an address, a command, or settings.
+
+### A command
+
+A program that agents run in their shell, such as a service's own command line tool. It's signed in, and never has the sign-in.
+
+```json
+"commands": {
+  "acme": {
+    "version": "2.4.1",
+    "get": {
+      "linux-x64": { "url": "https://acme.dev/dl/2.4.1/acme-linux-x64", "sha256": "9f86…" },
+      "darwin-arm64": { "url": "https://acme.dev/dl/2.4.1/acme-darwin-arm64", "sha256": "60af…" }
+    },
+    "env": {
+      "http_proxy": "${DOOR}",
+      "https_proxy": "${DOOR}",
+      "ACME_URL": "http://acme.dev",
+      "ACME_TOKEN": "${KEY}",
+      "ACME_HOME": "${FILES}"
+    }
+  }
+}
+```
+
+| | |
+| --- | --- |
+| **Its name** | What agents type. Lowercase letters, digits and hyphens |
+| `version` | An exact one. A new version waits for a yes, unless the extension comes from meh |
+| `get` | One file that runs as it is, for each of `linux-x64`, `linux-arm64`, `darwin-x64` and `darwin-arm64` it has. `https`, with the SHA-256 of the file. Agents on other systems don't have the command |
+| `env` | What it's started with. meh fills in `${DOOR}`, `${KEY}` and `${FILES}`. The device's own proxy settings are taken out first |
+| `${DOOR}` | A proxy on the device, for this run only |
+| `${KEY}` | For a tool that won't start without a token. It's made up for this run, and worth nothing to the service |
+| `${FILES}` | An empty folder for this run, apart from what the device's own tool keeps. It's deleted afterwards, so the tool remembers nothing |
+
+<Seq
+  actors={["acme", "Its device", "Gateway", "acme.dev"]}
+  steps={[
+    { from: "acme", to: "Its device", say: "<code>http://acme.dev</code>, through <code>${DOOR}</code>" },
+    { from: "Its device", to: "Gateway", say: "Without the made-up key" },
+    { at: "Gateway", do: "Still on, and signed in?" },
+    { from: "Gateway", to: "acme.dev", say: "Over https, with your sign-in" },
+    { from: "acme.dev", to: "acme", say: "The answer, as it comes" },
+  ]}
+  caption="The gateway asks itself that for each request. What goes to any other host leaves from the device, without your sign-in."
+/>
+
+- **The tool has to call the account's hosts with `http://`,** and use a proxy for that. The door can't add a sign-in to what's already
+  encrypted, so it refuses `https://` to them. From the gateway on it's always `https`.
+- **The MCP server's host is left out.** A command gets no sign-in there, only the server's own tools do.
+- **A device's own command wins.** If it has an `acme` in its `PATH`, agents there get that one, with its own sign-in.
+- **The first extension that brings a name keeps it.** The page of another one with the same command says whose it is.
+- **It's fetched when an agent first runs it,** and deleted once nobody used it for a month.
+- **Turned off, signed out or removed,** a command that's running is refused from then on. meh doesn't end it, or repeat anything.
+- **Agents have it once you keep the extension,** and not while you try it.
+
+**Next:** files in an archive, files of your own to start it with, and a socket for tools that take one instead of a proxy.
 
 ### What a device lacks
 
@@ -507,3 +564,4 @@ was shown:
 | `glance` fails | Its line on the overview is empty |
 | It takes too long or too much memory | meh stops that call. The next one starts anew |
 | It draws a part this meh doesn't know | That part says to update meh. The rest is drawn |
+| A device's meh is too old for `commands` | Its agents have the server's tools, and not the command |

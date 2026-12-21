@@ -5,8 +5,8 @@ change starts there, and tests run its example. This is what was decided, and wh
 was measured are in [#313](https://github.com/dcramer/meh/issues/313).
 
 A **view** runs in the desktop app behind a wall, and a **program** runs as you on the device of the thread that uses it. The
-gateway runs neither, but it keeps an extension's **account**, calls its **server at an address**, reads for its **settings**
-and sends threads where those say.
+gateway runs neither, but it keeps an extension's **account**, calls its **server at an address**, passes on what its
+**commands** ask, reads for its **settings** and sends threads where those say.
 
 ## Decided
 
@@ -32,6 +32,7 @@ and sends threads where those say.
 
 ## What gets around the wall
 
+- **A command it brings runs as you,** from a file with a fixed hash. The sign-in it uses stays on the gateway.
 - **A program it brings runs as you.** So its exact command is shown, `npx` and the like need an exact
   version, it gets no variables of its own, and any update of one that isn't from meh waits for a yes.
 - **`say` reaches an agent,** which has no sandbox. A new version waits for a yes.
@@ -52,6 +53,8 @@ looking. It ends when `mcp.json` or a file it names changes.
 | **What one may do and runs,** read without the engine | `meh-proto/src/extension.rs` and its folder |
 | **What's offered, kept and updated** | `gateway/components/extensions/` |
 | **Reading from an account's hosts** | `gateway/shared/account.rs` |
+| **Its commands on a device,** and the door they go through | `mehd/src/desk/commands.rs`, `mehd/src/commands.rs` and its folder |
+| **The door's other end,** which checks each request and adds the sign-in | `gateway/components/connectors/door.rs` |
 | **Sending threads** | `gateway/components/exports.rs` and its folder |
 | **Its server, and trying one** | `mehd/src/desk/extensions.rs`, `desk/trying.rs` |
 | **Live screens** | `mehd/src/screens.rs`, `meh-app/src/screen.rs` |
