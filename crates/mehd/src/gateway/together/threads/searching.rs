@@ -7,7 +7,7 @@ use crate::gateway::{
 };
 use meh_link::{
     answer::read,
-    api::{order, threads::SearchThreads},
+    api::{Listed, order, threads::SearchThreads},
     find::with_those_above,
     search::{Hit, Results},
 };
@@ -32,10 +32,13 @@ pub fn searches(gateway: &Gateway, by: &Caller, search: &SearchThreads) -> mpsc:
         let out = out.clone();
         let asking = async move {
             let results = match searches_on(&gateway, &by, worker, search).await {
-                Ok(hits) => {
+                Ok(mut hits) => {
                     let threads = gateway.with(|core| {
-                        let found = hits.iter().map(|hit| hit.thread);
-                        with_those_above(&core.view().index().threads, found)
+                        let view = core.view();
+                        let threads = &view.index().threads;
+                        let is_its = |its: &Listed| its.worker == worker;
+                        hits.retain(|hit| threads.get(&hit.thread).is_some_and(is_its));
+                        with_those_above(threads, hits.iter().map(|hit| hit.thread))
                     });
                     Results::Hits {
                         worker,
