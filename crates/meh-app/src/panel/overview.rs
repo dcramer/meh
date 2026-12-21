@@ -10,10 +10,7 @@ use crate::{
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    component::input::{InputEvent, InputState},
-    *,
-};
+use gpui_kit::*;
 use meh_client::{
     now_ms,
     tabs::{Key, Kind, Tab, Thing, address},
@@ -49,53 +46,7 @@ fn about(thing: &Thing) -> String {
 }
 
 impl Shell {
-    fn address_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
-        if let Some(field) = &self.side.address {
-            return field.clone();
-        }
-        let field = cx.new(|cx| InputState::new(window, cx).placeholder("Open a port or a URL"));
-        cx.subscribe_in(&field, window, |shell, field, event, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                let typed = field.read(cx).value().to_string();
-                field.update(cx, |field, cx| field.set_value("", window, cx));
-                shell.side.asks_for_a_page = false;
-                shell.open_page(&typed, window, cx);
-            }
-        })
-        .detach();
-        self.side.address = Some(field.clone());
-        field
-    }
-
-    pub fn ask_for_a_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let asks_already = self.side.asks_for_a_page && self.side.tabs.at.is_none();
-        self.open_overview(window, cx);
-        self.side.asks_for_a_page = !asks_already;
-        if self.side.asks_for_a_page {
-            let field = self.address_field(window, cx);
-            field.update(cx, |field, cx| field.focus(window, cx));
-        }
-        cx.notify();
-    }
-
-    pub fn stops_asking_for_a_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let is_seen = self.is_side_open() && self.side.tabs.at.is_none();
-        if !is_seen || !std::mem::take(&mut self.side.asks_for_a_page) {
-            return false;
-        }
-        self.focus_main(window, cx);
-        cx.notify();
-        true
-    }
-
     pub fn render_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let field = self.side.asks_for_a_page.then(|| {
-            let field = self.address_field(window, cx);
-            crate::names::field(
-                "Open a port or a URL",
-                ui::input(&field).aria_label("Open a port or a URL"),
-            )
-        });
         let up = self.what_is_up(cx);
         let changes = self.that_opens("change", cx).map(|it| it.id.clone());
         let has_a_place = |plugin: &&Plugin| {
@@ -120,7 +71,6 @@ impl Shell {
             .gap(px(18.))
             .px(px(16.))
             .pb(px(18.))
-            .children(field)
             .when(is_heard, |body| {
                 body.when(!tools.is_empty(), |body| {
                     body.child(div().flex().flex_wrap().gap(px(6.)).children(tools))

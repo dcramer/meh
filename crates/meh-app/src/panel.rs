@@ -139,8 +139,6 @@ pub struct Side {
     asking: Option<Task<()>>,
     waiting: bool,
     fields: InputsInView,
-    address: Option<Entity<InputState>>,
-    asks_for_a_page: bool,
     used: BTreeMap<ThreadId, ThreadUsed>,
     prints: BTreeSet<String>,
     details_scroll: ScrollHandle,

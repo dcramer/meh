@@ -14,7 +14,7 @@ const WIDEST: f32 = 136.;
 const ONLY_AN_ICON: f32 = 34.;
 const ROOM_FOR_WORDS: f32 = 88.;
 const BETWEEN: f32 = 2.;
-const AROUND: f32 = 156.;
+const AROUND: f32 = 124.;
 
 #[derive(Default)]
 pub struct Strip {
@@ -47,10 +47,6 @@ impl Shell {
             .occlude()
             .when(at_home, |home| home.bg(look.raise_3).aria_selected(true))
             .on_click(cx.listener(|shell, _, window, cx| shell.open_overview(window, cx)));
-        let another = "Open a port or a URL";
-        let another = ui::icon_button("open-page", "plus", another, &self.holes, cx)
-            .occlude()
-            .on_click(cx.listener(|shell, _, window, cx| shell.ask_for_a_page(window, cx)));
         let tabs = &self.side.tabs;
         let at = tabs
             .open
@@ -93,7 +89,6 @@ impl Shell {
                     .track_scroll(&self.side.strip.scroll)
                     .children(tabs),
             )
-            .child(another)
             .child(div().flex_1())
             .child(wide)
             .child(hide)
