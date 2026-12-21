@@ -40,7 +40,7 @@ test('a run gets an empty room, and only the rooms of runs that ended over an ho
 
   execFileSync(SCRIPT, { env: { ...process.env, NEXTEST_ENV: said } });
 
-  assert.equal(readFileSync(said, 'utf8'), `TMPDIR=${own}\nGIT_CONFIG_GLOBAL=/dev/null\n`);
+  assert.equal(readFileSync(said, 'utf8'), `TMPDIR=${own}\nGIT_CONFIG_GLOBAL=/dev/null\nSHELL=/bin/sh\n`);
   assert.ok(existsSync(own) && !existsSync(join(own, 'left')));
   assert.ok(existsSync(join(inUse, 'left')));
   assert.ok(existsSync(join(justEnded, 'left')));
