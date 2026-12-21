@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { CHROME } from '../web/conversation/test/browser/installed.ts';
+import { some, watched, whatIsnt, whatsStaged } from './staged.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const APP = 'meh-app';
@@ -75,6 +76,8 @@ export function changedBy(changes, crates) {
   return { crates: changed, browser };
 }
 
+export const inTree = (tree, crates) => crates.filter((name) => tree.split('\n').some((line) => line.startsWith(`${name} v`)));
+
 export const andWhatUsesThem = (crates) => [...crates].map((name) => `rdeps(=${name})`).join(' | ');
 
 const running = new Set();
@@ -92,11 +95,12 @@ function stopAll() {
 }
 
 class Failed extends Error {}
+class Edited extends Failed {}
 
-async function run(name, command) {
+async function run(name, command, env = {}) {
   if (stopping) throw new Failed(name);
   const began = Date.now();
-  const child = spawn(command[0], command.slice(1), { cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(command[0], command.slice(1), { cwd: root, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } });
   if (child.pid) running.add(child);
   let all = '';
   let said = '';
@@ -113,7 +117,7 @@ async function run(name, command) {
   if (stopping) throw new Failed(name);
   if (ended) {
     stopAll();
-    console.log(`\n${all}\nfailed: ${name}, ${ended}\n> ${command.join(' ')}`);
+    console.log(`\n${all}\nfailed: ${name}, ${ended}\n> ${[...Object.entries(env).map((it) => it.join('=')), ...command].join(' ')}`);
     throw new Failed(name);
   }
   console.log(`  ok  ${name}  ${((Date.now() - began) / 1000).toFixed(1)} s`);
@@ -133,7 +137,7 @@ const quickChecks = () => [
   run('extension types', ['web/conversation/node_modules/.bin/tsc', '-p', 'crates/meh-extensions']),
   run('conversation', ['npm', '--prefix', 'web/conversation', 'test']),
   run('site', ['npm', '--prefix', 'web/site', 'test']),
-  run('scripts', ['node', '--test', ...['licenses/licenses', 'install', 'install-built', 'mac-sign', 'mac-release', 'package', 'send', 'checks', 'gateway-folders', 'packages', 'dev', 'hook', 'docs', 'traces', 'room-for-tests', 'look/look'].map((name) => `scripts/${name}.test.mjs`), 'agents/claude.test.mjs']),
+  run('scripts', ['node', '--test', ...['licenses/licenses', 'install', 'install-built', 'mac-sign', 'mac-release', 'package', 'send', 'checks', 'gateway-folders', 'packages', 'dev', 'hook', 'docs', 'traces', 'room-for-tests', 'staged', 'look/look'].map((name) => `scripts/${name}.test.mjs`), 'agents/claude.test.mjs']),
   run('licenses', ['node', 'scripts/licenses/licenses.mjs', '--check']),
 ];
 
@@ -150,11 +154,23 @@ const has = (program) => succeeds('sh', '-c', 'command -v "$1"', 'sh', program);
 
 const NEXTEST = ['cargo', 'nextest', 'run', '--locked', '--workspace', '--all-targets'];
 
-async function buildTests() {
-  await run('clippy', ['cargo', 'clippy', '--locked', '--workspace', '--all-targets', '--', '-D', 'warnings']);
-  if (has('x86_64-w64-mingw32-gcc')) {
-    await run('clippy for Windows', ['cargo', 'clippy', '--locked', '-p', APP, '--target', 'x86_64-pc-windows-gnu', '--all-targets', '--', '-D', 'warnings']);
-  } else console.log('skipped clippy for Windows, which needs x86_64-w64-mingw32-gcc');
+export const LINT = 'cargo clippy --locked --workspace --all-targets';
+const WINDOWS = ['--locked', '-p', APP, '--target', 'x86_64-pc-windows-gnu'];
+const REFUSES_WARNINGS = { CARGO_BUILD_WARNINGS: 'deny' };
+
+async function lintForWindows(crates) {
+  if (!has('x86_64-w64-mingw32-gcc')) {
+    console.log('skipped clippy for Windows, which needs x86_64-w64-mingw32-gcc');
+    return;
+  }
+  const tree = await run('what the Windows app is built from', ['cargo', 'tree', ...WINDOWS, '-e', 'normal,build,dev', '--prefix', 'none']);
+  if (inTree(tree, [...crates]).length) await run('clippy for Windows', ['cargo', 'clippy', ...WINDOWS, '--all-targets'], REFUSES_WARNINGS);
+  else console.log('skipped clippy for Windows, since nothing its app is built from changed');
+}
+
+async function buildTests(crates) {
+  await run('clippy', LINT.split(' '), REFUSES_WARNINGS);
+  await lintForWindows(crates);
   await run('tests built', [...NEXTEST, '--no-run']);
 }
 
@@ -178,11 +194,12 @@ async function linkForAMac(changes) {
 
 const COSTS_OR_MEASURES = '/(^|::)real(_github)?::|::how_fast$/';
 
-async function check(changes) {
+async function check(changes, isStillThat = () => {}) {
   const { crates, browser } = changedBy(changes, cratesHere());
   const mac = process.platform === 'linux' && linksForAMac(changes);
   const harnesses = process.platform === 'linux' && touchesAHarness(changes);
-  await together([...(crates.size ? [buildTests()] : []), ...(harnesses ? [run('Claude Code and Codex', ['scripts/agents-for-tests.sh'])] : []), ...(mac ? [linkForAMac(changes)] : []), ...quickChecks()]);
+  await together([...(crates.size ? [buildTests(crates)] : []), ...(harnesses ? [run('Claude Code and Codex', ['scripts/agents-for-tests.sh'])] : []), ...(mac ? [linkForAMac(changes)] : []), ...quickChecks()]);
+  isStillThat();
   const which = andWhatUsesThem(crates);
   const chosen = harnesses ? ['--run-ignored', 'all', '-E', `(${which}) - test(${COSTS_OR_MEASURES})`] : ['-E', which];
   const tests = crates.size ? [run('Rust tests', [...NEXTEST, ...chosen])] : [];
@@ -192,11 +209,33 @@ async function check(changes) {
   if (browser && has(CHROME)) tests.push(run('conversation in a browser', ['npm', '--prefix', 'web/conversation', 'run', 'test:browser']));
   else if (browser) console.log('skipped the browser tests, which need Chrome. CHROME can say where it is');
   await together(tests);
+  isStillThat();
   const left = [];
   if (!crates.size) left.push('Rust');
   if (!browser) left.push('conversation in a browser');
   if (crates.size && !harnesses) left.push('Claude Code and Codex themselves');
   if (left.length) console.log(`not tested, since nothing in them changed: ${left.join(', ')}`);
+}
+
+async function onlyWhatsStaged() {
+  const left = whatIsnt(root);
+  if (left.length) {
+    console.log(`this tests what's in the worktree, and these aren't staged:\n${some(left)}\nStage them, or take them out until it's done`);
+    throw new Failed('not staged');
+  }
+  const changes = whatsStaged(root);
+  if (!changes.length) console.log('nothing is staged, so this tests the last commit');
+  console.log("don't edit until this is done: it tests what's in the worktree");
+  const since = watched(root);
+  const isStillThat = () => {
+    const edited = since();
+    if (edited.length) throw new Edited(`\nfailed: these changed meanwhile, so what ran isn't what's staged:\n${some(edited)}\nStage them, or take them out, and run it again`);
+  };
+  try {
+    await check(changes.length ? changes : undefined, isStillThat);
+  } finally {
+    isStillThat();
+  }
 }
 
 if (process.argv[1] === import.meta.filename) {
@@ -206,10 +245,10 @@ if (process.argv[1] === import.meta.filename) {
       process.exitCode = 1;
     });
   }
-  const [option, file] = process.argv.slice(2);
-  const changes = option === '--changes' ? readFileSync(file, 'utf8').split('\n').filter(Boolean) : undefined;
-  await check(changes).catch((error) => {
+  const checked = async () => (process.argv[2] === '--staged' ? onlyWhatsStaged() : check());
+  await checked().catch((error) => {
     if (!(error instanceof Failed)) throw error;
+    if (error instanceof Edited) console.log(error.message);
     process.exitCode = 1;
   });
 }

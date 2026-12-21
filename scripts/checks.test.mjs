@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
-import { andWhatUsesThem, changedBy, cratesHere, linksForAMac, touchesAHarness, whatAMacLinks } from './checks.mjs';
+import { andWhatUsesThem, changedBy, cratesHere, inTree, LINT, linksForAMac, touchesAHarness, whatAMacLinks } from './checks.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const crates = cratesHere();
@@ -29,6 +29,16 @@ test('a crate has its folder\'s name, the shared lints, and is never published',
 
 test('words build nothing', () => {
   assert.deepEqual(tested('README.md', 'docs/architecture.md', 'web/site/src/content/docs/docs/pairing.mdx', 'scripts/look/look.mjs', 'ios/Meh/MehApp.swift'), []);
+});
+
+test('agents lint with what the checks do, so nothing is linted twice', () => {
+  assert.ok(readFileSync(join(root, 'AGENTS.md'), 'utf8').includes(`| Lint | \`${LINT}\` |`));
+});
+
+test('the Windows app is linted when a crate it is built from changed', () => {
+  const tree = 'meh-app v0.1.0 (/one/crates/meh-app)\nmeh-link v0.1.0 (/one/crates/meh-link)\nserde v1.0.0\nmeh-link v0.1.0 (/one/crates/meh-link) (*)';
+  assert.deepEqual(inTree(tree, ['mehd', 'meh-link', 'meh-app']), ['meh-link', 'meh-app']);
+  assert.deepEqual(inTree(tree, ['mehd', 'meh-phone', 'meh']), []);
 });
 
 test('mehd is linked for a Mac when what that needs may have changed, or nobody says what did', () => {

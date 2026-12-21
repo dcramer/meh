@@ -17,7 +17,7 @@
 | Task | Command |
 | --- | --- |
 | Test one module | `cargo nextest run --locked --workspace -E 'package(mehd) & test(worker::)'` |
-| Lint | `cargo clippy --locked -p <crate> --all-targets` |
+| Lint | `cargo clippy --locked --workspace --all-targets` |
 | Test what's staged, and all that uses it | `./dev test --staged` |
 | Conversation page | `npm test` and `npm run check` in `web/conversation` |
 | Site and docs | `npm test` and `npm run build` in `web/site` |
@@ -36,9 +36,8 @@
 ## Git
 - Commit finished slices to `main`, only your own files: `./dev test --staged && git commit …`. `type(scope): Subject`,
   then why. If it fails, read the file in `target/failed` that it names before you run it again.
-- Test once. If `main` moved, rebase and push: a clean rebase needs only
-  `cargo clippy --locked --workspace --all-targets`, once, and only if Rust changed. Test again only what you changed to
-  solve a conflict.
+- Test once. If `main` moved, rebase and push: a clean rebase needs only the lint, once, and only if Rust changed. Test
+  again only what you changed to solve a conflict.
 - Then push `main` without asking. It publishes `web/site`, so check that it deployed. If commits you didn't make go
   along, say which.
 - `Fixes #12` closes an issue. File a bug you find but won't fix, without private details: issues will be public.

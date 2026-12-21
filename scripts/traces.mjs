@@ -7,25 +7,23 @@ const USAGE = `./dev trace                 the latest traces, one line each
 ./dev trace <words or ID>   those with all of these words, from start to finish, with their logs
   --slow                    the slowest last
   --failed                  only those where something went wrong
-  --home meh-moving-01M9    only what a mehd with this in its MEH_HOME did, also in ./dev test --staged
+  --home meh-moving-01M9    only what a mehd with this in its MEH_HOME did
   --since 10m               or 30s or 2h
   --most 5                  how many. It's 30 lines, or 3 whole traces
   --log                     the log, with what belongs to no trace
-  --staged                  from ./dev test --staged
   --open                    says where to see it in Sentry's own viewer
 
 Every build that isn't for release sends here, with messages, commands and paths. It stays on this device,
 in the memory of \`sentry local\`. Routine requests are left out unless you name them.`;
 
 const root = resolve(import.meta.dirname, '..');
-const staged = join(root, 'target/staged/meh');
 const ROUTINE = /\/v[12]\/(tokens?|challenges?|news|index)|\/link\/|\/events$|^update panel| (thread\/(panels|look_in_folder|watch_folder)|worker\/take_part|ListPanels|LookInFolder|WatchFolder|ListScreens)$/;
 const PREVIOUS = 'sentry.previous_trace';
 const PORTS = [8969, 8970, 8971, 8972, 8973];
 const addressOf = (folder) => join(folder, 'target/traces-to');
 
 function sentry(...args) {
-  const { status, stdout, stderr, error } = spawnSync('sh', ['-c', 'exec 9>&-; exec sentry local "$@"', 'sh', ...args, '--json'], { encoding: 'utf8', timeout: 20_000 });
+  const { status, stdout, stderr, error } = spawnSync('sentry', ['local', ...args, '--json'], { encoding: 'utf8', timeout: 20_000 });
   if (error || status !== 0) return { problem: (error?.message ?? stderr.trim().split('\n')[0]) || `exit code ${status}` };
   return JSON.parse(stdout.slice(stdout.indexOf('{')));
 }
@@ -141,7 +139,7 @@ export function read(args) {
       return args[index];
     };
     const option = args[index];
-    if (['--slow', '--failed', '--log', '--staged', '--open'].includes(option)) wanted[option.slice(2)] = true;
+    if (['--slow', '--failed', '--log', '--open'].includes(option)) wanted[option.slice(2)] = true;
     else if (option === '--home') wanted.home = value();
     else if (option === '--most') wanted.most = Number(value());
     else if (option === '--since') {
@@ -194,15 +192,13 @@ async function main(args) {
   if (args[0] === '--receive') return receive();
   if (args.includes('--help')) return console.log(USAGE);
   const wanted = read(args);
-  const folders = wanted.staged ? [staged] : wanted.home ? [root, staged] : [root];
-  const addresses = folders.map(addressOf).filter((file) => fs.existsSync(file)).map((file) => fs.readFileSync(file, 'utf8').trim());
-  if (!addresses.length) throw new Error('nothing has been traced here yet. ./dev look, run and test start it');
-  const [address] = addresses;
+  if (!fs.existsSync(addressOf(root))) throw new Error('nothing has been traced here yet. ./dev look, run and test start it');
+  const address = fs.readFileSync(addressOf(root), 'utf8').trim();
   if (wanted.open) return console.log(`https://local.sentry.dev/?url=${encodeURIComponent(address.replace(/\/\/[^@]*@/, '//').replace(/\/[^/]*$/, ''))}`);
-  const streams = await Promise.all(addresses.map(received)).catch((error) => {
+  const stream = await received(address).catch((error) => {
     throw new Error(`couldn't read the traces: ${(error.cause?.code ?? error.message).replace(/^Error: |\.$/g, '')}. If sentry local stopped, they're gone, and ./dev look, run and test start it again`);
   });
-  const { traces, logs } = collect(streams.flatMap(parse));
+  const { traces, logs } = collect(parse(stream));
   if (wanted.log) {
     const now = Date.now();
     const lines = logs.filter((log) => wanted.words.every((word) => `${log.text} ${facts(log.facts)}`.toLowerCase().includes(word)) && (!wanted.home || log.home.includes(wanted.home)) && (!wanted.since || now - log.begin < wanted.since));

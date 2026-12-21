@@ -9,8 +9,8 @@ usage() {
 ./dev run [app]         build the app and open it
 ./dev build [app]       only build it
 ./dev test              check format, lints and types, and run the tests that need no accounts
-./dev test --staged     the same for exactly what's staged, leaving out tests of what it can't affect.
-                        A command after it runs instead: ./dev test --staged ./dev test leaves out nothing
+./dev test --staged     the same, leaving out tests of what's staged can't affect. It tests this folder, so
+                        everything in it has to be staged, and nobody edits it until it's done
 ./dev test --clean      what a release checks first, for the last commit, as on GitHub's computers
 ./dev types             write what the conversation page and the apps around it share, from Rust: the page's types,
                         web/conversation/src/proto.ts, samples of what Rust sends that they are checked
@@ -98,8 +98,8 @@ case "$command" in
     ;;
   test)
     if [ "${1:-}" = --staged ]; then
-      shift
-      exec scripts/staged.sh "$@"
+      [ $# = 1 ] || fail '--staged takes nothing else'
+      exec scripts/keep-log.sh staged ./dev test --only-staged
     fi
     if [ "${1:-}" = --clean ]; then
       [ $# = 1 ] || fail '--clean takes nothing else'
@@ -116,7 +116,7 @@ app=''
 only_mehd=''
 release=''
 sign=''
-changes=''
+staged=''
 while [ $# -gt 0 ]; do
   case "$1" in
     windows | linux | mac) app=$1 ;;
@@ -126,7 +126,7 @@ while [ $# -gt 0 ]; do
       ;;
     --release) release=$1 ;;
     --sign) sign=yes ;;
-    --changes) changes=${2:?}; shift ;;
+    --only-staged) staged=--staged ;;
     --) shift; break ;;
     *) fail "don't know $1. ./dev says what there is" ;;
   esac
@@ -149,7 +149,7 @@ if [ "$command" = test ]; then
   [ "$system" = mac ] || pkg-config --exists webkit2gtk-4.1 || fail "the app's tests need ./dev setup first"
   command -v cargo-nextest > /dev/null || fail 'run ./dev setup first'
   node scripts/traces.mjs --receive
-  exec node scripts/checks.mjs ${changes:+--changes "$changes"}
+  exec node scripts/checks.mjs $staged
 fi
 
 case "$app-$system" in
