@@ -56,7 +56,7 @@ impl Desk {
     }
 
     pub async fn tidy_extensions(&self, tried: &mut Tried<Leftover>) -> Result<(), WorkerError> {
-        self.forget_trials_that_are_over()?;
+        self.tidy_trials().await?;
         let Some(state) = self.heard_state() else {
             return Ok(());
         };

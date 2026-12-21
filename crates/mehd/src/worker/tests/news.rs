@@ -138,7 +138,7 @@ async fn news_owed_when_mehd_starts_on_a_full_disk_is_told_once_theres_room() {
     assert_eq!(bench.times(parent, is_news), 1, "there's no room");
     let store = &bench.worker.shared.store;
     store.with(|store| store.limit(1_000_000));
-    bench.writes_again().await;
+    bench.worker.writes_again().await;
     assert_eq!(bench.times(parent, is_news), 2);
 }
 
@@ -225,7 +225,7 @@ async fn news_an_agent_never_got_comes_back_when_the_database_was_locked() {
     );
     launcher.is_on.store(false, Ordering::SeqCst);
     *launcher.lock.lock().unwrap() = None;
-    bench.writes_again().await;
+    bench.worker.writes_again().await;
     assert!(bench.worker.summary(thread).unwrap().now().failed);
     bench.say_as_a_person(thread, "three").await;
     bench.started().await;
@@ -341,7 +341,7 @@ async fn news_that_couldnt_be_shown_is_shown_and_told_later() {
     assert_eq!(bench.fake.heard()[1], "send two", "nobody can see it yet");
     bench.finish().await;
     db.execute_batch("DROP TRIGGER wont_let").unwrap();
-    bench.writes_again().await;
+    bench.worker.writes_again().await;
     assert_eq!(bench.times(thread, is_news), 1);
     bench.say_as_a_person(thread, "three").await;
     bench.started().await;
@@ -356,9 +356,9 @@ async fn news_doesnt_overtake_what_couldnt_be_written_before_it() {
     let store = &bench.worker.shared.store;
     let news = far_news(thread);
     store.with(|store| store.put_news(news, None)).unwrap();
-    bench.write_finds(is_locked(), || true);
+    bench.worker.next_write_finds_it_locked();
     bench.fake.say(finished(TurnEnd::Finished));
-    bench.writes_again().await;
+    bench.worker.writes_again().await;
     let log = bench.worker.after(thread, 0, 1000).unwrap();
     let at = |what: &dyn Fn(&EventKind) -> bool| log.iter().position(|event| what(&event.kind));
     let ended = at(&|kind| *kind == finished(TurnEnd::Finished)).unwrap();
@@ -417,7 +417,7 @@ async fn an_agent_isnt_told_what_couldnt_be_noted_as_told() {
     let told = bench.fake.heard().split_off(before).join("\n");
     assert!(!told.contains("Far"), "{told}");
     db.execute_batch("DROP TRIGGER wont_let").unwrap();
-    bench.writes_again().await;
+    bench.worker.writes_again().await;
     tells_far_once(&bench.fake.heard()[before..].join("\n"), false);
 }
 
@@ -445,7 +445,7 @@ async fn what_an_agent_heard_while_the_database_was_locked_is_noted_later() {
     bench.worker.settled().await;
     db.execute_batch("ROLLBACK").unwrap();
     assert_eq!(state(), "handed");
-    bench.writes_again().await;
+    bench.worker.writes_again().await;
     assert_eq!(state(), "heard");
 }
 
@@ -542,7 +542,7 @@ async fn news_an_agent_refused_isnt_heard_because_more_happened_while_it_couldnt
     bench.fake.say(EventKind::note("Something else happened."));
     bench.worker.settled().await;
     *lock.lock().unwrap() = None;
-    bench.writes_again().await;
+    bench.worker.writes_again().await;
     assert!(!bench.worker.summary(thread).unwrap().as_stored().running);
     bench.say_as_a_person(thread, "three").await;
     bench.started().await;

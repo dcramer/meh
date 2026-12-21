@@ -12,12 +12,16 @@ use std::{
 };
 
 pub const STEP: &str = include_str!("tidying.sql");
+pub const FAMILIES: &str = include_str!("tidying/families.sql");
 
 const OPEN: &str = "SELECT id FROM threads WHERE archived_at_ms IS NULL";
 const OPEN_WITHOUT_A_FOLDER: &str =
     "SELECT id FROM threads WHERE archived_at_ms IS NULL AND removed IS 1";
-const OPEN_AND_KEPT: &str = "SELECT id, summary, kept_ms FROM threads WHERE archived_at_ms IS NULL";
-const WITH_PR: &str = "SELECT id, summary FROM threads WHERE summary ->> '$.pr.number' = ?1";
+const OPEN_THREADS: &str =
+    "SELECT id, project, summary, kept_ms FROM threads WHERE archived_at_ms IS NULL";
+const JUST_BELOW: &str = "SELECT id, archived_at_ms IS NULL FROM threads
+     WHERE parent IN (SELECT value FROM json_each(?1)) ORDER BY id";
+const WITH_PR: &str = "SELECT id, summary FROM threads WHERE pr_number = ?1";
 const BRANCHES: &str = "SELECT id, coalesce(local ->> '$.worktree.branch', '') FROM threads";
 const OF_CHATS: &str =
     "SELECT id, local FROM threads WHERE is_chat IS NOT 0 AND forgotten IS NOT 1";
@@ -28,6 +32,23 @@ const TO_FORGET: &str = "SELECT id, summary FROM threads
      AND archived_at_ms <= ?1 ORDER BY id";
 const OF_THESE: &str = "SELECT id, summary, local FROM threads
      WHERE id IN (SELECT value FROM json_each(?1))";
+
+pub struct OpenThread {
+    pub id: ThreadId,
+    pub project: ProjectId,
+    pub summary: Summary,
+    pub kept_ms: u64,
+}
+
+pub struct Below {
+    pub id: ThreadId,
+    pub is_open: bool,
+}
+
+fn all_of<'a>(threads: impl IntoIterator<Item = &'a ThreadId>) -> Result<String> {
+    let threads: Vec<_> = threads.into_iter().map(ToString::to_string).collect();
+    Ok(serde_json::to_string(&threads)?)
+}
 
 fn json<T: DeserializeOwned>(row: &Row, at: usize) -> Result<T> {
     Ok(serde_json::from_str(&row.get::<_, String>(at)?)?)
@@ -70,13 +91,23 @@ impl Reads<'_> {
             .collect())
     }
 
-    pub fn open_and_kept(&self) -> Result<Vec<(ThreadId, Summary, u64)>> {
-        self.each(OPEN_AND_KEPT, [], |row| {
-            Ok((
-                id(row)?,
-                json(row, 1)?,
-                row.get::<_, i64>(2)?.cast_unsigned(),
-            ))
+    pub fn open_threads(&self) -> Result<Vec<OpenThread>> {
+        self.each(OPEN_THREADS, [], |row| {
+            Ok(OpenThread {
+                id: id(row)?,
+                project: project(row, 1)?,
+                summary: json(row, 2)?,
+                kept_ms: row.get::<_, i64>(3)?.cast_unsigned(),
+            })
+        })
+    }
+
+    pub fn just_below(&self, threads: &[ThreadId]) -> Result<Vec<Below>> {
+        self.each(JUST_BELOW, [all_of(threads)?], |row| {
+            Ok(Below {
+                id: id(row)?,
+                is_open: row.get(1)?,
+            })
         })
     }
 
@@ -111,9 +142,7 @@ impl Reads<'_> {
     }
 
     pub fn these(&self, threads: &BTreeSet<ThreadId>) -> Result<Vec<(ThreadId, Summary, Local)>> {
-        let threads: Vec<_> = threads.iter().map(ToString::to_string).collect();
-        let threads = serde_json::to_string(&threads)?;
-        self.each(OF_THESE, [threads], |row| {
+        self.each(OF_THESE, [all_of(threads)?], |row| {
             Ok((id(row)?, json(row, 1)?, json(row, 2)?))
         })
     }

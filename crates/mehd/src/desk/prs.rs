@@ -15,7 +15,7 @@ use meh_proto::{
     remote::github_repository,
     thread::Summary,
 };
-use meh_thread::Fact;
+use meh_thread::{Fact, is_known};
 use std::{
     collections::{BTreeMap, HashMap},
     path::Path,
@@ -24,6 +24,12 @@ use std::{
 };
 
 const RECENT: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+pub(super) struct Heard {
+    as_of_ms: u64,
+    may_be_unsaved: bool,
+}
 
 fn pr_of(summary: &Summary) -> Option<PrId> {
     PrId::of_url(&summary.pr.as_ref()?.url)
@@ -190,19 +196,30 @@ impl Desk {
 
     async fn hears(
         &self,
-        heard: &mut HashMap<ThreadId, u64>,
+        heard: &mut HashMap<ThreadId, Heard>,
         thread: ThreadId,
         pr: &Known<PrDetail>,
     ) -> Result<(), WorkerError> {
         let last = heard.entry(thread).or_default();
-        if pr.as_of_ms < *last {
+        if pr.as_of_ms < last.as_of_ms {
             return Ok(());
         }
-        *last = pr.as_of_ms;
+        last.as_of_ms = pr.as_of_ms;
+        let (its, summary) = (
+            self.worker().pull_request(thread)?,
+            self.worker().summary(thread)?,
+        );
+        let is_news = !is_known(&pr.is, its.as_ref(), &summary);
+        if !is_news && !last.may_be_unsaved && summary.waits.is_empty() {
+            return Ok(());
+        }
         let outdated = self.worker().outdated(thread, &pr.is).await?;
         let pr = Box::new(pr.is.clone());
         let fact = Fact::PullRequest { pr, outdated };
-        self.worker().know(thread, fact).await
+        last.may_be_unsaved = true;
+        self.worker().know(thread, fact).await?;
+        last.may_be_unsaved = false;
+        Ok(())
     }
 
     async fn tell_that_it_looked(
@@ -222,5 +239,60 @@ impl Desk {
             outdated,
         };
         self.worker().know(thread, looked).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::pull_requests::opened;
+    use meh_proto::event::{Archived, PrState};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[tokio::test]
+    async fn an_archived_thread_isnt_told_again_what_it_knows_of_its_pull_request() {
+        let folder = meh_testing::Folder::new();
+        let desk = crate::no_agents::desk(&folder);
+        let thread = crate::desk::tests::with_a_thread(&desk, &folder).await;
+        let looked = |as_of_ms, is| Known {
+            is,
+            as_of_ms,
+            trouble: None,
+        };
+        desk.take_pr(thread, &looked(1, opened())).await.unwrap();
+        desk.archive(thread, Archived::ByHand).await.unwrap();
+        desk.worker().stop().await;
+
+        desk.take_pr(thread, &looked(2, opened())).await.unwrap();
+        let renamed = PrDetail {
+            title: "Fix it for good".into(),
+            ..opened()
+        };
+        let told = desk.take_pr(thread, &looked(3, renamed)).await;
+        assert!(matches!(told, Err(WorkerError::Gone)), "{told:?}");
+    }
+
+    #[tokio::test]
+    async fn what_a_thread_couldnt_save_doesnt_come_back_over_what_is_newer() {
+        let folder = meh_testing::Folder::new();
+        let desk = crate::no_agents::desk(&folder);
+        let thread = crate::desk::tests::with_a_thread(&desk, &folder).await;
+        let looked = |as_of_ms, state| Known {
+            is: PrDetail { state, ..opened() },
+            as_of_ms,
+            trouble: None,
+        };
+        let state = || desk.known_pr(thread).unwrap().state;
+        let takes = async |its| desk.take_pr(thread, &its).await;
+        takes(looked(1, PrState::Open)).await.unwrap();
+
+        let is_locked = Arc::new(AtomicBool::new(true));
+        desk.worker().writes_find_it_locked(is_locked.clone());
+        takes(looked(2, PrState::Closed)).await.unwrap_err();
+        assert_eq!(state(), PrState::Open);
+        is_locked.store(false, Ordering::SeqCst);
+        takes(looked(3, PrState::Open)).await.unwrap();
+        desk.worker().writes_again().await;
+        assert_eq!(state(), PrState::Open);
     }
 }

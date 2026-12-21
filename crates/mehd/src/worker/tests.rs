@@ -3922,21 +3922,31 @@ async fn make_room(bench: &Bench) {
     bench.is_settled().await;
     let store = &bench.worker.shared.store;
     store.with(|store| store.limit(1_000_000));
-    bench.writes_again().await;
+    bench.worker.writes_again().await;
 }
 
-impl Bench {
+impl Worker {
     fn write_finds(&self, error: StoreError, when: impl Fn() -> bool + Send + 'static) {
         let mut error = Some(error);
         let breaks = move || error.take_if(|_| when());
-        let store = &self.worker.shared.store;
+        let store = &self.shared.store;
         store.with(|store| store.breaks_when(Box::new(breaks)));
     }
 
-    async fn writes_again(&self) {
-        self.is_settled().await;
+    pub(crate) fn next_write_finds_it_locked(&self) {
+        self.write_finds(is_locked(), || true);
+    }
+
+    pub(crate) fn writes_find_it_locked(&self, is_still: Arc<AtomicBool>) {
+        let breaks = move || is_still.load(Ordering::SeqCst).then(is_locked);
+        let store = &self.shared.store;
+        store.with(|store| store.breaks_when(Box::new(breaks)));
+    }
+
+    pub(crate) async fn writes_again(&self) {
+        meh_testing::soon(self.settled()).await;
         passes(WRITE_AGAIN).await;
-        self.is_settled().await;
+        meh_testing::soon(self.settled()).await;
     }
 }
 
@@ -3961,7 +3971,9 @@ fn long_words() -> EventKind {
 async fn what_was_on_its_way_when_the_disk_filled_isnt_said_twice() {
     let bench = Bench::new();
     let fake = bench.fake.clone();
-    bench.write_finds(StoreError::Full, move || !fake.heard().is_empty());
+    bench
+        .worker
+        .write_finds(StoreError::Full, move || !fake.heard().is_empty());
     let thread = bench.thread("one").await;
     bench.is_settled().await;
     let summary = bench.worker.summary(thread).unwrap();

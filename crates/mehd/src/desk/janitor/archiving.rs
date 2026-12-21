@@ -63,21 +63,19 @@ fn has_family_to_stay_for(all: &Threads, thread: ThreadId) -> bool {
 
 impl Desk {
     pub async fn archive_finished(&self, times: &Archiving) -> Result<(), WorkerError> {
-        let state = self.state();
-        for project in self.worker().projects()? {
-            if !state.projects.contains_key(&project) {
-                continue;
+        let (state, mut due_in) = (self.state(), BTreeMap::<_, Vec<_>>::new());
+        for its in self.worker().look_up(|reads| reads.open_threads())? {
+            let is_due = due(&its.summary, times, now_ms()).is_some();
+            let is_shared = state.projects.contains_key(&its.project);
+            if is_due && is_shared && !self.stays_with_its_root(&its.summary) {
+                due_in.entry(its.project).or_default().push(its.id);
             }
+        }
+        for (project, due) in due_in {
             let mut leave = vec![];
-            for (thread, listed) in self.threads_here(project)? {
-                let Some(why) = due(&listed.summary, times, now_ms()) else {
-                    continue;
-                };
-                if why == Archived::Empty && !self.nothing_to_keep(thread).await.unwrap_or(false) {
-                    continue;
-                }
-                if !self.has_a_busy_family(thread)? {
-                    leave.push((thread, why));
+            for thread in due {
+                if self.why_it_leaves(thread, times).await?.is_some() {
+                    leave.push(thread);
                 }
             }
             if leave.is_empty() {
@@ -86,14 +84,51 @@ impl Desk {
             let Ok(all) = self.project_threads(project).await?.all() else {
                 continue;
             };
-            for (thread, why) in leave {
-                let goes = goes_by_itself(&all, thread) && !has_family_to_stay_for(&all, thread);
-                if goes && !self.has_a_busy_family(thread)? {
+            for thread in leave {
+                if goes_by_itself(&all, thread)
+                    && !has_family_to_stay_for(&all, thread)
+                    && let Some(why) = self.why_it_leaves(thread, times).await?
+                {
                     self.archive(thread, why).await?;
                 }
             }
         }
         Ok(())
+    }
+
+    async fn why_it_leaves(
+        &self,
+        thread: ThreadId,
+        times: &Archiving,
+    ) -> Result<Option<Archived>, WorkerError> {
+        let Ok(summary) = self.worker().summary(thread) else {
+            return Ok(None);
+        };
+        let why = due(&summary, times, now_ms());
+        let is_kept = match why {
+            Some(Archived::Empty) => !self.nothing_to_keep(thread).await.unwrap_or(false),
+            _ => why.is_none(),
+        };
+        if is_kept || self.has_a_busy_family(thread)? {
+            return Ok(None);
+        }
+        Ok(why)
+    }
+
+    fn stays_with_its_root(&self, summary: &Summary) -> bool {
+        let Some(mut above) = summary.parent else {
+            return false;
+        };
+        loop {
+            match self.worker().summary(above) {
+                Ok(Summary {
+                    parent: Some(parent),
+                    ..
+                }) => above = parent,
+                Ok(root) => return !root.pinned,
+                Err(_) => return false,
+            }
+        }
     }
 
     fn has_a_busy_family(&self, thread: ThreadId) -> Result<bool, WorkerError> {
@@ -114,7 +149,8 @@ impl Desk {
 
     pub(super) async fn find_stale(&self) -> Result<(), WorkerError> {
         let mut found = BTreeMap::new();
-        for (thread, summary, kept) in self.worker().look_up(|reads| reads.open_and_kept())? {
+        for its in self.worker().look_up(|reads| reads.open_threads())? {
+            let (thread, summary, kept) = (its.id, its.summary, its.kept_ms);
             let is_stale = stale(&summary, kept, now_ms());
             if is_stale
                 && !self.worker().is_folder(thread)
@@ -386,5 +422,55 @@ pub mod tests {
             make_busy(&mut summary);
             assert_eq!(due(&summary, &Archiving::default(), 1000 * HOUR), None);
         }
+    }
+
+    #[tokio::test]
+    async fn a_thread_whose_pull_request_opened_again_no_longer_leaves() {
+        use meh_proto::{known::Known, pr::PrDetail};
+
+        let folder = meh_testing::Folder::new();
+        let desk = crate::no_agents::desk(&folder);
+        let thread = crate::desk::tests::with_a_thread(&desk, &folder).await;
+        let at_once = Archiving {
+            merged_after_ms: Some(0),
+            closed_after_ms: Some(0),
+            empty_after_ms: Some(0),
+        };
+        desk.worker().interrupt(thread).await.unwrap();
+        for (as_of_ms, state, why) in [
+            (1, PrState::Closed, Some(Archived::Closed)),
+            (2, PrState::Open, None),
+        ] {
+            let is = PrDetail {
+                state,
+                ..crate::world::pull_requests::opened()
+            };
+            let looked = Known {
+                is,
+                as_of_ms,
+                trouble: None,
+            };
+            desk.take_pr(thread, &looked).await.unwrap();
+            let leaves = desk.why_it_leaves(thread, &at_once).await.unwrap();
+            assert_eq!(leaves, why);
+        }
+    }
+
+    #[tokio::test]
+    async fn whether_a_subthread_can_go_is_known_here_if_its_root_is() {
+        let folder = meh_testing::Folder::new();
+        let desk = crate::no_agents::desk(&folder);
+        let root = crate::desk::tests::with_a_thread(&desk, &folder).await;
+        let below = |parent| {
+            let mut its = thread(Some(PrState::Merged));
+            its.parent = parent;
+            its
+        };
+        assert!(!desk.stays_with_its_root(&below(None)));
+        assert!(desk.stays_with_its_root(&below(Some(root))));
+        let elsewhere = ThreadId::made_at(99);
+        assert!(!desk.stays_with_its_root(&below(Some(elsewhere))));
+        desk.worker().pin(root, true).await.unwrap();
+        assert!(!desk.stays_with_its_root(&below(Some(root))));
     }
 }

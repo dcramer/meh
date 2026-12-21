@@ -107,7 +107,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 const WAITS: Duration = Duration::from_secs(5);
 
-const STEPS: [Step; 32] = [
+const STEPS: [Step; 33] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -171,6 +171,7 @@ const STEPS: [Step; 32] = [
     Step::Saves(&["LivesIn: folder"]),
     Step::Sql("DROP TABLE connector_calls; DROP TABLE connector_days;"),
     Step::Sql("DELETE FROM settings WHERE key = 'models'"),
+    Step::Sql(tidying::FAMILIES),
 ];
 
 const KEEPS_AN_OLDER_MEHD_FROM_RUNNING_A_SANDBOXED_THREAD_OUTSIDE: &str = "
@@ -1244,7 +1245,7 @@ pub mod tests {
                 "1d2cacb0", "1d2cacb0", "51b5b416", "a74232b4", "a74232b4", "a74232b4", "efb79cac",
                 "147ab009", "e8fe2721", "99f1978a", "9cf0fed0", "00b8868d", "63f7b585", "50619220",
                 "50619220", "50619220", "c229d752", "c229d752", "c229d752", "c229d752", "c229d752",
-                "c229d752", "c229d752", "c3b838bf", "c3b838bf"
+                "c229d752", "c229d752", "c3b838bf", "c3b838bf", "38e3b1fb"
             ],
             "add a step instead of changing one, and its shape here"
         );

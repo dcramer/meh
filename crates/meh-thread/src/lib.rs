@@ -21,7 +21,7 @@ pub use next::{
     hears_a_person_next, may_show_its_question, next,
 };
 pub use pull_request::{
-    FIND_OUT_WHY, ItsPullRequest, ONLY_ITS_OWN, PrNews, RESOLVE, has_to_be_looked_for,
+    FIND_OUT_WHY, ItsPullRequest, ONLY_ITS_OWN, PrNews, RESOLVE, has_to_be_looked_for, is_known,
     waits_for_its_pull_request,
 };
 pub use question::{Question, Withdraws};

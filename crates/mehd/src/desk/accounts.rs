@@ -6,6 +6,7 @@ use crate::{
     secrets::{
         account_name, chatgpt_name, cloud_name, is_chatgpt, is_profile_key, key_name, key_of,
     },
+    store::tidying::OpenThread,
     words::say,
 };
 use meh_link::{
@@ -290,10 +291,13 @@ impl Desk {
         if self.0.runtime.working_harnesses().contains(&harness) {
             return true;
         }
-        let all = self.0.worker.all().unwrap_or_default();
-        all.values().any(|(_, summary)| {
-            summary.now().is_running() && self.0.catalog.harness(summary.profile) == Some(harness)
-        })
+        let open = self.0.worker.look_up(|reads| reads.open_threads());
+        open.unwrap_or_default()
+            .iter()
+            .any(|OpenThread { summary, .. }| {
+                summary.now().is_running()
+                    && self.0.catalog.harness(summary.profile) == Some(harness)
+            })
     }
 
     pub fn show_agents(&self) {

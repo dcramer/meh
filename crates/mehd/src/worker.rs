@@ -1621,4 +1621,4 @@ fn noted(notes: Notes) -> impl Iterator<Item = EventKind> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -1,7 +1,7 @@
 mod crashes;
 mod limits;
 mod news;
-mod pull_requests;
+pub(crate) mod pull_requests;
 mod starts;
 mod updates;
 

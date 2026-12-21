@@ -16,7 +16,7 @@ use meh_proto::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     path::Path,
     sync::Mutex,
@@ -357,13 +357,24 @@ impl Desk {
         }
     }
 
-    pub(super) fn forget_trials_that_are_over(&self) -> Result<(), WorkerError> {
-        if self.0.trials.threads().is_empty() {
+    pub(super) async fn tidy_trials(&self) -> Result<(), WorkerError> {
+        let _changing = self.0.trials.changing.lock().await;
+        self.forget_trials_that_are_over()
+    }
+
+    fn forget_trials_that_are_over(&self) -> Result<(), WorkerError> {
+        let agreed: BTreeSet<_> = self.0.trials.threads().into_iter().collect();
+        if agreed.is_empty() {
             return Ok(());
         }
-        let mut threads = self.worker().all()?;
-        threads.retain(|_, (_, summary)| summary.trying.is_some());
-        self.change_agreed(|all| all.retain(|thread, _| threads.contains_key(thread)))
+        let its = self.worker().look_up(|reads| reads.these(&agreed))?;
+        let still = its
+            .iter()
+            .filter(|(_, summary, _)| summary.trying.is_some());
+        let still: BTreeSet<_> = still.map(|(thread, ..)| *thread).collect();
+        self.change_agreed(|all| {
+            all.retain(|thread, _| still.contains(thread) || !agreed.contains(thread));
+        })
     }
 
     async fn what_becomes_of_its_tools(

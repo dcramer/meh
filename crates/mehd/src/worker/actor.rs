@@ -59,7 +59,7 @@ use tokio::{
 use writing::{Unsaved, failed, stopped};
 
 const CLOSES_WITHIN: Duration = Duration::from_secs(10);
-pub(super) const WRITE_AGAIN: Duration = Duration::from_secs(5);
+pub(crate) const WRITE_AGAIN: Duration = Duration::from_secs(5);
 
 impl Shared {
     fn trace(&self, thread: ThreadId, traceparent: Option<String>) {

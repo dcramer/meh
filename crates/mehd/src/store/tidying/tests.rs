@@ -1,5 +1,8 @@
 use super::*;
-use crate::store::{Local, tests::with_thread};
+use crate::store::{
+    Local,
+    tests::{made_by_an_older_mehd, with_thread},
+};
 use meh_proto::{
     event::{Archived, EventKind},
     id::ProjectId,
@@ -91,7 +94,9 @@ fn nothing_looked_for_every_minute_reads_all_threads() {
     for (query, index) in [
         (OPEN, "threads_open"),
         (OPEN_WITHOUT_A_FOLDER, "threads_open"),
-        (OPEN_AND_KEPT, "threads_open"),
+        (OPEN_THREADS, "threads_open"),
+        (&*JUST_BELOW.replace("?1", "'[]'"), "threads_by_parent"),
+        (&*WITH_PR.replace("?1", "9"), "threads_by_pr"),
         (OF_CHATS, "threads_of_chats"),
         (WITH_A_FOLDER, "threads_with_a_folder"),
         (&*TO_FORGET.replace("?1", "9"), "threads_to_forget"),
@@ -123,8 +128,8 @@ fn a_thread_you_said_to_keep_stays_kept_until_its_deleted() {
     drop(old);
     let mut store = Store::open(&path).unwrap();
     let kept = |store: &Store| {
-        let all = store.reads().open_and_kept().unwrap().into_iter();
-        all.map(|(id, _, at)| (id, at)).collect::<Vec<_>>()
+        let all = store.reads().open_threads().unwrap().into_iter();
+        all.map(|its| (its.id, its.kept_ms)).collect::<Vec<_>>()
     };
     let thread = kept(&store)[0].0;
     assert_eq!(kept(&store), [(thread, 5000)]);
@@ -135,4 +140,37 @@ fn a_thread_you_said_to_keep_stays_kept_until_its_deleted() {
     assert_eq!(kept(&store), [(thread, 7000)]);
     store.delete(thread, 1).unwrap();
     assert_eq!(kept(&store), []);
+}
+
+#[test]
+fn a_database_from_before_finds_subthreads_and_whose_a_pull_request_is() {
+    let folder = meh_testing::Folder::new();
+    let path = folder.join("threads.db");
+    let old = made_by_an_older_mehd(&path, 32);
+    let [top, child, archived, grandchild] = [1, 2, 3, 4].map(ThreadId::made_at);
+    let put = |thread: ThreadId, summary: String| {
+        let add = "INSERT INTO threads (id, project, summary, local) VALUES (?1, 'p', ?2, '{}')";
+        old.execute(add, [thread.to_string(), summary]).unwrap();
+    };
+    put(top, r#"{"pr":{"number":7}}"#.into());
+    put(child, format!(r#"{{"parent":"{top}"}}"#));
+    put(
+        archived,
+        format!(r#"{{"parent":"{top}","archived_at_ms":5}}"#),
+    );
+    put(grandchild, format!(r#"{{"parent":"{archived}"}}"#));
+    put(ThreadId::made_at(5), "not json".into());
+    drop(old);
+
+    let store = Store::open(&path).unwrap();
+    let below = |threads: &[ThreadId]| {
+        let below = store.reads().just_below(threads).unwrap().into_iter();
+        below.map(|its| (its.id, its.is_open)).collect::<Vec<_>>()
+    };
+    assert_eq!(below(&[top]), [(child, true), (archived, false)]);
+    assert_eq!(below(&[child, archived]), [(grandchild, true)]);
+    assert_eq!(below(&[grandchild]), []);
+    let whose = "SELECT id FROM threads WHERE pr_number = 7";
+    let whose: String = store.db.query_row(whose, [], |row| row.get(0)).unwrap();
+    assert_eq!(whose, top.to_string());
 }

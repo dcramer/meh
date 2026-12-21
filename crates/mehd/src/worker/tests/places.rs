@@ -123,7 +123,7 @@ async fn what_an_idle_thread_couldnt_write_is_written_before_mehd_stops() {
     bench.started().await;
     bench.finish().await;
     bench.is_settled().await;
-    bench.write_finds(is_locked(), || true);
+    bench.worker.next_write_finds_it_locked();
     let words = long_words();
     bench.fake.say(words.clone());
     bench.is_settled().await;

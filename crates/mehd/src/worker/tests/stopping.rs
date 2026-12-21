@@ -284,7 +284,7 @@ async fn an_archive_that_wasnt_saved_says_so() {
     bench.started().await;
     bench.finish().await;
     bench.is_settled().await;
-    bench.write_finds(is_locked(), || true);
+    bench.worker.next_write_finds_it_locked();
     let archive = bench.worker.archive(thread, Archived::ByHand).await;
     assert!(archive.is_err());
 }

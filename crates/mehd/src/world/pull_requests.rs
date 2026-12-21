@@ -17,7 +17,7 @@ const MERGED: &str = "#482 was merged.";
 const CONFLICTS: &str = "#482 has conflicts with its base branch.";
 const STILL_FAIL: &str = "Checks still fail on #482: test.";
 
-pub(super) fn opened() -> PrDetail {
+pub(crate) fn opened() -> PrDetail {
     PrDetail {
         node: String::new(),
         number: 482,

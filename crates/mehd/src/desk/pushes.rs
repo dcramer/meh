@@ -67,8 +67,10 @@ impl Desk {
     }
 
     async fn look_everywhere_for_pushes(&self) {
-        if let Some(all) = log_error("couldn't list threads", self.worker().all()) {
-            self.look_for_pushes(all.into_keys().collect()).await;
+        let open = self.worker().look_up(|reads| reads.open());
+        if let Some(mut threads) = log_error("couldn't list threads", open) {
+            threads.extend(self.folders_that(|there| there.pushed.is_some()));
+            self.look_for_pushes(threads.into_iter().collect()).await;
         }
     }
 
@@ -113,5 +115,28 @@ impl Desk {
         let turn = worker.last_turn_ended_at(thread)?;
         let commit = repository::pushed(&local.repo, &local.worktree.branch);
         Ok(commit.map(|commit| Pushed { commit, turn }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_proto::event::Archived;
+
+    #[tokio::test]
+    async fn looking_everywhere_also_clears_what_an_archived_thread_pushed() {
+        let folder = meh_testing::Folder::new();
+        let desk = crate::no_agents::desk(&folder);
+        let thread = crate::desk::tests::with_a_thread(&desk, &folder).await;
+        desk.worker()
+            .archive(thread, Archived::ByHand)
+            .await
+            .unwrap();
+        desk.set_folders(|all| {
+            let commit = "a".repeat(40);
+            all.entry(thread).or_default().pushed = Some(Pushed { commit, turn: 1 });
+        });
+        desk.look_everywhere_for_pushes().await;
+        assert_eq!(desk.folder_of(thread).pushed, None);
     }
 }

@@ -39,6 +39,12 @@ impl Desk {
         }
     }
 
+    pub fn folders_that(&self, does: impl Fn(&There) -> bool) -> Vec<ThreadId> {
+        let held = self.0.held.lock().unwrap();
+        let its = held.folders.iter().filter(|(_, there)| does(there));
+        its.map(|(thread, _)| *thread).collect()
+    }
+
     pub fn folder_of(&self, thread: ThreadId) -> There {
         let held = self.0.held.lock().unwrap();
         held.folders.get(&thread).cloned().unwrap_or_default()

@@ -80,7 +80,7 @@ use meh_link::{
         CloneFolders, Commits, ConnectorUse, ConnectorsThere, ErrorCode, FoundRepository,
         KnownProject, Lent, Order, ProjectsThere, PutAway, Report, SeenFolder, StartThread,
         TerminalAction, TerminalChunk, ThreadCommand, ThreadsThere, UnsavedFolder, UpdateThere,
-        What, WorkerCommand, WorkerInfo, below,
+        What, WorkerCommand, WorkerInfo,
         extensions::ExtensionsThere,
         for_thread::{self, ForThread},
         order,
@@ -151,7 +151,7 @@ struct Inner {
     watched: Mutex<Vec<Weak<Mutex<HashSet<ThreadId>>>>>,
     gateways: Mutex<Vec<mpsc::WeakSender<Report>>>,
     asked: Mutex<Asked>,
-    heard_prs: tokio::sync::Mutex<HashMap<ThreadId, u64>>,
+    heard_prs: tokio::sync::Mutex<HashMap<ThreadId, prs::Heard>>,
     agents: Notify,
     began_to_use_sandboxes: Notify,
     limits_due: limits::Due,
@@ -1327,22 +1327,17 @@ impl Desk {
     pub async fn archive(&self, thread: ThreadId, why: Archived) -> Result<(), WorkerError> {
         self.0.worker.archive(thread, why).await?;
         self.0.proxy.forget(self, thread);
-        let mut above = BTreeSet::from([thread]);
+        let mut above = vec![thread];
         while !above.is_empty() {
-            let all = self.0.worker.all()?.into_iter();
-            let below = all.filter_map(|(id, (_, summary))| {
-                let is_below = above.contains(&summary.parent?);
-                is_below.then_some((id, summary.archived.is_none()))
-            });
-            let below: Vec<_> = below.collect();
-            let open = below.iter().filter(|(_, is_open)| *is_open);
-            let archived = self.each_of(open.map(|(id, _)| *id), |desk, child| async move {
+            let below = self.0.worker.look_up(|reads| reads.just_below(&above))?;
+            let open = below.iter().filter(|its| its.is_open);
+            let archived = self.each_of(open.map(|its| its.id), |desk, child| async move {
                 desk.0.worker.archive(child, Archived::WithParent).await?;
                 desk.0.proxy.forget(&desk, child);
                 Ok::<_, WorkerError>(())
             });
             archived.await.into_iter().collect::<Result<(), _>>()?;
-            above = below.into_iter().map(|(id, _)| id).collect();
+            above = below.into_iter().map(|its| its.id).collect();
         }
         Ok(())
     }
@@ -1419,9 +1414,13 @@ impl Desk {
     }
 
     pub fn family(&self, thread: ThreadId) -> Result<Vec<ThreadId>, WorkerError> {
-        let all = self.0.worker.all()?;
-        let parents = all.iter().map(|(id, (_, summary))| (*id, summary.parent));
-        Ok(below(thread, parents))
+        let (mut family, mut above) = (vec![], vec![thread]);
+        while !above.is_empty() {
+            let below = self.0.worker.look_up(|reads| reads.just_below(&above))?;
+            above = below.into_iter().map(|its| its.id).collect();
+            family.extend_from_slice(&above);
+        }
+        Ok(family)
     }
 
     async fn own_command(&self, command: WorkerCommand) -> Answer {

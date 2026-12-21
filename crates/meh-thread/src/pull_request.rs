@@ -91,18 +91,23 @@ fn fails(pr: &PrDetail) -> bool {
     pr.is_open() && pr.checks_state() == Checks::Failing
 }
 
+#[must_use]
+pub fn is_known(pr: &PrDetail, its: Option<&ItsPullRequest>, summary: &Summary) -> bool {
+    summary.pr.as_ref() == Some(&pr.short()) && its.is_some_and(|its| its.known == *pr)
+}
+
 pub(crate) fn hears(
     pr: &PrDetail,
     is_current: bool,
     its: Option<ItsPullRequest>,
     summary: &Summary,
 ) -> Decided {
+    if is_known(pr, its.as_ref(), summary) {
+        return Decided::default();
+    }
     let its = its.filter(|its| its.known.is_the_same_as(pr));
     let known = its.as_ref().map(|its| &its.known);
     let shows_it = summary.pr.as_ref() == Some(&pr.short());
-    if shows_it && known == Some(pr) {
-        return Decided::default();
-    }
     let mut notes = pr.news(known);
     if notes.is_empty() && !shows_it {
         notes.push(String::new());

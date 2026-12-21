@@ -309,17 +309,14 @@ async fn a_sign_in_while_nothing_can_be_written_down_still_counts() {
     let mut updates = bench.worker.updates();
     bench.thread_that_starts().await;
     let locked = Arc::new(AtomicBool::new(true));
-    let is_still = locked.clone();
-    let breaks = move || is_still.load(Ordering::SeqCst).then(is_locked);
-    let store = &bench.worker.shared.store;
-    store.with(|store| store.breaks_when(Box::new(breaks)));
+    bench.worker.writes_find_it_locked(locked.clone());
     bench.at_that_moment(Meanwhile::NeedsASignIn);
     bench.is_settled().await;
     bench.worker.signed_in(BTreeSet::from([bench.profile]));
     bench.is_settled().await;
     bench.starts_at_once();
     locked.store(false, Ordering::SeqCst);
-    bench.writes_again().await;
+    bench.worker.writes_again().await;
     assert_eq!(bench.fake.heard(), ["send one"]);
     assert!(!says_the_account_is_signed_out(&mut updates));
 }
