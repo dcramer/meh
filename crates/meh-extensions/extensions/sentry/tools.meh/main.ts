@@ -1,4 +1,4 @@
-import { extension, ui, type Choice, type Json, type Refused, type Typed } from "meh";
+import { extension, ui, type Account, type Choice, type Json, type Point, type Refused, type Typed, type View } from "meh";
 
 type Organization = { slug: string; links: { regionUrl: string } };
 type Project = { id: string; slug: string };
@@ -57,7 +57,364 @@ const whyNotMade = (slug: string, { organization }: Place, error: Refused) => {
   return new Error(error.status === 403 ? `${why}. Create it in Sentry, then pick it here` : why);
 };
 
-export default extension<Json, string | New>({
+export type Day = { count: number; value: number | null; read?: number | null; wrote?: number | null };
+export type Rules = { least: number; hasMoved: (from: number, to: number) => boolean; reads?: true };
+export type Compared = { from: number; to: number; since?: number } | "same" | "too little";
+
+const SECOND = 1000;
+const DAY = 86_400_000;
+const DAYS = 29;
+const LATELY = 7;
+const DAYS_ENOUGH = 5;
+const MOVED = 0.2;
+const ABOUT_AS_MUCH = 0.15;
+const STANDS_OUT = 0.95;
+
+const sum = (values: number[]) => values.reduce((all, value) => all + value, 0);
+
+const quantile = (values: number[], share: number) => {
+  const all = [...values].sort((a, b) => a - b);
+  const place = (all.length - 1) * share;
+  const low = all[Math.floor(place)]!;
+  return low + (all[Math.ceil(place)]! - low) * (place % 1);
+};
+
+const median = (values: number[]) => quantile(values, 0.5);
+
+const movedBy = (from: number, to: number) => (from > 0 ? Math.abs(to - from) / from : to > 0 ? Infinity : 0);
+
+const scatter = (values: number[]) => {
+  const mean = sum(values) / values.length;
+  return sum(values.map((value) => (value - mean) ** 2));
+};
+
+const isADrift = (values: number[]) => {
+  const steps = values.slice(2, -1).map((_, at) => scatter(values.slice(0, at + 2)) + scatter(values.slice(at + 2)));
+  const middle = (values.length - 1) / 2;
+  const slope = sum(values.map((value, at) => (at - middle) * value)) / sum(values.map((_, at) => (at - middle) ** 2));
+  return scatter(values.map((value, at) => value - slope * at)) < Math.min(...steps);
+};
+
+const isAsMuch = (before: Day[], lately: Day[], moved: number) => {
+  const about = (what: "read" | "wrote", most: number) => {
+    const [from, to] = [before, lately].map((days) => days.flatMap((day) => day[what] ?? [])) as [number[], number[]];
+    return from.length > 0 && to.length > 0 && movedBy(median(from), median(to)) <= most;
+  };
+  return about("read", ABOUT_AS_MUCH) && about("wrote", Math.min(ABOUT_AS_MUCH, moved / 2));
+};
+
+export const compare = (days: Day[], { least, hasMoved, reads }: Rules): Compared => {
+  const solid = days.flatMap(({ value, ...day }, at) => (day.count >= least && value !== null ? [{ ...day, value, at }] : []));
+  const [before, lately] = [true, false].map((isBefore) => solid.filter(({ at }) => at < days.length - LATELY === isBefore)) as [typeof solid, typeof solid];
+  if (before.length < DAYS_ENOUGH || lately.length < DAYS_ENOUGH) return "too little";
+  const values = (some: typeof solid) => some.map(({ value }) => value);
+  const [from, to] = [median(values(before)), median(values(lately))];
+  const isUp = to > from;
+  const edges = [quantile(values(before), isUp ? 0.75 : 0.25), from * (isUp ? 1 + MOVED / 2 : 1 - MOVED / 2)];
+  const isBeyond = ({ value }: { value: number }) => (isUp ? value > Math.max(...edges) : value < Math.min(...edges));
+  const hasStayed = lately.filter(isBeyond).length >= lately.length - 1;
+  if (!hasStayed || !hasMoved(from, to)) return "same";
+  if (reads && !isAsMuch(before, lately, movedBy(from, to))) return "same";
+  const beyond = solid.map(isBeyond);
+  const isOneOff = (at: number) => !beyond[at] && at > before.length && beyond[at - 1] && beyond[at + 1] !== false;
+  const lastUsual = beyond.findLastIndex((it, at) => !it && !isOneOff(at));
+  const [usual, after] = [values(solid.slice(0, lastUsual + 1)), values(solid.filter((_, at) => at > lastUsual && beyond[at]))];
+  const further = sum(usual.map((one) => after.filter((other) => (isUp ? other > one : other < one)).length));
+  if (further < STANDS_OUT * usual.length * after.length) return "same";
+  return isADrift(values(solid)) ? { from, to } : { from, to, since: solid[lastUsual + 1]!.at };
+};
+
+const isLonger = (from: number, to: number) => movedBy(from, to) >= MOVED;
+
+export const RESPONSES: Rules = { least: 20, hasMoved: isLonger, reads: true };
+export const RUNS: Rules = { least: 5, hasMoved: (from, to) => isLonger(from, to) && Math.abs(to - from) >= SECOND / 2 };
+
+type Param = [name: string, value: string];
+type Series = { yAxis: string; groupBy: { key: string; value: string | null }[] | null; meta: { isOther?: boolean; dataScanned?: string }; values: { timestamp: number; value: number | null }[] };
+type Answered = { timeSeries: Series[] };
+type Table = { data: Record<string, string | number | null>[] };
+type Row = Table["data"][number];
+type Group = { of: (string | null)[]; days: Record<string, (number | null)[]> };
+type Reads = { get: Account["get"]; sent: Sent; userId: string; start: number; end: number };
+type Counted = "response" | "run";
+type Threads = { heading: string; asks: string; by: string; isMost: boolean; least: number; counts: Counted };
+type Opened = { title: string; detail: string; trend: Point[]; since: number; threads: Threads };
+type Range = "month" | "sample";
+type Looked = { compared: Compared; opens: Opened }[];
+type Asked = { groups: Group[]; isWhole: boolean };
+
+const WORKED = "!has:error.type";
+const CHAT = "gen_ai.operation.name:chat has:gen_ai.response.model";
+const RESPONSE = `${CHAT} meh.usage.of:response ${WORKED}`;
+const COMMAND = "gen_ai.operation.name:execute_tool has:meh.command has:meh.project tags[meh.commands.count,number]:1";
+const HAS_START = "has:tags[gen_ai.response.time_to_first_chunk,number]";
+const OPERATION = "gen_ai.operation.name";
+const MODEL = "gen_ai.response.model";
+const EFFORT = "gen_ai.request.reasoning.level";
+const THREAD = "gen_ai.conversation.id";
+const TITLE = "meh.thread.title";
+const TOOL = "gen_ai.tool.name";
+const NAME = "meh.command";
+const PROJECT = "meh.project";
+const BY_MODEL = [MODEL, EFFORT];
+const BY_COMMAND = [PROJECT, NAME];
+const COUNT = "count()";
+const TIME = "p50(span.duration)";
+const TOTAL_TIME = "sum(span.duration)";
+const TO_START = "p50(tags[gen_ai.response.time_to_first_chunk,number])";
+const READ = "p50(gen_ai.usage.input_tokens)";
+const WROTE = "p50(gen_ai.usage.output_tokens)";
+const TURNS = "count_unique(trace)";
+const COST = "sum(tags[meh.cost_usd,number])";
+
+const KINDS: [kind: string, tools: string[]][] = [
+  ["Reading files", ["read", "view", "notebookread"]],
+  ["Editing files", ["edit", "write", "multiedit", "notebookedit", "apply_patch"]],
+  ["Searching", ["search", "grep", "glob", "ls"]],
+  ["The web", ["webfetch", "websearch", "web_search"]],
+  ["Helpers", ["agent", "task"]],
+  ["Other commands", ["bash", "run", "shell"]],
+];
+const OTHER = "Everything else";
+const NOT_SAID = "–";
+
+const MOST_GROUPS = 10;
+const MOST_CHANGES = 3;
+const MOST_BARS = 8;
+const MOST_MODELS = 8;
+const MOST_THREADS = 8;
+const SAMPLE_DAYS = 90;
+const MINUTE = 60 * SECOND;
+const HOUR = 60 * MINUTE;
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+const numberIn = (row: Row, field: string) => Number(row[field] ?? 0);
+const scaled = (value: number | null | undefined, by: number) => (typeof value === "number" ? value * by : null);
+const today = () => Math.floor(Date.now() / DAY) * DAY;
+const dayAt = (day: number) => today() - (DAYS - day) * DAY;
+const dayOf = (at: number) => `${MONTHS[new Date(at).getUTCMonth()]} ${new Date(at).getUTCDate()}`;
+const grouped = (count: number) => String(Math.round(count)).replace(/\B(?=(\d{3})+$)/g, ",");
+const dollars = (value: number) => (value < 0.01 ? "under $0.01" : value < 10 ? `$${value.toFixed(2)}` : `$${grouped(value)}`);
+
+const time = (ms: number) => {
+  if (ms < SECOND) return `${Math.round(ms)} ms`;
+  if (ms < 10 * SECOND) return `${(ms / SECOND).toFixed(1)} s`;
+  if (ms < 2 * MINUTE) return `${Math.round(ms / SECOND)} s`;
+  if (ms < 2 * HOUR) return `${Math.round(ms / MINUTE)} min`;
+  return `${grouped(ms / HOUR)} h`;
+};
+
+const quoted = (value: string) => `"${value.replace(/[\\*]/g, "\\$&").replace(/"/g, '\\"')}"`;
+const is = (what: string, value: string | null) => (value === null || value === "" ? `!has:${what}` : `${what}:${quoted(value)}`);
+
+const whyNot = (error: Refused, { organization, slug }: Sent): Refused => {
+  const { status } = error;
+  if (status === 429) error.message = "Sentry had too many questions at once. Wait a minute";
+  if (status === 401 || status === 403 || status === 404) error.message = `Your sign-in can't see ${organization}/${slug}`;
+  return error;
+};
+
+const asking =
+  ({ get, sent, userId, start, end }: Reads) =>
+  <T>(what: "events" | "events-timeseries", query: string, more: Param[]): Promise<T> => {
+    const mine = `(${is("user.id", userId)} OR ${is("tags[user.id,string]", userId)})`;
+    const all: Param[] = [
+      ["dataset", "spans"],
+      ["project", sent.project],
+      ["query", `${mine} ${query}`],
+      ["start", new Date(start).toISOString().slice(0, 19)],
+      ["end", new Date(end).toISOString().slice(0, 19)],
+      ...more,
+    ];
+    const asked = all.map(([name, value]) => `${name}=${part(value)}`).join("&");
+    return get<Json>(`${sent.region}/api/0/organizations/${part(sent.organization)}/${what}/?${asked}`).then(
+      (answer) => answer as T,
+      (error: Refused) => {
+        throw whyNot(error, sent);
+      },
+    );
+  };
+
+const table = async (its: Reads, query: string, fields: string[], sort: string) => {
+  const more: Param[] = [...fields.map((field): Param => ["field", field]), ["sort", sort], ["per_page", "100"]];
+  return (await asking(its)<Table>("events", query, more)).data;
+};
+
+const byDays = async (its: Reads, query: string, groupBy: string[], axes: string[], sort: string): Promise<Asked> => {
+  const { timeSeries } = await asking(its)<Answered>("events-timeseries", query, [
+    ...groupBy.map((name): Param => ["groupBy", name]),
+    ...axes.map((axis): Param => ["yAxis", axis]),
+    ["interval", "1d"],
+    ["topEvents", String(MOST_GROUPS)],
+    ["excludeOther", "1"],
+    ["sort", sort],
+  ]);
+  const groups = new Map<string, Group>();
+  for (const { yAxis, groupBy: known, meta, values } of timeSeries) {
+    if (!known || meta.isOther) continue;
+    const of = groupBy.map((name) => known.find(({ key }) => key === name)?.value || null);
+    const key = JSON.stringify(of);
+    const group = groups.get(key) ?? { of, days: {} };
+    const at = new Map(values.map(({ timestamp, value }) => [timestamp, value]));
+    group.days[yAxis] = Array.from({ length: DAYS }, (_, day) => at.get(dayAt(day)) ?? null);
+    groups.set(key, group);
+  }
+  return { groups: [...groups.values()], isWhole: timeSeries.every(({ meta }) => meta.dataScanned !== "partial") };
+};
+
+const daysOf = (value: (day: number) => number | null, { days }: Group, count = days[COUNT]): Day[] =>
+  Array.from({ length: DAYS }, (_, day) => ({ count: count?.[day] ?? 0, value: value(day), read: days[READ]?.[day], wrote: days[WROTE]?.[day] }));
+
+const since = (compared: Compared) => {
+  if (typeof compared === "string") return "";
+  return compared.since === undefined ? ", little by little" : `, since about ${dayOf(dayAt(compared.since))}`;
+};
+
+const looked = (days: Day[], rules: Rules, says: (value: number) => string, tell: (from: string, to: string, isMore: boolean) => Pick<Opened, "title" | "detail" | "threads">): Looked[number] => {
+  const compared = compare(days, rules);
+  const { from, to } = typeof compared === "string" ? { from: 0, to: 0 } : compared;
+  const told = tell(says(from), says(to), to > from);
+  const trend = days.map(({ count, value }, day): Point => {
+    const isSolid = count >= rules.least && value !== null;
+    return { value: isSolid ? value : null, says: `${isSolid ? says(value) : "Too little"} on ${dayOf(dayAt(day))}` };
+  });
+  const began = typeof compared === "string" ? undefined : compared.since;
+  return { compared, opens: { ...told, detail: `${told.detail}${since(compared)}`, trend, since: dayAt(began ?? DAYS - LATELY) } };
+};
+
+const responses = ({ groups }: { groups: Group[] }, field: string, isStart: boolean): Looked =>
+  groups.flatMap((group) => {
+    const [model, effort = null] = group.of;
+    if (!effort && groups.some(({ of }) => of[0] === model && of[1])) return [];
+    const values = group.days[field];
+    const inMs = isStart ? SECOND : 1;
+    return looked(daysOf((day) => scaled(values?.[day], inMs), group), RESPONSES, time, (from, to, isMore) => {
+      const verb = isStart ? (isMore ? "takes longer to start" : "starts sooner") : isMore ? "got slower" : "got faster";
+      const of = `${isStart ? "until it starts to answer" : "a response"}${effort ? `, at ${effort} effort` : ""}`;
+      const asks = `${RESPONSE} ${isStart ? HAS_START : ""} ${is(MODEL, model!)} ${is(EFFORT, effort)}`;
+      const threads: Threads = { heading: isMore ? "Slowest in" : "Fastest in", asks, by: field, isMost: isMore, least: 5, counts: "response" };
+      return { title: `${model} ${verb}`, detail: `${from} to ${to} ${of}`, threads };
+    });
+  });
+
+const runs = ({ groups }: { groups: Group[] }): Looked =>
+  groups.map((group) => {
+    const [project, name] = group.of as [string, string];
+    return looked(daysOf((day) => group.days[TIME]?.[day] ?? null, group), RUNS, time, (from, to, isMore) => {
+      const asks = `${COMMAND} ${WORKED} ${is(PROJECT, project)} ${is(NAME, name)}`;
+      const threads: Threads = { heading: isMore ? "Slowest in" : "Fastest in", asks, by: TIME, isMost: isMore, least: 2, counts: "run" };
+      return { title: `${name} ${isMore ? "takes longer" : "got faster"}`, detail: `${from} to ${to} in ${project}`, threads };
+    });
+  });
+
+const sizeOf = ({ compared }: Looked[number]) => (typeof compared === "string" ? 0 : Math.abs(compared.to - compared.from) / Math.max(compared.to, compared.from));
+
+const NOT_ALL = ui.quiet("Couldn't compare everything.");
+
+const whatChanged = async (its: Reads): Promise<View[]> => {
+  const [response, start, ran] = await Promise.all([
+    byDays(its, RESPONSE, BY_MODEL, [COUNT, TIME, READ, WROTE], `-${COUNT}`),
+    byDays(its, `${RESPONSE} ${HAS_START}`, BY_MODEL, [COUNT, TO_START, READ, WROTE], `-${COUNT}`),
+    byDays(its, `${COMMAND} ${WORKED}`, BY_COMMAND, [COUNT, TIME, TOTAL_TIME], `-${TOTAL_TIME}`),
+  ]);
+  const every = [
+    ...(response.isWhole ? responses(response, TIME, false) : []),
+    ...(start.isWhole ? responses(start, TO_START, true) : []),
+    ...(ran.isWhole ? runs(ran) : []),
+  ];
+  const isWhole = response.isWhole && start.isWhole && ran.isWhole;
+  const changes = every.filter((it) => sizeOf(it) > 0).sort((a, b) => sizeOf(b) - sizeOf(a));
+  if (changes.length) {
+    const rows = changes.slice(0, MOST_CHANGES).map(({ opens }) => ({ title: opens.title, detail: opens.detail, trend: opens.trend, open: opens }));
+    return isWhole ? [ui.rows(rows)] : [ui.rows(rows), NOT_ALL];
+  }
+  if (!isWhole) return [NOT_ALL];
+  const isTooLittle = every.every(({ compared }) => compared === "too little");
+  return [ui.quiet(isTooLittle ? "Too little to compare yet." : "No clear change in the last 7 days.")];
+};
+
+const kindOf = (row: Row) => {
+  if (row[OPERATION] === "chat") return "Model responses";
+  if (row[NAME]) return String(row[NAME]);
+  const tool = String(row[TOOL] ?? "").toLowerCase();
+  return KINDS.find(([, names]) => names.includes(tool))?.[0] ?? OTHER;
+};
+
+const whereTimeGoes = async (its: Reads) => {
+  const query = `(gen_ai.operation.name:execute_tool OR (${CHAT} (meh.usage.of:response OR !has:meh.usage.of)))`;
+  const rows = await table(its, query, [OPERATION, TOOL, NAME, TOTAL_TIME], `-${TOTAL_TIME}`);
+  const each = new Map<string, number>();
+  for (const row of rows) each.set(kindOf(row), (each.get(kindOf(row)) ?? 0) + numberIn(row, TOTAL_TIME));
+  const all = [...each].filter(([label, value]) => label !== OTHER && value > 0).sort(([, a], [, b]) => b - a);
+  const rest = (each.get(OTHER) ?? 0) + sum(all.splice(MOST_BARS - 1).map(([, value]) => value));
+  if (rest > 0) all.push([OTHER, rest]);
+  return all.map(([label, value]) => ({ label, value, says: time(value) }));
+};
+
+const modelsAtWork = async (its: Reads) => {
+  const [all, typical] = await Promise.all([
+    table(its, CHAT, [MODEL, TURNS, COST], `-${TURNS}`),
+    table(its, RESPONSE, [MODEL, COUNT, TIME], `-${COUNT}`),
+  ]);
+  return all.slice(0, MOST_MODELS).map((row) => {
+    const usual = typical.find((it) => it[MODEL] === row[MODEL]);
+    const cost = numberIn(row, COST);
+    return [String(row[MODEL]), grouped(numberIn(row, TURNS)), usual ? time(numberIn(usual, TIME)) : NOT_SAID, cost > 0 ? dollars(cost) : NOT_SAID];
+  });
+};
+
+const hasASample = async (its: Reads) => {
+  const [row] = await table({ ...its, start: today() - SAMPLE_DAYS * DAY, end: its.start }, CHAT, [COUNT], `-${COUNT}`);
+  return numberIn(row ?? {}, COUNT) > 0;
+};
+
+const overTime = async (its: Reads, range: Range) => {
+  const isSample = range === "sample";
+  const from = isSample ? { ...its, start: today() - SAMPLE_DAYS * DAY } : its;
+  const [sample, changed, shares, models] = await Promise.all([hasASample(its), isSample ? [] : whatChanged(its), whereTimeGoes(from), modelsAtWork(from)]);
+  if (!sample && !shares.length && !models.length) return ui.nothing("Nothing yet", "It fills up as your agents work.");
+  const ranges = [
+    { label: "Last 30 days", value: "month" },
+    { label: "Last 3 months", value: "sample" },
+  ];
+  return ui.column(
+    sample ? ui.pick("Time", ranges, { chosen: range, detail: isSample ? "From a sample that Sentry keeps, so these are estimates." : undefined }) : ui.quiet("Last 30 days"),
+    !isSample && ui.heading("What changed"),
+    ...changed,
+    ui.heading("Where the time goes"),
+    shares.length > 0 ? ui.shares(shares) : ui.quiet("Nothing."),
+    shares.length > 0 && ui.quiet("What ran at once counts for each. Several commands in one call count for the first."),
+    ui.heading("Models on your work"),
+    models.length > 0 ? ui.table(["Model", "Turns", "Typical response", "Cost"], models) : ui.quiet("None."),
+  );
+};
+
+const opened = async (its: Reads, { title, detail, trend, since, threads }: Opened) => {
+  const { heading, asks, by, isMost, least, counts } = threads;
+  const rows = await table({ ...its, start: since }, `${asks} has:${THREAD}`, [THREAD, COUNT, by], `-${COUNT}`);
+  const enough = rows.filter((row) => numberIn(row, COUNT) >= least);
+  const those = (enough.length ? enough : rows).sort((a, b) => (numberIn(b, by) - numberIn(a, by)) * (isMost ? 1 : -1)).slice(0, MOST_THREADS);
+  const ids = those.map((row) => String(row[THREAD]));
+  const named = ids.length ? await table(its, `has:${TITLE} ${THREAD}:[${ids.join(", ")}]`, [THREAD, TITLE, COUNT], `-${COUNT}`) : [];
+  const says = (row: Row) => {
+    const [count, value] = [numberIn(row, COUNT), numberIn(row, by) * (by === TO_START ? SECOND : 1)];
+    return `${time(value)}, ${grouped(count)} ${counts}${count === 1 ? "" : "s"}`;
+  };
+  const list = those.map((row) => {
+    const name = named.find((it) => it[THREAD] === row[THREAD])?.[TITLE];
+    return { title: String(name ?? "A thread"), thread: String(row[THREAD]), detail: says(row) };
+  });
+  return ui.under(null, ui.column(ui.rows([{ title, detail, trend }]), ui.heading(heading), list.length > 0 ? ui.rows(list) : ui.quiet("None.")));
+};
+
+export default extension<Range | Opened, string | New, Account>({
+  async page({ account, sends_to, get }, at) {
+    if (!account.signed_in) return ui.nothing("Not signed in", "Sign in to Sentry under Settings > Extensions.");
+    if (!sends_to) return ui.nothing("Your threads don't go to Sentry", "Pick a project for them under Settings > Extensions.");
+    if (!account.user_id) return ui.nothing("Sign in again", "Sentry hasn't said who you are. Sign out and in under Settings > Extensions.");
+    const its = { get, sent: sends_to.value as Sent, userId: account.user_id, start: dayAt(0), end: Date.now() };
+    return at && typeof at === "object" ? opened(its, at) : overTime(its, at ?? "month");
+  },
   async settings({ account, sends_to, get }, at) {
     if (!account.signed_in) {
       return ui.quiet(sends_to ? `Your threads still go to ${sends_to.label}. Sign in to change that.` : "Sign in to choose where your threads are sent.");

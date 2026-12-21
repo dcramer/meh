@@ -63,6 +63,11 @@ code `wrong` is refused, and Agent Platform only knows the project `acme-1`.
   its own, `acme-down` fails the first time, `acme-relay` has a DSN elsewhere, which is refused, `acme-refused` takes no
   threads, and `acme-slow` takes 5 seconds. For a new project, `acme` has several teams, `acme-teamless` has none, `acme-refused` doesn't
   let you, and with `lost` in its name the answer gets lost. `LOOK_SENTRY_LASTS=60` makes a sign-in expire after that many seconds.
+  **Over time** has 90 made-up days in most of `acme`'s projects: Opus got slower and `cargo clippy` takes longer. `warehouse` is one
+  where nothing changed, `emails` has 3 days, `landing-page` only a colleague's and a test, and `ios-app` nothing older than a month, with
+  Haiku slower to start. What models did in `search` is only read in part, `gateway` is over its limit and `payments` is down. Threads
+  you send there are in its lists.
+  `LOOK_SENTRY_WHO=no` is a sign-in that doesn't say who it is.
 - `tickets` is a command you can add as a connector. `tickets --broken` stops as it starts and prints why, with its
   `TICKETS_KEY`, and `tickets --broken forge` only does on the device called forge.
   `tickets --many` has 86 tools, `tickets --lots` has 1,007, `tickets --none` has none, and `tickets --long` has very long and odd ones.

@@ -1,3 +1,5 @@
+import { explores, hears } from './sentrys_spans.mjs';
+
 const SENTRY = 'https://sentry.io';
 const REGIONS = { us: 'https://us.sentry.io', de: 'https://de.sentry.io' };
 const PAGE = 100;
@@ -103,13 +105,18 @@ export function writes(at, granted, body) {
 export function reads(at, granted) {
   const { host, pathname, searchParams } = at;
   if (host === 'sentry.io' && pathname === '/api/0/organizations/') return needsOneOf(granted, 'org:read', 'org:write', 'org:admin') ?? paged(ORGANIZATIONS.map(listed), at);
+  const [, explored, what] = pathname.match(/^\/api\/0\/organizations\/([^/]+)\/(events|events-timeseries)\/$/) ?? [];
   const [, whose] = pathname.match(/^\/api\/0\/organizations\/([^/]+)\/teams\/$/) ?? [];
-  const [, slug = whose, name] = pathname.match(/^\/api\/0\/organizations\/([^/]+)\/projects\/$/) ?? pathname.match(/^\/api\/0\/projects\/([^/]+)\/([^/]+)\/keys\/$/) ?? [];
+  const [, slug = whose ?? explored, name] = pathname.match(/^\/api\/0\/organizations\/([^/]+)\/projects\/$/) ?? pathname.match(/^\/api\/0\/projects\/([^/]+)\/([^/]+)\/keys\/$/) ?? [];
   const organization = ORGANIZATIONS.find((it) => it.slug === slug && [SENTRY, REGIONS[it.region]].includes(at.origin));
   if (!organization) return gone();
   const refused = turnsAway(organization);
   if (refused) return refused;
   const its = PROJECTS.filter((project) => project.organization === organization);
+  if (explored) {
+    const project = its.find(({ id }) => id === searchParams.get('project'));
+    return needsOneOf(granted, 'org:read', 'org:write', 'org:admin') ?? (project ? explores(what, project, searchParams) : gone());
+  }
   if (whose) {
     const all = (TEAMS[whose] ?? []).map((it, at) => ({ ...it, id: `${organization.id}${at}`, name: it.slug, hasAccess: true, memberCount: 3 }));
     return needsOneOf(granted, 'org:read', 'org:write', 'team:read', 'team:write') ?? paged(all, at);
@@ -132,6 +139,7 @@ export function takes(at, headers, bytes) {
   if (headers.authorization) return detail(403, 'an account has no place here');
   if (headers['x-sentry-auth'] !== `sentry sentry_key=${publicKey(project)}`) return detail(401, 'bad key');
   if (project.organization.needs === 'key') return detail(403, 'event submission rejected with_reason: ProjectId');
-  if (headers['content-type'] !== 'application/x-protobuf' || !bytes) return detail(415, 'not traces');
+  if (headers['content-type'] !== 'application/x-protobuf' || !bytes.length) return detail(415, 'not traces');
+  hears(bytes);
   return { status: 200, body: {} };
 }

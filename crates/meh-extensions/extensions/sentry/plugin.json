@@ -8,6 +8,7 @@
       "api": 3,
       "name": "Sentry",
       "icon": "sentry",
+      "page": { "name": "Over time", "icon": "chart-line", "of": "account" },
       "settings": true,
       "settings_writes": true,
       "account": {

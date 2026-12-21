@@ -7,6 +7,7 @@ const MORE = ['project:releases', 'project:distribution', 'org:integrations', 'o
 const EXISTS = new Set([...SCOPES, ...MORE]);
 
 const LASTS = Number(process.env.LOOK_SENTRY_LASTS ?? 0);
+const SAYS_WHO = process.env.LOOK_SENTRY_WHO !== 'no';
 
 let asked;
 let last = 0;
@@ -18,8 +19,8 @@ export const letsIn = (key) => key === `Sentry-Bearer ${access(last)}`;
 const SITE = 'sentry.io';
 export const hosts = () => [SITE, ...api.hosts()];
 
-export function answers(at, request, body) {
-  if (at.host.includes('ingest')) return request.method === 'POST' ? api.takes(at, request.headers, body.length) : { status: 405, body: {} };
+export function answers(at, request, body, bytes) {
+  if (at.host.includes('ingest')) return request.method === 'POST' ? api.takes(at, request.headers, bytes) : { status: 405, body: {} };
   if (!['GET', 'POST'].includes(request.method)) return { status: 405, body: { detail: `Method "${request.method}" not allowed.` } };
   if (request.headers.authorization !== `Bearer ${access(last)}`) return { status: 401, body: { detail: 'Invalid token' } };
   const granted = asked.scope.split(' ');
@@ -41,7 +42,7 @@ export function grants(it) {
   }[it.get('grant_type')];
   if (!asked || it.has('client_secret') || it.get('client_id') !== asked.client || !isRight?.()) return undefined;
   last += 1;
-  return { access_token: access(last), refresh_token: renews(last), expires_in: LASTS || 2592000, scope: asked.scope, user: { id: '1', name: 'Dana', email: 'dana@acme.example' } };
+  return { access_token: access(last), refresh_token: renews(last), expires_in: LASTS || 2592000, scope: asked.scope, ...(SAYS_WHO && { user: { id: '1', name: 'Dana', email: 'dana@acme.example' } }) };
 }
 
 const reads = { readOnlyHint: true };

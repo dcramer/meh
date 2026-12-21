@@ -102,8 +102,10 @@ async function answer(request, response) {
   const { pathname, searchParams } = new URL(request.url, here);
   if (icons.sites().includes(host)) return icons.answer(host, pathname, response);
   const say = (it, status = 200) => response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(it));
-  let body = '';
-  for await (const part of request.setEncoding('utf8')) body += part;
+  const parts = [];
+  for await (const part of request) parts.push(part);
+  const bytes = Buffer.concat(parts);
+  const body = bytes.toString();
   if (github.hosts().includes(host)) {
     const { status, body: its, headers } = github.answers(new URL(request.url, here), request, body);
     return response.writeHead(status, { 'content-type': 'application/json', ...headers }).end(its);
@@ -131,7 +133,7 @@ async function answer(request, response) {
     }
   }
   if (sentry.hosts().includes(host)) {
-    const { status, body: its, headers } = sentry.answers(new URL(request.url, here), request, body);
+    const { status, body: its, headers } = sentry.answers(new URL(request.url, here), request, body, bytes);
     const answers = () => response.writeHead(status, { 'content-type': 'application/json', ...headers }).end(JSON.stringify(its));
     return pathname.includes('acme-slow') ? setTimeout(answers, 5000) : answers();
   }

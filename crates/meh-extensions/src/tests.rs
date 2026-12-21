@@ -5,7 +5,8 @@ use std::{
     cell::RefCell,
     fs,
     path::{Path, PathBuf},
-    time::Instant,
+    sync::Mutex,
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::Notify;
 
@@ -1950,4 +1951,82 @@ async fn a_view_can_show_numbers_and_threads() {
     let uneven = json!({"view": "table", "head": ["a", "b"], "rows": [["1"]]});
     let why = draw(uneven).await.unwrap_err();
     assert!(why.contains("2 to 5 columns"), "{why}");
+}
+
+fn todays_history(url: &str) -> Value {
+    const DAY: u64 = 86_400_000;
+    let params: Vec<_> = url.split(['?', '&']).skip(1).collect();
+    let plain = |it: &str| {
+        let it = it.replace("%2C", ",").replace("%5B", "[");
+        it.replace("%5D", "]")
+    };
+    let said = |name: &str| {
+        let its = params.iter().filter_map(|it| it.split_once('='));
+        let its = its.filter(|(key, _)| *key == name);
+        its.map(|(_, value)| plain(value)).collect::<Vec<_>>()
+    };
+    let what = |field: &str, at: u64| match field {
+        it if it.ends_with(')') => json!(1000 + at),
+        it => json!(format!("{it} {at}")),
+    };
+    let fields = said("field");
+    if !fields.is_empty() {
+        let row = |at| fields.iter().map(move |it| (it.clone(), what(it, at)));
+        let all = (0..100).map(|at| row(at).collect::<serde_json::Map<_, _>>());
+        return json!({"data": all.collect::<Vec<_>>()});
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let today = u64::try_from(now.as_millis()).unwrap() / DAY * DAY;
+    let day = |axis: &str, ago: u64| {
+        let is_usual = ago > 7 || axis.contains("tokens");
+        json!({
+            "timestamp": today - ago * DAY, "value": if is_usual { 20_000 } else { 40_000 }, "incomplete": ago == 0,
+            "sampleCount": 1234, "sampleRate": 1.0, "confidence": "high",
+        })
+    };
+    let groups = said("groupBy");
+    let of = |at| {
+        let its = groups
+            .iter()
+            .map(|it| json!({"key": it, "value": format!("{it} {at}")}));
+        its.collect::<Vec<_>>()
+    };
+    let axes = said("yAxis");
+    let all = (0..10).flat_map(|at| axes.iter().map(move |axis| (at, axis)));
+    let all = all.map(|(at, axis)| {
+        let values: Vec<_> = (0..30).rev().map(|ago| day(axis, ago)).collect();
+        json!({"yAxis": axis, "groupBy": of(at), "meta": {"dataScanned": "full"}, "values": values})
+    });
+    json!({"timeSeries": all.collect::<Vec<_>>()})
+}
+
+#[tokio::test]
+async fn sentrys_page_fits_in_its_steps_and_requests_however_much_there_is() {
+    let who = InAccount {
+        sign_in: String::new(),
+        account: Account {
+            signed_in: true,
+            user_id: Some("1".to_owned()),
+        },
+        ..sends(true, "acme/website", website())
+    };
+    let asked = Mutex::new(0);
+    let host = |ask: Ask| {
+        let Ask::Account(OfAccount::Get { url, .. }) = ask else {
+            panic!("{ask:?}")
+        };
+        *asked.lock().unwrap() += 1;
+        async move { answers(200, todays_history(&url)) }
+    };
+    let drawn = sentry().page_of_account(&who, Value::Null, host).await;
+    let View::Column { children } = drawn.unwrap().view else {
+        panic!("it isn't all there")
+    };
+    let changes = children.iter().find_map(|it| match it {
+        View::Rows { rows, .. } => Some(rows.len()),
+        _ => None,
+    });
+    assert_eq!(changes, Some(3));
+    let asked = *asked.lock().unwrap();
+    assert!(asked <= 10, "{asked} requests");
 }
