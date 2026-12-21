@@ -1,5 +1,6 @@
 package tools.meh.phone
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -9,6 +10,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -18,10 +21,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.util.Date
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
-fun ThreadScreen(gateway: Gateway, thread: String, trail: Trail, showSidebar: (() -> Unit)?) {
+fun ThreadScreen(gateway: Gateway, choosing: Choosing, thread: String, trail: Trail, showSidebar: (() -> Unit)?) {
     val look = LocalLook.current
     val info = gateway.info(thread)
     val waiting = gateway.pageWaiting[thread] ?: "loading"
@@ -31,11 +38,14 @@ fun ThreadScreen(gateway: Gateway, thread: String, trail: Trail, showSidebar: ((
         "${info.str("worker_name")} is ${info.str("worker_state").lowercase()}, and this conversation lives there"
     } else null
     val away = if (waiting != "offline" && livesAway != null) "$livesAway." else null
+    DisposableEffect(choosing) { onDispose { choosing.pane = null } }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(look.ink)) {
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(look.ink).onGloballyPositioned { choosing.pane = it.boundsInRoot() }
+    ) {
         val column = ReadingColumn.within(maxWidth)
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            TopBar(gateway, thread, trail, column, showSidebar)
+            TopBar(gateway, choosing, thread, trail, column, showSidebar)
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 PageView(gateway)
                 when (waiting) {
@@ -61,15 +71,77 @@ fun ThreadScreen(gateway: Gateway, thread: String, trail: Trail, showSidebar: ((
                         Text(away, style = Type.control, color = look.quiet)
                     }
                 }
-                ThreadComposer(gateway, thread)
+                key(thread) { ThreadComposer(gateway, thread, column) }
             }
         }
     }
 }
 
 @Composable
+private fun ThreadComposer(gateway: Gateway, thread: String, column: ReadingColumn) {
+    val info = gateway.info(thread)
+    val agent = info?.str("agent").orEmpty().ifEmpty { "the agent" }
+    val prompt = when {
+        info == null -> "Reply"
+        !info.isNull("goes_out_at_ms") -> {
+            val time = DateFormat.getTimeFormat(gateway.context).format(Date(info.getLong("goes_out_at_ms")))
+            "Reply. It'll go out at $time"
+        }
+        info.bool("question") -> "Answer $agent"
+        else -> "Reply to $agent"
+    }
+    val stoppable = info?.bool("stoppable") == true
+    var sending by remember { mutableStateOf(false) }
+    var justSent by remember { mutableStateOf(false) }
+    var stopping by remember(stoppable) { mutableStateOf(false) }
+
+    fun send() {
+        if (sending) return
+        sending = true
+        justSent = true
+        gateway.scope.launch {
+            delay(500)
+            justSent = false
+        }
+        gateway.scope.launch {
+            try {
+                gateway.send(thread, json("ask" to "say", "thread" to thread))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                gateway.trouble = error.message
+            } finally {
+                sending = false
+                gateway.shotAnswered = true
+            }
+        }
+    }
+
+    if (gateway.shotSay != null && gateway.loaded && gateway.pageWaiting[thread] == "no") {
+        LaunchedEffect(Unit) {
+            if (!gateway.shotAnswered) {
+                gateway.type(thread, gateway.shotSay)
+                send()
+            }
+        }
+    }
+    LaunchedEffect(stopping) {
+        if (stopping) {
+            delay(5000)
+            stopping = false
+        }
+    }
+    val stop = if (!stoppable || sending) null else Stop(justSent || stopping) {
+        stopping = true
+        gateway.act(thread, "stop")
+    }
+    Composer(gateway, thread, prompt, column, canSend = !sending, most = 6, stop = stop, send = ::send)
+}
+
+@Composable
 private fun TopBar(
     gateway: Gateway,
+    choosing: Choosing,
     thread: String,
     trail: Trail,
     column: ReadingColumn,
@@ -122,7 +194,7 @@ private fun TopBar(
         Box {
             var expanded by remember(thread) { mutableStateOf(false) }
             IconButton("ellipsis", "More") { expanded = true }
-            ThreadMenu(gateway, thread, expanded) { expanded = false }
+            ThreadMenu(gateway, choosing, thread, expanded) { expanded = false }
         }
     }
 }

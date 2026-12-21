@@ -1,0 +1,142 @@
+package tools.meh.phone
+
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.*
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.dp
+
+class Stop(val isOff: Boolean, val act: () -> Unit)
+
+val besideTalk = 8.dp
+
+@Composable
+fun Composer(
+    gateway: Gateway,
+    draft: String,
+    prompt: String,
+    column: ReadingColumn,
+    canSend: Boolean,
+    project: String? = null,
+    most: Int? = null,
+    stop: Stop? = null,
+    send: () -> Unit
+) {
+    val speech = gateway.speech
+    val words = gateway.drafts[draft].orEmpty()
+    val isTalking = speech.talks(draft)
+    val isTyping = gateway.isTyping
+    val isOff = !canSend || !gateway.canSend(draft)
+    val hasSomething = !gateway.isEmpty(draft)
+    val keyboard = LocalFocusManager.current
+    val focus = remember { FocusRequester() }
+    var opensKeyboard by remember { mutableStateOf(gateway.shotTypes != null) }
+    var isOverX by remember { mutableStateOf(false) }
+    var asksForSpeech by remember { mutableStateOf(false) }
+    var box by remember { mutableStateOf(Rect.Zero) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { canHear ->
+        if (canHear) speech.listen(draft) else gateway.trouble = Speech.denied
+    }
+    val moves = if (LocalStill.current) 0 else Motion.usual
+
+    fun askToHear() = permission.launch(Manifest.permission.RECORD_AUDIO)
+
+    fun sendAll() = speech.send(draft, send)
+
+    fun type() {
+        opensKeyboard = true
+        gateway.compose(typing = true)
+    }
+
+    fun tap() {
+        if (speech.state == "here") speech.tap(draft, ::askToHear) else asksForSpeech = true
+    }
+
+    fun talk() {
+        keyboard.clearFocus()
+        gateway.compose(typing = false)
+        tap()
+    }
+
+    DisposableEffect(Unit) { onDispose { speech.leave(draft) } }
+    if (gateway.shot != null && gateway.says != null) LaunchedEffect(Unit) { tap() }
+    if (asksForSpeech) OfferSpeech(speech) { asksForSpeech = false }
+
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = column.besideGround).padding(top = 6.dp, bottom = column.besideGround)
+    ) {
+        if (!isTyping && words.isNotBlank()) {
+            YourWords(words, most, Modifier.weight(1f, fill = false).padding(bottom = 14.dp)) {
+                speech.keep(draft)
+                type()
+            }
+        }
+        Column(
+            Modifier.onGloballyPositioned { box = it.boundsInWindow() },
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AttachedRow(gateway, draft)
+            Row(verticalAlignment = Alignment.Bottom) {
+                when {
+                    isTyping -> RoundButton("mic", "Talk", action = ::talk)
+                    isTalking -> RoundButton("x", "Throw away", isOverX, speech::throwAway)
+                    else -> RoundButton("keyboard", "Type", action = ::type)
+                }
+                Spacer(Modifier.width(besideTalk))
+                AnimatedContent(
+                    isTyping, Modifier.weight(1f),
+                    transitionSpec = {
+                        fadeIn(tween(moves, easing = Motion.curve)) togetherWith
+                            fadeOut(tween(moves, easing = Motion.curve)) using SizeTransform(clip = false) { _, _ -> snap() }
+                    },
+                    contentAlignment = Alignment.BottomStart
+                ) { types ->
+                    if (types) {
+                        TypeBox(gateway, draft, project, prompt, most, box, focus) {
+                            if (stop != null && !hasSomething) {
+                                StopButton(gateway.hasQueue, stop.isOff, Size.row, isMain = true, stop.act)
+                            } else {
+                                SendButton(isOff, Size.row, ::sendAll)
+                            }
+                        }
+                        if (opensKeyboard) LaunchedEffect(Unit) {
+                            focus.requestFocus()
+                            opensKeyboard = false
+                        }
+                    } else {
+                        TalkButton(
+                            speech, draft, isOff, { isOverX = it }, ::tap,
+                            press = { speech.press(draft, ::askToHear) },
+                            letGo = { heldMs ->
+                                if (speech.state == "here") speech.letGo(heldMs, if (canSend) send else null)
+                                else asksForSpeech = true
+                            },
+                            send = ::sendAll
+                        )
+                    }
+                }
+                AnimatedVisibility(
+                    !isTyping && !isTalking && (hasSomething || stop != null),
+                    enter = fadeIn(tween(moves, easing = Motion.curve)) + expandHorizontally(tween(moves, easing = Motion.curve)),
+                    exit = fadeOut(tween(moves, easing = Motion.curve)) + shrinkHorizontally(tween(moves, easing = Motion.curve))
+                ) {
+                    Box(Modifier.padding(start = besideTalk)) {
+                        if (hasSomething || stop == null) SendButton(isOff, action = ::sendAll)
+                        else StopButton(gateway.hasQueue, stop.isOff, action = stop.act)
+                    }
+                }
+            }
+        }
+    }
+}

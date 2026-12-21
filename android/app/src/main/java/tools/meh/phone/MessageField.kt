@@ -5,9 +5,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -15,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.*
@@ -27,6 +30,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
@@ -43,7 +48,7 @@ private fun TextFieldValue.replaceBytes(at: JSONObject, insert: String): TextFie
     return replace(start, end, insert)
 }
 
-private data class Marker(val start: Int, val end: Int, val kind: String)
+data class Marker(val start: Int, val end: Int, val kind: String)
 
 private fun markers(words: String): List<Marker> {
     if (words.isEmpty()) return emptyList()
@@ -79,10 +84,8 @@ private fun TextFieldValue.edit(next: TextFieldValue, markers: List<Marker>): Te
     return replaceBytes(edit, edit.str("insert"))
 }
 
-private fun shown(words: String, markers: List<Marker>, quiet: Color) = VisualTransformation { input ->
-    if (input.text != words || markers.isEmpty()) {
-        TransformedText(input, OffsetMapping.Identity)
-    } else {
+class DrawnWords(val words: String, val markers: List<Marker>, quiet: Color) : VisualTransformation {
+    val text = buildAnnotatedString {
         val typed = StringBuilder(words)
         for (item in markers) {
             val mark = when (item.kind) {
@@ -94,16 +97,24 @@ private fun shown(words: String, markers: List<Marker>, quiet: Color) = VisualTr
             val end = if (words[item.end - 1] == ' ') item.end - 1 else item.end
             typed.replace(item.start, end, mark.padEnd(end - item.start, '\u200B'))
         }
-        val drawing = buildAnnotatedString {
-            append(typed.toString())
-            for (item in markers) {
-                val spacing = if (item.kind == "bullet") 4.sp else 1.sp
-                val style = SpanStyle(color = quiet, letterSpacing = spacing, fontFeatureSettings = "tnum")
-                addStyle(style, item.start, item.end)
-            }
+        append(typed.toString())
+        for (item in markers) {
+            val spacing = if (item.kind == "bullet") 4.sp else 1.sp
+            val style = SpanStyle(color = quiet, letterSpacing = spacing, fontFeatureSettings = "tnum")
+            addStyle(style, item.start, item.end)
         }
-        TransformedText(drawing, OffsetMapping.Identity)
     }
+
+    override fun filter(text: AnnotatedString): TransformedText {
+        val isOurs = text.text == words && markers.isNotEmpty()
+        return TransformedText(if (isOurs) this.text else text, OffsetMapping.Identity)
+    }
+}
+
+@Composable
+fun drawn(words: String): DrawnWords {
+    val quiet = LocalLook.current.quiet
+    return remember(words, quiet) { DrawnWords(words, markers(words), quiet) }
 }
 
 @Composable
@@ -112,22 +123,37 @@ fun MessageField(
     draft: String,
     project: String?,
     prompt: String,
-    words: String,
-    focus: FocusRequester,
-    modifier: Modifier
+    most: Int?,
+    drawn: DrawnWords,
+    skillsAbove: Rect,
+    focus: FocusRequester
 ) {
+    val words = drawn.words
     val look = LocalLook.current
     var field by remember { mutableStateOf(TextFieldValue(words, TextRange(words.length))) }
     val value = if (field.text == words) field else TextFieldValue(words, TextRange(words.length))
     var focused by remember { mutableStateOf(false) }
-    val markers = remember(words) { markers(words) }
-    val drawing = remember(words, look.quiet) { shown(words, markers, look.quiet) }
     val cursor = value.selection.takeIf { focused && it.collapsed }?.start
     var menu by remember(words, cursor, project) { mutableStateOf<JSONObject?>(null) }
     val offered = menu?.rows("choices").orEmpty()
     val choices = offered.filter { it.obj("review") == null }
     val likely = if (offered.firstOrNull() == choices.firstOrNull()) menu?.optInt("likely", -1) ?: -1 else -1
     var chosen by remember(menu) { mutableIntStateOf(likely) }
+
+    val scroll = rememberScrollState()
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val text = rememberTextMeasurer()
+    val highest = with(LocalDensity.current) {
+        remember(most, text, this) {
+            most?.let { text.measure("\n".repeat(it - 1), Type.reading).size.height.toDp() } ?: Dp.Infinity
+        }
+    }
+    LaunchedEffect(scroll.viewportSize, layout, value.selection) {
+        val at = layout?.takeIf { it.layoutInput.text.length >= value.selection.end } ?: return@LaunchedEffect
+        val line = at.getCursorRect(value.selection.end)
+        val top = ceil(line.bottom).toInt() - scroll.viewportSize
+        if (scroll.value < top) scroll.scrollTo(top) else if (scroll.value > line.top) scroll.scrollTo(line.top.toInt())
+    }
 
     DisposableEffect(gateway, draft) {
         val speech = gateway.speech
@@ -172,10 +198,10 @@ fun MessageField(
         }
     }
 
-    BoxWithConstraints(modifier) {
+    Box {
         BasicTextField(
-            value, { type(value.edit(it, markers)) },
-            Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }
+            value, { type(value.edit(it, drawn.markers)) },
+            Modifier.fillMaxWidth().heightIn(max = highest).verticalScroll(scroll).focusRequester(focus).onFocusChanged { focused = it.isFocused }
                 .semantics { contentDescription = "Message" }
                 .onPreviewKeyEvent { event ->
                     val count = choices.size
@@ -198,8 +224,8 @@ fun MessageField(
             textStyle = Type.reading.copy(color = look.text),
             cursorBrush = SolidColor(look.text),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-            maxLines = if (project == null) 6 else Int.MAX_VALUE,
-            visualTransformation = drawing,
+            onTextLayout = { layout = it },
+            visualTransformation = drawn,
             decorationBox = { field ->
                 Box {
                     if (words.isEmpty()) Text(prompt, color = look.quiet, style = Type.reading)
@@ -208,32 +234,33 @@ fun MessageField(
             }
         )
         if (choices.isNotEmpty()) {
-            SkillList(choices, chosen, maxWidth, { menu = null }, ::pick)
+            SkillList(choices, chosen, skillsAbove, { menu = null }, ::pick)
         }
     }
 }
 
 @Composable
 private fun SkillList(
-    choices: List<JSONObject>, chosen: Int, width: Dp, dismiss: () -> Unit, pick: (JSONObject) -> Unit
+    choices: List<JSONObject>, chosen: Int, box: Rect, dismiss: () -> Unit, pick: (JSONObject) -> Unit
 ) {
     val look = LocalLook.current
-    val gap = with(LocalDensity.current) { 23.dp.roundToPx() }
-    val above = remember(gap) {
+    val density = LocalDensity.current
+    val gap = with(density) { 8.dp.roundToPx() }
+    val above = remember(gap, box) {
         object : PopupPositionProvider {
             override fun calculatePosition(
                 anchorBounds: IntRect,
                 windowSize: IntSize,
                 layoutDirection: LayoutDirection,
                 popupContentSize: IntSize
-            ) = IntOffset(anchorBounds.left, (anchorBounds.top - popupContentSize.height - gap).coerceAtLeast(0))
+            ) = IntOffset(box.left.roundToInt(), (box.top.roundToInt() - popupContentSize.height - gap).coerceAtLeast(0))
         }
     }
     Popup(above, onDismissRequest = dismiss) {
         val rows = rememberLazyListState()
         LaunchedEffect(chosen) { if (chosen >= 0) rows.scrollToItem(chosen) }
         LazyColumn(
-            Modifier.width(width.coerceAtMost(520.dp)).heightIn(max = Size.row * 5.5f + 10.dp)
+            Modifier.width(with(density) { box.width.toDp() }.coerceAtMost(520.dp)).heightIn(max = Size.row * 5.5f + 10.dp)
                 .background(look.pop, RoundedCornerShape(Rounded.popup)).padding(5.dp),
             state = rows
         ) {

@@ -1,155 +1,254 @@
 package tools.meh.phone
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.*
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.Text
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
-@Composable
-fun ChoiceMenu(
-    expanded: Boolean,
-    dismiss: () -> Unit,
-    width: Dp = 268.dp,
-    rows: @Composable ColumnScope.() -> Unit
-) {
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = dismiss,
-        modifier = Modifier.width(width).heightIn(max = 420.dp),
-        shape = RoundedCornerShape(Rounded.popup),
-        containerColor = LocalLook.current.pop,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
-        content = rows
-    )
-}
+private val gap = 8.dp
+private val cardWidth = 290.dp
+private val lineHeight = 11.dp
+private val aroundRows = 6.dp
 
-@Composable
-fun MenuTitle(words: String) {
-    if (words.isNotEmpty()) {
-        Text(
-            words, style = Type.note, color = LocalLook.current.quiet,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).semantics { heading() }
-        )
+class Choosing(private val gateway: Gateway) {
+    sealed interface Source {
+        data object NewThread : Source
+        data class Thread(val id: String) : Source
     }
-}
 
-@Composable
-fun MenuChoice(
-    name: String,
-    about: String = "",
-    isOn: Boolean? = null,
-    enabled: Boolean = true,
-    action: () -> Unit
-) {
-    val look = LocalLook.current
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = Size.row).press(enabled, action)
-            .padding(horizontal = 16.dp, vertical = 5.dp)
-            .semantics(mergeDescendants = true) { if (isOn != null) selected = isOn },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(name, style = Type.control, color = if (enabled) look.text else look.faint)
-            if (about.isNotEmpty()) Text(about, style = Type.note, color = look.quiet)
+    var source by mutableStateOf<Source?>(null)
+        private set
+    var path by mutableStateOf(emptyList<String>())
+        private set
+    var showsAll by mutableStateOf(false)
+        private set
+    var title by mutableStateOf(Rect.Zero)
+    var pane by mutableStateOf<Rect?>(null)
+    val isOpen get() = source != null
+
+    val lists: List<JSONObject>
+        get() = when (val from = source) {
+            Source.NewThread -> gateway.start?.rows("lists").orEmpty()
+            is Source.Thread -> listOfNotNull(gateway.models.obj(from.id))
+            null -> emptyList()
         }
-        if (isOn == true) Icon("check", color = look.text)
+
+    val current: JSONObject?
+        get() {
+            var its: JSONObject? = null
+            for (name in path) its = (its?.rows("lists") ?: lists).find { it.str("name") == name }
+            return its
+        }
+
+    fun open() = show(Source.NewThread, emptyList())
+
+    fun openModel(thread: String) = show(Source.Thread(thread), listOf("Model"))
+
+    private fun show(from: Source?, first: List<String>) {
+        source = from
+        path = first
+        showsAll = false
+    }
+
+    fun go(list: String) {
+        path = path + list
+    }
+
+    fun showAll() {
+        showsAll = true
+    }
+
+    fun back() {
+        val first = if (source == Source.NewThread) 0 else 1
+        when {
+            showsAll -> showsAll = false
+            path.size > first -> path = path.dropLast(1)
+            else -> close()
+        }
+    }
+
+    fun openForShot(lists: List<String>, thread: String?) {
+        if (thread == null) open() else openModel(thread)
+        for (name in lists) {
+            if (current?.obj("all")?.str("name") == name) showAll() else if (name.isNotEmpty() && name !in path) go(name)
+        }
+    }
+
+    fun close() = show(null, emptyList())
+
+    fun pick(choice: JSONObject) {
+        val pick = choice.obj("pick") ?: return
+        when (val from = source) {
+            Source.NewThread -> {
+                gateway.trouble = null
+                gateway.ask("pick", "pick" to pick)
+            }
+            is Source.Thread -> pick.obj("choice")?.let { gateway.act(from.id, "choose", "choice" to it) }
+            null -> return
+        }
+        close()
+    }
+}
+
+private class ChoiceCard(val list: JSONObject?, val lists: List<JSONObject>, val isFirst: Boolean, row: Dp) {
+    val name = list?.str("name").orEmpty()
+    val rows = list?.rows("rows").orEmpty()
+    val all = list?.obj("all")
+    val hasLine = list != null && lists.isNotEmpty()
+    private val rowHeight = row
+    private val toLists = row * (rows.size + (if (list == null) 0 else 1) + (if (all == null) 0 else 1)) +
+        lineHeight * ((if (all == null) 0 else 1) + (if (hasLine) 1 else 0))
+    val height = toLists + row * lists.size + aroundRows * 2
+
+    fun top(of: String) = toLists + rowHeight * lists.indexOfFirst { it.str("name") == of }.coerceAtLeast(0)
+}
+
+private fun Choosing.cards(row: Dp): List<ChoiceCard> {
+    var within = lists
+    val cards = mutableListOf<ChoiceCard>()
+    if (source == Choosing.Source.NewThread && within.isNotEmpty()) cards += ChoiceCard(null, within, true, row)
+    for (name in path) {
+        val its = within.find { it.str("name") == name } ?: break
+        within = its.rows("lists")
+        cards += ChoiceCard(its, within, cards.isEmpty(), row)
+    }
+    return cards
+}
+
+private class LastShown {
+    var source: Choosing.Source? = null
+    var depth = 0
+    val cards = mutableListOf<ChoiceCard>()
+
+    fun see(source: Choosing.Source?, now: List<ChoiceCard>) {
+        this.source = source
+        depth = now.size
+        now.forEachIndexed { at, card -> if (at < cards.size) cards[at] = card else cards += card }
     }
 }
 
 @Composable
-fun Choices(
-    all: List<JSONObject>,
-    chosen: (JSONObject) -> Boolean = { it.bool("chosen") },
-    pick: (JSONObject) -> Unit
-) {
-    var typed by remember { mutableStateOf("") }
-    if (all.size > 8) {
-        val look = LocalLook.current
-        BasicTextField(
-            typed, { typed = it },
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp)
-                .background(look.raise2, RoundedCornerShape(Rounded.control))
-                .padding(12.dp).semantics { contentDescription = "Search" },
-            singleLine = true,
-            textStyle = Type.control.copy(color = look.text),
-            cursorBrush = SolidColor(look.text),
-            decorationBox = { field ->
-                Box {
-                    if (typed.isEmpty()) Text("Search", style = Type.control, color = look.quiet)
-                    field()
+fun ChoiceMenu(choosing: Choosing) {
+    val look = LocalLook.current
+    val isShown = choosing.isOpen && !choosing.showsAll
+    val moves = tween<Float>(if (LocalStill.current) 0 else Motion.usual, easing = Motion.curve)
+    val row = choiceRowHeight()
+    BackHandler(isShown, choosing::back)
+    AnimatedVisibility(isShown, enter = fadeIn(moves), exit = fadeOut(moves)) {
+        val last = remember { LastShown() }
+        val now = if (isShown) choosing.cards(row) else emptyList()
+        if (isShown) last.see(choosing.source, now)
+        val isNew = last.source == Choosing.Source.NewThread
+        Canvas(
+            Modifier.fillMaxSize().clickable(null, null, onClick = choosing::close)
+                .semantics { contentDescription = "Close the menu" }
+        ) {
+            val lit = if (isNew) choosing.title else Rect.Zero
+            clipRect(lit.left, lit.top, lit.right, lit.bottom, ClipOp.Difference) { drawRect(look.ink, alpha = 0.6f) }
+        }
+        val density = LocalDensity.current
+        val insets = WindowInsets.safeDrawing
+        val corner = with(density) {
+            DpOffset(insets.getLeft(this, LocalLayoutDirection.current).toDp() + gap, insets.getTop(this).toDp() + gap)
+        }
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(gap)) {
+            val pane = choosing.pane
+            val left = with(density) {
+                when {
+                    isNew -> choosing.title.left.toDp() - gap - corner.x
+                    pane == null -> maxWidth - cardWidth
+                    else -> pane.right.toDp() - gap - cardWidth - corner.x
                 }
             }
-        )
-    }
-    val shown = if (all.size > 8) all.filter { it.str("name").contains(typed, ignoreCase = true) } else all
-    if (all.isNotEmpty() && shown.isEmpty()) MenuTitle("No matches")
-    shown.forEach { row ->
-        MenuChoice(row.str("name"), row.str("about"), chosen(row), !row.bool("refused")) { pick(row) }
-    }
-}
-
-@Composable
-fun ModelMenu(models: JSONObject, choose: (String, JSONObject) -> Unit) {
-    val look = LocalLook.current
-    var expanded by remember { mutableStateOf(false) }
-    val effort = models.str("effort")
-    fun select(profile: String, pick: JSONObject) {
-        expanded = false
-        pick.obj("choice")?.let { choose(profile, it) }
-    }
-
-    Box {
-        Row(
-            Modifier.height(Size.row).press { expanded = true }
-                .semantics { contentDescription = "Model ${models.str("said")}" },
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                models.str("name"), Modifier.weight(1f, fill = false), style = Type.control,
-                color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis
-            )
-            if (effort.isNotEmpty()) Text(effort, style = Type.control, color = look.quiet, maxLines = 1)
-            Icon("chevron-down", 12.dp)
-        }
-        ChoiceMenu(expanded, { expanded = false }) {
-            models.rows("sections").forEach { section ->
-                val profile = section.str("profile")
-                MenuTitle(section.str("name"))
-                val refused = section.str("refused")
-                if (refused.isNotEmpty()) {
-                    MenuChoice(refused, enabled = false) {}
-                } else {
-                    Choices(section.rows("front")) { select(profile, it) }
-                    val more = section.rows("more")
-                    if (more.isNotEmpty()) {
-                        var opened by remember(profile) { mutableStateOf(false) }
-                        MenuChoice("More models") { opened = !opened }
-                        if (opened) Choices(more) { select(profile, it) }
+            var from = with(density) {
+                if (isNew) choosing.title.bottom.toDp() + gap - corner.y
+                else (pane?.top?.toDp() ?: corner.y) + Size.bar - corner.y
+            }
+            last.cards.forEachIndexed { at, card ->
+                val top = from.coerceAtMost(maxHeight - card.height).coerceAtLeast(0.dp)
+                last.cards.getOrNull(at + 1)?.let { from = top + card.top(it.name) }
+                key(at) {
+                    val state = remember { MutableTransitionState(false) }
+                    state.targetState = at < now.size
+                    AnimatedVisibility(
+                        state,
+                        Modifier.offset(left.coerceAtMost(maxWidth - cardWidth).coerceAtLeast(0.dp), top),
+                        enter = fadeIn(moves) + scaleIn(moves, 0.94f, TransformOrigin(0.5f, 0f)),
+                        exit = fadeOut(moves) + scaleOut(moves, 0.94f, TransformOrigin(0.5f, 0f))
+                    ) {
+                        Card(choosing, card, card.height.coerceAtMost(maxHeight), (last.depth - 1 - at).coerceAtLeast(0))
                     }
                 }
             }
-            val efforts = models.rows("efforts")
-            if (efforts.isNotEmpty()) {
-                MenuTitle("Effort")
-                Choices(efforts) { select(models.str("profile"), it) }
+        }
+    }
+}
+
+@Composable
+private fun Card(choosing: Choosing, card: ChoiceCard, height: Dp, behind: Int) {
+    val look = LocalLook.current
+    val moves = tween<Float>(if (LocalStill.current) 0 else Motion.usual, easing = Motion.curve)
+    val smaller by animateFloatAsState(1f - behind * 0.05f, moves)
+    val darker by animateFloatAsState((behind * 0.3f).coerceAtMost(0.6f), moves)
+    val isBehind = if (behind > 0) Modifier.clearAndSetSemantics {} else Modifier.semantics {
+        paneTitle = card.name.ifEmpty { "New thread" }
+    }
+    Box(
+        isBehind.scale(smaller).size(cardWidth, height).clip(RoundedCornerShape(Rounded.popup)).background(look.pop)
+    ) {
+        Column(Modifier.padding(aroundRows)) {
+            if (card.list != null) ChoiceHead(card.name, card.isFirst, choosing::back)
+            Column(Modifier.verticalScroll(key(card.name) { rememberScrollState() })) {
+                for (choice in card.rows) ChoiceRow(choice, look.raise3) { choosing.pick(choice) }
+                card.all?.let { all ->
+                    Line()
+                    ChoiceLine(json("icon" to "search"), all.str("name"), all.str("count"), choosing::showAll)
+                }
+                if (card.hasLine) Line()
+                for (list in card.lists) {
+                    ChoiceLine(list.obj("mark"), list.str("name"), list.str("says")) { choosing.go(list.str("name")) }
+                }
             }
         }
+        if (darker > 0f) {
+            val close = if (behind > 0) Modifier.pointerInput(choosing) { detectTapGestures { choosing.close() } } else Modifier
+            Spacer(close.matchParentSize().background(look.ink.copy(alpha = darker)))
+        }
+    }
+}
+
+@Composable
+private fun Line() {
+    Box(Modifier.fillMaxWidth().height(lineHeight).padding(horizontal = 12.dp), Alignment.Center) {
+        Spacer(Modifier.fillMaxWidth().height(1.dp).background(LocalLook.current.line))
     }
 }

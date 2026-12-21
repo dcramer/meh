@@ -144,7 +144,7 @@ private fun LiveBar(screen: JSONObject?, picture: LivePicture, send: (JSONObject
                     var more by remember { mutableStateOf(false) }
                     Box {
                         IconButton("ellipsis", "More") { more = true }
-                        ChoiceMenu(more, { more = false }) {
+                        Menu(more, { more = false }) {
                             buttons.drop(shown).forEach { button ->
                                 ButtonOptions(button) { input ->
                                     more = false
@@ -180,7 +180,7 @@ private fun ButtonOptions(button: JSONObject, choose: (JSONObject) -> Unit) {
         MenuChoice(button.str("name")) { choose(button.press()) }
     } else {
         MenuTitle(button.str("name"))
-        Choices(choices) { choice -> choose(button.press().put("choice", choice.str("id"))) }
+        MenuChoices(choices) { choice -> choose(button.press().put("choice", choice.str("id"))) }
     }
 }
 
@@ -194,7 +194,7 @@ private fun LiveButton(button: JSONObject, send: (JSONObject) -> Unit) {
         IconButton(icon, button.str("name")) {
             if (button.rows("choices").isEmpty()) send(button.press()) else expanded = true
         }
-        ChoiceMenu(expanded, { expanded = false }) {
+        Menu(expanded, { expanded = false }) {
             ButtonOptions(button) { input ->
                 expanded = false
                 send(input)

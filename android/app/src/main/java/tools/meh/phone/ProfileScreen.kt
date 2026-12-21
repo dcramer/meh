@@ -99,7 +99,7 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
     SettingsPage(name, back, profile.str("account"), spacing = 28.dp, trailing = {
         Box {
             IconButton("ellipsis", "More") { menu = true }
-            ChoiceMenu(menu, { menu = false }, 192.dp) {
+            Menu(menu, { menu = false }, 192.dp) {
                 MenuChoice("Rename") {
                     menu = false
                     dialog = "rename"
@@ -215,7 +215,7 @@ internal fun MenuButton(label: String, content: @Composable (() -> Unit) -> Unit
             Text(label, style = Type.control, color = LocalLook.current.quiet)
             Icon("chevron-down", 12.dp)
         }
-        ChoiceMenu(menu, { menu = false }) { content { menu = false } }
+        Menu(menu, { menu = false }) { content { menu = false } }
     }
 }
 

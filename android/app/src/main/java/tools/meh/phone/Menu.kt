@@ -1,0 +1,101 @@
+package tools.meh.phone
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import org.json.JSONObject
+
+@Composable
+fun Menu(
+    expanded: Boolean,
+    dismiss: () -> Unit,
+    width: Dp = 268.dp,
+    rows: @Composable ColumnScope.() -> Unit
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = dismiss,
+        modifier = Modifier.width(width).heightIn(max = 420.dp),
+        shape = RoundedCornerShape(Rounded.popup),
+        containerColor = LocalLook.current.pop,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        content = rows
+    )
+}
+
+@Composable
+fun MenuTitle(words: String) {
+    if (words.isNotEmpty()) {
+        Text(
+            words, style = Type.note, color = LocalLook.current.quiet,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).semantics { heading() }
+        )
+    }
+}
+
+@Composable
+fun MenuChoice(
+    name: String,
+    about: String = "",
+    isOn: Boolean? = null,
+    enabled: Boolean = true,
+    action: () -> Unit
+) {
+    val look = LocalLook.current
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = Size.row).press(enabled, action)
+            .padding(horizontal = 16.dp, vertical = 5.dp)
+            .semantics(mergeDescendants = true) { if (isOn != null) selected = isOn },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(name, style = Type.control, color = if (enabled) look.text else look.faint)
+            if (about.isNotEmpty()) Text(about, style = Type.note, color = look.quiet)
+        }
+        if (isOn == true) Icon("check", color = look.text)
+    }
+}
+
+@Composable
+fun MenuChoices(all: List<JSONObject>, pick: (JSONObject) -> Unit) {
+    var typed by remember { mutableStateOf("") }
+    if (all.size > 8) {
+        val look = LocalLook.current
+        BasicTextField(
+            typed, { typed = it },
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                .background(look.raise2, RoundedCornerShape(Rounded.control))
+                .padding(12.dp).semantics { contentDescription = "Search" },
+            singleLine = true,
+            textStyle = Type.control.copy(color = look.text),
+            cursorBrush = SolidColor(look.text),
+            decorationBox = { field ->
+                Box {
+                    if (typed.isEmpty()) Text("Search", style = Type.control, color = look.quiet)
+                    field()
+                }
+            }
+        )
+    }
+    val shown = if (all.size > 8) all.filter { it.str("name").contains(typed, ignoreCase = true) } else all
+    if (all.isNotEmpty() && shown.isEmpty()) MenuTitle("No matches")
+    shown.forEach { row ->
+        MenuChoice(row.str("name"), row.str("about"), row.bool("chosen"), !row.bool("refused")) { pick(row) }
+    }
+}

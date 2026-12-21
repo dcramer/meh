@@ -107,7 +107,7 @@ fun AttachButton(gateway: Gateway, draft: String) {
     val files = rememberLauncherForActivityResult(OpenMultipleDocuments()) { gateway.attach(draft, it, false) }
     Box {
         IconButton("paperclip", "Attach files") { expanded = true }
-        ChoiceMenu(expanded, { expanded = false }, 180.dp) {
+        Menu(expanded, { expanded = false }, 180.dp) {
             MenuChoice("Photos") {
                 expanded = false
                 photos.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
@@ -131,12 +131,12 @@ fun AttachButton(gateway: Gateway, draft: String) {
 }
 
 @Composable
-fun AttachedRow(gateway: Gateway, draft: String, files: List<JSONObject>) {
+fun AttachedRow(gateway: Gateway, draft: String) {
+    val files = gateway.attached[draft].orEmpty()
     if (files.isEmpty()) return
     val look = LocalLook.current
-    val gap = Rounded.frame - Rounded.card
     Row(
-        Modifier.horizontalScroll(rememberScrollState()).padding(start = gap, end = gap, top = gap),
+        Modifier.horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         files.forEach { file ->

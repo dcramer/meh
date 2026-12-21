@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.*
+import androidx.core.content.edit
 import java.io.File
 import java.util.TimeZone
 import kotlinx.coroutines.*
@@ -46,6 +47,9 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     private val mock = extras?.getString("MehMock")?.takeIf { it.isNotEmpty() }
     private val testing = shot != null || mock != null
     val shotSay = if (testing) extras?.getString("MehShotSay") else null
+    val shotTypes = if (testing) extras?.getString("MehShotTypes") else null
+    val shotOpens = if (testing) extras?.getString("MehShotOpens")?.split('/') else null
+    val says = if (testing) extras?.getString("MehSays") else null
     var shotAnswered by mutableStateOf(false)
     private val preferences = context.getSharedPreferences(if (testing) "shots" else "phone", Context.MODE_PRIVATE)
     var theme by mutableStateOf(Theme.from(look ?: preferences.getString("theme", null)))
@@ -53,12 +57,20 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     fun chooseTheme(next: Theme) {
         theme = next
-        preferences.edit().putString("theme", next.slug).apply()
+        preferences.edit { putString("theme", next.slug) }
     }
 
     var lastProject: String
         get() = preferences.getString("lastProject", "").orEmpty()
-        set(value) { preferences.edit().putString("lastProject", value).apply() }
+        set(value) { preferences.edit { putString("lastProject", value) } }
+
+    var isTyping by mutableStateOf(shotTypes != null || preferences.getString("composes", null) == "typing")
+        private set
+
+    fun compose(typing: Boolean) {
+        isTyping = typing
+        preferences.edit { putString("composes", if (typing) "typing" else "talking") }
+    }
 
     var screens by mutableStateOf<JSONObject?>(null)
     var liveReady by mutableStateOf(false)
@@ -244,6 +256,19 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         } finally {
             replies.remove(id)
         }
+    }
+
+    fun isEmpty(key: String) = drafts[key].isNullOrBlank() && attached[key].isNullOrEmpty()
+
+    fun canSend(key: String) = if (speech.talks(key)) speech.talk?.sends == null else !isEmpty(key)
+
+    suspend fun send(key: String, ask: JSONObject): Any? {
+        val files = attached[key].orEmpty()
+        keepDrafts()
+        trouble = null
+        val answer = request(ask.put("text", drafts[key].orEmpty()).put("attached", JSONArray(files)))
+        if (files.isNotEmpty()) attached[key] = attached[key].orEmpty() - files.toSet()
+        return answer
     }
 
     fun type(key: String, text: String) {

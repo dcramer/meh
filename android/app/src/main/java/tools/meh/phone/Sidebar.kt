@@ -33,7 +33,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 @Composable
-fun Sidebar(gateway: Gateway, trail: Trail, hide: (() -> Unit)? = null) {
+fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Unit)? = null) {
     val look = LocalLook.current
     val focus = LocalFocusManager.current
     var looking by remember { mutableStateOf(gateway.shot == "jump") }
@@ -119,7 +119,7 @@ fun Sidebar(gateway: Gateway, trail: Trail, hide: (() -> Unit)? = null) {
                 if (typed.isEmpty()) {
                     items(section.rows("rows"), key = { section.str("id") + it.str("thread") }) { row ->
                         val place = Place.Thread(row.str("thread"))
-                        ThreadRow(gateway, row, pins, trail.place == place) { go(place) }
+                        ThreadRow(gateway, choosing, row, pins, trail.place == place) { go(place) }
                     }
                 } else {
                     items(section.rows("found")) { row -> Result(row) { found(row) } }
@@ -183,7 +183,7 @@ private fun Modifier.pick(active: Boolean, look: Look) = if (active) {
 } else this
 
 @Composable
-private fun ThreadRow(gateway: Gateway, row: JSONObject, pins: Boolean, active: Boolean, choose: () -> Unit) {
+private fun ThreadRow(gateway: Gateway, choosing: Choosing, row: JSONObject, pins: Boolean, active: Boolean, choose: () -> Unit) {
     val look = LocalLook.current
     val branches = row.optJSONArray("branches_go_on") ?: JSONArray()
     val depth = branches.length()
@@ -215,7 +215,7 @@ private fun ThreadRow(gateway: Gateway, row: JSONObject, pins: Boolean, active: 
                 Icon("pin", 12.dp, look.faint)
             } else if (state != "quiet" && !lit) StateMark(state, row.bool("working"))
         }
-        ThreadMenu(gateway, row.str("thread"), menu) { menu = false }
+        ThreadMenu(gateway, choosing, row.str("thread"), menu) { menu = false }
     }
 }
 

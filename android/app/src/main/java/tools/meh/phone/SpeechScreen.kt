@@ -17,7 +17,7 @@ fun SpeechScreen(gateway: Gateway, back: () -> Unit) {
     val detail = when (speech.state) {
         "waits" -> "Waits for Wi-Fi."
         "getting" -> "Downloading, ${speech.percent}%"
-        "here" -> "Hold the microphone to talk. ${speech.size}."
+        "here" -> "Talk instead of typing. ${speech.size}."
         else -> "Runs on this $device. ${speech.size}."
     }
     SettingsPage("Speech to text", back) {

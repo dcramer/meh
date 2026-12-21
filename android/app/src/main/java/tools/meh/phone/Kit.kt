@@ -182,27 +182,40 @@ fun FailedLine(words: String) {
 }
 
 @Composable
-private fun RoundButton(name: String, isOff: Boolean, action: () -> Unit, symbol: @Composable (Color) -> Unit) {
+private fun Round(
+    name: String,
+    size: Dp,
+    isMain: Boolean,
+    isOff: Boolean,
+    action: () -> Unit,
+    symbol: @Composable (Color) -> Unit
+) {
     val look = LocalLook.current
+    val ground = if (!isMain) look.raise else if (isOff) look.raise3 else look.text
     Box(
-        Modifier.size(Size.row).press(!isOff, action).semantics { contentDescription = name },
+        Modifier.size(size).clip(CircleShape).press(!isOff, action).background(ground)
+            .semantics { contentDescription = name },
         contentAlignment = Alignment.Center
     ) {
-        Spacer(Modifier.size(Size.round).background(if (isOff) look.raise3 else look.text, CircleShape))
-        symbol(if (isOff) look.faint else look.ink)
+        symbol(if (isOff) look.faint else if (isMain) look.ink else look.text)
     }
 }
 
 @Composable
-fun SendButton(isOff: Boolean, action: () -> Unit) {
-    RoundButton("Send", isOff, action) { Icon("arrow-up", color = it) }
+fun RoundButton(icon: String, name: String, isMain: Boolean = false, action: () -> Unit) {
+    Round(name, Size.talk, isMain, false, action) { Icon(icon, 21.dp, it) }
 }
 
 @Composable
-fun StopButton(hasQueue: Boolean, isOff: Boolean, action: () -> Unit) {
+fun SendButton(isOff: Boolean, size: Dp = Size.talk, action: () -> Unit) {
+    Round("Send", size, true, isOff, action) { Icon("arrow-up", 20.dp, it) }
+}
+
+@Composable
+fun StopButton(hasQueue: Boolean, isOff: Boolean, size: Dp = Size.talk, isMain: Boolean = false, action: () -> Unit) {
     val name = if (hasQueue) "Stop and send what's waiting" else "Stop"
-    RoundButton(name, isOff, action) {
-        Spacer(Modifier.size(11.dp).background(it, RoundedCornerShape(2.dp)))
+    Round(name, size, isMain, isOff, action) {
+        Spacer(Modifier.size(13.dp).background(it, RoundedCornerShape(2.dp)))
     }
 }
 

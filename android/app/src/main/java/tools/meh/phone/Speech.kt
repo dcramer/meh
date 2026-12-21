@@ -16,13 +16,14 @@ class Speech(private val gateway: Gateway) {
         var written: JSONObject? = null
         var isOver by mutableStateOf(false)
         var sends by mutableStateOf<(() -> Unit)?>(null)
+        var sendsOnlyWords = false
     }
 
     class Field(val draft: String, val selected: (String) -> JSONObject?, val place: (String, Int) -> Unit)
 
-    private val silence = List(4) { 0f }
+    private val silence = List(23) { 0f }
     private var model by mutableStateOf(JSONObject())
-    val state get() = model.str("state")
+    val state get() = if (gateway.says != null) "here" else model.str("state")
     val size get() = model.str("size")
     val percent get() = model.optInt("percent")
     val why get() = model.str("why")
@@ -45,6 +46,9 @@ class Speech(private val gateway: Gateway) {
     private var recording: Job? = null
     private val microphone = Mutex()
     private var inFront = false
+    private var isHeld = false
+    var pretended: PretendTalk? = null
+        private set
 
     private fun does(action: String, vararg args: Pair<String, Any?>) {
         if (gateway.phone != 0L) Native.speech(gateway.phone, json("does" to action, *args).toString())
@@ -64,6 +68,7 @@ class Speech(private val gateway: Gateway) {
     fun back() {
         inFront = false
         talk?.isOver = true
+        isHeld = false
         recording?.cancel()
         does("back")
     }
@@ -81,6 +86,39 @@ class Speech(private val gateway: Gateway) {
         does("remove")
     }
 
+    fun talks(draft: String) = talk?.draft == draft
+
+    fun press(draft: String, askToHear: () -> Unit) {
+        if (talk != null) return stop()
+        if (state != "here") return
+        gateway.trouble = null
+        if (gateway.says == null && !canHear()) return askToHear()
+        listen(draft)
+        isHeld = true
+    }
+
+    fun letGo(heldMs: Long, sends: (() -> Unit)?) {
+        val draft = talk?.draft
+        if (!isHeld || draft == null) return
+        isHeld = false
+        if (heldMs < aTapMs) return
+        if (sends == null) return stop()
+        talk?.sendsOnlyWords = true
+        send(draft, sends)
+    }
+
+    fun tap(draft: String, askToHear: () -> Unit) {
+        press(draft, askToHear)
+        isHeld = false
+    }
+
+    fun losesTouch() {
+        if (isHeld) stop()
+    }
+
+    private fun canHear() =
+        gateway.context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
     fun listen(draft: String) {
         if (!inFront || talk != null || state != "here") return
         gateway.trouble = null
@@ -91,6 +129,10 @@ class Speech(private val gateway: Gateway) {
         val session = Talk(++talks, draft, selected)
         talk = session
         focused?.place?.invoke(typed, selected?.getInt("end") ?: typed.encodeToByteArray().size)
+        gateway.says?.let { says ->
+            pretended = PretendTalk(says, gateway.scope) { hear(it.put("talk", session.number)) }
+            return
+        }
         does("start", "talk" to session.number)
         recording = gateway.scope.launch {
             try {
@@ -138,16 +180,23 @@ class Speech(private val gateway: Gateway) {
         val session = talk ?: return
         if (session.isOver) return
         session.isOver = true
+        isHeld = false
         gateway.scope.launch {
             delay(200)
             if (session != talk) return@launch
             recording?.cancelAndJoin()
-            if (session == talk) does("stop")
+            if (session == talk) pretended?.end() ?: does("stop")
         }
     }
 
     fun leave(draft: String) {
-        if (talk?.draft == draft) stop()
+        if (talks(draft)) stop()
+    }
+
+    fun keep(draft: String) {
+        if (!talks(draft)) return
+        talk?.sends = null
+        stop()
     }
 
     fun send(draft: String, sends: () -> Unit) {
@@ -164,6 +213,7 @@ class Speech(private val gateway: Gateway) {
 
     fun cancel() {
         if (talk == null) return
+        pretended?.throwAway()
         finish()
         does("cancel")
     }
@@ -171,12 +221,13 @@ class Speech(private val gateway: Gateway) {
     private fun finish() {
         recording?.cancel()
         recording = null
+        pretended = null
+        isHeld = false
         talk = null
     }
 
     fun hear(event: JSONObject) {
         val session = talk?.takeIf { it.number == event.optLong("talk") } ?: return
-        val draft = session.draft
         when {
             event.has("level") -> if (!session.isOver) {
                 levels = levels.drop(1) + event.getDouble("level").toFloat()
@@ -187,9 +238,8 @@ class Speech(private val gateway: Gateway) {
                 if (text.isNotEmpty() || session.written != null) write(session, text)
                 finish()
                 if (text.isEmpty()) does("no_words", "listener" to "nemotron")
-                if (!gateway.drafts[draft].isNullOrBlank() || !gateway.attached[draft].isNullOrEmpty()) {
-                    session.sends?.invoke()
-                }
+                val hasWhatToSend = if (session.sendsOnlyWords) text.isNotEmpty() else !gateway.isEmpty(session.draft)
+                if (hasWhatToSend) session.sends?.invoke()
             }
             event.has("failed") -> {
                 gateway.trouble = event.str("failed")
@@ -212,6 +262,7 @@ class Speech(private val gateway: Gateway) {
     }
 
     companion object {
+        private const val aTapMs = 700L
         const val denied = "meh can't hear you. Allow the microphone in Settings."
     }
 }

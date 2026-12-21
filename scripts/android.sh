@@ -22,7 +22,11 @@ usage() {
                                      The look is dark, light or both
   --mock <scenario>                  typical (default), empty, offline, error, crowd or long
   --thread words                     the thread whose title has these words
-  --typed words                      what's typed in a new thread or a search
+  --typed words                      what's typed in a new thread, a thread or a search, but not sent
+  --types words                      the same, while the keyboard is up
+  --says words                       what meh hears of you, while it listens
+  --opens Model/Effort               the menu of a new thread or a thread, and the lists to open in it.
+                                     '' is the menu itself, 'Device/All devices' the full screen
   --say words                        send these in the thread before the shot
   --size 890x626                     the screen size in dp, instead of a Pixel 8's
 USAGE
@@ -84,6 +88,8 @@ capture() {
   file=$shots/$screen-$look.png
   device shell pm clear "$app" >/dev/null
   device logcat -c
+  if [ "$look" = dark ]; then night=yes; else night=no; fi
+  device shell cmd uimode night "$night" >/dev/null
   device shell am start -S -W -n "$app/.MainActivity" --es MehShot "$screen" --es MehLook "$look" \
     --es MehMock "$(quoted "$scenario")" --ez MehMockInstant true "$@"
   if ! device logcat -e ready -m 1 -s MehShot; then
@@ -146,6 +152,9 @@ case "$command" in
         --mock) scenario=$value ;;
         --thread) set -- "$@" --es MehShotThread "$(quoted "$value")" ;;
         --typed) set -- "$@" --es MehShotTyped "$(quoted "$value")" ;;
+        --types) set -- "$@" --es MehShotTypes "$(quoted "$value")" ;;
+        --says) set -- "$@" --es MehSays "$(quoted "$value")" ;;
+        --opens) set -- "$@" --es MehShotOpens "$(quoted "$value")" ;;
         --say)
           [ "$screens" = thread ] || fail '--say needs a thread shot'
           set -- "$@" --es MehShotSay "$(quoted "$value")"

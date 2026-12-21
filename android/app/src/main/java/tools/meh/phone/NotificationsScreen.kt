@@ -173,7 +173,7 @@ private fun NotificationRow(gateway: Gateway, line: JSONObject, go: (String) -> 
             }
             StateMark(line.str("state"))
         }
-        ChoiceMenu(menu, { menu = false }, 190.dp) {
+        Menu(menu, { menu = false }, 190.dp) {
             for ((label, action) in actions) MenuChoice(label) { choose(action) }
         }
     }

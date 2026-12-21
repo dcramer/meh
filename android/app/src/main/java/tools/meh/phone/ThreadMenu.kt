@@ -25,7 +25,7 @@ fun Gateway.act(thread: String, action: String, vararg pairs: Pair<String, Any?>
 }
 
 @Composable
-fun ThreadMenu(gateway: Gateway, thread: String, expanded: Boolean, dismiss: () -> Unit) {
+fun ThreadMenu(gateway: Gateway, choosing: Choosing, thread: String, expanded: Boolean, dismiss: () -> Unit) {
     val info = gateway.info(thread) ?: return
     val scope = rememberCoroutineScope()
     var renaming by remember(thread) { mutableStateOf(false) }
@@ -37,7 +37,7 @@ fun ThreadMenu(gateway: Gateway, thread: String, expanded: Boolean, dismiss: () 
         archiving = null
     }
 
-    ChoiceMenu(expanded, dismiss, 174.dp) {
+    Menu(expanded, dismiss, 174.dp) {
         if (info.bool("stoppable")) {
             MenuChoice("Stop") {
                 dismiss()
@@ -52,6 +52,12 @@ fun ThreadMenu(gateway: Gateway, thread: String, expanded: Boolean, dismiss: () 
         MenuChoice("Rename") {
             dismiss()
             renaming = true
+        }
+        gateway.models.obj(thread)?.let { model ->
+            MenuChoice(model.str("name"), model.str("says")) {
+                dismiss()
+                choosing.openModel(thread)
+            }
         }
         Spacer(Modifier.fillMaxWidth().height(1.dp).background(LocalLook.current.line))
         if (info.bool("archived")) {

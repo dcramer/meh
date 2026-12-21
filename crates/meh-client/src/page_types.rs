@@ -789,6 +789,7 @@ fn corners_for_kotlin() -> String {
         popup,
         frame,
     } = Corners::PHONE;
+    let Bubble { corner, side, over } = Bubble::PHONE;
     format!(
         "import androidx.compose.ui.unit.dp
 
@@ -797,6 +798,12 @@ object Rounded {{
     val card = {card}.dp
     val popup = {popup}.dp
     val frame = {frame}.dp
+}}
+
+object Bubble {{
+    val corner = {corner}.dp
+    val side = {side}.dp
+    val over = {over}.dp
 }}
 "
     )

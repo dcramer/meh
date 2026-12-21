@@ -20,7 +20,7 @@ object Size {
     val besideTitle = 13.sp
     val greeting = 32.sp
     val row = 44.dp
-    val round = 36.dp
+    val talk = 56.dp
     val thread = 44.dp
     val subthread = 42.dp
     val project = 30.dp
@@ -59,6 +59,7 @@ object Type {
     val reading = sans(Size.body)
     val control = sans(Size.control)
     val note = sans(Size.note)
+    val talk = sans(18.sp, FontWeight.SemiBold)
     val code = mono(Size.control)
     val greeting = TextStyle(fontFamily = Face.slab, fontSize = Size.greeting, fontWeight = FontWeight.ExtraBold)
     val name = greeting.copy(fontSize = Size.name, letterSpacing = (-0.03).em)

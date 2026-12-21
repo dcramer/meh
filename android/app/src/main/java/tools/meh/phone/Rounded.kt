@@ -8,3 +8,9 @@ object Rounded {
     val popup = 20.dp
     val frame = 26.dp
 }
+
+object Bubble {
+    val corner = 20.dp
+    val side = 14.dp
+    val over = 9.dp
+}

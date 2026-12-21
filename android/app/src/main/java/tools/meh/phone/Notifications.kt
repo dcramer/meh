@@ -16,6 +16,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
 import androidx.core.app.NotificationCompat
+import androidx.core.content.edit
 import org.json.JSONObject
 
 private const val channel = "threads"
@@ -147,7 +148,7 @@ fun NotificationAccess(gateway: Gateway) {
             if (!prefs.getBoolean("askedToNotify", false) &&
                 context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
             ) {
-                prefs.edit().putBoolean("askedToNotify", true).apply()
+                prefs.edit { putBoolean("askedToNotify", true) }
                 permission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
