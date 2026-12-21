@@ -210,6 +210,8 @@ pub(super) struct Actor {
     reconcile: Option<Reconcile>,
 }
 
+const MAY_BE_EARLY_MS: u64 = 2 * 60 * 1000;
+
 impl Actor {
     pub(super) fn attach_session(&mut self, session: AttachedSession) {
         let was_told = !session.in_flight.is_empty() || !session.sent.is_empty();
@@ -1121,14 +1123,15 @@ impl Actor {
     fn agent_did(&mut self, kind: EventKind) {
         let mut local = self.next_local();
         let mut change = Change::default();
-        let begins_or_ends = matches!(
+        let changes_what_comes_next = matches!(
             kind,
             EventKind::TurnStarted
                 | EventKind::TurnFinished { .. }
+                | EventKind::Background { .. }
                 | EventKind::Paused { .. }
                 | EventKind::SignInNeeded { .. }
         );
-        if begins_or_ends {
+        if changes_what_comes_next {
             self.look_soon(false);
         }
         if matches!(
@@ -1136,6 +1139,9 @@ impl Actor {
             EventKind::Paused { .. } | EventKind::SignInNeeded { .. }
         ) {
             local.hold.next_turn_is_free = self.is_running() && !local.hold.is_stopping();
+        }
+        if kind == EventKind::TurnStarted && self.goes_on_by_a_plan() {
+            local.wakes += 1;
         }
         match &kind {
             EventKind::TurnStarted if local.starts_over => {
@@ -1201,6 +1207,15 @@ impl Actor {
         }
         change.local = Some(local);
         self.happened(change);
+    }
+
+    fn goes_on_by_a_plan(&self) -> bool {
+        if self.is_running() || self.was_told() {
+            return false;
+        }
+        let planned = self.summary.wake_ups.iter().filter_map(|it| it.at_ms);
+        let is_due = |at: u64| at <= now_ms() + MAY_BE_EARLY_MS;
+        self.summary.background.is_empty() || planned.min().is_some_and(is_due)
     }
 
     fn had_nothing_for_you(&self) -> bool {

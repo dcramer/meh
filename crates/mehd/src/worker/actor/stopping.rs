@@ -172,6 +172,21 @@ impl Actor {
         }
     }
 
+    pub(super) async fn drop_what_it_planned(&mut self) {
+        let is_held = self.local.hold.why() == Some(WaitsForYou::OutOfTurns);
+        let is_at_it = self.is_running() || !self.summary.background.is_empty();
+        if !is_held || is_at_it || self.summary.wake_ups.is_empty() {
+            return;
+        }
+        self.close_agent(CloseWhen::Always).await;
+        self.catch_up().await;
+        if self.is_running() {
+            return;
+        }
+        self.end(false).await;
+        self.happened(self.what_it_leaves(Some("Stopped this in the background")));
+    }
+
     pub(super) fn says_it_waits(&self, change: &Change, hold: &Hold) -> Option<[EventKind; 2]> {
         let news = change.items.iter().filter_map(|item| match item {
             ItemChange::Put { item, .. } if item.starts => item.body.for_the_person(),

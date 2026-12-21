@@ -48,7 +48,7 @@ impl Bench {
         }
     }
 
-    fn agents_left(&self) -> usize {
+    pub fn agents_left(&self) -> usize {
         let script = self.fake.0.lock().unwrap();
         let runs = script.say.as_ref().is_some_and(|say| !say.is_closed());
         script.starting + usize::from(runs)

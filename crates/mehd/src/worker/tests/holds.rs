@@ -362,6 +362,89 @@ impl Bench {
 }
 
 #[tokio::test]
+async fn what_an_agent_planned_begins_no_more_turns_than_a_thread_gets_without_you() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let plans = || EventKind::WakeUps {
+        wake_ups: vec![WakeUp {
+            id: "w1".into(),
+            text: "Look at the checks".into(),
+            at_ms: Some(now_ms()),
+        }],
+    };
+    bench.fake.say(plans());
+    bench.finish().await;
+    for turn in 1..=MOST_WAKES {
+        bench.is_settled().await;
+        let held = bench.worker.local(thread).unwrap().hold.why();
+        assert_eq!(held, None, "{turn}");
+        bench.begins_by_itself().await;
+        bench.finish().await;
+    }
+    bench.is_settled().await;
+    let summary = bench.worker.summary(thread).unwrap();
+    let held = bench.worker.local(thread).unwrap().hold.why();
+    assert_eq!(held, Some(OutOfTurns));
+    assert!(summary.unread_because.is_some());
+    assert_eq!((summary.wake_ups, bench.agents_left()), (vec![], 0));
+    assert_eq!(bench.how_often_it_heard("send"), 1);
+
+    bench.say_as_a_person(thread, "two").await;
+    bench.is_settled().await;
+    assert_eq!(bench.how_often_it_heard("two"), 1);
+    assert_eq!(bench.worker.local(thread).unwrap().wakes, 0);
+}
+
+#[tokio::test]
+async fn a_plan_with_no_time_counts_and_work_that_still_runs_is_never_cut_off_for_it() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let plans = EventKind::WakeUps {
+        wake_ups: vec![WakeUp {
+            id: "w1".into(),
+            text: "Look at the build".into(),
+            at_ms: None,
+        }],
+    };
+    let builds = |is_running: bool| EventKind::Background {
+        tasks: is_running
+            .then(|| BackgroundTask {
+                id: "b1".into(),
+                subject: "Build it".into(),
+                since_ms: None,
+            })
+            .into_iter()
+            .collect(),
+    };
+    bench.fake.say(plans);
+    bench.finish().await;
+    for turn in 1..=MOST_WAKES {
+        bench.is_settled().await;
+        assert_eq!(bench.worker.local(thread).unwrap().wakes, turn - 1);
+        bench.begins_by_itself().await;
+        if turn == MOST_WAKES {
+            bench.fake.say(builds(true));
+        }
+        bench.finish().await;
+    }
+    bench.begins_by_itself().await;
+    bench.finish().await;
+    bench.is_settled().await;
+    let local = bench.worker.local(thread).unwrap();
+    assert_eq!((local.wakes, local.hold.why()), (MOST_WAKES, None));
+    assert_eq!(bench.agents_left(), 1);
+
+    bench.fake.say(builds(false));
+    bench.is_settled().await;
+    let held = async || bench.worker.local(thread).unwrap().hold.why();
+    meh_testing::until(held, |held| *held == Some(OutOfTurns)).await;
+    bench.is_settled().await;
+    assert_eq!(bench.agents_left(), 0);
+}
+
+#[tokio::test]
 async fn a_turn_a_stopped_thread_began_by_itself_goes_on_and_what_waits_stays() {
     for is_cut_off in [true, false] {
         let mut bench = Bench::new();

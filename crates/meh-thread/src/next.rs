@@ -9,6 +9,8 @@ pub struct Thread {
     pub waits_for_you: Option<WaitsForYou>,
     pub next_turn_is_free: bool,
     pub is_out_of_turns: bool,
+    pub has_planned: bool,
+    pub runs_something: bool,
     pub has_session: bool,
     pub has_place: bool,
     pub account: Account,
@@ -207,7 +209,14 @@ fn start(thread: &Thread) -> Next {
     );
     let (waits_for_you, is_free) = (thread.waits_for_you, thread.next_turn_is_free);
     if coming(&thread.waiting, waits_for_you, is_free) != Coming::Starts {
-        return if has_begun { Next::EndTurn } else { Next::Rest };
+        return if has_begun {
+            Next::EndTurn
+        } else if would_begin_another_by_itself(thread) {
+            let (why, items) = (WaitsForYou::OutOfTurns, vec![]);
+            Next::Hold { why, items }
+        } else {
+            Next::Rest
+        };
     }
     let mut items = what_may_go(thread);
     if waits_for_you.is_some() {
@@ -233,6 +242,12 @@ fn start(thread: &Thread) -> Next {
     }
     let items = ids(&items);
     Next::Start { items, counts }
+}
+
+fn would_begin_another_by_itself(thread: &Thread) -> bool {
+    let rests = thread.state == State::Resting && thread.waits_for_you.is_none();
+    let has_only_plans = thread.has_planned && !thread.runs_something;
+    rests && thread.is_out_of_turns && has_only_plans
 }
 
 fn what_may_go(thread: &Thread) -> Vec<&Item> {
