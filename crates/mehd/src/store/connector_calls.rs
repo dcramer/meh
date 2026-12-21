@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const STEP: &str = include_str!("connector_calls.sql");
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const DAYS_COUNTED: i64 = 7;
+const GOES_ON_WITHIN_MS: i64 = 10 * 1000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Called {
@@ -51,6 +52,30 @@ pub fn put(db: &Connection, whose: Whose, call: &Call) -> rusqlite::Result<()> {
         params![connector, MOST as i64],
     )?;
     Ok(())
+}
+
+pub fn put_change(db: &Connection, whose: Whose, call: &Call) -> rusqlite::Result<()> {
+    let (at_ms, took_ms) = (call.at_ms.cast_signed(), call.took_ms.cast_signed());
+    let goes_on = db.execute(
+        "UPDATE connector_calls SET took_ms = max(took_ms, ?4 + ?5 - at_ms), error = ?6
+         WHERE id = (
+             SELECT id FROM connector_calls WHERE connector = ?1 AND thread = ?2
+             ORDER BY id DESC LIMIT 1
+         ) AND tool = ?3 AND ?4 <= at_ms + took_ms + ?7",
+        params![
+            whose.to_string(),
+            call.thread.to_string(),
+            call.tool,
+            at_ms,
+            took_ms,
+            call.error,
+            GOES_ON_WITHIN_MS
+        ],
+    )?;
+    match goes_on {
+        0 => put(db, whose, call),
+        _ => Ok(()),
+    }
 }
 
 pub fn of(db: &Connection, whose: Whose, most: usize) -> rusqlite::Result<Vec<Call>> {

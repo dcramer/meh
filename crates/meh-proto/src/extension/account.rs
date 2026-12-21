@@ -96,8 +96,11 @@ impl Account {
 
     pub fn also_used_at(&self) -> impl Iterator<Item = &str> {
         let first = self.signs_in_at();
-        let hosts = self.hosts.keys().map(String::as_str);
-        hosts.filter(move |host| *host != first)
+        self.hosts().filter(move |host| *host != first)
+    }
+
+    pub fn hosts(&self) -> impl Iterator<Item = &str> {
+        self.hosts.keys().map(String::as_str)
     }
 
     pub fn word_for(&self, host: &str) -> Option<&str> {

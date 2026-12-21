@@ -44,16 +44,15 @@ pub struct Here {
 
 const SHIPPED: &str = "meh_";
 
-fn ours(package: &Package) -> Option<Ours> {
-    let ours = ours_in(&package.manifest).ok()?;
-    let fits = |needs: meh_proto::extension::Needs| needs.fits(std::env::consts::OS);
-    ours.needs.is_none_or(fits).then_some(ours)
+pub fn fits_here(ours: &Ours) -> bool {
+    let needs = ours.needs.as_ref();
+    needs.is_none_or(|needs| needs.fits(std::env::consts::OS))
 }
 
 fn kept(state: &State, id: &str) -> Option<(Package, Ours)> {
     let kept = state.extensions.get(id).filter(|_| state.has_on(id))?;
     let package = kept.package()?;
-    let ours = ours(&package)?;
+    let ours = ours_in(&package.manifest).ok().filter(fits_here)?;
     Some((package, ours))
 }
 
@@ -164,6 +163,7 @@ impl Desk {
         let Some(state) = self.heard_state() else {
             return;
         };
+        self.lay_out_commands(None);
         let gone = self.forget_those_gone(&state);
         log_error("couldn't forget extensions that are gone", gone);
         for wanted in self.unchecked(&state) {

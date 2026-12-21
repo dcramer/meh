@@ -6,7 +6,7 @@ use gpui_kit::*;
 use meh_client::words;
 use meh_extensions::Extension;
 use meh_link::api::extensions::OfferedExtension;
-use meh_proto::extension::{API, Account, Needs, Program, Reads, Scopes};
+use meh_proto::extension::{API, Account, Command, Commands, Needs, Program, Reads, Scopes};
 use serde::Deserialize as _;
 use serde_json::Value;
 
@@ -16,6 +16,7 @@ pub struct Wants {
     scopes: Scopes,
     runs: Option<String>,
     account: Option<Account>,
+    commands: Commands,
     sends_threads: bool,
 }
 
@@ -26,6 +27,7 @@ impl From<&Extension> for Wants {
             scopes: it.is.scopes.clone(),
             runs: it.program.as_ref().map(Program::words),
             account: it.is.account.clone(),
+            commands: it.is.commands.clone(),
             sends_threads: it.is.sends_threads,
         }
     }
@@ -44,6 +46,10 @@ impl Wants {
             Value::Null => None,
             account => Some(Account::deserialize(account).ok()?),
         };
+        let commands = match &offer.commands {
+            Value::Null => Commands::new(),
+            commands => Commands::deserialize(commands).ok()?,
+        };
         let knows_needs = |needs: &String| Needs::named(needs).is_some();
         let is_known = offer.api <= API && offer.needs.iter().all(knows_needs);
         let scopes = scopes.filter(|_| is_known);
@@ -52,6 +58,7 @@ impl Wants {
             scopes,
             runs,
             account,
+            commands,
             sends_threads: offer.sends_threads,
         })
     }
@@ -60,6 +67,7 @@ impl Wants {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Permission {
     SignIn(Account),
+    Command(String, Command),
     SendsThreads(String),
     Program(String),
     ReadAll,
@@ -76,6 +84,7 @@ impl Permission {
             scopes,
             runs,
             account,
+            commands,
             sends_threads,
         } = it;
         let Scopes {
@@ -92,6 +101,12 @@ impl Permission {
         let mut all = Vec::new();
         let sends_to = account.as_ref().filter(|_| *sends_threads);
         all.extend(account.clone().map(Self::SignIn));
+        all.extend(
+            commands
+                .clone()
+                .into_iter()
+                .map(|(name, it)| Self::Command(name, it)),
+        );
         all.extend(sends_to.map(|its| Self::SendsThreads(its.signs_in_at().to_owned())));
         all.extend(runs.clone().map(Self::Program));
         all.extend(reads);
@@ -112,6 +127,10 @@ impl From<&Permission> for Says {
                     true => says,
                     false => says.which(format!("It's also used at {}", words::all(&also))),
                 }
+            }
+            Permission::Command(name, _) => {
+                Self::new("terminal", format!("Give your agents the {name} command"))
+                    .which("It can do anything your sign-in can".to_owned())
             }
             Permission::SendsThreads(host) => Self::new(
                 "send",
@@ -290,6 +309,7 @@ mod tests {
             scopes: Scopes::default(),
             runs: None,
             account: Some(acme(hosts)),
+            commands: Commands::new(),
             sends_threads: false,
         };
         let had = wants(&["acme.dev"]);
@@ -304,6 +324,7 @@ mod tests {
             scopes: scopes.clone(),
             runs,
             account: None,
+            commands: Commands::new(),
             sends_threads: false,
         })
     }
@@ -320,6 +341,7 @@ mod tests {
             scopes: Scopes::default(),
             runs: None,
             account: Some(acme(&["acme.dev"])),
+            commands: Commands::new(),
             sends_threads,
         };
         let row = "Choose where at acme.dev your threads are sent";
@@ -330,6 +352,28 @@ mod tests {
             may.iter().map(|its| its.1).collect::<Vec<_>>(),
             [false, true]
         );
+    }
+
+    fn command(version: &str) -> Commands {
+        let get = json!({"linux-x64": {"url": "https://acme.dev/a", "sha256": "0a".repeat(32)}});
+        serde_json::from_value(json!({"acme": {"version": version, "get": get}})).unwrap()
+    }
+
+    #[test]
+    fn a_command_says_that_it_can_do_all_you_can_and_another_version_is_new() {
+        let wants = |commands| Wants {
+            brings: vec![],
+            scopes: Scopes::default(),
+            runs: None,
+            account: Some(acme(&["acme.dev"])),
+            commands,
+            sends_threads: false,
+        };
+        let row = "Give your agents the acme command: It can do anything your sign-in can";
+        let had = wants(command("1.2.3"));
+        assert_eq!(all_of(&had), ["Sign in to acme.dev", row]);
+        let new = |now| Permissions::since(now, had.clone()).may[1].1;
+        assert!(!new(had.clone()) && new(wants(command("1.2.4"))));
     }
 
     #[test]
@@ -363,6 +407,7 @@ mod tests {
             scopes,
             runs: runs("node server.mjs"),
             account: Some(acme(&["mcp.acme.dev", "eu.acme.dev"])),
+            commands: command("1.2.3"),
             sends_threads: true,
         });
         for (it, is_new) in all.brings.iter().chain(&all.may) {
@@ -390,6 +435,7 @@ mod tests {
             },
             runs: runs(command),
             account: None,
+            commands: Commands::new(),
             sends_threads: false,
         };
         let had = it(false, "node server.mjs", false);

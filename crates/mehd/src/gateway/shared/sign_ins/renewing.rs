@@ -12,6 +12,7 @@ use crate::{
         },
     },
     now_ms,
+    packs::sum_of,
 };
 use meh_link::shared::Whose;
 use meh_link::{
@@ -34,6 +35,19 @@ struct Renewing {
     session: Session,
     services: Services,
     exchange: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Refused {
+    mark: String,
+    at_ms: u64,
+}
+
+impl Refused {
+    pub(super) fn is(&self, session: &Session) -> bool {
+        let access = session.access();
+        access.is_some_and(|access| sum_of(access.as_bytes()) == self.mark)
+    }
 }
 
 fn key(whose: Whose) -> Key {
@@ -109,10 +123,12 @@ fn does(view: &mut View, whose: Whose) -> Does {
     let Some((was, session)) = held else {
         return Does::Rests(Next::Never);
     };
-    if !session.needs_renewing() {
+    let mine = view.mine_mut::<State>();
+    let refused = mine.refused.get(&whose);
+    let was_refused = refused.is_some_and(|refused| refused.is(&session));
+    if !session.needs_renewing() && !was_refused {
         return Does::Rests(next(Some(&session), now));
     }
-    let mine = view.mine_mut::<State>();
     Does::Renews(Box::new(Renewing {
         was,
         session,
@@ -147,6 +163,29 @@ async fn renews(gateway: &Gateway, whose: Whose, its: Renewing) -> std::result::
         exchange,
     };
     Ok(save(gateway, whose, Some(renewed))?)
+}
+
+pub fn was_refused(view: &mut View, whose: Whose) {
+    let now = now_ms();
+    let held = held(view.secrets(), whose);
+    let Some(access) = held.as_ref().and_then(|(_, session)| session.access()) else {
+        return;
+    };
+    let all = &mut view.mine_mut::<State>().refused;
+    let refused = Refused {
+        mark: sum_of(access.as_bytes()),
+        at_ms: now,
+    };
+    let last = all.get(&whose).cloned();
+    if last.as_ref().is_some_and(|last| last.mark == refused.mark) {
+        return;
+    }
+    all.insert(whose, refused);
+    let rests = last.map(|last| last.at_ms + TRIES_AGAIN_AFTER.as_millis() as u64);
+    view.work(|work| {
+        work.want(job(whose), looks_after);
+        work.at(&key(whose), rests.unwrap_or_default().max(now), now);
+    });
 }
 
 pub async fn renew_if_over(gateway: &Gateway, whose: Whose) {

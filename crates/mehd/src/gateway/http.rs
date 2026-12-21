@@ -12,7 +12,7 @@ use super::{
     },
     together,
 };
-use crate::{passage::Errand, ports};
+use crate::{passage::Errand, ports, way::ThroughDoor};
 use axum::{
     Router,
     body::Bytes as Body,
@@ -24,7 +24,7 @@ use axum::{
 };
 use meh_link::{
     answer::{Failure, FailureKind},
-    api::{ErrorCode, Linked, OLDEST_API, Problem, Report, Scope, mcp},
+    api::{ErrorCode, Linked, OLDEST_API, Problem, Report, Scope, door, mcp},
     listen::{Guest, Limits, Strangers, encrypt},
     pairing::PairError,
     shared::setting::CantSet,
@@ -178,6 +178,7 @@ pub fn router(gateway: Gateway) -> Router {
         .route("/link/screens/{to}", post(screen))
         .route("/link/skills/{sum}", get(pack))
         .route(mcp::PATH, post(connector))
+        .route(door::PATH, any(through_door))
         .route("/link/git/{owner}/{repository}", get(carries))
         .route("/link/git/{owner}/{repository}/{*rest}", any(carry))
         .layer(DefaultBodyLimit::max(LARGEST_BODY))
@@ -279,6 +280,23 @@ async fn carry(
         body,
     };
     github::carry(&gateway, device, errand).await
+}
+
+async fn through_door(
+    State(gateway): State<Gateway>,
+    Caller(worker): Caller,
+    UntilRemoved(until_out): UntilRemoved,
+    Query(asked): Query<door::AskThroughDoor>,
+    request: Request,
+) -> Response {
+    let (parts, body) = request.into_parts();
+    let errand = ThroughDoor {
+        asked,
+        method: parts.method,
+        headers: parts.headers,
+        body,
+    };
+    connectors::carry(gateway, worker, Some(until_out), errand).await
 }
 
 async fn screen(

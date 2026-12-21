@@ -1,3 +1,4 @@
+use super::commanded;
 use crate::{
     door, json_lines,
     problem::{Problem, Result},
@@ -15,20 +16,20 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-struct Thread {
+pub(super) struct Thread {
     socket: PathBuf,
     key: String,
 }
 
 impl Thread {
-    fn of_this_process() -> Option<Self> {
+    pub(super) fn of_this_process() -> Option<Self> {
         Some(Self {
             socket: std::env::var_os(door::SOCKET)?.into(),
             key: std::env::var(door::KEY).ok()?,
         })
     }
 
-    fn ask(&self, method: &str, params: Value) -> Result<Value> {
+    pub(super) fn ask(&self, method: &str, params: Value) -> Result<Value> {
         door::ask(&self.socket, Some(&self.key), method, params)
     }
 }
@@ -36,6 +37,7 @@ impl Thread {
 pub enum Plumbing {
     Mcp(Option<String>),
     Hook,
+    Command { name: String, args: Vec<OsString> },
     Token { socket: PathBuf, name: String },
     AskForPath,
     SayPath { word: String },
@@ -46,6 +48,10 @@ pub fn read(args: &[OsString]) -> Option<Plumbing> {
     Some(match (text(1)?.as_str(), args.len()) {
         ("mcp", 2 | 3) => Plumbing::Mcp(text(2)),
         ("hook", 2) => Plumbing::Hook,
+        ("command", 3..) => Plumbing::Command {
+            name: text(2)?,
+            args: args[3..].to_vec(),
+        },
         ("token", 4) => Plumbing::Token {
             socket: args[2].clone().into(),
             name: text(3)?,
@@ -60,13 +66,14 @@ pub fn run(command: Plumbing) -> Result<()> {
     match command {
         Plumbing::Mcp(server) => mcp(server),
         Plumbing::Hook => hook(),
+        Plumbing::Command { name, args } => commanded::run(name, args),
         Plumbing::Token { socket, name } => token(&socket, &name),
         Plumbing::AskForPath => Ok(shell::answer()?),
         Plumbing::SayPath { word } => Ok(shell::say(&word)?),
     }
 }
 
-fn outside() -> Problem {
+pub(super) fn outside() -> Problem {
     Problem::usage("this only works inside a thread")
 }
 

@@ -115,8 +115,12 @@ pub fn command(name: &str) -> std::process::Command {
 }
 
 pub fn found_in(path: &str, name: &str) -> Option<PathBuf> {
-    let mut all = std::env::split_paths(path).map(|folder| folder.join(name));
-    all.find(|program| program.is_absolute() && can_run(program))
+    all_in(path, name).next()
+}
+
+pub fn all_in(path: &str, name: &str) -> impl Iterator<Item = PathBuf> {
+    let all = std::env::split_paths(path).map(move |folder| folder.join(name));
+    all.filter(|program| program.is_absolute() && can_run(program))
 }
 
 fn can_run(program: &Path) -> bool {

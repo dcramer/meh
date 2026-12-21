@@ -2,7 +2,7 @@ use super::{CACHE, CODE, DATA, ONE_AT_A_TIME, Ready, here, within};
 use crate::{
     connectors,
     desk::{
-        Desk,
+        Desk, commands,
         janitor::{Owners, Part, Tried},
     },
     log_error, processes,
@@ -29,6 +29,7 @@ pub struct Leftover {
 
 struct Used {
     code: BTreeSet<(String, String)>,
+    commands: BTreeSet<(String, String)>,
     folders: BTreeSet<String>,
     threads: BTreeSet<String>,
     without_a_worktree: BTreeSet<String>,
@@ -62,7 +63,11 @@ impl Desk {
         let used = self.used_by_extensions(&state)?;
         let waiting = self.let_extensions_clean_up(&used, tried).await?;
         let all = self.home().extensions();
-        let tidying = meh_telemetry::blocking(move || remove_unused(&all, &used, &waiting));
+        let desk = self.clone();
+        let tidying = meh_telemetry::blocking(move || {
+            remove_unused(&all, &used, &waiting)?;
+            desk.remove_unused_commands(&all.join(commands::FETCHED), &used.commands)
+        });
         Ok(tidying.await??)
     }
 
@@ -90,6 +95,7 @@ impl Desk {
         let worker = self.worker();
         Ok(Used {
             code: code.chain(newest).collect(),
+            commands: commands::all_wanted(state),
             folders,
             threads: texts(worker.look_up(|reads| reads.open())?),
             without_a_worktree: texts(worker.look_up(|reads| reads.open_without_a_folder())?),
@@ -202,7 +208,10 @@ fn left_in(data: &Path, home: &Path, ids: &HashMap<String, String>) -> Owners {
     owners
 }
 
-fn keep_only(folder: &Path, stays: impl Fn(&str, &str) -> bool) -> io::Result<()> {
+pub(in crate::desk) fn keep_only(
+    folder: &Path,
+    stays: impl Fn(&str, &str) -> bool,
+) -> io::Result<()> {
     let _only_one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     for (outer, folder) in within(folder)? {
         let (stay, go): (Vec<_>, Vec<_>) = within(&folder)?

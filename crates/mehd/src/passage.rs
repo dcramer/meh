@@ -1,7 +1,7 @@
 use crate::{
-    gateway::{Gateway, ask_connector, github, hand_on_screen, random},
-    mcp::{Answer, answer_of_the_gateway, gateway_lost},
+    gateway::random,
     repository::Remote,
+    way::{Way, said},
 };
 use axum::{
     Router,
@@ -16,11 +16,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use meh_link::{
-    api::{ErrorCode, mcp::AskConnector},
-    client::{Client, ClientError},
-};
-use serde_json::{Value, json};
 use std::io;
 use tokio::{net::TcpListener, task::AbortHandle};
 
@@ -35,7 +30,6 @@ const THERE: [HeaderName; 5] = [
 const BACK: [HeaderName; 2] = [CONTENT_ENCODING, CONTENT_TYPE];
 const KEY: &str = "MEH_PASSAGE_KEY";
 const USER: &str = "meh";
-const ONLY: u64 = 1;
 
 pub struct Errand {
     pub method: Method,
@@ -89,95 +83,6 @@ pub fn back(reply: reqwest::Response) -> Response {
     let (status, headers) = (reply.status(), only(reply.headers(), &BACK));
     let body = Body::from_stream(reply.bytes_stream());
     (status, headers, body).into_response()
-}
-
-pub fn said(status: StatusCode, words: impl Into<String>) -> Response {
-    (status, format!("{}\n", words.into())).into_response()
-}
-
-#[derive(Clone)]
-pub enum Way {
-    Here(Gateway),
-    There(Client),
-}
-
-impl Way {
-    pub async fn carries(&self, repository: &str) -> bool {
-        match self {
-            Self::Here(gateway) => github::carries(gateway, gateway.id(), repository),
-            Self::There(client) => {
-                let asked = client.get(&format!("/link/git/{repository}")).await;
-                asked.unwrap_or_default()
-            }
-        }
-    }
-
-    pub async fn skills(&self, sum: &str) -> Result<Vec<u8>, String> {
-        match self {
-            Self::Here(gateway) => gateway
-                .own_skills(sum)
-                .await
-                .map_err(|error| error.to_string()),
-            Self::There(client) => {
-                let sent = client.bytes(&format!("/link/skills/{sum}")).await;
-                sent.map(|(_, pack)| pack)
-                    .map_err(|error| error.to_string())
-            }
-        }
-    }
-
-    pub async fn connector(&self, asked: AskConnector, method: &str, params: Value) -> Answer {
-        let is_a_call = method == "tools/call";
-        let client = match self {
-            Self::Here(gateway) => {
-                return ask_connector(gateway, gateway.id(), asked, method, params).await;
-            }
-            Self::There(client) => client,
-        };
-        let message = json!({"jsonrpc": "2.0", "id": ONLY, "method": method, "params": params});
-        let path = asked.path();
-        let sent = client.message(&path, message.to_string().into_bytes());
-        match sent.await {
-            Ok(response) => answer_of_the_gateway(response, ONLY, is_a_call).await,
-            Err(ClientError::Lost) => Err(gateway_lost(is_a_call)),
-            Err(ClientError::Refused {
-                code: ErrorCode::UnknownRequest,
-                ..
-            }) => Err("your gateway has to update first".into()),
-            Err(error) => Err(error.to_string().into()),
-        }
-    }
-
-    pub async fn hand_on(&self, to: &str, body: Body) {
-        match self {
-            Self::Here(gateway) => hand_on_screen(gateway, gateway.id(), to, body).await,
-            Self::There(client) => {
-                let body = reqwest::Body::wrap_stream(body.into_data_stream());
-                let path = format!("/link/screens/{to}");
-                let sent = client.carry(Method::POST, &path, HeaderMap::new(), body);
-                if let Err(error) = sent.await {
-                    tracing::warn!("exception.message" = %error, "stopped showing a screen");
-                }
-            }
-        }
-    }
-
-    async fn carry(&self, errand: Errand) -> Response {
-        let failed = |error: String| said(StatusCode::BAD_GATEWAY, error);
-        match self {
-            Self::Here(gateway) => {
-                let carried = github::carry(gateway, gateway.id(), errand).await;
-                carried.unwrap_or_else(|error| failed(error.to_string()))
-            }
-            Self::There(client) => {
-                let path = format!("/link/git/{}/{}", errand.repository, errand.path());
-                let body = reqwest::Body::wrap_stream(errand.body.into_data_stream());
-                let headers = there(&errand.headers);
-                let carried = client.carry(errand.method, &path, headers, body).await;
-                carried.map_or_else(|error| failed(error.to_string()), back)
-            }
-        }
-    }
 }
 
 pub struct Passage {
@@ -277,9 +182,9 @@ async fn take(State(porter): State<Porter>, request: Request) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gateway::http;
+    use crate::gateway::{Gateway, http};
     use meh_link::{
-        client::pair,
+        client::{Client, pair},
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
     };

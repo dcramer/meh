@@ -1,8 +1,8 @@
 use crate::{
     desk::{Desk, Refused, Session},
     gateway::Gateway,
-    passage::Way,
     update::Updates,
+    way::Way,
 };
 use meh_link::{
     api::{ErrorCode, Linked, Moved, Order, Report, Reports, What, mcp::Links, order},

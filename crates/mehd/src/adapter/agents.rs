@@ -161,6 +161,8 @@ impl Agents {
             script: installer.sidecar(),
         });
         let path = path.map(|(_, value)| value);
+        let path = path.or_else(|| std::env::var("PATH").ok());
+        let path = path.map(|path| self.setup.with_commands(path));
         let tools = self.setup.tools();
         let instructions = self.setup.instructions(launch.thread).to_owned();
         let servers = self.setup.servers(launch.thread);

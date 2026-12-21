@@ -14,6 +14,7 @@ pub use wire::*;
 
 use crate::{
     adapter::{ItsSkills, Reply, Work},
+    commands::{AskToRun, Run},
     rpc::RpcError,
     tools::definitions::INSTRUCTIONS,
 };
@@ -75,6 +76,9 @@ pub trait HostCall: Send + Sync {
     ) -> Work<Result<Value, Refusal>> {
         Box::pin(async { Err("there's no such server".into()) })
     }
+    fn run_command(&self, _thread: ThreadId, _asked: AskToRun) -> Work<Result<Run, String>> {
+        Box::pin(async { Err("there's no such command".into()) })
+    }
     fn call_done(&self, _thread: ThreadId, _call_id: CallId) {}
 }
 
@@ -85,6 +89,9 @@ pub trait SessionSetup: HostCall {
     }
     fn servers(&self, _thread: ThreadId) -> Vec<String> {
         vec![]
+    }
+    fn with_commands(&self, path: String) -> String {
+        path
     }
     fn skills(&self, _thread: ThreadId) -> Work<Vec<PathBuf>> {
         Box::pin(async { vec![] })

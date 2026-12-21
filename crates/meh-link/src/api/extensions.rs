@@ -13,7 +13,7 @@ use meh_proto::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const AS_JSON_AT_MOST: usize = 6;
 
@@ -43,6 +43,7 @@ pub struct OfferedExtension {
     #[serde(alias = "may")]
     pub scopes: Value,
     pub account: Value,
+    pub commands: Value,
     pub sends_threads: bool,
     pub runs: Option<String>,
     pub needs: Option<String>,
@@ -128,6 +129,8 @@ endpoint!(CheckExtension:
 pub struct ExtensionsThere {
     #[serde(rename = "extensions", skip_serializing_if = "Option::is_none")]
     pub checked: Option<BTreeMap<String, ExtensionThere>>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub own_commands: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,7 +160,7 @@ pub struct KeepExtension {
 }
 
 impl Setting for KeepExtension {
-    fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
+    fn apply(&self, state: &mut State, now_ms: u64) -> Result<(), CantSet> {
         if !self.package.fits() {
             let most = Package::LARGEST / 1024;
             let why = format!("An extension can have {most} KB at most.");
@@ -168,7 +171,7 @@ impl Setting for KeepExtension {
         }
         let installation = state.installation(&self.extension);
         let had = state.extensions.get(&self.extension);
-        let on_since_ms = had.map_or(0, |had| had.on_since_ms);
+        let on_since_ms = had.map_or(now_ms, |had| had.on_since_ms);
         let mut kept = Kept::without_files(&self.package);
         (kept.installation, kept.on_since_ms) = (installation, on_since_ms);
         state.extensions.insert(self.extension.clone(), kept);

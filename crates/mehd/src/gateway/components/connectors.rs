@@ -1,4 +1,5 @@
 mod adding;
+mod door;
 pub mod icons;
 mod keys;
 mod known;
@@ -25,6 +26,7 @@ use meh_link::{
 use meh_proto::id::{ConnectorId, DeviceId};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub use door::carry;
 pub use older::without_services;
 pub use requests::routes;
 pub use serving::{ask, serve};

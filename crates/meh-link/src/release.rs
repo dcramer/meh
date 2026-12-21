@@ -163,7 +163,11 @@ pub async fn fetch(url: &str) -> Result<Vec<u8>, FetchError> {
 
 pub async fn download(url: &str, sum: &str, to: &Path) -> Result<(), FetchError> {
     let mut response = get(url).await.map_err(failed(url))?;
-    let mut file = std::fs::File::create(to)?;
+    match std::fs::remove_file(to) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
+    let mut file = std::fs::File::create_new(to)?;
     let is_npms = sum.starts_with("sha512-");
     let kind = if is_npms {
         &digest::SHA512
@@ -284,6 +288,12 @@ pub(crate) mod tests {
         let refused = download(&url, &right.replace('2', "3"), &to).await;
         assert!(matches!(refused, Err(FetchError::Checksum(_))));
         assert!(!to.exists());
+        let elsewhere = folder.join("elsewhere");
+        std::fs::write(&elsewhere, "mine").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &to).unwrap();
+        download(&url, right, &to).await.unwrap();
+        assert!(!to.is_symlink());
+        assert_eq!(std::fs::read(&elsewhere).unwrap(), b"mine");
     }
 
     #[test]

@@ -781,6 +781,9 @@ impl Runners {
                     .map_err(WireRefusal::from);
                 HostReply::Server { result }
             }
+            HostRequest::RunCommand { thread, asked } => HostReply::Command {
+                result: self.host.run_command(thread, asked).await,
+            },
         };
         serde_json::to_value(reply).unwrap_or(Value::Null)
     }

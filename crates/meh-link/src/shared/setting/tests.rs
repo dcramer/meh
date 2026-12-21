@@ -521,3 +521,41 @@ fn an_answer_is_only_for_what_someone_saw() {
     let its = &all.state.devices[&device];
     assert!(its.concerns.is_empty() && its.suspended.is_none());
 }
+
+#[test]
+fn the_first_that_brings_a_command_keeps_it() {
+    let mut state = State::default();
+    let brings = |state: &mut State, id: &str, at: u64| {
+        let get = json!({"linux-x64": {"url": "https://acme.dev/a", "sha256": "0a".repeat(32)}});
+        let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
+            "client": "c1", "hosts": {"acme.dev": "Bearer"}});
+        let ours = json!({"api": 3, "account": account,
+            "commands": {"acme": {"version": "1.2.3", "get": get}}});
+        let manifest = json!({"name": "acme", "extensions": {"tools.meh": ours}});
+        let keeps = KeepExtension {
+            extension: id.to_owned(),
+            package: Package::new(manifest.to_string(), ""),
+        };
+        state.show(&keeps, at).unwrap();
+    };
+    let whose = |state: &State| state.whose_command("acme").map(|id| id.to_string());
+    assert_eq!(whose(&state), None);
+    for (at, id) in ["own:b", "own:a", "acme"].into_iter().enumerate() {
+        brings(&mut state, id, NOW + at as u64);
+        assert_eq!(whose(&state).as_deref(), Some("own:b"));
+    }
+    brings(&mut state, "own:b", NOW + 9);
+    assert_eq!(
+        whose(&state).as_deref(),
+        Some("own:b"),
+        "an update keeps it"
+    );
+    let turned = |on| Change::TurnExtension {
+        extension: "own:b".to_owned(),
+        on,
+    };
+    state.show(&turned(false), NOW + 10).unwrap();
+    assert_eq!(whose(&state).as_deref(), Some("own:a"));
+    state.show(&turned(true), NOW + 11).unwrap();
+    assert_eq!(whose(&state).as_deref(), Some("own:a"), "it comes last now");
+}

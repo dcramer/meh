@@ -33,7 +33,7 @@ const REDIRECT: &str = "http://127.0.0.1:9/auth/callback";
 #[derive(Clone, Debug)]
 pub struct Says {
     status: StatusCode,
-    link: Option<String>,
+    header: Option<(&'static str, String)>,
     body: String,
 }
 
@@ -50,6 +50,7 @@ struct Known {
     granted: usize,
     who: Option<&'static str>,
     lasts_s: u64,
+    renews: bool,
 }
 
 #[derive(Clone)]
@@ -67,12 +68,13 @@ impl Service {
     async fn answers(self, to: String, request: Request) -> Response {
         let query = request.uri().query().map(|its| format!("?{its}"));
         let url = format!("https://{to}{}", query.unwrap_or_default());
-        if to == "acme.dev/token" {
+        if to == "acme.dev/token" || to == "sentry.io/oauth/token/" {
             let mut known = self.known.lock().unwrap();
             known.granted += 1;
             let token = format!("access-{}", known.granted);
+            let refresh = known.renews.then(|| format!("refresh-{}", known.granted));
             let granted = json!({"access_token": token, "expires_in": known.lasts_s,
-                "user": {"email": known.who}});
+                "refresh_token": refresh, "user": {"email": known.who}});
             return Json(granted).into_response();
         }
         let asked = Asked {
@@ -84,12 +86,17 @@ impl Service {
         let _ = to_bytes(request.into_body(), usize::MAX).await;
         drop(self.lets.acquire().await.unwrap());
         let says = self.known.lock().unwrap().says.get(&url).cloned();
-        let Some(Says { status, link, body }) = says else {
+        let Some(Says {
+            status,
+            header,
+            body,
+        }) = says
+        else {
             return StatusCode::NOT_FOUND.into_response();
         };
         let mut answer = (status, body).into_response();
-        if let Some(link) = link {
-            answer.headers_mut().insert("link", link.parse().unwrap());
+        if let Some((name, value)) = header {
+            answer.headers_mut().insert(name, value.parse().unwrap());
         }
         answer
     }
@@ -125,6 +132,7 @@ impl Acme {
             granted: 0,
             who: None,
             lasts_s: 9999,
+            renews: false,
         };
         let service = Service {
             known: Arc::new(Mutex::new(known)),
@@ -179,12 +187,24 @@ impl Acme {
     }
 
     pub async fn signs_in_for(&self, seconds: u64) {
-        self.service.known.lock().unwrap().lasts_s = seconds;
+        self.grants_for(seconds);
         self.signs_in().await;
     }
 
+    pub fn renews(&self) {
+        self.service.known.lock().unwrap().renews = true;
+    }
+
+    pub fn grants_for(&self, seconds: u64) {
+        self.service.known.lock().unwrap().lasts_s = seconds;
+    }
+
     pub async fn signs_in(&self) {
-        let connector = Whose::from(self.id);
+        self.signs_in_to(self.id).await;
+    }
+
+    pub async fn signs_in_to(&self, extension: ExtensionId) {
+        let connector = Whose::from(extension);
         let redirect = REDIRECT.into();
         let asked = StartSignIn {
             connector,
@@ -205,7 +225,7 @@ impl Acme {
         self.while_it_works(out).await.unwrap();
     }
 
-    async fn while_it_works<T>(&self, what: impl Future<Output = T>) -> T {
+    pub async fn while_it_works<T>(&self, what: impl Future<Output = T>) -> T {
         let works = tokio::spawn(self.gateway.clone().works());
         let ended = meh_testing::soon(what).await;
         works.abort();
@@ -213,9 +233,20 @@ impl Acme {
     }
 
     pub fn says(&self, url: &str, status: u16, link: Option<&str>, body: impl ToString) {
+        let link = link.map(|link| ("link", link));
+        self.says_with(url, status, link, body);
+    }
+
+    pub fn says_with(
+        &self,
+        url: &str,
+        status: u16,
+        header: Option<(&'static str, &str)>,
+        body: impl ToString,
+    ) {
         let says = Says {
             status: StatusCode::from_u16(status).unwrap(),
-            link: link.map(str::to_owned),
+            header: header.map(|(name, value)| (name, value.to_owned())),
             body: body.to_string(),
         };
         let mut known = self.service.known.lock().unwrap();

@@ -8,7 +8,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Deref,
 };
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 const NEWS_HELD: usize = 1024;
 
@@ -17,6 +17,7 @@ pub type Heard = (Option<DeviceId>, News);
 pub struct Board {
     index: Index,
     news: broadcast::Sender<Heard>,
+    who_may: watch::Sender<()>,
     for_apps: ForApps,
     asked_for: BTreeMap<DeviceId, BTreeSet<ThreadId>>,
 }
@@ -30,6 +31,7 @@ impl Board {
             for_apps: ForApps::of(&index, now_ms()),
             index,
             news,
+            who_may: watch::channel(()).0,
             asked_for: BTreeMap::new(),
         }
     }
@@ -57,20 +59,29 @@ impl Board {
                 self.say(news);
             }
             news => {
+                let is_who_may = matches!(news, News::State { .. } | News::All { .. });
                 self.index.apply(news.clone());
                 self.say(news);
+                if is_who_may {
+                    self.who_may_changed();
+                }
             }
         }
     }
 
     fn put(&mut self, thread: ThreadId, listed: Option<Box<Listed>>) {
         let was = self.index.threads.get(&thread);
+        let place = |listed: &Listed| (listed.worker, listed.project);
+        let is_elsewhere = was.map(place) != listed.as_deref().map(place);
         let around = self.for_apps.is_put(thread, was, listed.as_deref());
         let was_listed = self.for_apps.has(thread);
         self.index.apply(match listed.clone() {
             Some(listed) => News::Thread { thread, listed },
             None => News::ThreadGone { thread },
         });
+        if is_elsewhere {
+            self.who_may_changed();
+        }
         let came = self.settle(around).contains(&thread);
         match listed {
             _ if came => {}
@@ -116,6 +127,18 @@ impl Board {
 
     pub fn follow(&mut self) -> (Index, broadcast::Receiver<Heard>) {
         (self.for_apps(), self.news.subscribe())
+    }
+
+    pub fn who_may_changed(&self) {
+        self.who_may.send_replace(());
+    }
+
+    pub fn hears_who_may(&self) -> watch::Receiver<()> {
+        self.who_may.subscribe()
+    }
+
+    pub fn hear(&self) -> broadcast::Receiver<Heard> {
+        self.news.subscribe()
     }
 
     pub fn for_apps(&mut self) -> Index {

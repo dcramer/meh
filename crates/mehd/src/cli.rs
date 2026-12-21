@@ -1,3 +1,4 @@
+mod commanded;
 mod commands;
 pub(crate) mod devices;
 mod logs;

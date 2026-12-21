@@ -63,6 +63,13 @@ impl Shell {
         let site = account.as_ref().map(|its| its.signs_in_at().to_owned());
         let site = site.or_else(|| it.host.clone()).unwrap_or_default();
         let where_it_is = connectors::for_agents(index, id, &it);
+        let commands = kept.commands().into_keys();
+        let commands: Vec<_> = commands
+            .map(|name| {
+                let where_it_is = extensions::where_its_command_is(index, id, &name, &it);
+                (extensions::about_command(index, &name), where_it_is, name)
+            })
+            .collect();
         let also = connectors::state(index, whose).map(|its| its.also.clone());
         let also = also.unwrap_or_default().into_iter();
         let also: Vec<_> = also
@@ -100,6 +107,14 @@ impl Shell {
                 }))
                 .render(cx)
         });
+        let commands = commands.into_iter().map(|(about, where_it_is, name)| {
+            Row::new(format!("The {name} command"))
+                .icon("terminal", cx)
+                .detail(about)
+                .state(where_it_is, cx)
+                .render(cx)
+        });
+        let commands: Vec<_> = commands.collect();
         let also = also.into_iter().map(|(id, name, used_by)| {
             let remove = ui::button(
                 SharedString::from(format!("remove-{id}")),
@@ -117,7 +132,7 @@ impl Shell {
                 .control(remove)
                 .render(cx)
         });
-        let last: Vec<_> = tools.into_iter().chain(also).collect();
+        let last: Vec<_> = tools.into_iter().chain(commands).chain(also).collect();
         let mut content = vec![head.render()];
         content.extend(account);
         content.extend(self.render_its_view(id, window, cx));

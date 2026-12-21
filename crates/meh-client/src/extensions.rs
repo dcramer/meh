@@ -1,10 +1,10 @@
-use crate::words;
+use crate::{connectors::Row, words};
 use meh_link::{
     api::{Index, extensions::ExtensionOn, family},
     shared::State,
 };
 use meh_proto::{
-    extension::ExtensionId,
+    extension::{ExtensionId, ours_in},
     id::{DeviceId, ProjectId, ThreadId},
 };
 use std::{
@@ -12,6 +12,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     hash::{DefaultHasher, Hash, Hasher},
 };
+
+const MOST_NAMED: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Id(u64);
@@ -43,6 +45,44 @@ impl Pages {
     }
 }
 
+pub fn about_command(index: &Index, name: &str) -> String {
+    let has_its_own = |id: &DeviceId| {
+        let its = index.workers.get(id);
+        its.is_some_and(|its| its.extensions.own_commands.contains(name))
+    };
+    let devices = index.state.devices.iter();
+    let own = devices.filter(|(id, _)| has_its_own(id));
+    let own: Vec<_> = own.map(|(_, device)| device.name.clone()).collect();
+    let all = "It can do anything your sign-in can";
+    match own.len() {
+        0 => all.to_owned(),
+        1 => format!("{all}. {} uses its own", own[0]),
+        _ => format!("{all}. {} use their own", words::some(&own, MOST_NAMED)),
+    }
+}
+
+pub fn where_its_command_is(index: &Index, id: ExtensionId, name: &str, its: &Row) -> String {
+    let state = &index.state;
+    if !state.has_on(id.as_str()) {
+        return "Off".to_owned();
+    }
+    match state.whose_command(name) {
+        Some(another) if another != id => {
+            format!("{} brings it", name_of(state, another))
+        }
+        _ if its.wants_sign_in.is_some() => String::new(),
+        _ => "In every project".to_owned(),
+    }
+}
+
+pub fn name_of(state: &State, id: ExtensionId) -> String {
+    let kept = state.extensions.get(id.as_str());
+    let ours = kept.and_then(|kept| ours_in(&kept.manifest).ok());
+    let name = ours.map(|ours| ours.shown_as().name.clone());
+    let name = name.filter(|name| !name.is_empty());
+    name.unwrap_or_else(|| id.to_string())
+}
+
 pub fn threads_in(index: &Index, project: ProjectId) -> Vec<ThreadId> {
     let all = index.threads.iter();
     let open = all.filter(|(_, its)| its.project == project && its.summary.archived.is_none());
@@ -71,7 +111,8 @@ pub fn threads_below(index: &Index, thread: ThreadId) -> Vec<ThreadId> {
 
 pub fn has_settings(state: &State, id: ExtensionId) -> bool {
     let kept = state.extensions.get(id.as_str());
-    kept.is_some_and(|kept| kept.service.is_some() || kept.has_settings())
+    let has_its_own = kept.is_some_and(|kept| kept.service.is_some() || kept.has_settings());
+    has_its_own || state.signs_in_to(id).is_some()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -171,6 +212,7 @@ mod tests {
                 online: *name != "attic",
                 extensions: ExtensionsThere {
                     checked: Some([(PHONE.to_owned(), there)].into()),
+                    ..ExtensionsThere::default()
                 },
                 ..WorkerInfo::default()
             };
@@ -251,5 +293,36 @@ mod tests {
         assert_eq!(threads_below(index, old), [cart, load]);
         assert_eq!(threads_below(index, over), [], "it isn't archived");
         assert_eq!(threads_below(index, new), []);
+    }
+
+    #[test]
+    fn a_command_says_which_devices_use_their_own() {
+        let mut index = Index::default();
+        let has = |index: &mut Index, at: u64, name: &str| {
+            let id = DeviceId::made_at(at);
+            let key = DeviceKey::generate().public();
+            let device = Device::new(name.to_owned(), DeviceKind::Computer, key);
+            index.state.devices.insert(id, device);
+            let extensions = ExtensionsThere {
+                own_commands: ["sentry".to_owned()].into(),
+                ..ExtensionsThere::default()
+            };
+            let info = WorkerInfo {
+                extensions,
+                ..WorkerInfo::default()
+            };
+            index.workers.insert(id, info);
+        };
+        let all = "It can do anything your sign-in can";
+        assert_eq!(about_command(&index, "sentry"), all);
+        has(&mut index, 1, "atlas");
+        assert_eq!(
+            about_command(&index, "sentry"),
+            format!("{all}. atlas uses its own")
+        );
+        assert_eq!(about_command(&index, "gh"), all);
+        has(&mut index, 2, "gpu-01");
+        let both = format!("{all}. atlas and gpu-01 use their own");
+        assert_eq!(about_command(&index, "sentry"), both);
     }
 }

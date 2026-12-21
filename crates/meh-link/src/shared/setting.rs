@@ -4,7 +4,7 @@ mod tests;
 use super::{McpServer, State};
 use crate::seen;
 use meh_proto::{
-    extension::ExtensionId,
+    extension::{ExtensionId, is_own},
     hlc::Stamp,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
 };
@@ -148,11 +148,12 @@ impl State {
 
     pub fn signs_in_to(&self, id: ExtensionId) -> Option<McpServer> {
         let kept = self.extensions.get(id.as_str())?;
-        let its_settings_do = kept.account().filter(|_| kept.has_settings());
-        let sign_in = its_settings_do.is_some() || kept.needs_its_account();
+        let uses_it = kept.has_settings() || !kept.commands().is_empty();
+        let account = kept.account().filter(|_| uses_it);
+        let sign_in = account.is_some() || kept.needs_its_account();
         let url = match &kept.service {
             Some(service) => service.url.clone(),
-            None => format!("https://{}", its_settings_do?.signs_in_at()),
+            None => format!("https://{}", account?.signs_in_at()),
         };
         Some(McpServer::Http {
             url,
@@ -170,6 +171,16 @@ impl State {
             "{installation}/{signed_in_ms}/{}",
             kept.on_since_ms
         ))
+    }
+
+    pub fn whose_command(&self, name: &str) -> Option<ExtensionId> {
+        let all = self.extensions.iter();
+        let brings = all.filter(|(_, kept)| kept.commands().contains_key(name));
+        let first = brings.min_by_key(|(id, kept)| {
+            let is_off = !self.has_on(id);
+            (is_off, kept.on_since_ms, is_own(id), *id)
+        });
+        first?.0.parse().ok()
     }
 
     pub fn has_on(&self, id: &str) -> bool {

@@ -3,6 +3,7 @@ pub mod ask;
 pub mod calls;
 pub mod connectors;
 pub mod devices;
+pub mod door;
 pub mod endpoint;
 pub mod error;
 pub mod exports;

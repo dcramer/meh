@@ -51,6 +51,7 @@ impl Offer {
                 .unwrap_or_default(),
             scopes: its["scopes"].clone(),
             account: its["account"].clone(),
+            commands: its["commands"].clone(),
             sends_threads: its["sends_threads"] == true,
             runs: program.map(|program| program.words()),
             needs: text(&its["needs"]),
@@ -92,7 +93,7 @@ pub(super) fn yours(state: &State, settings: &shared::State, offer: &Offer, own:
     }
 }
 
-fn is_within(offered: &Package, had: &Package) -> bool {
+pub(super) fn is_within(offered: &Package, had: &Package) -> bool {
     let has_no_other_server = match (offered.server(), had.server()) {
         (Ok(None), _) => true,
         (Ok(new), Ok(had)) => new == had,
@@ -101,12 +102,15 @@ fn is_within(offered: &Package, had: &Package) -> bool {
     let (Ok(new), Ok(had)) = (ours_in(&offered.manifest), ours_in(&had.manifest)) else {
         return false;
     };
+    let is_had = |(name, command)| had.commands.get(name) == Some(command);
+    let has_no_other_command = new.commands.iter().all(is_had);
     let signs_in_nowhere_else = match (new.account, had.account) {
         (None, _) => true,
         (Some(new), Some(had)) => new.is_within(&had),
         (Some(_), None) => false,
     };
     has_no_other_server
+        && has_no_other_command
         && signs_in_nowhere_else
         && (!new.sends_threads || had.sends_threads)
         && new.scopes.is_within(&had.scopes)

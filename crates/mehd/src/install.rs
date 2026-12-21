@@ -83,7 +83,7 @@ pub enum InstallError {
 
 type Result<T> = std::result::Result<T, InstallError>;
 
-fn system() -> Result<&'static str> {
+pub fn system() -> Result<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => Ok("darwin-arm64"),
         ("macos", "x86_64") => Ok("darwin-x64"),

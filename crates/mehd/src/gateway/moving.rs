@@ -108,7 +108,7 @@ impl Gateway {
     }
 
     pub fn let_nobody_in(&self) {
-        self.core().access.moves(Moving::Taking);
+        self.core().moves(Moving::Taking);
     }
 
     pub fn waits_for(&self, from: DeviceId) -> bool {
@@ -180,17 +180,17 @@ impl Gateway {
 
     pub fn hold(&self, name: &str) -> Result<()> {
         let to = Moving::To(name.to_owned());
-        self.changing()?.access.moves(to);
+        self.changing()?.moves(to);
         Ok(())
     }
 
     pub fn only(&self, before: DeviceId) {
-        self.core().access.moves(Moving::From(before));
+        self.core().moves(Moving::From(before));
     }
 
     pub fn carry_on(&self) {
         let mut core = self.core();
-        core.access.moves(Moving::No);
+        core.moves(Moving::No);
         core.view().work(|work| work.wakes().notify_one());
     }
 
@@ -249,13 +249,13 @@ impl Gateway {
     }
 
     pub fn step_down(&self, to: Moved) {
-        self.core().access.moves(Moving::Done(Box::new(to)));
+        self.core().moves(Moving::Done(Box::new(to)));
     }
 
     pub fn point_to(&self, to: Moved) {
         let to = Box::new(to);
         let core = &mut self.core();
-        core.access.moves(Moving::Done(to.clone()));
+        core.moves(Moving::Done(to.clone()));
         for worker in core.links.keys().copied().collect::<Vec<_>>() {
             let _ = core.send(worker, None, order::Moved { to: to.clone() });
         }

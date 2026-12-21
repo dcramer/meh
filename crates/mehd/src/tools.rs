@@ -7,6 +7,7 @@ mod search;
 
 use crate::{
     adapter::Work,
+    commands::{AskToRun, Run},
     desk::{
         Desk,
         parcels::{Found, Sending, links},
@@ -607,6 +608,14 @@ impl HostCall for Arc<Tools> {
         })
     }
 
+    fn run_command(&self, thread: ThreadId, asked: AskToRun) -> Work<Result<Run, String>> {
+        let desk = self.desk().cloned();
+        Box::pin(async move {
+            let desk = desk.map_err(|problem| problem.to_string())?;
+            desk.run_command(thread, asked).await
+        })
+    }
+
     fn call_done(&self, thread: ThreadId, call_id: CallId) {
         if let Ok(desk) = self.desk() {
             let worker = desk.worker().clone();
@@ -636,6 +645,13 @@ impl SessionSetup for Arc<Tools> {
         };
         desk.proxy().agent_starts(thread);
         desk.mcp_servers(thread)
+    }
+
+    fn with_commands(&self, path: String) -> String {
+        match self.desk() {
+            Ok(desk) => desk.with_commands(path),
+            Err(_) => path,
+        }
     }
 
     fn skills(&self, thread: ThreadId) -> Work<Vec<PathBuf>> {

@@ -192,14 +192,16 @@ fn is_file(path: &str) -> bool {
 
 fn is_exact(package: &str) -> bool {
     let version = package.rsplit_once("==").or(package.rsplit_once('@'));
-    let numbers = version.map(|(_, version)| version.split(['-', '+']).next().unwrap_or_default());
-    numbers.is_some_and(|numbers| {
-        let parts: Vec<_> = numbers.split('.').collect();
-        parts.len() == 3
-            && parts
-                .iter()
-                .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
-    })
+    version.is_some_and(|(_, version)| is_exact_version(version))
+}
+
+pub(super) fn is_exact_version(version: &str) -> bool {
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || ".-+".contains(c);
+    let numbers = version.split(['-', '+']).next().unwrap_or_default();
+    let parts: Vec<_> = numbers.split('.').collect();
+    let is_number =
+        |part: &&str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    version.chars().all(is_plain) && parts.len() == 3 && parts.iter().all(is_number)
 }
 
 #[cfg(test)]

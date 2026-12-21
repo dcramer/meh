@@ -107,7 +107,7 @@ fn a_gateway_that_moves_still_says_who_you_are() {
         Moving::From(member.id),
         Moving::No,
     ] {
-        member.gateway().core().access.moves(moving);
+        member.gateway().core().moves(moving);
         let token = member.signs_in(&has).unwrap();
         assert!(member.is_in(&token));
         has = token.receipt.unwrap().0;

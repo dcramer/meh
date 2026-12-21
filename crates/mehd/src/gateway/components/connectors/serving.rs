@@ -26,7 +26,10 @@ use meh_link::{
     place,
     shared::{McpServer, State as Settings, Whose},
 };
-use meh_proto::id::{DeviceId, ProjectId, ThreadId};
+use meh_proto::{
+    extension::ExtensionId,
+    id::{DeviceId, ProjectId, ThreadId},
+};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -153,6 +156,19 @@ pub(super) fn everyone(settings: &Settings) -> impl Iterator<Item = Whose> {
     connectors.chain(extensions)
 }
 
+fn with_commands(settings: &Settings) -> impl Iterator<Item = ExtensionId> {
+    let extensions = settings.extensions.iter();
+    let extensions = extensions.filter(|(_, kept)| !kept.commands().is_empty());
+    extensions.filter_map(|(id, _)| id.parse().ok())
+}
+
+fn has_calls(settings: &Settings, whose: Whose) -> bool {
+    let has_a_command = whose
+        .extension()
+        .is_some_and(|id| with_commands(settings).any(|its| its == id));
+    has_a_command || of(settings, whose).is_some()
+}
+
 pub(super) fn is_on(settings: &Settings, whose: Whose) -> bool {
     let id = whose.extension();
     id.is_none_or(|id| settings.has_on(id.as_str()))
@@ -213,6 +229,8 @@ pub(super) fn forget(step: &mut Step) -> Result<()> {
     let keys: BTreeSet<_> = all.iter().map(Serving::key).collect();
     let unread = step.unread();
     let ids = all.iter().filter_map(Serving::whose);
+    let with_commands = with_commands(settings).map(Whose::Extension);
+    let ids = ids.chain(with_commands);
     let ids: BTreeSet<_> = ids.chain(unread.iter().copied()).collect();
     let is_there = move |key: &str| {
         let of_unread = whose_is(key).is_some_and(|whose| unread.contains(&whose));
@@ -392,7 +410,9 @@ impl<'a> Reached<'a> {
         let whose = self.serving.whose();
         let keeps = |call: &Call| {
             if let Some(whose) = whose {
-                called(&self.gateway, whose, call);
+                called(&self.gateway, whose, |db| {
+                    connector_calls::put(db, whose, call)
+                });
             }
         };
         let calling = Calling::begins(thread, &params, self.hidden(), keeps);
@@ -473,11 +493,15 @@ fn secrets_of(view: &View, serving: &Serving) -> std::result::Result<Secrets, St
 
 type LookedUp = std::result::Result<Arc<Learned>, Refusal>;
 
-fn called(gateway: &Gateway, whose: Whose, call: &Call) {
+pub(super) fn called(
+    gateway: &Gateway,
+    whose: Whose,
+    puts: impl FnOnce(&Tx) -> rusqlite::Result<()>,
+) {
     gateway.with(|core| {
         let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
-            let is_there = of(step.settings(), whose).is_some();
-            let kept = is_there.then(|| connector_calls::put(step.tx(), whose, call));
+            let is_there = has_calls(step.settings(), whose);
+            let kept = is_there.then(|| puts(step.tx()));
             Ok(kept.transpose().map_err(crate::gateway::StoreError::from)?)
         });
         let mut view = core.view();
@@ -504,29 +528,39 @@ pub(super) async fn look_again(gateway: &Gateway, whose: Whose) -> Result<()> {
         .map_err(|why| GatewayError::Worker(why.message.into()))
 }
 
+pub(super) fn runs_there(
+    view: &View,
+    worker: DeviceId,
+    thread: ThreadId,
+) -> std::result::Result<ProjectId, String> {
+    view.still_works().map_err(|error| error.to_string())?;
+    let index = view.index();
+    let listed = index.threads.get(&thread);
+    let listed = listed.filter(|listed| listed.worker == worker);
+    let project = listed.ok_or("this device doesn't run that thread")?.project;
+    place::runs(index, worker, project)?;
+    Ok(project)
+}
+
 fn finds(
     view: &View,
     worker: DeviceId,
     asked: &AskConnector,
 ) -> std::result::Result<Serving, String> {
-    view.still_works().map_err(|error| error.to_string())?;
+    let project = runs_there(view, worker, asked.thread)?;
     let index = view.index();
-    let listed = index.threads.get(&asked.thread);
-    let listed = listed.filter(|listed| listed.worker == worker);
-    let project = listed.ok_or("this device doesn't run that thread")?.project;
-    place::runs(index, worker, project)?;
     let all = serving_in(&index.state, project).into_iter();
     let mut all = all.chain(services(&index.state));
     let found = all.find(|serving| serving.leads() == asked.connector);
     found.ok_or_else(|| NOT_THERE.to_owned())
 }
 
-async fn until_its_listed(gateway: &Gateway, thread: ThreadId) {
+pub(super) async fn until_its_listed(gateway: &Gateway, thread: ThreadId) {
     let is_listed = || gateway.with(|core| core.view().index().threads.contains_key(&thread));
     if is_listed() {
         return;
     }
-    let (_, mut news) = gateway.with(|core| core.view().follow());
+    let mut news = gateway.with(|core| core.view().hear());
     let comes = async { while !is_listed() && !matches!(news.recv().await, Err(Closed)) {} };
     let _ = timeout(LISTED_WITHIN, comes).await;
 }

@@ -1,5 +1,6 @@
 mod accounts;
 mod clones;
+mod commands;
 mod elsewhere;
 pub mod extensions;
 mod folder;
@@ -8,6 +9,7 @@ mod found_servers;
 mod guarded;
 mod janitor;
 mod known_folders;
+mod last_used;
 mod limits;
 mod load;
 pub mod models;
@@ -36,7 +38,6 @@ use crate::{
     mcp::Hidden,
     moving,
     panels::{self, preview},
-    passage::Way,
     pc,
     processes::Environment,
     proxy::{self, Proxy},
@@ -47,6 +48,7 @@ use crate::{
     store::{StoreError, ends_a_turn},
     tools,
     update::Updates,
+    way::Way,
     words::say,
     worker::{NewThread, Said, Update, Worker, WorkerError},
     worktree,
@@ -141,6 +143,7 @@ struct Inner {
     skills: skills::Skills,
     trials: Trials,
     here: Here,
+    commands: commands::Commands,
     offered: Mutex<parcels::Offered>,
 }
 
@@ -245,6 +248,7 @@ impl Desk {
             tags: tags::automatic(),
             extensions: ExtensionsThere {
                 checked: Some(here.there()),
+                ..ExtensionsThere::default()
             },
             machine: machine::id(&home),
             wsl: pc::here(),
@@ -337,6 +341,7 @@ impl Desk {
             skills,
             trials,
             here,
+            commands: commands::Commands::default(),
             offered: Mutex::default(),
         };
         let desk = Self(Arc::new(inner));

@@ -5934,6 +5934,8 @@ dependencies = [
  "clap",
  "flate2",
  "futures-core",
+ "hyper",
+ "hyper-util",
  "image",
  "landlock",
  "mdns-sd",

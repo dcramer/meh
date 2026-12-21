@@ -1,4 +1,8 @@
-use crate::{processes::Uses, screens::Used};
+use crate::{
+    commands::{AskToRun, Run},
+    processes::Uses,
+    screens::Used,
+};
 use meh_link::{
     api::{Input, Open},
     pairing::Bytes,
@@ -774,6 +778,10 @@ pub enum HostRequest {
         #[serde(default)]
         params: Value,
     },
+    RunCommand {
+        thread: ThreadId,
+        asked: AskToRun,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -781,6 +789,7 @@ pub enum HostRequest {
 pub enum HostReply {
     Tool { value: Value },
     Server { result: Result<Value, WireRefusal> },
+    Command { result: Result<Run, String> },
     Error { message: String },
 }
 

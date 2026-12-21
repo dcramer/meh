@@ -6,11 +6,13 @@ use std::{collections::BTreeMap, fmt::Write as _, sync::Arc};
 
 mod account;
 mod brings;
+mod command;
 mod id;
 mod program;
 
 pub use account::Account;
 pub use brings::{Brings, Tools};
+pub use command::{Command, Commands, Download, FilledIn};
 pub use id::{ExtensionId, NotAnExtension};
 pub use program::{Program, Server, Service, in_root};
 
@@ -18,9 +20,10 @@ pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
 pub const TYPES: &str = "tools.meh/meh.d.ts";
 pub const SERVERS: &str = "mcp.json";
-pub const API: u32 = 2;
+pub const API: u32 = 3;
 
 const SINCE_ACCOUNTS: u32 = 2;
+const SINCE_COMMANDS: u32 = 3;
 const OWN: &str = "own:";
 const LONGEST_NAME: usize = 40;
 const LARGEST_NOTE: usize = 1024;
@@ -176,6 +179,7 @@ pub struct Ours {
     pub account: Option<Account>,
     pub settings: bool,
     pub sends_threads: bool,
+    pub commands: Commands,
     is_named: bool,
     shown_as: Panel,
     others: BTreeMap<String, Value>,
@@ -208,6 +212,8 @@ struct Said {
     settings: bool,
     #[serde(default)]
     sends_threads: bool,
+    #[serde(default)]
+    commands: Commands,
     #[serde(flatten)]
     others: BTreeMap<String, Value>,
 }
@@ -228,6 +234,7 @@ impl From<Said> for Ours {
             account,
             settings,
             sends_threads,
+            commands,
             others,
         } = said;
         let is_named = name.is_some() || icon.is_some();
@@ -266,6 +273,7 @@ impl From<Said> for Ours {
             account,
             settings,
             sends_threads,
+            commands,
             is_named,
             others,
         }
@@ -292,16 +300,21 @@ impl Ours {
         }
         let is_newer = self.is_named || self.account.is_some() || self.settings;
         if self.api < SINCE_ACCOUNTS && (is_newer || self.sends_threads) {
-            return Err(needs_api("account, settings, sends_threads, name and icon"));
+            let what = "account, settings, sends_threads, name and icon";
+            return Err(needs_api(what, SINCE_ACCOUNTS));
+        }
+        if self.api < SINCE_COMMANDS && !self.commands.is_empty() {
+            return Err(needs_api("commands", SINCE_COMMANDS));
+        }
+        command::are_named(&self.commands).map_err(|why| format!("{MANIFEST}: {why}"))?;
+        if !self.commands.is_empty() && self.account.is_none() {
+            return Err(format!("{MANIFEST}: commands need an account"));
         }
         if self.settings && self.account.is_none() {
             return Err(format!("{MANIFEST}: settings needs an account"));
         }
         if self.sends_threads && !self.settings {
             return Err(format!("{MANIFEST}: sends_threads needs settings"));
-        }
-        if self.account.as_ref().is_some_and(|its| !its.can_sign_in()) {
-            return Err(format!("{MANIFEST}: account: client is empty"));
         }
         match self.others.keys().find(|field| *field != FOR_OLDER) {
             Some(field) => Err(format!(
@@ -312,8 +325,8 @@ impl Ours {
     }
 }
 
-fn needs_api(what: &str) -> String {
-    format!("{MANIFEST}: {what} need \"api\": {SINCE_ACCOUNTS}")
+fn needs_api(what: &str, since: u32) -> String {
+    format!("{MANIFEST}: {what} need \"api\": {since}")
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -436,17 +449,28 @@ impl Package {
     }
 
     pub fn is_all_known(&self) -> Result<(), String> {
+        let ours = self.fits_its_api()?;
+        match ours.account {
+            Some(account) if !account.can_sign_in() => {
+                Err(format!("{MANIFEST}: account: client is empty"))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn fits_its_api(&self) -> Result<Ours, String> {
         let ours = ours_in(&self.manifest)?;
         ours.is_all_known()?;
         let has_service = self.service()?.is_some();
         if has_service && ours.api < SINCE_ACCOUNTS {
-            return Err(needs_api("servers at an address"));
+            return Err(needs_api("servers at an address", SINCE_ACCOUNTS));
         }
-        if ours.account.is_some() && !has_service && !ours.settings {
-            let why = "nothing uses it, neither settings nor a server at an address";
+        let is_used = has_service || ours.settings || !ours.commands.is_empty();
+        if ours.account.is_some() && !is_used {
+            let why = "nothing uses it, neither settings, a command nor a server at an address";
             return Err(format!("{MANIFEST}: account: {why}"));
         }
-        Ok(())
+        Ok(ours)
     }
 
     pub fn is_same(&self, other: &Self) -> bool {
@@ -559,6 +583,28 @@ impl Kept {
 
     pub fn is_known_to(&self, api: u32) -> bool {
         ours_in(&self.manifest).is_ok_and(|ours| ours.api <= api)
+    }
+
+    pub fn commands(&self) -> Commands {
+        ours_in(&self.manifest)
+            .map(|ours| ours.commands)
+            .unwrap_or_default()
+    }
+
+    #[must_use]
+    pub fn as_known_to(&self, api: u32) -> Option<Self> {
+        let mut manifest: Value = serde_json::from_str(&self.manifest).ok()?;
+        let ours = manifest["extensions"]["tools.meh"].as_object_mut()?;
+        ours.remove("commands");
+        ours.insert("api".to_owned(), api.into());
+        let mut kept = Self {
+            manifest: manifest.to_string().into(),
+            ..self.clone()
+        };
+        let package = kept.package()?;
+        package.fits_its_api().ok()?;
+        kept.mark = package.mark();
+        Some(kept)
     }
 
     #[must_use]
@@ -852,6 +898,59 @@ mod tests {
             let said = it.unwrap_err();
             assert!(said.contains(why), "{said}");
         }
+    }
+
+    fn with_a_command(service: &str) -> Value {
+        let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
+            "client": "1", "hosts": {"acme.dev": "Bearer", "mcp.acme.dev": "Bearer"}});
+        let get = json!({"linux-x64": {"url": "https://acme.dev/a", "sha256": "0a".repeat(32)}});
+        let env = json!({"http_proxy": "${DOOR}"});
+        json!({"api": 3, "name": "Acme", "account": account,
+            "commands": {service: {"version": "1.2.3", "get": get, "env": env}}})
+    }
+
+    #[test]
+    fn a_command_needs_an_account_and_a_newer_meh() {
+        let known = |its: &Value| {
+            let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
+            Package::new(manifest, "").is_all_known()
+        };
+        let its = with_a_command("acme");
+        assert_eq!(known(&its), Ok(()), "its account needs no server");
+        for (field, value, why) in [
+            ("api", json!(2), r#""api": 3"#),
+            ("account", Value::Null, "need an account"),
+        ] {
+            let mut its = its.clone();
+            its[field] = value;
+            let said = known(&its).unwrap_err();
+            assert!(said.contains(why), "{said}");
+        }
+        let odd = known(&with_a_command("a/b")).unwrap_err();
+        assert!(odd.contains("lowercase"), "{odd}");
+    }
+
+    #[test]
+    fn an_older_meh_gets_one_without_its_command_and_keeps_the_rest() {
+        let its = with_a_command("acme");
+        let package = sentry(&its, "https://mcp.acme.dev/mcp");
+        let kept = Kept {
+            installation: Some("one".to_owned()),
+            ..Kept::without_files(&package).with_files_of(&package)
+        };
+        assert_eq!(kept.commands().keys().collect::<Vec<_>>(), ["acme"]);
+        let older = kept.as_known_to(2).unwrap();
+        assert!(older.is_known_to(2) && older.commands().is_empty());
+        assert_eq!(
+            (&older.installation, &older.service, older.account()),
+            (&kept.installation, &kept.service, kept.account())
+        );
+        assert_eq!(older.mark, older.package().unwrap().mark());
+        assert_eq!(kept.as_known_to(1), None, "it has an account");
+
+        let only_a_command = Package::new(package.manifest.clone(), "");
+        let kept = Kept::without_files(&only_a_command).with_files_of(&only_a_command);
+        assert_eq!(kept.as_known_to(2), None, "nothing is left of it");
     }
 
     #[test]

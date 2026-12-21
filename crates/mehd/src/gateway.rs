@@ -11,7 +11,7 @@ mod store;
 mod together;
 
 pub use components::{
-    connectors::{ask as ask_connector, icons},
+    connectors::{ask as ask_connector, carry as go_through_door, icons},
     github,
     threads::hand_on as hand_on_screen,
     updates,

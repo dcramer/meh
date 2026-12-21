@@ -5,6 +5,7 @@ pub mod tools;
 mod way_in;
 
 use crate::{
+    extensions::name_of,
     limits::capital,
     now_ms,
     servers::{self, LeadsTo},
@@ -18,7 +19,7 @@ use meh_link::{
     shared::{Connector, For, McpServer, Whose},
 };
 use meh_proto::{
-    extension::{Account, ExtensionId, Kept, ours_in},
+    extension::{Account, ExtensionId, Kept},
     id::{ConnectorId, DeviceId, ProjectId},
 };
 pub use page::{FailedOn, failed_on, scopes, used};
@@ -116,12 +117,8 @@ pub fn row_of(index: &Index, whose: Whose) -> Option<Row> {
         Whose::Extension(id) => {
             let kept = index.state.extensions.get(id.as_str())?;
             let server = index.state.signs_in_to(id)?;
-            let named = ours_in(&kept.manifest).ok();
-            let name = named.map(|ours| ours.shown_as().name.clone());
             let its = Connector {
-                name: name
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| id.to_string()),
+                name: name_of(&index.state, id),
                 server,
                 is_for: For::Every,
             };
@@ -1131,5 +1128,40 @@ mod tests {
         assert_eq!(says(&index), "Off");
         let (elsewhere, _) = acme("c1", "https://mcp.other.dev/mcp");
         assert_eq!(says(&elsewhere), "In every project", "it needs no sign-in");
+    }
+
+    fn brings_acme(index: &mut Index, id: &str, on_since_ms: u64) -> ExtensionId {
+        let get = json!({"linux-x64": {"url": "https://acme.dev/a", "sha256": "0a".repeat(32)}});
+        let ours = json!({"api": 3, "name": id.to_uppercase(), "account": {
+            "authorize": "https://acme.dev/authorize", "token": "https://acme.dev/token",
+            "client": "c1", "hosts": {"acme.dev": "Bearer"},
+        }, "commands": {"acme": {"version": "1.2.3", "get": get}}});
+        let manifest = json!({"name": "acme", "extensions": {"tools.meh": ours}});
+        let mut kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
+        kept.on_since_ms = on_since_ms;
+        index.state.extensions.insert(id.to_owned(), kept);
+        id.parse().unwrap()
+    }
+
+    #[test]
+    fn one_with_only_a_command_has_a_page_that_says_who_gets_it() {
+        let mut index = Index::default();
+        let id = brings_acme(&mut index, "own:b", 1);
+        assert!(crate::extensions::has_settings(&index.state, id));
+        let says = |index: &Index, id: ExtensionId| {
+            let row = row_of(index, id.into()).unwrap();
+            crate::extensions::where_its_command_is(index, id, "acme", &row)
+        };
+        assert_eq!(says(&index, id), "", "nobody can use it yet");
+        let signed_in = meh_link::shared::SignedIn::default();
+        index.state.accounts.insert(id, signed_in);
+        assert_eq!(says(&index, id), "In every project");
+        seen(&mut index, id.into(), is(api::WayIn::Expired { who: None }));
+        assert_eq!(says(&index, id), "");
+        let later = brings_acme(&mut index, "own:a", 2);
+        assert_eq!(says(&index, later), "OWN:B brings it");
+        index.state.extensions_off.insert("own:b".to_owned());
+        assert_eq!(says(&index, id), "Off");
+        assert_eq!(says(&index, later), "", "it's its own now");
     }
 }

@@ -57,10 +57,13 @@ pub fn load(tx: &Tx, sentrys_app: &str) -> Result<State> {
 }
 
 pub fn without_newer(state: &mut shared::State, knows: u32) {
-    let kept = state.extensions.iter();
-    let newer = kept.filter(|(_, kept)| !kept.is_known_to(knows));
-    let newer: Vec<_> = newer.map(|(id, _)| id.clone()).collect();
-    state.extensions_off.extend(newer);
+    let kept = state.extensions.iter_mut();
+    for (id, kept) in kept.filter(|(_, kept)| !kept.is_known_to(knows)) {
+        match kept.as_known_to(knows) {
+            Some(older) => *kept = older,
+            None => drop(state.extensions_off.insert(id.clone())),
+        }
+    }
 }
 
 pub fn with_files(view: &View, mut state: shared::State) -> shared::State {

@@ -1,16 +1,16 @@
 mod uncommitted;
 
 use self::uncommitted::UNCOMMITTED;
-use super::Desk;
+use super::{Desk, last_used};
 use crate::{
     adapter::Looks,
     git::GitError,
     home::Home,
-    log_error, now_ms,
+    log_error,
     packs::{Pack, about::shortened, is_a_sum, sum_of},
-    passage::Way,
     repository::{self, ForAgents, Toward, for_agents},
     store::Local,
+    way::Way,
     words::say,
     worktree,
 };
@@ -34,7 +34,6 @@ const NEWEST_WITHIN: Duration = Duration::from_secs(5);
 const LIST: Duration = Duration::from_secs(30);
 const KEEP_UNUSED: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 pub const KNOWN: &str = "skills";
-const USED: &str = ".used";
 
 pub struct Skills {
     folder: PathBuf,
@@ -116,10 +115,6 @@ fn link_all(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn say_used(folder: &Path) -> io::Result<()> {
-    std::fs::write(folder.join(USED), now_ms().to_string())
-}
-
 impl Skills {
     pub fn new(home: &Home, known: Known) -> Self {
         Self {
@@ -146,7 +141,7 @@ impl Skills {
             lay_out(&coming).await?;
             std::fs::rename(&coming, &folder).map_err(say)?;
         }
-        say_used(&folder).map_err(say)?;
+        last_used::is_now(&folder).map_err(say)?;
         Ok(folder)
     }
 
@@ -170,10 +165,7 @@ impl Skills {
         };
         for folder in folders {
             let folder = folder?.path();
-            let used = std::fs::read_to_string(folder.join(USED)).ok();
-            let used = used.and_then(|used| used.parse::<u64>().ok());
-            let oldest = now_ms().saturating_sub(KEEP_UNUSED.as_millis() as u64);
-            if used.is_none_or(|used| used < oldest) {
+            if !last_used::is_within(&folder, KEEP_UNUSED) {
                 std::fs::remove_dir_all(folder)?;
             }
         }
@@ -408,7 +400,7 @@ mod tests {
         assert_eq!(manifest["name"], "acme-agent-skills");
         skills.forget_unused().await.unwrap();
         assert!(folder.exists());
-        std::fs::write(folder.join(USED), "1").unwrap();
+        last_used::was_long_ago(&folder);
         skills.forget_unused().await.unwrap();
         assert!(!folder.exists());
     }

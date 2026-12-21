@@ -56,6 +56,42 @@ fn only_the_last_calls_of_each_connector_are_kept() {
 }
 
 #[test]
+fn a_change_that_goes_on_in_several_requests_is_one_call() {
+    let mut store = Store::in_memory().unwrap();
+    let (thread, _) = with_thread(&mut store);
+    let one = one_of(1);
+    let put = |store: &Store, tool: &str, at_ms, error: Option<&str>| {
+        let call = Call {
+            tool: tool.to_owned(),
+            error: error.map(str::to_owned),
+            ..call(thread, TODAY_MS + at_ms)
+        };
+        put_change(&store.db, one, &call).unwrap();
+    };
+    put(&store, "POST a", 0, None);
+    put(&store, "POST a", 9_000, None);
+    put(&store, "POST a", 18_000, Some("It answered 500"));
+    put(&store, "POST b", 18_500, None);
+    put(&store, "POST a", 19_000, None);
+    put(&store, "POST a", 60_000, None);
+    let kept = store.calls_of(one, MOST).unwrap();
+    let kept: Vec<_> = kept
+        .iter()
+        .rev()
+        .map(|it| (&*it.tool, it.took_ms, it.error.is_some()))
+        .collect();
+    let all = [
+        ("POST a", 18_005, true),
+        ("POST b", 5, false),
+        ("POST a", 5, false),
+        ("POST a", 5, false),
+    ];
+    assert_eq!(kept, all);
+    let how = store.how_connectors_are_called(TODAY_MS).unwrap();
+    assert_eq!(how[&one].this_week, 4);
+}
+
+#[test]
 fn calls_go_with_their_thread_and_their_connector() {
     let mut store = Store::in_memory().unwrap();
     let (thread, _) = with_thread(&mut store);

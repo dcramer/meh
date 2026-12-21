@@ -1,9 +1,10 @@
 use crate::{
     desk::Desk,
     log_error,
-    passage::{Passage, Way},
+    passage::Passage,
     repository::{self, Toward},
     search_path,
+    way::Way,
     words::say,
     worker::WorkerError,
     worktree::{self, Worktree},

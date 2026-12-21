@@ -12,6 +12,7 @@ use super::{
 };
 use crate::{
     adapter::{Output, Work, title},
+    commands::{self, AskToRun, Run},
     door::{AgentDoor, Door, Owner},
     harness::{LiveAgent, LiveEnv, LiveHarnesses, LiveStart},
     mcp::Refusal,
@@ -380,6 +381,12 @@ impl Engine {
                                 json!({"error": {"code": code, "message": message}})
                             }
                         })
+                    }
+                    commands::METHOD => {
+                        let asked =
+                            serde_json::from_value(params).map_err(|why| why.to_string())?;
+                        let run = engine.host_run_command(thread, asked).await?;
+                        serde_json::to_value(run).map_err(|why| why.to_string())
                     }
                     "tool_done" => {
                         if let Some(entry) = engine.door_entry(thread) {
@@ -765,6 +772,7 @@ impl Engine {
                     match &mut req {
                         HostRequest::ToolCall { replayed, .. }
                         | HostRequest::ServerCall { replayed, .. } => *replayed = was_dispatched,
+                        HostRequest::RunCommand { .. } => {}
                     }
                     (id.clone(), req)
                 })
@@ -933,7 +941,7 @@ impl Engine {
             Ok(HostReply::Error { message }) => {
                 json!({"isError": true, "content": [{"type": "text", "text": message}]})
             }
-            Ok(HostReply::Server { .. }) => {
+            Ok(HostReply::Server { .. } | HostReply::Command { .. }) => {
                 json!({"isError": true, "content": [{"type": "text", "text": "unexpected host reply"}]})
             }
             Err(message) => {
@@ -970,8 +978,33 @@ impl Engine {
         match self.submit_host_call(call_id, info, request).await {
             Ok(HostReply::Server { result }) => result.map_err(Refusal::from),
             Ok(HostReply::Error { message }) => Err(message.into()),
-            Ok(HostReply::Tool { .. }) => Err("unexpected host reply".into()),
+            Ok(HostReply::Tool { .. } | HostReply::Command { .. }) => {
+                Err("unexpected host reply".into())
+            }
             Err(message) => Err(message.into()),
+        }
+    }
+
+    async fn host_run_command(
+        self: &Arc<Self>,
+        thread: ThreadId,
+        asked: AskToRun,
+    ) -> Result<Run, String> {
+        let (run_id, after_seq) = self.session_for_thread(thread);
+        let call_id = MessageId::made_at(now_ms()).to_string();
+        let info = PendingCallInfo {
+            call_id: call_id.clone(),
+            thread,
+            run_id,
+            after_seq,
+        };
+        let request = HostRequest::RunCommand { thread, asked };
+        match self.submit_host_call(call_id, info, request).await? {
+            HostReply::Command { result } => result,
+            HostReply::Error { message } => Err(message),
+            HostReply::Tool { .. } | HostReply::Server { .. } => {
+                Err("unexpected host reply".to_owned())
+            }
         }
     }
 

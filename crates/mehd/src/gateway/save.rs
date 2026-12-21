@@ -13,7 +13,7 @@ use super::{
     },
     links::Links,
     shared::{
-        access::{Access, Caller, is_in, not_suspended},
+        access::{Access, Caller, Moving, is_in, not_suspended},
         devices::Devices,
         github::GitHub,
         settings::{self, Id, Settings, StagedSettings},
@@ -36,7 +36,7 @@ use meh_link::{
 use meh_proto::id::{DeviceId, ProfileId, ProjectId, ThreadId};
 use rusqlite::Connection;
 use std::{collections::BTreeSet, time::Duration};
-use tokio::sync::broadcast::Receiver;
+use tokio::sync::{broadcast::Receiver, watch};
 
 pub struct Components {
     pub(super) agents: agents::State,
@@ -490,6 +490,14 @@ impl View<'_> {
         self.board.follow()
     }
 
+    pub fn hear(&self) -> Receiver<Heard> {
+        self.board.hear()
+    }
+
+    pub fn hears_who_may(&self) -> watch::Receiver<()> {
+        self.board.hears_who_may()
+    }
+
     pub fn for_apps(&mut self) -> Index {
         self.board.for_apps()
     }
@@ -560,6 +568,11 @@ pub(super) enum While {
 }
 
 impl Core {
+    pub(super) fn moves(&mut self, moving: Moving) {
+        self.access.moves(moving);
+        self.index.who_may_changed();
+    }
+
     pub(super) fn save<T>(
         &mut self,
         during: While,
@@ -856,7 +869,7 @@ mod tests {
         let office = Office::new();
         let [worker, _] = office.workers;
         let before = office.bench.everything();
-        let moves = |moving| office.gateway().core().access.moves(moving);
+        let moves = |moving| office.gateway().core().moves(moving);
         let asked_for = || {
             let mut core = office.gateway().core();
             core.save(While::ItsTheGateway, Keep::ForSure, |step| {

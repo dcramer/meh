@@ -36,6 +36,7 @@ use meh_link::{
 };
 use meh_proto::{extension::ours_in, id::DeviceId};
 use place::Place;
+use renewing::Refused;
 use service::{Attempt, Ended, Services, Session};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -44,7 +45,7 @@ use std::{
 use tokio::time::timeout;
 use unsaved::Unsaved;
 
-pub use renewing::{renew_if_over, renew_now};
+pub use renewing::{renew_if_over, renew_now, was_refused};
 pub use service::Error;
 pub use unsaved::keep_unsaved;
 
@@ -73,6 +74,7 @@ pub struct State {
     sign_outs: BTreeMap<Whose, u64>,
     exchanges: still_open::Exchanges,
     unsaved: unsaved::All,
+    refused: BTreeMap<Whose, Refused>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -242,6 +244,10 @@ pub fn token(settings: &shared::State, secrets: &Secrets, whose: Whose) -> Optio
     let (_, session) = held(secrets, whose)?;
     let is_its = is_its(settings, whose, &session);
     session.access().filter(|_| is_its).map(str::to_owned)
+}
+
+pub fn waits_to_be_renewed(view: &View, whose: Whose) -> bool {
+    held(view.secrets(), whose).is_some_and(|(_, session)| session.needs_renewing())
 }
 
 pub fn to_lend(index: &Index, secrets: &Secrets, name: &str) -> Option<String> {
