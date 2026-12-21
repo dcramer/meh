@@ -138,7 +138,7 @@ rust_for() {
   target=$1
   rustup target list --installed | grep -qx "$target" || fail "this needs Rust for the iPhone: rustup target add $target"
   mkdir -p "$built"
-  IPHONEOS_DEPLOYMENT_TARGET=26.0 cargo build --locked --quiet -p meh-phone --lib --target "$target" \
+  IPHONEOS_DEPLOYMENT_TARGET=26.0 cargo rustc --locked --quiet -p meh-phone --lib --crate-type staticlib --target "$target" \
     > "$built/rust.log" 2>&1 || { cat "$built/rust.log" >&2; fail "meh-phone doesn't build for $target"; }
   library=${CARGO_TARGET_DIR:-$repo/target}/$target/debug
 }
@@ -414,7 +414,7 @@ Or go without, with MEH_SENTRY_DSN=none"
     release=$repo/target/ios-release.noindex
     rm -rf "$release"
     mkdir -p "$release"
-    IPHONEOS_DEPLOYMENT_TARGET=26.0 cargo build --locked --quiet --release -p meh-phone --lib --target aarch64-apple-ios \
+    IPHONEOS_DEPLOYMENT_TARGET=26.0 cargo rustc --locked --quiet --release -p meh-phone --lib --crate-type staticlib --target aarch64-apple-ios \
       > "$release/rust.log" 2>&1 || { cat "$release/rust.log" >&2; fail "meh-phone doesn't build for the iPhone"; }
     library=${CARGO_TARGET_DIR:-$repo/target}/aarch64-apple-ios/release
     make_project

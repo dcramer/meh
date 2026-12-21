@@ -35,7 +35,7 @@ sha2.workspace = true
 spake2.workspace = true
 strum.workspace = true
 thiserror.workspace = true
-regex = { workspace = true, features = ["unicode-bool", "unicode-gencat"] }
+regex.workspace = true
 reqwest.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true

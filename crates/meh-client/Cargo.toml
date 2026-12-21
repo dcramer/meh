@@ -17,9 +17,9 @@ meh-proto.workspace = true
 meh-telemetry.workspace = true
 tracing.workspace = true
 rand.workspace = true
-regex = { workspace = true, features = ["unicode-bool", "unicode-gencat"] }
+regex.workspace = true
 serde.workspace = true
-serde_json = { workspace = true, features = ["raw_value"] }
+serde_json.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]

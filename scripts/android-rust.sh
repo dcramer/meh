@@ -19,4 +19,4 @@ export TARGET_CXX="$bin/${target}28-clang++"
 export TARGET_AR="$bin/llvm-ar"
 export CMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake"
 export TRANSCRIBE_CMAKE_ARGS="-DANDROID_ABI=$abi -DANDROID_PLATFORM=android-28 -DGGML_NATIVE=OFF -DCMAKE_C_FLAGS= -DCMAKE_CXX_FLAGS= -DCMAKE_ASM_FLAGS="
-cargo build --locked -p meh-phone --lib --target "$target" --target-dir target/android-rust
+cargo rustc --locked -p meh-phone --lib --crate-type staticlib --target "$target" --target-dir target/android-rust

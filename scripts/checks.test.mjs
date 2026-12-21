@@ -33,6 +33,34 @@ test('words build nothing', () => {
 
 test('agents lint with what the checks do, so nothing is linted twice', () => {
   assert.ok(readFileSync(join(root, 'AGENTS.md'), 'utf8').includes(`| Lint | \`${LINT}\` |`));
+  assert.ok(!LINT.includes('-D warnings'), 'refuse warnings with CARGO_BUILD_WARNINGS, not -D warnings');
+});
+
+test('workspace dependencies declare their features once, and no crate builds a staticlib by default', () => {
+  const testOnly = new Set(['test', 'test-util', 'typescript']);
+  for (const folder of readdirSync(join(root, 'crates'))) {
+    const manifest = readFileSync(join(root, 'crates', folder, 'Cargo.toml'), 'utf8');
+    let section = '';
+    for (const raw of manifest.split('\n')) {
+      const line = raw.trim();
+      if (line.startsWith('[')) {
+        section = line;
+        continue;
+      }
+      if (section === '[lib]') {
+        assert.ok(!line.includes('"staticlib"'), `${folder} builds a staticlib on every workspace check; pass --crate-type staticlib from mobile build scripts instead`);
+      }
+      if (!line.includes('workspace = true') || !line.includes('features')) continue;
+      const features = [...(line.match(/features\s*=\s*\[([^\]]*)\]/)?.[1] ?? '').matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+      if (section === '[dependencies]' && folder !== 'meh-testing') {
+        assert.fail(`${folder} adds features (${features.join(', ')}) to a workspace dependency; declare them in root Cargo.toml or under a target cfg so builds share one feature graph`);
+      }
+      if (section === '[dev-dependencies]') {
+        const extra = features.filter((feature) => !testOnly.has(feature));
+        assert.deepEqual(extra, [], `${folder} adds non-test features (${extra.join(', ')}) in [dev-dependencies]; declare them in root Cargo.toml`);
+      }
+    }
+  }
 });
 
 test('the Windows app is linted when a crate it is built from changed', () => {
