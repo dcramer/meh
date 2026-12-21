@@ -1,3 +1,4 @@
+use super::dialog::Dialog;
 use crate::{panel::Wants, shell::Shell};
 use gpui_kit::*;
 use meh_link::api::extensions::{
@@ -6,42 +7,52 @@ use meh_link::api::extensions::{
 use meh_proto::extension::Kept;
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Take {
     Add,
     Update,
 }
 
+struct Going {
+    take: Take,
+    ended: Option<u64>,
+}
+
 #[derive(Default)]
 pub struct State {
-    going: BTreeMap<String, Option<u64>>,
+    going: BTreeMap<String, Going>,
     pub trouble: Option<String>,
+    pub dialog: Option<Dialog>,
 }
 
 impl State {
     pub fn start_over(self) -> Self {
         Self {
             going: self.going,
-            trouble: None,
+            ..Self::default()
         }
     }
 
-    pub fn is_going(&self, id: &str) -> bool {
-        self.going.contains_key(id)
+    pub fn is_going(&self, id: &str, take: Take) -> bool {
+        self.going.get(id).is_some_and(|its| its.take == take)
     }
 
-    fn begins(&mut self, ids: &[String]) {
-        self.going.extend(ids.iter().map(|id| (id.clone(), None)));
+    fn begins(&mut self, ids: &[String], take: Take) {
+        let going = |id: &String| (id.clone(), Going { take, ended: None });
+        self.going.extend(ids.iter().map(going));
     }
 
     fn ends(&mut self, ids: &[String], now_ms: u64) {
-        self.going
-            .extend(ids.iter().map(|id| (id.clone(), Some(now_ms))));
+        for id in ids {
+            if let Some(its) = self.going.get_mut(id) {
+                its.ended = Some(now_ms);
+            }
+        }
     }
 
     pub fn follow(&mut self, offers_of_ms: u64) {
         let is_shown = |ended: Option<u64>| ended.is_some_and(|at| at <= offers_of_ms);
-        self.going.retain(|_, ended| !is_shown(*ended));
+        self.going.retain(|_, its| !is_shown(its.ended));
     }
 }
 
@@ -66,18 +77,24 @@ impl Shell {
             return;
         };
         let ids: Vec<_> = all.iter().map(|offer| offer.extension.clone()).collect();
-        self.fields.extensions.begins(&ids);
+        self.fields.extensions.begins(&ids, take);
         cx.spawn(async move |shell, cx| {
             for offer in all {
-                let (extension, mark) = (offer.extension, offer.mark);
+                let (extension, mark) = (offer.extension.clone(), offer.mark);
                 let (what, from) = match take {
                     Take::Add => ("add", ExtensionFrom::Offer { extension, mark }),
                     Take::Update => ("update", ExtensionFrom::Update { extension, mark }),
                 };
+                let extension = offer.extension;
                 if let Err(error) = link.ask(AddExtension { from }).await {
                     let what = format!("Couldn't {what} {}", offer.name);
                     let _ = shell.update(cx, |shell, cx| {
                         let why = shell.hub.read(cx).why(&error);
+                        if matches!(take, Take::Add)
+                            && shell.couldnt_add_in_dialog(&extension, &why, cx)
+                        {
+                            return;
+                        }
                         shell.failed(what, &why, cx);
                     });
                 }
@@ -116,14 +133,15 @@ mod tests {
     #[test]
     fn its_going_until_the_offers_are_newer() {
         let (mut taking, its) = (State::default(), ["own:toy".to_owned()]);
-        taking.begins(&its);
+        taking.begins(&its, Take::Update);
         taking.follow(100);
-        assert!(taking.is_going("own:toy"));
+        assert!(taking.is_going("own:toy", Take::Update));
+        assert!(!taking.is_going("own:toy", Take::Add));
         taking.ends(&its, 200);
         taking.follow(100);
-        assert!(taking.is_going("own:toy"));
+        assert!(taking.is_going("own:toy", Take::Update));
         taking.follow(200);
-        assert!(!taking.is_going("own:toy"));
+        assert!(!taking.is_going("own:toy", Take::Update));
     }
 
     #[test]

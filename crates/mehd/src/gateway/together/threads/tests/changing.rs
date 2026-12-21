@@ -5,14 +5,17 @@ use crate::gateway::{
         cancel_wait, choose_model, dont_resume, keep_note, mark_unread, pin_thread, rename_thread,
     },
 };
-use meh_link::api::threads::{
-    CancelWait, ChooseModel, DontResume, KeepNote, PinThread, RenameThread,
+use meh_link::api::{
+    WorkerCommand,
+    extensions::SetsUp,
+    threads::{CancelWait, ChooseModel, DontResume, KeepNote, PinThread, RenameThread},
 };
 use meh_proto::{
     event::{Awaited, Wait},
     hlc::Stamp,
     id::WaitId,
 };
+use meh_testing::Pretend as _;
 
 fn model(model: &str) -> ModelChoice {
     ModelChoice {
@@ -407,4 +410,39 @@ async fn a_change_that_waited_doesnt_undo_a_newer_one() {
     chooses("theirs", "mine").expect("nobody else changed it");
     let its = home.listed().summary;
     assert_eq!((&*its.title, its.choice), ("Mine", model("mine")));
+}
+
+#[tokio::test]
+async fn a_device_is_checked_again_once_the_agent_that_sets_it_up_stops() {
+    let mut home = Home::new();
+    let sets_up = SetsUp {
+        extension: "own:phone".to_owned(),
+        installation: None,
+        device: home.near.id,
+    };
+    let is_checked = |what: &What| {
+        matches!(
+            what,
+            What::Worker(worker)
+                if matches!(&worker.command, WorkerCommand::CheckExtension(its)
+                    if its.extension == "own:phone")
+        )
+    };
+    let says = |home: &Home, runs: bool| {
+        let mut summary = home.its();
+        summary.notes = sets_up.notes();
+        summary.pretend("running", runs);
+        let report = Report::Thread {
+            thread: home.start.id,
+            project: home.start.project,
+            summary: Box::new(summary),
+        };
+        home.near.reports(&home.gateway, report);
+    };
+    says(&home, true);
+    assert!(home.near.wasnt_asked(is_checked));
+    says(&home, false);
+    home.near.is_asked(is_checked).await;
+    says(&home, false);
+    assert!(home.near.wasnt_asked(is_checked));
 }

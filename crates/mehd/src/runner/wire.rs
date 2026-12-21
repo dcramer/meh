@@ -807,7 +807,10 @@ pub enum HostReply {
 mod tests {
     use super::*;
     use meh_link::api::OnScreen;
-    use meh_proto::event::{TurnEnd, Usage};
+    use meh_proto::{
+        event::{TurnEnd, Usage},
+        extension::Fix,
+    };
     use serde_json::json;
 
     fn round_trip<T>(value: &T)
@@ -1908,7 +1911,10 @@ mod tests {
                 extension: "browser".to_owned(),
                 works: Works::Missing {
                     what: "Chrome".to_owned(),
-                    setup: Some("install".to_owned()),
+                    fix: Fix {
+                        setup: Some("install".to_owned()),
+                        ..Fix::default()
+                    },
                 },
             },
         );

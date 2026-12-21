@@ -21,7 +21,6 @@ use meh_client::link::Asked;
 use meh_client::look::Theme;
 use meh_client::pleasantries::{Moment, say};
 use meh_client::{pull_request::Tone, search::Quoted, sidebar::Place};
-use meh_extensions::Extension;
 use meh_link::find::score;
 use meh_proto::{id::ThreadId, profile::Harness, thread::State};
 use std::{
@@ -336,7 +335,6 @@ pub struct Also {
 
 #[derive(Clone)]
 enum Other {
-    Nothing,
     Cancel,
     Keep,
     Page {
@@ -752,21 +750,6 @@ impl Shell {
     pub fn marks_as_experimental(&mut self, is_experimental: bool) {
         if let Some(Over::Dialog(dialog)) = &mut self.over {
             dialog.is_experimental = is_experimental;
-        }
-    }
-
-    pub fn show_permissions(
-        &mut self,
-        it: &Extension,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let name = it.is.shown_as().name.clone();
-        self.confirm(name, "", "Close", then(|_, _, _| {}), window, cx);
-        self.shows_permissions(vec![Permissions::of(it)]);
-        self.marks_as_experimental(it.is_experimental);
-        if let Some(Over::Dialog(dialog)) = &mut self.over {
-            dialog.other = Other::Nothing;
         }
     }
 
@@ -1671,7 +1654,6 @@ impl Shell {
                     .gap(px(8.))
                     .pt(px(8.))
                     .children(match dialog.other.clone() {
-                        Other::Nothing => None,
                         Other::Cancel => {
                             let leave = if dialog.waits { "Close" } else { "Cancel" };
                             Some(ui::button("cancel", leave, Weight::Plain, cx).on_click(

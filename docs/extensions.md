@@ -25,8 +25,9 @@ gateway runs neither, but it keeps an extension's **account**, calls its **serve
   against an extension that lies: it could point at what somebody else wrote there, or read a project's keys itself. Whoever
   adds it trusts it with that.
 - **Scopes are all or nothing, in meh's words.** One that this meh doesn't know stops it from loading.
-- **Adding one is the only decision.** It's then on every device where it works, with nothing to set for each. What only works
-  on a Mac says `needs`, and a tag such as `ios-simulator:ready` leads agents there.
+- **Adding one is the only decision it needs.** It's then on every device where it works. Someone can choose devices or a tag
+  instead, and the gateway alone knows the choice: a device that isn't chosen only hears that it's off. What only works on a
+  Mac says `needs`, and a tag such as `ios-simulator:ready` leads agents there.
 - **No store and no review.** So the wall and what you agreed to are all there is.
 - **Agents can write one and never install one.**
 

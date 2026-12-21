@@ -3,13 +3,13 @@ use meh_link::{
     api::{
         Button, Frame, Input, Open, Picture,
         devices::{FollowNews, GetIndex},
-        extensions::{Check, ExtensionThere},
+        extensions::{Check, ExtensionOn, ExtensionThere, RunsOn},
         screen::FollowScreen,
     },
     client::Stream,
     place,
 };
-use meh_proto::extension::{CODE, InFolder, Kept, MANIFEST, Package, SERVERS, Tried, Works};
+use meh_proto::extension::{CODE, Fix, InFolder, Kept, MANIFEST, Package, SERVERS, Tried, Works};
 use mehd::worker::Cleanup;
 
 const TOY: &str = "own:toy";
@@ -585,8 +585,8 @@ impl Remote {
 }
 
 fn lacks(what: &str) -> Works {
-    let (what, setup) = (what.to_owned(), None);
-    Works::Missing { what, setup }
+    let (what, fix) = (what.to_owned(), Fix::default());
+    Works::Missing { what, fix }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -653,6 +653,38 @@ async fn a_device_is_tagged_for_as_long_as_what_one_needs_is_there() {
     let data = remote.calls(thread, "show", show).await.unwrap();
     let its = format!("toy.{}", again.unwrap());
     assert!(data.ends_with(&its), "{data}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_isnt_chosen_loses_its_tools_and_its_tag_until_it_is_again() {
+    let remote = remote().await;
+    remote.ready().await;
+    tokio::spawn(remote.desk.clone().follow_extensions());
+    let toy = checking(include_str!("toy.mjs"));
+    change(&remote.app, [Asks::Extension(toy)]).await;
+    remote.is_tagged(true).await;
+    let thread = remote.start("One").await;
+    remote.serves(thread, true).await;
+    let ticks = |on: bool| {
+        Asks::Set(Change::ExtensionDevice {
+            extension: TOY.to_owned(),
+            device: remote.worker,
+            on,
+            from: RunsOn::Every,
+            others: [remote.worker].into(),
+        })
+    };
+    change(&remote.app, [ticks(false)]).await;
+    remote.is_tagged(false).await;
+    remote.serves(thread, false).await;
+    let state = remote.net.gateway.index();
+    let state = state.extension(TOY).into_owned();
+    assert_eq!(state.is_on(remote.worker), &ExtensionOn::NotChosen);
+    assert!(!state.needs_setup && state.works_nowhere.is_none());
+
+    change(&remote.app, [ticks(true)]).await;
+    remote.is_tagged(true).await;
+    remote.serves(thread, true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

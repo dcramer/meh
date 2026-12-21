@@ -70,24 +70,46 @@ const putsUp = async (text) => {
   await once(its, "exit");
 };
 
-const lacks = (missing, words, setup) => Object.assign(new Error(words), { lack: { missing, setup } });
-const NO_XCODE = "Xcode is in the App Store, and only the person can install it. Afterwards `sudo xcode-select -s /Applications/Xcode.app` chooses it.";
-const NOT_AGREED = "The person has to agree to Xcode's license, by opening Xcode once or with `sudo xcodebuild -license`.";
-const NO_IOS = "`xcodebuild -downloadPlatform iOS` gets it, over 8 GB. Ask the person first.";
+const lacks = (missing, fix = {}) => {
+  const { about, command } = fix;
+  const setup = fix.setup ?? (command && `The person has to run \`${command}\`, since it needs a password.`);
+  const how = fix.setup ? `${setup} Ask the person first.` : (setup ?? about);
+  return Object.assign(new Error([`This device needs ${missing}.`, how].filter(Boolean).join(" ")), { lack: { missing, ...fix, setup } });
+};
+const NO_XCODE = {
+  about: "It needs Xcode, which is in the App Store.",
+  yourself: "Install Xcode, and open it once",
+};
+const NOT_CHOSEN = {
+  about: "Xcode is there, but this Mac uses its command line tools instead. Run this on it.",
+  command: "sudo xcode-select -s /Applications/Xcode.app",
+};
+const NOT_AGREED = {
+  about: "Xcode's license has to be agreed to. Run this on that Mac, or open Xcode there once.",
+  command: "sudo xcodebuild -license",
+};
+const NO_IOS = {
+  about: "Xcode has no iOS to simulate. One is over 8 GB.",
+  yourself: "Get iOS in Xcode's settings, under Components",
+  setup: "`xcodebuild -downloadPlatform iOS` gets it, over 8 GB.",
+};
 
 const systems = async () => {
-  if (process.platform === "darwin" && process.arch !== "arm64") throw lacks("a Mac with Apple silicon", "This needs a Mac with Apple silicon.");
+  if (process.platform === "darwin" && process.arch !== "arm64") throw lacks("a Mac with Apple silicon");
   const chosen = await run("xcode-select", ["-p"]).catch(() => undefined);
-  if (!chosen || chosen.stdout.includes("CommandLineTools")) throw lacks("Xcode", `This Mac has no Xcode. ${NO_XCODE}`, NO_XCODE);
+  if (!chosen || chosen.stdout.includes("CommandLineTools")) {
+    const isThere = existsSync(process.env.MEH_XCODE ?? "/Applications/Xcode.app");
+    throw isThere ? lacks("Xcode chosen", NOT_CHOSEN) : lacks("Xcode", NO_XCODE);
+  }
   let runtimes;
   try {
     ({ runtimes } = await list("runtimes"));
   } catch (error) {
-    if (/license/i.test(error.message)) throw lacks("Xcode's license agreed to", NOT_AGREED, NOT_AGREED);
+    if (/license/i.test(error.message)) throw lacks("Xcode's license agreed to", NOT_AGREED);
     throw new Error(`Xcode's simulators don't work on this Mac: ${error.message}`);
   }
   const ios = runtimes.filter((it) => it.isAvailable && it.platform === "iOS");
-  if (!ios.length) throw lacks("an iOS runtime", `Xcode has no iOS to simulate. ${NO_IOS}`, NO_IOS);
+  if (!ios.length) throw lacks("an iOS runtime", NO_IOS);
   const byAge = (one, other) => one.version.localeCompare(other.version, undefined, { numeric: true });
   return ios.sort(byAge).reverse();
 };

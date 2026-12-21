@@ -346,6 +346,9 @@ impl Setting for ReplaceDevice {
             no_threads: old.no_threads,
             most_turns: old.most_turns,
         };
+        for runs_on in state.runs_on.values_mut() {
+            runs_on.hand_on(self.old, self.device);
+        }
         state.remove_device(self.old);
         state.devices.insert(self.device, device);
         Ok(())

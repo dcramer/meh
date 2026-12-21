@@ -1,8 +1,11 @@
+use super::runs_on::ON_A_PAGE;
 use crate::{
     emblem,
     look::look,
     names::Named as _,
-    rows::{Head, Row, group, needs_you},
+    over::{Line, then},
+    panel::{Permissions, Stands},
+    rows::{Head, Row, group, section_of},
     shell::{At, Shell},
     ui::{self, Weight, sentence},
 };
@@ -14,6 +17,7 @@ use meh_client::{
 use meh_link::{
     api::{
         exports::GoesTo,
+        settings::Change,
         work::{Key, Kind},
     },
     shared::Whose,
@@ -21,61 +25,171 @@ use meh_link::{
 use meh_proto::extension::{Account, ExtensionId, is_own};
 
 impl Shell {
-    pub(super) fn settings_of(&self, id: &str, cx: &App) -> Option<ExtensionId> {
-        let id = id.parse().ok()?;
-        extensions::has_settings(&self.hub.read(cx).index.state, id).then_some(id)
-    }
-
-    pub(super) fn wants_its_account(&self, id: &str, cx: &App) -> Option<Div> {
-        let id = self.settings_of(id, cx)?;
-        let it = connectors::row_of(&self.hub.read(cx).index, id.into())?;
-        let has_expired = !it.was_never_signed_in && it.waits_for_a_sign_in();
-        let (words, is_waiting) = match (it.wants_sign_in, it.skills.changed()) {
-            (Some(words), _) => (words.to_owned(), has_expired),
-            (None, changed) => (changed?.words, true),
-        };
-        let words = ui::quiet(words, cx).flex_none();
-        let mark = is_waiting.then(|| needs_you(cx));
-        Some(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .children(mark)
-                .child(words),
-        )
-    }
-
     pub fn render_extension_page(
         &mut self,
         id: ExtensionId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let index = &self.hub.read(cx).index;
-        let whose = Whose::from(id);
-        let (kept, it) = (
-            index.state.extensions.get(id.as_str()),
-            connectors::row_of(index, whose),
-        );
-        let (Some(kept), Some(it)) = (kept, it) else {
+        let mut listed = self.listed_extensions(cx).into_iter();
+        let Some(listed) = listed.find(|listed| listed.id == id.as_str()) else {
             return vec![];
         };
-        let server = kept.service.as_ref();
-        let server = server.map(|its| which_server(&it, &its.name));
-        let account = kept.account();
+        let index = &self.hub.read(cx).index;
+        let its = connectors::row_of(index, id.into());
+        let account = index.state.extensions.get(id.as_str());
+        let account = account.and_then(|kept| kept.account());
         let site = account.as_ref().map(|its| its.signs_in_at().to_owned());
-        let site = site.or_else(|| it.host.clone()).unwrap_or_default();
-        let where_it_is = connectors::for_agents(index, id, &it);
+        let site = site.or_else(|| its.as_ref()?.host.clone());
+
+        let head = Head::new(listed.name.clone())
+            .lead(emblem::tile(&listed.icon, emblem::ON_ITS_OWN, cx))
+            .beside(listed.is_experimental.then(|| ui::experimental(cx)))
+            .below(self.at, &cx.weak_entity(), cx);
+        let head = match site {
+            Some(site) => head.about(ui::quiet(site, cx)),
+            None => head,
+        };
+        let head = head.action(self.what_you_can_do(id, &listed.name, &listed.stands, cx));
+        let mut content = vec![head.render()];
+        if let Some(why) = self.why_it_stands_idle(&listed.stands, cx) {
+            content.push(group([Row::new(why).refused(true).render(cx)]));
+        }
+        content.extend(its.as_ref().and_then(|its| self.what_changed(its, cx)));
+        if let (Some(account), Some(its)) = (account, &its) {
+            let rows = self.way_in_rows(its, cx).into_iter();
+            content.push(group(rows.chain(used_at(&account, cx))));
+        }
+        content.extend(self.render_runs_on(id, cx));
+        content.extend(self.render_its_view(id, window, cx));
+        content.extend(self.where_threads_go(id, cx));
+        content.extend(self.opens_its_page(id, cx));
+        if let Some(its) = &its {
+            content.extend(self.how_it_goes(its, cx));
+            let last = self.what_agents_get(id, its, cx);
+            content.extend((!last.is_empty()).then(|| group(last)));
+        }
+        if let Some(it) = self.extension(id.as_str(), cx) {
+            let does = Permissions::of(&*it).side_by_side(cx);
+            content.push(section_of("What it does", div(), does));
+        }
+        if let Some(its) = &its {
+            content.extend(self.its_skills(its, window, cx));
+            content.extend(self.what_it_brings(its, cx));
+            content.extend(self.recent_calls(its, cx));
+        }
+        content
+    }
+
+    fn what_you_can_do(
+        &self,
+        id: ExtensionId,
+        name: &str,
+        stands: &Stands,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let update = self.take_update_button(id.as_str(), cx);
+        let more = is_own(id.as_str()).then(|| self.more_of_extension(id, name.to_owned(), cx));
+        let is_off = &self.hub.read(cx).index.state.extensions_off;
+        let on = !is_off.contains(id.as_str());
+        let switch = (*stands == Stands::Works).then(|| {
+            let turn = cx.listener(move |shell, _, _, cx| {
+                let extension = id.to_string();
+                shell.change(Change::TurnExtension { extension, on: !on }, cx);
+            });
+            ui::switch("turn", name.to_owned(), on, cx).on_click(turn)
+        });
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(12.))
+            .h(px(32.))
+            .children(update)
+            .children(more)
+            .children(switch)
+    }
+
+    fn more_of_extension(
+        &self,
+        id: ExtensionId,
+        name: String,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        const MORE: &str = "more-of-extension";
+        ui::more(MORE, &self.spots, &self.holes, cx).on_click(cx.listener(
+            move |shell, _, window, cx| {
+                let at = shell.spots.menu(MORE);
+                shell.show_extension_menu(id, name.clone(), at, window, cx);
+            },
+        ))
+    }
+
+    fn show_extension_menu(
+        &mut self,
+        id: ExtensionId,
+        name: String,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let remove = Line::new("Remove…", move |shell, window, cx| {
+            shell.confirm_removal(
+                format!("Remove {name}?"),
+                "It goes from every thread, on all your computers, and so do its notes.",
+                vec![],
+                "Remove extension",
+                then(move |shell, _, cx| {
+                    let extension = id.to_string();
+                    shell.change(Change::RemoveExtension { extension }, cx);
+                }),
+                window,
+                cx,
+            );
+        });
+        let remove = Line {
+            danger: true,
+            ..remove
+        };
+        self.show_menu(at, vec![remove], window, cx);
+    }
+
+    fn render_runs_on(&self, id: ExtensionId, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let its = self.where_it_runs(id, cx)?;
+        let select = self.select_where(id, &its, "runs-on", cx);
+        let rows = self.device_rows(id, &its, ON_A_PAGE, cx);
+        let trouble = self.fields.extensions.trouble.clone();
+        let trouble = trouble.map(|why| ui::quiet(format!("{why}."), cx));
+        let rows = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(group(rows))
+            .children(trouble);
+        Some(section_of("Runs on", select, rows))
+    }
+
+    fn what_agents_get(
+        &self,
+        id: ExtensionId,
+        it: &Service,
+        cx: &mut Context<Self>,
+    ) -> Vec<Stateful<Div>> {
+        let index = &self.hub.read(cx).index;
+        let Some(kept) = index.state.extensions.get(id.as_str()) else {
+            return vec![];
+        };
+        let whose = Whose::from(id);
+        let server = kept.service.as_ref();
+        let server = server.map(|its| which_server(it, &its.name));
+        let where_it_is = connectors::for_agents(index, id, it);
         let commands = kept.commands().into_keys();
         let commands: Vec<_> = commands
             .map(|name| {
-                let where_it_is = extensions::where_its_command_is(index, id, &name, &it);
-                (
-                    extensions::about_command(index, id, &name),
-                    where_it_is,
-                    name,
-                )
+                let where_it_is = extensions::where_its_command_is(index, id, &name, it);
+                let about = extensions::about_command(index, id, &name);
+                (about, where_it_is, name)
             })
             .collect();
         let also = connectors::state(index, whose).map(|its| its.also.clone());
@@ -87,24 +201,6 @@ impl Shell {
                 Some((id, connector.name.clone(), used_by))
             })
             .collect();
-
-        let mut listed = self.listed_extensions(cx).into_iter();
-        let listed = listed.find(|listed| listed.id == id.as_str());
-        let is_experimental = listed.as_ref().is_some_and(|its| its.is_experimental);
-        let icon = listed.map_or_else(|| "puzzle".to_owned(), |its| its.icon);
-        let head = Head::new(it.name.clone())
-            .lead(emblem::tile(&icon, emblem::ON_ITS_OWN, cx))
-            .beside(is_experimental.then(|| ui::experimental(cx)))
-            .about(ui::quiet(site, cx))
-            .below(self.at, &cx.weak_entity(), cx);
-        let head = match is_own(id.as_str()) {
-            true => head.action(self.more_of_extension(id.to_string(), it.name.clone(), cx)),
-            false => head,
-        };
-        let account = account.map(|account| {
-            let rows = self.way_in_rows(&it, cx).into_iter();
-            group(rows.chain(used_at(&account, cx)))
-        });
         let tools = server.map(|server| {
             Row::new("Tools for your agents")
                 .icon("wrench", cx)
@@ -142,25 +238,9 @@ impl Shell {
                 .control(remove)
                 .render(cx)
         });
-        let last: Vec<_> = tools.into_iter().chain(commands).chain(also).collect();
-        let changed = self.what_changed(&it, cx);
-        let skills = self.its_skills(&it, window, cx);
-        let mut content = vec![head.render()];
-        content.extend(changed);
-        content.extend(account);
-        content.extend(self.render_its_view(id, window, cx));
-        content.extend(self.where_threads_go(id, cx));
-        content.extend(self.opens_its_page(id, cx));
-        content.extend(self.how_it_goes(&it, cx));
-        content.extend((!last.is_empty()).then(|| group(last)));
-        content.extend(skills);
-        content.extend(self.what_it_brings(&it, cx));
-        content.extend(self.recent_calls(&it, cx));
-        content
+        tools.into_iter().chain(commands).chain(also).collect()
     }
-}
 
-impl Shell {
     fn opens_its_page(&self, id: ExtensionId, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pages = self.pages(cx);
         let page = pages.of_account(id)?;

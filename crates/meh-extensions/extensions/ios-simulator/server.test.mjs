@@ -425,16 +425,18 @@ const tests = () => {
   });
 
   test("a check says what this Mac lacks", () => {
-    const checks = (lack) => {
+    const checks = (lack, more = { MEH_XCODE: join(folder, "none") }) => {
       if (lack) writeFileSync(join(folder, lack), "");
-      const { status, stdout } = alone("MEH_FOR", { MEH_FOR: "check", PLUGIN_DATA: cache });
+      const { status, stdout } = alone("MEH_FOR", { MEH_FOR: "check", PLUGIN_DATA: cache, ...more });
       if (lack) rmSync(join(folder, lack));
       return status === 0 ? JSON.parse(stdout) : status;
     };
     assert.deepEqual(checks(), { ready: true });
     assert.equal(checks("no-xcode").missing, "Xcode");
     assert.equal(checks("only-tools").missing, "Xcode");
-    assert.equal(checks("not-agreed").missing, "Xcode's license agreed to");
+    const there = checks("only-tools", { MEH_XCODE: folder });
+    assert.deepEqual([there.missing, there.command], ["Xcode chosen", "sudo xcode-select -s /Applications/Xcode.app"]);
+    assert.equal(checks("not-agreed").command, "sudo xcodebuild -license");
     const { missing, setup } = checks("no-ios");
     assert.equal(missing, "an iOS runtime");
     assert.match(setup, /downloadPlatform iOS/);

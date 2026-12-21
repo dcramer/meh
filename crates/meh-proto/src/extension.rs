@@ -37,6 +37,8 @@ const READY: &str = "ready";
 const FOR_OLDER: &str = "tags";
 const LONGEST_LACK: usize = 80;
 const LONGEST_SETUP: usize = 2000;
+const LONGEST_ABOUT: usize = 300;
+const LONGEST_COMMAND: usize = 200;
 
 pub type Notes = BTreeMap<String, Value>;
 
@@ -163,6 +165,12 @@ impl Needs {
     pub fn words(self) -> &'static str {
         match self {
             Self::Mac => "Needs a Mac",
+        }
+    }
+
+    pub fn every(self) -> &'static str {
+        match self {
+            Self::Mac => "Every Mac",
         }
     }
 
@@ -408,12 +416,62 @@ pub enum Works {
     Ready,
     Missing {
         what: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        setup: Option<String>,
+        #[serde(default, flatten)]
+        fix: Fix,
     },
     #[default]
     #[serde(other)]
     Unknown,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Fix {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub yourself: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub setup: Option<String>,
+}
+
+impl Fix {
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+
+    fn checked(self) -> Result<Self, String> {
+        let Self {
+            about,
+            yourself,
+            command,
+            setup,
+        } = self;
+        let command = command.map(|it| it.trim().to_owned());
+        let command = command.filter(|it| !it.is_empty());
+        let is_plain = |it: &String| {
+            it.chars().count() <= LONGEST_COMMAND && !it.chars().any(char::is_control)
+        };
+        if command.as_ref().is_some_and(|it| !is_plain(it)) {
+            return Err("the command it says to run isn't one plain line".to_owned());
+        }
+        let words = |it: Option<String>, most| {
+            let it = it.map(|it| short(&it, most));
+            it.filter(|it| !it.is_empty())
+        };
+        Ok(Self {
+            about: words(about, LONGEST_ABOUT),
+            yourself: words(yourself, LONGEST_LACK),
+            setup: words(setup, LONGEST_SETUP).filter(|_| command.is_none()),
+            command,
+        })
+    }
+}
+
+fn short(words: &str, most: usize) -> String {
+    words.trim().chars().take(most).collect()
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -422,8 +480,8 @@ pub struct Answer {
     ready: bool,
     #[serde(default)]
     missing: Option<String>,
-    #[serde(default)]
-    setup: Option<String>,
+    #[serde(flatten)]
+    fix: Fix,
 }
 
 impl Works {
@@ -437,16 +495,12 @@ impl Works {
 
 impl Answer {
     pub fn works(self) -> Result<Works, String> {
-        let short =
-            |words: String, most: usize| words.trim().chars().take(most).collect::<String>();
-        match (
-            self.ready,
-            self.missing.map(|what| short(what, LONGEST_LACK)),
-        ) {
+        let missing = self.missing.map(|what| short(&what, LONGEST_LACK));
+        match (self.ready, missing) {
             (true, None) => Ok(Works::Ready),
             (false, Some(what)) if !what.is_empty() => Ok(Works::Missing {
                 what,
-                setup: self.setup.map(|how| short(how, LONGEST_SETUP)),
+                fix: self.fix.checked()?,
             }),
             _ => Err("it didn't say if it works here".to_owned()),
         }
@@ -627,6 +681,8 @@ pub struct Kept {
     pub on_since_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<Service>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_program: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     code: Option<Arc<str>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -646,6 +702,7 @@ impl Kept {
             installation: None,
             on_since_ms: 0,
             service: package.service().ok().flatten(),
+            has_program: package.program().is_ok_and(|it| it.is_some()),
             code: None,
             files: BTreeMap::new(),
         }
@@ -710,6 +767,15 @@ impl Kept {
         Self {
             code: Some(package.code.clone()),
             files: package.files.clone(),
+            ..self
+        }
+    }
+
+    #[must_use]
+    pub fn emptied(self) -> Self {
+        Self {
+            code: Some("".into()),
+            files: BTreeMap::new(),
             ..self
         }
     }
@@ -1217,12 +1283,16 @@ mod tests {
     fn a_check_answers_with_its_last_line() {
         let ready = |said: &str| Works::said(said);
         assert_eq!(ready("Looking\n{\"ready\": true}\n"), Ok(Works::Ready));
-        let lacks = json!({"missing": "an iOS runtime", "setup": "Open Xcode"});
-        let missing = Works::Missing {
+        let lacks = json!({"missing": "an iOS runtime", "setup": "Open Xcode", "about": " "});
+        let missing = |fix| Works::Missing {
             what: "an iOS runtime".to_owned(),
-            setup: Some("Open Xcode".to_owned()),
+            fix,
         };
-        assert_eq!(ready(&lacks.to_string()), Ok(missing));
+        let by_an_agent = Fix {
+            setup: Some("Open Xcode".to_owned()),
+            ..Fix::default()
+        };
+        assert_eq!(ready(&lacks.to_string()), Ok(missing(by_an_agent)));
         for bad in [
             "",
             "ready",
@@ -1231,6 +1301,23 @@ mod tests {
             r#"{"missing": " "}"#,
         ] {
             assert!(ready(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_command_is_one_plain_line_that_no_agent_runs() {
+        let says = |command: &str| {
+            let said = json!({"missing": "KVM", "command": command, "setup": "Run it"});
+            match Works::said(&said.to_string()) {
+                Ok(Works::Missing { fix, .. }) => Ok((fix.command, fix.setup)),
+                other => Err(other),
+            }
+        };
+        let command = "sudo usermod -aG kvm $USER";
+        assert_eq!(says(command), Ok((Some(command.to_owned()), None)));
+        assert_eq!(says(" "), Ok((None, Some("Run it".to_owned()))));
+        for bad in ["one\ntwo", "one\u{1b}[2K", &"x".repeat(201)] {
+            assert!(says(bad).is_err(), "{bad}");
         }
     }
 

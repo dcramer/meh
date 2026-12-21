@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "browser",
-  "description": "A browser for your agents. You can watch it, use it, and sign in for them",
+  "description": "A browser your agents use and you can watch",
   "homepage": "https://meh.tools/docs/extensions/browser/",
   "extensions": {
     "tools.meh": {

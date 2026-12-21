@@ -13,7 +13,7 @@ use crate::{
     },
     log_error, now_ms,
 };
-use meh_link::api::{Index, Listed, ThreadNews};
+use meh_link::api::{Index, Listed, ThreadNews, extensions::has_stopped, for_worker, order};
 use meh_proto::{
     id::{DeviceId, ProjectId, ThreadId},
     thread::{Summary, Trail},
@@ -125,6 +125,12 @@ pub fn has_changed(core: &mut Core, thread: ThreadId, before: Option<&Listed>, n
     let was = before.map(|before| &before.summary);
     github::thread_changed(&mut core.view(), was, Some(&now.summary));
     ring(core, now_ms());
+    let stopped = has_stopped(before, now);
+    if let Some(its) = stopped.filter(|its| its.is_current(core.view().index())) {
+        let extension = its.extension;
+        let command = for_worker::CheckExtension { extension }.into();
+        core.view().send(its.device, order::Worker { command });
+    }
     let was_archived = was.is_some_and(|was| was.archived.is_some());
     if now.summary.archived.is_some() && !was_archived {
         let view = core.view();

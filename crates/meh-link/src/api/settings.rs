@@ -1,4 +1,4 @@
-use super::endpoint::endpoint;
+use super::{endpoint::endpoint, extensions::RunsOn};
 use crate::{
     load::MOST_TURNS,
     place,
@@ -16,6 +16,7 @@ use meh_proto::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 const MOST_TAGS: usize = 20;
 const MOST_CHANGES: usize = 50;
@@ -101,6 +102,22 @@ pub enum Change {
     TurnExtension {
         extension: String,
         on: bool,
+    },
+    ExtensionRunsOn {
+        extension: String,
+        runs_on: RunsOn,
+    },
+    ExtensionDevice {
+        extension: String,
+        device: DeviceId,
+        on: bool,
+        from: RunsOn,
+        others: BTreeSet<DeviceId>,
+    },
+    ExtensionOnlyThese {
+        extension: String,
+        from: RunsOn,
+        these: BTreeSet<DeviceId>,
     },
     PickSkills {
         repository: String,
@@ -232,6 +249,28 @@ impl Setting for Change {
                     state.extensions_off.insert(extension.clone());
                 }
             }
+            Self::ExtensionRunsOn { extension, runs_on } => {
+                runs_on.clone().choose(state, extension)?;
+            }
+            Self::ExtensionDevice {
+                extension,
+                device,
+                on,
+                from,
+                others,
+            } => {
+                there(&mut state.devices, device, "device")?;
+                let only = state.runs_on(extension).clone().only(from, others)?;
+                only.ticked(*device, *on).choose(state, extension)?;
+            }
+            Self::ExtensionOnlyThese {
+                extension,
+                from,
+                these,
+            } => {
+                let only = state.runs_on(extension).clone().only(from, these)?;
+                only.choose(state, extension)?;
+            }
             Self::PickSkills { repository, picked } => {
                 if !state.skills.contains_key(repository) {
                     if repository_of(repository).as_ref() != Some(repository) {
@@ -313,6 +352,36 @@ impl Setting for Change {
                     "turned the extension {} {did}",
                     extension::name_of(extension)
                 )
+            }
+            Self::ExtensionRunsOn { extension, runs_on } => {
+                let extension = extension::name_of(extension);
+                format!(
+                    "let the extension {extension} run on {}",
+                    runs_on.describe(state)
+                )
+            }
+            Self::ExtensionOnlyThese {
+                extension, these, ..
+            } => {
+                let extension = extension::name_of(extension);
+                let devices = these.clone();
+                format!(
+                    "let the extension {extension} run on {}",
+                    RunsOn::Only { devices }.describe(state)
+                )
+            }
+            Self::ExtensionDevice {
+                extension,
+                device,
+                on,
+                ..
+            } => {
+                let extension = extension::name_of(extension);
+                let device = state.device_name(*device);
+                match on {
+                    true => format!("let the extension {extension} run on {device}"),
+                    false => format!("took the extension {extension} off {device}"),
+                }
             }
             Self::PickSkills { repository, .. } => match state.skills.contains_key(repository) {
                 true => format!("chose skills from {repository}"),

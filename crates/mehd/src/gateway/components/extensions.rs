@@ -36,8 +36,11 @@ pub use store::packages_of_their_own;
 pub use updating::{follow, put_in};
 
 use crate::gateway::{Result, View, base::Tx};
-use meh_link::shared;
-use meh_proto::extension::Package;
+use meh_link::{api::Index, place, shared};
+use meh_proto::{
+    extension::{Kept, Package, ours_in},
+    id::DeviceId,
+};
 use offers::Offer;
 use std::collections::BTreeMap;
 
@@ -63,6 +66,26 @@ pub fn without_newer(state: &mut shared::State, knows: u32) {
             Some(older) => *kept = older,
             None => drop(state.extensions_off.insert(id.clone())),
         }
+    }
+}
+
+pub fn only_the_chosen(state: &mut shared::State, index: &Index, worker: DeviceId) {
+    let had_it = |id: &str, kept: &Kept| {
+        let info = index.workers.get(&worker);
+        let all = info.and_then(|info| info.extensions.checked.as_ref());
+        let its = all.and_then(|all| all.get(id));
+        its.is_some_and(|its| its.installation == kept.installation)
+    };
+    let mut threads = index.threads.values();
+    let has_threads = threads.any(|listed| listed.worker == worker);
+    for id in place::not_chosen(index, worker) {
+        let checks = |kept: &Kept| ours_in(&kept.manifest).is_ok_and(|ours| ours.checks);
+        if let Some(kept) = state.extensions.get_mut(&id)
+            && !(has_threads && (had_it(&id, kept) || !checks(kept)))
+        {
+            *kept = kept.clone().emptied();
+        }
+        state.extensions_off.insert(id);
     }
 }
 

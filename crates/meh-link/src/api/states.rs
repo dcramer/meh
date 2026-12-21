@@ -1,5 +1,8 @@
 use super::{
-    Index, News, devices::DeviceState, extensions::ExtensionState, profiles::ProfileState,
+    Index, News,
+    devices::DeviceState,
+    extensions::{self, ExtensionState},
+    profiles::ProfileState,
 };
 use crate::shared::State;
 use meh_proto::id::{DeviceId, ProfileId};
@@ -123,7 +126,7 @@ impl Index {
     }
 
     pub fn states_after(&self, news: &News, now_ms: u64) -> Vec<News> {
-        match could_change_any(news) {
+        match could_change_any(news) || extensions::could_change(news) {
             true => self.states_that_changed(now_ms),
             false => vec![],
         }
@@ -218,7 +221,7 @@ mod tests {
             (&Room::Unknown, Room::Unknown)
         );
         assert_eq!(
-            states.extensions["coverage"].on[&device],
+            states.extensions["coverage"].on[&device].is,
             ExtensionOn::Unknown
         );
     }

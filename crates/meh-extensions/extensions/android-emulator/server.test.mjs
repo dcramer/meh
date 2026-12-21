@@ -364,9 +364,18 @@ const tests = () => {
       return JSON.parse(stdout);
     };
     assert.deepEqual(check(), { ready: true });
-    assert.equal(check({ ANDROID_HOME: join(folder, "none"), ANDROID_SDK_ROOT: "", PATH: "/nonexistent" }).missing, "the Android SDK and emulator");
+    assert.equal(check({ ANDROID_HOME: join(folder, "none"), ANDROID_SDK_ROOT: "", PATH: "/nonexistent" }).missing, "the Android SDK");
     if (process.platform === "linux") {
-      assert.equal(check({ MEH_ANDROID_KVM: join(folder, "no-kvm") }).missing, "KVM access for the Android emulator");
+      const off = check({ MEH_ANDROID_KVM: join(folder, "no-kvm") });
+      assert.deepEqual([off.missing, off.setup, off.command], ["KVM", undefined, undefined]);
+      chmodSync(kvm, 0o000);
+      const locked = check();
+      chmodSync(kvm, 0o666);
+      if (process.getuid() !== 0) {
+        const { missing, command, setup } = locked;
+        assert.deepEqual([missing, command], ["KVM access", "sudo usermod -aG kvm $USER"]);
+        assert.match(setup, /the person has to run/i, "for a device that doesn't know commands");
+      }
     }
     const emptySdk = join(folder, "empty-sdk");
     mkdirSync(join(emptySdk, "emulator"), { recursive: true });

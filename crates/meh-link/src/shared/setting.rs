@@ -2,7 +2,7 @@
 mod tests;
 
 use super::{GITHUB, McpServer, State, Whose};
-use crate::seen;
+use crate::{api::extensions::RunsOn, seen};
 use meh_proto::{
     extension::{API, ExtensionId, is_own},
     hlc::Stamp,
@@ -106,6 +106,9 @@ impl State {
 
     pub fn remove_device(&mut self, id: DeviceId) {
         self.devices.remove(&id);
+        for runs_on in self.runs_on.values_mut() {
+            runs_on.forget(id);
+        }
     }
 
     pub fn remove_project(&mut self, id: ProjectId) {
@@ -205,8 +208,13 @@ impl State {
         self.extensions.contains_key(id) && !self.extensions_off.contains(id)
     }
 
+    pub fn runs_on(&self, id: &str) -> &RunsOn {
+        self.runs_on.get(id).unwrap_or(&RunsOn::Every)
+    }
+
     pub fn remove_extension(&mut self, id: &str, now_ms: u64) {
         let mut was_there = self.extensions.remove(id).is_some();
+        self.runs_on.remove(id);
         self.accounts.retain(|its, _| its.as_str() != id);
         self.destinations.retain(|its, _| its.as_str() != id);
         let is_its = |whose: &Whose| whose.extension().is_some_and(|its| its.as_str() == id);

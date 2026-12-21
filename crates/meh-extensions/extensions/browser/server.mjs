@@ -272,7 +272,12 @@ const found = () => {
   return NAMES.flatMap((name) => folders.map((folder) => join(folder, name))).find(existsSync);
 };
 
-const LACK = { missing: "Chrome", setup: "Edge, Brave and Chromium work too. Ask the person before you install one." };
+const LACK = {
+  missing: "Chrome",
+  about: "It needs Chrome. Edge, Brave and Chromium work too.",
+  yourself: "Install Chrome",
+  setup: "Install Google Chrome or Chromium. Edge and Brave work too.",
+};
 if (process.env.MEH_FOR === "check") {
   console.log(JSON.stringify(found() ? { ready: true } : LACK));
   process.exit();
@@ -646,7 +651,7 @@ const goesOn = (link, page) => {
 const start = async () => {
   const program = found();
   showsIfItWorks(program ? { ready: true } : LACK);
-  if (!program) throw new Error(`This device has no ${LACK.missing}. ${LACK.setup}`);
+  if (!program) throw new Error(`This device has no ${LACK.missing}. ${LACK.setup} Ask the person before you install one.`);
   const profile = join(data, "profile");
   mkdirSync(profile, { recursive: true });
   const its = spawn(

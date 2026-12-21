@@ -22,7 +22,7 @@ use self::{
     typed::Typed,
 };
 pub use self::{
-    extensions::{Listed, Loaded, Stands, in_words},
+    extensions::{Listed, Loaded, Stands, in_words, is_ours},
     graph::Graphs,
     in_project::InProjects,
     its_view::ItsView,

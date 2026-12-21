@@ -8,7 +8,7 @@ pub use meh_extensions::Thread as Known;
 use meh_extensions::{Ask, Call, Extension, GitHub, Project, Say, ThreadInList, ours};
 use meh_link::api::threads::LookInFolder;
 use meh_proto::{
-    extension::{API, Kept, Needs, Package, is_experimental, is_own, name_of},
+    extension::{API, Kept, Package, is_experimental, is_own, name_of},
     folder::{Found, Look, Place, Watched},
     id::{ProjectId, ThreadId},
     pr::PULL_REQUEST_PANEL,
@@ -271,7 +271,11 @@ pub async fn rehearse(link: Link, it: &Extension, thread: Known, lists: Lists) -
 }
 
 pub fn is_an_extension(id: &str) -> bool {
-    is_own(id) || ours().iter().any(|it| it.id == id)
+    is_own(id) || is_ours(id)
+}
+
+pub fn is_ours(id: &str) -> bool {
+    ours().iter().any(|it| it.id == id)
 }
 
 pub fn in_words(all: &[String]) -> String {
@@ -324,7 +328,6 @@ pub struct Listed {
     pub name: String,
     pub icon: String,
     pub about: String,
-    pub needs: Option<Needs>,
     pub brings_tools: bool,
     pub is_experimental: bool,
     pub stands: Stands,
@@ -337,7 +340,6 @@ impl Listed {
             name: it.is.shown_as().name.clone(),
             icon: it.is.shown_as().icon.clone(),
             about: it.about.clone(),
-            needs: it.is.needs,
             brings_tools: it.brings.tools.is_some(),
             is_experimental: it.is_experimental,
             stands: Stands::Works,
@@ -361,7 +363,6 @@ impl Listed {
                 .as_str()
                 .unwrap_or_default()
                 .to_owned(),
-            needs: its["needs"].as_str().and_then(Needs::named),
             brings_tools: package.is_some_and(|its| its.brings().tools.is_some()),
             is_experimental: is_experimental(&kept.manifest),
             stands: match is_broken {

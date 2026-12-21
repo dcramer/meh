@@ -14,6 +14,10 @@ const STAYS_IN_VIEW: Pixels = px(40.);
 pub const CORNER: Pixels = px(10.);
 pub const TWO_LINES: Pixels = px(48.);
 pub const BETWEEN_ROWS: f32 = 2.;
+const IN_BRIEF: Pixels = px(62.);
+const SIDES: Pixels = px(16.);
+const ABOVE: Pixels = px(10.);
+const RING: Pixels = px(1.);
 
 pub type Open = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -33,6 +37,7 @@ pub struct Row {
     opens: Option<(ElementId, Open)>,
     is_a_thing: bool,
     is_refused: bool,
+    is_dimmed: bool,
     is_code: bool,
     stays_on_one_line: bool,
     is_brief: bool,
@@ -122,6 +127,16 @@ impl Row {
         self
     }
 
+    pub fn a_thing(mut self) -> Self {
+        self.is_a_thing = true;
+        self
+    }
+
+    pub fn dimmed(mut self, is_dimmed: bool) -> Self {
+        self.is_dimmed = is_dimmed;
+        self
+    }
+
     pub fn plain(mut self) -> Self {
         self.is_a_thing = false;
         self
@@ -182,6 +197,7 @@ impl Row {
                 div()
                     .text_size(ui::CONTROL)
                     .font_weight(weight)
+                    .when(self.is_dimmed, |name| name.text_color(look.quiet))
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -263,8 +279,12 @@ impl Row {
         };
         let row = panel(cx)
             .flex_nowrap()
+            .when(self.opens.is_some(), |row| {
+                row.px(SIDES - RING).py(ABOVE - RING)
+            })
             .map(|row| match (has_two_lines, self.is_a_thing) {
                 (true, _) => row.h(TWO_LINES).py(px(0.)).gap_x(px(8.)),
+                (false, true) if self.is_brief => row.h(IN_BRIEF).py(px(0.)),
                 (false, true) => row.min_h(px(60.)),
                 (false, false) => row.min_h(px(52.)),
             })
@@ -295,8 +315,8 @@ pub fn panel(cx: &App) -> Div {
     div()
         .w_full()
         .bg(look(cx).panel)
-        .px(px(16.))
-        .py(px(10.))
+        .px(SIDES)
+        .py(ABOVE)
         .flex()
         .flex_wrap()
         .items_center()

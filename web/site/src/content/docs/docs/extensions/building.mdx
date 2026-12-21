@@ -459,20 +459,24 @@ port and no `?`. A key can't be in it. If it needs one, give the extension an [a
 
 ### Checking a device<a id="what-a-device-lacks" />
 
-For a program that depends on something, such as Xcode. With `"checks": true` in `plugin.json`, meh starts it on each device with `MEH_FOR`
-set to `check`. There's no thread then, so no `MEH_SCREEN`. It has a minute to print one of these as its last line, and to exit
+For a program that depends on something, such as Xcode. With `"checks": true` in `plugin.json`, meh starts it on each device it's meant for, with
+`MEH_FOR` set to `check`. There's no thread then, so no `MEH_SCREEN`. It has a minute to print one of these as its last line, and to exit
 without an error:
 
 ```json
 {"ready": true}
-{"missing": "an iOS runtime", "setup": "`xcodebuild -downloadPlatform iOS` gets it."}
+{"missing": "an iOS runtime", "about": "Xcode has no iOS to simulate. One is over 8 GB.", "setup": "`xcodebuild -downloadPlatform iOS` gets it."}
+{"missing": "KVM access", "about": "Android needs it.", "command": "sudo usermod -aG kvm $USER"}
 ```
 
 | | |
 | --- | --- |
 | `ready` | The device gets a tag, such as `ios-simulator:ready`. Agents can start a subthread on any that has it |
-| `missing` | Agents there don't get the tools, and Settings says "MacBook Air needs an iOS runtime". So it has to fit after "needs". 80 characters at most |
-| `setup` | For an agent that helps with it. 2,000 characters at most |
+| `missing` | Agents there don't get the tools, and its page says "Needs an iOS runtime" beside the device. So it has to fit after "needs". 80 characters at most |
+| `about` | What **Set up** says about it, in a sentence or two. 300 characters at most |
+| `yourself` | How somebody gets it without an agent, such as "Install Xcode, and open it once". 80 characters at most |
+| `setup` | What an agent should know to install it. Then **Set up** offers to start one. 2,000 characters at most |
+| `command` | Instead of `setup`, for what needs a password: one line to copy, 200 characters at most |
 
 If a program notices later that this changed, it sends the same line to `MEH_SCREEN`.
 

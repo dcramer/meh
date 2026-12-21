@@ -8,7 +8,7 @@ use axum::{
     body::Body,
     http::{HeaderName, Method},
 };
-use meh_link::api::{Report, members::RemoveDevice};
+use meh_link::api::{Report, extensions::RunsOn, members::RemoveDevice, settings::Change};
 use meh_proto::extension::Package;
 use serde_json::Value;
 
@@ -29,6 +29,14 @@ fn with_commands(version: &str, change: impl FnOnce(&mut Value)) -> Package {
         ours["commands"] = json!({"acme": {"version": version, "get": get}});
         change(ours);
     })
+}
+
+fn with_a_program() -> Package {
+    let mut its = with_commands("1.0.0", |_| ());
+    let servers = json!({"mcpServers": {"acme": {"command": "node"}}});
+    let servers = servers.to_string().into();
+    its.files.insert("mcp.json".to_owned(), servers);
+    its
 }
 
 fn mark(package: &Package) -> String {
@@ -219,9 +227,26 @@ async fn only_the_device_with_that_thread_gets_through() {
 
 #[tokio::test]
 async fn a_run_ends_with_what_it_was_opened_for() {
+    let refused = |why: &str| (403, why.to_owned());
+    let runs = Runs::with(with_a_program()).await;
+    runs.acme.says(THINGS, 200, None, "all");
+    let runs_on = |runs_on| {
+        let extension = runs.acme.id.to_string();
+        let change = Change::ExtensionRunsOn { extension, runs_on };
+        runs.bench.gateway.set(change).unwrap();
+    };
+    let devices = [].into();
+    runs_on(RunsOn::Only { devices });
+    assert_eq!(
+        runs.gets(THINGS).await,
+        refused("acme isn't for this device in meh")
+    );
+    assert!(runs.acme.asked().is_empty());
+    runs_on(RunsOn::Every);
+    assert_eq!(runs.gets(THINGS).await, (200, "all".to_owned()));
+
     let runs = Runs::begins().await;
     runs.acme.says(THINGS, 200, None, "all");
-    let refused = |why: &str| (403, why.to_owned());
     assert_eq!(runs.gets(THINGS).await.0, 200);
     runs.acme.turned(false);
     assert_eq!(

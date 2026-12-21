@@ -1,6 +1,11 @@
+mod choice;
+mod setting_up;
 mod state;
 
-pub use state::{ExtensionOn, ExtensionState};
+pub use choice::RunsOn;
+pub(super) use setting_up::could_change;
+pub use setting_up::{SetsUp, has_stopped, set_up_by};
+pub use state::{ExtensionOn, ExtensionState, OnDevice, SettingUp, SetupIs};
 
 use super::endpoint::{File, endpoint};
 use crate::shared::{
@@ -202,6 +207,12 @@ pub enum Check {
     Over,
 }
 
+impl Check {
+    pub fn is_over(&self) -> bool {
+        *self == Self::Over
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeepExtension {
     pub extension: String,
@@ -222,6 +233,9 @@ impl Setting for KeepExtension {
         let installation = state.installation(&self.extension);
         let had = state.extensions.get(&self.extension);
         let on_since_ms = had.map_or(now_ms, |had| had.on_since_ms);
+        if had.is_none() {
+            state.runs_on.remove(&self.extension);
+        }
         let mut kept = Kept::without_files(&self.package);
         (kept.installation, kept.on_since_ms) = (installation, on_since_ms);
         state.extensions.insert(self.extension.clone(), kept);

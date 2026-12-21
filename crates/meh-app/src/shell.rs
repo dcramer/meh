@@ -19,7 +19,7 @@ use crate::{
     names,
     over::{Answer, Kind, Over, Wait, then},
     page::{self, PageEvent},
-    panel::{Graphs, InProjects, Loaded, Region, Side},
+    panel::{Graphs, InProjects, Loaded, Region, Side, is_ours},
     peek::Peek,
     places::Places,
     settings::Fields,
@@ -37,7 +37,7 @@ use gpui_kit::*;
 use meh_client::{
     blocks::{self, Clip},
     board::Problem,
-    compose,
+    compose, connectors,
     conversation::{Around, Waiting, Wants},
     extensions, frames,
     link::{Asked, Link},
@@ -154,13 +154,12 @@ impl At {
             | Self::AddConnector(id)
             | Self::Extension(id, _) => state.projects.contains_key(&id),
             Self::Profile(id) => state.profiles.contains_key(&id),
-            Self::Connector(_)
-            | Self::ExtensionSettings(_)
-            | Self::ConnectorTools(_)
-            | Self::ConnectorCalls(_) => self.whose().is_some_and(|whose| match whose {
-                Whose::Connector(id) => state.connectors.contains_key(&id),
-                Whose::Extension(id) => extensions::has_settings(state, id),
-            }),
+            Self::ExtensionSettings(id) => {
+                state.extensions.contains_key(id.as_str()) || is_ours(id.as_str())
+            }
+            Self::Connector(_) | Self::ConnectorTools(_) | Self::ConnectorCalls(_) => self
+                .whose()
+                .is_some_and(|its| connectors::row_of(index, its).is_some()),
             Self::PageOfAccount(id) => state.extensions.contains_key(id.as_str()),
             Self::Skills(id) => id.find(state).is_some(),
             Self::Device(id) => state.devices.contains_key(&id),
@@ -655,6 +654,7 @@ impl Shell {
         self.page_changed(window, cx);
         self.your_threads_changed(cx);
         self.its_view_changed(window, cx);
+        self.follow_extension_dialog(window, cx);
         cx.notify();
     }
 
@@ -910,6 +910,7 @@ impl Shell {
             return list.update(cx, |list, cx| list.focus(window, cx));
         }
         match self.at {
+            _ if self.focus_extension_dialog(window, cx) => {}
             _ if self.covered().is_some() => self.focus.focus(window, cx),
             At::Thread(_) | At::New(_) if self.setup.is_none() && !self.shows_trouble => {
                 self.composer.focus(window, cx)
@@ -1900,6 +1901,7 @@ impl Render for Shell {
             })
             .child(body)
             .children(self.render_setup_dialog(window, cx))
+            .children(self.render_extension_dialog(window, cx))
             .children(self.render_over(window, cx))
             .children(self.render_toasts(window, cx))
             .children(titlebar::render_buttons(sky, window, cx))

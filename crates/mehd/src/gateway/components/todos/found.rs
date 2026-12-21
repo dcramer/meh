@@ -3,7 +3,7 @@ use meh_link::{
         Index,
         connector_skills::Standing,
         connectors::{Act, ConnectorState, WayIn},
-        extensions::ExtensionOn,
+        extensions::{ExtensionOn, OnDevice, RunsOn},
         sign_ins::SignInTo,
         todos::What,
         updates::{Of, Stage, Updating},
@@ -160,14 +160,9 @@ fn of_the_devices_themselves(index: &Index, found: &mut Found) {
     }
 }
 
-fn works_nowhere(index: &Index, id: &str) -> bool {
-    let state = index.states.as_ref().and_then(|its| its.extensions.get(id));
-    state.is_some_and(|its| its.works_nowhere.is_some())
-}
-
 fn of_extensions(index: &Index, found: &mut Found) {
     let on = index.state.extensions.keys();
-    let on = on.filter(|id| index.state.has_on(id) && works_nowhere(index, id));
+    let on = on.filter(|id| index.state.has_on(id) && index.extension(id).needs_setup);
     for extension in on.filter_map(|id| id.parse().ok()) {
         found.entry(What::Extension { extension }).or_default();
     }
@@ -184,21 +179,24 @@ pub(super) fn found(index: &Index) -> Found {
     found
 }
 
-fn on_devices(index: &Index, id: ExtensionId) -> impl Iterator<Item = &ExtensionOn> {
-    let states = index.states.as_ref();
-    let state = states.and_then(|its| its.extensions.get(id.as_str()));
-    state.into_iter().flat_map(|its| its.on.values())
-}
-
-fn may_work_nowhere(index: &Index, id: ExtensionId) -> bool {
-    index.state.has_on(id.as_str()) && on_devices(index, id).all(|its| *its != ExtensionOn::Ready)
+fn may_lack_something(index: &Index, id: ExtensionId) -> Vec<DeviceId> {
+    let state = index.extension(id.as_str());
+    let is_picked = matches!(state.runs_on, Some(RunsOn::Only { .. }));
+    let is_ready = |its: &OnDevice| its.is == ExtensionOn::Ready;
+    let works = !is_picked && state.chosen().any(|(_, its)| is_ready(its));
+    if works || !index.state.has_on(id.as_str()) {
+        return vec![];
+    }
+    let others = state.chosen().filter(|(_, its)| !is_ready(its));
+    others.map(|(device, _)| device).collect()
 }
 
 pub(super) fn shows_meanwhile(index: &Index, what: What) -> bool {
     let What::Extension { extension } = what else {
         return false;
     };
-    may_work_nowhere(index, extension) && on_devices(index, extension).next().is_some()
+    let devices = may_lack_something(index, extension);
+    devices.iter().any(|id| index.device(*id).is_online())
 }
 
 pub(super) fn cant_tell_yet(index: &Index, what: What) -> bool {
@@ -214,7 +212,7 @@ pub(super) fn cant_tell_yet(index: &Index, what: What) -> bool {
         What::FailedUpdate { failed_update } => {
             is_a_device(failed_update) && !index.device(failed_update).is_online()
         }
-        What::Extension { extension } => may_work_nowhere(index, extension),
+        What::Extension { extension } => !may_lack_something(index, extension).is_empty(),
         What::Device { device, about } => {
             let mut questions = index.questions.iter();
             questions.any(|its| its.device == device && its.about == about)

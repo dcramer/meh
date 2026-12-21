@@ -113,6 +113,10 @@ impl Shell {
             What::Device { .. } => {
                 self.go_from_the_bell(At::Settings(Page::Devices), window, cx);
             }
+            What::Extension { extension } if is_one => {
+                self.over = None;
+                self.set_up_extension(extension, window, cx);
+            }
             What::Extension { .. } => {
                 self.go_from_the_bell(At::Settings(Page::Extensions), window, cx);
             }

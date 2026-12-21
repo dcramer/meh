@@ -1,3 +1,6 @@
+pub mod devices;
+pub mod setting_up;
+
 use crate::{
     board::Board,
     connectors::Row,
@@ -7,7 +10,7 @@ use crate::{
 use meh_link::{
     api::{
         Index,
-        extensions::{ExtensionOn, GetOfferedExtensions, OfferedExtensions},
+        extensions::{GetOfferedExtensions, OfferedExtensions},
         family,
     },
     shared::{GITHUB, State},
@@ -18,7 +21,7 @@ use meh_proto::{
 };
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     hash::{DefaultHasher, Hash, Hasher},
 };
 
@@ -170,52 +173,9 @@ pub fn threads_below(index: &Index, thread: ThreadId) -> Vec<ThreadId> {
     below
 }
 
-pub fn has_settings(state: &State, id: ExtensionId) -> bool {
-    let kept = state.extensions.get(id.as_str());
-    kept.is_some_and(|kept| kept.has_settings()) || state.signs_in_to(id).is_some()
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OnDevices {
-    pub says: String,
-    pub is_checking: bool,
-    pub to_check: Vec<DeviceId>,
-}
-
-fn says(is: &ExtensionOn, names: &[String]) -> Option<String> {
-    let on = words::all(names);
-    Some(match is {
-        ExtensionOn::Lacks { what } if names.len() == 1 => format!("{on} needs {what}"),
-        ExtensionOn::Lacks { what } => format!("{on} need {what}"),
-        ExtensionOn::NotChecked { why } => format!("{on} couldn't be checked: {why}"),
-        ExtensionOn::Checking => format!("Checking {on}"),
-        ExtensionOn::Ready | ExtensionOn::Unknown => return None,
-    })
-}
-
-pub fn on_devices(index: &Index, id: &str) -> Vec<OnDevices> {
-    let mut all = BTreeMap::<_, Vec<_>>::new();
-    for (device, is) in index.extension(id).into_owned().on {
-        all.entry(is).or_default().push(device);
-    }
-    let all = all.into_iter().filter_map(|(is, devices)| {
-        let names = devices.iter().map(|id| index.state.device_name(*id));
-        let names: Vec<_> = names.collect();
-        let is_checking = is == ExtensionOn::Checking;
-        let could_look = |id: &DeviceId| !is_checking && index.device(*id).is_online();
-        Some(OnDevices {
-            says: says(&is, &names)?,
-            is_checking,
-            to_check: devices.into_iter().filter(could_look).collect(),
-        })
-    });
-    all.collect()
-}
-
-pub fn work_nowhere(index: &Index) -> Vec<(String, String)> {
-    let all = index.state.extensions.keys();
-    let all = all.filter_map(|id| Some((id.clone(), index.extension(id).works_nowhere.clone()?)));
-    all.collect()
+pub fn one_needs_setup(index: &Index) -> bool {
+    let mut all = index.state.extensions.keys();
+    all.any(|id| index.extension(id).needs_setup)
 }
 
 #[cfg(test)]
@@ -233,19 +193,21 @@ mod tests {
     };
     use meh_proto::{
         event::Archived,
-        extension::{Kept, Package, Works},
+        extension::{Fix, Kept, Package, Works},
     };
 
     const PHONE: &str = "own:phone";
 
     fn missing(what: &str) -> Works {
-        let (what, setup) = (what.to_owned(), None);
-        Works::Missing { what, setup }
+        let (what, fix) = (what.to_owned(), Fix::default());
+        Works::Missing { what, fix }
     }
 
     fn with(all: &[(&str, Works, Check)]) -> Index {
         let mut index = Index::default();
-        let kept = Kept::without_files(&Package::new("{}", ""));
+        let manifest = r#"{"extensions": {"tools.meh": {"api": 1, "checks": true}}}"#;
+        let mut kept = Kept::without_files(&Package::new(manifest, ""));
+        kept.has_program = true;
         index.state.extensions.insert(PHONE.to_owned(), kept);
         for (at, (name, works, check)) in all.iter().enumerate() {
             let id = DeviceId::made_at(at as u64 + 1);
@@ -270,31 +232,6 @@ mod tests {
         index
     }
 
-    fn said(index: &Index) -> Vec<(String, usize)> {
-        let all = on_devices(index, PHONE).into_iter();
-        all.map(|it| (it.says, it.to_check.len())).collect()
-    }
-
-    #[test]
-    fn devices_that_lack_the_same_share_a_line() {
-        let why = "it took over a minute".to_owned();
-        let index = with(&[
-            ("atlas", missing("Xcode"), Check::Over),
-            ("attic", missing("Xcode"), Check::Over),
-            ("forge", Works::Ready, Check::Running),
-            ("mini", missing("an iOS runtime"), Check::Over),
-            ("new", Works::Unknown, Check::Running),
-            ("old", Works::Ready, Check::Failed { why }),
-        ]);
-        let expected = [
-            ("atlas and attic need Xcode", 1),
-            ("mini needs an iOS runtime", 1),
-            ("old couldn't be checked: it took over a minute", 1),
-            ("Checking new", 0),
-        ];
-        assert_eq!(said(&index), expected.map(|(says, n)| (says.to_owned(), n)));
-    }
-
     #[test]
     fn it_only_needs_you_once_it_works_nowhere() {
         let lacks = |more: &[(&str, Works, Check)]| {
@@ -303,21 +240,18 @@ mod tests {
             with(&all)
         };
         let mut index = lacks(&[]);
-        let xcode = [(PHONE.to_owned(), "Xcode".to_owned())];
-        assert_eq!(work_nowhere(&index), xcode);
+        assert!(one_needs_setup(&index));
         index.state.extensions_off.insert(PHONE.to_owned());
-        assert_eq!(work_nowhere(&index), []);
-        assert_eq!(
-            work_nowhere(&lacks(&[("mini", Works::Ready, Check::Over)])),
-            []
-        );
+        assert!(!one_needs_setup(&index));
+        let elsewhere = lacks(&[("mini", Works::Ready, Check::Over)]);
+        assert!(!one_needs_setup(&elsewhere));
         let checking = lacks(&[("mini", Works::Unknown, Check::Running)]);
-        assert_eq!(work_nowhere(&checking), []);
+        assert!(!one_needs_setup(&checking));
         let mut idle = lacks(&[]);
         for device in idle.state.devices.values_mut() {
             device.no_threads = true;
         }
-        assert_eq!(work_nowhere(&idle), []);
+        assert!(!one_needs_setup(&idle));
     }
 
     #[test]

@@ -4,7 +4,7 @@ use crate::{
         ConnectorUse, Index, WorkerInfo,
         agents::{self, Has, Presence, has},
         devices::DeviceIs,
-        extensions::ExtensionThere,
+        extensions::{ExtensionThere, RunsOn},
     },
     known::those_known,
     load::{Load, Short},
@@ -88,14 +88,63 @@ pub fn tag(text: &str) -> Result<String, String> {
     Ok(tag)
 }
 
-pub fn checked<'a>(
-    index: &'a Index,
-    worker: &'a WorkerInfo,
-) -> impl Iterator<Item = (&'a String, &'a ExtensionThere)> {
-    let all = worker.extensions.checked.iter().flatten();
-    all.filter(|(id, its)| {
+pub fn could_be_picked_by_tag(tag: &str) -> bool {
+    !is_from_an_extension(tag)
+}
+
+pub fn is_chosen(index: &Index, extension: &str, id: DeviceId) -> bool {
+    is_chosen_as(&index.state, index.workers.get(&id), extension, id)
+}
+
+fn is_chosen_as(state: &State, own: Option<&WorkerInfo>, extension: &str, id: DeviceId) -> bool {
+    match state.runs_on(extension) {
+        RunsOn::Every => true,
+        RunsOn::Only { devices } => devices.contains(&id),
+        RunsOn::Tag { tag } => {
+            let its = state.devices.get(&id);
+            its.is_some_and(|its| its.tags.contains(tag))
+                || own.is_some_and(|own| !is_from_an_extension(tag) && own.tags.contains(tag))
+        }
+    }
+}
+
+pub fn is_chosen_by_what_it_says(index: &Index, id: DeviceId) -> bool {
+    let mut all = index.state.extensions.keys();
+    all.any(|its| is_chosen(index, its, id) && !is_chosen_as(&index.state, None, its, id))
+}
+
+pub fn forget_where_its_not_chosen(state: &State, id: DeviceId, info: &mut WorkerInfo) {
+    let all = state.extensions.keys();
+    let all = all.filter(|its| !is_chosen_as(state, Some(info), its, id));
+    for extension in all.cloned().collect::<Vec<_>>() {
+        info.tags.remove(&ready_tag(&extension));
+        let its = info.extensions.checked.as_mut();
+        if let Some(there) = its.and_then(|all| all.get_mut(&extension)) {
+            *there = ExtensionThere {
+                installation: there.installation.take(),
+                ..ExtensionThere::default()
+            };
+        }
+    }
+}
+
+pub fn not_chosen(index: &Index, id: DeviceId) -> BTreeSet<String> {
+    let all = index.state.extensions.keys();
+    let its = all.filter(|extension| !is_chosen(index, extension, id));
+    its.cloned().collect()
+}
+
+pub fn checked(
+    index: &Index,
+    device: DeviceId,
+) -> impl Iterator<Item = (&String, &ExtensionThere)> {
+    let info = index.workers.get(&device);
+    let all = info.and_then(|info| info.extensions.checked.as_ref());
+    all.into_iter().flatten().filter(move |(id, its)| {
         let kept = index.state.extensions.get(*id);
-        index.state.has_on(id) && kept.is_some_and(|it| it.installation == its.installation)
+        index.state.has_on(id)
+            && is_chosen(index, id, device)
+            && kept.is_some_and(|it| it.installation == its.installation)
     })
 }
 
@@ -104,16 +153,17 @@ pub fn own_tags(index: &Index, id: DeviceId) -> BTreeSet<String> {
         return BTreeSet::new();
     };
     let is_older = info.extensions.checked.is_none();
+    let hidden = not_chosen(index, id);
+    let hidden: BTreeSet<_> = hidden.iter().map(|its| ready_tag(its)).collect();
     let own = info.tags.iter();
-    let own = own.filter(|tag| is_older || !is_from_an_extension(tag));
-    let ready = checked(index, info).filter(|(_, its)| its.works == Works::Ready);
+    let own = own.filter(|tag| !is_from_an_extension(tag) || (is_older && !hidden.contains(*tag)));
+    let ready = checked(index, id).filter(|(_, its)| its.works == Works::Ready);
     let ready = ready.map(|(id, _)| ready_tag(id));
     own.cloned().chain(ready).collect()
 }
 
 fn lacks(index: &Index, id: DeviceId) -> BTreeMap<String, String> {
-    let its = index.workers.get(&id).into_iter();
-    let its = its.flat_map(|info| checked(index, info));
+    let its = checked(index, id);
     its.filter_map(|(id, its)| match &its.works {
         Works::Missing { what, .. } => Some((name_of(id).to_owned(), what.clone())),
         _ => None,
@@ -675,7 +725,7 @@ mod tests {
         keys::DeviceKey,
         shared::{Connector, For, McpServer, Profile},
     };
-    use meh_proto::extension::{Kept, Package};
+    use meh_proto::extension::{Fix, Kept, Package};
     use meh_proto::profile::Harness;
     use meh_proto::{
         event::{Event, EventKind, ModelChoice},
@@ -1320,8 +1370,8 @@ mod tests {
             bench.info(mac).extensions.checked = Some([(id.to_owned(), there)].into());
             matching(&bench.index, &on)
         };
-        let (what, setup) = ("Xcode".to_owned(), None);
-        let missing = Works::Missing { what, setup };
+        let (what, fix) = ("Xcode".to_owned(), Fix::default());
+        let missing = Works::Missing { what, fix };
         assert_eq!(says(&mut bench, None, missing.clone()), [old]);
         assert_eq!(says(&mut bench, None, Works::Ready), [mac, old]);
         assert_eq!(says(&mut bench, Some("1-0"), Works::Ready), [old]);

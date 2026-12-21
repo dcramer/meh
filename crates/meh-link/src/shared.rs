@@ -5,6 +5,7 @@ mod used_by;
 mod whose;
 
 use crate::{
+    api::extensions::RunsOn,
     concern::{Concern, Suspended},
     icons::sum_of,
     keys::PublicKey,
@@ -428,6 +429,8 @@ pub struct State {
     pub extensions_off: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extensions: BTreeMap<String, Kept>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub runs_on: BTreeMap<String, RunsOn>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extensions_gone: BTreeMap<String, Stamp>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

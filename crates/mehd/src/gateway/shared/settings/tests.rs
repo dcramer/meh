@@ -4,6 +4,7 @@ use crate::{
     secrets::key_name,
 };
 use meh_link::{
+    api::extensions::RunsOn,
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{Connector, Destination, Device, Export, For, McpServer, Profile, Skills},
@@ -124,6 +125,9 @@ fn some_of_each(state: &mut State) {
     let package = extension::Kept::without_files(&extension::Package::new("{}", "code"));
     state.extensions.insert("own:off".into(), package);
     state.extensions_gone.insert("own:gone".into(), stamp);
+    let devices = [DeviceId::made_at(1)].into();
+    let only = RunsOn::Only { devices };
+    state.runs_on.insert("own:off".into(), only);
     let destination = Destination {
         installation: None,
         label: "shop".into(),
@@ -152,6 +156,7 @@ fn each_is_a_row_and_what_goes_back_to_the_usual_has_none() {
         "skills",
         "an extension",
         "one that's gone",
+        "where one runs",
         "where it sends threads",
         "diagnostics",
         "updates",

@@ -13,7 +13,7 @@ use meh_link::{
         Report, Scope, WorkerInfo,
         connector_skills::{ConnectorSkill, Standing},
         connectors::{Act, ConnectorState, WayIn},
-        extensions::{ExtensionOn, ExtensionState},
+        extensions::{ExtensionOn, ExtensionState, RunsOn},
         members::Question,
         todos::PutOff,
         updates::{NewVersion, Of, Stage, Underway, Updates},
@@ -25,7 +25,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::{Event, EventKind},
-    extension::ExtensionId,
+    extension::{ExtensionId, Fix},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness},
 };
@@ -403,20 +403,25 @@ fn a_device_in_doubt_cant_put_off_what_you_should_know_about_devices() {
 }
 
 #[test]
-fn an_extension_is_listed_while_it_works_nowhere_and_stays_while_its_checked_again() {
+fn an_extension_is_listed_while_it_needs_setup_and_stays_while_its_checked_again() {
     let home = Home::new();
     let gateway = &home.bench.gateway;
     let extension: ExtensionId = GITHUB.parse().unwrap();
     let what = What::Extension { extension };
-    let is = |on: ExtensionOn, works_nowhere: Option<&str>| {
+    let is = |on: ExtensionOn, lacks: Option<&str>| {
         let state = Some(ExtensionState {
-            on: [(home.atlas.id, on)].into(),
-            works_nowhere: works_nowhere.map(str::to_owned),
+            on: [(home.atlas.id, on.into())].into(),
+            works_nowhere: lacks.map(str::to_owned),
+            needs_setup: lacks.is_some(),
+            runs_on: None,
         });
         let extension = extension.to_string();
         home.shows(News::ExtensionIs { extension, state })
     };
-    let lacks = || ExtensionOn::Lacks { what: "KVM".into() };
+    let lacks = || ExtensionOn::Lacks {
+        what: "KVM".into(),
+        fix: Fix::default(),
+    };
     assert!(gateway.index().state.has_on(GITHUB));
     assert_eq!(is(lacks(), Some("KVM")), [(what, false)]);
     home.puts_off_what(home.laptop.id, what).unwrap();
@@ -424,6 +429,39 @@ fn an_extension_is_listed_while_it_works_nowhere_and_stays_while_its_checked_aga
     assert_eq!(is(lacks(), Some("KVM")), [(what, true)]);
     assert_eq!(is(ExtensionOn::Ready, None), []);
     assert_eq!(is(lacks(), Some("KVM")), [(what, false)]);
+    assert_eq!(is(ExtensionOn::NotChosen, None), []);
+}
+
+#[test]
+fn an_extension_thats_ready_elsewhere_is_listed_only_for_a_device_picked_by_name() {
+    let home = Home::new();
+    let extension: ExtensionId = GITHUB.parse().unwrap();
+    let what = What::Extension { extension };
+    let (atlas, laptop) = (home.atlas.id, home.laptop.id);
+    let is = |on: ExtensionOn, runs_on: RunsOn, needs_setup: bool| {
+        let state = Some(ExtensionState {
+            on: [(atlas, on.into()), (laptop, ExtensionOn::Ready.into())].into(),
+            works_nowhere: None,
+            needs_setup,
+            runs_on: Some(runs_on),
+        });
+        let extension = extension.to_string();
+        home.shows(News::ExtensionIs { extension, state })
+    };
+    let lacks = || ExtensionOn::Lacks {
+        what: "KVM".into(),
+        fix: Fix::default(),
+    };
+    let both = || RunsOn::Only {
+        devices: [atlas, laptop].into(),
+    };
+    assert_eq!(is(lacks(), RunsOn::Every, false), []);
+    assert_eq!(is(lacks(), both(), true), [(what, false)]);
+    assert_eq!(is(ExtensionOn::Checking, both(), false), [(what, false)]);
+    let only_the_laptop = RunsOn::Only {
+        devices: [laptop].into(),
+    };
+    assert_eq!(is(ExtensionOn::NotChosen, only_the_laptop, false), []);
 }
 
 #[test]

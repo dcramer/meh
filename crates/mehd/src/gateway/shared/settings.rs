@@ -53,6 +53,7 @@ const CONNECTOR: &str = "connector";
 const SKILLS: &str = "skills";
 const AGREED_SKILLS: &str = "agreed_skills";
 const EXTENSION: &str = "extension";
+const RUNS_ON: &str = "extension_runs_on";
 const ACCOUNT: &str = "account";
 const DESTINATION: &str = "destination";
 const DIAGNOSTICS: &str = "diagnostics";
@@ -256,6 +257,7 @@ impl Settings {
                 state.extensions_gone.extend(gone);
                 Some(())
             }
+            RUNS_ON => put(&mut state.runs_on, id, json),
             ACCOUNT => put(&mut state.accounts, id, json),
             DESTINATION => put(&mut state.destinations, id, json),
             DIAGNOSTICS => {
@@ -496,6 +498,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         .chain(of(SKILLS, &state.skills, json))
         .chain(of(AGREED_SKILLS, &state.agreed_skills, json))
         .chain(of(EXTENSION, &extensions(state), json))
+        .chain(of(RUNS_ON, &state.runs_on, json))
         .chain(of(ACCOUNT, &state.accounts, json))
         .chain(of(DESTINATION, &state.destinations, json))
         .chain(updates)

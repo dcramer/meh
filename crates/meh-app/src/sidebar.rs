@@ -72,7 +72,7 @@ impl Shell {
             }
             Page::Devices => self.a_device_needs_you(cx),
             Page::Extensions => {
-                !extensions::work_nowhere(index).is_empty() || connectors::a_skill_changed(index)
+                extensions::one_needs_setup(index) || connectors::a_skill_changed(index)
             }
             _ => false,
         }

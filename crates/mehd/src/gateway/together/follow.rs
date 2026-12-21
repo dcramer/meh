@@ -20,6 +20,7 @@ pub fn tell_settings(view: &mut View, workers: Vec<DeviceId>) {
         let mut state = Box::new(state.clone());
         let its = view.links_as(worker);
         extensions::without_newer(&mut state, its.knows_extensions);
+        extensions::only_the_chosen(&mut state, view.index(), worker);
         if !its.asks_for_tools {
             connectors::without_services(&mut state);
         }

@@ -83,6 +83,9 @@ impl Shell {
             self.dismiss(window, cx);
             return true;
         }
+        if self.close_extension_dialog(window, cx) {
+            return true;
+        }
         if let Some(thread) = self.covered() {
             self.dont_archive(thread, window, cx);
             return true;

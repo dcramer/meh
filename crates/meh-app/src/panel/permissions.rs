@@ -1,6 +1,10 @@
 mod gains;
 
-use crate::{look::look, ui};
+use crate::{
+    look::look,
+    rows::{CORNER, panel},
+    ui,
+};
 use gains::Gain;
 use gpui_kit::*;
 use meh_client::words;
@@ -9,6 +13,8 @@ use meh_link::api::extensions::OfferedExtension;
 use meh_proto::extension::{API, Account, Command, Commands, Needs, Program, Reads, Scopes};
 use serde::Deserialize as _;
 use serde_json::Value;
+
+const COLUMN: Pixels = px(220.);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wants {
@@ -260,6 +266,18 @@ impl Permissions {
             of: Some(name),
             ..self
         }
+    }
+
+    pub fn side_by_side(&self, cx: &App) -> Div {
+        let column = |all: Div| all.flex_1().min_w(COLUMN);
+        let brings = (!self.brings.is_empty()).then(|| group("You get", &self.brings, cx));
+        panel(cx)
+            .items_start()
+            .gap(px(24.))
+            .py(px(16.))
+            .rounded(CORNER)
+            .children(brings.map(column))
+            .child(column(group("Permissions", &self.may, cx)))
     }
 
     pub fn render(&self, cx: &App) -> AnyElement {

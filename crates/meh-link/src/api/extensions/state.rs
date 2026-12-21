@@ -1,71 +1,203 @@
-use super::{Check, ExtensionThere};
-use crate::{api::Index, place};
-use meh_proto::{extension::Works, id::DeviceId};
+use super::{Check, ExtensionThere, RunsOn, setting_up};
+use crate::{
+    api::{Index, WorkerInfo},
+    place,
+};
+use meh_proto::{
+    extension::{Fix, Kept, Works, ours_in, ready_tag},
+    id::{DeviceId, ThreadId},
+    thread,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum ExtensionOn {
     Ready,
     Lacks {
         what: String,
+        #[serde(default, flatten)]
+        fix: Fix,
     },
     NotChecked {
         why: String,
     },
     Checking,
+    CantRun {
+        why: String,
+    },
+    NotChosen,
     #[default]
     #[serde(other)]
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SetupIs {
+    Working,
+    NeedsYou,
+    #[default]
+    #[serde(other)]
+    Stopped,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SettingUp {
+    pub thread: ThreadId,
+    #[serde(default)]
+    pub is: SetupIs,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OnDevice {
+    #[serde(default, flatten)]
+    pub is: ExtensionOn,
+    #[serde(default, skip_serializing_if = "Check::is_over")]
+    pub check: Check,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setting_up: Option<SettingUp>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ExtensionState {
-    pub on: BTreeMap<DeviceId, ExtensionOn>,
+    pub on: BTreeMap<DeviceId, OnDevice>,
     pub works_nowhere: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runs_on: Option<RunsOn>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub needs_setup: bool,
 }
 
 impl ExtensionOn {
     fn of(there: &ExtensionThere) -> Self {
-        match (&there.check, &there.works) {
-            (Check::Running, Works::Ready) => Self::Ready,
-            (Check::Running, _) => Self::Checking,
-            (Check::Failed { why }, _) => Self::NotChecked { why: why.clone() },
-            (_, Works::Missing { what, .. }) => Self::Lacks { what: what.clone() },
-            (_, Works::Ready) => Self::Ready,
-            _ => Self::Unknown,
+        match (&there.works, &there.check) {
+            (Works::Ready, _) => Self::Ready,
+            (Works::Missing { what, fix }, _) => Self::Lacks {
+                what: what.clone(),
+                fix: fix.clone(),
+            },
+            (Works::Unknown, Check::Running) => Self::Checking,
+            (Works::Unknown, Check::Failed { why }) => Self::NotChecked { why: why.clone() },
+            (Works::Unknown, Check::Over) => Self::Unknown,
+        }
+    }
+
+    pub fn is_chosen(&self) -> bool {
+        !matches!(self, Self::NotChosen | Self::CantRun { .. })
+    }
+
+    pub fn lacks(&self) -> Option<&str> {
+        match self {
+            Self::Lacks { what, .. } => Some(what),
+            _ => None,
         }
     }
 }
 
 impl ExtensionState {
     pub(in crate::api) fn of(index: &Index, id: &str) -> Self {
-        let runs_threads = |device: &DeviceId| {
+        let kept = index.state.extensions.get(id);
+        let Some(kept) = kept.filter(|kept| kept.has_program) else {
+            return Self::default();
+        };
+        let workers = index.workers.iter().filter(|(device, _)| {
             let its = index.state.devices.get(device);
             its.is_some_and(|its| !its.no_threads)
+        });
+        let on = workers.map(|(device, info)| (*device, on_device(index, id, kept, *device, info)));
+        let mut on: BTreeMap<_, _> = on.collect();
+        for (device, setting_up) in setting_up::set_up_by(index, id) {
+            let its = on.get_mut(&device);
+            if let Some(its) = its.filter(|its| its.is.lacks().is_some()) {
+                its.setting_up = Some(setting_up);
+            }
+        }
+        let runs_on = index.state.runs_on(id).clone();
+        let is_there = |id: &DeviceId| index.workers.get(id).is_some_and(|its| its.online);
+        let lacks = || {
+            let mut there = on.iter().filter(|(id, _)| is_there(id));
+            there.find_map(|(_, its)| its.is.lacks())
         };
-        let workers = index.workers.iter();
-        let workers = workers.filter(|(device, _)| runs_threads(device));
-        let there = workers.filter_map(|(device, info)| {
-            let mut all = place::checked(index, info);
-            Some((*device, all.find(|(its, _)| *its == id)?.1))
-        });
-        let there: Vec<_> = there.collect();
         let may_work =
-            |its: &ExtensionThere| its.works == Works::Ready || its.check == Check::Running;
-        let mut lacks = there.iter().filter_map(|(_, its)| match &its.works {
-            Works::Missing { what, .. } => Some(what.clone()),
-            _ => None,
-        });
-        let is_open = there.iter().any(|(_, its)| may_work(its));
+            |its: &OnDevice| matches!(its.is, ExtensionOn::Ready | ExtensionOn::Checking);
+        let works_nowhere = lacks().filter(|_| !on.values().any(may_work));
+        let is_picked = matches!(runs_on, RunsOn::Only { .. });
         Self {
-            works_nowhere: lacks.next().filter(|_| !is_open),
-            on: there
-                .into_iter()
-                .map(|(device, its)| (device, ExtensionOn::of(its)))
-                .collect(),
+            works_nowhere: works_nowhere.map(str::to_owned),
+            needs_setup: works_nowhere.is_some() || (is_picked && lacks().is_some()),
+            runs_on: Some(runs_on),
+            on,
+        }
+    }
+
+    pub fn is_on(&self, device: DeviceId) -> &ExtensionOn {
+        const NOT_KNOWN: &ExtensionOn = &ExtensionOn::Unknown;
+        self.on.get(&device).map_or(NOT_KNOWN, |its| &its.is)
+    }
+
+    pub fn chosen(&self) -> impl Iterator<Item = (DeviceId, &OnDevice)> {
+        let chosen = self.on.iter().filter(|(_, its)| its.is.is_chosen());
+        chosen.map(|(device, its)| (*device, its))
+    }
+}
+
+fn on_device(
+    index: &Index,
+    id: &str,
+    kept: &Kept,
+    device: DeviceId,
+    info: &WorkerInfo,
+) -> OnDevice {
+    let ours = ours_in(&kept.manifest).ok();
+    let needs = ours.as_ref().and_then(|ours| ours.needs);
+    if let Some(needs) = needs.filter(|needs| !info.system.is_empty() && !needs.fits(&info.system))
+    {
+        let why = needs.words().to_owned();
+        return ExtensionOn::CantRun { why }.into();
+    }
+    if !place::is_chosen(index, id, device) {
+        return ExtensionOn::NotChosen.into();
+    }
+    if !index.state.has_on(id) {
+        return OnDevice::default();
+    }
+    if ours.is_some_and(|ours| !ours.checks) {
+        return ExtensionOn::Ready.into();
+    }
+    if info.extensions.checked.is_none() && info.tags.contains(&ready_tag(id)) {
+        return ExtensionOn::Ready.into();
+    }
+    let mut all = place::checked(index, device);
+    let there = all.find(|(its, _)| *its == id);
+    there.map_or_else(OnDevice::default, |(_, there)| OnDevice {
+        is: ExtensionOn::of(there),
+        check: there.check.clone(),
+        setting_up: None,
+    })
+}
+
+impl From<ExtensionOn> for OnDevice {
+    fn from(is: ExtensionOn) -> Self {
+        Self {
+            is,
+            ..Self::default()
         }
     }
 }
+
+impl SetupIs {
+    pub(super) fn of(status: &thread::Status) -> Self {
+        match status.is {
+            thread::State::NeedsYou => Self::NeedsYou,
+            thread::State::Working | thread::State::Later => Self::Working,
+            _ if status.is_running => Self::Working,
+            _ => Self::Stopped,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

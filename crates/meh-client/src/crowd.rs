@@ -48,16 +48,14 @@ impl Crowd {
     }
 
     pub fn join(&self, index: &mut Index) {
-        let worker = index
-            .workers
-            .keys()
-            .find(|id| index.device(**id).is_online());
-        let said = worker.map(|id| index.device(*id).into_owned());
+        let mut workers = index.workers.keys().copied();
+        let worker = workers.find(|id| index.device(*id).is_online());
+        let said = worker.map(|id| index.device(id).into_owned());
         let state = &mut index.state;
         let project = state.real_projects().next().map(|(_, its)| its.clone());
         let profile = state.profiles.values().next().cloned();
         let connector = state.connectors.values().next().cloned();
-        let device = worker.and_then(|id| Some((state.devices.get(id)?, index.workers.get(id)?)));
+        let device = worker.and_then(|id| Some((state.devices.get(&id)?, index.workers.get(&id)?)));
         let device = device.map(|(device, info)| (device.clone(), info.clone()));
         for (at, member) in self.0.iter().enumerate() {
             let team = TEAMS[at % TEAMS.len()];
@@ -105,6 +103,12 @@ impl Crowd {
                 index.workers.entry(member.device).or_insert(info);
                 if let Some(states) = &mut index.states {
                     states.devices.entry(member.device).or_insert(its);
+                    for its in states.extensions.values_mut() {
+                        let like = worker.and_then(|id| its.on.get(&id)).cloned();
+                        if let Some(like) = like {
+                            its.on.entry(member.device).or_insert(like);
+                        }
+                    }
                 }
             }
         }

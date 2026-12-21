@@ -10,6 +10,7 @@ use crate::now_ms;
 use meh_link::{
     answer::{Answer, Request, read},
     api::{Lent, Order, Report, What, WorkerCommand, mcp, order},
+    place,
 };
 use meh_proto::id::DeviceId;
 use serde_json::Value;
@@ -131,7 +132,9 @@ impl Gateway {
             lent: None,
         };
         core.links.all.insert(worker, link);
-        follow::tell_settings(&mut core.view(), vec![worker]);
+        if !place::is_chosen_by_what_it_says(core.view().index(), worker) {
+            follow::tell_settings(&mut core.view(), vec![worker]);
+        }
         devices::connected(&mut core.view(), worker);
         (id, received)
     }

@@ -30,8 +30,8 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
-use meh_client::{settings::Wanted, sidebar::Page};
-use meh_link::load::Short;
+use meh_client::{connectors::row_of, settings::Wanted, sidebar::Page};
+use meh_link::{load::Short, shared::Whose};
 use meh_proto::{id::DeviceId, profile::Harness};
 use page::page;
 use size_row::Saves;
@@ -138,9 +138,7 @@ impl Shell {
                     .update(cx, |hub, _| hub.board.looks_for_offers(is_for));
             }
             At::Skills(_) => drop(self.fields.searches.remove(skills::SEARCH)),
-            At::Connector(_) | At::ExtensionSettings(_) => {
-                self.fields.searches.remove(connectors::SKILLS);
-            }
+            At::Connector(_) => drop(self.fields.searches.remove(connectors::SKILLS)),
             At::ConnectorCalls(_) => self.arrive_at_calls(cx),
             At::ConnectorTools(_) => self.start_searching_tools(window, cx),
             At::Notifications => self.arrive_at_notifications(cx),
@@ -149,7 +147,8 @@ impl Shell {
                 let list = cx.new(|cx| licenses::LicenseList::new(shell, window, cx));
                 self.fields.licenses = Some(list);
             }
-            At::Settings(Page::Extensions) => {
+            At::Settings(Page::Extensions) | At::ExtensionSettings(_) => {
+                self.fields.searches.remove(connectors::SKILLS);
                 self.hub
                     .update(cx, |hub, _| hub.board.looks_for_extensions());
             }
@@ -160,6 +159,8 @@ impl Shell {
 
     pub fn follow_whats_shown(&mut self, cx: &mut Context<Self>) {
         let (at, is_for) = (self.at, &self.fields.connectors.adds_to);
+        let has_a_service = |id: &Whose| row_of(&self.hub.read(cx).index, *id).is_some();
+        let whose = at.whose().filter(has_a_service);
         let extensions_of_ms = self.hub.update(cx, |hub, _| {
             let board = &mut hub.board;
             match at {
@@ -172,10 +173,11 @@ impl Shell {
                 board.wants_offers(is_for);
             }
             let has_extensions = board.offered_extensions().answer.is_some();
-            if at == At::Settings(Page::Extensions) || is_in_settings && !has_extensions {
+            let lists_extensions = at.page() == Some(Page::Extensions);
+            if lists_extensions || is_in_settings && !has_extensions {
                 board.wants_offered_extensions();
             }
-            if let Some(id) = at.whose() {
+            if let Some(id) = whose {
                 board.wants_connector(id);
                 match at {
                     At::ConnectorTools(_) => {}
@@ -186,7 +188,7 @@ impl Shell {
             board.offered_extensions().at_ms
         });
         self.fields.extensions.follow(extensions_of_ms);
-        if let Some(id) = at.whose() {
+        if let Some(id) = whose {
             self.follow_tools(id, cx);
         }
         self.follow_notifications(cx);

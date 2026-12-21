@@ -18,8 +18,8 @@ use crate::{
 use meh_link::{
     answer::{Failure, FailureKind, read},
     api::{
-        Commits, HeldMessage, StartThread, Starting, agents, order, parcels::Parcel,
-        threads::StartedThread,
+        Commits, HeldMessage, StartThread, Starting, agents, extensions::SetsUp, order,
+        parcels::Parcel, threads::StartedThread,
     },
     place::{self, NotPlaced, Why},
     shared::Where,
@@ -66,6 +66,10 @@ fn places(
             device
         }
         None => {
+            if let Some(its) = SetsUp::noted(&start.notes) {
+                let may = its.may_start(index, start.id);
+                may.map_err(Failure::from)?;
+            }
             let picked = place::pick_or_wait_for_a_sign_in(
                 index,
                 start.project,

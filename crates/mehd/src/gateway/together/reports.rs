@@ -2,7 +2,7 @@
 mod tests;
 
 use super::{
-    for_agents, lending,
+    follow, for_agents, lending,
     threads::{
         GIVES_UP_AFTER, happened, is_gone, left_a_trail, says, says_hello, starts_what_waits,
     },
@@ -27,6 +27,7 @@ use meh_link::{
     api::{
         KnownProject, Listed, News, Report, ThreadNews, WorkerInfo, agents::ModelsSaid, ask, order,
     },
+    place,
     shared::Profile,
 };
 use meh_proto::{
@@ -56,9 +57,15 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
                 used: used.collect(),
                 profiles,
             };
+            let waits = place::is_chosen_by_what_it_says(core.view().index(), worker);
             threads::are_being_listed(&mut core.view(), true);
             let said = said_of_itself(core, worker, info, brought, Keep::ForSure);
-            let left = said.and_then(|()| says_hello(core, worker, threads));
+            let left = said.and_then(|is_told| {
+                if waits && !is_told {
+                    follow::tell_settings(&mut core.view(), vec![worker]);
+                }
+                says_hello(core, worker, threads)
+            });
             threads::are_being_listed(&mut core.view(), false);
             let left = left?;
             if !left.is_empty() {
@@ -126,13 +133,19 @@ fn said_of_itself(
     info: WorkerInfo,
     brought: Brought,
     keep: Keep,
-) -> Result<()> {
+) -> Result<bool> {
     let github = core.view().github().clone();
+    let hidden = |core: &mut Core| place::not_chosen(core.view().index(), worker);
+    let before = hidden(core);
     core.save(While::ItMoves, keep, |step| {
         take_in(step, worker, info, brought, &|name| github.now_called(name))
     })?;
+    let is_told = hidden(core) != before;
+    if is_told {
+        follow::tell_settings(&mut core.view(), vec![worker]);
+    }
     is_followed(&mut core.view(), worker);
-    Ok(())
+    Ok(is_told)
 }
 
 fn take_in(
@@ -151,6 +164,7 @@ fn take_in(
     projects::heard(step, reported, now_called)?;
     (info.online, info.gone_ms) = (true, None);
     connectors::cleaned(&mut info, step.settings());
+    place::forget_where_its_not_chosen(step.settings(), worker, &mut info);
     connectors::nobody_looked_in_the_future(step, worker, &mut info);
     updates::heard(step, worker, &info)?;
     agents::brings_profiles(step, worker, brought.profiles, &brought.used)?;

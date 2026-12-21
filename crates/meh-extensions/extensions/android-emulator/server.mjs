@@ -59,7 +59,12 @@ const quietly = (asked) => asked?.catch(() => {});
 
 const run = promisify(execFile);
 const said = ({ stderr, message }) => stderr?.trim() || message;
-const lacks = (missing, words, setup) => Object.assign(new Error(words), { lack: { missing, setup } });
+const lacks = (missing, fix = {}) => {
+  const { about, command } = fix;
+  const setup = fix.setup ?? (command && `The person has to run \`${command}\`, since it needs a password.`);
+  const how = fix.setup ? `${setup} Ask the person first.` : (setup ?? about);
+  return Object.assign(new Error([`This device needs ${missing}.`, how].filter(Boolean).join(" ")), { lack: { missing, ...fix, setup } });
+};
 
 const inPath = (name) =>
   (process.env.PATH ?? "")
@@ -168,33 +173,48 @@ const findAapt2 = (sdk) => {
   return inPath("aapt2");
 };
 
-const NO_SDK = "Install the Android SDK command-line tools, `platform-tools`, `emulator`, and a system image, or install Android Studio.";
-const NO_KVM = "Enable hardware virtualization and add your user to the `kvm` group (`sudo usermod -aG kvm $USER`).";
+const NO_SDK = {
+  about: "It needs the Android SDK, the emulator and a system image. That's a few GB.",
+  yourself: "Install Android Studio",
+  setup: "Install the Android SDK command-line tools, `platform-tools`, `emulator`, and a system image, or install Android Studio.",
+};
+const NO_ADB = {
+  about: "The Android SDK there has no platform-tools, which bring adb.",
+  yourself: "Get them in Android Studio, in its SDK Manager",
+  setup: "`sdkmanager 'platform-tools'` installs adb.",
+};
+const NO_KVM = {
+  about: "The emulator needs KVM, and this computer has it turned off or can't do it.",
+  yourself: "Turn on virtualization in its BIOS or UEFI settings",
+};
+const NOT_IN_KVM = {
+  about: "The emulator needs KVM, and your user can't use it yet. Run this on that computer, then restart it.",
+  command: "sudo usermod -aG kvm $USER",
+};
+const noImage = (abi) => ({
+  about: "The Android SDK there has no system image for this computer. One is about 2 GB.",
+  yourself: "Get one in Android Studio, in its Device Manager",
+  setup: `\`sdkmanager 'system-images;android-36;google_apis;${abi}'\` gets one, about 2 GB.`,
+});
 
 const systems = () => {
-  if (process.platform === "win32") throw lacks("Linux or macOS", "Android Emulator extension currently supports Linux and macOS.");
+  if (process.platform === "win32") throw lacks("Linux or macOS");
   const sdk = findSdk();
   const emulator = (sdk && existsSync(join(sdk, "emulator/emulator")) && join(sdk, "emulator/emulator")) || inPath("emulator");
   const adb = (sdk && existsSync(join(sdk, "platform-tools/adb")) && join(sdk, "platform-tools/adb")) || inPath("adb");
-  if (!sdk || !emulator) throw lacks("the Android SDK and emulator", `This device has no Android emulator. ${NO_SDK}`, NO_SDK);
-  if (!adb) {
-    const setup = "`sdkmanager 'platform-tools'` installs adb.";
-    throw lacks("Android platform-tools", `This Android SDK has no adb. ${setup}`, setup);
-  }
+  if (!sdk || !emulator) throw lacks("the Android SDK", NO_SDK);
+  if (!adb) throw lacks("Android platform-tools", NO_ADB);
   if (process.platform === "linux") {
     const kvm = process.env.MEH_ANDROID_KVM ?? "/dev/kvm";
+    if (!existsSync(kvm)) throw lacks("KVM", NO_KVM);
     try {
       accessSync(kvm, constants.R_OK | constants.W_OK);
     } catch {
-      throw lacks("KVM access for the Android emulator", `This Linux machine can't access ${kvm}. ${NO_KVM}`, NO_KVM);
+      throw lacks("KVM access", NOT_IN_KVM);
     }
   }
   const images = listImages(sdk);
-  if (!images.length) {
-    const abi = wantedAbis()[0];
-    const setup = `\`sdkmanager 'system-images;android-36;google_apis;${abi}'\` gets one, ~2 GB. Ask the person first.`;
-    throw lacks("an Android system image", `This Android SDK has no ${abi} system image. ${setup}`, setup);
-  }
+  if (!images.length) throw lacks("an Android system image", noImage(wantedAbis()[0]));
   return { sdk, emulator, adb, aapt2: findAapt2(sdk), images };
 };
 

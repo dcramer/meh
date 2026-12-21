@@ -84,6 +84,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
         extensions_off,
         extensions,
         extensions_gone,
+        runs_on,
         accounts,
         destinations,
         skills,
@@ -99,6 +100,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
     assert_eq!(extensions.keys().collect::<Vec<_>>(), ["own:notes"]);
     let gone: Vec<_> = extensions_gone.keys().collect();
     assert_eq!(gone, ["own:gone", "own:notes"]);
+    assert!(runs_on.is_empty(), "what's from before is on every device");
     assert!(accounts.is_empty() && destinations.is_empty() && agreed_skills.is_empty());
 
     let after = include_str!("after.txt");

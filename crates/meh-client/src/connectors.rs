@@ -913,7 +913,6 @@ mod tests {
         let row = row_of(&index, whose).unwrap();
         assert_eq!(row.wants_sign_in, Some("Not signed in"));
         assert_eq!(row.host.as_deref(), Some("acme.dev"));
-        assert!(crate::extensions::has_settings(&index.state, id));
     }
 
     #[test]
@@ -957,7 +956,6 @@ mod tests {
     fn one_with_only_a_command_has_a_page_that_says_who_gets_it() {
         let mut index = Index::default();
         let id = brings_acme(&mut index, "own:b", 1);
-        assert!(crate::extensions::has_settings(&index.state, id));
         let says = |index: &Index, id: ExtensionId| {
             let row = row_of(index, id.into()).unwrap();
             crate::extensions::where_its_command_is(index, id, "acme", &row)

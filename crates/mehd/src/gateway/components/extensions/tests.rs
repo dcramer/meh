@@ -15,10 +15,10 @@ use crate::gateway::{
 };
 use meh_link::{
     api::{
-        News, Scope, What,
+        News, Report, Scope, What, WorkerInfo,
         extensions::{
             AddExtension, ExtensionFrom, GetExtensionPackage, GetOfferedExtensions, KeepExtension,
-            OfferedExtension, Yours,
+            OfferedExtension, RunsOn, Yours,
         },
         mcp::Links,
         settings::Change,
@@ -623,6 +623,73 @@ async fn a_device_that_doesnt_know_what_one_is_made_for_hears_that_its_off_but_t
     assert_eq!(from_before, as_one_that);
     let path = "/link/orders?asks_for_tools=true&knows_extensions=3";
     assert_eq!(Links::OURS.path(), path);
+}
+
+#[tokio::test]
+async fn a_device_that_isnt_chosen_hears_that_its_off_and_never_gets_the_program() {
+    let its = Office::offering(toy(&json!({}), "1"));
+    let gateway = &its.bench.gateway;
+    let mut worker = Worker::joins(gateway, 2);
+    let mut checks = running(toy(&json!({}), "1"), "node");
+    let ours = json!({"api": 1, "checks": true});
+    let manifest = json!({"name": "toy", "extensions": {"tools.meh": ours}});
+    checks.manifest = manifest.to_string().into();
+    its.has(checks);
+    let hears = |is_on: bool, has_files: bool| {
+        move |what: &What| {
+            let What::State(order) = what else {
+                return false;
+            };
+            let its = order.state.extensions.get(TOY);
+            order.state.has_on(TOY) == is_on
+                && its
+                    .and_then(Kept::package)
+                    .is_some_and(|its| its.files.is_empty() != has_files)
+        }
+    };
+    worker.is_asked(hears(true, true)).await;
+    let runs_on = |runs_on| {
+        let extension = TOY.to_owned();
+        gateway.set(Change::ExtensionRunsOn { extension, runs_on })
+    };
+    runs_on(RunsOn::Tag { tag: "gpu".into() }).unwrap();
+    worker.is_asked(hears(false, false)).await;
+    assert!(gateway.index().state.has_on(TOY), "it's on for the others");
+
+    let has_gpu = WorkerInfo {
+        tags: ["gpu".to_owned()].into(),
+        ..WorkerInfo::default()
+    };
+    let hello = Report::Hello {
+        info: has_gpu,
+        threads: [].into(),
+        projects: [].into(),
+        profiles: [].into(),
+    };
+    worker.reports(gateway, hello.clone());
+    worker.is_asked(hears(true, true)).await;
+
+    worker.comes_back(gateway);
+    assert!(worker.wasnt_asked(|what| matches!(what, What::State(_))));
+    worker.reports(gateway, hello.clone());
+    worker.is_asked(hears(true, true)).await;
+    worker.comes_back(gateway);
+    let Report::Hello { mut info, .. } = hello else {
+        unreachable!()
+    };
+    info.tags.clear();
+    let hello = Report::Hello {
+        info,
+        threads: [].into(),
+        projects: [].into(),
+        profiles: [].into(),
+    };
+    worker.reports(gateway, hello);
+    assert!(worker.wasnt_asked(hears(true, true)), "its GPU is gone");
+    let again = its.bench.opened_again().index().state;
+    assert_eq!(again.runs_on(TOY), &RunsOn::Tag { tag: "gpu".into() });
+    runs_on(RunsOn::Every).unwrap();
+    assert!(gateway.index().state.runs_on.is_empty());
 }
 
 #[tokio::test]

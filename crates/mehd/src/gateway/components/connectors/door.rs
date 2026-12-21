@@ -22,6 +22,7 @@ use meh_link::{
         calls::{Call, Did},
         door::{AskThroughDoor, FROM_THE_SERVICE, opened_for},
     },
+    place,
     shared::Whose,
 };
 use meh_proto::{extension::ours_in, id::DeviceId};
@@ -51,6 +52,9 @@ fn may(view: &View, worker: DeviceId, asked: &AskThroughDoor) -> Allowed<String>
     runs_there(view, worker, *thread)?;
     let settings = &view.index().state;
     let now = opened_for(settings, worker, *id, command)?;
+    if !place::is_chosen(view.index(), id.as_str(), worker) {
+        return Err(format!("{command} isn't for this device in meh"));
+    }
     let kept = settings.extensions.get(id.as_str()).ok_or(CHANGED)?;
     let ours = ours_in(&kept.manifest)?;
     if now != *its || !asked.is_for_one_of(&ours.commands) {

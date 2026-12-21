@@ -20,7 +20,7 @@ pub enum Runs {
 impl Runs {
     fn words(&self) -> String {
         match self {
-            Self::Everywhere => "on each of your devices".to_owned(),
+            Self::Everywhere => "on your devices".to_owned(),
             Self::OnAMac => "only on a Mac".to_owned(),
             Self::At(host) => format!("at {host}"),
         }
@@ -104,7 +104,7 @@ mod tests {
             "A page: Across all your projects",
         ];
         assert_eq!(said(&all, Some(Needs::Mac)), [&[mac], &more[..]].concat());
-        assert!(said(&all, None)[0].ends_with("on each of your devices"));
+        assert!(said(&all, None)[0].ends_with("on your devices"));
         let tools = tools(Some("mcp.sentry.dev".to_owned()));
         let far = Brings { tools, ..all };
         assert!(said(&far, Some(Needs::Mac))[0].ends_with("phone, at mcp.sentry.dev"));

@@ -3,9 +3,10 @@ use super::{
     offers::{Offer, yours},
     store,
 };
-use crate::gateway::{GatewayError, Result, Step, StoreError};
+use crate::gateway::{GatewayError, Result, Step, StoreError, shared::devices};
 use meh_link::{
     api::extensions::{ExtensionFrom, KeepExtension, Yours},
+    place,
     release::Version,
     shared::setting::CantSet,
 };
@@ -35,6 +36,15 @@ pub fn fit(step: &mut Step) -> Result<()> {
     let used: BTreeSet<_> = kept.map(|kept| kept.mark.clone()).collect();
     store::keep_only(step.tx(), |mark| used.contains(mark))?;
     step.change(move |state: &mut State| state.packages.retain(|mark, _| used.contains(mark)));
+    let workers = step.index().workers.iter();
+    let changed = workers.filter_map(|(worker, info)| {
+        let mut now = info.clone();
+        place::forget_where_its_not_chosen(step.settings(), *worker, &mut now);
+        (now != *info).then_some((*worker, now))
+    });
+    for (worker, info) in changed.collect::<Vec<_>>() {
+        devices::worker_is(step, worker, info)?;
+    }
     Ok(())
 }
 
