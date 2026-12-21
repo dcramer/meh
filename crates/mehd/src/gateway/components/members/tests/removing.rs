@@ -60,7 +60,7 @@ async fn a_stop_at_any_write_leaves_all_of_a_device_or_nothing() {
         );
         let brought_by = core.parts.projects.brought_by().values();
         assert_eq!(brought_by.collect::<Vec<_>>(), [&None], "it says no remote");
-        assert!(!core.parts.notifications.has_used(old));
+        assert!(!core.parts.notifications.has_heard_of(old));
     }
 }
 

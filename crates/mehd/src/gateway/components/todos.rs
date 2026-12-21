@@ -104,14 +104,21 @@ pub fn follow(view: &mut View, now_ms: u64) {
     }
 }
 
-pub fn to_ring(view: &View, now_ms: u64) -> Vec<SignInTo> {
+fn rings(what: What) -> bool {
+    matches!(what, What::SignIn(_) | What::Device { .. })
+}
+
+pub fn to_ring(view: &View, now_ms: u64) -> Vec<What> {
     let known = &view.mine::<State>().known;
     let shown = view.index().todos.iter();
     let due = shown.filter(|its| {
         let has_rung = known.get(&its.what).is_none_or(|told| told.rang);
-        !its.is_put_off && !has_rung && now_ms.saturating_sub(its.since_ms) >= GATHER_MS
+        rings(its.what)
+            && !its.is_put_off
+            && !has_rung
+            && now_ms.saturating_sub(its.since_ms) >= GATHER_MS
     });
-    due.filter_map(|its| its.what.sign_in()).collect()
+    due.map(|its| its.what).collect()
 }
 
 pub fn has_unsaved(view: &View) -> bool {
@@ -119,10 +126,10 @@ pub fn has_unsaved(view: &View) -> bool {
     mine.known != mine.kept
 }
 
-pub fn keep(step: &mut Step, rang: &[SignInTo]) -> Result<()> {
+pub fn keep(step: &mut Step, rang: &[What]) -> Result<()> {
     let mut known = step.mine::<State>().known.clone();
-    for to in rang {
-        if let Some(told) = known.get_mut(&What::SignIn(*to)) {
+    for what in rang {
+        if let Some(told) = known.get_mut(what) {
             told.rang = true;
         }
     }

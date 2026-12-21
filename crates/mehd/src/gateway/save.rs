@@ -454,7 +454,11 @@ impl View<'_> {
         P::of_mut(self.parts)
     }
 
-    pub fn devices(&mut self) -> &mut Devices {
+    pub fn devices(&self) -> &Devices {
+        self.devices
+    }
+
+    pub fn devices_mut(&mut self) -> &mut Devices {
         self.devices
     }
 

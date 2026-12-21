@@ -50,7 +50,7 @@ use meh_link::{
     api::{
         Hidden, Input, News, OnScreen, SkillsThere, StartThread, WantSkills, Whose,
         agents::InstallAgent,
-        notifications::SayHere,
+        notifications::{SayHere, SayWhatRings},
         profiles::{
             AddProfile, EndAgentSignIn, FinishChatGptSignIn, GetAccounts, GroupProfile,
             ProfileSource, RemoveProfile, RenameProfile, SendAgentSignInCode, SignInToAgent,
@@ -138,6 +138,9 @@ enum Ask {
     Forget,
     InFront,
     InBack,
+    MayNotify {
+        on: bool,
+    },
     FallsAsleep,
     LookAgain,
     SeeNotifications,
@@ -375,6 +378,7 @@ impl Ask {
             | Self::Unlock
             | Self::InFront
             | Self::InBack
+            | Self::MayNotify { .. }
             | Self::FallsAsleep
             | Self::LookAgain
             | Self::Leaving
@@ -545,6 +549,7 @@ impl Phone {
             offers: Offers::default(),
             standing: Standing::Unpaired,
             last_heard_ms: None,
+            may_notify: None,
             told_outbox: 0,
             has_synced: false,
             news: None,
@@ -675,6 +680,7 @@ struct Actor {
     offers: Offers,
     standing: Standing,
     last_heard_ms: Option<u64>,
+    may_notify: Option<bool>,
     told_outbox: usize,
     has_synced: bool,
     news: Option<Following<Told>>,
@@ -1179,6 +1185,15 @@ impl Actor {
         }
     }
 
+    fn say_what_rings(&self) {
+        if let (Some(link), Some(on)) = (&self.board.link, self.may_notify) {
+            drop(link.ask(SayWhatRings {
+                needs_you: on,
+                finished: on,
+            }));
+        }
+    }
+
     fn looks_again(&mut self) {
         if self.shows_usage {
             self.board.looks_at_usage();
@@ -1366,6 +1381,7 @@ impl Actor {
                     self.follow_diagnostics();
                 }
                 if is_back {
+                    self.say_what_rings();
                     self.copies.is_back(&self.board.index);
                     self.send_answered_early();
                     if let Some(to) = self.signs_in_to.take() {
@@ -1677,6 +1693,12 @@ impl Actor {
             self.screens.looks_away();
             return self.reply(id, Ok(Value::Null));
         }
+        if let Ask::MayNotify { on } = ask {
+            if self.may_notify.replace(on) != Some(on) {
+                self.say_what_rings();
+            }
+            return self.reply(id, Ok(Value::Null));
+        }
         if let Ask::FallsAsleep = ask {
             if !self.in_front {
                 self.news = None;
@@ -1730,6 +1752,7 @@ impl Actor {
             | Ask::Mock { .. }
             | Ask::InFront
             | Ask::InBack
+            | Ask::MayNotify { .. }
             | Ask::FallsAsleep
             | Ask::LookAgain
             | Ask::Zone { .. }
@@ -2732,6 +2755,7 @@ mod tests {
             offers: Offers::default(),
             standing: Standing::Online,
             last_heard_ms: None,
+            may_notify: None,
             told_outbox: 0,
             has_synced: true,
             news,
@@ -4398,5 +4422,46 @@ mod tests {
         bench.ask(json!({"ask": "forget"}));
         assert!(bench.actor.mock.is_none());
         assert!(bench.actor.standing == Standing::Unpaired);
+    }
+
+    fn sources(folder: &Path, kind: &str) -> Vec<String> {
+        let entries = std::fs::read_dir(folder).expect("a folder").flatten();
+        let read = |path: std::path::PathBuf| match path.is_dir() {
+            true => sources(&path, kind),
+            false if path.extension().is_some_and(|its| its == kind) => {
+                vec![std::fs::read_to_string(path).expect("a source")]
+            }
+            false => vec![],
+        };
+        entries.flat_map(|entry| read(entry.path())).collect()
+    }
+
+    fn asked_in(source: &str) -> BTreeSet<String> {
+        let starts = ["\"ask\":", "\"ask\" to", "ask("];
+        let after = starts.iter().flat_map(|start| source.split(start).skip(1));
+        let name = |after: &str| {
+            let (name, _) = after.trim_start().strip_prefix('"')?.split_once('"')?;
+            Some(name.to_owned())
+        };
+        after
+            .filter_map(name)
+            .filter(|name| name != "ask")
+            .collect()
+    }
+
+    #[test]
+    fn both_apps_only_ask_what_there_is() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for (folder, kind) in [("ios/Meh", "swift"), ("android/app/src/main", "kt")] {
+            let sources = sources(&root.join(folder), kind);
+            let asked: BTreeSet<_> = sources.iter().flat_map(|its| asked_in(its)).collect();
+            assert!(asked.len() > 40, "{folder} asks {asked:?}");
+            for name in asked {
+                let read = serde_json::from_value::<Ask>(json!({"ask": name}));
+                let why = read.err().map(|error| error.to_string());
+                let is_known = why.is_none_or(|why| !why.contains("unknown variant"));
+                assert!(is_known, "{folder} asks for {name}, which nothing answers");
+            }
+        }
     }
 }

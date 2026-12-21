@@ -57,7 +57,7 @@ impl Codes {
 
 pub struct Tried {
     attempt: Attempt,
-    is_from_here: bool,
+    by: Option<DeviceId>,
     only: Option<DeviceKind>,
 }
 
@@ -87,17 +87,13 @@ pub fn tried(view: &mut View, pairing: &str) -> Result<Tried> {
     let open = codes.open.as_ref().ok_or(PairError::Expired)?;
     Ok(Tried {
         attempt,
-        is_from_here: open.by.is_none(),
+        by: open.by,
         only: open.only,
     })
 }
 
 pub fn finish(step: &mut Step, tried: Tried, asked: FinishPairing) -> Result<PairingFinished> {
-    let Tried {
-        attempt,
-        is_from_here,
-        only,
-    } = tried;
+    let Tried { attempt, by, only } = tried;
     let device = asked.introduction;
     let another = another_name(step.settings(), &device);
     let ours = step.access().identity();
@@ -118,7 +114,11 @@ pub fn finish(step: &mut Step, tried: Tried, asked: FinishPairing) -> Result<Pai
         let why = "that code lets in another kind of device. Get a new one from the app";
         return Err(GatewayError::Worker(why.into()));
     }
-    let is_asked_about = !is_from_here || !super::may_answer(step.settings()).is_empty();
+    let may_answer = super::may_answer(step.settings());
+    let is_asked_about = match by {
+        Some(by) => !may_answer.contains(&by),
+        None => !may_answer.is_empty(),
+    };
     step.log(format!(
         "paired the {} {}",
         kind_of(device.kind),

@@ -30,8 +30,8 @@ use meh_desktop::{
 use meh_link::{
     api::{
         News, Why,
-        members::{SettleQuestion, TurnAway},
-        notifications::SayHere,
+        members::TurnAway,
+        notifications::{SayHere, SayWhatRings},
         settings::{Change as Setting, ReportTo},
         sign_ins::SignInTo,
         todos::What,
@@ -72,12 +72,6 @@ pub enum HubEvent {
 const APPROVE: &str = "approve";
 pub const NOT_MINE: &str = "not mine";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Said {
-    NotYet,
-    ItsMine,
-}
-
 pub struct MockLaunch {
     pub scenario: Scenario,
     pub pacing: Pacing,
@@ -114,11 +108,8 @@ pub struct Hub {
     saving: Option<Task<()>>,
     notified: BTreeMap<Tag, Vec<ThreadId>>,
     used: Option<Instant>,
-    added_here: BTreeMap<DeviceId, Said>,
-    announced: Vec<Ask>,
     pub approving: Option<DeviceId>,
     pub signs_in_to: Option<SignInTo>,
-    at_the_door: BTreeSet<DeviceId>,
     pub last_used: Option<WindowId>,
     pub answered_in: BTreeMap<QuestionId, WindowId>,
     pub on_screen: Option<ThreadId>,
@@ -207,11 +198,8 @@ impl Hub {
             saving: None,
             notified: BTreeMap::new(),
             used: None,
-            added_here: BTreeMap::new(),
             approving: None,
             signs_in_to: None,
-            at_the_door: BTreeSet::new(),
-            announced: vec![],
             last_used: None,
             answered_in: BTreeMap::new(),
             on_screen: None,
@@ -292,11 +280,8 @@ impl Hub {
             saving: None,
             notified: BTreeMap::new(),
             used: None,
-            added_here: BTreeMap::new(),
             approving: None,
             signs_in_to: None,
-            at_the_door: BTreeSet::new(),
-            announced: vec![],
             last_used: None,
             answered_in: BTreeMap::new(),
             on_screen: None,
@@ -385,6 +370,9 @@ impl Hub {
         change(&mut self.prefs);
         if was == self.prefs {
             return;
+        }
+        if was.finishes_quietly != self.prefs.finishes_quietly {
+            self.say_what_rings();
         }
         self.saving = Some(cx.spawn(async move |hub, cx| {
             cx.background_executor()
@@ -579,6 +567,10 @@ impl Hub {
                 _ => self.alert_of_many(threads, &text, cx),
             },
             Told::News(News::SignInAlert { to }) => self.alert_to_sign_in(to, cx),
+            Told::News(News::DeviceAlert { device, about }) => {
+                self.alert_about_a_device(device, about, cx);
+            }
+            Told::News(News::DoorAlert { device }) => self.alert_at_the_door(device, cx),
             Told::News(news) => {
                 let settings = matches!(news, News::All { .. } | News::State { .. });
                 let is_back = matches!(news, News::All { .. });
@@ -591,9 +583,6 @@ impl Hub {
                 self.tried = true;
                 if is_back && self.board.has_an_older_gateway() {
                     self.answered = false;
-                    for said in self.added_here.values_mut() {
-                        *said = Said::NotYet;
-                    }
                 }
                 let crowd = &self.crowd;
                 self.board.hears(news);
@@ -608,9 +597,10 @@ impl Hub {
                 if settings {
                     self.limit_copies();
                     self.follow_settings(cx);
-                    self.follow_asks(cx);
                 }
-                self.follow_the_door(cx);
+                if is_back {
+                    self.say_what_rings();
+                }
                 self.updates.follow(&self.board.index);
                 self.learn_addresses(cx);
                 self.clear_answered(cx);
@@ -741,12 +731,7 @@ impl Hub {
     }
 
     fn alert(&mut self, thread: ThreadId, why: Why, text: &str, cx: &mut Context<Self>) {
-        let wanted = match why {
-            Why::NeedsYou | Why::Failed => true,
-            Why::Finished => !self.prefs.finishes_quietly,
-        };
-        let looking = cx.active_window().is_some() && self.on_screen == Some(thread);
-        if !wanted || looking {
+        if cx.active_window().is_some() && self.on_screen == Some(thread) {
             return;
         }
         let Some(title) = meh_client::title_and_where(&self.board.index, thread) else {
@@ -759,7 +744,7 @@ impl Hub {
     }
 
     fn alert_of_many(&mut self, threads: Vec<ThreadId>, titles: &str, cx: &mut Context<Self>) {
-        let Some(first) = threads.first().filter(|_| !self.prefs.finishes_quietly) else {
+        let Some(first) = threads.first() else {
             return;
         };
         let tag = Tag::Several(*first);
@@ -772,6 +757,47 @@ impl Hub {
         if let Some(row) = row.filter(|_| cx.active_window().is_none()) {
             ring(Tag::SignIn(to), row.words(), "", cx);
             self.notified.insert(Tag::SignIn(to), vec![]);
+        }
+    }
+
+    fn alert_about_a_device(&mut self, device: DeviceId, about: Concern, cx: &mut Context<Self>) {
+        let its = About::Concern(about);
+        let mut asks = self.asks().into_iter();
+        let is_asked = asks.any(|it| it.device == device && it.about == its);
+        if !is_asked || cx.active_window().is_some() {
+            return;
+        }
+        let tag = Tag::Device(device, about);
+        ring(tag, self.ask_line(its, &[device]), asks::advice(its), cx);
+        self.notified.insert(tag, vec![]);
+    }
+
+    fn alert_at_the_door(&mut self, device: DeviceId, cx: &mut Context<Self>) {
+        let mut waiting = self.board.index.waiting.iter();
+        let its = waiting.find(|it| it.device == device);
+        let Some(its) = its.filter(|_| cx.active_window().is_none()) else {
+            return;
+        };
+        let action = |id: &'static str, label: &'static str| SystemNotificationAction {
+            id: id.into(),
+            label: label.into(),
+        };
+        let tag = Tag::Door(device);
+        cx.show_system_notification(SystemNotification {
+            tag: tag.to_string().into(),
+            title: format!("Let {} in?", its.name).into(),
+            body: WHAT_IT_GETS.into(),
+            actions: vec![action(APPROVE, "Approve"), action(NOT_MINE, "Not mine")],
+        });
+        self.notified.insert(tag, vec![]);
+    }
+
+    fn say_what_rings(&self) {
+        if let Some(link) = &self.board.link {
+            drop(link.ask(SayWhatRings {
+                needs_you: true,
+                finished: !self.prefs.finishes_quietly,
+            }));
         }
     }
 
@@ -802,56 +828,6 @@ impl Hub {
         asks::line(about, &names)
     }
 
-    pub fn added_here(&mut self, device: DeviceId, cx: &mut Context<Self>) {
-        self.added_here.insert(device, Said::NotYet);
-        self.follow_asks(cx);
-    }
-
-    fn follow_asks(&mut self, cx: &mut Context<Self>) {
-        let waits = self.board.has_an_older_gateway();
-        let is_ours = |it: &Ask| {
-            let said = self.added_here.get(&it.device);
-            let is_ours = said.is_some_and(|said| waits || *said == Said::NotYet);
-            it.about == About::Concern(Concern::Joined) && is_ours
-        };
-        let (ours, open): (Vec<_>, Vec<_>) = self.asks().into_iter().partition(is_ours);
-        for it in ours.iter().filter(|_| !waits) {
-            self.added_here.insert(it.device, Said::ItsMine);
-            self.board.change_by_itself(SettleQuestion {
-                device: it.device,
-                question: Concern::Joined,
-                since_ms: None,
-            });
-        }
-        let is_open = |it: &Ask| open.iter().any(|its| its.tag() == it.tag());
-        let index = &self.board.index;
-        let is_away = |it: &Ask| {
-            index.workers.contains_key(&it.device) && !index.device(it.device).is_online()
-        };
-        let answered: Vec<_> = self
-            .announced
-            .extract_if(.., |it| !is_open(it) && !is_away(it))
-            .collect();
-        for it in answered {
-            cx.dismiss_system_notification(&it.tag()).detach();
-        }
-        let is_seen = cx.active_window().is_some();
-        for it in open {
-            if self.announced.iter().any(|its| its.tag() == it.tag()) {
-                continue;
-            }
-            if !is_seen {
-                cx.show_system_notification(SystemNotification {
-                    tag: it.tag().into(),
-                    title: self.ask_line(it.about, &[it.device]).into(),
-                    body: asks::advice(it.about).into(),
-                    actions: vec![],
-                });
-            }
-            self.announced.push(it);
-        }
-    }
-
     pub fn approve(&mut self, device: DeviceId, cx: &mut Context<Self>) {
         self.approving = Some(device);
         cx.notify();
@@ -863,32 +839,6 @@ impl Hub {
         }
     }
 
-    fn follow_the_door(&mut self, cx: &mut Context<Self>) {
-        let waiting = &self.board.index.waiting;
-        let waits = |device: &DeviceId| waiting.iter().any(|it| it.device == *device);
-        for gone in self.at_the_door.extract_if(.., |it| !waits(it)) {
-            let tag = Tag::Door(gone).to_string();
-            cx.dismiss_system_notification(&tag).detach();
-        }
-        self.approving = self.approving.filter(waits);
-        let is_seen = cx.active_window().is_some();
-        for its in waiting {
-            if !self.at_the_door.insert(its.device) || is_seen {
-                continue;
-            }
-            let action = |id: &'static str, label: &'static str| SystemNotificationAction {
-                id: id.into(),
-                label: label.into(),
-            };
-            cx.show_system_notification(SystemNotification {
-                tag: Tag::Door(its.device).to_string().into(),
-                title: format!("Let {} in?", its.name).into(),
-                body: WHAT_IT_GETS.into(),
-                actions: vec![action(APPROVE, "Approve"), action(NOT_MINE, "Not mine")],
-            });
-        }
-    }
-
     fn clear_answered(&mut self, cx: &mut Context<Self>) {
         let waits = |thread: &ThreadId| {
             let listed = self.board.index.threads.get(thread);
@@ -896,13 +846,26 @@ impl Hub {
             needs_you || self.board.index.notifications.unread.contains_key(thread)
         };
         let wanted: BTreeSet<_> = sign_ins::wanted(&self.board.index).collect();
+        let at_the_door = |device: &DeviceId| {
+            let mut waiting = self.board.index.waiting.iter();
+            waiting.any(|it| it.device == *device)
+        };
+        let asks = asks::all(&self.board.index, self.device);
+        let is_asked = |device: &DeviceId, about: &Concern| {
+            let about = About::Concern(*about);
+            asks.iter()
+                .any(|it| it.device == *device && it.about == about)
+        };
         let answered = self.notified.extract_if(.., |tag, threads| match tag {
             Tag::SignIn(to) => !wanted.contains(to),
+            Tag::Door(device) => !at_the_door(device),
+            Tag::Device(device, about) => !is_asked(device, about),
             _ => !threads.iter().any(waits),
         });
         for (tag, _) in answered {
             cx.dismiss_system_notification(&tag.to_string()).detach();
         }
+        self.approving = self.approving.filter(at_the_door);
     }
 
     pub fn change(&mut self, wanted: impl Into<Wanted>, cx: &mut Context<Self>) {
@@ -991,7 +954,7 @@ impl Hub {
                 Notice::Answered(_) => {}
                 Notice::SettingsAreBack => {
                     self.follow_settings(cx);
-                    self.follow_asks(cx);
+                    self.clear_answered(cx);
                 }
             }
         }

@@ -305,7 +305,7 @@ impl Bench {
             extensions: extensions.clone(),
             github: github.clone(),
             members: members.holds(),
-            notifications: notifications.whoever_used_it(),
+            notifications: notifications.whoever_has_it_open(),
             projects: projects.clone(),
             sign_ins: sign_ins.clone(),
             skills: skills.clone(),

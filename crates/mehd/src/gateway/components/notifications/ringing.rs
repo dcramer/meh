@@ -1,7 +1,10 @@
 use super::{MINUTE_MS, Row, State};
 use crate::gateway::{Result, Step, View};
 use meh_link::{
-    api::{Index, News, Why, notifications::Happened},
+    api::{
+        Index, News, Why,
+        notifications::{Happened, SayWhatRings},
+    },
     pairing::DeviceKind,
     shared::Device,
 };
@@ -50,17 +53,47 @@ pub(super) fn last_used_ms(state: &State, index: &Index) -> u64 {
     used.map(|(_, at_ms)| *at_ms).max().unwrap_or_default()
 }
 
-pub fn who_rings(view: &mut View, now_ms: u64) -> Option<DeviceId> {
-    let open: Vec<_> = view.devices().open_apps().copied().collect();
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ringing {
+    NeedsYou,
+    Finished,
+    About(DeviceId),
+}
+
+fn screens(view: &View) -> Vec<(DeviceId, DeviceKind)> {
+    let devices = &view.index().state.devices;
+    let open = view.devices().open_apps();
+    open.filter_map(|id| {
+        let device = devices.get(id).filter(|device| has_a_screen(device))?;
+        Some((*id, device.kind))
+    })
+    .collect()
+}
+
+fn can_ring(view: &View, (id, kind): (DeviceId, DeviceKind), what: Ringing) -> bool {
+    let may_answer = &view.index().may_answer;
+    let rings = view.mine::<State>().rings.get(&id);
+    let rings = rings.copied().unwrap_or(SayWhatRings::ALL);
+    match what {
+        Ringing::NeedsYou => rings.needs_you,
+        Ringing::Finished => rings.finished,
+        Ringing::About(device) => {
+            let is_its_own = may_answer.is_empty() && device == id;
+            kind == DeviceKind::App && (may_answer.contains(&id) || is_its_own)
+        }
+    }
+}
+
+pub fn who_rings(view: &View, now_ms: u64, what: Ringing) -> Option<DeviceId> {
     let (state, index) = (view.mine::<State>(), view.index());
     let is_away = is_away(last_used_ms(state, index), now_ms);
-    let connected = open.into_iter().filter_map(|id| {
-        let device = index.state.devices.get(&id);
-        let device = device.filter(|device| has_a_screen(device))?;
-        let is_with_you = is_away && device.kind == DeviceKind::Phone;
-        Some((is_with_you, state.used.get(&id), id))
+    let can = screens(view).into_iter();
+    let can = can.filter(|its| can_ring(view, *its, what));
+    let can = can.map(|(id, kind)| {
+        let is_with_you = is_away && kind == DeviceKind::Phone;
+        (is_with_you, state.used.get(&id), id)
     });
-    connected.max().map(|(_, _, id)| id)
+    can.max().map(|(_, _, id)| id)
 }
 
 fn alert(why: Why, text: String, threads: &[ThreadId]) -> News {
@@ -86,8 +119,24 @@ fn finished_words(index: &Index, threads: &[ThreadId]) -> String {
     }
 }
 
-pub fn due(view: &mut View, now_ms: u64) -> Due {
-    let app = who_rings(view, now_ms);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Finishes {
+    Ring(DeviceId),
+    AreQuiet,
+    Wait,
+}
+
+fn finishes(view: &View, now_ms: u64) -> Finishes {
+    match who_rings(view, now_ms, Ringing::Finished) {
+        Some(app) => Finishes::Ring(app),
+        None if screens(view).is_empty() => Finishes::Wait,
+        None => Finishes::AreQuiet,
+    }
+}
+
+pub fn due(view: &View, now_ms: u64) -> Due {
+    let app = who_rings(view, now_ms, Ringing::NeedsYou);
+    let finishes = finishes(view, now_ms);
     let (state, index) = (view.mine::<State>(), view.index());
     let rows = state.unread.values();
     let came = rows.filter(|row| !row.rang && row.is.came_ms <= now_ms);
@@ -95,7 +144,7 @@ pub fn due(view: &mut View, now_ms: u64) -> Due {
         came.partition(|row| row.is.what == Happened::Finished);
     let mut due = Due::default();
     others_due(&mut due, app, &others);
-    finished_due(&mut due, state, index, app, (&finished, now_ms));
+    finished_due(&mut due, state, index, finishes, (&finished, now_ms));
     due
 }
 
@@ -117,7 +166,7 @@ fn finished_due(
     due: &mut Due,
     state: &State,
     index: &Index,
-    app: Option<DeviceId>,
+    finishes: Finishes,
     (rows, now_ms): (&[&Row], u64),
 ) {
     let last_used_ms = last_used_ms(state, index);
@@ -132,12 +181,14 @@ fn finished_due(
     due.settled.extend(seen);
     let since = heard(Hearing::Rings).map(|row| row.is.came_ms).min();
     let has_gathered = since.is_some_and(|since| now_ms.saturating_sub(since) >= GATHER_MS);
-    let Some(app) = app.filter(|_| has_gathered) else {
+    if !has_gathered || finishes == Finishes::Wait {
         return;
-    };
+    }
     let threads: Vec<_> = heard(Hearing::Rings).map(|row| row.is.thread).collect();
-    let text = finished_words(index, &threads);
-    due.alerts.push((app, alert(Why::Finished, text, &threads)));
+    if let Finishes::Ring(app) = finishes {
+        let text = finished_words(index, &threads);
+        due.alerts.push((app, alert(Why::Finished, text, &threads)));
+    }
     due.settled.extend(threads);
 }
 

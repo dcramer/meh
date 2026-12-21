@@ -109,7 +109,6 @@ impl Shell {
         };
         (letting.is_sent, letting.trouble) = (true, None);
         let device = letting.device;
-        self.hub.update(cx, |hub, cx| hub.added_here(device, cx));
         let Some(link) = self.link(cx) else { return };
         let sent = link.accept_code(code.reveal().to_owned(), Some(device));
         self.ask_either(sent, window, cx, move |shell, accepted, window, cx| {

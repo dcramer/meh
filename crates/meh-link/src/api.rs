@@ -60,6 +60,7 @@ pub use updates::{AskedUpdate, NewVersion, UpdateThere};
 
 use crate::{
     answer::{Answer, sent},
+    concern::Concern,
     habitat::HabitatKind,
     icons::Icon,
     keys::PublicKey,
@@ -523,6 +524,8 @@ impl Index {
             News::NotOnTheList { .. }
             | News::Alert { .. }
             | News::SignInAlert { .. }
+            | News::DeviceAlert { .. }
+            | News::DoorAlert { .. }
             | News::Moved { .. } => {}
         }
     }
@@ -666,6 +669,13 @@ pub enum News {
     SignInAlert {
         #[serde(flatten)]
         to: sign_ins::SignInTo,
+    },
+    DeviceAlert {
+        device: DeviceId,
+        about: Concern,
+    },
+    DoorAlert {
+        device: DeviceId,
     },
     Notified {
         thread: ThreadId,

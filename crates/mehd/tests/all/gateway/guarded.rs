@@ -151,11 +151,23 @@ async fn a_device_is_new_until_one_you_had_says_its_yours() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn nobody_is_asked_about_a_device_that_an_app_beyond_doubt_let_in() {
+    let net = Net::new().await;
+    let laptop = net.join("laptop", DeviceKind::App).await;
+    let script = net.join("backup", DeviceKind::Script).await;
+    says(&laptop, mine(&script)).await.unwrap();
+    for (by, is_asked_about) in [(&laptop, false), (&script, true)] {
+        let code = by.ask(MakeCode::default()).await.unwrap();
+        let new = net.join_with(code, "gpu-01", DeviceKind::Computer).await;
+        assert_eq!(net.is_new(&new), is_asked_about);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_thief_isnt_trusted_once_your_only_app_is_gone() {
     let net = Net::new().await;
     let laptop = net.join("laptop", DeviceKind::App).await;
-    let code = laptop.ask(MakeCode::default()).await;
-    let thief = net.join_with(code.unwrap(), "thief", DeviceKind::App).await;
+    let thief = net.join("thief", DeviceKind::App).await;
     assert!(net.is_new(&thief));
     says(&laptop, removes(&laptop)).await.unwrap();
     assert!(net.is_new(&thief), "nobody said it's yours");

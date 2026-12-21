@@ -28,6 +28,7 @@ struct MehApp: App {
                     if phase.isInFront {
                         gateway.awake.isInFront()
                         gateway.sayZone()
+                        Notifications.shared.sayIfAllowed()
                         Task { await gateway.lock.isBack() }
                         gateway.speech.front()
                     } else if was != phase {

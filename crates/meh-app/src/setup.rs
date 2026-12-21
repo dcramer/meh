@@ -466,7 +466,6 @@ impl Shell {
             Moved::Paired(devices) => {
                 self.close_setup(window, cx);
                 if let [app] = devices[..] {
-                    self.hub.update(cx, |hub, cx| hub.added_here(app, cx));
                     let name = self.hub.read(cx).device_name(app);
                     self.done_unseen(format!("{name} connected"), cx);
                 }
@@ -487,7 +486,6 @@ impl Shell {
             Moved::Installed => self.agent_installed(window, cx),
             Moved::AskProjects(of) => self.list_projects(of, window, cx),
             Moved::Joined(worker) => {
-                self.hub.update(cx, |hub, cx| hub.added_here(worker, cx));
                 if let Some(setup) = &mut self.setup {
                     (setup.waiting, setup.trouble, setup.reaching) = (false, None, None);
                     setup.is_back = matches!(&setup.step, Step::Computer(new) if new.knew(worker));

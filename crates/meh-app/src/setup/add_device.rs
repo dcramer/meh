@@ -537,10 +537,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.adding[at].stands = match joined {
-            Ok(device) => {
-                self.hub.update(cx, |hub, cx| hub.added_here(device, cx));
-                Stands::Joined(device)
-            }
+            Ok(device) => Stands::Joined(device),
             Err(why) => Stands::Failed(sentence(&why)),
         };
         self.add_the_next(window, cx);

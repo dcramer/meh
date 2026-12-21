@@ -222,6 +222,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     fun front() {
         delivery.front()
         ask("zone", "name" to TimeZone.getDefault().id)
+        notifications.sayIfAllowed()
         lock.front()
         speech.front()
     }

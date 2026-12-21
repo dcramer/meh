@@ -120,6 +120,21 @@ pub struct SayHere {}
 
 endpoint!(SayHere: POST "/v2/here" (), Read => ());
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SayWhatRings {
+    pub needs_you: bool,
+    pub finished: bool,
+}
+
+impl SayWhatRings {
+    pub const ALL: Self = Self {
+        needs_you: true,
+        finished: true,
+    };
+}
+
+endpoint!(SayWhatRings: POST "/v2/here/rings" (), Read => ());
+
 #[cfg(test)]
 mod tests {
     use super::*;

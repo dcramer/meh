@@ -31,7 +31,7 @@ pub fn tell_settings(view: &mut View, workers: Vec<DeviceId>) {
 pub fn settings(view: &mut View) {
     let linked = view.linked();
     tell_settings(view, linked);
-    view.devices().have_changed();
+    view.devices_mut().have_changed();
     skills::follow(view);
 }
 

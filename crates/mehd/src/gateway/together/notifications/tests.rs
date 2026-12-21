@@ -1,14 +1,24 @@
 use super::*;
 use crate::{
     gateway::{
-        bench::{Bench, Laptop, allow_writes, at_once, with_a_thread},
-        components::notifications::list_notifications,
+        bench::{Adds, Bench, Laptop, allow_writes, at_once, with_a_thread},
+        components::{
+            members::knock,
+            notifications::{list_notifications, say_what_rings},
+        },
+        shared::devices::raise,
     },
     now_ms,
 };
 use meh_link::api::{
     News, Report, Scope,
-    notifications::{ListNotifications, Notification},
+    members::Knock,
+    notifications::{ListNotifications, Notification, SayWhatRings},
+};
+use meh_link::{
+    concern::Concern,
+    keys::DeviceKey,
+    pairing::{DeviceKind, Introduction},
 };
 use meh_proto::{
     event::{Event, EventKind, TurnEnd, Usage},
@@ -30,7 +40,7 @@ impl Home {
         let laptop = Laptop::joins(&bench.gateway);
         let (worker, link, thread) = with_a_thread(&bench);
         let mut core = bench.gateway.core();
-        core.view().devices().opens(laptop.id);
+        core.view().devices_mut().opens(laptop.id);
         drop(core);
         Self {
             bench,
@@ -66,6 +76,36 @@ impl Home {
         let end = TurnEnd::Failed { error: "no".into() };
         let usage = Usage::default();
         self.hears([EventKind::TurnStarted, EventKind::turn_finished(end, usage)])
+    }
+
+    fn finishes(&self) {
+        let usage = Usage::default();
+        let end = EventKind::turn_finished(TurnEnd::Finished, usage);
+        self.hears([EventKind::TurnStarted, end]).unwrap();
+    }
+
+    fn opens_another(&self, kind: DeviceKind) -> DeviceId {
+        let device = Introduction {
+            id: DeviceId::made_at(10),
+            key: DeviceKey::generate().public(),
+            name: "another".into(),
+            kind,
+        };
+        let id = device.id;
+        let gateway = &self.bench.gateway;
+        gateway.set(Adds::Device { device }).unwrap();
+        gateway.core().view().devices_mut().opens(id);
+        id
+    }
+
+    fn says_what_rings(&self, app: DeviceId, needs_you: bool, finished: bool) {
+        let gateway = self.bench.gateway.clone();
+        let caller = gateway.lets_in(app, &[Scope::Read]).unwrap();
+        let rings = SayWhatRings {
+            needs_you,
+            finished,
+        };
+        at_once(say_what_rings(gateway, caller, rings)).unwrap();
     }
 
     fn asks(&self) {
@@ -118,7 +158,7 @@ fn a_question_rings_once_also_after_a_restart() {
     assert_eq!(rings(&home, || home.asks()), 1);
     assert_eq!(rings(&home, || gateway.tick(now_ms() + MINUTE_MS)), 0);
     let again = home.bench.opened_again();
-    again.core().view().devices().opens(home.laptop.id);
+    again.core().view().devices_mut().opens(home.laptop.id);
     let (_, mut news) = again.news();
     again.tick(now_ms() + MINUTE_MS);
     let mut told = std::iter::from_fn(|| news.try_recv().ok());
@@ -129,9 +169,9 @@ fn a_question_rings_once_also_after_a_restart() {
 fn what_couldnt_be_saved_as_rung_rings_later_and_only_once() {
     let home = Home::new();
     let gateway = &home.bench.gateway;
-    gateway.core().view().devices().closes(home.laptop.id);
+    gateway.core().view().devices_mut().closes(home.laptop.id);
     assert_eq!(rings(&home, || home.asks()), 0, "nobody can hear it");
-    gateway.core().view().devices().opens(home.laptop.id);
+    gateway.core().view().devices_mut().opens(home.laptop.id);
     gateway.tick(0);
     let database = home.bench.refuse("INSERT ON notifications");
     assert_eq!(rings(&home, || gateway.tick(now_ms())), 0);
@@ -188,4 +228,93 @@ fn a_thread_isnt_listed_without_its_notification() {
         }
         assert_eq!(home.bench.everything(), before);
     }
+}
+
+fn who_rang(home: &Home, does: impl FnOnce()) -> Vec<(DeviceId, News)> {
+    let (_, mut news) = home.bench.gateway.news();
+    does();
+    let told = std::iter::from_fn(|| news.try_recv().ok());
+    let told = told.filter_map(|(who, news)| Some((who?, news)));
+    told.collect()
+}
+
+#[test]
+fn an_app_that_shows_nothing_is_never_told_to_ring() {
+    let home = Home::new();
+    let phone = home.opens_another(DeviceKind::Phone);
+    home.says_what_rings(phone, false, false);
+    let rang = who_rang(&home, || home.asks()).into_iter();
+    let rang: Vec<_> = rang.map(|(who, _)| who).collect();
+    assert_eq!(rang, [home.laptop.id], "a phone goes first otherwise");
+}
+
+#[test]
+fn whats_finished_stays_unread_without_a_sound_if_no_open_app_plays_it() {
+    for (is_open, rings_later) in [(true, 0), (false, 1)] {
+        let home = Home::new();
+        let gateway = &home.bench.gateway;
+        home.says_what_rings(home.laptop.id, true, false);
+        if !is_open {
+            gateway.core().view().devices_mut().closes(home.laptop.id);
+        }
+        home.finishes();
+        let later = now_ms() + 10 * MINUTE_MS;
+        assert_eq!(rings(&home, || gateway.tick(later)), 0);
+        assert_eq!(gateway.index().notifications.unread.len(), 1);
+        home.says_what_rings(home.laptop.id, true, true);
+        if !is_open {
+            gateway.core().view().devices_mut().opens(home.laptop.id);
+        }
+        assert_eq!(rings(&home, || gateway.tick(later)), rings_later);
+        assert_eq!(rings(&home, || home.asks()), 1, "that always rings");
+    }
+}
+
+#[test]
+fn a_question_about_a_device_rings_once_in_an_app_that_can_answer_it() {
+    let home = Home::new();
+    let gateway = &home.bench.gateway;
+    home.opens_another(DeviceKind::Phone);
+    let (device, _) = home.worker;
+    let about = Concern::CopiedKey;
+    gateway
+        .with(|core| {
+            core.save(While::ItsTheGateway, Keep::Soon, |step| {
+                raise(step, device, about)
+            })
+        })
+        .unwrap();
+    let rang = |after_ms| who_rang(&home, || gateway.tick(now_ms() + after_ms));
+    assert_eq!(rang(0), [], "it may be answered at once");
+    let alert = News::DeviceAlert { device, about };
+    assert_eq!(rang(MINUTE_MS), [(home.laptop.id, alert)]);
+    assert_eq!(rang(2 * MINUTE_MS), []);
+    let again = home.bench.opened_again();
+    again.core().view().devices_mut().opens(home.laptop.id);
+    let (_, mut news) = again.news();
+    again.tick(now_ms() + 3 * MINUTE_MS);
+    let mut told = std::iter::from_fn(|| news.try_recv().ok());
+    assert!(!told.any(|heard| matches!(heard.1, News::DeviceAlert { .. })));
+}
+
+#[test]
+fn a_device_at_the_door_rings_once_while_it_waits() {
+    let home = Home::new();
+    let gateway = &home.bench.gateway;
+    home.opens_another(DeviceKind::Phone);
+    let device = DeviceId::made_at(12);
+    let knocks = || {
+        let name = "MacBook".into();
+        let asked = Knock { device, name };
+        at_once(knock(gateway.clone(), asked)).unwrap();
+    };
+    let rang = || {
+        who_rang(&home, || {
+            knocks();
+            gateway.tick(now_ms());
+        })
+    };
+    let alert = News::DoorAlert { device };
+    assert_eq!(rang(), [(home.laptop.id, alert)]);
+    assert_eq!(rang(), []);
 }

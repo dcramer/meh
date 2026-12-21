@@ -1,8 +1,9 @@
 use super::threads::{Unheard, hear, read};
 use crate::gateway::{
-    Core, Gateway, Keep, Result, Step, While,
+    Core, Gateway, Keep, Result, Step, View, While,
     components::{
-        notifications::{self, Due},
+        members,
+        notifications::{self, Due, Ringing},
         todos,
     },
     shared::{access::Caller, api::Routes},
@@ -10,7 +11,9 @@ use crate::gateway::{
 use meh_link::api::{
     News,
     notifications::{ClearNotifications, ReadNotifications},
+    todos::What,
 };
+use meh_proto::id::DeviceId;
 
 pub fn routes() -> Routes {
     Routes::default()
@@ -65,44 +68,65 @@ pub fn tick(core: &mut Core, now_ms: u64) {
     }
     notifications::show_what_came(&mut view, now_ms);
     ring(core, now_ms);
-    ring_for_sign_ins(core, now_ms);
+    ring_for_todos(core, now_ms);
+    ring_at_the_door(core, now_ms);
 }
 
-fn ring_for_sign_ins(core: &mut Core, now_ms: u64) {
+fn ring_at_the_door(core: &mut Core, now_ms: u64) {
+    let mut view = core.view();
+    for device in members::to_ring(&view) {
+        let about = Ringing::About(device);
+        if let Some(app) = notifications::who_rings(&view, now_ms, about) {
+            members::has_rung(&mut view, device);
+            tracing::info!(%app, "told an app to ring for a device at the door");
+            view.tell(app, News::DoorAlert { device });
+        }
+    }
+}
+
+fn alert_about(view: &View, now_ms: u64, what: What) -> Option<(DeviceId, News)> {
+    let (ringing, news) = match what {
+        What::SignIn(to) => (Ringing::NeedsYou, News::SignInAlert { to }),
+        What::Device { device, about } => {
+            let news = News::DeviceAlert { device, about };
+            (Ringing::About(device), news)
+        }
+        _ => return None,
+    };
+    Some((notifications::who_rings(view, now_ms, ringing)?, news))
+}
+
+fn ring_for_todos(core: &mut Core, now_ms: u64) {
     let mut view = core.view();
     todos::follow(&mut view, now_ms);
-    let app = notifications::who_rings(&mut view, now_ms);
-    let alerts = app.map(|app| (app, todos::to_ring(&view, now_ms)));
-    let (app, alerts) = alerts.unzip();
-    let alerts = alerts.unwrap_or_default();
-    if alerts.is_empty() && !todos::has_unsaved(&view) {
+    let due = todos::to_ring(&view, now_ms).into_iter();
+    let due = due.filter_map(|what| Some((what, alert_about(&view, now_ms, what)?)));
+    let (rang, alerts): (Vec<_>, Vec<_>) = due.unzip();
+    if rang.is_empty() && !todos::has_unsaved(&view) {
         return;
     }
     let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
-        todos::keep(step, &alerts)
+        todos::keep(step, &rang)
     });
     let is_new = todos::starts_to_fail(&mut core.view(), saved.is_err());
     if let Err(error) = saved {
         if is_new {
-            meh_telemetry::report!(error, "couldn't save which accounts need a sign-in");
+            meh_telemetry::report!(error, "couldn't save what needs you");
         }
         return;
     }
-    for (app, to) in app
-        .into_iter()
-        .flat_map(|app| alerts.iter().map(move |to| (app, *to)))
-    {
-        tracing::info!(%app, "told an app to ring for a sign-in");
-        core.view().tell(app, News::SignInAlert { to });
+    for (app, alert) in alerts {
+        tracing::info!(%app, "told an app to ring for what needs you");
+        core.view().tell(app, alert);
     }
 }
 
 pub fn ring(core: &mut Core, now_ms: u64) {
-    let mut view = core.view();
+    let view = core.view();
     if !view.is_the_gateway() {
         return;
     }
-    let Due { settled, alerts } = notifications::due(&mut view, now_ms);
+    let Due { settled, alerts } = notifications::due(&view, now_ms);
     if settled.is_empty() {
         return;
     }

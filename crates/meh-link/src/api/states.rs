@@ -71,6 +71,8 @@ fn could_change_any(news: &News) -> bool {
         | News::Handouts { .. }
         | News::Alert { .. }
         | News::SignInAlert { .. }
+        | News::DeviceAlert { .. }
+        | News::DoorAlert { .. }
         | News::Notified { .. }
         | News::NotificationsSeen { .. }
         | News::NotificationsCleared { .. }

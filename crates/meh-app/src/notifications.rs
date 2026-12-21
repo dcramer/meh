@@ -10,9 +10,12 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::scroll::ScrollableElement as _, *};
 use meh_client::notifications::{self, Day, History, Line};
-use meh_link::api::{
-    sign_ins::SignInTo,
-    threads::{MarkUnread, RestoreThread},
+use meh_link::{
+    api::{
+        sign_ins::SignInTo,
+        threads::{MarkUnread, RestoreThread},
+    },
+    concern::Concern,
 };
 use meh_proto::{
     id::{DeviceId, ThreadId},
@@ -29,6 +32,7 @@ const LOADS_BEFORE_THE_END: usize = 12;
 const SEVERAL: &str = "several ";
 const DOOR: &str = "door ";
 const SIGN_IN: &str = "sign-in ";
+const DEVICE: &str = "device ";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Tag {
@@ -36,6 +40,7 @@ pub enum Tag {
     Several(ThreadId),
     Door(DeviceId),
     SignIn(SignInTo),
+    Device(DeviceId, Concern),
 }
 
 impl Tag {
@@ -45,6 +50,11 @@ impl Tag {
         }
         if let Some(to) = tag.strip_prefix(SIGN_IN) {
             return serde_json::from_str(to).ok().map(Self::SignIn);
+        }
+        if let Some(its) = tag.strip_prefix(DEVICE) {
+            let (about, device) = its.split_once(' ')?;
+            let Ok(about) = about.parse();
+            return Some(Self::Device(device.parse().ok()?, about));
         }
         match tag.strip_prefix(SEVERAL) {
             Some(first) => first.parse().ok().map(Self::Several),
@@ -56,7 +66,7 @@ impl Tag {
         match self {
             Self::Thread(thread) => Some(At::Thread(thread)),
             Self::Several(_) => Some(At::Notifications),
-            Self::Door(_) | Self::SignIn(_) => None,
+            Self::Door(_) | Self::SignIn(_) | Self::Device(..) => None,
         }
     }
 }
@@ -67,6 +77,7 @@ impl fmt::Display for Tag {
             Self::Thread(thread) => write!(out, "{thread}"),
             Self::Several(first) => write!(out, "{SEVERAL}{first}"),
             Self::Door(device) => write!(out, "{DOOR}{device}"),
+            Self::Device(device, about) => write!(out, "{DEVICE}{about} {device}"),
             Self::SignIn(to) => {
                 let to = serde_json::to_string(to).map_err(|_| fmt::Error)?;
                 write!(out, "{SIGN_IN}{to}")
@@ -593,6 +604,7 @@ fn centred(content: Div) -> Div {
 #[cfg(test)]
 mod tests {
     use super::{At, Tag};
+    use meh_link::concern::Concern;
     use meh_proto::id::{DeviceId, ThreadId};
 
     #[test]
@@ -600,6 +612,8 @@ mod tests {
         let tag = Tag::Door(DeviceId::made_at(1));
         assert_eq!(Tag::read(&tag.to_string()), Some(tag));
         assert_eq!(tag.opens(), None);
+        let tag = Tag::Device(DeviceId::made_at(1), Concern::CopiedKey);
+        assert_eq!(Tag::read(&tag.to_string()), Some(tag));
     }
 
     #[test]

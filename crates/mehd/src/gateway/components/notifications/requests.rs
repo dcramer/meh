@@ -7,7 +7,7 @@ use crate::{
     now_ms,
 };
 use meh_link::api::notifications::{
-    ListNotifications, NotificationPage, SayHere, SeeNotifications,
+    ListNotifications, NotificationPage, SayHere, SayWhatRings, SeeNotifications,
 };
 
 const USUAL: usize = 50;
@@ -18,6 +18,7 @@ pub fn routes() -> Routes {
         .on(list_notifications)
         .on(see_notifications)
         .on(say_here)
+        .on(say_what_rings)
 }
 
 pub async fn list_notifications(
@@ -38,6 +39,15 @@ pub async fn say_here(gateway: Gateway, caller: Caller, _: SayHere) -> Result<()
         let mut view = core.view();
         let state = view.mine_mut::<State>();
         state.is_used(caller.device(), now_ms());
+    });
+    Ok(())
+}
+
+pub async fn say_what_rings(gateway: Gateway, caller: Caller, rings: SayWhatRings) -> Result<()> {
+    gateway.with(|core| {
+        let mut view = core.view();
+        let state = view.mine_mut::<State>();
+        state.says_what_rings(caller.device(), rings);
     });
     Ok(())
 }

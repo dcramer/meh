@@ -15,6 +15,7 @@ const QUIET: Duration = Duration::from_secs(10 * 60);
 struct AtTheDoor {
     is: Waiting,
     heard_ms: u64,
+    rang: bool,
 }
 
 #[derive(Default)]
@@ -75,6 +76,7 @@ pub fn knock(view: &mut View, asked: Knock, now_ms: u64) -> Result<Knocked> {
                     typed_wrong: 0,
                 },
                 heard_ms: now_ms,
+                rang: false,
             });
         }
     });
@@ -83,6 +85,17 @@ pub fn knock(view: &mut View, asked: Knock, now_ms: u64) -> Result<Knocked> {
 
 pub fn tick(view: &mut View, now_ms: u64) {
     change(view, |knocks| knocks.forgets(now_ms));
+}
+
+pub fn to_ring(view: &View) -> Vec<DeviceId> {
+    let all = view.mine::<State>().knocks.all.iter();
+    all.filter(|it| !it.rang).map(|it| it.is.device).collect()
+}
+
+pub fn has_rung(view: &mut View, device: DeviceId) {
+    if let Some(known) = view.mine_mut::<State>().knocks.at(device) {
+        known.rang = true;
+    }
 }
 
 pub fn typed_wrong(view: &mut View, device: DeviceId) {

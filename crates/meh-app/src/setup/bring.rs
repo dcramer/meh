@@ -192,9 +192,8 @@ impl Shell {
         self.ask_either(asked, window, cx, move |shell, joined, window, cx| {
             let new = there.0.gateway_name.clone();
             match joined {
-                Ok(device) => {
+                Ok(_) => {
                     shell.use_what_is_there(there, window, cx);
-                    shell.hub.update(cx, |hub, cx| hub.added_here(device, cx));
                     shell.done_unseen(format!("{old} runs threads for {new} now"), cx);
                 }
                 Err(why) => {
@@ -234,7 +233,6 @@ impl Shell {
             let is_open = shell.bring().is_some();
             match joined {
                 Ok(device) => {
-                    shell.hub.update(cx, |hub, cx| hub.added_here(device, cx));
                     if let Some(system) = system {
                         let new = wsl::Awake { device, system };
                         shell

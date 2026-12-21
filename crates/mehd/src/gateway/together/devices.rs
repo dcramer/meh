@@ -132,7 +132,7 @@ fn give_up_on_restarts(core: &mut Core, now_ms: u64) {
         info.update.is_restarting = false;
         worker_is(core, worker, info);
         let mut view = core.view();
-        view.devices().have_changed();
+        view.devices_mut().have_changed();
         updates::changed(&mut view);
     }
 }
@@ -153,7 +153,7 @@ pub fn app_opened(core: &mut Core, app: DeviceId, software: Software) -> bool {
     if device.is_none_or(|device| device.kind == DeviceKind::Computer) {
         return false;
     }
-    view.devices().opens(app);
+    view.devices_mut().opens(app);
     view.work(|work| work.apps_are_open(true));
     github::plan(&mut view);
     let info = AppInfo {
@@ -168,7 +168,7 @@ pub fn app_opened(core: &mut Core, app: DeviceId, software: Software) -> bool {
 
 pub fn app_closed(core: &mut Core, app: DeviceId) {
     let mut view = core.view();
-    if !view.devices().closes(app) {
+    if !view.devices_mut().closes(app) {
         return;
     }
     view.asks_no_more(app);

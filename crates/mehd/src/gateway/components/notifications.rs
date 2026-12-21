@@ -5,10 +5,10 @@ mod store;
 
 #[cfg(test)]
 pub use news::whats_news;
-#[cfg(test)]
-pub use requests::list_notifications;
 pub use requests::routes;
-pub use ringing::{Due, due, settle, who_rings};
+#[cfg(test)]
+pub use requests::{list_notifications, say_what_rings};
+pub use ringing::{Due, Ringing, due, settle, who_rings};
 
 use crate::gateway::{
     Result, Step, View,
@@ -20,7 +20,7 @@ use crate::gateway::{
 };
 use meh_link::api::{
     Listed, News, Threads,
-    notifications::{Happened, Notification, NotificationPage},
+    notifications::{Happened, Notification, NotificationPage, SayWhatRings},
 };
 use meh_proto::{
     event::Archived,
@@ -50,6 +50,7 @@ pub struct State {
     unread: BTreeMap<ThreadId, Row>,
     put_back: BTreeSet<ThreadId>,
     used: BTreeMap<DeviceId, u64>,
+    rings: BTreeMap<DeviceId, SayWhatRings>,
     is_failing: bool,
 }
 
@@ -57,17 +58,22 @@ impl State {
     pub fn is_used(&mut self, client: DeviceId, now_ms: u64) {
         self.used.insert(client, now_ms);
     }
+
+    pub fn says_what_rings(&mut self, client: DeviceId, rings: SayWhatRings) {
+        self.rings.insert(client, rings);
+    }
 }
 
 #[cfg(test)]
 impl State {
-    pub fn has_used(&self, client: DeviceId) -> bool {
-        self.used.contains_key(&client)
+    pub fn has_heard_of(&self, client: DeviceId) -> bool {
+        self.used.contains_key(&client) || self.rings.contains_key(&client)
     }
 
-    pub fn whoever_used_it(&self) -> Self {
+    pub fn whoever_has_it_open(&self) -> Self {
         Self {
             used: BTreeMap::new(),
+            rings: BTreeMap::new(),
             ..self.clone()
         }
     }
@@ -330,6 +336,7 @@ pub fn forget(step: &mut Step, thread: ThreadId) -> Result<()> {
 pub fn forget_device(step: &mut Step, device: DeviceId) {
     step.change(move |state: &mut State| {
         state.used.remove(&device);
+        state.rings.remove(&device);
     });
 }
 

@@ -108,10 +108,9 @@ async fn a_phone_isnt_somebody_who_can_say_whats_yours() {
         let device = &net.gateway.index().state.devices[&id_of(who)];
         device.concerns.contains_key(&Concern::Joined)
     };
-    assert!(is_new(&phone));
+    assert!(!is_new(&phone), "the laptop let it in");
     let gone = Asks::RemoveDevice(id_of(&laptop));
-    let its = Asks::Settle(id_of(&phone), Concern::Joined);
-    change(&laptop, [its, gone]).await;
+    change(&laptop, [gone]).await;
     let laptop = net.join("laptop", DeviceKind::App).await;
     assert!(!is_new(&laptop), "a phone couldn't have answered");
 }

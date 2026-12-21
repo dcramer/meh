@@ -57,9 +57,18 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
         guard let gateway else { return }
         if gateway.standing == .online, !gateway.lock.isOffered, !asked, Shot.asked == nil, Drive.folder == nil {
             asked = true
-            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { @Sendable [weak self] _, _ in
+                Task { @MainActor [weak self] in self?.sayIfAllowed() }
+            }
         }
         UNUserNotificationCenter.current().setBadgeCount(gateway.needsYou.count)
+    }
+
+    func sayIfAllowed() {
+        UNUserNotificationCenter.current().getNotificationSettings { @Sendable [weak self] settings in
+            let isAllowed = [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus)
+            Task { @MainActor [weak self] in self?.gateway?.tell(["ask": "may_notify", "on": isAllowed]) }
+        }
     }
 
     private func followLock() {

@@ -60,8 +60,10 @@ class Notifications(private val gateway: Gateway) {
         context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
-    private val isAllowed get() = Build.VERSION.SDK_INT < 33 ||
-        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    private val isAllowed get() = center.areNotificationsEnabled() &&
+        center.getNotificationChannel(channel)?.importance != NotificationManager.IMPORTANCE_NONE
+
+    fun sayIfAllowed() = gateway.ask("may_notify", "on" to isAllowed)
 
     fun alertToSignIn(event: JSONObject) {
         if (!isAllowed || gateway.lock.active) return
@@ -164,7 +166,7 @@ fun NotificationAccess(gateway: Gateway) {
         }
     }
     if (Build.VERSION.SDK_INT >= 33 && gateway.shot == null && gateway.standing == "online") {
-        val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+        val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { notifications.sayIfAllowed() }
         LaunchedEffect(Unit) {
             val context = gateway.context
             val prefs = context.getSharedPreferences("phone", Context.MODE_PRIVATE)

@@ -75,7 +75,7 @@ impl Home {
     }
 
     fn opens_its_app(&self, gateway: &Gateway) {
-        gateway.core().view().devices().opens(self.laptop.id);
+        gateway.core().view().devices_mut().opens(self.laptop.id);
     }
 
     fn info(&self, works: bool) -> WorkerInfo {

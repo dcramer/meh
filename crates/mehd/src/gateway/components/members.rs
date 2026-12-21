@@ -18,9 +18,11 @@ use crate::gateway::{
 use meh_link::{api::members::ReplaceDevice, shared::setting::CantSet};
 use meh_proto::id::DeviceId;
 
-pub use knocking::tick;
+pub use knocking::{has_rung, tick, to_ring};
 pub use questions::{may_answer, questions};
 pub use receipts::RECEIPT_KEYS;
+#[cfg(test)]
+pub use requests::knock;
 pub use requests::routes;
 
 pub struct State {
