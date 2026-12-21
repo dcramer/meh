@@ -35,7 +35,7 @@ test("while it works you see quietly what it said, what it does now and how much
   const size = () => tab.run<string>("return getComputedStyle([...document.querySelectorAll('.turn:last-child .agent .words')].at(-1)).fontSize");
   await tell(said("m9", "The limiter is in.\n\nIt counts per IP."));
   assert.deepEqual([await shown("The limiter is in."), await shown("It counts per IP."), await shown("I'll look at how the other limits")], [true, true, true]);
-  assert.equal(await size(), "14px");
+  assert.equal(await size(), "15px");
   await tell(finished);
   assert.equal(await now(), undefined);
   assert.deepEqual([await shown("It counts per IP."), await size()], [true, "15px"]);
@@ -61,7 +61,7 @@ test("the answer to a steer stays in place while the next update arrives", async
   assert.deepEqual((await messages()).slice(-2), ["The login tests.", "Running."]);
   await tell(said("next", "Checking results."));
   assert.deepEqual((await messages()).slice(-3), ["The login tests.", "Running.", "Checking results."]);
-  assert.equal(await tab.run("return direct.isConnected && !direct.matches('.aside, .past')"), true);
+  assert.equal(await tab.run("return direct.isConnected && !direct.matches('.past')"), true);
   await steer("again");
   assert.deepEqual((await messages()).slice(-3), ["The login tests.", "Running.", "Checking results."]);
   await tab.run(`direct.previousElementSibling.querySelector(".stamped > .stamp > .copy").click()`);
@@ -71,7 +71,7 @@ test("the answer to a steer stays in place while the next update arrives", async
   await tell(said("final", "All passed."));
   await tell(finished);
   assert.deepEqual((await messages()).slice(-3), ["Also signup.", "Almost done.", "All passed."]);
-  assert.deepEqual(await tab.run("return [...document.querySelectorAll('.agent:not(.aside)')].slice(-3).map((node) => node.innerText.trim())"), ["The login tests.", "Also signup.", "All passed."]);
+  assert.deepEqual(await tab.run("return [...document.querySelectorAll('.stamped + .agent')].slice(-3).map((node) => node.innerText.trim())"), ["The login tests.", "Also signup.", "All passed."]);
 });
 
 test("the plan stays at the end while the agent works through it, and goes once it's done", async () => {
@@ -207,7 +207,7 @@ test("a step's line stays one line when it's opened", async () => {
   const { tab } = await host.open("finished", { width: 560 });
   await tab.run(`${unfold} document.querySelectorAll(".did > .step-line").forEach((b) => b.click()); ${frame}`);
   const row = `[...document.querySelectorAll(".steps .step-line")].find((b) => b.textContent.startsWith("Edited"))`;
-  const height = `return ${row}.getBoundingClientRect().height`;
+  const height = `return Math.round(${row}.getBoundingClientRect().height * 100) / 100`;
   const before = await tab.run<number>(height);
   await tab.run(`${row}.click(); ${frame}`);
   assert.equal(await tab.run<number>(height), before);
@@ -385,15 +385,16 @@ test("a message from a thread that's barely too long isn't cut", async () => {
 test("a subthread's task is as large as what you read, and says who gave it", async () => {
   const { tab } = await host.open("task");
   const sizes = await tab.run<[string, string, string][]>("return [...document.querySelectorAll('.theirs, .agent')].map((entry) => [entry.className.replace(' begins', ''), entry.querySelector('.from > .mark + span')?.innerText.replace(/\\s+/g, ' ').trim() ?? '', getComputedStyle(entry.querySelector('.words')).fontSize])");
-  assert.deepEqual(sizes, [["entry theirs task", "From Release 2.5", "15px"], ["entry agent aside", "", "14px"], ["entry theirs", "From Release 2.5", "14px"]]);
+  assert.deepEqual(sizes, [["entry theirs task", "From Release 2.5", "15px"], ["entry agent", "", "15px"], ["entry theirs", "From Release 2.5", "14px"]]);
 });
 
-test("all the agent says is as bright, and everything else is quieter", async () => {
+test("all the agent says is as large and bright, and everything else is quieter", async () => {
   const { tab } = await host.open("heard");
-  const colors = (what: string) => tab.run<string[]>(`return [...new Set([...document.querySelectorAll("${what}")].map((node) => getComputedStyle(node).color))]`);
-  const answer = await colors(".agent:not(.aside) .words");
-  assert.deepEqual(await colors(".agent.aside .words"), answer);
-  for (const other of [".theirs .words", ".fold .act", ".now-line"]) assert.notDeepEqual(await colors(other), answer, other);
+  const looks = (what: string, look: "color" | "fontSize") => tab.run<string[]>(`return [...new Set([...document.querySelectorAll("${what}")].map((node) => getComputedStyle(node).${look}))]`);
+  assert.deepEqual(await looks(".agent .words", "fontSize"), ["15px"]);
+  const answer = await looks(".agent .words", "color");
+  assert.equal(answer.length, 1);
+  for (const other of [".theirs .words", ".fold .act", ".now-line"]) assert.notDeepEqual(await looks(other, "color"), answer, other);
 });
 
 test("a card tells a subthread that failed or was stopped from one that finished", async () => {
@@ -1281,7 +1282,7 @@ test("a right-click on what you selected gets the system's own menu", async () =
 test("the phone's menu copies the message you hold, or the answer when it's something else", async () => {
   const { tab } = await host.open("finished", { platform: "mobile", width: 390 });
   assert.equal(await tab.run("return [...document.querySelectorAll('.stamp')].some((stamp) => stamp.checkVisibility())"), false);
-  for (const held of [".you p", ".agent:not(.aside) p", ".made"]) {
+  for (const held of [".you p", ".stamped + .agent p", ".made"]) {
     await tab.run(`getSelection().selectAllChildren(document.querySelector(${JSON.stringify(held)})); meh.hear({ tell: "copyMessage" })`);
   }
   const copied = (await calls(tab)).flatMap((call) => (call.call === "copy" ? [call.text.split(" ")[0]] : []));

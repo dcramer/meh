@@ -164,7 +164,6 @@ export class TurnView {
         if (isOver && item === lastWord(turn, all)) nodes.push(...this.#drawMade(news));
         const node = this.#item(item, news);
         node.classList.toggle("past", isWork && open && !stays);
-        node.classList.toggle("aside", item.is === "said" && item !== stretch.answer);
         if (item === stretch.answer) add(this.#stamp(stretch.answer));
         if (isWork || isLine(node)) trail(node);
         else add(node);
