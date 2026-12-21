@@ -566,6 +566,7 @@ fn brings(projects: &[(ProjectId, Option<&str>)]) -> Report {
         threads: BTreeMap::new(),
         projects: projects.iter().map(known).collect(),
         profiles: BTreeMap::new(),
+        there: Default::default(),
     }
 }
 
@@ -1344,9 +1345,13 @@ async fn a_worker_cant_push_a_branch_meh_didnt_make_whatever_it_says() {
     remote.idle_after(thread, 0).await;
     let its = remote.desk.worker().local(thread).unwrap().worktree.branch;
     remote.link.abort();
-    let mut info = index.workers[&remote.worker].clone();
-    info.threads.branches = [(thread, its.clone()), (ThreadId::made_at(1), "main".into())].into();
-    let says = [Report::Info { info }];
+    let says = [Report::There {
+        thread,
+        there: There {
+            branch: Some(its.clone()),
+            ..There::default()
+        },
+    }];
     let mut link = remote.client.stream::<Value>("/link/orders").await.unwrap();
     let linked = link.next().await.unwrap();
     let report = json!({"link": linked["link"], "reports": says});

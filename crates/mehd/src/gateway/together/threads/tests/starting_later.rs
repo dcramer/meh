@@ -321,6 +321,7 @@ async fn it_waits_for_a_device_that_is_signed_in_while_another_is_there() {
     let mut queue = Queue::waits_to_start().await;
     queue.home.far.comes_back(&queue.home.gateway);
     let hello = Report::Hello {
+        there: Default::default(),
         info: WorkerInfo {
             online: true,
             ..WorkerInfo::default()

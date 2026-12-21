@@ -98,6 +98,50 @@ pub fn keeps_held_files_apart(tx: &Transaction) -> Result<(), Failure> {
     Ok(())
 }
 
+pub fn has_its_own_folder(tx: &Transaction) -> Result<(), Failure> {
+    let all = |table: &str| {
+        let mut query = tx.prepare(table)?;
+        let rows = query.query_map([], |row| <(String, String)>::try_from(row))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+    };
+    let mut folders = BTreeMap::new();
+    for (worker, info) in all("SELECT id, info FROM workers")? {
+        let Ok(mut info) = serde_json::from_str::<Value>(&info) else {
+            continue;
+        };
+        let Some(its) = info.as_object_mut() else {
+            continue;
+        };
+        for (all, name) in [("branches", "branch"), ("pushed", "pushed")] {
+            let each = its.remove(all).unwrap_or_default();
+            for (thread, is) in each.as_object().into_iter().flatten() {
+                let its = folders.entry(thread.clone()).or_insert_with(Vec::new);
+                its.push((worker.clone(), name, is.clone()));
+            }
+        }
+        for name in ["stale", "unsaved", "left"] {
+            its.remove(name);
+        }
+        let put = "UPDATE workers SET info = ?2 WHERE id = ?1";
+        tx.execute(put, [worker, info.to_string()])?;
+    }
+    for (thread, listed) in all("SELECT id, listed FROM threads")? {
+        let Some(its) = folders.remove(&thread) else {
+            continue;
+        };
+        let Ok(mut listed) = serde_json::from_str::<Value>(&listed) else {
+            continue;
+        };
+        let on = listed["worker"].clone();
+        for (_, name, is) in its.into_iter().filter(|(worker, ..)| on == **worker) {
+            listed["there"][name] = is;
+        }
+        let put = "UPDATE threads SET listed = ?2 WHERE id = ?1";
+        tx.execute(put, [thread, listed.to_string()])?;
+    }
+    Ok(())
+}
+
 fn put_files(tx: &Transaction, message: &str, files: &[File]) -> rusqlite::Result<()> {
     let put = "INSERT INTO held_files (id, message, mime, bytes) VALUES (?1, ?2, ?3, ?4)";
     for File { id, mime, bytes } in files {

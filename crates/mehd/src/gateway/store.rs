@@ -39,7 +39,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 40] = [
+const STEPS: [Step; 41] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -140,6 +140,7 @@ const STEPS: [Step; 40] = [
     Step::Sql(threads::WHY_NOT_SENT),
     Step::Code(threads::keeps_held_files_apart),
     Step::Sql(threads::HELD_FOR_STARTS_TOO),
+    Step::Code(threads::has_its_own_folder),
 ];
 const SECRETS: [(&str, &str); 2] = [("secrets", "true"), ("ending", "true")];
 const KEYS: [(&str, &str); 3] = [SECRETS[0], SECRETS[1], members::RECEIPT_KEYS];
@@ -370,7 +371,7 @@ mod tests {
                 "981e08df", "36ae1914", "e94281ae", "bcfebf7e", "bcfebf7e", "bcfebf7e", "2be21c49",
                 "2be21c49", "2be21c49", "b6a7d7d5", "4be12ec0", "d910017c", "ff3d9c40", "ff3d9c40",
                 "0b649f18", "a12db7f8", "5e2c5fdf", "7c60f701", "7c60f701", "14cfdf0b", "14cfdf0b",
-                "14cfdf0b", "05d7c02e", "05d7c02e", "a418361b", "b7443f64",
+                "14cfdf0b", "05d7c02e", "05d7c02e", "a418361b", "b7443f64", "b7443f64",
             ],
             "add a step instead of changing one, and its shape here"
         );
@@ -546,6 +547,71 @@ mod tests {
         db.execute("DELETE FROM held_messages WHERE id = 'a'", [])
             .unwrap();
         assert_eq!(count("held_files"), 0);
+    }
+
+    #[test]
+    fn what_a_device_had_of_each_threads_folder_goes_to_its_threads() {
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db, None, &STEPS[..40]).unwrap();
+        let [near, far] = [1, 2].map(|at| DeviceId::made_at(at).to_string());
+        let info = |branches: Value| {
+            let threads = json!({
+                "branches": branches,
+                "pushed": {"one": {"commit": "a1", "turn": 3}},
+                "stale": ["one"],
+                "unsaved": [],
+                "left": {"one": []},
+                "disk_bytes": 7,
+            });
+            let mut info = threads;
+            info["machine"] = json!("tower");
+            info.to_string()
+        };
+        let add = "INSERT INTO workers (id, info) VALUES (?1, ?2)";
+        let its = json!({"one": "meh/fix-it", "archived": "meh/old", "gone": "meh/gone"});
+        for (id, info) in [
+            (near.as_str(), info(its)),
+            (&far, info(json!({"one": "meh/a-copy"}))),
+            ("broken", "{".to_owned()),
+        ] {
+            db.execute(add, [id, &info]).unwrap();
+        }
+        let listed = |there: Value| json!({"worker": near, "later": 1, "there": there}).to_string();
+        let add = "INSERT INTO threads VALUES (?1, ?2)";
+        for (id, listed) in [
+            ("one", listed(json!({"is_stale": false}))),
+            ("archived", listed(Value::Null)),
+            ("other", listed(json!({}))),
+            ("broken", "{".to_owned()),
+            ("a list", "[]".to_owned()),
+        ] {
+            db.execute(add, [id, &listed]).unwrap();
+        }
+        migrate(&mut db, None, &STEPS).unwrap();
+        let read = |table: &str, id: &str| -> String {
+            let its = format!("SELECT {table} WHERE id = ?1");
+            db.query_row(&its, [id], |row| row.get(0)).unwrap()
+        };
+        let there = |id: &str| {
+            let its: Value = serde_json::from_str(&read("listed FROM threads", id)).unwrap();
+            assert_eq!(its["later"], json!(1));
+            its["there"].clone()
+        };
+        let one = json!({
+            "is_stale": false,
+            "branch": "meh/fix-it",
+            "pushed": {"commit": "a1", "turn": 3},
+        });
+        assert_eq!(there("one"), one);
+        assert_eq!(there("archived"), json!({"branch": "meh/old"}));
+        assert_eq!(there("other"), json!({}));
+        let unread = ["broken", "a list"].map(|id| read("listed FROM threads", id));
+        assert_eq!(unread, ["{", "[]"]);
+        for id in [&near, &far] {
+            let info: Value = serde_json::from_str(&read("info FROM workers", id)).unwrap();
+            assert_eq!(info, json!({"machine": "tower", "disk_bytes": 7}));
+        }
+        assert_eq!(read("info FROM workers", "broken"), "{");
     }
 
     #[test]

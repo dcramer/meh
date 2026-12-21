@@ -1,6 +1,7 @@
 mod answering;
 mod changing;
 mod delivering;
+mod folders;
 mod habitats;
 mod putting_away;
 mod starting_later;
@@ -142,6 +143,7 @@ impl Home {
         info.threads.takes_files = !self.is_older;
         info.threads.knows_edits = !self.is_older;
         info.threads.hears_of_others = !self.is_older;
+        info.threads.tells_of_each = !self.is_older;
         info.agents.profiles.insert(self.start.profile);
         info.agents.installed = vec![Harness::Codex.name().into()];
         if has_checkout {
@@ -152,6 +154,7 @@ impl Home {
             threads: Default::default(),
             projects: Default::default(),
             profiles: Default::default(),
+            there: Default::default(),
         };
         worker.reports(&self.gateway, hello);
     }
@@ -237,6 +240,7 @@ impl Home {
                 .collect(),
             projects: Default::default(),
             profiles: Default::default(),
+            there: Default::default(),
         };
         on.reports(&self.gateway, hello);
     }
@@ -654,6 +658,7 @@ async fn an_open_thread_goes_on_where_another_device_has_it() {
         threads: [(thread, its)].into(),
         projects: Default::default(),
         profiles: Default::default(),
+        there: Default::default(),
     };
     home.far.reports(&home.gateway, hello);
     let asked = FollowThread {
@@ -733,20 +738,26 @@ async fn a_thread_comes_with_what_its_device_has_of_it() {
         unpushed: 2,
     };
     let mut info = home.gateway.index().workers[&home.near.id].clone();
-    info.threads.stale.insert(thread);
-    info.threads.unsaved.push(unsaved.clone());
     info.threads.line = Some(Line {
         most: 2,
         threads: vec![ThreadId::made_at(9), thread],
     });
     home.near
         .reports(&home.gateway, Report::Info { info: info.clone() });
+    let there = There {
+        is_stale: true,
+        unsaved: Some(unsaved.clone()),
+        branch: Some("meh/fix-it".into()),
+        ..There::default()
+    };
     let has = |held, is_stale| There {
         held: Some(held),
         is_stale,
-        unsaved: Some(unsaved.clone()),
-        left: vec![],
+        ..there.clone()
     };
+    let there = there.clone();
+    home.near
+        .reports(&home.gateway, Report::There { thread, there });
     let in_line = Held::Limit { most: 2, ahead: 1 };
     assert_eq!(home.listed().there, has(in_line, true));
     home.lists_as(Some(5));
@@ -915,6 +926,7 @@ async fn a_message_to_an_offline_worker_is_held_by_the_gateway_and_delivered_whe
         threads: [(thread, (home.start.project, summary(home.start.profile)))].into(),
         projects: Default::default(),
         profiles: Default::default(),
+        there: Default::default(),
     };
     home.near.reports(&home.gateway, hello);
 
@@ -998,6 +1010,7 @@ async fn a_held_message_refused_by_the_worker_is_marked_not_sent_and_holds_the_n
         threads: [(thread, (home.start.project, summary(home.start.profile)))].into(),
         projects: Default::default(),
         profiles: Default::default(),
+        there: Default::default(),
     };
     home.near.reports(&home.gateway, hello);
 
@@ -1076,6 +1089,7 @@ async fn a_trail_left_while_the_gateway_was_away_is_asked_for_once_its_back() {
             threads: [(thread, (home.start.project, summary))].into(),
             projects: Default::default(),
             profiles: Default::default(),
+            there: Default::default(),
         }
     };
     home.near.reports(&home.gateway, hello(9));

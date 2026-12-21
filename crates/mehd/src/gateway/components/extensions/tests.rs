@@ -665,6 +665,7 @@ async fn a_device_that_isnt_chosen_hears_that_its_off_and_never_gets_the_program
         threads: [].into(),
         projects: [].into(),
         profiles: [].into(),
+        there: [].into(),
     };
     worker.reports(gateway, hello.clone());
     worker.is_asked(hears(true, true)).await;
@@ -683,6 +684,7 @@ async fn a_device_that_isnt_chosen_hears_that_its_off_and_never_gets_the_program
         threads: [].into(),
         projects: [].into(),
         profiles: [].into(),
+        there: [].into(),
     };
     worker.reports(gateway, hello);
     assert!(worker.wasnt_asked(hears(true, true)), "its GPU is gone");

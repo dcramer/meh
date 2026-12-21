@@ -19,7 +19,10 @@ pub use changing::{
 pub use deleting::delete_thread;
 pub use delivering::starts_what_waits;
 pub use marking::{Unheard, hear, read, read_thread};
-pub use reported::{follow_their_pull_requests, happened, is_gone, left_a_trail, says, says_hello};
+pub use reported::{
+    folders_are, follow_their_pull_requests, happened, has_folders, is_gone, left_a_trail, says,
+    says_hello,
+};
 pub use searching::{search_threads, searches};
 pub use sending::{
     GIVES_UP_AFTER, Sent, begin_edit, edit_message, leave_edit, passes, remove_message,

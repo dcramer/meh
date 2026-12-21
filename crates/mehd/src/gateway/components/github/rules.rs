@@ -66,9 +66,9 @@ pub(super) fn works_on(index: &Index, worker: DeviceId, repository: &str) -> boo
 }
 
 pub(super) fn may_push(index: &Index, worker: DeviceId, names: &[String]) -> bool {
-    let its = index.workers.get(&worker).into_iter();
-    let its = its.flat_map(|info| info.threads.branches.values());
-    let its: BTreeSet<_> = its.map(String::as_str).collect();
+    let its = index.threads.values().filter(|its| its.worker == worker);
+    let its = its.filter_map(|its| its.there.branch.as_deref());
+    let its: BTreeSet<_> = its.collect();
     names.iter().all(|name| {
         let branch = name.strip_prefix("refs/heads/");
         branch.is_some_and(|name| name.starts_with(MADE_BY_MEH) && its.contains(name))

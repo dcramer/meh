@@ -12,7 +12,7 @@ use crate::gateway::{
     },
     shared::access::is_in,
 };
-use meh_link::api::{Index, Listed, News, WorkerInfo};
+use meh_link::api::{Index, Listed, News, There, WorkerInfo};
 use meh_proto::{
     event::PullRequest,
     id::{DeviceId, ThreadId},
@@ -38,7 +38,10 @@ pub struct Said {
 
 fn said(index: &Index, listing: &Listing, thread: ThreadId, listed: Listed) -> Said {
     let info = index.workers.get(&listed.worker);
-    let mut listed = listed.on(thread, info);
+    let known = index.threads.get(&thread);
+    let known = known.filter(|known| known.worker == listed.worker);
+    let there = known.map_or_else(|| listed.there.clone(), |known| known.there.clone());
+    let mut listed = Listed { there, ..listed }.on(thread, info);
     if let Some(pr) = its_pull_request(index, &listed) {
         listed.changes(|summary| summary.pr = Some(pr));
     }
@@ -136,6 +139,42 @@ pub fn device_is(step: &mut Step, worker: DeviceId, info: &WorkerInfo) -> Result
         put(step, thread, listed)?;
     }
     Ok(())
+}
+
+pub fn folders_on(
+    view: &View,
+    worker: DeviceId,
+    mut has: BTreeMap<ThreadId, There>,
+) -> Vec<(ThreadId, There)> {
+    let copies = view.mine::<State>().listing.copies.on(worker);
+    let its = threads_of(view.index(), worker).into_iter().chain(copies);
+    its.map(|thread| (thread, has.remove(&thread).unwrap_or_default()))
+        .collect()
+}
+
+pub fn folders_are(step: &mut Step, worker: DeviceId, its: Vec<(ThreadId, There)>) -> Result<bool> {
+    let mut is_pushed = false;
+    for (thread, there) in its {
+        let index = step.index();
+        let listed = index.threads.get(&thread);
+        let Some(was) = listed.filter(|its| its.worker == worker) else {
+            step.change(move |state: &mut State| {
+                state.listing.copies.folder_is(thread, worker, there);
+            });
+            continue;
+        };
+        let now = Listed {
+            there,
+            ..was.clone()
+        };
+        let now = now.on(thread, index.workers.get(&worker));
+        if now != *was {
+            let of = |its: &Listed| (its.there.branch.clone(), its.there.pushed.clone());
+            is_pushed |= of(was) != of(&now);
+            put(step, thread, now)?;
+        }
+    }
+    Ok(is_pushed)
 }
 
 pub fn join(index: &mut Index) {
@@ -268,9 +307,13 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
     let index = step.index();
     let info = index.workers.get(&new);
     for thread in threads_of(index, old) {
+        let was = index.threads[&thread].clone();
+        let mut copies = step.mine::<State>().listing.copies.of(thread);
+        let copy = copies.find(|copy| copy.worker == new);
         let listed = Listed {
             worker: new,
-            ..index.threads[&thread].clone()
+            there: copy.map_or(was.there, |copy| copy.there.clone()),
+            ..was
         };
         put(step, thread, listed.on(thread, info))?;
         step.change(move |state: &mut State| {

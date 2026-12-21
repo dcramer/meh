@@ -80,13 +80,9 @@ impl Desk {
         };
         let looked = meh_telemetry::blocking(look).await;
         let looked = log_error("couldn't look for pushes", looked).unwrap_or_default();
-        self.set_info(|info| {
-            let known = &mut info.threads.pushed;
+        self.set_folders(|folders| {
             for (thread, pushed) in looked {
-                match pushed {
-                    Some(pushed) => drop(known.insert(thread, pushed)),
-                    None => drop(known.remove(&thread)),
-                }
+                folders.entry(thread).or_default().pushed = pushed;
             }
         });
     }

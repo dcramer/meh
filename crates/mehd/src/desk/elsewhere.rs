@@ -54,15 +54,6 @@ impl InProject {
         self.elsewhere.as_ref().err()
     }
 
-    pub fn ids(&self) -> impl Iterator<Item = ThreadId> {
-        let elsewhere = self.elsewhere.iter().flat_map(BTreeMap::keys);
-        self.here.keys().chain(elsewhere).copied()
-    }
-
-    pub fn branch(&self, thread: ThreadId) -> Option<String> {
-        self.elsewhere.as_ref().ok()?.get(&thread)?.branch.clone()
-    }
-
     pub fn those_known(self) -> Threads {
         let elsewhere = self.elsewhere.unwrap_or_default().into_iter();
         let elsewhere = elsewhere.map(|(id, known)| (id, known.listed));
@@ -165,7 +156,7 @@ impl Desk {
         let line = self.worker().room().borrow().waits_for_room();
         let there = There {
             held: line.and_then(|line| line.holds(thread)),
-            ..There::default()
+            ..self.folder_of(thread)
         };
         Listed::new(self.own(), project, summary).with(there, false)
     }

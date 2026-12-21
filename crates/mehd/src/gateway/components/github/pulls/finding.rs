@@ -18,7 +18,7 @@ use crate::{
     log_error, now_ms,
 };
 use meh_link::api::{
-    Index, Pushed, order,
+    Index, Listed, Pushed, order,
     threads::UsePanel,
     work::{Key, Kind},
 };
@@ -64,28 +64,24 @@ fn key() -> Key {
 }
 
 fn all_sought(index: &Index) -> All {
-    let mut all = All::new();
-    for (worker, info) in &index.workers {
-        let its = info.threads.pushed.iter().filter_map(|(thread, pushed)| {
-            let listed = index.threads.get(thread)?;
-            let summary = &listed.summary;
-            if listed.worker != *worker || summary.archived.is_some() || is_open(summary) {
-                return None;
-            }
-            let branch = Branch {
-                repository: repository_in(&index.state, *worker, listed.project)?,
-                name: info.threads.branches.get(thread)?.clone(),
-            };
-            let sought = Sought {
-                worker: *worker,
-                branch,
-                pushed: pushed.clone(),
-            };
-            Some((*thread, sought))
-        });
-        all.extend(its);
-    }
-    all
+    let sought = |(thread, listed): (&ThreadId, &Listed)| {
+        let (worker, summary) = (listed.worker, &listed.summary);
+        let pushed = listed.there.pushed.clone()?;
+        if summary.archived.is_some() || is_open(summary) {
+            return None;
+        }
+        let branch = Branch {
+            repository: repository_in(&index.state, worker, listed.project)?,
+            name: listed.there.branch.clone()?,
+        };
+        let sought = Sought {
+            worker,
+            branch,
+            pushed,
+        };
+        Some((*thread, sought))
+    };
+    index.threads.iter().filter_map(sought).collect()
 }
 
 fn wait_after(failures: u32) -> Duration {

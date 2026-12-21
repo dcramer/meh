@@ -6,7 +6,10 @@ use meh_proto::{
 };
 use rusqlite::{Params, Row, params};
 use serde::de::DeserializeOwned;
-use std::{collections::BTreeSet, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 pub const STEP: &str = include_str!("tidying.sql");
 
@@ -15,6 +18,7 @@ const OPEN_WITHOUT_A_FOLDER: &str =
     "SELECT id FROM threads WHERE archived_at_ms IS NULL AND removed IS 1";
 const OPEN_AND_KEPT: &str = "SELECT id, summary, kept_ms FROM threads WHERE archived_at_ms IS NULL";
 const WITH_PR: &str = "SELECT id, summary FROM threads WHERE summary ->> '$.pr.number' = ?1";
+const BRANCHES: &str = "SELECT id, coalesce(local ->> '$.worktree.branch', '') FROM threads";
 const OF_CHATS: &str =
     "SELECT id, local FROM threads WHERE is_chat IS NOT 0 AND forgotten IS NOT 1";
 const WITH_A_FOLDER: &str = "SELECT id, project, summary, local
@@ -74,6 +78,11 @@ impl Reads<'_> {
                 row.get::<_, i64>(2)?.cast_unsigned(),
             ))
         })
+    }
+
+    pub fn branches(&self) -> Result<BTreeMap<ThreadId, String>> {
+        let all = self.each(BRANCHES, [], |row| Ok((id(row)?, row.get(1)?)))?;
+        Ok(all.into_iter().collect())
     }
 
     pub fn with_pr(&self, number: u64) -> Result<Vec<(ThreadId, Summary)>> {

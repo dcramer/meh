@@ -1,11 +1,12 @@
 use super::*;
+use crate::gateway::bench::summary;
 use meh_link::{
-    api::WorkerInfo,
+    api::Listed,
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{Device, Project},
 };
-use meh_proto::id::ThreadId;
+use meh_proto::id::{ProfileId, ThreadId};
 
 struct Office {
     index: Index,
@@ -122,14 +123,15 @@ fn a_repository_thats_renamed_goes_by_both_names() {
 fn a_device_pushes_only_the_branches_of_its_threads() {
     let mut office = Office::new();
     let other = DeviceId::made_at(2);
-    for (worker, branches) in [
-        (office.worker, &["meh/fix-it", "main"][..]),
-        (other, &["meh/theirs"]),
+    for (at, worker, branch) in [
+        (1, office.worker, "meh/fix-it"),
+        (2, office.worker, "main"),
+        (3, other, "meh/theirs"),
     ] {
-        let mut info = WorkerInfo::default();
-        let its = branches.iter().map(|name| (*name).to_owned());
-        info.threads.branches = its.map(|name| (ThreadId::made_at(1), name)).collect();
-        office.index.workers.insert(worker, info);
+        let summary = summary(ProfileId::made_at(1));
+        let mut listed = Listed::new(worker, ProjectId::made_at(1), summary);
+        listed.there.branch = Some(branch.to_owned());
+        office.index.threads.insert(ThreadId::made_at(at), listed);
     }
     let may = |worker, names: &[&str]| {
         let names: Vec<_> = names.iter().map(|name| (*name).to_owned()).collect();

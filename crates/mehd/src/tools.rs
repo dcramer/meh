@@ -47,7 +47,7 @@ use search::search;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     path::PathBuf,
     sync::{Arc, OnceLock},
 };
@@ -746,22 +746,15 @@ async fn everyone(desk: &Desk, own: ThreadId) -> problem::Result<Everyone> {
     let why_not_all = known.why_not_all().cloned();
     let name = |state: State| state.projects.get(&project).map(|it| it.name.clone());
     let project = name(desk.state()).unwrap_or_default();
-    let branch = |id: ThreadId| {
-        let here = desk.worker().local(id).ok();
-        let branch = here.map(|local| local.worktree.branch);
-        branch.or_else(|| known.branch(id))
-    };
-    let mut branches: BTreeMap<_, _> = known.ids().map(|id| (id, branch(id))).collect();
     let threads = known.those_known();
     let family = family(&threads, own).into_iter().collect();
     let threads = threads.into_iter();
     let in_reach = threads.filter(|(id, _)| desk.worker().can_reach(own, *id));
     let named = in_reach.map(|(id, listed)| {
-        let branch = branches.remove(&id).flatten();
-        let branch = branch.filter(|branch| !branch.is_empty());
+        let branch = listed.there.branch.as_deref();
         Named {
             id,
-            branch: branch.map(|branch| names::without_prefix(&branch).to_owned()),
+            branch: branch.map(|branch| names::without_prefix(branch).to_owned()),
             project: project.clone(),
             computer: desk.computer(&listed),
             listed,

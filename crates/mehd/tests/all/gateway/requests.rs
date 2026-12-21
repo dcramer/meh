@@ -128,8 +128,7 @@ async fn the_gateway_hears_what_a_threads_branch_is_called_now() {
     let thread = remote.start("one").await;
     let branch = async || {
         let index = remote.net.gateway.index();
-        let branches = &index.workers[&remote.worker].threads.branches;
-        branches.get(&thread).cloned()
+        index.threads.get(&thread)?.there.branch.clone()
     };
     let is = |name: &'static str| {
         move |it: &Option<String>| it.as_ref().is_some_and(|it| it.ends_with(name))

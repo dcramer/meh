@@ -5,6 +5,7 @@ mod commands;
 mod elsewhere;
 pub mod extensions;
 mod folder;
+mod folders;
 mod follow;
 mod found_servers;
 mod guarded;
@@ -61,6 +62,7 @@ use crate::{
 use accounts::Place;
 pub use commands::all_wanted as commands_wanted;
 use extensions::Here;
+use folders::Folders;
 use found_servers::{Found, Places};
 use guarded::Guard;
 pub use janitor::Tried;
@@ -188,6 +190,7 @@ struct Held {
     state: State,
     has_heard_the_state: bool,
     info: WorkerInfo,
+    folders: Folders,
     load: Option<Load>,
     checkouts: BTreeMap<ProjectId, PathBuf>,
     known: BTreeMap<ProjectId, KnownProject>,
@@ -293,12 +296,14 @@ impl Desk {
                 takes_files: true,
                 knows_edits: true,
                 hears_of_others: true,
+                tells_of_each: true,
                 ..ThreadsThere::default()
             },
             ..WorkerInfo::default()
         };
         let (state, checkouts) = (State::default(), repos::checkouts(&worker)?);
         let held = Mutex::new(Held {
+            folders: Folders::new(),
             state,
             has_heard_the_state: false,
             info,
@@ -378,7 +383,7 @@ impl Desk {
             offered: Mutex::default(),
         };
         let desk = Self(Arc::new(inner));
-        desk.show_branches();
+        desk.knows_every_branch();
         Ok(desk)
     }
 
@@ -501,7 +506,7 @@ impl Desk {
     fn hello(&self) -> Result<Report, String> {
         let its_projects = self.0.worker.projects().map_err(say)?;
         let held = self.0.held.lock().unwrap();
-        let info = held.info.clone();
+        let (info, there) = (held.info.clone(), held.folders.clone());
         let projects = its_projects
             .into_iter()
             .filter_map(|id| Some((id, held.knows(id)?)))
@@ -520,6 +525,7 @@ impl Desk {
             threads: self.0.worker.all().map_err(say)?,
             projects,
             profiles,
+            there,
         })
     }
 
@@ -654,14 +660,7 @@ impl Desk {
                 biased;
                 () = out.closed() => return Ok(()),
                 Some(answer) = answers.recv() => {
-                    let mut reports = vec![];
-                    for _ in 0..updates.len() {
-                        match updates.try_recv() {
-                            Ok(update) => reports.extend(self.describe(update, watched)),
-                            Err(broadcast::error::TryRecvError::Lagged(_)) => reports.push(self.hello()?),
-                            Err(_) => break,
-                        }
-                    }
+                    let mut reports = self.what_happened(&mut updates, watched)?;
                     for _ in 0..extra.len() {
                         match extra.try_recv() {
                             Ok(report) => reports.push(report),
@@ -678,7 +677,11 @@ impl Desk {
                     Err(broadcast::error::RecvError::Closed) => return Ok(()),
                 },
                 report = extra.recv() => match report {
-                    Ok(report) => vec![report],
+                    Ok(report) => {
+                        let mut reports = self.what_happened(&mut updates, watched)?;
+                        reports.push(report);
+                        reports
+                    }
                     Err(broadcast::error::RecvError::Lagged(_)) => { say_hello = true; vec![] }
                     Err(broadcast::error::RecvError::Closed) => return Ok(()),
                 },
@@ -689,6 +692,22 @@ impl Desk {
                 }
             }
         }
+    }
+
+    fn what_happened(
+        &self,
+        updates: &mut broadcast::Receiver<Update>,
+        watched: &Mutex<HashSet<ThreadId>>,
+    ) -> Result<Vec<Report>, String> {
+        let mut reports = vec![];
+        for _ in 0..updates.len() {
+            match updates.try_recv() {
+                Ok(update) => reports.extend(self.describe(update, watched)),
+                Err(broadcast::error::TryRecvError::Lagged(_)) => reports.push(self.hello()?),
+                Err(_) => break,
+            }
+        }
+        Ok(reports)
     }
 
     fn describe(&self, update: Update, watched: &Mutex<HashSet<ThreadId>>) -> Vec<Report> {
@@ -735,7 +754,9 @@ impl Desk {
             Update::Quota { profile, readings } => {
                 vec![Report::Quota { profile, readings }]
             }
-            Update::SignIn { .. } | Update::NeedsTitle { .. } | Update::BranchNamed => vec![],
+            Update::SignIn { .. } | Update::NeedsTitle { .. } | Update::BranchNamed { .. } => {
+                vec![]
+            }
             Update::WaitsForYou { thread, text } => {
                 let why = Why::Failed;
                 vec![Report::Alert { thread, why, text }]
@@ -913,7 +934,7 @@ impl Desk {
             notes: start.notes,
         };
         let thread = self.0.worker.create_alone(new, &only).await?;
-        self.show_branches();
+        self.knows_the_branch_of(thread);
         Ok(thread)
     }
 
@@ -952,19 +973,6 @@ impl Desk {
         let started = meh_telemetry::blocking(move || habitat::start_chat(&at)).await;
         started.map_err(say)?.map_err(say)?;
         Ok(repo)
-    }
-
-    pub fn show_branches(&self) {
-        let worker = &self.0.worker;
-        let Some(all) = log_error("couldn't list threads", worker.all()) else {
-            return;
-        };
-        let branch = |thread: ThreadId| {
-            let branch = worker.local(thread).ok()?.worktree.branch;
-            (!branch.is_empty()).then_some((thread, branch))
-        };
-        let branches = all.into_keys().filter_map(branch).collect();
-        self.set_info(|info| info.threads.branches = branches);
     }
 
     pub fn info(&self) -> WorkerInfo {
@@ -1223,7 +1231,7 @@ impl Desk {
                 return Ok(Some(self.put_away(thread, &drop_folders).await));
             }
             ThreadCommand::DropFolder => worker.drop_folder(thread).await.map(|()| {
-                self.set_info(|info| info.threads.unsaved.retain(|it| it.thread != thread));
+                self.has_nothing_unsaved(thread);
             }),
             ThreadCommand::Restore => worker.restore(thread).await,
             ThreadCommand::Keep => self.keep(thread),
@@ -1298,11 +1306,13 @@ impl Desk {
                 unsaved.push(folder);
             }
         }
-        self.set_info(|info| {
-            info.threads
-                .unsaved
-                .retain(|it| !threads.contains(&it.thread));
-            info.threads.unsaved.extend(unsaved.iter().cloned());
+        self.set_folders(|folders| {
+            let its = folders.iter_mut().filter(|(id, _)| threads.contains(id));
+            its.for_each(|(_, there)| there.unsaved = None);
+            for folder in &unsaved {
+                let there = folders.entry(folder.thread).or_default();
+                there.unsaved = Some(folder.clone());
+            }
         });
         PutAway {
             unsaved,

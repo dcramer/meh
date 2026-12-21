@@ -88,6 +88,7 @@ async fn an_app_gives_what_the_gateway_wants_and_can_go() {
         unpacks: true,
     };
     let hello = Report::Hello {
+        there: Default::default(),
         info: WorkerInfo {
             update: UpdateThere {
                 release: "1.0.0".into(),

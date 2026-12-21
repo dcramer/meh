@@ -41,6 +41,7 @@ async fn an_old_thread_isnt_on_the_list_but_can_be_found_and_asked_for() {
             threads: all.into(),
             projects: Default::default(),
             profiles: Default::default(),
+            there: Default::default(),
         },
     );
     let caller = || gateway.lets_in(app, &[Scope::Read]).unwrap();

@@ -1,4 +1,8 @@
-use crate::{desk::Desk, now_ms, worker::WorkerError};
+use crate::{
+    desk::{Desk, folders},
+    now_ms,
+    worker::WorkerError,
+};
 use meh_link::{
     answer::Failure,
     api::{Threads, family, root},
@@ -9,7 +13,7 @@ use meh_proto::{
     id::ThreadId,
     thread::{Doing, Later, Summary},
 };
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 const STALE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
@@ -109,21 +113,23 @@ impl Desk {
     }
 
     pub(super) async fn find_stale(&self) -> Result<(), WorkerError> {
-        let mut found = BTreeSet::new();
+        let mut found = BTreeMap::new();
         for (thread, summary, kept) in self.worker().look_up(|reads| reads.open_and_kept())? {
             let is_stale = stale(&summary, kept, now_ms());
             if is_stale && !self.nothing_to_keep(thread).await.unwrap_or(true) {
-                found.insert(thread);
+                found.insert(thread, true);
             }
         }
-        self.set_info(|info| info.threads.stale = found);
+        self.set_folders(|all| folders::are_only(all, found, |there| &mut there.is_stale));
         Ok(())
     }
 
     pub fn keep(&self, thread: ThreadId) -> Result<(), WorkerError> {
         self.worker().keep(thread, now_ms())?;
-        self.set_info(|info| {
-            info.threads.stale.remove(&thread);
+        self.set_folders(|folders| {
+            if let Some(its) = folders.get_mut(&thread) {
+                its.is_stale = false;
+            }
         });
         Ok(())
     }

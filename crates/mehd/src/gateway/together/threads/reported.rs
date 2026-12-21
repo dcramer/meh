@@ -13,7 +13,7 @@ use crate::{
     },
     log_error, now_ms,
 };
-use meh_link::api::{Index, Listed, ThreadNews, extensions::has_stopped, for_worker, order};
+use meh_link::api::{Index, Listed, There, ThreadNews, extensions::has_stopped, for_worker, order};
 use meh_proto::{
     id::{DeviceId, ProjectId, ThreadId},
     thread::{Summary, Trail},
@@ -46,7 +46,7 @@ pub fn left_a_trail(
     })
 }
 
-pub fn says(core: &mut Core, thread: ThreadId, listed: Listed) -> Result<()> {
+pub fn says(core: &mut Core, thread: ThreadId, mut listed: Listed) -> Result<()> {
     let worker = listed.worker;
     if is_elsewhere(core, thread, worker) {
         let mut view = core.view();
@@ -64,8 +64,32 @@ pub fn says(core: &mut Core, thread: ThreadId, listed: Listed) -> Result<()> {
             Some(Due::HasToBeNoted) => return deletes_them_too(core, worker, &[thread]),
             None => {}
         }
+        let mut view = core.view();
+        let copies = &mut view.mine_mut::<threads::State>().listing.copies;
+        if let Some(copy) = copies.isnt_there(thread, worker) {
+            listed.there = copy.there;
+        }
     }
     lists(core, thread, listed)
+}
+
+pub fn folders_are(core: &mut Core, worker: DeviceId, its: Vec<(ThreadId, There)>) -> Result<()> {
+    let is_pushed = core.save(While::ItMoves, Keep::Soon, |step| {
+        threads::folders_are(step, worker, its)
+    })?;
+    if is_pushed {
+        github::plan(&mut core.view());
+    }
+    Ok(())
+}
+
+pub fn has_folders(
+    core: &mut Core,
+    worker: DeviceId,
+    has: BTreeMap<ThreadId, There>,
+) -> Result<()> {
+    let its = threads::folders_on(&core.view(), worker, has);
+    folders_are(core, worker, its)
 }
 
 fn deletes_them_too(core: &mut Core, worker: DeviceId, all: &[ThreadId]) -> Result<()> {
@@ -219,6 +243,7 @@ pub fn says_hello(
     core: &mut Core,
     worker: DeviceId,
     has: BTreeMap<ThreadId, (ProjectId, Summary)>,
+    there: BTreeMap<ThreadId, There>,
 ) -> Result<Vec<ThreadId>> {
     let mut went_wrong = WentWrong::default();
     let mut went_on = went_on_since(core.view().index(), &has);
@@ -252,6 +277,8 @@ pub fn says_hello(
     let mut view = core.view();
     let its = &mut view.mine_mut::<threads::State>().listing.copies;
     its.are_only(worker, copies);
+    went_wrong.unless(has_folders(core, worker, there));
+    let view = core.view();
     let its = threads::threads_of(view.index(), worker);
     archives_along(core, &its);
     let mut view = core.view();

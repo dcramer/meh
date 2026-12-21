@@ -1,6 +1,6 @@
 use super::Tried;
 use crate::{
-    desk::Desk,
+    desk::{Desk, folders},
     habitat, load, log_error, now_ms,
     worker::{Cleanup, OnUnsaved, WorkerError},
 };
@@ -148,7 +148,10 @@ impl Desk {
         let archived = archived.map(|(thread, ..)| *thread);
         let unsaved = self.unsaved_among(archived).await;
         let have_unsaved: BTreeSet<_> = unsaved.iter().map(|it| it.thread).collect();
-        self.set_info(|info| info.threads.unsaved = unsaved);
+        let unsaved = unsaved.into_iter().map(|its| (its.thread, Some(its)));
+        self.set_folders(|all| {
+            folders::are_only(all, unsaved.collect(), |there| &mut there.unsaved);
+        });
         let folders = there.into_iter().map(|(thread, project, summary, local)| {
             let its = Worktree {
                 is_for_a_chat: local.is_chat,
@@ -220,7 +223,7 @@ impl Desk {
     fn has_cleaned_up(&self, thread: ThreadId, why: Why) -> Result<(), WorkerError> {
         self.note_a_clean_up(thread, why, now_ms())?;
         self.has_removed_the_folder_of(thread);
-        self.set_info(|info| info.threads.unsaved.retain(|it| it.thread != thread));
+        self.has_nothing_unsaved(thread);
         Ok(())
     }
 }

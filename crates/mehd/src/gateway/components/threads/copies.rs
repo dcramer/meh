@@ -1,4 +1,4 @@
-use meh_link::api::Listed;
+use meh_link::api::{Listed, There};
 use meh_proto::id::{DeviceId, ThreadId};
 use std::collections::BTreeMap;
 
@@ -12,7 +12,24 @@ impl Copies {
 
     pub fn is_there(&mut self, thread: ThreadId, listed: Listed) {
         let its = self.0.entry(listed.worker).or_default();
-        its.insert(thread, listed);
+        let before = its.remove(&thread);
+        let there = before.map_or(listed.there, |before| before.there);
+        its.insert(thread, Listed { there, ..listed });
+    }
+
+    pub fn folder_is(&mut self, thread: ThreadId, on: DeviceId, there: There) {
+        let its = self.0.get_mut(&on).and_then(|its| its.get_mut(&thread));
+        if let Some(copy) = its {
+            copy.there = there;
+        }
+    }
+
+    pub fn on(&self, device: DeviceId) -> impl Iterator<Item = ThreadId> {
+        self.0
+            .get(&device)
+            .into_iter()
+            .flat_map(BTreeMap::keys)
+            .copied()
     }
 
     pub fn isnt_there(&mut self, thread: ThreadId, on: DeviceId) -> Option<Listed> {

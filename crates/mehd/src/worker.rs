@@ -164,7 +164,9 @@ pub enum Update {
     NeedsTitle {
         thread: ThreadId,
     },
-    BranchNamed,
+    BranchNamed {
+        thread: ThreadId,
+    },
     Gone {
         thread: ThreadId,
     },

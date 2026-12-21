@@ -328,7 +328,12 @@ impl Actor {
             }
         }
         self.keep(local);
-        let _ = self.shared.updates.send(Update::BranchNamed);
+        self.says_its_branch();
+    }
+
+    fn says_its_branch(&self) {
+        let thread = self.thread;
+        let _ = self.shared.updates.send(Update::BranchNamed { thread });
     }
 
     async fn branch_for_its_title(&mut self) -> Result<Option<String>> {
@@ -377,6 +382,7 @@ impl Actor {
         };
         let mut local = self.next_local();
         let mut items = vec![];
+        let has_started_over = matches!(restored, Restored::StartedOver(_));
         if let Restored::StartedOver(worktree) = restored {
             local.worktree = worktree;
             let item = NewItem {
@@ -395,6 +401,9 @@ impl Actor {
             local: Some(local),
             ..Change::default()
         });
+        if has_started_over {
+            self.says_its_branch();
+        }
         for done in restores {
             self.restore(done);
         }

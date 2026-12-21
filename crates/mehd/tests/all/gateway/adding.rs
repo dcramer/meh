@@ -398,6 +398,7 @@ async fn a_profile_a_worker_brings_gets_a_name_of_its_own() {
         threads: Default::default(),
         projects: Default::default(),
         profiles: brought.collect(),
+        there: Default::default(),
     };
     let taken = worker
         .gateway

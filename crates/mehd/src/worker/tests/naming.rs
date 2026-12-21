@@ -35,7 +35,7 @@ async fn a_threads_first_title_names_its_branch_while_the_agent_works() {
         (after.folder(), &after.base),
         (before.folder(), &before.base)
     );
-    let is_told = |update| matches!(update, Update::BranchNamed);
+    let is_told = |update| matches!(update, Update::BranchNamed { .. });
     assert!(std::iter::from_fn(|| updates.try_recv().ok()).any(is_told));
 
     bench

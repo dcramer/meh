@@ -137,6 +137,7 @@ async fn a_model_a_device_doesnt_have_is_refused_there() {
         threads: BTreeMap::new(),
         projects: BTreeMap::new(),
         profiles: BTreeMap::new(),
+        there: Default::default(),
     };
     let model = Model {
         id: "big-2".into(),

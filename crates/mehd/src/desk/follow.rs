@@ -17,7 +17,7 @@ const TITLE_TRIES: usize = 3;
 impl Desk {
     pub async fn follow(self) {
         let mut updates = self.worker().updates();
-        self.show_branches();
+        self.knows_every_branch();
         let mut titles: HashMap<ThreadId, JoinHandle<()>> = HashMap::new();
         loop {
             match updates.recv().await {
@@ -55,7 +55,9 @@ impl Desk {
                     Ok(true) => self.sign_in_of_sandboxes_changed(profile, works),
                     _ => self.sign_in_changed(profile, works),
                 },
-                Ok(Update::BranchNamed) | Err(RecvError::Lagged(_)) => self.show_branches(),
+                Ok(Update::BranchNamed { thread }) => self.knows_the_branch_of(thread),
+                Ok(Update::Gone { thread }) => self.has_no_folder_now(thread),
+                Err(RecvError::Lagged(_)) => self.knows_every_branch(),
                 Ok(_) => {}
                 Err(RecvError::Closed) => return,
             }

@@ -98,6 +98,7 @@ async fn a_debug_report_names_who_is_off_and_who_is_slow_and_has_the_rest() {
             threads: Default::default(),
             projects: Default::default(),
             profiles: Default::default(),
+            there: Default::default(),
         };
         worker.reports(&gateway, hello);
     }

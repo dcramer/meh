@@ -34,8 +34,6 @@ pub struct KnownThread {
     #[serde(flatten)]
     pub listed: Listed,
     #[serde(default)]
-    pub branch: Option<String>,
-    #[serde(default)]
     pub hears_once: bool,
 }
 

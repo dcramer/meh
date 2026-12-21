@@ -1575,7 +1575,10 @@ async fn archiving_deletes_the_folders_you_agreed_to_and_loses_nothing_else() {
     let put_away = remote.app.ask(archive).await.unwrap();
     assert_eq!(put_away.unsaved, [changed(below)]);
     assert_eq!(look().await, [], "it's archived, so it was looked at");
-    let kept = |index: &Index| index.workers[&remote.worker].threads.unsaved == [changed(below)];
+    let kept = |index: &Index| {
+        let of = |thread| index.threads[&thread].there.unsaved.clone();
+        (of(thread), of(below)) == (None, Some(changed(below)))
+    };
     until(&mut news, &mut index, kept).await;
 }
 
@@ -2189,12 +2192,10 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     );
     meh_testing::until(
         async || {
-            gateway.index().workers[&remote.worker]
-                .threads
-                .branches
-                .clone()
+            let index = gateway.index();
+            index.threads.get(&child).cloned()
         },
-        |branches| branches.contains_key(&child),
+        |its| its.as_ref().is_some_and(|its| its.there.branch.is_some()),
     )
     .await;
     use_tool("thread_send", json!({"thread": name, "message": "Again"}))

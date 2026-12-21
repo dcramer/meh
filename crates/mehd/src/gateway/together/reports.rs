@@ -4,7 +4,8 @@ mod tests;
 use super::{
     follow, for_agents, lending,
     threads::{
-        GIVES_UP_AFTER, happened, is_gone, left_a_trail, says, says_hello, starts_what_waits,
+        GIVES_UP_AFTER, folders_are, happened, has_folders, is_gone, left_a_trail, says,
+        says_hello, starts_what_waits,
     },
 };
 use crate::{
@@ -25,7 +26,8 @@ use crate::{
 use meh_link::{
     answer::read,
     api::{
-        KnownProject, Listed, News, Report, ThreadNews, WorkerInfo, agents::ModelsSaid, ask, order,
+        KnownProject, Listed, News, Report, There, ThreadNews, WorkerInfo, agents::ModelsSaid, ask,
+        order,
     },
     place,
     shared::Profile,
@@ -46,11 +48,13 @@ struct Brought {
 pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report) -> Result<()> {
     match report {
         Report::Hello {
-            info,
+            mut info,
             threads,
             projects,
             profiles,
+            there,
         } => {
+            let there = in_one(&mut info).unwrap_or(there);
             let used = threads.values().map(|(_, summary)| summary.profile);
             let brought = Brought {
                 projects,
@@ -64,7 +68,7 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
                 if waits && !is_told {
                     follow::tell_settings(&mut core.view(), vec![worker]);
                 }
-                says_hello(core, worker, threads)
+                says_hello(core, worker, threads, there)
             });
             threads::are_being_listed(&mut core.view(), false);
             let left = left?;
@@ -72,8 +76,12 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
                 tokio::spawn(asks_for_trails(gateway.clone(), worker, left));
             }
         }
-        Report::Info { info } => {
+        Report::Info { mut info } => {
+            let there = in_one(&mut info);
             said_of_itself(core, worker, info, Brought::default(), Keep::Soon)?;
+            if let Some(there) = there {
+                has_folders(core, worker, there)?;
+            }
         }
         Report::Load { load } => core.view().show(News::Load { worker, load }),
         Report::Thread {
@@ -81,6 +89,7 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
             project,
             summary,
         } => says(core, thread, Listed::new(worker, project, *summary))?,
+        Report::There { thread, there } => folders_are(core, worker, vec![(thread, there)])?,
         Report::ThreadGone { thread } => is_gone(core, worker, thread)?,
         Report::Trail { thread, trail } => left_a_trail(core, worker, thread, &trail)?,
         Report::Event { thread, event } => {
@@ -111,6 +120,11 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
         _ => {}
     }
     Ok(())
+}
+
+fn in_one(info: &mut WorkerInfo) -> Option<BTreeMap<ThreadId, There>> {
+    let its = std::mem::take(&mut info.threads.in_one);
+    (!info.threads.tells_of_each).then(|| its.of_each())
 }
 
 async fn asks_for_trails(gateway: Gateway, worker: DeviceId, left: Vec<ThreadId>) {

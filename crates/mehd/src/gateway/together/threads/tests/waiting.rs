@@ -263,6 +263,7 @@ async fn a_device_that_restarts_gets_what_waits_once_its_back() {
         threads: [(home.start.id, (home.start.project, home.its()))].into(),
         projects: Default::default(),
         profiles: Default::default(),
+        there: Default::default(),
     };
     home.near.reports(&home.gateway, hello);
     home.near.is_asked(message(next)).await;

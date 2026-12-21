@@ -9,7 +9,7 @@ use super::{
     endpoint::{Live, endpoint},
     extensions::ExtensionsThere,
     projects::ProjectsThere,
-    threads::{Held, There, ThreadsThere},
+    threads::{Held, ThreadsThere},
     updates::UpdateThere,
 };
 use crate::{habitat::HabitatsThere, load::LoadReport};
@@ -106,17 +106,7 @@ impl WorkerInfo {
         !self.online && !self.update.is_restarting
     }
 
-    pub fn has(&self, thread: ThreadId) -> There {
-        let mut unsaved = self.threads.unsaved.iter();
-        There {
-            held: self.keeps_waiting(thread),
-            is_stale: self.online && self.threads.stale.contains(&thread),
-            unsaved: unsaved.find(|it| it.thread == thread).cloned(),
-            left: self.threads.left.get(&thread).cloned().unwrap_or_default(),
-        }
-    }
-
-    fn keeps_waiting(&self, thread: ThreadId) -> Option<Held> {
+    pub(super) fn keeps_waiting(&self, thread: ThreadId) -> Option<Held> {
         let held = self.threads.line.as_ref()?.holds(thread)?;
         Some(if self.is_away() { Held::Away } else { held })
     }
@@ -232,7 +222,7 @@ mod tests {
             "hold": { "until_ms": 1, "running": 1, "threads": [thread], "can_start_anyway": true }
         }))
         .unwrap();
-        assert_eq!(with_old_hold.has(thread).held, None);
+        assert_eq!(with_old_hold.keeps_waiting(thread), None);
     }
 
     #[test]
@@ -247,12 +237,12 @@ mod tests {
             threads: vec![first, second],
         });
         let limit = |ahead| Some(Held::Limit { most: 1, ahead });
-        assert_eq!(info.has(first).held, limit(0));
-        assert_eq!(info.has(second).held, limit(1));
-        assert_eq!(info.has(running).held, None);
+        assert_eq!(info.keeps_waiting(first), limit(0));
+        assert_eq!(info.keeps_waiting(second), limit(1));
+        assert_eq!(info.keeps_waiting(running), None);
         (info.online, info.update.is_restarting) = (false, true);
-        assert_eq!(info.has(first).held, limit(0), "it's back in a moment");
+        assert_eq!(info.keeps_waiting(first), limit(0), "it's back in a moment");
         info.update.is_restarting = false;
-        assert_eq!(info.has(first).held, Some(Held::Away));
+        assert_eq!(info.keeps_waiting(first), Some(Held::Away));
     }
 }

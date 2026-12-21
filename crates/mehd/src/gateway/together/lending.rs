@@ -148,6 +148,7 @@ mod tests {
             threads: threads.collect(),
             projects: BTreeMap::new(),
             profiles: claimed.clone().into(),
+            there: Default::default(),
         };
         gateway.report(worker, link, vec![hello]).unwrap();
         let profiles = gateway.index().state.profiles;

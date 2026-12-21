@@ -80,6 +80,7 @@ fn hello(projects: impl IntoIterator<Item = (ProjectId, KnownProject)>) -> Repor
         threads: BTreeMap::new(),
         projects: projects.into_iter().collect(),
         profiles: BTreeMap::new(),
+        there: Default::default(),
     }
 }
 

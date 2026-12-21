@@ -626,6 +626,7 @@ pub(super) fn with_a_thread(bench: &Bench) -> (DeviceId, u64, ThreadId) {
         threads: [(thread, (ProjectId::made_at(1), summary))].into(),
         projects: BTreeMap::new(),
         profiles: BTreeMap::new(),
+        there: Default::default(),
     };
     gateway.report(worker, link, vec![has_a_thread]).unwrap();
     (worker, link, thread)

@@ -63,6 +63,7 @@ impl Old {
             threads,
             projects: BTreeMap::new(),
             profiles: BTreeMap::new(),
+            there: Default::default(),
         });
     }
 

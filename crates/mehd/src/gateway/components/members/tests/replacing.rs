@@ -11,7 +11,10 @@ use crate::gateway::{
 };
 use axum::http::HeaderMap;
 use meh_link::{
-    api::{News, Report, Scope, ThreadCommand, What, order, threads::FollowThread},
+    api::{
+        News, Report, Scope, ThreadCommand, What, order,
+        threads::{FollowThread, There},
+    },
     concern::Concern,
     shared::{Profile, Project, State},
 };
@@ -67,6 +70,22 @@ async fn threads_the_new_one_has_go_on_there_and_never_leave_the_list() {
     assert_eq!(home.on(home.new.id), all(&OURS));
     let unread = &home.gateway().index().notifications.unread;
     assert!(unread.contains_key(&OURS[0]));
+}
+
+#[test]
+fn threads_have_the_folders_of_the_new_one() {
+    let home = Home::whose_new_one_has(&OURS[..1]);
+    let on = |worker: &Worker, thread, branch: &str| {
+        let there = There {
+            branch: Some(branch.into()),
+            ..There::default()
+        };
+        worker.reports(home.gateway(), Report::There { thread, there });
+    };
+    on(&home.new, OURS[0], "meh/new");
+    home.replaces().unwrap();
+    let branch = home.listed()[&OURS[0]].there.branch.clone();
+    assert_eq!(branch.as_deref(), Some("meh/new"));
 }
 
 #[tokio::test]

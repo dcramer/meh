@@ -37,8 +37,8 @@ pub use held::{
     seen_by_now, send_paused, was_refused, with_held,
 };
 pub use listing::{
-    Left, Listing, Said, device_is, forget, is_listed, is_read, join, left, owed_reads,
-    owes_no_read, threads_of, whats_new, when_device_is, who_took_over,
+    Left, Listing, Said, device_is, folders_are, folders_on, forget, is_listed, is_read, join,
+    left, owed_reads, owes_no_read, threads_of, whats_new, when_device_is, who_took_over,
     with_news_of_their_pull_request,
 };
 pub use owed::{has_no_such_thread, hears_it, runs, tells_each, wakes};
@@ -51,8 +51,8 @@ pub use requests::routes;
 pub use screens::hand_on;
 pub use starts::{OneAtATime, Starts, are_deleted, didnt_start, goes_to};
 pub use store::{
-    DELETIONS_BY_WORKER, HELD_FOR_STARTS_TOO, HELD_MESSAGES, TRAILS, WHY_NOT_SENT, held_answers,
-    held_messages, keeps_held_files_apart, kept_starting,
+    DELETIONS_BY_WORKER, HELD_FOR_STARTS_TOO, HELD_MESSAGES, TRAILS, WHY_NOT_SENT,
+    has_its_own_folder, held_answers, held_messages, keeps_held_files_apart, kept_starting,
 };
 pub use terminals::has_output;
 pub use waited_for::{are_being_listed, has_heard_from_all, tells_of_others};

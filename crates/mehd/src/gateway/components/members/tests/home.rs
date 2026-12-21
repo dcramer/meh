@@ -59,6 +59,7 @@ pub fn has(machine: &str, threads: &[ThreadId]) -> Report {
         false => summary(ProfileId::made_at(1)),
     };
     Report::Hello {
+        there: Default::default(),
         info: WorkerInfo {
             machine: Some(machine.into()),
             ..WorkerInfo::default()

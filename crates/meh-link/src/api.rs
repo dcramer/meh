@@ -319,9 +319,11 @@ impl Listed {
         .with(There::default(), false)
     }
 
-    pub fn on(self, thread: ThreadId, info: Option<&WorkerInfo>) -> Self {
-        let there = info.map(|info| info.has(thread)).unwrap_or_default();
-        self.with(there, info.is_none_or(WorkerInfo::is_away))
+    pub fn on(mut self, thread: ThreadId, info: Option<&WorkerInfo>) -> Self {
+        self.there.held = info.and_then(|info| info.keeps_waiting(thread));
+        self.there.is_stale &= info.is_some_and(|info| info.online);
+        self.says_how_it_is(info.is_none_or(WorkerInfo::is_away));
+        self
     }
 
     pub fn with(mut self, there: There, is_away: bool) -> Self {
@@ -938,6 +940,8 @@ pub enum Report {
         projects: BTreeMap<ProjectId, KnownProject>,
         #[serde(default)]
         profiles: BTreeMap<ProfileId, Profile>,
+        #[serde(default)]
+        there: BTreeMap<ThreadId, There>,
     },
     Info {
         info: WorkerInfo,
@@ -954,6 +958,10 @@ pub enum Report {
         thread: ThreadId,
         project: ProjectId,
         summary: Box<Summary>,
+    },
+    There {
+        thread: ThreadId,
+        there: There,
     },
     ThreadGone {
         thread: ThreadId,

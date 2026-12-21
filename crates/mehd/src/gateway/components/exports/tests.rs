@@ -109,6 +109,7 @@ impl Office {
             threads: [(thread, (shop, summary(ProfileId::made_at(1))))].into(),
             projects: [].into(),
             profiles: [].into(),
+            there: Default::default(),
         };
         worker.reports(gateway, hello);
         let id = MessageId::made_at(1);

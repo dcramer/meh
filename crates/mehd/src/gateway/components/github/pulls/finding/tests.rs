@@ -3,7 +3,7 @@ use crate::gateway::{
     bench::{Bench, Worker, summary},
     components::github::tests::{HOUR, Open, Pretend, has_a_project, is_signed_in, with},
 };
-use meh_link::api::{Report, What, WorkerInfo};
+use meh_link::api::{Report, What, WorkerInfo, threads::There};
 use meh_proto::{
     event::{Archived, PrState},
     id::{ProfileId, ProjectId},
@@ -56,20 +56,30 @@ impl Desk {
         }
     }
 
-    fn info(pushed: &[(ThreadId, &str, Pushed)]) -> WorkerInfo {
+    fn info() -> WorkerInfo {
         let mut info = WorkerInfo::default();
-        for (thread, branch, pushed) in pushed {
-            info.threads.branches.insert(*thread, (*branch).to_owned());
-            info.threads.pushed.insert(*thread, pushed.clone());
-        }
+        info.threads.tells_of_each = true;
         info
+    }
+
+    fn there(pushed: &[(ThreadId, &str, Pushed)]) -> BTreeMap<ThreadId, There> {
+        let its = pushed.iter().map(|(thread, branch, pushed)| {
+            let there = There {
+                branch: Some((*branch).to_owned()),
+                pushed: Some(pushed.clone()),
+                ..There::default()
+            };
+            (*thread, there)
+        });
+        its.collect()
     }
 
     fn has(&self, summary: &Summary, pushed: &[(ThreadId, &str, Pushed)]) {
         let its = pushed.iter();
         let its = its.map(|(id, ..)| (*id, (self.project, summary.clone())));
         let hello = Report::Hello {
-            info: Self::info(pushed),
+            info: Self::info(),
+            there: Self::there(pushed),
             threads: its.collect(),
             projects: BTreeMap::new(),
             profiles: BTreeMap::new(),
@@ -78,9 +88,10 @@ impl Desk {
     }
 
     fn pushes(&self, pushed: &[(ThreadId, &str, Pushed)]) {
-        let info = Self::info(pushed);
-        self.worker
-            .reports(&self.bench.gateway, Report::Info { info });
+        for (thread, there) in Self::there(pushed) {
+            let report = Report::There { thread, there };
+            self.worker.reports(&self.bench.gateway, report);
+        }
     }
 
     async fn asks(&self, times: usize) {
@@ -253,7 +264,7 @@ async fn it_isnt_asked_for_a_device_that_may_not_know_or_a_thread_put_away() {
     desk.bench.edits(works).unwrap();
     desk.bench.edits(in_group(Some("Home"))).unwrap();
     desk.has(&without(), &its);
-    let mut says = Desk::info(&its);
+    let mut says = Desk::info();
     let remote = "https://github.com/acme/api".to_owned();
     says.projects.remotes = [(project, remote)].into();
     desk.worker

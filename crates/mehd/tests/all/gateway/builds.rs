@@ -148,6 +148,7 @@ impl Fake {
             threads: BTreeMap::new(),
             projects: BTreeMap::new(),
             profiles: BTreeMap::new(),
+            there: Default::default(),
         };
         assert!(gateway.report(id, link, vec![hello]).unwrap());
         let task = tokio::spawn(async move {

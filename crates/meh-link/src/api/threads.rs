@@ -73,15 +73,12 @@ pub struct Left {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ThreadsThere {
-    pub stale: BTreeSet<ThreadId>,
-    pub unsaved: Vec<UnsavedFolder>,
     pub disk_bytes: u64,
     pub line: Option<Line>,
-    pub branches: BTreeMap<ThreadId, String>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub pushed: BTreeMap<ThreadId, Pushed>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub left: BTreeMap<ThreadId, Vec<Left>>,
+    #[serde(flatten)]
+    pub in_one: InOne,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub tells_of_each: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hears_once: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -90,6 +87,44 @@ pub struct ThreadsThere {
     pub knows_edits: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hears_of_others: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InOne {
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub stale: BTreeSet<ThreadId>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unsaved: Vec<UnsavedFolder>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub branches: BTreeMap<ThreadId, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub pushed: BTreeMap<ThreadId, Pushed>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub left: BTreeMap<ThreadId, Vec<Left>>,
+}
+
+impl InOne {
+    pub fn of_each(self) -> BTreeMap<ThreadId, There> {
+        let mut all = BTreeMap::<_, There>::new();
+        for thread in self.stale {
+            all.entry(thread).or_default().is_stale = true;
+        }
+        for its in self.unsaved {
+            let there = all.entry(its.thread).or_default();
+            there.unsaved = Some(its);
+        }
+        for (thread, branch) in self.branches {
+            all.entry(thread).or_default().branch = Some(branch);
+        }
+        for (thread, pushed) in self.pushed {
+            all.entry(thread).or_default().pushed = Some(pushed);
+        }
+        for (thread, left) in self.left {
+            all.entry(thread).or_default().left = left;
+        }
+        all
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +142,10 @@ pub struct There {
     pub unsaved: Option<UnsavedFolder>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub left: Vec<Left>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pushed: Option<Pushed>,
 }
 
 impl There {

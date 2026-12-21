@@ -242,10 +242,8 @@ fn known_threads(index: &Index, asked: &ask::Threads) -> BTreeMap<ThreadId, Know
     let its = its.filter(|(id, listed)| listed.project == asked.project && is_asked(id));
     let known = |(id, listed): (&ThreadId, &Listed)| {
         let worker = index.workers.get(&listed.worker);
-        let branch = worker.and_then(|its| its.threads.branches.get(id)).cloned();
         let known = KnownThread {
             listed: listed.clone(),
-            branch,
             hears_once: worker.is_some_and(|its| its.threads.hears_once),
         };
         (*id, known)
