@@ -161,11 +161,8 @@ impl Shell {
             View::Facts { rows, code } => (rows, code),
             other => return Some(self.render_view(&other, "info".to_owned(), window, cx)),
         };
-        let memory = self.memory().filter(|_| up.is_empty()).map(|memory| {
-            fact("Memory", cx)
-                .child(div().flex_1().child(memory))
-                .child(self.render_stop_all(cx))
-        });
+        let memory = self.memory().filter(|_| up.is_empty());
+        let memory = memory.map(|memory| fact("Memory", cx).child(memory));
         let rows = rows.into_iter().map(|(name, value)| {
             let is_code = code.contains(&name);
             let words = if is_code {

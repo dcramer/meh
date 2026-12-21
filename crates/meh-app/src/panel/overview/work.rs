@@ -67,7 +67,7 @@ impl Shell {
         Some(info.glance.as_ref()?.says.clone())
     }
 
-    pub(super) fn render_stop_all(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_stop_all(&self, cx: &mut Context<Self>) -> AnyElement {
         let does = Button::new("Stop", json!({"do": "stop"})).confirm(STOPS);
         self.render_does(INFO, "Stop what it's running", does, Weight::Quiet, cx)
     }
