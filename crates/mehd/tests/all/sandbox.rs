@@ -162,8 +162,8 @@ impl Sandboxed {
         in_room(&self.folder, self.thread, &self.room, &self.work, internet)
     }
 
-    async fn runs(&self, script: &str) -> Result<(), String> {
-        let spec = StartScript {
+    fn script(&self, script: &str) -> StartScript {
+        StartScript {
             thread: self.thread,
             kind: ScriptKind::Setup,
             script: script.to_owned(),
@@ -171,7 +171,11 @@ impl Sandboxed {
             port: None,
             path: None,
             limit_ms: 60_000,
-        };
+        }
+    }
+
+    async fn runs(&self, script: &str) -> Result<(), String> {
+        let spec = self.script(script);
         let mut script = self.runners.runtime().start_script(spec).await?;
         meh_testing::soon(&mut script.done).await
     }
@@ -214,6 +218,9 @@ impl Sandboxed {
 const ALONE: &str = "setsid";
 #[cfg(target_os = "macos")]
 const ALONE: &str = "perl -e 'use POSIX; setsid; exec @ARGV'";
+
+const ALONE_AND_KNOWN_OUTSIDE: &str = "python3 -c \
+    'import os, subprocess, sys; os.setsid(); sys.exit(subprocess.call(sys.argv[1:]))'";
 
 #[cfg(target_os = "linux")]
 const HIDDEN: &str = "No such file";
@@ -375,11 +382,26 @@ async fn only_what_it_left_is_stopped_from_outside() {
     }
     let its = Sandboxed::new();
     let runtime = its.runners.runtime();
-    its.runs("true").await.unwrap();
     let stops = || runtime.stop_left(its.thread, None);
+    let waits = "sh -c 'echo > began; until [ -e go ]; do sleep 0.05; done'";
+    let spec = its.script(&format!(
+        "{ALONE_AND_KNOWN_OUTSIDE} {waits} && echo went > said"
+    ));
+    let mut script = runtime.start_script(spec).await.unwrap();
+    let began = its.work.join("began");
+    meh_testing::until(|| async { began.exists() }, |there| *there).await;
     assert_eq!(stops().await.unwrap(), <[String; 0]>::default());
-    let left = its.leaves_one_running().await;
-    assert_eq!(stops().await.unwrap(), ["sleep 986"]);
+    fs::write(its.work.join("go"), "").unwrap();
+    assert_eq!(meh_testing::soon(&mut script.done).await, Ok(()));
+    assert_eq!(fs::read_to_string(its.work.join("said")).unwrap(), "went\n");
+
+    let left = its.leaves_running(ALONE_AND_KNOWN_OUTSIDE).await;
+    let stopped = stops().await.unwrap();
+    let names: Vec<_> = stopped.iter().map(|name| name.to_lowercase()).collect();
+    assert!(
+        matches!(&names[..], [name] if name.starts_with("python")),
+        "{names:?}"
+    );
     all_end(&left).await;
     assert_eq!(its.says("echo still here").await, "still here\n");
 }
@@ -401,15 +423,7 @@ async fn the_next_mehd_finds_the_room_and_what_runs_in_it() {
         return;
     }
     let its = Sandboxed::new();
-    let spec = StartScript {
-        thread: its.thread,
-        kind: ScriptKind::Setup,
-        script: "until [ -e go ]; do sleep 0.05; done; echo went > said".to_owned(),
-        folder: its.work.clone(),
-        port: None,
-        path: None,
-        limit_ms: 60_000,
-    };
+    let spec = its.script("until [ -e go ]; do sleep 0.05; done; echo went > said");
     let mut script = its.runners.runtime().start_script(spec).await.unwrap();
     script.disarm();
     its.runners.prepare_detach().await;
