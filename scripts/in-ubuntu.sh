@@ -13,7 +13,7 @@ shift 3
 docker info > /dev/null 2>&1 || fail "this needs Docker, running and open to $(id -un)"
 
 image=meh-release:$ubuntu
-tar -c -C scripts/release-image Dockerfile -C "$PWD" .node-version rust-toolchain.toml scripts/bootstrap.sh |
+tar -c -C scripts/release-image Dockerfile -C "$PWD" .node-version agents/node.sums rust-toolchain.toml scripts/bootstrap.sh |
   docker build --quiet --build-arg "UBUNTU=$ubuntu" --tag "$image" - > /dev/null
 kept=$PWD/target/in-ubuntu
 mkdir -p "$kept/$ubuntu" "$kept/registry"

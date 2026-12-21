@@ -54,7 +54,7 @@ before(async () => {
   for (const name of SCRIPTS) await cp(resolve(import.meta.dirname, `${name}.sh`), join(repo, `scripts/${name}.sh`));
   await cp(resolve(import.meta.dirname, 'verify/record.mjs'), join(repo, 'scripts/verify/record.mjs'));
   await cp(resolve(import.meta.dirname, 'release-image'), join(repo, 'scripts/release-image'), { recursive: true });
-  for (const name of ['.node-version', 'rust-toolchain.toml']) await cp(resolve(import.meta.dirname, '..', name), join(repo, name));
+  for (const name of ['.node-version', 'agents/node.sums', 'rust-toolchain.toml']) await cp(resolve(import.meta.dirname, '..', name), join(repo, name));
   await writeFile(join(repo, 'scripts/notice.txt'), 'version latest\n');
   await writeFile(join(repo, 'Cargo.toml'), '[workspace.package]\nversion = "0.1.0"\n');
   await writeFile(join(repo, '.gitignore'), '/target\n');
