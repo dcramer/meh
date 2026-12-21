@@ -62,6 +62,7 @@ use meh_link::{
             AnswerQuestion, ArchiveThread, ChooseModel, MarkUnread, PinThread, RenameThread,
             RestoreThread, StopThread, ThreadsFound, UseScreen,
         },
+        updates::{CheckAgent, UpdateAgent},
     },
     client::{self, ClientError, Paired},
     keys::{DeviceKey, replace_private},
@@ -273,6 +274,12 @@ enum Ask {
         device: DeviceId,
         harness: String,
     },
+    CheckAgent {
+        harness: String,
+    },
+    UpdateAgent {
+        harness: String,
+    },
     AddFoundProfile {
         harness: String,
         account: Account,
@@ -434,6 +441,8 @@ impl Ask {
             | Self::GroupProfile { .. }
             | Self::RemoveProfile { .. }
             | Self::InstallAgent { .. }
+            | Self::CheckAgent { .. }
+            | Self::UpdateAgent { .. }
             | Self::AddFoundProfile { .. }
             | Self::AddKeyProfile { .. }
             | Self::AddCloudProfile { .. }
@@ -1946,6 +1955,51 @@ impl Actor {
                 let asked = link.ask(InstallAgent { device, harness });
                 self.asking(id, async move {
                     asked.await?;
+                    Ok(Value::Null)
+                });
+            }
+            Ask::CheckAgent { harness } => {
+                let Ok(harness) = harness.parse::<Harness>() else {
+                    return self.reply(id, Err("not an agent meh knows".into()));
+                };
+                let asked = link.ask(CheckAgent { agent: harness });
+                self.asking(id, async move {
+                    asked.await?;
+                    Ok(Value::Null)
+                });
+            }
+            Ask::UpdateAgent { harness } => {
+                let Ok(harness) = harness.parse::<Harness>() else {
+                    return self.reply(id, Err("not an agent meh knows".into()));
+                };
+                let names: BTreeMap<DeviceId, String> = self
+                    .board
+                    .index
+                    .state
+                    .devices
+                    .iter()
+                    .map(|(device, info)| (*device, info.name.clone()))
+                    .collect();
+                let asked = link.ask(UpdateAgent { agent: harness });
+                self.asking(id, async move {
+                    let problems = asked.await?;
+                    if let Some(why) = problems.values().next() {
+                        let affected: Vec<String> = problems
+                            .keys()
+                            .map(|device| {
+                                names
+                                    .get(device)
+                                    .cloned()
+                                    .unwrap_or_else(|| "a device".to_owned())
+                            })
+                            .collect();
+                        let message = format!(
+                            "Couldn't update {} on {}: {why}",
+                            harness.name(),
+                            meh_client::words::all(&affected)
+                        );
+                        return Err(ClientError::GaveUp(message));
+                    }
                     Ok(Value::Null)
                 });
             }

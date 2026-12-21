@@ -139,7 +139,7 @@ pub struct CheckAgent {
     pub agent: Harness,
 }
 
-endpoint!(CheckAgent: POST "/v2/agents/{agent}/check" (agent), Admin => NewestAgent);
+endpoint!(CheckAgent: POST "/v2/agents/{agent}/check" (agent), Profiles => NewestAgent);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckAgents {}
@@ -165,4 +165,4 @@ pub struct UpdateAgent {
     pub agent: Harness,
 }
 
-endpoint!(UpdateAgent: POST "/v2/agents/{agent}/update" (agent), Admin => BTreeMap<DeviceId, String>);
+endpoint!(UpdateAgent: POST "/v2/agents/{agent}/update" (agent), Profiles => BTreeMap<DeviceId, String>);

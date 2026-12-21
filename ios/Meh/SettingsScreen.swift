@@ -451,6 +451,10 @@ private struct ProfileRow: View {
                     }
                     if profile.needs != nil {
                         StateMark(state: .needsYou)
+                    } else if profile.hasUpdate == true {
+                        Icon(name: "arrow-up", size: 14)
+                            .foregroundStyle(look.quiet)
+                            .accessibilityLabel("Update available")
                     }
                     Icon(name: "chevron-left", size: 14)
                         .foregroundStyle(look.quiet)

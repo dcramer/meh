@@ -1,4 +1,5 @@
 use meh_client::{
+    agents::{self, Act, Behind},
     compose, devices,
     harness::{By, about, agent_icon},
     system::{System, device_icon},
@@ -95,6 +96,7 @@ fn by_name(by: By) -> &'static str {
 }
 
 fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
+    let now = meh_client::now_ms();
     let method = By::of(&profile.account);
     let devices = devices_for(index, id, profile, method.is_some());
     let sign_in_on = signs_in_on(index, &devices, &profile.account);
@@ -102,7 +104,7 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
         Some(device) if !profile.account.is_shared() => format!("Needs sign-in on {}", device.name),
         _ => "Needs sign-in".to_owned(),
     };
-    let needs_sign_in = index.profile(id, meh_client::now_ms()).needs_sign_in;
+    let needs_sign_in = index.profile(id, now).needs_sign_in;
     let limits_about = if profile.account.pays_per_use() {
         None
     } else if let Some(elsewhere) = meh_client::harness::limits_seen_elsewhere(&profile.account) {
@@ -110,6 +112,8 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
     } else {
         Some("Shown after its first reply.".to_owned())
     };
+    let agent_update = agent_update_view(index, profile.harness, now);
+    let has_update = agents::mark(index, profile.harness, now).is_some();
     json!({
         "id": id,
         "name": profile.name,
@@ -126,7 +130,46 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
         "devices": devices,
         "remove_summary": remove_summary(index, id, profile),
         "limits_about": limits_about,
+        "agent_update": agent_update,
+        "has_update": has_update,
     })
+}
+
+fn agent_update_view(index: &Index, of: Harness, now: u64) -> Option<Value> {
+    let standing = agents::standing(index, of, now)?;
+    let act = standing.act.map(|act| match act {
+        Act::Check => "check",
+        Act::Update => "update",
+    });
+    let behind: Vec<Value> = standing
+        .behind
+        .into_iter()
+        .map(
+            |Behind {
+                 device,
+                 name,
+                 version,
+                 words,
+                 went_wrong,
+                 ..
+             }| {
+                json!({
+                    "device": device,
+                    "name": name,
+                    "version": version,
+                    "words": words,
+                    "went_wrong": went_wrong,
+                })
+            },
+        )
+        .collect();
+    Some(json!({
+        "name": of.name(),
+        "title": standing.title,
+        "checked": standing.checked,
+        "act": act,
+        "behind": behind,
+    }))
 }
 
 #[derive(Serialize)]
@@ -363,5 +406,91 @@ mod tests {
             email: None,
         };
         assert_eq!(signs_in_on(&index), json!(workstation), "any will do");
+    }
+
+    #[test]
+    fn profile_reports_agent_update_standing() {
+        use meh_link::api::{AgentVersion, NewestAgent};
+
+        let mut index = Index::default();
+        let profile = ProfileId::made_at(1);
+        index.state.profiles.insert(
+            profile,
+            Profile {
+                name: "Claude".into(),
+                harness: Harness::ClaudeCode,
+                account: Account::Subscription {
+                    email: None,
+                    plan: None,
+                },
+                group: None,
+            },
+        );
+        let worker = DeviceId::made_at(1);
+        index.state.devices.insert(
+            worker,
+            Device {
+                name: "workstation".into(),
+                kind: DeviceKind::Computer,
+                key: DeviceKey::generate().public(),
+                gateway: None,
+                tags: BTreeSet::new(),
+                group: None,
+                no_threads: false,
+                most_turns: None,
+                concerns: Default::default(),
+                suspended: None,
+            },
+        );
+        let mut info = WorkerInfo {
+            online: true,
+            ..Default::default()
+        };
+        info.agents.versions.insert(
+            Harness::ClaudeCode.name().to_owned(),
+            AgentVersion {
+                version: "2.1.1".into(),
+                ..Default::default()
+            },
+        );
+        index.workers.insert(worker, info);
+        index.newest_agents.insert(
+            Harness::ClaudeCode.name().to_owned(),
+            NewestAgent {
+                version: "2.2.0".into(),
+                as_of_ms: meh_client::now_ms(),
+                trouble: None,
+                ..Default::default()
+            },
+        );
+
+        let all = list(&index);
+        assert_eq!(all[0]["has_update"], json!(true));
+        let update = &all[0]["agent_update"];
+        assert_eq!(update["name"], "Claude Code");
+        assert_eq!(update["title"], "2.2.0 is out");
+        assert_eq!(update["act"], "update");
+        let behind = update["behind"].as_array().unwrap();
+        assert_eq!(behind.len(), 1);
+        assert_eq!(behind[0]["name"], "workstation");
+        assert_eq!(behind[0]["version"], "2.1.1");
+
+        index
+            .workers
+            .get_mut(&worker)
+            .unwrap()
+            .agents
+            .versions
+            .get_mut(Harness::ClaudeCode.name())
+            .unwrap()
+            .version = "2.2.0".into();
+        let all = list(&index);
+        assert_eq!(all[0]["has_update"], json!(false));
+        assert_eq!(all[0]["agent_update"]["title"], "2.2.0");
+        assert_eq!(all[0]["agent_update"]["act"], "check");
+        assert_eq!(
+            all[0]["agent_update"]["behind"].as_array().unwrap().len(),
+            0
+        );
     }
 }
