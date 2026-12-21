@@ -84,6 +84,7 @@ mod adding;
 mod ages;
 mod builds;
 mod chats;
+mod commanding;
 mod devices;
 mod everything;
 mod extensions;

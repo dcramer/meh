@@ -3,6 +3,7 @@ mod tests;
 
 use super::{Around, outside::Outside};
 use crate::{
+    door::bind_unix,
     streamed::{Moved, Replacing, passed_on},
     way::{ThroughDoor, Way},
 };
@@ -11,12 +12,16 @@ use axum::{
     http::{
         HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode, Uri,
         header::{
-            CONNECTION, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, LINK, LOCATION,
-            PROXY_AUTHENTICATE, PROXY_AUTHORIZATION, TRANSFER_ENCODING,
+            AUTHORIZATION, CONNECTION, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, HOST, LINK,
+            LOCATION, PROXY_AUTHENTICATE, PROXY_AUTHORIZATION, TRANSFER_ENCODING,
         },
+        uri::Authority,
     },
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
+use base64::{
+    Engine, alphabet,
+    engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig, general_purpose::STANDARD},
+};
 use hyper::{body::Incoming, server::conn::http1, service::service_fn, upgrade::OnUpgrade};
 use hyper_util::rt::TokioIo;
 use meh_link::api::door::{AskThroughDoor, FROM_THE_SERVICE};
@@ -26,21 +31,29 @@ use std::{
     convert::Infallible,
     io,
     net::Ipv4Addr,
+    path::Path,
     pin::Pin,
     sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::{
     io::AsyncReadExt,
-    net::{TcpListener, TcpStream},
+    net::{TcpListener, TcpStream, UnixListener},
     sync::watch,
     task::JoinSet,
     time::{sleep, timeout},
 };
 
 pub const ITSELF: &str = "run.meh";
+const NAMES_NO_HOST: &str = "that names no host";
 const IS_HELD_WITHIN: Duration = Duration::from_secs(30);
 const AFTER_A_FAILED_ACCEPT: Duration = Duration::from_millis(200);
+const READS_CODED: GeneralPurpose = GeneralPurpose::new(
+    &alphabet::STANDARD,
+    GeneralPurposeConfig::new()
+        .with_decode_padding_mode(DecodePaddingMode::Indifferent)
+        .with_decode_allow_trailing_bits(true),
+);
 const HOP_BY_HOP: [HeaderName; 5] = [
     CONNECTION,
     PROXY_AUTHORIZATION,
@@ -76,6 +89,13 @@ struct Door {
     held: watch::Sender<Held>,
 }
 
+#[derive(Clone, PartialEq)]
+enum Over {
+    ThePort,
+    ATunnel(String),
+    TheSocket,
+}
+
 enum After {
     HoldsIt,
     Serves(String),
@@ -88,8 +108,14 @@ pub fn key_for(key: &str) -> String {
     format!("Basic {}", STANDARD.encode(format!("meh:{key}")))
 }
 
-pub async fn open(leads: Leads, until_over: impl Send + 'static) -> Result<Opened, String> {
+pub async fn open(
+    leads: Leads,
+    socket: Option<&Path>,
+    until_over: impl Send + 'static,
+) -> Result<Opened, String> {
     let outside = Outside::new(&leads.around)?;
+    let socket = socket.map(bind_unix).transpose();
+    let socket = socket.map_err(|why| why.to_string())?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await;
     let listener = listener.map_err(|why| why.to_string())?;
     let port = listener.local_addr().map_err(|why| why.to_string())?.port();
@@ -103,7 +129,7 @@ pub async fn open(leads: Leads, until_over: impl Send + 'static) -> Result<Opene
         held: watch::Sender::new(Held::NotYet),
     });
     tokio::spawn(async move {
-        door.lets_in(listener).await;
+        door.lets_in(listener, socket).await;
         drop(until_over);
     });
     Ok(Opened { port, key })
@@ -130,6 +156,17 @@ fn wants_the_key() -> Response<Body> {
     answer
 }
 
+async fn accepts(socket: Option<&UnixListener>) -> io::Result<tokio::net::UnixStream> {
+    match socket {
+        Some(socket) => Ok(socket.accept().await?.0),
+        None => std::future::pending().await,
+    }
+}
+
+fn names_somebody(host: &Authority) -> bool {
+    host.as_str().contains('@')
+}
+
 fn is_json(headers: &HeaderMap) -> bool {
     let kind = headers.get(CONTENT_TYPE).and_then(|it| it.to_str().ok());
     let kind = kind.and_then(|it| it.split(';').next()).unwrap_or_default();
@@ -138,7 +175,7 @@ fn is_json(headers: &HeaderMap) -> bool {
 }
 
 impl Door {
-    async fn lets_in(self: Arc<Self>, listener: TcpListener) {
+    async fn lets_in(self: Arc<Self>, listener: TcpListener, socket: Option<UnixListener>) {
         let mut is_over = Box::pin(self.clone().is_over());
         let mut all = JoinSet::new();
         loop {
@@ -147,7 +184,13 @@ impl Door {
                 accepted = listener.accept() => match accepted {
                     Ok((stream, _)) => {
                         let _ = stream.set_nodelay(true);
-                        all.spawn(self.clone().serves(TokioIo::new(stream), None));
+                        all.spawn(self.clone().serves(TokioIo::new(stream), Over::ThePort));
+                    }
+                    Err(_) => sleep(AFTER_A_FAILED_ACCEPT).await,
+                },
+                accepted = accepts(socket.as_ref()) => match accepted {
+                    Ok(stream) => {
+                        all.spawn(self.clone().serves(TokioIo::new(stream), Over::TheSocket));
                     }
                     Err(_) => sleep(AFTER_A_FAILED_ACCEPT).await,
                 },
@@ -164,19 +207,15 @@ impl Door {
         }
     }
 
-    fn serves<Io>(
-        self: Arc<Self>,
-        io: Io,
-        within: Option<String>,
-    ) -> Pin<Box<dyn Future<Output = ()> + Send>>
+    fn serves<Io>(self: Arc<Self>, io: Io, over: Over) -> Pin<Box<dyn Future<Output = ()> + Send>>
     where
         Io: hyper::rt::Read + hyper::rt::Write + Unpin + Send + 'static,
     {
         Box::pin(async move {
             let next = Next::default();
             let answers = service_fn(|request| {
-                let (door, within, next) = (self.clone(), within.clone(), next.clone());
-                async move { Ok::<_, Infallible>(door.answers(within, &next, request).await) }
+                let (door, over, next) = (self.clone(), over.clone(), next.clone());
+                async move { Ok::<_, Infallible>(door.answers(over, &next, request).await) }
             });
             let served = http1::Builder::new().serve_connection(io, answers);
             if served.with_upgrades().await.is_err() {
@@ -195,7 +234,9 @@ impl Door {
                     while tunnel.read(&mut said).await.is_ok_and(|read| read > 0) {}
                     self.held.send_replace(Held::Over);
                 }
-                After::Serves(host) => self.serves(tunnel.into_inner(), Some(host)).await,
+                After::Serves(host) => {
+                    self.serves(tunnel.into_inner(), Over::ATunnel(host)).await;
+                }
                 After::Passes(mut there) => {
                     let _ = tokio::io::copy_bidirectional(&mut tunnel, &mut there).await;
                 }
@@ -205,11 +246,14 @@ impl Door {
 
     async fn answers(
         &self,
-        within: Option<String>,
+        over: Over,
         next: &Next,
         mut request: Request<Incoming>,
     ) -> Response<Body> {
-        if within.is_none() {
+        if over == Over::TheSocket {
+            return self.answers_over_the_socket(request).await;
+        }
+        if over == Over::ThePort {
             match request.headers().get(PROXY_AUTHORIZATION) {
                 None => return wants_the_key(),
                 Some(key) if *key == *key_for(&self.key) => {}
@@ -228,24 +272,60 @@ impl Door {
             };
         }
         let uri = request.uri();
-        let host = within.or_else(|| Some(uri.host()?.to_ascii_lowercase()));
+        if uri.authority().is_some_and(names_somebody) {
+            return refused(StatusCode::BAD_REQUEST, NAMES_NO_HOST);
+        }
+        let host = match over {
+            Over::ATunnel(host) => Some(host),
+            Over::ThePort | Over::TheSocket => uri.host().map(str::to_ascii_lowercase),
+        };
         let Some(host) = host else {
-            return refused(StatusCode::BAD_REQUEST, "that names no host");
+            return refused(StatusCode::BAD_REQUEST, NAMES_NO_HOST);
         };
         let is_plain = matches!(uri.scheme_str(), None | Some("http"));
         match self.leads.hosts.contains(&host) {
             true if is_plain && matches!(uri.port_u16(), None | Some(80)) => {
-                self.asks_the_gateway(&host, request).await
+                self.asks_over_http(&host, request).await
             }
             true => no(&format!("{host} is only behind this at http://{host}")),
-            false => self.asks_from_here(&host, request).await,
+            false => {
+                let url = uri.to_string();
+                self.asks_from_here(&host, &url, request).await
+            }
+        }
+    }
+
+    async fn answers_over_the_socket(&self, request: Request<Incoming>) -> Response<Body> {
+        let headers = request.headers();
+        let named = headers.get(HOST).and_then(|host| host.to_str().ok());
+        let named = named.and_then(|host| host.parse::<Authority>().ok());
+        let named = named.filter(|host| !names_somebody(host));
+        let path = request.uri().path_and_query();
+        let Some((to, path)) = named
+            .zip(path)
+            .filter(|_| *request.method() != Method::CONNECT)
+        else {
+            return refused(StatusCode::BAD_REQUEST, NAMES_NO_HOST);
+        };
+        let host = to.host().to_ascii_lowercase();
+        if !self.leads.hosts.contains(&host) {
+            let url = format!("https://{to}{path}");
+            return self.asks_from_here(&host, &url, request).await;
+        }
+        let mut keys = headers.get_all(AUTHORIZATION).iter();
+        if !keys.any(|key| self.has_the_key(key)) {
+            return no("this needs the key of the command that runs");
+        }
+        match to.port_u16() {
+            None | Some(443) => self.asks_the_gateway(&host, request).await,
+            Some(_) => no(&format!("{host} is only behind this at its usual port")),
         }
     }
 
     async fn leads_to(&self, to: &Uri) -> Result<After, Response<Body>> {
         let named = to.host().map(str::to_ascii_lowercase).zip(to.port_u16());
         let Some((host, port)) = named else {
-            return Err(refused(StatusCode::BAD_REQUEST, "that names no host"));
+            return Err(refused(StatusCode::BAD_REQUEST, NAMES_NO_HOST));
         };
         if host == ITSELF {
             let is_first = self.held.send_if_modified(|held| {
@@ -272,6 +352,30 @@ impl Door {
         }
     }
 
+    async fn asks_over_http(&self, host: &str, request: Request<Incoming>) -> Response<Body> {
+        let is_a_head = request.method() == Method::HEAD;
+        let answer = self.asks_the_gateway(host, request).await;
+        let (mut parts, body) = answer.into_parts();
+        for name in [LINK, LOCATION] {
+            if let Some(value) = parts.headers.get_mut(&name)
+                && let Ok(over_http) = self.over_http.whole(value.as_bytes()).try_into()
+            {
+                *value = over_http;
+            }
+        }
+        let is_readable = is_json(&parts.headers) && !parts.headers.contains_key(CONTENT_ENCODING);
+        if is_a_head || !is_readable {
+            return Response::from_parts(parts, body);
+        }
+        parts.headers.remove(CONTENT_LENGTH);
+        let body = passed_on(
+            body.into_data_stream(),
+            self.over_http.clone(),
+            Moved::now(),
+        );
+        Response::from_parts(parts, body)
+    }
+
     async fn asks_the_gateway(&self, host: &str, request: Request<Incoming>) -> Response<Body> {
         let (parts, body) = request.into_parts();
         let path = parts.uri.path_and_query().map_or("/", |path| path.as_str());
@@ -279,7 +383,6 @@ impl Door {
             let why = "this device isn't connected to the gateway";
             return refused(StatusCode::BAD_GATEWAY, why);
         };
-        let is_a_head = parts.method == Method::HEAD;
         let errand = ThroughDoor {
             asked: AskThroughDoor {
                 url: format!("https://{host}{path}"),
@@ -301,37 +404,26 @@ impl Door {
                 .to_owned();
             return refused(parts.status, &why);
         }
-        for name in [LINK, LOCATION] {
-            if let Some(value) = parts.headers.get_mut(&name)
-                && let Ok(over_http) = self.over_http.whole(value.as_bytes()).try_into()
-            {
-                *value = over_http;
-            }
-        }
-        let is_readable = is_json(&parts.headers) && !parts.headers.contains_key(CONTENT_ENCODING);
-        if is_a_head || !is_readable {
-            return Response::from_parts(parts, body);
-        }
-        parts.headers.remove(CONTENT_LENGTH);
-        let body = passed_on(
-            body.into_data_stream(),
-            self.over_http.clone(),
-            Moved::now(),
-        );
         Response::from_parts(parts, body)
     }
 
-    async fn asks_from_here(&self, host: &str, request: Request<Incoming>) -> Response<Body> {
+    async fn asks_from_here(
+        &self,
+        host: &str,
+        url: &str,
+        request: Request<Incoming>,
+    ) -> Response<Body> {
         let (parts, body) = request.into_parts();
         let failed = |why: &str| {
             let why = format!("couldn't reach {host}: {why}");
             refused(StatusCode::BAD_GATEWAY, &why)
         };
-        let Ok(url) = parts.uri.to_string().parse() else {
+        let Ok(url) = url.parse() else {
             return failed("that isn't an address");
         };
         let mut asks = reqwest::Request::new(parts.method, url);
         *asks.headers_mut() = self.without_the_key(parts.headers);
+        asks.headers_mut().remove(HOST);
         let has_a_body = !hyper::body::Body::is_end_stream(&body);
         if has_a_body {
             let body = Body::new(body).into_data_stream();
@@ -351,17 +443,18 @@ impl Door {
         }
     }
 
-    fn without_the_key(&self, mut headers: HeaderMap) -> HeaderMap {
-        let has_it = |value: &HeaderValue| {
-            let has_it = |text: &[u8]| {
-                let mut parts = text.windows(self.key.len());
-                parts.any(|part| part == self.key.as_bytes())
-            };
-            let coded = value.as_bytes().strip_prefix(b"Basic ");
-            let coded = coded.and_then(|coded| STANDARD.decode(coded).ok());
-            has_it(value.as_bytes()) || coded.is_some_and(|text| has_it(&text))
+    fn has_the_key(&self, value: &HeaderValue) -> bool {
+        let has_it = |text: &[u8]| {
+            let mut parts = text.windows(self.key.len());
+            parts.any(|part| part == self.key.as_bytes())
         };
-        let named = headers.iter().filter(|(_, value)| has_it(value));
+        let words = value.as_bytes().split(u8::is_ascii_whitespace);
+        let mut coded = words.filter_map(|word| READS_CODED.decode(word).ok());
+        has_it(value.as_bytes()) || coded.any(|text| has_it(&text))
+    }
+
+    fn without_the_key(&self, mut headers: HeaderMap) -> HeaderMap {
+        let named = headers.iter().filter(|(_, value)| self.has_the_key(value));
         let mut named: Vec<_> = named.map(|(name, _)| name.clone()).collect();
         named.extend(HOP_BY_HOP);
         named.iter().for_each(|name| drop(headers.remove(name)));

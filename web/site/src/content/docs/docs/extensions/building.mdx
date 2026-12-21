@@ -652,8 +652,9 @@ has the sign-in.
     "version": "2.4.1",
     "get": {
       "linux-x64": { "url": "https://acme.dev/dl/2.4.1/acme-linux-x64", "sha256": "9f86…" },
-      "darwin-arm64": { "url": "https://acme.dev/dl/2.4.1/acme-darwin-arm64", "sha256": "60af…" }
+      "darwin-arm64": { "url": "https://acme.dev/dl/2.4.1/acme-mac.zip", "sha256": "60af…", "file": "acme/bin/acme" }
     },
+    "files": { "acme/config.toml": "updates = false" },
     "env": {
       "http_proxy": "${DOOR}",
       "https_proxy": "${DOOR}",
@@ -669,16 +670,19 @@ has the sign-in.
 | --- | --- |
 | **Its name** | What agents type. Lowercase letters, digits and hyphens |
 | `version` | An exact one. A new version waits for a yes, unless the extension comes from meh |
-| `get` | One file that runs as it is, for each of `linux-x64`, `linux-arm64`, `darwin-x64` and `darwin-arm64` it has. `https`, with the SHA-256 of the file. Agents on other systems don't have the command |
+| `get` | One file that runs as it is, for each of `linux-x64`, `linux-arm64`, `darwin-x64` and `darwin-arm64` it has. `https`, with the SHA-256 of what's downloaded. Agents on other systems don't have the command |
+| `file` | The program's path in a `.tar.gz`, `.tgz` or `.zip`. Only that one is taken out |
+| `files` | Text files to put in `${FILES}` before it starts, each with its path there |
 | `env` | What it's started with. The device's own proxy settings are taken out first. It can't set `MEH_*` or `no_proxy` |
 
-meh fills in three things in `env`, for this run only:
+meh fills in these in `env` and `files`, for this run only:
 
 | | |
 | --- | --- |
 | `${DOOR}` | A proxy on the device |
+| `${SOCKET}` | The same as a Unix socket, for a tool that sends all it asks to one. It has to send `${KEY}` as its token |
 | `${KEY}` | For a tool that won't start without a token. It's made up, and worth nothing to the service |
-| `${FILES}` | An empty folder, apart from what the device's own tool keeps. It's deleted afterwards, so the tool remembers nothing |
+| `${FILES}` | A folder with only your `files`. It's deleted afterwards, so the tool remembers nothing |
 
 <Seq
   actors={["acme", "Its device", "Gateway", "acme.dev"]}
@@ -693,14 +697,13 @@ meh fills in three things in `env`, for this run only:
 />
 
 - **The tool has to call the account's hosts with `http://`,** and use a proxy for that. The door can't add a sign-in to what's already
-  encrypted, so it refuses `https://` to them. From the gateway on it's always `https`.
+  encrypted, so it refuses `https://` to them. From the gateway on it's always `https`. A tool that uses `${SOCKET}` keeps its `https://`
+  addresses.
 - **The MCP server's host is left out.** A command gets no sign-in there, only the server's own tools do.
 - **A device's own command wins.** If it has an `acme` in its `PATH`, agents there get that one, with its own sign-in.
 - **The first extension that brings a name keeps it.** The page of another one with the same command says whose it is.
 - **It's fetched when an agent first runs it,** and deleted once nobody used it for a month.
 - **Turned off, signed out or removed,** a command that's running is refused from then on. meh doesn't end it, or repeat anything.
-
-**Not built yet:** files in an archive, files of your own to start it with, and a socket for tools that take one instead of a proxy.
 
 ## plugin.json
 
@@ -775,6 +778,7 @@ doesn't know a scope doesn't load the extension, and says which one it is.
 | **Computing** | A billion steps for each call, about a tenth of a second. Waiting doesn't count, but an answer gives no new steps |
 | **Memory** | 32 MB |
 | **What it returns or asks at once** | 4 MB, and 256 questions. 1,024 questions for each call |
+| **A command** | 1 GB to download, and 1 GB unpacked |
 | **A click** | One message, or one new thread |
 | **What its settings read** | 2 MB for each `get`, with all its pages. 20 requests and 30 seconds for each drawing. Each page is a request, and one that fails is too |
 | **What its settings send** | One `post` for each click: 64 KB, 2 MB back, 30 seconds |

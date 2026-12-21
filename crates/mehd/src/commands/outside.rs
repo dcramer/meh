@@ -41,10 +41,14 @@ impl Outside {
             .redirect(Policy::none())
             .no_proxy()
             .connect_timeout(IS_THERE_WITHIN);
-        if let Some(proxy) = &around.http {
-            let proxy = Proxy::http(proxy).map_err(|why| innermost(&why))?;
-            let no = around.no.as_deref().and_then(NoProxy::from_string);
-            http = http.proxy(proxy.no_proxy(no));
+        let no = around.no.as_deref().and_then(NoProxy::from_string);
+        let its = [
+            around.http.as_ref().map(Proxy::http),
+            around.https.as_ref().map(Proxy::https),
+        ];
+        for proxy in its.into_iter().flatten() {
+            let proxy = proxy.map_err(|why| innermost(&why))?;
+            http = http.proxy(proxy.no_proxy(no.clone()));
         }
         Ok(Self {
             leads: leads.build(),

@@ -1,7 +1,7 @@
 use crate::shared::State;
 use meh_proto::{
     extension::{Commands, ExtensionId, ours_in},
-    id::ThreadId,
+    id::{DeviceId, ThreadId},
 };
 use serde::{Deserialize, Serialize};
 
@@ -30,7 +30,12 @@ impl AskThroughDoor {
     }
 }
 
-pub fn opened_for(state: &State, id: ExtensionId, command: &str) -> Result<String, String> {
+pub fn opened_for(
+    state: &State,
+    device: DeviceId,
+    id: ExtensionId,
+    command: &str,
+) -> Result<String, String> {
     let kept = state.extensions.get(id.as_str());
     let kept = kept.ok_or_else(|| format!("{command} was removed from meh"))?;
     let ours = ours_in(&kept.manifest)?;
@@ -38,9 +43,16 @@ pub fn opened_for(state: &State, id: ExtensionId, command: &str) -> Result<Strin
         "" => id.as_str(),
         name => name,
     };
+    if !state.lends_to(device, id) {
+        return Err(format!(
+            "{command} isn't for a device in a group, since it reaches past the group's projects"
+        ));
+    }
     match state.drawn_for(id) {
         Some(opened_for) => Ok(opened_for),
         None if !state.has_on(id.as_str()) => Err(format!("{name} is turned off in meh")),
-        None => Err(format!("{name} is signed out in meh")),
+        None => Err(format!(
+            "{name} is signed out in meh. Sign in under Settings > Extensions"
+        )),
     }
 }

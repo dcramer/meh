@@ -1,27 +1,29 @@
-use super::{super::change, *};
+use super::{
+    super::{
+        change,
+        commanding::{Commanding, fetched, records_who_asks},
+    },
+    *,
+};
 use crate::asks::Asks;
-use crate::harness::network::{listen, without_the_internet};
+use crate::harness::network::without_the_internet;
 use axum::body::Bytes;
-use meh_link::api::{calls::GetConnectorCalls, settings::Change};
-use mehd::{
-    commands::{AskToRun, Run, door::hold},
-    door::{AgentDoor, Door},
-};
-use std::{
-    path::PathBuf,
-    process::{Output, Stdio},
-};
+use meh_link::api::settings::Change;
+use mehd::commands::door::hold;
+use std::{ops::Deref, path::PathBuf, process::Stdio};
 use tokio::io::{AsyncBufReadExt, BufReader};
-
-const REAL: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../agents/commands/sentry");
-const PROGRAM: &str = "sentry-4.8.0-0ac44db107fe";
 
 struct Runs {
     sentry: Sentry,
-    remote: Remote,
-    thread: ThreadId,
-    door: Arc<Door>,
-    folder: meh_testing::Folder,
+    its: Commanding,
+}
+
+impl Deref for Runs {
+    type Target = Commanding;
+
+    fn deref(&self) -> &Commanding {
+        &self.its
+    }
 }
 
 impl Runs {
@@ -38,125 +40,23 @@ impl Runs {
         let remote = remote_in(Net::among(elsewhere).await).await;
         remote.net.works();
         remote.ready().await;
-        let thread = remote.start("One").await;
         remote.signs_in_to(&sentry).await;
         let is_signed_in = async || remote.desk.state().drawn_for(SENTRY.parse().unwrap());
         meh_testing::until(is_signed_in, Option::is_some).await;
-        let folder = meh_testing::Folder::new();
-        let all = remote.desk.home().extensions().join("commands");
-        let state = remote.desk.state();
-        let its = match state.installation(SENTRY) {
-            Some(its) => format!("meh_sentry.{its}"),
-            None => "meh_sentry".to_owned(),
-        };
-        let root = all.join(its).join(PROGRAM);
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::copy(program, root.join("sentry")).unwrap();
-        let door = Door::new(&folder.join("run"), env!("CARGO_BIN_EXE_mehd").into());
-        let desk = remote.desk.clone();
-        let agent: AgentDoor = Arc::new(move |thread, method, params| {
-            let desk = desk.clone();
-            Box::pin(async move {
-                assert_eq!(method, "command");
-                let asked: AskToRun = serde_json::from_value(params).unwrap();
-                Ok(json!(desk.run_command(thread, asked).await?))
-            })
-        });
-        let owner = Arc::new(|_, _| Box::pin(async { Err("no".to_owned()) }) as _);
-        door.clone().open(Some(agent), owner).await.unwrap();
-        Self {
-            sentry,
-            remote,
-            thread,
-            door,
-            folder,
-        }
-    }
-
-    fn command(&self, args: &[&str], own: &[(&str, &str)]) -> tokio::process::Command {
-        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_mehd"));
-        let own = own.iter().copied();
-        command
-            .args(["command", "sentry"])
-            .args(args)
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", &*self.folder)
-            .envs(own)
-            .envs(self.door.environment(self.thread, None))
-            .current_dir(&*self.folder)
-            .stdin(Stdio::null())
-            .kill_on_drop(true);
-        command
-    }
-
-    async fn says(&self, args: &[&str], own: &[(&str, &str)]) -> Output {
-        meh_testing::soon(self.command(args, own).output())
-            .await
-            .unwrap()
-    }
-}
-
-impl Runs {
-    async fn asks_to_run(&self) -> Result<Run, String> {
-        let asked = AskToRun {
-            name: SENTRY.to_owned(),
-            ..AskToRun::default()
-        };
-        self.remote.desk.run_command(self.thread, asked).await
-    }
-
-    async fn fine(&self, args: &[&str]) -> String {
-        let said = self.says(args, &[]).await;
-        let [out, error] = [said.stdout, said.stderr].map(|it| String::from_utf8(it).unwrap());
-        assert!(said.status.success(), "{args:?}: {out}{error}");
-        assert!(!format!("{out}{error}").contains("sentry-access"));
-        out
-    }
-
-    async fn json(&self, args: &[&str]) -> Value {
-        serde_json::from_str(&self.fine(args).await).unwrap()
+        let its = Commanding::begins(remote, SENTRY, program, "sentry-access").await;
+        Self { sentry, its }
     }
 
     fn api<T>(&self, look: impl FnOnce(&mut api::Api) -> T) -> T {
         look(&mut self.sentry.seen.lock().unwrap().api)
     }
-
-    async fn changed(&self) -> Vec<(String, Option<String>)> {
-        let connector = whose();
-        let asked = GetConnectorCalls {
-            connector,
-            most: 20,
-        };
-        let calls = self.remote.app.ask(asked).await.unwrap().calls.into_iter();
-        calls
-            .map(|it| (it.call.did.tool, it.call.did.error))
-            .collect()
-    }
-}
-
-async fn records_who_asks() -> (String, Arc<Mutex<Vec<String>>>) {
-    let (listener, address) = listen().await;
-    let asked = Arc::<Mutex<Vec<String>>>::default();
-    let hears = asked.clone();
-    tokio::spawn(async move {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        while let Ok((mut stream, _)) = listener.accept().await {
-            let mut said = vec![0; 8 * 1024];
-            let read = stream.read(&mut said).await.unwrap_or_default();
-            let said = String::from_utf8_lossy(&said[..read]).into_owned();
-            hears.lock().unwrap().push(said);
-            let _ = stream.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
-        }
-    });
-    (format!("http://own:secret@{address}"), asked)
 }
 
 #[test]
 #[ignore = "needs scripts/agents-for-tests.sh"]
 fn the_real_one_reads_changes_and_uploads_and_never_has_the_token() {
     without_the_internet(async {
-        let runs = Runs::begins(REAL.into()).await;
+        let runs = Runs::begins(fetched(SENTRY)).await;
         let organizations = runs.json(&["org", "list", "--json"]).await;
         assert_eq!(organizations[0]["slug"], "acme", "{organizations}");
         let projects = ["project", "list", "acme/", "--json", "--limit", "120"];
@@ -173,7 +73,7 @@ fn the_real_one_reads_changes_and_uploads_and_never_has_the_token() {
                 .any(|it| it.starts_with(&format!("GET https://{host}/")))
         };
         assert!(at("sentry.io") && at("us.sentry.io"), "{asked:?}");
-        assert_eq!(runs.changed().await, []);
+        assert_eq!(runs.changed(SENTRY).await, []);
 
         runs.fine(&["issue", "resolve", "SHOP-1-7"]).await;
         assert_eq!(runs.api(|api| api.resolved.clone()), [7].into());
@@ -220,7 +120,7 @@ fn the_real_one_reads_changes_and_uploads_and_never_has_the_token() {
         let token = runs.fine(&["auth", "token"]).await;
         assert!(!runs.sentry.seen.lock().unwrap().challenge.is_empty());
         assert_eq!(token.trim().len(), 32, "{token}");
-        let changed = runs.changed().await;
+        let changed = runs.changed(SENTRY).await;
         let changed: Vec<_> = changed.iter().map(|(it, error)| (&**it, error)).collect();
         let organization = "us.sentry.io/api/0/organizations/acme";
         for (at, wanted) in [
@@ -242,7 +142,7 @@ fn the_real_one_reads_changes_and_uploads_and_never_has_the_token() {
 #[ignore = "needs scripts/agents-for-tests.sh"]
 fn somebodys_own_settings_dont_lead_the_real_one_past_the_door() {
     without_the_internet(async {
-        let runs = Runs::begins(REAL.into()).await;
+        let runs = Runs::begins(fetched(SENTRY)).await;
         let (proxy, asked) = records_who_asks().await;
         let own = "[auth]\ntoken=sntrys_own\n[defaults]\nurl=https://sentry.own.dev\norg=acme\n";
         std::fs::write(runs.folder.join(".sentryclirc"), own).unwrap();
@@ -277,7 +177,7 @@ fn somebodys_own_settings_dont_lead_the_real_one_past_the_door() {
 #[ignore = "needs scripts/agents-for-tests.sh"]
 fn the_real_one_gets_no_further_once_you_sign_out() {
     without_the_internet(async {
-        let runs = Runs::begins(REAL.into()).await;
+        let runs = Runs::begins(fetched(SENTRY)).await;
         let tail = ["log", "tail", "acme/shop-1", "--interval", "1"];
         let mut follows = runs.command(&tail, &[]);
         let follows = follows.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -359,15 +259,13 @@ async fn a_stream_goes_through_as_it_comes_and_ends_when_its_turned_off() {
 #[ignore = "needs scripts/agents-for-tests.sh"]
 fn the_real_one_goes_on_where_it_said_and_leaves_nothing_behind() {
     without_the_internet(async {
-        let runs = Runs::begins(REAL.into()).await;
+        let runs = Runs::begins(fetched(SENTRY)).await;
         let list = "project list acme/ --json --limit 5 --fields slug";
         let list: Vec<_> = list.split(' ').collect();
         let one = runs.json(&list).await;
         let after = one["nextCursor"].as_str().unwrap();
         let two = runs.json(&[&list[..], &["-c", after]].concat()).await;
         assert_eq!(two["data"][0]["slug"], "shop-6", "{two}");
-        let left = runs.remote.desk.home().extensions().join("commands/.runs");
-        let left = async || std::fs::read_dir(&left).unwrap().count();
-        meh_testing::until(left, |count| *count == 0).await;
+        runs.leaves_no_files_of_a_run().await;
     });
 }

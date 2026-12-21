@@ -231,7 +231,7 @@ async fn a_run_ends_with_what_it_was_opened_for() {
     runs.acme.signs_out().await;
     assert_eq!(
         runs.gets(THINGS).await,
-        refused("Acme is signed out in meh")
+        refused("Acme is signed out in meh. Sign in under Settings > Extensions")
     );
     runs.acme.signs_in().await;
     assert_eq!(runs.gets(THINGS).await, refused(CHANGED));

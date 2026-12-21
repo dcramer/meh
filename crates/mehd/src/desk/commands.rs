@@ -1,6 +1,8 @@
+mod unpacking;
+
 use super::{
     Desk,
-    extensions::{fits_here, folder_of, keep_only},
+    extensions::{fits_here, folder_of, keep_only, within},
     last_used,
 };
 use crate::{
@@ -23,10 +25,12 @@ use meh_proto::{
     extension::{Command, Download, ExtensionId, FilledIn, ours_in},
     id::ThreadId,
 };
+use sha2::{Digest as _, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs, io,
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    fs,
+    io::{self, Write},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -34,7 +38,9 @@ use std::{
 
 pub const FETCHED: &str = "commands";
 const STAND_INS: &str = "bin";
-const FOR_ONE_RUN: &str = ".runs";
+const FOR_ONE_RUN: &str = "run/commands";
+const ITS_FILES: &str = "files";
+const ITS_SOCKET: &str = "door";
 const CHANGED: &str = "that changed in meh meanwhile. Run it again";
 const KEEP_UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
@@ -56,43 +62,57 @@ struct Brought {
 struct Runs {
     root: PathBuf,
     program: PathBuf,
-    files: PathBuf,
+    folder: PathBuf,
     running: Running,
 }
 
+fn only_yours() -> fs::DirBuilder {
+    let mut folder = fs::DirBuilder::new();
+    folder.mode(0o700);
+    folder
+}
+
 impl Runs {
-    fn begins(root: PathBuf, name: &str, fetched: &Path, running: &Running) -> io::Result<Self> {
+    fn begins(root: PathBuf, name: &str, runs: &Path, running: &Running) -> io::Result<Self> {
         let program = root.join(name);
-        let files = format!("{:032x}", rand::random::<u128>());
-        let files = fetched.join(FOR_ONE_RUN).join(files);
+        let folder = runs.join(format!("{:08x}", rand::random::<u32>()));
+        fs::create_dir_all(runs)?;
+        only_yours().create(&folder)?;
         let mut all = running.lock().unwrap();
-        for folder in [&root, &files] {
+        for folder in [&root, &folder] {
             *all.entry(folder.clone()).or_default() += 1;
         }
         drop(all);
         let its = Self {
             root,
             program,
-            files,
+            folder,
             running: running.clone(),
         };
-        let mut only_yours = fs::DirBuilder::new();
-        only_yours.recursive(true).mode(0o700).create(&its.files)?;
+        only_yours().create(its.files())?;
         Ok(its)
+    }
+
+    fn files(&self) -> PathBuf {
+        self.folder.join(ITS_FILES)
+    }
+
+    fn socket(&self) -> PathBuf {
+        self.folder.join(ITS_SOCKET)
     }
 }
 
 impl Drop for Runs {
     fn drop(&mut self) {
-        let (root, files) = (self.root.clone(), self.files.clone());
+        let (root, its) = (self.root.clone(), self.folder.clone());
         let running = self.running.clone();
         meh_telemetry::blocking(move || {
             log_error(
                 "couldn't remove a command's files",
-                fs::remove_dir_all(&files),
+                fs::remove_dir_all(&its),
             );
             let mut all = running.lock().unwrap();
-            for folder in [&root, &files] {
+            for folder in [&root, &its] {
                 let runs = all.entry(folder.clone()).or_default();
                 *runs = runs.saturating_sub(1);
                 if *runs == 0 {
@@ -131,7 +151,38 @@ fn all_brought(state: &State) -> BTreeMap<String, Brought> {
 
 fn named(name: &str, command: &Command, download: &Download) -> String {
     let sum = download.sha256.get(..12).unwrap_or_default();
-    format!("{name}-{}-{sum}", command.version())
+    let its = format!("{name}-{}-{sum}", command.version());
+    match download.packed() {
+        Some((_, file)) => {
+            let file = Sha256::digest(file);
+            let file = file.iter().take(6).map(|byte| format!("{byte:02x}"));
+            format!("{its}-{}", file.collect::<String>())
+        }
+        None => its,
+    }
+}
+
+fn unpacks(download: &Download, coming: PathBuf) -> io::Result<PathBuf> {
+    let Some((kind, file)) = download.packed() else {
+        return Ok(coming);
+    };
+    let unpacked = coming.with_extension("unpacked");
+    unpacking::takes_out(kind, &coming, file, &unpacked)?;
+    fs::remove_file(coming)?;
+    Ok(unpacked)
+}
+
+fn writes(folder: &Path, files: BTreeMap<String, String>) -> io::Result<()> {
+    let mut its = fs::OpenOptions::new();
+    its.write(true).create_new(true).mode(0o600);
+    for (path, text) in files {
+        let to = folder.join(path);
+        let above = to.parent().unwrap_or(folder);
+        only_yours().recursive(true).create(above)?;
+        let mut file = its.open(to)?;
+        file.write_all(text.as_bytes())?;
+    }
+    Ok(())
 }
 
 fn keeps(coming: &Path, program: &Path) -> io::Result<()> {
@@ -152,7 +203,7 @@ async fn get(name: String, version: String, from: Download, root: PathBuf) -> Re
     let got = download(&from.url, &from.sha256, &coming).await;
     let got = match got.map_err(|why| why.to_string()) {
         Ok(()) => {
-            let kept = meh_telemetry::blocking(move || keeps(&coming, &program));
+            let kept = meh_telemetry::blocking(move || keeps(&unpacks(&from, coming)?, &program));
             kept.await.map_err(say)?.map_err(say)
         }
         Err(why) => Err(why),
@@ -168,26 +219,31 @@ impl Commands {
         &self,
         name: &str,
         brought: &Brought,
-        fetched: &Path,
-        folder: &str,
+        root: &Path,
+        runs: &Path,
     ) -> Result<Runs, String> {
         let Brought {
             command, download, ..
         } = brought;
-        let root = fetched.join(folder).join(named(name, command, download));
+        let root = root.join(named(name, command, download));
         let (getting, running) = (self.getting.clone(), self.running.clone());
         let version = command.version().to_owned();
         let gets = get(name.to_owned(), version, download.clone(), root.clone());
-        let (name, fetched) = (name.to_owned(), fetched.to_owned());
+        let (name, runs) = (name.to_owned(), runs.to_owned());
         let gets = tokio::spawn(async move {
             let _one = getting.lock().await;
             gets.await?;
-            Runs::begins(root, &name, &fetched, &running).map_err(say)
+            Runs::begins(root, &name, &runs, &running).map_err(say)
         });
         gets.await.map_err(say)?
     }
 
-    fn remove_unused(&self, all: &Path, wanted: &BTreeSet<(String, String)>) -> io::Result<()> {
+    fn remove_unused(
+        &self,
+        all: &Path,
+        runs: &Path,
+        wanted: &BTreeSet<(String, String)>,
+    ) -> io::Result<()> {
         let Ok(_nothing_comes) = self.getting.try_lock() else {
             return Ok(());
         };
@@ -196,7 +252,13 @@ impl Commands {
             let root = all.join(folder).join(its);
             let is_wanted = wanted.contains(&(folder.to_owned(), its.to_owned()));
             running.contains_key(&root) || is_wanted && last_used::is_within(&root, KEEP_UNUSED)
-        })
+        })?;
+        for (_, left) in within(runs)? {
+            if !running.contains_key(&left) {
+                fs::remove_dir_all(left)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -215,7 +277,12 @@ impl Desk {
         all: &Path,
         wanted: &BTreeSet<(String, String)>,
     ) -> io::Result<()> {
-        self.0.commands.remove_unused(all, wanted)
+        let runs = self.runs_of_commands();
+        self.0.commands.remove_unused(all, &runs, wanted)
+    }
+
+    fn runs_of_commands(&self) -> PathBuf {
+        self.home().0.join(FOR_ONE_RUN)
     }
 
     fn stand_ins(&self) -> PathBuf {
@@ -226,15 +293,19 @@ impl Desk {
         let Some(state) = self.heard_state() else {
             return;
         };
-        let names: BTreeSet<_> = all_brought(&state).into_keys().collect();
+        let (all, device) = (all_brought(&state), self.own());
+        let lent = all
+            .iter()
+            .filter(|(_, its)| state.lends_to(device, its.extension));
+        let lent = lent.map(|(name, _)| name.clone()).collect();
         let _one = self.0.commands.laying.lock().unwrap();
         let laid_out = std::env::current_exe()
-            .and_then(|mehd| stand_in::lay_out(&self.stand_ins(), &mehd, &names));
+            .and_then(|mehd| stand_in::lay_out(&self.stand_ins(), &mehd, &lent));
         log_error("couldn't lay out commands", laid_out);
         let latest = search_path::latest().map(|(_, path)| path);
         if let Some(path) = path.map(str::to_owned).or(latest) {
             let its = |name: &String| stand_in::somebodys_own(&path, name).is_some();
-            let own = names.into_iter().filter(its).collect();
+            let own = all.into_keys().filter(its).collect();
             self.set_info(|info| info.extensions.own_commands = own);
         }
     }
@@ -255,7 +326,7 @@ impl Desk {
             let state = self.state();
             let brought = all_brought(&state).remove(&name);
             let brought = brought.ok_or_else(|| format!("{name} was removed from meh"))?;
-            let opened_for = opened_for(&state, brought.extension, &name)?;
+            let opened_for = opened_for(&state, self.own(), brought.extension, &name)?;
             Ok::<_, String>((state, brought, opened_for))
         };
         let (state, brought, opened_for) = looks()?;
@@ -268,16 +339,17 @@ impl Desk {
         let hosts = hosts.filter(|host| Some(*host) != servers.as_deref());
         let hosts = hosts.map(str::to_owned).collect();
         let fetched = self.home().extensions().join(FETCHED);
-        let folder = folder_of(&state, extension.as_str());
-        let runs = self.0.commands.ready(&name, &brought, &fetched, &folder);
-        let runs = runs.await?;
+        let root = fetched.join(folder_of(&state, extension.as_str()));
+        let runs = self.runs_of_commands();
+        let runs = self.0.commands.ready(&name, &brought, &root, &runs).await?;
         let (_, now, now_opened_for) = looks()?;
         let is_the_same = now.extension == extension && now.command.mark() == mark;
         if !is_the_same || now_opened_for != opened_for {
             return Err(CHANGED.to_owned());
         }
         let program = runs.program.to_string_lossy().into_owned();
-        let files = runs.files.to_string_lossy().into_owned();
+        let files = runs.files();
+        let socket = brought.command.takes_a_socket().then(|| runs.socket());
         let desk = Arc::downgrade(&self.0);
         let leads = Leads {
             ask: AskThroughDoor {
@@ -292,12 +364,18 @@ impl Desk {
             way: Box::new(move || Desk(desk.upgrade()?).way()),
             around,
         };
-        let Opened { port, key } = door::open(leads, runs).await?;
+        let Opened { port, key } = door::open(leads, socket.as_deref(), runs).await?;
+        let socket = socket.unwrap_or_default();
         let filled_in = FilledIn {
             door: &format!("http://meh:{key}@127.0.0.1:{port}"),
+            socket: &socket.to_string_lossy(),
             key: &key,
-            files: &files,
+            files: &files.to_string_lossy(),
         };
+        let its = brought.command.files(&filled_in);
+        let into = files.clone();
+        let written = meh_telemetry::blocking(move || writes(&into, its)).await;
+        written.map_err(say)?.map_err(say)?;
         Ok(Run {
             program,
             environment: brought.command.env(&filled_in),
@@ -310,21 +388,25 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sha2::{Digest, Sha256};
+    use flate2::{Compression, write::GzEncoder};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::net::TcpListener;
 
     const ITS: &str = "#!/bin/sh\necho acme\n";
 
     async fn listens() -> (String, Arc<AtomicUsize>) {
+        listens_with("acme", ITS.into()).await
+    }
+
+    async fn listens_with(name: &str, its: Vec<u8>) -> (String, Arc<AtomicUsize>) {
         let asked = Arc::<AtomicUsize>::default();
         let counts = asked.clone();
         let router = axum::Router::new().fallback(async move || {
             counts.fetch_add(1, Ordering::SeqCst);
-            ITS
+            its.clone()
         });
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/acme", listener.local_addr().unwrap());
+        let url = format!("http://{}/{name}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         (url, asked)
     }
@@ -338,12 +420,17 @@ mod tests {
             download: Download {
                 url: url.to_owned(),
                 sha256,
+                file: None,
             },
         }
     }
 
     fn sum() -> String {
-        let sum = Sha256::digest(ITS);
+        sum_of(ITS.as_bytes())
+    }
+
+    fn sum_of(its: &[u8]) -> String {
+        let sum = Sha256::digest(its);
         sum.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
@@ -351,7 +438,8 @@ mod tests {
     async fn it_is_fetched_once_and_only_whats_right_is_kept() {
         let (all, (url, asked)) = (meh_testing::Folder::new(), listens().await);
         let commands = Commands::default();
-        let ready = async |brought: &Brought| commands.ready("acme", brought, &all, "acme").await;
+        let (root, runs) = (all.join("acme"), all.join("runs"));
+        let ready = async |its: &Brought| commands.ready("acme", its, &root, &runs).await;
         let why = ready(&brought(&url, "0a".repeat(32))).await.err().unwrap();
         assert!(why.starts_with("couldn't get acme 1.2.3: "), "{why}");
         assert!(why.contains("doesn't match its checksum"), "{why}");
@@ -375,29 +463,81 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn one_file_of_an_archive_is_all_thats_kept_of_it() {
+        let mut packed = tar::Builder::new(GzEncoder::new(vec![], Compression::fast()));
+        for (path, text) in [("acme_1/README", "read me"), ("acme_1/bin/acme", ITS)] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(text.len() as u64);
+            packed
+                .append_data(&mut header, path, text.as_bytes())
+                .unwrap();
+        }
+        let packed = packed.into_inner().unwrap().finish().unwrap();
+        let sum = sum_of(&packed);
+        let (url, _) = listens_with("acme.tar.gz", packed).await;
+        let (all, commands) = (meh_testing::Folder::new(), Commands::default());
+        let mut from = brought(&url, sum);
+        let (root, runs) = (all.join("acme"), all.join("runs"));
+        let ready = async |from: &Brought| commands.ready("acme", from, &root, &runs).await;
+        from.download.file = Some("bin/acme".to_owned());
+        let why = ready(&from).await.err().unwrap();
+        assert!(why.contains("bin/acme isn't in it"), "{why}");
+        assert_eq!(fs::read_dir(all.join("acme")).unwrap().count(), 0);
+        from.download.file = Some("acme_1/bin/acme".to_owned());
+        let one = ready(&from).await.unwrap();
+        let mut another = from.download.clone();
+        another.file = Some("acme_1-bin/acme".to_owned());
+        let named = |its: &Download| named("acme", &from.command, its);
+        assert_ne!(named(&another), named(&from.download));
+        let said = std::process::Command::new(&one.program).output();
+        assert_eq!(said.unwrap().stdout, b"acme\n");
+        let left = fs::read_dir(&one.root).unwrap();
+        let left: BTreeSet<_> = left.map(|it| it.unwrap().file_name()).collect();
+        assert!(
+            !left
+                .iter()
+                .any(|it| it.to_string_lossy().starts_with(".acme"))
+        );
+    }
+
+    #[tokio::test]
     async fn each_run_has_an_empty_folder_that_goes_with_it() {
         let (all, (url, _)) = (meh_testing::Folder::new(), listens().await);
         let commands = Commands::default();
         let right = brought(&url, sum());
-        let ready = async || commands.ready("acme", &right, &all, "acme").await.unwrap();
+        let (fetched, runs) = (all.join("fetched"), all.join("runs"));
+        let root = fetched.join("acme");
+        let ready = async || commands.ready("acme", &right, &root, &runs).await.unwrap();
         let (one, two) = (ready().await, ready().await);
-        assert_ne!(one.files, two.files);
-        fs::write(one.files.join("kept"), "it").unwrap();
-        assert_eq!(fs::read_dir(&two.files).unwrap().count(), 0);
-        let left = all.join(FOR_ONE_RUN).join("left-by-a-crash");
+        assert_ne!(one.folder, two.folder);
+        let only_yours = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(only_yours(&one.folder), 0o700);
+        let its = ["kept", "acme/deep/config.toml"].map(|at| (at.to_owned(), at.to_owned()));
+        writes(&one.files(), its.into()).unwrap();
+        for (at, mode) in [
+            ("kept", 0o600),
+            ("acme", 0o700),
+            ("acme/deep", 0o700),
+            ("acme/deep/config.toml", 0o600),
+        ] {
+            assert_eq!(only_yours(&one.files().join(at)), mode, "{at}");
+        }
+        assert_eq!(fs::read_dir(two.files()).unwrap().count(), 0);
+        let left = runs.join("left-by-a-crash");
         fs::create_dir(&left).unwrap();
-        commands.remove_unused(&all, &BTreeSet::new()).unwrap();
+        let removes = commands.remove_unused(&fetched, &runs, &BTreeSet::new());
+        removes.unwrap();
         assert!(!left.exists());
-        assert!(one.files.exists() && one.program.exists());
-        let files = one.files.clone();
+        assert!(one.files().exists() && one.program.exists());
+        let folder = one.folder.clone();
         drop(one);
-        meh_testing::until(async || files.exists(), |is_there| !is_there).await;
-        assert!(two.files.exists());
+        meh_testing::until(async || folder.exists(), |is_there| !is_there).await;
+        assert!(two.files().exists());
     }
 
     #[tokio::test]
     async fn what_was_replaced_or_isnt_used_goes_and_what_runs_stays() {
-        let all = meh_testing::Folder::new();
+        let (all, its_runs) = (meh_testing::Folder::new(), meh_testing::Folder::new());
         let commands = Commands::default();
         let roots = ["new", "old", "unused", "runs"].map(|name| all.join("acme.1").join(name));
         for root in &roots {
@@ -405,10 +545,11 @@ mod tests {
             last_used::is_now(root).unwrap();
         }
         last_used::was_long_ago(&roots[2]);
-        let runs = Runs::begins(roots[3].clone(), "acme", &all, &commands.running).unwrap();
+        let runs = Runs::begins(roots[3].clone(), "acme", &its_runs, &commands.running).unwrap();
         let wanted = ["new", "unused"].map(|name| ("acme.1".to_owned(), name.to_owned()));
         let wanted = BTreeSet::from(wanted);
-        commands.remove_unused(&all, &wanted).unwrap();
+        let removes = |wanted| commands.remove_unused(&all, &its_runs, wanted).unwrap();
+        removes(&wanted);
         assert_eq!(
             roots.each_ref().map(|root| root.exists()),
             [true, false, false, true]
@@ -416,7 +557,7 @@ mod tests {
         drop(runs);
         let is_over = async || commands.running.lock().unwrap().is_empty();
         meh_testing::until(is_over, |over| *over).await;
-        commands.remove_unused(&all, &BTreeSet::new()).unwrap();
+        removes(&BTreeSet::new());
         assert_eq!(fs::read_dir(&all).unwrap().count(), 0);
     }
 }

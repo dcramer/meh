@@ -213,7 +213,7 @@ fn unpack(package: &Package, root: &Path) -> io::Result<()> {
     }
 }
 
-fn within(folder: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+pub(super) fn within(folder: &Path) -> io::Result<Vec<(String, PathBuf)>> {
     match fs::read_dir(folder) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(vec![]),
         entries => entries?

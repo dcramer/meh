@@ -42,6 +42,7 @@ reqwest.workspace = true
 sha2.workspace = true
 flate2.workspace = true
 tar.workspace = true
+zip.workspace = true
 shlex.workspace = true
 tower-service.workspace = true
 url.workspace = true

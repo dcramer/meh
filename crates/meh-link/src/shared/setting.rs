@@ -186,6 +186,11 @@ impl State {
         first?.0.parse().ok()
     }
 
+    pub fn lends_to(&self, device: DeviceId, id: ExtensionId) -> bool {
+        let its = self.devices.get(&device);
+        id.as_str() != GITHUB || its.is_some_and(|its| its.group.is_none())
+    }
+
     pub fn has_expired(&self, id: ExtensionId) -> bool {
         let its = self.accounts.get(&id);
         self.is_signed_in(id) && its.is_some_and(|its| its.is_over)

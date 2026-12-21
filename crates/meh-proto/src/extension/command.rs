@@ -4,9 +4,11 @@ use sha2::{Digest as _, Sha256};
 use std::{collections::BTreeMap, fmt::Write as _};
 
 const DOOR: &str = "${DOOR}";
+const SOCKET: &str = "${SOCKET}";
 const KEY: &str = "${KEY}";
 const FILES: &str = "${FILES}";
 const LONGEST: usize = 500;
+const LONGEST_FILE: usize = 100;
 const SYSTEMS: [&str; 4] = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"];
 const MEHS_OWN: &str = "MEH_";
 const PAST_THE_DOOR: &str = "no_proxy";
@@ -18,6 +20,8 @@ pub type Commands = BTreeMap<String, Command>;
 pub struct Command {
     version: String,
     get: BTreeMap<String, Download>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    files: BTreeMap<String, String>,
     env: BTreeMap<String, String>,
 }
 
@@ -26,10 +30,47 @@ pub struct Command {
 pub struct Download {
     pub url: String,
     pub sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Archive {
+    TarGz,
+    Zip,
+}
+
+impl Archive {
+    fn at(url: &str) -> Option<Self> {
+        let ends = [
+            (".tar.gz", Self::TarGz),
+            (".tgz", Self::TarGz),
+            (".zip", Self::Zip),
+        ];
+        let its = ends.into_iter().find(|(end, _)| url.ends_with(end));
+        its.map(|(_, its)| its)
+    }
+}
+
+impl Download {
+    pub fn packed(&self) -> Option<(Archive, &str)> {
+        Archive::at(&self.url).zip(self.file.as_deref())
+    }
+
+    fn is_one_program(&self) -> Result<(), &'static str> {
+        match (Archive::at(&self.url), &self.file) {
+            (None, None) => Ok(()),
+            (Some(_), Some(file)) if is_a_path(file) => Ok(()),
+            (Some(_), Some(_)) => Err("file isn't a path in its archive"),
+            (Some(_), None) => Err("file says which one to take from its archive"),
+            (None, Some(_)) => Err("file is only for a .tar.gz, .tgz or .zip"),
+        }
+    }
 }
 
 pub struct FilledIn<'a> {
     pub door: &'a str,
+    pub socket: &'a str,
     pub key: &'a str,
     pub files: &'a str,
 }
@@ -40,13 +81,21 @@ struct Said {
     version: String,
     get: BTreeMap<String, Download>,
     #[serde(default)]
+    files: BTreeMap<String, String>,
+    #[serde(default)]
     env: BTreeMap<String, String>,
 }
 
 impl TryFrom<Said> for Command {
     type Error = String;
 
-    fn try_from(Said { version, get, env }: Said) -> Result<Self, String> {
+    fn try_from(said: Said) -> Result<Self, String> {
+        let Said {
+            version,
+            get,
+            files,
+            env,
+        } = said;
         let refused = |why: String| Err(format!("commands: {why}"));
         if !is_exact_version(&version) {
             return refused("version needs an exact one, such as 1.2.3".to_owned());
@@ -54,7 +103,8 @@ impl TryFrom<Said> for Command {
         if get.is_empty() {
             return refused("get says where it is for each system".to_owned());
         }
-        for (system, Download { url, sha256 }) in &get {
+        for (system, download) in &get {
+            let Download { url, sha256, .. } = download;
             if !SYSTEMS.contains(&system.as_str()) {
                 let all = SYSTEMS.join(", ");
                 return refused(format!("{system} isn't a system. They're {all}"));
@@ -65,6 +115,24 @@ impl TryFrom<Said> for Command {
             if !is_a_hash(sha256) {
                 return refused(format!("{system} needs the sha256 of its file"));
             }
+            if let Err(why) = download.is_one_program() {
+                return refused(format!("{system}: {why}"));
+            }
+        }
+        for (name, text) in &files {
+            if !is_a_path(name) {
+                return refused(format!("files: {name:?} isn't a path in ${{FILES}}"));
+            }
+            let is_in_it =
+                |it: &String| it.strip_prefix(name).is_some_and(|it| it.starts_with('/'));
+            if files.keys().any(is_in_it) {
+                return refused(format!("files: {name} can't be a folder too"));
+            }
+            let is_fine = |c: char| !c.is_control() || matches!(c, '\n' | '\t');
+            if !text.chars().all(is_fine) {
+                return refused(format!("files: {name} isn't text"));
+            }
+            is_all_filled_in(text)?;
         }
         for (name, value) in &env {
             if !is_variable(name) {
@@ -73,15 +141,14 @@ impl TryFrom<Said> for Command {
             if value.len() > LONGEST || value.chars().any(char::is_control) {
                 return refused(format!("{name} can't have that value"));
             }
-            if [DOOR, KEY, FILES]
-                .iter()
-                .fold(value.clone(), |rest, it| rest.replace(it, ""))
-                .contains("${")
-            {
-                return refused(format!("meh fills in only {DOOR}, {KEY} and {FILES}"));
-            }
+            is_all_filled_in(value)?;
         }
-        Ok(Self { version, get, env })
+        Ok(Self {
+            version,
+            get,
+            files,
+            env,
+        })
     }
 }
 
@@ -95,11 +162,16 @@ impl Command {
     }
 
     pub fn env(&self, with: &FilledIn) -> BTreeMap<String, String> {
-        let filled = self.env.iter().map(|(name, value)| {
-            let value = value.replace(DOOR, with.door).replace(KEY, with.key);
-            (name.clone(), value.replace(FILES, with.files))
-        });
-        filled.collect()
+        with.fills_in(&self.env)
+    }
+
+    pub fn files(&self, with: &FilledIn) -> BTreeMap<String, String> {
+        with.fills_in(&self.files)
+    }
+
+    pub fn takes_a_socket(&self) -> bool {
+        let mut all = self.env.values().chain(self.files.values());
+        all.any(|text| text.contains(SOCKET))
     }
 
     pub fn mark(&self) -> String {
@@ -109,6 +181,30 @@ impl Command {
             let _ = write!(mark, "{byte:02x}");
             mark
         })
+    }
+}
+
+impl FilledIn<'_> {
+    fn fills_in(&self, all: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+        let filled = all.iter().map(|(name, text)| {
+            let text = text.replace(DOOR, self.door).replace(SOCKET, self.socket);
+            let text = text.replace(KEY, self.key).replace(FILES, self.files);
+            (name.clone(), text)
+        });
+        filled.collect()
+    }
+}
+
+fn is_all_filled_in(text: &str) -> Result<(), String> {
+    let known = [DOOR, SOCKET, KEY, FILES];
+    let left = known
+        .iter()
+        .fold(text.to_owned(), |rest, it| rest.replace(it, ""));
+    match left.contains("${") {
+        true => Err(format!(
+            "commands: meh fills in only {DOOR}, {SOCKET}, {KEY} and {FILES}"
+        )),
+        false => Ok(()),
     }
 }
 
@@ -124,6 +220,16 @@ pub(super) fn are_named(commands: &Commands) -> Result<(), String> {
 fn is_a_hash(text: &str) -> bool {
     let is_hex = |byte: u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte);
     text.len() == 64 && text.bytes().all(is_hex)
+}
+
+fn is_a_file(name: &str) -> bool {
+    let is_fine = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.');
+    let is_a_place = name.bytes().all(|byte| byte == b'.');
+    (1..=LONGEST_FILE).contains(&name.len()) && name.bytes().all(is_fine) && !is_a_place
+}
+
+fn is_a_path(path: &str) -> bool {
+    path.len() <= LONGEST_FILE && path.split('/').all(is_a_file)
 }
 
 fn is_variable(name: &str) -> bool {
@@ -151,6 +257,13 @@ mod tests {
         serde_json::from_value(said).map_err(|error| error.to_string())
     }
 
+    const FILLED_IN: FilledIn = FilledIn {
+        door: "http://meh:k@127.0.0.1:1",
+        socket: "/s",
+        key: "k",
+        files: "/f",
+    };
+
     #[test]
     fn it_says_where_it_is_and_what_its_started_with() {
         let it: Command = serde_json::from_value(said()).unwrap();
@@ -158,11 +271,8 @@ mod tests {
         let url = &it.download("linux-x64").unwrap().url;
         assert_eq!(url, "https://acme.dev/acme%404.8.0");
         assert!(it.download("darwin-x64").is_none());
-        let env = it.env(&FilledIn {
-            door: "http://meh:k@127.0.0.1:1",
-            key: "k",
-            files: "/f",
-        });
+        assert!(!it.takes_a_socket());
+        let env = it.env(&FILLED_IN);
         let env: Vec<_> = env.iter().map(|(name, its)| (&**name, &**its)).collect();
         let filled = [
             ("ACME_HOME", "/f/a"),
@@ -177,11 +287,65 @@ mod tests {
     }
 
     #[test]
+    fn it_brings_files_that_are_filled_in_too() {
+        let config = json!({"config.yml": "at: ${SOCKET}\n", "acme/git.ini": "\tproxy = ${DOOR}"});
+        let it = with("files", config).unwrap();
+        assert!(it.takes_a_socket());
+        let files = it.files(&FILLED_IN);
+        assert_eq!(files["config.yml"], "at: /s\n");
+        assert_eq!(files["acme/git.ini"], "\tproxy = http://meh:k@127.0.0.1:1");
+        let before: Command = serde_json::from_value(said()).unwrap();
+        assert_ne!(before.mark(), it.mark());
+        assert_eq!(
+            before.mark(),
+            "006214665dee9dc9",
+            "an older device has the same"
+        );
+    }
+
+    #[test]
+    fn it_can_be_one_file_of_an_archive() {
+        let sum = "0a".repeat(32);
+        let at = |url: &str, file: Option<&str>| {
+            let mut its = json!({"url": url, "sha256": sum});
+            if let Some(file) = file {
+                its["file"] = json!(file);
+            }
+            with("get", json!({"linux-x64": its}))
+        };
+        for (url, file, archive) in [
+            (
+                "https://acme.dev/a.tar.gz",
+                "acme_1/bin/acme",
+                Archive::TarGz,
+            ),
+            ("https://acme.dev/a.tgz", "acme", Archive::TarGz),
+            ("https://acme.dev/a.zip", "acme", Archive::Zip),
+        ] {
+            let it = at(url, Some(file)).unwrap();
+            let download = it.download("linux-x64").unwrap();
+            assert_eq!(download.packed(), Some((archive, file)));
+        }
+        let tar = "https://acme.dev/a.tar.gz";
+        for (url, file, why) in [
+            (tar, None, "says which one"),
+            ("https://acme.dev/a", Some("acme"), "only for a .tar.gz"),
+            (tar, Some("../acme"), "isn't a path"),
+            (tar, Some("/bin/acme"), "isn't a path"),
+            (tar, Some("bin//acme"), "isn't a path"),
+            (tar, Some(""), "isn't a path"),
+        ] {
+            let refused = at(url, file).unwrap_err();
+            assert!(refused.contains(why), "{url} {file:?}: {refused}");
+        }
+    }
+
+    #[test]
     fn what_this_meh_cant_do_is_refused() {
         let get = |system: &str, url: &str, sum: &str| json!({system: {"url": url, "sha256": sum}});
         let (at, sum) = ("https://acme.dev/a", &*"0a".repeat(32));
-        let mut archive = get("linux-x64", at, sum);
-        archive["linux-x64"]["file"] = json!("bin/acme");
+        let mut signed = get("linux-x64", at, sum);
+        signed["linux-x64"]["signature"] = json!("abc");
         for (field, value, why) in [
             ("version", json!("4.8"), "exact"),
             ("version", json!("latest"), "exact"),
@@ -193,9 +357,23 @@ mod tests {
                 "whole address",
             ),
             ("get", get("linux-x64", at, "0A"), "sha256"),
-            ("get", archive, "unknown field `file`"),
-            ("files", json!({"a": "b"}), "unknown field `files`"),
-            ("env", json!({"A": "${SOCKET}"}), "fills in only"),
+            ("get", signed, "unknown field `signature`"),
+            ("args", json!(["b"]), "unknown field `args`"),
+            ("files", json!({"../a": "b"}), "isn't a path"),
+            ("files", json!({"a/../../b": "b"}), "isn't a path"),
+            ("files", json!({"a/./b": "b"}), "isn't a path"),
+            ("files", json!({"/etc/a": "b"}), "isn't a path"),
+            ("files", json!({"a/": "b"}), "isn't a path"),
+            ("files", json!({"a\\b": "b"}), "isn't a path"),
+            ("files", json!({"..": "b"}), "isn't a path"),
+            ("files", json!({"": "b"}), "isn't a path"),
+            (
+                "files",
+                json!({"a": "b", "a-b": "c", "a/b": "d"}),
+                "a can't be a folder too",
+            ),
+            ("files", json!({"a": "b\u{0000}"}), "isn't text"),
+            ("files", json!({"a": "${HOME}"}), "fills in only"),
             ("env", json!({"A": "${FOLDER}"}), "fills in only"),
             ("env", json!({"A": "a\nb"}), "that value"),
             ("env", json!({"1A": "b"}), "can't be set"),

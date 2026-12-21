@@ -1,18 +1,14 @@
-use super::{PROJECTS, paged};
+use super::{super::commanding::streams_as_told, PROJECTS, paged};
 use aws_lc_rs::digest::{SHA1_FOR_LEGACY_USE_ONLY, digest};
 use axum::{
     Json,
-    body::{Body, Bytes},
+    body::Bytes,
     http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
-use std::{
-    collections::BTreeSet,
-    pin::Pin,
-    task::{Context, Poll},
-};
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use std::collections::BTreeSet;
+use tokio::sync::mpsc::UnboundedSender;
 
 pub const STREAMS: &str = "/api/0/pretend/streams/";
 const CHUNKS: &str = "/api/0/organizations/acme/chunk-upload/";
@@ -26,16 +22,6 @@ pub struct Api {
     pub resolved: BTreeSet<u32>,
     pub uploaded: BTreeSet<String>,
     pub streams: Vec<UnboundedSender<Bytes>>,
-}
-
-struct Says(UnboundedReceiver<Bytes>);
-
-impl futures_core::Stream for Says {
-    type Item = std::io::Result<Bytes>;
-
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.0.poll_recv(cx).map(|said| said.map(Ok))
-    }
 }
 
 fn refused(status: StatusCode, detail: &str) -> Response {
@@ -101,10 +87,9 @@ fn parts(headers: &HeaderMap, body: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
 
 impl Api {
     pub fn streams(&mut self) -> Response {
-        let (tell, told) = unbounded_channel();
+        let (tell, stream) = streams_as_told();
         self.streams.push(tell);
-        let kind = [("content-type", "text/event-stream")];
-        (kind, Body::from_stream(Says(told))).into_response()
+        stream
     }
 
     fn takes_chunks(&mut self, headers: &HeaderMap, body: &[u8]) -> Response {

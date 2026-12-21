@@ -12,7 +12,7 @@ mod program;
 
 pub use account::{Account, Who, name_in};
 pub use brings::{Brings, Tools};
-pub use command::{Command, Commands, Download, FilledIn};
+pub use command::{Archive, Command, Commands, Download, FilledIn};
 pub use id::{ExtensionId, NotAnExtension};
 pub use program::{Program, Server, Service, in_root};
 

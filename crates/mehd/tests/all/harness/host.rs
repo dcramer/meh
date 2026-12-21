@@ -139,7 +139,7 @@ impl HostCall for Meh {
                 way: Box::new(|| None),
                 around: asked.around,
             };
-            let Opened { port, key } = door::open(leads, ()).await?;
+            let Opened { port, key } = door::open(leads, None, ()).await?;
             Ok(Run {
                 program: program.to_string_lossy().into_owned(),
                 environment: BTreeMap::from([("ACME_BY".to_owned(), thread.to_string())]),

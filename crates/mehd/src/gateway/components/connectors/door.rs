@@ -102,7 +102,7 @@ fn may(view: &View, worker: DeviceId, asked: &AskThroughDoor) -> Allowed<String>
     } = asked;
     runs_there(view, worker, *thread)?;
     let settings = &view.index().state;
-    let now = opened_for(settings, *id, command)?;
+    let now = opened_for(settings, worker, *id, command)?;
     let kept = settings.extensions.get(id.as_str()).ok_or(CHANGED)?;
     let ours = ours_in(&kept.manifest)?;
     if now != *its || !asked.is_for_one_of(&ours.commands) {

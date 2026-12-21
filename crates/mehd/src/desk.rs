@@ -55,6 +55,7 @@ use crate::{
     worker::{NewThread, Said, Update, Worker, WorkerError},
 };
 use accounts::Place;
+pub use commands::all_wanted as commands_wanted;
 use extensions::Here;
 use found_servers::{Found, Places};
 use guarded::Guard;
