@@ -20,8 +20,8 @@ use meh_proto::{
 use std::{collections::BTreeMap, time::Duration};
 use tokio::{sync::oneshot, time::Instant};
 
-const BACK_WITHIN: Duration = Duration::from_secs(2 * 60);
-const LOOKS_EVERY: Duration = Duration::from_millis(250);
+pub(super) const BACK_WITHIN: Duration = Duration::from_secs(2 * 60);
+pub(super) const LOOKS_EVERY: Duration = Duration::from_millis(250);
 
 enum Unanswered {
     NotAsked,

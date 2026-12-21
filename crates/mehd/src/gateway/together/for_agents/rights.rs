@@ -75,7 +75,6 @@ impl Rights<'_> {
             Ask::Thread(its) => self.may_tell(its),
             Ask::Describe(its) => self.may_reach(its.thread),
             Ask::Commits(its) => self.may_reach(its.thread),
-            Ask::ParcelPart(its) => self.may_reach(its.thread),
             Ask::Finished(its) => {
                 let news = &its.finished;
                 let is_known = self.view.index().threads.contains_key(&news.thread);
@@ -96,5 +95,12 @@ pub fn may_ask(gateway: &Gateway, device: DeviceId, what: &Ask) -> Result<()> {
     gateway.with(|core| {
         let view = &core.view();
         Rights { view, device }.may_ask(what)
+    })
+}
+
+pub fn may_get(gateway: &Gateway, device: DeviceId, of: ThreadId) -> Result<()> {
+    gateway.with(|core| {
+        let view = &core.view();
+        Rights { view, device }.may_reach(of)
     })
 }

@@ -15,10 +15,12 @@ pub mod landlord;
 mod last_used;
 mod left;
 mod limits;
+mod links;
 mod load;
 pub mod models;
 mod new_projects;
 mod offers;
+mod outgoing;
 pub mod parcels;
 mod parts;
 mod prs;
@@ -71,10 +73,10 @@ use known_folders::KnownFolders;
 use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine},
     api::{
-        BlobReply, CloneFolders, Commits, ConnectorUse, ErrorCode, FoundRepository, KnownProject,
-        Lent, Order, ProjectsThere, PutAway, Report, SeenFolder, StartThread, TerminalAction,
-        TerminalChunk, ThreadCommand, ThreadsThere, UnsavedFolder, UpdateThere, What, Why,
-        WorkerCommand, WorkerInfo, below,
+        CloneFolders, Commits, ConnectorUse, ErrorCode, FoundRepository, KnownProject, Lent, Order,
+        ProjectsThere, PutAway, Report, SeenFolder, StartThread, TerminalAction, TerminalChunk,
+        ThreadCommand, ThreadsThere, UnsavedFolder, UpdateThere, What, Why, WorkerCommand,
+        WorkerInfo, below,
         extensions::ExtensionsThere,
         for_thread::{self, ForThread},
         order,
@@ -116,6 +118,7 @@ use tokio::{
 use tracing::{Instrument, Span, field::Empty};
 use trying::Trials;
 
+const NO_GATEWAY: &str = "this device has no gateway";
 const KNOWN_PROFILES: &str = "profiles";
 const TRY_AGAIN: Duration = Duration::from_secs(60);
 const THREADS_AT_ONCE: usize = 8;
@@ -296,7 +299,7 @@ impl Desk {
             },
             threads: ThreadsThere {
                 hears_once: true,
-                takes_files: true,
+                streams_files: true,
                 knows_edits: true,
                 hears_of_others: true,
                 tells_of_each: true,
@@ -1606,8 +1609,7 @@ impl Desk {
         if !runtime.has_screen(asked.thread, &asked.by, &asked.id) {
             return Err("that closed".to_owned());
         }
-        let way = self.0.way.lock().unwrap().clone();
-        let way = way.ok_or("this device has no gateway")?;
+        let way = self.way().ok_or(NO_GATEWAY)?;
         tokio::spawn(async move {
             let Ok(Followed { body, _sending }) = runtime
                 .follow_screen(asked.thread, &asked.by, &asked.id, asked.takes_video)
@@ -1619,6 +1621,7 @@ impl Desk {
         });
         Ok(())
     }
+
     pub fn runs_extensions(&self) -> bool {
         let tried = self.0.trials.all_serving();
         !tried.is_empty() || !self.extensions(&self.state()).is_empty()
@@ -2036,13 +2039,7 @@ impl Session {
             }),
             What::Turn(turn) => answer_now(turn, |its| worker.turn(its.thread, its.at)),
             What::Trail(trail) => answer_now(trail, |its| worker.trail(its.thread)),
-            What::Blob(blob) => answer_now(blob, |its| {
-                let found = worker.blob(its.thread, its.blob)?;
-                let gone = || Failure::new(FailureKind::Gone, "that file is gone");
-                let (mime, bytes) = found.ok_or_else(gone)?;
-                let bytes = Bytes(bytes);
-                fine(BlobReply { mime, bytes })
-            }),
+            What::SendFile(send) => answer(send, |its| desk.send_file(its)).await,
             What::Answered(answered) => answer_now(answered, |its| {
                 desk.answered(its.ask, Some(its.result));
                 fine(())
@@ -2055,7 +2052,6 @@ impl Session {
             }
             What::Search(search) => answer_now(search, |its| worker.search(&its.search)),
             What::Commits(commits) => answer(commits, |its| desk.commits(its.thread)).await,
-            What::ParcelPart(part) => answer(part, |its| desk.parcel_part(its)).await,
             What::Finished(finished) => {
                 pin!(answer(finished, |its| desk.take_news(its.finished))).await
             }

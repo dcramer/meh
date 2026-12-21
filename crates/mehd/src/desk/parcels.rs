@@ -1,20 +1,25 @@
-use super::Desk;
+use super::{
+    Desk, NO_GATEWAY,
+    elsewhere::{BACK_WITHIN, LOOKS_EVERY},
+};
 use crate::{
     arriving::Incoming,
     files::{CanSee, Names, link},
     habitat::{NotTaken, Taken, read_up_to},
     spare::{has_room, why_not_written},
+    way::NotSent,
     words::say,
 };
+use axum::body::Body;
+use futures_core::Stream as _;
 use meh_link::{
-    answer::{Failure, FailureKind},
+    answer::Failure,
     api::{
         ForThread, ThreadCommand,
-        order::ParcelPart,
-        parcels::{Enclosed, PART, Parcel},
+        files::GetEnclosed,
+        parcels::{Enclosed, Parcel},
     },
     build::sum_of,
-    pairing::Bytes,
     problem::Problem,
     size::{MB, words},
 };
@@ -25,11 +30,13 @@ use meh_proto::{
 use std::{
     collections::HashMap,
     fs::File,
+    future::poll_fn,
     io,
-    os::unix::fs::FileExt as _,
     path::{Path, PathBuf},
+    pin::Pin,
     sync::Arc,
 };
+use tokio::time::Instant;
 
 #[derive(Default)]
 pub(super) struct Offered(HashMap<ParcelId, Offer>);
@@ -42,7 +49,8 @@ struct Offer {
 
 struct OnOffer {
     path: PathBuf,
-    file: File,
+    about: Enclosed,
+    file: Arc<File>,
 }
 
 pub struct Sending {
@@ -94,8 +102,10 @@ fn enclose(files: Vec<Found>) -> Result<(Vec<Enclosed>, Vec<Arc<OnOffer>>), Stri
         let file = File::open(&path).map_err(couldnt)?;
         let size = file.metadata().map_err(couldnt)?.len();
         let sum = sum_of(&path).map_err(couldnt)?;
-        all.0.push(Enclosed { name, size, sum });
-        all.1.push(Arc::new(OnOffer { path, file }));
+        let about = Enclosed { name, size, sum };
+        all.0.push(about.clone());
+        let file = Arc::new(file);
+        all.1.push(Arc::new(OnOffer { path, about, file }));
     }
     Ok(all)
 }
@@ -117,17 +127,13 @@ fn fits(files: &[Found], most: u64) -> Result<(), String> {
     }
 }
 
-fn part(file: &File, at: u64) -> io::Result<Vec<u8>> {
-    let mut bytes = vec![0; PART];
-    let mut read = 0;
-    while read < PART {
-        match file.read_at(&mut bytes[read..], at + read as u64)? {
-            0 => break,
-            more => read += more,
-        }
+async fn takes(incoming: &mut Incoming, body: Body) -> Result<Option<String>, String> {
+    let mut body = body.into_data_stream();
+    while let Some(more) = poll_fn(|cx| Pin::new(&mut body).poll_next(cx)).await {
+        let Ok(more) = more else { break };
+        incoming.take(incoming.at(), &more)?;
     }
-    bytes.truncate(read);
-    Ok(bytes)
+    Ok((!incoming.is_whole()).then(|| "it stopped partway".to_owned()))
 }
 
 impl Desk {
@@ -231,13 +237,15 @@ impl Desk {
         offered.filter(|offer| offer.from == from)
     }
 
-    pub(super) async fn parcel_part(&self, its: ParcelPart) -> Result<Bytes, Failure> {
-        let offer = self.on_offer(its.thread, its.parcel);
-        let file = offer.and_then(|offer| offer.files.get(its.file).cloned());
-        let gone = || Failure::new(FailureKind::Gone, "it isn't being sent any more");
-        let file = file.ok_or_else(gone)?;
-        let read = meh_telemetry::blocking(move || part(&file.file, its.at));
-        Ok(Bytes(read.await.map_err(say)?.map_err(say)?))
+    pub(super) fn enclosed(
+        &self,
+        from: ThreadId,
+        parcel: ParcelId,
+        file: usize,
+    ) -> Option<(Enclosed, Arc<File>)> {
+        let offer = self.on_offer(from, parcel)?;
+        let its = offer.files.get(file)?;
+        Some((its.about.clone(), its.file.clone()))
     }
 
     pub(super) async fn receive(
@@ -278,20 +286,32 @@ impl Desk {
     ) -> Result<(), String> {
         let incoming = Incoming::start(to, file.size, &file.sum);
         let mut incoming = incoming.map_err(|error| why_not_written(&error))?;
+        let way = self.way().ok_or(NO_GATEWAY)?;
+        let mut gives_up = Instant::now() + BACK_WITHIN;
         while !incoming.is_whole() {
-            let at = incoming.at();
-            let part = ParcelPart {
+            let had = incoming.at();
+            let asked = GetEnclosed {
                 thread: parcel.from,
                 parcel: parcel.id,
                 file: index,
-                at,
+                from: had,
+                mark: file.sum.clone(),
             };
-            let Bytes(bytes) = self.ask_until_answered(part).await.map_err(say)?;
-            let taken = meh_telemetry::blocking(move || {
-                let took = incoming.take(at, &bytes);
-                took.map(|_| incoming)
-            });
-            incoming = taken.await.map_err(say)??;
+            let broke_off = match way.enclosed(asked).await {
+                Ok((_, body)) => takes(&mut incoming, body).await?,
+                Err(NotSent {
+                    why,
+                    may_work_later: false,
+                }) => return Err(why),
+                Err(NotSent { why, .. }) => Some(why),
+            };
+            let Some(why) = broke_off else { continue };
+            if incoming.at() > had {
+                gives_up = Instant::now() + BACK_WITHIN;
+            } else if Instant::now() >= gives_up {
+                return Err(why);
+            }
+            tokio::time::sleep(LOOKS_EVERY).await;
         }
         let finished = meh_telemetry::blocking(move || incoming.finish());
         finished.await.map_err(say)?

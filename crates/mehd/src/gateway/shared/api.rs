@@ -6,7 +6,7 @@ mod unread;
 
 #[cfg(test)]
 pub use live::listens;
-pub use live::{Goes, Listener, Software, event, once, stream};
+pub use live::{Goes, Listener, Sent, Software, event, once, stream};
 #[cfg(test)]
 pub use relay::ToThread;
 pub use relay::{

@@ -1,15 +1,19 @@
 use axum::body::{Body, Bytes};
 use futures_core::Stream;
 use std::{
+    fs::File,
     io,
+    ops::Range,
+    os::unix::fs::FileExt as _,
     pin::Pin,
     sync::{Arc, Mutex},
     task::{Context, Poll, ready},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tokio::{sync::mpsc, time::Instant};
 
 const HTTPS: &[u8] = b"https://";
+const AT_ONCE: u64 = 256 * 1024;
 const ITS_PORT: &str = ":443";
 
 #[derive(Clone, Debug, Default)]
@@ -230,6 +234,42 @@ pub fn until(ends: impl Future<Output = String> + Send + 'static, from: Body) ->
         let _ = to.send(Err(io::Error::other(why))).await;
     });
     Body::from_stream(Rest(rest))
+}
+
+pub fn of_file(file: Arc<File>, range: Range<u64>) -> Body {
+    let (to, rest) = mpsc::channel(1);
+    tokio::spawn(async move {
+        let as_it_was = seen(&file);
+        let mut at = range.start;
+        while at < range.end {
+            let (its, was) = (file.clone(), as_it_was);
+            let most = (range.end - at).min(AT_ONCE);
+            let read = meh_telemetry::blocking(move || part(&its, at, most, was));
+            let read = read.await.map_err(io::Error::other).flatten();
+            at += most;
+            let failed = read.is_err();
+            if to.send(read).await.is_err() || failed {
+                return;
+            }
+        }
+    });
+    Body::from_stream(Rest(rest))
+}
+
+type Seen = Option<(u64, SystemTime)>;
+
+fn seen(file: &File) -> Seen {
+    let is = file.metadata().ok()?;
+    Some((is.len(), is.modified().ok()?))
+}
+
+fn part(file: &File, at: u64, bytes: u64, was: Seen) -> io::Result<Bytes> {
+    let mut part = vec![0; bytes as usize];
+    file.read_exact_at(&mut part, at)?;
+    match seen(file) == was {
+        true => Ok(part.into()),
+        false => Err(io::Error::other("it changed on the way")),
+    }
 }
 
 struct Rest(mpsc::Receiver<io::Result<Bytes>>);

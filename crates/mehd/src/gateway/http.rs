@@ -1,16 +1,17 @@
 pub use super::shared::api::Listed;
 use super::{
     Gateway, GatewayError,
-    components::{connectors, github, skills, threads::hand_on},
+    components::{connectors, github, skills, threads::described},
     moving,
     shared::{
         access,
         api::{
-            Admitted, LARGEST_BODY, Routes, event as sent, hears_the_answer_while_sending, let_in,
-            problem, stream,
+            Admitted, LARGEST_BODY, Routes, Sent, event as sent, hears_the_answer_while_sending,
+            let_in, problem, stream,
         },
+        streams::hand_on,
     },
-    together,
+    together::{self, for_agents},
 };
 use crate::{passage::Errand, ports, way::ThroughDoor};
 use axum::{
@@ -31,7 +32,10 @@ use hyper_util::{
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        ErrorCode, Linked, OLDEST_API, Problem, Scope, THREADS_AT_ONCE, door, mcp, moving::DATABASE,
+        ErrorCode, Linked, OLDEST_API, Problem, Scope, THREADS_AT_ONCE, door,
+        files::{ENCLOSED, GetEnclosed},
+        mcp,
+        moving::DATABASE,
     },
     listen::{Encrypted, Limits, Strangers, encrypt},
     pairing::PairError,
@@ -184,7 +188,8 @@ pub fn router(gateway: Gateway) -> Router {
     let workers = Router::new()
         .route("/link/orders", get(orders))
         .route("/link/reports", post(reports))
-        .route("/link/screens/{to}", post(screen))
+        .route("/link/streams/{to}", post(streamed))
+        .route(ENCLOSED, get(enclosed))
         .route("/link/skills/{sum}", get(pack))
         .route(DATABASE, get(database))
         .route(mcp::PATH, post(connector))
@@ -308,13 +313,23 @@ async fn through_door(
     connectors::carry(gateway, worker, Some(until_out), errand).await
 }
 
-async fn screen(
+async fn streamed(
     State(gateway): State<Gateway>,
     Caller(worker): Caller,
     Path(to): Path<String>,
     request: Request,
 ) {
     hand_on(&gateway, worker, &to, request.into_body()).await;
+}
+
+async fn enclosed(
+    State(gateway): State<Gateway>,
+    Caller(worker): Caller,
+    Query(asked): Query<GetEnclosed>,
+) -> Result<Response> {
+    let its = for_agents::enclosed(&gateway, worker, asked).await?;
+    let Sent { headers, body } = described(its);
+    Ok((headers, body).into_response())
 }
 
 async fn pack(

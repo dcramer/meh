@@ -5,7 +5,9 @@ use super::{
 };
 use meh_link::api::{
     ask,
-    parcels::{Enclosed, PART, Parcel},
+    files::{About, GetFile, Had, UNKNOWN_KIND},
+    parcels::{Enclosed, Parcel},
+    threads::LookInFolder,
 };
 use meh_link::shared::advanced::Advanced;
 use meh_proto::{
@@ -17,6 +19,7 @@ use mehd::worker::{Cleanup, OnUnsaved};
 use std::{fs, path::Path, time::SystemTime};
 
 const TASK: &str = "Look at the build";
+const SOME_CHUNKS: usize = 600 * 1024;
 
 fn folder_of(desk: &Desk, thread: ThreadId) -> PathBuf {
     desk.worker().habitat(thread).unwrap().runs_in()
@@ -64,7 +67,7 @@ async fn files_git_ignores_reach_an_agent_on_another_device() {
     let office = linked().await;
     let own = folder_of(&office.own, office.parent);
     let there = office.remote.desk.clone();
-    let big: Vec<u8> = (0..PART * 2 + 1).map(|at| (at % 251) as u8).collect();
+    let big: Vec<u8> = (0..SOME_CHUNKS).map(|at| (at % 251) as u8).collect();
     fs::create_dir_all(own.join("out")).unwrap();
     fs::write(own.join("app.bin"), &big).unwrap();
     fs::write(own.join("out/app.bin"), "").unwrap();
@@ -361,4 +364,138 @@ async fn an_agent_gets_the_path_of_an_attached_pdf() {
     let mut shown = shown.map(|event| event.kind);
     let stays = |kind| matches!(kind, EventKind::UserMessage { content, .. } if content[0] == pdf);
     assert!(shown.any(stays), "the person still sees what they attached");
+}
+
+async fn downloads(office: &Office, thread: ThreadId, link: &Path, had: Had) -> (About, Vec<u8>) {
+    let asked = GetFile {
+        thread,
+        link: link.display().to_string(),
+        from: had.bytes,
+        mark: had.mark,
+    };
+    let mut coming = soon(office.remote.app.passed(&asked)).await.unwrap();
+    let mut all = vec![];
+    while let Some(more) = coming.more().await.unwrap() {
+        all.extend(more);
+    }
+    (coming.about, all)
+}
+
+async fn place(office: &Office, thread: ThreadId, link: &Path) -> Found {
+    let look = Look::Find {
+        link: link.display().to_string(),
+    };
+    let seen = office.remote.app.ask(LookInFolder { thread, look });
+    soon(seen).await.unwrap().found
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_another_thread_sent_downloads_from_the_device_it_is_on() {
+    let office = linked().await;
+    let own = folder_of(&office.own, office.parent);
+    let big: Vec<u8> = (0..SOME_CHUNKS).map(|at| (at % 251) as u8).collect();
+    fs::write(own.join("app.bin"), &big).unwrap();
+    let child = child_of(&office, json!(["app.bin"])).await;
+    settled(office.remote.desk.worker()).await;
+    let [app] = &paths_said(&office.remote.desk, child, 0)[..] else {
+        panic!("it has one file")
+    };
+
+    let (about, got) = downloads(&office, child, app, Had::default()).await;
+    assert_eq!(
+        (about.name.as_str(), about.size, about.from),
+        ("app.bin", big.len() as u64, 0)
+    );
+    assert_eq!(got, big);
+    let saves = json!({"path": app, "saves": big.len()});
+    assert_eq!(place(&office, child, app).await, Found::Answer(saves));
+
+    let had = Had {
+        bytes: 1000,
+        mark: about.mark.clone(),
+    };
+    let (rest, got) = downloads(&office, child, app, had).await;
+    assert_eq!((rest.from, &got[..]), (1000, &big[1000..]));
+    let changed = Had {
+        bytes: 1000,
+        mark: "another".into(),
+    };
+    let (again, got) = downloads(&office, child, app, changed).await;
+    assert_eq!((again.from, got.len()), (0, big.len()), "it starts over");
+
+    let beside = app.with_file_name("other");
+    fs::write(&beside, "secret").unwrap();
+    let asked = GetFile {
+        thread: child,
+        link: beside.display().to_string(),
+        from: 0,
+        mark: String::new(),
+    };
+    let refused = soon(office.remote.app.passed(&asked)).await;
+    let Err(why) = refused else {
+        panic!("nobody sent it")
+    };
+    let why = why.to_string();
+    assert!(why.contains("outside"), "{why}");
+
+    let report = office.remote.net.dir.join("report.txt");
+    fs::write(&report, "all fine").unwrap();
+    let see = format!("See {}", report.display());
+    let tell = json!({"thread": child, "message": see});
+    soon(office.uses("thread_send", tell))
+        .await
+        .unwrap()
+        .unwrap();
+    settled(office.remote.desk.worker()).await;
+    let (about, got) = downloads(&office, child, &report, Had::default()).await;
+    assert_eq!(
+        (about.mime.as_str(), &got[..]),
+        (UNKNOWN_KIND, &b"all fine"[..])
+    );
+    let shows = json!({"path": report});
+    assert_eq!(place(&office, child, &report).await, Found::Answer(shows));
+}
+
+fn resident() -> u64 {
+    let status = fs::read_to_string("/proc/self/status").unwrap();
+    let line = status
+        .lines()
+        .find(|line| line.starts_with("VmRSS:"))
+        .unwrap();
+    let kb = line.split_whitespace().nth(1).unwrap();
+    kb.parse::<u64>().unwrap() * 1024
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "gives a number"]
+async fn a_big_file_passes_the_gateway_in_little_memory() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let office = linked().await;
+    let child = child_of(&office, json!([])).await;
+    let big = office.remote.net.dir.join("big.bin");
+    fs::File::create(&big).unwrap().set_len(GIB).unwrap();
+    let see = format!("See {}", big.display());
+    let tell = json!({"thread": child, "message": see});
+    soon(office.uses("thread_send", tell))
+        .await
+        .unwrap()
+        .unwrap();
+    settled(office.remote.desk.worker()).await;
+
+    let before = resident();
+    let asked = GetFile {
+        thread: child,
+        link: big.display().to_string(),
+        from: 0,
+        mark: String::new(),
+    };
+    let mut coming = office.remote.app.passed(&asked).await.unwrap();
+    let (mut got, mut most) = (0, before);
+    while let Some(more) = coming.more().await.unwrap() {
+        got += more.len() as u64;
+        most = most.max(resident());
+    }
+    assert_eq!(got, GIB);
+    let grew = (most - before) / 1024 / 1024;
+    println!("1 GiB passed, and memory grew by at most {grew} MB");
 }

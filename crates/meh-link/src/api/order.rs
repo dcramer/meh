@@ -1,15 +1,15 @@
 use super::{
-    BlobReply, ConnectorUse, ForThread, FoundAccount, Lent, StartThread, WorkerCommand,
+    ConnectorUse, ForThread, FoundAccount, Lent, StartThread, WorkerCommand,
+    files::{About, Had, Wanted},
     parcels::Parcel,
 };
 use crate::{
     answer::{Answer, requests, sent},
-    pairing::Bytes,
     search, shared,
 };
 use meh_proto::{
     event::Event,
-    id::{BlobId, ConnectorId, DeviceId, ParcelId, ProjectId, ThreadId, WaitId},
+    id::{ConnectorId, DeviceId, ProjectId, ThreadId, WaitId},
     known::Known,
     outline,
     pr::PrDetail,
@@ -115,7 +115,12 @@ requests! {
         } => super::TurnPage;
         Turn { thread: ThreadId, at: u64 } => Option<outline::Turn>;
         Trail { thread: ThreadId } => thread::Trail;
-        Blob { thread: ThreadId, blob: BlobId } => BlobReply;
+        SendFile {
+            file: Wanted,
+            #[serde(default)]
+            had: Had,
+            to: String,
+        } => About;
         Watch { thread: ThreadId, watch: bool } => ();
         Answered {
             ask: u64,
@@ -130,7 +135,6 @@ requests! {
         } => String;
         Search { search: super::threads::SearchThreads } => Vec<search::Hit>;
         Commits { thread: ThreadId } => super::Commits;
-        ParcelPart { thread: ThreadId, parcel: ParcelId, file: usize, at: u64 } => Bytes;
         Finished { finished: super::Finished } => ();
         ArchiveWithParent { thread: ThreadId } => ();
     }

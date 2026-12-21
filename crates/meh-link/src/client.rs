@@ -1,7 +1,8 @@
 use crate::{
     api::{
         DEFAULT_PORT, Endpoint, ErrorCode, Hidden, Moved, Problem,
-        endpoint::{self, File, Live, Written},
+        endpoint::{self, File, Live, Passed, Written},
+        files::{ABOUT, About},
         members::{
             Challenge, FinishPairing, GatewaySeen, Knock, Knocked, MakeChallenge, PairingFinished,
             PairingStarted, SeeGateway, SignIn, StartPairing, Token,
@@ -747,6 +748,20 @@ impl Client {
         Ok(answer.map_err(|_| ClientError::Lost)??.response)
     }
 
+    pub async fn passed<E: Endpoint<Answer = Passed>>(&self, asked: &E) -> Result<Coming> {
+        self.coming(&written(asked)?.path).await
+    }
+
+    pub async fn coming(&self, path: &str) -> Result<Coming> {
+        let response = self.download(path).await?;
+        let about = response.headers().get(ABOUT);
+        let about = about.and_then(|its| About::of_a_header(its.to_str().ok()?));
+        let about = about.ok_or_else(|| {
+            ClientError::Unreadable("it doesn't say which file this is".to_owned())
+        })?;
+        Ok(Coming { about, response })
+    }
+
     pub async fn message(&self, path: &str, body: Vec<u8>) -> Result<Response> {
         let asks = Asks::new(Method::POST, path);
         let (answer, _) = self.request(&asks, Some(body)).await?;
@@ -902,6 +917,25 @@ impl Client {
             receipts.keep(new);
         }
         Ok(token)
+    }
+}
+
+#[derive(Debug)]
+pub struct Coming {
+    pub about: About,
+    response: Response,
+}
+
+impl Coming {
+    pub fn into_response(self) -> Response {
+        self.response
+    }
+
+    pub async fn more(&mut self) -> Result<Option<Vec<u8>>> {
+        let more = timeout(SILENCE, self.response.chunk()).await;
+        let more = more.map_err(|_| ClientError::Lost)?;
+        let more = more.map_err(|_| ClientError::Lost)?;
+        Ok(more.map(Into::into))
     }
 }
 

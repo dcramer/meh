@@ -55,7 +55,7 @@ fn look_in(tree: &Worktree, look: &Look) -> Result<Value, String> {
         }
         Look::List { path } => json!(entries(&there(&tree.path, path)?)?),
         Look::Read { path } => json!(read_file(&there(&tree.path, path)?)?),
-        Look::Find { link } => json!(find(&tree.path, link)?),
+        Look::Find { link } => json!(find(&tree.path, link)),
         Look::Branch => json!(worktree::checked_out(tree).map_err(say)?),
     })
 }
@@ -69,7 +69,7 @@ fn look_in_folder(root: &Path, look: &Look) -> Result<Value, String> {
         }
         Look::List { path } => json!(entries(&there(root, path)?)?),
         Look::Read { path } => json!(read_file(&there(root, path)?)?),
-        Look::Find { link } => json!(find(root, link)?),
+        Look::Find { link } => json!(find(root, link)),
         Look::Branch => json!(Option::<String>::None),
     })
 }
@@ -91,22 +91,28 @@ pub fn within(root: &Path, path: &str) -> Result<PathBuf, String> {
     }
 }
 
-fn find(root: &Path, link: &str) -> Result<Place, String> {
-    let written = inside(root, link);
-    if let Ok(path) = &written
-        && root.join(path).exists()
-    {
-        let path = path.clone();
-        return Ok(Place { path, line: None });
-    }
-    let (path, line) = match without_line(link) {
-        Some((path, line)) => (inside(root, path)?, Some(line)),
-        None => (written?, None),
+fn find(root: &Path, link: &str) -> Option<Place> {
+    let written = inside(root, link).ok();
+    let is_there = |path: &String| root.join(path).exists();
+    let (path, line) = match (without_line(link), written) {
+        (Some((path, line)), written) if !written.as_ref().is_some_and(is_there) => {
+            (inside(root, path).ok()?, Some(line))
+        }
+        (_, written) => (written?, None),
     };
-    Ok(Place { path, line })
+    let saves = cant_show(&root.join(&path));
+    Some(Place { path, line, saves })
 }
 
-fn without_line(link: &str) -> Option<(&str, u32)> {
+pub fn cant_show(path: &Path) -> Option<u64> {
+    let size = path.metadata().ok().filter(fs::Metadata::is_file)?.len();
+    match read_file(path) {
+        Ok(File::Text(_)) => None,
+        _ => Some(size),
+    }
+}
+
+pub fn without_line(link: &str) -> Option<(&str, u32)> {
     link.match_indices([':', '#']).find_map(|(at, mark)| {
         let after = &link[at + 1..];
         let (after, more) = match mark {
@@ -136,7 +142,7 @@ fn inside(folder: &Path, path: &str) -> Result<String, String> {
     Ok(relative)
 }
 
-fn in_wsl(path: &str) -> Option<String> {
+pub fn in_wsl(path: &str) -> Option<String> {
     let of_a_drive = |path: &str| {
         let (drive, rest) = path.split_once(':')?;
         let is_a_drive = drive.len() == 1 && drive.bytes().all(|it| it.is_ascii_alphabetic());
@@ -185,8 +191,14 @@ pub fn read_file(path: &Path) -> Result<File, String> {
     if path.metadata().map_err(say)?.len() > LARGEST {
         return Ok(File::TooBig(true));
     }
-    let text = String::from_utf8(fs::read(path).map_err(say)?);
-    Ok(text.map_or(File::NotText(true), File::Text))
+    Ok(shown(fs::read(path).map_err(say)?))
+}
+
+pub fn shown(bytes: Vec<u8>) -> File {
+    if bytes.len() as u64 > LARGEST {
+        return File::TooBig(true);
+    }
+    String::from_utf8(bytes).map_or(File::NotText(true), File::Text)
 }
 
 #[cfg(test)]
@@ -237,8 +249,9 @@ mod tests {
                 Look::List { path: path.clone() },
                 Look::Read { path },
             ];
-            let looks = looks.into_iter();
-            let looks = looks.chain(links.into_iter().map(|link| Look::Find { link }));
+            for link in links {
+                assert_eq!(find(&tree.path, &link), None, "{link}");
+            }
             for look in looks {
                 let why = look_in(&tree, &look).unwrap_err();
                 assert!(why.starts_with("that's outside"), "{look:?}: {why}");
@@ -310,7 +323,7 @@ mod tests {
             path: std::env::temp_dir(),
             ..Worktree::default()
         };
-        assert!(find(&tree.path, r"C:\work\a.rs:4").is_err());
+        assert_eq!(find(&tree.path, r"C:\work\a.rs:4"), None);
     }
 
     #[test]

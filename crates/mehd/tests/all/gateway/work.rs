@@ -1,6 +1,8 @@
 use super::*;
 use meh_link::api::{
-    Commits, ask, order,
+    Commits, ask,
+    files::GetEnclosed,
+    order,
     threads::SearchThreads,
     updates::{UpdateDevices, UpdateItself},
 };
@@ -157,14 +159,21 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
     let commits = order::Commits { thread: two };
     let gone = desk.ask(commits).await.unwrap_err();
     assert_eq!(gone.kind, FailureKind::NoThread, "{gone}");
-    let part = order::ParcelPart {
+    let enclosed = GetEnclosed {
         thread: two,
         parcel: ParcelId::made_at(1),
         file: 0,
-        at: 0,
+        from: 0,
+        mark: String::new(),
     };
-    let gone = desk.ask(part).await.unwrap_err();
-    assert_eq!(gone.kind, FailureKind::NoThread, "{gone}");
+    let Err(gone) = desk.way().unwrap().enclosed(enclosed).await else {
+        panic!("it may not get the files of another project");
+    };
+    assert!(
+        !gone.may_work_later && gone.why.contains("no such thread"),
+        "{}",
+        gone.why
+    );
 
     change(&remote.app, [Asks::RemoveProject(project)]).await;
     let why = threads().await.unwrap_err().words;

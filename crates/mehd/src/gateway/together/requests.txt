@@ -113,6 +113,7 @@ GET    /v2/threads/{thread}/blobs/{blob} read     GetBlob
 POST   /v2/threads/{thread}/dont-resume operate  DontResume
 GET    /v2/threads/{thread}/events      read     FollowThread
 POST   /v2/threads/{thread}/fetch       admin    FetchFromPort
+GET    /v2/threads/{thread}/file        read     GetFile
 DELETE /v2/threads/{thread}/folder      admin    DropFolder
 POST   /v2/threads/{thread}/folder/look read     LookInFolder
 POST   /v2/threads/{thread}/folder/watch admin    WatchFolder

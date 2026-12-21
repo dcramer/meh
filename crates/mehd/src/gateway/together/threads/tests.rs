@@ -141,7 +141,7 @@ impl Home {
             ..WorkerInfo::default()
         };
         info.threads.hears_once = !self.is_older;
-        info.threads.takes_files = !self.is_older;
+        info.threads.streams_files = !self.is_older;
         info.threads.knows_edits = !self.is_older;
         info.threads.hears_of_others = !self.is_older;
         info.threads.tells_of_each = !self.is_older;

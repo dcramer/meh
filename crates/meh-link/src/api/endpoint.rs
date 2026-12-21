@@ -29,6 +29,14 @@ pub struct File {
 #[serde(bound = "")]
 pub struct Live<T>(#[serde(skip)] PhantomData<fn() -> T>);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Passed {}
+
+pub trait IsAFile {}
+
+impl IsAFile for File {}
+impl IsAFile for Passed {}
+
 pub trait Endpoint: Serialize + DeserializeOwned + Send + Sync + 'static + sealed::Sealed {
     type Answer: Serialize + DeserializeOwned + Send + 'static;
 

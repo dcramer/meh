@@ -64,6 +64,7 @@ pub fn follow(view: &mut View) {
         projects: _,
         sign_ins: _,
         skills: _,
+        streams: _,
         threads: _,
         updates: _,
         usage: _,

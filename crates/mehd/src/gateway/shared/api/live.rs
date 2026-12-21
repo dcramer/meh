@@ -3,14 +3,17 @@ use crate::gateway::{Gateway, Result, shared::access::Caller};
 use axum::{
     body::{Body, BodyDataStream, Bytes},
     extract::{Request, State},
-    http::{HeaderMap, header},
+    http::{HeaderMap, HeaderValue, header},
     response::{
         IntoResponse, Response,
         sse::{Event, KeepAlive, Sse},
     },
 };
 use meh_link::{
-    api::{Endpoint, endpoint::Live},
+    api::{
+        Endpoint,
+        endpoint::{IsAFile, Live},
+    },
     client::{SYSTEM, USER_AGENT},
     release::Version,
 };
@@ -96,17 +99,30 @@ impl futures_core::Stream for UntilOut {
     }
 }
 
-fn until_out(body: Body, mut session: watch::Receiver<()>) -> Response {
+pub struct Sent {
+    pub headers: HeaderMap,
+    pub body: Body,
+}
+
+impl Sent {
+    fn live(body: Body) -> Self {
+        let text = |text| HeaderValue::from_static(text);
+        let headers = HeaderMap::from_iter([
+            (header::CONTENT_TYPE, text("text/event-stream")),
+            (header::CACHE_CONTROL, text("no-cache")),
+        ]);
+        Self { headers, body }
+    }
+}
+
+fn until_out(sent: Sent, mut session: watch::Receiver<()>) -> Response {
+    let Sent { headers, body } = sent;
     let until = UntilOut {
         rest: body.into_data_stream(),
         is_out: Box::pin(async move {
             let _ = session.changed().await;
         }),
     };
-    let headers = [
-        (header::CONTENT_TYPE, "text/event-stream"),
-        (header::CACHE_CONTROL, "no-cache"),
-    ];
     (headers, Body::from_stream(until)).into_response()
 }
 
@@ -183,6 +199,19 @@ impl Routes {
         T: Serialize + 'static,
         F: Fn(Gateway, Caller, E) -> A + Clone + Send + Sync + 'static,
         A: Future<Output = Result<Body>> + Send + 'static,
+    {
+        let answers = move |gateway, caller, asked, session, _| {
+            let begins = begins(gateway, caller, asked);
+            async move { Ok(until_out(Sent::live(begins.await?), session)) }
+        };
+        self.streams::<E, _, _>(answers)
+    }
+
+    pub fn sends<E, F, A>(self, begins: F) -> Self
+    where
+        E: Endpoint<Answer: IsAFile>,
+        F: Fn(Gateway, Caller, E) -> A + Clone + Send + Sync + 'static,
+        A: Future<Output = Result<Sent>> + Send + 'static,
     {
         let answers = move |gateway, caller, asked, session, _| {
             let begins = begins(gateway, caller, asked);

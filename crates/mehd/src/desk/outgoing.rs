@@ -1,0 +1,138 @@
+use super::{Desk, NO_GATEWAY};
+use crate::{habitat::Taken, streamed::of_file, words::say};
+use axum::body::{Body, Bytes};
+use meh_link::{
+    answer::{Failure, FailureKind},
+    api::{
+        files::{About, UNKNOWN_KIND, Wanted},
+        order::SendFile,
+    },
+};
+use sha2::{Digest as _, Sha256};
+use std::{
+    fmt::Write as _,
+    fs::{File, Metadata},
+    io,
+    os::unix::fs::MetadataExt as _,
+    path::Path,
+    sync::Arc,
+};
+
+enum Is {
+    AFile(Arc<File>),
+    InMemory(Bytes),
+}
+
+struct Outgoing {
+    name: String,
+    mime: String,
+    size: u64,
+    mark: String,
+    is: Is,
+}
+
+fn sum(bytes: &[u8]) -> String {
+    let all = Sha256::digest(bytes);
+    all.iter().fold(String::new(), |mut sum, byte| {
+        let _ = write!(sum, "{byte:02x}");
+        sum
+    })
+}
+
+fn mark_of(is: &Metadata) -> String {
+    let now = (is.dev(), is.ino(), is.size(), is.mtime(), is.mtime_nsec());
+    sum(format!("{now:?}").as_bytes())
+}
+
+fn name_of(path: &str) -> String {
+    let name = path.rsplit(['/', '\\']).find(|part| !part.is_empty());
+    name.unwrap_or("file").to_owned()
+}
+
+impl Outgoing {
+    fn file(path: &Path) -> io::Result<Self> {
+        let file = File::open(path)?;
+        let is = file.metadata()?;
+        Ok(Self {
+            name: name_of(&path.to_string_lossy()),
+            mime: UNKNOWN_KIND.to_owned(),
+            size: is.len(),
+            mark: mark_of(&is),
+            is: Is::AFile(Arc::new(file)),
+        })
+    }
+
+    fn in_memory(name: String, mime: String, bytes: Vec<u8>) -> Self {
+        Self {
+            name,
+            mime,
+            size: bytes.len() as u64,
+            mark: sum(&bytes),
+            is: Is::InMemory(bytes.into()),
+        }
+    }
+
+    fn from(self, from: u64) -> Body {
+        match self.is {
+            Is::AFile(file) => of_file(file, from..self.size),
+            Is::InMemory(bytes) => bytes.slice(from as usize..).into(),
+        }
+    }
+}
+
+impl Desk {
+    pub(super) async fn send_file(&self, asked: SendFile) -> Result<About, Failure> {
+        let SendFile { file, had, to } = asked;
+        let its = self.outgoing(file).await?;
+        let is_the_same = had.mark == its.mark && had.bytes <= its.size;
+        let about = About {
+            name: its.name.clone(),
+            mime: its.mime.clone(),
+            size: its.size,
+            mark: its.mark.clone(),
+            from: if is_the_same { had.bytes } else { 0 },
+        };
+        let way = self.way().ok_or(NO_GATEWAY)?;
+        let body = its.from(about.from);
+        tokio::spawn(async move { way.hand_on(&to, body).await });
+        Ok(about)
+    }
+
+    async fn outgoing(&self, file: Wanted) -> Result<Outgoing, Failure> {
+        match file {
+            Wanted::Linked { thread, link } => {
+                let linked = self.linked(thread, &link).await?;
+                match self.take(thread, &linked).await? {
+                    Taken::At(path) => {
+                        let opened = meh_telemetry::blocking(move || Outgoing::file(&path));
+                        Ok(opened.await.map_err(say)?.map_err(say)?)
+                    }
+                    Taken::Copied(bytes) => {
+                        let name = name_of(linked.path());
+                        Ok(Outgoing::in_memory(name, UNKNOWN_KIND.to_owned(), bytes))
+                    }
+                }
+            }
+            Wanted::Attached { thread, blob } => {
+                let gone = || Failure::new(FailureKind::Gone, "that file is gone");
+                let (mime, bytes) = self.worker().blob(thread, blob)?.ok_or_else(gone)?;
+                Ok(Outgoing::in_memory(blob.to_string(), mime, bytes))
+            }
+            Wanted::Enclosed {
+                thread,
+                parcel,
+                file,
+            } => {
+                let gone = || Failure::new(FailureKind::Gone, "it isn't being sent any more");
+                let (its, file) = self.enclosed(thread, parcel, file).ok_or_else(gone)?;
+                Ok(Outgoing {
+                    name: its.name,
+                    mime: UNKNOWN_KIND.to_owned(),
+                    size: its.size,
+                    mark: its.sum,
+                    is: Is::AFile(file),
+                })
+            }
+        }
+    }
+}

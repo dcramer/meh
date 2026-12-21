@@ -83,7 +83,7 @@ pub struct ThreadsThere {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hears_once: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub takes_files: bool,
+    pub streams_files: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub knows_edits: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]

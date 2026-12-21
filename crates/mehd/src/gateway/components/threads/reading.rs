@@ -1,4 +1,4 @@
-use super::{held, store};
+use super::store;
 use crate::gateway::{
     Gateway, GatewayError, Keep, Result, Step, While,
     shared::{access::Caller, api::asks_about},
@@ -7,16 +7,13 @@ use crate::log_error;
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        TurnPage,
-        endpoint::File,
-        order,
+        TurnPage, order,
         threads::{
-            EventList, GetBlob, GetThread, ListEvents, ListThreads, ListTurns, ListedThread,
-            ReadTrail, ReadTurn, SearchTitles, ThreadList, ThreadsFound,
+            EventList, GetThread, ListEvents, ListThreads, ListTurns, ListedThread, ReadTrail,
+            ReadTurn, SearchTitles, ThreadList, ThreadsFound,
         },
     },
     find::{titles, with_those_above},
-    pairing::Bytes,
 };
 use meh_proto::{brief::in_brief, id::ThreadId, outline::Turn, thread::Trail};
 use std::ops::Bound::{Excluded, Unbounded};
@@ -165,17 +162,6 @@ pub async fn list_events(gateway: Gateway, caller: Caller, asked: ListEvents) ->
     let next = page.last().filter(|_| is_full).map(|last| last.seq);
     let items = if whole { page } else { in_brief(page) };
     Ok(EventList { items, next })
-}
-
-pub async fn get_blob(gateway: Gateway, caller: Caller, asked: GetBlob) -> Result<File> {
-    let GetBlob { thread, blob } = asked;
-    if let Some((mime, bytes)) = gateway.with(|core| held::file(&core.view(), thread, blob))? {
-        let bytes = Bytes(bytes);
-        return Ok(File { mime, bytes });
-    }
-    let its = asks_about(&gateway, &caller, thread, order::Blob { thread, blob }).await?;
-    let (mime, bytes) = (its.mime, its.bytes);
-    Ok(File { mime, bytes })
 }
 
 #[cfg(test)]

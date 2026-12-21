@@ -11,6 +11,7 @@ use crate::gateway::{
         threads::{Sent, sends_or_holds},
     },
 };
+use axum::body::to_bytes;
 use meh_link::{
     answer::read,
     api::{
@@ -1081,8 +1082,8 @@ impl Queue {
     async fn reads(&self, thread: ThreadId, blob: BlobId) -> Result<Vec<u8>> {
         let who = self.who(self.laptop());
         let asked = GetBlob { thread, blob };
-        let file = soon(get_blob(self.home.gateway.clone(), who, asked)).await?;
-        Ok(file.bytes.0)
+        let sent = soon(get_blob(self.home.gateway.clone(), who, asked)).await?;
+        Ok(to_bytes(sent.body, usize::MAX).await.unwrap().to_vec())
     }
 
     pub(super) fn files(&self) -> i64 {

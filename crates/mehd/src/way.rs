@@ -1,5 +1,5 @@
 use crate::{
-    gateway::{Gateway, ask_connector, github, go_through_door, hand_on_screen},
+    gateway::{Gateway, ask_connector, enclosed, github, go_through_door, hand_on_stream},
     mcp::{Answer, answer_of_the_gateway, gateway_lost},
     passage::{Errand, back, there},
 };
@@ -9,9 +9,11 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use meh_link::{
+    answer::{Failure, FailureKind},
     api::{
         ErrorCode, Problem,
         door::{AskThroughDoor, FROM_THE_SERVICE},
+        files::{About, GetEnclosed},
         mcp::AskConnector,
         moving::DATABASE,
     },
@@ -30,6 +32,11 @@ pub struct ThroughDoor {
     pub method: Method,
     pub headers: HeaderMap,
     pub body: Body,
+}
+
+pub struct NotSent {
+    pub why: String,
+    pub may_work_later: bool,
 }
 
 #[derive(Clone)]
@@ -98,14 +105,42 @@ impl Way {
 
     pub async fn hand_on(&self, to: &str, body: Body) {
         match self {
-            Self::Here(gateway) => hand_on_screen(gateway, gateway.id(), to, body).await,
+            Self::Here(gateway) => hand_on_stream(gateway, gateway.id(), to, body).await,
             Self::There(client) => {
                 let body = reqwest::Body::wrap_stream(body.into_data_stream());
-                let path = format!("/link/screens/{to}");
+                let path = format!("/link/streams/{to}");
                 let sent = client.carry(Method::POST, &path, HeaderMap::new(), body);
                 if let Err(error) = sent.await {
-                    tracing::warn!("exception.message" = %error, "stopped showing a screen");
+                    tracing::warn!("exception.message" = %error, "a stream broke off");
                 }
+            }
+        }
+    }
+
+    pub async fn enclosed(&self, asked: GetEnclosed) -> Result<(About, Body), NotSent> {
+        match self {
+            Self::Here(gateway) => {
+                let sent = enclosed(gateway, gateway.id(), asked).await;
+                sent.map_err(|error| {
+                    let failure = Failure::from(error);
+                    let kinds = [FailureKind::Unreachable, FailureKind::TimedOut];
+                    let may_work_later = kinds.contains(&failure.kind);
+                    let why = failure.words;
+                    NotSent {
+                        why,
+                        may_work_later,
+                    }
+                })
+            }
+            Self::There(client) => {
+                let coming = client.coming(&asked.path()).await;
+                let coming = coming.map_err(|error| NotSent {
+                    may_work_later: error.is_no_answer(),
+                    why: error.to_string(),
+                })?;
+                let about = coming.about.clone();
+                let bytes = coming.into_response().bytes_stream();
+                Ok((about, Body::from_stream(bytes)))
             }
         }
     }

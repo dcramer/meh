@@ -1,8 +1,6 @@
 use meh_proto::id::{ParcelId, ThreadId};
 use serde::{Deserialize, Serialize};
 
-pub const PART: usize = 512 * 1024;
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Parcel {
     pub id: ParcelId,

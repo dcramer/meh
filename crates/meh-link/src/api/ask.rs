@@ -1,6 +1,6 @@
 use super::{
     Listed, StartThread, ThreadCommand, UsableProfile,
-    order::{Commits, Describe, Finished, ParcelPart},
+    order::{Commits, Describe, Finished},
     parcels::Parcel,
     usage::TurnUsed,
 };
@@ -26,7 +26,7 @@ pub struct KnownComputer {
     #[serde(default)]
     pub gone_ms: Option<u64>,
     #[serde(default)]
-    pub takes_files: bool,
+    pub streams_files: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -88,7 +88,6 @@ requests! {
         } => ();
         Describe;
         Commits;
-        ParcelPart;
         Finished;
     }
 }

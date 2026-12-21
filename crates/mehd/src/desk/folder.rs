@@ -1,40 +1,35 @@
 use super::Desk;
-use crate::{
-    habitat::{Question, read_file},
-    words::say,
-};
+use crate::{habitat::Question, words::say};
+use meh_link::answer::{Answer, FailureKind};
 use meh_proto::{
     folder::{Found, Look, Seen, Watched},
     id::ThreadId,
 };
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use std::{
-    fmt::Write as _,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{fmt::Write as _, path::Path, time::Duration};
 use tokio::time::Instant;
-use url::Url;
 
 const EVERY: Duration = Duration::from_secs(1);
 const REST_FOR_WORK: u32 = 20;
 const ANSWERS_WITHIN: Duration = Duration::from_secs(25);
 
+fn is_elsewhere(path: &str) -> bool {
+    Path::new(path).is_absolute() || path.starts_with("~/") || path.starts_with("../")
+}
+
 impl Desk {
     pub async fn look_in_folder(&self, thread: ThreadId, look: Look) -> Result<Seen, String> {
         let local = self.worker().local(thread).map_err(say)?;
-        let found = if let Some(path) = self.linked(thread, &look)? {
-            let is_listed = matches!(look, Look::List { .. });
-            let found = meh_telemetry::blocking(move || linked_file(&path, is_listed));
-            let found = found.await.map_err(say)?;
-            found.map_or_else(Found::Failed, Found::Answer)
-        } else if local.removed {
-            Found::Gone
-        } else {
-            let habitat = self.worker().habitat_of(thread, &local);
-            let found = habitat.ask(Question::Folder(look)).await;
-            found.map_or_else(|error| Found::Failed(say(error)), Found::Answer)
+        let found = match self.looks_elsewhere(thread, &look).await {
+            Some(Err(why)) if local.removed && why.kind == FailureKind::Gone => Found::Gone,
+            Some(found) => found.map_or_else(|why| Found::Failed(why.words), Found::Answer),
+            None if local.removed => Found::Gone,
+            None => {
+                let habitat = self.worker().habitat_of(thread, &local);
+                let found = habitat.ask(Question::Folder(look)).await;
+                found.map_or_else(|error| Found::Failed(say(error)), Found::Answer)
+            }
         };
         Ok(Seen {
             stamp: stamp(&found),
@@ -42,15 +37,22 @@ impl Desk {
         })
     }
 
-    fn linked(&self, thread: ThreadId, look: &Look) -> Result<Option<PathBuf>, String> {
-        let (Look::List { path } | Look::Read { path }) = look else {
-            return Ok(None);
-        };
-        let Ok(uri) = Url::from_file_path(path) else {
-            return Ok(None);
-        };
-        let has_it = self.worker().has_link(thread, uri.as_str()).map_err(say)?;
-        Ok(has_it.then(|| path.into()))
+    async fn looks_elsewhere(&self, thread: ThreadId, look: &Look) -> Option<Answer> {
+        match look {
+            Look::Find { link } => {
+                let found = self.finds(thread, link).await;
+                Some(found.map(|place| json!(place)))
+            }
+            Look::List { path } | Look::Read { path } if is_elsewhere(path) => {
+                let is_listed = matches!(look, Look::List { .. });
+                let read = self.reads_elsewhere(thread, path).await.transpose()?;
+                Some(read.map(|file| match is_listed {
+                    true => Value::Null,
+                    false => json!(file),
+                }))
+            }
+            _ => None,
+        }
     }
 
     pub async fn watch_folder(
@@ -86,16 +88,6 @@ fn stamp(found: &Found) -> String {
         let _ = write!(stamp, "{byte:02x}");
         stamp
     })
-}
-
-fn linked_file(path: &Path, is_listed: bool) -> Result<Value, String> {
-    if !path.is_file() {
-        return Err("that file is gone".to_owned());
-    }
-    match is_listed {
-        true => Ok(Value::Null),
-        false => Ok(json!(read_file(path)?)),
-    }
 }
 
 #[cfg(test)]

@@ -62,13 +62,13 @@ pub fn knows_edits(view: &View, device: DeviceId) -> bool {
     info.is_some_and(|info| info.threads.knows_edits)
 }
 
-pub fn takes_files(index: &Index, device: DeviceId) -> bool {
+pub fn streams_files(index: &Index, device: DeviceId) -> bool {
     let info = index.workers.get(&device);
-    info.is_some_and(|info| info.threads.takes_files)
+    info.is_some_and(|info| info.threads.streams_files)
 }
 
 pub fn may_get(index: &Index, device: DeviceId, parcel: Option<&Parcel>) -> Result<()> {
-    if parcel.is_none() || takes_files(index, device) {
+    if parcel.is_none() || streams_files(index, device) {
         return Ok(());
     }
     let name = index.state.device_name(device);

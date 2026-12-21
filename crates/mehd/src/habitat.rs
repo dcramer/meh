@@ -12,7 +12,7 @@ pub use folder::Folder;
 pub use host::Host;
 use meh_link::api::Commits;
 use meh_proto::{event::FileChange, folder::Look as InFolder, id::ThreadId};
-pub use question::{Question, read_file, within};
+pub use question::{Question, cant_show, in_wsl, read_file, shown, within, without_line};
 pub use sandbox::{Lodging, NewSandbox};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -21,7 +21,7 @@ use std::{
     path::{Path, PathBuf},
     sync::RwLockReadGuard,
 };
-pub use taken::{NotTaken, Taken, read_up_to};
+pub use taken::{LARGEST_TAKEN_OUT, NotTaken, Taken, read_up_to};
 pub use worktree::{
     Leaving, Look, OnUnsaved, Worktree, delete, delete_whats_left, has_any_of, slug, start_chat,
 };

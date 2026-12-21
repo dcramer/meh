@@ -119,8 +119,11 @@ fn opening(written: String, found: Option<Found>) -> Result<Value, String> {
         Some(Place {
             path,
             line: Some(line),
+            ..
         }) => json!({"file": path, "line": line}),
-        Some(Place { path, line: None }) => json!({"file": path}),
+        Some(Place {
+            path, line: None, ..
+        }) => json!({"file": path}),
         None => json!({"file": written}),
     })
 }

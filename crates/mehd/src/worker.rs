@@ -1186,6 +1186,11 @@ impl Worker {
         Ok(store.with(|store| store.has_link(thread, uri))?)
     }
 
+    pub fn names(&self, thread: ThreadId, path: &str) -> Result<bool> {
+        let store = &self.shared.store;
+        Ok(store.with(|store| store.names(thread, path))?)
+    }
+
     pub async fn hear(&self, thread: ThreadId, said: Said) -> Result<()> {
         let Said {
             id,

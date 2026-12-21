@@ -136,7 +136,8 @@ fn answer(files: &[(&str, &str)], look: &Look) -> Option<Value> {
             diff(path)?;
             json!(Place {
                 path: path.to_owned(),
-                line
+                line,
+                saves: None,
             })
         }
         Look::Branch => json!("main"),

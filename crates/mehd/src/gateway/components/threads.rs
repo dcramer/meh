@@ -3,6 +3,7 @@ mod archiving;
 mod changing;
 mod copies;
 mod deleting;
+mod files;
 mod following;
 mod held;
 mod listing;
@@ -29,6 +30,9 @@ pub use deleting::{
     with_all_below,
 };
 #[cfg(test)]
+pub use files::get_blob;
+pub use files::{described, enclosed};
+#[cfg(test)]
 pub use following::follow_thread;
 pub use following::has_news;
 pub use held::{
@@ -43,12 +47,9 @@ pub use listing::{
 };
 pub use owed::{has_no_such_thread, hears_it, runs, tells_each, wakes};
 #[cfg(test)]
-pub use reading::get_blob;
-#[cfg(test)]
 pub use reading::read_trail;
 pub use reading::{PAGE, drop_old_trails, keeps_trail, list_events};
 pub use requests::routes;
-pub use screens::hand_on;
 pub use starts::{OneAtATime, Starts, are_deleted, didnt_start, goes_to};
 pub use store::{
     DELETIONS_BY_WORKER, HELD_FOR_STARTS_TOO, HELD_MESSAGES, TRAILS, WHY_NOT_SENT,
@@ -65,7 +66,6 @@ use crate::gateway::{Result, Step, View, base::Tx};
 use copies::Copies;
 use following::Followed;
 use meh_proto::id::DeviceId;
-use screens::Asked;
 use std::collections::BTreeSet;
 use terminals::Terminals;
 use waited_for::Told;
@@ -79,7 +79,6 @@ pub struct State {
     took_over: BTreeSet<DeviceId>,
     followed: Followed,
     terminals: Terminals,
-    screens: Asked,
     told_of_others: Told,
 }
 

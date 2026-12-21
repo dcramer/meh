@@ -9,13 +9,19 @@ use crate::{
     gateway::{
         Gateway, Keep, View, While,
         base::work::{Did, Failed, Next},
-        shared::api::Reached,
+        shared::{api::Reached, streams::passes},
     },
     now_ms,
 };
+use axum::body::to_bytes;
 use meh_link::{
     answer::{Failure, FailureKind, Request, read},
-    api::{What, order, usage::TurnUsed},
+    api::{
+        What,
+        files::{Had, Wanted},
+        order,
+        usage::TurnUsed,
+    },
 };
 use meh_proto::{
     content::{Block, Data},
@@ -26,6 +32,7 @@ use std::{collections::BTreeSet, time::Duration};
 
 const AT_ONCE: usize = 50;
 const EVENTS: usize = 500;
+const TEXT_BYTES: usize = 32 * 1024 * 1024;
 const OLDER_TURNS: usize = 5;
 const ANSWERS_WITHIN: Duration = Duration::from_secs(2 * 60);
 const ASKS_AGAIN_AFTER_MS: u64 = 10 * 60 * 1000;
@@ -168,6 +175,16 @@ struct Reader<'a> {
     worker: DeviceId,
 }
 
+fn unread(why: Failure) -> Unread {
+    match why.kind {
+        FailureKind::NoThread | FailureKind::Gone => Unread::Gone,
+        _ => {
+            tracing::warn!("exception.message" = %why, "couldn't read a turn to send");
+            Unread::Silent
+        }
+    }
+}
+
 impl Reader<'_> {
     async fn asks<R: Request + Into<What>>(&self, what: R) -> Result<R::Reply, Unread> {
         let reached = self
@@ -177,15 +194,7 @@ impl Reader<'_> {
             Reached::Not | Reached::Lost => return Err(Unread::Silent),
             Reached::Answered(answer) => answer.map_err(Failure::from),
         };
-        answer
-            .and_then(read::<R>)
-            .map_err(|failure| match failure.kind {
-                FailureKind::NoThread | FailureKind::Gone => Unread::Gone,
-                _ => {
-                    tracing::warn!("exception.message" = %failure, "couldn't read a turn to send");
-                    Unread::Silent
-                }
-            })
+        answer.and_then(read::<R>).map_err(unread)
     }
 
     async fn whole(&self, used: &TurnUsed, event: &mut Event) -> Result<(), Unread> {
@@ -217,11 +226,16 @@ impl Reader<'_> {
 
     async fn text(&self, used: &TurnUsed, blob: BlobId) -> Result<String, Unread> {
         let thread = used.thread;
-        match self.asks(order::Blob { thread, blob }).await {
-            Ok(file) => Ok(String::from_utf8_lossy(&file.bytes.0).into_owned()),
-            Err(Unread::Gone) => Ok(String::new()),
-            Err(Unread::Silent) => Err(Unread::Silent),
-        }
+        let wanted = Wanted::Attached { thread, blob };
+        let sent = passes(self.gateway, None, self.worker, wanted, Had::default()).await;
+        let (_, body) = match sent.map_err(|why| unread(why.into())) {
+            Ok(sent) => sent,
+            Err(Unread::Gone) => return Ok(String::new()),
+            Err(Unread::Silent) => return Err(Unread::Silent),
+        };
+        let bytes = to_bytes(body, TEXT_BYTES).await;
+        let bytes = bytes.map_err(|_| Unread::Silent)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     async fn older(&self, used: &TurnUsed, first: u64) -> Result<Queued, Unread> {

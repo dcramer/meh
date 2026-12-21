@@ -595,6 +595,34 @@ impl Store {
         Ok(false)
     }
 
+    pub fn names(&self, thread: ThreadId, path: &str) -> Result<bool> {
+        let mut query = self.db.prepare_cached(
+            "SELECT body FROM events WHERE thread = ?1
+             AND body ->> '$.kind' IN ('agent_message', 'replied', 'asked', 'user_message')
+             AND (body ->> '$.kind' != 'user_message' OR body ->> '$.from' IS NOT NULL)
+             ORDER BY seq DESC",
+        )?;
+        let bodies = query.query_map([thread.to_string()], |row| row.get::<_, String>(0))?;
+        for body in bodies {
+            let event: Event = serde_json::from_str(&body?)?;
+            let (content, question) = match &event.kind {
+                EventKind::AgentMessage { content, .. }
+                | EventKind::Replied { content, .. }
+                | EventKind::UserMessage { content, .. } => (&content[..], None),
+                EventKind::Asked { question, .. } => (&[][..], Some(question)),
+                _ => continue,
+            };
+            let texts = content.iter().filter_map(|block| match block {
+                Block::Text { text } => Some(text),
+                _ => None,
+            });
+            if texts.chain(question).any(|text| names_path(text, path)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub fn said(&self, thread: ThreadId, id: MessageId) -> Result<Option<Vec<Block>>> {
         queue::said(&self.db, thread, id)
     }
@@ -795,5 +823,53 @@ impl Item {
 
     pub fn goes_on(&self) -> bool {
         self.what(&[]) == What::GoOn
+    }
+}
+
+fn names_path(text: &str, path: &str) -> bool {
+    let encoded = path.replace(' ', "%20");
+    let is_part_of_a_name = |c: char| c.is_alphanumeric() || "_-/~".contains(c);
+    let stands_alone = |written: &str, at: usize| {
+        let (before, after) = (&text[..at], &text[at + written.len()..]);
+        let begins = !before.ends_with(|c| is_part_of_a_name(c) || c == '.');
+        let mut after = after.chars();
+        let ends = match after.next() {
+            Some('.') => !after.next().is_some_and(is_part_of_a_name),
+            next => !next.is_some_and(is_part_of_a_name),
+        };
+        (begins || before.ends_with("file://")) && ends
+    };
+    let is_written = |written: &str| {
+        let mut places = text.match_indices(written);
+        places.any(|(at, _)| stands_alone(written, at))
+    };
+    path.contains('/') && (is_written(path) || is_written(&encoded))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_is_named_only_when_its_all_there() {
+        for text in [
+            "[the report](/tmp/my report.pdf)",
+            "[the report](</tmp/my%20report.pdf>)",
+            "It's in file:///tmp/my%20report.pdf",
+            "`/tmp/my report.pdf`:4",
+            "I wrote /tmp/my report.pdf.",
+        ] {
+            assert!(names_path(text, "/tmp/my report.pdf"), "{text}");
+        }
+        for text in [
+            "/tmp/my report.pdf.old",
+            "/tmp/my report.pdf/more",
+            "/var/tmp/my report.pdf",
+            "~/tmp/my report.pdf",
+            "/tmp/my report",
+        ] {
+            assert!(!names_path(text, "/tmp/my report.pdf"), "{text}");
+        }
+        assert!(!names_path("read passwd", "passwd"));
     }
 }

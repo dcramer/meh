@@ -2,22 +2,28 @@ mod rights;
 
 use super::{
     reports,
-    threads::{GIVES_UP_AFTER, Sent, passes, searches, sends_or_holds, starts, takes_files},
+    threads::{GIVES_UP_AFTER, Sent, passes, searches, sends_or_holds, starts, streams_files},
 };
 use crate::{
     gateway::{
         Gateway, Keep, Result, View, While,
-        components::{exports, github, threads::has_heard_from_all, usage},
+        components::{
+            exports, github,
+            threads::{self, has_heard_from_all},
+            usage,
+        },
         shared::api::where_it_runs,
     },
     log_error, now_ms,
 };
+use axum::body::Body;
 use meh_link::{
     answer::{Answer, Failure, FailureKind, answer, answer_now, fine, written},
     api::{
         Ask, Index, Listed, Scope, StartThread, ThreadCommand, UsableProfile, What,
         agents::{self, EVERY_DEVICE_TAKES, Has, Offered, has},
         ask::{self, KnownComputer, KnownThread},
+        files::{About, GetEnclosed},
         order,
     },
     place::{self, Computer},
@@ -28,7 +34,7 @@ use meh_proto::{
     id::{DeviceId, MessageId, ProfileId, ProjectId, ThreadId},
     profile::Model,
 };
-use rights::may_ask;
+use rights::{may_ask, may_get};
 use std::{collections::BTreeMap, time::Duration};
 
 fn usable_models(
@@ -102,7 +108,6 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
         }
         Ask::Describe(describe) => relay(gateway, describe.thread, describe).await,
         Ask::Commits(commits) => relay(gateway, commits.thread, commits).await,
-        Ask::ParcelPart(part) => relay(gateway, part.thread, part).await,
         Ask::Finished(finished) => pass_on_news(gateway, finished).await,
         Ask::Search(search) => {
             answer(search, async |its| {
@@ -211,6 +216,15 @@ async fn pass_on_news(gateway: &Gateway, news: order::Finished) -> Answer {
     }
 }
 
+pub async fn enclosed(
+    gateway: &Gateway,
+    device: DeviceId,
+    asked: GetEnclosed,
+) -> Result<(About, Body)> {
+    may_get(gateway, device, asked.thread)?;
+    threads::enclosed(gateway, asked).await
+}
+
 async fn relay(gateway: &Gateway, thread: ThreadId, what: impl Into<What>) -> Answer {
     let device = gateway.with(|core| {
         let view = core.view();
@@ -230,7 +244,7 @@ fn known_computers(index: &Index, project: ProjectId) -> Vec<KnownComputer> {
     let all = place::computers(index, project).into_iter();
     let known = |its: Computer| KnownComputer {
         gone_ms: index.device(its.id).seen_ms,
-        takes_files: takes_files(index, its.id),
+        streams_files: streams_files(index, its.id),
         its,
     };
     all.map(known).collect()

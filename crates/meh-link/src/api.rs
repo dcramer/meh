@@ -9,6 +9,7 @@ pub mod endpoint;
 pub mod error;
 pub mod exports;
 pub mod extensions;
+pub mod files;
 pub mod for_thread;
 pub mod for_worker;
 pub mod github;
@@ -1120,12 +1121,6 @@ pub struct Linked {
 }
 
 pub const THREADS_AT_ONCE: usize = 500;
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct BlobReply {
-    pub mime: String,
-    pub bytes: Bytes,
-}
 
 #[cfg(test)]
 mod wire;

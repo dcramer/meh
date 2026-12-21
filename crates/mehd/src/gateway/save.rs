@@ -18,7 +18,7 @@ use super::{
         devices::Devices,
         github::GitHub,
         settings::{self, Id, StagedSettings},
-        sign_ins,
+        sign_ins, streams,
     },
     store::Store,
     together::{fit, follow},
@@ -51,6 +51,7 @@ pub struct Components {
     pub(super) projects: projects::State,
     pub(super) sign_ins: sign_ins::State,
     pub(super) skills: skills::State,
+    pub(super) streams: streams::State,
     pub(super) threads: threads::State,
     pub(super) updates: updates::State,
     pub(super) usage: usage::Book,
@@ -169,6 +170,16 @@ impl Part for skills::State {
 
     fn of_mut(all: &mut Components) -> &mut Self {
         &mut all.skills
+    }
+}
+
+impl Part for streams::State {
+    fn of(all: &Components) -> &Self {
+        &all.streams
+    }
+
+    fn of_mut(all: &mut Components) -> &mut Self {
+        &mut all.streams
     }
 }
 

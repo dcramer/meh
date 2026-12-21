@@ -278,6 +278,7 @@ impl Bench {
             projects,
             sign_ins,
             skills,
+            streams: _,
             threads,
             updates,
             usage: _,
