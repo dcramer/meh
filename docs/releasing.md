@@ -5,16 +5,48 @@ Tags, releases and the Release workflow need the user's yes. What has to stay tr
 
 ## A release
 
+It can be built on your own computers or on GitHub. Both run the same scripts and end in the same draft.
+
 1. `./dev test --clean` runs a release's checks on the last commit, in a fresh clone. `./dev audit` looks for known
    security problems.
 2. Change `version` in `Cargo.toml` and commit it with `Cargo.lock`.
-3. `git tag v0.2.0 && git push origin main v0.2.0` has [the workflow](../.github/workflows/release.yml) draft it.
-4. Publish the draft on GitHub. [Another workflow](../.github/workflows/notice.yml) then puts the version in the notice,
-   and gateways and apps update.
+3. `git tag v0.2.0 && git push origin main v0.2.0`. This starts nothing.
+4. Make the draft, in one of the two ways below.
+5. Install the draft's files on a Mac, on Windows and on Linux.
+6. Publish the draft on GitHub. [Another workflow](../.github/workflows/notice.yml) then puts the version in the notice,
+   and gateways and apps update. Never mark it as a pre-release: the links on meh.tools and the updates would skip it.
 
-GitHub charges for each run. To only check what's [set up once](#whats-set-up-once), in a few minutes:
-`gh workflow run release.yml`. To also try the builds, add `-f builds=true`. A release needs Linux and a Mac. If a GPUI
-update changed the Windows app's shaders, `scripts/windows.sh` stops and says how to compile them again.
+### On your own computers
+
+| Computer | Needs |
+| --- | --- |
+| **A Mac** with Apple silicon | `./dev setup`, and [what signs for Apple](#signing-and-releasing-from-a-mac) |
+| **Linux on x64,** also in WSL | Docker that works without `sudo`, 16 GB of memory, and the first release key |
+| **Linux on ARM,** only for its app | Docker. An Apple silicon Mac with Docker does too |
+
+All of them need the repository, `gh auth login`, and `npx sentry@4.8.0 auth login`. Check out the tag on each: every step
+refuses files from another commit.
+
+```bash
+./dev release mac ~/meh-0.2.0                       # on the Mac: every mehd, and both Mac apps
+scp -r ~/meh-0.2.0 linux:                           # any way to copy the folder will do
+./dev release apps ~/meh-0.2.0                      # on Linux: the Linux app, and on x64 the Windows app
+./dev release draft ~/meh-0.2.0 ~/primary-key.pem   # sign it all, and make the draft
+```
+
+The Mac goes first because each app carries every `mehd`, and those for a Mac have to be signed before that. For the Linux
+app for ARM, run `apps` there too, and copy its `.tar.gz` into the folder before the draft.
+
+Before there's a tag, `mac` and `apps` make a test build. It has the release keys, so on a device that got it, only signed
+builds can replace it.
+
+### On GitHub
+
+`gh workflow run release.yml --ref v0.2.0`. GitHub charges for each minute while the repository is private, and by far the
+most for Macs. To only check what's [set up once](#whats-set-up-once), leave out `--ref`. To try the builds without a tag,
+add `-f builds=true`.
+
+If a GPUI update changed the Windows app's shaders, `scripts/windows.sh` stops and says how to compile them again.
 
 `cargo update` leaves out versions under 3 days old. For a fix that can't wait, set
 `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow`.

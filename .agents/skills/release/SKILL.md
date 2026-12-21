@@ -1,6 +1,6 @@
 ---
 name: release
-description: Signs and notarizes macOS builds (mehd, meh.app, DMG) and uploads iOS builds to TestFlight on a Mac using ~/meh_secrets.env or local Apple credentials. Use when asked to sign a Mac binary or DMG, notarize a Mac build, release or upload to TestFlight, load meh_secrets.env, configure a Mac or GitHub secrets for signing and releasing, or verify macOS code signing.
+description: Makes a whole meh release (every app and mehd, signed, as a draft on GitHub), signs and notarizes macOS builds (mehd, meh.app, DMG) and uploads iOS builds to TestFlight on a Mac using ~/meh_secrets.env or local Apple credentials. Use when asked to make, build or upload a release, sign a Mac binary or DMG, notarize a Mac build, release or upload to TestFlight, load meh_secrets.env, configure a Mac or GitHub secrets for signing and releasing, or verify macOS code signing.
 ---
 
 # Release and sign on macOS
@@ -17,6 +17,12 @@ Use this skill for signed & notarized macOS builds (`./dev package mac --sign`) 
   they have.
 - **Ask the user before** creating git tags, publishing a GitHub release, or triggering `.github/workflows/release.yml`.
 - **Never touch the user's running meh** (`~/.meh`, `~/.local/bin/mehd`, port 7433).
+
+## A whole release
+
+Follow [the playbook](../../../docs/releasing.md#a-release). `./dev release` has three steps, and each computer can do
+those it has the tools for. If the computers are meh devices, start a thread on each one, give it only its step, and pass
+the folder on as files or with `scp`. Making the draft and publishing it each need the user's yes.
 
 ## 1. One-time install from `~/meh_secrets.env`
 

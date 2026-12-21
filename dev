@@ -28,6 +28,7 @@ usage() {
 ./dev ios               build, open or take a shot of the iPhone app, on a Mac. ./dev ios says how
 ./dev android           build or take a shot of the Android app. ./dev android says how
 ./dev package [app]     make what people download, in target/packages. On a Mac, --sign signs and notarizes it
+./dev release           make a whole release on your own computers and draft it on GitHub, in three steps
 ./dev send atlas        build mehd, put it on that device through SSH and start it. A worker stays one.
                         Anything else becomes your gateway, and you get a link to paste into the app
 ./dev send atlas --join the same, but it joins the gateway on this computer
@@ -56,6 +57,7 @@ if [ "$command" != setup ]; then
 fi
 case "$command" in
   setup) exec scripts/bootstrap.sh "$@" ;;
+  release) exec scripts/release-here.sh "$@" ;;
   send) exec scripts/send.sh "$@" ;;
   trace) exec node scripts/traces.mjs "$@" ;;
   ios) exec scripts/ios.sh "$@" ;;
@@ -184,20 +186,9 @@ if [ "$command" = install ] || [ "$command" = package ]; then
   sign_dir=''
   trap 'rm -rf "$sign_dir" target/packages/mehd-*' EXIT
   if [ "$system" = mac ] && { [ -n "$sign" ] || [ -n "${MAC_SIGN:-}" ]; }; then
-    export MAC_SIGN=1
     sign_dir=$(mktemp -d)
-    if [ -z "${MAC_IDENTITY:-}" ]; then
-      if [ -n "${MAC_CERTIFICATE:-}" ]; then
-        cert_env=$(scripts/mac-certificate.sh "$sign_dir")
-        MAC_IDENTITY=$(printf '%s\n' "$cert_env" | sed -n 's/^MAC_IDENTITY=//p')
-        MAC_KEYCHAIN=$(printf '%s\n' "$cert_env" | sed -n 's/^MAC_KEYCHAIN=//p')
-        export MAC_IDENTITY MAC_KEYCHAIN
-      else
-        MAC_IDENTITY=$(security find-identity -v -p codesigning | awk '/"Developer ID Application: / { print $2; exit }')
-        [ -n "$MAC_IDENTITY" ] || fail "no Developer ID Application certificate in the keychain. docs/releasing.md says how to install one"
-        export MAC_IDENTITY
-      fi
-    fi
+    . scripts/mac-identity.sh
+    mac_identity_load "$sign_dir"
     if [ -z "$only_mehd" ]; then
       . scripts/apple-key.sh
       apple_key_load "$sign_dir" || fail "notarizing requires an App Store Connect .p8 key. docs/releasing.md says how to set it up"
