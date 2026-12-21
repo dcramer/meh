@@ -4,7 +4,11 @@ set -eu
 here=$(dirname "$0")
 dsn='https://[^ /@]+@[^ /@]+/[0-9]+'
 
-public() { openssl ec -in "$1" -pubout 2> /dev/null | sed '/-----/d' | tr -d '\n'; }
+public() {
+  half=$(openssl ec -in "$1" -pubout 2> /dev/null | sed '/-----/d' | tr -d '\n')
+  [ -n "$half" ] || { echo "there's no private key in $1" >&2; exit 1; }
+  printf '%s' "$half"
+}
 
 check() {
   given=$(printf '%s' "$1" | tr -s '[:space:]' '\n' | sed '/^$/d')

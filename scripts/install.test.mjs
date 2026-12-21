@@ -163,11 +163,18 @@ test("a release needs two real keys, and one of them signs it", async () => {
     [`${first.open} ${first.open}`, "", /needs two different keys/],
     [`${first.open} ${spare.open.slice(0, -9)}`, "", /isn't a public key/],
     [both, another.key, /belongs to none of these/],
+    [both, join(folder, "lost.pem"), /no private key in .*lost\.pem/],
   ]) {
     const { ok, said } = check(keys, key);
     assert.ok(!ok, keys);
     assert.match(said, why);
   }
+});
+
+test("a key that isn't there has no public half, not a blank one", () => {
+  const { status, stdout, stderr } = spawnSync(join(SCRIPTS, "release.sh"), ["--public", join(folder, "lost.pem")], { encoding: "utf8" });
+  assert.deepEqual([status, stdout], [1, ""]);
+  assert.match(stderr, /no private key in .*lost\.pem/);
 });
 
 test("a release says what's built in, or that nothing is", () => {

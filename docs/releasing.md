@@ -12,8 +12,9 @@ Tags, releases and the Release workflow need the user's yes. What has to stay tr
 4. Publish the draft on GitHub. [Another workflow](../.github/workflows/notice.yml) then puts the version in the notice,
    and gateways and apps update.
 
-To only try the builds: `gh workflow run release.yml`. A release needs Linux and a Mac. If a GPUI update changed the
-Windows app's shaders, `scripts/windows.sh` stops and says how to compile them again.
+GitHub charges for each run. To only check what's [set up once](#whats-set-up-once), in a few minutes:
+`gh workflow run release.yml`. To also try the builds, add `-f builds=true`. A release needs Linux and a Mac. If a GPUI
+update changed the Windows app's shaders, `scripts/windows.sh` stops and says how to compile them again.
 
 `cargo update` leaves out versions under 3 days old. For a fix that can't wait, set
 `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow`.
@@ -51,12 +52,15 @@ counts, and can't turn reports on.
 They're built in and in no file here, so a fork never uses ours. A release stops if one is missing. The last three can be
 `none`. Never lose both release keys: no installed meh could update again.
 
-To make a key:
+To make both keys:
 
 ```bash
 openssl ecparam -name prime256v1 -genkey -noout -out ~/key.pem
-gh secret set MEH_RELEASE_PRIVATE_KEY < ~/key.pem
-gh variable set MEH_RELEASE_KEYS --body "$(scripts/release.sh --public ~/key.pem) $(scripts/release.sh --public ~/spare.pem)"
+openssl ecparam -name prime256v1 -genkey -noout -out ~/spare.pem
+keys="$(scripts/release.sh --public ~/key.pem) $(scripts/release.sh --public ~/spare.pem)"
+scripts/release.sh --check "$keys" ~/key.pem &&
+  gh secret set MEH_RELEASE_PRIVATE_KEY < ~/key.pem &&
+  gh variable set MEH_RELEASE_KEYS --body "$keys"
 ```
 
 **If the first is lost or stolen,** the spare takes its place, a new one becomes the spare, and a new version goes out

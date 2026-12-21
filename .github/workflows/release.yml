@@ -4,6 +4,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      builds:
+        description: Also test and build everything. Without it, only what's set up is checked
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,7 +19,72 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  settings:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag is this version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but Cargo.toml says $version"
+            exit 1
+          fi
+      - name: What gets built in is right, and the key can sign for it
+        env:
+          KEY: ${{ secrets.MEH_RELEASE_PRIVATE_KEY }}
+          KEYS: ${{ vars.MEH_RELEASE_KEYS }}
+          DSN: ${{ vars.MEH_SENTRY_DSN }}
+          GITHUB_APP: ${{ vars.MEH_GITHUB_APP }}
+          SENTRY_APP: ${{ vars.MEH_SENTRY_APP }}
+        run: |
+          key="$RUNNER_TEMP/key.pem"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$KEY" > "$key")
+          if ! why=$(scripts/release.sh --check "$KEYS" "$key" 2>&1); then
+            echo "::error::MEH_RELEASE_KEYS and MEH_RELEASE_PRIVATE_KEY aren't right: $why"
+            exit 1
+          fi
+          if ! why=$(scripts/release.sh --built-in "$DSN" "$GITHUB_APP" "$SENTRY_APP" 2>&1); then
+            echo "::error::$why"
+            exit 1
+          fi
+      - name: Sentry takes the token
+        if: vars.MEH_SENTRY_DSN != 'none'
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: |
+          if [ -z "$SENTRY_AUTH_TOKEN" ] ||
+            ! curl -fsS --retry 3 -o /dev/null -H "Authorization: Bearer $SENTRY_AUTH_TOKEN" https://sentry.io/api/0/; then
+            echo "::error::Sentry doesn't take SENTRY_AUTH_TOKEN, so it wouldn't get the debug files"
+            exit 1
+          fi
+
+  apple:
+    needs: settings
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get Apple's certificate ready
+        env:
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          APPLE_KEY: ${{ secrets.APPLE_KEY }}
+          APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
+          APPLE_ISSUER: ${{ secrets.APPLE_ISSUER }}
+        run: scripts/mac-certificate.sh
+      - run: scripts/mac-check.sh
+
   check:
+    if: github.ref_type == 'tag' || inputs.builds
+    needs: apple
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -25,39 +95,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
-      - name: The tag is this version, and what gets built in is there
-        if: github.ref_type == 'tag'
-        env:
-          KEYS: ${{ vars.MEH_RELEASE_KEYS }}
-          DSN: ${{ vars.MEH_SENTRY_DSN }}
-          GITHUB_APP: ${{ vars.MEH_GITHUB_APP }}
-          SENTRY_APP: ${{ vars.MEH_SENTRY_APP }}
-          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
-          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
-          APPLE_KEY: ${{ secrets.APPLE_KEY }}
-          APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
-          APPLE_ISSUER: ${{ secrets.APPLE_ISSUER }}
-        run: |
-          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::The tag is $GITHUB_REF_NAME, but Cargo.toml says $version"
-            exit 1
-          fi
-          if ! why=$(scripts/release.sh --check "$KEYS" 2>&1); then
-            echo "::error::MEH_RELEASE_KEYS isn't right: $why"
-            exit 1
-          fi
-          if ! why=$(scripts/release.sh --built-in "$DSN" "$GITHUB_APP" "$SENTRY_APP" 2>&1); then
-            echo "::error::$why"
-            exit 1
-          fi
-          for secret in MAC_CERTIFICATE MAC_CERTIFICATE_PASSWORD APPLE_KEY APPLE_KEY_ID APPLE_ISSUER; do
-            eval "value=\${$secret:-}"
-            if [ -z "$value" ]; then
-              echo "::error::Secret $secret is required for a signed Mac release"
-              exit 1
-            fi
-          done
       - run: scripts/release-check.sh
 
   mehd:
@@ -72,8 +109,6 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
-    env:
-      SIGN: ${{ secrets.MAC_CERTIFICATE != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,7 +117,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
       - name: Get Apple's certificate ready
-        if: runner.os == 'macOS' && env.SIGN == 'true'
+        if: runner.os == 'macOS'
         env:
           MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
           MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
@@ -93,12 +128,10 @@ jobs:
           MEH_SENTRY_DSN: ${{ vars.MEH_SENTRY_DSN }}
           MEH_GITHUB_APP: ${{ vars.MEH_GITHUB_APP }}
           MEH_SENTRY_APP: ${{ vars.MEH_SENTRY_APP }}
-          MAC_SIGN: ${{ env.SIGN == 'true' && '1' || '' }}
+          MAC_SIGN: 1
           NAME: ${{ matrix.name }}
           TARGET: ${{ matrix.target }}
         run: |
-          # An empty or blank key isn't the same as none.
-          case "$MEH_RELEASE_KEYS" in *[![:space:]]*) ;; *) unset MEH_RELEASE_KEYS ;; esac
           MEH_VERSION=$(scripts/version.sh)
           export MEH_VERSION
           rustup target add "$TARGET"
@@ -108,11 +141,7 @@ jobs:
           case "$NAME" in
             mehd-darwin-*)
               scripts/mac-sign.sh tools.meh.mehd "out/$NAME"
-              if [ -n "${MAC_SIGN:-}" ]; then
-                scripts/mac-verify.sh --binary tools.meh.mehd "out/$NAME"
-              else
-                scripts/mac-verify.sh --ad-hoc --binary tools.meh.mehd "out/$NAME"
-              fi
+              scripts/mac-verify.sh --binary tools.meh.mehd "out/$NAME"
               ;;
           esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -140,8 +169,6 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
-    env:
-      SIGN: ${{ secrets.MAC_CERTIFICATE != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -164,7 +191,7 @@ jobs:
       - name: Install the conversation page's packages while there's no certificate yet
         run: scripts/packages.sh web/conversation
       - name: Get Apple's certificate ready
-        if: runner.os == 'macOS' && env.SIGN == 'true'
+        if: runner.os == 'macOS'
         env:
           MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
           MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
@@ -176,11 +203,10 @@ jobs:
         env:
           MEHD: ${{ matrix.mehd }}
           FOR: ${{ matrix.for }}
-          MAC_SIGN: ${{ env.SIGN == 'true' && '1' || '' }}
+          MAC_SIGN: 1
           MEH_RELEASE_KEYS: ${{ vars.MEH_RELEASE_KEYS }}
           MEH_SENTRY_DSN: ${{ vars.MEH_SENTRY_DSN }}
         run: |
-          case "$MEH_RELEASE_KEYS" in *[![:space:]]*) ;; *) unset MEH_RELEASE_KEYS ;; esac
           chmod +x mehds/*
           scripts/package.sh ${FOR:+"$FOR"} "mehds/$MEHD" out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -196,7 +222,7 @@ jobs:
           retention-days: 1
 
   symbols:
-    if: vars.MEH_SENTRY_DSN != '' && vars.MEH_SENTRY_DSN != 'none'
+    if: vars.MEH_SENTRY_DSN != 'none'
     needs: [mehd, app]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -239,16 +265,10 @@ jobs:
       - name: Sign it and draft the release
         env:
           KEY: ${{ secrets.MEH_RELEASE_PRIVATE_KEY }}
-          KEYS: ${{ vars.MEH_RELEASE_KEYS }}
           GH_TOKEN: ${{ github.token }}
         run: |
           key="$RUNNER_TEMP/key.pem"
           (umask 077 && printf '%s\n' "$KEY" > "$key")
-          # Or no mehd would accept it, and none could update to one that does.
-          if ! why=$(scripts/release.sh --check "$KEYS" "$key" 2>&1); then
-            echo "::error::MEH_RELEASE_PRIVATE_KEY can't sign this: $why"
-            exit 1
-          fi
           scripts/release.sh "$key" out built/*
           rm "$key"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \

@@ -189,6 +189,55 @@ test('mac-certificate.sh picks only Developer ID Application and exports .p8 not
   }
 });
 
+test('mac-check.sh signs a program and asks Apple about the key, before a release builds anything', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'meh-mac-check-'));
+  try {
+    const bin = join(folder, 'bin');
+    const log = join(folder, 'calls.log');
+    await writeProgram(join(bin, 'uname'), 'echo Darwin');
+    await writeProgram(join(bin, 'cc'), 'while [ "$1" != -o ]; do shift; done\ncat > "$2"');
+    await writeProgram(
+      join(bin, 'codesign'),
+      `printf 'codesign %s\\n' "$*" >> "${log}"
+if [ "$1" = --display ]; then
+  printf 'Identifier=tools.meh.mehd\\nCodeDirectory v=20500 flags=0x10000(runtime)\\nAuthority=%s\\nTeamIdentifier=TEAM1\\nTimestamp=now\\n' "\${MOCK_AUTH:-Developer ID Application: meh (TEAM1)}"
+fi`,
+    );
+    await writeProgram(join(bin, 'otool'), 'printf "%s:\\n\\t/usr/lib/libSystem.B.dylib\\n" "$2"');
+    await writeProgram(join(bin, 'xcrun'), `printf 'xcrun %s\\n' "$*" >> "${log}"\nexit "\${MOCK_NOTARY_FAIL:-0}"`);
+
+    const check = (env = {}) =>
+      run('sh', [script('mac-check.sh')], {
+        PATH: `${bin}:/usr/bin:/bin`,
+        MAC_IDENTITY: 'DEADBEEF0123456789ABCDEF0123456789ABCDEF',
+        MAC_KEYCHAIN: '/tmp/test.keychain-db',
+        APPLE_KEY: FAKE_P8,
+        APPLE_KEY_ID: 'KEY9999999',
+        APPLE_ISSUER: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+        APPLE_KEY_PATH: '',
+        ...env,
+      });
+
+    const ok = check();
+    assert.equal(ok.status, 0, ok.stderr);
+    const calls = await readFile(log, 'utf8');
+    assert.match(calls, /codesign .*--timestamp --keychain \/tmp\/test\.keychain-db .*--sign DEADBEEF/);
+    assert.match(calls, /xcrun notarytool history --key .*AuthKey_KEY9999999\.p8 --key-id KEY9999999 --issuer aaaaaaaa-/);
+
+    for (const [env, why] of [
+      [{ MAC_IDENTITY: '' }, /MAC_IDENTITY isn't set/],
+      [{ MOCK_AUTH: 'Apple Development: Test (TEAM1)' }, /Developer ID Application/],
+      [{ MOCK_NOTARY_FAIL: '1' }, /doesn't let this App Store Connect key notarize/],
+    ]) {
+      const wrong = check(env);
+      assert.notEqual(wrong.status, 0);
+      assert.match(wrong.stderr, why);
+    }
+  } finally {
+    await rm(folder, { recursive: true });
+  }
+});
+
 test('mac-verify.sh checks Developer ID, team consistency, runtime, timestamp, entitlements, libraries, and DMG stapling', async () => {
   const folder = await mkdtemp(join(tmpdir(), 'meh-mac-verify-'));
   try {
