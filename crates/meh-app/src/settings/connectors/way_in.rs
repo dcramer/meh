@@ -22,11 +22,26 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
         let its = &self.fields.connectors;
+        let mut rows = vec![self.way_in_row(it, cx)];
+        if its.how_far_it_is(it.id).is_none() {
+            let page = its.page.of(it.id);
+            let scopes = page.map(|page| connectors::scopes(&page));
+            rows.extend(self.scopes_row(&scopes.unwrap_or_default(), cx));
+        }
+        rows
+    }
+
+    pub(in crate::settings) fn way_in_row(
+        &self,
+        it: &Connector,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let its = &self.fields.connectors;
         let (id, way) = (it.id, &it.way_in);
         if let Some(words) = its.how_far_it_is(id) {
             let cancel = self.sign_in_button(id, "Sign in", false, cx);
             let row = Row::new(words).lead(ui::spinner("signing-in", &look(cx)));
-            return vec![row.control(cancel).render(cx)];
+            return row.control(cancel).render(cx);
         }
         let is_leaving = its.signing_out.contains(&id) && way.acts.contains(&Act::SignOut);
         let row = Row::new(way.words.clone()).detail(way.about.clone());
@@ -50,11 +65,7 @@ impl Shell {
             let buttons = way.acts.iter().map(|act| self.way_in_button(it, act, cx));
             row.control(together(buttons.collect::<Vec<_>>()))
         };
-        let mut rows = vec![row.render(cx)];
-        let page = its.page.of(id);
-        let scopes = page.map(|page| connectors::scopes(&page));
-        rows.extend(self.scopes_row(&scopes.unwrap_or_default(), cx));
-        rows
+        row.render(cx)
     }
 
     fn scopes_row(&self, scopes: &[String], cx: &mut Context<Self>) -> Option<Stateful<Div>> {

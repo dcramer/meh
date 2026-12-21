@@ -458,6 +458,9 @@ impl Change {
     pub fn didnt_happen(&self, index: &Index) -> String {
         let told = match self {
             Self::Thread(told) => told,
+            Self::Settings(Wanted::RemoveExport(_)) => {
+                return "Couldn't stop sending threads".into();
+            }
             Self::Settings(_) => return "Couldn't change that".into(),
             Self::ClearNotifications(_) => {
                 return "Couldn't clear your notifications".into();

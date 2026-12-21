@@ -35,7 +35,7 @@ use crate::{
     over::then,
     page::Page,
     preview::Preview,
-    rows::group,
+    rows::{group, panel},
     screen::Screen,
     shell::{At, Shell},
     terminal::Terminal,
@@ -1591,6 +1591,29 @@ impl Shell {
             View::Terminal { .. } => div().into_any_element(),
             View::Unknown => ui::quiet("Update meh to see this.", cx).into_any_element(),
         }
+    }
+
+    pub fn render_view_in_rows(
+        &mut self,
+        view: &View,
+        key: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Stateful<Div>> {
+        if let View::Column { children } = view {
+            let children = children.iter().enumerate();
+            let rows = children.flat_map(|(at, child)| {
+                self.render_view_in_rows(child, format!("{key}.{at}"), window, cx)
+            });
+            return rows.collect();
+        }
+        if let Some(pick) = Pick::of(view) {
+            return vec![self.render_pick(pick, key, cx)];
+        }
+        let id = SharedString::from(format!("row-{key}"));
+        let its = self.render_view(view, key, window, cx);
+        let its = div().flex_1().min_w_0().child(its);
+        vec![panel(cx).min_h(px(52.)).id(id).child(its)]
     }
 
     fn render_each(

@@ -41,7 +41,7 @@ export default extension<Json, string>({
     if (sends_to && !now) choices.unshift(sends_to);
     return ui.column(
       ui.pick("Organization", organizations.map(({ slug }) => ({ label: slug, value: slug })), { chosen: slug }),
-      choices.length > 0 && ui.pick("Send your threads to", choices, { chosen: now ?? sends_to?.value, does: "send", none: "Off" }),
+      choices.length > 0 && ui.pick("Project for your threads", choices, { chosen: now ?? sends_to?.value, does: "send", none: "Off" }),
       why && ui.quiet(why),
       failed && ui.buttons(ui.button("Try again", "again")),
     );

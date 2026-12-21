@@ -111,6 +111,13 @@ impl At {
         }
     }
 
+    pub fn draws_settings_of_one(self) -> bool {
+        matches!(
+            self,
+            Self::ExtensionSettings(_) | Self::Settings(Page::General)
+        )
+    }
+
     pub fn thread(self) -> Option<ThreadId> {
         match self {
             Self::Thread(thread) => Some(thread),
@@ -649,6 +656,7 @@ impl Shell {
         self.see_if_it_started(window, cx);
         self.side_changed(window, cx);
         self.page_changed(window, cx);
+        self.your_threads_changed(cx);
         self.its_settings_changed(window, cx);
         cx.notify();
     }

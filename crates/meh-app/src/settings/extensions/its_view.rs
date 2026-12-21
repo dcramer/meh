@@ -1,6 +1,7 @@
 use crate::{
     look::look,
     rows::{Row, group},
+    settings::Page,
     shell::{At, Shell},
     ui::{self, Weight, sentence},
 };
@@ -60,6 +61,7 @@ struct Told {
 
 #[derive(Default)]
 pub struct ItsView {
+    of: Option<ExtensionId>,
     good: Option<Good>,
     trouble: Option<Trouble>,
     looking: Option<Value>,
@@ -70,6 +72,11 @@ pub struct ItsView {
     drawing: Option<Task<()>>,
     slow: Option<Task<()>>,
     is_slow: bool,
+}
+
+struct Drawn {
+    view: Option<View>,
+    row: Option<Stateful<Div>>,
 }
 
 impl ItsView {
@@ -216,14 +223,26 @@ impl Shell {
         Some((it, now))
     }
 
+    fn has_its_settings_here(&self, cx: &App) -> Option<ExtensionId> {
+        match self.at {
+            At::ExtensionSettings(id) => Some(id),
+            At::Settings(Page::General) => self.picks_where_threads_go(cx),
+            _ => None,
+        }
+    }
+
     pub fn its_settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let At::ExtensionSettings(id) = self.at else {
-            return;
-        };
-        let Some((_, now)) = self.that_draws_settings(id, cx) else {
-            self.fields.its_view = ItsView::default();
-            return;
-        };
+        let its = self.has_its_settings_here(cx);
+        let its = its.and_then(|id| Some((id, self.that_draws_settings(id, cx)?.1)));
+        let of = its.as_ref().map(|(id, _)| *id);
+        if self.fields.its_view.of != of {
+            self.fields.in_view.clear();
+            self.fields.its_view = ItsView {
+                of,
+                ..ItsView::default()
+            };
+        }
+        let Some((_, now)) = its else { return };
         let its = &self.fields.its_view;
         if its.acting.is_none() && its.drawn_for.as_ref() != Some(&now) {
             self.draw_its_settings(window, cx);
@@ -231,7 +250,7 @@ impl Shell {
     }
 
     fn draw_its_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let At::ExtensionSettings(id) = self.at else {
+        let Some(id) = self.has_its_settings_here(cx) else {
             return;
         };
         let (drawn, link) = (self.that_draws_settings(id, cx), self.link(cx));
@@ -289,13 +308,13 @@ impl Shell {
 
     pub fn act_in_its_settings(
         &mut self,
-        id: ExtensionId,
         action: &Value,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (drawn, link) = (self.that_draws_settings(id, cx), self.link(cx));
-        let (Some((it, now)), Some(link)) = (drawn, link) else {
+        let its = self.has_its_settings_here(cx);
+        let its = its.and_then(|id| Some((id, self.that_draws_settings(id, cx)?)));
+        let (Some((id, (it, now))), Some(link)) = (its, self.link(cx)) else {
             self.fields.its_view.has_ended();
             return;
         };
@@ -321,7 +340,9 @@ impl Shell {
         self.ask_either(did, window, cx, move |shell, did, window, cx| {
             let its = &mut shell.fields.its_view;
             let is_here = its.acting.take_if(|now| Rc::ptr_eq(now, &mine)).is_some();
-            if is_here && let Some(now) = told.lock().unwrap().take() {
+            let now = told.lock().unwrap().take().filter(|_| is_here);
+            let picked_off = matches!(now, Some(None));
+            if let Some(now) = now {
                 its.told = Some(Told { before, now });
             }
             let did = did.flatten();
@@ -337,8 +358,26 @@ impl Shell {
             if let Err(why) = did {
                 shell.failed("Couldn't do that", &why, cx);
             }
+            if picked_off && shell.at == At::Settings(Page::General) {
+                shell.sends_nowhere(window, cx);
+            }
         });
         cx.notify();
+    }
+
+    fn drawn_settings(&self, id: ExtensionId, cx: &mut Context<Self>) -> Option<Drawn> {
+        self.that_draws_settings(id, cx)?;
+        let its = &self.fields.its_view;
+        let view = its.good.as_ref().map(|good| good.view.clone());
+        let row = match its.trouble.clone() {
+            Some(trouble) => Some(self.couldnt_draw(trouble, view.is_none(), cx)),
+            None if view.is_none() => {
+                let row = Row::new("Loading").lead(ui::spinner("loading-its-settings", &look(cx)));
+                Some(row.render(cx))
+            }
+            None => None,
+        };
+        Some(Drawn { view, row })
     }
 
     pub(super) fn render_its_view(
@@ -347,18 +386,24 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        self.that_draws_settings(id, cx)?;
-        let its = &self.fields.its_view;
-        let good = its.good.as_ref().map(|good| good.view.clone());
-        let trouble = its.trouble.clone();
-        if good.is_none() && trouble.is_none() {
-            let row = Row::new("Loading").lead(ui::spinner("loading-its-settings", &look(cx)));
-            return Some(group([row.render(cx)]));
-        }
-        let trouble = trouble.map(|its| self.couldnt_draw(its, good.is_none(), cx));
-        let good = good.map(|view| self.render_view(&view, id.to_string(), window, cx));
+        let Drawn { view, row } = self.drawn_settings(id, cx)?;
+        let view = view.map(|view| self.render_view(&view, id.to_string(), window, cx));
+        let row = row.map(|row| group([row]));
         let all = div().w_full().flex().flex_col().gap(px(12.));
-        Some(all.children(good).children(trouble).into_any_element())
+        Some(all.children(view).children(row).into_any_element())
+    }
+
+    pub(in crate::settings) fn its_view_in_rows(
+        &mut self,
+        id: ExtensionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Stateful<Div>> {
+        let Some(Drawn { view, row }) = self.drawn_settings(id, cx) else {
+            return vec![];
+        };
+        let view = view.map(|view| self.render_view_in_rows(&view, id.to_string(), window, cx));
+        view.into_iter().flatten().chain(row).collect()
     }
 
     fn couldnt_draw(
@@ -366,7 +411,7 @@ impl Shell {
         Trouble { why, at }: Trouble,
         is_all_there_is: bool,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Stateful<Div> {
         let is_trying = self.fields.its_view.drawing.is_some();
         let back = (is_all_there_is && at.is_some()).then(|| {
             ui::button("draw-first", "Back", Weight::Plain, cx).on_click(
@@ -380,12 +425,12 @@ impl Shell {
                     shell.look_in_its_settings(at.clone(), window, cx);
                 }
             }));
-        let row = Row::new("Couldn't load this")
+        Row::new("Couldn't load this")
             .detail(sentence(&why))
             .refused(true)
             .show_some(back)
-            .control(again);
-        group([row.render(cx)])
+            .control(again)
+            .render(cx)
     }
 }
 

@@ -1,10 +1,4 @@
-use crate::{
-    look::look,
-    over::Line,
-    rows::Row,
-    shell::{At, Shell},
-    ui,
-};
+use crate::{look::look, over::Line, rows::Row, shell::Shell, ui};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_proto::ui::{Choice, View};
@@ -97,7 +91,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let value = choice.as_ref().map(|its| its.value.clone());
-        if matches!(self.at, At::ExtensionSettings(_)) {
+        if self.at.draws_settings_of_one() {
             self.shows_as_picked(key, value.clone(), cx);
         }
         match (does, choice) {
