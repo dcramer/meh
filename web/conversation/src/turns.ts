@@ -75,8 +75,9 @@ export class Turns {
   #pr: PullRequest | null = null;
   #now: Record<Id, SubthreadNow> = {};
   #card: PrCard | null = null;
-  #screens: Of<"screen">[] = [];
-  #openNow: Set<string> | null = null;
+  #seen: ItemOf<"gallery"> | null = null;
+  #screens = new Map<string, Of<"screen">>();
+  #openNow = new Set<string>();
   #hasPr: Turn | null = null;
   #worked: Turn | null = null;
   #finishedAt: number | null = null;
@@ -196,19 +197,23 @@ export class Turns {
         this.#step(event, at, seq);
         break;
       case "shown":
-        this.#standAlone(this.#working(), place(event.content, seq), String(seq), event.by, at);
+        this.#standAlone(this.#working(), place(event.content, seq), String(seq), event.by, at, false);
         break;
       case "screen_used": {
         const turn = this.#working();
         const { by, id, title, about = "" } = event;
         const [placed] = place(event.content, seq);
-        const key = `screen ${turn.key} ${by}/${id}`;
+        const screen = `${by}/${id}`;
         const picture = placed ? { ...placed, key: `${seq}/0`, by } : null;
-        const known = turn.items.find((item) => item.key === key);
-        if (known?.is === "screen") {
-          Object.assign(known, { title, about, picture: picture ?? known.picture });
-          this.#touch(turn, known);
-        } else this.#screens.push(this.#push(turn, { key, is: "screen", by, id, title, about, picture, isOpen: this.#isOpen(by, id) }, at));
+        const latest = this.#screens.get(screen);
+        if (latest?.turn === turn) {
+          Object.assign(latest.item, { title, about, picture: picture ?? latest.item.picture });
+          this.#touch(turn, latest.item);
+          break;
+        }
+        if (latest) this.#opens(latest, false);
+        const isOpen = this.#openNow.has(screen);
+        this.#screens.set(screen, this.#push(turn, { key: `screen ${turn.key} ${screen}`, is: "screen", by, id, title, about, picture, isOpen }, at));
         break;
       }
       case "plan": {
@@ -647,10 +652,10 @@ export class Turns {
     count(turn, before, -1);
     count(turn, step, 1);
     const lifted = place(event.result ?? [], seq).filter(({ block }) => standsAlone(block));
-    if (lifted.length) this.#standAlone(turn, lifted, event.id, step, at);
+    if (lifted.length) this.#standAlone(turn, lifted, event.id, step, at, true);
   }
 
-  #standAlone(turn: Turn, content: Placed[], from: string, by: Step | string, at: number) {
+  #standAlone(turn: Turn, content: Placed[], from: string, by: Step | string, at: number, isWork: boolean) {
     this.#startClock(turn, at);
     for (const placed of content) {
       const key = `${from}/${placed.ref.index}`;
@@ -660,13 +665,16 @@ export class Turns {
         else if (known.is === "card") known.placed.ref = placed.ref;
         continue;
       }
-      turn.gallery ??= this.#push(turn, { key: `${key} gallery`, is: "gallery", pictures: [] }, at).item;
-      const { pictures } = turn.gallery;
+      const gallery = turn.items.find((item): item is ItemOf<"gallery"> => item.is === "gallery" && item.pictures.some((one) => one.key === key))
+        ?? (isWork ? this.#seen : turn.gallery)
+        ?? this.#push(turn, { key: `${key} gallery`, is: "gallery", pictures: [], isWork }, at).item;
+      if (isWork) this.#seen = gallery;
+      else turn.gallery = gallery;
       const picture = { ...placed, key, by };
-      const known = pictures.findIndex((one) => one.key === key);
-      if (known < 0) pictures.push(picture);
-      else pictures[known] = picture;
-      this.#touch(turn, turn.gallery);
+      const known = gallery.pictures.findIndex((one) => one.key === key);
+      if (known < 0) gallery.pictures.push(picture);
+      else gallery.pictures[known] = picture;
+      this.#touch(turn, gallery);
     }
   }
 
@@ -698,6 +706,7 @@ export class Turns {
 
   #endStepGroups() {
     this.#groups.clear();
+    this.#seen = null;
   }
 
   #said(id: Id): Of<"said"> | null {
@@ -730,17 +739,14 @@ export class Turns {
   }
 
   showScreens(open: ScreenRef[] | null) {
-    this.#openNow = open && new Set(open.map(({ by, id }) => `${by}/${id}`));
-    for (const { turn, item } of this.#screens) {
-      const isOpen = this.#isOpen(item.by, item.id);
-      if (item.isOpen === isOpen) continue;
-      item.isOpen = isOpen;
-      this.#touch(turn, item);
-    }
+    this.#openNow = new Set(open?.map(({ by, id }) => `${by}/${id}`));
+    for (const [screen, one] of this.#screens) this.#opens(one, this.#openNow.has(screen));
   }
 
-  #isOpen(by: string, id: string): boolean | null {
-    return this.#openNow && this.#openNow.has(`${by}/${id}`);
+  #opens({ turn, item }: Of<"screen">, isOpen: boolean) {
+    if (item.isOpen === isOpen) return;
+    item.isOpen = isOpen;
+    this.#touch(turn, item);
   }
 
   showSubthreads(now: Record<Id, SubthreadNow>) {

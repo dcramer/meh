@@ -183,7 +183,6 @@ button.file:hover { background: color-mix(in srgb, var(--chip), var(--text) 10%)
 .card-button:hover { background: var(--raise-2); }
 .card-button .name { color: var(--text); }
 .screen .thumb { flex: none; display: grid; place-items: center; width: 48px; height: 48px; }
-.screen:disabled .is-opens { display: none; }
 .screen img { max-width: 48px; max-height: 48px; border-radius: 4px; }
 .screen .about { flex: 1; display: grid; font-size: var(--control); line-height: 20px; }
 .screen .about > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -298,6 +297,8 @@ code > .end { font-family: var(--sans); }
 .plan .doing { color: var(--text); font-weight: 600; }
 
 .gallery { --row: 100cqw; container-type: inline-size; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.used { font-size: var(--control); line-height: 20px; color: var(--quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.used .name { color: var(--text); }
 .gallery figcaption { padding: 0; display: block; }
 .gallery figcaption:empty { display: none; }
 .gone { display: flex; align-items: center; gap: 8px; font-size: var(--control); line-height: 20px; color: var(--quiet); }

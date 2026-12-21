@@ -113,7 +113,14 @@ pub(super) fn meh_tool(kind: &EventKind) -> Option<(&'static str, Value, Option<
         EventKind::Replied { content, .. } => {
             ("user_reply", json!({"content": parts(content)}), None)
         }
-        EventKind::Shown { content, .. } => ("html_show", json!({"content": parts(content)}), None),
+        EventKind::Shown { content, .. } => {
+            let tool = match content.first() {
+                Some(Block::Image { .. }) => "image_show",
+                Some(Block::ResourceLink { .. }) => "page_open",
+                _ => "html_show",
+            };
+            (tool, json!({"content": parts(content)}), None)
+        }
         EventKind::Plan { items } => ("plan_update", json!({"items": items}), None),
         EventKind::Asked {
             question, choices, ..

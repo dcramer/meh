@@ -21,7 +21,6 @@ test("what was cleared is one line where it was, and nothing says so about a ste
   await tab.run(atRest);
   assert.deepEqual(await all(tab, ".gone"), ["Image cleared", "settings-1.png cleared", "4 screenshots cleared", "One refresh for a burst cleared"]);
   assert.deepEqual(await all(tab, ".you .gone"), ["Image cleared"]);
-  assert.match((await all(tab, ".screen:disabled"))[0]!, /^To-dosImage cleared/);
   assert.doesNotMatch(await text(tab), /Output cleared|No output|Couldn't load/);
   assert.equal((await all(tab, ".tile")).length, 1, "the one after it was restored is still there");
   assert.deepEqual(tab.errors, []);
@@ -30,6 +29,7 @@ test("what was cleared is one line where it was, and nothing says so about a ste
 test("an opened step tells what was cleared from what never was", async () => {
   const { tab } = await host.open("cleared", { height: 3000 });
   await tab.run(opensAll);
+  assert.deepEqual(await all(tab, ".entry:has(.used) .gone"), ["settings-7.png cleared"], "a page that was closed");
   const steps = await all(tab, ".output");
   const ends = steps.map((said) => said.match(/(The rest and its output were cleared|Output cleared|No output)/)?.[0] ?? null);
   assert.deepEqual(ends, ["Output cleared", "No output", "Output cleared", "The rest and its output were cleared", "Output cleared", "Output cleared", null]);

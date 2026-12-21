@@ -426,6 +426,20 @@ pub const TOOLS: &[Tool] = &[
         }],
     },
     Tool {
+        name: "image_show",
+        about: "Show images in the conversation: what they asked to see, or a screenshot that \
+                proves your work. Images your other tools return are folded away with your steps, \
+                so show the ones that matter.",
+        arguments: &[argument(
+            "files",
+            Kind::List,
+            "Paths of PNG, JPEG, WebP or GIF files. A screenshot's path is in the answer of the \
+             tool that took it",
+        )
+        .required()],
+        before: &[],
+    },
+    Tool {
         name: "page_open",
         about: "Open a website for the person, in a tab beside the conversation. Run your dev \
                 server on $PORT first.",
@@ -518,7 +532,7 @@ mod tests {
 
     #[test]
     fn every_tool_has_a_short_description() {
-        assert_eq!(TOOLS.len(), 22);
+        assert_eq!(TOOLS.len(), 23);
         for tool in TOOLS {
             assert!(tool.about.len() < 220, "{}", tool.name);
         }

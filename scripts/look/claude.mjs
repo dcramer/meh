@@ -410,11 +410,14 @@ async function turn(run, words, handover) {
       return end();
     }
     if (what === 'pictures') {
-      await say('These are the screens as they look now.');
-      for (let at = 1; at <= 7; at++) {
-        const seen = [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: picture(at) } }];
-        await step('Read', { file_path: `screen-${at}.png` }, seen, 50);
+      await say("I'll look at each of them.");
+      const files = Array.from({ length: 7 }, (_, at) => `screen-${at + 1}.png`);
+      for (const [at, file] of files.entries()) {
+        const data = picture(at + 1);
+        writeFileSync(join(folders.get(run), file), Buffer.from(data, 'base64'));
+        await step('Read', { file_path: file }, [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data } }], 50);
       }
+      await tool('image_show', { files });
       await say('All seven look right.');
       return end();
     }

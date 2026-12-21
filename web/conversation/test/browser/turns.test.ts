@@ -848,21 +848,20 @@ test("a page the agent shows says where it is, and opens beside the conversation
   assert.deepEqual(opened, [["page", "http://localhost:5173/docs/"], ["page", "http://localhost:5174/"]]);
 });
 
-test("a page or phone an agent used has one card, which opens it while it's there", async () => {
+test("a page or phone an agent used has a card while it's live, and is with its work once it's closed", async () => {
   const { tab, scene } = await host.open("screens");
-  const cards = () => tab.run<string[]>("return [...document.querySelectorAll('.screen')].map((card) => card.innerText.replace(/\\s+/g, ' ').trim())");
-  const [phone, old, page] = await cards();
-  assert.deepEqual([phone, page], ["iPhone 18 Pro Live · iOS 27.3", "To-dos Live · localhost:3000"]);
-  assert.match(old!, /^Swipe actions, explained Closed · example\.com/);
+  const seen = (what: string) => tab.run<string[]>(`return [...document.querySelectorAll(${JSON.stringify(what)})].filter((one) => one.checkVisibility()).map((one) => one.innerText.replace(/\\s+/g, " ").trim())`);
+  assert.deepEqual(await seen(".screen"), ["iPhone 18 Pro Live · iOS 27.3", "To-dos Live · localhost:3000"]);
+  assert.deepEqual(await seen(".tile, .used"), []);
   await tab.run("document.querySelector('.screen').click()");
   assert.deepEqual((await calls(tab)).map((call) => call.call === "openScreen" && call.screen), [{ by: "meh:ios-simulator", id: "phone" }]);
-  const hear = (open: object[]) => tab.run(`meh.hear({ tell: "screens", thread: ${JSON.stringify(scene.thread)}, open: ${JSON.stringify(open)} }); ${frame}`);
-  await hear([]);
-  assert.match((await cards())[0]!, /Closed/);
-  const used = scene.events.findLast((event) => event.kind === "screen_used" && event.id === "phone")!;
-  await tab.run("document.querySelector('.screen').click()");
-  const opened = (await calls(tab)).flatMap((call) => (call.call === "openPanel" ? [[call.name, call.detail]] : []));
-  assert.deepEqual(opened, [["attachment", `${used.seq}/0`]]);
+  await tab.run(`meh.hear({ tell: "screens", thread: ${JSON.stringify(scene.thread)}, open: [] }); ${frame}`);
+  assert.deepEqual(await seen(".screen, .used, .tile"), []);
+  await tab.run(`document.querySelector(".fold .act").click(); ${atRest}`);
+  assert.deepEqual(await seen(".used"), ["Used iPhone 18 Pro · iOS 27.3", "Used Swipe actions, explained · example.com/a/rather/long/address/that/does/not/fit", "Used To-dos · localhost:3000"]);
+  assert.equal((await seen(".tile")).length, 5);
+  await tab.run(`[...document.querySelectorAll(".used")].at(-1).parentElement.querySelector(".tile").click(); ${atRest}`);
+  assert.equal(await tab.run("return document.querySelector('.viewer').open"), true);
 });
 
 test("pictures take their place before they arrive, and a click looks at them", async () => {

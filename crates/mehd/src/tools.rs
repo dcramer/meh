@@ -1,5 +1,6 @@
 pub mod definitions;
 mod html;
+mod images;
 mod plan;
 mod profiles;
 mod search;
@@ -397,17 +398,17 @@ impl Tools {
                     .map_err(say)?;
                 Ok(reply)
             }
-            "html_show" => {
-                let shown = html::shown(desk, thread, read(arguments)?)?;
+            "html_show" | "image_show" => {
+                let content = match name {
+                    "html_show" => vec![html::shown(desk, thread, read(arguments)?)?],
+                    _ => images::shown(desk, thread, &read(arguments)?)?,
+                };
                 let by = "show".to_owned();
                 let reply = "Shown.".to_owned();
                 worker
                     .record_tool(
                         thread,
-                        EventKind::Shown {
-                            content: vec![shown],
-                            by,
-                        },
+                        EventKind::Shown { content, by },
                         saved_call(call_id, &reply),
                     )
                     .await

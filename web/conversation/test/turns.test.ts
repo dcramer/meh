@@ -363,10 +363,10 @@ test("a turn that couldn't start still says why", () => {
 test("what you need is never in the work: questions, failures, news to act on, messages, images and files", () => {
   const turn = turnsOf(
     you("a"), started, step("1", "run", "x", { result: [image] }), asked, answer, you("b", "Also this"),
-    { kind: "subthread_started", thread: "t", title: "T" }, { kind: "shown", content: [file], by: "show" }, news("Checks failed."),
+    { kind: "subthread_started", thread: "t", title: "T" }, { kind: "shown", content: [image, file], by: "show" }, news("Checks failed."),
     note("Something to know."), said("m"), failed,
   ).last!;
-  assert.deepEqual(is(shown(turn)), ["message", "gallery", "question", "message", "message", "pr", "note", "said", "card", "failed"]);
+  assert.deepEqual(is(shown(turn)), ["message", "question", "message", "message", "pr", "note", "said", "gallery", "card", "failed"]);
 });
 
 test("a message for a busy agent waits outside of the conversation until it's taken", () => {
@@ -473,12 +473,15 @@ test("picking a model and then its effort is one switch", () => {
   assert.equal(only(items(pick("a"), pick("a", "high")), "model").choice.effort, "high");
 });
 
-test("a turn's images are one gallery, and its files and apps are cards", () => {
-  const list = items(step("1", "run", "bench", { result: [{ type: "text", text: "ok" }, image, file] }), step("2", "read", "a"), { kind: "shown", content: [image], by: "preview" });
-  assert.deepEqual(is(list), ["steps", "gallery", "card"]);
-  const { pictures } = only(list, "gallery");
-  assert.deepEqual(pictures.map(({ ref }) => ref), [{ seq: 1, index: 1 }, { seq: 3, index: 0 }]);
-  assert.deepEqual(only(list, "card").placed.ref, { seq: 1, index: 2 });
+test("images an agent shows are one gallery, and what its steps return is with its work", () => {
+  const seen = (id: string) => step(id, "run", "bench", { result: [{ type: "text", text: "ok" }, image, file] });
+  const show: EventKind = { kind: "shown", content: [image], by: "show" };
+  const turn = turnsOf(you("a"), started, seen("1"), step("2", "read", "a"), show, seen("3"), said("m"), seen("4"), show, said("n"), finished).last!;
+  const refs = (list: Item[]) => list.flatMap((item) => (item.is === "gallery" ? [item.pictures.map(({ ref }) => ref)] : []));
+  assert.deepEqual(is(shown(turn)), ["message", "said", "card", "gallery", "card", "card"]);
+  assert.deepEqual(refs(shown(turn)), [[{ seq: 5, index: 0 }, { seq: 9, index: 0 }]]);
+  assert.deepEqual(is(work(turn)), ["steps", "gallery", "said", "steps", "gallery"]);
+  assert.deepEqual(refs(work(turn)), [[{ seq: 3, index: 1 }, { seq: 6, index: 1 }], [{ seq: 8, index: 1 }]]);
 });
 
 test("an image points at the event that has its content now", () => {
@@ -765,15 +768,35 @@ test("the same words from before, or that arrived as another message of yours, a
   assert.ok(turns.isStillSending(sent("later", "Also the docs", MINUTE)));
 });
 
-test("a screen an agent uses again keeps one card in its turn, with the latest picture", () => {
-  const used = (id: string, title: string, base64: string): EventKind => ({ kind: "screen_used", by: "toy", id, title, content: [{ type: "image", mime: "image/jpeg", data: { base64 } }] });
-  const turns = turnsOf(you("m1"), started, used("a", "To-dos", "one"), used("b", "Docs", "two"), finished, used("a", "2 to-dos", "three"), you("m2"), started, used("a", "Again", "four"));
-  const cards = () => turns.all.map(({ items }) => items.flatMap((item) => {
+const used = (id: string, title: string, base64: string): EventKind => ({ kind: "screen_used", by: "toy", id, title, content: [{ type: "image", mime: "image/jpeg", data: { base64 } }] });
+
+test("a screen has one place in a turn, with the latest picture, and is live only where it was used last", () => {
+  const turns = turnsOf(you("m1"), started, used("a", "To-dos", "one"), used("b", "Docs", "two"), finished, used("a", "2 to-dos", "three"), you("m2"), started, used("a", "Again", "four"), finished);
+  const screens = () => turns.all.map(({ items }) => items.flatMap((item) => {
     if (item.is !== "screen" || item.picture?.block.type !== "image") return [];
     return [[item.title, item.picture.block.data, item.isOpen]];
   }));
   const [one, two, four] = [{ base64: "three" }, { base64: "two" }, { base64: "four" }];
-  assert.deepEqual(cards(), [[["2 to-dos", one, null], ["Docs", two, null]], [["Again", four, null]]]);
-  turns.showScreens([{ by: "toy", id: "b" }]);
-  assert.deepEqual(cards(), [[["2 to-dos", one, false], ["Docs", two, true]], [["Again", four, false]]]);
+  assert.deepEqual(screens(), [[["2 to-dos", one, false], ["Docs", two, false]], [["Again", four, false]]]);
+  turns.showScreens([{ by: "toy", id: "a" }, { by: "toy", id: "b" }]);
+  assert.deepEqual(screens(), [[["2 to-dos", one, false], ["Docs", two, true]], [["Again", four, true]]]);
+  turns.apply({ seq: 99, at_ms: 1, ...you("m3") });
+  turns.apply({ seq: 100, at_ms: 1, ...used("a", "Later", "five") });
+  assert.deepEqual(screens().map((all) => all.map(([, , isOpen]) => isOpen)), [[false, true], [false], [true]]);
+});
+
+test("a closed screen whose picture came after the answer is still above it", () => {
+  const turn = turnsOf(you("a"), started, said("m", "Looking."), step("1", "read", "a"), said("n"), used("page", "To-dos", "one"), finished).last!;
+  assert.deepEqual(is(stretches(turn)[0]!.items), ["said", "steps", "screen", "said"]);
+});
+
+test("a screen is with the work once it's closed", () => {
+  const turns = turnsOf(you("a"), started, used("page", "To-dos", "one"), said("m"), finished);
+  const places = () => [is(shown(turns.last!)), is(work(turns.last!))];
+  const folded = [["message", "said"], ["screen"]];
+  assert.deepEqual(places(), folded);
+  turns.showScreens([{ by: "toy", id: "page" }]);
+  assert.deepEqual(places(), [["message", "said", "screen"], []]);
+  turns.showScreens([]);
+  assert.deepEqual(places(), folded);
 });

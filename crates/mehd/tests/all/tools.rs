@@ -160,3 +160,34 @@ async fn an_agent_checks_its_page_alone_and_then_shows_it() {
     };
     assert_eq!(pages().await, [dot.clone(), dot]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_shows_images_by_their_paths() {
+    let place = Place::with_a_gateway().await.with_a_project().await;
+    let race = place.start_a_thread("Fix the race", "Race").await;
+    place.until_in_a_turn(race).await;
+    let own = place.key_of_the_last_thread();
+    let show = |files: &[&str]| place.use_tool(&own, "image_show", json!({"files": files}));
+    let dot = place.folder.join("dot.gif");
+    let gif = b"GIF89a\x02\x00\x03\x00\x00\x00\x00";
+    std::fs::write(&dot, gif).unwrap();
+    let dot = dot.to_str().unwrap();
+
+    assert!(show(&[]).starts_with("give at least one image"));
+    assert!(show(&[dot, "gone.png"]).starts_with("there's no file gone.png"));
+    assert_eq!(show(&[dot, dot]), "Shown.");
+    let events = place.events(race).await;
+    let shown = events.into_iter().filter_map(|event| match event.kind {
+        EventKind::Shown { content, .. } => Some(content),
+        _ => None,
+    });
+    let shown: Vec<_> = shown.collect();
+    let [content] = &shown[..] else {
+        panic!("{shown:?}");
+    };
+    assert_eq!(content.len(), 2);
+    let Block::Image { mime, name, .. } = &content[0] else {
+        panic!("{content:?}");
+    };
+    assert_eq!((&**mime, name.as_deref()), ("image/gif", Some("dot.gif")));
+}

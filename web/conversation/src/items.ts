@@ -15,9 +15,9 @@ export type Item = { key: string; at: number; rev: number } & (
   | { is: "reply"; content: Placed[] }
   | { is: "steps"; helper: string | null; steps: PlacedStep[] }
   | { is: "plan"; items: PlanItem[] }
-  | { is: "gallery"; pictures: Picture[] }
+  | { is: "gallery"; pictures: Picture[]; isWork: boolean }
   | { is: "card"; placed: Placed; by: Step | string }
-  | { is: "screen"; by: string; id: string; title: string; about: string; picture: Picture | null; isOpen: boolean | null }
+  | { is: "screen"; by: string; id: string; title: string; about: string; picture: Picture | null; isOpen: boolean }
   | { is: "question"; id: Id; question: string; choices: string[]; pick: number | null; page: Placed | null; state: "open" | "answered" | "dropped"; workedMs: number }
   | { is: "subthreads"; results: Result[] }
   | { is: "suggestions"; all: Suggested[] }
@@ -90,7 +90,11 @@ export const isRunning = (step: Pick<PlacedStep, "status" | "cutOff">) => step.s
 
 export const answersOf = (item: Item | undefined) => (item?.is === "message" ? (item.answers ?? null) : null);
 
-export const isMade = (item: Item) => item.is === "gallery" || item.is === "card" || item.is === "screen" || item.is === "suggestions" || item.is === "subthreads";
+export function isMade(item: Item): boolean {
+  if (item.is === "gallery") return !item.isWork;
+  if (item.is === "screen") return item.isOpen;
+  return item.is === "card" || item.is === "suggestions" || item.is === "subthreads";
+}
 
 function isTalk(item: Item): boolean {
   switch (item.is) {
@@ -182,11 +186,19 @@ function bringDownPlan({ plan }: Turn, all: Stretch[]) {
 
 function settle(turn: Turn, items: Item[]): Pick<Stretch, "items" | "work"> {
   const isLast = (item: Item) => item.is === "question" || answersOf(item) !== null || item === turn.end;
-  const said = turn.quiet ? items.filter((item) => item !== turn.answer) : items;
+  const said = beforeTheAnswer(turn.quiet ? items.filter((item) => item !== turn.answer) : items);
   return {
     items: [...said.filter((item) => !isMade(item) && !isLast(item)), ...said.filter(isMade), ...said.filter(isLast)],
     work: workIn(turn, said, turn.quiet || items.some((item) => item.is === "reply")),
   };
+}
+
+function beforeTheAnswer(items: Item[]): Item[] {
+  const answer = items.findLastIndex((item) => item.is === "said" || item.is === "reply");
+  const isLate = (item: Item, at: number) => at > answer && item.is === "screen" && !item.isOpen;
+  if (answer < 0 || !items.some(isLate)) return items;
+  const onTime = items.filter((item, at) => !isLate(item, at));
+  return onTime.toSpliced(answer, 0, ...items.filter(isLate));
 }
 
 function workIn(turn: Turn, items: Item[], isAnswered = false): Set<Item> {

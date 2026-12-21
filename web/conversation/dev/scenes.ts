@@ -736,6 +736,7 @@ export function scenes(now: number): Record<string, Scene> {
       [40, { kind: "turn_started" }],
       [39, { kind: "step", id: "s1", action: "edit", subject: "App/ListView.swift", status: "done", files: [{ path: "App/ListView.swift", added: 22, removed: 7 }] }],
       [38, { kind: "screen_used", by: "meh:ios-simulator", id: "phone", title: "iPhone 18 Pro", about: "iOS 27.3", content: [shot(4)] }],
+      [38, { kind: "step", id: "s2", action: "other", subject: "take_screenshot", status: "done", result: [shot(0), shot(2)] }],
       [37, { kind: "screen_used", by: "meh:browser", id: "old", title: "Swipe actions, explained", about: "example.com/a/rather/long/address/that/does/not/fit", content: [shot(2)] }],
       [36, { kind: "screen_used", by: "meh:browser", id: "page", title: "To-dos", about: "localhost:3000", content: [shot(0)] }],
       [35, { kind: "screen_used", by: "meh:ios-simulator", id: "phone", title: "iPhone 18 Pro", about: "iOS 27.3", content: [shot(4)] }],
