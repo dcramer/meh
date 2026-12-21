@@ -12,21 +12,20 @@ struct Layout {
     let size: CGSize
     let reserved: EdgeInsets
     let isTyping: Bool
-    let crease: Crease?
-    let hasSideButtons: Bool
+    let arrangement: Arrangement
 
-    var hasColumns: Bool { size.width >= Self.sidebar.lowerBound + Self.readable }
-    var mostSteps: Int { !hasColumns ? 1 : size.width >= 1080 ? 3 : 2 }
+    var mostColumns: Int { size.width >= 1080 ? 3 : 2 }
 
     func seen(of trail: Trail, listHidden: Bool, panelWide: Bool) -> [Step] {
-        guard hasColumns else { return trail.shown(1) }
-        switch (hasSideButtons, crease) {
-        case (true, .down), (false, .across):
-            return trail.shown(2)
-        case (true, _):
-            return trail.shown(2).filter { $0 != .threads || !listHidden }
-        case (false, _):
-            return trail.shown(mostSteps).filter { step in
+        switch arrangement {
+        case .drawer, .sideButtonsClosed:
+            trail.shown(1)
+        case .aboveAndBelow, .sideButtonsOpen(_, .some):
+            trail.shown(2)
+        case .sideButtonsOpen(_, nil):
+            trail.shown(2).filter { $0 != .threads || !listHidden }
+        case .columns:
+            trail.shown(mostColumns).filter { step in
                 switch step {
                 case .threads: !listHidden
                 case .place: !panelWide || trail.panel == nil
@@ -37,14 +36,14 @@ struct Layout {
     }
 
     var room: EdgeInsets {
-        let beside = hasColumns ? Self.gap : 0
+        let beside = arrangement.isWide ? Self.gap : 0
         return EdgeInsets(
             top: max(Self.gap - reserved.top, 0), leading: max(beside - reserved.leading, 0),
             bottom: max(Self.gap - reserved.bottom, 0), trailing: max(beside - reserved.trailing, 0))
     }
     var bottom: CGFloat {
         guard isTyping else { return room.bottom }
-        return hasColumns ? Self.gap : 0
+        return arrangement.isWide ? Self.gap : 0
     }
 
     var sidebarWidth: CGFloat {
@@ -105,15 +104,12 @@ struct Shell: View {
                 let reserved = reserved ?? all
                 let layout = Layout(
                     size: space.size, reserved: reserved, isTyping: all.bottom > reserved.bottom + 1,
-                    crease: Platform.crease(in: space), hasSideButtons: edge != nil)
+                    arrangement: Arrangement(
+                        width: space.size.width, buttonsOn: edge, crease: Platform.crease(in: space)))
                 let isCovered = !seen(in: layout).contains(.place)
                 Group {
-                    if let edge {
-                        besideButtons(layout, on: edge, keyboard: space.size.height + all.top)
-                    } else if layout.hasColumns {
-                        columns(layout)
-                            .background(look.rail.ignoresSafeArea())
-                    } else {
+                    switch layout.arrangement {
+                    case .drawer:
                         drawer(width: max(space.size.width - Layout.roomBeside, 0))
                             .environment(\.column, .within(space.size.width))
                             .safeAreaPadding(.top, layout.room.top)
@@ -121,16 +117,24 @@ struct Shell: View {
                             .background(look.ink.ignoresSafeArea())
                             .sheet(isPresented: hasPanel) {
                                 if trail.panel != nil {
-                                    panel(layout, canExpand: false)
+                                    panel(layout)
                                         .environment(gateway)
                                         .presentationDetents([.large])
                                         .presentationDragIndicator(.visible)
                                 }
                             }
+                    case .columns:
+                        beside(layout)
+                            .background(look.rail.ignoresSafeArea())
+                    case .aboveAndBelow(let crease):
+                        aboveAndBelow(crease, layout)
+                            .background(look.rail.ignoresSafeArea())
+                    case .sideButtonsClosed(let edge), .sideButtonsOpen(let edge, _):
+                        besideButtons(layout, on: edge, keyboard: space.size.height + all.top)
                     }
                 }
                 .environment(\.hasKeyboard, layout.isTyping)
-                .background { if layout.hasColumns { Staying(trail: $trail) } }
+                .background { if layout.arrangement.isWide { Staying(trail: $trail) } }
                 .environment(\.isCovered, isCovered)
                 .onChange(of: isCovered, initial: true) { _, covered in
                     gateway.tell(["ask": "covered", "on": covered])
@@ -249,13 +253,13 @@ struct Shell: View {
         }
     }
 
-    private func panel(_ layout: Layout, canExpand: Bool) -> some View {
+    private func panel(_ layout: Layout) -> some View {
         PanelPane(
             panel: Binding(
                 get: { trail.panel ?? OpenPanel(thread: "", panel: "changes") },
                 set: { trail.open($0) }
             ),
-            canExpand: canExpand, isWide: $panelWide, isDeep: $panelIsDeep,
+            canExpand: layout.arrangement == .columns, isWide: $panelWide, isDeep: $panelIsDeep,
             showMessage: { showMessage(in: layout) }
         ) { trail.back() }
     }
@@ -265,9 +269,7 @@ struct Shell: View {
     }
 
     private func besideButtons(_ layout: Layout, on edge: HorizontalEdge, keyboard: CGFloat) -> some View {
-        let side = SideLayout(
-            width: layout.size.width, safeTop: layout.reserved.top, edge: edge, isOpen: layout.hasColumns,
-            crease: layout.crease, shown: seen(in: layout))
+        let side = SideLayout(layout, on: edge, shown: seen(in: layout))
         let isList = side.shown == [.threads]
         return ZStack(alignment: .topLeading) {
             SidePane(step: .threads, side: side, isTyping: layout.isTyping) {
@@ -280,7 +282,7 @@ struct Shell: View {
             }
             if trail.panel != nil {
                 SidePane(step: .panel, side: side, isTyping: layout.isTyping) {
-                    panel(layout, canExpand: false)
+                    panel(layout)
                 }
             }
             if !side.isOpen, !trail.isAtThreads { backStrip }
@@ -330,15 +332,6 @@ struct Shell: View {
         trail.go(to: place)
     }
 
-    @ViewBuilder
-    private func columns(_ layout: Layout) -> some View {
-        if case .across(let crease) = layout.crease {
-            aboveAndBelow(crease, layout)
-        } else {
-            beside(layout)
-        }
-    }
-
     private func aboveAndBelow(_ crease: ClosedRange<CGFloat>, _ layout: Layout) -> some View {
         let room = layout.room
         let column = Column.within(layout.size.width - room.leading - room.trailing)
@@ -352,7 +345,7 @@ struct Shell: View {
                 .padding(.bottom, crease.upperBound - crease.lowerBound + SideLayout.besideCrease * 2)
             Group {
                 if trail.panel != nil {
-                    panel(layout, canExpand: false)
+                    panel(layout)
                         .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
                 } else {
                     Sidebar(place: trail.place, form: .drawer, isLooking: $isLooking, choose: go)
@@ -385,7 +378,7 @@ struct Shell: View {
             }
             if hasMain {
                 main {
-                    if hasPanel, layout.mostSteps == 2 { trail.back() }
+                    if hasPanel, layout.mostColumns == 2 { trail.back() }
                     slide(list: true)
                 }
                 .environment(\.isSheet, true)
@@ -398,7 +391,7 @@ struct Shell: View {
                 .padding(.bottom, layout.bottom)
             }
             if hasPanel {
-                panel(layout, canExpand: true)
+                panel(layout)
                     .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
                     .padding(.leading, hasMain || hasList ? Layout.gap : room.leading)
                     .padding(.top, room.top)

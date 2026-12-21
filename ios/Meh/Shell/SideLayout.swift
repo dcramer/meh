@@ -17,14 +17,12 @@ struct SideLayout: Equatable {
     let crease: ClosedRange<CGFloat>?
     let shown: [Step]
 
-    init(
-        width: CGFloat, safeTop: CGFloat, edge: HorizontalEdge, isOpen: Bool, crease: Crease?, shown: [Step]
-    ) {
-        self.width = width
-        self.safeTop = safeTop
+    init(_ layout: Layout, on edge: HorizontalEdge, shown: [Step]) {
+        width = layout.size.width
+        safeTop = layout.reserved.top
         self.edge = edge
-        self.isOpen = isOpen
-        if case .down(let crease) = crease, isOpen { self.crease = crease } else { self.crease = nil }
+        isOpen = layout.arrangement.isWide
+        if case .sideButtonsOpen(_, let crease) = layout.arrangement { self.crease = crease } else { crease = nil }
         self.shown = shown
     }
 
