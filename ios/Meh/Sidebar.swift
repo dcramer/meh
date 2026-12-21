@@ -49,7 +49,6 @@ struct Sidebar: View {
     @State private var showsReachability = false
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
-    @Environment(\.topLine) private var topLine
     @Environment(\.bottomLine) private var bottomLine
 
     private var gutter: EdgeInsets {
@@ -78,7 +77,7 @@ struct Sidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if isLooking { jump } else if !isPage { head }
+            if isLooking { jump } else { head }
             if !hasTyped, hasNewThread {
                 Line(icon: "plus", words: "New thread", isOn: place == .newThread) { go(.newThread) }
             }
@@ -119,7 +118,6 @@ struct Sidebar: View {
                 }
                 .padding(.bottom, Self.toIcon)
             }
-            .padding(.top, isPage && !isLooking ? topLine - Size.thread / 2 : 0)
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.immediately)
             if !isLooking, !isPage {
@@ -177,14 +175,7 @@ struct Sidebar: View {
                 }
             }
         }
-        .padding(.top, above(section))
-    }
-
-    private func above(_ section: SidebarSection) -> CGFloat {
-        let isPinned = section.project == nil
-        let isOnTop = !hasNewThread && !isLooking && section.id == gateway.sections.first?.id
-        if !isOnTop { return isPinned ? Size.abovePins : Size.aboveProject }
-        return isPage && !isPinned ? (Size.thread - Size.project) / 2 : 0
+        .padding(.top, isPinned ? Size.abovePins : Size.aboveProject)
     }
 
     private func rows(of group: FoundGroup) -> some View {
@@ -286,9 +277,10 @@ struct Sidebar: View {
                 .kerning(-0.03 * Size.name)
                 .foregroundStyle(look.text)
                 .accessibilityAddTraits(.isHeader)
+                .named("Logo")
             Spacer(minLength: 0)
             HStack(spacing: 0) {
-                IconButton(icon: "search", name: "Jump to anything") { isLooking = true }
+                if !isPage { IconButton(icon: "search", name: "Jump to anything") { isLooking = true } }
                 if let hide { IconButton(icon: "panel-left", name: "Hide the sidebar", action: hide) }
             }
             .padding(.trailing, Self.markColumn)

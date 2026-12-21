@@ -207,7 +207,12 @@ final class LayoutTests: XCTestCase {
         let title = "Coalesce token refresh requests"
         let phone = Phone(paired: true, mock: "typical")
         let (closed, open) = (CGFloat(36), CGFloat(44))
-        onTheTopLine(phone.row(title), closed, "the list's first row, closed")
+        onTheTopLine(phone.named("Logo"), closed, "the logo, closed")
+        let first = phone.row(title).frame.minY
+        phone.tap("Jump to anything")
+        phone.shown(phone.app.textFields["Jump to anything"], "the search, where the logo was")
+        XCTAssertEqual(phone.row(title).frame.minY, first, accuracy: 1, "the list stays where it is")
+        phone.tap("Stop looking")
         onTheBottomLine(phone, ["New thread"], "the closed list")
         phone.shoot("top-closed-list")
         phone.openThread(title)
