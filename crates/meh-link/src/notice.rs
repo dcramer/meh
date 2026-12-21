@@ -6,7 +6,10 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
+    time::SystemTime,
 };
+
+const CLOCKS_DIFFER_BY: u64 = 24 * 60 * 60;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {
@@ -49,6 +52,8 @@ impl Notice {
                 _ => {}
             }
         }
+        let is_from_now = |at: &u64| *at <= now().saturating_add(CLOCKS_DIFFER_BY);
+        let at = at.filter(is_from_now);
         let (at, version) = at.zip(version).ok_or(ReleaseError::Unreadable)?;
         Ok(Self {
             at,
@@ -58,6 +63,11 @@ impl Notice {
             text: text.to_owned(),
         })
     }
+}
+
+fn now() -> u64 {
+    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    since.unwrap_or_default().as_secs()
 }
 
 fn read_agent(says: &str) -> Option<(Harness, Version)> {
@@ -199,5 +209,24 @@ mod tests {
         assert_eq!(version(&says(30, "0.4.1")), "0.4.1", "0.4.2 was withdrawn");
         assert!(notices.take("meh notice 40\nversion 9.9.9\n").is_err());
         assert_eq!(notices.kept().unwrap().at, 30);
+    }
+
+    #[test]
+    fn a_notice_from_far_ahead_doesnt_stop_the_ones_after_it() {
+        let (stolen, spare) = (Signer::new(), Signer::new());
+        let notices = notices(format!("{} {}", stolen.public(), spare.public()));
+        let says = |signer, at| signed(signer, &format!("meh notice {at}\nversion 0.4.2\n"));
+        for at in [u64::MAX, now() + CLOCKS_DIFFER_BY + 600] {
+            let ahead = says(&stolen, at);
+            assert!(matches!(
+                notices.take(&ahead),
+                Err(ReleaseError::Unreadable)
+            ));
+            std::fs::write(&notices.file, ahead).unwrap();
+            assert_eq!(notices.kept(), None);
+            notices.take(&says(&spare, now())).unwrap();
+            assert!(notices.kept().is_some());
+        }
+        notices.take(&says(&spare, now() + 600)).unwrap();
     }
 }
