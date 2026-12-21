@@ -51,7 +51,6 @@ struct Bell: View {
 }
 
 struct NotificationsScreen: View {
-    let showSidebar: () -> Void
     let go: (String) -> Void
     @State private var showsAll = false
     @Environment(Gateway.self) private var gateway
@@ -69,7 +68,7 @@ struct NotificationsScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             TopBar(
-                title: "Notifications", back: showsAll ? { showsAll = false } : nil, showSidebar: showSidebar
+                title: "Notifications", back: showsAll ? { showsAll = false } : nil
             ) {
                 if !readable.isEmpty {
                     IconButton(icon: "check-check", name: "Mark all as read") { gateway.read(readable) }

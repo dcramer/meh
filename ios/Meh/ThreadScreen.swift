@@ -3,7 +3,6 @@ import SwiftUI
 struct ThreadScreen: View {
     let thread: String
     let host: PageHost
-    let showSidebar: () -> Void
     let go: (String) -> Void
     let openPanel: (String) -> Void
     let showsFiles: Bool
@@ -23,7 +22,7 @@ struct ThreadScreen: View {
         VStack(spacing: 0) {
             TopBar(
                 title: info?.title ?? "", note: info?.projectName, noteIcon: info?.projectIcon, parent: parent,
-                device: device, pr: info?.pr, showSidebar: showSidebar
+                device: device, pr: info?.pr
             ) { if !hasSideButtons { menu } }
             VStack(spacing: 0) {
                 ZStack {

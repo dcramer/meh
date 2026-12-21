@@ -34,7 +34,6 @@ struct Usage: Codable, Sendable {
 }
 
 struct UsageScreen: View {
-    let showSidebar: () -> Void
     let back: () -> Void
     let openProfile: (String) -> Void
     @State private var addingProfile = false
@@ -44,7 +43,7 @@ struct UsageScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TopBar(title: "Usage", back: back, showSidebar: showSidebar) { EmptyView() }
+            TopBar(title: "Usage", back: back) { EmptyView() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     if let usage = gateway.usage {

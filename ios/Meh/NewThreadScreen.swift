@@ -2,7 +2,6 @@ import SwiftUI
 
 struct NewThreadScreen: View {
     static let lastProject = "lastProject"
-    let showSidebar: () -> Void
     let started: (String) -> Void
     @AppStorage(Self.lastProject) private var lastProject = ""
     @State private var project: String?
@@ -54,7 +53,7 @@ struct NewThreadScreen: View {
             }
             .padding(.horizontal, column.margin)
         } else {
-            Bar(showSidebar: showSidebar) {
+            Bar {
                 place
                 Spacer(minLength: 0)
             }

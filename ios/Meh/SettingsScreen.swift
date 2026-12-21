@@ -11,7 +11,6 @@ enum SettingsRoute: Hashable {
 }
 
 struct SettingsScreen: View {
-    let showSidebar: () -> Void
     let open: (SettingsRoute) -> Void
     @State private var unpairing = false
     @Environment(\.column) private var column
@@ -53,7 +52,7 @@ struct SettingsScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TopBar(title: "Settings", showSidebar: showSidebar) { EmptyView() }
+            TopBar(title: "Settings") { EmptyView() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     if !needsAttention.isEmpty {
@@ -130,7 +129,6 @@ struct SettingsScreen: View {
 }
 
 struct ProfilesScreen: View {
-    let showSidebar: () -> Void
     let back: () -> Void
     let openProfile: (String) -> Void
     @State private var addingProfile = false
@@ -144,7 +142,7 @@ struct ProfilesScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TopBar(title: "Profiles", back: back, showSidebar: showSidebar) {
+            TopBar(title: "Profiles", back: back) {
                 IconButton(icon: "plus", name: "Add profile") { addingProfile = true }
                     .disabled(!canAdd)
             }
@@ -182,7 +180,6 @@ struct ProfilesScreen: View {
 }
 
 struct DevicesScreen: View {
-    let showSidebar: () -> Void
     let back: () -> Void
     let openDevice: (String) -> Void
     @Environment(\.column) private var column
@@ -199,7 +196,7 @@ struct DevicesScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TopBar(title: "Devices", back: back, showSidebar: showSidebar) { EmptyView() }
+            TopBar(title: "Devices", back: back) { EmptyView() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     if !computers.isEmpty {
@@ -229,7 +226,6 @@ struct DevicesScreen: View {
 
 struct DeviceScreen: View {
     let id: String
-    let showSidebar: () -> Void
     let back: () -> Void
     @Environment(\.column) private var column
     @Environment(Gateway.self) private var gateway
@@ -242,7 +238,7 @@ struct DeviceScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             if let device {
-                TopBar(title: device.name, note: status(of: device), back: back, showSidebar: showSidebar) {
+                TopBar(title: device.name, note: status(of: device), back: back) {
                     EmptyView()
                 }
                 ScrollView {
@@ -274,7 +270,7 @@ struct DeviceScreen: View {
                     .frame(maxWidth: .infinity)
                 }
             } else {
-                TopBar(title: "Device", back: back, showSidebar: showSidebar) { EmptyView() }
+                TopBar(title: "Device", back: back) { EmptyView() }
                 Spacer()
             }
         }
@@ -295,14 +291,13 @@ struct DeviceScreen: View {
 }
 
 struct SpeechScreen: View {
-    let showSidebar: () -> Void
     let back: () -> Void
     @Environment(\.column) private var column
     @Environment(\.look) private var look
 
     var body: some View {
         VStack(spacing: 0) {
-            TopBar(title: "Speech to text", back: back, showSidebar: showSidebar) { EmptyView() }
+            TopBar(title: "Speech to text", back: back) { EmptyView() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     VStack(spacing: 2) {
@@ -321,7 +316,6 @@ struct SpeechScreen: View {
 }
 
 struct AboutScreen: View {
-    let showSidebar: () -> Void
     let back: () -> Void
     @Environment(\.column) private var column
     @Environment(Gateway.self) private var gateway
@@ -337,7 +331,7 @@ struct AboutScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TopBar(title: "About meh", back: back, showSidebar: showSidebar) { EmptyView() }
+            TopBar(title: "About meh", back: back) { EmptyView() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     VStack(spacing: 2) {

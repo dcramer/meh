@@ -2,7 +2,6 @@ import SwiftUI
 
 struct ProfileScreen: View {
     let id: String
-    let showSidebar: () -> Void
     let back: () -> Void
     @State private var renaming = false
     @State private var newName = ""
@@ -25,8 +24,7 @@ struct ProfileScreen: View {
                 TopBar(
                     title: profile.name,
                     note: profile.account,
-                    back: back,
-                    showSidebar: showSidebar
+                    back: back
                 ) {
                     Menu {
                         Button("Rename") {
@@ -212,7 +210,7 @@ struct ProfileScreen: View {
                     )
                 }
             } else {
-                TopBar(title: "Profile", back: back, showSidebar: showSidebar) { EmptyView() }
+                TopBar(title: "Profile", back: back) { EmptyView() }
                 Spacer()
             }
         }

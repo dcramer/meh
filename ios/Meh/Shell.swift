@@ -57,7 +57,7 @@ struct Layout {
 }
 
 extension EnvironmentValues {
-    @Entry var sidebarIsBeside = false
+    @Entry var showSidebar: ShowSidebar?
     @Entry var isSheet = false
     @Entry var column = Column.narrow
     @Entry var isCovered = false
@@ -234,13 +234,14 @@ struct Shell: View {
         let isOut = trail.isAtThreads
         let shown = isOut ? width + min(pulled, 0) : max(min(pulled, width), 0)
         return ZStack(alignment: .leading) {
-            main { slide(out: true) }
+            main
+                .environment(\.showSidebar, .sliding($trail))
                 .accessibilityHidden(isOut)
             look.deep
                 .opacity((look.isDark ? 0.6 : 0.4) * shown / max(width, 1))
                 .ignoresSafeArea()
                 .allowsHitTesting(isOut)
-                .onTapGesture { slide(out: false) }
+                .onTapGesture { slideAway() }
                 .accessibilityHidden(true)
             Sidebar(place: trail.place, form: .drawer, isLooking: $isLooking, choose: go)
                 .frame(width: width)
@@ -278,7 +279,7 @@ struct Shell: View {
                     choose: go)
             }
             SidePane(step: .place, side: side, isTyping: layout.isTyping) {
-                main {}
+                main
             }
             if trail.panel != nil {
                 SidePane(step: .panel, side: side, isTyping: layout.isTyping) {
@@ -336,9 +337,8 @@ struct Shell: View {
         let room = layout.room
         let column = Column.within(layout.size.width - room.leading - room.trailing)
         return VStack(spacing: 0) {
-            main {}
+            main
                 .environment(\.isSheet, true)
-                .environment(\.sidebarIsBeside, true)
                 .frame(height: max(crease.lowerBound - SideLayout.besideCrease - room.top, 0))
                 .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
                 .padding(.top, room.top)
@@ -368,7 +368,7 @@ struct Shell: View {
         return HStack(spacing: 0) {
             if hasList {
                 Sidebar(
-                    place: trail.place, form: .column(hide: { slide(list: false) }), isLooking: $isLooking, choose: go)
+                    place: trail.place, form: .column(hide: hideList), isLooking: $isLooking, choose: go)
                     .frame(width: layout.sidebarWidth)
                     .padding(.leading, room.leading)
                     .padding(.top, room.top)
@@ -377,18 +377,19 @@ struct Shell: View {
                     .transition(.move(edge: .leading))
             }
             if hasMain {
-                main {
-                    if hasPanel, layout.mostColumns == 2 { trail.back() }
-                    slide(list: true)
-                }
-                .environment(\.isSheet, true)
-                .environment(\.sidebarIsBeside, hasList)
-                .environment(\.column, .within(layout.sheetWidth(sidebarOut: hasList, hasPanel: hasPanel)))
-                .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
-                .padding(.leading, hasList ? Layout.gap : room.leading)
-                .padding(.top, room.top)
-                .padding(.trailing, hasPanel ? 0 : room.trailing)
-                .padding(.bottom, layout.bottom)
+                main
+                    .environment(\.isSheet, true)
+                    .environment(
+                        \.showSidebar,
+                        hasList ? nil : .asColumn(
+                            hidden: $listHidden,
+                            closingPanelOf: hasPanel && layout.mostColumns == 2 ? $trail : nil))
+                    .environment(\.column, .within(layout.sheetWidth(sidebarOut: hasList, hasPanel: hasPanel)))
+                    .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                    .padding(.leading, hasList ? Layout.gap : room.leading)
+                    .padding(.top, room.top)
+                    .padding(.trailing, hasPanel ? 0 : room.trailing)
+                    .padding(.bottom, layout.bottom)
             }
             if hasPanel {
                 panel(layout)
@@ -423,29 +424,25 @@ struct Shell: View {
             .accessibilityHidden(true)
     }
 
-    private func main(showSidebar: @escaping () -> Void) -> some View {
+    private var main: some View {
         NavigationStack(path: $navPath) {
             Group {
                 switch trail.place {
                 case .thread(let thread):
                     ThreadScreen(
                         thread: thread, host: host,
-                        showSidebar: showSidebar,
                         go: { trail.go(to: .thread($0)) },
                         openPanel: turnPanel,
                         showsFiles: trail.showsFiles
                     )
                 case .newThread:
-                    NewThreadScreen(showSidebar: showSidebar) { trail.go(to: .thread($0)) }
+                    NewThreadScreen { trail.go(to: .thread($0)) }
                 case .settings, .usage, .profiles, .profile, .devices:
-                    SettingsScreen(
-                        showSidebar: showSidebar,
-                        open: { navPath.append($0) }
-                    )
+                    SettingsScreen { navPath.append($0) }
                 case .notifications:
-                    NotificationsScreen(showSidebar: showSidebar) { trail.go(to: .thread($0)) }
+                    NotificationsScreen { trail.go(to: .thread($0)) }
                 case .nothing:
-                    Empty(showSidebar: showSidebar) { trail.go(to: .newThread) }
+                    Empty { trail.go(to: .newThread) }
                 }
             }
             .nativeStackRoot(depth: navPath.count)
@@ -453,25 +450,25 @@ struct Shell: View {
                 Group {
                     switch route {
                     case .profiles:
-                        ProfilesScreen(showSidebar: showSidebar, back: popNav) { id in
+                        ProfilesScreen(back: popNav) { id in
                             navPath.append(SettingsRoute.profile(id))
                         }
                     case .profile(let id):
-                        ProfileScreen(id: id, showSidebar: showSidebar, back: popNav)
+                        ProfileScreen(id: id, back: popNav)
                     case .usage:
-                        UsageScreen(showSidebar: showSidebar, back: popNav) { id in
+                        UsageScreen(back: popNav) { id in
                             navPath.append(SettingsRoute.profile(id))
                         }
                     case .devices:
-                        DevicesScreen(showSidebar: showSidebar, back: popNav) { id in
+                        DevicesScreen(back: popNav) { id in
                             navPath.append(SettingsRoute.device(id))
                         }
                     case .device(let id):
-                        DeviceScreen(id: id, showSidebar: showSidebar, back: popNav)
+                        DeviceScreen(id: id, back: popNav)
                     case .speech:
-                        SpeechScreen(showSidebar: showSidebar, back: popNav)
+                        SpeechScreen(back: popNav)
                     case .about:
-                        AboutScreen(showSidebar: showSidebar, back: popNav)
+                        AboutScreen(back: popNav)
                     }
                 }
                 .nativePushDestination()
@@ -479,14 +476,14 @@ struct Shell: View {
         }
     }
 
-    private func slide(out: Bool) {
+    private func slideAway() {
         Keyboard.dismiss()
-        if out { trail.back() } else { trail.stay() }
+        trail.stay()
     }
 
-    private func slide(list isShown: Bool) {
+    private func hideList() {
         Keyboard.dismiss()
-        listHidden = !isShown
+        listHidden = true
     }
 
     private func drag(width: CGFloat) -> some Gesture {
@@ -494,8 +491,8 @@ struct Shell: View {
             .updating($pulled) { moved, pulled, _ in pulled = moved.translation.width }
             .onEnded { moved in
                 let far = moved.predictedEndTranslation.width
-                if trail.isAtThreads, far < -width / 3 { slide(out: false) }
-                if !trail.isAtThreads, far > width / 3 { slide(out: true) }
+                if trail.isAtThreads, far < -width / 3 { slideAway() }
+                if !trail.isAtThreads, far > width / 3 { ShowSidebar.sliding($trail)() }
             }
     }
 }
@@ -545,21 +542,20 @@ struct TopBarDevice {
 
 struct Bar<Content: View>: View {
     var back: (() -> Void)?
-    let showSidebar: () -> Void
     @ViewBuilder let content: Content
-    @Environment(\.sidebarIsBeside) private var sidebarIsBeside
+    @Environment(\.showSidebar) private var showSidebar
     @Environment(\.column) private var column
 
     var body: some View {
         HStack(spacing: 0) {
             if let back {
                 IconButton(icon: "chevron-left", name: "Back", action: back)
-            } else if !sidebarIsBeside {
-                IconButton(icon: "panel-left", name: "Show the sidebar", action: showSidebar)
+            } else if let showSidebar {
+                IconButton(icon: "panel-left", name: "Show the sidebar") { showSidebar() }
             }
             content
         }
-        .padding(.leading, back != nil || !sidebarIsBeside ? column.margin - IconButton.around : column.margin)
+        .padding(.leading, back != nil || showSidebar != nil ? column.margin - IconButton.around : column.margin)
         .padding(.trailing, column.margin - IconButton.around)
         .onTopLine(height: Size.bar)
     }
@@ -573,7 +569,6 @@ struct TopBar<Trailing: View>: View {
     var device: TopBarDevice?
     var pr: PullRequest?
     var back: (() -> Void)?
-    let showSidebar: () -> Void
     @ViewBuilder var trailing: Trailing
     @Environment(\.look) private var look
     @Environment(\.column) private var column
@@ -624,7 +619,7 @@ struct TopBar<Trailing: View>: View {
     }
 
     private var bar: some View {
-        Bar(back: back, showSidebar: showSidebar) {
+        Bar(back: back) {
             if let parent {
                 Button(action: parent.open) {
                     words.frame(minHeight: Size.bar).contentShape(Rectangle())
@@ -698,14 +693,13 @@ private struct PullRequestNumber: View {
 }
 
 struct Empty: View {
-    let showSidebar: () -> Void
     let start: () -> Void
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
     var body: some View {
         VStack(spacing: 0) {
-            TopBar(title: "", showSidebar: showSidebar) { EmptyView() }
+            TopBar(title: "") { EmptyView() }
             Spacer()
             VStack(spacing: 14) {
                 if !gateway.isSynced {
