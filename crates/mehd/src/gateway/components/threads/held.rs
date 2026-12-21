@@ -222,19 +222,27 @@ fn joins(
     })
 }
 
+fn is_full<'a>(
+    waiting: impl Iterator<Item = &'a HeldMessage> + Clone,
+    most: usize,
+    is_an_agents: bool,
+) -> bool {
+    let by_agents = waiting.clone().filter(|its| its.from.is_some());
+    waiting.count() >= most || (is_an_agents && by_agents.count() >= most / 2)
+}
+
 fn has_room(step: &Step, thread: ThreadId, written: &Written, files: &[File]) -> Result<()> {
     let is_an_agents = written.from.is_some();
     let share = if is_an_agents { 2 } else { 1 };
-    let counts = |its: &&HeldMessage| !is_an_agents || its.from.is_some();
-    let its = of(step.index(), thread).iter().filter(counts).count();
+    let its = of(step.index(), thread).iter();
     let all = step.index().held_messages.values().flatten();
     let refused = |why: &str| Err(Failure::from(why).into());
-    if its >= MOST_FOR_A_THREAD / share {
+    if is_full(its, MOST_FOR_A_THREAD, is_an_agents) {
         return refused(
             "too many messages wait for this thread already. Try again once it has them",
         );
     }
-    if all.filter(counts).count() >= MOST_IN_ALL / share {
+    if is_full(all, MOST_IN_ALL, is_an_agents) {
         return refused("too many messages wait for devices already. Try again once some arrived");
     }
     if files.is_empty() {

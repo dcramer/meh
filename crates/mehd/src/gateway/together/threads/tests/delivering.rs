@@ -1191,6 +1191,15 @@ async fn a_message_whose_picture_cant_be_read_isnt_sent_without_it() {
 }
 
 #[tokio::test]
+async fn an_agent_adds_nothing_to_what_a_person_filled() {
+    let queue = Queue::while_its_off();
+    let fills = (1000..).take_while(|at| queue.holds(None, *at).is_ok());
+    assert_eq!(fills.count(), 100);
+    let why = queue.holds(Some(parent()), 2000).unwrap_err().to_string();
+    assert!(why.contains("too many messages"), "{why}");
+}
+
+#[tokio::test]
 async fn an_agent_that_never_stops_writing_leaves_room_for_what_a_person_writes() {
     let queue = Queue::while_its_off();
     let ends = |from: Option<Sender>, start: u64| {
