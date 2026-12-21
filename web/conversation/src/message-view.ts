@@ -3,7 +3,7 @@ import { el, icon } from "./dom.ts";
 import { drawFiles } from "./files.ts";
 import { Tiles } from "./gallery.ts";
 import { type ItemView, type ViewContext, drawSender, row } from "./item-view.ts";
-import { type Item, type ItemOf, type Placed, answersOf, isFile, isPicture, textsOf } from "./items.ts";
+import { type Item, type ItemOf, type Placed, answersOf, isFile, isPending, isPicture, textsOf } from "./items.ts";
 import { MarkdownView, drawSaid } from "./markdown-view.ts";
 import { Stamp } from "./stamp.ts";
 import { fully } from "./time.ts";
@@ -63,7 +63,8 @@ export class MessageView implements ItemView {
   update(item: Item) {
     const { content, ...what } = item as ItemOf<"message" | "said" | "reply">;
     const texts = textsOf(content);
-    this.#said = texts.join("\n\n");
+    this.el.hidden = isPending(item);
+    this.#said = this.el.hidden ? "" : texts.join("\n\n");
     this.#stamp?.show(what.at, this.#said);
     const plain = what.is === "message" && what.from === "you";
     const { opened, keep } = this.#context;
@@ -73,7 +74,7 @@ export class MessageView implements ItemView {
         view = this.#texts[i] = new MarkdownView(this.#context.send, { plain }, { key: `${this.#key} ${i}`, opened, keep });
         this.#words.append(view.el);
       }
-      view.update(text, what.is === "said" && what.live);
+      if (!this.el.hidden) view.update(text, what.is === "said" && what.live);
     });
     const device = this.#context.names.devices[answersOf(item)?.device ?? ""];
     this.#when = device ? `${fully(what.at)}, from ${device}` : fully(what.at);

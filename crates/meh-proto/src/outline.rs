@@ -29,7 +29,7 @@ pub struct Turn {
 #[must_use]
 pub fn outline(events: Vec<Event>) -> Vec<Event> {
     let events: Vec<_> = events.into_iter().map(Event::brief).collect();
-    let answers = last_words(&events);
+    let answers = visible_words(&events);
     let shown = shown_steps(&events);
     let ends = last_of_each_step(&events);
     let mut counted = HashSet::new();
@@ -93,25 +93,108 @@ impl Skipped {
     }
 }
 
-fn last_words(events: &[Event]) -> HashSet<u64> {
+fn visible_words(events: &[Event]) -> HashSet<u64> {
     let mut found = HashSet::new();
-    let mut said_more = false;
-    for event in events.iter().rev() {
-        match &event.kind {
-            EventKind::AgentMessage { .. } => {
-                if !std::mem::replace(&mut said_more, true) {
-                    found.insert(event.seq);
-                }
+    let mut queued_from_you = HashSet::new();
+    let mut begun = false;
+    let mut working = false;
+    let mut steered = false;
+    let mut start = 0;
+    for (at, event) in events.iter().enumerate() {
+        let steer = match &event.kind {
+            EventKind::TurnFinished {
+                nothing_for_you: true,
+                ..
+            } => return HashSet::new(),
+            EventKind::TurnStarted => {
+                begun = true;
+                continue;
             }
-            EventKind::Asked { .. }
-            | EventKind::Answered { .. }
-            | EventKind::Delivered { .. }
-            | EventKind::UserMessage { .. }
-            | EventKind::TurnStarted => said_more = false,
-            _ => {}
+            EventKind::UserMessage {
+                id,
+                device: Some(_),
+                queued,
+                ..
+            } => {
+                if *queued {
+                    queued_from_you.insert(*id);
+                    continue;
+                }
+                true
+            }
+            EventKind::Delivered { messages, answers } => {
+                let yours = messages.iter().any(|id| queued_from_you.contains(id));
+                if !yours && answers.is_empty() {
+                    continue;
+                }
+                yours
+            }
+            EventKind::Answered { queued: false, .. } | EventKind::Asked { .. } => false,
+            kind => {
+                working |= begun && is_work(kind);
+                continue;
+            }
+        };
+        let stretch = &events[start..at];
+        keep_words(stretch, steered, false, &mut found);
+        start = at + 1;
+        if matches!(event.kind, EventKind::Asked { .. }) {
+            working |= begun;
+            steered = false;
+        } else {
+            let together = !stretch.iter().any(|event| is_work(&event.kind));
+            steered = working && (steer || (together && steered));
         }
     }
+    keep_words(&events[start..], steered, true, &mut found);
     found
+}
+
+fn is_work(kind: &EventKind) -> bool {
+    match kind {
+        EventKind::PrChanged { note, .. } | EventKind::WaitOver { note, .. } => !note.is_empty(),
+        EventKind::AgentMessage { .. }
+        | EventKind::Replied { .. }
+        | EventKind::Step(_)
+        | EventKind::Plan { .. }
+        | EventKind::Compacted
+        | EventKind::Shown { .. }
+        | EventKind::ScreenUsed { .. }
+        | EventKind::Note {
+            waits_for_you: false,
+            ..
+        }
+        | EventKind::Suggested(_)
+        | EventKind::SubthreadStarted { .. }
+        | EventKind::SubthreadFinished { .. }
+        | EventKind::ThreadRead { .. }
+        | EventKind::ThreadTold { .. }
+        | EventKind::ThreadStopped { .. }
+        | EventKind::ThreadSplitOff { .. }
+        | EventKind::ModelChanged { .. }
+        | EventKind::Paused { .. }
+        | EventKind::SignInNeeded { .. }
+        | EventKind::Skipped(_) => true,
+        _ => false,
+    }
+}
+
+fn keep_words(events: &[Event], steered: bool, last: bool, found: &mut HashSet<u64>) {
+    if events
+        .iter()
+        .any(|event| matches!(event.kind, EventKind::Replied { .. }))
+    {
+        return;
+    }
+    let said = |event: &&Event| matches!(event.kind, EventKind::AgentMessage { .. });
+    if steered && let Some(first) = events.iter().find(said) {
+        found.insert(first.seq);
+    }
+    if (!steered || last)
+        && let Some(latest) = events.iter().rfind(said)
+    {
+        found.insert(latest.seq);
+    }
 }
 
 fn steps(events: &[Event]) -> impl Iterator<Item = (u64, &Step)> {
@@ -148,7 +231,7 @@ mod tests {
     use crate::{
         content::Data,
         event::{Response, StepKind, TurnEnd, Usage},
-        id::{MessageId, QuestionId},
+        id::{DeviceId, MessageId, QuestionId},
     };
 
     fn log(kinds: Vec<EventKind>) -> Vec<Event> {
@@ -165,6 +248,31 @@ mod tests {
             id: MessageId::made_at(id),
             content: vec![Block::text(text)],
         }
+    }
+
+    fn message(id: MessageId, queued: bool, from_you: bool) -> EventKind {
+        EventKind::UserMessage {
+            id,
+            content: vec![Block::text("Which tests?")],
+            device: from_you.then(|| DeviceId::made_at(1)),
+            queued,
+            from: None,
+        }
+    }
+
+    fn delivered(messages: Vec<MessageId>) -> EventKind {
+        EventKind::Delivered {
+            messages,
+            answers: vec![],
+        }
+    }
+
+    fn words(kinds: Vec<EventKind>) -> Vec<u64> {
+        outline(log(kinds))
+            .into_iter()
+            .filter(|event| matches!(event.kind, EventKind::AgentMessage { .. }))
+            .map(|event| event.seq)
+            .collect()
     }
 
     fn step(id: &str, status: StepStatus) -> Step {
@@ -297,6 +405,119 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn answers_to_messages_during_work_survive_updates_and_a_pause() {
+        let first = MessageId::made_at(1);
+        let second = MessageId::made_at(2);
+        let mut turn = vec![
+            message(MessageId::made_at(0), false, true),
+            EventKind::TurnStarted,
+            says(1, "Looking."),
+            message(first, true, true),
+            delivered(vec![first]),
+            says(2, "The login tests."),
+        ];
+        let updates = |from| (from..from + 12).map(|i| says(i, "Still running."));
+        turn.extend(updates(10));
+        turn.extend([
+            EventKind::Paused {
+                window: "5-hour".into(),
+                until_ms: 0,
+                auto_resume: true,
+                tries_again: false,
+                cut_off: None,
+            },
+            EventKind::turn_finished(TurnEnd::Interrupted, Usage::default()),
+            EventKind::Resumed,
+            EventKind::TurnStarted,
+        ]);
+        turn.extend(updates(30));
+        turn.extend([
+            message(second, true, true),
+            delivered(vec![second]),
+            EventKind::Step(step("s", StepStatus::Done)),
+            says(3, "Also signup."),
+        ]);
+        turn.extend(updates(50));
+        turn.extend([says(4, "All passed."), over()]);
+        assert_eq!(words(turn), [3, 6, 38, 51]);
+    }
+
+    #[test]
+    fn queued_messages_split_the_work_only_when_taken() {
+        let first = MessageId::made_at(1);
+        let second = MessageId::made_at(2);
+        let turn = vec![
+            EventKind::TurnStarted,
+            says(1, "Starting."),
+            message(first, true, true),
+            says(2, "Looking."),
+            message(second, true, false),
+            delivered(vec![first, second]),
+            says(3, "The login tests."),
+            says(4, "Running."),
+            says(5, "All passed."),
+            over(),
+        ];
+        assert_eq!(words(turn), [4, 7, 9]);
+    }
+
+    #[test]
+    fn a_lead_or_a_message_from_a_thread_keeps_only_the_latest_words() {
+        let id = MessageId::made_at(1);
+        for before in [
+            vec![message(id, true, true), delivered(vec![id])],
+            vec![EventKind::Compacted, message(id, false, false)],
+            vec![says(3, "Looking."), message(id, false, false)],
+            vec![
+                EventKind::Compacted,
+                message(id, true, false),
+                delivered(vec![id]),
+            ],
+        ] {
+            let mut turn = vec![EventKind::TurnStarted];
+            turn.extend(before);
+            turn.extend([says(1, "Looking."), says(2, "Done."), over()]);
+            let last = turn.len() as u64 - 1;
+            assert_eq!(words(turn), [last]);
+        }
+    }
+
+    #[test]
+    fn a_reply_supersedes_only_the_words_in_its_own_stretch() {
+        let turn = vec![
+            EventKind::TurnStarted,
+            says(1, "Looking."),
+            message(MessageId::made_at(1), false, true),
+            says(2, "Checking."),
+            EventKind::Replied {
+                id: MessageId::made_at(2),
+                content: vec![Block::text("Login.")],
+            },
+            says(3, "Replied."),
+            message(MessageId::made_at(3), false, true),
+            says(4, "Also signup."),
+            over(),
+        ];
+        assert_eq!(words(turn), [2, 8]);
+    }
+
+    #[test]
+    fn a_quiet_turn_keeps_no_agent_messages() {
+        let quiet = EventKind::TurnFinished {
+            end: TurnEnd::Finished,
+            usage: Usage::default().into(),
+            nothing_for_you: true,
+        };
+        let turn = vec![
+            EventKind::TurnStarted,
+            says(1, "Checking."),
+            says(2, "Nothing for you."),
+            quiet,
+        ];
+        assert!(words(turn).is_empty());
     }
 
     #[test]

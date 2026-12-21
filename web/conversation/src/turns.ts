@@ -12,7 +12,7 @@ export interface Queued {
   seq: number;
   held?: boolean;
   unsent?: Unsent;
-  answers?: Pick<Answers, "question" | "device">;
+  answers?: Answers;
 }
 
 export interface Spot {
@@ -404,12 +404,12 @@ export class Turns {
     this.hear({ live: "text", message: live.key, append: text }, live.at);
   }
 
-  #skip({ seq, steps, files }: Extract<Event, { kind: "skipped" }>, at: number) {
+  #skip({ seq, last, steps, files }: Extract<Event, { kind: "skipped" }>, at: number) {
     const turn = this.#working();
     this.#startClock(turn, at);
     this.#endStepGroups();
     for (const file of files ?? []) change(turn, file, 1);
-    this.#push(turn, { key: `away ${seq}`, is: "away", seq, steps: steps ?? 0 }, at);
+    this.#push(turn, { key: `away ${seq}`, is: "away", seq, steps: steps ?? 0, singleWord: last === seq && !steps && !files?.length }, at);
   }
 
   #working(): Turn {
@@ -483,18 +483,19 @@ export class Turns {
     this.#goesOn();
     const turn = this.#taking(messages[0]!.seq);
     const beginsIt = turn.begun && turn.items.length === turn.leadCount;
+    const boundary = turn.begun && !beginsIt && messages.some(({ from }) => from === "you");
+    const working = turn.workingSince !== null;
+    if (boundary) {
+      turn.answer = null;
+      this.#stopClock(turn, at);
+    }
     for (const { id, from, sender, content, seq, answers } of messages) {
       const isTask = this.#awaitsTask && from === "thread";
       this.#awaitsTask = false;
-      const message = { key: answers ? `answer ${id}` : id, is: "message", from, ...(sender && { sender }), ...(isTask && { isTask }), content: place(content, seq) } as const;
-      if (!answers) {
-        this.#say(message, at, turn);
-        continue;
-      }
-      this.#stopClock(turn, at);
-      this.#say({ ...message, answers: { ...answers, workedMs: turn.workedMs } }, at, turn);
-      this.#startClock(turn, at);
+      const key = answers ? `answer ${id}` : id;
+      this.#say({ key, is: "message", from, ...(sender && { sender }), ...(isTask && { isTask }), content: place(content, seq), answers, workedMs: turn.workedMs }, at, turn);
     }
+    if ((boundary && working) || messages.some(({ answers }) => answers)) this.#startClock(turn, at);
     if (beginsIt) turn.leadCount = turn.items.length;
   }
 
@@ -556,10 +557,13 @@ export class Turns {
   #close(turn: Turn, nothingForYou = false) {
     this.#cutOffSteps(turn);
     turn.state = "done";
-    const unfinished = turn.items.findIndex((item) => item.is === "said" && item.live);
-    if (unfinished >= 0) {
-      const [gone] = turn.items.splice(unfinished, 1);
-      if (turn.answer === gone) turn.answer = turn.items.findLast((item) => item.is === "said") ?? null;
+    for (const item of turn.items.filter((item) => item.is === "said" && item.live)) {
+      this.#leaveOut({ turn, item });
+      if (turn.answer === item) turn.answer = turn.items.findLast((item) => item.is === "said") ?? null;
+    }
+    if (nothingForYou && !turn.answer) {
+      const last = turn.items.findLast((item) => item.is === "away");
+      if (last?.singleWord) this.#leaveOut({ turn, item: last });
     }
     if (turn.files.size && this.#pr && !turn.pr) this.#givePr(turn, this.#pr);
     turn.quiet = nothingForYou;

@@ -57,7 +57,7 @@ test("two hundred steps move nothing you're reading under a gallery that grows, 
       } else if (box.scrollHeight - box.scrollTop - box.clientHeight > 1) wrong.push(what + " lost the end");
 
       if (steps === 100 && !reading) {
-        turn.querySelector(".fold .act").click();
+        turn.querySelectorAll(".fold .act:enabled").forEach((button) => button.click());
         known.clear();
         ${atRest}
         const gallery = turn.querySelector(".entry:has(.gallery)");

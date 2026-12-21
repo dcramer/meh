@@ -70,6 +70,7 @@ const itemOf = (message: Sending): ItemOf<"message"> => ({
   at: message.at_ms,
   rev: 0,
   is: "message",
+  workedMs: 0,
   content: whose(message).content.map((block, index) => ({ block, ref: { seq: 0, index } })),
 });
 

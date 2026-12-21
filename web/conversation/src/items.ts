@@ -1,16 +1,17 @@
 import type { Block, BlockRef, CutOff, Id, ModelChoice, PlanItem, PrCard, PullRequest, Sender, Step, SubthreadEnd, SubthreadNow, Suggestion, Wait } from "./proto.ts";
 import { PR } from "./pr-status.ts";
+import { parse } from "./markdown.ts";
 
 export type Placed = { block: Block; ref: BlockRef };
 export type PlacedStep = Step & { seq: number; began: number | null; took: number | null; cutOff?: boolean };
-export type Answers = { question: string; device: Id; workedMs: number };
+export type Answers = { question: string; device: Id };
 export type Result = { thread: Id; title: string; tookMs: number | null; end: SubthreadEnd; said: string; asks: boolean; isLatest: boolean; now: SubthreadNow | null };
 export type Going = SubthreadNow & { thread: Id };
 export type Suggested = Suggestion & { started: Id | null };
 export type Picture = Placed & { key: string; by: Step | string };
 
 export type Item = { key: string; at: number; rev: number } & (
-  | { is: "message"; from: "you" | "thread"; sender?: Sender; isTask?: boolean; content: Placed[]; answers?: Answers }
+  | { is: "message"; from: "you" | "thread"; sender?: Sender; isTask?: boolean; content: Placed[]; answers?: Answers; workedMs: number }
   | { is: "said"; content: Placed[]; live: boolean }
   | { is: "reply"; content: Placed[] }
   | { is: "steps"; helper: string | null; steps: PlacedStep[] }
@@ -28,7 +29,7 @@ export type Item = { key: string; at: number; rev: number } & (
   | { is: "waited"; text: string; isTimer: boolean }
   | { is: "yourTurn"; text: string }
   | { is: "contact"; did: "told" | "began" | "read" | "stopped" | "started"; thread: Id; title: string; message: string; files: FileLink[] }
-  | { is: "away"; seq: number; steps: number }
+  | { is: "away"; seq: number; steps: number; singleWord: boolean }
   | { is: "stopped"; canResume: boolean }
   | { is: "failed"; error: string }
 );
@@ -90,6 +91,8 @@ export const isRunning = (step: Pick<PlacedStep, "status" | "cutOff">) => step.s
 
 export const answersOf = (item: Item | undefined) => (item?.is === "message" ? (item.answers ?? null) : null);
 
+const fromYou = (item: Item | undefined): item is ItemOf<"message"> & { from: "you" } => item?.is === "message" && item.from === "you";
+
 export function isMade(item: Item): boolean {
   if (item.is === "gallery") return !item.isWork;
   if (item.is === "screen") return item.isOpen;
@@ -123,18 +126,30 @@ export interface Stretch {
   settled: boolean;
   items: Item[];
   work: Set<Item>;
+  direct: ItemOf<"said"> | null;
   plan: ItemOf<"plan"> | null;
   workedMs: number;
 }
 
-export function answerIn({ settled, items, work }: Stretch): ItemOf<"said" | "reply"> | null {
-  const isAnswer = (item: Item): item is ItemOf<"said" | "reply"> => (item.is === "said" || item.is === "reply") && !work.has(item);
-  return settled ? (items.filter(isAnswer).at(-1) ?? null) : null;
+const streams = new WeakMap<Item, { rev: number; pending: boolean }>();
+
+export function isPending(item: Item): boolean {
+  if (item.is !== "said" || !item.live) return false;
+  const known = streams.get(item);
+  if (known && (!known.pending || known.rev === item.rev)) return known.pending;
+  const pending = !textsOf(item.content).some((text) => /[\r\n]/.test(text) && parse(text).length > 1);
+  streams.set(item, { rev: item.rev, pending });
+  return pending;
 }
 
-export function saying({ settled, items }: Stretch): ItemOf<"said"> | null {
+export function answerIn({ settled, items, work }: Stretch): ItemOf<"said" | "reply"> | null {
+  const isAnswer = (item: Item): item is ItemOf<"said" | "reply"> => (item.is === "said" || item.is === "reply") && !work.has(item) && !isPending(item);
+  return settled ? (items.findLast(isAnswer) ?? null) : null;
+}
+
+export function saying({ settled, items, direct }: Stretch): ItemOf<"said"> | null {
   const latest = settled ? undefined : items.findLast((item) => (item.is === "said" && !item.live) || item.is === "reply");
-  return latest?.is === "said" ? latest : null;
+  return latest?.is === "said" && latest !== direct ? latest : null;
 }
 
 export function lastWords(items: Item[]): ItemOf<"said"> | null {
@@ -167,23 +182,40 @@ export function stretches(turn: Turn): Stretch[] {
   const found: Stretch[] = [];
   let items: Item[] = [];
   let before = 0;
-  const end = (settled: boolean, { workedMs }: { workedMs: number }) => {
+  let steered = false;
+  const end = (boundary: ItemOf<"question" | "message"> | Turn) => {
+    const last = boundary === turn;
+    const settled = !last || turn.state === "done";
+    const { workedMs } = boundary;
     const key = found.length ? `${turn.key} ${found.length + 1}` : turn.key;
-    found.push({ key, settled, ...(settled ? settle(turn, items) : { items, work: workIn(turn, items, null) }), plan: null, workedMs: workedMs - before });
+    if (settled) items = settle(turn, items);
+    const { work, direct } = workIn(turn, items, steered, last, settled);
+    found.push({ key, settled, items, work, direct, plan: null, workedMs: workedMs - before });
+    steered = items.some((item) => fromYou(item) && !item.answers);
     before = workedMs;
     items = [];
   };
-  for (const item of turn.items.slice(turn.leadCount)) {
-    if (isEmpty(item)) continue;
+  const body = turn.items.slice(turn.leadCount).filter((item) => !isEmpty(item));
+  for (const [at, item] of body.entries()) {
     items.push(item);
-    const ends = item.is === "question" ? item : answersOf(item);
-    if (ends) end(true, ends);
+    if (item.is === "question" || (fromYou(item) && !fromYou(body[at + 1]))) end(item);
   }
-  const last = turn.items.at(-1);
-  const goesOn = answersOf(last) !== null || (last?.is === "question" && last.state === "answered");
-  if (items.length || !found.length || goesOn) end(turn.state === "done", turn);
+  const last = body.at(-1);
+  const goesOn = fromYou(last) || (last?.is === "question" && last.state === "answered");
+  if (items.length || !found.length || goesOn) end(turn);
   bringDownPlan(turn, found);
   return found;
+}
+
+function workIn(turn: Turn, items: Item[], steered: boolean, last: boolean, settled: boolean): Pick<Stretch, "work" | "direct"> {
+  const reply = items.findLastIndex((item) => item.is === "reply");
+  const said = (item: Item): item is ItemOf<"said"> => item.is === "said" && !isPending(item);
+  const direct = steered && !turn.quiet && reply < 0 ? items.find(said) ?? null : null;
+  const showLatest = settled && !turn.quiet && reply < 0 && (!steered || last);
+  const latest = showLatest ? lastWords(items) : null;
+  const stays = (item: Item) => isTalk(item) || isMade(item) || item === direct || item === latest || (steered && direct === null && isPending(item)) || item === turn.end;
+  const work = new Set(items.filter((item) => !stays(item)));
+  return { work, direct };
 }
 
 function bringDownPlan({ plan }: Turn, all: Stretch[]) {
@@ -196,13 +228,10 @@ function bringDownPlan({ plan }: Turn, all: Stretch[]) {
   going.plan = plan;
 }
 
-function settle(turn: Turn, items: Item[]): Pick<Stretch, "items" | "work"> {
-  const isLast = (item: Item) => item.is === "question" || answersOf(item) !== null || item === turn.end;
+function settle(turn: Turn, items: Item[]): Item[] {
+  const isLast = (item: Item) => item.is === "question" || fromYou(item) || item === turn.end;
   const said = beforeTheAnswer(turn.quiet ? items.filter((item) => item !== turn.answer) : items);
-  return {
-    items: [...said.filter((item) => !isMade(item) && !isLast(item)), ...said.filter(isMade), ...said.filter(isLast)],
-    work: workIn(turn, said, turn.quiet || items.some((item) => item.is === "reply") ? null : lastWords(items)),
-  };
+  return [...said.filter((item) => !isMade(item) && !isLast(item)), ...said.filter(isMade), ...said.filter(isLast)];
 }
 
 function beforeTheAnswer(items: Item[]): Item[] {
@@ -211,11 +240,6 @@ function beforeTheAnswer(items: Item[]): Item[] {
   if (answer < 0 || !items.some(isLate)) return items;
   const onTime = items.filter((item, at) => !isLate(item, at));
   return onTime.toSpliced(answer, 0, ...items.filter(isLate));
-}
-
-function workIn(turn: Turn, items: Item[], answer: ItemOf<"said"> | null): Set<Item> {
-  const stays = (item: Item) => isTalk(item) || isMade(item) || item === answer || item === turn.end;
-  return new Set(items.filter((item) => !stays(item)));
 }
 
 export function runningNow(turn: Turn): ItemOf<"steps"> | null {

@@ -3,7 +3,7 @@ import { AwayView } from "./away-view.ts";
 import { clock } from "./clock.ts";
 import { GalleryView } from "./gallery.ts";
 import { CardView, type ItemView, LineView, PlanView, type ViewContext, drawMark, drawParts } from "./item-view.ts";
-import { type Item, type ItemOf, type Stretch, type Turn, answerIn, answersOf, isMade, isRunning, isUnseen, lead, runningNow, saying, stretches, textsOf, wokenBy } from "./items.ts";
+import { type Item, type ItemOf, type Stretch, type Turn, answerIn, answersOf, isMade, isPending, isRunning, isUnseen, lead, runningNow, saying, stretches, textsOf, wokenBy } from "./items.ts";
 import { drawSaid } from "./markdown-view.ts";
 import { MessageView } from "./message-view.ts";
 import { arrive } from "./motion.ts";
@@ -102,7 +102,7 @@ export class TurnView {
   #toggle(fold: Fold, key: string) {
     const { opened, keep } = this.#context;
     keep(fold.el, () => {
-      if (opened.delete(key)) for (const item of stretches(this.turn).flatMap(({ work }) => [...work])) close(item, opened);
+      if (opened.delete(key)) for (const item of fold.work) close(item, opened);
       else opened.add(key);
       this.#draw(false);
     });
@@ -112,7 +112,6 @@ export class TurnView {
     const { opened, reading } = this.#context;
     if (item.is === "steps" && isOpened(item, opened)) return true;
     const node = this.#items.get(item.key)?.view.el;
-    if (item.is === "said" && node?.classList.contains("brief")) return inUse(node);
     return !!node?.isConnected && !node.classList.contains("past") && (reading(node) || inUse(node));
   }
 
@@ -124,7 +123,7 @@ export class TurnView {
     const isOver = !!all.length && all.every((stretch) => stretch.settled);
     const folds = new Set<string>();
     let isAway = false;
-    let brief: HTMLElement | null = null;
+    let quiet: HTMLElement | null = null;
     let asks: HTMLElement | null = null;
     for (const stretch of all) {
       const key = `work ${stretch.key}`;
@@ -135,9 +134,9 @@ export class TurnView {
       }
       const latest = open ? null : saying(stretch);
       if (latest) {
-        brief = this.#item(latest, news);
-        brief.classList.remove("past");
-        brief.classList.add("aside", "brief");
+        quiet = this.#item(latest, news);
+        quiet.classList.remove("past");
+        quiet.classList.add("aside");
       }
       for (const item of stretch.items) {
         if (isAnswered(item) || item === latest) continue;
@@ -153,8 +152,7 @@ export class TurnView {
         if (isOver && item === lastWord(turn, all)) nodes.push(...this.#drawMade(news));
         const node = this.#item(item, news);
         node.classList.toggle("past", isWork && open && !stays);
-        node.classList.toggle("aside", item.is === "said" && isWork);
-        node.classList.toggle("brief", item.is === "said" && isWork && !open);
+        node.classList.toggle("aside", item.is === "said" && item !== stretch.direct && isWork);
         nodes.push(node);
       }
     }
@@ -169,10 +167,10 @@ export class TurnView {
     if (turn.begun && !isOver && !isHeld) {
       this.#now ??= new NowLine(this.#context, () => this.#openRunning());
       this.#now.show(turn, opened.has(`work ${all.at(-1)!.key}`));
-      nodes.push(...(brief ? [brief] : []), this.#now.el);
+      nodes.push(...(quiet ? [quiet] : []), this.#now.el);
     }
     if (asks) nodes.push(asks);
-    this.nodes = nodes.filter((node) => node !== this.#now?.el && node !== planNode && node !== brief);
+    this.nodes = nodes.filter((node) => !node.hidden && node !== this.#now?.el && node !== planNode && node !== quiet);
     const made = new Set(turn.items.filter(isMade).map(({ key }) => this.#items.get(key)?.view.el));
     this.steady = this.nodes.filter((node) => node !== this.#made && !made.has(node));
 
@@ -199,15 +197,15 @@ export class TurnView {
   #fold(key: string, stretch: Stretch, open: boolean): HTMLElement {
     let fold = this.#folds.get(key);
     if (!fold) {
-      const made: Fold = new Fold(this.#context, () => this.#toggle(made, key), () => this.#fetch());
+      const made: Fold = new Fold(this.#context, () => this.#toggle(made, key), () => this.#fetch(made));
       this.#folds.set(key, (fold = made));
     }
     fold.show(this.turn, stretch, open);
     return fold.el;
   }
 
-  #fetch() {
-    const away = this.turn.items.find((item) => item.is === "away");
+  #fetch(fold: Fold) {
+    const away = [...fold.work].find((item) => item.is === "away");
     if (away?.is === "away") this.#context.wholeTurns.bring(away.seq, () => {});
   }
 
@@ -344,6 +342,10 @@ class Fold {
     this.tick(clock());
   }
 
+  get work() {
+    return this.#of?.stretch.work ?? [];
+  }
+
   tick(now: number) {
     if (!this.#of) return;
     const { turn, stretch } = this.#of;
@@ -405,8 +407,8 @@ export function guess(turn: Turn, width: number): number {
       return sum + 24 * Math.ceil(block.text.length / across) + 14 * (block.text.split("\n").length - 1);
     }, 14 + quoted(item)) : item.is === "gallery" ? 144 : item.is === "card" ? 300 : item.is === "screen" ? 72 : item.is === "suggestions" ? 32 + 64 * item.all.length : isAnswered(item) ? 0 : 40;
   const all = stretches(turn);
-  const shown = [...lead(turn), ...all.flatMap(({ items, work }) => items.filter((item) => !work.has(item))), ...all.flatMap(({ plan }) => plan ?? [])];
-  const quiet = all.some(saying) ? 54 : 0;
+  const shown = [...lead(turn), ...all.flatMap(({ items, work }) => items.filter((item) => !work.has(item) && !isPending(item))), ...all.flatMap(({ plan }) => plan ?? [])];
+  const quiet = all.flatMap((stretch) => saying(stretch) ?? []).reduce((sum, item) => sum + text(item), 0);
   const folds = all.filter((stretch) => hasFold(turn, stretch)).length;
   return shown.reduce((sum, item) => sum + text(item), 40 * folds + quiet + (turn.files.size || (turn.pr && !turn.card) ? 48 : 0) + (turn.card ? 64 : 0) + 40);
 }

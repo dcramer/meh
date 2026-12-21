@@ -67,8 +67,10 @@ pub fn note(db: &Connection, thread: ThreadId, event: &Event) -> Result<()> {
     }
     let first = last_finished(db, thread)? + 1;
     let events = between(db, thread, first, event.seq as i64)?;
-    let lines = |outline: Vec<Event>| outline.into_iter().map(Line::of).collect::<Vec<_>>();
-    keep(db, thread, events, lines)
+    if !events.is_empty() {
+        save_outlines(db, thread, events)?;
+    }
+    Ok(())
 }
 
 pub fn outline_whats_there(tx: &Transaction) -> std::result::Result<(), Failure> {
@@ -161,6 +163,145 @@ pub fn mark_those_with_nothing_for_you(tx: &Transaction) -> std::result::Result<
         }
     }
     Ok(())
+}
+
+pub fn rebuild_outlines(tx: &Transaction) -> std::result::Result<(), Failure> {
+    let turns = {
+        let mut query =
+            tx.prepare("SELECT thread, first, last FROM turns ORDER BY thread, first DESC")?;
+        let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        rows.collect::<rusqlite::Result<Vec<(String, i64, i64)>>>()?
+    };
+    let mut rebuilt = None;
+    for (thread, first, last) in turns {
+        let Ok(id) = thread.parse() else {
+            continue;
+        };
+        if rebuilt.is_some_and(|(previous, start)| previous == id && first >= start) {
+            continue;
+        }
+        if let Some(events) = read_for_outline(tx, id, first, last)? {
+            rebuilt = Some((id, save_outlines(tx, id, events)?));
+        }
+    }
+    Ok(())
+}
+
+fn read_for_outline(
+    db: &Connection,
+    thread: ThreadId,
+    first: i64,
+    last: i64,
+) -> Result<Option<Vec<Event>>> {
+    let mut read =
+        db.prepare_cached("SELECT outline FROM turns WHERE thread = ?1 AND first = ?2")?;
+    let old: String = read.query_row(params![thread.to_string(), first], |row| row.get(0))?;
+    let Ok(previous) = serde_json::from_str::<Vec<Line>>(&old) else {
+        tracing::warn!("left the outline of a turn that can't be read as it was");
+        return Ok(None);
+    };
+    if previous.iter().any(
+        |line| matches!(line, Line::Whole(event) if !matches!(event.kind, EventKind::Skipped(_))),
+    ) {
+        return Ok(None);
+    }
+    let events = match between(db, thread, first, last) {
+        Err(StoreError::Json(_)) => {
+            tracing::warn!("left a turn that can't be read as it was");
+            return Ok(None);
+        }
+        read => read?,
+    };
+    let finished = events
+        .iter()
+        .find(|event| matches!(event.kind, EventKind::TurnFinished { .. }))
+        .is_some_and(|event| event.seq.cast_signed() == last);
+    let seqs = events.iter().map(|event| event.seq.cast_signed());
+    if !finished || !seqs.eq(first..=last) {
+        tracing::warn!("left an incomplete turn as it was");
+        return Ok(None);
+    }
+    Ok(Some(events))
+}
+
+fn before_pause(db: &Connection, thread: ThreadId, events: &[Event]) -> Result<Option<Vec<Event>>> {
+    let resumed = events.iter().find_map(|event| match event.kind {
+        EventKind::TurnStarted => Some(true),
+        EventKind::Delivered { .. }
+        | EventKind::UserMessage { queued: false, .. }
+        | EventKind::Answered { queued: false, .. } => Some(false),
+        _ => None,
+    });
+    if resumed != Some(true) {
+        return Ok(None);
+    }
+    let first = events[0].seq;
+    if first <= 1
+        || !matches!(
+            in_brief_at(db, thread, first - 1).map(|event| event.kind),
+            Ok(EventKind::TurnFinished {
+                end: TurnEnd::Interrupted,
+                ..
+            })
+        )
+    {
+        return Ok(None);
+    }
+    let mut query = db.prepare_cached(
+        "SELECT first, last FROM turns WHERE thread = ?1 AND first < ?2 ORDER BY first DESC LIMIT 1",
+    )?;
+    let previous = query
+        .query_row(params![thread.to_string(), first.cast_signed()], |row| {
+            Ok((row.get(0)?, row.get::<_, i64>(1)?))
+        })
+        .optional()?;
+    let Some((start, last)) = previous.filter(|&(_, last)| last == first.cast_signed() - 1) else {
+        return Ok(None);
+    };
+    let previous = read_for_outline(db, thread, start, last)?;
+    Ok(previous.filter(|events| {
+        events.iter().rev().find_map(|event| match event.kind {
+            EventKind::TurnStarted => Some(false),
+            EventKind::Paused { .. } | EventKind::SignInNeeded { .. } => Some(true),
+            _ => None,
+        }) == Some(true)
+    }))
+}
+
+fn save_outlines(db: &Connection, thread: ThreadId, events: Vec<Event>) -> Result<i64> {
+    let mut following = vec![];
+    let mut part = events;
+    while let Some(previous) = before_pause(db, thread, &part)? {
+        following.push(part);
+        part = previous;
+    }
+    let earliest = part[0].seq.cast_signed();
+    for later in following.into_iter().rev() {
+        part.extend(later);
+    }
+    let mut write = db.prepare_cached(
+        "INSERT INTO turns (thread, first, last, outline) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(thread, first) DO UPDATE SET outline = excluded.outline
+         WHERE turns.outline <> excluded.outline",
+    )?;
+    let mut lines = vec![];
+    let mut first = earliest;
+    for event in outline(part) {
+        let last = event.seq.cast_signed();
+        let finished = matches!(event.kind, EventKind::TurnFinished { .. });
+        lines.push(Line::of(event));
+        if finished {
+            write.execute(params![
+                thread.to_string(),
+                first,
+                last,
+                serde_json::to_string(&lines)?
+            ])?;
+            lines.clear();
+            first = last + 1;
+        }
+    }
+    Ok(earliest)
 }
 
 impl Reads<'_> {
@@ -334,8 +475,15 @@ mod tests {
     use meh_proto::{
         content::Block,
         event::{Step, StepKind, StepStatus, Usage, WaitEnd},
-        id::{MessageId, WaitId},
+        id::{DeviceId, MessageId, WaitId},
     };
+
+    fn says(text: &str) -> EventKind {
+        EventKind::AgentMessage {
+            id: MessageId::made_at(1),
+            content: vec![Block::text(text)],
+        }
+    }
 
     fn turn(said: &str) -> [EventKind; 4] {
         let step = Step {
@@ -350,12 +498,13 @@ mod tests {
             brief: None,
             about: None,
         };
-        let says = EventKind::AgentMessage {
-            id: MessageId::made_at(1),
-            content: vec![Block::text(said)],
-        };
         let end = EventKind::turn_finished(TurnEnd::Finished, Usage::default());
-        [EventKind::TurnStarted, EventKind::Step(step), says, end]
+        [
+            EventKind::TurnStarted,
+            EventKind::Step(step),
+            says(said),
+            end,
+        ]
     }
 
     fn ranges(page: &TurnPage) -> Vec<(u64, u64)> {
@@ -475,6 +624,116 @@ mod tests {
         assert_eq!((last.first, last.last), (6, 6));
         store.append(thread, 1, turn("two")[3].clone()).unwrap();
         assert_eq!(store.reads().turn(thread, 99).unwrap(), None);
+    }
+
+    fn steer() -> EventKind {
+        EventKind::UserMessage {
+            id: MessageId::made_at(1),
+            content: vec![Block::text("Which branch?")],
+            device: Some(DeviceId::made_at(1)),
+            queued: false,
+            from: None,
+        }
+    }
+
+    #[test]
+    fn a_steer_before_a_pause_gets_its_answer_after_the_interruption() {
+        let mut store = Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        for kind in [
+            EventKind::TurnStarted,
+            says("Building."),
+            steer(),
+            EventKind::Paused {
+                window: "5-hour".into(),
+                until_ms: 0,
+                auto_resume: true,
+                tries_again: false,
+                cut_off: None,
+            },
+            EventKind::turn_finished(TurnEnd::Interrupted, Usage::default()),
+            EventKind::Resumed,
+            EventKind::TurnStarted,
+            says("The main branch."),
+            says("Running tests."),
+            says("Tests passed."),
+            EventKind::turn_finished(TurnEnd::Finished, Usage::default()),
+        ] {
+            store.append(thread, 1, kind).unwrap();
+        }
+        let page = store.reads().turn_page(thread, None, 2).unwrap();
+        has_all_events(&page);
+        assert_eq!(ranges(&page), [(1, 6), (7, 12)]);
+        let words = page
+            .turns
+            .iter()
+            .flat_map(|turn| &turn.events)
+            .filter(|event| matches!(event.kind, EventKind::AgentMessage { .. }))
+            .map(|event| event.seq);
+        assert_eq!(words.collect::<Vec<_>>(), [3, 9, 11]);
+        let before = store.db.total_changes();
+        let tx = store.db.transaction().unwrap();
+        rebuild_outlines(&tx).unwrap();
+        assert_eq!(tx.total_changes(), before);
+    }
+
+    #[test]
+    fn old_outlines_regain_the_answer_to_a_message_during_work() {
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db, None, &STEPS[..24]).unwrap();
+        let mut store = Store::of(db, None);
+        let (thread, _) = with_thread(&mut store);
+        for kind in [
+            EventKind::TurnStarted,
+            says("Building."),
+            steer(),
+            says("The main branch."),
+            says("Running tests."),
+            says("Tests passed."),
+            EventKind::turn_finished(TurnEnd::Finished, Usage::default()),
+        ] {
+            store.append(thread, 1, kind).unwrap();
+        }
+        let old = r#"[1,2,3,4,{"seq":5,"at_ms":1,"kind":"skipped","last":6},7,8]"#;
+        store
+            .db
+            .execute("UPDATE turns SET outline = ?1", [old])
+            .unwrap();
+        let whole = store.reads().turn(thread, 1).unwrap().unwrap();
+        let page = store.reads().turn_page(thread, None, 1).unwrap();
+        assert_eq!(page.turns[0].events[4].last_seq(), 6);
+
+        migrate(&mut store.db, None, &STEPS).unwrap();
+        let page = store.reads().turn_page(thread, None, 1).unwrap();
+        has_all_events(&page);
+        let events = &page.turns[0].events;
+        assert_eq!(events[4], whole.events[4]);
+        assert!(matches!(events[5].kind, EventKind::Skipped(_)));
+        assert_eq!(events[6], whole.events[6]);
+        assert_eq!(store.reads().turn(thread, 1).unwrap().unwrap(), whole);
+
+        let before = store.db.total_changes();
+        let tx = store.db.transaction().unwrap();
+        rebuild_outlines(&tx).unwrap();
+        assert_eq!(tx.total_changes(), before);
+    }
+
+    #[test]
+    fn rebuilding_leaves_unreadable_outlines_and_damaged_logs_alone() {
+        let mut store = Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        for kind in ["one", "two", "three"].into_iter().flat_map(turn) {
+            store.append(thread, 1, kind).unwrap();
+        }
+        let damage = "UPDATE turns SET outline = 'unreadable' WHERE first = 1;
+                      UPDATE turns SET outline = '[6,7,8,9]' WHERE first = 6;
+                      UPDATE events SET body = 'unreadable' WHERE seq = 7;
+                      DELETE FROM events WHERE seq = 11;";
+        store.db.execute_batch(damage).unwrap();
+        let before = store.db.total_changes();
+        let tx = store.db.transaction().unwrap();
+        rebuild_outlines(&tx).unwrap();
+        assert_eq!(tx.total_changes(), before);
     }
 
     #[test]

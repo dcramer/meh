@@ -84,9 +84,6 @@ main:has(> .sending[hidden]) > .log > .turn:last-child { padding-bottom: 0; }
 :is(.agent, .did, .line) + :is(.did, .line) { margin-top: -6px; }
 :is(.did, .line) + .agent { margin-top: 6px; }
 .past .what, .aside .what { color: var(--yours); }
-.brief .words { height: 40px; overflow: hidden; }
-.brief .words > :not(:first-child), .brief .md > :not(:first-child) { display: none; }
-.brief .md > :first-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-height: 40px; overflow: hidden; }
 .fold { display: flex; justify-content: space-between; gap: 12px; }
 .stamp { flex: none; display: flex; align-items: center; gap: 6px; height: 20px; line-height: 20px; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; user-select: none; -webkit-user-select: none; }
 @media (hover: none) { .stamp { display: none; } }

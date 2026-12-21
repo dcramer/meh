@@ -35,8 +35,11 @@ export class Tab {
       } else if (message.method === "Network.requestWillBeSent") {
         this.requests.push(message.params.request.url);
       } else if (message.method === "Target.attachedToTarget") {
-        this.#frames.add(message.params.sessionId);
         this.#prepare(message.params.sessionId).catch(unlessTheFrameIsGone);
+      } else if (message.method === "Runtime.executionContextCreated" && message.sessionId && message.params.context.auxData?.isDefault) {
+        this.#frames.add(message.sessionId);
+      } else if (message.method === "Runtime.executionContextsCleared") {
+        this.#frames.delete(message.sessionId);
       } else if (message.method === "Target.detachedFromTarget") {
         this.#frames.delete(message.params.sessionId);
       }
@@ -70,6 +73,7 @@ export class Tab {
 
   async #prepare(sessionId: string) {
     await this.send("Page.enable", {}, sessionId);
+    await this.send("Runtime.enable", {}, sessionId);
     for (const source of this.#everywhere) {
       await this.send("Page.addScriptToEvaluateOnNewDocument", { source, runImmediately: true }, sessionId);
     }
