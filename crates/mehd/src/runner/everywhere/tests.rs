@@ -38,6 +38,10 @@ struct OneRoom {
 }
 
 impl Rooms for OneRoom {
+    fn check(&self) -> Reply<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn made(&self) -> Vec<ThreadId> {
         vec![self.thread]
     }

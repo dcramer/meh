@@ -4,6 +4,8 @@ use super::{
     wall::{Behind, Wall, toolchains},
 };
 use crate::{
+    adapter::Reply,
+    habitat::{LivesIn, Worktree, measured},
     home::Home,
     processes::Environment,
     runner::everywhere::{ItsRoom, Rooms},
@@ -11,24 +13,32 @@ use crate::{
 };
 use meh_proto::id::ThreadId;
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 const PLAIN_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 const LANGUAGE: &str = "C.UTF-8";
 
-pub trait LivesIn: Send + Sync {
-    fn sandbox_of(&self, thread: ThreadId) -> Result<Option<PathBuf>, String>;
+pub trait Lodgers: Send + Sync {
+    fn lives_in(&self, thread: ThreadId) -> Result<Option<(Worktree, LivesIn)>, String>;
 }
 
 pub struct OnDevice {
-    pub home: Home,
-    pub person: PathBuf,
-    pub program: PathBuf,
-    pub wall: Arc<dyn Wall>,
-    pub lives_in: Arc<dyn LivesIn>,
+    home: Home,
+    person: PathBuf,
+    program: PathBuf,
+    wall: Arc<dyn Wall>,
+    lodgers: Arc<dyn Lodgers>,
+    known: Mutex<HashMap<ThreadId, Option<ItsPlace>>>,
+}
+
+#[derive(Clone)]
+struct ItsPlace {
+    room: Room,
+    work: PathBuf,
 }
 
 fn environment(room: &Room) -> Environment {
@@ -45,6 +55,44 @@ fn environment(room: &Room) -> Environment {
 }
 
 impl OnDevice {
+    pub fn new(
+        home: Home,
+        person: PathBuf,
+        program: PathBuf,
+        wall: Arc<dyn Wall>,
+        lodgers: Arc<dyn Lodgers>,
+    ) -> Self {
+        Self {
+            home,
+            person,
+            program,
+            wall,
+            lodgers,
+            known: Mutex::default(),
+        }
+    }
+
+    fn place_of(&self, thread: ThreadId) -> Result<Option<ItsPlace>, String> {
+        if let Some(known) = self.known.lock().unwrap().get(&thread) {
+            return Ok(known.clone());
+        }
+        let Some((tree, lives_in)) = self.lodgers.lives_in(thread)? else {
+            return match Room::of(&self.home.rooms(), thread).is_made() {
+                true => Err("a sandbox has no thread".to_owned()),
+                false => Ok(None),
+            };
+        };
+        let place = match lives_in {
+            LivesIn::Host => None,
+            LivesIn::Sandbox(lodging) => Some(ItsPlace {
+                room: lodging.room,
+                work: measured(&tree),
+            }),
+        };
+        self.known.lock().unwrap().insert(thread, place.clone());
+        Ok(place)
+    }
+
     fn behind(&self, room: &Room, work: PathBuf) -> Behind {
         let mut reads = toolchains(&self.person);
         reads.extend([
@@ -64,6 +112,10 @@ impl OnDevice {
 }
 
 impl Rooms for OnDevice {
+    fn check(&self) -> Reply<'_, ()> {
+        self.wall.check()
+    }
+
     fn made(&self) -> Vec<ThreadId> {
         let all = fs::read_dir(self.home.rooms()).into_iter().flatten();
         let names = all.flatten().map(|entry| entry.file_name());
@@ -73,10 +125,9 @@ impl Rooms for OnDevice {
     }
 
     fn room_of(&self, thread: ThreadId) -> Result<Option<ItsRoom>, String> {
-        let Some(work) = self.lives_in.sandbox_of(thread)? else {
+        let Some(ItsPlace { room, work }) = self.place_of(thread)? else {
             return Ok(None);
         };
-        let room = Room::of(&self.home.rooms(), thread);
         Ok(Some(ItsRoom {
             sockets: room.sockets(),
             starts: Arc::new(InRoom {

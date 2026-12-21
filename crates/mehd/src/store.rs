@@ -16,7 +16,7 @@ mod trails;
 mod turns;
 
 use crate::{
-    habitat::Worktree,
+    habitat::{LivesIn, Worktree},
     home::Home,
     log_error,
     migrate::{Failure, MigrateError, Step, migrate},
@@ -105,7 +105,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 const WAITS: Duration = Duration::from_secs(5);
 
-const STEPS: [Step; 23] = [
+const STEPS: [Step; 24] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -160,7 +160,12 @@ const STEPS: [Step; 23] = [
     Step::Sql(tidying::STEP),
     Step::Code(turns::mark_those_with_nothing_for_you),
     Step::Code(ledger::learn_when_each_rested),
+    Step::Sql(KEEPS_AN_OLDER_MEHD_FROM_RUNNING_A_SANDBOXED_THREAD_OUTSIDE),
 ];
+
+const KEEPS_AN_OLDER_MEHD_FROM_RUNNING_A_SANDBOXED_THREAD_OUTSIDE: &str = "
+    ALTER TABLE threads ADD COLUMN lives_in ANY
+    AS (iif(json_valid(local), local -> '$.lives_in', NULL)) VIRTUAL;";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SavedRun {
@@ -180,6 +185,8 @@ pub struct Local {
     #[serde(default)]
     pub is_chat: bool,
     pub worktree: Worktree,
+    #[serde(default)]
+    pub lives_in: LivesIn,
     pub session: Option<String>,
     #[serde(default)]
     pub is_new_session: bool,
@@ -1162,6 +1169,7 @@ fn said(query: &mut rusqlite::CachedStatement, thread: ThreadId) -> Result<Optio
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::habitat::{Lodging, sandbox::room::Room};
     use meh_proto::{
         event::{ModelChoice, TurnEnd, Usage},
         id::{MessageId, ProfileId},
@@ -1232,10 +1240,41 @@ pub mod tests {
                 "3d826390", "3d826390", "d9e10c28", "d9e10c28", "3a166ab7", "3a166ab7", "3a166ab7",
                 "1d2cacb0", "1d2cacb0", "51b5b416", "a74232b4", "a74232b4", "a74232b4", "efb79cac",
                 "147ab009", "e8fe2721", "99f1978a", "9cf0fed0", "00b8868d", "63f7b585", "50619220",
-                "50619220", "50619220"
+                "50619220", "50619220", "c229d752"
             ],
             "add a step instead of changing one, and its shape here"
         );
+    }
+
+    #[test]
+    fn a_thread_from_before_sandboxes_lives_on_the_host_and_an_older_mehd_stays_out() {
+        let folder = meh_testing::Folder::new();
+        let path = folder.join("threads.db");
+        let mut store = Store::of(made_by_an_older_mehd(&path, 23), None);
+        let (thread, _) = with_thread(&mut store);
+        let forgets = "UPDATE threads SET local = json_remove(local, '$.lives_in')";
+        assert_eq!(store.db.execute(forgets, []).unwrap(), 1);
+        drop(store);
+
+        let mut store = Store::open(&path).unwrap();
+        let mut local = store.local(thread).unwrap();
+        assert_eq!(local.lives_in, LivesIn::Host);
+        assert_eq!(local.repo, PathBuf::from("/r"));
+        let lodging = Lodging {
+            room: Room::of(&folder.join("rooms"), thread),
+            store: folder.join("stores/acme/api.git"),
+        };
+        local.lives_in = LivesIn::Sandbox(lodging);
+        let change = Change {
+            local: Some(local.clone()),
+            ..Change::default()
+        };
+        store.commit(thread, 2, &change).unwrap();
+        assert_eq!(store.local(thread).unwrap(), local);
+        drop(store);
+
+        let mut db = Connection::open(&path).unwrap();
+        assert!(migrate(&mut db, None, &STEPS[..23]).is_err());
     }
 
     #[test]

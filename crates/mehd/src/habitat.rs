@@ -5,12 +5,13 @@ pub mod sandbox;
 mod tests;
 mod worktree;
 
-use crate::{adapter, git, repository::ForAgents, way::Way, worker::WorkerError};
+use crate::{adapter, repository::ForAgents, way::Way, worker::WorkerError};
 pub use host::Host;
 use meh_link::api::Commits;
 use meh_proto::{event::FileChange, folder::Look as InFolder, id::ThreadId};
 pub use question::{Question, read_file, within};
-use serde::de::DeserializeOwned;
+pub use sandbox::{Lodging, NewSandbox};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
     ops::Deref,
@@ -21,7 +22,7 @@ pub use worktree::{
     Leaving, Look, OnUnsaved, Worktree, delete_whats_left, has_any_of, slug, start_chat,
 };
 #[cfg(test)]
-pub use worktree::{
+pub(crate) use worktree::{
     Project, checked_out, comes_back_at, create, discard, has_nothing_saved, look, put_away,
     restore,
 };
@@ -94,6 +95,14 @@ pub enum Restored {
     StartedOver(Worktree),
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LivesIn {
+    #[default]
+    Host,
+    Sandbox(Lodging),
+}
+
 pub struct NewTree {
     pub repo: PathBuf,
     pub root: PathBuf,
@@ -101,8 +110,16 @@ pub struct NewTree {
     pub from: String,
 }
 
-pub fn make(new: &NewTree) -> git::Result<Worktree> {
-    worktree::create(&new.repo, &new.root, &new.title, &new.from)
+pub fn make(
+    new: &NewTree,
+    sandbox: Option<NewSandbox>,
+) -> Result<(Worktree, LivesIn), WorkerError> {
+    if let Some(sandbox) = sandbox {
+        let (tree, lodging) = sandbox.make(new)?;
+        return Ok((tree, LivesIn::Sandbox(lodging)));
+    }
+    let tree = worktree::create(&new.repo, &new.root, &new.title, &new.from)?;
+    Ok((tree, LivesIn::Host))
 }
 
 pub fn measured(tree: &Worktree) -> PathBuf {

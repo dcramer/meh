@@ -21,7 +21,7 @@ use crate::{
 };
 use meh_link::api::Commits;
 use meh_proto::{folder::Look as InFolder, id::ThreadId, remote::github_repository};
-use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
     fs,
@@ -29,14 +29,19 @@ use std::{
     sync::Arc,
 };
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lodging {
+    pub room: Room,
+    pub store: PathBuf,
+}
+
 #[derive(Clone)]
 pub struct Sandbox {
     pub thread: ThreadId,
     pub repos: Arc<dyn Repos>,
     pub runtime: Arc<dyn Runtime>,
     pub tree: Worktree,
-    pub room: Room,
-    pub store: PathBuf,
+    pub lodging: Lodging,
 }
 
 type Outcome<T> = Result<T, WorkerError>;
@@ -45,33 +50,42 @@ fn agent(error: impl ToString) -> WorkerError {
     WorkerError::Agent(error.to_string())
 }
 
-pub fn make(
-    new: &NewTree,
-    room: &Room,
-    stores: &Path,
-    passage: Option<&Passage>,
-) -> Outcome<Worktree> {
-    let repository = super::refused::github_repository_of(&new.repo, &new.from).map_err(agent)?;
-    let store = store::store_of(stores, &repository);
-    if let Err(error) = store::bring_up_to_date(&store, &new.repo, passage) {
-        if !store.exists() {
-            return Err(error.into());
+pub struct NewSandbox {
+    pub room: Room,
+    pub stores: PathBuf,
+    pub passage: Option<Passage>,
+}
+
+impl NewSandbox {
+    pub fn make(self, new: &NewTree) -> Outcome<(Worktree, Lodging)> {
+        let Self {
+            room,
+            stores,
+            passage,
+        } = self;
+        let repository =
+            super::refused::github_repository_of(&new.repo, &new.from).map_err(agent)?;
+        let store = store::store_of(&stores, &repository);
+        if let Err(error) = store::bring_up_to_date(&store, &new.repo, passage.as_ref()) {
+            if !store.exists() {
+                return Err(error.into());
+            }
+            tracing::warn!("exception.message" = %error, "a sandbox starts from what's known");
         }
-        tracing::warn!("exception.message" = %error, "a sandbox starts from what's known");
+        room.make().map_err(agent)?;
+        let made = clone::create(&clone::New {
+            store: &store,
+            repo: &new.repo,
+            root: &new.root,
+            git: &room.git(),
+            title: &new.title,
+            from: &new.from,
+        });
+        let tree = made.inspect_err(|_| {
+            let _ = room.remove();
+        })?;
+        Ok((tree, Lodging { room, store }))
     }
-    room.make().map_err(agent)?;
-    let made = clone::create(&clone::New {
-        store: &store,
-        repo: &new.repo,
-        root: &new.root,
-        git: &room.git(),
-        title: &new.title,
-        from: &new.from,
-    });
-    made.map_err(|error| {
-        let _ = room.remove();
-        error.into()
-    })
 }
 
 impl Sandbox {
@@ -101,10 +115,12 @@ impl Sandbox {
         if !self.is_there() {
             return Ok(());
         }
-        let known = self.in_repo(|_, its| store::tips(&its.store)).await?;
+        let known = self
+            .in_repo(|_, its| store::tips(&its.lodging.store))
+            .await?;
         let packed: Packed = self.inside(Inside::Pack { known }).await?;
         self.in_repo(move |repo, its| {
-            commits::take_in(&its.store, repo, &its.tree.branch, &packed).map_err(agent)
+            commits::take_in(&its.lodging.store, repo, &its.tree.branch, &packed).map_err(agent)
         })
         .await
     }
@@ -152,7 +168,7 @@ impl Sandbox {
         if on_unsaved != OnUnsaved::Lose {
             home?;
         }
-        let nothing_else = self.room.has_nothing_else();
+        let nothing_else = self.lodging.room.has_nothing_else();
         match saved.leaves_nothing_else {
             true => fs::write(nothing_else, "").map_err(agent)?,
             false => remove(&nothing_else).map_err(agent)?,
@@ -189,7 +205,7 @@ impl Habitat for Sandbox {
 
     fn has_nothing_saved(&self) -> Reply<'_, bool> {
         Box::pin(self.in_repo(|repo, its| -> Done<bool> {
-            let has_nothing_else = its.room.has_nothing_else().exists();
+            let has_nothing_else = its.lodging.room.has_nothing_else().exists();
             Ok(has_nothing_else && worktree::has_nothing_saved(repo, &its.tree)?)
         }))
     }
@@ -243,7 +259,7 @@ impl Habitat for Sandbox {
         Box::pin(async move {
             let name = branch.clone();
             let packed = self.in_repo(move |repo, its| {
-                commits::pack_for_a_room(&its.store, repo, &branch).map_err(agent)
+                commits::pack_for_a_room(&its.lodging.store, repo, &branch).map_err(agent)
             });
             let packed = packed.await?;
             self.inside(Inside::BringIn { packed, name }).await
@@ -263,10 +279,10 @@ impl Habitat for Sandbox {
 
     fn copy_in(&self, files: Vec<String>) -> Reply<'_, ()> {
         Box::pin(async move {
-            let from = self.room.given();
+            let from = self.lodging.room.given();
             let copied = files.clone();
             self.in_repo(move |repo, its| {
-                let given = its.room.given();
+                let given = its.lodging.room.given();
                 fs::create_dir_all(&given)
                     .and_then(|()| repository::copy(repo, &given, &copied))
                     .map_err(|error| agent(format!("couldn't copy the project's files: {error}")))
@@ -285,7 +301,7 @@ impl Habitat for Sandbox {
             ended.map_err(WorkerError::Agent)?;
             self.in_repo(move |repo, its| {
                 let leaving = clone::put_away(repo, &its.tree)?;
-                its.room.rests();
+                its.lodging.room.rests();
                 if let Some(commit) = how.merged_at
                     && let Err(error) = worktree::drop_branch_merged_at(repo, &its.tree, &commit)
                 {
@@ -299,8 +315,8 @@ impl Habitat for Sandbox {
 
     fn restore(&self) -> Reply<'_, Restored> {
         Box::pin(async move {
-            self.room.make().map_err(agent)?;
-            let git = self.room.git();
+            self.lodging.room.make().map_err(agent)?;
+            let git = self.lodging.room.git();
             let () = self.inside(Inside::Restore { git }).await?;
             Ok(Restored::AsItWas)
         })
@@ -319,7 +335,7 @@ impl Habitat for Sandbox {
             ended.map_err(WorkerError::Agent)?;
             self.in_repo(|repo, its| {
                 clone::discard(repo, &its.tree)?;
-                its.room.remove().map_err(agent)
+                its.lodging.room.remove().map_err(agent)
             })
             .await
         })

@@ -490,6 +490,7 @@ impl World {
 
     async fn create(&self, on: usize, title: &str, parent: Option<ThreadId>) -> ThreadId {
         let new = NewThread {
+            sandbox: None,
             message: None,
             is_chat: false,
             id: ThreadId::made_at(now_ms()),

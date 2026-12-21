@@ -8,7 +8,7 @@ pub use opens::toolchains;
 
 use super::room::Room;
 use crate::{adapter::Reply, processes::Environment};
-use std::{ffi::OsString, os::fd::OwnedFd, path::PathBuf};
+use std::{ffi::OsString, os::fd::OwnedFd, path::PathBuf, sync::Arc};
 
 pub struct Behind {
     pub room: Room,
@@ -26,6 +26,37 @@ pub struct Runs {
 pub struct Raised {
     pub starter: u32,
     pub first: u32,
+}
+
+pub fn of_this_system(person: PathBuf) -> Arc<dyn Wall> {
+    #[cfg(target_os = "linux")]
+    return Arc::new(Bubblewrap { home: person });
+    #[cfg(not(target_os = "linux"))]
+    {
+        drop(person);
+        Arc::new(NoWall)
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+const NONE_YET: &str = "meh can't make sandboxes on this system yet";
+
+#[cfg(not(target_os = "linux"))]
+struct NoWall;
+
+#[cfg(not(target_os = "linux"))]
+impl Wall for NoWall {
+    fn first_part(&self) -> &'static str {
+        "--on-stdin"
+    }
+
+    fn check(&self) -> Reply<'_, ()> {
+        Box::pin(async { Err(NONE_YET.to_owned()) })
+    }
+
+    fn raise<'a>(&'a self, _: &'a Behind, _: Runs) -> Reply<'a, Raised> {
+        Box::pin(async { Err(NONE_YET.to_owned()) })
+    }
 }
 
 pub trait Wall: Send + Sync {

@@ -26,7 +26,7 @@ use std::{
 const LOOKS_WITHIN: Duration = Duration::from_secs(5);
 
 #[cfg(test)]
-pub use submodules::tests::Project;
+pub(crate) use submodules::tests::Project;
 
 pub use changes::{changes, diff};
 pub use chat::{commit_all, start_chat, start_chat_over};

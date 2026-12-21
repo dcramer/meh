@@ -57,6 +57,7 @@ impl Apart {
 
     async fn starts(&self, on: &Desk, title: &str, parent: Option<ThreadId>) -> ThreadId {
         let new = NewThread {
+            sandbox: None,
             message: None,
             is_chat: false,
             id: ThreadId::made_at(1),

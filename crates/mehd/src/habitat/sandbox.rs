@@ -14,5 +14,5 @@ mod store;
 pub mod wall;
 
 pub use asked::Asked;
-pub use lives::{Sandbox, make};
-pub use on_device::{LivesIn, OnDevice};
+pub use lives::{Lodging, NewSandbox, Sandbox};
+pub use on_device::{Lodgers, OnDevice};

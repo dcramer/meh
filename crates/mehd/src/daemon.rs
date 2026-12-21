@@ -1,11 +1,13 @@
 use crate::{
     adapter::agents::Agents,
     announcing::Announcing,
+    aside::Aside,
     config::{Config, Hosted, Role},
     desk::{Desk, models::Retries},
     doctor,
     door::{Door, Owner},
     gateway::{Gateway, http, updates},
+    habitat::sandbox::{OnDevice, wall},
     harness::on_device,
     home::{Home, home_folder},
     install::{self, Installer},
@@ -14,7 +16,7 @@ use crate::{
     now_ms,
     panics::{self, keep},
     pc, ports,
-    runner::client::Runners,
+    runner::{client::Runners, everywhere::Everywhere},
     search_path,
     store::Store,
     tools::Tools,
@@ -57,7 +59,7 @@ pub struct Daemon {
     pub gateway: Option<Gateway>,
     home: Home,
     updates: Updates,
-    runners: Arc<Runners>,
+    runners: Arc<Everywhere>,
 }
 
 impl Daemon {
@@ -75,7 +77,13 @@ impl Daemon {
         let programs = install::programs(&home);
         let installer = programs.installer.clone();
         let threads_restored = trial::threads_were_restored(&home);
-        let runners = Runners::new(home.clone(), program, Arc::new(tools.clone()));
+        let mut store = Store::open(&home.0.join("threads.db"))?;
+        let host = Arc::new(tools.clone());
+        let on_host = Runners::new(home.clone(), program.clone(), host.clone());
+        let wall = wall::of_this_system(home_folder());
+        let lodgers = Arc::new(Aside::new(store.reader()?.ok_or("threads have no file")?));
+        let rooms = OnDevice::new(home.clone(), home_folder(), program, wall, lodgers);
+        let runners = Everywhere::new(on_host, Arc::new(rooms), host);
         let mut attached = runners.attach_all(threads_restored).await?;
         if threads_restored {
             trial::clear_threads_restored(&home);
@@ -88,7 +96,6 @@ impl Daemon {
             door.clone(),
             runtime.clone(),
         ));
-        let mut store = Store::open(&home.0.join("threads.db"))?;
         store.keep_only_tool_calls(&attached.pending_calls)?;
         let threads = store.reads().all()?;
         let mut live_servers = Vec::with_capacity(attached_servers.len());

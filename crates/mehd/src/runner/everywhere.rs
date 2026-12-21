@@ -35,20 +35,9 @@ pub struct ItsRoom {
 }
 
 pub trait Rooms: Send + Sync {
+    fn check(&self) -> Reply<'_, ()>;
     fn made(&self) -> Vec<ThreadId>;
     fn room_of(&self, thread: ThreadId) -> Result<Option<ItsRoom>, String>;
-}
-
-pub struct NoRooms;
-
-impl Rooms for NoRooms {
-    fn made(&self) -> Vec<ThreadId> {
-        vec![]
-    }
-
-    fn room_of(&self, _thread: ThreadId) -> Result<Option<ItsRoom>, String> {
-        Ok(None)
-    }
 }
 
 struct OnlyFor {
@@ -329,6 +318,10 @@ impl Runtime for Arc<Everywhere> {
             let host = self.on_host.runtime();
             host.stop_processes(&on_host, program_match).await
         })
+    }
+
+    fn can_make_rooms(&self) -> Reply<'_, ()> {
+        self.rooms.check()
     }
 
     fn ask_room(&self, thread: ThreadId, asked: Asked) -> Reply<'_, Value> {

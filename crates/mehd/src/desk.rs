@@ -33,7 +33,8 @@ pub use crate::proxy::At;
 use crate::{
     adapter::Catalog,
     connectors::{self, Connectors, Secrets, Serving, Source},
-    doctor, habitat,
+    doctor,
+    habitat::{self, LivesIn, NewSandbox, sandbox::room::Room},
     harness::on_device,
     home::Home,
     log_error, machine,
@@ -821,6 +822,10 @@ impl Desk {
             _ if is_chat => self.start_chat(start.id).await?,
             _ => self.repo_for(start.project, start.parent).await?,
         };
+        let lives_in = match &parent {
+            Some(Ok((parent, _))) => parent.lives_in.clone(),
+            _ => LivesIn::Host,
+        };
         let at = repo.clone();
         let from = match (parent, from) {
             (Some(Ok((_, habitat))), _) => habitat.comes_back_at().await.map_err(say)?,
@@ -848,11 +853,16 @@ impl Desk {
             false => self.0.home.worktrees().join(habitat::slug(&project.name)),
         };
         std::fs::create_dir_all(&root).map_err(say)?;
+        let sandbox = match lives_in {
+            LivesIn::Host => None,
+            LivesIn::Sandbox(_) => Some(self.new_sandbox(start.id, &repo).await?),
+        };
         if let Some(parcel) = &parcel {
             let links = self.receive(start.id, parcel).await?;
             start.content.splice(0..0, links);
         }
         let new = NewThread {
+            sandbox,
             id: start.id,
             title: start.title,
             project: start.project,
@@ -873,6 +883,16 @@ impl Desk {
         let thread = self.0.worker.create_alone(new, &only).await?;
         self.show_branches();
         Ok(thread)
+    }
+
+    async fn new_sandbox(&self, thread: ThreadId, repo: &Path) -> Result<NewSandbox, String> {
+        self.0.runtime.can_make_rooms().await?;
+        let home = &self.0.home;
+        Ok(NewSandbox {
+            room: Room::of(&home.rooms(), thread),
+            stores: home.stores(),
+            passage: self.passage(repo, Toward::Fetching).await,
+        })
     }
 
     async fn start_chat(&self, thread: ThreadId) -> Result<PathBuf, String> {
@@ -1977,6 +1997,7 @@ mod tests {
     pub(super) async fn with_a_thread(desk: &Desk, folder: &meh_testing::Folder) -> ThreadId {
         let thread = ThreadId::made_at(1);
         let new = crate::worker::NewThread {
+            sandbox: None,
             id: thread,
             title: Some("Fix race".into()),
             project: ProjectId::made_at(1),

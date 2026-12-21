@@ -3,8 +3,8 @@ use meh_proto::id::ThreadId;
 use mehd::{
     git::command,
     habitat::{
-        Habitat, NewTree, OnUnsaved, PutAway, Repo, Repos, measured,
-        sandbox::{LivesIn, OnDevice, Sandbox, make, room::Room, wall::Bubblewrap},
+        Habitat, LivesIn, NewTree, OnUnsaved, PutAway, Repo, Repos, Worktree,
+        sandbox::{Lodgers, NewSandbox, OnDevice, Sandbox, room::Room, wall::of_this_system},
     },
     home::Home,
     runner::{client::Runners, everywhere::Everywhere},
@@ -19,7 +19,7 @@ use std::{
 struct OneProject {
     repo: PathBuf,
     turn: RwLock<()>,
-    work: OnceLock<PathBuf>,
+    lives: OnceLock<(Worktree, LivesIn)>,
 }
 
 impl Repos for OneProject {
@@ -29,10 +29,9 @@ impl Repos for OneProject {
     }
 }
 
-impl LivesIn for OneProject {
-    fn sandbox_of(&self, _: ThreadId) -> Result<Option<PathBuf>, String> {
-        let work = self.work.get().cloned();
-        work.map(Some).ok_or_else(|| "it isn't made yet".to_owned())
+impl Lodgers for OneProject {
+    fn lives_in(&self, _: ThreadId) -> Result<Option<(Worktree, LivesIn)>, String> {
+        Ok(self.lives.get().cloned())
     }
 }
 
@@ -83,21 +82,21 @@ fn a_life() -> Life {
         from: "main".to_owned(),
     };
     fs::create_dir_all(&new.root).unwrap();
-    let tree = make(&new, &room, &home.stores(), None).unwrap();
+    let sandbox = NewSandbox {
+        room,
+        stores: home.stores(),
+        passage: None,
+    };
+    let (tree, lodging) = sandbox.make(&new).unwrap();
     let project = Arc::new(OneProject {
         repo: repo.clone(),
         turn: RwLock::default(),
-        work: OnceLock::from(measured(&tree)),
+        lives: OnceLock::from((tree.clone(), LivesIn::Sandbox(lodging.clone()))),
     });
     let person = PathBuf::from(std::env::var("HOME").unwrap());
     let program = PathBuf::from(env!("CARGO_BIN_EXE_mehd"));
-    let on_device = OnDevice {
-        home: home.clone(),
-        person: person.clone(),
-        program: program.clone(),
-        wall: Arc::new(Bubblewrap { home: person }),
-        lives_in: project.clone(),
-    };
+    let wall = of_this_system(person.clone());
+    let on_device = OnDevice::new(home.clone(), person, program.clone(), wall, project.clone());
     let on_host = Runners::new(home.clone(), program, Arc::new(Nobody));
     let everywhere = Everywhere::new(on_host, Arc::new(on_device), Arc::new(Nobody));
     let sandbox = Sandbox {
@@ -105,8 +104,7 @@ fn a_life() -> Life {
         repos: project,
         runtime: everywhere.runtime(),
         tree,
-        room,
-        store,
+        lodging,
     };
     Life {
         _folder: folder,

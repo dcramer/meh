@@ -1,5 +1,8 @@
-use super::{Result, StoreError, WAITS, exists, search::Marks};
-use crate::habitat::Worktree;
+use super::{Result, StoreError, WAITS, exists, read_local, search::Marks};
+use crate::{
+    aside::Aside,
+    habitat::{LivesIn, Worktree, sandbox::Lodgers},
+};
 use meh_proto::{
     brief::in_brief,
     event::{Event, EventKind, Usage},
@@ -124,5 +127,18 @@ impl Reads<'_> {
         let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
         let trees = rows.iter().map(|tree| serde_json::from_str(tree));
         Ok(trees.collect::<serde_json::Result<_>>()?)
+    }
+}
+
+impl Lodgers for Aside<Reader> {
+    fn lives_in(
+        &self,
+        thread: ThreadId,
+    ) -> std::result::Result<Option<(Worktree, LivesIn)>, String> {
+        match self.with(|reader| read_local(&reader.db, thread)) {
+            Ok(local) => Ok(Some((local.worktree, local.lives_in))),
+            Err(StoreError::NoThread) => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
     }
 }

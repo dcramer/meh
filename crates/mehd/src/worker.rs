@@ -13,7 +13,9 @@ use crate::{
     aside::Aside,
     files::Files,
     git::GitError,
-    habitat::{self, Habitat, Host, NewTree, Repo, Repos, Worktree},
+    habitat::{
+        self, Habitat, Host, LivesIn, NewSandbox, NewTree, Repo, Repos, Worktree, sandbox::Sandbox,
+    },
     log_error, now_ms, repository,
     runner::{Attached, RunId, Runtime, ScriptKind},
     store::{
@@ -179,6 +181,7 @@ pub struct NewThread {
     pub is_chat: bool,
     pub root: PathBuf,
     pub from: String,
+    pub sandbox: Option<NewSandbox>,
     pub parent: Option<ThreadId>,
     pub sender: Option<Sender>,
     pub message: Option<MessageId>,
@@ -359,7 +362,16 @@ impl Repos for Shared {
 
 impl Shared {
     fn habitat(self: &Arc<Self>, thread: ThreadId, local: &Local) -> Arc<dyn Habitat> {
-        Arc::new(Host::new(thread, self.clone(), local))
+        match &local.lives_in {
+            LivesIn::Host => Arc::new(Host::new(thread, self.clone(), local)),
+            LivesIn::Sandbox(lodging) => Arc::new(Sandbox {
+                thread,
+                repos: self.clone(),
+                runtime: self.runtime.clone(),
+                tree: local.worktree.clone(),
+                lodging: lodging.clone(),
+            }),
+        }
     }
 
     fn look_up<T>(&self, work: impl FnOnce(Reads<'_>) -> T) -> T {
@@ -946,7 +958,9 @@ impl Worker {
             title: title.clone(),
             from: new.from,
         };
-        let tree = meh_telemetry::blocking(move || habitat::make(&its)).await??;
+        let sandbox = new.sandbox;
+        let made = meh_telemetry::blocking(move || habitat::make(&its, sandbox)).await?;
+        let (tree, lives_in) = made?;
 
         let (profile, choice, parent) = (new.profile, new.choice, new.parent);
         let kind = EventKind::Created {
@@ -960,6 +974,7 @@ impl Worker {
             repo: new.repo,
             is_chat: new.is_chat,
             worktree: tree,
+            lives_in,
             setup,
             titled,
             ..Local::default()

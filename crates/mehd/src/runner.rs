@@ -238,6 +238,9 @@ pub trait Runtime: Send + Sync {
         threads: &'a [ThreadId],
         program_match: Option<ProgramMatch>,
     ) -> Reply<'a, ()>;
+    fn can_make_rooms(&self) -> Reply<'_, ()> {
+        Box::pin(async { Err("this device can't make sandboxes".to_owned()) })
+    }
     fn ask_room(&self, _thread: ThreadId, _asked: Asked) -> Reply<'_, Value> {
         Box::pin(async { Err("that thread has no sandbox".to_owned()) })
     }

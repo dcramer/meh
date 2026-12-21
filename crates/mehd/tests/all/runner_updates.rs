@@ -755,6 +755,7 @@ fn new_thread(
     setup: Setup,
 ) -> NewThread {
     NewThread {
+        sandbox: None,
         id: ThreadId::made_at(crate::place::now_ms()),
         title: Some("Test".into()),
         project: ProjectId::made_at(1),

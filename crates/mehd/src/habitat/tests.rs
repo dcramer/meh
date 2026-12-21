@@ -111,7 +111,7 @@ async fn a_chat_that_was_forgotten_starts_over_where_it_was() {
         title: "Ideas".to_owned(),
         from: "HEAD".to_owned(),
     };
-    let tree = make(&new).unwrap();
+    let (tree, _) = make(&new, None).unwrap();
     let its = lives(fixture, tree.clone(), repo.clone(), true);
     fs::write(its.habitat.runs_in().join("notes"), "n").unwrap();
     its.habitat.discard().await.unwrap();

@@ -1,17 +1,22 @@
 use crate::habitat::worktree::delete;
 use meh_proto::id::ThreadId;
+use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Room(PathBuf);
 
 impl Room {
     pub fn of(rooms: &Path, thread: ThreadId) -> Self {
         Self(rooms.join(thread.to_string()))
+    }
+
+    pub fn is_made(&self) -> bool {
+        self.0.symlink_metadata().is_ok()
     }
 
     pub fn inside(&self) -> PathBuf {

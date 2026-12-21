@@ -6,7 +6,7 @@ use crate::{
 use meh_testing::Folder;
 use std::{fs, os::unix::fs::PermissionsExt as _};
 
-pub struct Project {
+pub(crate) struct Project {
     pub repo: Repo,
 }
 
