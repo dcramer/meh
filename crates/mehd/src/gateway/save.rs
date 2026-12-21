@@ -707,6 +707,9 @@ impl Core {
             }
         }
         let is_a_device = news.iter().any(|news| matches!(news, News::Worker { .. }));
+        let are_threads = news
+            .iter()
+            .any(|news| matches!(news, News::Thread { .. } | News::ThreadGone { .. }));
         let has_skills = news.iter().any(|news| matches!(news, News::Skills { .. }));
         news.into_iter().for_each(|news| self.index.show(news));
         if are_new_settings {
@@ -720,6 +723,9 @@ impl Core {
         }
         if is_a_device || are_new_settings {
             follow::who_they_were(&mut self.view());
+        }
+        if are_threads || is_a_device || are_new_settings {
+            threads::tells_of_others(&mut self.view());
         }
         wanted_sign_ins::follow(&mut self.view(), now_ms());
     }

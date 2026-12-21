@@ -13,6 +13,7 @@ mod screens;
 mod starts;
 mod store;
 mod terminals;
+mod waited_for;
 mod waiting_starts;
 
 pub use answers::{
@@ -54,6 +55,7 @@ pub use store::{
     held_messages, keeps_held_files_apart, kept_starting,
 };
 pub use terminals::has_output;
+pub use waited_for::{has_heard_from_all, tells_of_others};
 pub use waiting_starts::{
     all_starting, begun_on, has_begun, holds_start, is_starting, next_to_start, start_goes,
     start_never_went, starting,
@@ -66,6 +68,7 @@ use meh_proto::id::DeviceId;
 use screens::Asked;
 use std::collections::BTreeSet;
 use terminals::Terminals;
+use waited_for::Told;
 
 #[derive(Default)]
 pub struct State {
@@ -76,6 +79,7 @@ pub struct State {
     followed: Followed,
     terminals: Terminals,
     screens: Asked,
+    told_of_others: Told,
 }
 
 pub fn load(tx: &Tx) -> Result<State> {

@@ -9,7 +9,7 @@ use crate::{
 };
 use meh_proto::{
     event::Event,
-    id::{BlobId, ConnectorId, DeviceId, ParcelId, ProjectId, ThreadId},
+    id::{BlobId, ConnectorId, DeviceId, ParcelId, ProjectId, ThreadId, WaitId},
     known::Known,
     outline,
     pr::PrDetail,
@@ -72,6 +72,11 @@ requests! {
         TakeOver { to: Box<super::Moved>, size: u64 } => ();
         Moved { to: Box<super::Moved> } => ();
         Pr { pr: Box<Known<PrDetail>> } => ();
+        Others {
+            thread: ThreadId,
+            waits: Vec<WaitId>,
+            are: BTreeMap<ThreadId, Option<super::Listed>>,
+        } => ();
         FoundPr { thread: ThreadId, pr: Box<Known<PrDetail>> } => ();
         Skills { packs: BTreeMap<String, String> } => ();
         Start {

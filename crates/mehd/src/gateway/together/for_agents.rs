@@ -7,7 +7,7 @@ use super::{
 use crate::{
     gateway::{
         Gateway, Keep, Result, View, While,
-        components::{exports, github, usage},
+        components::{exports, github, threads::has_heard_from_all, usage},
         shared::api::where_it_runs,
     },
     log_error, now_ms,
@@ -20,7 +20,6 @@ use meh_link::{
         ask::{self, KnownComputer, KnownThread},
         order,
     },
-    pairing::DeviceKind,
     place::{self, Computer},
     search::Searched,
     shared::Where,
@@ -74,7 +73,7 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
             fine(gateway.with(|core| index(&core.view())))
         }),
         Ask::Threads(threads) => answer_now(threads, |its| {
-            fine(gateway.with(|core| known_threads(core.view().index(), its.project)))
+            fine(gateway.with(|core| known_threads(core.view().index(), &its)))
         }),
         Ask::Start(start) => {
             answer(start, async |its| start_below(gateway, device, its).await).await
@@ -208,17 +207,10 @@ async fn pass_on_news(gateway: &Gateway, news: order::Finished) -> Answer {
     }
 }
 
-fn has_heard_from_all(view: &View) -> bool {
-    let index = view.index();
-    let mut devices = index.state.devices.iter();
-    devices
-        .all(|(id, device)| device.kind != DeviceKind::Computer || index.workers.contains_key(id))
-}
-
 async fn relay(gateway: &Gateway, thread: ThreadId, what: impl Into<What>) -> Answer {
     let device = gateway.with(|core| {
         let view = core.view();
-        where_it_runs(&view, thread).map_err(|gone| match has_heard_from_all(&view) {
+        where_it_runs(&view, thread).map_err(|gone| match has_heard_from_all(view.index()) {
             true => gone.into(),
             false => Failure::new(
                 FailureKind::Unreachable,
@@ -240,9 +232,10 @@ fn known_computers(index: &Index, project: ProjectId) -> Vec<KnownComputer> {
     all.map(known).collect()
 }
 
-fn known_threads(index: &Index, project: ProjectId) -> BTreeMap<ThreadId, KnownThread> {
+fn known_threads(index: &Index, asked: &ask::Threads) -> BTreeMap<ThreadId, KnownThread> {
+    let is_asked = |id| asked.only.as_ref().is_none_or(|only| only.contains(id));
     let its = index.threads.iter();
-    let its = its.filter(|(_, listed)| listed.project == project);
+    let its = its.filter(|(id, listed)| listed.project == asked.project && is_asked(id));
     let known = |(id, listed): (&ThreadId, &Listed)| {
         let worker = index.workers.get(&listed.worker);
         let branch = worker.and_then(|its| its.threads.branches.get(id)).cloned();
@@ -259,6 +252,7 @@ fn known_threads(index: &Index, project: ProjectId) -> BTreeMap<ThreadId, KnownT
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gateway::bench::summary;
     use meh_link::api::agents::ModelsOf;
 
     #[test]
@@ -289,5 +283,28 @@ mod tests {
         assert_eq!(defaults(&index, laptop), ["big-2"]);
         assert_eq!(defaults(&index, gpu), ["big-1"]);
         assert_eq!(defaults(&index, older), ["big-2"], "it may have it");
+    }
+
+    #[test]
+    fn a_device_gets_only_the_threads_it_asks_for() {
+        let mut index = Index::default();
+        let project = ProjectId::made_at(1);
+        let all = [1, 2].map(ThreadId::made_at);
+        for thread in all {
+            let its = Listed::new(
+                DeviceId::made_at(1),
+                project,
+                summary(ProfileId::made_at(1)),
+            );
+            index.threads.insert(thread, its);
+        }
+        let known = |project, only: Option<&[ThreadId]>| {
+            let only = only.map(|only| only.iter().copied().collect());
+            let known = known_threads(&index, &ask::Threads { project, only });
+            known.into_keys().collect::<Vec<_>>()
+        };
+        assert_eq!(known(project, None).len(), 2);
+        assert_eq!(known(project, Some(&all[1..])), all[1..]);
+        assert_eq!(known(ProjectId::made_at(2), Some(&all)), []);
     }
 }

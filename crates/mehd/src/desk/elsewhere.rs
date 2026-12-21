@@ -1,18 +1,23 @@
 use crate::{
-    desk::{Desk, janitor::has_family_to_stay_for},
+    desk::Desk,
     habitat,
     repository::{self, Toward},
     words::say,
+    worker::WorkerError,
 };
 use meh_link::{
     answer::{Answer, Failure, FailureKind, Request, read},
-    api::{Ask, Commits, Listed, Report, There, Threads, ask, order},
+    api::{
+        Ask, Commits, Listed, Report, There, Threads,
+        ask::{self, KnownThread},
+        order,
+    },
 };
 use meh_proto::{
     id::{ProjectId, ThreadId},
     thread::Summary,
 };
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 use tokio::{sync::oneshot, time::Instant};
 
 const BACK_WITHIN: Duration = Duration::from_secs(2 * 60);
@@ -39,10 +44,53 @@ fn but_may_have_arrived(why: &Failure) -> Failure {
     Failure::new(why.kind, text)
 }
 
+pub struct InProject {
+    here: Threads,
+    elsewhere: Result<BTreeMap<ThreadId, KnownThread>, Failure>,
+}
+
+impl InProject {
+    pub fn why_not_all(&self) -> Option<&Failure> {
+        self.elsewhere.as_ref().err()
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = ThreadId> {
+        let elsewhere = self.elsewhere.iter().flat_map(BTreeMap::keys);
+        self.here.keys().chain(elsewhere).copied()
+    }
+
+    pub fn branch(&self, thread: ThreadId) -> Option<String> {
+        self.elsewhere.as_ref().ok()?.get(&thread)?.branch.clone()
+    }
+
+    pub fn those_known(self) -> Threads {
+        let elsewhere = self.elsewhere.unwrap_or_default().into_iter();
+        let elsewhere = elsewhere.map(|(id, known)| (id, known.listed));
+        self.here.into_iter().chain(elsewhere).collect()
+    }
+
+    pub fn all(self) -> Result<Threads, Failure> {
+        match self.why_not_all() {
+            Some(why) => Err(why.clone()),
+            None => Ok(self.those_known()),
+        }
+    }
+}
+
 impl Desk {
     pub async fn hears_once(&self, thread: ThreadId, project: ProjectId) -> bool {
-        let known = self.ask(ask::Threads { project }).await;
-        known.is_ok_and(|all| all.get(&thread).is_some_and(|its| its.hears_once))
+        let known = self.known_elsewhere(project, thread).await;
+        known.is_ok_and(|its| its.is_some_and(|its| its.hears_once))
+    }
+
+    pub async fn known_elsewhere(
+        &self,
+        project: ProjectId,
+        thread: ThreadId,
+    ) -> Result<Option<KnownThread>, Failure> {
+        let only = Some([thread].into());
+        let mut known = self.ask(ask::Threads { project, only }).await?;
+        Ok(known.remove(&thread))
     }
 
     pub async fn ask<R: Request + Into<Ask>>(&self, request: R) -> Result<R::Reply, Failure> {
@@ -92,26 +140,25 @@ impl Desk {
         answer
     }
 
-    pub async fn project_threads(&self, project: ProjectId) -> Result<Threads, String> {
-        let elsewhere = self.threads_elsewhere(project).await;
-        self.with_own(project, elsewhere.unwrap_or_default())
+    pub async fn project_threads(&self, project: ProjectId) -> Result<InProject, WorkerError> {
+        let here = self.threads_here(project)?;
+        let known = self.ask(ask::Threads {
+            project,
+            only: None,
+        });
+        let elsewhere = known.await.map(|mut known| {
+            known.retain(|id, its| its.listed.worker != self.own() && !here.contains_key(id));
+            known
+        });
+        Ok(InProject { here, elsewhere })
     }
 
-    async fn threads_elsewhere(&self, project: ProjectId) -> Result<Threads, Failure> {
-        let known = self.ask(ask::Threads { project }).await?.into_iter();
-        let elsewhere = known.filter(|(_, known)| known.listed.worker != self.own());
-        Ok(elsewhere.map(|(id, known)| (id, known.listed)).collect())
-    }
-
-    fn with_own(&self, project: ProjectId, mut all: Threads) -> Result<Threads, String> {
-        let here = self
-            .worker()
-            .all()
-            .map_err(say)?
-            .into_iter()
-            .filter(|(_, (its, _))| *its == project);
-        all.extend(here.map(|(id, (project, summary))| (id, self.listed(id, project, summary))));
-        Ok(all)
+    pub fn threads_here(&self, project: ProjectId) -> Result<Threads, WorkerError> {
+        let all = self.worker().all()?.into_iter();
+        let here = all.filter(|(_, (its, _))| *its == project);
+        Ok(here
+            .map(|(id, (project, summary))| (id, self.listed(id, project, summary)))
+            .collect())
     }
 
     pub fn listed(&self, thread: ThreadId, project: ProjectId, summary: Summary) -> Listed {
@@ -158,14 +205,5 @@ impl Desk {
             .map_err(say)?
             .map_err(say)?;
         Ok(name)
-    }
-
-    pub async fn may_have_family_that_goes_on(&self, thread: ThreadId) -> Result<bool, String> {
-        let project = self.worker().project(thread).map_err(say)?;
-        let Ok(elsewhere) = self.threads_elsewhere(project).await else {
-            return Ok(true);
-        };
-        let all = self.with_own(project, elsewhere)?;
-        Ok(has_family_to_stay_for(&all, thread))
     }
 }

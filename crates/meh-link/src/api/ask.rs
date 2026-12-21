@@ -17,7 +17,7 @@ use meh_proto::{
     pr::{NewPr, PrChange, PrDetail, PrId},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct KnownComputer {
@@ -48,7 +48,11 @@ requests! {
             #[serde(default)]
             only: Option<ProfileId>,
         } => Vec<UsableProfile>;
-        Threads { project: ProjectId } => BTreeMap<ThreadId, KnownThread>;
+        Threads {
+            project: ProjectId,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            only: Option<BTreeSet<ThreadId>>,
+        } => BTreeMap<ThreadId, KnownThread>;
         Start {
             start: Box<StartThread>,
             from: super::Commits,

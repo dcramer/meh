@@ -44,7 +44,13 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
         remote.idle_after(thread, 0).await;
     }
     let (desk, project) = (&remote.desk, remote.project);
-    let threads = async || desk.ask(ask::Threads { project }).await;
+    let threads = async || {
+        desk.ask(ask::Threads {
+            project,
+            only: None,
+        })
+        .await
+    };
     let search = async |project| {
         let search = SearchThreads {
             words: "one".into(),

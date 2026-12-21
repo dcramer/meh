@@ -132,6 +132,7 @@ struct Inner {
     held: Mutex<Held>,
     measured: watch::Sender<load::Measured>,
     github_is_off: watch::Sender<bool>,
+    others: watch::Sender<BTreeMap<ThreadId, order::Others>>,
     reports: broadcast::Sender<Report>,
     watched: Mutex<Vec<Weak<Mutex<HashSet<ThreadId>>>>>,
     gateways: Mutex<Vec<mpsc::WeakSender<Report>>>,
@@ -275,6 +276,7 @@ impl Desk {
                 hears_once: true,
                 takes_files: true,
                 knows_edits: true,
+                hears_of_others: true,
                 ..ThreadsThere::default()
             },
             ..WorkerInfo::default()
@@ -335,6 +337,7 @@ impl Desk {
             held,
             measured: watch::Sender::default(),
             github_is_off: watch::Sender::default(),
+            others: watch::Sender::default(),
             reports,
             watched,
             gateways: Mutex::default(),
@@ -1861,6 +1864,12 @@ impl Session {
             What::TakeOver(take) => answer(take, |its| moving::take_over(desk, its)).await,
             What::Moved(moved) => answer_now(moved, |_| fine(())),
             What::Pr(pr) => answer(pr, async |its| desk.take_prs(&its.pr).await).await,
+            What::Others(others) => answer_now(others, |its| {
+                desk.0.others.send_modify(|all| {
+                    all.insert(its.thread, its);
+                });
+                fine(())
+            }),
             What::FoundPr(found) => {
                 answer(found, async |its| {
                     desk.take_found(its.thread, &its.pr).await

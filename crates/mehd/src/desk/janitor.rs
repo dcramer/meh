@@ -11,7 +11,6 @@ use crate::{
     log_error, now_ms,
     worker::WorkerError,
 };
-pub use archiving::has_family_to_stay_for;
 pub use measuring::{Owners, Part};
 use meh_link::shared::Archiving;
 use meh_thread::Due;

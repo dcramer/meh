@@ -47,6 +47,7 @@ use search::search;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     sync::{Arc, OnceLock},
 };
@@ -327,8 +328,13 @@ impl Tools {
             "thread_stop" => {
                 let One { thread: which, .. } = read(arguments)?;
                 let project = worker.project(thread).map_err(say)?;
-                let all = desk.project_threads(project).await?;
+                let threads = desk.project_threads(project).await.map_err(say)?;
+                let why_not_all = threads.why_not_all().cloned();
+                let all = threads.those_known();
                 if !family(&all, thread).contains(&which) {
+                    if let Some(why) = why_not_all {
+                        return Err(why.into());
+                    }
                     let problem = Problem::refused("you can only stop threads you started");
                     return Err(problem.hint("thread_list, to see them"));
                 }
@@ -701,11 +707,13 @@ async fn name_threads(desk: &Desk, own: ThreadId, arguments: &mut Value) -> prob
     if names.is_empty() {
         return Ok(());
     }
-    let all = everyone(desk, own).await?;
+    let known = everyone(desk, own).await?;
     for value in names {
         let wanted = value.as_str().unwrap_or_default();
-        let found = names::find(&all, wanted)
-            .map_err(|problem| without_saying_if_another_project_has_it(problem, wanted));
+        let found = names::find(&known.all, wanted).map_err(|problem| match &known.why_not_all {
+            Some(why) if problem.exit != Exit::Usage => why.clone().into(),
+            _ => without_saying_if_another_project_has_it(problem, wanted),
+        });
         *value = json!(found?.id);
     }
     Ok(())
@@ -723,20 +731,32 @@ fn without_saying_if_another_project_has_it(problem: Problem, wanted: &str) -> P
     }
 }
 
-async fn everyone(desk: &Desk, own: ThreadId) -> problem::Result<Vec<Named>> {
+#[derive(Default)]
+struct Everyone {
+    all: Vec<Named>,
+    family: BTreeSet<ThreadId>,
+    why_not_all: Option<Failure>,
+}
+
+async fn everyone(desk: &Desk, own: ThreadId) -> problem::Result<Everyone> {
     let project = desk.worker().project(own).map_err(say)?;
-    let threads = desk.project_threads(project).await?;
-    let elsewhere = desk.ask(ask::Threads { project }).await;
-    let mut elsewhere = elsewhere.unwrap_or_default();
+    let known = desk.project_threads(project).await.map_err(say)?;
+    let why_not_all = known.why_not_all().cloned();
     let name = |state: State| state.projects.get(&project).map(|it| it.name.clone());
     let project = name(desk.state()).unwrap_or_default();
+    let branch = |id: ThreadId| {
+        let here = desk.worker().local(id).ok();
+        let branch = here.map(|local| local.worktree.branch);
+        branch.or_else(|| known.branch(id))
+    };
+    let mut branches: BTreeMap<_, _> = known.ids().map(|id| (id, branch(id))).collect();
+    let threads = known.those_known();
+    let family = family(&threads, own).into_iter().collect();
     let threads = threads.into_iter();
     let in_reach = threads.filter(|(id, _)| desk.worker().can_reach(own, *id));
     let named = in_reach.map(|(id, listed)| {
-        let here = desk.worker().local(id).ok();
-        let branch = here.map(|local| local.worktree.branch);
-        let there = || elsewhere.remove(&id).and_then(|thread| thread.branch);
-        let branch = branch.or_else(there).filter(|branch| !branch.is_empty());
+        let branch = branches.remove(&id).flatten();
+        let branch = branch.filter(|branch| !branch.is_empty());
         Named {
             id,
             branch: branch.map(|branch| names::without_prefix(&branch).to_owned()),
@@ -745,7 +765,12 @@ async fn everyone(desk: &Desk, own: ThreadId) -> problem::Result<Vec<Named>> {
             listed,
         }
     });
-    Ok(named.collect())
+    let all = named.collect();
+    Ok(Everyone {
+        all,
+        family,
+        why_not_all,
+    })
 }
 
 fn with_minutes(mut arguments: Value) -> problem::Result<Value> {
@@ -822,22 +847,32 @@ async fn offer(
     Ok(Some(desk.offer(thread, files).await?))
 }
 
-pub async fn find(desk: &Desk, from: ThreadId, to: ThreadId) -> Result<Listed, Failure> {
-    let nothing = || Failure::new(FailureKind::NoThread, "no such thread in this project");
+fn nothing() -> Failure {
+    Failure::new(FailureKind::NoThread, "no such thread in this project")
+}
+
+pub fn find_here(desk: &Desk, from: ThreadId, to: ThreadId) -> Result<Option<Listed>, Failure> {
     let worker = desk.worker();
     let project = worker.project(from).map_err(say)?;
     if !worker.can_reach(from, to) {
         return Err(nothing());
     }
-    if let Ok(its) = worker.project(to) {
-        let summary = worker.summary(to).map_err(say)?;
-        return if its == project {
-            Ok(desk.listed(to, project, summary))
-        } else {
-            Err(nothing())
-        };
+    match worker.project(to) {
+        Err(_) => Ok(None),
+        Ok(its) if its != project => Err(nothing()),
+        Ok(_) => {
+            let summary = worker.summary(to).map_err(say)?;
+            Ok(Some(desk.listed(to, project, summary)))
+        }
     }
-    if let Some(known) = desk.ask(ask::Threads { project }).await?.remove(&to) {
+}
+
+pub async fn find(desk: &Desk, from: ThreadId, to: ThreadId) -> Result<Listed, Failure> {
+    if let Some(here) = find_here(desk, from, to)? {
+        return Ok(here);
+    }
+    let project = desk.worker().project(from).map_err(say)?;
+    if let Some(known) = desk.known_elsewhere(project, to).await? {
         return Ok(known.listed);
     }
     let is_there = order::Describe {
@@ -850,7 +885,7 @@ pub async fn find(desk: &Desk, from: ThreadId, to: ThreadId) -> Result<Listed, F
         Err(_) => return Err(nothing()),
         Ok(_) => {}
     }
-    let known = desk.ask(ask::Threads { project }).await?.remove(&to);
+    let known = desk.known_elsewhere(project, to).await?;
     known.map(|known| known.listed).ok_or_else(nothing)
 }
 
@@ -1000,7 +1035,7 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
     let new_id = call_id
         .and_then(|id| id.parse().ok())
         .unwrap_or_else(new_thread);
-    let all = desk.project_threads(id).await?;
+    let all = desk.project_threads(id).await.map_err(say)?.those_known();
     let most = worker.advanced().subthreads as usize;
     if !all.contains_key(&new_id) && going_below(&all, parent) >= most {
         let why = format!("you already have {most} threads running, the most there can be");
@@ -1094,7 +1129,7 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
             }
         };
     }
-    let all = everyone(desk, parent).await.unwrap_or_default();
+    let all = everyone(desk, parent).await.unwrap_or_default().all;
     let own = all.iter().find(|named| named.id == thread);
     let name = own.map_or_else(|| thread.to_string(), |own| names::name(&all, own));
     let devices = &state.devices;
@@ -1213,9 +1248,11 @@ fn around<T>(messages: &[(u64, T)], at: Option<u64>, limit: usize) -> &[(u64, T)
 }
 
 async fn list(desk: &Desk, own: ThreadId, whole_project: bool) -> Answer {
-    let project = desk.worker().project(own).map_err(say)?;
-    let family = family(&desk.project_threads(project).await?, own);
-    let all = everyone(desk, own).await?;
+    let Everyone {
+        all,
+        family,
+        why_not_all,
+    } = everyone(desk, own).await?;
     let is_wanted = |thread: &&Named| {
         let is_in_reach = if whole_project {
             thread.id != own
@@ -1237,9 +1274,11 @@ async fn list(desk: &Desk, own: ThreadId, whole_project: bool) -> Answer {
             state(&thread.listed.status)
         )
     };
-    Ok(or_none(
-        all.iter().filter(is_wanted).map(|it| line(&it)).collect(),
-    ))
+    let known = or_none(all.iter().filter(is_wanted).map(|it| line(&it)).collect());
+    Ok(match why_not_all {
+        Some(why) => format!("{known}\n\nOnly this device's threads: {why}."),
+        None => known,
+    })
 }
 
 fn page_address(text: &str) -> Result<String, String> {

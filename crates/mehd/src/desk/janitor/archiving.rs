@@ -1,5 +1,6 @@
-use crate::{desk::Desk, log_error, now_ms, words::say, worker::WorkerError};
+use crate::{desk::Desk, now_ms, worker::WorkerError};
 use meh_link::{
+    answer::Failure,
     api::{Threads, family, root},
     shared::Archiving,
 };
@@ -51,7 +52,7 @@ fn keeps_its_family(summary: &Summary) -> bool {
     is_kept || now.is_running() || wakes_up || summary.goes_on_by_itself()
 }
 
-pub fn has_family_to_stay_for(all: &Threads, thread: ThreadId) -> bool {
+fn has_family_to_stay_for(all: &Threads, thread: ThreadId) -> bool {
     let below = family(all, thread);
     below.iter().any(|id| keeps_its_family(&all[id].summary))
 }
@@ -63,12 +64,8 @@ impl Desk {
             if !state.projects.contains_key(&project) {
                 continue;
             }
-            let listed = self.project_threads(project).await;
-            let all = log_error("couldn't list threads", listed).unwrap_or_default();
-            for (&thread, listed) in all.iter().filter(|(_, it)| it.worker == self.own()) {
-                if !goes_by_itself(&all, thread) {
-                    continue;
-                }
+            let mut leave = vec![];
+            for (thread, listed) in self.threads_here(project)? {
                 let Some(why) = due(&listed.summary, times, now_ms()) else {
                     continue;
                 };
@@ -81,12 +78,18 @@ impl Desk {
                         || summary.is_ok_and(|it| keeps_its_family(&it))
                         || self.worker().holds_a_message(id).unwrap_or(true)
                 };
-                let quiet = !busy(thread) && !self.family(thread)?.into_iter().any(busy);
-                if !quiet {
-                    continue;
+                if !busy(thread) && !self.family(thread)?.into_iter().any(busy) {
+                    leave.push((thread, why));
                 }
-                let goes_on = self.may_have_family_that_goes_on(thread).await;
-                if log_error("couldn't list threads", goes_on) == Some(false) {
+            }
+            if leave.is_empty() {
+                continue;
+            }
+            let Ok(all) = self.project_threads(project).await?.all() else {
+                continue;
+            };
+            for (thread, why) in leave {
+                if goes_by_itself(&all, thread) && !has_family_to_stay_for(&all, thread) {
                     self.archive(thread, why).await?;
                 }
             }
@@ -94,9 +97,9 @@ impl Desk {
         Ok(())
     }
 
-    pub async fn goes_by_itself(&self, thread: ThreadId) -> Result<bool, String> {
-        let project = self.worker().project(thread).map_err(say)?;
-        let all = self.project_threads(project).await?;
+    pub async fn goes_by_itself(&self, thread: ThreadId) -> Result<bool, Failure> {
+        let project = self.worker().project(thread)?;
+        let all = self.project_threads(project).await?.all()?;
         Ok(goes_by_itself(&all, thread))
     }
 

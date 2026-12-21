@@ -1,4 +1,6 @@
 use super::*;
+use meh_link::api::{Report, order};
+use std::collections::BTreeMap;
 
 #[tokio::test]
 async fn two_waits_that_end_at_once_tell_the_same_news_once() {
@@ -129,4 +131,36 @@ async fn a_wait_for_two_goes_on_when_what_one_needed_was_answered_since() {
     let answer = tools.run(its.parent, "wait", both).await.unwrap();
     let summary = its.worker().summary(its.parent).unwrap();
     assert_eq!(summary.waits.len(), 1, "nothing needs anyone: {answer:?}");
+}
+
+#[tokio::test]
+async fn what_was_said_for_an_earlier_wait_doesnt_end_a_new_one() {
+    let its = Family::new().await;
+    let far = ThreadId::made_at(7);
+    let both = wait_for(Awaited::Threads {
+        threads: vec![its.child, far],
+    });
+    let (earlier, now) = (WaitId::made_at(1), both.id);
+    its.worker().wait(its.parent, both).await.unwrap();
+    its.ends().await;
+    let (session, mut answers) = its.world.devices[HERE].open();
+    let mut says = async |waits, are| {
+        let thread = its.parent;
+        let order = order::Order {
+            id: 1,
+            device: None,
+            traceparent: None,
+            what: order::Others { thread, waits, are }.into(),
+        };
+        session.take(order).await;
+        while !matches!(answers.recv().await.unwrap(), Report::Answer { .. }) {}
+        meh_testing::comes_to_rest().await;
+    };
+    let waits = || its.worker().summary(its.parent).unwrap().waits.len();
+    says(vec![earlier], [(far, None)].into()).await;
+    assert_eq!(waits(), 1, "that was about another wait");
+    says(vec![now], BTreeMap::new()).await;
+    assert_eq!(waits(), 1, "nobody knows yet how the other one is");
+    says(vec![now], [(far, None)].into()).await;
+    its.world.until("the wait is over", || waits() == 0).await;
 }

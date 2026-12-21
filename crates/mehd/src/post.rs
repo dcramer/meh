@@ -5,9 +5,9 @@ use crate::{
 };
 use meh_link::{
     answer::{Failure, FailureKind},
-    api::{Finished, order},
+    api::{Finished, Listed, order},
 };
-use meh_proto::id::ThreadId;
+use meh_proto::id::{ProjectId, ThreadId};
 use std::{collections::BTreeSet, time::Duration};
 use tokio::task::JoinSet;
 
@@ -99,10 +99,22 @@ impl Desk {
         else {
             return false;
         };
-        let all = self.project_threads(project).await.unwrap_or_default();
-        let parent = all.get(&finished.parent);
+        let parent = self.known_in(project, finished.parent).await;
+        let parent = parent.ok().flatten();
         !own.goes_on_by_itself()
             && parent.is_some_and(|parent| news::is_for_you(finished, &parent.summary))
+    }
+
+    async fn known_in(
+        &self,
+        project: ProjectId,
+        thread: ThreadId,
+    ) -> Result<Option<Listed>, Failure> {
+        if let Ok(summary) = self.worker().summary(thread) {
+            return Ok(Some(self.listed(thread, project, summary)));
+        }
+        let known = self.known_elsewhere(project, thread).await?;
+        Ok(known.map(|known| known.listed))
     }
 
     pub async fn take_news(&self, finished: Finished) -> Result<(), Failure> {
@@ -111,10 +123,7 @@ impl Desk {
         if worker.has_news(&finished)? {
             return Ok(());
         }
-        let listed = self
-            .project_threads(project)
-            .await?
-            .remove(&finished.thread);
+        let listed = self.known_in(project, finished.thread).await?;
         let work = match &listed {
             Some(listed) => Some(
                 match self.bring(finished.parent, finished.thread, listed).await {

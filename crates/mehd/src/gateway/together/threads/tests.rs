@@ -3,6 +3,7 @@ mod changing;
 mod delivering;
 mod putting_away;
 mod starting_later;
+mod waited_for;
 mod waiting;
 
 use super::{
@@ -138,6 +139,7 @@ impl Home {
         info.threads.hears_once = !self.is_older;
         info.threads.takes_files = !self.is_older;
         info.threads.knows_edits = !self.is_older;
+        info.threads.hears_of_others = !self.is_older;
         info.agents.profiles.insert(self.start.profile);
         info.agents.installed = vec![Harness::Codex.name().into()];
         if has_checkout {

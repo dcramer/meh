@@ -376,3 +376,39 @@ async fn a_thread_stays_until_a_subthread_on_another_device_is_known_to_be_over(
     let archived = meh_testing::until(tidied, Option::is_some).await;
     assert_eq!(archived, Some(Archived::Empty));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_hears_that_other_devices_cant_be_seen_instead_of_that_nobody_is_there() {
+    let mut apart = Apart::new().await;
+    apart.links().await;
+    let parent = apart.starts(&apart.there, "Parent", None).await;
+    apart.knows(parent).await;
+    let near = apart.starts(&apart.there, "Near", Some(parent)).await;
+    let far = apart.starts(&apart.here, "Far", Some(parent)).await;
+    apart.knows(far).await;
+    let tools = Tools::new();
+    tools.connect(apart.there.clone());
+    let uses = async |name: &str, arguments: Value| {
+        let answer = tools.run(parent, name, arguments).await;
+        answer.map_err(|problem| problem.to_string())
+    };
+    let all = uses("thread_list", json!({})).await.unwrap();
+    assert!(all.contains("Near") && all.contains("Far"), "{all}");
+    assert!(!all.contains("Only this device"), "{all}");
+
+    apart.goes_away().await;
+    let cant = "meh can't reach other devices right now";
+    let all = uses("thread_list", json!({})).await.unwrap();
+    assert!(all.contains("Near") && !all.contains("Far"), "{all}");
+    assert!(all.contains(cant), "{all}");
+    for named in [json!(far), json!("far")] {
+        let refused = uses("thread_stop", json!({"thread": named})).await;
+        assert!(refused.unwrap_err().contains(cant));
+    }
+    let stopped = uses("thread_stop", json!({"thread": near})).await;
+    assert_eq!(
+        stopped,
+        Err("nothing is running".to_owned()),
+        "it got there"
+    );
+}

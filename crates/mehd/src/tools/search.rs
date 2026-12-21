@@ -20,7 +20,7 @@ pub async fn search(desk: &Desk, own: ThreadId, words: String, file: Option<Stri
         file,
     };
     let found = desk.ask(ask::Search { search }).await?;
-    let all = everyone(desk, own).await?;
+    let all = everyone(desk, own).await?.all;
     let hits = found.hits.iter().filter(|hit| hit.thread != own);
     let mut lines: Vec<_> = hits
         .filter_map(|hit| {

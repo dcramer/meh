@@ -2,11 +2,14 @@ use crate::{
     desk::Desk,
     log_error, now_ms,
     store::SavedToolCall,
-    tools::{find, ok_answer, state, work},
+    tools::{find, find_here, ok_answer, state, work},
     words::say,
     worker::{Update, WorkerError},
 };
-use meh_link::answer::{Failure, FailureKind};
+use meh_link::{
+    answer::{Failure, FailureKind},
+    api::Listed,
+};
 use meh_proto::{
     event::{Awaited, Checks, EventKind, Wait},
     id::{ThreadId, WaitId},
@@ -15,7 +18,7 @@ use meh_proto::{
 use meh_thread::{Fact, Other, Others, gave_up};
 use serde::Deserialize;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     time::Duration,
 };
 use tokio::{
@@ -56,6 +59,11 @@ fn waits_for_its_pull_request(summary: &Summary) -> impl Iterator<Item = WaitId>
     let waits = summary.waits.iter();
     let waits = waits.filter(|wait| matches!(wait.what, Awaited::Checks | Awaited::Review));
     waits.map(|wait| wait.id)
+}
+
+fn waits_for_others(summary: &Summary) -> bool {
+    let mut waits = summary.waits.iter();
+    waits.any(|wait| matches!(wait.what, Awaited::Threads { .. }))
 }
 
 fn quoted(titles: &[String]) -> String {
@@ -129,31 +137,47 @@ impl Desk {
         Ok(ends)
     }
 
-    async fn tell_of_others(
-        &self,
-        thread: ThreadId,
-        waits: &[&Wait],
-        others: &BTreeSet<ThreadId>,
-    ) -> Result<(), WorkerError> {
+    fn awaited(&self, thread: ThreadId, wait: &Wait) -> Option<BTreeMap<ThreadId, Option<Listed>>> {
+        let Awaited::Threads { threads } = &wait.what else {
+            return None;
+        };
+        let others = self.0.others.borrow();
+        let told = others.get(&thread);
+        let told = told.filter(|told| told.waits.contains(&wait.id));
+        let is = |id: &ThreadId| match find_here(self, thread, *id) {
+            Ok(Some(here)) => Some(Some(here)),
+            Ok(None) => told?.are.get(id).cloned(),
+            Err(error) => (error.kind == FailureKind::NoThread).then_some(None),
+        };
+        threads.iter().map(|id| Some((*id, is(id)?))).collect()
+    }
+
+    async fn tell_of_others(&self, thread: ThreadId, summary: &Summary) -> Result<(), WorkerError> {
+        let (mut waits, mut awaited) = (vec![], BTreeMap::new());
+        for wait in &summary.waits {
+            if let Some(its) = self.awaited(thread, wait) {
+                waits.push(wait.id);
+                awaited.extend(its);
+            }
+        }
+        if waits.is_empty() {
+            return Ok(());
+        }
         let (mut known, mut far, mut near) = (Others::new(), vec![], vec![]);
-        for id in others {
-            let other = match find(self, thread, *id).await {
-                Ok(listed) => {
-                    let summary = &listed.summary;
-                    let is = format!("{id} \"{}\": {}", summary.title, state(&listed.status));
-                    let other = Other::there(summary, is);
-                    let has_work = listed.status.is_over();
-                    if has_work && listed.worker != self.own() {
-                        far.push((*id, listed));
-                    } else if has_work {
-                        near.push(*id);
-                    }
-                    other
-                }
-                Err(error) if error.kind == FailureKind::NoThread => Other::Deleted,
-                Err(_) => continue,
+        for (id, listed) in awaited {
+            let Some(listed) = listed else {
+                known.insert(id, Other::Deleted);
+                continue;
             };
-            known.insert(*id, other);
+            let its = &listed.summary;
+            let is = format!("{id} \"{}\": {}", its.title, state(&listed.status));
+            known.insert(id, Other::there(its, is));
+            let has_work = listed.status.is_over();
+            if has_work && listed.worker != self.own() {
+                far.push((id, listed));
+            } else if has_work {
+                near.push(id);
+            }
         }
         if !self.worker().would_end_a_wait(thread, &known)? {
             return Ok(());
@@ -167,10 +191,7 @@ impl Desk {
                 *is = format!("{is}. {}", work(self, thread, id, &listed).await);
             }
         }
-        let fact = Fact::Others {
-            waits: waits.iter().map(|wait| wait.id).collect(),
-            are: known,
-        };
+        let fact = Fact::Others { waits, are: known };
         self.worker().know(thread, fact).await
     }
 
@@ -257,22 +278,17 @@ impl Desk {
         &self,
         looking: &mut HashMap<ThreadId, Looking>,
     ) -> Result<bool, WorkerError> {
-        let all = self.worker().all()?;
-        looking.retain(|thread, _| all.contains_key(thread));
+        let open = self.worker().look_up(|reads| reads.open_and_kept())?;
+        let open: BTreeMap<_, _> = open.into_iter().map(|(id, its, _)| (id, its)).collect();
+        looking.retain(|thread, _| open.contains_key(thread));
+        self.0.others.send_if_modified(|told| {
+            told.retain(|thread, _| open.get(thread).is_some_and(waits_for_others));
+            false
+        });
         let mut looks_again = false;
-        for (thread, (_, summary)) in &all {
-            let threads = summary.waits.iter().filter_map(|wait| match &wait.what {
-                Awaited::Threads { threads } => Some((wait, threads)),
-                _ => None,
-            });
-            let (waits, others): (Vec<_>, Vec<_>) = threads.unzip();
-            let others: BTreeSet<_> = others.into_iter().flatten().copied().collect();
-            if !others.is_empty() {
-                let told = self.tell_of_others(*thread, &waits, &others).await;
-                let told = log_error("couldn't tell a thread of others", told);
-                let are_here = others.iter().all(|other| all.contains_key(other));
-                looks_again |= told.is_none() || !are_here;
-            }
+        for (thread, summary) in &open {
+            let told = self.tell_of_others(*thread, summary).await;
+            looks_again |= log_error("couldn't tell a thread of others", told).is_none();
             let followed = match self.uses_github() {
                 Ok(()) => self.follow_its_pull_request(*thread, summary, looking),
                 Err(_) => {
@@ -288,6 +304,7 @@ impl Desk {
     pub async fn bring_facts_to_threads(self) {
         let mut updates = self.worker().updates();
         let mut github_is_off = self.0.github_is_off.subscribe();
+        let mut others = self.0.others.subscribe();
         let mut looking = HashMap::new();
         loop {
             let brought = self.bring_facts(&mut looking).await;
@@ -295,6 +312,7 @@ impl Desk {
             tokio::select! {
                 more = changed(&mut updates) => if !more { return },
                 Ok(()) = github_is_off.changed() => {}
+                Ok(()) = others.changed() => {}
                 () = tokio::time::sleep(LOOK), if looks_again => {}
             }
         }

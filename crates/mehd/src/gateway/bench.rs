@@ -500,7 +500,7 @@ impl Laptop {
 pub(super) struct Worker {
     pub(super) id: DeviceId,
     pub(super) link: u64,
-    orders: UnboundedReceiver<Order>,
+    pub(super) orders: UnboundedReceiver<Order>,
 }
 
 impl Worker {

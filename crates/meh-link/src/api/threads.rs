@@ -88,6 +88,8 @@ pub struct ThreadsThere {
     pub takes_files: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub knows_edits: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hears_of_others: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
