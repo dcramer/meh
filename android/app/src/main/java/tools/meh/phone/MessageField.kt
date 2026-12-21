@@ -1,0 +1,235 @@
+package tools.meh.phone
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.*
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import kotlinx.coroutines.CancellationException
+import org.json.JSONArray
+import org.json.JSONObject
+
+private fun String.byteOffset(at: Int) = encodeToByteArray(endIndex = at).size
+
+private fun TextFieldValue.replace(start: Int, end: Int, insert: String) =
+    TextFieldValue(text.replaceRange(start, end, insert), TextRange(start + insert.length))
+
+private fun TextFieldValue.replaceBytes(at: JSONObject, insert: String): TextFieldValue {
+    val bytes = text.encodeToByteArray()
+    val start = bytes.decodeToString(endIndex = at.getInt("start")).length
+    val end = start + bytes.decodeToString(at.getInt("start"), at.getInt("end")).length
+    return replace(start, end, insert)
+}
+
+private data class Marker(val start: Int, val end: Int, val kind: String)
+
+private fun markers(words: String): List<Marker> {
+    if (words.isEmpty()) return emptyList()
+    val raw = Native.listMarkers(words) ?: return emptyList()
+    val list = JSONArray(raw)
+    val bytes = words.encodeToByteArray()
+    var previous = 0
+    var cursor = 0
+    return List(list.length()) { i ->
+        val item = list.getJSONObject(i)
+        val from = item.getInt("marker_start")
+        val to = item.getInt("marker_end")
+        val start = cursor + bytes.decodeToString(previous, from).length
+        val end = start + to - from
+        previous = to
+        cursor = end
+        Marker(start, end, item.str("kind"))
+    }
+}
+
+private fun TextFieldValue.edit(next: TextFieldValue, markers: List<Marker>): TextFieldValue {
+    if (next.composition != null || next.text == text) return next
+    val from = selection.min
+    val to = selection.max
+    if (from == to && next.text.length == text.length - 1 && next.selection.end == to - 1) {
+        val marker = markers.find { it.end == to }
+        if (marker != null) return replace(marker.start, marker.end, "")
+    }
+    if (next.text.length != text.length - (to - from) + 1 || next.text.getOrNull(from) != '\n' ||
+        next.text != text.replaceRange(from, to, "\n")) return next
+    val request = json("text" to text, "start" to text.byteOffset(from), "end" to text.byteOffset(to))
+    val edit = Native.newline(request.toString())?.let { JSONObject(it) } ?: return next
+    return replaceBytes(edit, edit.str("insert"))
+}
+
+private fun shown(words: String, markers: List<Marker>, quiet: Color) = VisualTransformation { input ->
+    if (input.text != words || markers.isEmpty()) {
+        TransformedText(input, OffsetMapping.Identity)
+    } else {
+        val typed = StringBuilder(words)
+        for (item in markers) {
+            val mark = when (item.kind) {
+                "bullet" -> "•"
+                "task_open" -> "☐\uFE0E"
+                "task_done" -> "☑\uFE0E"
+                else -> continue
+            }
+            val end = if (words[item.end - 1] == ' ') item.end - 1 else item.end
+            typed.replace(item.start, end, mark.padEnd(end - item.start, '\u200B'))
+        }
+        val drawing = buildAnnotatedString {
+            append(typed.toString())
+            for (item in markers) {
+                val spacing = if (item.kind == "bullet") 4.sp else 1.sp
+                val style = SpanStyle(color = quiet, letterSpacing = spacing, fontFeatureSettings = "tnum")
+                addStyle(style, item.start, item.end)
+            }
+        }
+        TransformedText(drawing, OffsetMapping.Identity)
+    }
+}
+
+@Composable
+fun MessageField(
+    gateway: Gateway,
+    draft: String,
+    project: String?,
+    prompt: String,
+    words: String,
+    modifier: Modifier
+) {
+    val look = LocalLook.current
+    var field by remember { mutableStateOf(TextFieldValue(words, TextRange(words.length))) }
+    val value = if (field.text == words) field else TextFieldValue(words, TextRange(words.length))
+    var focused by remember { mutableStateOf(false) }
+    val markers = remember(words) { markers(words) }
+    val drawing = remember(words, look.quiet) { shown(words, markers, look.quiet) }
+    val cursor = value.selection.takeIf { focused && it.collapsed }?.start
+    var menu by remember(words, cursor, project) { mutableStateOf<JSONObject?>(null) }
+    var chosen by remember(menu) { mutableIntStateOf(menu?.optInt("likely", -1) ?: -1) }
+    val choices = menu?.rows("choices").orEmpty()
+
+    fun type(next: TextFieldValue) {
+        field = next
+        if (next.text != words) gateway.type(draft, next.text)
+    }
+
+    fun pick(choice: JSONObject) {
+        val at = menu ?: return
+        menu = null
+        type(value.replaceBytes(at, choice.str("written")))
+    }
+
+    LaunchedEffect(cursor, words, project, gateway.skillsHeard, gateway.standing, gateway.start) {
+        if (cursor == null) return@LaunchedEffect
+        val ask = json("ask" to "skills", "text" to words, "cursor" to words.byteOffset(cursor))
+        if (project == null) ask.put("thread", draft) else ask.put("project", project)
+        menu = try {
+            gateway.request(ask) as? JSONObject
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    BoxWithConstraints(modifier) {
+        BasicTextField(
+            value, { type(value.edit(it, markers)) },
+            Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+                .semantics { contentDescription = "Message" }
+                .onPreviewKeyEvent { event ->
+                    val count = choices.size
+                    if (count == 0 || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val choice = choices.getOrNull(chosen)
+                    when (event.key) {
+                        Key.DirectionUp -> chosen = (if (chosen <= 0) count else chosen) - 1
+                        Key.DirectionDown -> chosen = (chosen + 1) % count
+                        Key.Escape -> menu = null
+                        Key.Enter, Key.Tab -> {
+                            if (choice == null || event.key == Key.Enter && choice.bool("is_typed")) {
+                                return@onPreviewKeyEvent false
+                            }
+                            pick(choice)
+                        }
+                        else -> return@onPreviewKeyEvent false
+                    }
+                    true
+                },
+            textStyle = Type.reading.copy(color = look.text),
+            cursorBrush = SolidColor(look.text),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            maxLines = if (project == null) 6 else Int.MAX_VALUE,
+            visualTransformation = drawing,
+            decorationBox = { field ->
+                Box {
+                    if (words.isEmpty()) Text(prompt, color = look.quiet, style = Type.reading)
+                    field()
+                }
+            }
+        )
+        if (choices.isNotEmpty()) {
+            SkillList(choices, chosen, maxWidth, { menu = null }, ::pick)
+        }
+    }
+}
+
+@Composable
+private fun SkillList(
+    choices: List<JSONObject>, chosen: Int, width: Dp, dismiss: () -> Unit, pick: (JSONObject) -> Unit
+) {
+    val look = LocalLook.current
+    val gap = with(LocalDensity.current) { 23.dp.roundToPx() }
+    val above = remember(gap) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize
+            ) = IntOffset(anchorBounds.left, (anchorBounds.top - popupContentSize.height - gap).coerceAtLeast(0))
+        }
+    }
+    Popup(above, onDismissRequest = dismiss) {
+        val rows = rememberLazyListState()
+        LaunchedEffect(chosen) { if (chosen >= 0) rows.scrollToItem(chosen) }
+        LazyColumn(
+            Modifier.width(width.coerceAtMost(520.dp)).heightIn(max = Size.row * 5.5f + 10.dp)
+                .background(look.pop, RoundedCornerShape(Rounded.popup)).padding(5.dp),
+            state = rows
+        ) {
+            itemsIndexed(choices) { at, skill ->
+                val ground = if (at == chosen) look.raise3 else Color.Transparent
+                Row(
+                    Modifier.fillMaxWidth().height(Size.row)
+                        .background(ground, RoundedCornerShape(Rounded.control))
+                        .press { pick(skill) }.padding(horizontal = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(skill.str("name"), color = look.text, style = Type.control, maxLines = 1)
+                    Text(
+                        skill.str("about"), Modifier.weight(1f), color = if (at == chosen) look.quiet else look.faint,
+                        style = Type.note, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    Text(skill.str("from"), color = look.quiet, style = Type.note, maxLines = 1)
+                }
+            }
+        }
+    }
+}

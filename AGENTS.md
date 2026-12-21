@@ -6,8 +6,10 @@
 - **A worker runs its threads and keeps their conversations.** Whatever else it knows, it reports to the gateway.
 - **A client is an interface to it.** It shows what the gateway says, and sends what someone wants. It never asks a
   device, goes through several, or works out what another client needs too. Design the gateway's API for that first.
-- **The desktop app is a full client:** it manages everything. **The iPhone app is a thin one:** it reads, answers and
-  starts threads, and manages profiles.
+- **The desktop app is a full client:** it manages everything. **The mobile apps are thin clients:** they read, answer and
+  start threads, and manage profiles.
+- **iOS and Android are one mobile product. Change one, change both.** Keep design, layout, behavior and features in
+  sync in the same commit.
 
 ## Commands
 `./dev` lists the rest.
@@ -20,6 +22,8 @@
 | Conversation page | `npm test` and `npm run check` in `web/conversation` |
 | Site and docs | `npm test` and `npm run build` in `web/site` |
 | Try the app, away from the user's | `./dev look` |
+| Build the Android app | `./dev android build` |
+| See the Android app on a throwaway emulator | `./dev android shot sidebar dark --mock typical` |
 | See what it did, and why it's slow, stuck or flaky | `./dev trace` |
 
 ## Ask first
@@ -75,7 +79,7 @@
 | How an agent is run. We never touch its prompt or tools | `docs/terms.md` |
 | Installers and updates | `docs/installers.md` |
 | The conversation page | `web/conversation/README.md` |
-| The iPhone app | `docs/ios.md` |
+| The mobile apps | `docs/ios.md` |
 | Extensions | `docs/extensions.md` |
 | Traces and logs | `docs/telemetry.md` |
 | Builds, tests, other devices | `README.md` |

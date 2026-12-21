@@ -1,0 +1,155 @@
+#!/bin/sh
+
+set -eu
+cd "$(dirname "$0")/.."
+export ANDROID_HOME=${ANDROID_HOME:-$HOME/Android/Sdk}
+export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+apk=$PWD/android/app/build/outputs/apk/debug/app-debug.apk
+shots=$PWD/target/android-shots
+app=tools.meh.phone
+
+fail() { echo "$*" >&2; exit 1; }
+
+usage() {
+  cat << 'USAGE'
+./dev android build                  build a debug APK for the emulator
+  --abi arm64-v8a                    build for a phone instead
+./dev android shot <screen> <look>   build it, render a screen to target/android-shots and quit.
+                                     The screen is pair, sidebar, jump, thread, new or all.
+                                     The look is dark, light or both
+  --mock <scenario>                  typical (default), empty, offline, error, crowd or long
+  --thread words                     the thread whose title has these words
+  --typed words                      what's typed in a new thread or a search
+  --say words                        send these in the thread before the shot
+  --size 890x626                     the screen size in dp, instead of a Pixel 8's
+USAGE
+}
+
+build() {
+  case "$1" in
+    x86_64) target=x86_64-linux-android ;;
+    arm64-v8a) target=aarch64-linux-android ;;
+    *) fail "the ABI is x86_64 or arm64-v8a" ;;
+  esac
+  scripts/android-rust.sh "$target"
+  android/gradlew -p android -Pabi="$1" :app:assembleDebug
+  echo "built $apk"
+}
+
+device() { timeout 60 adb -s "$serial" "$@"; }
+
+cleanup() {
+  if [ -n "${pid:-}" ] && kill -0 "$pid" 2>/dev/null; then
+    if [ -z "${serial:-}" ] || ! device emu kill >/dev/null 2>&1; then
+      kill "$pid" 2>/dev/null || true
+    fi
+    wait "$pid" || true
+  fi
+  rm -rf "$work"
+}
+
+boot() {
+  work=$(mktemp -d /tmp/meh-android.XXXXXX)
+  trap cleanup EXIT
+  trap 'exit 1' HUP INT TERM
+  export ANDROID_AVD_HOME="$work"
+  name=$(basename "$work")
+  echo no | avdmanager --silent create avd --name "$name" --device pixel_8 \
+    --package 'system-images;android-36;google_apis;x86_64'
+  adb start-server
+  emulator -avd "$name" -no-window -no-snapshot -no-audio -no-boot-anim -no-metrics -gpu software \
+    -report-console "unix:$work/console" >"$work/log" 2>&1 &
+  pid=$!
+  port=$(timeout 30 nc -lU "$work/console") || { grep -v androidboot "$work/log" >&2; fail "the emulator didn't start"; }
+  serial=emulator-$port
+  timeout 150 adb -s "$serial" wait-for-device logcat -b events -m 1 -s uc_finish_user_boot || {
+    grep -v androidboot "$work/log" >&2
+    fail "the emulator didn't boot"
+  }
+  device shell wm dismiss-keyguard
+  device shell cmd connectivity airplane-mode enable
+  device shell settings put global window_animation_scale 0
+  device shell settings put global transition_animation_scale 0
+  if [ -n "$size" ]; then
+    device shell wm size "${size%x*}dpx${size#*x}dp"
+  fi
+}
+
+quoted() { printf "'%s'" "$(printf %s "$1" | sed "s/'/'\\\\''/g")"; }
+
+capture() {
+  file=$shots/$screen-$look.png
+  device shell pm clear "$app" >/dev/null
+  device logcat -c
+  device shell am start -S -W -n "$app/.MainActivity" --es MehShot "$screen" --es MehLook "$look" \
+    --es MehMock "$(quoted "$scenario")" --ez MehMockInstant true "$@"
+  if ! device logcat -e ready -m 1 -s MehShot; then
+    device logcat -d -s MehShot AndroidRuntime chromium libc >&2
+    fail "no shot of $screen in $look"
+  fi
+  device exec-out screencap -p > "$work/shot.png"
+  [ -s "$work/shot.png" ] || fail "the emulator didn't take a picture"
+  mv "$work/shot.png" "$file"
+  echo "$file"
+}
+
+command=${1:-}
+[ $# = 0 ] || shift
+case "$command" in
+  build)
+    if [ $# = 0 ]; then
+      build x86_64
+    else
+      [ $# = 2 ] && [ "$1" = --abi ] || fail 'build takes only --abi'
+      build "$2"
+    fi
+    ;;
+  shot)
+    [ $# -ge 2 ] || fail 'shot takes a screen and a look'
+    case "$1" in
+      all) screens="pair sidebar thread new" ;;
+      pair | sidebar | jump | thread | new) screens=$1 ;;
+      *) fail "don't know the screen $1" ;;
+    esac
+    case "$2" in
+      both) looks="dark light" ;;
+      dark | light) looks=$2 ;;
+      *) fail "don't know the look $2" ;;
+    esac
+    shift 2
+    size=''
+    scenario=typical
+    count=$#
+    while [ "$count" -gt 0 ]; do
+      [ "$count" -ge 2 ] || fail "$1 needs words after it"
+      flag=$1 value=$2
+      shift 2
+      count=$((count - 2))
+      case "$flag" in
+        --mock) scenario=$value ;;
+        --thread) set -- "$@" --es MehShotThread "$(quoted "$value")" ;;
+        --typed) set -- "$@" --es MehShotTyped "$(quoted "$value")" ;;
+        --say)
+          [ "$screens" = thread ] || fail '--say needs a thread shot'
+          set -- "$@" --es MehShotSay "$(quoted "$value")"
+          ;;
+        --size)
+          echo "$value" | grep -Eq '^[0-9]+x[0-9]+$' || fail 'give a size like 890x626'
+          size=$value
+          ;;
+        *) fail "don't know $flag. ./dev android says what there is" ;;
+      esac
+    done
+    build x86_64
+    mkdir -p "$shots"
+    boot
+    device install "$apk"
+    for look in $looks; do
+      for screen in $screens; do
+        capture "$@"
+      done
+    done
+    ;;
+  '' | help | --help | -h) usage ;;
+  *) usage >&2; exit 1 ;;
+esac

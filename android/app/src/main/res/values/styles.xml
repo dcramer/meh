@@ -1,0 +1,7 @@
+<resources>
+    <color name="night">#161719</color>
+    <style name="Meh" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/night</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

@@ -1,0 +1,276 @@
+package tools.meh.phone
+
+import android.animation.ValueAnimator
+import android.content.res.AssetManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.util.LruCache
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.caverock.androidsvg.SVG
+import org.json.JSONObject
+import kotlin.math.PI
+import kotlin.math.cos
+
+val LocalStill = staticCompositionLocalOf { false }
+
+object Motion {
+    val curve = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
+    const val quick = 120
+    const val usual = 200
+    const val slow = 480
+}
+
+fun Modifier.press(enabled: Boolean = true, action: () -> Unit): Modifier = composed {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val opacity by animateFloatAsState(
+        if (pressed) 0.7f else 1f,
+        tween(if (LocalStill.current) 0 else Motion.quick, easing = Motion.curve)
+    )
+    graphicsLayer { alpha = opacity }.clickable(
+        interactionSource = source,
+        indication = null,
+        role = Role.Button,
+        enabled = enabled,
+        onClick = action
+    )
+}
+
+private val drawings = LruCache<String, ImageBitmap>(128)
+
+private fun AssetManager.icon(name: String, pixels: Int): ImageBitmap? {
+    val key = "$name-$pixels"
+    drawings[key]?.let { return it }
+    if (name.isBlank() || '/' in name) return null
+    val svg = runCatching { SVG.getFromAsset(this, "icons/$name.svg") }.getOrNull() ?: return null
+    val image = Bitmap.createBitmap(pixels, pixels, Bitmap.Config.ARGB_8888)
+    svg.setDocumentWidth("100%")
+    svg.setDocumentHeight("100%")
+    svg.renderToCanvas(Canvas(image))
+    return image.asImageBitmap().also { drawings.put(key, it) }
+}
+
+@Composable
+fun Icon(
+    name: String,
+    size: Dp = Size.icon,
+    color: Color = LocalLook.current.quiet,
+    modifier: Modifier = Modifier
+) {
+    val assets = LocalContext.current.assets
+    val pixels = with(LocalDensity.current) { size.roundToPx() }
+    val image = remember(name, pixels) { assets.icon(name, pixels) }
+    if (image == null) {
+        Spacer(modifier.size(size))
+    } else {
+        Image(image, null, modifier.size(size), colorFilter = ColorFilter.tint(color))
+    }
+}
+
+@Composable
+fun IconButton(icon: String, name: String, isOn: Boolean = false, action: () -> Unit) {
+    val look = LocalLook.current
+    Box(
+        Modifier.size(Size.row).press(action = action).semantics {
+            contentDescription = name
+            if (isOn) selected = true
+        },
+        contentAlignment = Alignment.Center
+    ) {
+        if (isOn) Spacer(Modifier.size(30.dp).background(look.pick, RoundedCornerShape(Rounded.control)))
+        Icon(icon, color = if (isOn) look.text else look.quiet)
+    }
+}
+
+@Composable
+private fun flash(): State<Float> {
+    val still = LocalStill.current
+    return produceState(0.5f, still) {
+        while (!still) {
+            val frame = withFrameNanos { it * 30 / 1_000_000_000 }
+            value = (frame % 72) / 72f
+        }
+    }
+}
+
+@Composable
+fun WorkingWords(
+    words: String,
+    isWorking: Boolean,
+    color: Color,
+    style: TextStyle = Type.threadTitle,
+    modifier: Modifier = Modifier
+) {
+    val look = LocalLook.current
+    val lit = if (isWorking && ValueAnimator.areAnimatorsEnabled()) {
+        val part by flash()
+        val colours = listOf(look.faint, look.text, look.faint)
+        Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                val centre = (part * 1.7f - 0.35f) * size.width
+                val wide = size.width * 0.35f
+                val light = Brush.horizontalGradient(colours, centre - wide, centre + wide)
+                drawRect(light, blendMode = BlendMode.SrcIn)
+            }
+    } else Modifier
+    Text(words, modifier.then(lit), style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+fun StateMark(state: String, working: Boolean = false) {
+    val look = LocalLook.current
+    val light = if (working && !LocalStill.current && ValueAnimator.areAnimatorsEnabled()) {
+        val part by flash()
+        Modifier.graphicsLayer { alpha = 0.65f + 0.35f * cos(part * 2 * PI).toFloat() }
+    } else Modifier
+    Box(Modifier.size(Size.icon).then(light), contentAlignment = Alignment.Center) {
+        when (state) {
+            "needs_you" -> Dot(look.needsYou)
+            "failed" -> Dot(look.failed)
+            "unread" -> Dot(look.news)
+            "working" -> Icon("ring", 11.dp, look.ring)
+            "later" -> Icon("ring-later", 11.dp, look.ring)
+        }
+    }
+}
+
+@Composable
+private fun Dot(color: Color) {
+    Spacer(Modifier.size(8.dp).background(color, CircleShape))
+}
+
+@Composable
+fun FailedLine(words: String) {
+    val look = LocalLook.current
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon("x", color = look.failed, modifier = Modifier.padding(top = 1.dp))
+        Text(words, style = Type.control, color = look.text)
+    }
+}
+
+@Composable
+private fun RoundButton(name: String, isOff: Boolean, action: () -> Unit, symbol: @Composable (Color) -> Unit) {
+    val look = LocalLook.current
+    Box(
+        Modifier.size(Size.row).press(!isOff, action).semantics { contentDescription = name },
+        contentAlignment = Alignment.Center
+    ) {
+        Spacer(Modifier.size(Size.round).background(if (isOff) look.raise3 else look.text, CircleShape))
+        symbol(if (isOff) look.faint else look.ink)
+    }
+}
+
+@Composable
+fun SendButton(isOff: Boolean, action: () -> Unit) {
+    RoundButton("Send", isOff, action) { Icon("arrow-up", color = it) }
+}
+
+@Composable
+fun StopButton(hasQueue: Boolean, isOff: Boolean, action: () -> Unit) {
+    val name = if (hasQueue) "Stop and send what's waiting" else "Stop"
+    RoundButton(name, isOff, action) {
+        Spacer(Modifier.size(11.dp).background(it, RoundedCornerShape(2.dp)))
+    }
+}
+
+@Composable
+fun RowGroup(title: String, rows: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(title, Modifier.semantics { heading() }, style = Type.heading, color = LocalLook.current.text)
+        Column(
+            Modifier.clip(RoundedCornerShape(Rounded.popup)),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            content = rows
+        )
+    }
+}
+
+@Composable
+fun Panel(content: @Composable BoxScope.() -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().heightIn(min = 60.dp).background(LocalLook.current.panel)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        contentAlignment = Alignment.CenterStart,
+        content = content
+    )
+}
+
+@Composable
+fun <T> Segments(choices: List<Pair<T, String>>, chosen: T, hasGround: Boolean = true, choose: (T) -> Unit) {
+    val look = LocalLook.current
+    val ground = if (!hasGround) Color.Transparent else if (look.isDark) look.deep else look.raise2
+    val picked = if (!hasGround) look.raise2 else if (look.isDark) look.raise3 else look.ink
+    val bold = Type.sans(Size.control, FontWeight.SemiBold)
+    Row(
+        Modifier.background(ground, RoundedCornerShape(Rounded.card)).padding(if (hasGround) 2.dp else 0.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        for ((value, title) in choices) {
+            val isOn = chosen == value
+            Box(
+                Modifier.height(if (hasGround) 40.dp else Size.row).press { choose(value) }
+                    .semantics { selected = isOn }.padding(vertical = if (hasGround) 0.dp else 6.dp)
+                    .background(if (isOn) picked else Color.Transparent, RoundedCornerShape(Rounded.control))
+                    .padding(horizontal = 11.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(title, Modifier.clearAndSetSemantics {}, style = bold, color = Color.Transparent)
+                Text(title, style = if (isOn) bold else Type.control, color = if (isOn) look.text else look.quiet)
+            }
+        }
+    }
+}
+
+@Composable
+fun Switch(isOn: Boolean) {
+    val look = LocalLook.current
+    val position by animateDpAsState(
+        if (isOn) 18.dp else 0.dp,
+        tween(if (LocalStill.current) 0 else Motion.usual, easing = Motion.curve)
+    )
+    Box(Modifier.width(Size.row).background(if (isOn) look.text else look.raise3, CircleShape).padding(3.dp)) {
+        Spacer(Modifier.offset(x = position).size(20.dp).background(if (isOn) look.ink else look.quiet, CircleShape))
+    }
+}
+
+@Composable
+fun Within(title: String) {
+    val look = LocalLook.current
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon("corner-left-up", 12.dp, look.faint)
+        Text(title, style = Type.besideTitle, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+fun PullRequestIcon(pr: JSONObject) {
+    Icon(pr.getString("icon"), 12.dp, LocalLook.current.colour(pr.getString("tone")))
+}

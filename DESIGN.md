@@ -6,7 +6,7 @@ omitted:
   - section: spacing
     reason: There's no scale. ui.rs has the sizes of each part
   - section: components
-    reason: They're code, in crates/meh-app/src/ui.rs and ios/Meh/Kit.swift
+    reason: They're code, in crates/meh-app/src/ui.rs, ios/Meh/Kit.swift and android/app/src/main/java/tools/meh/phone/Kit.kt
 colors:
   primary: "#161719"
   on-primary: "#eceae6"
@@ -95,21 +95,24 @@ that catches your eye. All the character is in the drawings, and they stay out o
 
 ### The same in every app
 
-The desktop app, the iPhone app and the conversation page are one product. **The layout fits the screen. The look doesn't
+The desktop app, the mobile apps and the conversation page are one product. **The layout fits the screen. The look doesn't
 change.** Colours, type, marks, icons and words are the same everywhere. Where things go, how big you tap, how round corners
 are, and the system's own menus and keyboard are up to each app.
+
+**iOS and Android are one mobile product. Change one, change both.** Match design, layout, behavior and features at
+the same screen size.
 
 - **Copy what's there, don't design it again.** If a platform's habit disagrees, such as SF Symbols, ours wins.
 - **Change one, change them all,** in the same commit. If you can't, file an issue that says what's missing where.
 - **Decide it once, in Rust.** What a mark means, which icon stands for what and what a greeting says come from
   [`meh-client`](crates/meh-client).
 - **A finger needs 44 points,** from space around the drawing, not bigger type. Subthreads in the sidebar are 42.
-- **Compare before calling it done:** the same screen of both apps, light and dark.
+- **Compare before calling it done:** the same screen of each app, light and dark.
 
-| | Desktop | iPhone |
+| | Desktop | iOS and Android |
 | --- | --- | --- |
 | Colours | [`meh-client`](crates/meh-client/src/look.rs) | The same, which `./dev types` writes |
-| Type, marks, buttons | [`ui.rs`](crates/meh-app/src/ui.rs) | [`Type.swift`](ios/Meh/Type.swift), [`Kit.swift`](ios/Meh/Kit.swift) |
+| Type, marks, buttons | [`ui.rs`](crates/meh-app/src/ui.rs) | [`Type.swift`](ios/Meh/Type.swift), [`Kit.swift`](ios/Meh/Kit.swift), [`Type.kt`](android/app/src/main/java/tools/meh/phone/Type.kt), [`Kit.kt`](android/app/src/main/java/tools/meh/phone/Kit.kt) |
 | Corners | [`ui.rs`](crates/meh-app/src/ui.rs) | [`corners.rs`](crates/meh-client/src/corners.rs), which `./dev types` writes |
 | Icons | Lucide, and [`logos`](crates/meh-app/logos) | The same files, in [`Icons`](ios/Meh/Assets.xcassets/Icons) |
 
@@ -140,7 +143,7 @@ are, and the system's own menus and keyboard are up to each app.
 ## Layout
 
 - **In a conversation, everything starts on one edge,** and so does what you type. A mark is on that edge with its words 22
-  further in. Only a card's ground hangs outside it. On the iPhone, what you type is 8 further in, clear of the round corner.
+  further in. Only a card's ground hangs outside it. On mobile, what you type is 8 further in, clear of the round corner.
 - **What shows when you point has room kept for it.** Nothing moves or gets covered.
 - **There's no title bar.** The top row is what you drag, and [`titlebar.rs`](crates/meh-app/src/titlebar.rs) keeps room for
   the window's buttons.
@@ -162,8 +165,8 @@ are, and the system's own menus and keyboard are up to each app.
 
 ## Shapes
 
-The bigger the thing, the rounder: a button 6, a card 8, a popup 10, a page in a conversation 12. The iPhone app is rounder:
-10, 14, 20, and 26 for the message box, and its round buttons are circles.
+The bigger the thing, the rounder: a button 6, a card 8, a popup 10, a page in a conversation 12. The mobile apps are rounder:
+10, 14, 20, and 26 for the message box, and their round buttons are circles.
 
 A small action everyone knows is an icon, with its name in a tooltip: open, copy, save, zoom, close. Anything else says what it
 does in words.
@@ -215,7 +218,7 @@ Those are still casual, just plain:
 - **An error says what to do next.**
 
 **A client** is anything that connects to a gateway to follow threads: the desktop app, the
-iPhone app or a script. **The app** is only the desktop program. An MCP app is a page in a conversation.
+iOS or Android app or a script. **The app** is only the desktop program. An MCP app is a page in a conversation.
 
 The name is always lowercase, except when it's a word: “Nothing needs you. Meh.” Everything else is in sentence case.
 

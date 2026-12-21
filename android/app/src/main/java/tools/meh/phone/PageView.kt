@@ -1,0 +1,209 @@
+package tools.meh.phone
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.util.Base64
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
+import android.view.MotionEvent
+import android.webkit.*
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import java.io.InputStream
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+
+private const val address = "meh://page/"
+private const val lockdown = """
+    delete window.RTCPeerConnection;
+    delete window.webkitRTCPeerConnection;
+    delete window.WebTransport;
+    if (window !== window.top) {
+        delete window.ipc;
+        delete Navigator.prototype.clipboard;
+        delete Navigator.prototype.share;
+        delete Document.prototype.execCommand;
+    }
+"""
+
+@Composable
+fun PageView(gateway: Gateway) {
+    val look = LocalLook.current
+    val focus = LocalFocusManager.current
+    var page by remember { mutableStateOf<Conversation?>(null) }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { page?.fence() }
+    AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { context -> Conversation(context, gateway) { focus.clearFocus() }.also { page = it } },
+        update = { it.setBackgroundColor(look.ink.toArgb()) },
+        onRelease = {
+            page = null
+            it.release()
+        }
+    )
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+private class Conversation(context: Context, val gateway: Gateway, val touched: () -> Unit) : WebView(context) {
+    private val run: (String) -> Unit = { evaluateJavascript(it, null) }
+    private var started = false
+    private var released = false
+
+    init {
+        contentDescription = "Conversation"
+        layoutParams = android.view.ViewGroup.LayoutParams(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        settings.apply {
+            javaScriptEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            setSupportZoom(false)
+            setGeolocationEnabled(false)
+            cacheMode = WebSettings.LOAD_NO_CACHE
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        }
+        CookieManager.getInstance().setAcceptCookie(false)
+        webViewClient = PageClient(gateway)
+        webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) = request.deny()
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)
+        ) {
+            val origins = setOf("*")
+            WebViewCompat.addWebMessageListener(this, "ipc", origins) { view, message, _, main, _ ->
+                if (main && view.url == address && message.type == WebMessageCompat.TYPE_STRING) {
+                    val said = message.data?.let { runCatching { JSONObject(it) }.getOrNull() }
+                    if (said != null) {
+                        if (said.str("call") == "ready") gateway.loaded = true
+                        gateway.ask("page_said", "said" to said)
+                    }
+                }
+            }
+            WebViewCompat.addDocumentStartJavaScript(this, lockdown, origins)
+            gateway.runPage = run
+            fence()
+        } else {
+            gateway.trouble = "Update Android System WebView to open this conversation."
+        }
+    }
+
+    fun fence() {
+        if (released || gateway.runPage !== run || !WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return
+        val port = gateway.raiseFence().takeIf { it > 0 } ?: 9
+        val config = ProxyConfig.Builder().addProxyRule("http://127.0.0.1:$port").removeImplicitRules().build()
+        ProxyController.getInstance().setProxyOverride(config, context.mainExecutor) {
+            if (!released && !started) {
+                started = true
+                loadUrl(address)
+            }
+        }
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) touched()
+        return super.onTouchEvent(event)
+    }
+
+    override fun startActionMode(callback: ActionMode.Callback, type: Int): ActionMode? {
+        val selection = object : ActionMode.Callback2() {
+            private var copy: MenuItem? = null
+
+            override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+                if (!callback.onCreateActionMode(mode, menu)) return false
+                copy = menu.add("Copy message")
+                return true
+            }
+
+            override fun onPrepareActionMode(mode: ActionMode, menu: Menu) = callback.onPrepareActionMode(mode, menu)
+
+            override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+                if (item !== copy) return callback.onActionItemClicked(mode, item)
+                gateway.ask("copy_message")
+                mode.finish()
+                return true
+            }
+
+            override fun onDestroyActionMode(mode: ActionMode) = callback.onDestroyActionMode(mode)
+
+            override fun onGetContentRect(mode: ActionMode, view: android.view.View, out: android.graphics.Rect) {
+                if (callback is ActionMode.Callback2) callback.onGetContentRect(mode, view, out)
+                else super.onGetContentRect(mode, view, out)
+            }
+        }
+        return super.startActionMode(selection, type)
+    }
+
+    fun release() {
+        released = true
+        if (gateway.runPage === run) {
+            gateway.runPage = null
+            gateway.loaded = false
+        }
+        destroy()
+    }
+}
+
+private class PageClient(val gateway: Gateway) : WebViewClient() {
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+        val url = request.url
+        return request.isForMainFrame || url.scheme != "meh-app" || url.authority != "frame"
+    }
+
+    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+        val url = request.url
+        val path = url.path.orEmpty()
+        if (request.isForMainFrame) {
+            if (url.toString() != address || request.method != "GET") return missing()
+            return response("text/html", gateway.context.assets.open("conversation.html"))
+        }
+        if (url.scheme == "https") return null
+        if (request.method != "GET") return missing()
+        val frame = url.scheme == "meh-app" && url.authority == "frame"
+        val ask = when {
+            frame -> json("ask" to "frame", "path" to path)
+            url.scheme == "meh" && url.authority == "page" && path.startsWith("/blob/") ->
+                json("ask" to "blob", "blob" to path.removePrefix("/blob/"))
+            else -> return missing()
+        }
+        return runCatching {
+            val found = runBlocking { withTimeout(30_000) { gateway.request(ask) as JSONObject } }
+            if (found.bool("is_cleared")) return missing(410)
+            val policy = if (frame) found.getString("policy") else "default-src 'none'; sandbox"
+            val mime = if (frame) "text/html" else found.getString("mime")
+            val bytes = Base64.decode(found.getString("bytes"), Base64.DEFAULT)
+            response(mime, bytes.inputStream(), policy)
+        }.getOrElse { missing() }
+    }
+
+    private fun missing(status: Int = 404): WebResourceResponse {
+        val reason = if (status == 410) "Cleared" else "Not here"
+        return WebResourceResponse("text/plain", "utf-8", status, reason, emptyMap(), reason.byteInputStream())
+    }
+
+    private fun response(mime: String, body: InputStream, policy: String? = null): WebResourceResponse {
+        val headers = mutableMapOf(
+            "X-Content-Type-Options" to "nosniff",
+            "Cache-Control" to "no-store",
+            "Permissions-Policy" to "camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=()"
+        )
+        if (policy != null) headers["Content-Security-Policy"] = policy
+        return WebResourceResponse(mime, if (mime.startsWith("text/")) "utf-8" else null, 200, "OK", headers, body)
+    }
+}

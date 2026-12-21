@@ -1,0 +1,92 @@
+plugins {
+    id("com.android.application") version "8.11.0"
+    id("org.jetbrains.kotlin.android") version "2.1.20"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.1.20"
+}
+
+val repo = rootDir.parentFile
+val mobileFiles = layout.buildDirectory.dir("generated/mobile")
+val phoneResources by tasks.registering(Sync::class) {
+    into(mobileFiles)
+    from(repo.resolve("crates/meh-app/fonts")) {
+        include("*.ttf")
+        rename { it.lowercase().replace('-', '_') }
+        into("res/font")
+    }
+    from(repo.resolve("ios/Meh/Assets.xcassets/Icons")) {
+        include("**/*.svg")
+        eachFile { path = "assets/icons/$name" }
+        includeEmptyDirs = false
+    }
+    from(repo.resolve("brand/android/foreground.png")) {
+        into("res/drawable-nodpi")
+    }
+    from(repo.resolve("brand/android")) {
+        include("monochrome.svg", "notification.svg")
+        into("res/drawable")
+        rename { it.replace(".svg", ".xml") }
+        filter { svg: String ->
+            val size = svg.substringAfter("viewBox=\"0 0 ").substringBefore(" ")
+            val path = svg.substringAfter(" d=\"").substringBefore('"')
+            """<vector xmlns:android="http://schemas.android.com/apk/res/android"
+                android:width="${size}dp" android:height="${size}dp"
+                android:viewportWidth="$size" android:viewportHeight="$size">
+                <path android:fillColor="#ffffff" android:fillType="evenOdd" android:pathData="$path"/>
+            </vector>"""
+        }
+    }
+}
+
+val conversation by tasks.registering(Exec::class) {
+    val page = layout.buildDirectory.dir("generated/page")
+    inputs.files(fileTree(repo.resolve("web/conversation/src")))
+    inputs.files("build.gradle.kts", repo.resolve("scripts/pages.sh"), repo.resolve("web/conversation/build.mjs"),
+        repo.resolve("web/conversation/package-lock.json"))
+    outputs.dir(page)
+    commandLine(repo.resolve("scripts/pages.sh"), page.get().asFile)
+}
+
+android {
+    namespace = "tools.meh.phone"
+    compileSdk = 36
+    buildToolsVersion = "36.1.0"
+    ndkVersion = "29.0.14206865"
+    defaultConfig {
+        applicationId = "tools.meh.phone"
+        minSdk = 28
+        targetSdk = 36
+        versionCode = 1
+        versionName = "0.1"
+        ndk { abiFilters += providers.gradleProperty("abi").getOrElse("x86_64") }
+    }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.31.6"
+        }
+    }
+    sourceSets["main"].apply {
+        res.srcDir(mobileFiles.map { it.dir("res") })
+        assets.srcDirs(mobileFiles.map { it.dir("assets") }, layout.buildDirectory.dir("generated/page"))
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+tasks.named("preBuild") { dependsOn(phoneResources, conversation) }
+
+dependencies {
+    implementation(platform("androidx.compose:compose-bom:2025.08.01"))
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.webkit:webkit:1.14.0")
+    implementation("com.caverock:androidsvg-aar:1.4")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+}

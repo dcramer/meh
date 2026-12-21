@@ -1,0 +1,202 @@
+package tools.meh.phone
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+
+@Composable
+fun Shell(gateway: Gateway) {
+    val trail = rememberSaveable(saver = Trail.saver) {
+        Trail(Place.first(gateway), gateway.shot in listOf(null, "sidebar", "jump"))
+    }
+    val focus = LocalFocusManager.current
+    LaunchedEffect(gateway.state, trail.place) {
+        if (trail.place == Place.Empty) {
+            val first = Place.first(gateway)
+            if (first != Place.Empty) {
+                val sidebar = trail.atThreads
+                trail.go(first)
+                trail.atThreads = sidebar
+            }
+        }
+    }
+    LaunchedEffect(gateway.goTo, gateway.startOver, gateway.panel) {
+        gateway.goTo?.let { trail.open(it); gateway.goTo = null }
+        gateway.startOver?.let {
+            gateway.lastProject = it
+            trail.go(Place.New)
+            gateway.startOver = null
+        }
+        gateway.panel?.let {
+            trail.open(it.str("thread"))
+            trail.panel = it.str("panel")
+            gateway.panel = null
+        }
+    }
+    LaunchedEffect(trail.place) {
+        val id = trail.thread
+        if (id == null) gateway.ask("close") else gateway.ask("open", "thread" to id)
+        if (trail.place == Place.New && gateway.shot == "new") gateway.typed?.let { gateway.type("new", it) }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val phone = maxWidth < 600.dp
+        val covered = phone && (trail.atThreads || trail.panel != null)
+        LaunchedEffect(covered) {
+            focus.clearFocus()
+            gateway.ask("covered", "on" to covered)
+        }
+        BackHandler(trail.panel != null || phone && !trail.atThreads) {
+            if (trail.panel != null) trail.panel = null else trail.atThreads = true
+        }
+        if (phone) Drawer(gateway, trail) else Columns(gateway, trail, maxWidth >= 1080.dp)
+    }
+
+    val ready = when (gateway.shot) {
+        "new" -> gateway.start != null || gateway.state.rows("projects").isEmpty()
+        "jump" -> gateway.typed.isNullOrBlank() || gateway.found?.str("typed") == gateway.typed.trim()
+        "thread", "sidebar" -> trail.thread?.let { gateway.loaded && gateway.pageWaiting[it] == "no" } ?: true
+        else -> true
+    }
+    ShotReady(gateway, ready && gateway.standing == "online")
+}
+
+@Composable
+private fun Drawer(gateway: Gateway, trail: Trail) {
+    val look = LocalLook.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val width = (maxWidth - 56.dp).coerceAtLeast(0.dp)
+        val pixels = with(LocalDensity.current) { width.toPx().coerceAtLeast(1f) }
+        val out = trail.atThreads
+        var dragged by remember { mutableStateOf<Float?>(null) }
+        val shown by animateFloatAsState(
+            dragged ?: if (out) 1f else 0f,
+            tween(if (LocalStill.current || dragged != null) 0 else Motion.usual, easing = Motion.curve)
+        )
+        val drag = Modifier.draggable(
+            rememberDraggableState { delta ->
+                dragged = ((dragged ?: shown) + delta / pixels).coerceIn(0f, 1f)
+            },
+            Orientation.Horizontal,
+            onDragStopped = { speed ->
+                val predicted = (dragged ?: shown) + 0.2f * speed / pixels
+                trail.atThreads = predicted > if (out) 2f / 3f else 1f / 3f
+                dragged = null
+            }
+        )
+        val hidden = if (out || trail.panel != null) Modifier.clearAndSetSemantics {} else Modifier
+        Box(hidden.fillMaxSize().safeDrawingPadding()) {
+            MainPane(gateway, trail) { trail.atThreads = true }
+        }
+        if (shown > 0f) {
+            Spacer(Modifier.fillMaxSize().background(look.deep.copy(alpha = shown * if (look.isDark) 0.6f else 0.4f))
+                .press { trail.atThreads = false })
+            Box(
+                Modifier.offset { IntOffset(((shown - 1) * pixels).roundToInt(), 0) }
+                    .width(width).fillMaxHeight().background(look.rail).then(drag)
+                    .safeDrawingPadding().padding(horizontal = 12.dp)
+            ) {
+                Sidebar(gateway, trail)
+            }
+        } else {
+            Spacer(Modifier.fillMaxHeight().width(16.dp).then(drag))
+        }
+        if (trail.panel != null) {
+            Box(Modifier.fillMaxSize().background(look.ink).safeDrawingPadding()) {
+                PanelPane(trail)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Columns(gateway: Gateway, trail: Trail, three: Boolean) {
+    val look = LocalLook.current
+    val focus = LocalFocusManager.current
+    val hasList = !trail.listHidden && (three || trail.panel == null)
+    BoxWithConstraints(Modifier.fillMaxSize().background(look.rail)) {
+        val width = (maxWidth * 0.37f).coerceIn(280.dp, 320.dp) - 16.dp
+        Row(
+            Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            if (hasList) {
+                Box(Modifier.width(width)) {
+                    Sidebar(gateway, trail) {
+                        focus.clearFocus()
+                        trail.listHidden = true
+                    }
+                }
+            }
+            val pane = Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(Rounded.popup)).background(look.ink)
+            Box(pane) {
+                MainPane(gateway, trail, if (hasList) null else {
+                    {
+                        if (!three) trail.panel = null
+                        trail.listHidden = false
+                    }
+                })
+            }
+            if (trail.panel != null) Box(pane) { PanelPane(trail) }
+        }
+    }
+}
+
+@Composable
+private fun PanelPane(trail: Trail) {
+    Row(Modifier.height(Size.bar).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Changes and files", Modifier.weight(1f), color = LocalLook.current.text, style = Type.barTitle)
+        IconButton("x", "Close") { trail.panel = null }
+    }
+}
+
+@Composable
+private fun MainPane(gateway: Gateway, trail: Trail, showSidebar: (() -> Unit)?) {
+    val look = LocalLook.current
+    when (val place = trail.place) {
+        is Place.Thread -> ThreadScreen(gateway, place.id, trail, showSidebar)
+        Place.New -> NewThreadScreen(gateway, showSidebar, trail::open)
+        else -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            val title = when (place) {
+                Place.Settings -> "Settings"
+                Place.Notifications -> "Notifications"
+                else -> ""
+            }
+            Row(Modifier.fillMaxWidth().height(Size.bar), verticalAlignment = Alignment.CenterVertically) {
+                if (showSidebar != null) IconButton("panel-left", "Show the sidebar", action = showSidebar)
+                else Spacer(Modifier.width(16.dp))
+                Text(title, color = look.text, style = Type.barTitle)
+            }
+            if (place == Place.Empty) {
+                Spacer(Modifier.weight(1f))
+                val words = when {
+                    !gateway.state.bool("synced") -> "Waiting for ${gateway.name.ifEmpty { "your gateway" }}."
+                    gateway.state.obj("threads")?.length() == 0 -> "No threads yet."
+                    else -> gateway.state.str("all_quiet")
+                }
+                Text(words, color = look.text, style = Type.greeting.copy(fontSize = Size.title))
+                Spacer(Modifier.height(14.dp))
+                Text("New thread", Modifier.background(look.raise2, RoundedCornerShape(Rounded.control))
+                    .press { trail.go(Place.New) }.padding(14.dp), color = look.text, style = Type.control)
+                Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
