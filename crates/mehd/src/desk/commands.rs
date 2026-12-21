@@ -22,8 +22,8 @@ use meh_link::{
     shared::State,
 };
 use meh_proto::{
-    extension::{Command, Download, ExtensionId, FilledIn, ours_in},
-    id::ThreadId,
+    extension::{Command, Download, ExtensionId, FilledIn, is_own, ours_in},
+    id::{DeviceId, ThreadId},
 };
 use sha2::{Digest as _, Sha256};
 use std::{
@@ -291,6 +291,28 @@ pub fn all_wanted(state: &State) -> BTreeSet<(String, String)> {
     all.collect()
 }
 
+#[derive(Debug, Default, PartialEq)]
+struct Whose {
+    ours: BTreeSet<String>,
+    theirs: BTreeSet<String>,
+}
+
+impl Whose {
+    fn among(state: &State, device: DeviceId, path: &str) -> Self {
+        let mut whose = Self::default();
+        for (name, its) in all_brought(state) {
+            let is_mehs = !is_own(its.extension.as_str());
+            let goes_first = is_mehs && opened_for(state, device, its.extension, &name).is_ok();
+            if !goes_first && stand_in::somebodys_own(path, &name).is_some() {
+                whose.theirs.insert(name);
+            } else if state.lends_to(device, its.extension) {
+                whose.ours.insert(name);
+            }
+        }
+        whose
+    }
+}
+
 impl Desk {
     pub(super) fn remove_unused_commands(
         &self,
@@ -313,21 +335,16 @@ impl Desk {
         let Some(state) = self.heard_state() else {
             return;
         };
-        let device = self.own();
         let latest = search_path::latest().map(|(_, path)| path);
-        let path = path.map(str::to_owned).or(latest).unwrap_or_default();
-        let is_better_than_none = |name: &str, its: &Brought| {
-            opened_for(&state, device, its.extension, name).is_ok()
-                || stand_in::somebodys_own(&path, name).is_none()
-        };
-        let all = all_brought(&state).into_iter();
-        let lent = all.filter(|(_, its)| state.lends_to(device, its.extension));
-        let lent = lent.filter(|(name, its)| is_better_than_none(name, its));
-        let lent = lent.map(|(name, _)| name).collect();
+        let path = path.map(str::to_owned).or(latest);
+        let whose = Whose::among(&state, self.own(), path.as_deref().unwrap_or_default());
         let _one = self.0.commands.laying.lock().unwrap();
         let laid_out = std::env::current_exe()
-            .and_then(|mehd| stand_in::lay_out(&self.stand_ins(), &mehd, &lent));
+            .and_then(|mehd| stand_in::lay_out(&self.stand_ins(), &mehd, &whose.ours));
         log_error("couldn't lay out commands", laid_out);
+        if path.is_some() {
+            self.set_info(|info| info.extensions.own_commands = whose.theirs);
+        }
     }
 
     pub fn commands_in(&self, path: &str) -> PathBuf {
@@ -404,6 +421,9 @@ impl Desk {
 mod tests {
     use super::*;
     use flate2::{Compression, write::GzEncoder};
+    use meh_link::shared::SignedIn;
+    use meh_proto::extension::{Kept, Package};
+    use serde_json::{Map, json};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::net::TcpListener;
 
@@ -427,8 +447,8 @@ mod tests {
     }
 
     fn brought(url: &str, sha256: String) -> Brought {
-        let get = serde_json::json!({"linux-x64": {"url": "https://acme.dev/a", "sha256": sha256}});
-        let command = serde_json::json!({"version": "1.2.3", "get": get});
+        let get = json!({"linux-x64": {"url": "https://acme.dev/a", "sha256": sha256}});
+        let command = json!({"version": "1.2.3", "get": get});
         Brought {
             extension: "own:acme".parse().unwrap(),
             command: serde_json::from_value(command).unwrap(),
@@ -448,6 +468,53 @@ mod tests {
     fn sum_of(its: &[u8]) -> String {
         let sum = Sha256::digest(its);
         sum.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    #[test]
+    fn only_mehs_own_goes_before_one_that_somebody_installed() {
+        let get = |system: &str| {
+            let its = json!({"url": "https://acme.dev/a", "sha256": "0a".repeat(32)});
+            (system.to_owned(), its)
+        };
+        let get: Map<_, _> = [install::system().unwrap()].map(get).into_iter().collect();
+        let account = json!({
+            "authorize": "https://acme.dev/authorize", "token": "https://acme.dev/token",
+            "client": "c", "scopes": ["all"], "hosts": {"acme.dev": "Bearer"},
+        });
+        let mut state = State::default();
+        for (id, command) in [("acme", "acme"), ("own:git", "git")] {
+            let commands = json!({command: {"version": "1.2.3", "get": get}});
+            let ours = json!({"api": 3, "name": id, "account": account, "commands": commands});
+            let name = id.trim_start_matches("own:");
+            let manifest = json!({"name": name, "extensions": {"tools.meh": ours}});
+            let kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
+            state.extensions.insert(id.to_owned(), kept);
+        }
+        let signed_in = json!({"since_ms": 1});
+        let signed_in: SignedIn = serde_json::from_value(signed_in).unwrap();
+        let device = DeviceId::made_at(1);
+        let folder = meh_testing::Folder::new();
+        let named = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
+        let is = |state: &State, ours: &[&str], theirs: &[&str]| {
+            let whose = Whose::among(state, device, folder.to_str().unwrap());
+            let (ours, theirs) = (named(ours), named(theirs));
+            assert_eq!(whose, Whose { ours, theirs });
+        };
+        is(&state, &["acme", "git"], &[]);
+        for name in ["acme", "git"] {
+            let theirs = folder.join(name);
+            fs::write(&theirs, "").unwrap();
+            fs::set_permissions(&theirs, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        is(&state, &[], &["acme", "git"]);
+        for id in ["acme", "own:git"] {
+            state
+                .accounts
+                .insert(id.parse().unwrap(), signed_in.clone());
+        }
+        is(&state, &["acme"], &["git"]);
+        state.extensions_off.insert("acme".to_owned());
+        is(&state, &[], &["acme", "git"]);
     }
 
     #[tokio::test]
