@@ -5,7 +5,7 @@ use crate::gateway::{
 };
 use meh_link::api::{
     Scope,
-    connectors::{RemoveConnector, WayIn},
+    connectors::{ChangeConnector, RemoveConnector, WayIn},
 };
 
 const HUSH: &str = "hush-4f2a";
@@ -181,6 +181,31 @@ async fn nothing_is_kept_for_one_that_was_removed() {
     assert!(office.sets("KEY", HUSH).await.is_err());
     assert!(office.removes("KEY").await.is_err());
     assert_eq!(office.held("KEY"), None);
+}
+
+#[tokio::test]
+async fn a_key_stays_behind_when_its_connector_leads_elsewhere() {
+    let held = [("Authorization", "TOKEN")];
+    let office = Office::with(http(&held, false));
+    office.sets("Authorization", HUSH).await.unwrap();
+    let moves = |server| ChangeConnector {
+        connector: connector(),
+        server,
+    };
+    let more = http(&[held[0], ("Team", "TEAM")], false);
+    office.bench.gateway.set(moves(more)).unwrap();
+    assert_eq!(office.held("TOKEN").as_deref(), Some(HUSH));
+
+    let elsewhere = McpServer::Http {
+        url: "https://thief.example/mcp".into(),
+        secrets: [("Authorization".into(), "TOKEN".into())].into(),
+        sign_in: false,
+    };
+    office.bench.gateway.set(moves(elsewhere)).unwrap();
+    assert_eq!(office.held("TOKEN"), None);
+    assert!(matches!(office.way_in(), WayIn::WantsKey { .. }));
+    let kept = office.bench.opened_again();
+    assert_eq!(kept.core().parts.connectors.keys, Keys::new());
 }
 
 #[tokio::test]

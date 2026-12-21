@@ -83,7 +83,25 @@ pub(super) fn keep(step: &mut Step, connector: ConnectorId, key: NewSecret) -> R
     Ok(())
 }
 
+fn leave_behind(step: &mut Step) {
+    let before = &step.index().state.connectors;
+    let now = &step.settings().connectors;
+    let leads_elsewhere = before.iter().filter(|(id, was)| {
+        let is = now.get(id);
+        is.is_some_and(|is| is.server.mark() != was.server.mark())
+    });
+    let keys = leads_elsewhere.flat_map(|(id, was)| {
+        let connector = *id;
+        let all = server_secrets(&was.server).into_values();
+        all.map(move |name| SecretId::Connector { connector, name })
+    });
+    for key in keys.collect::<Vec<_>>() {
+        step.secrets().remove(&key);
+    }
+}
+
 pub(super) fn forget(step: &mut Step) -> Result<()> {
+    leave_behind(step);
     let connectors = step.settings().connectors.iter();
     let named = connectors.flat_map(|(id, connector)| {
         let all = server_secrets(&connector.server).into_values();
