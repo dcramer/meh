@@ -1,6 +1,7 @@
 use crate::{
-    look::look,
+    look::{button_ground, look},
     names::Named as _,
+    over::Line,
     rows::{Row, needs_you},
     shell::Shell,
     ui::{self, Weight},
@@ -10,6 +11,7 @@ use meh_client::connectors::{self, Act, Row as Connector};
 use meh_link::{api::connectors::SignOut, client::ClientError, shared::Whose};
 
 const SCOPES_IN_SIGHT: usize = 12;
+const MORE: &str = "more-of-sign-in";
 
 fn together<E: IntoElement>(controls: impl IntoIterator<Item = E>) -> Div {
     div().flex().items_center().gap(px(8.)).children(controls)
@@ -40,7 +42,11 @@ impl Shell {
         let (id, way) = (it.id, &it.way_in);
         if let Some(words) = its.how_far_it_is(id) {
             let cancel = self.sign_in_button(id, "Sign in", false, cx);
-            let row = Row::new(words).lead(ui::spinner("signing-in", &look(cx)));
+            let row = match way.acts.contains(&Act::SwitchAccount) {
+                true => Row::new(way.words.clone()).detail(words),
+                false => Row::new(words),
+            };
+            let row = row.lead(ui::spinner("signing-in", &look(cx)));
             return row.control(cancel).render(cx);
         }
         let is_leaving = its.signing_out.contains(&id) && way.acts.contains(&Act::SignOut);
@@ -105,6 +111,15 @@ impl Shell {
                     shell.sign_out_of_connector(id, window, cx)
                 }))
                 .named(format!("Sign out of {name}")),
+            Act::SwitchAccount => ui::more(MORE, &self.spots, &self.holes, cx)
+                .bg(button_ground(&look(cx)))
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    let at = shell.spots.menu(MORE);
+                    let switch = Line::new("Switch account", move |shell, window, cx| {
+                        shell.sign_in_to_connector(id, window, cx)
+                    });
+                    shell.show_menu(at, vec![switch], window, cx);
+                })),
             Act::AddKey => {
                 button("Add a key…", cx).on_click(cx.listener(move |shell, _, window, cx| {
                     if let Some(id) = id.connector() {

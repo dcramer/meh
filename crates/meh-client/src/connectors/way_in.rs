@@ -18,6 +18,7 @@ pub enum Act {
     SignIn,
     SignInAgain,
     SignOut,
+    SwitchAccount,
     AddKey,
     SetKey(String),
     ChangeKey(String),
@@ -72,7 +73,7 @@ pub(super) fn in_the_menu(state: &ConnectorState, way: &WayIn) -> Vec<Act> {
         api::Act::SignIn => (!way.signs_in()).then_some(Act::SignIn),
         api::Act::SetKey { name } => (!is_in_its_row).then(|| Act::SetKey(name.clone())),
         api::Act::AddKey { .. } => (!way.takes_a_first_key()).then_some(Act::AddKey),
-        api::Act::SignOut | api::Act::Unknown => None,
+        api::Act::SignOut | api::Act::SwitchAccount | api::Act::Unknown => None,
     });
     acts.collect()
 }
@@ -151,6 +152,7 @@ fn session_acts(state: &ConnectorState) -> Vec<Act> {
     let acts = state.can.iter().filter_map(|act| match act {
         api::Act::SignIn => Some(Act::SignInAgain),
         api::Act::SignOut => Some(Act::SignOut),
+        api::Act::SwitchAccount => Some(Act::SwitchAccount),
         _ => None,
     });
     acts.collect()
@@ -288,6 +290,18 @@ mod tests {
         assert_eq!(said(&session(None, None)), ("Signed in", ""));
         assert_eq!(nobody.acts, [Act::SignOut]);
         assert_eq!(nobody.in_a_list, Some("Signed in"));
+    }
+
+    #[test]
+    fn one_that_works_can_be_moved_to_another_account() {
+        let both = [api::Act::SignOut, api::Act::SwitchAccount];
+        let session = api::WayIn::SignedIn {
+            who: None,
+            since_ms: None,
+        };
+        let way = shown(remote(), &can(session, &both));
+        assert_eq!(way.acts, [Act::SignOut, Act::SwitchAccount]);
+        assert!(!way.needs_you);
     }
 
     #[test]

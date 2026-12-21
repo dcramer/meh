@@ -195,15 +195,17 @@ impl Office {
         gateway.lets_in(self.laptop.id, &[Scope::Admin]).unwrap()
     }
 
-    async fn starts(&self) -> String {
+    async fn opens(&self) -> url::Url {
         let asked = StartSignIn {
             connector: connector().into(),
             redirect: REDIRECT.into(),
         };
         let started = start(self.bench.gateway.clone(), self.caller(), asked).await;
-        let url = url::Url::parse(&started.unwrap().url).unwrap();
-        let state = url.query_pairs().find(|(name, _)| name == "state");
-        format!("{REDIRECT}?code=the-code&state={}", state.unwrap().1)
+        url::Url::parse(&started.unwrap().url).unwrap()
+    }
+
+    async fn starts(&self) -> String {
+        back_from(&self.opens().await, "code=the-code")
     }
 
     fn finishes(&self, back: &str) -> tokio::task::JoinHandle<Result<()>> {
@@ -268,6 +270,11 @@ impl Office {
     }
 }
 
+fn back_from(page: &url::Url, with: &str) -> String {
+    let state = page.query_pairs().find(|(name, _)| name == "state");
+    format!("{REDIRECT}?{with}&state={}", state.unwrap().1)
+}
+
 fn in_an_hour() -> u64 {
     now_ms() + 60 * 60 * 1000
 }
@@ -291,6 +298,29 @@ async fn finishing_twice_says_that_it_worked_and_uses_the_code_once() {
     office.signs_out().await;
     let refused = office.finishes(&back).await.unwrap().unwrap_err();
     assert!(refused.to_string().contains("isn't open any more"));
+}
+
+#[tokio::test]
+async fn signing_in_over_one_asks_which_account_and_keeps_the_old_one_until_the_new_one_is_here() {
+    let office = Office::new().await;
+    let _works = office.works();
+    let asks_which = |page: &url::Url| {
+        let all: BTreeMap<_, _> = page.query_pairs().into_owned().collect();
+        let get = |name: &str| all.get(name).map(String::as_str);
+        (get("prompt"), get("force_prompt")) == (Some("select_account"), Some("true"))
+    };
+    assert!(!asks_which(&office.opens().await));
+    office.signs_in().await;
+
+    let page = office.opens().await;
+    assert!(asks_which(&page));
+    let said_no = back_from(&page, "error=access_denied");
+    office.finishes(&said_no).await.unwrap().unwrap_err();
+    assert_eq!(office.lent().as_deref(), Some("access-1"));
+
+    office.signs_in().await;
+    assert_eq!(office.lent().as_deref(), Some("access-2"));
+    office.service.until_revoked(&["refresh-1"]).await;
 }
 
 #[tokio::test]

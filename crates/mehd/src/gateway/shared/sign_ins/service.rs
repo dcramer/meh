@@ -57,6 +57,7 @@ const STAYS_SIGNED_IN: &str = "offline_access";
 const LONGEST_SCOPE: usize = 4 * 1024;
 const MOST_SCOPES: usize = 100;
 const LONGEST_USER_ID: usize = 200;
+const WHICH_ACCOUNT: [(&str, &str); 2] = [("prompt", "select_account"), ("force_prompt", "true")];
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -229,6 +230,14 @@ impl Attempt {
             .extend_pairs(self.scope.as_deref().map(|scope| ("scope", scope)));
         url.into()
     }
+}
+
+pub(super) fn asking_which_account(page: &str) -> String {
+    let Ok(mut url) = Url::parse(page) else {
+        return page.to_owned();
+    };
+    url.query_pairs_mut().extend_pairs(WHICH_ACCOUNT);
+    url.into()
 }
 
 fn resource<'a>(made_for: Option<&Account>, server: &'a str) -> Option<(&'static str, &'a str)> {

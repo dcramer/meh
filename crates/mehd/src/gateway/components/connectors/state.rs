@@ -226,10 +226,12 @@ impl<'a> Known<'a> {
             WayIn::SignedIn { .. } => may_sign_in && was_refused,
             _ => false,
         };
+        let switches = matches!(way_in, WayIn::SignedIn { .. }) && may_sign_in && !was_refused;
         let has_a_session = matches!(way_in, WayIn::SignedIn { .. } | WayIn::Expired { .. });
         let all = [
             signs_in.then_some(Act::SignIn),
             has_a_session.then_some(Act::SignOut),
+            switches.then_some(Act::SwitchAccount),
         ];
         all.into_iter().flatten().collect()
     }
@@ -340,6 +342,7 @@ fn can(server: &McpServer, way_in: &WayIn, was_refused: bool) -> Vec<Act> {
         WayIn::Expired { .. } | WayIn::NotSignedIn | WayIn::SignedOut => true,
         _ => is_http && secrets.is_empty(),
     };
+    let switches = matches!(way_in, WayIn::SignedIn { .. }) && !was_refused;
     let as_a = match is_http {
         true => KeyGoes::Header,
         false => KeyGoes::Variable,
@@ -347,6 +350,7 @@ fn can(server: &McpServer, way_in: &WayIn, was_refused: bool) -> Vec<Act> {
     let sign_ins = [
         signs_in.then_some(Act::SignIn),
         has_a_session.then_some(Act::SignOut),
+        switches.then_some(Act::SwitchAccount),
     ];
     let sets = secrets.into_iter().map(|name| Act::SetKey { name });
     let sign_ins = sign_ins.into_iter().flatten();

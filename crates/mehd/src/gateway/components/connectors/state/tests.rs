@@ -134,7 +134,7 @@ fn a_session_says_who_since_when_and_what_you_can_do() {
         since_ms,
     };
     assert_eq!(its.way_in, signed_in);
-    assert_eq!(its.can, [Act::SignOut, header.clone()]);
+    assert_eq!(its.can, [Act::SignOut, Act::SwitchAccount, header.clone()]);
     let index = refuses(with_a_session(session.clone()));
     let its = shown(&index, remote(&[], true));
     assert_eq!(its.way_in, signed_in);
@@ -506,7 +506,10 @@ async fn an_extension_with_settings_and_no_server_says_who_is_signed_in() {
         panic!("{:?}", its())
     };
     assert_eq!(who.as_deref(), Some("dana@acme.dev"));
-    assert_eq!((its().can, its().also), (vec![Act::SignOut], vec![]));
+    assert_eq!(
+        (its().can, its().also),
+        (vec![Act::SignOut, Act::SwitchAccount], vec![])
+    );
     let index = acme.gateway.index();
     let mut served = serving::everyone(&index.state);
     assert!(served.all(|whose| whose != acme.id.into()));

@@ -109,6 +109,7 @@ pub struct Key {
 pub enum Act {
     SignIn,
     SignOut,
+    SwitchAccount,
     SetKey {
         name: String,
     },

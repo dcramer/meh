@@ -364,14 +364,25 @@ fn is_signed_out(step: &mut Step, whose: Whose, since_ms: Option<u64>) -> Result
 
 pub async fn start(gateway: Gateway, caller: Caller, asked: StartSignIn) -> Result<SignInStarted> {
     let whose = asked.connector;
-    let (place, installation, services, sign_outs) = gateway.with(|core| {
+    let (place, installation, services, sign_outs, has_one) = gateway.with(|core| {
         let view = core.view();
         let (mine, settings) = (view.mine::<State>(), &view.index().state);
         let place = Place::of(settings, whose)?;
         let (installation, sign_outs) = (installation(settings, whose), mine.sign_outs(whose));
-        Result::Ok((place, installation, mine.services.clone(), sign_outs))
+        let has_one = held(view.secrets(), whose).is_some();
+        Result::Ok((
+            place,
+            installation,
+            mine.services.clone(),
+            sign_outs,
+            has_one,
+        ))
     })?;
     let (url, attempt) = services.begin(place, asked.redirect).await?;
+    let url = match has_one {
+        true => service::asking_which_account(&url),
+        false => url,
+    };
     gateway.with(|core| {
         let mut view = core.view();
         let now = now_ms();

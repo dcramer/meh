@@ -240,7 +240,7 @@ async fn every_project_has_it_and_its_server_gets_the_accounts_token_with_its_ow
     shop.signs_in().await;
     let looked = async || shop.shown();
     meh_testing::until(looked, |its| its.has_answered).await;
-    assert_eq!(shop.shown().can, [Act::SignOut]);
+    assert_eq!(shop.shown().can, [Act::SignOut, Act::SwitchAccount]);
     for thread in shop.threads {
         let listed = shop.asks(thread, "tools/list", json!({})).await.unwrap();
         assert_eq!(listed["tools"][0]["name"], "find");
