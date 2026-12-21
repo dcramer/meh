@@ -4,7 +4,7 @@ use super::{
     door::{Keys, RoomDoor},
     on_device::Landlord,
     room::Room,
-    wall::{Behind, Runs, Wall, toolchains},
+    wall::{Behind, Runs, Wall, rusts_own, toolchains},
 };
 use crate::{
     adapter::Reply,
@@ -154,6 +154,7 @@ impl InRoom {
             ("LANG", LANGUAGE.to_owned()),
         ];
         all.extend(its.map(|(name, value)| (name.to_owned(), value)));
+        all.extend(rusts_own(&self.grounds.person));
         all
     }
 

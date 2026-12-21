@@ -6,7 +6,7 @@ pub mod seatbelt;
 
 #[cfg(target_os = "linux")]
 pub use bubblewrap::Bubblewrap;
-pub use opens::toolchains;
+pub use opens::{rusts_own, toolchains};
 #[cfg(target_os = "macos")]
 pub use seatbelt::Seatbelt;
 

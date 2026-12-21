@@ -467,6 +467,21 @@ async fn an_update_never_makes_a_second_one_for_the_same_room() {
     assert_ne!(newer, older, "the older one made way");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a system that may make a sandbox"]
+async fn cargo_finds_the_persons_toolchains() {
+    may_make_one().await;
+    let its = Sandboxed::new();
+    let home = std::env::var("HOME").unwrap();
+    let cargo = Path::new(&home).join(".cargo/bin/cargo");
+    if Path::new(&home).join(".rustup").is_dir() && cargo.exists() {
+        let asks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rust-toolchain.toml");
+        fs::copy(asks, its.work.join("rust-toolchain.toml")).unwrap();
+        let said = its.says(&format!("{} --version", cargo.display())).await;
+        assert!(said.starts_with("cargo "), "{said}");
+    }
+}
+
 type Keys = Arc<Mutex<Vec<String>>>;
 
 async fn a_company() -> (SocketAddr, Keys) {
