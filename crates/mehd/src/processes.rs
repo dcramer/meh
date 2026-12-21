@@ -153,13 +153,36 @@ pub fn only_this_one_knows_whose_something_is() -> bool {
 
 #[cfg(target_os = "linux")]
 fn under(tops: &[u32]) -> Vec<String> {
-    let parents = parents();
-    let is_under = |id: &&u32| ancestors(&parents, **id).any(|parent| tops.contains(&parent));
-    parents
-        .keys()
-        .filter(is_under)
+    let (mut under, mut next) = (BTreeSet::new(), tops.to_vec());
+    while let Some(id) = next.pop() {
+        next.extend(
+            children_of(id)
+                .into_iter()
+                .filter(|child| under.insert(*child)),
+        );
+    }
+    let stat = |id: &u32| std::fs::read_to_string(format!("/proc/{id}/stat")).ok();
+    let is_there = |id: &u32| stat(id).is_some_and(|stat| with_its_parent(&stat).is_some());
+    under
+        .iter()
+        .filter(|id| is_there(id))
         .map(u32::to_string)
         .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn children_of(id: u32) -> Vec<u32> {
+    let threads = std::fs::read_dir(format!("/proc/{id}/task"))
+        .into_iter()
+        .flatten()
+        .flatten();
+    let each = threads.filter_map(|it| std::fs::read_to_string(it.path().join("children")).ok());
+    let ids = each.flat_map(|ids| {
+        ids.split(' ')
+            .filter_map(|id| id.parse().ok())
+            .collect::<Vec<_>>()
+    });
+    ids.collect()
 }
 
 #[cfg(target_os = "linux")]
@@ -576,6 +599,30 @@ mod tests {
         assert_eq!(with_its_parent(stat), Some((42, 17)));
         assert_eq!(with_its_parent("42 (gone) Z 17 42 42 0"), None);
         assert_eq!(with_its_parent(""), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn under_one_is_all_it_started_and_none_that_ended() {
+        let folder = meh_testing::Folder::new();
+        let ended = folder.join("ended");
+        let script = format!(
+            "true & echo $! > '{}'; sh -c 'sleep 600 & wait' & exec sleep 600",
+            ended.display()
+        );
+        let mut top = start(ThreadId::made_at(1), &script);
+        let found = until(async || under(&[top.id()]), |found| found.len() == 2).await;
+        let ended = std::fs::read_to_string(ended).unwrap();
+        assert!(
+            Path::new("/proc").join(ended.trim()).exists(),
+            "nobody waited for it"
+        );
+        assert!(!found.contains(&ended.trim().to_owned()));
+        assert!(!found.contains(&top.id().to_string()));
+        assert_eq!(under(&[top.id(), top.id()]), found);
+        top.kill().unwrap();
+        top.wait().unwrap();
+        stop(ThreadId::made_at(1));
     }
 
     #[cfg(target_os = "linux")]
