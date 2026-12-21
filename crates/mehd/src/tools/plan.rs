@@ -181,7 +181,7 @@ pub async fn offer(desk: &Desk, thread: ThreadId, task: NewTask, call_id: Option
         title: filled(&task.title, "title")?,
         prompt: filled(&task.prompt, "prompt")?,
     };
-    let here = "Do the task here: update_plan with the scope new_task, and then the work.";
+    let here = "Do the task here: plan_update with the scope new_task, and then the work.";
     match worker.may_offer(thread).map_err(say)? {
         MayOffer::NobodyAsked => {
             return Ok(format!(

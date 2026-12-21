@@ -110,14 +110,16 @@ fn only_text(content: &[Block]) -> Option<String> {
 
 pub(super) fn meh_tool(kind: &EventKind) -> Option<(&'static str, Value, Option<ThreadId>)> {
     Some(match kind {
-        EventKind::Replied { content, .. } => ("reply", json!({"content": parts(content)}), None),
-        EventKind::Shown { content, .. } => ("show", json!({"content": parts(content)}), None),
-        EventKind::Plan { items } => ("update_plan", json!({"items": items}), None),
+        EventKind::Replied { content, .. } => {
+            ("user_reply", json!({"content": parts(content)}), None)
+        }
+        EventKind::Shown { content, .. } => ("html_show", json!({"content": parts(content)}), None),
+        EventKind::Plan { items } => ("plan_update", json!({"items": items}), None),
         EventKind::Asked {
             question, choices, ..
         } => {
             let asked = json!({"question": question, "choices": choices});
-            ("ask_user", asked, None)
+            ("user_ask", asked, None)
         }
         EventKind::Waiting(wait) => ("wait", json!({"for": wait.what, "text": wait.text}), None),
         EventKind::Suggested(its) => {

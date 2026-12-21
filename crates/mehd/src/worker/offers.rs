@@ -14,7 +14,7 @@ pub fn answered(offer: &Offer, answer: &str) -> String {
             "The person chose a new thread for \"{title}\". It runs there now, so don't do it here."
         ),
         Offer::HERE => format!(
-            "The person chose to do \"{title}\" here. Do it now, in this thread: update_plan with \
+            "The person chose to do \"{title}\" here. Do it now, in this thread: plan_update with \
              the scope new_task, together with your first tool call, and then the work."
         ),
         words => format!(

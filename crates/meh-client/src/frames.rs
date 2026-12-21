@@ -1,5 +1,5 @@
 use meh_proto::{
-    content::{Block, Data},
+    content::{Block, Data, frame::is_domain},
     event::{Event, EventKind},
     id::ThreadId,
 };
@@ -25,64 +25,6 @@ pub fn at<'a>(path: &str, open: ThreadId, events: &'a [Event]) -> Option<Frame<'
         domains,
         is_an_agents: matches!(block, Block::Resource { .. }),
     })
-}
-
-pub fn policy(domains: &[String]) -> String {
-    let domains: Vec<_> = domains
-        .iter()
-        .filter(|domain| is_domain(domain))
-        .map(String::as_str)
-        .collect();
-    let allowed = domains.join(" ");
-    let also = if allowed.is_empty() {
-        String::new()
-    } else {
-        format!(" {allowed}")
-    };
-    let connect = if allowed.is_empty() {
-        "'none'"
-    } else {
-        &allowed
-    };
-    [
-        "default-src 'none'".to_owned(),
-        format!("script-src 'unsafe-inline'{also}"),
-        format!("style-src 'unsafe-inline'{also}"),
-        format!("img-src data: blob:{also}"),
-        format!("media-src data: blob:{also}"),
-        format!("font-src data:{also}"),
-        format!("connect-src {connect}"),
-        "frame-src 'none'".to_owned(),
-        "form-action 'none'".to_owned(),
-        "base-uri 'none'".to_owned(),
-        "sandbox allow-scripts allow-forms".to_owned(),
-    ]
-    .join("; ")
-}
-
-pub fn is_domain(domain: &str) -> bool {
-    let lower = domain.to_ascii_lowercase();
-    let Some(rest) = lower
-        .strip_prefix("https://")
-        .or_else(|| lower.strip_prefix("wss://"))
-    else {
-        return false;
-    };
-    let rest = rest.strip_prefix("*.").unwrap_or(rest);
-    let (host, port) = rest
-        .split_once(':')
-        .map_or((rest, None), |(host, port)| (host, Some(port)));
-    let label = |label: &str| {
-        !label.is_empty()
-            && label
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-    };
-    host.contains('.')
-        && host.split('.').all(label)
-        && port.is_none_or(|port| {
-            (1..=5).contains(&port.len()) && port.bytes().all(|b| b.is_ascii_digit())
-        })
 }
 
 pub fn reaches(domain: &str, host: &str, port: u16) -> bool {
@@ -236,30 +178,6 @@ mod tests {
     use meh_proto::id::MessageId;
 
     #[test]
-    fn only_plain_secure_addresses_count() {
-        for good in [
-            "https://api.acme.dev",
-            "wss://a.b:443",
-            "https://*.acme.dev",
-        ] {
-            assert!(is_domain(good), "{good}");
-        }
-        for bad in [
-            "http://acme.dev",
-            "https://acme.dev; script-src *",
-            "https://localhost",
-            "https://a.b/path",
-            "*",
-            "https://*",
-            "https://a..b",
-            "https://a.b:",
-            "'unsafe-eval'",
-        ] {
-            assert!(!is_domain(bad), "{bad}");
-        }
-    }
-
-    #[test]
     fn a_domain_covers_only_itself() {
         for (domain, host, port) in [
             ("https://api.acme.dev", "API.acme.dev", 443),
@@ -279,15 +197,6 @@ mod tests {
         ] {
             assert!(!reaches(domain, host, port), "{domain} {host}");
         }
-    }
-
-    #[test]
-    fn a_frame_with_no_domains_reaches_nothing() {
-        let policy = policy(&["https://x.dev; connect-src *".into()]);
-        assert!(policy.contains("connect-src 'none'"), "{policy}");
-        assert!(policy.contains("sandbox allow-scripts allow-forms"));
-        assert!(!policy.contains("allow-same-origin"));
-        assert!(super::policy(&["https://x.dev".into()]).contains("connect-src https://x.dev;"));
     }
 
     #[test]

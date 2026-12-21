@@ -38,7 +38,7 @@ mod tests {
         let asked = json!({"_meta": {"antigravity": {"systemPrompt": {"append": "Be brief."}}}});
         let expected = "session/new with _meta".to_owned();
         assert_eq!(unlisted(RULES, "session/new", &asked), Some(expected));
-        let asked = json!({"tools": [{"name": "ask_user"}]});
+        let asked = json!({"tools": [{"name": "user_ask"}]});
         let expected = "session/new with tools".to_owned();
         assert_eq!(unlisted(RULES, "session/new", &asked), Some(expected));
         let asked = json!({"mcpServers": [{"name": "meh"}]});

@@ -10,13 +10,14 @@ Every agent gets the same tools, over MCP. [The `meh` command](/docs/command/) i
 
 | Tool | |
 | --- | --- |
-| `reply` | Tell you something before its turn is over. Without it, its last message is the answer |
-| `ask_user` | Ask you something. Your answer comes as its next message |
+| `user_reply` | Tell you something before its turn is over. Without it, its last message is the answer |
+| `user_ask` | Ask you something. Your answer comes as its next message |
 | `wait` | Be told when threads finish or need you, checks are done, a review comes or time is up |
-| `update_plan` | Keep the plan you see, and say if what you asked for is [a new task](#a-new-task) |
-| `notify` | Leave a note in the conversation |
-| `show` | Show Markdown, a table, a chart or a page |
-| `preview` | Open a web page in a [tab beside the conversation](/docs/desktop/#the-panel) |
+| `plan_update` | Keep the plan you see, and say if what you asked for is [a new task](#a-new-task) |
+| `user_notify` | Leave a note in the conversation |
+| `html_check` | See a page it wrote, before you do |
+| `html_show` | Show you a page it wrote, such as a mockup or a chart |
+| `page_open` | Open a website in a [tab beside the conversation](/docs/desktop/#the-panel) |
 | `extension_try` | Put [a panel it writes](/docs/extensions/#making-one) beside the thread |
 | `pr_open` | Push, and open a [pull request](/docs/pull-requests/) |
 | `pr_status` | Read its checks, reviews and comments |

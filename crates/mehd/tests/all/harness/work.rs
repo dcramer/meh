@@ -20,7 +20,7 @@ const FIX: &str = "In calc.py the function `add` returns a - b, but it should re
     Do exactly these things, one at a time:\n\
     1. Change that one line and nothing else. Don't commit it or test it.\n\
     2. Run this shell command: echo \"port is $PORT\"\n\
-    3. Call the meh `notify` tool with the message: from a tool\n\
+    3. Call the meh `user_notify` tool with the message: from a tool\n\
     Remember the code word heron for later. Then reply with only the output of the command.";
 const REMEMBER: &str = "What was the code word? Reply with just the word.";
 const PRINTS_THE_PORT: &str = "echo \"port is $PORT\"";
@@ -43,7 +43,7 @@ fn says_the_code_word(request: &str) -> Does {
 }
 
 fn works_as_a_real_one_did(mind: &Mind, harness: Harness, trees: PathBuf) {
-    let notify = || Does::uses("mcp__meh__notify", json!({"message": "from a tool"}));
+    let notify = || Does::uses("mcp__meh__user_notify", json!({"message": "from a tool"}));
     let steps: Vec<Step> = match harness {
         Harness::ClaudeCode => {
             let calc = move || only_worktree(&trees).join("calc.py");
@@ -63,7 +63,12 @@ fn works_as_a_real_one_did(mind: &Mind, harness: Harness, trees: PathBuf) {
                         json!({"command": PRINTS_THE_PORT, "description": "Say the port"}),
                     )
                 }),
-                Box::new(|_| Does::uses("ToolSearch", json!({"query": "select:mcp__meh__notify"}))),
+                Box::new(|_| {
+                    Does::uses(
+                        "ToolSearch",
+                        json!({"query": "select:mcp__meh__user_notify"}),
+                    )
+                }),
                 Box::new(move |_| notify()),
                 Box::new(says_the_port),
             ]
@@ -134,7 +139,7 @@ pub async fn does_its_work(bench: Bench) {
         "its commands didn't get {port}: {said}"
     );
     let calls = bench.meh.0.lock().unwrap().clone();
-    let notes = calls.iter().filter(|(_, name, _)| name == "notify");
+    let notes = calls.iter().filter(|(_, name, _)| name == "user_notify");
     let notes: Vec<_> = notes.map(|(_, _, given)| given.clone()).collect();
     assert_eq!(notes, [json!({"message": "from a tool"})]);
     assert!(calls.iter().all(|(by, ..)| *by == thread));
@@ -197,7 +202,7 @@ fn survives_a_mehd_detach_and_reattach(harness: Harness) {
                 )
             }
         };
-        let notify = || Does::uses("mcp__meh__notify", json!({"message": "after detach"}));
+        let notify = || Does::uses("mcp__meh__user_notify", json!({"message": "after detach"}));
         let done = |request: &str| {
             let text = if request.contains("survived") {
                 "survived the detach"
@@ -214,7 +219,12 @@ fn survives_a_mehd_detach_and_reattach(harness: Harness) {
                         json!({"command": wait_cmd(), "description": "Wait for the gate"}),
                     )
                 }),
-                Box::new(|_| Does::uses("ToolSearch", json!({"query": "select:mcp__meh__notify"}))),
+                Box::new(|_| {
+                    Does::uses(
+                        "ToolSearch",
+                        json!({"query": "select:mcp__meh__user_notify"}),
+                    )
+                }),
                 Box::new(move |_| notify()),
                 Box::new(done),
             ],
@@ -281,7 +291,7 @@ fn survives_a_mehd_detach_and_reattach(harness: Harness) {
         let calls = bench.meh.0.lock().unwrap().clone();
         let notes: Vec<_> = calls
             .iter()
-            .filter(|(_, name, _)| name == "notify")
+            .filter(|(_, name, _)| name == "user_notify")
             .map(|(_, _, given)| given.clone())
             .collect();
         assert_eq!(notes, [json!({"message": "after detach"})]);

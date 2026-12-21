@@ -88,7 +88,7 @@ mod tests {
     fn tools_only_come_from_mcp_servers() {
         let asked = json!({"config": {"mcp_servers": {"meh": {"command": "meh"}}}});
         assert_eq!(unlisted(RULES, "thread/start", &asked), None);
-        let asked = json!({"dynamicTools": [{"name": "ask_user"}]});
+        let asked = json!({"dynamicTools": [{"name": "user_ask"}]});
         let expected = "thread/start with dynamicTools".to_owned();
         assert_eq!(unlisted(RULES, "thread/start", &asked), Some(expected));
     }

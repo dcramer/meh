@@ -1317,7 +1317,7 @@ mod tests {
         let _ = send.send(Incoming::Request {
             id: json!(1),
             method: "tool".into(),
-            params: json!({"run": 1, "name": "ask_user"}),
+            params: json!({"run": 1, "name": "user_ask"}),
         });
         for _ in 0..50 {
             tokio::task::yield_now().await;
@@ -1326,7 +1326,7 @@ mod tests {
 
         let (say, mut outputs) = mpsc::unbounded_channel();
         tokio::spawn(pump(inbox, looks_nowhere(&say), say));
-        assert_eq!(called.recv().await.as_deref(), Some("ask_user"));
+        assert_eq!(called.recv().await.as_deref(), Some("user_ask"));
         let mut before = std::iter::from_fn(|| outputs.try_recv().ok());
         assert!(
             before.any(|output| matches!(output, Output::Event(EventKind::AgentMessage { .. })))

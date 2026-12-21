@@ -406,6 +406,12 @@ impl Place {
     }
 
     pub fn use_tool(&self, own: &[(&str, String)], name: &str, arguments: Value) -> String {
+        let content = self.tool_answer(own, name, arguments);
+        let text = content[0]["text"].as_str();
+        text.unwrap_or_else(|| panic!("{content}")).to_owned()
+    }
+
+    pub fn tool_answer(&self, own: &[(&str, String)], name: &str, arguments: Value) -> Value {
         let own: Vec<_> = own.iter().map(|(name, its)| (*name, &**its)).collect();
         let mut command = self.command("mehd mcp", &own);
         let command = command.stdin(Stdio::piped()).stdout(Stdio::piped());
@@ -421,9 +427,8 @@ impl Place {
         BufReader::new(output).read_line(&mut answer).unwrap();
         drop(input);
         server.wait().unwrap();
-        let answer: Value = serde_json::from_str(&answer).unwrap();
-        let text = answer["result"]["content"][0]["text"].as_str();
-        text.unwrap_or_else(|| panic!("{answer}")).to_owned()
+        let mut answer: Value = serde_json::from_str(&answer).unwrap();
+        answer["result"]["content"].take()
     }
 
     pub fn key_of_the_last_thread(&self) -> [(&'static str, String); 2] {

@@ -73,6 +73,6 @@ a new kind must not need a change to it.
 - **A browser starts empty.** Chrome's sandbox stays on. It needs
   `--password-store=basic`, or it waits forever for a desktop to unlock.
 - **Only you copy to your clipboard.** A page or an agent can't.
-- **`preview` stays apart.** It shows you a page. A live screen is what the agent uses.
+- **`page_open` stays apart.** It shows you a page. A live screen is what the agent uses.
 
 On a Mac, the engine runs in Wasmtime's interpreter, because the hardened runtime may refuse compiled WebAssembly.

@@ -14,7 +14,8 @@ usage() {
 ./dev test --clean      what a release checks first, for the last commit, as on GitHub's computers
 ./dev types             write what the conversation page and the apps around it share, from Rust: the page's types,
                         web/conversation/src/proto.ts, samples of what Rust sends that they are checked
-                        against, and the column that text and composer line up in, for CSS and Swift
+                        against, the column that text and composer line up in, for CSS and Swift, and
+                        what goes before a page an agent made, which mehd also checks one with
 ./dev audit             look for known security problems in what meh is built from, and Rust packages that
                         aren't from crates.io. Needs the network
 ./dev look              use a throwaway copy on a hidden display, with pretend agents
@@ -76,6 +77,7 @@ case "$command" in
     ;;
   types)
     [ $# = 0 ] || fail 'types takes nothing else'
+    scripts/pages.sh --shown
     MEH_WRITE_TYPES=1 exec cargo test --quiet --locked -p meh-client --lib page_types
     ;;
   audit)

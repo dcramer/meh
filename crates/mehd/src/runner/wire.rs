@@ -840,7 +840,7 @@ mod tests {
             port: Some(4100),
             path: Some("/usr/bin:/bin".to_owned()),
             instructions: "Be helpful.".to_owned(),
-            tools: json!([{"name": "notify"}]),
+            tools: json!([{"name": "user_notify"}]),
             servers: vec!["github".to_owned()],
             skills: vec![PathBuf::from("/skills/one")],
         };
@@ -1037,7 +1037,7 @@ mod tests {
             run_id: "r1".to_owned(),
             after_seq: 8,
             replayed: true,
-            name: "notify".to_owned(),
+            name: "user_notify".to_owned(),
             arguments: json!({"message": "hi"}),
         });
         round_trip(&HostReply::Tool {
@@ -1584,14 +1584,14 @@ mod tests {
             },
         );
         assert_wire_json(
-            r#"{"host":"tool_call","call_id":"c1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","run_id":"run1","after_seq":3,"replayed":true,"name":"notify","arguments":{"message":"hi"}}"#,
+            r#"{"host":"tool_call","call_id":"c1","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","run_id":"run1","after_seq":3,"replayed":true,"name":"user_notify","arguments":{"message":"hi"}}"#,
             &HostRequest::ToolCall {
                 call_id: "c1".to_owned(),
                 thread,
                 run_id: "run1".to_owned(),
                 after_seq: 3,
                 replayed: true,
-                name: "notify".to_owned(),
+                name: "user_notify".to_owned(),
                 arguments: json!({"message": "hi"}),
             },
         );
@@ -1610,7 +1610,7 @@ mod tests {
         );
 
         let older_host: HostRequest = serde_json::from_str(
-            r#"{"host":"tool_call","call_id":"c0","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","run_id":"run1","name":"notify","extra_field":123}"#,
+            r#"{"host":"tool_call","call_id":"c0","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","run_id":"run1","name":"user_notify","extra_field":123}"#,
         )
         .unwrap();
         assert_eq!(
@@ -1621,7 +1621,7 @@ mod tests {
                 run_id: "run1".to_owned(),
                 after_seq: 0,
                 replayed: false,
-                name: "notify".to_owned(),
+                name: "user_notify".to_owned(),
                 arguments: Value::Null,
             }
         );

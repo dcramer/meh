@@ -532,7 +532,7 @@ mod tests {
         };
         let of = |server: &str| json!({"ServerName": server, "ToolName": "find"});
         assert!(call(of("meh"), "call_mcp_tool").is_empty());
-        assert!(call(json!({}), "mcp_meh_ask_user").is_empty());
+        assert!(call(json!({}), "mcp_meh_user_ask").is_empty());
         assert_eq!(step(call(of("linear"), "call_mcp")).subject, "linear.find");
     }
 

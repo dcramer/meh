@@ -121,7 +121,7 @@ export async function works_on(it, { tool, step, say, end, message, wait }) {
   const plan = it.plan ?? [];
   for (const [at, [content, ...steps]] of plan.entries()) {
     const items = plan.map(([content], of) => ({ content, status: of < at ? 'completed' : of === at ? 'in_progress' : 'pending' }));
-    await tool('update_plan', { items, scope: 'continuation' });
+    await tool('plan_update', { items, scope: 'continuation' });
     for (const [name, input, output, detail] of steps) {
       const goes_on = !it.says && !it.asks && at === plan.length - 2 && input === steps.at(-1)[1];
       await step(name, input, output ?? 'ok', goes_on ? 3_000_000 : 900, detail);
@@ -147,7 +147,7 @@ export async function works_on(it, { tool, step, say, end, message, wait }) {
   }
   if (it.fails) return end({ is_error: true, result: 'Overloaded' });
   if (it.asks) {
-    await tool('ask_user', it.asks);
+    await tool('user_ask', it.asks);
     return end();
   }
   const steps = it.steps ?? (it.plan ? [] : [read('README.md')]);

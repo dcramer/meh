@@ -24,6 +24,30 @@ pub struct Tool {
     pub name: &'static str,
     pub about: &'static str,
     pub arguments: &'static [Argument],
+    pub before: &'static [Before],
+}
+
+pub type Now = fn(Value) -> Result<Value, &'static str>;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Before {
+    pub name: &'static str,
+    pub now: Now,
+}
+
+const fn renamed(name: &'static str) -> Before {
+    Before { name, now: Ok }
+}
+
+fn only_html(mut arguments: Value) -> Result<Value, &'static str> {
+    if arguments["kind"] != "html" {
+        return Err(
+            "this shows only HTML now. Put Markdown and tables in your answer, and draw a chart \
+             as HTML",
+        );
+    }
+    let html = arguments["content"].take();
+    Ok(json!({"html": html, "title": arguments["title"]}))
 }
 
 const fn argument(name: &'static str, kind: Kind, about: &'static str) -> Argument {
@@ -100,16 +124,21 @@ const FILES: Argument = argument(
      also on another device",
 );
 
+const PAGE_FILE: Argument = text(
+    "file",
+    "Its path, instead of html, so you write it only once",
+);
+
 pub const INSTRUCTIONS: &str = "You're working in meh, in a git worktree made for this thread. \
 Nobody is watching live, so carry on by yourself. Commit your work to its branch as you go, unless \
 you're told not to. How it lands is up to the person and the project's instructions. If they don't \
 say, don't push to the default branch: once it should land, open a pull request with `pr_open`. \
-Only when a decision is genuinely the person's to make, ask with `ask_user`. To wait for anything, \
+Only when a decision is genuinely the person's to make, ask with `user_ask`. To wait for anything, \
 use `wait`.\n\n\
 If they say to push to the default branch, rebase onto it and push from this worktree. The answer \
-to `ask_user` comes as a message. `wait` is for checks, a review, other threads or some time: call \
+to `user_ask` comes as a message. `wait` is for checks, a review, other threads or some time: call \
 it and end your turn, and never poll or sleep.\n\n\
-Whenever you'll edit files or run more than one command, send `update_plan` with your first tool \
+Whenever you'll edit files or run more than one command, send `plan_update` with your first tool \
 call. If the person asks for something unrelated to this thread, call `thread_offer` first and \
 nothing else.";
 
@@ -117,17 +146,17 @@ pub const CHAT_INSTRUCTIONS: &str = "You're working in meh, in a chat: a thread 
 project. It has a folder of its own, which starts empty. Nobody is watching live, so carry on by \
 yourself. Put the files you make in that folder, and say which ones matter. Don't commit them or \
 open a pull request: meh keeps them with the chat, and deletes them some time after it's archived. \
-Only when a decision is genuinely the person's to make, ask with `ask_user`. To wait for anything, \
+Only when a decision is genuinely the person's to make, ask with `user_ask`. To wait for anything, \
 use `wait`.\n\n\
-The answer to `ask_user` comes as a message. `wait` is for other threads or some time: call it and \
+The answer to `user_ask` comes as a message. `wait` is for other threads or some time: call it and \
 end your turn, and never poll or sleep.\n\n\
-Whenever you'll edit files or run more than one command, send `update_plan` with your first tool \
+Whenever you'll edit files or run more than one command, send `plan_update` with your first tool \
 call. In a chat the person can change the subject, so just go along with it: `thread_offer` isn't \
 for chats.";
 
 pub const TOOLS: &[Tool] = &[
     Tool {
-        name: "update_plan",
+        name: "plan_update",
         about: "Keep the plan the person sees. Send it with your first tool call whenever you'll \
                 edit files or run more than one command, and as you go. Always alongside another \
                 call, never by itself.",
@@ -156,6 +185,7 @@ pub const TOOLS: &[Tool] = &[
             argument("done", Kind::Numbers, "Steps to finish, counting from 1"),
             argument("start", Kind::Number, "The step to begin, counting from 1"),
         ],
+        before: &[renamed("update_plan")],
     },
     Tool {
         name: "thread_offer",
@@ -171,6 +201,7 @@ pub const TOOLS: &[Tool] = &[
             )
             .required(),
         ],
+        before: &[],
     },
     Tool {
         name: "thread_suggest",
@@ -191,11 +222,13 @@ pub const TOOLS: &[Tool] = &[
             )
             .required(),
         ],
+        before: &[],
     },
     Tool {
         name: "thread_unsuggest",
         about: "Take back a suggestion that was done here after all or isn't needed anymore.",
         arguments: &[text("title", "The title you gave it").required()],
+        before: &[],
     },
     Tool {
         name: "thread_start",
@@ -230,6 +263,7 @@ pub const TOOLS: &[Tool] = &[
             ),
             FILES,
         ],
+        before: &[],
     },
     Tool {
         name: "device_list",
@@ -237,6 +271,7 @@ pub const TOOLS: &[Tool] = &[
                 extension, turns running, and CPU, memory and disk left. Check before starting \
                 subthreads, and avoid one that's low or full.",
         arguments: &[text("tag", "Only ones with this tag")],
+        before: &[],
     },
     Tool {
         name: "profile_list",
@@ -244,11 +279,13 @@ pub const TOOLS: &[Tool] = &[
                 on, and its models and efforts. Check before starting a subthread with a profile, \
                 model or effort other than yours.",
         arguments: &[],
+        before: &[],
     },
     Tool {
         name: "thread_send",
         about: "Send a message to a thread in this project.",
         arguments: &[THREAD, text("message", "What to say").required(), FILES],
+        before: &[],
     },
     Tool {
         name: "wait",
@@ -268,6 +305,7 @@ pub const TOOLS: &[Tool] = &[
                  a day",
             ),
         ],
+        before: &[],
     },
     Tool {
         name: "thread_read",
@@ -282,6 +320,7 @@ pub const TOOLS: &[Tool] = &[
                 "Read around this number from thread_search, not the latest",
             ),
         ],
+        before: &[],
     },
     Tool {
         name: "thread_search",
@@ -297,6 +336,7 @@ pub const TOOLS: &[Tool] = &[
                 "Only threads that changed a file with this in its path. Without words, all of those",
             ),
         ],
+        before: &[],
     },
     Tool {
         name: "thread_list",
@@ -306,14 +346,16 @@ pub const TOOLS: &[Tool] = &[
             Kind::OneOf(&["children", "project"]),
             "Defaults to children, the ones you started",
         )],
+        before: &[],
     },
     Tool {
         name: "thread_stop",
         about: "Interrupt a thread you started.",
         arguments: &[THREAD],
+        before: &[],
     },
     Tool {
-        name: "ask_user",
+        name: "user_ask",
         about: "Ask the person to decide something only they can. Returns at once: the answer \
                 comes as a message, maybe hours later. Never ask for passwords or keys.",
         arguments: &[
@@ -330,46 +372,68 @@ pub const TOOLS: &[Tool] = &[
                 "The choice you'd make, counting from 1",
             ),
         ],
+        before: &[renamed("ask_user")],
     },
     Tool {
-        name: "reply",
+        name: "user_reply",
         about: "Tell the person something mid-turn. Without a reply, your last message is your \
                 answer. With one, it's hidden with your other text, so reply with the answer too.",
         arguments: &[text("message", "What they need to know, in Markdown").required()],
+        before: &[renamed("reply")],
     },
     Tool {
-        name: "notify",
+        name: "user_notify",
         about: "Leave a one-line note in the conversation, without waiting for anything.",
         arguments: &[text("message", "One sentence").required()],
+        before: &[renamed("notify")],
     },
     Tool {
-        name: "show",
-        about: "Show something in the conversation. Tables are CSV. Charts are \
-                {\"type\": \"bar\" or \"line\", \"labels\": [...], \"series\": [{\"name\", \
-                \"values\"}]}.",
+        name: "html_check",
+        about: "See a page you wrote before html_show shows it: a picture at its real width and in \
+                the app's look, its height, and what went wrong. Only you see it. Never use a \
+                server or a browser for that.",
         arguments: &[
-            text("content", "What to show").required(),
+            text("html", "The page, written the way html_show says"),
+            PAGE_FILE,
+            argument("width", Kind::Number, "Defaults to 700. A phone has 360"),
             argument(
-                "kind",
-                Kind::OneOf(&["markdown", "table", "chart", "html"]),
-                "Defaults to markdown. html is for what the others can't draw: a diagram, a mockup, \
-                 something to try. One file with its CSS and scripts inline, since nothing loads \
-                 from the web. It's about 700px wide and as tall as its content, so don't use vh. \
-                 It already has the app's background, font and margin. For colours that follow the \
-                 theme, use var(--text), --quiet, --line, --raise-2 (a box), --news, --needs-you, \
-                 --failed, --open (good), and --series-1 to --series-8",
+                "theme",
+                Kind::OneOf(&["dark", "light"]),
+                "Defaults to dark. They may use either",
             ),
+        ],
+        before: &[],
+    },
+    Tool {
+        name: "html_show",
+        about: "Show a page you wrote in the conversation: a diagram, a chart, a mockup, something \
+                to try. Use html_check first. Markdown and tables go in your answer.",
+        arguments: &[
+            text(
+                "html",
+                "One file with its CSS and scripts inline, since nothing loads from the web. It's \
+                 about 700px wide and as tall as its content, so don't use vh. It already has the \
+                 app's background, font and margin. For colours that follow the theme, use \
+                 var(--text), --quiet, --line, --raise-2 (a box), --news, --needs-you, --failed, \
+                 --open (good), and --series-1 to --series-8",
+            ),
+            PAGE_FILE,
             text("title", "A few words"),
         ],
+        before: &[Before {
+            name: "show",
+            now: only_html,
+        }],
     },
     Tool {
-        name: "preview",
-        about: "Open a web page in a tab beside the conversation. Run your dev server on $PORT \
-                first.",
+        name: "page_open",
+        about: "Open a website for the person, in a tab beside the conversation. Run your dev \
+                server on $PORT first.",
         arguments: &[
             text("url", "A URL, or a port on this device").required(),
             text("title", "What the page is, in a few words. The tab's name"),
         ],
+        before: &[renamed("preview")],
     },
     Tool {
         name: "extension_try",
@@ -382,6 +446,7 @@ pub const TOOLS: &[Tool] = &[
              lowercase letters, digits and hyphens",
         )
         .required()],
+        before: &[],
     },
     Tool {
         name: "pr_open",
@@ -396,12 +461,14 @@ pub const TOOLS: &[Tool] = &[
                 "Ready for review. Without this it's a draft",
             ),
         ],
+        before: &[],
     },
     Tool {
         name: "pr_status",
         about: "Read your pull request's checks, reviews and comments. Use this instead of gh, so \
                 GitHub is asked only once for everybody.",
         arguments: &[],
+        before: &[],
     },
 ];
 
@@ -409,13 +476,49 @@ pub fn definitions() -> Value {
     TOOLS.iter().map(Tool::schema).collect()
 }
 
+pub fn as_now(name: &str, arguments: Value) -> Result<(&str, Value), &'static str> {
+    let before = |tool: &'static Tool| {
+        let mut all = tool.before.iter();
+        all.find(|before| before.name == name)
+            .map(|before| (tool.name, before.now))
+    };
+    match TOOLS.iter().find_map(before) {
+        Some((name, now)) => Ok((name, now(arguments)?)),
+        None => Ok((name, arguments)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn a_name_from_before_still_works_and_nobody_is_told_of_it() {
+        let listed = definitions().to_string();
+        let all = || TOOLS.iter().flat_map(|tool| tool.before);
+        assert!(all().count() > 0);
+        for before in all() {
+            assert!(!listed.contains(&format!("\"{}\"", before.name)));
+            assert!(TOOLS.iter().all(|tool| tool.name != before.name));
+        }
+        let asks = json!({"question": "Which?"});
+        assert_eq!(as_now("ask_user", asks.clone()), Ok(("user_ask", asks)));
+        assert_eq!(as_now("wait", json!({})), Ok(("wait", json!({}))));
+    }
+
+    #[test]
+    fn what_was_shown_before_is_a_page_or_says_where_it_goes_now() {
+        let page = json!({"kind": "html", "title": "Two", "content": "<p>Hi"});
+        let now = json!({"html": "<p>Hi", "title": "Two"});
+        assert_eq!(as_now("show", page), Ok(("html_show", now)));
+        for other in [json!({"content": "# Hi"}), json!({"kind": "table"})] {
+            assert!(as_now("show", other).unwrap_err().contains("your answer"));
+        }
+    }
+
+    #[test]
     fn every_tool_has_a_short_description() {
-        assert_eq!(TOOLS.len(), 21);
+        assert_eq!(TOOLS.len(), 22);
         for tool in TOOLS {
             assert!(tool.about.len() < 220, "{}", tool.name);
         }
@@ -426,7 +529,7 @@ mod tests {
         const CODEX_COUNTS_ON: usize = 512;
         let (first, _) = INSTRUCTIONS.split_once("\n\n").unwrap();
         assert!(first.len() <= CODEX_COUNTS_ON, "{}", first.len());
-        for tool in ["pr_open", "ask_user", "wait"] {
+        for tool in ["pr_open", "user_ask", "wait"] {
             assert!(first.contains(&format!("`{tool}`")), "{tool}");
         }
     }
@@ -438,7 +541,7 @@ mod tests {
             let mut all = all.as_array().unwrap().iter();
             all.find(|tool| tool["name"] == name).unwrap()
         };
-        let ask = named("ask_user");
+        let ask = named("user_ask");
         assert_eq!(ask["inputSchema"]["required"], json!(["question"]));
         let choices = &ask["inputSchema"]["properties"]["choices"];
         assert_eq!(choices["type"], "array");

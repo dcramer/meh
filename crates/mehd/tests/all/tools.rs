@@ -1,5 +1,6 @@
 use crate::place::{Place, until_heard};
 use meh_proto::{
+    content::{Block, Data},
     event::{EventKind, SubthreadEnd},
     thread::Mark,
 };
@@ -33,7 +34,7 @@ async fn agents_reach_meh_through_mcp() {
     );
 
     let question = json!({"question": "Keep the old API?", "choices": ["Yes", "No"], "pick": 2});
-    place.use_tool(&own, "ask_user", question);
+    place.use_tool(&own, "user_ask", question);
     let (question, choices, pick) = place.until_it_asks(race).await;
     assert_eq!((choices, pick), (vec!["Yes".into(), "No".into()], Some(1)));
     place.answer(race, question, "No").await;
@@ -74,12 +75,12 @@ async fn a_new_task_gets_its_own_thread_when_the_person_says_so() {
 
     let step = |status: &str| json!([{"content": "Fix the footer", "status": status}]);
     let plan = json!({"items": step("in_progress"), "scope": "new_task"});
-    let refused = place.use_tool(&own, "update_plan", plan);
+    let refused = place.use_tool(&own, "plan_update", plan);
     assert!(refused.contains("thread_offer"), "{refused}");
     let plan = json!({"items": step("in_progress"), "scope": "first_task"});
-    let planned = place.use_tool(&own, "update_plan", plan);
+    let planned = place.use_tool(&own, "plan_update", plan);
     assert_eq!(planned, "Step 1 of 1 is in progress.");
-    let done = place.use_tool(&own, "update_plan", json!({"done": [1]}));
+    let done = place.use_tool(&own, "plan_update", json!({"done": [1]}));
     assert_eq!(done, "Every step is done.");
 
     let task = json!({"title": "Fix the footer", "prompt": "Fix the footer on phones"});
@@ -120,4 +121,42 @@ async fn an_agent_suggests_a_few_things_and_may_take_them_back() {
     let take_back = || place.use_tool(&own, "thread_unsuggest", json!({"title": "Two"}));
     assert_eq!(take_back(), "Taken back.");
     assert!(take_back().starts_with("no suggestion called \"Two\" is open"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_checks_its_page_alone_and_then_shows_it() {
+    let place = Place::with_a_gateway().await.with_a_project().await;
+    let race = place.start_a_thread("Fix the race", "Race").await;
+    place.until_in_a_turn(race).await;
+    let own = place.key_of_the_last_thread();
+    let page = "<svg viewBox='0 0 10 10' width='100'><circle cx='5' cy='5' r='5'/></svg>";
+    let file = place.folder.join("page.html");
+    std::fs::write(&file, page).unwrap();
+
+    let checked = place.tool_answer(&own, "html_check", json!({"file": file}));
+    let said = checked[0]["text"].as_str().unwrap();
+    if !said.contains("no Chrome") {
+        assert!(said.starts_with("700px wide and "), "{said}");
+        assert_eq!(checked[1]["type"], "image");
+    }
+    let pages = async || {
+        let events = place.events(race).await;
+        let shown = events.into_iter().filter_map(|event| match event.kind {
+            EventKind::Shown { content, .. } => Some(content),
+            _ => None,
+        });
+        shown.flatten().collect::<Vec<_>>()
+    };
+    assert_eq!(pages().await, []);
+
+    let shown = json!({"file": file, "title": "Dot"});
+    assert_eq!(place.use_tool(&own, "html_show", shown), "Shown.");
+    let as_before = json!({"kind": "html", "content": page, "title": "Dot"});
+    assert_eq!(place.use_tool(&own, "show", as_before), "Shown.");
+    let dot = Block::Resource {
+        uri: "meh://shown/Dot".to_owned(),
+        mime: "text/html".to_owned(),
+        data: Data::Text(page.to_owned()),
+    };
+    assert_eq!(pages().await, [dot.clone(), dot]);
 }

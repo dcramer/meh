@@ -114,7 +114,7 @@ pub fn command(name: &str) -> std::process::Command {
     command
 }
 
-fn found_in(path: &str, name: &str) -> Option<PathBuf> {
+pub fn found_in(path: &str, name: &str) -> Option<PathBuf> {
     let mut all = std::env::split_paths(path).map(|folder| folder.join(name));
     all.find(|program| program.is_absolute() && can_run(program))
 }

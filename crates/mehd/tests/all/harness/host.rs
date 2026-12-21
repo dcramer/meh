@@ -54,7 +54,7 @@ impl Meh {
 
 impl SessionSetup for Meh {
     fn tools(&self) -> Value {
-        json!([{"name": "notify", "description": "Leave a note",
+        json!([{"name": "user_notify", "description": "Leave a note",
             "inputSchema": {"type": "object", "properties": {"message": {"type": "string"}}}}])
     }
     fn servers(&self, _: ThreadId) -> Vec<String> {

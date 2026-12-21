@@ -1,3 +1,5 @@
+pub mod frame;
+
 use crate::id::BlobId;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

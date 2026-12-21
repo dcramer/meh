@@ -3,6 +3,7 @@ use crate::look::{Look, Theme};
 use std::collections::BTreeMap;
 
 const FOR_THE_PAGE: &str = "../../web/conversation/dev/looks.ts";
+const FOR_A_CHECK: &str = "../meh-pages/looks.json";
 const FOR_SWIFT: &str = "../../ios/Meh/Theme.swift";
 
 fn slug(theme: Theme) -> String {
@@ -25,6 +26,13 @@ fn looks_for_the_page() -> String {
     format!(
         "import type {{ Look }} from \"../src/proto.ts\";\n\nexport const looks = {{\n{looks}}} satisfies Record<string, Look>;\n"
     )
+}
+
+fn looks_for_a_check() -> String {
+    let looks = [("dark", true), ("light", false)]
+        .map(|(name, is_dark)| (name, Look::of(Theme::System, is_dark)));
+    let looks = serde_json::to_string_pretty(&BTreeMap::from(looks)).unwrap();
+    looks + "\n"
 }
 
 fn in_swift(name: &str) -> String {
@@ -107,5 +115,6 @@ struct Look: Equatable, Sendable {{
 #[test]
 fn every_app_has_the_same_colours() {
     is_up_to_date(FOR_THE_PAGE, &looks_for_the_page());
+    is_up_to_date(FOR_A_CHECK, &looks_for_a_check());
     is_up_to_date(FOR_SWIFT, &looks_for_swift());
 }

@@ -66,6 +66,7 @@ test('the page is tested in a browser and in the app', () => {
   for (const written of ['src/proto.ts', 'src/pr-status.ts', 'src/column.css', 'test/from-rust.ts']) {
     assert.deepEqual(tested(`web/conversation/${written}`), ['meh-app', 'meh-client', 'meh-pages', 'browser']);
   }
+  assert.deepEqual(tested('crates/meh-pages/shown.html'), ['meh-client', 'meh-pages', 'mehd']);
   assert.deepEqual(tested('scripts/packages.sh', 'scripts/packages-to-install.mjs'), ['meh-pages']);
 });
 

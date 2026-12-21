@@ -185,7 +185,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         });
       }
       if (text.includes('DETACHED_TOOL')) {
-        callTool(params.run, 'notify', { message: 'tool-' + tag }, (reply) => {
+        callTool(params.run, 'user_notify', { message: 'tool-' + tag }, (reply) => {
           fs.writeFileSync(join(stateDir, 'tool-reply-' + tag), JSON.stringify(reply));
           sendMsg(params.run, {
             type: 'assistant',
@@ -618,7 +618,7 @@ impl RecordingHost {
         if let Some(call_id) = context.call_id.clone() {
             self.call_ids.lock().unwrap().push(call_id);
         }
-        if name == "notify" {
+        if name == "user_notify" {
             let text = arguments["message"].as_str().unwrap_or("ping").to_owned();
             let answer = json!({"content": [{"type": "text", "text": "Noted."}]});
             let tool_call = context.call_id.map(|id| SavedToolCall {
@@ -2133,7 +2133,7 @@ async fn tool_calls_are_deleted_on_delivery_and_dropped_if_not_pending_at_attach
                                 run_id: String::new(),
                                 after_seq: 0,
                                 replayed: true,
-                                name: "notify".to_owned(),
+                                name: "user_notify".to_owned(),
                                 arguments: json!({"message": "should not re-run"}),
                             };
                             let reply: mehd::runner::HostReply =

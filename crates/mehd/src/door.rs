@@ -267,7 +267,7 @@ mod tests {
         assert_ne!(environment[KEY], door.environment(two, None)[KEY]);
         let socket = door.socket().to_owned();
         let asked = meh_telemetry::blocking(move || {
-            let params = json!({"name": "notify", "thread": two});
+            let params = json!({"name": "user_notify", "thread": two});
             (
                 ask(&socket, Some(&environment[KEY]), "call", params),
                 ask(&socket, Some("made up"), "call", json!({})),
@@ -275,7 +275,7 @@ mod tests {
             )
         });
         let (own, stranger, person) = asked.await.unwrap();
-        assert_eq!(own.unwrap(), json!([one, "notify"]));
+        assert_eq!(own.unwrap(), json!([one, "user_notify"]));
         assert!(stranger.is_err());
         assert_eq!(person.unwrap(), "status");
 

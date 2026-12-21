@@ -146,7 +146,7 @@ async function turn(run, words, handover) {
       return end();
     }
     if (/chose to do/.test(words)) {
-      await tool('update_plan', { items: [{ content: 'Fix the footer', status: 'in_progress' }], scope: 'new_task' });
+      await tool('plan_update', { items: [{ content: 'Fix the footer', status: 'in_progress' }], scope: 'new_task' });
       await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 300);
       await say('The footer stays below the form now.');
       return end();
@@ -231,7 +231,7 @@ async function turn(run, words, handover) {
     }
     if (what === 'reply') {
       await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 300);
-      await tool('reply', { message: '`add` **subtracts**. It takes `b` away from `a`, so `add(1, 2)` gives -1.' });
+      await tool('user_reply', { message: '`add` **subtracts**. It takes `b` away from `a`, so `add(1, 2)` gives -1.' });
       await say('I told the person what I found, and nothing is left to do.');
       return end();
     }
@@ -261,10 +261,10 @@ async function turn(run, words, handover) {
     }
     if (what === 'suggest') {
       const items = ['Read the code', 'Run the tests'].map((content, at) => ({ content, status: at ? 'pending' : 'in_progress' }));
-      await tool('update_plan', { items, scope: 'first_task' });
+      await tool('plan_update', { items, scope: 'first_task' });
       await tool('thread_suggest', { title: 'Delete the unused legacy module', why: 'Nothing has imported `legacy` since March. The thread would delete it and its tests.', prompt: 'A quick look at legacy' });
       await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 300);
-      await tool('update_plan', { advance: true });
+      await tool('plan_update', { advance: true });
       await tool('thread_suggest', { title: 'Update the docs', why: 'They still say `add` subtracts.', prompt: 'A quick look at the docs' });
       await step('Bash', { command: 'python3 -m unittest' }, 'OK', 300);
       await say('`add` works, and its tests pass.');
@@ -337,26 +337,26 @@ async function turn(run, words, handover) {
       return end();
     }
     if (what === 'show') {
-      await tool('show', { kind: 'table', title: 'Who calls add', content: 'File,Calls\ntotals.py,3\nreport.py,1' });
+      await tool('html_show', { title: 'Who calls add', html: '<table><tr><th>File<th>Calls<tr><td>totals.py<td>3<tr><td>report.py<td>1</table>' });
       const drawing = `<!doctype html><style>svg { width: 100%; } p { margin: 12px 0; }</style>
         <svg viewBox="0 0 320 120"><circle cx="100" cy="60" r="50" fill="var(--series-1)"/><circle cx="210" cy="60" r="50" fill="var(--series-2)"/></svg>
         <p>Two numbers go in. One comes out.</p>
         <button onclick="this.insertAdjacentHTML('beforebegin', '<p>2 + 3 = 5</p>')">Add</button>`;
-      await tool('show', { kind: 'html', title: 'How it adds', content: drawing });
-      await tool('preview', { url: await site(), title: 'Calculator' });
+      await tool('html_show', { title: 'How it adds', html: drawing });
+      await tool('page_open', { url: await site(), title: 'Calculator' });
       await say('The page is up.');
       return end();
     }
     if (what === 'wide') {
-      await tool('show', { kind: 'html', title: 'A wide table', content: wide });
+      await tool('html_show', { title: 'A wide table', html: wide });
       return end();
     }
     if (what === 'mocks') {
-      await tool('show', { kind: 'html', title: 'A slider', content: `<label>Sum <input type="range" oninput="rows.innerHTML = '<p>Row</p>'.repeat(this.value / 8)"></label><div id="rows"></div>` });
+      await tool('html_show', { title: 'A slider', html: `<label>Sum <input type="range" oninput="rows.innerHTML = '<p>Row</p>'.repeat(this.value / 8)"></label><div id="rows"></div>` });
       const phone = '<div style="width:300px;height:460px;padding:24px;border-radius:26px;background:var(--ink)">Add two numbers</div>';
       const mocks = `<button>A</button> <button>B</button><p>The answer goes under the numbers.</p><div style="display:flex;flex-wrap:wrap;gap:16px">${phone}${phone}</div>`;
-      await tool('show', { kind: 'html', title: 'Calculator on a phone', content: mocks });
-      await tool('ask_user', { question: 'Which one should I build?', choices: ['A. The answer on top', 'B. The answer below'], pick: 2 });
+      await tool('html_show', { title: 'Calculator on a phone', html: mocks });
+      await tool('user_ask', { question: 'Which one should I build?', choices: ['A. The answer on top', 'B. The answer below'], pick: 2 });
       await say("I'd build B. Nothing is built yet.");
       return end();
     }
@@ -406,7 +406,7 @@ async function turn(run, words, handover) {
     }
     if (what === 'escape') {
       const [tcp, udp] = words.match(/\d+/g) ?? [9, 9];
-      await tool('show', { kind: 'html', title: 'Ways out', content: escape(tcp, udp) });
+      await tool('html_show', { title: 'Ways out', html: escape(tcp, udp) });
       return end();
     }
     if (what === 'pictures') {
@@ -431,7 +431,7 @@ async function turn(run, words, handover) {
     await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 500);
     await step('Bash', { command: 'python3 -m unittest' }, 'FAILED (failures=1)', what === 'slow' ? 600_000 : 1000);
     await say('`add` subtracts. I can fix it in place or write it again.');
-    await tool('ask_user', { question: 'Should I fix `add` in place?', choices: ['Fix it in place', 'Write it again'], pick: 0 });
+    await tool('user_ask', { question: 'Should I fix `add` in place?', choices: ['Fix it in place', 'Write it again'], pick: 0 });
     if (what === 'meanwhile') await step('Bash', { command: 'python3 -m unittest --verbose' }, 'FAILED (failures=1)', 600_000);
     await say("I'd fix it in place, since only one character is wrong. Nothing has changed yet.");
     end();

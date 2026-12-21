@@ -71,7 +71,7 @@ async fn try_with(plan: bool) {
                 }
                 runs(RUNS[1])
             }),
-            Box::new(|_| Does::uses("mcp__meh__notify", json!({"message": "from a tool"}))),
+            Box::new(|_| Does::uses("mcp__meh__user_notify", json!({"message": "from a tool"}))),
             Box::new(|_| Does::Says("Nothing more to do.".to_owned())),
         ],
     );
@@ -127,7 +127,7 @@ async fn try_with(plan: bool) {
         !bench.account.join("auth.json").exists(),
         "Codex kept the key"
     );
-    let notes = calls.iter().filter(|(_, name, _)| name == "notify");
+    let notes = calls.iter().filter(|(_, name, _)| name == "user_notify");
     assert_eq!(notes.count(), 1, "{calls:?}");
     assert!(calls.iter().all(|(by, ..)| *by == thread));
     let log = worker.after(thread, 0, 100).unwrap();

@@ -29,7 +29,7 @@ use meh_link::{
     client::ClientError,
 };
 use meh_proto::{
-    content::{Block, Data},
+    content::{Block, Data, frame::policy},
     event::{Event, EventKind, Live, Step},
     id::{BlobId, DeviceId, EditId, MessageId, QuestionId, ThreadId},
     outline::Turn,
@@ -272,7 +272,7 @@ impl Serves {
                     Data::Base64(text) => Ok(decode(text)?),
                     Data::Blob { id, .. } => Err(open.copies.blob(&link, thread, *id)),
                 };
-                Some((link, frames::policy(frame.domains), before, html))
+                Some((link, policy(frame.domains), before, html))
             })
         };
         let Some((link, policy, before, html)) = found else {

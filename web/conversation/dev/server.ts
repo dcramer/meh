@@ -3,7 +3,6 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import esbuild from "esbuild";
-// @ts-expect-error It's plain JavaScript.
 import { bundleShown } from "../build.mjs";
 import { framePolicy } from "../src/frame-policy.ts";
 import { blobs, scenes } from "./scenes.ts";

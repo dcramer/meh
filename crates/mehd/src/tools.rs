@@ -1,4 +1,5 @@
 pub mod definitions;
+mod html;
 mod plan;
 mod profiles;
 mod search;
@@ -21,7 +22,7 @@ use crate::{
     worker::Said,
     worktree,
 };
-use definitions::{CHAT_INSTRUCTIONS, INSTRUCTIONS, definitions};
+use definitions::{CHAT_INSTRUCTIONS, INSTRUCTIONS, as_now, definitions};
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
@@ -34,7 +35,7 @@ use meh_link::{
     shared::{State, Where},
 };
 use meh_proto::{
-    content::{Block, Data},
+    content::Block,
     event::{EventKind, ModelChoice, Sender},
     extension::{Notes, tags_which},
     gist,
@@ -107,13 +108,6 @@ struct Ask {
 }
 
 #[derive(Deserialize)]
-struct Show {
-    content: String,
-    kind: Option<String>,
-    title: Option<String>,
-}
-
-#[derive(Deserialize)]
 struct Open {
     title: String,
     body: String,
@@ -166,8 +160,12 @@ pub fn state(status: &Status) -> &'static str {
     }
 }
 
+fn in_text(text: &str) -> Value {
+    json!({"type": "text", "text": text})
+}
+
 pub fn ok_answer(text: &str) -> Value {
-    json!({"content": [{"type": "text", "text": text}], "isError": false})
+    json!({"content": [in_text(text)], "isError": false})
 }
 
 pub(crate) fn saved_call(call_id: Option<&str>, text: &str) -> Option<SavedToolCall> {
@@ -203,10 +201,11 @@ impl Tools {
         call_id: Option<&str>,
         replayed: bool,
         name: &str,
-        mut arguments: Value,
+        arguments: Value,
     ) -> Answer {
         let desk = self.desk()?;
         let worker = desk.worker();
+        let (name, mut arguments) = as_now(name, arguments).map_err(Problem::usage)?;
         name_threads(desk, thread, &mut arguments).await?;
         match name {
             "thread_start" => start(desk, thread, read(arguments)?, call_id).await,
@@ -341,7 +340,7 @@ impl Tools {
                     .map_err(say)?;
                 Ok(reply)
             }
-            "ask_user" => {
+            "user_ask" => {
                 let Ask {
                     question,
                     choices,
@@ -361,14 +360,14 @@ impl Tools {
                     .map_err(say)?;
                 Ok(reply)
             }
-            "update_plan" => plan::update(desk, thread, read(arguments)?, call_id).await,
+            "plan_update" => plan::update(desk, thread, read(arguments)?, call_id).await,
             "thread_offer" if worker.is_chat(thread) => {
                 Err(Problem::refused("a chat can be about anything. Do it here"))
             }
             "thread_offer" => plan::offer(desk, thread, read(arguments)?, call_id).await,
             "thread_suggest" => plan::suggest(desk, thread, read(arguments)?, call_id).await,
             "thread_unsuggest" => plan::unsuggest(desk, thread, read(arguments)?, call_id).await,
-            "reply" => {
+            "user_reply" => {
                 let text = arguments["message"].as_str().ok_or("message is missing")?;
                 if text.trim().is_empty() {
                     return Err(Problem::usage("a reply can't be empty"));
@@ -386,7 +385,7 @@ impl Tools {
                     .map_err(say)?;
                 Ok(reply)
             }
-            "notify" => {
+            "user_notify" => {
                 let text = arguments["message"]
                     .as_str()
                     .ok_or("message is missing")?
@@ -398,24 +397,27 @@ impl Tools {
                     .map_err(say)?;
                 Ok(reply)
             }
-            "show" => {
-                let shown = shown(read(arguments)?).map_err(Problem::usage)?;
+            "html_show" => {
+                let shown = html::shown(desk, thread, read(arguments)?)?;
                 let by = "show".to_owned();
                 let reply = "Shown.".to_owned();
                 worker
                     .record_tool(
                         thread,
-                        EventKind::Shown { content: shown, by },
+                        EventKind::Shown {
+                            content: vec![shown],
+                            by,
+                        },
                         saved_call(call_id, &reply),
                     )
                     .await
                     .map_err(say)?;
                 Ok(reply)
             }
-            "preview" => {
+            "page_open" => {
                 let url = &arguments["url"];
                 let text = url.as_str().map_or_else(|| url.to_string(), str::to_owned);
-                let uri = preview_address(&text).map_err(Problem::usage)?;
+                let uri = page_address(&text).map_err(Problem::usage)?;
                 let title = arguments["title"].as_str().map(str::trim);
                 let title = title.filter(|title| !title.is_empty());
                 let content = vec![Block::ResourceLink {
@@ -476,14 +478,18 @@ impl Tools {
         replayed: bool,
         name: &str,
         arguments: Value,
-    ) -> Answer {
+    ) -> problem::Result<Vec<Value>> {
         let turn = self.desk().ok();
         let turn = turn.and_then(|desk| desk.worker().traceparent(thread));
         let span = traced::mcp("server", "tools/call", Some(name), turn.as_deref());
-        let run = self
-            .run_with_call(thread, call_id, replayed, name, arguments)
-            .instrument(span.clone());
-        let answer = run.await;
+        let run = async {
+            if name == "html_check" {
+                return html::check(self.desk()?, thread, read(arguments)?).await;
+            }
+            let run = self.run_with_call(thread, call_id, replayed, name, arguments);
+            Ok(vec![in_text(&run.await?)])
+        };
+        let answer = run.instrument(span.clone()).await;
         if answer.is_err() {
             meh_telemetry::failed(&span, "tool_error");
         }
@@ -583,7 +589,7 @@ impl HostCall for Arc<Tools> {
                         .await;
                 }
             }
-            let (text, failed) = match tools
+            let (content, failed) = match tools
                 .run_traced(
                     thread,
                     context.call_id.as_deref(),
@@ -593,10 +599,10 @@ impl HostCall for Arc<Tools> {
                 )
                 .await
             {
-                Ok(text) => (text, false),
-                Err(problem) => (problem.to_string(), true),
+                Ok(content) => (content, false),
+                Err(problem) => (vec![in_text(&problem.to_string())], true),
             };
-            json!({"content": [{"type": "text", "text": text}], "isError": failed})
+            json!({"content": content, "isError": failed})
         })
     }
 
@@ -1186,30 +1192,7 @@ async fn list(desk: &Desk, own: ThreadId, whole_project: bool) -> Answer {
     ))
 }
 
-fn shown(show: Show) -> Result<Vec<Block>, String> {
-    let title = show.title.unwrap_or_default();
-    let resource = |mime: &str, text: String| Block::Resource {
-        uri: format!(
-            "meh://shown/{}",
-            if title.is_empty() { "untitled" } else { &title }
-        ),
-        mime: mime.to_owned(),
-        data: Data::Text(text),
-    };
-    Ok(vec![match show.kind.as_deref().unwrap_or("markdown") {
-        "markdown" => resource("text/markdown", show.content),
-        "table" => resource("text/csv", show.content),
-        "html" => resource("text/html", show.content),
-        "chart" => {
-            serde_json::from_str::<Value>(&show.content)
-                .map_err(|e| format!("the chart isn't valid JSON: {e}"))?;
-            resource("application/vnd.meh.chart+json", show.content)
-        }
-        other => return Err(format!("can't show {other}")),
-    }])
-}
-
-fn preview_address(text: &str) -> Result<String, String> {
+fn page_address(text: &str) -> Result<String, String> {
     if text.parse::<u16>().is_ok() {
         return Ok(format!("http://localhost:{text}/"));
     }
@@ -1259,11 +1242,11 @@ mod tests {
     }
 
     #[test]
-    fn a_preview_is_a_port_or_a_web_address() {
-        assert_eq!(preview_address("3000").unwrap(), "http://localhost:3000/");
-        assert!(preview_address("https://example.com").is_ok());
-        assert!(preview_address("file:///etc/passwd").is_err());
-        assert!(preview_address("javascript:alert(1)").is_err());
+    fn what_opens_is_a_port_or_a_web_address() {
+        assert_eq!(page_address("3000").unwrap(), "http://localhost:3000/");
+        assert!(page_address("https://example.com").is_ok());
+        assert!(page_address("file:///etc/passwd").is_err());
+        assert!(page_address("javascript:alert(1)").is_err());
     }
 
     #[test]

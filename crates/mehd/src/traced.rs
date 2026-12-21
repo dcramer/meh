@@ -448,7 +448,7 @@ mod tests {
             drop(mcp(
                 "server",
                 "tools/call",
-                Some("ask_user"),
+                Some("user_ask"),
                 here.as_deref(),
             ));
             traced.saw(&step(StepStatus::Done));
@@ -476,7 +476,7 @@ mod tests {
         let names: Vec<_> = spans.iter().map(|span| span.name.as_str()).collect();
         let expected = [
             "chat gpt-6-luna",
-            "tools/call ask_user",
+            "tools/call user_ask",
             "execute_tool commandExecution",
             "chat gpt-6-luna",
             "invoke_agent Codex",

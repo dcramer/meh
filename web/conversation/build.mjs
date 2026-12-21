@@ -23,6 +23,8 @@ async function fonts() {
   return (await Promise.all(faces)).join("");
 }
 
+export const SHOWN = here("../../crates/meh-pages/shown.html");
+
 const OPTIONS = { bundle: true, minifySyntax: true, minifyWhitespace: true, write: false, legalComments: "none", target: ["chrome123", "safari17.5"] };
 
 const inScript = (js) => js.trim().replaceAll("</script", "<\\/script");
@@ -68,15 +70,20 @@ async function bundle() {
 }
 
 async function build(folder) {
-  const [page, shown] = await Promise.all([bundle(), bundleShown()]);
+  const page = await bundle();
   await mkdir(folder, { recursive: true });
   await writeFile(join(folder, "conversation.html"), page.html);
-  await writeFile(join(folder, "shown.html"), shown);
   return page;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { values, positionals } = parseArgs({ options: { serve: { type: "boolean" } }, allowPositionals: true });
+const isRun = process.argv[1] === fileURLToPath(import.meta.url);
+const { values, positionals } = isRun
+  ? parseArgs({ options: { serve: { type: "boolean" }, shown: { type: "boolean" } }, allowPositionals: true })
+  : { values: {}, positionals: [] };
+
+if (values.shown) {
+  await writeFile(SHOWN, await bundleShown());
+} else if (isRun) {
   const { html, js, css, fonts } = await build(positionals[0] ?? here("dist"));
   const kb = (bytes) => `${(bytes / 1024).toFixed(1)} KB`;
   console.log(`conversation.html ${kb(html.length)}, ${kb(gzipSync(html).length)} gzipped: script ${kb(js)}, style ${kb(css)}, fonts ${kb(fonts)}`);
