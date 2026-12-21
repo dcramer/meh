@@ -23,21 +23,21 @@ struct MehApp: App {
                     Drive.start()
                 }
                 .onOpenURL { url in gateway.heard(link: url) }
-                .onChange(of: phase, initial: Shot.asked != nil) {
+                .onChange(of: phase, initial: true) { was, phase in
                     if phase.isInFront {
                         gateway.awake.isInFront()
                         gateway.sayZone()
                         Task { await gateway.lock.isBack() }
                         gateway.speech.front()
-                    } else {
+                    } else if was != phase {
                         gateway.tell(["ask": "in_back"])
                         gateway.keepDrafts()
-                    }
-                    if phase == .background, !phase.isInFront {
-                        gateway.lock.leaves()
-                        gateway.speech.back()
-                        gateway.tell(["ask": "leaving"])
-                        gateway.awake.stays(for: gateway)
+                        if phase == .background {
+                            gateway.lock.leaves()
+                            gateway.speech.back()
+                            gateway.tell(["ask": "leaving"])
+                            gateway.awake.stays(for: gateway)
+                        }
                     }
                 }
         }
