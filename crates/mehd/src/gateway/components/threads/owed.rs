@@ -4,7 +4,7 @@ use crate::gateway::{
     shared::api::Reached,
 };
 use meh_link::{
-    answer::{Failure, FailureKind},
+    answer::FailureKind,
     api::{
         What,
         work::{Key, Kind},
@@ -54,7 +54,7 @@ pub async fn tells_each<T>(
         };
         match gateway.reaches(None, on, what, within).await {
             Reached::Not | Reached::Lost => return Ok(Next::Never),
-            Reached::Answered(Err(why)) if !isnt_there(&why) => {
+            Reached::Answered(Err(why)) if !has_no_such_thread(&why) => {
                 tracing::warn!("exception.message" = %why, "gen_ai.conversation.id" = %thread, "a device couldn't do yet what's owed to a thread");
                 went_wrong = Some(why);
             }
@@ -64,6 +64,12 @@ pub async fn tells_each<T>(
     went_wrong.map_or(Ok(Next::Never), |why| Err(why.into()))
 }
 
-fn isnt_there(why: &GatewayError) -> bool {
-    matches!(why, GatewayError::Worker(Failure { kind, .. }) if *kind == FailureKind::NoThread)
+pub fn has_no_such_thread(why: &GatewayError) -> bool {
+    match why {
+        GatewayError::NoThread => true,
+        GatewayError::Worker(why) => {
+            matches!(why.kind, FailureKind::NoThread | FailureKind::Gone)
+        }
+        _ => false,
+    }
 }

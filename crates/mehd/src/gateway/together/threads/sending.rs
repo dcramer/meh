@@ -44,7 +44,7 @@ pub struct Passed {
     pub may_have_arrived: bool,
 }
 
-fn is_restarting(view: &View, device: DeviceId) -> bool {
+pub fn is_restarting(view: &View, device: DeviceId) -> bool {
     let info = view.index().workers.get(&device);
     info.is_some_and(|info| info.update.is_restarting)
 }
@@ -267,7 +267,7 @@ pub async fn send_message(gateway: Gateway, caller: Caller, asked: SendMessage) 
             words.into_iter().for_each(|it| step.log_anyway(it.did));
             Ok(())
         })?;
-        delivering::poke(&mut core.view(), device);
+        delivering::delivers_there(&mut core.view(), device);
         Ok(())
     })
 }
@@ -346,7 +346,7 @@ where
             words.into_iter().for_each(|it| step.log_anyway(it.did));
             change(step)
         })?;
-        delivering::poke(&mut core.view(), device);
+        delivering::delivers_there(&mut core.view(), device);
         Ok(true)
     })
 }

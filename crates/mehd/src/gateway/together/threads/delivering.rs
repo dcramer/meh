@@ -1,61 +1,34 @@
-use super::sending::sends;
+use super::sending::{GIVES_UP_AFTER, is_restarting};
 use crate::gateway::{
-    Gateway, GatewayError, Keep, View, While,
-    base::work::{Did, Every, Job, Next},
+    Core, Gateway, GatewayError, Keep, View, While,
+    base::work::{Did, Next},
     components::threads,
 };
 use meh_link::{
-    answer::{Failure, FailureKind},
-    api::{
-        ThreadCommand,
-        work::{Key, Kind},
-    },
+    answer::FailureKind,
+    api::{ThreadCommand, order, threads::HeldMessage, work::Kind},
 };
 use meh_proto::id::DeviceId;
-use std::{collections::BTreeSet, time::Duration};
 
-const LONGEST_DELIVERY: Duration = Duration::from_secs(30 * 60);
-
-fn key(worker: DeviceId) -> Key {
-    Key::new(Kind::HeldMessages, worker.to_string())
-}
-
-pub fn follow(view: &mut View) {
-    let workers = threads::workers_waiting(view);
-    let wanted: BTreeSet<_> = workers
-        .into_iter()
-        .filter(|worker| view.is_linked(*worker))
-        .map(key)
-        .collect();
-    view.work(|work| {
-        work.keep_only(Kind::HeldMessages, &wanted);
-        for key in wanted {
-            let job = Job {
-                key,
-                every: Every::ONLY_WHEN_ASKED,
-                last_ms: None,
-                limit: LONGEST_DELIVERY,
-                is_shown: false,
-            };
-            work.want(job, deliver);
-        }
-    });
-}
-
-pub fn poke(view: &mut View, worker: DeviceId) {
-    follow(view);
-    if view.is_linked(worker) && threads::next_for_worker(view, worker).is_some() {
-        view.work(|work| work.again(&key(worker)));
+pub fn delivers_there(view: &mut View, on: DeviceId) {
+    if threads::next_for_worker(view, on).is_some() {
+        threads::hears_it(view, Kind::HeldMessages, on, delivers);
     }
 }
 
-fn permanent_reason(failure: &Failure) -> Option<String> {
+fn for_good(error: &GatewayError) -> Option<String> {
+    let GatewayError::Worker(failure) = error else {
+        return None;
+    };
     Some(match failure.kind {
         FailureKind::Archived => "This thread was archived.".into(),
         FailureKind::Asked => "There's a question first.".into(),
         FailureKind::MovedOn => "There's a newer message.".into(),
-        FailureKind::Unreachable | FailureKind::TimedOut | FailureKind::TooOld => return None,
-        FailureKind::NoThread | FailureKind::Gone => return None,
+        FailureKind::Unreachable
+        | FailureKind::TimedOut
+        | FailureKind::TooOld
+        | FailureKind::NoThread
+        | FailureKind::Gone => return None,
         FailureKind::NotARepository
         | FailureKind::NoModel
         | FailureKind::NoMessage
@@ -73,65 +46,46 @@ fn permanent_reason(failure: &Failure) -> Option<String> {
     })
 }
 
-async fn deliver(gateway: Gateway, which: String) -> Did {
-    let Ok(worker) = which.parse::<DeviceId>() else {
-        return Ok(Next::Never);
+async fn delivers(gateway: Gateway, on: DeviceId) -> Did {
+    let next = |core: &mut Core| {
+        let view = core.view();
+        let next = threads::next_for_worker(&view, on);
+        next.filter(|_| view.is_linked(on) && !is_restarting(&view, on))
     };
-    loop {
-        let next = gateway.with(|core| {
-            let view = core.view();
-            if !view.is_linked(worker) {
-                return None;
-            }
-            threads::next_for_worker(&view, worker)
-        });
-        let Some(message) = next else {
-            return Ok(Next::Never);
-        };
+    while let Some(message) = gateway.with(next) {
+        let HeldMessage {
+            id,
+            thread,
+            content,
+            seen,
+            ..
+        } = message;
         let command = ThreadCommand::Send {
-            id: Some(message.id),
-            content: message.content.clone(),
+            id: Some(id),
+            content,
             from: None,
-            seen: message.seen,
+            seen,
         };
-        match sends(&gateway, None, message.thread, command, None).await {
-            Ok(_) => {
-                gateway.with(|core| {
-                    core.save(While::ItMoves, Keep::ForSure, |step| {
-                        threads::delivered(step, message.thread, message.id)
-                    })
-                })?;
-            }
-            Err(GatewayError::NoThread) => {
-                gateway.with(|core| {
-                    core.save(While::ItMoves, Keep::ForSure, |step| {
-                        threads::delivered(step, message.thread, message.id)
-                    })
-                })?;
-            }
-            Err(GatewayError::Worker(failure))
-                if matches!(failure.kind, FailureKind::NoThread | FailureKind::Gone) =>
-            {
-                gateway.with(|core| {
-                    core.save(While::ItMoves, Keep::ForSure, |step| {
-                        threads::delivered(step, message.thread, message.id)
-                    })
-                })?;
-            }
-            Err(GatewayError::Worker(failure)) if permanent_reason(&failure).is_some() => {
-                let why = permanent_reason(&failure).unwrap_or_default();
-                gateway.with(|core| {
-                    core.save(While::ItMoves, Keep::ForSure, |step| {
-                        threads::refused(step, message.thread, message.id, why)
-                    })
-                })?;
-            }
-            Err(error) if error.is_off() => {
+        let what = order::Thread::new(thread, command).into();
+        let told = gateway.ask_device(None, on, None, what, GIVES_UP_AFTER);
+        let why_not = match told.await {
+            Ok(_) => None,
+            Err(error) if error.is_off() => return Ok(Next::Never),
+            Err(_) if gateway.with(|core| is_restarting(&core.view(), on)) => {
                 return Ok(Next::Never);
             }
-            Err(error) => {
-                return Err(error.into());
-            }
-        }
+            Err(gone) if threads::has_no_such_thread(&gone) => None,
+            Err(error) => match for_good(&error) {
+                Some(why) => Some(why),
+                None => return Err(error.into()),
+            },
+        };
+        gateway.with(|core| {
+            core.save(While::ItMoves, Keep::ForSure, |step| match why_not {
+                None => threads::delivered(step, thread, id),
+                Some(why) => threads::refused(step, thread, id, why),
+            })
+        })?;
     }
+    Ok(Next::Never)
 }

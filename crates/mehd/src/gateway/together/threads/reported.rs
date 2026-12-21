@@ -1,11 +1,4 @@
-use super::{
-    archiving::{archives_along, archives_there},
-    changing::changes_there,
-    deleting::went,
-    delivering,
-    marking::hears_what_it_missed,
-    was_left,
-};
+use super::{archiving::archives_along, catches_up, deleting::went, delivering, follow, was_left};
 use crate::{
     gateway::{
         Core, GatewayError, Keep, Result, While,
@@ -98,7 +91,7 @@ fn lists_as(core: &mut Core, said: Said) -> Result<()> {
     })?;
     has_changed(core, thread, before.as_ref(), &now);
     if is_settled {
-        delivering::poke(&mut core.view(), now.worker);
+        delivering::delivers_there(&mut core.view(), now.worker);
     }
     Ok(())
 }
@@ -164,9 +157,7 @@ fn isnt_there_now(core: &mut Core, worker: DeviceId, thread: ThreadId) -> Result
     match now {
         Some(now) => {
             has_changed(core, thread, Some(&before), &now);
-            threads::follow(&mut core.view());
-            archives_there(&mut core.view(), now.worker);
-            changes_there(&mut core.view(), now.worker);
+            follow(&mut core.view());
         }
         None => went(&mut core.view(), thread, &before),
     }
@@ -232,10 +223,7 @@ pub fn says_hello(
     let its = threads::threads_of(view.index(), worker);
     archives_along(core, &its);
     let mut view = core.view();
-    archives_there(&mut view, worker);
-    changes_there(&mut view, worker);
-    hears_what_it_missed(&mut view, worker);
-    delivering::poke(&mut view, worker);
+    catches_up(&mut view, worker);
     github::catch_up(&mut view, worker);
     threads::says_whats_there(&mut view, worker);
     went_wrong.or_not().map(|()| went_on)

@@ -109,7 +109,7 @@ fn has_done(core: &mut Core, thread: ThreadId, wanted: Option<Wanted>) -> Result
     })?;
     let mut view = core.view();
     if let Ok(device) = where_it_runs(&view, thread) {
-        delivering::poke(&mut view, device);
+        delivering::delivers_there(&mut view, device);
     }
     Ok(())
 }

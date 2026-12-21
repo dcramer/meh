@@ -23,13 +23,14 @@ pub use following::follow_thread;
 pub use following::has_news;
 pub use held::{
     begin_edit, delivered, edit, has_held, has_to_change_first, hold, is_held, leave_edit,
-    next_for_worker, refused, remove, send_paused, workers_waiting,
+    next_for_worker, refused, remove, send_paused,
 };
 pub use listing::{
     Left, Listing, Said, device_is, forget, is_listed, is_read, join, left, owed_reads,
-    owes_no_read, threads_of, whats_new, when_device_is, with_news_of_their_pull_request,
+    owes_no_read, threads_of, whats_new, when_device_is, who_took_over,
+    with_news_of_their_pull_request,
 };
-pub use owed::{hears_it, tells_each};
+pub use owed::{has_no_such_thread, hears_it, tells_each};
 #[cfg(test)]
 pub use reading::read_trail;
 pub use reading::{PAGE, keeps_trail, list_events};
@@ -44,6 +45,7 @@ use copies::Copies;
 use following::Followed;
 use meh_proto::id::DeviceId;
 use screens::Asked;
+use std::collections::BTreeSet;
 use terminals::Terminals;
 
 #[derive(Default)]
@@ -51,6 +53,7 @@ pub struct State {
     pub starts: Starts,
     pub sending: OneAtATime,
     pub listing: Listing,
+    took_over: BTreeSet<DeviceId>,
     followed: Followed,
     terminals: Terminals,
     screens: Asked,

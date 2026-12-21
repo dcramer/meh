@@ -1,6 +1,7 @@
 use super::*;
-use crate::gateway::together::threads::send_paused;
-use meh_link::api::threads::SendPaused;
+use crate::gateway::together::threads::{pin_thread, send_paused};
+use meh_link::api::threads::{PinThread, SendPaused};
+use std::cell::Cell;
 
 static EDIT: LazyLock<EditId> = LazyLock::new(|| EditId::made_at(12));
 
@@ -65,6 +66,46 @@ async fn each_change_to_a_message_that_waits_is_one_save_and_there_after_a_resta
         at_once(remove_message(gateway.clone(), home.someone(), asked))
     });
     assert!(home.held().is_empty());
+}
+
+#[tokio::test]
+async fn a_device_that_takes_a_thread_over_hears_all_that_waits_for_it() {
+    for is_removed in [false, true] {
+        let mut home = Home::new();
+        home.works();
+        let thread = home.start.id;
+        home.lists_as(Some(5));
+        let mut its = home.its();
+        its.unread = Some(5);
+        home.has(&home.far, &[(thread, its)]);
+        home.is_off();
+        let asked = PinThread {
+            thread,
+            pinned: true,
+        };
+        pin_thread(home.gateway.clone(), home.someone(), asked)
+            .await
+            .unwrap();
+        home.reads(5).unwrap();
+        home.writes(None).await.unwrap();
+        if is_removed {
+            let near = home.near.id;
+            let removed = home.bench.edits(|state| drop(state.devices.remove(&near)));
+            removed.unwrap();
+        } else {
+            home.comes_back_with(&[]);
+        }
+        assert_eq!(home.listed().worker, home.far.id);
+        let left = Cell::new(3);
+        let is_the_last = |what: &What| {
+            let is_one = is_told(ThreadCommand::Pin { pinned: true })(what)
+                || is_told(ThreadCommand::Read { upto: 5 })(what)
+                || message(*WRITTEN)(what);
+            left.set(left.get() - usize::from(is_one));
+            left.get() == 0
+        };
+        home.far.is_asked(is_the_last).await;
+    }
 }
 
 #[tokio::test(start_paused = true)]

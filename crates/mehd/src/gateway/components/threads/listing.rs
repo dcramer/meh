@@ -18,7 +18,7 @@ use meh_proto::{
     id::{DeviceId, ThreadId},
     pr::PrId,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Listing {
@@ -231,8 +231,15 @@ fn takes_over(step: &mut Step, thread: ThreadId, copy: Listed) -> Result<Listed>
     let said = said(step.index(), &step.mine::<State>().listing, thread, copy);
     let listed = said.listed.clone();
     is_listed(step, said)?;
-    step.change(move |state: &mut State| state.listing.copies.isnt_there(thread, on));
+    step.change(move |state: &mut State| {
+        state.listing.copies.isnt_there(thread, on);
+        state.took_over.insert(on);
+    });
     Ok(listed)
+}
+
+pub fn who_took_over(view: &mut View) -> BTreeSet<DeviceId> {
+    std::mem::take(&mut view.mine_mut::<State>().took_over)
 }
 
 fn has_no_copies(step: &mut Step, device: DeviceId) {
@@ -258,6 +265,9 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
     }
     store::hand_over_deletions(step.tx(), old, new)?;
     has_no_copies(step, old);
+    step.change(move |state: &mut State| {
+        state.took_over.insert(new);
+    });
     Ok(())
 }
 

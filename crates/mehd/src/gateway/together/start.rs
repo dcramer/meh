@@ -1,4 +1,4 @@
-use super::{follow, threads as its_threads};
+use super::follow;
 use crate::{
     gateway::{
         Components, Core, Keep, Result, View, While,
@@ -85,7 +85,6 @@ pub fn show(view: &mut View) {
     github::show(view);
     notifications::show(view, now_ms());
     skills::show(view);
-    its_threads::delivering::follow(view);
     updates::follow(view);
     updates::changed(view);
 }

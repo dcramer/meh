@@ -1,7 +1,7 @@
 mod archiving;
 mod changing;
 mod deleting;
-pub mod delivering;
+mod delivering;
 mod marking;
 mod reported;
 mod searching;
@@ -23,7 +23,7 @@ pub use sending::{
 pub use starting::{start_thread, starts};
 
 use crate::gateway::{
-    Result, Step,
+    Result, Step, View,
     components::{
         notifications,
         threads::{self, Left},
@@ -53,6 +53,20 @@ pub fn routes() -> Routes {
         .on(restore_thread)
         .on(delete_thread)
         .live::<SearchThreads, _, _, _>(search_threads)
+}
+
+fn catches_up(view: &mut View, device: DeviceId) {
+    archiving::archives_there(view, device);
+    changing::changes_there(view, device);
+    marking::hears_what_it_missed(view, device);
+    delivering::delivers_there(view, device);
+}
+
+pub fn follow(view: &mut View) {
+    threads::follow(view);
+    for device in threads::who_took_over(view) {
+        catches_up(view, device);
+    }
 }
 
 pub fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {

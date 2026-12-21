@@ -164,7 +164,7 @@ fn did_change(core: &mut Core, thread: ThreadId, changed: &Changed) -> Result<()
     })?;
     let mut view = core.view();
     if let Ok(device) = where_it_runs(&view, thread) {
-        delivering::poke(&mut view, device);
+        delivering::delivers_there(&mut view, device);
     }
     Ok(())
 }

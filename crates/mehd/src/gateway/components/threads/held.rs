@@ -26,33 +26,24 @@ fn is_ready(message: &HeldMessage) -> bool {
     message.edits.is_empty() && message.not_sent.is_none()
 }
 
-fn all_ready<'a>(view: &'a View) -> impl Iterator<Item = (DeviceId, &'a HeldMessage)> {
-    let (index, state) = (view.index(), view.mine::<State>());
-    let held = index.held_messages.iter();
-    held.filter_map(|(thread, messages)| {
-        let first = messages.first().filter(|first| is_ready(first))?;
-        let is_turning = changes_first(state, *thread);
-        let on = index.threads.get(thread)?.worker;
-        (!is_turning).then_some((on, first))
-    })
-}
-
-fn changes_first(state: &State, thread: ThreadId) -> bool {
+pub fn has_to_change_first(view: &View, thread: ThreadId) -> bool {
+    let state = view.mine::<State>();
     state.listing.wanted.contains_key(&thread) || is_choosing(state, thread)
 }
 
-pub fn has_to_change_first(view: &View, thread: ThreadId) -> bool {
-    changes_first(view.mine::<State>(), thread)
-}
-
 pub fn next_for_worker(view: &View, worker: DeviceId) -> Option<HeldMessage> {
-    let ready = all_ready(view).filter(|(on, _)| *on == worker);
-    let next = ready.min_by_key(|(_, msg)| (msg.at_ms, msg.id));
-    next.map(|(_, msg)| msg.clone())
-}
-
-pub fn workers_waiting(view: &View) -> BTreeSet<DeviceId> {
-    all_ready(view).map(|(on, _)| on).collect()
+    let index = view.index();
+    let is_there = |thread| {
+        index
+            .threads
+            .get(thread)
+            .is_some_and(|its| its.worker == worker)
+    };
+    let held = index.held_messages.iter();
+    let held = held.filter(|(thread, _)| is_there(thread) && !has_to_change_first(view, **thread));
+    let firsts = held.filter_map(|(_, messages)| messages.first());
+    let ready = firsts.filter(|first| is_ready(first));
+    ready.min_by_key(|its| (its.at_ms, its.id)).cloned()
 }
 
 fn are_now(step: &mut Step, thread: ThreadId, messages: Vec<HeldMessage>) -> Result<()> {
