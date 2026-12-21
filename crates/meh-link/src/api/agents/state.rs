@@ -106,6 +106,8 @@ impl AgentState {
                 .is_some_and(|(has, newest)| has < newest)
         };
         let behind = its.filter(|its| is_behind(its));
+        let failure = failed.and_then(|failed| failed.get(harness.name()));
+        let is_too_old = failure.is_some_and(|its| its.is_outdated && !its.is_given);
         Self {
             is,
             problems: match failed {
@@ -113,12 +115,10 @@ impl AgentState {
                 None if matches!(is, Presence::Here | Presence::Absent) => vec![],
                 None => info.problems.clone(),
             },
-            why: failed
-                .and_then(|failed| failed.get(harness.name()))
-                .map(|failure| failure.why.clone()),
+            why: failure.map(|failure| failure.why.clone()),
             version: its.map(|its| its.version.clone()),
             behind: behind.map(|its| AgentUpdate::of(info, its, !index.state.no_updates)),
-            can_update: behind.is_some_and(|its| info.online && !its.is_given),
+            can_update: info.online && (is_too_old || behind.is_some_and(|its| !its.is_given)),
         }
     }
 

@@ -209,6 +209,7 @@ pub struct Agents {
     pub installed: BTreeSet<Harness>,
     pub installing: BTreeSet<Harness>,
     pub outdated: BTreeSet<Harness>,
+    pub are_given: bool,
     pub failed: BTreeMap<Harness, String>,
     pub versions: BTreeMap<Harness, AgentVersion>,
 }
@@ -398,12 +399,13 @@ impl Installer {
             .filter_map(|of| Some((of, self.ready(of)?)));
         let ready: BTreeMap<_, _> = ready.collect();
         let is_pretend = meh_link::pretend::newest_agent().is_some();
+        let are_given = self.given && !is_pretend;
         let versions = ready.iter().filter_map(|(of, program)| {
             let version = program.version?;
             let about = AgentVersion {
                 version: version.to_string(),
                 next: self.next(*of, version),
-                is_given: self.given && !is_pretend,
+                is_given: are_given,
             };
             Some((*of, about))
         });
@@ -417,6 +419,7 @@ impl Installer {
             now.installed = ready.keys().copied().collect();
             now.versions = versions;
             now.outdated = outdated;
+            now.are_given = are_given;
             *now != before
         });
     }
@@ -429,20 +432,21 @@ impl Installer {
             return Some(NextAgent {
                 version: version.to_string(),
                 by_ms: self.changes_over_by_ms(&name),
-                problem: None,
+                ..NextAgent::default()
             });
         }
         if let Some(version) = its.fetching.filter(is_newer) {
             return Some(NextAgent {
                 version: version.to_string(),
+                is_asked: its.is_asked,
                 ..NextAgent::default()
             });
         }
         let (version, problem) = its.problem.filter(|(version, _)| is_newer(version))?;
         Some(NextAgent {
             version: version.to_string(),
-            by_ms: None,
             problem: Some(problem),
+            ..NextAgent::default()
         })
     }
 
@@ -1252,8 +1256,8 @@ pub(crate) mod tests {
         );
         let next = NextAgent {
             version: "0.201.0".to_owned(),
-            by_ms: None,
             problem: Some("Codex 0.201.0 doesn't start on this device".to_owned()),
+            ..NextAgent::default()
         };
         assert_eq!(bench.next(), Some(next));
         assert_eq!(bench.folders(), ["codex-0.200.0"]);

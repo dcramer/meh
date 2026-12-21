@@ -1193,6 +1193,7 @@ mod tests {
         let failure = |is_outdated| AgentFailure {
             why: "no network".into(),
             is_outdated,
+            is_given: false,
         };
         let missing = "Codex isn't installed yet: no network. It keeps trying";
         assert_eq!(failure(false).words("Codex"), missing);

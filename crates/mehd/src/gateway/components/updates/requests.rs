@@ -11,7 +11,7 @@ use crate::gateway::{
 };
 use meh_link::api::{
     AskedUpdate, NewestAgent, for_worker,
-    updates::{CheckAgent, LookForRelease, UpdateAgent, UpdateDevices, UpdateItself},
+    updates::{CheckAgent, CheckAgents, LookForRelease, UpdateAgent, UpdateDevices, UpdateItself},
 };
 use meh_proto::id::DeviceId;
 use std::{collections::BTreeMap, time::Duration};
@@ -26,6 +26,7 @@ pub fn routes() -> Routes {
         .on(update_itself)
         .on(look_for_release)
         .on(check_agent)
+        .on(check_agents)
         .on(update_agent)
 }
 
@@ -57,7 +58,16 @@ async fn check_agent(
 async fn update_agent(
     gateway: Gateway,
     caller: Caller,
-    UpdateAgent { agent }: UpdateAgent,
+    UpdateAgent { agent, only_on }: UpdateAgent,
 ) -> Result<BTreeMap<DeviceId, String>> {
-    Ok(newest_agents::update(&gateway, &caller, agent).await)
+    let only_on = only_on.as_deref();
+    Ok(newest_agents::update(&gateway, &caller, agent, only_on).await)
+}
+
+async fn check_agents(
+    gateway: Gateway,
+    _: Caller,
+    _: CheckAgents,
+) -> Result<BTreeMap<String, NewestAgent>> {
+    Ok(newest_agents::check_all(&gateway).await)
 }

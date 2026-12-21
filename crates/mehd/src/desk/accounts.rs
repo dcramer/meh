@@ -457,6 +457,7 @@ impl Desk {
                 let failure = AgentFailure {
                     why: error.clone(),
                     is_outdated: agents.outdated.contains(of),
+                    is_given: agents.are_given,
                 };
                 (of.name().to_owned(), failure)
             });

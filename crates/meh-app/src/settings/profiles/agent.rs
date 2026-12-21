@@ -12,7 +12,10 @@ use meh_client::{
     words,
 };
 use meh_link::api::updates::{CheckAgent, UpdateAgent};
-use meh_proto::{id::ProfileId, profile::Harness};
+use meh_proto::{
+    id::{DeviceId, ProfileId},
+    profile::Harness,
+};
 
 impl Shell {
     pub(super) fn agent_mark(
@@ -89,31 +92,48 @@ impl Shell {
                     }
                 },
             ),
-            Act::Update => self.ask_either(
-                link.ask(UpdateAgent { agent: of }),
-                window,
-                cx,
-                move |shell, updated, _, cx| {
-                    shell.fields.asked_agent = None;
-                    let problems = match updated {
-                        Ok(problems) => problems,
-                        Err(why) => {
-                            return shell.failed(
-                                format!("Couldn't update {}", of.name()),
-                                &why,
-                                cx,
-                            );
-                        }
-                    };
-                    let hub = shell.hub.read(cx);
-                    let names: Vec<_> = problems.keys().map(|id| hub.device_name(*id)).collect();
-                    if let Some(why) = problems.values().next() {
-                        let what =
-                            format!("Couldn't update {} on {}", of.name(), words::all(&names));
-                        shell.failed(what, why, cx);
-                    }
-                },
-            ),
+            Act::Update => self.ask_to_update(of, None, window, cx),
         }
+    }
+
+    pub(crate) fn update_agent(
+        &mut self,
+        of: Harness,
+        only_on: Option<Vec<DeviceId>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.fields.asked_agent = Some(of);
+        self.ask_to_update(of, only_on, window, cx);
+        cx.notify();
+    }
+
+    fn ask_to_update(
+        &mut self,
+        of: Harness,
+        only_on: Option<Vec<DeviceId>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(link) = self.link(cx) else {
+            self.fields.asked_agent = None;
+            return;
+        };
+        let asked = link.ask(UpdateAgent { agent: of, only_on });
+        self.ask_either(asked, window, cx, move |shell, updated, _, cx| {
+            shell.fields.asked_agent = None;
+            let problems = match updated {
+                Ok(problems) => problems,
+                Err(why) => {
+                    return shell.failed(format!("Couldn't update {}", of.name()), &why, cx);
+                }
+            };
+            let hub = shell.hub.read(cx);
+            let names: Vec<_> = problems.keys().map(|id| hub.device_name(*id)).collect();
+            if let Some(why) = problems.values().next() {
+                let what = format!("Couldn't update {} on {}", of.name(), words::all(&names));
+                shell.failed(what, why, cx);
+            }
+        });
     }
 }

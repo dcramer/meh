@@ -104,6 +104,15 @@ impl Shell {
                     ready => self.update_devices(ready, window, cx),
                 }
             }
+            What::FailedAgent { agent, .. } => {
+                let index = &self.hub.read(cx).index;
+                match todos::can_update_agent(index, agent, &row.devices()) {
+                    ready if ready.is_empty() => {
+                        self.go_from_the_bell(At::Settings(Page::Profiles), window, cx);
+                    }
+                    ready => self.update_agent(agent, Some(ready), window, cx),
+                }
+            }
             What::Device {
                 device,
                 about: Concern::CopiedKey,

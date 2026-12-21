@@ -10,7 +10,7 @@ use meh_link::{
 };
 use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
-    profile::Account,
+    profile::{Account, Harness},
 };
 
 const TEAMS: [&str; 10] = [
@@ -132,6 +132,11 @@ impl Crowd {
             })
         });
         let failed = of(17, 1).map(|id| What::FailedUpdate { failed_update: *id });
+        let agents = of(18, 1).zip(Harness::ALL);
+        let agents = agents.map(|(id, agent)| What::FailedAgent {
+            failed_on: *id,
+            agent,
+        });
         let extensions = index.state.extensions.keys();
         let extensions = extensions.filter_map(|id| id.parse().ok()).take(2);
         let extensions = extensions.map(|extension| What::Extension { extension });
@@ -141,6 +146,7 @@ impl Crowd {
             .chain(signed_out)
             .chain(of(12, 5).map(about(Concern::Outdated)))
             .chain(failed)
+            .chain(agents)
             .chain(extensions);
         let all: Vec<_> = all.collect();
         for what in all {

@@ -10,7 +10,7 @@ use crate::gateway::{
         kept::{self, KeptKind},
     },
 };
-use found::{Asks, cant_tell_yet, found, shows_meanwhile};
+use found::{Asks, cant_tell_yet, found, shows_meanwhile, waits_ms};
 use meh_link::api::{
     News,
     sign_ins::SignInTo,
@@ -85,11 +85,11 @@ pub fn follow(view: &mut View, now_ms: u64) {
         .filter(|(what, _)| found.contains_key(*what) || shows_meanwhile(index, **what));
     let todos = shown.map(|(what, told)| Todo {
         what: *what,
-        since_ms: told.since_ms,
+        since_ms: told.since_ms + waits_ms(index, *what),
         is_put_off: told.put_off_ms.is_some(),
         runs_nothing: found.get(what).is_some_and(|asks| asks.runs_nothing),
     });
-    let todos: Vec<_> = todos.collect();
+    let todos: Vec<_> = todos.filter(|its| its.since_ms <= now_ms).collect();
     let is_news = index.todos != todos;
     view.mine_mut::<State>().known = known;
     if is_news {
@@ -142,6 +142,9 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
         What::Device { device, .. }
         | What::FailedUpdate {
             failed_update: device,
+        }
+        | What::FailedAgent {
+            failed_on: device, ..
         } => devices.contains(device),
         What::SignIn(SignInTo::Connector { .. }) | What::Extension { .. } | What::Skills { .. } => {
             false

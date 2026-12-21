@@ -20,6 +20,7 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
+    agents::{self, Overall, Shown},
     asks::{self, About, Answer, Ask},
     board::Problem,
     compose,
@@ -37,7 +38,7 @@ use meh_link::{
         devices::{DeviceIs, DeviceState},
         members::{RemoveDevice, ResumeDevice, SettleQuestion, SuspendDevice},
         settings::{Change, Named},
-        updates::{LookForRelease, Of, UpdateDevices, UpdateState},
+        updates::{CheckAgents, LookForRelease, Of, UpdateDevices, UpdateState},
     },
     client::is_on_a_tailnet,
     concern::{Concern, Suspended},
@@ -313,6 +314,7 @@ impl Shell {
     fn render_updates(&self, cx: &mut Context<Self>) -> AnyElement {
         let hub = self.hub.read(cx);
         let on = !hub.index.state.no_updates;
+        let agents = agents::overall(&hub.index);
         let is_own_build = hub.updates.standing == Standing::BuiltFromSource;
         let is_looking = matches!(self.fields.check, Some(Check::Looking));
         let said = match &self.fields.check {
@@ -343,22 +345,54 @@ impl Shell {
                 None => row,
             }
         });
+        let agents = agents.map(|its| self.render_agents(its, cx));
         let rows = [
             Row::new("Check for updates").detail(said).control(look),
             Row::new("Update automatically")
                 .detail(match on {
                     true if is_own_build => {
-                        "meh's extensions, and each device. You built this app, so updating it is on you."
+                        "meh's extensions, your agents, and each device. You built this app, so updating it is on you."
                     }
-                    true => "This app, meh's extensions, and each device.",
+                    true => "This app, meh's extensions, your agents, and each device.",
                     false => behind.as_str(),
                 })
                 .control(switch),
         ];
         section(
             "Updates",
-            own.into_iter().chain(rows).map(|row| row.render(cx)),
+            own.into_iter()
+                .chain(agents)
+                .chain(rows)
+                .map(|row| row.render(cx)),
         )
+    }
+
+    fn render_agents(&self, its: Overall, cx: &mut Context<Self>) -> Row {
+        let Overall {
+            words,
+            is,
+            can_update,
+        } = its;
+        let row = Row::new("Agents")
+            .detail(words)
+            .refused(is == Shown::Failed);
+        let is_asked = self.fields.asked_agent.is_some();
+        if is == Shown::Going || is_asked {
+            return row.control(ui::spinner("updating-agents", &look(cx)));
+        }
+        let label = match is {
+            Shown::Failed => "Try again",
+            _ => "Update now",
+        };
+        if can_update.is_empty() || is == Shown::Calm {
+            return row;
+        }
+        let button = ui::button("update-agents", label, Weight::Plain, cx);
+        row.control(button.on_click(cx.listener(move |shell, _, window, cx| {
+            for (of, on) in can_update.clone() {
+                shell.update_agent(of, Some(on), window, cx);
+            }
+        })))
     }
 
     fn look_for_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -370,12 +404,26 @@ impl Shell {
         };
         self.fields.check = Some(Check::Looking);
         self.hub.update(cx, |hub, cx| hub.check_for_update(cx));
-        let asked = link.ask(LookForRelease {});
-        self.ask_either(asked, window, cx, |shell, found, _, cx| {
+        let before = self.hub.read(cx).index.newest_agents.clone();
+        let (release, agents) = (link.ask(LookForRelease {}), link.ask(CheckAgents {}));
+        let asked = async move {
+            let agents = agents.await.unwrap_or_default();
+            Ok((release.await?, agents))
+        };
+        self.ask_either(asked, window, cx, move |shell, found, _, cx| {
             let at = words::clock(meh_client::now_ms());
             shell.fields.check = Some(Check::Done(match found {
-                Ok(None) => format!("Nothing new. Checked at {at}."),
-                Ok(Some(version)) => format!("{version} is out. Checked at {at}."),
+                Ok((release, agents)) => {
+                    let mut said: Vec<_> = release
+                        .map(|its| format!("{its} is out"))
+                        .into_iter()
+                        .collect();
+                    said.extend(agents::found(&before, &agents));
+                    if said.is_empty() {
+                        said.push("Nothing new".to_owned());
+                    }
+                    format!("{}. Checked at {at}.", said.join(". "))
+                }
                 Err(why) => sentence(&why),
             }));
             cx.notify();

@@ -23,6 +23,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
 };
+use tokio::task::JoinSet;
 
 const EVERY: Every = Every {
     open: Some(Duration::from_secs(60 * 60)),
@@ -194,6 +195,16 @@ pub async fn check(gateway: &Gateway, of: Harness) -> NewestAgent {
     gateway.with(|core| core.view().mine::<State>().agents.of(of))
 }
 
+pub async fn check_all(gateway: &Gateway) -> BTreeMap<String, NewestAgent> {
+    let used = gateway.with(|core| used(&core.view()));
+    let mut looks = JoinSet::new();
+    for of in used {
+        let gateway = gateway.clone();
+        looks.spawn(async move { (of.name().to_owned(), check(&gateway, of).await) });
+    }
+    looks.join_all().await.into_iter().collect()
+}
+
 async fn find(gateway: &Gateway, asked: AskForAgent) -> std::result::Result<AgentFile, String> {
     let of = asked.harness;
     knows_system(&asked.system).map_err(|error| error.to_string())?;
@@ -227,9 +238,15 @@ fn behind_with(view: &View, of: Harness) -> Vec<DeviceId> {
     workers.filter(can_update).collect()
 }
 
-pub async fn update(gateway: &Gateway, caller: &Caller, of: Harness) -> BTreeMap<DeviceId, String> {
+pub async fn update(
+    gateway: &Gateway,
+    caller: &Caller,
+    of: Harness,
+    only_on: Option<&[DeviceId]>,
+) -> BTreeMap<DeviceId, String> {
     check(gateway, of).await;
-    let behind = gateway.with(|core| behind_with(&core.view(), of));
+    let mut behind = gateway.with(|core| behind_with(&core.view(), of));
+    behind.retain(|id| only_on.is_none_or(|only| only.contains(id)));
     let mut problems = BTreeMap::new();
     for worker in behind {
         let update = for_worker::UpdateAgent { harness: of };
@@ -483,7 +500,7 @@ mod tests {
             let gateway = gateway.clone();
             async move {
                 let own = gateway.lets_in(gateway.id(), &[Scope::Admin]).unwrap();
-                update(&gateway, &own, CODEX).await
+                update(&gateway, &own, CODEX, None).await
             }
         });
         is_asked(&mut old).await;

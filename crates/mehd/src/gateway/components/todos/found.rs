@@ -1,6 +1,7 @@
 use meh_link::{
     api::{
         Index,
+        agents::{AgentUpdate, Presence},
         connector_skills::Standing,
         connectors::{Act, ConnectorState, WayIn},
         extensions::{ExtensionOn, OnDevice, RunsOn},
@@ -15,10 +16,12 @@ use meh_link::{
 use meh_proto::{
     extension::ExtensionId,
     id::{DeviceId, ProfileId},
-    profile::Account,
+    profile::{Account, Harness},
     thread::Needs,
 };
 use std::collections::{BTreeMap, BTreeSet};
+
+const MAY_FAIL_FOR_MS: u64 = 24 * 60 * 60 * 1000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Asks {
@@ -160,6 +163,56 @@ fn of_the_devices_themselves(index: &Index, found: &mut Found) {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum AgentIs {
+    Failing { tries_again: bool },
+    TryingAgain { is_asked: bool },
+    Unsure,
+    Fine,
+}
+
+fn agent_is(index: &Index, device: DeviceId, agent: Harness) -> AgentIs {
+    let state = index.device(device);
+    let Some(its) = state.agent(agent).filter(|_| state.is_online()) else {
+        return AgentIs::Unsure;
+    };
+    let versions = index.workers.get(&device).map(|info| &info.agents.versions);
+    let next = versions.and_then(|all| all.get(agent.name())?.next.as_ref());
+    match (&its.behind, its.is) {
+        (Some(AgentUpdate::Failed { tries_again, .. }), _) => AgentIs::Failing {
+            tries_again: *tries_again,
+        },
+        (Some(AgentUpdate::Downloads), _) => AgentIs::TryingAgain {
+            is_asked: next.is_some_and(|next| next.is_asked),
+        },
+        (Some(AgentUpdate::Soon), _) | (None, Presence::Coming) => AgentIs::Unsure,
+        (None, Presence::Failed) if its.can_update => AgentIs::Failing { tries_again: true },
+        _ => AgentIs::Fine,
+    }
+}
+
+pub(super) fn waits_ms(index: &Index, what: What) -> u64 {
+    let What::FailedAgent { failed_on, agent } = what else {
+        return 0;
+    };
+    match agent_is(index, failed_on, agent) {
+        AgentIs::Failing { tries_again: false } => 0,
+        _ => MAY_FAIL_FOR_MS,
+    }
+}
+
+fn of_agents(index: &Index, found: &mut Found) {
+    for failed_on in index.workers.keys().copied() {
+        for agent in Harness::ALL {
+            if let AgentIs::Failing { .. } = agent_is(index, failed_on, agent) {
+                found
+                    .entry(What::FailedAgent { failed_on, agent })
+                    .or_default();
+            }
+        }
+    }
+}
+
 fn of_extensions(index: &Index, found: &mut Found) {
     let on = index.state.extensions.keys();
     let on = on.filter(|id| index.state.has_on(id) && index.extension(id).needs_setup);
@@ -175,6 +228,7 @@ pub(super) fn found(index: &Index) -> Found {
     of_profiles(index, &mut found);
     of_connectors(index, &mut found);
     of_the_devices_themselves(index, &mut found);
+    of_agents(index, &mut found);
     of_extensions(index, &mut found);
     found
 }
@@ -192,11 +246,17 @@ fn may_lack_something(index: &Index, id: ExtensionId) -> Vec<DeviceId> {
 }
 
 pub(super) fn shows_meanwhile(index: &Index, what: What) -> bool {
-    let What::Extension { extension } = what else {
-        return false;
-    };
-    let devices = may_lack_something(index, extension);
-    devices.iter().any(|id| index.device(*id).is_online())
+    match what {
+        What::Extension { extension } => {
+            let devices = may_lack_something(index, extension);
+            devices.iter().any(|id| index.device(*id).is_online())
+        }
+        What::FailedAgent { failed_on, agent } => {
+            let is = agent_is(index, failed_on, agent);
+            is == AgentIs::TryingAgain { is_asked: false }
+        }
+        _ => false,
+    }
 }
 
 pub(super) fn cant_tell_yet(index: &Index, what: What) -> bool {
@@ -211,6 +271,13 @@ pub(super) fn cant_tell_yet(index: &Index, what: What) -> bool {
         }
         What::FailedUpdate { failed_update } => {
             is_a_device(failed_update) && !index.device(failed_update).is_online()
+        }
+        What::FailedAgent { failed_on, agent } => {
+            is_a_device(failed_on)
+                && matches!(
+                    agent_is(index, failed_on, agent),
+                    AgentIs::TryingAgain { .. } | AgentIs::Unsure
+                )
         }
         What::Extension { extension } => !may_lack_something(index, extension).is_empty(),
         What::Device { device, about } => {

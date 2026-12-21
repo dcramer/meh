@@ -825,6 +825,7 @@ mod tests {
         let failure = AgentFailure {
             why: "no network".into(),
             is_outdated: false,
+            is_given: false,
         };
         WorkerInfo {
             online: true,

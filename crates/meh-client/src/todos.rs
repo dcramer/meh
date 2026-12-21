@@ -49,6 +49,7 @@ impl Row {
         let all = self.whats.iter().filter_map(|what| match what {
             What::Device { device, .. } => Some(*device),
             What::FailedUpdate { failed_update } => Some(*failed_update),
+            What::FailedAgent { failed_on, .. } => Some(*failed_on),
             What::SignIn(SignInTo::Profile { on, .. }) => *on,
             What::SignIn(SignInTo::Connector { .. })
             | What::Extension { .. }
@@ -66,6 +67,7 @@ enum Kind {
     Profile(ProfileId),
     Connector(Whose),
     FailedUpdate,
+    FailedAgent(Harness),
     Outdated,
     Extension,
     Skills,
@@ -83,6 +85,7 @@ impl Kind {
             What::SignIn(SignInTo::Profile { profile, .. }) => Self::Profile(profile),
             What::SignIn(SignInTo::Connector { connector }) => Self::Connector(connector),
             What::FailedUpdate { .. } => Self::FailedUpdate,
+            What::FailedAgent { agent, .. } => Self::FailedAgent(agent),
             What::Extension { .. } => Self::Extension,
             What::Skills { .. } => Self::Skills,
         }
@@ -96,6 +99,7 @@ impl Kind {
             Self::Profile(profile) => format!("profile-{profile}"),
             Self::Connector(connector) => format!("connector-{connector}"),
             Self::FailedUpdate => "failed-update".to_owned(),
+            Self::FailedAgent(agent) => format!("failed-{}", agent.slug()),
             Self::Outdated => "outdated".to_owned(),
             Self::Extension => "extension".to_owned(),
             Self::Skills => "skills".to_owned(),
@@ -120,6 +124,23 @@ fn of_updates(devices: &[DeviceId], names: &[String]) -> (Logo, String) {
             (Logo::Devices, format!("{devices} didn't update"))
         }
     }
+}
+
+fn of_agent(index: &Index, agent: Harness, devices: &[DeviceId]) -> (Logo, String) {
+    let who = match devices {
+        [only] => index.state.device_name(*only),
+        several => words::count(several.len() as u64, "device"),
+    };
+    let words = format!("{who} didn't update {}", agent.name());
+    (Logo::Agent(agent), words)
+}
+
+pub fn can_update_agent(index: &Index, agent: Harness, devices: &[DeviceId]) -> Vec<DeviceId> {
+    let can = |id: &DeviceId| {
+        let device = index.device(*id);
+        device.agent(agent).is_some_and(|its| its.can_update)
+    };
+    devices.iter().copied().filter(can).collect()
 }
 
 fn of_profile(index: &Index, profile: ProfileId, on: &[DeviceId]) -> Option<(Logo, String)> {
@@ -219,6 +240,13 @@ fn row(index: &Index, own: DeviceId, kind: Kind, whats: Vec<What>) -> Option<Row
         }
         Kind::FailedUpdate if can_update => (Some(of_updates(&devices, &names)), "Try again"),
         Kind::FailedUpdate => (Some(of_updates(&devices, &names)), "Review"),
+        Kind::FailedAgent(agent) => {
+            let button = match can_update_agent(index, agent, &devices).is_empty() {
+                true => "Review",
+                false => "Try again",
+            };
+            (Some(of_agent(index, agent, &devices)), button)
+        }
         Kind::Outdated if !can_update => (of(Concern::Outdated), "Review"),
         Kind::Outdated if is_one => (of(Concern::Outdated), "Update"),
         Kind::Outdated => (of(Concern::Outdated), "Update all"),

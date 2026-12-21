@@ -183,6 +183,12 @@ fn twenty_things_are_a_row_for_each_kind_with_the_most_urgent_first() {
     home.wants([What::FailedUpdate {
         failed_update: home.devices[2],
     }]);
+    let agent = Harness::ClaudeCode;
+    home.wants([home.devices[2]].map(|failed_on| What::FailedAgent { failed_on, agent }));
+    let agent = Harness::Codex;
+    home.wants(
+        [home.devices[0], home.devices[1]].map(|failed_on| What::FailedAgent { failed_on, agent }),
+    );
     home.wants([What::SignIn(SignInTo::Connector { connector: linear })]);
     home.wants(home.signs_in_on(0..4));
     home.wants(home.all_about(Concern::Joined));
@@ -194,6 +200,8 @@ fn twenty_things_are_a_row_for_each_kind_with_the_most_urgent_first() {
         ("Claude is signed out on 4 devices", "Sign in"),
         ("Linear is signed out", "Sign in"),
         ("truckee didn't update", "Try again"),
+        ("truckee didn't update Claude Code", "Review"),
+        ("2 devices didn't update Codex", "Review"),
         ("4 devices need an update", "Update all"),
         ("3 extensions aren't set up", "Review"),
         ("2 skills from Linear changed", "Review"),
@@ -205,7 +213,7 @@ fn twenty_things_are_a_row_for_each_kind_with_the_most_urgent_first() {
         .filter(|(words, _)| words.contains("update"))
         .map(|(_, button)| button)
         .collect();
-    assert_eq!(update, ["Review", "Review"]);
+    assert_eq!(update, ["Review"; 4]);
     let rows = rows(&home.index, home.own);
     let stay: Vec<_> = rows.iter().filter(|row| !row.can_wait()).collect();
     assert_eq!(stay.len(), 1, "only a copied key can't be put off");

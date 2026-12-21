@@ -8,11 +8,13 @@ use meh_link::release::Feed;
 use meh_link::{
     answer::Answer,
     api::{
-        AskedUpdate, NewVersion, Report, UpdateThere, What, WorkerInfo, for_worker, order,
+        AskedUpdate, NewVersion, Report, UpdateThere, What, WorkerInfo,
+        agents::{AgentFile, AskForAgent},
+        for_worker, order,
         settings::Change,
         updates::{
-            Act, Again, CheckAgent, Failing, GiveBuildPart, LookForRelease, Of, OfferBuilds, Stage,
-            Underway, UpdateAgent, UpdateDevices, UpdateState, Updating,
+            Act, Again, CheckAgent, CheckAgents, Failing, GiveBuildPart, LookForRelease, Of,
+            OfferBuilds, Stage, Underway, UpdateAgent, UpdateDevices, UpdateState, Updating,
         },
     },
     build::{Build, PART, Proof, Running as Runs, hex, pack, unpack},
@@ -546,9 +548,32 @@ async fn an_app_looks_for_updates() {
     let (app, agent) = (&group.app, Harness::Codex);
     let found = app.ask(LookForRelease {}).await.unwrap();
     assert_eq!(found.as_deref(), Some("1.1.0"));
-    let behind = app.ask(UpdateAgent { agent }).await.unwrap();
+    let behind = app
+        .ask(UpdateAgent {
+            agent,
+            only_on: None,
+        })
+        .await
+        .unwrap();
     assert!(behind.is_empty());
     app.ask(CheckAgent { agent }).await.unwrap();
+    assert!(app.ask(CheckAgents {}).await.unwrap().is_empty());
+    let odd = AskForAgent {
+        harness: agent,
+        system: "plan 9".into(),
+        oldest: "0.150.0".into(),
+    };
+    let refused = async |client: &Client| {
+        let file = client.get::<AgentFile>(&odd.path()).await;
+        file.unwrap_err().to_string()
+    };
+    let worker = group.net.join("gpu-02", DeviceKind::Computer).await;
+    assert_eq!(refused(&worker).await, "meh has no agents for plan 9");
+    assert_ne!(
+        refused(app).await,
+        "meh has no agents for plan 9",
+        "only a worker may"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

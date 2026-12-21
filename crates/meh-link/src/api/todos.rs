@@ -1,6 +1,6 @@
 use super::{endpoint::endpoint, sign_ins::SignInTo};
 use crate::{concern::Concern, shared::Whose};
-use meh_proto::{extension::ExtensionId, id::DeviceId};
+use meh_proto::{extension::ExtensionId, id::DeviceId, profile::Harness};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -9,6 +9,7 @@ pub enum What {
     SignIn(SignInTo),
     Device { device: DeviceId, about: Concern },
     FailedUpdate { failed_update: DeviceId },
+    FailedAgent { failed_on: DeviceId, agent: Harness },
     Extension { extension: ExtensionId },
     Skills { skills_of: Whose },
 }
@@ -93,6 +94,10 @@ mod tests {
             },
             What::FailedUpdate {
                 failed_update: device,
+            },
+            What::FailedAgent {
+                failed_on: device,
+                agent: Harness::ClaudeCode,
             },
             What::Extension { extension },
             What::Skills {

@@ -51,6 +51,8 @@ pub enum OwnSignIn {
 pub struct AgentFailure {
     pub why: String,
     pub is_outdated: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_given: bool,
 }
 
 impl AgentFailure {
@@ -77,6 +79,8 @@ pub struct NextAgent {
     pub version: String,
     pub by_ms: Option<u64>,
     pub problem: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_asked: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -1208,6 +1208,7 @@ mod tests {
         let failure = AgentFailure {
             why: "couldn't reach registry.npmjs.org".into(),
             is_outdated: true,
+            is_given: false,
         };
         info.agents.failed_agents = Some([("Codex".to_owned(), failure)].into());
     }

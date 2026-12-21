@@ -10,11 +10,12 @@ use crate::{
 };
 use meh_link::{
     api::{
-        Report, Scope, WorkerInfo,
+        AgentFailure, AgentVersion, NewestAgent, NextAgent, Report, Scope, WorkerInfo,
         connector_skills::{ConnectorSkill, Standing},
         connectors::{Act, ConnectorState, WayIn},
         extensions::{ExtensionOn, ExtensionState, RunsOn},
         members::Question,
+        settings::Change,
         todos::PutOff,
         updates::{NewVersion, Of, Stage, Underway, Updates},
     },
@@ -319,6 +320,109 @@ fn a_device_that_needs_an_update_is_left_out_while_it_gets_one_and_says_if_it_fa
     let failed_update = What::FailedUpdate { failed_update };
     assert_eq!(home.is_updating(Stage::Failed), [(failed_update, false)]);
     assert_eq!(home.is_updating(Stage::Done), [(outdated, false)]);
+}
+
+impl Home {
+    fn agent_is(&self, version: &str, next: Option<NextAgent>) {
+        let mut info = self.info(true);
+        let name = Harness::ClaudeCode.name().to_owned();
+        let its = AgentVersion {
+            version: version.into(),
+            next,
+            is_given: false,
+        };
+        info.agents.installed = vec![name.clone()];
+        info.agents.versions = [(name, its)].into();
+        self.atlas
+            .reports(&self.bench.gateway, Report::Info { info });
+    }
+
+    fn newest_agent_is(&self, version: &str) {
+        let its = NewestAgent {
+            version: version.into(),
+            as_of_ms: 1,
+            trouble: None,
+        };
+        let newest_agents = [(Harness::ClaudeCode.name().to_owned(), its)].into();
+        let mut core = self.bench.gateway.core();
+        core.view().show(News::NewestAgents { newest_agents });
+    }
+
+    fn after(&self, ms: u64) -> Vec<(What, bool)> {
+        follow(&mut self.bench.gateway.core().view(), now_ms() + ms);
+        others(&self.bench.gateway)
+    }
+}
+
+#[test]
+fn an_agent_that_doesnt_update_shows_after_a_day_of_trying_or_at_once_if_nobody_tries_again() {
+    const HOUR: u64 = 60 * MINUTE_MS;
+    let home = Home::new();
+    let next = |problem: Option<&str>, is_asked| {
+        Some(NextAgent {
+            version: "2.1.360".into(),
+            problem: problem.map(str::to_owned),
+            is_asked,
+            by_ms: None,
+        })
+    };
+    let what = What::FailedAgent {
+        failed_on: home.atlas.id,
+        agent: Harness::ClaudeCode,
+    };
+    home.newest_agent_is("2.1.360");
+    home.agent_is("2.1.350", next(Some("no network"), false));
+    assert_eq!(home.after(23 * HOUR), []);
+    home.agent_is("2.1.350", next(None, false));
+    home.newest_agent_is("2.1.361");
+    home.agent_is("2.1.350", next(Some("no network"), false));
+    assert_eq!(home.after(23 * HOUR), []);
+    let day = 25 * HOUR;
+    assert_eq!(
+        home.after(day),
+        [(what, false)],
+        "retries don't start it over"
+    );
+    home.agent_is("2.1.350", next(None, false));
+    assert_eq!(home.after(day), [(what, false)], "it stays while meh tries");
+    home.agent_is("2.1.350", next(None, true));
+    assert_eq!(home.after(day), [], "somebody just asked");
+    home.agent_is("2.1.350", next(Some("no network"), false));
+    assert_eq!(home.after(day), [(what, false)]);
+    home.puts_off_what(home.laptop.id, what).unwrap();
+    assert_eq!(home.after(day), [(what, true)]);
+    home.agent_is("2.1.361", None);
+    assert_eq!(home.after(day), []);
+
+    let change = Change::AutomaticUpdates { on: false };
+    home.bench.gateway.set(change).unwrap();
+    home.agent_is("2.1.350", next(Some("no network"), false));
+    assert_eq!(home.after(0), [(what, false)]);
+}
+
+#[test]
+fn an_agent_too_old_for_meh_shows_too_unless_someone_gave_it() {
+    let home = Home::new();
+    let agent = Harness::ClaudeCode;
+    let is_too_old = |is_given| {
+        let mut info = home.info(true);
+        let name = agent.name().to_owned();
+        let failure = AgentFailure {
+            why: "no network".into(),
+            is_outdated: true,
+            is_given,
+        };
+        info.agents.installing = Some(vec![name.clone()]);
+        info.agents.failed_agents = Some([(name, failure)].into());
+        home.atlas
+            .reports(&home.bench.gateway, Report::Info { info });
+        home.after(0);
+        home.after(25 * 60 * MINUTE_MS)
+    };
+    let failed_on = home.atlas.id;
+    let what = What::FailedAgent { failed_on, agent };
+    assert_eq!(is_too_old(true), []);
+    assert_eq!(is_too_old(false), [(what, false)]);
 }
 
 #[test]
