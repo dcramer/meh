@@ -29,7 +29,7 @@ enum Unanswered {
 }
 
 fn nobody() -> Failure {
-    let why = "meh can't reach other devices right now";
+    let why = "meh can't reach its gateway right now";
     Failure::new(FailureKind::Unreachable, why)
 }
 
@@ -105,11 +105,13 @@ impl Desk {
                 Ok(Err(why)) if may_have_it => return Err(but_may_have_arrived(&why)),
                 Ok(answer) => return read::<R>(answer?),
                 Err(Unanswered::MayHaveArrived) => may_have_it = true,
-                Err(Unanswered::NotAsked) if !may_have_it => return Err(nobody()),
                 Err(Unanswered::NotAsked) => {}
             }
             if Instant::now() >= gives_up {
-                return Err(may_have_arrived());
+                return Err(match may_have_it {
+                    true => may_have_arrived(),
+                    false => nobody(),
+                });
             }
             tokio::time::sleep(LOOKS_EVERY).await;
         }

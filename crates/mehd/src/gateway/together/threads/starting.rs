@@ -18,8 +18,8 @@ use crate::{
 use meh_link::{
     answer::{Failure, FailureKind, read},
     api::{
-        Commits, HeldMessage, StartThread, Starting, What, agents, extensions::SetsUp, order,
-        parcels::Parcel, threads::StartedThread,
+        Commits, HeldMessage, StartThread, Starting, What, WorkerInfo, agents, extensions::SetsUp,
+        order, parcels::Parcel, threads::StartedThread,
     },
     habitat::HabitatKind,
     place::{self, NotPlaced, Why},
@@ -290,6 +290,20 @@ fn picks(view: &View, start: &StartThread) -> std::result::Result<DeviceId, NotP
     let lives_in = lives_in(view, start).map_err(|error| error.to_string())?;
     let project = (project, lives_in);
     place::pick_to_live_in(view.index(), project, profile, model, &start.on)
+}
+
+pub fn waits_for_a_check(view: &View, start: &StartThread) -> bool {
+    let could_be = |id: &DeviceId| match start.on {
+        Where::Computer { id: only } => *id == only,
+        Where::Tag { .. } | Where::Anywhere => true,
+    };
+    let mut workers = view.index().workers.iter();
+    let is_checking = |(id, info): (&DeviceId, &WorkerInfo)| {
+        info.online && info.is_checking_for_sandboxes() && could_be(id)
+    };
+    workers.any(is_checking)
+        && lives_in(view, start).is_ok_and(|kind| kind == HabitatKind::Sandbox)
+        && matches!(picks(view, start), Err(why) if why.why == Why::Offline)
 }
 
 pub fn can_start(view: &View, thread: ThreadId) -> bool {

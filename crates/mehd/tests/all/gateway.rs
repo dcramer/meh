@@ -3903,7 +3903,7 @@ async fn an_agent_hears_that_its_device_cant_reach_the_gateway() {
     let refused = soon(remote.desk.read_pr(thread)).await.unwrap_err();
     assert_eq!(refused.kind, FailureKind::Unreachable);
     let refused = Problem::from(refused);
-    assert_eq!(refused.text, "meh can't reach other devices right now");
+    assert_eq!(refused.text, "meh can't reach its gateway right now");
     assert_eq!(refused.exit, Exit::Unreachable);
 }
 

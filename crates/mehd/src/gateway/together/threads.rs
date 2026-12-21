@@ -28,7 +28,7 @@ pub use sending::{
     GIVES_UP_AFTER, Sent, begin_edit, edit_message, leave_edit, passes, remove_message,
     send_message, send_paused, sends_or_holds, streams_files, use_panel,
 };
-pub use starting::{start_thread, starts};
+pub use starting::{start_thread, starts, waits_for_a_check};
 
 use crate::gateway::{
     Result, Step, View,

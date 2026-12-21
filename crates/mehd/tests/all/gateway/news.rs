@@ -398,7 +398,7 @@ async fn an_agent_hears_that_other_devices_cant_be_seen_instead_of_that_nobody_i
     assert!(!all.contains("Only this device"), "{all}");
 
     apart.goes_away().await;
-    let cant = "meh can't reach other devices right now";
+    let cant = "meh can't reach its gateway right now";
     let all = uses("thread_list", json!({})).await.unwrap();
     assert!(all.contains("Near") && !all.contains("Far"), "{all}");
     assert!(all.contains(cant), "{all}");

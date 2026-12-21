@@ -193,6 +193,17 @@ async fn a_model_a_device_doesnt_have_is_refused_there() {
     assert!(gateway.index().threads.is_empty());
 
     let thread = remote.start("Hello").await;
+    let tools = Tools::new();
+    tools.connect(remote.desk.clone());
+    let below = async |model: &str| {
+        let start = json!({"prompt": "Check it", "model": model});
+        tools.run(thread, "thread_start", start).await
+    };
+    let refused = below("big-2").await.unwrap_err().to_string();
+    assert!(refused.contains("Big 2 isn't on gpu-01 yet"), "{refused}");
+    assert_eq!(gateway.index().threads.len(), 1);
+    below("big-1").await.unwrap();
+    until(&mut news, &mut index, |index| index.threads.len() == 2).await;
     let choose = async |thread, choice| {
         remote
             .app
@@ -256,4 +267,21 @@ async fn a_model_a_device_doesnt_have_is_refused_there() {
     })
     .await;
     assert_eq!(index.threads[&started].summary.choice.model, "big-1");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subthread_waits_while_the_gateway_is_away() {
+    let mut remote = remote().await;
+    let (mut news, mut index) = remote.ready().await;
+    let parent = remote.start("Hello").await;
+    leaves(&remote, &mut news, &mut index).await;
+    let tools = Tools::new();
+    tools.connect(remote.desk.clone());
+    let starts = async move {
+        let start = json!({"prompt": "Check it"});
+        tools.run(parent, "thread_start", start).await
+    };
+    let starting = tokio::spawn(starts);
+    comes_back(&mut remote);
+    soon(starting).await.unwrap().unwrap();
 }

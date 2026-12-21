@@ -107,7 +107,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
         };
         desk.ask(ask::Start {
             start,
-            from,
+            from: Some(from),
             parcel: None,
         })
         .await

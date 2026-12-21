@@ -2,7 +2,10 @@ mod rights;
 
 use super::{
     reports,
-    threads::{GIVES_UP_AFTER, Sent, passes, searches, sends_or_holds, starts, streams_files},
+    threads::{
+        GIVES_UP_AFTER, Sent, passes, searches, sends_or_holds, starts, streams_files,
+        waits_for_a_check,
+    },
 };
 use crate::{
     gateway::{
@@ -12,7 +15,7 @@ use crate::{
             threads::{self, has_heard_from_all},
             usage,
         },
-        shared::api::where_it_runs,
+        shared::api::{LINKS_AGAIN_WITHIN, comes_back, where_it_runs},
     },
     log_error, now_ms,
 };
@@ -36,6 +39,8 @@ use meh_proto::{
 };
 use rights::{may_ask, may_get};
 use std::{collections::BTreeMap, time::Duration};
+
+const WITHOUT_COMMITS: &str = "a thread on another device needs its parent's commits";
 
 fn usable_models(
     index: &Index,
@@ -172,6 +177,9 @@ async fn start_below(gateway: &Gateway, device: DeviceId, its: ask::Start) -> Re
         from,
         parcel,
     } = its;
+    if from.is_none() && start.on != (Where::Computer { id: device }) {
+        return Err(Failure::from(WITHOUT_COMMITS).into());
+    }
     let by = gateway.lets_in(device, &[Scope::Work])?;
     let did = format!("started subthread {}", start.id);
     let noted = gateway.with(|core| core.note(&by, &[did]));
@@ -180,7 +188,9 @@ async fn start_below(gateway: &Gateway, device: DeviceId, its: ask::Start) -> Re
         habitat: None,
         ..*start
     };
-    starts(gateway, None, start, Some(from), parcel).await
+    let is_checked = |view: &View| waits_for_a_check(view, &start);
+    comes_back(gateway, LINKS_AGAIN_WITHIN, is_checked).await;
+    starts(gateway, None, start, from, parcel).await
 }
 
 fn usable_profiles(index: &Index, asker: DeviceId, asked: &ask::Profiles) -> Vec<UsableProfile> {

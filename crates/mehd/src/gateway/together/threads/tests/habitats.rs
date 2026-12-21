@@ -2,7 +2,7 @@ use super::super::start_thread;
 use super::*;
 use crate::gateway::shared::api::ToThread;
 use meh_link::{
-    api::{SuggestionAct, threads::ActOnSuggestion},
+    api::{Ask, SuggestionAct, ask, threads::ActOnSuggestion},
     habitat::{HabitatKind, HabitatsThere, Sandboxes},
 };
 use meh_proto::id::SuggestionId;
@@ -141,4 +141,34 @@ async fn a_device_that_knows_no_sandboxes_splits_off_nothing_that_needs_one() {
     let mut near = home.near;
     near.is_asked(|what| matches!(what, What::Thread(_))).await;
     asked.abort();
+}
+
+#[tokio::test]
+async fn a_subthread_waits_until_its_device_knows_if_it_can_run_sandboxes() {
+    let mut home = Home::new();
+    uses_sandboxes(&home);
+    says(&home, &home.near, Sandboxes::Ready);
+    let mut sandboxed = home.its();
+    sandboxed.is_sandboxed = true;
+    home.has(&home.near, &[(home.start.id, sandboxed)]);
+    says(&home, &home.near, Sandboxes::Checking);
+    let below = StartThread {
+        id: ThreadId::made_at(2),
+        parent: Some(home.start.id),
+        on: Where::Computer { id: home.near.id },
+        ..home.start.clone()
+    };
+    let what = Ask::Start(ask::Start {
+        start: Box::new(below),
+        from: None,
+        parcel: None,
+    });
+    home.near
+        .reports(&home.gateway, Report::Ask { ask: 7, what });
+    meh_testing::comes_to_rest().await;
+    let is_settled =
+        |what: &What| matches!(what, What::Answered(_)) || starts_in(HabitatKind::Sandbox)(what);
+    assert!(home.near.wasnt_asked(is_settled), "it waits");
+    says(&home, &home.near, Sandboxes::Ready);
+    home.near.is_asked(starts_in(HabitatKind::Sandbox)).await;
 }

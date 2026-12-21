@@ -1088,13 +1088,22 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
         let why = "a thread in a folder project only starts others on its own device";
         return Err(Problem::refused(why).hint("the same without on"));
     }
-    let mut new = StartThread {
+    let (is_here, shared, from, sending) = if on == here {
+        let can_see = desk.can_see(parent)?;
+        let shared = desk.share_files((new_id, can_see), &new_id.to_string(), &files)?;
+        (true, shared, None, None)
+    } else {
+        let from = desk.commits(parent).await?;
+        (false, vec![], Some(from), offer(desk, parent, files).await?)
+    };
+    let prompt = Block::text(start.prompt);
+    let new = StartThread {
         id: new_id,
         on: on.clone(),
         project: id,
         profile,
         choice,
-        content: vec![Block::text(start.prompt)],
+        content: shared.into_iter().chain([prompt]).collect(),
         parent: Some(parent),
         sender: Some(Sender {
             thread: parent,
@@ -1108,35 +1117,25 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
     };
     let thread = new.id;
     let title = gist::title(new.title.as_deref(), &new.content);
-    let mut computer = desk.own();
-    if on == here {
-        let its = desk.share_files((thread, desk.can_see(parent)?), &thread.to_string(), &files)?;
-        new.content.splice(0..0, its);
-        desk.start(new, None, None, None).await?;
-    } else {
-        let from = desk.commits(parent).await?;
-        let sending = offer(desk, parent, files).await?;
-        let ask = ask::Start {
-            start: Box::new(new),
-            from,
-            parcel: sending.as_ref().map(|its| its.parcel.clone()),
-        };
-        computer = match desk.ask_until_answered(ask).await {
-            Ok(picked) => picked,
-            Err(why) => {
-                let wanted = start.on.as_deref().unwrap_or_default();
-                return Err(nowhere(desk, parent, &on, wanted, why).await);
-            }
-        };
-    }
+    let ask = ask::Start {
+        start: Box::new(new),
+        from,
+        parcel: sending.as_ref().map(|its| its.parcel.clone()),
+    };
+    let picked = match desk.ask_until_answered(ask).await {
+        Ok(picked) => picked,
+        Err(why) => {
+            let wanted = start.on.as_deref().unwrap_or_default();
+            return Err(nowhere(desk, parent, &on, wanted, why).await);
+        }
+    };
     let all = everyone(desk, parent).await.unwrap_or_default().all;
     let own = all.iter().find(|named| named.id == thread);
     let name = own.map_or_else(|| thread.to_string(), |own| names::name(&all, own));
     let devices = &state.devices;
-    let picked = computer;
     let computer = devices.get(&picked).map(|device| device.name.as_str());
     let place = match computer {
-        Some(name) if on != here => format!(" on {name}"),
+        Some(name) if !is_here => format!(" on {name}"),
         _ => String::new(),
     };
     let waits = match state.profiles.get(&profile) {
