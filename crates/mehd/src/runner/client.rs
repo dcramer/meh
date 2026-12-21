@@ -313,11 +313,7 @@ impl Runners {
                     conn.request::<RunnerRequest, RunnerReply>(&RunnerRequest::EndAllSessions),
                 )
                 .await;
-                let _ = tokio::time::timeout(
-                    SHUTDOWN_WAIT,
-                    conn.request::<RunnerRequest, RunnerReply>(&RunnerRequest::ShutdownIfEmpty),
-                )
-                .await;
+                let _ = tokio::time::timeout(SHUTDOWN_WAIT, goes_once_empty(&conn)).await;
                 conn.close();
                 spawn_reap_if_child(runner_pid);
                 continue;
@@ -857,24 +853,8 @@ impl Runners {
                 if changed {
                     self.screens_news.send_replace(());
                 }
-                if is_empty && self.is_old(runner_id) {
-                    let runner_id = runner_id.to_owned();
-                    let runner = self.state.lock().unwrap().runners.get(&runner_id).cloned();
-                    if let Some(runner) = runner {
-                        tokio::spawn(async move {
-                            if let Ok(Ok(RunnerReply::Bool { value: true })) = tokio::time::timeout(
-                                SHUTDOWN_WAIT,
-                                runner.conn.request::<RunnerRequest, RunnerReply>(
-                                    &RunnerRequest::ShutdownIfEmpty,
-                                ),
-                            )
-                            .await
-                            {
-                                runner.conn.close();
-                                spawn_reap_if_child(runner.pid);
-                            }
-                        });
-                    }
+                if is_empty {
+                    self.spawn_drain_check(runner_id.to_owned());
                 }
             }
             RunnerPush::ScreenFrame { watch_id, line } => {
@@ -898,24 +878,8 @@ impl Runners {
                             state.early_closed_terminals.insert(id.clone());
                         }
                     }
-                    if let Some(owner) = drain_runner
-                        && self.is_old(&owner)
-                        && let Some(runner) =
-                            self.state.lock().unwrap().runners.get(&owner).cloned()
-                    {
-                        tokio::spawn(async move {
-                            if let Ok(Ok(RunnerReply::Bool { value: true })) = tokio::time::timeout(
-                                SHUTDOWN_WAIT,
-                                runner.conn.request::<RunnerRequest, RunnerReply>(
-                                    &RunnerRequest::ShutdownIfEmpty,
-                                ),
-                            )
-                            .await
-                            {
-                                runner.conn.close();
-                                spawn_reap_if_child(runner.pid);
-                            }
-                        });
+                    if let Some(owner) = drain_runner {
+                        self.spawn_drain_check(owner);
                     }
                 }
                 let _ = self.terminal_output_tx.send((id, at, bytes));
@@ -1152,25 +1116,15 @@ impl Runners {
         (!runner.conn.is_closed()).then(|| runner.clone())
     }
 
-    fn spawn_drain_check(self: &Arc<Self>, runner_id: String) {
-        let runners = self.clone();
+    fn spawn_drain_check(&self, runner_id: String) {
+        if !self.is_old(&runner_id) {
+            return;
+        }
+        let Some(runner) = self.state.lock().unwrap().runners.get(&runner_id).cloned() else {
+            return;
+        };
         tokio::spawn(async move {
-            let runner = {
-                let state = runners.state.lock().unwrap();
-                state.runners.get(&runner_id).cloned()
-            };
-            let Some(runner) = runner else { return };
-            if !runners.is_runner_old(&runner_id) {
-                return;
-            }
-            let reply = tokio::time::timeout(
-                SHUTDOWN_WAIT,
-                runner
-                    .conn
-                    .request::<RunnerRequest, RunnerReply>(&RunnerRequest::ShutdownIfEmpty),
-            )
-            .await;
-            if let Ok(Ok(RunnerReply::Bool { value: true })) = reply {
+            if goes_once_empty(&runner.conn).await {
                 runner.conn.close();
                 spawn_reap_if_child(runner.pid);
             }
@@ -2302,6 +2256,14 @@ fn process_alive(pid: u32) -> bool {
     rustix::process::test_kill_process(raw).is_ok()
 }
 
+async fn goes_once_empty(conn: &Connection) -> bool {
+    let conn = conn.clone();
+    let asked = async move { conn.request(&RunnerRequest::ShutdownIfEmpty).await };
+    let stands_if_nobody_waits = tokio::spawn(asked);
+    let goes = stands_if_nobody_waits.await;
+    matches!(goes, Ok(Ok(RunnerReply::Bool { value: true })))
+}
+
 fn spawn_reap_if_child(pid: u32) {
     if pid == 0 || pid == std::process::id() {
         return;
@@ -2454,6 +2416,61 @@ mod tests {
         meh_testing::soon(task).await.unwrap();
         assert!(!runner_socket(&run_dir, "orphan").exists());
         assert!(!server::agent_socket(&run_dir, "orphan").exists());
+    }
+
+    struct TooBusy {
+        conn: Connection,
+        is_free: Arc<Notify>,
+        heard: mpsc::UnboundedReceiver<Value>,
+    }
+
+    impl TooBusy {
+        async fn does_it_once_its_free(&mut self) -> Value {
+            self.is_free.notify_one();
+            meh_testing::soon(self.heard.recv()).await.unwrap()
+        }
+    }
+
+    fn too_busy() -> TooBusy {
+        let (ours, its) = tokio::net::UnixStream::pair().unwrap();
+        let is_free = Arc::new(Notify::new());
+        let (did, heard) = mpsc::unbounded_channel();
+        let waits = is_free.clone();
+        let _runner = Connection::spawn(
+            its,
+            Arc::new(move |_, order| {
+                let (waits, did) = (waits.clone(), did.clone());
+                Box::pin(async move {
+                    waits.notified().await;
+                    did.send(order).unwrap();
+                    Value::Null
+                })
+            }),
+            Arc::new(|_| {}),
+        );
+        let conn = Connection::spawn(
+            ours,
+            Arc::new(|_, _| Box::pin(async { Value::Null })),
+            Arc::new(|_| {}),
+        );
+        TooBusy {
+            conn,
+            is_free,
+            heard,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_runner_too_busy_to_answer_still_goes_once_its_empty() {
+        let mut runner = too_busy();
+        tokio::select! {
+            biased;
+            _ = goes_once_empty(&runner.conn) => panic!("it's too busy to answer"),
+            () = std::future::ready(()) => {}
+        }
+        let did = runner.does_it_once_its_free().await;
+        let order = serde_json::to_value(RunnerRequest::ShutdownIfEmpty).unwrap();
+        assert_eq!(did, order);
     }
 
     #[tokio::test]

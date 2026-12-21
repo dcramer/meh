@@ -30,7 +30,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -168,6 +168,7 @@ struct StartingGuard(Arc<Engine>);
 impl Drop for StartingGuard {
     fn drop(&mut self) {
         self.0.starting.fetch_sub(1, Ordering::SeqCst);
+        self.0.something_ended.notify_one();
     }
 }
 
@@ -213,6 +214,8 @@ pub struct Engine {
     screen_watches: Mutex<HashMap<String, AbortHandle>>,
     starting: AtomicUsize,
     attached_changed: Notify,
+    goes_once_empty: AtomicBool,
+    something_ended: Notify,
     shutdown_tx: watch::Sender<Option<Leaves>>,
 }
 
@@ -230,12 +233,17 @@ impl Engine {
             let on_screen = Arc::new(move |thread, open| {
                 if let Some(engine) = screen_engine.upgrade() {
                     engine.push_if_began(&RunnerPush::ScreensChanged { thread, open });
+                    engine.something_ended.notify_one();
                 }
             });
             let term_out_engine = weak.clone();
-            let on_term_out = Arc::new(move |id, at, bytes| {
+            let on_term_out = Arc::new(move |id, at, bytes: meh_link::pairing::Bytes| {
                 if let Some(engine) = term_out_engine.upgrade() {
+                    let has_ended = bytes.0.is_empty();
                     engine.push_if_began(&RunnerPush::TerminalOutput { id, at, bytes });
+                    if has_ended {
+                        engine.something_ended.notify_one();
+                    }
                 }
             });
             let term_ok_engine = weak.clone();
@@ -299,6 +307,8 @@ impl Engine {
                 screen_watches: Mutex::default(),
                 starting: AtomicUsize::new(0),
                 attached_changed: Notify::new(),
+                goes_once_empty: AtomicBool::new(false),
+                something_ended: Notify::new(),
                 shutdown_tx,
             }
         })
@@ -434,6 +444,7 @@ impl Engine {
             }
         };
         let reply = self.handle_request(conn_id, conn, req).await;
+        self.something_ended.notify_one();
         serde_json::to_value(reply).unwrap_or(Value::Null)
     }
 
@@ -542,12 +553,8 @@ impl Engine {
                 RunnerReply::Ok
             }
             RunnerRequest::ShutdownIfEmpty => {
-                let may_go = self.is_empty() && {
-                    self.services.stop_all_servers().await;
-                    let only_we_know =
-                        meh_telemetry::blocking(processes::only_this_one_knows_whose_something_is);
-                    !only_we_know.await.unwrap_or(false) && self.is_empty()
-                };
+                self.goes_once_empty.store(true, Ordering::SeqCst);
+                let may_go = self.may_go().await;
                 if may_go {
                     let _ = self.shutdown_tx.send(Some(Leaves::WhatThreadsLeft));
                 }
@@ -690,6 +697,7 @@ impl Engine {
         if let Some(previous) = previous {
             previous.conn.close();
         }
+        self.goes_once_empty.store(false, Ordering::SeqCst);
         self.attached_changed.notify_waiters();
         let inventory = self.inventory();
         RunnerReply::Inventory(Box::new(inventory))
@@ -872,6 +880,24 @@ impl Engine {
         let attached = self.attached.lock().unwrap();
         if let Some(link) = attached.as_ref().filter(|link| link.began) {
             let _ = link.conn.send_push(&RunnerPush::UsingPaths { paths });
+        }
+    }
+
+    async fn may_go(&self) -> bool {
+        self.is_empty() && {
+            self.services.stop_all_servers().await;
+            let only_we_know =
+                meh_telemetry::blocking(processes::only_this_one_knows_whose_something_is);
+            !only_we_know.await.unwrap_or(false) && self.is_empty()
+        }
+    }
+
+    pub async fn was_told_to_go_and_is_empty(&self) {
+        loop {
+            self.something_ended.notified().await;
+            if self.goes_once_empty.load(Ordering::SeqCst) && self.may_go().await {
+                return;
+            }
         }
     }
 
@@ -1850,6 +1876,25 @@ mod tests {
             }
         ));
         assert!(engine.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_runner_told_to_go_does_once_a_start_was_given_up() {
+        let bench = Bench::new();
+        let mehd = bench.is_attached(|| Value::Null);
+        bench.engine.starting.fetch_add(1, Ordering::SeqCst);
+        let starts = StartingGuard(bench.engine.clone());
+        let order = serde_json::to_value(RunnerRequest::ShutdownIfEmpty).unwrap();
+        let answer = bench.engine.handle_raw_request(1, &mehd, order).await;
+        assert_eq!(answer, json!({"reply": "bool", "value": false}));
+        let goes = bench.engine.was_told_to_go_and_is_empty();
+        let mut goes = std::pin::pin!(goes);
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        for _ in 0..3 {
+            assert!(goes.as_mut().poll(&mut context).is_pending());
+        }
+        drop(starts);
+        soon(goes).await;
     }
 
     #[tokio::test]

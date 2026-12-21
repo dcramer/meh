@@ -183,6 +183,7 @@ where
     let leaves = tokio::select! {
         () = accept_loop => Leaves::Nothing,
         leaves = wait_shutdown => leaves,
+        () = engine.was_told_to_go_and_is_empty() => Leaves::WhatThreadsLeft,
         () = wait_detached_timeout(&engine, detached_timeout) => {
             tracing::info!(runner = %id, "runner exiting after detached timeout");
             Leaves::Nothing
