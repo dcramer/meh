@@ -20,6 +20,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 internal val Gateway.onlineWorkers: List<JSONObject>
@@ -55,6 +56,7 @@ internal fun ProfilesScreen(gateway: Gateway, back: () -> Unit, open: (String) -
                             )
                         }
                         if (!profile.isNull("needs")) StateMark("needs_you")
+                        else if (profile.bool("has_update")) Icon("arrow-up", 14.dp, look.quiet)
                     }
                 ) { open(profile.str("id")) }
             }
@@ -91,6 +93,8 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
     var signingIn by rememberSaveable(id) { mutableStateOf<String?>(null) }
     var dialog by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
+    var updatingAgent by rememberSaveable(id) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     fun group(value: String?) {
         gateway.ask("group_profile", "profile" to id, "group" to value)
@@ -154,6 +158,65 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
         if (!profile.isNull("limits_about")) {
             RowGroup("Limits") {
                 Panel { Text(profile.str("limits_about"), style = Type.control, color = look.quiet) }
+            }
+        }
+        profile.obj("agent_update")?.let { update ->
+            val act = update.str("act")
+            val behind = update.rows("behind")
+            RowGroup(update.str("name")) {
+                Panel {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(update.str("title"), style = Type.sans(Size.control, FontWeight.SemiBold), color = look.text)
+                            val checked = update.str("checked")
+                            if (checked.isNotEmpty()) Text(checked, style = Type.control, color = look.quiet)
+                        }
+                        if (act.isNotEmpty()) {
+                            val label = if (updatingAgent) {
+                                if (act == "update") "Updating…" else "Checking…"
+                            } else {
+                                if (act == "update") "Update now" else "Check now"
+                            }
+                            PlainButton(label) {
+                                if (!updatingAgent) {
+                                    updatingAgent = true
+                                    gateway.trouble = null
+                                    val ask = if (act == "update") "update_agent" else "check_agent"
+                                    scope.launch {
+                                        try {
+                                            gateway.request(json("ask" to ask, "harness" to profile.str("harness")))
+                                        } catch (error: Exception) {
+                                            gateway.trouble = error.message ?: "Couldn't reach your gateway."
+                                        } finally {
+                                            updatingAgent = false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                for (row in behind) {
+                    Panel {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(row.str("name"), style = Type.sans(Size.control, FontWeight.SemiBold), color = look.text)
+                                val words = row.str("words")
+                                if (words.isNotEmpty()) {
+                                    Text(words, style = Type.control, color = if (row.bool("went_wrong")) look.failed else look.quiet)
+                                }
+                            }
+                            val version = row.str("version")
+                            if (version.isNotEmpty()) Text(version, style = Type.code, color = look.quiet)
+                        }
+                    }
+                }
             }
         }
         gateway.trouble?.let { FailedLine(it) }

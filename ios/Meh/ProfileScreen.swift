@@ -10,6 +10,7 @@ struct ProfileScreen: View {
     @State private var removing = false
     @State private var signInDevice: String?
     @State private var signingInAgain = false
+    @State private var updatingAgent = false
     @Environment(\.column) private var column
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
@@ -153,6 +154,62 @@ struct ProfileScreen: View {
                                 }
                             }
                         }
+                        if let update = profile.agentUpdate {
+                            RowGroup(title: update.name) {
+                                Panel {
+                                    HStack(spacing: 12) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(update.title)
+                                                .font(.sans(Size.control, .semibold))
+                                                .foregroundStyle(look.text)
+                                            if !update.checked.isEmpty {
+                                                Text(update.checked)
+                                                    .font(.control)
+                                                    .foregroundStyle(look.quiet)
+                                                    .fixedSize(horizontal: false, vertical: true)
+                                            }
+                                        }
+                                        Spacer(minLength: 0)
+                                        if let act = update.act {
+                                            HStack(spacing: 8) {
+                                                if updatingAgent {
+                                                    ProgressView().controlSize(.small)
+                                                }
+                                                PlainButton(
+                                                    words: act == "update" ? "Update now" : "Check now"
+                                                ) {
+                                                    actOnAgent(act, harness: profile.harness)
+                                                }
+                                                .disabled(updatingAgent)
+                                            }
+                                        }
+                                    }
+                                }
+                                ForEach(update.behind) { behind in
+                                    Panel {
+                                        HStack(spacing: 12) {
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(behind.name)
+                                                    .font(.sans(Size.control, .semibold))
+                                                    .foregroundStyle(look.text)
+                                                if !behind.words.isEmpty {
+                                                    Text(behind.words)
+                                                        .font(.control)
+                                                        .foregroundStyle(behind.wentWrong ? look.failed : look.quiet)
+                                                        .fixedSize(horizontal: false, vertical: true)
+                                                }
+                                            }
+                                            Spacer(minLength: 0)
+                                            if !behind.version.isEmpty {
+                                                Text(behind.version)
+                                                    .font(.code)
+                                                    .foregroundStyle(look.quiet)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         if let trouble = gateway.trouble { FailedLine(words: trouble) }
                     }
                     .padding(.horizontal, column.margin)
@@ -223,6 +280,21 @@ struct ProfileScreen: View {
         var ask: [String: Any] = ["ask": "group_profile", "profile": id]
         if let group { ask["group"] = group }
         gateway.tell(ask)
+    }
+
+    private func actOnAgent(_ act: String, harness: String) {
+        guard !updatingAgent else { return }
+        updatingAgent = true
+        gateway.trouble = nil
+        let ask = act == "update" ? "update_agent" : "check_agent"
+        Task {
+            do {
+                try await gateway.ask(["ask": ask, "harness": harness])
+            } catch {
+                gateway.trouble = error.localizedDescription
+            }
+            updatingAgent = false
+        }
     }
 }
 

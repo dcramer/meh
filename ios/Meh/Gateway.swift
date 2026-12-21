@@ -128,6 +128,24 @@ struct ProfileDevice: Codable, Identifiable, Equatable, Sendable {
     let detail: String
 }
 
+struct AgentUpdateBehind: Codable, Identifiable, Equatable, Sendable {
+    let device: String
+    let name: String
+    let version: String
+    let words: String
+    let wentWrong: Bool
+
+    var id: String { device }
+}
+
+struct AgentUpdateInfo: Codable, Equatable, Sendable {
+    let name: String
+    let title: String
+    let checked: String
+    let act: String?
+    let behind: [AgentUpdateBehind]
+}
+
 struct ProfileInfo: Codable, Identifiable, Equatable, Sendable {
     let id: String
     let name: String
@@ -144,6 +162,8 @@ struct ProfileInfo: Codable, Identifiable, Equatable, Sendable {
     let devices: [ProfileDevice]
     let removeSummary: String
     let limitsAbout: String?
+    let agentUpdate: AgentUpdateInfo?
+    let hasUpdate: Bool?
 }
 
 struct SignInWay: Codable, Identifiable, Equatable, Sendable {
