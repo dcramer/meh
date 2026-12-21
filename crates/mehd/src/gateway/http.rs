@@ -16,16 +16,22 @@ use crate::{passage::Errand, ports, way::ThroughDoor};
 use axum::{
     Router,
     body::Bytes as Body,
-    extract::{DefaultBodyLimit, FromRequestParts, MatchedPath, Request, State},
+    extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, MatchedPath, Request, State},
     http::{StatusCode, Uri, Version, request::Parts},
     middleware::{Next, from_fn, from_fn_with_state},
     response::{IntoResponse, Response},
     routing::{any, get, post},
+    serve::Listener as _,
+};
+use hyper::{body::Incoming, service::service_fn};
+use hyper_util::{
+    rt::{TokioExecutor, TokioIo, TokioTimer},
+    server::conn::auto,
 };
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{ErrorCode, Linked, OLDEST_API, Problem, Report, Scope, door, mcp},
-    listen::{Guest, Limits, Strangers, encrypt},
+    listen::{Encrypted, Limits, Strangers, encrypt},
     pairing::PairError,
     shared::setting::CantSet,
 };
@@ -40,6 +46,7 @@ use std::{
 };
 use tokio::sync::{mpsc, watch};
 use tokio_rustls::TlsAcceptor;
+use tower_service::Service as _;
 use tracing::{Instrument, field::Empty};
 
 mod extract;
@@ -48,6 +55,8 @@ mod for_updates;
 use extract::{Json, Path, Query};
 
 const SMALL: usize = 16 * 1024;
+const QUIET: Duration = Duration::from_secs(15);
+const PONG: Duration = Duration::from_secs(20);
 const STRANGERS: Limits = Limits {
     from_one_address: 64,
     from_everywhere: 256,
@@ -76,7 +85,7 @@ impl GatewayError {
             Self::Offline(_) => ErrorCode::Offline,
             Self::Moving(_) => ErrorCode::Moving,
             Self::Moved(_) => ErrorCode::Moved,
-            Self::TooSlow(_) => ErrorCode::TooSlow,
+            Self::TooSlow(_) | Self::CutOff(_) => ErrorCode::TooSlow,
             Self::Worker(failure) => match failure.kind {
                 FailureKind::NoThread => ErrorCode::NoThread,
                 FailureKind::Gone => ErrorCode::Gone,
@@ -380,6 +389,32 @@ async fn reports(
     gateway.report(worker, link, reports).map(Json)
 }
 
+async fn answers(mut encrypted: Encrypted, router: Router) {
+    let mut server = auto::Builder::new(TokioExecutor::new());
+    server
+        .http2()
+        .enable_connect_protocol()
+        .timer(TokioTimer::new())
+        .keep_alive_interval(QUIET)
+        .keep_alive_timeout(PONG);
+    loop {
+        let (connection, _) = encrypted.accept().await;
+        let (guest, router) = (connection.guest().clone(), router.clone());
+        let answers = service_fn(move |mut request: axum::http::Request<Incoming>| {
+            request.extensions_mut().insert(ConnectInfo(guest.clone()));
+            router.clone().call(request)
+        });
+        let server = server.clone();
+        tokio::spawn(async move {
+            let connection = TokioIo::new(connection);
+            let ended = server.serve_connection_with_upgrades(connection, answers);
+            if let Err(error) = ended.await {
+                tracing::debug!("exception.message" = %error, "a connection ended");
+            }
+        });
+    }
+}
+
 pub async fn serve(gateway: Gateway, addresses: &[SocketAddr]) -> io::Result<Vec<SocketAddr>> {
     if let Some(open) = addresses
         .iter()
@@ -403,8 +438,7 @@ pub async fn serve(gateway: Gateway, addresses: &[SocketAddr]) -> io::Result<Vec
             Some(strangers.clone()),
         )?;
         listening.push(encrypted.address);
-        let router = router(gateway.clone()).into_make_service_with_connect_info::<Guest>();
-        tokio::spawn(async move { axum::serve(encrypted, router).await });
+        tokio::spawn(answers(encrypted, router(gateway.clone())));
     }
     Ok(listening)
 }

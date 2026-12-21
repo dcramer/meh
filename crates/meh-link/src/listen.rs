@@ -34,7 +34,7 @@ pub struct Connection {
 }
 
 impl Connection {
-    fn guest(&self) -> &Guest {
+    pub fn guest(&self) -> &Guest {
         &self.guest
     }
 

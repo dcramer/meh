@@ -83,7 +83,13 @@ pub async fn read_thread(gateway: Gateway, _: Caller, asked: ReadThread) -> Resu
 pub async fn mark_unread(gateway: Gateway, caller: Caller, asked: MarkUnread) -> Result<()> {
     let thread = asked.thread;
     let device = gateway.with(|core| {
-        let device = where_it_runs(&core.view(), thread)?;
+        let view = core.view();
+        let device = where_it_runs(&view, thread)?;
+        let is_archived = view.index().threads[&thread].summary.archived.is_some();
+        if !is_archived && !view.is_linked(device) {
+            let name = view.index().state.device_name(device);
+            return Err(GatewayError::Offline(name));
+        }
         let is_done = core.save(While::ItsTheGateway, Keep::Soon, |step| {
             threads::owes_no_read(step, thread)?;
             notifications::put_back(step, thread)

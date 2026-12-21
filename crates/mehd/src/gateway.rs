@@ -88,6 +88,8 @@ pub enum GatewayError {
     CantSet(#[from] CantSet),
     #[error("{0} took too long to answer")]
     TooSlow(String),
+    #[error("{0} went offline before it answered. It may still have done it")]
+    CutOff(String),
     #[error(transparent)]
     Worker(#[from] Failure),
     #[error(transparent)]
@@ -107,7 +109,7 @@ impl From<GatewayError> for Failure {
         let kind = match &error {
             GatewayError::NoThread => FailureKind::NoThread,
             GatewayError::Offline(_) | GatewayError::Moving(_) => FailureKind::Unreachable,
-            GatewayError::TooSlow(_) => FailureKind::TimedOut,
+            GatewayError::TooSlow(_) | GatewayError::CutOff(_) => FailureKind::TimedOut,
             GatewayError::Worker(failure) => failure.kind,
             _ => FailureKind::Other,
         };

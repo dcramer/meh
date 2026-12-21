@@ -136,7 +136,7 @@ impl Following {
             span.record("meh.events", self.asked.after - from);
             let state = match caught_up {
                 Ok(()) => ThreadNews::CaughtUp,
-                Err(GatewayError::Offline(_)) => {
+                Err(GatewayError::Offline(_) | GatewayError::CutOff(_)) => {
                     meh_telemetry::failed(&span, "offline");
                     ThreadNews::Offline
                 }

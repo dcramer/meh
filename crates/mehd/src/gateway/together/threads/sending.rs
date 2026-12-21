@@ -8,7 +8,7 @@ use crate::{
         },
         shared::{
             access::Caller,
-            api::{Reached, tells, where_it_runs, words},
+            api::{LINKS_AGAIN_WITHIN, Reached, comes_back, tells, where_it_runs, words},
             devices::is_up_to_date,
         },
         together::devices::COMES_BACK_WITHIN,
@@ -38,7 +38,6 @@ use tokio::time::Instant;
 
 pub const GIVES_UP_AFTER: Duration = Duration::from_secs(15 * 60);
 const FITS_IN_THAT_BYTES: u64 = 256 * MB;
-const LINKS_AGAIN_WITHIN: Duration = Duration::from_secs(60);
 
 pub struct Passed {
     pub answer: Result<Value>,
@@ -72,16 +71,6 @@ pub fn may_get(index: &Index, device: DeviceId, parcel: Option<&Parcel>) -> Resu
     let name = index.state.device_name(device);
     let why = format!("{name} needs an update before it can get files");
     Err(Failure::new(FailureKind::TooOld, why).into())
-}
-
-async fn comes_back(gateway: &Gateway, within: Duration, is_away: impl Fn(&View) -> bool) {
-    let mut changes = gateway.with(|core| core.view().devices().changes());
-    let is_back = async {
-        while gateway.with(|core| is_away(&core.view())) {
-            let _ = changes.changed().await;
-        }
-    };
-    let _ = tokio::time::timeout(within, is_back).await;
 }
 
 pub fn long_enough_for(parcel: Option<&Parcel>) -> Duration {

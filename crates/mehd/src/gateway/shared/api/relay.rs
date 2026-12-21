@@ -11,6 +11,7 @@ use serde_json::Value;
 use std::time::Duration;
 
 const USUAL_WAIT: Duration = Duration::from_secs(2 * 60);
+pub const LINKS_AGAIN_WITHIN: Duration = Duration::from_secs(60);
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Words {
@@ -20,6 +21,10 @@ pub struct Words {
 
 pub trait Relay<To>: Endpoint {
     const WAITS: Duration = USUAL_WAIT;
+
+    fn goes_again() -> bool {
+        false
+    }
 
     fn device(&self, view: &View) -> Result<DeviceId>;
 
@@ -72,6 +77,10 @@ pub struct ToThread;
 
 impl<R: ThreadRelay> Relay<ToThread> for R {
     const WAITS: Duration = <R as ThreadRelay>::WAITS;
+
+    fn goes_again() -> bool {
+        R::METHOD.is_idempotent()
+    }
 
     fn device(&self, view: &View) -> Result<DeviceId> {
         where_it_runs(view, self.thread())
@@ -146,8 +155,41 @@ where
     R: Relay<To>,
 {
     let device = gateway.with(|core| asked.device(&core.view()))?;
-    let told = tells(&gateway, &caller, device, asked.what(), R::WAITS);
-    R::answer(told.await?)
+    let what = asked.what();
+    let told = match R::goes_again() {
+        true => tells_again_if_cut_off(&gateway, &caller, device, what, R::WAITS).await,
+        false => tells(&gateway, &caller, device, what, R::WAITS).await,
+    };
+    R::answer(told?)
+}
+
+pub async fn comes_back(gateway: &Gateway, within: Duration, is_away: impl Fn(&View) -> bool) {
+    let mut changes = gateway.with(|core| core.view().devices().changes());
+    let is_back = async {
+        while gateway.with(|core| is_away(&core.view())) {
+            let _ = changes.changed().await;
+        }
+    };
+    let _ = tokio::time::timeout(within, is_back).await;
+}
+
+pub async fn tells_again_if_cut_off(
+    gateway: &Gateway,
+    caller: &Caller,
+    device: DeviceId,
+    what: What,
+    within: Duration,
+) -> Result<Value> {
+    let told = tells(gateway, caller, device, what.clone(), within).await;
+    if !matches!(told, Err(GatewayError::CutOff(_))) {
+        return told;
+    }
+    comes_back(gateway, LINKS_AGAIN_WITHIN, |view| !view.is_linked(device)).await;
+    let again = gateway.ask_device(caller, device, None, what, within);
+    match again.await {
+        Err(GatewayError::Offline(name)) => Err(GatewayError::CutOff(name)),
+        told => told,
+    }
 }
 
 pub async fn tells(

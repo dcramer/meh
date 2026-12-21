@@ -211,6 +211,7 @@ fn account() -> Account {
 enum Passes {
     All,
     Requests,
+    NothingAndNobodyHangsUp,
     Nothing,
 }
 
@@ -244,13 +245,20 @@ async fn carry(from: TcpStream, to: String, mut line: watch::Receiver<Line>) {
     let (mut there_reads, mut there_writes) = there.into_split();
     let now = line.clone();
     let asked = AtomicUsize::new(0);
+    let is_silent = || now.borrow().passes == Passes::NothingAndNobodyHangsUp;
     let up = async {
         let mut bytes = vec![0; 16 * 1024];
         while let Ok(count @ 1..) = here_reads.read(&mut bytes).await {
             asked.fetch_add(1, Ordering::Relaxed);
+            if is_silent() {
+                continue;
+            }
             if there_writes.write_all(&bytes[..count]).await.is_err() {
                 return;
             }
+        }
+        if is_silent() {
+            std::future::pending::<()>().await;
         }
     };
     let down = async {
@@ -393,6 +401,11 @@ impl Atlas {
 
     pub fn lose_replies(&self) {
         self.line.send_modify(|line| line.passes = Passes::Requests);
+    }
+
+    pub fn goes_silent(&self) {
+        self.line
+            .send_modify(|line| line.passes = Passes::NothingAndNobodyHangsUp);
     }
 
     pub fn is_back(&self) {

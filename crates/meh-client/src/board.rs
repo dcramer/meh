@@ -49,6 +49,7 @@ pub struct Board {
     happens: UnboundedSender<Happened>,
     times_back: u64,
     unread_again: Vec<u64>,
+    not_known: Vec<NotKnown>,
     answers: Answers,
     has_changed: bool,
     beside: Beside,
@@ -70,11 +71,18 @@ enum What {
     Notice(Notice),
 }
 
+struct NotKnown {
+    change: Change,
+    failed: String,
+    shown: Option<u64>,
+}
+
 struct Answered {
     change: Change,
     failed: String,
     shown: Option<u64>,
     times_back: u64,
+    may_go_again: bool,
     answer: Result<(), ClientError>,
 }
 
@@ -146,6 +154,7 @@ impl Board {
             happens,
             times_back: 0,
             unread_again: vec![],
+            not_known: vec![],
             answers,
             has_changed: false,
             beside: Beside::default(),
@@ -445,8 +454,12 @@ impl Board {
             }
             _ => {}
         }
+        let is_back = matches!(news, News::All { .. });
         let beside = &mut self.beside;
         self.index.beneath(|index| beside.hears(index, news));
+        if is_back {
+            self.sends_again();
+        }
         self.stopping.retain(|thread| {
             self.index
                 .threads
@@ -506,6 +519,7 @@ impl Board {
         self.beside.start_over();
         self.settings.start_over();
         self.unread_again.clear();
+        self.not_known.clear();
         self.stopping.clear();
     }
 
@@ -720,6 +734,7 @@ impl Board {
         self.has_changed = true;
         let failed = change.didnt_happen(&self.index);
         let shown = self.index.add(change.clone(), now_ms());
+        let may_go_again = hears.is_none() && change.is_safe_twice();
         let (happens, times_back) = (self.happens.clone(), self.times_back);
         link.spawn(async move {
             let answer = asked.await.map(drop);
@@ -734,8 +749,41 @@ impl Board {
                 failed,
                 shown,
                 times_back,
+                may_go_again,
                 answer,
             })));
+        });
+    }
+
+    fn sends_again(&mut self) {
+        let all = std::mem::take(&mut self.not_known).into_iter();
+        let is_missing = |its: &NotKnown| its.shown.is_none_or(|it| self.index.still_waits(it));
+        let all: Vec<_> = all.filter(is_missing).collect();
+        let Some(link) = self.link.clone().filter(|_| !all.is_empty()) else {
+            return;
+        };
+        let (happens, times_back) = (self.happens.clone(), self.times_back);
+        let there = link.clone();
+        link.spawn(async move {
+            for NotKnown {
+                change,
+                failed,
+                shown,
+            } in all
+            {
+                let Some(asked) = change.clone().sends_again(&there) else {
+                    continue;
+                };
+                let answer = asked.await;
+                let _ = happens.send(Happened(What::Answered(Answered {
+                    change,
+                    failed,
+                    shown,
+                    times_back,
+                    may_go_again: true,
+                    answer,
+                })));
+            }
         });
     }
 
@@ -804,6 +852,7 @@ impl Board {
             failed,
             shown,
             times_back,
+            may_go_again,
             answer,
         } = answered;
         if answer.is_err()
@@ -825,6 +874,15 @@ impl Board {
         let is_shown_by_its_page = matches!(&change, Change::Thread(ToThread::BeginEdit(_)))
             && Ended::of(&answer) == Ended::Taken;
         if is_shown_by_its_page {
+            return vec![];
+        }
+        let is_not_known = may_go_again && matches!(answer, Err(ClientError::Lost));
+        if is_not_known && times_back == self.times_back {
+            self.not_known.push(NotKnown {
+                change,
+                failed,
+                shown,
+            });
             return vec![];
         }
         let was_there = shown.is_some_and(|it| self.index.forget(it));

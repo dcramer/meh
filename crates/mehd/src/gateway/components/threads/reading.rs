@@ -112,7 +112,9 @@ pub async fn read_trail(gateway: Gateway, caller: Caller, asked: ReadTrail) -> R
         return Ok(kept.clone());
     }
     match asks_about(&gateway, &caller, thread, order::Trail { thread }).await {
-        Err(GatewayError::Offline(_) | GatewayError::Worker(_)) => Ok(kept.unwrap_or_default()),
+        Err(GatewayError::Offline(_) | GatewayError::CutOff(_) | GatewayError::Worker(_)) => {
+            Ok(kept.unwrap_or_default())
+        }
         now => now,
     }
 }

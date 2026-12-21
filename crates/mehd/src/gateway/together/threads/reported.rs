@@ -15,7 +15,7 @@ use crate::{
     },
     log_error, now_ms,
 };
-use meh_link::api::{Listed, ThreadNews, order};
+use meh_link::api::{Index, Listed, ThreadNews, order};
 use meh_proto::{
     id::{DeviceId, ProjectId, ThreadId},
     thread::{Summary, Trail},
@@ -182,12 +182,21 @@ impl WentWrong {
     }
 }
 
+fn went_on_since(index: &Index, has: &BTreeMap<ThreadId, (ProjectId, Summary)>) -> Vec<ThreadId> {
+    let went_on = has.iter().filter(|(thread, (_, summary))| {
+        let known = index.threads.get(thread);
+        known.is_some_and(|known| known.summary.seq < summary.seq)
+    });
+    went_on.map(|(thread, _)| *thread).collect()
+}
+
 pub fn says_hello(
     core: &mut Core,
     worker: DeviceId,
     has: BTreeMap<ThreadId, (ProjectId, Summary)>,
-) -> Result<()> {
+) -> Result<Vec<ThreadId>> {
     let mut went_wrong = WentWrong::default();
+    let went_on = went_on_since(core.view().index(), &has);
     for thread in threads::threads_of(core.view().index(), worker) {
         if !has.contains_key(&thread) {
             went_wrong.unless(isnt_there_now(core, worker, thread));
@@ -219,5 +228,5 @@ pub fn says_hello(
     delivering::poke(&mut view, worker);
     github::catch_up(&mut view, worker);
     threads::says_whats_there(&mut view, worker);
-    went_wrong.or_not()
+    went_wrong.or_not().map(|()| went_on)
 }

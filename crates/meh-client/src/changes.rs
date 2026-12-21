@@ -1,4 +1,8 @@
-use crate::{settings::Wanted, to_thread::ToThread};
+use crate::{
+    link::{Asked, Link},
+    settings::Wanted,
+    to_thread::ToThread,
+};
 use meh_link::{
     api::{
         Index, Listed, States, SuggestionAct, There, family,
@@ -27,6 +31,30 @@ pub enum Change {
     SeeNotifications(SeeNotifications),
     ReadNotifications(ReadNotifications),
     ClearNotifications(ClearNotifications),
+}
+
+impl Change {
+    pub fn is_safe_twice(&self) -> bool {
+        match self {
+            Self::Thread(told) => {
+                use ToThread::{AnswerQuestion, BeginEdit, StopThread};
+                !matches!(told, StopThread(_) | AnswerQuestion(_) | BeginEdit(_))
+            }
+            Self::ReadNotifications(_) | Self::ClearNotifications(_) => true,
+            Self::SeeNotifications(_) | Self::Settings(_) => false,
+        }
+    }
+
+    #[expect(clippy::disallowed_methods, reason = "it's shown already")]
+    pub fn sends_again(self, link: &Link) -> Option<Asked<()>> {
+        match self {
+            its if !its.is_safe_twice() => None,
+            Self::Thread(told) => Some(told.send(link)),
+            Self::ReadNotifications(asked) => Some(link.set(asked)),
+            Self::ClearNotifications(asked) => Some(link.set(asked)),
+            Self::SeeNotifications(_) | Self::Settings(_) => None,
+        }
+    }
 }
 
 struct Waiting {
@@ -111,6 +139,10 @@ impl Shown {
         self.waiting
             .retain(|waiting| real.lay(index, &waiting.change, waiting.at_ms));
         learned
+    }
+
+    pub fn still_waits(&self, number: u64) -> bool {
+        self.waiting.iter().any(|waiting| waiting.number == number)
     }
 
     pub fn forget(&mut self, number: u64) -> bool {

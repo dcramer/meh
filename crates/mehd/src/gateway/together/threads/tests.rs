@@ -6,7 +6,10 @@ use crate::gateway::{
     Gateway, GatewayError, Result,
     bench::{Bench, Laptop, Worker, allow_writes, at_once, summary},
     components::threads,
-    shared::{access::Caller, api::listens},
+    shared::{
+        access::Caller,
+        api::{listens, relayed},
+    },
 };
 use axum::http::HeaderMap;
 use meh_link::{
@@ -16,8 +19,8 @@ use meh_link::{
         WorkerInfo, order,
         parcels::Parcel,
         threads::{
-            BeginEdit, DeleteThread, EditMessage, FollowThread, Held, LeaveEdit, Line, MarkUnread,
-            ReadThread, ReadTrail, RemoveMessage, SendMessage, There,
+            ArchiveThread, BeginEdit, DeleteThread, EditMessage, FollowThread, Held, LeaveEdit,
+            Line, MarkUnread, PinThread, ReadThread, ReadTrail, RemoveMessage, SendMessage, There,
         },
     },
     shared::{Profile, Project, Where},
@@ -999,4 +1002,82 @@ async fn a_held_message_refused_by_the_worker_is_marked_not_sent_and_holds_the_n
     );
     assert!(home.near.wasnt_asked(message(second)));
     work.abort();
+}
+
+#[tokio::test]
+async fn a_change_that_was_cut_off_goes_again_if_its_safe_and_is_never_said_to_be_undone() {
+    let mut home = Home::new();
+    home.lists();
+    let (thread, pinned) = (home.start.id, true);
+    let pin = || is_told(ThreadCommand::Pin { pinned });
+    let asked = PinThread { thread, pinned };
+    let pinning = tokio::spawn(relayed(home.gateway.clone(), home.someone(), asked));
+    home.near.is_asked(pin()).await;
+    home.link_drops();
+    let order = home.near.is_asked(pin()).await;
+    home.near.answers(&home.gateway, order, &Value::Null);
+    soon(pinning).await.unwrap().unwrap();
+
+    home.lists();
+    let archive = || {
+        is_told(ThreadCommand::Archive {
+            drop_folders: vec![],
+        })
+    };
+    let asked = ArchiveThread { thread };
+    let archiving = tokio::spawn(relayed(home.gateway.clone(), home.someone(), asked));
+    home.near.is_asked(archive()).await;
+    home.link_drops();
+    let refused = soon(archiving).await.unwrap().unwrap_err();
+    assert!(matches!(refused, GatewayError::CutOff(_)), "{refused}");
+    assert!(home.near.wasnt_asked(archive()));
+}
+
+#[tokio::test]
+async fn what_cant_be_marked_unread_stays_as_it_was() {
+    let home = Home::new();
+    home.lists_as(Some(5));
+    home.reads(5).unwrap();
+    home.gateway.unlink(home.near.id, home.near.link);
+    let thread = home.start.id;
+    let asked = MarkUnread { thread };
+    let refused = mark_unread(home.gateway.clone(), home.someone(), asked).await;
+    assert!(matches!(refused, Err(GatewayError::Offline(_))));
+    let core = home.gateway.core();
+    assert_eq!(core.parts.threads.listing.read.get(&thread), Some(&5));
+}
+
+#[tokio::test]
+async fn a_trail_left_while_the_gateway_was_away_is_asked_for_once_its_back() {
+    let mut home = Home::new();
+    home.lists();
+    let thread = home.start.id;
+    home.gateway.unlink(home.near.id, home.near.link);
+    home.near.comes_back(&home.gateway);
+    let hello = |seq| {
+        let mut summary = summary(home.start.profile);
+        summary.seq = seq;
+        Report::Hello {
+            info: WorkerInfo::default(),
+            threads: [(thread, (home.start.project, summary))].into(),
+            projects: Default::default(),
+            profiles: Default::default(),
+        }
+    };
+    home.near.reports(&home.gateway, hello(9));
+    let asks = |what: &What| matches!(what, What::Trail(_));
+    let order = home.near.is_asked(asks).await;
+    let trail = Trail {
+        seq: 9,
+        made_by: Trail::MADE_BY,
+        ..Trail::default()
+    };
+    home.near.answers(&home.gateway, order, &trail);
+    let kept = async || {
+        let reads = ReadTrail { thread };
+        let read = threads::read_trail(home.gateway.clone(), home.someone(), reads);
+        read.await.unwrap()
+    };
+    home.gateway.unlink(home.near.id, home.near.link);
+    meh_testing::until(kept, |kept| *kept == trail).await;
 }

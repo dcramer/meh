@@ -66,7 +66,10 @@ pub struct Known {
 
 pub fn load(tx: &Tx, now_ms: u64) -> Result<Known> {
     let (mut workers, mut apps) = (store::workers(tx)?, store::apps(tx)?);
-    workers.values_mut().for_each(|info| info.online = false);
+    for (id, info) in workers.iter_mut().filter(|(_, info)| info.online) {
+        (info.online, info.gone_ms) = (false, Some(now_ms));
+        store::put_worker(tx, *id, info)?;
+    }
     for (id, info) in apps.iter_mut().filter(|(_, info)| info.online) {
         (info.online, info.seen_ms) = (false, now_ms);
         store::put_app(tx, *id, info)?;

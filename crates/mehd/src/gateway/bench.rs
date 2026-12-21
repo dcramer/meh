@@ -207,6 +207,20 @@ impl Bench {
     }
 
     pub(super) fn opened_again(&self) -> Gateway {
+        self.opened_in(self.gateway.folder())
+    }
+
+    fn what_a_restart_finds(&self) -> Kept {
+        let copy = meh_testing::Folder::new();
+        let database = Connection::open(self.database()).unwrap();
+        let to = copy.join("gateway.db");
+        database
+            .execute("VACUUM INTO ?1", [to.to_str().unwrap()])
+            .unwrap();
+        Kept::by(&self.opened_in(&copy))
+    }
+
+    fn opened_in(&self, folder: &Path) -> Gateway {
         let (own, key) = (self.gateway.id(), self.gateway.key().clone());
         let world = Elsewhere {
             github: self.github.clone(),
@@ -215,7 +229,7 @@ impl Bench {
             internet: Internet::nowhere(),
             ..Elsewhere::usual()
         };
-        opened(self.gateway.folder(), own, key, world)
+        opened(folder, own, key, world)
     }
 
     pub(super) fn database(&self) -> PathBuf {
@@ -319,13 +333,13 @@ impl Bench {
             let is_refused = self.leaves_nothing(&before, &does);
             allow_writes(&database);
             if is_refused && *number == 1 {
-                assert_eq!(Kept::by(&self.opened_again()), was_kept);
+                assert_eq!(self.what_a_restart_finds(), was_kept);
             }
             is_refused
         });
         let refused = refused.count();
         assert_ne!(self.everything(), before);
-        assert_eq!(Kept::by(&self.opened_again()), Kept::by(&self.gateway));
+        assert_eq!(self.what_a_restart_finds(), Kept::by(&self.gateway));
         refused
     }
 

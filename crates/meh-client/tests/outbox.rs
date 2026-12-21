@@ -18,7 +18,8 @@ use meh_link::{
         members::{ResumeDevice, SuspendDevice},
         settings::{Change, Named},
         threads::{
-            AnswerQuestion, ArchiveThread, DeleteThread, GetBlob, RemoveMessage, SendMessage,
+            AnswerQuestion, ArchiveThread, DeleteThread, GetBlob, PinThread, RemoveMessage,
+            RestoreThread, SendMessage,
         },
     },
     client::Paired,
@@ -1004,4 +1005,71 @@ fn a_setting_thats_too_large_is_undone_and_the_next_one_still_goes() {
     let why = why_it_was_undone(&mut driven);
     assert_eq!(why, "64 KB is the most it can be");
     driven.until("the next one goes", |_| atlas.index().state.no_updates);
+}
+
+fn with_a_thread_at_a_board(atlas: &Atlas) -> (Driven<'_>, ThreadId) {
+    let (App { link, home, .. }, thread) = with_a_thread(atlas);
+    let mut driven = Driven::open(atlas, link, &home);
+    driven.until("it's online", |it| {
+        it.board.index.threads.contains_key(&thread)
+    });
+    (driven, thread)
+}
+
+#[test]
+fn a_change_to_a_thread_whose_reply_was_lost_stays_and_nobody_says_it_failed() {
+    let atlas = Atlas::new();
+    let (mut driven, thread) = with_a_thread_at_a_board(&atlas);
+    let has_both = |index: &Index| {
+        let summary = &index.threads[&thread].summary;
+        summary.pinned && summary.archived.is_some()
+    };
+    atlas.lose_replies();
+    driven.board.tell(PinThread {
+        thread,
+        pinned: true,
+    });
+    driven.board.tell(archive(thread));
+    driven.until("they arrive", |_| has_both(&atlas.index()));
+    driven.until("it's offline", |it| !it.is_online);
+    assert!(has_both(&driven.board.index), "it still shows them");
+    atlas.is_back();
+    driven.until("it's online", |it| it.is_online);
+    atlas.passes(LONG_ENOUGH_TO_SEND_IT_AGAIN);
+    driven.until("it goes on", |_| true);
+    assert!(has_both(&driven.board.index));
+    assert_eq!(driven.said, []);
+}
+
+#[test]
+fn changes_whose_requests_were_lost_go_again_in_order() {
+    let atlas = Atlas::new();
+    let (mut driven, thread) = with_a_thread_at_a_board(&atlas);
+    let is_archived = |index: &Index| index.threads[&thread].summary.archived.is_some();
+    atlas.goes_silent();
+    driven.board.tell(archive(thread));
+    driven.board.tell(RestoreThread { thread });
+    driven.board.tell(archive(thread));
+    driven.until("it's offline", |it| !it.is_online);
+    assert!(is_archived(&driven.board.index) && !is_archived(&atlas.index()));
+    atlas.is_back();
+    driven.until("it arrives", |_| is_archived(&atlas.index()));
+    atlas.passes(LONG_ENOUGH_TO_SEND_IT_AGAIN);
+    driven.until("it goes on", |_| true);
+    assert!(is_archived(&atlas.index()) && is_archived(&driven.board.index));
+    assert_eq!(driven.said, []);
+}
+
+#[test]
+fn an_app_that_vanished_isnt_taken_for_open() {
+    let atlas = Atlas::new();
+    let driven = at_a_board(&atlas);
+    let is_open = |atlas: &Atlas| {
+        let laptop = driven.board.index.apps.keys().copied().max();
+        atlas.index().apps[&laptop.unwrap()].online
+    };
+    atlas.until("it's open", || is_open(&atlas));
+    atlas.goes_silent();
+    atlas.passes(Duration::from_secs(60));
+    assert!(!is_open(&atlas));
 }

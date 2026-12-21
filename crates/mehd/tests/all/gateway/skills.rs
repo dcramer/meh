@@ -509,7 +509,7 @@ async fn a_client_can_check_now_and_sees_when_skills_were_checked_and_updated() 
 
     repository.0.lock().unwrap().is_gone = true;
     let before = last(&index);
-    check(app, None).await.unwrap();
+    look_again(&remote, "acme/skills").await;
     until(&mut news, &mut index, |index| {
         trouble(index, "acme/skills").is_some() && last(index) > before
     })

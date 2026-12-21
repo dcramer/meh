@@ -227,12 +227,11 @@ impl Gateway {
         if let Some((by, Words { did, goes_on })) = by.zip(words) {
             self.audit(&mut self.core(), by.device(), &did, goes_on);
         }
+        let name = || self.core().device_name(device);
         match self.reaches(by, device, what, within).await {
             Reached::Answered(answer) => answer,
-            Reached::Not | Reached::Lost => {
-                let name = self.core().device_name(device);
-                Err(GatewayError::Offline(name))
-            }
+            Reached::Not => Err(GatewayError::Offline(name())),
+            Reached::Lost => Err(GatewayError::CutOff(name())),
         }
     }
 
@@ -293,7 +292,7 @@ impl Gateway {
         let wait = self.core().send(worker, device.into(), what)?;
         match self.answer_within(worker, wait, within).await {
             Some(answer) => answer,
-            None => Err(GatewayError::Offline(self.core().device_name(worker))),
+            None => Err(GatewayError::CutOff(self.core().device_name(worker))),
         }
     }
 

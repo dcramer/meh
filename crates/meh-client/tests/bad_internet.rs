@@ -3,7 +3,7 @@ use axum::{
     extract::State,
     http::{HeaderValue, Method, StatusCode, Uri, Version, header::CONTENT_TYPE},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use meh_client::{
     answers::Answers,
@@ -16,6 +16,7 @@ use meh_link::{
         AskedUpdate, ErrorCode, Hidden, Index, News, Problem,
         members::{Challenge, Token},
         settings::Change,
+        threads::PinThread,
         updates::{OfferBuilds, Offered, UpdateDevices},
     },
     client::{Client, ClientError, Paired},
@@ -25,7 +26,7 @@ use meh_link::{
     shared::Device,
     tls::GatewayCertificate,
 };
-use meh_proto::id::DeviceId;
+use meh_proto::id::{DeviceId, ThreadId};
 use meh_testing::{pretend_it_takes, quickly};
 use std::{
     collections::BTreeMap,
@@ -120,6 +121,11 @@ async fn work(State(seen): State<Arc<Seen>>) -> Json<bool> {
     Json(true)
 }
 
+async fn pinned(State(seen): State<Arc<Seen>>) -> StatusCode {
+    seen.work.fetch_add(1, Ordering::Relaxed);
+    StatusCode::NO_CONTENT
+}
+
 async fn wants_nothing(State(seen): State<Arc<Seen>>) -> Json<Offered> {
     seen.work.fetch_add(1, Ordering::Relaxed);
     Json(Offered { wants: vec![] })
@@ -173,6 +179,7 @@ impl Gateway {
             .route("/v2/tokens", post(token))
             .route("/v2/news", get(news))
             .route("/work", post(work).get(work))
+            .route("/v2/threads/{thread}/pinned", put(pinned))
             .route("/v1/index", get(async || Json(Index::default())))
             .route("/v1/builds", post(wants_nothing))
             .route("/v1/updates", post(updates))
@@ -329,6 +336,23 @@ async fn work_whose_answer_is_lost_isnt_done_twice() {
 
         client.post::<bool>("/work", &()).await.unwrap();
         assert_eq!(client.addresses()[0], gateway.address, "it moved on");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_change_whose_answer_is_lost_goes_again_another_way() {
+    quickly(async {
+        let gateway = Gateway::open(false).await;
+        let between = Between::open(&gateway).await;
+        let client = gateway.client(&[&between.address, &gateway.address]);
+        let (thread, pinned) = (ThreadId::made_at(1), true);
+        let pin = PinThread { thread, pinned };
+        client.ask(pin).await.unwrap();
+
+        between.network.send_replace(Network::NoAnswers);
+        client.ask(pin).await.unwrap();
+        assert_eq!(gateway.seen.work.load(Ordering::Relaxed), 3);
     })
     .await;
 }

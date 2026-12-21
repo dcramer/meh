@@ -3,7 +3,7 @@ use crate::gateway::{
     Gateway, Result,
     shared::{
         access::Caller,
-        api::{Routes, ThreadRelay, tells, where_it_runs},
+        api::{Routes, ThreadRelay, tells_again_if_cut_off, where_it_runs},
     },
 };
 use meh_link::{
@@ -87,7 +87,7 @@ pub async fn choose_model(gateway: Gateway, caller: Caller, asked: ChooseModel) 
     })?;
     let command = ThreadCommand::Choose { choice };
     let what = order::Thread::new(thread, command).into();
-    let told = tells(&gateway, &caller, device, what, CHOOSES_WITHIN);
+    let told = tells_again_if_cut_off(&gateway, &caller, device, what, CHOOSES_WITHIN);
     told.await.map(drop)
 }
 

@@ -1,9 +1,12 @@
 use super::*;
-use crate::gateway::bench::{Bench, Worker, allow, summary};
+use crate::gateway::{
+    bench::{Bench, Worker, allow, summary},
+    together::devices::COMES_BACK_WITHIN,
+};
 use meh_link::{
     api::{
         AgentVersion, AgentsThere, Index, Line, ProjectsThere, ThreadsThere, UpdateThere,
-        members::RemoveDevice,
+        devices::DeviceIs, members::RemoveDevice,
     },
     build::Running,
     concern::Concern,
@@ -266,4 +269,19 @@ fn a_device_that_went_leaves_the_index_of_those_who_only_hear_the_news() {
     }
     assert_eq!(index, gateway.index());
     assert!(!index.workers.contains_key(&worker.id) && index.loads.is_empty());
+}
+
+#[test]
+fn a_device_that_never_came_back_is_offline_even_if_the_gateway_went_first() {
+    let held = Held::new();
+    let (gateway, worker) = (&held.bench.gateway, &held.worker);
+    let mut info = gateway.index().workers[&worker.id].clone();
+    info.update.is_restarting = true;
+    worker.reports(gateway, Report::Info { info });
+    let again = held.bench.opened_again();
+    let is = |again: &Gateway| again.index().device(worker.id).is;
+    assert_eq!(is(&again), DeviceIs::Restarting);
+    let gives_up_ms = COMES_BACK_WITHIN.as_millis() as u64 + 60_000;
+    again.tick(now_ms() + gives_up_ms);
+    assert_eq!(is(&again), DeviceIs::Offline);
 }

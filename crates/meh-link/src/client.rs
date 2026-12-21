@@ -800,20 +800,24 @@ impl Client {
     }
 
     async fn request(&self, asks: &Asks<'_>, body: Option<Vec<u8>>) -> Result<(Answer, Arc<Way>)> {
-        let is_safe_twice = asks.method == Method::GET;
-        let slowest = match is_safe_twice {
+        let is_safe_twice = asks.method.is_idempotent();
+        let slowest = match asks.method == Method::GET {
             true => SLOWEST_READ,
             false => SLOWEST_WORK,
         };
-        let mut is_second = false;
+        let mut before = None;
         loop {
-            let way = self.0.ways.get().await.inspect_err(|_| {
-                tracing::debug!(
-                    url.template = asks.route,
-                    rpc.method = asks.does,
-                    "no way to the gateway"
-                );
-            })?;
+            let way = match self.0.ways.get().await {
+                Ok(way) => way,
+                Err(error) => {
+                    tracing::debug!(
+                        url.template = asks.route,
+                        rpc.method = asks.does,
+                        "no way to the gateway"
+                    );
+                    return Err(before.unwrap_or(error));
+                }
+            };
             let asked = self.request_on(&way, asks, body.as_deref());
             let error = match timeout(slowest, asked).await {
                 Ok(Ok(answer)) => return Ok((answer, way)),
@@ -826,10 +830,16 @@ impl Client {
                 error => return Err(error),
             };
             self.0.ways.lost(&way);
-            if is_second || !(wasnt_sent || is_safe_twice) {
-                return Err(error);
+            let may_have_arrived = !wasnt_sent || matches!(before, Some(ClientError::Lost));
+            if before.is_some() || !(wasnt_sent || is_safe_twice) {
+                return Err(match may_have_arrived {
+                    true => ClientError::Lost,
+                    false => error,
+                });
             }
-            is_second = true;
+            before = may_have_arrived
+                .then_some(ClientError::Lost)
+                .or(Some(error));
         }
     }
 

@@ -3,11 +3,11 @@ mod tests;
 
 use super::{
     for_agents, lending,
-    threads::{happened, is_gone, left_a_trail, says, says_hello},
+    threads::{GIVES_UP_AFTER, happened, is_gone, left_a_trail, says, says_hello},
 };
 use crate::{
     gateway::{
-        Core, Gateway, Keep, Result, Step, View, While,
+        Core, Gateway, GatewayError, Keep, Result, Step, View, While,
         components::{
             agents, connectors,
             devices::measured,
@@ -21,13 +21,14 @@ use crate::{
     log_error, now_ms,
 };
 use meh_link::{
+    answer::read,
     api::{
         KnownProject, Listed, News, Report, ThreadNews, WorkerInfo, agents::ModelsSaid, ask, order,
     },
     shared::Profile,
 };
 use meh_proto::{
-    id::{DeviceId, ProfileId, ProjectId},
+    id::{DeviceId, ProfileId, ProjectId, ThreadId},
     quota::Reading,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -54,7 +55,10 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
                 profiles,
             };
             said_of_itself(core, worker, info, brought, Keep::ForSure)?;
-            says_hello(core, worker, threads)?;
+            let left = says_hello(core, worker, threads)?;
+            if !left.is_empty() {
+                tokio::spawn(asks_for_trails(gateway.clone(), worker, left));
+            }
         }
         Report::Info { info } => {
             said_of_itself(core, worker, info, Brought::default(), Keep::Soon)?;
@@ -95,6 +99,20 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
         _ => {}
     }
     Ok(())
+}
+
+async fn asks_for_trails(gateway: Gateway, worker: DeviceId, left: Vec<ThreadId>) {
+    for thread in left {
+        let what = order::Trail { thread }.into();
+        let told = gateway.ask_device(None, worker, None, what, GIVES_UP_AFTER);
+        let trail = match told.await.map(read::<order::Trail>) {
+            Ok(Ok(trail)) => trail,
+            Ok(Err(_)) | Err(GatewayError::Worker(_)) => continue,
+            Err(_) => return,
+        };
+        let kept = gateway.with(|core| left_a_trail(core, worker, thread, &trail));
+        log_error("couldn't keep the trail of a thread", kept);
+    }
 }
 
 fn said_of_itself(
