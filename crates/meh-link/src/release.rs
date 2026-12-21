@@ -6,7 +6,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{
     collections::BTreeMap,
     io::{self, Write as _},
-    path::Path,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -15,6 +15,7 @@ pub use meh_version::{VERSION, Version, name, name_and_commit, title};
 pub const KEYS: Option<&str> = option_env!("MEH_RELEASE_KEYS");
 const RELEASES: &str = "https://meh.tools/releases";
 pub const LOOK: Duration = Duration::from_secs(6 * 60 * 60);
+const LARGEST_DOWNLOAD: u64 = 1024 * 1024 * 1024;
 pub const STAYS_UP: Duration = Duration::from_secs(10);
 
 #[derive(Debug, thiserror::Error)]
@@ -161,13 +162,35 @@ pub async fn fetch(url: &str) -> Result<Vec<u8>, FetchError> {
     Ok(bytes)
 }
 
+struct Begun(Option<PathBuf>);
+
+impl Begun {
+    fn stays(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Begun {
+    fn drop(&mut self) {
+        if let Some(begun) = &self.0 {
+            let _ = std::fs::remove_file(begun);
+        }
+    }
+}
+
 pub async fn download(url: &str, sum: &str, to: &Path) -> Result<(), FetchError> {
+    download_at_most(LARGEST_DOWNLOAD, url, sum, to).await
+}
+
+async fn download_at_most(most: u64, url: &str, sum: &str, to: &Path) -> Result<(), FetchError> {
     let mut response = get(url).await.map_err(failed(url))?;
     match std::fs::remove_file(to) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
         _ => {}
     }
     let mut file = std::fs::File::create_new(to)?;
+    let begun = Begun(Some(to.to_owned()));
+    let mut left = most;
     let is_npms = sum.starts_with("sha512-");
     let kind = if is_npms {
         &digest::SHA512
@@ -176,6 +199,9 @@ pub async fn download(url: &str, sum: &str, to: &Path) -> Result<(), FetchError>
     };
     let mut hash = digest::Context::new(kind);
     while let Some(chunk) = response.chunk().await.map_err(failed(url))? {
+        left = left
+            .checked_sub(chunk.len() as u64)
+            .ok_or_else(|| FetchError::TooBig(url.to_owned()))?;
         hash.update(&chunk);
         file.write_all(&chunk)?;
     }
@@ -187,9 +213,9 @@ pub async fn download(url: &str, sum: &str, to: &Path) -> Result<(), FetchError>
         hash.as_ref().iter().map(|b| format!("{b:02x}")).collect()
     };
     if found != sum {
-        std::fs::remove_file(to)?;
         return Err(FetchError::Checksum(url.to_owned()));
     }
+    begun.stays();
     Ok(())
 }
 
@@ -288,6 +314,11 @@ pub(crate) mod tests {
         let refused = download(&url, &right.replace('2', "3"), &to).await;
         assert!(matches!(refused, Err(FetchError::Checksum(_))));
         assert!(!to.exists());
+        let refused = download_at_most(4, &url, right, &to).await;
+        assert!(matches!(refused, Err(FetchError::TooBig(_))));
+        assert!(!to.exists());
+        download_at_most(5, &url, right, &to).await.unwrap();
+        std::fs::remove_file(&to).unwrap();
         let elsewhere = folder.join("elsewhere");
         std::fs::write(&elsewhere, "mine").unwrap();
         std::os::unix::fs::symlink(&elsewhere, &to).unwrap();
@@ -317,7 +348,7 @@ pub(crate) mod tests {
                 matches!(broke, Err(FetchError::Download { .. })),
                 "{broke:?}"
             );
-            assert_eq!(std::fs::read(&to).unwrap(), b"hel");
+            assert!(!to.exists());
         });
     }
 }
