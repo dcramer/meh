@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 pub const WITHOUT_MARKS: &str =
     "UPDATE kept SET held = json_remove(held, '$.mark', '$.trouble') WHERE kind = 'skills';";
 
+pub const NOTHING_PERSONAL: &str = "DELETE FROM kept WHERE kind = 'skills brought';";
+
 pub(super) fn known(tx: &Tx) -> Stored<Known> {
     let mut in_use: BTreeMap<String, Version> = kept(tx, KeptKind::SkillsInUse)?;
     for repository in kept_for::<String>(tx, KeptKind::SkillsInUse)? {
