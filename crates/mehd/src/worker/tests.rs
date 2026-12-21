@@ -1737,6 +1737,45 @@ async fn an_agent_names_a_thread_unless_it_has_a_name() {
     assert_eq!(told, [None, Some("Mine".into())]);
 }
 
+#[tokio::test]
+async fn an_agent_never_names_a_thread_after_a_later_message() {
+    let mut bench = Bench::new();
+    let named = async |bench: &Bench, title: &str| {
+        bench.fake.durable(DurableOutput::Title(title.into()));
+        bench.is_settled().await;
+    };
+    let title = |bench: &Bench, thread| bench.worker.summary(thread).unwrap().title;
+
+    let thread = bench.thread("$upkeep").await;
+    bench.started().await;
+    bench.finish().await;
+    bench.say_as_a_person(thread, "Validate the plan").await;
+    bench.started().await;
+    named(&bench, "Plan validation").await;
+    assert_eq!(title(&bench, thread), "$upkeep");
+    bench.finish().await;
+    named(&bench, "Plan validation").await;
+    assert_eq!(title(&bench, thread), "$upkeep", "it came after the turn");
+
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.finish().await;
+    named(&bench, "Quick").await;
+    assert_eq!(title(&bench, thread), "Quick", "nothing else was asked yet");
+
+    let thread = bench.thread("two").await;
+    bench.started().await;
+    let error = "You're signed out".to_owned();
+    bench.fake.say(finished(TurnEnd::Failed { error }));
+    bench
+        .until(|kind| matches!(kind, EventKind::TurnFinished { .. }))
+        .await;
+    bench.say_as_a_person(thread, "Go on").await;
+    bench.started().await;
+    named(&bench, "Second try").await;
+    assert_eq!(title(&bench, thread), "Second try");
+}
+
 fn step(id: &str, status: StepStatus) -> EventKind {
     EventKind::Step(Step {
         id: id.to_owned(),

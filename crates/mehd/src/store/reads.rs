@@ -59,6 +59,16 @@ impl Reads<'_> {
         Ok(in_brief(events.collect::<Result<_>>()?))
     }
 
+    pub fn turns_that_finished(&self, thread: ThreadId) -> Result<usize> {
+        let mut query = self.db.prepare_cached(
+            "SELECT count(*) FROM turns
+             JOIN events ON events.thread = turns.thread AND events.seq = turns.last
+             WHERE turns.thread = ?1 AND events.body ->> '$.outcome' = 'finished'",
+        )?;
+        let count = query.query_row([thread.to_string()], |row| row.get::<_, i64>(0))?;
+        Ok(count as usize)
+    }
+
     pub fn turns(&self, thread: ThreadId) -> Result<Vec<(u64, Usage)>> {
         let mut query = self.db.prepare_cached(
             "SELECT events.body FROM turns

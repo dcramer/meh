@@ -926,6 +926,13 @@ impl Actor {
         Ok(())
     }
 
+    fn is_on_what_it_was_opened_with(&self) -> bool {
+        let finished = self
+            .shared
+            .look_up(|reads| reads.turns_that_finished(self.thread));
+        finished.is_ok_and(|finished| finished + usize::from(self.is_running()) <= 1)
+    }
+
     fn named(&self, title: String) -> Change {
         if self.local.titled {
             return Change::default();
@@ -992,8 +999,10 @@ impl Actor {
                         self.keep(local);
                     }
                     DurableOutput::Title(title) => {
-                        let named = self.named(title);
-                        self.happened(named);
+                        if self.is_on_what_it_was_opened_with() {
+                            let named = self.named(title);
+                            self.happened(named);
+                        }
                     }
                     DurableOutput::SignedOut => {
                         let signed_out = self.signed_out();
