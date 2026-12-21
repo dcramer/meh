@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    extensions,
+    extensions::{self, PageOfAccount},
     search::tests::{found, hit},
     sidebar::tests::Bench,
 };
@@ -8,7 +8,7 @@ use meh_link::{
     api::{Threads, threads::ThreadsFound},
     search::{By, Results},
 };
-use meh_proto::{event::Archived, id::DeviceId};
+use meh_proto::{event::Archived, extension::ExtensionId, id::DeviceId};
 
 const MINUTE: u64 = 60_000;
 const NOW: u64 = 1_797_300_000_000;
@@ -190,7 +190,11 @@ fn a_page_is_found_once_for_each_project_and_yours_is_first() {
     let place = |project| Place::Extension(project, graph.id);
     let found = |typed: &str, here| -> Vec<Place> {
         let all = vec![graph.clone()];
-        let pages = Pages { all, here };
+        let pages = Pages {
+            all,
+            here,
+            ..Pages::default()
+        };
         let groups = groups(&bench.index, typed, &Looking::default(), &pages, NOW);
         let go_to = groups.into_iter().filter(|group| group.name == "Go to");
         let found = go_to.flat_map(|group| group.found);
@@ -205,6 +209,40 @@ fn a_page_is_found_once_for_each_project_and_yours_is_first() {
     assert_eq!(found("graph in:web", Some(api)), [place(web)]);
     assert_eq!(found("", Some(web)), [place(web)]);
     assert_eq!(found("", None), []);
+}
+
+#[test]
+fn a_page_of_an_account_is_found_once_however_many_projects_there_are() {
+    let mut bench = Bench::new();
+    bench.another_project("web");
+    let id: ExtensionId = "sentry".parse().unwrap();
+    let page = PageOfAccount {
+        id,
+        by: "Sentry".into(),
+        name: "Over time".into(),
+        icon: "chart-line",
+    };
+    let pages = Pages {
+        of_accounts: vec![page],
+        ..Pages::default()
+    };
+    let found = |typed: &str| {
+        let groups = groups(&bench.index, typed, &Looking::default(), &pages, NOW);
+        let found = groups.into_iter().flat_map(|group| group.found);
+        let its = |found: &Found| found.place == Place::PageOfAccount(id);
+        found.filter(its).collect::<Vec<_>>()
+    };
+    for typed in ["", "over time", "sentry"] {
+        let [found] = &found(typed)[..] else {
+            panic!("{typed}")
+        };
+        let kind = "Sentry".to_owned();
+        assert_eq!(
+            (&*found.title, &found.is),
+            ("Over time", &Is::Elsewhere { kind })
+        );
+    }
+    assert!(found("over time in:web").is_empty(), "it's of no project");
 }
 
 #[test]

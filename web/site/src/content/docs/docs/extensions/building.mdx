@@ -24,7 +24,7 @@ One extension can add several of these:
 <Choose
   choices={[
     { is: "window", name: "A panel", text: "Beside each thread, about what it did", needs: "main.ts", href: "#panels" },
-    { is: "planet", name: "A page", text: "About a whole project", needs: "main.ts", href: "#pages" },
+    { is: "planet", name: "A page", text: "About a whole project, or what you have at a service", needs: "main.ts", href: "#pages" },
     { is: "craft", name: "Tools for agents", text: "From a program, or from a service", needs: "mcp.json", href: "#tools-for-agents" },
     { is: "phone", name: "A live screen", text: "Of what a program has open. You can click in it", needs: "mcp.json", href: "#live-screens" },
     { is: "far", name: "Settings", text: "To choose something at a service", needs: "main.ts + account", href: "#settings" },
@@ -195,6 +195,18 @@ A list of [rows](#rows). `find` puts a search box above it, with that as its hin
 A bar, from 0 to 100.
 </Part>
 
+<Part is="shares">
+`ui.shares([{ label, value, says }])`
+
+One bar below the other, the largest `value` as wide as there's room. `says` is at its end.
+</Part>
+
+<Part is="table">
+`ui.table(head, rows)`
+
+2 to 5 columns of text. The first one is on the left, the rest on the right.
+</Part>
+
 <Part is="pick">
 `ui.pick(label, choices, { chosen, does, none, create, detail })`
 
@@ -251,6 +263,8 @@ The same view, where **Back** goes to `at`. Without it, **Back** goes to the sta
 | `body`, `buttons` | Below the line |
 | `indent` | How many steps it's moved in |
 | `open` | Makes it something to click. The view is drawn again with this as `at` |
+| `thread` | The ID of a thread, and a click opens it. meh shows its own title and mark. If it isn't there, the row has your `title` and no click. Never together with `open` |
+| `trend` | A small line at the end of the row, from zero: `{ value, says }` for each point. `says` is there when you point at it, and `null` as `value` leaves a gap |
 
 ### The thread
 
@@ -308,7 +322,8 @@ An agent does what it reads, and a file can hold what a stranger wrote. So show 
 
 ## Pages<a id="a-page" />
 
-A page is about a project, not a thread. You open it from **Jump to anything**, by its name.
+A page is about a project, not a thread. You open it from **Jump to anything**, by its name. It can also be about
+[what you have at a service](#a-page-of-an-account).
 
 ```json
 "page": { "name": "Map", "icon": "network" },
@@ -333,6 +348,40 @@ export default extension({
 
 When a thread starts, ends or gets another state, the page is drawn again. A page can't send, start or keep anything, so its buttons can
 only be links. If you try an extension that has both, you see its panel, and the agent hears what both drew.
+
+### A page of an account
+
+For what you have at a service, across all your projects. It needs an [account](#account), and no settings. It's in **Jump to anything**
+once, and on the extension's page in Settings.
+
+```json
+"page": { "name": "Errors", "icon": "bug", "of": "account" }
+```
+
+```tsx
+import { extension, ui, type Account } from "meh";
+
+type Errors = { day: string; count: number }[];
+
+export default extension({
+  async page({ account, get }: Account, days: number = 7) {
+    if (!account.signed_in) return ui.nothing("Not signed in", "Sign in under Settings > Extensions.");
+    const errors = await get<Errors>(`https://acme.dev/api/errors?user=${account.user_id}&days=${days}`);
+    const trend = errors.map(({ day, count }) => ({ value: count, says: `${count} on ${day}` }));
+    return ui.column(
+      ui.pick("Days", [7, 30].map((it) => ({ label: `${it}`, value: it })), { chosen: days }),
+      ui.rows([{ title: "Errors", trend }]),
+    );
+  },
+});
+```
+
+It gets [what a settings view reads](#settings), and nothing else: `account`, `sends_to` and `get`. No project, no threads and no notes.
+A row can still open a [thread](#rows) whose ID the service has, but it can't have a [graph](#graphs).
+
+It's drawn when you open it, when you pick something, and when the sign-in or `sends_to` changes. What was there stays while a pick is
+drawn. For another sign-in or `sends_to` it goes at once, and `main.ts` starts over, with nothing it remembered. While you're trying the
+extension it isn't drawn, since it has no account yet.
 
 ### Graphs<a id="boxes" />
 
@@ -521,7 +570,7 @@ is a whole example.
 
 ## Account<a id="an-account" />
 
-For a service that you sign in to. It needs a use: [a server at an address](#a-server-at-an-address), [settings](#settings) or [a command](#commands).
+For a service that you sign in to. It needs a use: [a server at an address](#a-server-at-an-address), [settings](#settings), [a page](#a-page-of-an-account) or [a command](#commands).
 
 ```json
 "account": {
@@ -548,8 +597,8 @@ You see where you sign in and which other hosts get it before you add the extens
 
 ## Settings<a id="its-settings" />
 
-A view on the extension's page in **Settings > Extensions**, for what somebody chooses once. It's the only view that can reach a service.
-It needs an [account](#account), and `"settings": true`.
+A view on the extension's page in **Settings > Extensions**, for what somebody chooses once. Only this and
+[a page of an account](#a-page-of-an-account) can reach a service. It needs an [account](#account), and `"settings": true`.
 
 ```ts
 import { extension, ui, type Choice } from "meh";
@@ -580,6 +629,7 @@ export default extension({
 | In `settings(its, at)` | |
 | --- | --- |
 | `its.account.signed_in` | Whether somebody is signed in, and `false` once that expired. Who it is, and the buttons for it, are drawn by meh |
+| `its.account.user_id` | The service's own ID of who signed in, if it ever said one. Each span that meh sends has it as `user.id` |
 | `its.get(url)` | A promise of the JSON at an address on one of the account's `hosts`. The gateway asks, and adds the sign-in |
 | `its.sends_to` | The `label` and `value` of where threads go, if this extension chose it |
 | `at` | What was picked in a `ui.pick` without `does`, and `undefined` at first. Its type is the second of `extension<At, SettingsAt>` |
@@ -604,7 +654,7 @@ async create(its, { text, about }: Typed<string>) {
   second one fail, such as a name that's taken by then.
 - **People see that it was sent,** with its host and path, in the extension's list of calls.
 
-- **It runs apart from the panel and the page,** and knows no thread, project or note. Nothing it reads reaches them.
+- **It runs apart from the panel and any page,** and knows no thread, project or note. Nothing it reads reaches them.
 - **`get` and `post` never reach the host of its own server.** Only agents call its tools.
 - **`get` only reads.** If the answer is a list with a `Link` to its next page, on any of the account's `hosts`, the gateway adds that page.
 - **Anything but a 2xx fails,** with its `status`. If you don't catch it, the page keeps what it showed before, and says so with **Try again**.
@@ -723,6 +773,7 @@ A field that isn't here is refused.
 | --- | --- | --- |
 | `api` | `1`, or what the fields below need. A meh that's older than the number says so, and doesn't load it | |
 | `panel`, `page`, `screens` | A `name`, and an `icon` from [Lucide](https://lucide.dev/icons/), for its [panel](#panels), its [page](#pages) or [what it opens](#live-screens) | `screens`: a program |
+| `page.of` | `"account"`, for [a page of an account](#a-page-of-an-account). Otherwise it's of a project | `"api": 3`, `account` |
 | `name`, `icon` | What it's called in Settings, and what those three are called unless they say another | `"api": 2` |
 | `scopes` | Its [scopes](#scopes). Leave it out if it needs none | |
 | `opens` | `"file"` or `"change"`, if its panel should open when one is clicked elsewhere in the app. `at` is then `{ file: "src/a.ts" }` or `{ change: "src/a.ts" }`. A link to a line also gives its `line`: `{ file: "src/a.ts", line: 41 }`. Files and Changes come first while they're on | |
@@ -760,7 +811,7 @@ Some parts get a row by themselves:
 | It has | You read |
 | --- | --- |
 | [A program](#tools-for-agents) | Run a program on your devices |
-| [An account](#account) | Sign in to acme.dev |
+| [An account](#account) | Sign in to acme.dev and read from your account |
 | [A command](#commands) | Give your agents the acme command |
 | `sends_threads` | Choose where at acme.dev your threads are sent |
 | `settings_writes` | Make changes at acme.dev from its settings |
@@ -780,7 +831,7 @@ doesn't know a scope doesn't load the extension, and says which one it is.
 | **What it returns or asks at once** | 4 MB, and 256 questions. 1,024 questions for each call |
 | **A command** | 1 GB to download, and 1 GB unpacked |
 | **A click** | One message, or one new thread |
-| **What its settings read** | 2 MB for each `get`, with all its pages. 20 requests and 30 seconds for each drawing. Each page is a request, and one that fails is too |
+| **What its settings read, and a page of an account** | 2 MB for each `get`, with all its pages. 20 requests and 30 seconds for each drawing. Each page is a request, and one that fails is too |
 | **What its settings send** | One `post` for each click: 64 KB, 2 MB back, 30 seconds |
 | **Notes** | 1 KB for each extension on a thread, and 16 extensions |
 
@@ -795,8 +846,10 @@ doesn't know a scope doesn't load the extension, and says which one it is.
 | `only a click can do that` | Move the call to `actions`, and draw a button for it |
 | `a click can send one message, or start one thread` | Put it all in one message, or ask for a second click |
 | `a click can post once` | Send it all in one `post`, or ask for a second click |
-| `it can't ask for that here` | That call is for another view. `its.get` is only for `settings`, and `project.threads` only for `page` |
+| `it can't ask for that here` | That call is for another view. `its.get` is only for `settings` and a page of an account, and `project.threads` only for a page of a project |
+| `a row has either thread or open, not both` | Leave one out |
 | `a page can't have buttons with an action, only a panel can` | Use `ui.link`, or a panel |
+| `a page of an account can't have a graph` | Use `ui.rows`. A row opens a thread too |
 | `It never finished.` | It waits for a promise that nothing answers |
 | `It asked for too much, so meh stopped it.` | Ask for less in one call. See [Limits](#limits) |
 | `it can be 64 KB at most` | Leave files out of the command, or get them from npm |

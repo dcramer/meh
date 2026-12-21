@@ -18,12 +18,10 @@ pub mod themes;
 mod trail;
 mod usage;
 
-pub use extensions::DrawnBy;
-
 use crate::{
     hub::Hub,
     notifications::AllNotifications,
-    panel::InputsInView,
+    panel::{InputsInView, ItsView},
     rows::{Standing, needs_you},
     shell::{At, Shell},
     ui,
@@ -52,7 +50,7 @@ pub struct Fields {
     pub notifications: Option<AllNotifications>,
     pub connectors: connectors::State,
     pub extensions: extensions::State,
-    pub its_view: extensions::ItsView,
+    pub its_view: ItsView,
     pub in_view: InputsInView,
     pub is_getting_a_report: bool,
     pub asks_load: Option<Task<()>>,
@@ -63,7 +61,7 @@ pub struct Fields {
     pub turned: BTreeSet<String>,
     refused_sizes: BTreeMap<&'static str, (String, String)>,
     searches: search::Searches,
-    scroll: ScrollHandle,
+    pub scroll: ScrollHandle,
 }
 
 struct Held {

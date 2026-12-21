@@ -58,15 +58,28 @@ pub struct Page {
     pub icon: &'static str,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageOfAccount {
+    pub id: ExtensionId,
+    pub by: String,
+    pub name: String,
+    pub icon: &'static str,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Pages {
     pub all: Vec<Page>,
+    pub of_accounts: Vec<PageOfAccount>,
     pub here: Option<ProjectId>,
 }
 
 impl Pages {
     pub fn get(&self, id: Id) -> Option<&Page> {
         self.all.iter().find(|page| page.id == id)
+    }
+
+    pub fn of_account(&self, id: ExtensionId) -> Option<&PageOfAccount> {
+        self.of_accounts.iter().find(|page| page.id == id)
     }
 }
 

@@ -110,7 +110,7 @@ impl Shell {
         };
         let tool = self.side.tool()?;
         let its = self.extension(&tool, cx)?;
-        its.is.page.as_ref()?;
+        its.is.page_of_a_project()?;
         let project = self.hub.read(cx).index.threads.get(&thread)?.project;
         Some((project, Id::of(&its.id)))
     }

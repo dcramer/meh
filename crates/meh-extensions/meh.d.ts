@@ -47,9 +47,11 @@ declare module "meh" {
     counts?: [added: number, removed: number];
     body?: string;
     indent?: number;
-    open?: At;
+    trend?: Point[];
     buttons?: Button[];
-  };
+  } & ({ open?: At; thread?: undefined } | { thread: string; open?: undefined });
+  export type Point = { value: number | null; says: string };
+  export type Share = { label: string; value: number; says: string };
   export type Box<At = Json> = { below?: string } & (
     | { thread: string; detail?: string }
     | { id?: string; title: string; detail?: string; open?: At }
@@ -68,33 +70,40 @@ declare module "meh" {
     actions?: Record<string, Action<Thread>>;
   }
 
-  export interface Page<At = Json> {
-    page(project: Project, at?: At): Promise<View> | View;
+  export interface Page<At = Json, Of extends Project | Account = Project> {
+    page(of: Of, at?: At): Promise<View> | View;
   }
 
-  interface SettingsKnow {
-    readonly account: { readonly signed_in: boolean };
+  interface AccountKnows {
+    readonly account: { readonly signed_in: boolean; readonly user_id?: string };
     readonly sends_to?: Readonly<Choice>;
   }
-  export interface Settings extends SettingsKnow {
+  export interface Account extends AccountKnows {
     get<T = Json>(url: string): Promise<T>;
   }
 
   export type Destination = { url: string; pointer: string; label: string; value: Json };
-  export interface SettingsClick extends SettingsKnow {
+  export interface SettingsClick extends AccountKnows {
     post<T = Json>(url: string, body: Json): Promise<T>;
     send_threads_to(it: Destination | undefined): Promise<void>;
   }
 
   export interface SettingsView<At = Json> {
-    settings(its: Settings, at?: At): Promise<View> | View;
+    settings(its: Account, at?: At): Promise<View> | View;
     settings_actions?: Record<string, Action<SettingsClick>>;
   }
 
-  type Views<At, SettingsAt> = Panel<At> & Page<At> & SettingsView<SettingsAt>;
-  export type Extension<At = Json, SettingsAt = Json> = (Panel<At> | Page<At> | SettingsView<SettingsAt>) & Partial<Views<At, SettingsAt>>;
+  type Views<At, SettingsAt, Of extends Project | Account> = Panel<At> & Page<At, Of> & SettingsView<SettingsAt>;
+  export type Extension<At = Json, SettingsAt = Json, Of extends Project | Account = Project> = (
+    | Panel<At>
+    | Page<At, Of>
+    | SettingsView<SettingsAt>
+  ) &
+    Partial<Views<At, SettingsAt, Of>>;
 
-  export function extension<At = Json, SettingsAt = Json>(it: Extension<At, SettingsAt>): Extension<At, SettingsAt>;
+  export function extension<At = Json, SettingsAt = Json, Of extends Project | Account = Project>(
+    it: Extension<At, SettingsAt, Of>,
+  ): Extension<At, SettingsAt, Of>;
 
   export function visible(markdown: string | null | undefined): string;
 
@@ -112,6 +121,8 @@ declare module "meh" {
     diff(path: string, text: string): View;
     code(path: string, text: string, more?: { line?: number }): View;
     meter(label: string, percent: number): View;
+    shares(shares: Share[]): View;
+    table(head: string[], rows: string[][]): View;
     nothing(title: string, text: string): View;
     pick(label: string, choices: Choice[], more?: { chosen?: Json; does?: string; none?: string; create?: Choice; detail?: string }): View;
     buttons(...buttons: Some<Button>[]): View;

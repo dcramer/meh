@@ -26,6 +26,7 @@ const SINCE_ACCOUNTS: u32 = 2;
 const SINCE_WHO: u32 = 3;
 const SINCE_COMMANDS: u32 = 3;
 const SINCE_WRITES: u32 = 3;
+const SINCE_ACCOUNT_PAGES: u32 = 3;
 const OWN: &str = "own:";
 const LONGEST_NAME: usize = 40;
 const LARGEST_NOTE: usize = 1024;
@@ -177,12 +178,28 @@ pub struct Panel {
     pub icon: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageOf {
+    #[default]
+    Project,
+    Account,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Page {
+    pub name: String,
+    pub icon: String,
+    pub of: PageOf,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(from = "Said")]
 pub struct Ours {
     pub api: u32,
     pub panel: Option<Panel>,
-    pub page: Option<Panel>,
+    pub page: Option<Page>,
     pub screens: Option<Panel>,
     pub opens: Option<String>,
     pub scopes: Scopes,
@@ -208,7 +225,7 @@ struct Said {
     #[serde(default)]
     panel: Option<Panel>,
     #[serde(default)]
-    page: Option<Panel>,
+    page: Option<Page>,
     #[serde(default)]
     screens: Option<Panel>,
     #[serde(default)]
@@ -266,6 +283,8 @@ impl From<Said> for Ours {
                 .filter(|it| !it.is_empty())
                 .unwrap_or(top.icon.clone()),
         };
+        let page_of = page.as_ref().map(|page| page.of);
+        let page = page.map(|Page { name, icon, .. }| Panel { name, icon });
         let [panel, page, screens] = [panel, page, screens].map(|it| it.map(called));
         let part = panel.as_ref().or(page.as_ref()).or(screens.as_ref());
         let or_its = |own: &String, its: fn(&Panel) -> &String| match (own.is_empty(), part) {
@@ -276,6 +295,9 @@ impl From<Said> for Ours {
             name: or_its(&top.name, |its| &its.name),
             icon: or_its(&top.icon, |its| &its.icon),
         };
+        let page = page
+            .zip(page_of)
+            .map(|(Panel { name, icon }, of)| Page { name, icon, of });
         Self {
             shown_as,
             api,
@@ -306,6 +328,22 @@ impl Ours {
         self.panel.as_ref().unwrap_or(&self.shown_as)
     }
 
+    fn page_of(&self, of: PageOf) -> Option<&Page> {
+        self.page.as_ref().filter(|page| page.of == of)
+    }
+
+    pub fn page_of_a_project(&self) -> Option<&Page> {
+        self.page_of(PageOf::Project)
+    }
+
+    pub fn page_of_its_account(&self) -> Option<&Page> {
+        self.page_of(PageOf::Account)
+    }
+
+    pub fn reads_its_account(&self) -> bool {
+        self.settings || self.page_of_its_account().is_some()
+    }
+
     fn needs_code(&self) -> bool {
         let has_a_view = self.panel.is_some() || self.page.is_some() || self.settings;
         has_a_view || (self.screens.is_none() && !self.is_named)
@@ -330,12 +368,18 @@ impl Ours {
         if self.api < SINCE_WRITES && self.settings_writes {
             return Err(needs_api("settings_writes", SINCE_WRITES));
         }
+        if self.api < SINCE_ACCOUNT_PAGES && self.page_of_its_account().is_some() {
+            return Err(needs_api("a page of an account", SINCE_ACCOUNT_PAGES));
+        }
         command::are_named(&self.commands).map_err(|why| format!("{MANIFEST}: {why}"))?;
         if !self.commands.is_empty() && self.account.is_none() {
             return Err(format!("{MANIFEST}: commands need an account"));
         }
         if self.settings && self.account.is_none() {
             return Err(format!("{MANIFEST}: settings needs an account"));
+        }
+        if self.page_of_its_account().is_some() && self.account.is_none() {
+            return Err(format!("{MANIFEST}: a page of an account needs an account"));
         }
         if self.settings_writes && !self.settings {
             return Err(format!("{MANIFEST}: settings_writes needs settings"));
@@ -497,14 +541,15 @@ impl Package {
 
     fn uses_its_account(&self) -> Result<bool, String> {
         let ours = ours_in(&self.manifest)?;
-        let has_a_use = ours.settings || !ours.commands.is_empty();
+        let has_a_use = ours.reads_its_account() || !ours.commands.is_empty();
         Ok(ours.account.is_none() || has_a_use || self.service()?.is_some())
     }
 
     pub fn can_be_yours(&self) -> Result<(), String> {
         self.is_all_known()?;
         if !self.uses_its_account()? {
-            let why = "nothing uses it, neither settings, a command nor a server at an address";
+            let why =
+                "nothing uses it, neither settings, a page, a command nor a server at an address";
             return Err(format!("{MANIFEST}: account: {why}"));
         }
         Ok(())
@@ -612,6 +657,10 @@ impl Kept {
         ours_in(&self.manifest).is_ok_and(|ours| ours.settings)
     }
 
+    pub fn reads_its_account(&self) -> bool {
+        ours_in(&self.manifest).is_ok_and(|ours| ours.reads_its_account())
+    }
+
     pub fn needs_its_account(&self) -> bool {
         let (account, service) = (self.account(), self.service.as_ref());
         let word = |service: &Service| account?.word_for(service.host()).map(drop);
@@ -630,10 +679,15 @@ impl Kept {
 
     #[must_use]
     pub fn as_known_to(&self, api: u32) -> Option<Self> {
+        let ours = ours_in(&self.manifest).ok()?;
+        let has_a_newer_page = ours.page_of_its_account().is_some();
         let mut manifest: Value = serde_json::from_str(&self.manifest).ok()?;
         let ours = manifest["extensions"]["tools.meh"].as_object_mut()?;
         for newer in ["commands", "settings_writes"] {
             ours.remove(newer);
+        }
+        if has_a_newer_page {
+            ours.remove("page");
         }
         ours.insert("api".to_owned(), api.into());
         let mut kept = Self {
@@ -996,6 +1050,53 @@ mod tests {
         let kept = Kept::without_files(&its(3, true)).with_files_of(&its(3, true));
         let older = kept.as_known_to(2).unwrap();
         assert!(older.has_settings() && !ours_in(&older.manifest).unwrap().settings_writes);
+    }
+
+    fn with_a_page_of_its_account(also: Value) -> Package {
+        let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
+            "client": "1", "hosts": {"acme.dev": "Bearer"}});
+        let page = json!({"name": "Over time", "icon": "box", "of": "account"});
+        let mut its = json!({"api": 3, "name": "Acme", "account": account, "page": page});
+        let also = also.as_object().unwrap().clone();
+        its.as_object_mut().unwrap().extend(also);
+        Package::new(json!({"extensions": {"tools.meh": its}}).to_string(), "")
+    }
+
+    #[test]
+    fn a_page_of_an_account_needs_one_and_no_settings() {
+        let its = with_a_page_of_its_account(json!({}));
+        assert_eq!(its.can_be_yours(), Ok(()));
+        let ours = ours_in(&its.manifest).unwrap();
+        assert!(ours.reads_its_account() && !ours.settings && ours.needs_code());
+        for (also, why) in [
+            (json!({"account": null}), "needs an account"),
+            (json!({"api": 2}), r#""api": 3"#),
+            (json!({"page": {"of": "account", "every": 5}}), "every"),
+            (json!({"page": {"of": "device"}}), "device"),
+        ] {
+            let said = with_a_page_of_its_account(also).is_all_known().unwrap_err();
+            assert!(said.contains(why), "{said}");
+        }
+        let of_a_project = json!({"page": {"name": "Issues"}});
+        let its = with_a_page_of_its_account(of_a_project);
+        let page = ours_in(&its.manifest).unwrap().page.unwrap();
+        assert_eq!((&*page.name, page.of), ("Issues", PageOf::Project));
+        let why = its.can_be_yours().unwrap_err();
+        assert!(why.contains("nothing uses it"), "{why}");
+    }
+
+    #[test]
+    fn an_older_meh_gets_no_page_of_an_account_but_every_other_one() {
+        let older = |also: Value| {
+            let its = with_a_page_of_its_account(also);
+            let kept = Kept::without_files(&its).with_files_of(&its);
+            kept.as_known_to(2)
+        };
+        assert_eq!(older(json!({})), None, "nothing is left of it");
+        let kept = older(json!({"settings": true})).unwrap();
+        assert!(kept.has_settings() && ours_in(&kept.manifest).unwrap().page.is_none());
+        let kept = older(json!({"settings": true, "page": {"name": "Issues"}}));
+        assert!(ours_in(&kept.unwrap().manifest).unwrap().page.is_some());
     }
 
     #[test]

@@ -49,6 +49,7 @@ pub fn preview(index: &Index, place: Place, looking: &Looking, now: u64) -> Prev
             near: latest(index, |its| its.project == id, now),
             ..Preview::default()
         },
+        Place::PageOfAccount(_) => says("Across all your projects."),
         Place::ProjectSettings(id) => {
             let remote = state.projects.get(&id).and_then(|its| its.remote.clone());
             Preview {

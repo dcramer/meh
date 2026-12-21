@@ -6,7 +6,7 @@ was measured are in [#313](https://github.com/dcramer/meh/issues/313).
 
 A **view** runs in the desktop app behind a wall, and a **program** runs as you on the device of the thread that uses it. The
 gateway runs neither, but it keeps an extension's **account**, calls its **server at an address**, passes on what its
-**commands** ask, reads for its **settings** and sends threads where those say.
+**commands** ask, reads for its **settings** and a **page of the account**, and sends threads where those say.
 
 ## Decided
 
@@ -19,8 +19,8 @@ gateway runs neither, but it keeps an extension's **account**, calls its **serve
 - **A hook goes in when something real needs it,** and none needs a handler: what an extension read is looked at again,
   and it's drawn again when that's different. A closed panel asks for nothing.
 - **Its code has no network, no files and no sign-in.** The gateway sends an account's token to the hosts in the manifest,
-  and to nothing else. Only a settings view can have it read there, and that one sees no thread, so no view can carry one
-  to a service.
+  and to nothing else. Only a settings view and a page of an account can have it read there, and those see no thread, so no
+  view can carry one to a service. A row there with a thread's ID never tells the extension whether that thread is here.
 - **A view says where the account has the address for threads,** and the gateway reads it there, not the view. That's no wall
   against an extension that lies: it could point at what somebody else wrote there, or read a project's keys itself. Whoever
   adds it trusts it with that.
@@ -58,7 +58,7 @@ looking. It ends when `mcp.json` or a file it names changes.
 | **Sending threads** | `gateway/components/exports.rs` and its folder |
 | **Its server, and trying one** | `mehd/src/desk/extensions.rs`, `desk/trying.rs` |
 | **Live screens** | `mehd/src/screens.rs`, `meh-app/src/screen.rs` |
-| **Drawing it, and the permissions** | `meh-app/src/panel/extensions.rs`, `panel/permissions.rs`, `settings/extensions/its_view.rs` |
+| **Drawing it, and the permissions** | `meh-app/src/panel/extensions.rs`, `panel/permissions.rs`, `panel/its_view.rs` |
 
 A thread's servers are worked out from the settings at each call, so nothing is registered and turning one off works at
 once. An agent gets new tools only when it starts again, which [costs its cache](terms.md#the-cache).

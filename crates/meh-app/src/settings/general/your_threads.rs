@@ -196,7 +196,7 @@ impl Shell {
         self.fields.your_threads.known(now)
     }
 
-    pub(in crate::settings) fn where_threads_went(&self, cx: &App) -> Option<String> {
+    pub fn where_threads_went(&self, cx: &App) -> Option<String> {
         Some(self.your_threads_go_to(cx)?.mark())
     }
 
@@ -221,7 +221,7 @@ impl Shell {
         chosen.needs(|id| connectors::is_signed_in(index, id))
     }
 
-    pub(in crate::settings) fn picks_where_threads_go(&self, cx: &App) -> Option<ExtensionId> {
+    pub fn picks_where_threads_go(&self, cx: &App) -> Option<ExtensionId> {
         match self.what_your_threads_need(cx) {
             Needs::ItsSettings(id) => Some(id),
             _ => None,
@@ -434,11 +434,11 @@ impl Shell {
                 cx,
             );
         }
-        self.its_settings_changed(window, cx);
+        self.its_view_changed(window, cx);
         cx.notify();
     }
 
-    pub(in crate::settings) fn threads_go_nowhere_now(
+    pub fn threads_go_nowhere_now(
         &mut self,
         ended: Option<String>,
         window: &mut Window,
@@ -448,7 +448,7 @@ impl Shell {
             ended,
             ..Unsent::default()
         };
-        self.its_settings_changed(window, cx);
+        self.its_view_changed(window, cx);
         cx.notify();
     }
 

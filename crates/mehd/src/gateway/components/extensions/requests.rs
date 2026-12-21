@@ -12,8 +12,8 @@ use meh_link::{
     api::{
         endpoint::File,
         extensions::{
-            AccountAnswer, AddExtension, CheckExtension, GetExtensionPackage, GetOfferedExtensions,
-            OfferedExtensions, ReadAccount,
+            AccountAnswer, AccountUser, AddExtension, CheckExtension, GetAccountUser,
+            GetExtensionPackage, GetOfferedExtensions, OfferedExtensions, ReadAccount,
         },
         for_worker,
     },
@@ -29,6 +29,7 @@ pub fn routes() -> Routes {
         .on(add_extension)
         .file(get_package)
         .on(read_account)
+        .on(get_account_user)
         .relay::<CheckExtension, _>()
 }
 
@@ -67,6 +68,14 @@ pub async fn read_account(
     asked: ReadAccount,
 ) -> Result<AccountAnswer> {
     account::read(&gateway, asked).await
+}
+
+pub async fn get_account_user(
+    gateway: Gateway,
+    _: Caller,
+    asked: GetAccountUser,
+) -> Result<AccountUser> {
+    gateway.with(|core| account::user(&core.view(), &asked))
 }
 
 pub async fn add_extension(gateway: Gateway, caller: Caller, asked: AddExtension) -> Result<()> {

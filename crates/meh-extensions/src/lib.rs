@@ -23,7 +23,12 @@ const MOST_ASKED: usize = 1024;
 const MOST_REQUESTS: u32 = 20;
 const READS_WITHIN: Duration = Duration::from_secs(30);
 
-type Behind = Mutex<Option<Wall>>;
+type Behind = Mutex<Option<Kept>>;
+
+struct Kept {
+    of: Option<InAccount>,
+    wall: Wall,
+}
 
 #[derive(Deserialize)]
 struct Clients {
@@ -139,7 +144,9 @@ impl Ask {
             Self::Look(_) | Self::Say(_) => {
                 matches!(call, Call::Glance | Call::Panel { .. } | Call::Act { .. })
             }
-            Self::Account(OfAccount::Get { .. }) => matches!(call, Call::Settings { .. }),
+            Self::Account(OfAccount::Get { .. }) => {
+                matches!(call, Call::Settings { .. } | Call::PageOfAccount { .. })
+            }
             Self::Account(OfAccount::SendThreadsTo { .. } | OfAccount::Post { .. }) => {
                 matches!(call, Call::ClickInSettings { .. })
             }
@@ -168,14 +175,18 @@ pub struct Project {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
-pub struct Settings {
+pub struct InAccount {
+    #[serde(skip)]
+    pub sign_in: String,
     pub account: Account,
     pub sends_to: Option<SendsTo>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Account {
     pub signed_in: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -197,6 +208,9 @@ pub enum Call {
         at: Value,
     },
     Page {
+        at: Value,
+    },
+    PageOfAccount {
         at: Value,
     },
     Act {
@@ -258,7 +272,7 @@ struct Asked<'a> {
 enum Of<'a> {
     Thread(Its<'a>),
     Project(&'a Project),
-    Settings(&'a Settings),
+    Account(&'a InAccount),
 }
 
 #[derive(Serialize)]
@@ -317,6 +331,7 @@ pub struct Extension {
     code: String,
     wall: Behind,
     settings_wall: Behind,
+    page_of_account_wall: Behind,
 }
 
 impl Extension {
@@ -338,6 +353,7 @@ impl Extension {
             code: strip::without_types(&package.code)?,
             wall: Behind::default(),
             settings_wall: Behind::default(),
+            page_of_account_wall: Behind::default(),
         })
     }
 
@@ -356,15 +372,19 @@ impl Extension {
                 "plugin.json: name can only have lowercase letters, digits and hyphens".to_owned(),
             );
         }
+        let Ours {
+            panel,
+            page,
+            screens,
+            ..
+        } = &it.is;
         let all = [
-            ("panel", &it.is.panel),
-            ("page", &it.is.page),
-            ("screens", &it.is.screens),
+            ("panel", panel.as_ref().map(|its| &its.name)),
+            ("page", page.as_ref().map(|its| &its.name)),
+            ("screens", screens.as_ref().map(|its| &its.name)),
         ];
-        if let Some((what, _)) = all
-            .iter()
-            .find(|(_, its)| its.as_ref().is_some_and(|its| its.name.trim().is_empty()))
-        {
+        let is_unnamed = |name: &String| name.trim().is_empty();
+        if let Some((what, _)) = all.iter().find(|(_, name)| name.is_some_and(is_unnamed)) {
             return Err(format!("plugin.json: {what} needs a name"));
         }
         if it.brings.is_nothing() && it.is.account.is_none() {
@@ -393,7 +413,7 @@ impl Extension {
     }
 
     pub fn is_only_a_page(&self) -> bool {
-        self.is.panel.is_none() && self.is.page.is_some()
+        self.is.panel.is_none() && self.is.page_of_a_project().is_some()
     }
 
     pub async fn glance<F>(
@@ -421,8 +441,12 @@ impl Extension {
         F: Future<Output = Result<Value, String>>,
     {
         if self.is.panel.is_none() {
+            let (title, text) = match self.is.page_of_its_account() {
+                Some(_) => ("It has a page", "It's drawn once you keep it and sign in."),
+                None => ("Nothing open yet", "What it opens gets a panel of its own."),
+            };
             return Ok(Drawn {
-                view: View::nothing("Nothing open yet", "What it opens gets a panel of its own."),
+                view: View::nothing(title, text),
                 up: Value::Null,
             });
         }
@@ -439,17 +463,36 @@ impl Extension {
     where
         F: Future<Output = Result<Value, String>>,
     {
-        let of = Of::Project(project);
-        let drawn = self.draw(of, &Call::Page { at }, host).await?;
-        if drawn.view.has_actions() {
-            return Err("a page can't have buttons with an action, only a panel can".to_owned());
+        if self.is.page_of_a_project().is_none() {
+            return Err("it has no page of a project".to_owned());
         }
-        Ok(drawn)
+        let of = Of::Project(project);
+        only_shows(self.draw(of, &Call::Page { at }, host).await?)
+    }
+
+    pub async fn page_of_account<F>(
+        &self,
+        its: &InAccount,
+        at: Value,
+        host: impl Fn(Ask) -> F,
+    ) -> Result<Drawn, String>
+    where
+        F: Future<Output = Result<Value, String>>,
+    {
+        if self.is_tried || self.is.page_of_its_account().is_none() {
+            return Err("it has no page of an account".to_owned());
+        }
+        let of = Of::Account(its);
+        let drawn = only_shows(self.draw(of, &Call::PageOfAccount { at }, host).await?)?;
+        match drawn.view.has_a_graph() {
+            true => Err("a page of an account can't have a graph".to_owned()),
+            false => Ok(drawn),
+        }
     }
 
     pub async fn settings<F>(
         &self,
-        settings: &Settings,
+        its: &InAccount,
         at: Option<Value>,
         host: impl Fn(Ask) -> F,
     ) -> Result<View, String>
@@ -457,13 +500,13 @@ impl Extension {
         F: Future<Output = Result<Value, String>>,
     {
         self.has_settings()?;
-        let of = Of::Settings(settings);
+        let of = Of::Account(its);
         Ok(self.draw(of, &Call::Settings { at }, host).await?.view)
     }
 
     pub async fn click_in_settings<F>(
         &self,
-        settings: &Settings,
+        its: &InAccount,
         does: String,
         about: Option<Value>,
         host: impl Fn(Ask) -> F,
@@ -473,7 +516,7 @@ impl Extension {
     {
         self.has_settings()?;
         let call = Call::ClickInSettings { does, about };
-        self.run(Of::Settings(settings), &call, host).await
+        self.run(Of::Account(its), &call, host).await
     }
 
     fn has_settings(&self) -> Result<(), String> {
@@ -486,6 +529,7 @@ impl Extension {
     fn wall_for(&self, call: &Call) -> &Behind {
         match call {
             Call::Settings { .. } | Call::ClickInSettings { .. } => &self.settings_wall,
+            Call::PageOfAccount { .. } => &self.page_of_account_wall,
             Call::Glance | Call::Panel { .. } | Call::Page { .. } | Call::Act { .. } => &self.wall,
         }
     }
@@ -503,10 +547,10 @@ impl Extension {
         if drawn.view.is_only_for_meh() {
             return Err("an extension can't open a page or a terminal".to_owned());
         }
-        if drawn.view.asks_out_of_place() {
-            return Err("a button can only ask for text in ui.buttons".to_owned());
+        match drawn.view.mistake() {
+            Some(why) => Err(why.to_owned()),
+            None => Ok(drawn),
         }
-        Ok(drawn)
     }
 
     fn its<'a>(&self, thread: &'a Thread) -> Its<'a> {
@@ -527,23 +571,28 @@ impl Extension {
         F: Future<Output = Result<Value, String>>,
     {
         let behind = self.wall_for(call);
+        let account = match of {
+            Of::Account(its) => Some(its.clone()),
+            Of::Thread(_) | Of::Project(_) => None,
+        };
         let ready = behind.lock().unwrap().take();
-        let mut wall = match ready {
-            Some(wall) => wall,
+        let mut wall = match ready.filter(|kept| kept.of == account) {
+            Some(kept) => kept.wall,
             None => Wall::around(&self.code)?,
         };
+        let keep = |wall| *behind.lock().unwrap() = Some(Kept { of: account, wall });
         let asked = Asked { call, of };
         let mut now = wall.call(&asked)?;
         let mut so_far = SoFar::default();
         loop {
             let asks = match now {
                 Now::Said(words) => {
-                    *behind.lock().unwrap() = Some(wall);
+                    keep(wall);
                     return serde_json::from_str(&words)
                         .map_err(|error| format!("meh can't show what it returned: {error}"));
                 }
                 Now::Failed(why) => {
-                    *behind.lock().unwrap() = Some(wall);
+                    keep(wall);
                     return Err(why);
                 }
                 Now::Asks(asks) if asks.is_empty() => {
@@ -609,6 +658,13 @@ impl Extension {
             return so_far.has_read(host(ask).await);
         }
         host(ask).await
+    }
+}
+
+fn only_shows(drawn: Drawn) -> Result<Drawn, String> {
+    match drawn.view.has_actions() {
+        true => Err("a page can't have buttons with an action, only a panel can".to_owned()),
+        false => Ok(drawn),
     }
 }
 

@@ -1,15 +1,16 @@
-use super::extensions::draw_page;
+use super::{extensions::draw_page, its_view::Rendered};
 use crate::{
     hub::Status,
     look::look,
+    rows::group,
     shell::{At, Shell},
     ui::{self, Hangs as _, sentence},
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::*;
-use meh_client::extensions::{Id, Page, Pages};
+use meh_client::extensions::{Id, Page, PageOfAccount, Pages};
 use meh_extensions::{Extension, Project, ThreadInList};
-use meh_proto::{id::ProjectId, ui::View};
+use meh_proto::{extension::ExtensionId, id::ProjectId, ui::View};
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -40,14 +41,24 @@ pub type InProjects = BTreeMap<(ProjectId, Id), InProject>;
 
 impl Shell {
     fn has_page(&self, id: Id, cx: &App) -> Option<Arc<Extension>> {
-        let is_it = |it: &Arc<Extension>| it.is.page.is_some() && Id::of(&it.id) == id;
+        let is_it =
+            |it: &Arc<Extension>| it.is.page_of_a_project().is_some() && Id::of(&it.id) == id;
         self.those_on(cx).into_iter().find(is_it)
     }
 
     pub fn pages(&self, cx: &App) -> Pages {
-        let all = self.those_on(cx).into_iter();
-        let all = all.filter_map(|it| {
-            let page = it.is.page.as_ref()?;
+        let those_on = self.those_on(cx);
+        let of_accounts = those_on.iter().filter_map(|it| {
+            let page = it.is.page_of_its_account()?;
+            Some(PageOfAccount {
+                id: it.id.parse().ok()?,
+                by: it.is.shown_as().name.clone(),
+                name: page.name.clone(),
+                icon: ui::known_icon(&page.icon),
+            })
+        });
+        let all = those_on.iter().filter_map(|it| {
+            let page = it.is.page_of_a_project()?;
             Some(Page {
                 id: Id::of(&it.id),
                 name: page.name.clone(),
@@ -63,7 +74,33 @@ impl Shell {
         };
         Pages {
             all: all.collect(),
+            of_accounts: of_accounts.collect(),
             here,
+        }
+    }
+
+    pub fn name_of_page(&self, cx: &App) -> Option<String> {
+        let pages = self.pages(cx);
+        match self.at {
+            At::Extension(_, id) => pages.get(id).map(|page| page.name.clone()),
+            At::PageOfAccount(id) => pages.of_account(id).map(|page| page.name.clone()),
+            _ => None,
+        }
+    }
+
+    pub(super) fn leaves_a_page_thats_gone(
+        &mut self,
+        id: Id,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let kept = self.hub.read(cx).index.state.extensions.keys();
+        let is_coming = kept
+            .filter(|kept| Id::of(kept) == id)
+            .any(|kept| self.is_extension_coming(kept, cx));
+        if self.hub.read(cx).status == Status::Online && !is_coming {
+            self.at = At::Nothing;
+            self.new_thread(window, cx);
         }
     }
 
@@ -73,15 +110,7 @@ impl Shell {
         };
         let known = self.known_project(project, cx);
         let (Some(it), Some(project)) = (self.has_page(id, cx), known) else {
-            let kept = self.hub.read(cx).index.state.extensions.keys();
-            let is_coming = kept
-                .filter(|kept| Id::of(kept) == id)
-                .any(|kept| self.is_extension_coming(kept, cx));
-            if self.hub.read(cx).status == Status::Online && !is_coming {
-                self.at = At::Nothing;
-                self.new_thread(window, cx);
-            }
-            return;
+            return self.leaves_a_page_thats_gone(id, window, cx);
         };
         let now = DrawnFor {
             mark: it.mark.clone(),
@@ -170,24 +199,8 @@ impl Shell {
         let Some(page) = self.in_projects.get(&(project, id)) else {
             return div().into_any_element();
         };
-        let (up, quiet) = (page.up.clone(), look(cx).quiet);
-        let back = (!page.looking.is_null()).then(|| {
-            let back = ui::button("page-back", "Back", ui::Weight::Quiet, cx)
-                .flex_row_reverse()
-                .justify_end()
-                .hangs_left()
-                .text_color(quiet)
-                .child(ui::icon("arrow-left").text_color(quiet))
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.look_at(up.clone(), &None, window, cx);
-                }));
-            div()
-                .flex()
-                .flex_none()
-                .px(px(AROUND))
-                .pb(px(6.))
-                .child(back)
-        });
+        let up = page.up.clone();
+        let back = (!page.looking.is_null()).then(|| self.back_to(up, cx));
         let (scroll, trouble) = (page.scroll.clone(), page.trouble.clone());
         if let (Some(view @ View::Graph { .. }), None) = (&page.view, &trouble) {
             let (view, key) = (view.clone(), format!("{project}:{id:?}"));
@@ -222,27 +235,91 @@ impl Shell {
             }
             (None, None) => div().into_any_element(),
         };
+        on_a_page(format!("page-{project}-{id:?}"), back, body, &scroll)
+    }
+
+    fn back_to(&self, up: Value, cx: &mut Context<Self>) -> Div {
+        let (quiet, clicked) = (look(cx).quiet, self.view_now());
+        let back = ui::button("page-back", "Back", ui::Weight::Quiet, cx)
+            .flex_row_reverse()
+            .justify_end()
+            .hangs_left()
+            .text_color(quiet)
+            .child(ui::icon("arrow-left").text_color(quiet))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.look_at(up.clone(), &clicked, window, cx);
+            }));
         div()
-            .size_full()
+            .flex()
+            .flex_none()
+            .px(px(AROUND))
+            .pb(px(6.))
+            .child(back)
+    }
+
+    pub fn render_page_of_account(
+        &mut self,
+        id: ExtensionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(Rendered { view, row, up }) = self.drawn_page(id, cx) else {
+            return div().into_any_element();
+        };
+        let back = up.map(|up| self.back_to(up, cx));
+        let view = view.map(|view| self.render_view(&view, id.to_string(), window, cx));
+        let waits = self.fields.its_view.is_slow_to_open().then(|| {
+            let spinner = ui::spinner("page-waits", &look(cx));
+            div()
+                .absolute()
+                .top(px(8.))
+                .right(px(AROUND))
+                .child(spinner)
+        });
+        let body = div()
+            .max_w(WIDEST_TEXT)
             .flex()
             .flex_col()
-            .pt(px(8.))
-            .children(back)
-            .child(
-                div().flex_1().min_h_0().child(
-                    div()
-                        .id(SharedString::from(format!("page-{project}-{id:?}")))
-                        .size_full()
-                        .overflow_y_scroll()
-                        .track_scroll(&scroll)
-                        .vertical_scrollbar(&scroll)
-                        .px(px(AROUND))
-                        .pb(px(AROUND))
-                        .child(body),
-                ),
-            )
+            .gap(px(12.))
+            .children(view)
+            .children(row.map(|row| group([row])));
+        let scroll = self.fields.scroll.clone();
+        let page = on_a_page(format!("page-{id}"), back, body, &scroll);
+        div()
+            .size_full()
+            .relative()
+            .child(page)
+            .children(waits)
             .into_any_element()
     }
+}
+
+fn on_a_page(
+    name: String,
+    back: Option<Div>,
+    body: impl IntoElement,
+    scroll: &ScrollHandle,
+) -> AnyElement {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .pt(px(8.))
+        .children(back)
+        .child(
+            div().flex_1().min_h_0().child(
+                div()
+                    .id(SharedString::from(name))
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(scroll)
+                    .vertical_scrollbar(scroll)
+                    .px(px(AROUND))
+                    .pb(px(AROUND))
+                    .child(body),
+            ),
+        )
+        .into_any_element()
 }
 
 fn fills_the_page(view: &View) -> bool {

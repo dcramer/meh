@@ -78,7 +78,9 @@ impl Host {
                     }
                 }
                 Ask::List(_) => Ok(json!(host.listed)),
-                Ask::Account(_) => Err("only settings can ask for that".to_owned()),
+                Ask::Account(_) => {
+                    Err("only settings and a page of an account can ask for that".to_owned())
+                }
                 Ask::Say(say) => {
                     host.trail.lock().unwrap().said.push(say);
                     Ok(Value::Null)
@@ -237,7 +239,7 @@ pub async fn rehearse(link: Link, it: &Extension, thread: Known, lists: Lists) -
     let glance = it.glance(&thread, |ask| host.answer(ask)).await;
     let call = Call::Panel { at: Value::Null };
     let drawn = draw(link, it, thread, lists.below, call).await;
-    let page = match it.is.page {
+    let page = match it.is.page_of_a_project() {
         Some(_) => {
             let page = draw_page(it, &lists.project, &lists.threads, Value::Null).await;
             Some(page.map(|page| page.view).map_err(|why| match it.is.panel {
@@ -295,8 +297,10 @@ pub fn to_let_run(it: &Extension) -> (String, Vec<(String, String)>) {
 }
 
 pub fn to_agree_to(it: &Extension) -> (String, Vec<(String, String)>) {
+    let is_only_of_its_account = it.is.panel.is_none() && it.is.page_of_its_account().is_some();
     let everywhere = match it.is_only_a_page() {
         true => "You'll have it for every project. Search for it to open it.",
+        false if is_only_of_its_account => "Search for it to open it.",
         false => "You'll have it in every thread.",
     };
     let text = match it.program {
@@ -612,6 +616,13 @@ mod tests {
         let package = Package::new(manifest.to_string(), code);
         let (text, _) = to_agree_to(&Extension::own(&package).unwrap());
         assert!(text.contains("for every project"), "{text}");
+        let of_account = manifest
+            .to_string()
+            .replace(r#""api":1"#, r#""api":3,"account":{"authorize":"https://acme.dev/a","token":"https://acme.dev/t","client":"1","hosts":{"acme.dev":"Bearer"}}"#)
+            .replace(r#""icon":"columns-3""#, r#""icon":"columns-3","of":"account""#);
+        let of_account = Package::new(of_account, code);
+        let (text, _) = to_agree_to(&Extension::own(&of_account).unwrap());
+        assert_eq!(text, "Search for it to open it.");
         let mut its = Office::default();
         its.keeps("own:toy", &package);
         assert_eq!(its.listed(), [("States".to_owned(), Stands::Works)]);

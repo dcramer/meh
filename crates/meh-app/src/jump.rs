@@ -175,6 +175,7 @@ impl Shell {
             Place::Settings(page) => self.go(At::Settings(page), window, cx),
             Place::ProjectSettings(project) => self.go(At::Project(project), window, cx),
             Place::Extension(project, id) => self.go(At::Extension(project, id), window, cx),
+            Place::PageOfAccount(id) => self.go(At::PageOfAccount(id), window, cx),
         }
     }
 

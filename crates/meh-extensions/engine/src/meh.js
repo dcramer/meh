@@ -45,6 +45,8 @@ export const ui = {
   diff: (path, text) => view("diff")({ path, text }),
   code: (path, text, { line } = {}) => view("code")({ path, text, line }),
   meter: (label, percent) => view("meter")({ label, percent }),
+  shares: (shares) => view("shares")({ shares }),
+  table: (head, rows) => view("table")({ head, rows }),
   nothing: (title, text) => view("nothing")({ title, text }),
   pick: (label, choices, { chosen, does, none, create, detail } = {}) =>
     view("pick")({ label, choices, chosen, does, none, create, detail }),

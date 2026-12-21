@@ -7,6 +7,7 @@ pub enum Gain {
     Screens,
     Panel,
     Page,
+    PageOfAccount,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +34,7 @@ impl Gain {
             screens,
             panel,
             page,
+            page_of_account,
         } = brings;
         let tools = tools.map(|Tools { server, host }| Self::Tools {
             server,
@@ -46,6 +48,7 @@ impl Gain {
         all.extend(screens.then_some(Self::Screens));
         all.extend(panel.then_some(Self::Panel));
         all.extend(page.then_some(Self::Page));
+        all.extend(page_of_account.then_some(Self::PageOfAccount));
         all
     }
 }
@@ -62,6 +65,9 @@ impl From<&Gain> for Says {
             }
             Gain::Page => {
                 Self::new("layout-dashboard", "A page").which("For each project".to_owned())
+            }
+            Gain::PageOfAccount => {
+                Self::new("layout-dashboard", "A page").which("Across all your projects".to_owned())
             }
         }
     }
@@ -88,12 +94,14 @@ mod tests {
             screens: true,
             panel: true,
             page: true,
+            page_of_account: true,
         };
         let mac = "Tools for your agents: The MCP server phone, only on a Mac";
         let more = [
             "Live screens: Watch and use what an agent opens",
             "A panel: Beside each thread",
             "A page: For each project",
+            "A page: Across all your projects",
         ];
         assert_eq!(said(&all, Some(Needs::Mac)), [&[mac], &more[..]].concat());
         assert!(said(&all, None)[0].ends_with("on each of your devices"));

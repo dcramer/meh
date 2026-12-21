@@ -48,7 +48,7 @@
     throw Object.assign(new Error(`${hostOf(url)} answered ${status}`), { status, json: json ?? undefined });
   };
 
-  const settingsOf = (known) => ({
+  const readsOf = (known) => ({
     ...knownTo(known),
     get: async (url) => answered(String(url), await wants("get", { url: String(url) })),
   });
@@ -82,12 +82,13 @@
     return action;
   };
 
-  const run = async ({ call, project, settings, thread: known, at, does, about }) => {
+  const run = async ({ call, project, account, thread: known, at, does, about }) => {
     if (call === "page") return draws("page")(projectOf(project), at ?? undefined);
-    if (call === "settings") return isInSettings(await draws("settings")(settingsOf(settings), at));
+    if (call === "page_of_account") return draws("page")(readsOf(account), at ?? undefined);
+    if (call === "settings") return isInSettings(await draws("settings")(readsOf(account), at));
     if (call === "click_in_settings") {
       try {
-        await actionOf(it.settings_actions, does)(clickedOf(settings), about);
+        await actionOf(it.settings_actions, does)(clickedOf(account), about);
       } catch (error) {
         throw error?.constructor === Error ? error.message : error;
       }

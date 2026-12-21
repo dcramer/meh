@@ -54,6 +54,7 @@ GET    /v2/extensions/offers            admin    GetOfferedExtensions
 GET    /v2/extensions/packages/{mark}   admin    GetExtensionPackage
 GET    /v2/extensions/{extension}/account admin    ReadAccount
 POST   /v2/extensions/{extension}/account admin    WriteToAccount
+GET    /v2/extensions/{extension}/account/user admin    GetAccountUser
 DELETE /v2/extensions/{extension}/destination admin    EndDestination
 PUT    /v2/extensions/{extension}/destination admin    SendThreadsTo
 GET    /v2/gateway                      anyone   SeeGateway

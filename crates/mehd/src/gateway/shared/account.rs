@@ -14,10 +14,10 @@ use crate::{
     mcp::{Hidden, Token},
 };
 use meh_link::{
-    api::extensions::{AccountAnswer, ReadAccount},
+    api::extensions::{AccountAnswer, AccountUser, GetAccountUser, ReadAccount},
     shared::{State as Settings, Whose, setting::CantSet},
 };
-use meh_proto::extension::{ExtensionId, Ours, ours_in};
+use meh_proto::extension::{Account, ExtensionId, Ours, ours_in};
 use reqwest::{
     Client, Response,
     header::{ACCEPT, AUTHORIZATION},
@@ -69,12 +69,17 @@ struct Asking {
     token: Token,
 }
 
+fn account_it_reads(settings: &Settings, id: ExtensionId) -> Result<Account> {
+    let ours = that_is_on(settings, id)?;
+    let reads = ours.reads_its_account();
+    let account = ours.account.filter(|_| reads);
+    account.ok_or_else(|| refused("nothing in it reads an account"))
+}
+
 fn asking(view: &View, id: ExtensionId, drawn_for: &str, at: &Url) -> Result<Asking> {
     view.still_works()?;
     let settings = &view.index().state;
-    let ours = that_is_on(settings, id)?;
-    let account = ours.account.filter(|_| ours.settings);
-    let account = account.ok_or_else(|| refused("it has no settings with an account"))?;
+    let account = account_it_reads(settings, id)?;
     let host = at.host_str().unwrap_or_default();
     let kept = settings.extensions.get(id.as_str());
     let server = kept.and_then(|kept| kept.service.as_ref());
@@ -110,19 +115,20 @@ pub async fn read(gateway: &Gateway, asked: ReadAccount) -> Result<AccountAnswer
         Err(why) if requests == 0 => return Err(why),
         Err(why) => (0, Value::Null, Some(why.to_string())),
     };
-    let user_id = gateway.with(|core| {
-        let view = core.view();
-        let is_still = is_still(&view.index().state, asked.extension, &asked.drawn_for);
-        is_still.ok()?;
-        sign_ins::user_id(&view, asked.extension.into())
-    });
     Ok(AccountAnswer {
         status,
         json,
         requests,
         failed,
-        user_id,
     })
+}
+
+pub fn user(view: &View, asked: &GetAccountUser) -> Result<AccountUser> {
+    let settings = &view.index().state;
+    account_it_reads(settings, asked.extension)?;
+    is_still(settings, asked.extension, &asked.drawn_for)?;
+    let user_id = sign_ins::user_id(view, asked.extension.into());
+    Ok(AccountUser { user_id })
 }
 
 async fn all_pages(

@@ -1,8 +1,10 @@
 mod extensions;
 mod graph;
 mod in_project;
+mod its_view;
 mod line;
 mod live;
+mod numbers;
 mod overview;
 mod permissions;
 mod pick;
@@ -23,6 +25,7 @@ pub use self::{
     extensions::{Listed, Loaded, Stands, in_words},
     graph::Graphs,
     in_project::InProjects,
+    its_view::ItsView,
     permissions::{Permissions, Wants},
     pick::Pick,
     surface::InputsInView,
@@ -37,7 +40,7 @@ use crate::{
     names::{self, Named as _},
     page::Page,
     preview::Preview,
-    rows::{group, panel},
+    rows::{self, group, panel},
     screen::Screen,
     shell::{At, Shell},
     terminal::Terminal,
@@ -1483,10 +1486,22 @@ impl Shell {
                 let words = field.as_ref().map(|field| field.read(cx).value());
                 let words = words.unwrap_or_default();
                 let found = rows.iter().enumerate();
-                let found: Vec<_> = found
-                    .filter(|(_, row)| has_words(row, &words))
-                    .map(|(at, row)| self.render_view_row(row, format!("{key}.{at}"), cx))
-                    .collect();
+                let found = found.filter(|(_, row)| has_words(row, &words));
+                let keyed = found.map(|(at, row)| (row, format!("{key}.{at}")));
+                let has_trends = rows.iter().any(|row| !row.trend.is_empty());
+                let found: Vec<_> = match has_trends {
+                    true => {
+                        let rows = keyed.map(|(row, key)| self.render_trend_row(row, &key, cx));
+                        let rows: Vec<_> = rows.collect();
+                        (!rows.is_empty())
+                            .then(|| group(rows))
+                            .into_iter()
+                            .collect()
+                    }
+                    false => keyed
+                        .map(|(row, key)| self.render_view_row(row, key, cx))
+                        .collect(),
+                };
                 let none = found.is_empty() && !words.is_empty();
                 div()
                     .flex()
@@ -1548,6 +1563,8 @@ impl Shell {
             View::Meter { label, percent } => {
                 render_meter(format!("{:?}.{key}", self.at), label, *percent, cx)
             }
+            View::Shares { shares } => numbers::shares(shares, cx),
+            View::Table { head, rows } => numbers::table(head, rows, cx),
             View::Nothing {
                 title,
                 text,
@@ -1699,25 +1716,88 @@ impl Shell {
         .into_any_element()
     }
 
+    fn leads_to(&self, row: &Row, cx: &App) -> Leads {
+        let index = &self.hub.read(cx).index;
+        let thread = row.thread.as_ref().and_then(|id| id.parse().ok());
+        let listed = thread.and_then(|id| Some((id, index.threads.get(&id)?)));
+        let mark = row.thread.as_ref().map(|_| {
+            let mark = listed.map(|(_, its)| {
+                let status = &its.status;
+                ui::mark(status.is, status.moves(), &look(cx), cx)
+            });
+            let place = div().flex().flex_none().justify_center().w(ui::MARK);
+            place.children(mark).into_any_element()
+        });
+        Leads {
+            title: listed.map_or_else(|| row.title.clone(), |(_, its)| its.summary.title.clone()),
+            mark: mark.or_else(|| row.icon.map(|icon| icon_of(icon, &look(cx)))),
+            to: match (listed, row.open.clone()) {
+                (Some((thread, _)), _) => Some(To::Thread(thread)),
+                (None, open) => open.map(To::View),
+            },
+        }
+    }
+
+    fn follow(&self, to: To, cx: &mut Context<Self>) -> rows::Open {
+        let clicked = self.view_now();
+        let follow = cx.listener(move |shell, _, window, cx| match &to {
+            To::Thread(thread) => shell.go(At::Thread(*thread), window, cx),
+            To::View(open) => shell.look_at(open.clone(), &clicked, window, cx),
+        });
+        Box::new(follow)
+    }
+
+    fn render_trend_row(&self, row: &Row, key: &str, cx: &mut Context<Self>) -> Stateful<Div> {
+        let Leads { title, mark, to } = self.leads_to(row, cx);
+        let buttons = self.buttons_of_row(row, key, cx);
+        let its = rows::Row::new(title)
+            .detail(row.detail.clone())
+            .below(
+                row.body
+                    .clone()
+                    .map(|body| ui::quiet(body, cx).into_any_element()),
+            )
+            .below(buttons.map(IntoElement::into_any_element))
+            .show(numbers::trend(&row.trend, key, &self.holes, cx));
+        let its = match mark {
+            Some(mark) => its.lead(mark),
+            None => its,
+        };
+        match to {
+            Some(to) => {
+                let open = self.follow(to, cx);
+                its.opens(SharedString::from(format!("row-{key}")), open)
+            }
+            None => its,
+        }
+        .render(cx)
+    }
+
+    fn buttons_of_row(&self, row: &Row, key: &str, cx: &mut Context<Self>) -> Option<Div> {
+        (!row.buttons.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(6.))
+                .pt(px(4.))
+                .pb(px(8.))
+                .children(row.buttons.iter().enumerate().map(|(at, button)| {
+                    self.render_view_button(button, format!("{key}.b{at}"), cx)
+                }))
+        })
+    }
+
     fn render_view_row(&self, row: &Row, key: String, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
-        let icon = row.icon.map(|icon| {
-            let (name, colour) = match icon {
-                Icon::Folder => ("folder", look.quiet),
-                Icon::File => ("file", look.faint),
-                Icon::Passed => ("check", look.quiet),
-                Icon::Failed => ("x", look.failed),
-                Icon::Running => ("loader-circle", look.quiet),
-                Icon::Skipped => ("minus", look.faint),
-                Icon::Person => ("user", look.quiet),
-                Icon::Unknown => ("puzzle", look.faint),
-            };
-            ui::icon(name).size(px(14.)).text_color(colour)
-        });
+        let Leads {
+            title: name,
+            mark: icon,
+            to,
+        } = self.leads_to(row, cx);
         let title = if row.mono {
-            mono(row.title.clone())
+            mono(name.clone())
         } else {
-            div().text_size(ui::CONTROL).child(row.title.clone())
+            div().text_size(ui::CONTROL).child(name.clone())
         };
         let head = div()
             .flex()
@@ -1747,17 +1827,7 @@ impl Shell {
                         .child(div().text_color(look.removed).child(format!("−{removed}"))),
                 )
             });
-        let buttons = (!row.buttons.is_empty()).then(|| {
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(6.))
-                .pt(px(4.))
-                .pb(px(8.))
-                .children(row.buttons.iter().enumerate().map(|(at, button)| {
-                    self.render_view_button(button, format!("{key}.b{at}"), cx)
-                }))
-        });
+        let buttons = self.buttons_of_row(row, &key, cx);
         let body = row.body.clone().map(|body| {
             div()
                 .pb(px(6.))
@@ -1774,24 +1844,47 @@ impl Shell {
             .child(head)
             .children(body)
             .children(buttons);
-        let clicked = self.view_now();
-        match row.open.clone() {
-            Some(open) => line
+        match to {
+            Some(to) => line
                 .role(Role::Button)
-                .named(row.title.clone())
+                .named(name)
                 .tab_index(0)
                 .mx(px(-8.))
                 .px(px(7.))
                 .cursor_pointer()
                 .hover(|style| style.bg(look.raise_2))
                 .ring(look.focus)
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.look_at(open.clone(), &clicked, window, cx);
-                }))
+                .on_click(self.follow(to, cx))
                 .into_any_element(),
             None => line.into_any_element(),
         }
     }
+}
+
+enum To {
+    Thread(ThreadId),
+    View(Value),
+}
+
+struct Leads {
+    title: String,
+    mark: Option<AnyElement>,
+    to: Option<To>,
+}
+
+fn icon_of(icon: Icon, look: &Look) -> AnyElement {
+    let (name, colour) = match icon {
+        Icon::Folder => ("folder", look.quiet),
+        Icon::File => ("file", look.faint),
+        Icon::Passed => ("check", look.quiet),
+        Icon::Failed => ("x", look.failed),
+        Icon::Running => ("loader-circle", look.quiet),
+        Icon::Skipped => ("minus", look.faint),
+        Icon::Person => ("user", look.quiet),
+        Icon::Unknown => ("puzzle", look.faint),
+    };
+    let icon = ui::icon(name).size(px(14.)).text_color(colour);
+    icon.into_any_element()
 }
 
 fn has_words(row: &Row, words: &str) -> bool {

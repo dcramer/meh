@@ -8,6 +8,7 @@ pub struct Brings {
     pub screens: bool,
     pub panel: bool,
     pub page: bool,
+    pub page_of_account: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,7 +42,12 @@ impl Package {
             }),
             screens: ours.as_ref().is_some_and(|it| it.screens.is_some()),
             panel: ours.as_ref().is_some_and(|it| it.panel.is_some()),
-            page: ours.as_ref().is_some_and(|it| it.page.is_some()),
+            page: ours
+                .as_ref()
+                .is_some_and(|it| it.page_of_a_project().is_some()),
+            page_of_account: ours
+                .as_ref()
+                .is_some_and(|it| it.page_of_its_account().is_some()),
         }
     }
 }
@@ -70,10 +76,14 @@ mod tests {
             screens: true,
             panel: false,
             page: false,
+            page_of_account: false,
         };
         assert_eq!(it.brings(), all);
         assert!(its(json!({"api": 1, "panel": part})).brings().panel);
         assert!(its(json!({"api": 1, "page": part})).brings().page);
+        let page = json!({"name": "Toy", "of": "account"});
+        let brings = its(json!({"api": 3, "page": page})).brings();
+        assert!(brings.page_of_account && !brings.page);
         assert_eq!(Package::new("{", "").brings(), Brings::default());
     }
 }

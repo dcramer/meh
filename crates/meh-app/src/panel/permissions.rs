@@ -131,7 +131,9 @@ impl From<&Permission> for Says {
         match it {
             Permission::SignIn(account) => {
                 let also: Vec<_> = account.also_used_at().map(str::to_owned).collect();
-                let says = Self::new("log-in", format!("Sign in to {}", account.signs_in_at()));
+                let site = account.signs_in_at();
+                let says = format!("Sign in to {site} and read from your account");
+                let says = Self::new("log-in", says);
                 match also.is_empty() {
                     true => says,
                     false => says.which(format!("It's also used at {}", words::all(&also))),
@@ -312,10 +314,13 @@ mod tests {
     #[test]
     fn an_account_says_where_you_sign_in_and_every_host_that_gets_it() {
         let says = |hosts| Says::from(&Permission::SignIn(acme(hosts))).to_string();
-        assert_eq!(says(&["acme.dev"]), "Sign in to acme.dev");
+        assert_eq!(
+            says(&["acme.dev"]),
+            "Sign in to acme.dev and read from your account"
+        );
         assert_eq!(
             says(&["acme.dev", "mcp.acme.dev", "eu.acme.dev"]),
-            "Sign in to acme.dev: It's also used at eu.acme.dev and mcp.acme.dev"
+            "Sign in to acme.dev and read from your account: It's also used at eu.acme.dev and mcp.acme.dev"
         );
         let wants = |hosts| Wants {
             brings: vec![],
@@ -361,14 +366,23 @@ mod tests {
             settings_writes: false,
         };
         let row = "Choose where at acme.dev your threads are sent";
-        assert_eq!(all_of(&wants(true)), ["Sign in to acme.dev", row]);
-        assert_eq!(all_of(&wants(false)), ["Sign in to acme.dev"]);
+        assert_eq!(
+            all_of(&wants(true)),
+            ["Sign in to acme.dev and read from your account", row]
+        );
+        assert_eq!(
+            all_of(&wants(false)),
+            ["Sign in to acme.dev and read from your account"]
+        );
         let writes = Wants {
             settings_writes: true,
             ..wants(false)
         };
         let row = "Make changes at acme.dev from its settings";
-        assert_eq!(all_of(&writes), ["Sign in to acme.dev", row]);
+        assert_eq!(
+            all_of(&writes),
+            ["Sign in to acme.dev and read from your account", row]
+        );
         let may = Permissions::since(wants(true), wants(false)).may;
         assert_eq!(
             may.iter().map(|its| its.1).collect::<Vec<_>>(),
@@ -394,7 +408,10 @@ mod tests {
         };
         let row = "Give your agents the acme command: It can do anything your sign-in can";
         let had = wants(command("1.2.3"));
-        assert_eq!(all_of(&had), ["Sign in to acme.dev", row]);
+        assert_eq!(
+            all_of(&had),
+            ["Sign in to acme.dev and read from your account", row]
+        );
         let new = |now| Permissions::since(now, had.clone()).may[1].1;
         assert!(!new(had.clone()) && new(wants(command("1.2.4"))));
     }
@@ -424,6 +441,7 @@ mod tests {
             screens: true,
             panel: true,
             page: true,
+            page_of_account: true,
         };
         let all = Permissions::of(Wants {
             brings: Gain::all(brings, None),

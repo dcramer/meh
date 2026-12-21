@@ -15,7 +15,7 @@ pub const CORNER: Pixels = px(10.);
 pub const TWO_LINES: Pixels = px(48.);
 pub const BETWEEN_ROWS: f32 = 2.;
 
-type Open = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+pub type Open = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 struct TwoLines {
     parts: Vec<AnyElement>,

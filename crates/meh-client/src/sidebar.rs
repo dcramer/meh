@@ -7,6 +7,7 @@ use crate::{
 };
 use meh_link::api::{Index, Listed, family};
 use meh_proto::{
+    extension::ExtensionId,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
     thread::{Does, State, Status, Went},
 };
@@ -442,12 +443,13 @@ pub enum Place {
     Device(DeviceId),
     ProjectSettings(ProjectId),
     Extension(ProjectId, extensions::Id),
+    PageOfAccount(ExtensionId),
 }
 
 impl Place {
     pub fn icon(self, index: &Index) -> Option<&'static str> {
         Some(match self {
-            Self::Thread(_) | Self::Extension(..) => return None,
+            Self::Thread(_) | Self::Extension(..) | Self::PageOfAccount(_) => return None,
             Self::Project(_) => "folder",
             Self::NewThread => "square-pen",
             Self::NewChat => "message-circle",

@@ -1,5 +1,5 @@
 use super::*;
-use meh_proto::ui::{Button, Choice, Does, Row};
+use meh_proto::ui::{Button, Choice, Does, Point, Row, Share};
 use serde_json::json;
 use std::{
     cell::RefCell,
@@ -7,6 +7,7 @@ use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
+use tokio::sync::Notify;
 
 fn thread() -> Thread {
     Thread {
@@ -878,9 +879,9 @@ fn the_spec_has_all_that_an_extension_can_use() {
     let project = project.iter().map(|name| format!("`project.{name}"));
     let thread = thread.iter().map(|name| format!("`thread.{name}"));
     let of = [
-        "interface SettingsKnow {\n",
-        "export interface Settings extends SettingsKnow {\n",
-        "export interface SettingsClick extends SettingsKnow {\n",
+        "interface AccountKnows {\n",
+        "export interface Account extends AccountKnows {\n",
+        "export interface SettingsClick extends AccountKnows {\n",
     ];
     let settings = of.map(|of| members(types, of)).concat();
     assert_eq!(
@@ -991,9 +992,13 @@ fn settings_that(also: Value, code: &str) -> Extension {
     Extension::own(&Package::new(manifest.to_string(), code)).unwrap()
 }
 
-fn signed_in() -> Settings {
-    Settings {
-        account: Account { signed_in: true },
+fn signed_in() -> InAccount {
+    InAccount {
+        sign_in: "dana".into(),
+        account: Account {
+            signed_in: true,
+            user_id: None,
+        },
         sends_to: None,
     }
 }
@@ -1011,7 +1016,7 @@ async fn settings_read_the_account_and_say_what_it_answered() {
             return ui.text([account.signed_in, sends_to?.label, at, name].join());
         }",
     );
-    let settings = Settings {
+    let settings = InAccount {
         sends_to: Some(SendsTo {
             label: "website".into(),
             value: json!(1),
@@ -1142,7 +1147,7 @@ async fn null_is_a_value_in_settings_and_none_isnt() {
              throw new Error([account.signed_in, sends_to?.label, about].map(String).join());
          } }",
     );
-    let settings = Settings {
+    let settings = InAccount {
         sends_to: Some(SendsTo {
             label: "website".into(),
             value: json!(1),
@@ -1282,7 +1287,8 @@ async fn settings_and_its_other_views_know_nothing_of_each_other() {
         let settings = Call::Settings { at: None };
         let (does, about) = (String::new(), None);
         let click = Call::ClickInSettings { does, about };
-        !ask.is_for(&settings) && !ask.is_for(&click)
+        let page = Call::PageOfAccount { at: Value::Null };
+        ![settings, click, page].iter().any(|call| ask.is_for(call))
     };
     for ask in [
         Ask::Look(Look::Changes),
@@ -1313,7 +1319,11 @@ async fn settings_and_its_other_views_know_nothing_of_each_other() {
         assert!(!get.is_for(&other) && !sends.is_for(&other), "{other:?}");
         assert!(!posts.is_for(&other), "{other:?}");
     }
-    assert!(!posts.is_for(&Call::Settings { at: None }), "only a click");
+    let page = Call::PageOfAccount { at: Value::Null };
+    for view in [Call::Settings { at: None }, page] {
+        assert!(get.is_for(&view));
+        assert!(!posts.is_for(&view) && !sends.is_for(&view), "only a click");
+    }
 }
 
 #[tokio::test]
@@ -1423,11 +1433,11 @@ struct Drew {
     creates: Option<Button>,
 }
 
-async fn sentry_draws(settings: &Settings, at: Option<&str>) -> Drew {
+async fn sentry_draws(settings: &InAccount, at: Option<&str>) -> Drew {
     sentry_draws_at(settings, at.map(|at| json!(at))).await
 }
 
-async fn sentry_draws_at(settings: &Settings, at: Option<Value>) -> Drew {
+async fn sentry_draws_at(settings: &InAccount, at: Option<Value>) -> Drew {
     let it = sentry();
     let drawn = it.settings(settings, at, sentrys_answers).await;
     let mut drew = Drew {
@@ -1485,10 +1495,14 @@ fn website() -> Value {
     json!({"region": "https://us.sentry.io", "organization": "acme", "project": "7", "slug": "website"})
 }
 
-fn sends(signed_in: bool, label: &str, value: Value) -> Settings {
+fn sends(signed_in: bool, label: &str, value: Value) -> InAccount {
     let label = label.to_owned();
-    Settings {
-        account: Account { signed_in },
+    InAccount {
+        sign_in: String::new(),
+        account: Account {
+            signed_in,
+            user_id: None,
+        },
         sends_to: Some(SendsTo { label, value }),
     }
 }
@@ -1580,7 +1594,7 @@ async fn sentry_shows_the_project_you_picked_wherever_you_look() {
 
 #[tokio::test]
 async fn sentry_says_where_threads_still_go_once_the_sign_in_expired() {
-    let out = sentry_draws(&Settings::default(), None).await;
+    let out = sentry_draws(&InAccount::default(), None).await;
     assert_eq!(out.says, ["Sign in to choose where your threads are sent."]);
     let expired = sentry_draws(&sends(false, "acme/website", website()), None).await;
     assert_eq!(
@@ -1725,4 +1739,172 @@ async fn sentry_picks_nothing_it_didnt_make_and_says_why() {
         assert!(did.unwrap_err().contains(why));
         assert!(asked.is_empty());
     }
+}
+
+fn with_a_page_of_its_account(code: &str) -> Extension {
+    let page = json!({"name": "Over time", "of": "account"});
+    let its = json!({"page": page, "settings": false, "panel": null});
+    settings_that(its, code)
+}
+
+#[tokio::test]
+async fn a_page_of_an_account_reads_it_and_knows_no_project() {
+    let it = with_a_page_of_its_account(
+        "page: async (its, at) => {
+            const { name } = await its.get(\"https://acme.dev/me\");
+            return ui.under(1, ui.text([Object.keys(its), its.account.user_id, at, name].join()));
+        }",
+    );
+    let who = InAccount {
+        sign_in: String::new(),
+        account: Account {
+            signed_in: true,
+            user_id: Some("7".to_owned()),
+        },
+        sends_to: None,
+    };
+    let host = |_| async { answers(200, json!({"name": "Dana"})) };
+    let drawn = it.page_of_account(&who, json!("a"), host).await.unwrap();
+    assert_eq!(drawn.view, text("account,sends_to,get,7,a,Dana"));
+    assert_eq!(drawn.up, json!(1));
+    let why = it.page(&project(), Value::Null, host).await.unwrap_err();
+    assert!(why.contains("no page of a project"), "{why}");
+    let of_a_project = with_a_page(&json!({}), "page: () => ui.text(\"\")");
+    let why = of_a_project.page_of_account(&who, Value::Null, host).await;
+    assert!(why.unwrap_err().contains("no page of an account"));
+}
+
+#[tokio::test]
+async fn a_page_of_an_account_has_an_engine_of_its_own_and_only_shows() {
+    let page = json!({"name": "Over time", "of": "account"});
+    let it = settings_that(
+        json!({"page": page}),
+        "settings: () => { seen = \"its settings\"; return ui.text(seen); },
+         page: (_, at) => at === 1
+            ? ui.buttons(ui.button(\"Ask\", \"ask\"))
+            : at ?? ui.text(seen)",
+    );
+    let who = signed_in();
+    it.settings(&who, None, nothing).await.unwrap();
+    let draw = async |at: Value| {
+        let drawn = it.page_of_account(&who, at, nothing).await;
+        drawn.map(|drawn| drawn.view)
+    };
+    assert_eq!(draw(Value::Null).await, Ok(text("nothing")));
+    let why = draw(json!(1)).await.unwrap_err();
+    assert!(why.contains("only a panel can"), "{why}");
+    let graph = json!({"view": "graph", "boxes": [{"id": "a", "title": "A"}]});
+    let why = draw(json!({"view": "column", "children": [graph]})).await;
+    assert!(why.unwrap_err().contains("can't have a graph"));
+
+    let tried = Extension {
+        is_tried: true,
+        ..it
+    };
+    let drawn = tried.page_of_account(&who, Value::Null, nothing).await;
+    assert!(drawn.is_err(), "nobody agreed to it");
+}
+
+#[tokio::test]
+async fn nothing_it_remembers_of_an_account_reaches_another() {
+    let it = settings_that(
+        json!({"page": {"name": "Over time", "of": "account"}}),
+        "settings: () => { const was = seen; seen = \"theirs\"; return ui.text(was); },
+         page: async (its, at) => {
+            const was = seen;
+            seen = \"theirs\";
+            if (at) await its.get(\"https://acme.dev/slow\");
+            return ui.text(was);
+        }",
+    );
+    let dana = signed_in();
+    let theirs = |sign_in: &str| InAccount {
+        sign_in: sign_in.into(),
+        ..signed_in()
+    };
+    let elsewhere = InAccount {
+        sends_to: Some(SendsTo {
+            label: "website".into(),
+            value: json!(1),
+        }),
+        ..signed_in()
+    };
+    let page = async |who: &InAccount| {
+        let drawn = it.page_of_account(who, Value::Null, nothing).await;
+        drawn.unwrap().view
+    };
+    assert_eq!(page(&dana).await, text("nothing"));
+    assert_eq!(page(&dana).await, text("theirs"), "it's the same one");
+    for other in [theirs("robin"), InAccount::default(), elsewhere] {
+        assert_eq!(page(&other).await, text("nothing"), "{other:?}");
+    }
+    let settings = async |who: &InAccount| it.settings(who, None, nothing).await.unwrap();
+    assert_eq!(settings(&dana).await, text("nothing"));
+    assert_eq!(settings(&theirs("robin")).await, text("nothing"));
+
+    let asked = Notify::new();
+    let answer = Notify::new();
+    let host = |_| async {
+        asked.notify_one();
+        answer.notified().await;
+        answers(200, Value::Null)
+    };
+    let late = it.page_of_account(&dana, json!(1), host);
+    let meanwhile = async {
+        asked.notified().await;
+        assert_eq!(page(&theirs("robin")).await, text("nothing"));
+        answer.notify_one();
+    };
+    let (late, ()) = tokio::join!(late, meanwhile);
+    late.unwrap();
+    let after = page(&theirs("robin")).await;
+    assert_eq!(after, text("nothing"), "the late one is put back last");
+}
+
+#[tokio::test]
+async fn a_view_can_show_numbers_and_threads() {
+    let it = with_a_page_of_its_account(
+        "page: (_, at) => at ?? ui.column(
+            ui.rows([{ title: \"Fix it\", thread: \"t_1\", trend: [{ value: 1.5, says: \"1.5 s\" }, { value: null, says: \"\" }] }]),
+            ui.shares([{ label: \"Commands\", value: 3, says: \"3 h\" }]),
+            ui.table([\"Model\", \"Turns\"], [[\"opus\", \"37\"]]),
+        )",
+    );
+    let draw = async |at: Value| {
+        let drawn = it.page_of_account(&signed_in(), at, nothing).await;
+        drawn.map(|drawn| drawn.view)
+    };
+    let point = |value, says: &str| Point {
+        value,
+        says: says.into(),
+    };
+    let row = Row {
+        title: "Fix it".into(),
+        thread: Some("t_1".into()),
+        trend: vec![point(Some(1.5), "1.5 s"), point(None, "")],
+        ..Row::default()
+    };
+    let share = Share {
+        label: "Commands".into(),
+        value: 3.,
+        says: "3 h".into(),
+    };
+    let children = vec![
+        View::rows(vec![row]),
+        View::Shares {
+            shares: vec![share],
+        },
+        View::Table {
+            head: vec!["Model".into(), "Turns".into()],
+            rows: vec![vec!["opus".into(), "37".into()]],
+        },
+    ];
+    assert_eq!(draw(Value::Null).await, Ok(View::Column { children }));
+
+    let both = json!({"view": "rows", "rows": [{"title": "", "thread": "t_1", "open": 1}]});
+    let why = draw(both).await.unwrap_err();
+    assert!(why.contains("not both"), "it would say if it's here: {why}");
+    let uneven = json!({"view": "table", "head": ["a", "b"], "rows": [["1"]]});
+    let why = draw(uneven).await.unwrap_err();
+    assert!(why.contains("2 to 5 columns"), "{why}");
 }

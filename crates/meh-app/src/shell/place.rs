@@ -8,7 +8,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::pull_request::Drawn;
-use meh_proto::id::{ProjectId, ThreadId};
+use meh_proto::id::ThreadId;
 
 const AROUND: f32 = 4.;
 
@@ -88,12 +88,18 @@ impl Shell {
         Some(line)
     }
 
-    pub(super) fn render_whose_page(
-        &self,
-        project: ProjectId,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    pub(super) fn render_whose_page(&self, at: At, cx: &mut Context<Self>) -> Option<Div> {
         let look = look(cx);
+        let line = div()
+            .flex()
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .text_color(look.quiet);
+        let project = match at {
+            At::Extension(project, _) => project,
+            At::PageOfAccount(_) => return Some(line.child("All projects")),
+            _ => return None,
+        };
         let small = |name| ui::icon(name).size(px(12.)).text_color(look.faint);
         let name = meh_client::project_name(&self.hub.read(cx).index, project);
         let aloud = format!("Project: {name}");
@@ -104,13 +110,7 @@ impl Shell {
         let whose = self.lead(whose, cx).role(Role::Button).on_click(
             cx.listener(|shell, _, window, cx| shell.open_picker(Kind::Projects, window, cx)),
         );
-        div()
-            .flex()
-            .mx(px(-AROUND - 1.))
-            .text_size(px(12.))
-            .line_height(px(16.))
-            .text_color(look.quiet)
-            .child(whose)
+        Some(line.mx(px(-AROUND - 1.)).child(whose))
     }
 
     fn lead(&self, part: Stateful<Div>, cx: &App) -> Stateful<Div> {

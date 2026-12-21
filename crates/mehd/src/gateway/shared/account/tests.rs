@@ -33,7 +33,6 @@ async fn it_asks_with_the_word_for_that_host_and_passes_on_the_status() {
     let (acme, _bench) = Acme::opens().await;
     assert_eq!(why(&acme, THINGS).await, "sign in again");
     assert!(acme.asked().is_empty());
-    acme.has_user_id(Some("7"));
     acme.signs_in().await;
     let is_it = |status, json, requests| {
         Ok(AccountAnswer {
@@ -41,7 +40,6 @@ async fn it_asks_with_the_word_for_that_host_and_passes_on_the_status() {
             json,
             requests,
             failed: None,
-            user_id: Some("7".into()),
         })
     };
     acme.says(THINGS, 200, None, json!({"you": "sent access-1"}));
@@ -56,6 +54,49 @@ async fn it_asks_with_the_word_for_that_host_and_passes_on_the_status() {
     let sent: Vec<_> = sent.map(|it| it.authorization.unwrap()).collect();
     assert_eq!(sent[..2], ["Bearer access-1", "Acme-Bearer access-1"]);
     assert_eq!(sent.len(), 5);
+}
+
+#[tokio::test]
+async fn it_says_the_id_of_who_signed_in_until_that_ends() {
+    let (acme, _bench) = Acme::opens().await;
+    let who = |drawn_for: String| {
+        let extension = acme.id;
+        let asked = GetAccountUser {
+            extension,
+            drawn_for,
+        };
+        let user = acme.gateway.with(|core| user(&core.view(), &asked));
+        user.map(|it| it.user_id).map_err(|error| error.to_string())
+    };
+    assert_eq!(who(acme.drawn_for()).unwrap_err(), "sign in again");
+    acme.has_user_id(None);
+    acme.signs_in().await;
+    assert_eq!(who(acme.drawn_for()), Ok(None), "it never said");
+    acme.has_user_id(Some("7"));
+    acme.signs_in().await;
+    assert_eq!(who(acme.drawn_for()), Ok(Some("7".to_owned())));
+    let before = who("the one before".to_owned()).unwrap_err();
+    assert!(before.contains("changed meanwhile"), "{before}");
+}
+
+#[tokio::test]
+async fn a_page_reads_its_account_without_settings() {
+    let (acme, _bench) = Acme::opens().await;
+    let only_a_page = |page: Value| {
+        package(|its| {
+            its["api"] = json!(3);
+            its["settings"] = json!(false);
+            its["sends_threads"] = json!(false);
+            its["page"] = page;
+        })
+    };
+    acme.keeps(only_a_page(json!({"name": "Things", "of": "account"})));
+    acme.signs_in().await;
+    acme.says(THINGS, 200, None, json!([1]));
+    assert_eq!(reads(&acme, THINGS).await.unwrap().json, json!([1]));
+    acme.keeps(only_a_page(json!({"name": "Things"})));
+    let why = why(&acme, THINGS).await;
+    assert!(why.contains("nothing in it reads an account"), "{why}");
 }
 
 #[tokio::test]
@@ -175,7 +216,7 @@ async fn it_reads_nothing_for_one_thats_off_has_no_settings_or_went_meanwhile() 
     reads(&acme, THINGS).await.unwrap();
 
     acme.keeps(package(|its| its["settings"] = json!(false)));
-    assert!(why(&acme, THINGS).await.contains("has no settings"));
+    assert!(why(&acme, THINGS).await.contains("nothing in it reads"));
     acme.keeps(package(|_| ()));
     acme.asked();
     acme.holds_its_answers();

@@ -132,7 +132,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let value = picks.value().cloned();
-        if self.at.draws_settings_of_one() {
+        if self.at.draws_in_an_account() {
             self.shows_as_picked(key, value.clone(), cx);
         }
         match (does, picks) {

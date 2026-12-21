@@ -150,7 +150,7 @@ impl State {
     pub fn signs_in_to(&self, id: ExtensionId) -> Option<McpServer> {
         let kept = self.extensions.get(id.as_str())?;
         let account = kept.account();
-        let is_used = kept.has_settings() || !kept.commands().is_empty();
+        let is_used = kept.reads_its_account() || !kept.commands().is_empty();
         let (url, sign_in) = match &kept.service {
             Some(service) => {
                 let sign_in = account.is_some() && is_used || kept.needs_its_account();

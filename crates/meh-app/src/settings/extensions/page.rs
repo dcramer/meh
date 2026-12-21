@@ -3,7 +3,7 @@ use crate::{
     look::look,
     names::Named as _,
     rows::{Head, Row, group, needs_you},
-    shell::Shell,
+    shell::{At, Shell},
     ui::{self, Weight, sentence},
 };
 use gpui_kit::*;
@@ -148,6 +148,7 @@ impl Shell {
         content.extend(account);
         content.extend(self.render_its_view(id, window, cx));
         content.extend(self.where_threads_go(id, cx));
+        content.extend(self.opens_its_page(id, cx));
         content.extend(self.how_it_goes(&it, cx));
         content.extend((!last.is_empty()).then(|| group(last)));
         content.extend(skills);
@@ -158,6 +159,21 @@ impl Shell {
 }
 
 impl Shell {
+    fn opens_its_page(&self, id: ExtensionId, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let pages = self.pages(cx);
+        let page = pages.of_account(id)?;
+        let row = Row::new(page.name.clone())
+            .icon(page.icon, cx)
+            .detail("Across all your projects")
+            .opens(
+                "its-page",
+                cx.listener(move |shell, _, window, cx| {
+                    shell.go(At::PageOfAccount(id), window, cx);
+                }),
+            );
+        Some(group([row.render(cx)]))
+    }
+
     fn where_threads_go(&self, id: ExtensionId, cx: &App) -> Option<AnyElement> {
         let index = &self.hub.read(cx).index;
         let row = match index.state.has_on(id.as_str()) {

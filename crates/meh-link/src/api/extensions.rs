@@ -109,12 +109,26 @@ pub struct AccountAnswer {
     pub requests: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<String>,
+}
+
+endpoint!(
+    ReadAccount: GET "/v2/extensions/{extension}/account" (extension), Admin => AccountAnswer
+);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetAccountUser {
+    pub extension: ExtensionId,
+    pub drawn_for: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountUser {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_id: Option<String>,
 }
 
 endpoint!(
-    ReadAccount: GET "/v2/extensions/{extension}/account" (extension), Admin => AccountAnswer
+    GetAccountUser: GET "/v2/extensions/{extension}/account/user" (extension), Admin => AccountUser
 );
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

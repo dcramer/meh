@@ -44,6 +44,7 @@ pub struct Spots(Rc<RefCell<HashMap<ElementId, Bounds<Pixels>>>>);
 
 pub const MENU: Pixels = px(236.);
 pub const CONTROL: Pixels = px(14.);
+pub const MARK: Pixels = px(11.);
 
 impl Spots {
     pub fn record(&self, id: ElementId) -> impl IntoElement + use<> {
@@ -169,7 +170,7 @@ pub fn pr(pr: &Drawn, look: &Look) -> Svg {
 
 pub fn mark(state: State, is_working: bool, look: &Look, cx: &App) -> AnyElement {
     let dot = |colour| icon("dot").size(px(8.)).text_color(colour);
-    let outline = |name| icon(name).size(px(11.)).text_color(look.ring);
+    let outline = |name| icon(name).size(MARK).text_color(look.ring);
     let mark = match state {
         State::NeedsYou => dot(look.needs_you),
         State::Failed => dot(look.failed),

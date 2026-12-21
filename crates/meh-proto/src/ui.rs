@@ -85,6 +85,13 @@ pub enum View {
         label: String,
         percent: f64,
     },
+    Shares {
+        shares: Vec<Share>,
+    },
+    Table {
+        head: Vec<String>,
+        rows: Vec<Vec<String>>,
+    },
     Terminal {
         terminal: String,
     },
@@ -105,6 +112,19 @@ pub enum View {
 pub struct Choice {
     pub label: String,
     pub value: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Share {
+    pub label: String,
+    pub value: f64,
+    pub says: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Point {
+    pub value: Option<f64>,
+    pub says: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,6 +152,10 @@ pub struct Row {
     pub body: Option<String>,
     pub indent: u32,
     pub open: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub trend: Vec<Point>,
     pub buttons: Vec<Button>,
 }
 
@@ -203,15 +227,25 @@ impl View {
         }
     }
 
-    pub fn asks_out_of_place(&self) -> bool {
+    pub fn mistake(&self) -> Option<&'static str> {
+        const ASKS: &str = "a button can only ask for text in ui.buttons";
+        const OPENS_TWO: &str = "a row has either thread or open, not both";
+        const COLUMNS: &str = "ui.table takes 2 to 5 columns, with as many in each row";
+        let asks = |button: &Button| button.ask.is_some();
         match self {
-            Self::Column { children } => children.iter().any(Self::asks_out_of_place),
+            Self::Column { children } => children.iter().find_map(Self::mistake),
             Self::Rows { rows, .. } => {
-                let mut buttons = rows.iter().flat_map(|row| &row.buttons);
-                buttons.any(|button| button.ask.is_some())
+                let opens_two = |row: &Row| row.thread.is_some() && row.open.is_some();
+                let asks = rows.iter().flat_map(|row| &row.buttons).any(asks);
+                let opens_two = rows.iter().any(opens_two).then_some(OPENS_TWO);
+                asks.then_some(ASKS).or(opens_two)
             }
-            Self::Nothing { button, .. } => button.as_ref().is_some_and(|its| its.ask.is_some()),
-            _ => false,
+            Self::Nothing { button, .. } => button.as_ref().is_some_and(asks).then_some(ASKS),
+            Self::Table { head, rows } => {
+                let is_even = rows.iter().all(|row| row.len() == head.len());
+                (!is_even || !(2..=5).contains(&head.len())).then_some(COLUMNS)
+            }
+            _ => None,
         }
     }
 
@@ -231,6 +265,14 @@ impl View {
             Self::Column { children } => children.iter().flat_map(Self::threads).collect(),
             Self::Graph { boxes } => boxes.iter().filter_map(|it| it.thread).collect(),
             _ => vec![],
+        }
+    }
+
+    pub fn has_a_graph(&self) -> bool {
+        match self {
+            Self::Column { children } => children.iter().any(Self::has_a_graph),
+            Self::Graph { .. } => true,
+            _ => false,
         }
     }
 
@@ -373,6 +415,29 @@ mod tests {
     }
 
     #[test]
+    fn a_table_is_even_and_a_row_opens_one_thing() {
+        let table = |columns: usize, cells: usize| View::Table {
+            head: vec![String::new(); columns],
+            rows: vec![vec![String::new(); cells]],
+        };
+        for (columns, cells, is_fine) in [(1, 1, false), (2, 2, true), (5, 5, true), (6, 6, false)]
+        {
+            assert_eq!(table(columns, cells).mistake().is_none(), is_fine);
+        }
+        assert!(table(3, 2).mistake().is_some());
+        let row = |thread: bool, open: bool| {
+            let row = Row {
+                thread: thread.then(String::new),
+                open: open.then_some(Value::Null),
+                ..Row::default()
+            };
+            let children = vec![View::rows(vec![row])];
+            View::Column { children }.mistake().is_none()
+        };
+        assert!(row(true, false) && row(false, true) && !row(true, true));
+    }
+
+    #[test]
     fn views_survive_json() {
         let button = Button::new("Merge", json!({"do": "merge"}))
             .primary()
@@ -380,6 +445,11 @@ mod tests {
         let row = Row {
             title: "a".into(),
             counts: Some((1, 2)),
+            thread: Some("one from another service".into()),
+            trend: vec![Point {
+                value: None,
+                says: "Nothing".into(),
+            }],
             ..Row::default()
         };
         let view = View::Column {

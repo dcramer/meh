@@ -20,6 +20,8 @@ const lines = {
     </>
   )}
   {is === "meter" && <><p>src/session.rs</p><p class="meter"><i /></p></>}
+  {is === "shares" && [["Commands", 100, "26 h"], ["Models", 38, "10 h"], ["Files", 9, "2 h"]].map(([name, wide, says]) => <p class="share"><span>{name}</span><i style={`width:${wide}%`} /><span>{says}</span></p>)}
+  {is === "table" && <table><tr><th>Model</th><th>Turns</th><th>Cost</th></tr><tr><td>opus</td><td>412</td><td>$96</td></tr><tr><td>haiku</td><td>37</td><td>$2</td></tr></table>}
   {is === "pick" && <p class="pick">Label<span class="key">needs-review<svg viewBox="0 0 16 16"><path d="M5 6.5l3 3 3-3" /></svg></span></p>}
   {is === "buttons" && <p class="keys"><span class="key first">Split them up</span><span class="key">Open the report</span></p>}
   {lines[is] && <><p class="path">{is === "code" ? "src/long.ts" : "src/refresh.rs"}</p><pre>{lines[is].map(([kind, line]) => <span class={kind}>{line}</span>)}</pre></>}
@@ -56,6 +58,13 @@ const lines = {
   .counts .gone { color: var(--failed); }
   .meter { height: 6px; border-radius: 3px; background: var(--sl-color-gray-5); }
   .meter i { display: block; width: 62%; height: 100%; border-radius: 3px; background: var(--sl-color-gray-3); }
+  .drawn .share { display: grid; grid-template-columns: 72px 1fr 32px; gap: 10px; align-items: center; }
+  .share i { height: 9px; border-radius: 0 3px 3px 0; background: var(--sl-color-gray-3); }
+  .share span:last-child { text-align: right; }
+  .drawn table { display: table; width: 100%; margin: 0; border-collapse: collapse; }
+  .drawn :is(th, td) { padding: 3px 0; border: 0; text-align: right; font-weight: 400; }
+  .drawn :is(th, td):first-child { text-align: left; }
+  .drawn th { color: var(--sl-color-gray-3); }
   .pick { display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
   .keys { display: flex; flex-wrap: wrap; gap: 8px; }
   .key { display: flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 6px; background: var(--sl-color-gray-5); font-weight: 600; }

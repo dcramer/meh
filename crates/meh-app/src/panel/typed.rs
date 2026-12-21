@@ -167,7 +167,7 @@ impl Shell {
         };
         let (initial, clicked) = (typed.initial.clone(), clicked.clone());
         let sends = move |shell: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-            if !shell.at.draws_settings_of_one() {
+            if !shell.at.draws_in_an_account() {
                 field.update(cx, |field, cx| {
                     field.set_value(initial.clone(), window, cx);
                 });

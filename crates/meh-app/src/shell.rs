@@ -83,6 +83,7 @@ pub enum At {
     Project(ProjectId),
     Extension(ProjectId, extensions::Id),
     ExtensionSettings(ExtensionId),
+    PageOfAccount(ExtensionId),
     Notifications,
     Credits,
     Licenses,
@@ -112,10 +113,10 @@ impl At {
         }
     }
 
-    pub fn draws_settings_of_one(self) -> bool {
+    pub fn draws_in_an_account(self) -> bool {
         matches!(
             self,
-            Self::ExtensionSettings(_) | Self::Settings(Page::General)
+            Self::ExtensionSettings(_) | Self::Settings(Page::General) | Self::PageOfAccount(_)
         )
     }
 
@@ -161,6 +162,7 @@ impl At {
                 Whose::Connector(id) => state.connectors.contains_key(&id),
                 Whose::Extension(id) => extensions::has_settings(state, id),
             }),
+            Self::PageOfAccount(id) => state.extensions.contains_key(id.as_str()),
             Self::Skills(id) => id.find(state).is_some(),
             Self::Device(id) => state.devices.contains_key(&id),
             _ => true,
@@ -657,7 +659,7 @@ impl Shell {
         self.side_changed(window, cx);
         self.page_changed(window, cx);
         self.your_threads_changed(cx);
-        self.its_settings_changed(window, cx);
+        self.its_view_changed(window, cx);
         cx.notify();
     }
 
@@ -740,6 +742,7 @@ impl Shell {
             At::Thread(thread) => hub.index.threads.contains_key(thread),
             At::New(project) => project.is_none_or(exists),
             At::Extension(project, id) => exists(*project) && pages.get(*id).is_some(),
+            At::PageOfAccount(id) => pages.of_account(*id).is_some(),
             _ => false,
         });
         match there {
@@ -753,6 +756,7 @@ impl Shell {
         let pages = self.pages(cx);
         let is_on = |at: &At| match at {
             At::Extension(_, id) => pages.get(*id).is_some(),
+            At::PageOfAccount(id) => pages.of_account(*id).is_some(),
             _ => true,
         };
         let (from, to) = if back {
@@ -856,7 +860,7 @@ impl Shell {
         self.side_opened(window, cx);
         self.tell_whats_open(window, cx);
         self.page_changed(window, cx);
-        self.its_settings_changed(window, cx);
+        self.its_view_changed(window, cx);
         if self.at != at {
             return;
         }
@@ -866,7 +870,7 @@ impl Shell {
             At::Thread(thread) => {
                 meh_client::path(&self.hub.read(cx).index, thread).map(|(_, title)| title)
             }
-            At::Extension(_, id) => self.pages(cx).get(id).map(|page| page.name.clone()),
+            At::Extension(..) | At::PageOfAccount(_) => self.name_of_page(cx),
             _ => None,
         };
         window.set_window_title(&title.unwrap_or_else(|| "meh".into()));
@@ -1286,18 +1290,15 @@ impl Shell {
             At::Thread(thread) if !self.shows_trouble => Some(thread),
             _ => None,
         };
-        let page = match self.at {
-            At::Extension(project, id) if !self.shows_trouble => Some((project, id)),
-            _ => None,
-        };
+        let page = self.name_of_page(cx).filter(|_| !self.shows_trouble);
         if thread.is_none() && page.is_none() && !hidden && !titlebar::is_ours(window) {
             return None;
         }
         let index = &self.hub.read(cx).index;
         let title = thread.and_then(|thread| index.threads.get(&thread));
         let title = title.map(|listed| listed.summary.title.clone());
-        let name = |(_, id)| self.pages(cx).get(id).map(|page| page.name.clone());
-        let title = title.or_else(|| page.and_then(name));
+        let whose_page = page.is_some().then_some(self.at);
+        let title = title.or(page);
         let unread = || {
             let unread = sidebar::unread(index);
             let others = unread.iter().filter(|it| Some(**it) != thread).count();
@@ -1362,7 +1363,7 @@ impl Shell {
                                 .children(title),
                         )
                         .children(thread.and_then(|thread| self.render_place(thread, cx)))
-                        .children(page.map(|(project, _)| self.render_whose_page(project, cx))),
+                        .children(whose_page.and_then(|at| self.render_whose_page(at, cx))),
                 )
                 .children(self.trouble(cx).filter(|_| hidden).map(|words| {
                     ui::button("trouble", words, Weight::Quiet, cx)
@@ -1654,6 +1655,7 @@ impl Shell {
             At::Licenses => (self.render_licenses(), false),
             At::Notifications => (self.render_notifications(cx), false),
             At::Extension(project, id) => (self.render_in_project(project, id, window, cx), false),
+            At::PageOfAccount(id) => (self.render_page_of_account(id, window, cx), false),
             _ if self.at.page().is_some() => (self.render_settings(window, cx), false),
             _ => (self.render_nothing(cx), false),
         };

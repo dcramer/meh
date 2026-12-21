@@ -1,6 +1,6 @@
 use super::{Looking, MOST_THREADS, Quoted, Typed};
 use crate::{
-    extensions::{Page, Pages},
+    extensions::{Page, PageOfAccount, Pages},
     project_name,
     sidebar::{self, Place},
     skills, words,
@@ -10,6 +10,7 @@ use meh_link::{
     find::{Fits, score, title_fits},
 };
 use meh_proto::{
+    extension::{Ours, ours_in},
     id::{ProjectId, ThreadId},
     thread::State,
 };
@@ -115,6 +116,7 @@ fn before_you_type(index: &Index, pages: &Pages, now: u64) -> Vec<Group> {
         let pages = pages.all.iter();
         pages.map(move |page| of_a_project(index, project, page))
     });
+    let of_accounts = pages.of_accounts.iter().map(of_an_account);
     let groups = [
         Group {
             name: "Recent",
@@ -122,7 +124,7 @@ fn before_you_type(index: &Index, pages: &Pages, now: u64) -> Vec<Group> {
         },
         Group {
             name: "Go to",
-            found: here.chain(places).collect(),
+            found: here.chain(of_accounts).chain(places).collect(),
         },
     ];
     let groups = groups.into_iter();
@@ -206,6 +208,17 @@ fn of_a_project(index: &Index, project: ProjectId, page: &Page) -> Found {
     }
 }
 
+fn of_an_account(page: &PageOfAccount) -> Found {
+    Found {
+        place: Place::PageOfAccount(page.id),
+        title: page.name.clone(),
+        icon: Some(page.icon),
+        is: Is::Elsewhere {
+            kind: page.by.clone(),
+        },
+    }
+}
+
 fn pages_named(index: &Index, read: &Typed, pages: &Pages) -> Vec<Match> {
     let mut last_active = BTreeMap::<_, u64>::new();
     for listed in index.threads.values().filter(|_| !pages.all.is_empty()) {
@@ -228,7 +241,16 @@ fn pages_named(index: &Index, read: &Typed, pages: &Pages) -> Vec<Match> {
             })
         })
     });
-    of_each.collect()
+    let of_accounts = pages.of_accounts.iter().filter_map(|page| {
+        let found = of_an_account(page);
+        let is_listed = read.can_list(index, found.place);
+        Some(Match {
+            score: score(&read.words, &page.name, &page.by).filter(|_| is_listed)?,
+            recent: (false, 0),
+            found,
+        })
+    });
+    of_each.chain(of_accounts).collect()
 }
 
 fn places_named(index: &Index, read: &Typed, pages: &Pages) -> Vec<Match> {
@@ -292,6 +314,12 @@ pub(super) fn name(index: &Index, place: Place) -> String {
         Place::Connector(id) => named(state.connectors.get(&id).map(|its| &its.name)),
         Place::Profile(id) => named(state.profiles.get(&id).map(|its| &its.name)),
         Place::Extension(project, _) => project_name(index, project),
+        Place::PageOfAccount(id) => {
+            let kept = state.extensions.get(id.as_str());
+            let ours = kept.and_then(|kept| ours_in(&kept.manifest).ok());
+            let page = ours.as_ref().and_then(Ours::page_of_its_account);
+            named(page.map(|page| &page.name))
+        }
         Place::Skills(id) => named(skills::repository(index, id).map(|its| its.name).as_ref()),
     }
 }
