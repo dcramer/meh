@@ -35,7 +35,7 @@ gateway runs neither, but it keeps an extension's **account**, calls its **serve
 - **A command it brings runs as you,** from a file with a fixed hash. The sign-in it uses stays on the gateway.
 - **A program it brings runs as you.** So its exact command is shown, `npx` and the like need an exact
   version, it gets no variables of its own, and any update of one that isn't from meh waits for a yes.
-- **`say` reaches an agent,** which has no sandbox. A new version waits for a yes.
+- **`say` reaches an agent,** which has no sandbox. A new version that isn't from meh waits for a yes.
 - **What strangers write** reaches an agent only after a click. `ui.markdown` and `visible()` show what would be sent, but
   nothing makes an extension use them.
 

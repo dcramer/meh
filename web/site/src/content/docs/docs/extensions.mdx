@@ -85,10 +85,10 @@ A web page or a phone that an agent has open gets a panel. It's the same one the
 
 <Route
   stops={[
-    { name: "A new version", text: "From meh", say: "Wants no more than you agreed to", isLong: true },
+    { name: "A new version", text: "From meh" },
     { name: "It updates", text: "By itself" },
   ]}
-  turns={[{ from: 0, to: 1, is: "you", name: "It wants more", text: "The old one goes on until you say OK" }]}
+  turns={[{ from: 0, to: 1, is: "you", name: "Updates are off", text: "The old one goes on until you press Update" }]}
 />
 
 There's no store, and we don't review what other people write. Its permissions are listed in meh's words, not the author's. But

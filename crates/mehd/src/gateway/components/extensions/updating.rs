@@ -26,7 +26,7 @@ pub(super) fn due(state: &State, settings: &shared::State, own: Version) -> Vec<
         return vec![];
     }
     let is_due = |offer: &&Offer| match yours(state, settings, offer, own) {
-        Yours::Older { wants_more } => !wants_more,
+        Yours::Older { .. } => true,
         Yours::Current => {
             let kept = settings.extensions.get(&offer.id);
             kept.is_some_and(|kept| kept.release.is_none())

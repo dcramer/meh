@@ -345,7 +345,7 @@ async fn an_update_that_wants_nothing_more_comes_by_itself_and_changes_no_choice
 }
 
 #[tokio::test]
-async fn an_update_that_wants_more_waits_until_its_agreed_to() {
+async fn an_update_from_meh_that_wants_more_installs_itself_unless_updates_are_off() {
     let old = running(toy(&json!({"read": ["coverage"]}), "1"), "toy");
     for newer in [
         running(toy(&json!({"read": true}), "2"), "toy"),
@@ -355,19 +355,25 @@ async fn an_update_that_wants_more_waits_until_its_agreed_to() {
             "toy",
         ),
     ] {
-        let its = Office::offering(old.clone());
-        its.has(from(OLD, old.clone()));
-        its.turned(false);
-        let works = its.works();
-        its.is_updated_to(&old.mark()).await;
-        its.offers(newer.clone());
-        let offer = its.offered().await;
-        assert_eq!(offer.yours, Yours::Older { wants_more: true });
-        assert!(!its.is_due());
-        its.updates(&offer.mark).await.unwrap();
-        assert_eq!(its.mark(), newer.mark());
-        assert!(!its.is_on(), "updating doesn't turn it on");
-        works.abort();
+        for updates_itself in [true, false] {
+            let its = Office::offering(old.clone());
+            its.has(from(OLD, old.clone()));
+            its.turned(false);
+            let works = its.works();
+            its.is_updated_to(&old.mark()).await;
+            let updates = Change::AutomaticUpdates { on: updates_itself };
+            its.bench.gateway.set(updates).unwrap();
+            its.offers(newer.clone());
+            if !updates_itself {
+                let offer = its.offered().await;
+                assert_eq!(offer.yours, Yours::Older { wants_more: true });
+                assert!(!its.is_due());
+                its.updates(&offer.mark).await.unwrap();
+            }
+            its.is_updated_to(&newer.mark()).await;
+            assert!(!its.is_on(), "updating doesn't turn it on");
+            works.abort();
+        }
     }
 }
 
@@ -645,7 +651,7 @@ async fn a_device_that_doesnt_know_commands_keeps_the_rest_of_one_that_got_one()
 }
 
 #[test]
-fn another_command_waits_for_a_yes_if_somebody_added_what_brings_it() {
+fn another_command_is_more_than_it_had() {
     let before = reaching("https://mcp.toy.dev/mcp", "org:read");
     let [one, two] = ["1.2.3", "1.2.4"].map(|version| with_a_command(before.clone(), version));
     assert!(offers::is_within(&one, &one) && offers::is_within(&before, &one));
