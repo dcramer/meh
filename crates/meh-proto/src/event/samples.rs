@@ -55,6 +55,7 @@ pub fn every_block() -> Vec<Block> {
             domains: vec![text()],
             input: json!({ "a": 1 }),
             result: json!([1]),
+            given: Some(Data::Text(text()).into()),
         },
     ];
     let mut seen = std::collections::BTreeSet::new();

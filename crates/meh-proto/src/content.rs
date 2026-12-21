@@ -2,7 +2,7 @@ pub mod frame;
 
 use crate::id::BlobId;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
@@ -125,6 +125,8 @@ pub enum Block {
         input: Value,
         #[cfg_attr(feature = "typescript", ts(type = "unknown"))]
         result: Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        given: Option<Box<Data>>,
     },
 }
 
@@ -145,13 +147,50 @@ pub fn reworded(content: &[Block], text: &str) -> Vec<Block> {
 }
 
 impl Block {
-    pub fn data_mut(&mut self) -> Option<(&str, &mut Data)> {
-        match self {
+    pub fn data_mut(&mut self) -> impl Iterator<Item = (&str, &mut Data)> {
+        let both = match self {
             Self::Image { mime, data, .. }
             | Self::Audio { mime, data }
-            | Self::Resource { mime, data, .. } => Some((mime, data)),
-            Self::App { html, .. } => Some(("text/html", html)),
-            Self::Text { .. } | Self::ResourceLink { .. } | Self::Structured { .. } => None,
+            | Self::Resource { mime, data, .. } => [Some((mime.as_str(), data)), None],
+            Self::App { html, given, .. } => [
+                Some(("text/html", html)),
+                given
+                    .as_deref_mut()
+                    .map(|given| ("application/json", given)),
+            ],
+            Self::Text { .. } | Self::ResourceLink { .. } | Self::Structured { .. } => [None, None],
+        };
+        both.into_iter().flatten()
+    }
+
+    pub fn gives_apart(&mut self) {
+        if let Self::App {
+            input,
+            result,
+            given: given @ None,
+            ..
+        } = self
+        {
+            let both = json!({"input": input, "result": result}).to_string();
+            if both.len() > INLINE_LIMIT {
+                (*input, *result) = (Value::Null, Value::Null);
+                *given = Some(Data::Text(both).into());
+            }
+        }
+    }
+
+    pub fn gives_again(&mut self) {
+        if let Self::App {
+            input,
+            result,
+            given,
+            ..
+        } = self
+            && let Some(Data::Text(both)) = given.as_deref()
+            && let Ok(mut both) = serde_json::from_str::<Value>(both)
+        {
+            (*input, *result) = (both["input"].take(), both["result"].take());
+            *given = None;
         }
     }
 

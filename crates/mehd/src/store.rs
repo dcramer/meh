@@ -108,7 +108,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 const WAITS: Duration = Duration::from_secs(5);
 
-const STEPS: [Step; 27] = [
+const STEPS: [Step; 28] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -167,6 +167,7 @@ const STEPS: [Step; 27] = [
     Step::Code(turns::rebuild_outlines),
     Step::Sql(pull_requests::EARLIER),
     Step::Code(turns::keep_all_that_was_said),
+    Step::Code(keep_what_apps_were_given_apart),
 ];
 
 const KEEPS_AN_OLDER_MEHD_FROM_RUNNING_A_SANDBOXED_THREAD_OUTSIDE: &str = "
@@ -557,6 +558,7 @@ impl Store {
         };
         let mut event: Event = serde_json::from_str(&body)?;
         if !is_apart {
+            self.gives_again(thread, &mut event)?;
             return Ok(Some(event));
         }
         let printed = self.output.printed(thread, event.seq);
@@ -567,6 +569,29 @@ impl Store {
             step.is_gone();
         }
         Ok(Some(event))
+    }
+
+    fn gives_again(&self, thread: ThreadId, event: &mut Event) -> Result<()> {
+        let EventKind::Shown { content, .. } = &mut event.kind else {
+            return Ok(());
+        };
+        for block in content {
+            let Block::App {
+                given: Some(given), ..
+            } = block
+            else {
+                continue;
+            };
+            let Data::Blob { id, .. } = **given else {
+                continue;
+            };
+            let Some((_, bytes)) = self.blob(id, thread)? else {
+                continue;
+            };
+            **given = Data::Text(String::from_utf8_lossy(&bytes).into_owned());
+            block.gives_again();
+        }
+        Ok(())
     }
 
     pub fn last_message(&self, thread: ThreadId) -> Result<Option<String>> {
@@ -937,8 +962,22 @@ fn measure(event: &mut Event) {
 }
 
 fn keep_whats_big_apart(tx: &Transaction) -> std::result::Result<(), Failure> {
+    let big = "SELECT thread, seq FROM events WHERE length(body) > ?1";
+    lift_each(tx, big)?;
+    tx.execute("DELETE FROM settings WHERE key = 'lifted'", [])?;
+    Ok(())
+}
+
+fn keep_what_apps_were_given_apart(tx: &Transaction) -> std::result::Result<(), Failure> {
+    let big = "SELECT thread, seq FROM events
+               WHERE length(body) > ?1 AND body ->> '$.kind' = 'shown'";
+    lift_each(tx, big)?;
+    turns::rebuild_outlines(tx)
+}
+
+fn lift_each(tx: &Transaction, which: &str) -> std::result::Result<(), Failure> {
     let big = {
-        let mut query = tx.prepare("SELECT thread, seq FROM events WHERE length(body) > ?1")?;
+        let mut query = tx.prepare(which)?;
         let rows = query.query_map([INLINE_LIMIT as i64], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
         })?;
@@ -960,7 +999,6 @@ fn keep_whats_big_apart(tx: &Transaction) -> std::result::Result<(), Failure> {
             params![thread, seq, serde_json::to_string(&event)?],
         )?;
     }
-    tx.execute("DELETE FROM settings WHERE key = 'lifted'", [])?;
     Ok(())
 }
 
@@ -976,7 +1014,9 @@ fn has_files_apart(kind: &EventKind) -> bool {
         return false;
     }
     let mut kind = kind.clone();
-    let mut files = content(&mut kind).iter_mut().filter_map(Block::data_mut);
+    let content = content(&mut kind);
+    content.iter_mut().for_each(Block::gives_apart);
+    let mut files = content.iter_mut().flat_map(Block::data_mut);
     files.any(|(_, data)| is_big(data))
 }
 
@@ -1195,7 +1235,7 @@ pub mod tests {
                 "3d826390", "3d826390", "d9e10c28", "d9e10c28", "3a166ab7", "3a166ab7", "3a166ab7",
                 "1d2cacb0", "1d2cacb0", "51b5b416", "a74232b4", "a74232b4", "a74232b4", "efb79cac",
                 "147ab009", "e8fe2721", "99f1978a", "9cf0fed0", "00b8868d", "63f7b585", "50619220",
-                "50619220", "50619220", "c229d752", "c229d752", "c229d752", "c229d752"
+                "50619220", "50619220", "c229d752", "c229d752", "c229d752", "c229d752", "c229d752"
             ],
             "add a step instead of changing one, and its shape here"
         );

@@ -437,6 +437,24 @@ test("a file that isn't text can be saved but not copied", async () => {
   assert.deepEqual(await tab.run(offers), ["Save", "Copy,Save"]);
 });
 
+const givenApart = (id: string) => ({
+  edit: ({ events }: { events: unknown[] }) => {
+    for (const event of events as { result?: { type: string }[] }[])
+      for (const block of event.result ?? []) if (block.type === "app") Object.assign(block, { input: null, result: null, given: { blob: { id, bytes: 90_000, text: true } } });
+  },
+});
+
+test("an app gets a big input and result that are kept apart, and makes way once they're cleared", async () => {
+  const { tab } = await host.open("finished", givenApart("blob-given"));
+  await tab.until("return parseInt(document.querySelector('.stage').style.height) < 200");
+  assert.deepEqual(tab.errors, []);
+
+  const { tab: later } = await host.open("finished", givenApart("cleared-given"));
+  await later.until("return document.querySelector('.gone')");
+  assert.equal(await later.run("return document.querySelectorAll('iframe').length"), 0);
+  assert.match(await later.run<string>("return document.querySelector('.gone').textContent"), / cleared$/);
+});
+
 test("one block on its own fills the page, and an app knows it", async () => {
   const { tab, scene } = await host.open("finished");
   const seq = seqOf(scene, (event) => event.kind === "step");

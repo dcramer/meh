@@ -954,6 +954,7 @@ async fn show(
         domains,
         input,
         result: raw_result,
+        given: None,
     };
     let shown = EventKind::Shown {
         content: vec![app],

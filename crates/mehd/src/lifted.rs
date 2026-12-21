@@ -17,7 +17,8 @@ pub fn is_big(data: &Data) -> bool {
 
 pub fn lift(content: &mut [Block], at_ms: u64) -> Vec<File> {
     let mut files = vec![];
-    for (mime, data) in content.iter_mut().filter_map(Block::data_mut) {
+    content.iter_mut().for_each(Block::gives_apart);
+    for (mime, data) in content.iter_mut().flat_map(Block::data_mut) {
         if !is_big(data) {
             continue;
         }
@@ -44,7 +45,7 @@ pub fn put_back<E>(
     content: &mut [Block],
     mut read: impl FnMut(BlobId) -> Result<Option<Vec<u8>>, E>,
 ) -> Result<(), E> {
-    for (_, data) in content.iter_mut().filter_map(Block::data_mut) {
+    for (_, data) in content.iter_mut().flat_map(Block::data_mut) {
         let Data::Blob { id, text, .. } = data else {
             continue;
         };
@@ -64,7 +65,7 @@ fn whole(bytes: &[u8], is_text: bool) -> Data {
 
 pub fn blobs(content: &[Block]) -> Vec<BlobId> {
     let mut content = content.to_vec();
-    let all = content.iter_mut().filter_map(Block::data_mut);
+    let all = content.iter_mut().flat_map(Block::data_mut);
     let id = |(_, data): (&str, &mut Data)| match data {
         Data::Blob { id, .. } => Some(*id),
         Data::Text(_) | Data::Base64(_) => None,

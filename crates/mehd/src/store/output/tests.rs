@@ -195,7 +195,7 @@ fn reads(store: &mut Store, thread: ThreadId) -> Reads {
 fn blobs(event: &Event) -> Vec<BlobId> {
     let mut kind = event.kind.clone();
     let files = super::super::content(&mut kind).iter_mut();
-    let files = files.filter_map(Block::data_mut);
+    let files = files.flat_map(Block::data_mut);
     let ids = files.filter_map(|(_, data)| match data {
         Data::Blob { id, .. } => Some(*id),
         _ => None,

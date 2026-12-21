@@ -219,6 +219,7 @@ mod tests {
                 domains: vec!["https://api.acme.dev".into()],
                 input: serde_json::Value::Null,
                 result: serde_json::Value::Null,
+                given: None,
             },
         ];
         let events = [Event {
@@ -318,6 +319,7 @@ mod tests {
             domains: vec![],
             input: serde_json::Value::Null,
             result: serde_json::Value::Null,
+            given: None,
         };
         assert_eq!(name(&app), "Task list");
     }

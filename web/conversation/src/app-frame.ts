@@ -1,6 +1,6 @@
 import { el } from "./dom.ts";
 import { target } from "./markdown.ts";
-import { type Found, blobUrl, drawNotNow, look } from "./missing.ts";
+import { type Found, blobUrl, bring, drawNotNow, isCleared, look, redraw } from "./missing.ts";
 import type { AppReply, Block, BlockRef, Call, Host, Look } from "./proto.ts";
 
 const PROTOCOL = "2026-01-26";
@@ -99,6 +99,7 @@ class AppFrame {
   #app: Extract<Block, { type: "app" }> | null;
   #ref: BlockRef;
   #from: string | null;
+  #given: string | null;
   #block: Page;
   #shows: Shows;
   #stage = el("div", { class: "stage" });
@@ -119,6 +120,7 @@ class AppFrame {
     this.#ref = ref;
     const data = block.type === "app" ? block.html : block.data;
     this.#from = "blob" in data ? blobUrl(data) : null;
+    this.#given = this.#app?.given && "blob" in this.#app.given ? blobUrl(this.#app.given) : null;
     this.#cover = el("button", { class: "cover", hidden: true, onclick: () => around.openWhole(block, ref) });
     this.#cover.tabIndex = -1;
     this.#cover.setAttribute("aria-hidden", "true");
@@ -143,8 +145,22 @@ class AppFrame {
     if (this.#frame) return;
     const url = this.#around.frameUrl(this.#ref);
     if (!url) return this.#still("Apps can't run here. Open it on another device.");
+    if (this.#given) void this.#bringGiven(this.#given, url);
+    else this.#bringPage(url);
+  }
+
+  #bringPage(url: string) {
     if (this.#from) void look(this.#from, (found) => this.#show(url, found));
     else this.#show(url, "here");
+  }
+
+  async #bringGiven(from: string, url: string) {
+    const response = isCleared(from) ? null : await bring(from);
+    const both = (await response?.json().catch(() => null)) as { input: unknown; result: unknown } | null | undefined;
+    if (!both) return redraw(() => this.#show(url, isCleared(from) ? "cleared" : "not now"));
+    if (this.#app) this.#app = { ...this.#app, input: both.input, result: both.result };
+    this.#given = null;
+    redraw(() => this.#bringPage(url));
   }
 
   #show(url: string, found: Found) {

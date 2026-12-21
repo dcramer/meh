@@ -22,7 +22,7 @@ export type Block =
   | { "type": "resource_link", uri: string, name: string, mime?: string, bytes?: number }
   | { "type": "resource", uri: string, mime: string, data: Data }
   | { "type": "structured", value: unknown }
-  | { "type": "app", server: string, leads?: string, uri: string, html: Data, domains: Array<string>, input: unknown, result: unknown };
+  | { "type": "app", server: string, leads?: string, uri: string, html: Data, domains: Array<string>, input: unknown, result: unknown, given?: Data };
 
 export type BlockRef = { seq: number, index: number };
 

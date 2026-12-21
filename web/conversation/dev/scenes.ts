@@ -68,10 +68,19 @@ const screen = (n: number, width: number, height: number) => {
 };
 const SCREENS: [width: number, height: number][] = [[1280, 800], [1280, 800], [390, 844], [1280, 800], [820, 1180], [1280, 800], [390, 844], [1280, 800]];
 
+const GIVEN = {
+  input: { burst: 32 },
+  result: {
+    content: [{ type: "text", text: "32 calls before, 1 after." }],
+    structuredContent: { rows: [["Before", 32], ["After", 1]] },
+  },
+};
+
 export const blobs: Record<string, { mime: string; body: string }> = {
   ...Object.fromEntries(SCREENS.map(([width, height], i) => [`blob-screen-${i}`, { mime: "image/svg+xml", body: screen(i, width, height) }])),
   "blob-chart": { mime: "image/svg+xml", body: CHART },
   "blob-log": { mime: "text/plain", body: Array.from({ length: 900 }, (_, i) => `[${i}] refresh account=${i % 32} waited=${i % 7}ms`).join("\n") },
+  "blob-given": { mime: "application/json", body: JSON.stringify(GIVEN) },
 };
 
 const BENCH_APP = `<!doctype html><meta charset="utf-8"><style>
@@ -101,11 +110,7 @@ const app = (html: string, domains: string[] = []): Block => ({
   uri: "ui://bench-tools/refresh-calls.html",
   html: { text: html },
   domains,
-  input: { burst: 32 },
-  result: {
-    content: [{ type: "text", text: "32 calls before, 1 after." }],
-    structuredContent: { rows: [["Before", 32], ["After", 1]] },
-  },
+  ...GIVEN,
 });
 
 const chart = (title: string, value: unknown): Block => ({

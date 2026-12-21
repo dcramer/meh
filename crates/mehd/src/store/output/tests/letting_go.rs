@@ -271,6 +271,73 @@ fn what_someone_pasted_or_attached_stays_and_the_picture_they_sent_goes() {
     assert_eq!(kept(&store), (0, 0), "deleting takes those too");
 }
 
+fn an_app_that_shows(rows: &str) -> Vec<Block> {
+    vec![Block::App {
+        server: "board".into(),
+        leads: None,
+        uri: "ui://board/a".into(),
+        html: Data::Text("<p>Board</p>".into()),
+        domains: vec![],
+        input: serde_json::json!({"sort": "name"}),
+        result: serde_json::json!({"rows": rows}),
+        given: None,
+    }]
+}
+
+fn shows(content: Vec<Block>) -> EventKind {
+    let by = "board".into();
+    EventKind::Shown { content, by }
+}
+
+#[test]
+fn what_an_app_was_given_is_kept_apart_once_its_big_and_goes_with_the_output() {
+    let (old, mut store) = archived();
+    let small = shows(an_app_that_shows("few"));
+    let (as_shown, _) = store.append(old.thread, 9, small.clone()).unwrap();
+    assert_eq!(as_shown.kind, small);
+    let big = shows(an_app_that_shows(&"row\n".repeat(LONG * 10)));
+    let (shown, _) = store.append(old.thread, 9, big.clone()).unwrap();
+    assert!(serde_json::to_string(&shown).unwrap().len() < 1000);
+    let opened = |store: &Store| store.opened(old.thread, shown.seq - 1).unwrap().unwrap();
+    assert_eq!(opened(&store).kind, big);
+
+    store.append(old.thread, ARCHIVED, archive()).unwrap();
+    moves_all(&mut store);
+    assert_eq!(opened(&store).kind, big);
+    lets_go(&mut store, GOES);
+    assert_eq!(store.blob(blobs(&shown)[0], old.thread).unwrap(), None);
+    assert_eq!(opened(&store), shown, "it still says that there was more");
+}
+
+#[test]
+fn what_an_app_was_given_before_is_moved_apart_and_a_steps_output_is_left_alone() {
+    let (old, mut store) = archived();
+    let big = shows(an_app_that_shows(&"row\n".repeat(LONG * 10)));
+    let (shown, _) = store.append(old.thread, 9, shows(vec![])).unwrap();
+    let event = Event {
+        kind: big.clone(),
+        ..shown.clone()
+    };
+    let before = "UPDATE events SET body = ?2 WHERE seq = ?1";
+    let body = serde_json::to_string(&event).unwrap();
+    let its = params![shown.seq.cast_signed(), body];
+    assert_eq!(store.db.execute(before, its).unwrap(), 1);
+    let apart = "SELECT group_concat(seq) FROM events WHERE body ->> '$.apart'";
+    let steps = |store: &Store| store.db.query_row(apart, [], |row| row.get::<_, String>(0));
+    let had = steps(&store).unwrap();
+
+    let tx = store.db.transaction().unwrap();
+    crate::store::keep_what_apps_were_given_apart(&tx).unwrap();
+    tx.commit().unwrap();
+    let body = "SELECT length(body) FROM events WHERE seq = ?1";
+    let row = |row: &rusqlite::Row| row.get::<_, i64>(0);
+    let size = store.db.query_row(body, [shown.seq.cast_signed()], row);
+    assert!(size.unwrap() < 1000);
+    assert_eq!(steps(&store).unwrap(), had);
+    let opened = store.opened(old.thread, shown.seq - 1).unwrap().unwrap();
+    assert_eq!(opened.kind, big);
+}
+
 #[test]
 fn what_hadnt_moved_yet_moves_and_goes() {
     let old = Kept::old();

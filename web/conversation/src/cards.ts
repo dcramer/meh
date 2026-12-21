@@ -55,11 +55,10 @@ export function drawCard(block: Block, ref: BlockRef, by: Node[], context: CardC
   return card;
 }
 
-const dataOf = (block: Block) => (block.type === "app" ? block.html : "data" in block ? block.data : null);
+const filesOf = (block: Block): Data[] => (block.type === "app" ? [block.html, ...(block.given ? [block.given] : [])] : "data" in block ? [block.data] : []);
 
 function isGone(block: Block): boolean {
-  const data = dataOf(block);
-  return data !== null && "blob" in data && isCleared(blobUrl(data));
+  return filesOf(block).some((data) => "blob" in data && isCleared(blobUrl(data)));
 }
 
 const isImage = (block: Block) => block.type === "image" || (block.type === "resource" && /^image\//.test(block.mime));
