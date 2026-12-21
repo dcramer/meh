@@ -1,11 +1,15 @@
-use super::{Copies, State, starts, store};
+use super::{
+    Copies, State,
+    archiving::{Wanted, is_settled},
+    store,
+};
 use crate::gateway::{
     GatewayError, Result, Step, View,
     base::{
         Tx,
         kept::{KeptKind, keep, kept},
     },
-    shared::{access::is_in, devices::others_on_its_computer},
+    shared::access::is_in,
 };
 use meh_link::api::{Index, Listed, News, WorkerInfo};
 use meh_proto::{
@@ -13,18 +17,20 @@ use meh_proto::{
     id::{DeviceId, ThreadId},
     pr::PrId,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Listing {
     pub copies: Copies,
     pub read: BTreeMap<ThreadId, u64>,
+    pub wanted: BTreeMap<ThreadId, Wanted>,
 }
 
 pub struct Said {
-    thread: ThreadId,
+    pub thread: ThreadId,
     pub listed: Listed,
     knows_its_read: bool,
+    pub is_as_wanted: bool,
 }
 
 fn said(index: &Index, listing: &Listing, thread: ThreadId, listed: Listed) -> Said {
@@ -39,10 +45,16 @@ fn said(index: &Index, listing: &Listing, thread: ThreadId, listed: Listed) -> S
     if is_owed {
         isnt_unread(&mut listed);
     }
+    let wanted = listing.wanted.get(&thread);
+    let settles = wanted.is_some_and(|wanted| wanted.is_settled_by(&listed.summary));
+    if let Some(wanted) = wanted.filter(|wanted| wanted.is_due(&listed.summary)) {
+        wanted.shows(&mut listed);
+    }
     Said {
         thread,
-        listed,
         knows_its_read: read.is_some() && !is_owed,
+        is_as_wanted: settles,
+        listed,
     }
 }
 
@@ -53,13 +65,20 @@ fn its_pull_request(index: &Index, listed: &Listed) -> Option<PullRequest> {
     (known != *said).then_some(known)
 }
 
-pub fn with_news_of_their_pull_request(view: &View) -> Vec<(ThreadId, Listed)> {
+pub fn with_news_of_their_pull_request(view: &View) -> Vec<Said> {
     let index = view.index();
-    let threads = index.threads.iter();
-    threads
-        .filter(|(_, listed)| its_pull_request(index, listed).is_some())
-        .map(|(thread, listed)| (*thread, listed.clone()))
-        .collect()
+    let news = index.threads.iter().filter_map(|(thread, listed)| {
+        let pr = its_pull_request(index, listed)?;
+        let mut listed = listed.clone();
+        listed.changes(|summary| summary.pr = Some(pr));
+        Some(Said {
+            thread: *thread,
+            listed,
+            knows_its_read: false,
+            is_as_wanted: false,
+        })
+    });
+    news.collect()
 }
 
 fn isnt_unread(listed: &mut Listed) {
@@ -70,10 +89,10 @@ pub fn whats_new(view: &View, thread: ThreadId, listed: Listed) -> Option<Said> 
     let (index, listing) = (view.index(), &view.mine::<State>().listing);
     let said = said(index, listing, thread, listed);
     let is_same = index.threads.get(&thread) == Some(&said.listed);
-    (!is_same || said.knows_its_read).then_some(said)
+    (!is_same || said.knows_its_read || said.is_as_wanted).then_some(said)
 }
 
-fn put(step: &mut Step, thread: ThreadId, listed: Listed) -> Result<()> {
+pub(super) fn put(step: &mut Step, thread: ThreadId, listed: Listed) -> Result<()> {
     store::put(step.tx(), thread, &listed)?;
     let listed = Box::new(listed);
     step.show(News::Thread { thread, listed });
@@ -83,6 +102,9 @@ fn put(step: &mut Step, thread: ThreadId, listed: Listed) -> Result<()> {
 pub fn is_listed(step: &mut Step, said: Said) -> Result<()> {
     if said.knows_its_read {
         owes_no_read(step, said.thread)?;
+    }
+    if said.is_as_wanted {
+        is_settled(step, said.thread)?;
     }
     put(step, said.thread, said.listed)
 }
@@ -134,67 +156,32 @@ pub fn owes_no_read(step: &mut Step, thread: ThreadId) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn owed_by<T: Clone>(
+    index: &Index,
+    on: DeviceId,
+    owed: &BTreeMap<ThreadId, T>,
+) -> Vec<(ThreadId, T)> {
+    let is_there = |thread: &ThreadId| {
+        index
+            .threads
+            .get(thread)
+            .is_some_and(|its| its.worker == on)
+    };
+    let its = owed.iter().filter(|(thread, _)| is_there(thread));
+    its.map(|(thread, what)| (*thread, what.clone())).collect()
+}
+
 pub fn owed_reads(view: &View, on: DeviceId) -> Vec<(ThreadId, u64)> {
-    let threads = &view.index().threads;
-    let is_there = |thread: &ThreadId| threads.get(thread).is_some_and(|its| its.worker == on);
-    let owed = view.mine::<State>().listing.read.iter();
-    let its = owed.filter(|(thread, _)| is_there(thread));
-    its.map(|(thread, upto)| (*thread, *upto)).collect()
+    owed_by(view.index(), on, &view.mine::<State>().listing.read)
 }
 
 pub fn forget(step: &mut Step, thread: ThreadId) -> Result<()> {
     store::forget(step.tx(), thread)?;
     owes_no_read(step, thread)?;
     super::held::forget_thread(step, thread);
+    is_settled(step, thread)?;
     step.show(News::ThreadGone { thread });
     Ok(())
-}
-
-pub fn delete(step: &mut Step, thread: ThreadId, on: DeviceId) -> Result<BTreeSet<DeviceId>> {
-    let copies = step.mine::<State>().listing.copies.of(thread);
-    let all = copies.chain(step.index().threads.get(&thread));
-    let elsewhere: BTreeSet<_> = all.map(|its| its.worker).filter(|its| *its != on).collect();
-    let beside = others_on_its_computer(step.index(), on);
-    for one in [on].iter().chain(&elsewhere).chain(&beside) {
-        store::has_to_delete(step.tx(), thread, *one)?;
-    }
-    starts::is_deleted(step, thread, on)?;
-    let gone = elsewhere.clone();
-    step.change(move |state: &mut State| {
-        for on in gone {
-            state.listing.copies.isnt_there(thread, on);
-        }
-    });
-    forget(step, thread)?;
-    Ok(elsewhere)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Due {
-    Itself,
-    AsBesideIt,
-}
-
-pub fn is_to_delete(view: &View, on: DeviceId) -> Result<BTreeMap<ThreadId, Due>> {
-    let beside = others_on_its_computer(view.index(), on);
-    view.read(|db| {
-        let mut due = BTreeMap::new();
-        for one in beside {
-            let its = store::deletions(db, one)?.into_iter();
-            due.extend(its.map(|thread| (thread, Due::AsBesideIt)));
-        }
-        let its = store::deletions(db, on)?.into_iter();
-        due.extend(its.map(|thread| (thread, Due::Itself)));
-        Ok(due)
-    })
-}
-
-pub fn has_to_delete(step: &Step, thread: ThreadId, on: DeviceId) -> Result<()> {
-    Ok(store::has_to_delete(step.tx(), thread, on)?)
-}
-
-pub fn has_deleted(step: &Step, thread: ThreadId, on: DeviceId) -> Result<()> {
-    Ok(store::has_deleted(step.tx(), thread, on)?)
 }
 
 pub struct Left {
@@ -271,6 +258,7 @@ pub fn replace_device(step: &mut Step, old: DeviceId, new: DeviceId) -> Result<(
 pub fn load(tx: &Tx) -> Result<Listing> {
     Ok(Listing {
         read: kept(tx, KeptKind::ReadUpto)?,
+        wanted: kept(tx, KeptKind::Wanted)?,
         ..Listing::default()
     })
 }

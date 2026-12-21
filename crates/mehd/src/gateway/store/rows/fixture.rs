@@ -374,7 +374,7 @@ fn kept(db: &Connection, its: &Those) {
         (
             KeptKind::Placed,
             thread.to_string(),
-            json!({"on": device, "at_ms": now}),
+            json!({"on": device, "at_ms": now, "parent": thread}),
         ),
         (
             KeptKind::PullRequest,
@@ -404,6 +404,11 @@ fn kept(db: &Connection, its: &Those) {
             json!({"1": null}),
         ),
         (KeptKind::StillOpenAccount, is_on(its), json!({"1": null})),
+        (
+            KeptKind::Wanted,
+            thread.to_string(),
+            json!({"archived": "by_hand", "at_ms": now}),
+        ),
     ] {
         keeps(db, kind, id, held);
     }

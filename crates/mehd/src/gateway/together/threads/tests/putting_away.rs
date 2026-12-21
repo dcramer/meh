@@ -1,0 +1,597 @@
+use super::{super::follow_their_pull_requests, *};
+use crate::gateway::{
+    Core,
+    together::threads::{archive_and_drop, archive_thread, restore_thread, searches},
+};
+use meh_link::api::{
+    News, PutAway,
+    threads::{ArchiveAndDrop, ArchiveThread, RestoreThread, SearchThreads},
+    work::{Key, Kind},
+};
+use meh_link::search::Results;
+use meh_proto::{
+    event::{Checks, PrState, PrStatus, PullRequest},
+    pr::{PrCard, PrId},
+    thread::Summary,
+};
+use std::sync::LazyLock;
+
+const PR: &str = "https://github.com/acme/api/pull/7";
+
+static WRITTEN: LazyLock<MessageId> = LazyLock::new(|| MessageId::made_at(4));
+static CHILD: LazyLock<ThreadId> = LazyLock::new(|| ThreadId::made_at(2));
+
+fn child() -> ThreadId {
+    *CHILD
+}
+
+fn is_archived_along(thread: ThreadId) -> impl Fn(&What) -> bool {
+    move |what| matches!(what, What::ArchiveWithParent(its) if its.thread == thread)
+}
+
+fn deletes(thread: ThreadId) -> impl Fn(&What) -> bool {
+    move |what| {
+        let deletes = ForThread::from(ThreadCommand::Delete);
+        matches!(what, What::Thread(its) if its.thread == thread && its.command == deletes)
+    }
+}
+
+fn archives(drop_folders: Vec<UnsavedFolder>) -> impl Fn(&What) -> bool {
+    is_told(ThreadCommand::Archive { drop_folders })
+}
+
+impl Home {
+    fn works(&self) {
+        tokio::spawn(self.gateway.clone().works());
+    }
+
+    fn is_off(&self) {
+        self.gateway.unlink(self.near.id, self.near.link);
+    }
+
+    fn its(&self) -> Summary {
+        summary(self.start.profile)
+    }
+
+    fn below(&self) -> Summary {
+        let mut its = self.its();
+        its.parent = Some(self.start.id);
+        its
+    }
+
+    fn says(&self, on: &Worker, thread: ThreadId, summary: Summary) {
+        let (project, summary) = (self.start.project, Box::new(summary));
+        let report = Report::Thread {
+            thread,
+            project,
+            summary,
+        };
+        on.reports(&self.gateway, report);
+    }
+
+    fn has(&self, on: &Worker, threads: &[(ThreadId, Summary)]) {
+        let its = threads.iter().cloned();
+        let hello = Report::Hello {
+            info: self.gateway.index().workers[&on.id].clone(),
+            threads: its
+                .map(|(id, its)| (id, (self.start.project, its)))
+                .collect(),
+            projects: Default::default(),
+            profiles: Default::default(),
+        };
+        on.reports(&self.gateway, hello);
+    }
+
+    fn comes_back_with(&mut self, threads: &[(ThreadId, Summary)]) {
+        self.near.comes_back(&self.gateway);
+        self.has(&self.near, threads);
+    }
+
+    fn archives(&self) -> impl Future<Output = Result<PutAway>> + Send + use<> {
+        let asked = ArchiveThread {
+            thread: self.start.id,
+        };
+        archive_thread(self.gateway.clone(), self.someone(), asked)
+    }
+
+    fn restores(&self, thread: ThreadId) -> impl Future<Output = Result<()>> + Send + use<> {
+        let asked = RestoreThread { thread };
+        restore_thread(self.gateway.clone(), self.someone(), asked)
+    }
+
+    fn writes(&self, seen: Option<u64>) -> impl Future<Output = Result<()>> + Send + use<> {
+        let asked = SendMessage {
+            thread: self.start.id,
+            id: *WRITTEN,
+            content: vec![Block::text("Look again")],
+            seen,
+        };
+        send_message(self.gateway.clone(), self.someone(), asked)
+    }
+
+    fn archived(&self, thread: ThreadId) -> Option<Archived> {
+        self.gateway.index().threads[&thread].summary.archived
+    }
+
+    fn both(&self) -> [Option<Archived>; 2] {
+        [self.start.id, child()].map(|id| self.archived(id))
+    }
+
+    fn is_listed(&self, thread: ThreadId) -> bool {
+        self.gateway.index().threads.contains_key(&thread)
+    }
+
+    fn is_waiting_to_hear(&self, thread: ThreadId) -> bool {
+        let wanted = |core: &mut Core| threads::is_wanted(&core.view(), thread);
+        self.gateway.with(wanted).is_some()
+    }
+
+    fn deleted(&self, on: &Worker, order: u64, thread: ThreadId, then: Vec<Report>) {
+        let result = Ok(Value::Null);
+        let its = vec![
+            Report::ThreadGone { thread },
+            Report::Answer { order, result },
+        ];
+        let its = its.into_iter().chain(then).collect();
+        self.gateway.report(on.id, on.link, its).unwrap();
+    }
+
+    fn refuses(&self, order: u64) {
+        let result = Err(Failure::from("its disk is full"));
+        self.near
+            .reports(&self.gateway, Report::Answer { order, result });
+    }
+
+    async fn tries_again(&self, of: Kind) {
+        let key = Key::new(of, self.near.id.to_string());
+        let under_way = |core: &mut Core| core.view().work(|work| work.joins(&key));
+        if let Some(under_way) = self.gateway.with(under_way) {
+            soon(under_way.ends()).await.unwrap_err();
+        }
+        let now = |core: &mut Core| core.view().work(|work| work.now(&key, crate::now_ms()));
+        let _asked = self.gateway.with(now);
+    }
+}
+
+#[tokio::test]
+async fn deleting_is_one_save_and_its_device_hears_it_once_its_back() {
+    let mut home = Home::new();
+    home.lists();
+    home.says(&home.far, child(), home.below());
+    home.is_off();
+    home.gateway.unlink(home.far.id, home.far.link);
+    assert!(home.bench.refused_at_each_write(|| at_once(home.deletes())) > 4);
+    assert_eq!(home.bench.still_to_delete(home.near.id), [home.start.id]);
+    assert_eq!(home.bench.still_to_delete(home.far.id), [child()]);
+    home.restarts();
+    home.works();
+    home.has(&home.near, &[(home.start.id, home.its())]);
+    home.has(&home.far, &[(child(), home.below())]);
+    assert!(home.gateway.index().threads.is_empty());
+    home.near.is_asked(deletes(home.start.id)).await;
+    home.far.is_asked(deletes(child())).await;
+}
+
+#[tokio::test]
+async fn a_device_that_cant_delete_a_thread_is_asked_again_and_the_thread_stays_gone() {
+    let mut home = Home::new();
+    home.lists();
+    home.says(&home.near, child(), home.below());
+    home.works();
+    home.deletes().await.unwrap();
+    assert!(home.gateway.index().threads.is_empty());
+    let order = home.near.is_asked(deletes(home.start.id)).await;
+    home.refuses(order);
+    let order = home.near.is_asked(deletes(child())).await;
+    home.deleted(&home.near, order, child(), vec![]);
+    let left = async || home.bench.still_to_delete(home.near.id);
+    meh_testing::until(left, |left| *left == [home.start.id]).await;
+    home.lists();
+    assert!(!home.is_listed(home.start.id));
+    home.tries_again(Kind::Deletions).await;
+    let order = home.near.is_asked(deletes(home.start.id)).await;
+    home.deleted(&home.near, order, home.start.id, vec![]);
+    assert!(home.bench.still_to_delete(home.near.id).is_empty());
+
+    home.says(&home.far, home.start.id, home.its());
+    assert!(!home.is_listed(home.start.id), "a copy nobody knew of");
+    home.far.is_asked(deletes(home.start.id)).await;
+}
+
+#[tokio::test]
+async fn a_subthread_that_was_only_starting_is_deleted_too() {
+    let mut home = Home::new();
+    home.lists();
+    home.works();
+    let top = home.start.id;
+    (home.start.id, home.start.parent) = (child(), Some(top));
+    let starting = home.starts();
+    let order = home.near.is_asked(start_of(child())).await;
+    let asked = DeleteThread { thread: top };
+    let deleting = delete_thread(home.gateway.clone(), home.someone(), asked);
+    deleting.await.unwrap();
+    let gone = home.near.is_asked(deletes(top)).await;
+    home.deleted(&home.near, gone, top, vec![]);
+    let gone = home.near.is_asked(deletes(child())).await;
+    let started = Report::Thread {
+        thread: child(),
+        project: home.start.project,
+        summary: Box::new(home.below()),
+    };
+    home.deleted(&home.near, gone, child(), vec![started]);
+    home.near.answers(&home.gateway, order, &child());
+    soon(starting).await.unwrap().unwrap();
+    assert!(!home.is_listed(child()));
+    let gone = home.near.is_asked(deletes(child())).await;
+    assert_eq!(home.bench.still_to_delete(home.near.id), [child()]);
+    home.deleted(&home.near, gone, child(), vec![]);
+    assert!(home.bench.still_to_delete(home.near.id).is_empty());
+
+    home.start.id = ThreadId::made_at(3);
+    let refused = soon(home.starts()).await.unwrap();
+    assert_eq!(kind(refused), FailureKind::Gone);
+}
+
+#[tokio::test]
+async fn archiving_while_its_device_is_off_shows_at_once_and_it_hears_so() {
+    let mut home = Home::new();
+    let top = home.start.id;
+    home.lists_as(Some(5));
+    home.says(&home.near, child(), home.below());
+    home.is_off();
+    at_once(home.archives()).unwrap();
+    let both = [Some(Archived::ByHand), Some(Archived::WithParent)];
+    assert_eq!(home.both(), both);
+
+    home.restarts();
+    home.works();
+    assert_eq!(home.both(), both);
+    let its = [(top, home.its()), (child(), home.below())];
+    home.comes_back_with(&its);
+    assert_eq!(home.both(), both, "it came back open");
+    let order = home.near.is_asked(archives(vec![])).await;
+    home.near.answers(&home.gateway, order, &Value::Null);
+    home.near.is_asked(is_archived_along(child())).await;
+
+    let mut archived = home.its();
+    archived.archived = Some(Archived::ByHand);
+    home.says(&home.near, top, archived);
+    home.lists();
+    assert_eq!(home.archived(top), None, "its device did it, and went on");
+    assert!(!home.is_waiting_to_hear(top));
+}
+
+#[tokio::test]
+async fn folders_you_agreed_to_delete_stay_when_its_device_didnt_hear_so() {
+    let mut home = Home::new();
+    home.lists();
+    let thread = home.start.id;
+    let folders = vec![UnsavedFolder {
+        thread,
+        uncommitted: true,
+        unpushed: 1,
+    }];
+    let asked = ArchiveAndDrop {
+        thread,
+        folders: folders.clone(),
+    };
+    let archiving = archive_and_drop(home.gateway.clone(), home.someone(), asked);
+    let archiving = tokio::spawn(archiving);
+    home.near.is_asked(archives(folders.clone())).await;
+    home.is_off();
+    let put_away = soon(archiving).await.unwrap().unwrap();
+    assert_eq!(put_away.unsaved, folders);
+    assert_eq!(home.archived(thread), Some(Archived::ByHand));
+    home.works();
+    home.comes_back_with(&[(thread, home.its())]);
+    home.near.is_asked(archives(vec![])).await;
+}
+
+#[tokio::test]
+async fn restoring_wins_from_an_archive_its_device_may_have_heard() {
+    let mut home = Home::new();
+    home.lists();
+    home.works();
+    let thread = home.start.id;
+    let archiving = tokio::spawn(home.archives());
+    home.near.is_asked(archives(vec![])).await;
+    home.is_off();
+    soon(archiving).await.unwrap().unwrap();
+    home.archives().await.unwrap();
+    home.restores(thread).await.unwrap();
+    assert_eq!(home.archived(thread), None);
+    let mut archived = home.its();
+    archived.archived = Some(Archived::ByHand);
+    home.comes_back_with(&[(thread, archived)]);
+    assert_eq!(home.archived(thread), None, "it was archived again");
+    let order = home.near.is_asked(is_told(ThreadCommand::Restore)).await;
+    home.lists();
+    home.near.answers(&home.gateway, order, &Value::Null);
+    let waits = async || home.is_waiting_to_hear(thread);
+    meh_testing::until(waits, |waits| !waits).await;
+    assert_eq!(home.archived(thread), None);
+}
+
+#[tokio::test]
+async fn an_archive_its_device_couldnt_do_is_tried_again_until_someone_restores_it() {
+    let mut home = Home::new();
+    home.lists();
+    home.works();
+    let thread = home.start.id;
+    home.is_off();
+    home.archives().await.unwrap();
+    home.comes_back_with(&[(thread, home.its())]);
+    for _ in 0..2 {
+        let order = home.near.is_asked(archives(vec![])).await;
+        home.refuses(order);
+        home.lists();
+        assert_eq!(home.archived(thread), Some(Archived::ByHand));
+        home.tries_again(Kind::Archiving).await;
+    }
+    let order = home.near.is_asked(archives(vec![])).await;
+    home.refuses(order);
+    let restoring = tokio::spawn(home.restores(thread));
+    let order = home.near.is_asked(is_told(ThreadCommand::Restore)).await;
+    home.near.answers(&home.gateway, order, &Value::Null);
+    soon(restoring).await.unwrap().unwrap();
+    assert_eq!(home.archived(thread), None);
+    assert!(!home.is_waiting_to_hear(thread));
+}
+
+#[tokio::test]
+async fn a_subthread_on_a_device_thats_off_is_archived_along_unless_it_went_on() {
+    for went_on in [false, true] {
+        let mut home = Home::new();
+        home.says(&home.far, home.start.id, home.its());
+        home.says(&home.near, child(), home.below());
+        home.is_off();
+        home.works();
+        let mut archived = home.its();
+        let then = crate::now_ms() - 60 * 60_000;
+        (archived.archived, archived.archived_at_ms) = (Some(Archived::ByHand), Some(then));
+        home.says(&home.far, home.start.id, archived);
+        assert_eq!(home.archived(child()), Some(Archived::WithParent));
+        let mut its = home.below();
+        if went_on {
+            its.last_active_ms = then + 60_000;
+        }
+        home.comes_back_with(&[(child(), its)]);
+        if went_on {
+            assert_eq!(home.archived(child()), None);
+            assert!(!home.is_waiting_to_hear(child()));
+        } else {
+            home.near.is_asked(is_archived_along(child())).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn restoring_or_writing_before_its_device_is_back_undoes_archiving() {
+    for restores in [true, false] {
+        let mut home = Home::new();
+        home.works();
+        let thread = home.start.id;
+        home.lists();
+        home.says(&home.near, child(), home.below());
+        home.is_off();
+        home.archives().await.unwrap();
+        if restores {
+            let refused = home.restores(child()).await;
+            assert!(
+                matches!(refused, Err(GatewayError::Offline(_))),
+                "{refused:?}"
+            );
+            assert_eq!(home.archived(child()), Some(Archived::WithParent));
+            home.restores(thread).await.unwrap();
+            assert_eq!(home.both(), [None, None]);
+        } else {
+            assert_eq!(kind(home.writes(Some(1)).await), FailureKind::Archived);
+            assert_eq!(home.archived(thread), Some(Archived::ByHand));
+        }
+        home.writes(None).await.unwrap();
+        assert_eq!(home.archived(thread), None);
+
+        let its = [(thread, home.its()), (child(), home.below())];
+        home.comes_back_with(&its);
+        assert_eq!(home.archived(thread), None);
+        if !restores {
+            let along = home.near.is_asked(is_archived_along(child())).await;
+            home.near.answers(&home.gateway, along, &Value::Null);
+        }
+        let is_restoring = |what: &What| {
+            assert!(
+                !message(*WRITTEN)(what),
+                "it went before its thread was back"
+            );
+            is_told(ThreadCommand::Restore)(what)
+        };
+        let order = home.near.is_asked(is_restoring).await;
+        home.near.answers(&home.gateway, order, &Value::Null);
+        home.near.is_asked(message(*WRITTEN)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_message_brings_an_archived_thread_back_whether_its_device_is_on_or_off() {
+    for is_on in [true, false] {
+        let mut home = Home::new();
+        home.works();
+        let thread = home.start.id;
+        let mut archived = home.its();
+        archived.archived = Some(Archived::ByHand);
+        home.says(&home.near, thread, archived.clone());
+        if is_on {
+            let _writing = tokio::spawn(home.writes(None));
+            home.near.is_asked(message(*WRITTEN)).await;
+            continue;
+        }
+        home.is_off();
+        home.writes(None).await.unwrap();
+        assert_eq!(home.archived(thread), None);
+        home.comes_back_with(&[(thread, archived)]);
+        assert_eq!(home.archived(thread), None);
+        let restore = home.near.is_asked(is_told(ThreadCommand::Restore)).await;
+        home.lists();
+        home.near.answers(&home.gateway, restore, &Value::Null);
+        home.near.is_asked(message(*WRITTEN)).await;
+    }
+}
+
+#[tokio::test]
+async fn an_agents_message_doesnt_undo_archiving() {
+    let home = Home::new();
+    home.lists();
+    home.is_off();
+    home.archives().await.unwrap();
+    let sent = soon(home.sends(None, say(MessageId::made_at(4), None))).await;
+    sent.unwrap().unwrap_err();
+    assert_eq!(home.archived(home.start.id), Some(Archived::ByHand));
+}
+
+#[tokio::test]
+async fn news_of_a_pull_request_isnt_taken_for_what_its_device_says() {
+    let mut home = Home::new();
+    let mut its = home.its();
+    its.unread = Some(5);
+    its.pr = Some(PullRequest {
+        number: 7,
+        url: PR.into(),
+        state: PrState::Open,
+        checks: Checks::Passing,
+        changes_requested: false,
+        status: PrStatus::Open,
+    });
+    home.says(&home.near, home.start.id, its.clone());
+    home.is_off();
+    home.reads(6).unwrap();
+    home.archives().await.unwrap();
+    let card = PrCard {
+        number: 7,
+        url: PR.into(),
+        title: "Fix it".into(),
+        state: PrState::Merged,
+        status: None,
+        size: None,
+        trouble: None,
+    };
+    let pr = PrId::of_url(PR).unwrap();
+    let card = Some(Box::new(card));
+    home.gateway.with(|core| {
+        core.view().show(News::Pr { pr, card });
+        follow_their_pull_requests(core);
+    });
+    let is = home.listed().summary;
+    assert_eq!(is.pr.unwrap().state, PrState::Merged);
+    home.comes_back_with(&[(home.start.id, its)]);
+    assert_eq!(home.unread(), None, "what was read came back");
+    assert_eq!(home.archived(home.start.id), Some(Archived::ByHand));
+}
+
+#[tokio::test]
+async fn a_deleted_thread_isnt_found_by_its_words() {
+    let mut home = Home::new();
+    home.lists();
+    home.says(&home.near, child(), home.its());
+    home.deletes().await.unwrap();
+    let search = SearchThreads {
+        words: "race".into(),
+        project: None,
+        file: None,
+    };
+    let mut answers = searches(&home.gateway, &home.someone(), &search);
+    let order = home
+        .near
+        .is_asked(|what| matches!(what, What::Search(_)))
+        .await;
+    let found = [home.start.id, child()]
+        .map(|thread| json!({"thread": thread, "seq": 1, "at_ms": 1, "line": "the race"}));
+    home.near.answers(&home.gateway, order, &found);
+    let Some(Results::Hits { hits, .. }) = soon(answers.recv()).await else {
+        panic!("nothing found");
+    };
+    assert_eq!(
+        hits.iter().map(|hit| hit.thread).collect::<Vec<_>>(),
+        [child()]
+    );
+}
+
+#[tokio::test]
+async fn a_family_placed_long_ago_stays_deleted() {
+    let mut home = Home::new();
+    home.lists();
+    home.says(&home.near, child(), home.below());
+    let database = Connection::open(home.bench.database()).unwrap();
+    let at_ms = crate::now_ms() - 31 * 24 * 60 * 60 * 1000;
+    let all = [home.start.id, child()];
+    for thread in all {
+        let held = json!({"on": home.near.id, "at_ms": at_ms});
+        let keep = "INSERT INTO kept (kind, id, held) VALUES ('placed', ?1, ?2)";
+        let its = [thread.to_string(), held.to_string()];
+        database.execute(keep, its).unwrap();
+    }
+    home.restarts();
+    home.deletes().await.unwrap();
+    home.restarts();
+    let core = home.gateway.core();
+    let placed = |thread| core.parts.threads.starts.placed_on(thread);
+    assert_eq!(
+        all.map(|thread| kind(placed(thread))),
+        [FailureKind::Gone; 2]
+    );
+}
+
+#[tokio::test]
+async fn what_someone_wants_last_wins_from_what_its_device_was_told_before() {
+    let mut home = Home::new();
+    home.lists();
+    home.works();
+    let thread = home.start.id;
+    home.is_off();
+    home.archives().await.unwrap();
+    home.comes_back_with(&[(thread, home.its())]);
+    let archiving = home.near.is_asked(archives(vec![])).await;
+    let restoring = tokio::spawn(home.restores(thread));
+    let restore = home.near.is_asked(is_told(ThreadCommand::Restore)).await;
+    home.near.answers(&home.gateway, archiving, &Value::Null);
+    assert!(home.is_waiting_to_hear(thread));
+    home.near.answers(&home.gateway, restore, &Value::Null);
+    soon(restoring).await.unwrap().unwrap();
+    assert_eq!(home.archived(thread), None);
+    assert!(!home.is_waiting_to_hear(thread));
+}
+
+#[tokio::test]
+async fn a_subthread_below_one_elsewhere_isnt_taken_for_archived_with_its_device() {
+    let mut home = Home::new();
+    let grandchild = ThreadId::made_at(3);
+    home.lists();
+    home.says(&home.far, child(), home.below());
+    let mut its = home.its();
+    its.parent = Some(child());
+    home.says(&home.near, grandchild, its);
+    home.gateway.unlink(home.far.id, home.far.link);
+    let archiving = tokio::spawn(home.archives());
+    let order = home.near.is_asked(archives(vec![])).await;
+    let mut archived = home.its();
+    archived.archived = Some(Archived::ByHand);
+    archived.archived_at_ms = Some(crate::now_ms());
+    home.says(&home.near, home.start.id, archived);
+    home.near.answers(&home.gateway, order, &Value::Null);
+    soon(archiving).await.unwrap().unwrap();
+    assert_eq!(home.archived(child()), Some(Archived::WithParent));
+    assert_eq!(home.archived(grandchild), Some(Archived::WithParent));
+    assert!(home.is_waiting_to_hear(grandchild));
+}
+
+#[tokio::test]
+async fn a_thread_one_device_says_is_gone_isnt_deleted_from_another() {
+    let home = Home::new();
+    home.lists();
+    let thread = home.start.id;
+    home.near
+        .reports(&home.gateway, Report::ThreadGone { thread });
+    assert!(!home.is_listed(thread));
+    home.says(&home.far, thread, home.its());
+    assert!(home.is_listed(thread));
+    assert!(home.bench.still_to_delete(home.far.id).is_empty());
+}

@@ -1,5 +1,6 @@
 use super::{
-    deleting::{has_to_go, went},
+    archiving::{archives_along, archives_there},
+    deleting::went,
     delivering,
     marking::hears_what_it_missed,
     was_left,
@@ -9,13 +10,13 @@ use crate::{
         Core, GatewayError, Keep, Result, While,
         components::{
             github, notifications,
-            threads::{self, Due, Left},
+            threads::{self, Due, Left, Said},
         },
         together::notifications::ring,
     },
     log_error, now_ms,
 };
-use meh_link::api::{Index, Listed, ThreadNews, order};
+use meh_link::api::{Index, Listed, ThreadNews};
 use meh_proto::{
     id::{DeviceId, ProjectId, ThreadId},
     thread::{Summary, Trail},
@@ -59,66 +60,71 @@ pub fn says(core: &mut Core, thread: ThreadId, listed: Listed) -> Result<()> {
     let view = core.view();
     if !view.index().threads.contains_key(&thread) {
         match threads::is_to_delete(&view, worker)?.get(&thread) {
-            Some(Due::Itself) => return Ok(()),
-            Some(Due::AsBesideIt) => return deletes_it_too(core, worker, thread),
+            Some(Due::IsNoted) => return Ok(()),
+            Some(Due::HasToBeNoted) => return deletes_them_too(core, worker, &[thread]),
             None => {}
         }
     }
     lists(core, thread, listed)
 }
 
-fn deletes_it_too(core: &mut Core, worker: DeviceId, thread: ThreadId) -> Result<()> {
+fn deletes_them_too(core: &mut Core, worker: DeviceId, all: &[ThreadId]) -> Result<()> {
+    if all.is_empty() {
+        return Ok(());
+    }
     core.save(While::ItMoves, Keep::ForSure, |step| {
-        threads::has_to_delete(step, thread, worker)
+        let mut all = all.iter();
+        all.try_for_each(|thread| threads::has_to_delete(step, *thread, worker))
     })?;
-    has_to_go(&mut core.view(), worker, thread);
+    threads::deletes_there(&mut core.view(), worker);
     Ok(())
 }
 
 fn lists(core: &mut Core, thread: ThreadId, listed: Listed) -> Result<()> {
-    let view = core.view();
-    let Some(said) = threads::whats_new(&view, thread, listed) else {
-        return Ok(());
-    };
+    match threads::whats_new(&core.view(), thread, listed) {
+        Some(said) => lists_as(core, said),
+        None => Ok(()),
+    }
+}
+
+fn lists_as(core: &mut Core, said: Said) -> Result<()> {
+    let (view, thread) = (core.view(), said.thread);
     let before = view.index().threads.get(&thread).cloned();
-    let now = said.listed.clone();
+    let (now, is_settled) = (said.listed.clone(), said.is_as_wanted);
     core.save(While::ItMoves, Keep::Soon, |step| {
         threads::is_listed(step, said)?;
         notifications::thread_changed(step, thread, before.as_ref(), &now)
     })?;
     has_changed(core, thread, before.as_ref(), &now);
+    if is_settled {
+        delivering::poke(&mut core.view(), now.worker);
+    }
     Ok(())
 }
 
 pub fn follow_their_pull_requests(core: &mut Core) {
-    for (thread, listed) in threads::with_news_of_their_pull_request(&core.view()) {
-        let saved = lists(core, thread, listed);
+    for said in threads::with_news_of_their_pull_request(&core.view()) {
+        let saved = lists_as(core, said);
         log_error("couldn't save how a thread's pull request is", saved);
     }
 }
 
-fn has_changed(core: &mut Core, thread: ThreadId, before: Option<&Listed>, now: &Listed) {
+pub fn has_changed(core: &mut Core, thread: ThreadId, before: Option<&Listed>, now: &Listed) {
     let was = before.map(|before| &before.summary);
     github::thread_changed(&mut core.view(), was, Some(&now.summary));
     ring(core, now_ms());
     let was_archived = was.is_some_and(|was| was.archived.is_some());
     if now.summary.archived.is_some() && !was_archived {
-        archives_along(core, |parent, _| parent == thread);
+        let view = core.view();
+        let threads = &view.index().threads;
+        let below = threads
+            .iter()
+            .filter(|(_, its)| its.summary.parent == Some(thread));
+        let below: Vec<_> = below.map(|(id, _)| *id).collect();
+        archives_along(core, &below);
     }
-}
-
-fn archives_along(core: &mut Core, among: impl Fn(ThreadId, &Listed) -> bool) {
-    let mut view = core.view();
-    let threads = &view.index().threads;
-    let due = threads.iter().filter_map(|(id, child)| {
-        let above = child.summary.parent?;
-        let parent = threads.get(&above)?;
-        let before = child.summary.last_active_ms <= parent.summary.archived_at_ms?;
-        let left = parent.worker != child.worker && child.summary.archived.is_none();
-        (before && left && among(above, child)).then_some((child.worker, *id))
-    });
-    for (worker, thread) in due.collect::<Vec<_>>() {
-        view.send(worker, order::ArchiveWithParent { thread });
+    if before.is_none() {
+        archives_along(core, &[thread]);
     }
 }
 
@@ -128,9 +134,6 @@ pub fn is_gone(core: &mut Core, worker: DeviceId, thread: ThreadId) -> Result<()
     let before = before.filter(|_| is_its);
     core.save(While::ItMoves, Keep::ForSure, |step| {
         threads::has_deleted(step, thread, worker)?;
-        if is_its {
-            threads::is_deleted(step, thread, worker)?;
-        }
         if before.is_some() {
             threads::forget(step, thread)?;
             notifications::forget(step, thread)?;
@@ -161,6 +164,7 @@ fn isnt_there_now(core: &mut Core, worker: DeviceId, thread: ThreadId) -> Result
         Some(now) => {
             has_changed(core, thread, Some(&before), &now);
             threads::follow(&mut core.view());
+            archives_there(&mut core.view(), now.worker);
         }
         None => went(&mut core.view(), thread, &before),
     }
@@ -204,26 +208,29 @@ pub fn says_hello(
     }
     let due = threads::is_to_delete(&core.view(), worker)?;
     went_wrong.unless(core.save(While::ItMoves, Keep::ForSure, |step| {
-        let its = due.iter().filter(|(_, due)| **due == Due::Itself);
+        let its = due.iter().filter(|(_, due)| **due == Due::IsNoted);
         let mut done = its.filter(|(thread, _)| !has.contains_key(thread));
         done.try_for_each(|(thread, _)| threads::has_deleted(step, *thread, worker))
     }));
-    let mut copies = BTreeMap::new();
+    let (mut copies, mut came_back) = (BTreeMap::new(), vec![]);
     for (thread, (project, summary)) in has {
         let listed = Listed::new(worker, project, summary);
         if is_elsewhere(core, thread, worker) {
             copies.insert(thread, listed);
         } else if due.contains_key(&thread) {
-            went_wrong.unless(deletes_it_too(core, worker, thread));
+            came_back.push(thread);
         } else {
             went_wrong.unless(lists(core, thread, listed));
         }
     }
+    went_wrong.unless(deletes_them_too(core, worker, &came_back));
     let mut view = core.view();
     let its = &mut view.mine_mut::<threads::State>().listing.copies;
     its.are_only(worker, copies);
-    archives_along(core, |_, child| child.worker == worker);
+    let its = threads::threads_of(view.index(), worker);
+    archives_along(core, &its);
     let mut view = core.view();
+    archives_there(&mut view, worker);
     hears_what_it_missed(&mut view, worker);
     delivering::poke(&mut view, worker);
     github::catch_up(&mut view, worker);

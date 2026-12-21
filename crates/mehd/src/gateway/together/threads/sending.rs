@@ -1,4 +1,4 @@
-use super::delivering;
+use super::{archiving::comes_back_for, delivering};
 use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result, View,
@@ -236,15 +236,11 @@ pub async fn send_message(gateway: Gateway, caller: Caller, asked: SendMessage) 
         let view = core.view();
         let device = where_it_runs(&view, thread)?;
         is_up_to_date(&view.index().state, device)?;
-        if view
-            .index()
-            .threads
-            .get(&thread)
-            .is_some_and(|listed| listed.summary.archived.is_some())
-        {
-            return Err(Failure::new(FailureKind::Archived, "this thread was archived").into());
-        }
-        let hold_now = !view.is_linked(device) || threads::has_held(&view, thread);
+        comes_back_for(core, thread, asked.seen)?;
+        let view = core.view();
+        let has_to_wait =
+            threads::has_held(&view, thread) || threads::is_wanted(&view, thread).is_some();
+        let hold_now = !view.is_linked(device) || has_to_wait;
         Result::Ok((device, hold_now))
     })?;
     if !hold_now {

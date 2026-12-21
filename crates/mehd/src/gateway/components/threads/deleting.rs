@@ -1,0 +1,99 @@
+use super::{
+    State,
+    listing::forget,
+    owed::{hears_it, tells_each},
+    starts, store,
+};
+use crate::gateway::{
+    Gateway, Result, Step, View, base::work::Did, shared::devices::others_on_its_computer,
+};
+use meh_link::api::{ThreadCommand, below, order, work::Kind};
+use meh_proto::id::{DeviceId, ThreadId};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
+
+const EACH_WITHIN: Duration = Duration::from_secs(2 * 60);
+
+pub fn with_all_below(view: &View, thread: ThreadId) -> Vec<(ThreadId, DeviceId)> {
+    let threads = &view.index().threads;
+    let listed = threads.iter();
+    let listed = listed.map(|(id, its)| (*id, (its.worker, its.summary.parent)));
+    let starting = view.mine::<State>().starts.not_deleted();
+    let starting = starting.filter(|(id, _)| !threads.contains_key(id));
+    let all: BTreeMap<_, _> = listed.chain(starting).collect();
+    let parents = all.iter().map(|(id, (_, parent))| (*id, *parent));
+    let its = [thread].into_iter().chain(below(thread, parents));
+    its.filter_map(|id| Some((id, all.get(&id)?.0))).collect()
+}
+
+pub fn delete(step: &mut Step, all: &[(ThreadId, DeviceId)]) -> Result<BTreeSet<DeviceId>> {
+    let mut owe_it = BTreeSet::new();
+    starts::are_deleted(step, all)?;
+    for (thread, on) in all.iter().copied() {
+        let copies = step.mine::<State>().listing.copies.of(thread);
+        let copied_on: Vec<_> = copies.map(|its| its.worker).collect();
+        let mut its = others_on_its_computer(step.index(), on);
+        its.extend(copied_on.iter().copied().chain([on]));
+        for one in &its {
+            store::has_to_delete(step.tx(), thread, *one)?;
+        }
+        step.change(move |state: &mut State| {
+            for on in copied_on {
+                state.listing.copies.isnt_there(thread, on);
+            }
+        });
+        forget(step, thread)?;
+        owe_it.extend(its);
+    }
+    Ok(owe_it)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Due {
+    IsNoted,
+    HasToBeNoted,
+}
+
+pub fn is_to_delete(view: &View, on: DeviceId) -> Result<BTreeMap<ThreadId, Due>> {
+    let (index, starts) = (view.index(), &view.mine::<State>().starts);
+    let beside = others_on_its_computer(index, on);
+    let came_back = starts.deleted();
+    let came_back = came_back.filter(|thread| !index.threads.contains_key(thread));
+    let mut due: BTreeMap<_, _> = came_back
+        .map(|thread| (thread, Due::HasToBeNoted))
+        .collect();
+    view.read(|db| {
+        for one in beside {
+            let its = store::deletions(db, one)?.into_iter();
+            due.extend(its.map(|thread| (thread, Due::HasToBeNoted)));
+        }
+        let its = store::deletions(db, on)?.into_iter();
+        due.extend(its.map(|thread| (thread, Due::IsNoted)));
+        Ok(due)
+    })
+}
+
+pub fn has_to_delete(step: &Step, thread: ThreadId, on: DeviceId) -> Result<()> {
+    Ok(store::has_to_delete(step.tx(), thread, on)?)
+}
+
+pub fn has_deleted(step: &Step, thread: ThreadId, on: DeviceId) -> Result<()> {
+    Ok(store::has_deleted(step.tx(), thread, on)?)
+}
+
+pub fn deletes_there(view: &mut View, on: DeviceId) {
+    hears_it(view, Kind::Deletions, on, deletes);
+}
+
+async fn deletes(gateway: Gateway, on: DeviceId) -> Did {
+    let owed = gateway.with(|core| core.view().read(|db| store::deletions(db, on)))?;
+    let owed = owed.into_iter().map(|thread| (thread, ())).collect();
+    let order = |thread, &(): &()| {
+        let delete = order::Thread::new(thread, ThreadCommand::Delete);
+        Some((delete.into(), EACH_WITHIN))
+    };
+    let its_report_settles_it = |_, &(): &()| Ok(());
+    tells_each(&gateway, on, owed, order, its_report_settles_it).await
+}

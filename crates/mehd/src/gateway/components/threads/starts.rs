@@ -23,6 +23,8 @@ struct Placed {
     at_ms: u64,
     #[serde(default)]
     is_deleted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parent: Option<ThreadId>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -54,6 +56,16 @@ impl Starts {
             }) => Err(Failure::new(FailureKind::Gone, "this thread was deleted").into()),
             its => Ok(its.map(|its| its.on)),
         }
+    }
+
+    pub fn not_deleted(&self) -> impl Iterator<Item = (ThreadId, (DeviceId, Option<ThreadId>))> {
+        let its = self.placed.iter().filter(|(_, its)| !its.is_deleted);
+        its.map(|(thread, its)| (*thread, (its.on, its.parent)))
+    }
+
+    pub fn deleted(&self) -> impl Iterator<Item = ThreadId> {
+        let its = self.placed.iter().filter(|(_, its)| its.is_deleted);
+        its.map(|(thread, _)| *thread)
     }
 
     pub fn begins(&mut self, thread: ThreadId) {
@@ -107,13 +119,19 @@ fn drop_old_ones(step: &mut Step) -> Result<()> {
     })
 }
 
-pub fn goes_to(step: &mut Step, thread: ThreadId, on: DeviceId) -> Result<()> {
+pub fn goes_to(
+    step: &mut Step,
+    thread: ThreadId,
+    on: DeviceId,
+    parent: Option<ThreadId>,
+) -> Result<()> {
     drop_old_ones(step)?;
     let (at_ms, is_deleted) = (step.now_ms(), false);
     let its = Placed {
         on,
         at_ms,
         is_deleted,
+        parent,
     };
     put(step, thread, its)
 }
@@ -122,15 +140,19 @@ pub fn didnt_start(step: &mut Step, thread: ThreadId) -> Result<()> {
     drop_those(step, |id, its| *id == thread && !its.is_deleted)
 }
 
-pub fn is_deleted(step: &mut Step, thread: ThreadId, on: DeviceId) -> Result<()> {
+pub fn are_deleted(step: &mut Step, all: &[(ThreadId, DeviceId)]) -> Result<()> {
     drop_old_ones(step)?;
     let (at_ms, is_deleted) = (step.now_ms(), true);
-    let its = Placed {
-        on,
-        at_ms,
-        is_deleted,
-    };
-    put(step, thread, its)
+    for (thread, on) in all.iter().copied() {
+        let its = Placed {
+            on,
+            at_ms,
+            is_deleted,
+            parent: None,
+        };
+        put(step, thread, its)?;
+    }
+    Ok(())
 }
 
 pub fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {

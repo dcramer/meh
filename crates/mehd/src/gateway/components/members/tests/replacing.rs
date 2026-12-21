@@ -159,6 +159,7 @@ async fn an_old_one_thats_on_keeps_its_place() {
 #[tokio::test]
 async fn a_thread_deleted_while_the_old_one_was_off_stays_deleted() {
     let mut home = Home::new();
+    tokio::spawn(home.gateway().clone().works());
     home.is_deleted(OURS[1]).await;
     let left = all(&[OURS[0], OURS[2]]);
     let gateway = home.gateway().clone();
@@ -205,7 +206,7 @@ async fn a_thread_whose_start_wasnt_answered_goes_to_the_new_one() {
     let old = home.old.id;
     let placed = home.gateway().with(|core| {
         core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-            threads::goes_to(step, late, old)
+            threads::goes_to(step, late, old, None)
         })
     });
     placed.unwrap();

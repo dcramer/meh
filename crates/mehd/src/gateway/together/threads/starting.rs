@@ -34,7 +34,12 @@ fn places(core: &mut Core, start: &StartThread, parcel: Option<&Parcel>) -> Resu
     let listed = index.threads.get(&start.id);
     let known = match listed {
         Some(listed) => Some(listed.worker),
-        None => view.mine::<threads::State>().starts.placed_on(start.id)?,
+        None => {
+            let starts = &view.mine::<threads::State>().starts;
+            let above = start.parent.filter(|id| !index.threads.contains_key(id));
+            above.map_or(Ok(None), |above| starts.placed_on(above))?;
+            starts.placed_on(start.id)?
+        }
     };
     let device = match known {
         Some(device) => {
@@ -52,7 +57,7 @@ fn places(core: &mut Core, start: &StartThread, parcel: Option<&Parcel>) -> Resu
             let device = picked.map_err(Failure::from)?;
             may_get(index, device, parcel)?;
             core.save(While::ItsTheGateway, Keep::ForSure, |step| {
-                threads::goes_to(step, start.id, device)
+                threads::goes_to(step, start.id, device, start.parent)
             })?;
             device
         }
@@ -73,7 +78,7 @@ fn ended(core: &mut Core, thread: ThreadId, placed: &Placed, passed: &Passed) {
     let didnt_start = match &passed.answer {
         Err(GatewayError::Worker(why)) if why.kind == FailureKind::Gone => {
             let noted = core.save(While::ItMoves, Keep::ForSure, |step| {
-                threads::is_deleted(step, thread, placed.device)
+                threads::are_deleted(step, &[(thread, placed.device)])
             });
             log_error("couldn't note that a thread was deleted", noted);
             return;

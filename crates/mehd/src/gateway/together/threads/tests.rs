@@ -1,3 +1,5 @@
+mod putting_away;
+
 use super::{
     begin_edit, delete_thread, edit_message, leave_edit, mark_unread, read_thread, remove_message,
     send_message, sends, starts,
@@ -19,8 +21,8 @@ use meh_link::{
         WorkerInfo, order,
         parcels::Parcel,
         threads::{
-            ArchiveThread, BeginEdit, DeleteThread, EditMessage, FollowThread, Held, LeaveEdit,
-            Line, MarkUnread, PinThread, ReadThread, ReadTrail, RemoveMessage, SendMessage, There,
+            BeginEdit, DeleteThread, EditMessage, FollowThread, Held, LeaveEdit, Line, MarkUnread,
+            PinThread, ReadThread, ReadTrail, RemoveMessage, SendMessage, StopThread, There,
         },
     },
     shared::{Profile, Project, Where},
@@ -203,15 +205,6 @@ impl Home {
             thread: self.start.id,
         };
         delete_thread(self.gateway.clone(), self.someone(), asked)
-    }
-
-    async fn is_deleted(&mut self, unless: Option<Failure>) -> Result<()> {
-        let deleting = tokio::spawn(self.deletes());
-        let order = self.near.is_asked(is_told(ThreadCommand::Delete)).await;
-        let result = unless.map_or(Ok(Value::Null), Err);
-        self.near
-            .reports(&self.gateway, Report::Answer { order, result });
-        soon(deleting).await.unwrap()
     }
 
     fn reads(&self, upto: u64) -> Result<()> {
@@ -425,7 +418,7 @@ async fn a_start_that_cant_be_saved_isnt_sent() {
 async fn a_start_that_comes_after_its_thread_was_deleted_is_refused() {
     let mut home = Home::new();
     home.lists();
-    home.is_deleted(None).await.unwrap();
+    home.deletes().await.unwrap();
     for _ in 0..2 {
         let refused = soon(home.starts()).await.unwrap();
         assert_eq!(kind(refused), FailureKind::Gone);
@@ -589,41 +582,6 @@ async fn a_thread_its_device_lost_isnt_taken_for_deleted() {
     let core = home.gateway.core();
     assert!(!core.index.threads.contains_key(&home.start.id));
     assert!(core.parts.threads.starts.placed_on(home.start.id).is_ok());
-}
-
-#[tokio::test]
-async fn deleting_is_one_save_and_its_device_hears_it_once_its_back() {
-    let mut home = Home::new();
-    home.lists();
-    let near = home.near.id;
-    home.gateway.unlink(near, home.near.link);
-    assert!(home.bench.refused_at_each_write(|| at_once(home.deletes())) > 2);
-    assert_eq!(home.bench.still_to_delete(near), [home.start.id]);
-    home.near.comes_back(&home.gateway);
-    let its = (home.start.project, summary(home.start.profile));
-    let hello = Report::Hello {
-        info: WorkerInfo::default(),
-        threads: [(home.start.id, its)].into(),
-        projects: Default::default(),
-        profiles: Default::default(),
-    };
-    home.near.reports(&home.gateway, hello);
-    assert!(home.gateway.index().threads.is_empty());
-    home.near.is_asked(is_told(ThreadCommand::Delete)).await;
-}
-
-#[tokio::test]
-async fn a_thread_its_device_cant_delete_stays_in_the_list() {
-    let mut home = Home::new();
-    home.lists();
-    let before = home.listed();
-    let cant = Failure::new(FailureKind::Other, "its folder can't be removed");
-    assert_eq!(kind(home.is_deleted(Some(cant)).await), FailureKind::Other);
-    assert_eq!(home.listed(), before);
-    assert!(home.bench.still_to_delete(home.near.id).is_empty());
-    let lost = Failure::new(FailureKind::NoThread, "no such thread");
-    home.is_deleted(Some(lost)).await.unwrap();
-    assert!(home.gateway.index().threads.is_empty());
 }
 
 #[tokio::test]
@@ -1019,18 +977,14 @@ async fn a_change_that_was_cut_off_goes_again_if_its_safe_and_is_never_said_to_b
     soon(pinning).await.unwrap().unwrap();
 
     home.lists();
-    let archive = || {
-        is_told(ThreadCommand::Archive {
-            drop_folders: vec![],
-        })
-    };
-    let asked = ArchiveThread { thread };
-    let archiving = tokio::spawn(relayed(home.gateway.clone(), home.someone(), asked));
-    home.near.is_asked(archive()).await;
+    let stop = || is_told(ThreadCommand::Interrupt);
+    let asked = StopThread { thread };
+    let stopping = tokio::spawn(relayed(home.gateway.clone(), home.someone(), asked));
+    home.near.is_asked(stop()).await;
     home.link_drops();
-    let refused = soon(archiving).await.unwrap().unwrap_err();
+    let refused = soon(stopping).await.unwrap().unwrap_err();
     assert!(matches!(refused, GatewayError::CutOff(_)), "{refused}");
-    assert!(home.near.wasnt_asked(archive()));
+    assert!(home.near.wasnt_asked(stop()));
 }
 
 #[tokio::test]

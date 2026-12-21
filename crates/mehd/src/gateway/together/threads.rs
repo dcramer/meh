@@ -1,3 +1,4 @@
+mod archiving;
 mod deleting;
 pub mod delivering;
 mod marking;
@@ -8,7 +9,8 @@ mod starting;
 #[cfg(test)]
 mod tests;
 
-pub use deleting::{delete_thread, restore_thread};
+pub use archiving::{archive_and_drop, archive_thread, restore_thread};
+pub use deleting::delete_thread;
 pub use marking::{Unheard, hear, mark_unread, read, read_thread};
 pub use reported::{follow_their_pull_requests, happened, is_gone, left_a_trail, says, says_hello};
 pub use searching::{search_threads, searches};
@@ -41,6 +43,8 @@ pub fn routes() -> Routes {
         .on(use_panel)
         .on(read_thread)
         .on(mark_unread)
+        .on(archive_thread)
+        .on(archive_and_drop)
         .on(restore_thread)
         .on(delete_thread)
         .live::<SearchThreads, _, _, _>(search_threads)

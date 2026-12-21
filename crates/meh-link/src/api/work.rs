@@ -19,6 +19,8 @@ pub enum Kind {
     NewestAgents,
     Exports,
     HeldMessages,
+    Deletions,
+    Archiving,
     Unknown,
 }
 
@@ -40,6 +42,8 @@ impl Kind {
             Self::NewestAgents => "newest_agents",
             Self::Exports => "exports",
             Self::HeldMessages => "held_messages",
+            Self::Deletions => "deletions",
+            Self::Archiving => "archiving",
             Self::Unknown => "",
         }
     }

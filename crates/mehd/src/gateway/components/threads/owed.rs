@@ -1,0 +1,69 @@
+use crate::gateway::{
+    Gateway, GatewayError, Result, View,
+    base::work::{Did, Every, Job, Next},
+    shared::api::Reached,
+};
+use meh_link::{
+    answer::{Failure, FailureKind},
+    api::{
+        What,
+        work::{Key, Kind},
+    },
+};
+use meh_proto::id::{DeviceId, ThreadId};
+use std::time::Duration;
+
+const LONGEST_RUN: Duration = Duration::from_secs(60 * 60);
+
+pub fn hears_it<F>(
+    view: &mut View,
+    of: Kind,
+    on: DeviceId,
+    does: impl Fn(Gateway, DeviceId) -> F + Send + Sync + 'static,
+) where
+    F: Future<Output = Did> + Send + 'static,
+{
+    if !view.is_linked(on) {
+        return;
+    }
+    let job = Job {
+        key: Key::new(of, on.to_string()),
+        every: Every::ONLY_WHEN_ASKED,
+        last_ms: None,
+        limit: LONGEST_RUN,
+        is_shown: false,
+    };
+    view.work(|work| {
+        let key = job.key.clone();
+        work.want(job, move |gateway, _| does(gateway, on));
+        work.again(&key);
+    });
+}
+
+pub async fn tells_each<T>(
+    gateway: &Gateway,
+    on: DeviceId,
+    owed: Vec<(ThreadId, T)>,
+    order: impl Fn(ThreadId, &T) -> Option<(What, Duration)>,
+    did: impl Fn(ThreadId, &T) -> Result<()>,
+) -> Did {
+    let mut went_wrong = None;
+    for (thread, its) in owed {
+        let Some((what, within)) = order(thread, &its) else {
+            continue;
+        };
+        match gateway.reaches(None, on, what, within).await {
+            Reached::Not | Reached::Lost => return Ok(Next::Never),
+            Reached::Answered(Err(why)) if !isnt_there(&why) => {
+                tracing::warn!("exception.message" = %why, "gen_ai.conversation.id" = %thread, "a device couldn't do yet what's owed to a thread");
+                went_wrong = Some(why);
+            }
+            Reached::Answered(_) => did(thread, &its)?,
+        }
+    }
+    went_wrong.map_or(Ok(Next::Never), |why| Err(why.into()))
+}
+
+fn isnt_there(why: &GatewayError) -> bool {
+    matches!(why, GatewayError::Worker(Failure { kind, .. }) if *kind == FailureKind::NoThread)
+}

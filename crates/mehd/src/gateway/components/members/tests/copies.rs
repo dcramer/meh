@@ -88,21 +88,16 @@ async fn only_the_device_that_has_to_delete_a_thread_says_it_did() {
 }
 
 #[tokio::test]
-async fn a_thread_deleted_twice_goes_from_both_devices() {
+async fn a_deleted_thread_goes_from_a_device_nobody_knew_had_it() {
     let home = Home::new();
     let gateway = home.gateway().clone();
     home.is_deleted(OURS[1]).await;
-    let mut elsewhere = Worker::joins(&gateway, 5);
+    let elsewhere = Worker::joins(&gateway, 5);
     elsewhere.reports(&gateway, has("attic", &[OURS[1]]));
-    assert_eq!(home.listed()[&OURS[1]].worker, elsewhere.id);
-    gateway.unlink(elsewhere.id, elsewhere.link);
-    home.is_deleted(OURS[1]).await;
+    assert!(!is_listed(&home, OURS[1]));
     for on in [home.old.id, elsewhere.id] {
         assert_eq!(home.bench.still_to_delete(on), [OURS[1]]);
     }
-    elsewhere.comes_back(&gateway);
-    elsewhere.reports(&gateway, has("attic", &[OURS[1]]));
-    assert!(!is_listed(&home, OURS[1]));
 }
 
 #[tokio::test]

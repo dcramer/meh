@@ -1018,6 +1018,7 @@ async fn an_app_is_known_by_its_version_and_when_it_was_last_open() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_thread_on_another_computer_from_start_to_catching_up() {
     let mut remote = remote().await;
+    remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     let thread = remote.start("one").await;
     let mut seen = vec![];
@@ -1043,8 +1044,7 @@ async fn a_thread_on_another_computer_from_start_to_catching_up() {
     remote.link.abort();
     let offline = |index: &Index| !index.workers[&remote.worker].online;
     until(&mut news, &mut index, offline).await;
-    let refused = remote.send(thread, "lost").await.unwrap_err();
-    assert_eq!(refused.to_string(), "gpu-01 is offline");
+    remote.send(thread, "five").await.unwrap();
     assert!(index.threads.contains_key(&thread), "still listed");
     let content = vec![Block::text("four")];
     remote
@@ -1060,6 +1060,7 @@ async fn a_thread_on_another_computer_from_start_to_catching_up() {
         |_| {},
     ));
     assert_eq!(turn(&mut events, &mut seen).await, "four");
+    assert_eq!(turn(&mut events, &mut seen).await, "five");
     let expected: Vec<u64> = (1..=seen.len() as u64).collect();
     assert_eq!(seen, expected, "each event once, in order, none missing");
 }
@@ -1773,6 +1774,7 @@ async fn computers_with_one_name_are_told_apart() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_thread_deleted_while_its_computer_is_off_goes_when_it_is_back() {
     let mut remote = remote().await;
+    remote.net.works();
     let (mut news, mut index) = remote.ready().await;
     let thread = remote.start("one").await;
     until(&mut news, &mut index, |index| {
@@ -2030,6 +2032,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         &format!("remote add origin {origin}"),
     );
     let remote = remote_of(net, Some(origin)).await;
+    remote.net.works();
     let (_, _) = remote.ready().await;
     let (here, there, gateway) = (
         remote.net.own_desk(),

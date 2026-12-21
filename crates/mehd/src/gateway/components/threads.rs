@@ -1,7 +1,10 @@
+mod archiving;
 mod copies;
+mod deleting;
 mod following;
 mod held;
 mod listing;
+mod owed;
 mod reading;
 mod requests;
 mod screens;
@@ -9,6 +12,10 @@ mod starts;
 mod store;
 mod terminals;
 
+pub use archiving::{Wanted, has_done, is_wanted, wanted_on, wants};
+pub use deleting::{
+    Due, delete, deletes_there, has_deleted, has_to_delete, is_to_delete, with_all_below,
+};
 #[cfg(test)]
 pub use following::follow_thread;
 pub use following::has_news;
@@ -17,16 +24,16 @@ pub use held::{
     refused, remove, send_paused, show, workers_waiting,
 };
 pub use listing::{
-    Due, Left, Listing, delete, device_is, forget, has_deleted, has_to_delete, is_listed, is_read,
-    is_to_delete, join, left, owed_reads, owes_no_read, threads_of, whats_new, when_device_is,
-    with_news_of_their_pull_request,
+    Left, Listing, Said, device_is, forget, is_listed, is_read, join, left, owed_reads,
+    owes_no_read, threads_of, whats_new, when_device_is, with_news_of_their_pull_request,
 };
+pub use owed::{hears_it, tells_each};
 #[cfg(test)]
 pub use reading::read_trail;
 pub use reading::{PAGE, keeps_trail, list_events};
 pub use requests::routes;
 pub use screens::hand_on;
-pub use starts::{OneAtATime, Starts, didnt_start, goes_to, is_deleted};
+pub use starts::{OneAtATime, Starts, are_deleted, didnt_start, goes_to};
 pub use store::{DELETIONS_BY_WORKER, HELD_MESSAGES, TRAILS};
 pub use terminals::has_output;
 
