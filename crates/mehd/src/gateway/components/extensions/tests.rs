@@ -25,10 +25,10 @@ use meh_link::{
         work::{Key, Kind},
     },
     release::Version,
-    shared::{Destination, setting::CantSet},
+    shared::{Destination, GITHUB, setting::CantSet},
 };
 use meh_proto::{
-    extension::{Brings, ExtensionId, Kept, ours_in},
+    extension::{API, Brings, ExtensionId, Kept, ours_in},
     id::ProjectId,
 };
 use serde_json::{Value, json};
@@ -838,6 +838,21 @@ fn shipped_with(app: &str) -> Vec<Offer> {
         sentry,
         ..Apps::default()
     })
+}
+
+#[test]
+fn a_device_that_doesnt_know_commands_never_hears_of_gh() {
+    let mut all = shipped_with("c1").into_iter();
+    let github = all.find(|offer| offer.id == GITHUB).unwrap().package;
+    let hears = |knows: u32| {
+        let kept = Kept::without_files(&github);
+        let mut state = shared::State::default();
+        state.extensions.insert(GITHUB.to_owned(), kept);
+        without_newer(&mut state, knows);
+        let commands = state.extensions[GITHUB].commands();
+        state.has_on(GITHUB) && commands.contains_key("gh")
+    };
+    assert!((1..API).all(|knows| !hears(knows)) && hears(API));
 }
 
 fn sentry_as(change: impl FnOnce(&mut Value)) -> Vec<Offer> {

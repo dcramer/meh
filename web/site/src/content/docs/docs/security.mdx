@@ -63,8 +63,8 @@ How far it gets depends on where it runs:
   columns={["Just a worker", "One with the app too", "The gateway"]}
   rows={[
     ["See threads, start them, write to them", { partly: "In its projects" }, true, true],
-    ["Push code", { partly: "To meh's branches" }, true, true],
-    ["Merge a pull request", false, true, true],
+    ["Push code", { partly: "Less in a group" }, true, true],
+    ["Merge a pull request", { partly: "Not in a group" }, true, true],
     ["Change devices, keys and settings", false, true, true],
     ["Act as you where a connector or extension is signed in", { partly: "While you leave it on" }, true, true],
     ["Read your keys", { partly: "Those it was lent" }, { partly: "Those it was lent" }, true],
@@ -80,7 +80,7 @@ Tags and worktrees prevent mistakes. They don't hold back a tricked agent.
   you use yourself. This helps the most.
 - **Don't run threads on the gateway** if you have another device for them. Turn off [**Run threads**](/docs/placement/) on its page.
 - **Give those devices a [group](/docs/profiles/#keeping-work-and-personal-apart),** so each only gets the projects it's for. Without
-  one, it gets all.
+  one, it gets all, and `gh` with your GitHub sign-in.
 - **Keep code you don't trust off all your workers.**
 - **Use keys that can do little,** and protect your main branch on GitHub.
 
@@ -108,8 +108,8 @@ Tags and worktrees prevent mistakes. They don't hold back a tricked agent.
   caption="Each key is only on that device. A script's is like a desktop app's, but can't move the gateway or allow an extension's program."
 />
 
-A thread's agent has one too, for [meh's tools](/docs/agent-tools/) in its own project. Your GitHub sign-in is on the gateway, and does
-what you can in your [repositories](/docs/pull-requests/#security).
+A thread's agent has one too, for [meh's tools](/docs/agent-tools/) in its own project. Your GitHub sign-in is on the gateway. Agents
+[use it with `gh`](/docs/pull-requests/#security), and never have it.
 
 ## What goes online
 

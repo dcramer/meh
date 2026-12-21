@@ -51,8 +51,8 @@ const TOUCHES_A_HARNESS = [
   /^scripts\/(agents-for-tests\.sh|commands-for-tests\.mjs)$/,
   /^crates\/mehd\/src\/(adapter|harness|install|mcp|processes|rpc|worker\/actor\/(asking|cut_off|handing|resting|starting_over))(\.rs$|\/)/,
   /^crates\/mehd\/src\/(commands|streamed|cli\/commanded|desk\/commands|gateway\/components\/connectors\/door)(\.rs$|\/)/,
-  /^crates\/mehd\/tests\/all\/(harness|gateway\/sentry)(\.rs$|\/)/,
-  /^crates\/meh-extensions\/extensions\/sentry\/plugin\.json$/,
+  /^crates\/mehd\/tests\/all\/(harness|gateway\/(sentry|github|commanding))(\.rs$|\/)/,
+  /^crates\/meh-extensions\/extensions\/(sentry|github)\/plugin\.json$/,
 ];
 export const touchesAHarness = (changes) => !changes || changes.some((file) => TOUCHES_A_HARNESS.some((files) => files.test(file)));
 

@@ -396,7 +396,7 @@ mod tests {
         api::{ConnectorUse, ConnectorsThere, WorkerInfo},
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
-        shared::{McpServer, Project},
+        shared::{Device, McpServer, Project},
     };
     use meh_proto::extension::Package;
     use serde_json::json;
@@ -966,6 +966,18 @@ mod tests {
         let signed_in = meh_link::shared::SignedIn::default();
         index.state.accounts.insert(id, signed_in);
         assert_eq!(says(&index, id), "In every project");
+        for (group, where_it_is) in [(None, "In every project"), (Some("Work"), "Not in groups")] {
+            let mut index = index.clone();
+            let github = brings_acme(&mut index, meh_link::shared::GITHUB, 1);
+            index.state.extensions_off.insert("own:b".to_owned());
+            let signed_in = meh_link::shared::SignedIn::default();
+            index.state.accounts.insert(github, signed_in);
+            let key = DeviceKey::generate().public();
+            let mut device = Device::new("atlas".to_owned(), DeviceKind::Computer, key);
+            device.group = group.map(str::to_owned);
+            index.state.devices.insert(DeviceId::made_at(1), device);
+            assert_eq!(says(&index, github), where_it_is);
+        }
         seen(&mut index, id.into(), is(api::WayIn::Expired { who: None }));
         assert_eq!(says(&index, id), "");
         let later = brings_acme(&mut index, "own:a", 2);

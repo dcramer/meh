@@ -10,7 +10,7 @@ use meh_link::{
         extensions::{ExtensionOn, GetOfferedExtensions, OfferedExtensions},
         family,
     },
-    shared::State,
+    shared::{GITHUB, State},
 };
 use meh_proto::{
     extension::{ExtensionId, Panel, ours_in},
@@ -70,7 +70,14 @@ impl Pages {
     }
 }
 
-pub fn about_command(index: &Index, name: &str) -> String {
+fn what_it_may(id: ExtensionId) -> &'static str {
+    match id.as_str() {
+        GITHUB => "Agents read, change and merge as you, in every repository you can",
+        _ => "It can do anything your sign-in can",
+    }
+}
+
+pub fn about_command(index: &Index, id: ExtensionId, name: &str) -> String {
     let has_its_own = |id: &DeviceId| {
         let its = index.workers.get(id);
         its.is_some_and(|its| its.extensions.own_commands.contains(name))
@@ -78,7 +85,7 @@ pub fn about_command(index: &Index, name: &str) -> String {
     let devices = index.state.devices.iter();
     let own = devices.filter(|(id, _)| has_its_own(id));
     let own: Vec<_> = own.map(|(_, device)| device.name.clone()).collect();
-    let all = "It can do anything your sign-in can";
+    let all = what_it_may(id);
     match own.len() {
         0 => all.to_owned(),
         1 => format!("{all}. {} uses its own", own[0]),
@@ -96,8 +103,14 @@ pub fn where_its_command_is(index: &Index, id: ExtensionId, name: &str, its: &Ro
             format!("{} brings it", name_of(state, another))
         }
         _ if its.wants_sign_in.is_some() => String::new(),
+        _ if id.as_str() == GITHUB && is_grouped(state) => "Not in groups".to_owned(),
         _ => "In every project".to_owned(),
     }
+}
+
+fn is_grouped(state: &State) -> bool {
+    let mut devices = state.devices.values();
+    devices.any(|its| its.group.is_some())
 }
 
 fn shown_as(state: &State, id: ExtensionId) -> Option<Panel> {
@@ -347,16 +360,18 @@ mod tests {
             };
             index.workers.insert(id, info);
         };
+        let [sentry, github] = ["sentry", GITHUB].map(|id| id.parse().unwrap());
         let all = "It can do anything your sign-in can";
-        assert_eq!(about_command(&index, "sentry"), all);
+        assert_eq!(about_command(&index, sentry, "sentry"), all);
         has(&mut index, 1, "atlas");
         assert_eq!(
-            about_command(&index, "sentry"),
+            about_command(&index, sentry, "sentry"),
             format!("{all}. atlas uses its own")
         );
-        assert_eq!(about_command(&index, "gh"), all);
+        let its = "Agents read, change and merge as you, in every repository you can";
+        assert_eq!(about_command(&index, github, "gh"), its);
         has(&mut index, 2, "gpu-01");
         let both = format!("{all}. atlas and gpu-01 use their own");
-        assert_eq!(about_command(&index, "sentry"), both);
+        assert_eq!(about_command(&index, sentry, "sentry"), both);
     }
 }

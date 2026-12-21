@@ -71,7 +71,11 @@ impl Shell {
         let commands: Vec<_> = commands
             .map(|name| {
                 let where_it_is = extensions::where_its_command_is(index, id, &name, &it);
-                (extensions::about_command(index, &name), where_it_is, name)
+                (
+                    extensions::about_command(index, id, &name),
+                    where_it_is,
+                    name,
+                )
             })
             .collect();
         let also = connectors::state(index, whose).map(|its| its.also.clone());

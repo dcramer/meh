@@ -290,8 +290,8 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "wait",
         about: "Wait for threads, your pull request's checks or review, or some time. Returns at \
-                once: end your turn, and what happens comes as your next message. Never poll or \
-                sleep.",
+                once: end your turn, and what happens comes as your next message. Never poll, \
+                sleep or watch.",
         arguments: &[
             argument(
                 "for",
@@ -466,7 +466,8 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "pr_open",
         about: "Push your branch and open a pull request for it. That's how work lands, unless the \
-                person or the project says otherwise. Use this instead of gh, so meh watches it at once.",
+                person or the project says otherwise. It pushes with the person's sign-in, and meh \
+                watches it from then on.",
         arguments: &[
             text("title", "Title").required(),
             text("body", "Description, in Markdown").required(),
@@ -480,8 +481,8 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "pr_status",
-        about: "Read your pull request's checks, reviews and comments. Use this instead of gh, so \
-                GitHub is asked only once for everybody.",
+        about: "Read your own pull request's checks, reviews and comments, as meh has them for \
+                everybody. For all else on GitHub, use gh if you have it.",
         arguments: &[],
         before: &[],
     },

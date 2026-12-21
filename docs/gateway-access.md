@@ -48,12 +48,13 @@ Its agents ask through it, so its key can ask the same without them. `together/f
 
 - **Only projects its group allows.** For the rest, there's no such thread. Without a group that's every project.
 - **It starts threads below its own,** and writes to others only as one of its own.
-- **It fetches and pushes only its projects' repositories,** and only branches that start with `meh/`.
+- **meh's own git fetches and pushes only its projects' repositories,** and only branches that start with `meh/`.
 - **It calls a connector only for a thread of its own,** if the project has it. `components/connectors/serving.rs` checks each
   request, and the gateway keeps the key.
 - **An extension's command reaches only the account's hosts,** for a thread of its own, while the extension is on, signed in and
   the same version. `components/connectors/door.rs` checks each request, and adds the sign-in there.
-- **It changes a pull request only right after a client clicked exactly that,** once.
+- **GitHub's `gh` can do all that the sign-in can,** in any repository. So a device in a group gets none, and is refused if it asks.
+- **For the panel, it changes a pull request only right after a client clicked exactly that,** once.
 
 When it joins, it brings its history. A profile counts if it signs in by itself, never one whose key the gateway has. A
 project it brings later is listed without a repository until a client adds that.

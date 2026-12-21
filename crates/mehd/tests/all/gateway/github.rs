@@ -1,3 +1,5 @@
+mod gh;
+
 use super::adding::ByHand;
 use super::*;
 use axum::{
@@ -62,6 +64,7 @@ struct How {
     listed: u32,
     sought: u32,
     breaks_git: bool,
+    gh: gh::Asked,
 }
 
 impl How {
@@ -117,7 +120,7 @@ impl GitHub {
         let host = about.uri.host().map(str::to_owned);
         let named = about.headers.get("host");
         let host = host.or(named.map(|it| it.to_str().unwrap().to_owned()));
-        let body = to_bytes(body, 64 * 1024).await.unwrap();
+        let body = to_bytes(body, 64 * 1024 * 1024).await.unwrap();
         let sent = |name: &str| Some(about.headers.get(name)?.to_str().unwrap());
         assert!(sent("user-agent").is_some(), "GitHub refuses who has none");
         match (&about.method, &*host.unwrap(), about.uri.path()) {
@@ -137,7 +140,7 @@ impl GitHub {
                 self.ends(what, &serde_json::from_slice(&body).unwrap())
                     .into_response()
             }
-            (method, host, path) => panic!("{method} {host}{path}"),
+            (_, host, _) => self.answers_gh(host, &about, body).await,
         }
     }
 
@@ -259,6 +262,11 @@ fn git_there(repositories: &std::path::Path, name: &str) {
     git(&folder, &format!("update-ref refs/heads/main {first}"));
 }
 
+fn wants_a_sign_in() -> Response {
+    let asks = [("www-authenticate", "Basic realm=\"GitHub\"")];
+    (StatusCode::UNAUTHORIZED, asks).into_response()
+}
+
 async fn serve_git(
     Shared(github): Shared<GitHub>,
     method: Method,
@@ -269,7 +277,7 @@ async fn serve_git(
     let token = format!("x-access-token:gho-{}", github.how.lock().unwrap().issued);
     let expected = format!("Basic {}", STANDARD.encode(token));
     if headers.get("authorization").map(|it| it.to_str().unwrap()) != Some(&*expected) {
-        return StatusCode::UNAUTHORIZED.into_response();
+        return wants_a_sign_in();
     }
     let (path, query) = (uri.path(), uri.query().unwrap_or_default());
     github.set(|how| how.git.push(format!("{method} {path}")));
