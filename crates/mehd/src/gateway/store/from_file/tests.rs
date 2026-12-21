@@ -243,6 +243,7 @@ fn each_stop() -> Vec<(&'static str, House)> {
     for later in &STEPS[WITH_IT..] {
         match later {
             migrate::Step::Sql(sql) => tx.execute_batch(sql).unwrap(),
+            migrate::Step::Saves(_) => {}
             migrate::Step::Code(step) | migrate::Step::Rewrite(step) => step(&tx).unwrap(),
         }
     }

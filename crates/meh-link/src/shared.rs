@@ -201,6 +201,7 @@ pub enum Where {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct Setup {
     pub script: Option<String>,
@@ -381,6 +382,7 @@ pub struct Connector {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Profile {
     pub name: String,
     pub harness: Harness,

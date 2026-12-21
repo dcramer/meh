@@ -8,9 +8,11 @@ mod tests;
 const ENDED_ONES_KNOWN: usize = 32;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(default)]
 pub struct Edits {
     pausing: BTreeMap<MessageId, BTreeSet<EditId>>,
+    #[cfg_attr(feature = "typescript", ts(as = "Vec<EditId>"))]
     ended: VecDeque<EditId>,
 }
 

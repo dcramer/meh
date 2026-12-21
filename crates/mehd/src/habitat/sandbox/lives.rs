@@ -33,6 +33,7 @@ use std::{
 use tokio::time::timeout;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Lodging {
     pub room: Room,
     pub store: PathBuf,

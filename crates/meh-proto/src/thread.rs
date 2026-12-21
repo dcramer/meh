@@ -34,6 +34,7 @@ pub enum Mark {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum WaitsForYou {
     YouStoppedIt,
@@ -66,6 +67,7 @@ impl WaitsForYou {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Summary {
     pub seq: u64,
     pub title: String,
@@ -126,12 +128,14 @@ pub struct Summary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trying: Option<Trying>,
     #[serde(default, skip_serializing_if = "Notes::is_empty")]
+    #[cfg_attr(feature = "typescript", ts(type = "unknown"))]
     pub notes: Notes,
     #[serde(default, skip_serializing_if = "Pace::is_plain")]
     pub pace: Pace,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Trying {
     pub folder: String,
     pub since: u64,

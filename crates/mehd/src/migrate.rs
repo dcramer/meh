@@ -8,6 +8,8 @@ pub enum Step {
     Sql(&'static str),
     Code(fn(&Transaction) -> Result<(), Failure>),
     Rewrite(fn(&Transaction) -> Result<(), Failure>),
+    #[cfg_attr(not(test), expect(dead_code, reason = "no kind of value is new yet"))]
+    Saves(&'static [&'static str]),
 }
 
 impl Step {
@@ -15,6 +17,7 @@ impl Step {
         match self {
             Self::Sql(sql) => tx.execute_batch(sql)?,
             Self::Code(code) | Self::Rewrite(code) => code(tx)?,
+            Self::Saves(kinds) => tracing::debug!("may save {kinds:?} from now on"),
         }
         if tx.is_autocommit() {
             return Err("it ended the transaction, which isn't its own".into());

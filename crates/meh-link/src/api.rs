@@ -894,6 +894,7 @@ pub struct Commits {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Finished {
     pub thread: ThreadId,
     pub parent: ThreadId,

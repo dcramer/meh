@@ -51,6 +51,10 @@ serde-saphyr.workspace = true
 
 [dev-dependencies]
 meh-client.workspace = true
+meh-link = { workspace = true, features = ["typescript"] }
+meh-proto = { workspace = true, features = ["typescript"] }
+meh-thread = { workspace = true, features = ["typescript"] }
+ts-rs.workspace = true
 meh-testing.workspace = true
 flate2.workspace = true
 rcgen.workspace = true

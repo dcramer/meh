@@ -20,6 +20,7 @@ pub struct ItsPullRequest {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct PrNews {
     pub news: String,
     pub fails: bool,

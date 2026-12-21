@@ -13,6 +13,7 @@ use std::{
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Room(PathBuf);
 
 #[derive(Serialize, Deserialize)]

@@ -44,6 +44,7 @@ impl Other {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Seen {
     pub line: u64,
     pub needs_you: bool,

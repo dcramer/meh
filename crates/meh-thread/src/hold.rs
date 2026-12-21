@@ -7,6 +7,7 @@ mod words;
 pub use words::{now_waits_for_you, waits_for_you};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(from = "Saved", into = "Saved")]
 pub struct Hold {
     waits_for_you: Option<WaitsForYou>,
@@ -15,6 +16,7 @@ pub struct Hold {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(default)]
 struct Stop {
     why: Option<WaitsForYou>,
@@ -23,6 +25,7 @@ struct Stop {
 }
 
 #[derive(Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(default)]
 struct Saved {
     waits_for_you: Option<WaitsForYou>,

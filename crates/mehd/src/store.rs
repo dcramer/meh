@@ -9,6 +9,8 @@ mod ports;
 pub mod pull_requests;
 mod reads;
 mod repaired;
+#[cfg(test)]
+mod saved;
 mod search;
 mod smaller;
 pub mod tidying;
@@ -171,6 +173,7 @@ const KEEPS_AN_OLDER_MEHD_FROM_RUNNING_A_SANDBOXED_THREAD_OUTSIDE: &str = "
     AS (iif(json_valid(local), local -> '$.lives_in', NULL)) VIRTUAL;";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SavedRun {
     pub id: String,
     pub acked: u64,
@@ -183,6 +186,7 @@ pub struct SavedToolCall {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Local {
     pub repo: PathBuf,
     #[serde(default)]

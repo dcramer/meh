@@ -38,6 +38,7 @@ pub use put_away::{
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Worktree {
     pub(in crate::habitat) path: PathBuf,
     pub branch: String,
