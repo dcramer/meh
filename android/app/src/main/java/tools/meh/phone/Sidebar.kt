@@ -138,8 +138,8 @@ fun Sidebar(gateway: Gateway, trail: Trail, hide: (() -> Unit)? = null) {
         if (!looking) {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
-                    SidebarAction("settings", "Settings", trail.place == Place.Settings,
-                        gateway.state.rows("profiles").any { !it.isNull("needs") }) { go(Place.Settings) }
+                    SidebarAction("settings", "Settings", trail.place is Place.Settings,
+                        gateway.state.rows("profiles").any { !it.isNull("needs") }) { go(Place.Settings()) }
                 }
                 Box(Modifier.offset(x = 7.dp), contentAlignment = Alignment.Center) {
                     val active = trail.place == Place.Notifications

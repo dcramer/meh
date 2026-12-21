@@ -40,7 +40,11 @@ fun Shell(gateway: Gateway) {
             }
         }
     }
-    LaunchedEffect(gateway.goTo, gateway.startOver, gateway.panel) {
+    LaunchedEffect(gateway.goTo, gateway.startOver, gateway.panel, gateway.notifications.openList) {
+        if (gateway.notifications.openList) {
+            trail.go(Place.Notifications)
+            gateway.notifications.openList = false
+        }
         gateway.goTo?.let { trail.open(it); gateway.goTo = null }
         gateway.startOver?.let {
             gateway.lastProject = it
@@ -71,9 +75,17 @@ fun Shell(gateway: Gateway) {
         }
         if (trail.panel == null) trail.panel = panel
     }
+    gateway.signIn?.let { signIn ->
+        val profile = gateway.state.rows("profiles").find { it.str("id") == signIn.str("profile") }
+        if (profile != null) AddProfileSheet(gateway, profile, signIn.str("device"), dismiss = { gateway.signIn = null })
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val phone = maxWidth < 600.dp
         val covered = phone && (trail.atThreads || trail.panel != null) || !phone && trail.expanded
+        DisposableEffect(covered, trail.thread) {
+            gateway.notifications.visible = trail.thread.takeUnless { covered }
+            onDispose { gateway.notifications.visible = null }
+        }
         LaunchedEffect(covered) {
             focus.clearFocus()
             gateway.ask("covered", "on" to covered)
@@ -88,8 +100,10 @@ fun Shell(gateway: Gateway) {
 
     val ready = when (gateway.shot) {
         "new" -> gateway.start != null || gateway.state.rows("projects").isEmpty()
+        "usage" -> gateway.usage?.bool("asking") == false
         "live" -> gateway.liveReady
         "changes", "files", "panel" -> gateway.panelReady
+        "lock", "locked" -> false
         "jump" -> gateway.typed.isNullOrBlank() || gateway.found?.str("typed") == gateway.typed.trim()
         "thread", "sidebar" -> trail.thread?.let { gateway.loaded && gateway.pageWaiting[it] == "no" } ?: true
         else -> true
@@ -192,30 +206,23 @@ private fun MainPane(gateway: Gateway, trail: Trail, showSidebar: (() -> Unit)?)
     when (val place = trail.place) {
         is Place.Thread -> ThreadScreen(gateway, place.id, trail, showSidebar)
         Place.New -> NewThreadScreen(gateway, showSidebar, trail::open)
-        else -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            val title = when (place) {
-                Place.Settings -> "Settings"
-                Place.Notifications -> "Notifications"
-                else -> ""
+        is Place.Settings -> SettingsScreen(gateway, showSidebar, place.route)
+        Place.Notifications -> NotificationsScreen(gateway, showSidebar, trail::open)
+        Place.Empty -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (showSidebar != null) {
+                Box(Modifier.align(Alignment.Start)) { IconButton("panel-left", "Show the sidebar", action = showSidebar) }
             }
-            Row(Modifier.fillMaxWidth().height(Size.bar), verticalAlignment = Alignment.CenterVertically) {
-                if (showSidebar != null) IconButton("panel-left", "Show the sidebar", action = showSidebar)
-                else Spacer(Modifier.width(16.dp))
-                Text(title, color = look.text, style = Type.barTitle)
+            Spacer(Modifier.weight(1f))
+            val words = when {
+                !gateway.state.bool("synced") -> "Waiting for ${gateway.name.ifEmpty { "your gateway" }}."
+                gateway.state.obj("threads")?.length() == 0 -> "No threads yet."
+                else -> gateway.state.str("all_quiet")
             }
-            if (place == Place.Empty) {
-                Spacer(Modifier.weight(1f))
-                val words = when {
-                    !gateway.state.bool("synced") -> "Waiting for ${gateway.name.ifEmpty { "your gateway" }}."
-                    gateway.state.obj("threads")?.length() == 0 -> "No threads yet."
-                    else -> gateway.state.str("all_quiet")
-                }
-                Text(words, color = look.text, style = Type.greeting.copy(fontSize = Size.title))
-                Spacer(Modifier.height(14.dp))
-                Text("New thread", Modifier.background(look.raise2, RoundedCornerShape(Rounded.control))
-                    .press { trail.go(Place.New) }.padding(14.dp), color = look.text, style = Type.control)
-                Spacer(Modifier.weight(1f))
-            }
+            Text(words, color = look.text, style = Type.greeting.copy(fontSize = Size.title))
+            Spacer(Modifier.height(14.dp))
+            Text("New thread", Modifier.background(look.raise2, RoundedCornerShape(Rounded.control))
+                .press { trail.go(Place.New) }.padding(14.dp), color = look.text, style = Type.control)
+            Spacer(Modifier.weight(1f))
         }
     }
 }

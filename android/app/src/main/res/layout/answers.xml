@@ -1,0 +1,9 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+    <TextView android:id="@+id/question" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:maxLines="2" android:ellipsize="end" android:textAppearance="@android:style/TextAppearance.Material.Notification"/>
+    <TextView android:id="@+id/first" style="@style/Answer"/>
+    <TextView android:id="@+id/second" style="@style/Answer"/>
+    <TextView android:id="@+id/third" style="@style/Answer"/>
+    <TextView android:id="@+id/fourth" style="@style/Answer"/>
+</LinearLayout>

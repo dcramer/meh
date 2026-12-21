@@ -26,11 +26,16 @@ fun JSONObject.rows(key: String): List<JSONObject> {
     return List(list.length()) { list.getJSONObject(it) }
 }
 
+internal fun JSONObject.strings(key: String): List<String> {
+    val values = optJSONArray(key) ?: return emptyList()
+    return List(values.length()) { values.getString(it) }
+}
+
 class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private val extras = if (BuildConfig.DEBUG) intent.extras else null
     val shot = extras?.getString("MehShot")
-    val look = extras?.getString("MehLook")
+    private val look = extras?.getString("MehLook")
     val thread = extras?.getString("MehThread") ?: extras?.getString("MehShotThread")
     val typed = extras?.getString("MehShotTyped") ?: extras?.getString("MehTyped")
     private val mock = extras?.getString("MehMock")?.takeIf { it.isNotEmpty() }
@@ -38,6 +43,14 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val shotSay = if (testing) extras?.getString("MehShotSay") else null
     var shotAnswered by mutableStateOf(false)
     private val preferences = context.getSharedPreferences(if (testing) "shots" else "phone", Context.MODE_PRIVATE)
+    var theme by mutableStateOf(Theme.from(look ?: preferences.getString("theme", null)))
+        private set
+
+    fun chooseTheme(next: Theme) {
+        theme = next
+        preferences.edit().putString("theme", next.slug).apply()
+    }
+
     var lastProject: String
         get() = preferences.getString("lastProject", "").orEmpty()
         set(value) { preferences.edit().putString("lastProject", value).apply() }
@@ -45,7 +58,16 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var screens by mutableStateOf<JSONObject?>(null)
     var liveReady by mutableStateOf(false)
     var panelReady by mutableStateOf(false)
+    var usage by mutableStateOf<JSONObject?>(null)
+    var signIn by mutableStateOf<JSONObject?>(null)
+    var callback by mutableStateOf<String?>(null)
+    var you by mutableStateOf("")
+    var isDemo by mutableStateOf(false)
+        private set
+    val mockShot = mock != null && shot != null
+    val lock = PhoneLock(this)
     val speech = Speech(this)
+    val notifications = Notifications(this)
     var state by mutableStateOf(JSONObject())
         private set
     var standing by mutableStateOf("starting")
@@ -88,12 +110,18 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         val home = File(context.noBackupFilesDir, if (testing) "shots" else "phone")
         phone = Native.start(home.absolutePath, this)
         if (phone == 0L) {
+            lock.failed()
             standing = "unpaired"
             trouble = "This phone couldn't start its connection."
         } else if (mock != null && shot != "pair") {
             val instant = extras?.getBoolean("MehMockInstant", shot != null) == true
-            ask("mock", "scenario" to mock, "instant" to instant)
+            demo(mock, instant)
         }
+    }
+
+    private fun demo(scenario: String, instant: Boolean = false) {
+        isDemo = true
+        ask("mock", "scenario" to scenario, "instant" to instant)
     }
 
     val needsYou: List<String>
@@ -114,7 +142,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             ask("open_link", "url" to uri.toString())
         } else if (standing == "unpaired" || standing == "removed") {
             when (uri.host) {
-                "demo" -> ask("mock", "scenario" to uri.path.orEmpty().trim('/').ifEmpty { "typical" })
+                "demo" -> demo(uri.path.orEmpty().trim('/').ifEmpty { "typical" })
                 "pair" -> invited = uri.toString()
             }
         } else {
@@ -125,11 +153,12 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     fun front() {
         sleep?.cancel()
         ask("zone", "name" to TimeZone.getDefault().id)
-        ask("in_front")
+        lock.front()
         speech.front()
     }
 
     fun back() {
+        lock.back()
         speech.back()
         ask("in_back")
         keepDrafts()
@@ -194,11 +223,19 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         val thread = event.str("thread")
         when (event.str("heard")) {
             "standing" -> {
+                val previous = standing
                 standing = event.str("standing")
+                you = event.str("you")
                 name = event.str("gateway")
                 why = event.str("why")
                 if (standing == "unpaired" || standing == "removed") {
+                    if (previous != "starting") isDemo = false
+                    notifications.clear()
                     speech.cancel()
+                    usage = null
+                    signIn = null
+                    callback = null
+                    screens = null
                     state = JSONObject()
                     start = null
                     models = JSONObject()
@@ -207,14 +244,22 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                     answered.clear()
                     found = null
                     panel = null
-                    screens = null
                     hasQueue = false
                 }
                 pendingLink?.let { pendingLink = null; link(it) }
             }
-            "view" -> state = event
+            "view" -> {
+                state = event
+                notifications.refresh()
+            }
+            "lock" -> lock.hear(event)
+            "alert" -> notifications.alert(event)
             "speech_model" -> speech.model(event)
             "speech" -> speech.hear(event)
+            "usage" -> usage = event
+            "screens" -> screens = event
+            "sign_in" -> signIn = event
+            "chatgpt_callback" -> callback = event.str("back")
             "start" -> start = event
             "models" -> {
                 val menus = event.rows("menus")
@@ -243,7 +288,6 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "go" -> goTo = thread
             "start_over" -> startOver = event.str("project")
             "found" -> found = event
-            "screens" -> screens = event
             "open_panel" -> panel = event
             "answered" -> answered[thread] = true
             "trouble" -> trouble = event.str("text")

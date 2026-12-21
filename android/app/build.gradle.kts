@@ -88,6 +88,8 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("com.caverock:androidsvg-aar:1.4")
+    implementation("androidx.fragment:fragment-ktx:1.8.8")
+    implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.camera:camera-camera2:1.4.2")
     implementation("androidx.camera:camera-lifecycle:1.4.2")
     implementation("androidx.camera:camera-view:1.4.2")

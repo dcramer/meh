@@ -109,7 +109,7 @@ fun ThreadMenu(gateway: Gateway, thread: String, expanded: Boolean, dismiss: () 
 }
 
 @Composable
-private fun ConfirmAction(
+fun ConfirmAction(
     title: String, button: String, dismiss: () -> Unit, confirm: () -> Unit, content: @Composable () -> Unit
 ) {
     val look = LocalLook.current

@@ -7,7 +7,7 @@ import org.json.JSONObject
 sealed interface Place {
     data class Thread(val id: String) : Place
     data object New : Place
-    data object Settings : Place
+    data class Settings(val route: String = "settings") : Place
     data object Notifications : Place
     data object Empty : Place
 
@@ -16,14 +16,16 @@ sealed interface Place {
             place.has("thread") -> Thread(place.str("thread"))
             place.has("new_thread") || place.has("project") -> New
             place.has("notifications") -> Notifications
-            place.has("settings") || place.has("profile") || place.has("usage") -> Settings
+            place.has("profile") -> Settings("profile:" + place.str("profile"))
+            place.has("settings") -> Settings(place.str("settings").lowercase())
             else -> null
         }
 
         fun first(gateway: Gateway): Place {
-            when (gateway.shot) {
+            when (val shot = gateway.shot) {
                 "new" -> return New
-                "settings" -> return Settings
+                "settings", "themes", "usage", "profiles", "profile", "devices", "device", "about", "speech" ->
+                    return Settings(shot)
                 "notifications" -> return Notifications
             }
             val rows = gateway.state.rows("sections").flatMap { it.rows("rows") }
@@ -70,7 +72,7 @@ class Trail(initial: Place, drawer: Boolean) {
                 val name = when (val place = it.place) {
                     is Place.Thread -> place.id
                     Place.New -> "new"
-                    Place.Settings -> "settings"
+                    is Place.Settings -> "settings:" + place.route
                     Place.Notifications -> "notifications"
                     Place.Empty -> ""
                 }
@@ -82,8 +84,7 @@ class Trail(initial: Place, drawer: Boolean) {
                     "new" -> Place.New
                     "notifications" -> Place.Notifications
                     "" -> Place.Empty
-                    "settings" -> Place.Settings
-                    else -> Place.Thread(name)
+                    else -> if (name.startsWith("settings:")) Place.Settings(name.substringAfter(':')) else Place.Thread(name)
                 }
                 Trail(place, it[1] as Boolean).apply {
                     listHidden = it[2] as Boolean

@@ -5,7 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import android.view.Window
-import androidx.activity.ComponentActivity
+import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -14,8 +14,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
+import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.delay
 
 fun Window.bars(look: Look) {
@@ -36,17 +39,21 @@ class Meh : Application() {
     fun gateway(intent: Intent) = connection ?: Gateway(this, intent).also { connection = it }
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val gateway by lazy { (application as Meh).gateway(intent) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val lock = gateway.lock
+        lock.bind(this)
+        if (lock.protect) window.addFlags(FLAG_SECURE)
         if (savedInstanceState == null) intent.data?.let(gateway::link)
         setContent {
-            val theme = Theme.from(gateway.look)
+            val theme = gateway.theme
             val look = Look.of(theme, isSystemInDarkTheme())
             SideEffect {
+                if (lock.protect) window.addFlags(FLAG_SECURE) else window.clearFlags(FLAG_SECURE)
                 window.bars(look)
             }
             LaunchedEffect(look) {
@@ -57,14 +64,29 @@ class MainActivity : ComponentActivity() {
                 LocalStill provides (gateway.shot != null),
                 LocalTextSelectionColors provides TextSelectionColors(look.text, look.focus.copy(alpha = 0.3f))
             ) {
-                Box(Modifier.fillMaxSize().background(look.ink)) {
-                    when (gateway.standing) {
-                        "starting" -> Unit
-                        "unpaired", "removed" -> {
+                val pages = rememberSaveableStateHolder()
+                val online = gateway.standing == "online"
+                LaunchedEffect(online) {
+                    if (online && gateway.shot == "locked") lock.showLocked()
+                }
+                Box(Modifier.fillMaxSize().background(look.ink), contentAlignment = Alignment.TopCenter) {
+                    when {
+                        !lock.known -> Unit
+                        lock.covered -> {
+                            LockCover(lock)
+                            ShotReady(gateway, online && gateway.shot == "locked" && lock.on)
+                        }
+                        gateway.standing == "starting" -> Unit
+                        gateway.standing == "unpaired" || gateway.standing == "removed" -> {
                             Box(Modifier.safeDrawingPadding()) { PairScreen(gateway) }
                             ShotReady(gateway, gateway.shot == "pair")
                         }
-                        else -> if (gateway.state.has("threads")) {
+                        lock.offered -> {
+                            LockOffer(gateway)
+                            ShotReady(gateway, online && gateway.shot == "lock")
+                        }
+                        gateway.state.has("threads") -> pages.SaveableStateProvider(gateway.you) {
+                            if (lock.active) NotificationAccess(gateway)
                             PageActions(gateway)
                             Shell(gateway)
                         }
@@ -72,6 +94,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        gateway.lock.unbind()
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
