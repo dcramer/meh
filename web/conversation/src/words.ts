@@ -1,5 +1,5 @@
 import type { Held, ModelChoice, Names, PlanItem, Printed, PullRequest, Sender, Step, StepKind, SubthreadNow, Wait, WakeUp } from "./proto.ts";
-import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, isRunning, isTimer, wokenBy } from "./items.ts";
+import { type ItemOf, type Picture, type PlacedStep, type Stretch, type Turn, isRunning, isTimer, stepsIn, wokenBy } from "./items.ts";
 import { PR } from "./pr-status.ts";
 import { brief, clockOn, count, duration, spent } from "./time.ts";
 
@@ -52,6 +52,14 @@ const VERBS: Record<StepKind, [now: string, past: string]> = {
   other: ["using", "used"],
 };
 
+const DOING: Record<StepKind, string> = {
+  read: "reading a file",
+  search: "searching",
+  edit: "editing a file",
+  run: "running a command",
+  other: "using a tool",
+};
+
 export function stepsSentence(steps: PlacedStep[], helper: string | null): Part[] {
   const running = steps.filter(isRunning);
   const settled = steps.filter((step) => !isRunning(step));
@@ -69,11 +77,13 @@ function ended(parts: Part[]): Part[] {
   return last.code.endsWith("…") ? parts : [...parts.slice(0, -1), { ...last, end: "." }];
 }
 
-export function worked({ settled, workedMs }: Stretch, { workingSince }: Turn, now: number): string {
+export function worked(stretch: Stretch, { workingSince }: Turn, now: number): string {
+  const { settled, workedMs } = stretch;
+  const steps = stepsIn(stretch);
   const isGoing = !settled && workingSince !== null;
   const time = workedMs + (isGoing ? Math.max(0, now - workingSince) : 0);
-  if (isGoing) return `Working for ${spent(time)}`;
-  return `Worked for ${time < 1000 ? "less than 1s" : spent(time)}`;
+  const said = isGoing ? `Working for ${spent(time)}` : `Worked for ${time < 1000 ? "less than 1s" : spent(time)}`;
+  return steps ? `${said}, ${count(steps, "step")}` : said;
 }
 
 export type Made = { said: Part[]; opens: "changes" | "pr"; about: string; verb?: string };
@@ -299,12 +309,12 @@ export interface Mood {
   isAway: boolean;
 }
 
-export function status({ state, workingSince, items }: Turn, { trouble, isAway }: Mood, running?: Step): string {
+export function status({ state, workingSince, items }: Turn, { trouble, isAway }: Mood, running?: Step, helper: string | null = null): string {
   if (state === "paused") return "Starting again.";
   if (workingSince === null) return "Waiting for your answer.";
   if (isAway) return "Offline.";
   if (trouble) return trouble;
-  if (running) return `${initial(VERBS[running.action][0])}.`;
+  if (running) return `${initial(`${helper ? "a helper is " : ""}${DOING[running.action]}`)}.`;
   const last = items.at(-1);
   return last?.is === "said" && last.live ? "Writing." : "Thinking.";
 }

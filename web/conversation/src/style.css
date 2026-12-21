@@ -85,7 +85,10 @@ main:has(> .sending[hidden]) > .log > .turn:last-child { padding-bottom: 0; }
 :is(.agent, .did, .line) + .you { margin-top: 10px; }
 :is(.agent, .did, .line) + :is(.did, .line) { margin-top: -6px; }
 :is(.did, .line) + .agent { margin-top: 6px; }
-.past .what { color: var(--yours); }
+.past .what, .aside .what { color: var(--yours); }
+.brief .words { height: 40px; overflow: hidden; }
+.brief .words > :not(:first-child), .brief .md > :not(:first-child) { display: none; }
+.brief .md > :first-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-height: 40px; overflow: hidden; }
 .fold { display: flex; justify-content: space-between; gap: 12px; }
 .stamp { flex: none; display: flex; align-items: center; gap: 6px; height: 20px; line-height: 20px; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; user-select: none; -webkit-user-select: none; }
 @media (hover: none) { .stamp { display: none; } }
@@ -106,10 +109,10 @@ main:has(> .sending[hidden]) > .log > .turn:last-child { padding-bottom: 0; }
 .from .link:focus-visible { outline-offset: -2px; }
 .theirs .words.cut { max-height: var(--shown); mask-image: linear-gradient(#000 calc(var(--shown) - 28px), transparent var(--shown)); }
 .cut .past, .cut .past ~ *, .cut .md:has(> .past) ~ .md { display: none; }
-:is(.theirs:not(.task), .past) .words { font-size: var(--control); line-height: 20px; }
-:is(.theirs:not(.task), .past) :is(.words, .md) { gap: 8px; }
-:is(.theirs:not(.task), .past) .words :not(pre, .link) > code { display: inline-block; line-height: inherit; max-width: 100%; vertical-align: bottom; padding: 0; background: none; color: inherit; font-size: 12px; }
-:is(.theirs:not(.task), .past) .md :is(h2, h3, h4, h5, h6) { margin: 4px 0 -4px; font-size: var(--control); line-height: 20px; color: var(--text); }
+:is(.theirs:not(.task), .past, .aside) .words { font-size: var(--control); line-height: 20px; }
+:is(.theirs:not(.task), .past, .aside) :is(.words, .md) { gap: 8px; }
+:is(.theirs:not(.task), .past, .aside) .words :not(pre, .link) > code { display: inline-block; line-height: inherit; max-width: 100%; vertical-align: bottom; padding: 0; background: none; color: inherit; font-size: 12px; }
+:is(.theirs:not(.task), .past, .aside) .md :is(h2, h3, h4, h5, h6) { margin: 4px 0 -4px; font-size: var(--control); line-height: 20px; color: var(--text); }
 .task { --shown: 288px; padding-bottom: 24px; }
 .what > .asked { font-size: var(--control); line-height: 20px; color: var(--quiet); }
 .asked .md { gap: 8px; }

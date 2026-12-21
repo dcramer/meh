@@ -36,7 +36,7 @@ const says = (tab: Tab) => tab.run<string>(`return document.querySelector(".log"
 
 test("a folded turn says how long it took before its work is here, and opening it brings it", async () => {
   const { tab } = await open();
-  assert.match(await tab.run(`return ${fold(-2)}.innerText`), /^Worked for [^,]*$/);
+  assert.match(await tab.run(`return ${fold(-2)}.innerText`), /^Worked for [^,]*, 1 step$/);
   assert.deepEqual(await asked(tab), []);
   await tab.run(`document.querySelector(".scroll").scrollTop -= 200; ${frame}`);
   const before = await topOf(tab, fold(-2));
@@ -167,7 +167,7 @@ test("a place in a turn that isn't here yet is found once it is", async () => {
 
 test("what's being written goes on while a turn above it comes in", async () => {
   const { tab } = await open();
-  await tab.run(`meh.hear({ tell: "live", live: { live: "text", message: "m", append: "Half of it\\n\\nis" } }); ${frame} ${fold(-2)}.click(); ${frame}`);
+  await tab.run(`meh.hear({ tell: "live", live: { live: "text", message: "m", append: "Half of it\\n\\nis" } }); ${frame} ${fold(-1)}.click(); ${fold(-2)}.click(); ${frame}`);
   const [seq] = await asked(tab);
   await brings(tab, seq!, first + 1, second);
   await tab.run(`meh.hear({ tell: "live", live: { live: "text", message: "m", append: " here.\\n\\nAnd" } }); ${frame}`);

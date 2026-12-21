@@ -98,6 +98,7 @@ test("text on its way shows a block at a time, and nothing already shown is draw
   const live = (append: string) => tab.run(`meh.hear({ tell: "live", live: ${JSON.stringify({ live: "text", message: "live1", append })} }); await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);`);
   const last = "[...document.querySelectorAll('.turn:last-child .agent')].at(-1)";
   const shown = () => tab.run<string>(`return ${last}.querySelector(".md").innerText.trim()`);
+  await tab.run("document.querySelector('.turn:last-child .fold .act').click()");
   await live("First **pa");
   assert.equal(await shown(), "");
   await live("rt**.\n\nSecond");

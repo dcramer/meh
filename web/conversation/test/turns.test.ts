@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Item, type ItemOf, type Turn, awaited, isUnseen, lead, shownResults, stretches } from "../src/items.ts";
+import { type Item, type ItemOf, type Turn, awaited, isUnseen, lead, saying, shownResults, stretches } from "../src/items.ts";
 import type { Archived, Block, Event, EventKind, PrCard, Sending, SubthreadEnd, SubthreadNow, Wait } from "../src/proto.ts";
 import { Turns } from "../src/turns.ts";
 import { Log } from "../src/log.ts";
@@ -27,6 +27,7 @@ const is = (items: Item[]) => items.map((item) => item.is);
 const items = (...kinds: EventKind[]) => turnsOf(...kinds).all.flatMap((turn) => turn.items);
 const shown = (turn: Turn) => [...lead(turn), ...stretches(turn).flatMap(({ items, work }) => items.filter((item) => !work.has(item)))];
 const work = (turn: Turn) => stretches(turn).flatMap((stretch) => [...stretch.work]);
+const quietly = (turn: Turn) => stretches(turn).flatMap((stretch) => saying(stretch)?.key ?? []);
 const only = <K extends Item["is"]>(list: Item[], kind: K): ItemOf<K> => {
   const found = list.filter((item): item is ItemOf<K> => item.is === kind);
   assert.equal(found.length, 1);
@@ -78,12 +79,23 @@ test("a turn is your message, its work and its answer", () => {
   assert.deepEqual(is(work(all[0]!)), ["said", "steps"]);
 });
 
-test("while a turn is going, only the latest it said shows, with what it made and told you, in the order it came", () => {
+test("while a turn is going, all it says is work, and what it made and told you shows in the order it came", () => {
   const made: EventKind = { kind: "shown", content: [image], by: "show" };
   const turn = turnsOf(you("a"), started, said("m"), step("1", "read", "a"), made, replied("r"), said("n")).last!;
-  assert.deepEqual(is(shown(turn)), ["message", "gallery", "reply", "said"]);
-  assert.deepEqual(is(work(turn)), ["said", "steps"]);
-  assert.equal(only(shown(turn), "said").key, "n");
+  assert.deepEqual(is(shown(turn)), ["message", "gallery", "reply"]);
+  assert.deepEqual(is(work(turn)), ["said", "steps", "said"]);
+});
+
+test("the latest it said is there quietly, until it says something newer or the turn is over", () => {
+  const going: EventKind[] = [you("a"), started, said("m"), step("1", "read", "a"), said("n"), step("2", "read", "b")];
+  assert.deepEqual(quietly(turnsOf(...going).last!), ["n"]);
+  assert.deepEqual(quietly(turnsOf(...going, replied("r")).last!), []);
+  assert.deepEqual(quietly(turnsOf(...going, you("b")).last!), ["n"]);
+  assert.deepEqual(quietly(turnsOf(...going, you("b"), said("o")).last!), ["o"]);
+  assert.deepEqual(quietly(turnsOf(...going, said("o"), finished).last!), []);
+  const writing = turnsOf(...going);
+  writing.hear({ live: "text", message: "o", append: "It" }, MINUTE);
+  assert.deepEqual(quietly(writing.last!), ["n"]);
 });
 
 test("what it made is below what it said once a turn is over", () => {
@@ -134,7 +146,9 @@ test("the work before a question folds, and what the agent said about it stays a
   assert.deepEqual(is(work(turn)), ["said", "steps"]);
   const later = turnsOf(...before, answer, step("2", "read", "b"), said("n")).last!;
   assert.deepEqual(stretches(later).map(({ settled }) => settled), [true, true, false]);
-  assert.deepEqual(is(shown(later)), ["message", "said", "question", "message", "said"]);
+  assert.deepEqual(is(shown(later)), ["message", "said", "question", "message"]);
+  const looked = turnsOf(you("a"), started, said("m", "I'll check."), step("1", "read", "a"), asked).last!;
+  assert.deepEqual([is(shown(looked)), is(work(looked))], [["message", "question"], ["said", "steps"]]);
 });
 
 test("your answer is a message of yours, after all the agent said before you gave it", () => {
@@ -153,7 +167,7 @@ test("an answer waits outside of the conversation until the agent takes it", () 
   const turns = turnsOf(...going);
   assert.deepEqual(turns.queue.map(({ id, answers }) => [id, answers?.question]), [["b", undefined], ["q", "Which?"]]);
   assert.equal(turns.question, null);
-  assert.deepEqual(shown(turns.last!).map((item) => item.key), ["a", "q", "n"]);
+  assert.deepEqual(shown(turns.last!).map((item) => item.key), ["a", "q"]);
   const taken: EventKind = { kind: "delivered", messages: ["b"], answers: ["q"] };
   const { all, queue } = turnsOf(...going, finished, taken, started);
   assert.deepEqual(queue, []);
@@ -336,10 +350,12 @@ test("a stopped turn can be resumed until the thread goes on", () => {
   assert.deepEqual(canResume(you("b"), started, interrupted), [false, true]);
 });
 
-test("what the agent said last before it was stopped is still its answer", () => {
-  const turn = turnsOf(you("a"), started, said("m", "Let me look."), step("1", "read", "a"), interrupted).last!;
-  assert.deepEqual(is(shown(turn)), ["message", "said", "stopped"]);
-  assert.deepEqual(is(work(turn)), ["steps"]);
+test("what the agent said before it was stopped is its answer only if it did nothing after", () => {
+  const looked = turnsOf(you("a"), started, said("m", "Let me look."), step("1", "read", "a"), interrupted);
+  assert.deepEqual([is(shown(looked.last!)), is(work(looked.last!))], [["message", "stopped"], ["said", "steps"]]);
+  const told = turnsOf(you("a"), started, step("1", "read", "a"), said("m", "It subtracts."), interrupted);
+  assert.deepEqual([is(shown(told.last!)), is(work(told.last!))], [["message", "said", "stopped"], ["steps"]]);
+  assert.deepEqual([looked.news, told.news], [1, 2]);
 });
 
 test("every reply shows, in the order they were sent", () => {
@@ -424,11 +440,11 @@ const goingPlan = (turn: Turn) => stretches(turn).at(-1)!.plan?.items.map((item)
 test("a plan is one card, at the end until all of it is done", () => {
   const going = turnsOf(...planned).last!;
   assert.deepEqual(goingPlan(going), ["done", "doing"]);
-  assert.deepEqual(is(shown(going)), ["message", "said"]);
+  assert.deepEqual(is(shown(going)), ["message"]);
   const done = turnsOf(...planned, plan("done", "done")).last!;
   assert.equal(goingPlan(done), undefined);
-  assert.deepEqual(is(shown(done)), ["message", "said"]);
-  assert.deepEqual(is(work(done)), ["plan", "steps"]);
+  assert.deepEqual(is(shown(done)), ["message"]);
+  assert.deepEqual(is(work(done)).toSorted(), ["plan", "said", "steps"]);
   assert.deepEqual(goingPlan(turnsOf(...planned, plan("done", "done"), plan("done", "done", "doing")).last!), ["done", "done", "doing"]);
 });
 

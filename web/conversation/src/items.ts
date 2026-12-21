@@ -28,7 +28,7 @@ export type Item = { key: string; at: number; rev: number } & (
   | { is: "waited"; text: string; isTimer: boolean }
   | { is: "yourTurn"; text: string }
   | { is: "contact"; did: "told" | "began" | "read" | "stopped" | "started"; thread: Id; title: string; message: string; files: FileLink[] }
-  | { is: "away"; seq: number }
+  | { is: "away"; seq: number; steps: number }
   | { is: "stopped"; canResume: boolean }
   | { is: "failed"; error: string }
 );
@@ -132,6 +132,18 @@ export function answerIn({ settled, items, work }: Stretch): ItemOf<"said" | "re
   return settled ? (items.filter(isAnswer).at(-1) ?? null) : null;
 }
 
+export function saying({ settled, items }: Stretch): ItemOf<"said"> | null {
+  const latest = settled ? undefined : items.findLast((item) => (item.is === "said" && !item.live) || item.is === "reply");
+  return latest?.is === "said" ? latest : null;
+}
+
+export function lastWords(items: Item[]): ItemOf<"said"> | null {
+  const latest = items.findLast((item) => item.is === "said" || item.is === "steps" || item.is === "away");
+  return latest?.is === "said" ? latest : null;
+}
+
+export const stepsIn = ({ items }: Stretch) => items.reduce((sum, item) => sum + (item.is === "steps" ? item.steps.length : item.is === "away" ? item.steps : 0), 0);
+
 export const isNews = (item: Item) => item.is === "pr" || item.is === "waited" || item.is === "subthreads";
 
 export const isTimer = (item: Item | undefined) => item?.is === "waited" && item.isTimer;
@@ -157,7 +169,7 @@ export function stretches(turn: Turn): Stretch[] {
   let before = 0;
   const end = (settled: boolean, { workedMs }: { workedMs: number }) => {
     const key = found.length ? `${turn.key} ${found.length + 1}` : turn.key;
-    found.push({ key, settled, ...(settled ? settle(turn, items) : { items, work: workIn(turn, items) }), plan: null, workedMs: workedMs - before });
+    found.push({ key, settled, ...(settled ? settle(turn, items) : { items, work: workIn(turn, items, null) }), plan: null, workedMs: workedMs - before });
     before = workedMs;
     items = [];
   };
@@ -189,7 +201,7 @@ function settle(turn: Turn, items: Item[]): Pick<Stretch, "items" | "work"> {
   const said = beforeTheAnswer(turn.quiet ? items.filter((item) => item !== turn.answer) : items);
   return {
     items: [...said.filter((item) => !isMade(item) && !isLast(item)), ...said.filter(isMade), ...said.filter(isLast)],
-    work: workIn(turn, said, turn.quiet || items.some((item) => item.is === "reply")),
+    work: workIn(turn, said, turn.quiet || items.some((item) => item.is === "reply") ? null : lastWords(items)),
   };
 }
 
@@ -201,9 +213,8 @@ function beforeTheAnswer(items: Item[]): Item[] {
   return onTime.toSpliced(answer, 0, ...items.filter(isLate));
 }
 
-function workIn(turn: Turn, items: Item[], isAnswered = false): Set<Item> {
-  const latest = isAnswered ? null : items.findLast((item) => item.is === "said");
-  const stays = (item: Item) => isTalk(item) || isMade(item) || item === latest || item === turn.end;
+function workIn(turn: Turn, items: Item[], answer: ItemOf<"said"> | null): Set<Item> {
+  const stays = (item: Item) => isTalk(item) || isMade(item) || item === answer || item === turn.end;
   return new Set(items.filter((item) => !stays(item)));
 }
 

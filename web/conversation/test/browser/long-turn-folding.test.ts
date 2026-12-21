@@ -43,6 +43,8 @@ test("a running step's time doesn't move the page", async () => {
     const step = (id) => ({ kind: "step", id, action: "edit", subject: "/home/you/src/guard.rs", status: "running" });
     append({ kind: "turn_started" }, Date.now());
     append(step("new"), Date.now() + 60_000);
+    await new Promise(requestAnimationFrame);
+    document.querySelector(".turn:last-child .fold .act").click();
     const without = await height();
     append({ ...step("new"), status: "done" }, Date.now());
     append(step("old"), Date.now() - 5_000);

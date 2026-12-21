@@ -3,7 +3,7 @@ import { AwayView } from "./away-view.ts";
 import { clock } from "./clock.ts";
 import { GalleryView } from "./gallery.ts";
 import { CardView, type ItemView, LineView, PlanView, type ViewContext, drawMark, drawParts } from "./item-view.ts";
-import { type Item, type ItemOf, type Stretch, type Turn, answerIn, answersOf, isMade, isRunning, isUnseen, lead, runningNow, stretches, textsOf, wokenBy } from "./items.ts";
+import { type Item, type ItemOf, type Stretch, type Turn, answerIn, answersOf, isMade, isRunning, isUnseen, lead, runningNow, saying, stretches, textsOf, wokenBy } from "./items.ts";
 import { drawSaid } from "./markdown-view.ts";
 import { MessageView } from "./message-view.ts";
 import { arrive } from "./motion.ts";
@@ -112,6 +112,7 @@ export class TurnView {
     const { opened, reading } = this.#context;
     if (item.is === "steps" && isOpened(item, opened)) return true;
     const node = this.#items.get(item.key)?.view.el;
+    if (item.is === "said" && node?.classList.contains("brief")) return inUse(node);
     return !!node?.isConnected && !node.classList.contains("past") && (reading(node) || inUse(node));
   }
 
@@ -123,6 +124,7 @@ export class TurnView {
     const isOver = !!all.length && all.every((stretch) => stretch.settled);
     const folds = new Set<string>();
     let isAway = false;
+    let brief: HTMLElement | null = null;
     for (const stretch of all) {
       const key = `work ${stretch.key}`;
       const open = opened.has(key);
@@ -130,8 +132,14 @@ export class TurnView {
         nodes.push(this.#fold(key, stretch, open));
         folds.add(key);
       }
+      const latest = open ? null : saying(stretch);
+      if (latest) {
+        brief = this.#item(latest, news);
+        brief.classList.remove("past");
+        brief.classList.add("aside", "brief");
+      }
       for (const item of stretch.items) {
-        if (isElsewhere(item)) continue;
+        if (isElsewhere(item) || item === latest) continue;
         const isWork = stretch.work.has(item);
         const stays = isWork && this.#stays(item);
         if (isWork && !open && !stays) continue;
@@ -139,8 +147,9 @@ export class TurnView {
         isAway ||= item.is === "away";
         if (isOver && item === lastWord(turn, all)) nodes.push(...this.#drawMade(news));
         const node = this.#item(item, news);
-        node.classList.toggle("past", isWork && !stays);
-        node.classList.toggle("aside", item.is === "said" && (!stretch.settled || isWork));
+        node.classList.toggle("past", isWork && open && !stays);
+        node.classList.toggle("aside", item.is === "said" && isWork);
+        node.classList.toggle("brief", item.is === "said" && isWork && !open);
         nodes.push(node);
       }
     }
@@ -154,10 +163,10 @@ export class TurnView {
     const isHeld = turn.state === "paused" && turn.items.some((item) => item.is === "pause" && !item.over);
     if (turn.begun && !isOver && !isHeld) {
       this.#now ??= new NowLine(this.#context, () => this.#openRunning());
-      this.#now.show(turn);
-      nodes.push(this.#now.el);
+      this.#now.show(turn, opened.has(`work ${all.at(-1)!.key}`));
+      nodes.push(...(brief ? [brief] : []), this.#now.el);
     }
-    this.nodes = nodes.filter((node) => node !== this.#now?.el && node !== planNode);
+    this.nodes = nodes.filter((node) => node !== this.#now?.el && node !== planNode && node !== brief);
     const made = new Set(turn.items.filter(isMade).map(({ key }) => this.#items.get(key)?.view.el));
     this.steady = this.nodes.filter((node) => node !== this.#made && !made.has(node));
 
@@ -336,7 +345,7 @@ class NowLine {
   #turn: Turn | null = null;
   #steps: ItemOf<"steps">["steps"] = [];
   #helper: string | null = null;
-  #isOpened = false;
+  #isTold = false;
 
   constructor(context: ViewContext, open: () => void) {
     this.#context = context;
@@ -344,13 +353,13 @@ class NowLine {
     this.el = el("div", { class: "entry line now-line" }, this.#mark, this.#button);
   }
 
-  show(turn: Turn) {
+  show(turn: Turn, isWorkOpen: boolean) {
     this.#turn = turn;
     const group = runningNow(turn);
     this.#steps = group?.steps.filter(isRunning) ?? [];
-    this.#isOpened = !!group && isOpened(group, this.#context.opened);
+    this.#isTold = isWorkOpen && !!group && !isOpened(group, this.#context.opened);
     this.#helper = group?.helper ?? null;
-    this.#button.disabled = !this.#steps.length || this.#isOpened;
+    this.#button.disabled = !this.#isTold;
     setIcon(this.#mark, turn.state === "paused" ? "paused" : turn.workingSince === null ? "wait" : "running");
     this.tick(clock());
   }
@@ -359,11 +368,11 @@ class NowLine {
     if (!this.#turn) return;
     const { mood, send } = this.#context;
     const [first] = this.#steps;
-    const isTold = !!first && !this.#isOpened && !mood.trouble && !mood.isAway;
+    const isTold = !!first && this.#isTold && !mood.trouble && !mood.isAway;
     const began = isTold ? Math.min(...this.#steps.map((step) => step.began ?? now)) : now;
     const time = now - began >= 1000 ? spent(now - began) : "";
     if (this.#time.textContent !== time) this.#time.textContent = time;
-    const said = isTold ? words.stepsSentence(this.#steps, this.#helper) : [words.status(this.#turn, mood, first)];
+    const said = isTold ? words.stepsSentence(this.#steps, this.#helper) : [words.status(this.#turn, mood, first, this.#helper)];
     patch(this.#said, drawParts(said, send));
   }
 }
@@ -378,6 +387,7 @@ export function guess(turn: Turn, width: number): number {
     }, 14 + quoted(item)) : item.is === "gallery" ? 144 : item.is === "card" ? 300 : item.is === "screen" ? 72 : item.is === "suggestions" ? 32 + 64 * item.all.length : isElsewhere(item) ? 0 : 40;
   const all = stretches(turn);
   const shown = [...lead(turn), ...all.flatMap(({ items, work }) => items.filter((item) => !work.has(item))), ...all.flatMap(({ plan }) => plan ?? [])];
+  const quiet = all.some(saying) ? 54 : 0;
   const folds = all.filter((stretch) => hasFold(turn, stretch)).length;
-  return shown.reduce((sum, item) => sum + text(item), 40 * folds + (turn.files.size || (turn.pr && !turn.card) ? 48 : 0) + (turn.card ? 64 : 0) + 40);
+  return shown.reduce((sum, item) => sum + text(item), 40 * folds + quiet + (turn.files.size || (turn.pr && !turn.card) ? 48 : 0) + (turn.card ? 64 : 0) + 40);
 }

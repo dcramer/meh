@@ -1,5 +1,5 @@
 import type { Block, Event, EventKind, FileChange, Id, Live, PrCard, PullRequest, ScreenRef, Sender, Sending, Step, SubthreadNow, Wait } from "./proto.ts";
-import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isFile, isGoing, isNews, isPage, isPicture, isRunning, isUnseen, needsFix, standsAlone } from "./items.ts";
+import { type Answers, type Item, type ItemOf, type Placed, type PlacedStep, type Going, type Result, type Turn, isFile, isGoing, isNews, isPage, isPicture, isRunning, isUnseen, lastWords, needsFix, standsAlone } from "./items.ts";
 import { introduction } from "./words.ts";
 
 export type Unsent = Pick<Sending, "goes_back" | "busy" | "waits" | "not_sent">;
@@ -402,12 +402,12 @@ export class Turns {
     this.hear({ live: "text", message: live.key, append: text }, live.at);
   }
 
-  #skip({ seq, files }: Extract<Event, { kind: "skipped" }>, at: number) {
+  #skip({ seq, steps, files }: Extract<Event, { kind: "skipped" }>, at: number) {
     const turn = this.#working();
     this.#startClock(turn, at);
     this.#endStepGroups();
     for (const file of files ?? []) change(turn, file, 1);
-    this.#push(turn, { key: `away ${seq}`, is: "away", seq }, at);
+    this.#push(turn, { key: `away ${seq}`, is: "away", seq, steps: steps ?? 0 }, at);
   }
 
   #working(): Turn {
@@ -561,7 +561,7 @@ export class Turns {
     }
     if (turn.files.size && this.#pr && !turn.pr) this.#givePr(turn, this.#pr);
     turn.quiet = nothingForYou;
-    if (turn.answer?.is === "said" && !turn.quiet) {
+    if (turn.answer?.is === "said" && turn.answer === lastWords(turn.items) && !turn.quiet) {
       this.news++;
       this.#touch(turn, turn.answer);
     }
