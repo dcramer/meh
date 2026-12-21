@@ -2,13 +2,15 @@ use super::fit::Act;
 use crate::{
     look::{button_ground, look},
     names::Named as _,
-    over::then,
     rows::{Row, group, needs_you, section_with},
     shell::Shell,
     ui::{self, Weight},
 };
 use gpui_kit::*;
-use meh_client::connectors::{Row as Connector, Skill, ToReview};
+use meh_client::{
+    connectors::{Row as Connector, Skill, ToReview},
+    skills::details::Which,
+};
 
 pub const SEARCH: &str = "connector-skills";
 
@@ -52,7 +54,7 @@ impl Shell {
     fn reviews(button: Stateful<Div>, skill: ToReview, cx: &mut Context<Self>) -> Stateful<Div> {
         button.on_click(cx.listener(move |shell, _, window, cx| {
             cx.stop_propagation();
-            shell.review_skill(skill.clone(), then(|_, _, _| {}), window, cx);
+            shell.show_skill(Which::Connector(skill.clone()), None, window, cx);
         }))
     }
 
@@ -98,6 +100,21 @@ impl Shell {
         let switch = switch.on_click(cx.listener(move |shell, _, _, cx| {
             shell.switch_skill(&its, cx);
         }));
-        row.detail(skill.about.clone()).control(switch).render(cx)
+        let of = Which::Connector(skill.is.clone());
+        let open = SharedString::from(format!("open-{}", skill.is.uri));
+        let row = match skill.is.has_changed {
+            true => row.lead(needs_you(cx)),
+            false => row,
+        };
+        row.detail(skill.about.clone())
+            .in_brief()
+            .control(switch)
+            .opens(
+                open,
+                cx.listener(move |shell, _, window, cx| {
+                    shell.show_skill(of.clone(), None, window, cx);
+                }),
+            )
+            .render(cx)
     }
 }

@@ -156,8 +156,8 @@ impl Skills {
         let first = (*changed.first()?).clone();
         let names: Vec<_> = changed.iter().map(|skill| skill.name.clone()).collect();
         let about = match names.len() {
-            1 => format!("{} is off until you look at it", first.name),
-            _ => format!("{} are off until you look at them", all(&names)),
+            1 => format!("{} is off until you turn it on again", first.name),
+            _ => format!("{} are off until you turn them on again", all(&names)),
         };
         Some(Changed {
             words: format!("{} changed", count(names.len() as u64, "skill")),
@@ -212,11 +212,11 @@ mod tests {
         assert_eq!(one.how_many(), "1 of 3 skills on");
         let its = one.changed().unwrap();
         assert_eq!(its.words, "1 skill changed");
-        assert_eq!(its.about, "b is off until you look at it");
+        assert_eq!(its.about, "b is off until you turn it on again");
         assert_eq!(its.first.title(), "Turn on b again?");
         let two = skills(&[("a", changed), ("b", changed)]).changed().unwrap();
         assert_eq!(two.words, "2 skills changed");
-        assert_eq!(two.about, "a and b are off until you look at them");
+        assert_eq!(two.about, "a and b are off until you turn them on again");
         let none = skills(&[("a", Standing::Off), ("b", Standing::CantBeUsed)]);
         assert_eq!(
             (none.how_many(), none.changed()),

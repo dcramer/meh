@@ -48,10 +48,7 @@ use crate::{
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    component::{
-        input::{InputEvent, InputState},
-        text::{TextView, TextViewStyle},
-    },
+    component::input::{InputEvent, InputState},
     *,
 };
 use meh_client::{
@@ -1456,7 +1453,7 @@ impl Shell {
                 .line_height(relative(1.5))
                 .child(text.clone())
                 .into_any_element(),
-            View::Markdown { text } => render_markdown(text, &key, &look, cx),
+            View::Markdown { text } => render_markdown(text, &key, cx),
             View::Quiet { text } => ui::quiet(text.clone(), cx)
                 .line_height(relative(1.5))
                 .into_any_element(),
@@ -1853,22 +1850,14 @@ fn has_words(row: &Row, words: &str) -> bool {
         .all(|word| text.contains(word))
 }
 
-fn render_markdown(text: &str, key: &str, look: &Look, cx: &mut Context<Shell>) -> AnyElement {
+fn render_markdown(text: &str, key: &str, cx: &mut Context<Shell>) -> AnyElement {
     let shell = cx.weak_entity();
-    let style = TextViewStyle::default()
-        .heading_font_size(|_, _| ui::CONTROL)
-        .table_head(StyleRefinement::default().text_color(look.quiet));
-    TextView::markdown(SharedString::from(format!("text-{key}")), text.to_owned())
-        .image_source(|_| ImageSource::Custom(Arc::new(|_, _| None)))
-        .style(style)
-        .on_link_click(move |url, _, window, cx| {
-            let _ = shell.update(cx, |shell, cx| shell.open_link(url, window, cx));
-        })
-        .selectable(true)
-        .text_size(ui::CONTROL)
-        .line_height(relative(1.5))
-        .text_color(look.text)
-        .into_any_element()
+    let id = SharedString::from(format!("text-{key}"));
+    let follow = move |url: &str, window: &mut Window, cx: &mut App| {
+        let _ = shell.update(cx, |shell, cx| shell.open_link(url, window, cx));
+    };
+    let under_code = Some(look(cx).raise_2);
+    ui::markdown(id, text.to_owned(), |_| ui::CONTROL, under_code, cx, follow)
 }
 
 fn render_diff(path: &str, text: &str, key: &str, look: &Look) -> AnyElement {

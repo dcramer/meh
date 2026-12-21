@@ -1,5 +1,6 @@
 use super::{
     Index, SkillsThere,
+    connector_skills::{SkillFile, SkillToReview},
     endpoint::{Means, endpoint},
     work::{Doing, Key, Kind},
 };
@@ -44,6 +45,24 @@ pub struct UpdateSkills {
 }
 
 endpoint!(UpdateSkills: POST "/v2/skills/update" (), Admin => ());
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetSkill {
+    pub repository: String,
+    pub skill: String,
+}
+
+endpoint!(GetSkill: GET "/v2/skills/skill" (), Operate => SkillToReview);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetSkillFile {
+    pub repository: String,
+    pub skill: String,
+    pub sum: String,
+    pub path: String,
+}
+
+endpoint!(GetSkillFile: GET "/v2/skills/skill/file" (), Operate => SkillFile);
 
 const ANYWHERE: &str = "anywhere";
 const DEVICE: &str = "device:";

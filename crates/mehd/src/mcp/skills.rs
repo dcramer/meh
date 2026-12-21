@@ -1,5 +1,5 @@
 use super::{LARGEST_ANSWER, Refusal, TOO_LARGE};
-use crate::packs::{is_a_name, is_a_sum, stays_inside, sum_of};
+use crate::packs::{NOT_TEXT, is_a_name, is_a_sum, stays_inside, sum_of};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
@@ -173,18 +173,19 @@ impl Served {
         Some(sum_of(&serde_json::to_vec(&what).ok()?))
     }
 
-    pub fn sheet(&self) -> Option<&Resource> {
-        let Resources::Fixed(all) = &self.resources else {
-            return None;
-        };
-        all.iter().find(|file| file.uri == self.uri)
+    pub fn file(&self, path: &str) -> Result<&Resource, String> {
+        let its = self.files()?.into_iter().find(|file| file.path == path);
+        its.map(|file| file.is)
+            .ok_or_else(|| format!("it has no {path}"))
     }
 
-    pub fn sheet_from(&self, answer: &Value) -> Result<String, String> {
-        let sheet = self.sheet().ok_or("its files aren't fixed")?;
-        let sheet = String::from_utf8(sheet.read_from(answer)?).map_err(|_| "it isn't text")?;
-        self.check_sheet(&sheet)?;
-        Ok(sheet)
+    pub fn file_from(&self, path: &str, answer: &Value) -> Result<Vec<u8>, String> {
+        let file = self.file(path)?;
+        let content = file.read_from(answer)?;
+        if file.uri == self.uri {
+            self.check_sheet(std::str::from_utf8(&content).map_err(|_| NOT_TEXT)?)?;
+        }
+        Ok(content)
     }
 
     pub fn check_sheet(&self, sheet: &str) -> Result<(), String> {

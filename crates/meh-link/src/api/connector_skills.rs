@@ -87,6 +87,25 @@ pub enum Difference {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetConnectorSkillFile {
+    pub connector: Whose,
+    pub uri: String,
+    pub sum: String,
+    pub path: String,
+}
+
+endpoint!(
+    GetConnectorSkillFile: GET "/v2/connectors/{connector}/skill/file" (connector),
+        Operate => SkillFile
+);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SkillFile {
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnConnectorSkill {
     pub connector: Whose,
     pub uri: String,

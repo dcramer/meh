@@ -1,8 +1,10 @@
 pub mod about;
 
+use crate::mcp::shortened;
 use meh_link::{
     build::{hex, pack, unpack_at_most},
     pairing::Bytes,
+    seen,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -13,6 +15,8 @@ use std::{
 };
 
 pub const MOST_BYTES: u64 = 32 * 1024 * 1024;
+pub const NOT_TEXT: &str = "it isn't text";
+const LONGEST_SHOWN: usize = 256 * 1024;
 const LARGEST_WRITTEN: usize = 2 * MOST_BYTES as usize;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -28,6 +32,14 @@ pub struct Packed {
 
 pub fn sum_of(bytes: &[u8]) -> String {
     hex(Sha256::new_with_prefix(bytes))
+}
+
+pub fn as_text(content: Vec<u8>) -> Result<String, String> {
+    String::from_utf8(content).map_err(|_| NOT_TEXT.to_owned())
+}
+
+pub fn as_shown(text: &str) -> String {
+    shortened(&seen::lines(text), LONGEST_SHOWN)
 }
 
 pub fn is_a_sum(text: &str) -> bool {

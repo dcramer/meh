@@ -9,6 +9,7 @@ use gpui_kit::{
     component::{
         Sizable as _, Size,
         input::{Input, InputState},
+        text::{TextView, TextViewStyle},
     },
     *,
 };
@@ -19,7 +20,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::{BTreeSet, HashMap},
     rc::Rc,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -609,6 +610,48 @@ pub fn label(text: impl Into<SharedString>, cx: &App) -> Div {
         .text_size(px(12.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(text.into())
+}
+
+pub fn shade(cx: &App) -> Div {
+    let look = look(cx);
+    let colour = match look.dark {
+        true => Hsla::from(look.rail).opacity(0.6),
+        false => Hsla::from(look.text).opacity(0.25),
+    };
+    div().absolute().inset_0().occlude().bg(colour)
+}
+
+pub fn markdown(
+    id: SharedString,
+    text: impl Into<SharedString>,
+    heading: fn(u8) -> Pixels,
+    under_code: Option<Rgba>,
+    cx: &App,
+    follow: impl Fn(&str, &mut Window, &mut App) + Send + Sync + 'static,
+) -> AnyElement {
+    let look = look(cx);
+    let code = StyleRefinement::default().border_0();
+    let code = match under_code {
+        Some(ground) => code.bg(ground),
+        None => code.bg(transparent_black()).p_0(),
+    };
+    let style = TextViewStyle::default()
+        .heading_font_size(move |level, _| heading(level))
+        .code_block(code)
+        .inline_code(HighlightStyle {
+            background_color: under_code.map(Hsla::from),
+            ..Default::default()
+        })
+        .table_head(StyleRefinement::default().text_color(look.quiet));
+    TextView::markdown(id, text.into())
+        .image_source(|_| ImageSource::Custom(Arc::new(|_, _| None)))
+        .style(style)
+        .on_link_click(move |url, _, window, cx| follow(url, window, cx))
+        .selectable(true)
+        .text_size(CONTROL)
+        .line_height(relative(1.5))
+        .text_color(look.text)
+        .into_any_element()
 }
 
 pub fn heading(text: impl Into<SharedString>) -> Div {

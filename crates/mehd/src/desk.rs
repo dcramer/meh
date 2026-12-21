@@ -1558,10 +1558,9 @@ impl Desk {
         })
     }
 
-    async fn sheet_of_skill(&self, asked: order::SheetOfSkill) -> Result<String, String> {
+    async fn file_of_skill(&self, asked: order::FileOfSkill) -> Result<String, String> {
         let setup = self.set_up_by_itself(asked.connector, &asked.lent)?;
-        let read = self.0.proxy.sheet(self, &setup, &asked.uri, &asked.sum);
-        read.await
+        self.0.proxy.file_of_a_skill(self, &setup, &asked).await
     }
 
     async fn look_at_connector(&self, id: ConnectorId, lent: Lent) -> Result<ConnectorUse, String> {
@@ -1798,7 +1797,7 @@ impl Session {
             What::LookAtConnector(look) => {
                 answer(look, |its| desk.look_at_connector(its.connector, its.lent)).await
             }
-            What::SheetOfSkill(sheet) => answer(sheet, |its| desk.sheet_of_skill(its)).await,
+            What::FileOfSkill(file) => answer(file, |its| desk.file_of_skill(its)).await,
             What::CallsOfConnector(calls) => answer_now(calls, |its| {
                 worker.calls_of(its.connector.into(), its.most).map_err(say)
             }),

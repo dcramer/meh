@@ -2,9 +2,10 @@ use super::{At, Server, Setup, didnt_work};
 use crate::{
     desk::Desk,
     mcp::{Refusal, Run},
+    packs::as_text,
     process::Programs,
 };
-use meh_link::api::ConnectorUse;
+use meh_link::api::{ConnectorUse, order};
 use serde_json::json;
 use std::{
     collections::HashMap,
@@ -124,24 +125,29 @@ async fn look(desk: &Desk, setup: &Setup, run: &Run) -> Checked {
     Ok(desk.connectors().use_of(&setup.serving))
 }
 
-pub async fn sheet(desk: &Desk, setup: &Setup, uri: &str, sum: &str) -> Result<String, String> {
+pub async fn file_of_a_skill(
+    desk: &Desk,
+    setup: &Setup,
+    asked: &order::FileOfSkill,
+) -> Result<String, String> {
     let known = desk.connectors().learned(&setup.serving);
     let all = known.map(|known| known.skills).unwrap_or_default();
-    let its = all.into_iter().find(|its| its.uri == uri);
-    let its = its.filter(|its| its.sum().as_deref() == Some(sum));
+    let its = all.into_iter().find(|its| its.uri == asked.uri);
+    let its = its.filter(|its| its.sum().as_deref() == Some(&*asked.sum));
     let its = its.ok_or("its connector lists another one now. Look at it again")?;
+    let uri = &its.file(&asked.path)?.uri;
     let run = setup.run();
     let reading = async {
         let (thread, at) = (crate::new_thread(), At::of(&setup.serving));
         let server = Server::start_direct(desk, thread, setup, &run).await?;
-        let asked = json!({"uri": uri});
-        let asked = server
+        let what = json!({"uri": uri});
+        let answer = server
             .reach
-            .request(desk, thread, &at, "resources/read", asked);
-        let answer = server.heard(desk, asked.await);
-        let sheet = match answer {
-            Ok(answer) => match its.sheet_from(&answer) {
-                Ok(sheet) => Ok(sheet),
+            .request(desk, thread, &at, "resources/read", what);
+        let answer = server.heard(desk, answer.await);
+        let content = match answer {
+            Ok(answer) => match its.file_from(&asked.path, &answer) {
+                Ok(content) => Ok(content),
                 Err(why) => {
                     let _ = server.learn(desk, thread).await;
                     Err(format!("{why}. Look at it again").into())
@@ -150,11 +156,11 @@ pub async fn sheet(desk: &Desk, setup: &Setup, uri: &str, sum: &str) -> Result<S
             Err(why) => Err(why),
         };
         server.reach.end_direct().await;
-        sheet
+        content
     };
-    let sheet = timeout(LONGEST, reading).await;
-    let sheet = sheet.map_err(|_| "it took too long to answer")??;
-    Ok(run.words.hidden().out_of(&sheet))
+    let content = timeout(LONGEST, reading).await;
+    let content = content.map_err(|_| "it took too long to answer")??;
+    Ok(run.words.hidden().out_of(&as_text(content)?))
 }
 
 #[cfg(test)]

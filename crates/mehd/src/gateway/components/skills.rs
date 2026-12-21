@@ -2,6 +2,7 @@ mod archive;
 mod brought;
 mod looking;
 mod packs;
+mod reading;
 mod requests;
 mod store;
 #[cfg(test)]

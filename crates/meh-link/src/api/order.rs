@@ -51,10 +51,11 @@ requests! {
         TryChatGpt { account: Account, lent: Lent } => FoundAccount;
         LookAtConnector { connector: ConnectorId, lent: Lent } => ConnectorUse;
         DescribeConnector { connector: ConnectorId } => super::tools::ConnectorTools;
-        SheetOfSkill {
+        FileOfSkill {
             connector: ConnectorId,
             uri: String,
             sum: String,
+            path: String,
             lent: Lent,
         } => String;
         CallsOfConnector { connector: ConnectorId, most: usize } => Vec<super::calls::Call>;

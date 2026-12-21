@@ -7,18 +7,19 @@ use crate::{
         Gateway, GatewayError, Keep, Result, Step, View,
         shared::{access::Caller, sign_ins},
     },
-    mcp::shortened,
+    mcp::skills::SHEET,
+    packs::as_shown,
 };
 use meh_link::{
     answer::read,
     api::{
         connector_skills::{
-            ConnectorSkill, Difference, FileToReview, GetConnectorSkill, ListedSkill,
-            SkillToReview, Standing, TurnConnectorSkill,
+            ConnectorSkill, Difference, FileToReview, GetConnectorSkill, GetConnectorSkillFile,
+            ListedSkill, SkillFile, SkillToReview, Standing, TurnConnectorSkill,
         },
-        order::SheetOfSkill,
+        order::FileOfSkill,
     },
-    place, seen,
+    place,
     shared::{AgreedSkill, State as Settings, Whose},
 };
 use meh_proto::id::ConnectorId;
@@ -29,7 +30,6 @@ use std::{
 };
 
 const ANSWERS_WITHIN: Duration = Duration::from_secs(2 * 60);
-const LONGEST_SHEET: usize = 256 * 1024;
 const NOT_LISTED: &str = "its connector doesn't have that skill any more";
 const CHANGED_SINCE: &str = "it changed just now. Look at it again";
 const HAS_NO_SUM: &str = "its files can change at any time, so nobody can say yes to them";
@@ -139,12 +139,7 @@ pub(super) async fn get_connector_skill(
         .sum
         .clone()
         .ok_or_else(|| GatewayError::Worker(HAS_NO_SUM.into()))?;
-    let is_a_service =
-        gateway.with(|core| serving::of(&core.view().index().state, whose).is_some());
-    let sheet = match (is_a_service, whose) {
-        (false, Whose::Connector(id)) => on_a_device(&gateway, &caller, id, &uri, &sum).await?,
-        _ => serving::sheet_of(&gateway, whose, &uri, &sum).await?,
-    };
+    let sheet = file(&gateway, &caller, whose, (&uri, &sum, SHEET)).await?;
     gateway.with(|core| {
         let view = core.view();
         let now = listed(&view, whose, &uri)?;
@@ -158,9 +153,39 @@ pub(super) async fn get_connector_skill(
             name: now.name,
             about: now.about,
             sum,
-            sheet: shortened(&seen::lines(&sheet), LONGEST_SHEET),
+            sheet,
         })
     })
+}
+
+pub(super) async fn get_connector_skill_file(
+    gateway: Gateway,
+    caller: Caller,
+    asked: GetConnectorSkillFile,
+) -> Result<SkillFile> {
+    let GetConnectorSkillFile {
+        connector,
+        uri,
+        sum,
+        path,
+    } = asked;
+    let text = file(&gateway, &caller, connector, (&uri, &sum, &path)).await?;
+    Ok(SkillFile { text })
+}
+
+async fn file(
+    gateway: &Gateway,
+    caller: &Caller,
+    whose: Whose,
+    (uri, sum, path): (&str, &str, &str),
+) -> Result<String> {
+    let is_a_service =
+        gateway.with(|core| serving::of(&core.view().index().state, whose).is_some());
+    let text = match (is_a_service, whose) {
+        (false, Whose::Connector(id)) => on_a_device(gateway, caller, id, (uri, sum, path)).await?,
+        _ => serving::file_of_a_skill(gateway, whose, uri, sum, path).await?,
+    };
+    Ok(as_shown(&text))
 }
 
 fn files(now: &ListedSkill, agreed: Option<&AgreedSkill>) -> Vec<FileToReview> {
@@ -188,8 +213,7 @@ async fn on_a_device(
     gateway: &Gateway,
     caller: &Caller,
     connector: ConnectorId,
-    uri: &str,
-    sum: &str,
+    (uri, sum, path): (&str, &str, &str),
 ) -> Result<String> {
     let (worker, lent) = gateway.with(|core| {
         let view = core.view();
@@ -201,14 +225,15 @@ async fn on_a_device(
         let worker = worker.ok_or_else(|| GatewayError::Worker(nobody.into()))?;
         Result::Ok((worker, trying::lent(&view, connector)?))
     })?;
-    let what = SheetOfSkill {
+    let what = FileOfSkill {
         connector,
         uri: uri.to_owned(),
         sum: sum.to_owned(),
+        path: path.to_owned(),
         lent,
     };
     let said = gateway.ask_device(caller, worker, None, what.into(), ANSWERS_WITHIN);
-    Ok(read::<SheetOfSkill>(said.await?)?)
+    Ok(read::<FileOfSkill>(said.await?)?)
 }
 
 pub(super) async fn turn_connector_skill(

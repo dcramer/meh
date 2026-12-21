@@ -20,6 +20,7 @@ POST   /v2/connectors/{connector}/sign-in/finish admin    FinishSignIn
 POST   /v2/connectors/{connector}/sign-out admin    SignOut
 GET    /v2/connectors/{connector}/skill operate  GetConnectorSkill
 PUT    /v2/connectors/{connector}/skill operate  TurnConnectorSkill
+GET    /v2/connectors/{connector}/skill/file operate  GetConnectorSkillFile
 GET    /v2/connectors/{connector}/tools admin    GetConnectorTools
 POST   /v2/connectors/{connector}/try   admin    TryConnector
 GET    /v2/debug-report                 admin    GetDebugReport
@@ -96,6 +97,8 @@ GET    /v2/search                       read     SearchThreads
 GET    /v2/search/titles                read     SearchTitles
 POST   /v2/settings                     admin    ChangeSettings
 POST   /v2/skills/check                 admin    CheckSkills
+GET    /v2/skills/skill                 operate  GetSkill
+GET    /v2/skills/skill/file            operate  GetSkillFile
 POST   /v2/skills/update                admin    UpdateSkills
 GET    /v2/threads                      read     ListThreads
 POST   /v2/threads                      operate  StartThread

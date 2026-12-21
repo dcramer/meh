@@ -17,7 +17,9 @@ use crate::{
         shared::{api::once, sign_ins},
     },
     mcp::{self, Address, Answer, Client, Hidden, Listed, Place, Refusal, Room, skills},
-    now_ms, rpc,
+    now_ms,
+    packs::as_text,
+    rpc,
     store::connector_calls::{self, Called},
 };
 use axum::response::Response;
@@ -536,11 +538,12 @@ fn finds_for_itself(view: &View, whose: Whose) -> std::result::Result<Serving, S
     }
 }
 
-pub(super) async fn sheet_of(
+pub(super) async fn file_of_a_skill(
     gateway: &Gateway,
     whose: Whose,
     uri: &str,
     sum: &str,
+    path: &str,
 ) -> Result<String> {
     let finds = |view: &View| finds_for_itself(view, whose);
     let reads = async {
@@ -549,11 +552,10 @@ pub(super) async fn sheet_of(
         let its = known.skills.iter().find(|its| its.uri == uri);
         let its = its.filter(|its| its.sum().as_deref() == Some(sum));
         let its = its.ok_or("its connector lists another one now. Look at it again")?;
-        let answer = reached
-            .request("resources/read", json!({"uri": uri}))
-            .await?;
-        match its.sheet_from(&answer) {
-            Ok(sheet) => Ok(reached.hidden().out_of(&sheet)),
+        let file = json!({"uri": its.file(path)?.uri});
+        let answer = reached.request("resources/read", file).await?;
+        match its.file_from(path, &answer) {
+            Ok(content) => Ok(reached.hidden().out_of(&as_text(content)?)),
             Err(why) => {
                 reached.look(|_| true).await?;
                 Err(format!("{why}. Look at it again").into())

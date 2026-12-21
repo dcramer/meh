@@ -106,7 +106,14 @@ fn its(view: &View, caller: &Caller, sum: &str) -> Option<(String, Version, Path
 
 pub async fn pack_for(gateway: Gateway, caller: Caller, sum: String) -> Result<Vec<u8>> {
     let found = gateway.with(|core| its(&core.view(), &caller, &sum));
-    let (repository, version, folder) = found.ok_or_else(gone)?;
+    bring(&gateway, found.ok_or_else(gone)?).await
+}
+
+pub(super) async fn bring(
+    gateway: &Gateway,
+    (repository, version, folder): (String, Version, PathBuf),
+) -> Result<Vec<u8>> {
+    let sum = version.sum.clone();
     if let Some(pack) = read(&folder, &sum).await {
         return Ok(pack);
     }

@@ -71,8 +71,16 @@ impl Look {
     }
 }
 
+const FAINT_ON_ANY_GROUND: f32 = 0.065;
 const ON_ANY_GROUND: f32 = 0.14;
 const POINTED_AT: f32 = 0.19;
+
+pub fn faint_ground(on: &Colours<Rgba>) -> Rgba {
+    Rgba {
+        a: FAINT_ON_ANY_GROUND,
+        ..on.text
+    }
+}
 
 pub fn button_ground(on: &Colours<Rgba>) -> Rgba {
     Rgba {

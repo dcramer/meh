@@ -7,6 +7,14 @@ pub struct About {
 }
 
 pub fn about(sheet: &str) -> About {
+    let whole = whole(sheet);
+    About {
+        description: shortened(&whole.description),
+        ..whole
+    }
+}
+
+pub fn whole(sheet: &str) -> About {
     let mut lines = sheet.trim_start_matches('\u{feff}').lines().peekable();
     let mut about = About::default();
     if lines.next().map(str::trim_end) != Some("---") {
@@ -29,7 +37,6 @@ pub fn about(sheet: &str) -> About {
         }
         *its = said(&words);
     }
-    about.description = shortened(&about.description);
     about
 }
 

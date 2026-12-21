@@ -1,3 +1,4 @@
+pub mod details;
 mod menu;
 mod offers;
 

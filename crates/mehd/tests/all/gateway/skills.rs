@@ -10,7 +10,9 @@ use axum::{
 use flate2::{Compression, write::GzEncoder};
 use meh_link::api::{
     KnownSkills, SkillsThere, Whose,
-    skills::{CheckSkills, GetProjectSkills, GetThreadSkills, On, UpdateSkills},
+    skills::{
+        CheckSkills, GetProjectSkills, GetSkill, GetSkillFile, GetThreadSkills, On, UpdateSkills,
+    },
     updates::{Of, Stage, Underway},
     work::{Key, Kind},
 };
@@ -30,6 +32,7 @@ const FIRST: Files = &[
         "skills/ship/SKILL.md",
         "---\nname: ship\ndescription: Ships it\n---\n1",
     ),
+    ("skills/ship/more/how.md", "How."),
     ("skills/test/SKILL.md", "Test."),
 ];
 const SHIP_CHANGED: Files = &[
@@ -231,6 +234,23 @@ async fn a_thread_anywhere_has_the_skills_you_picked_and_others_changes_wait() {
         .collect();
     assert_eq!(abouts, [("ship", "Ships it"), ("test", "")]);
     assert!(remote.desk.skills(thread).await.is_empty(), "none is on");
+    let whole = |skill: &str| GetSkill {
+        repository: "acme/skills".into(),
+        skill: skill.into(),
+    };
+    let ship = app.ask(whole("ship")).await.unwrap();
+    assert_eq!((&*ship.about, &*ship.sheet), ("Ships it", FIRST[0].1));
+    let paths: Vec<_> = ship.files.iter().map(|file| &*file.path).collect();
+    assert_eq!(paths, ["SKILL.md", "more/how.md"]);
+    let file = |path: &str| GetSkillFile {
+        repository: "acme/skills".into(),
+        skill: "ship".into(),
+        sum: ship.sum.clone(),
+        path: path.into(),
+    };
+    assert_eq!(app.ask(file("more/how.md")).await.unwrap().text, "How.");
+    assert!(refusal(app.ask(file("../test/SKILL.md")).await).contains("it has no"));
+    assert!(refusal(app.ask(whole("nope")).await).contains("doesn't have that skill"));
 
     change(app, [skills("acme/skills", Some(only("ship")))]).await;
     has_in_time(&remote.desk, thread, "ship", |ship| {
@@ -258,7 +278,11 @@ async fn a_thread_anywhere_has_the_skills_you_picked_and_others_changes_wait() {
     assert!(refusal(stale).contains("changed again"));
     let by_worker = remote.client.ask(update('2')).await;
     assert!(refusal(by_worker).contains("only a client can"));
+    let still = app.ask(whole("ship")).await.unwrap();
+    assert_eq!(still.sum, ship.sum, "what threads have now");
     app.ask(update('2')).await.unwrap();
+    let old = app.ask(file("SKILL.md")).await;
+    assert!(refusal(old).contains("changed just now"));
     has_in_time(&remote.desk, thread, "ship", |ship| {
         ship.is_some_and(|ship| ship.ends_with('2'))
     })

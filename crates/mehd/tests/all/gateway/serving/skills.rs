@@ -1,7 +1,8 @@
 use super::*;
 use meh_link::{
     api::connector_skills::{
-        ConnectorSkill, Difference, GetConnectorSkill, SkillToReview, Standing, TurnConnectorSkill,
+        ConnectorSkill, Difference, GetConnectorSkill, GetConnectorSkillFile, SkillToReview,
+        Standing, TurnConnectorSkill,
     },
     api::connectors::RemoveConnector,
     api::skills::{GetProjectSkills, On},
@@ -148,8 +149,20 @@ async fn an_agent_gets_a_skill_only_while_whats_in_it_is_what_someone_said_yes_t
     assert_eq!(seen.sheet, SHEET);
     let paths: Vec<_> = seen.files.iter().map(|file| &*file.path).collect();
     assert_eq!(paths, ["SKILL.md", "sort.sh"]);
+    let shown = async |path: &str| {
+        let asked = GetConnectorSkillFile {
+            connector: tracker.into(),
+            uri: URI.to_owned(),
+            sum: seen.sum.clone(),
+            path: path.to_owned(),
+        };
+        let read = bench.remote.app.ask(asked).await;
+        read.map(|its| its.text).map_err(|why| why.to_string())
+    };
+    assert_eq!(shown("sort.sh").await.unwrap(), PROGRAM);
+    assert!(shown("../key").await.unwrap_err().contains("no ../key"));
     bench.listed(tracker, Standing::On).await;
-    assert_eq!(bench.service.reads_of(program), 0);
+    assert_eq!(bench.service.reads_of(program), 1);
 
     let (said, failed) = bench.reads(thread, "tracker:triage", None).await;
     assert!(!failed && said.contains("Run sort.sh."), "{said}");
@@ -215,6 +228,14 @@ async fn a_skill_of_a_program_on_a_device_is_read_there() {
     let its = bench.listed(desk, Standing::Off).await;
     let seen = bench.turns_on(desk, &its.uri).await;
     assert!(seen.sheet.ends_with("Tidy them.\n"), "{}", seen.sheet);
+    let asked = GetConnectorSkillFile {
+        connector: desk.into(),
+        uri: its.uri.clone(),
+        sum: seen.sum.clone(),
+        path: "SKILL.md".to_owned(),
+    };
+    let its_text = bench.remote.app.ask(asked).await.unwrap().text;
+    assert_eq!(its_text, seen.sheet);
     let thread = bench.remote.start("One").await;
     let (said, failed) = bench.reads(thread, "desk:tidy", None).await;
     assert!(!failed && said.ends_with("Tidy them.\n"), "{said}");

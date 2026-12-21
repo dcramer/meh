@@ -1,4 +1,9 @@
-use super::{State, changed_versions, key, settle, there::there};
+use super::{
+    State, changed_versions, key,
+    reading::{get_skill, get_skill_file},
+    settle,
+    there::there,
+};
 use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result,
@@ -17,6 +22,8 @@ pub fn routes() -> Routes {
     Routes::default()
         .on(get_thread_skills)
         .on(get_project_skills)
+        .on(get_skill)
+        .on(get_skill_file)
         .on(check)
         .on(update)
 }

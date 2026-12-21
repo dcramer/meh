@@ -5,7 +5,7 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{
     connectors::ToReview,
-    skills::{Choice, Menu, Offers},
+    skills::{Choice, Menu, Offers, details::Which},
 };
 use meh_link::api::{SkillsThere, WantSkills, Whose};
 use meh_proto::skills::being_named;
@@ -68,7 +68,10 @@ impl Shell {
                 quiet_start: choice.from.len(),
                 tail: tail.or(some_are_off.then_some(Tail::Room)),
                 ..Line::new(choice.name, move |shell, window, cx| match &off {
-                    Some(off) => shell.review_skill(off.clone(), write.clone(), window, cx),
+                    Some(off) => {
+                        let of = Which::Connector(off.clone());
+                        shell.show_skill(of, Some(write.clone()), window, cx);
+                    }
                     None => write(shell, window, cx),
                 })
             }

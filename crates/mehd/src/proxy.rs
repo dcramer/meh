@@ -17,7 +17,7 @@ use crate::{
 };
 use checks::Checks;
 use meh_link::{
-    api::{ConnectorUse, calls::Call},
+    api::{ConnectorUse, calls::Call, order},
     seen,
     servers::CONNECTORS,
     shared::McpServer,
@@ -486,14 +486,13 @@ impl Proxy {
         self.checks.check(desk, setup).await
     }
 
-    pub async fn sheet(
+    pub async fn file_of_a_skill(
         &self,
         desk: &Desk,
         setup: &Setup,
-        uri: &str,
-        sum: &str,
+        asked: &order::FileOfSkill,
     ) -> Result<String, String> {
-        let read = checks::sheet(desk, setup, uri, sum).await;
+        let read = checks::file_of_a_skill(desk, setup, asked).await;
         if read.is_err() {
             let _ = self.look(desk, setup).await;
         }

@@ -35,6 +35,7 @@ pub struct Row {
     is_refused: bool,
     is_code: bool,
     stays_on_one_line: bool,
+    is_brief: bool,
     two_lines: Option<TwoLines>,
     arrives: Option<ElementId>,
     focus: Option<FocusHandle>,
@@ -131,6 +132,13 @@ impl Row {
         self
     }
 
+    pub fn in_brief(self) -> Self {
+        Self {
+            is_brief: true,
+            ..self.on_one_line()
+        }
+    }
+
     pub fn two_lines(mut self, who: Div, ends: Vec<AnyElement>, has_chevron: bool) -> Self {
         let parts = std::iter::once(who.into_any_element()).chain(ends);
         self.two_lines = Some(TwoLines {
@@ -190,6 +198,7 @@ impl Row {
                     false => ui::quiet(self.detail, cx),
                 };
                 let detail = detail.line_height(relative(1.45));
+                let detail = detail.when(self.is_brief, |detail| detail.flex_1().truncate());
                 words.child(
                     div()
                         .flex()

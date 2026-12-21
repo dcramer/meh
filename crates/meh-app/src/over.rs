@@ -10,7 +10,7 @@ use crate::{
     settings::themes,
     setup::Setup,
     shell::{At, Shell},
-    skill_review::Reading,
+    skill_dialog::SkillDialog,
     ui::{self, Ring as _, Weight, sentence},
 };
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
@@ -283,7 +283,6 @@ pub struct Dialog {
     pub title: String,
     pub text: String,
     permissions: Vec<Permissions>,
-    pub skill: Option<Reading>,
     pub commands: Vec<(String, String)>,
     scroll: ScrollHandle,
     pub field: Option<Entity<InputState>>,
@@ -299,15 +298,7 @@ pub struct Dialog {
 
 impl Dialog {
     fn is_ready(&self) -> bool {
-        !self.waits && self.skill.as_ref().is_none_or(Reading::is_done)
-    }
-
-    pub fn also_does(&mut self, name: &'static str, run: Then) {
-        self.other = Other::Does { name, run };
-    }
-
-    pub fn opened(&self) -> usize {
-        self.opened
+        !self.waits
     }
 
     fn just_opened(&self) -> bool {
@@ -327,10 +318,6 @@ enum Other {
     Nothing,
     Cancel,
     Keep,
-    Does {
-        name: &'static str,
-        run: Then,
-    },
     Page {
         name: &'static str,
         url: &'static str,
@@ -340,6 +327,7 @@ enum Other {
 pub enum Over {
     List(List),
     Dialog(Dialog),
+    Skill(SkillDialog),
     Leaving { opened: usize },
     Notifications(notifications::Popover),
     Underway { opened: usize },
@@ -454,7 +442,13 @@ impl Shell {
                 self.choose(first);
             }
             Some(Over::Dialog(dialog)) => dialog.trouble = None,
-            Some(Over::Leaving { .. } | Over::Notifications(_) | Over::Underway { .. }) | None => {}
+            Some(
+                Over::Skill(_)
+                | Over::Leaving { .. }
+                | Over::Notifications(_)
+                | Over::Underway { .. },
+            )
+            | None => {}
         }
         cx.notify();
     }
@@ -693,7 +687,6 @@ impl Shell {
             title: title.into(),
             text: text.into(),
             permissions: vec![],
-            skill: None,
             commands,
             scroll: ScrollHandle::new(),
             field: None,
@@ -825,7 +818,6 @@ impl Shell {
             title: title.into(),
             text: String::new(),
             permissions: vec![],
-            skill: None,
             commands: vec![],
             scroll: ScrollHandle::new(),
             field: Some(field),
@@ -958,7 +950,12 @@ impl Shell {
                     self.agree(window, cx);
                 }
             }
-            Some(Over::Leaving { .. } | Over::Underway { .. }) => cx.propagate(),
+            Some(Over::Skill(_))
+                if self.list_focus.is_focused(window) && self.open_skill_asks() =>
+            {
+                self.turn_open_skill_on(window, cx);
+            }
+            Some(Over::Skill(_) | Over::Leaving { .. } | Over::Underway { .. }) => cx.propagate(),
             Some(Over::Notifications(_)) => self.take_notification(window, cx),
             None => {}
         }
@@ -1044,6 +1041,7 @@ impl Shell {
                     .into_any_element()
             }
             Over::Dialog(dialog) => self.render_dialog(dialog, window, cx),
+            Over::Skill(dialog) => self.render_skill_dialog(dialog, window, cx),
             Over::Leaving { opened } => self.render_leaving(*opened, cx)?,
             Over::Notifications(popover) => self.render_unread(popover, window, cx),
             Over::Underway { opened } => self.render_underway_card(*opened, window, cx),
@@ -1547,10 +1545,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let look = look(cx);
-        let (width, around) = match (&dialog.skill, dialog.permissions.is_empty()) {
-            (Some(_), _) => (px(560.), px(380.)),
-            (None, true) => (px(400.), px(400.)),
-            (None, false) => (px(480.), px(364.)),
+        let (width, around) = match dialog.permissions.is_empty() {
+            true => (px(400.), px(400.)),
+            false => (px(480.), px(364.)),
         };
         let details_height = (window.viewport_size().height - around).clamp(px(140.), px(460.));
         let box_ = ui::popup(cx)
@@ -1602,10 +1599,6 @@ impl Shell {
                     ))
                 },
             )
-            .children(dialog.skill.as_ref().map(|skill| {
-                let all = skill.render(cx);
-                scrolling("skill", all, &dialog.scroll, details_height, px(14.))
-            }))
             .when_some(dialog.field.as_ref(), |popup, field| {
                 let input = ui::input(field).disabled(dialog.waits);
                 popup.child(names::field(dialog.title.clone(), input).py(px(4.)))
@@ -1648,14 +1641,6 @@ impl Shell {
                     .pt(px(8.))
                     .children(match dialog.other.clone() {
                         Other::Nothing => None,
-                        Other::Does { name, run } => {
-                            Some(ui::button("other", name, Weight::Plain, cx).on_click(
-                                cx.listener(move |shell, _, window, cx| {
-                                    shell.dismiss(window, cx);
-                                    run(shell, window, cx);
-                                }),
-                            ))
-                        }
                         Other::Cancel => {
                             let leave = if dialog.waits { "Close" } else { "Cancel" };
                             Some(ui::button("cancel", leave, Weight::Plain, cx).on_click(
@@ -1737,6 +1722,16 @@ fn without_a_bar(
     div().relative().child(rows)
 }
 
+pub fn scroll_bar(scroll: &ScrollHandle) -> impl IntoElement + use<> {
+    Scrollbar::vertical(scroll)
+        .mode(ScrollbarMode::Always)
+        .styles(|styles| {
+            styles
+                .track(|track| track.width(BESIDE_ROWS))
+                .thumb(|thumb| thumb.width(px(3.)).inset(px(1.)))
+        })
+}
+
 fn scrolling(
     id: &'static str,
     rows: impl IntoIterator<Item = AnyElement>,
@@ -1744,14 +1739,7 @@ fn scrolling(
     most: Pixels,
     gutter: Pixels,
 ) -> Div {
-    let bar = Scrollbar::vertical(scroll)
-        .mode(ScrollbarMode::Always)
-        .styles(|styles| {
-            styles
-                .track(|track| track.width(BESIDE_ROWS))
-                .thumb(|thumb| thumb.width(px(3.)).inset(px(1.)))
-        });
-    without_a_bar(id, rows, scroll, most, gutter).child(bar)
+    without_a_bar(id, rows, scroll, most, gutter).child(scroll_bar(scroll))
 }
 
 impl Kind {

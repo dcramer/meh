@@ -1,0 +1,467 @@
+use crate::{
+    look::{button_ground, button_pointed_at, faint_ground, look},
+    names::{self, Named as _},
+    over::{Over, Then, centred, scroll_bar},
+    shell::Shell,
+    ui::{self, Ring as _, Weight},
+};
+use gpui_kit::{prelude::FluentBuilder as _, *};
+use meh_client::{
+    connectors::{Skill, ToReview},
+    skills::details::{File, SHEET, Turn, Which, as_markdown, folders, is_a_page, leads_to},
+};
+use meh_link::api::connector_skills::{SkillToReview, TurnConnectorSkill};
+use std::collections::BTreeMap;
+
+const WIDTH: Pixels = px(980.);
+const BESIDE: Pixels = px(48.);
+const ABOVE: Pixels = px(48.);
+const BELOW: Pixels = px(48.);
+const TALL: Pixels = px(900.);
+const FILES: Pixels = px(210.);
+const BESIDE_THE_BAR: Pixels = px(14.);
+
+pub struct SkillDialog {
+    opened: usize,
+    of: Which,
+    once_its_on: Option<Then>,
+    whole: Option<SkillToReview>,
+    open: String,
+    texts: BTreeMap<String, Result<SharedString, String>>,
+    files: ScrollHandle,
+    text: ScrollHandle,
+    waits: bool,
+    has_changed: bool,
+}
+
+impl SkillDialog {
+    fn asks(&self) -> bool {
+        self.has_changed || self.once_its_on.is_some()
+    }
+}
+
+fn scrolling_in(
+    id: &'static str,
+    rows: impl IntoIterator<Item = AnyElement>,
+    scroll: &ScrollHandle,
+) -> Div {
+    let rows = div()
+        .id(id)
+        .absolute()
+        .inset_0()
+        .flex()
+        .flex_col()
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .children(rows);
+    div().relative().child(rows).child(scroll_bar(scroll))
+}
+
+fn heading_size(level: u8) -> Pixels {
+    match level {
+        1 => px(18.),
+        2 => px(16.),
+        _ => ui::CONTROL,
+    }
+}
+
+impl Shell {
+    pub fn show_skill(
+        &mut self,
+        of: Which,
+        once_its_on: Option<Then>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(link) = self.link(cx) else { return };
+        self.let_go_of_page(cx);
+        self.list_focus.focus(window, cx);
+        let opened = self.next_opened();
+        let asked = of.reads(&link);
+        let stands = of.stands(&self.hub.read(cx).index);
+        let has_changed = stands.is_some_and(|stands| stands.has_changed);
+        self.over = Some(Over::Skill(SkillDialog {
+            opened,
+            of,
+            once_its_on,
+            whole: None,
+            open: SHEET.to_owned(),
+            texts: BTreeMap::new(),
+            files: ScrollHandle::new(),
+            text: ScrollHandle::new(),
+            waits: false,
+            has_changed,
+        }));
+        cx.notify();
+        self.ask_either(asked, window, cx, move |shell, read, window, cx| {
+            let Some(dialog) = shell.skill_dialog(opened) else {
+                return;
+            };
+            match read {
+                Ok(whole) => {
+                    let text = as_markdown(SHEET, &whole.sheet).into();
+                    dialog.texts.insert(SHEET.to_owned(), Ok(text));
+                    dialog.whole = Some(whole);
+                }
+                Err(why) => {
+                    let failed = format!("Couldn't read {}", dialog.of.name());
+                    shell.dismiss(window, cx);
+                    shell.failed(failed, &why, cx);
+                }
+            }
+        });
+    }
+
+    fn skill_dialog(&mut self, opened: usize) -> Option<&mut SkillDialog> {
+        match &mut self.over {
+            Some(Over::Skill(dialog)) if dialog.opened == opened => Some(dialog),
+            _ => None,
+        }
+    }
+
+    fn open_skill_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let link = self.link(cx);
+        let Some(Over::Skill(dialog)) = &mut self.over else {
+            return;
+        };
+        path.clone_into(&mut dialog.open);
+        dialog.text = ScrollHandle::new();
+        cx.notify();
+        let is_read = matches!(dialog.texts.get(path), Some(Ok(_)));
+        let (Some(link), Some(whole)) = (link.filter(|_| !is_read), &dialog.whole) else {
+            return;
+        };
+        dialog.texts.remove(path);
+        let asked = dialog.of.reads_file(&link, &whole.sum, path);
+        let (opened, path) = (dialog.opened, path.to_owned());
+        self.ask_either(asked, window, cx, move |shell, read, _, _| {
+            if let Some(dialog) = shell.skill_dialog(opened) {
+                let read = read.map(|file| as_markdown(&path, &file.text).into());
+                dialog.texts.insert(path, read);
+            }
+        });
+    }
+
+    pub fn turn_open_skill_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let link = self.link(cx);
+        let Some(Over::Skill(dialog)) = &mut self.over else {
+            return;
+        };
+        let (Which::Connector(it), Some(whole), Some(link)) = (&dialog.of, &dialog.whole, link)
+        else {
+            return;
+        };
+        if dialog.waits {
+            return;
+        }
+        let asked = link.ask(it.turns_on(whole.sum.clone()));
+        dialog.waits = true;
+        let (opened, asks) = (dialog.opened, dialog.asks());
+        let once_its_on = dialog.once_its_on.clone();
+        let failed = format!("Couldn't turn {} on", it.name);
+        cx.notify();
+        self.ask_either(asked, window, cx, move |shell, answer, window, cx| {
+            let is_open = shell
+                .skill_dialog(opened)
+                .map(|dialog| dialog.waits = false);
+            match answer {
+                Ok(()) => {
+                    if is_open.is_some() && asks {
+                        shell.dismiss(window, cx);
+                    }
+                    if let Some(then) = once_its_on {
+                        then(shell, window, cx);
+                    }
+                }
+                Err(why) => shell.failed(failed, &why, cx),
+            }
+        });
+    }
+
+    pub fn open_skill_asks(&self) -> bool {
+        matches!(&self.over, Some(Over::Skill(dialog)) if dialog.asks())
+    }
+
+    pub fn switch_skill(&mut self, it: &Skill, cx: &mut Context<Self>) {
+        if let Some(turn) = it.switched() {
+            self.turn_skill(&it.is.name, turn, cx);
+        }
+    }
+
+    fn turn_skill_off(&mut self, it: &ToReview, cx: &mut Context<Self>) {
+        self.turn_skill(&it.name, it.turns_off(), cx);
+    }
+
+    fn turn_skill(&mut self, name: &str, turn: TurnConnectorSkill, cx: &mut Context<Self>) {
+        let Some(link) = self.link(cx) else { return };
+        let way = if turn.agreed_to.is_some() {
+            "on"
+        } else {
+            "off"
+        };
+        let failed = format!("Couldn't turn {name} {way}");
+        let asked = link.ask(turn);
+        self.hub
+            .update(cx, |hub, cx| hub.report(asked, &failed, cx));
+    }
+
+    pub fn render_skill_dialog(
+        &self,
+        dialog: &SkillDialog,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = look(cx);
+        let seen = window.viewport_size();
+        let asks = dialog.asks();
+        let switch = (!asks)
+            .then(|| self.switch_of_open_skill(dialog, cx))
+            .flatten();
+        let close = ui::icon_button("close-skill", "x", "Close", &self.holes, cx)
+            .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)));
+        let head = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(dialog.of.name().to_owned()),
+            )
+            .children(switch)
+            .child(close);
+        let inside = match &dialog.whole {
+            Some(whole) => self.inside_of_skill(dialog, whole, cx),
+            None => div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(ui::busy("Reading", cx)),
+        };
+        let box_ = ui::popup(cx)
+            .id("over")
+            .key_context("List")
+            .track_focus(&self.list_focus)
+            .role(Role::Dialog)
+            .w(WIDTH.min(seen.width - BESIDE))
+            .h(TALL.min(seen.height - ABOVE - BELOW))
+            .p(px(18.))
+            .gap(px(8.))
+            .text_color(look.text)
+            .child(head)
+            .child(inside)
+            .when(asks, |popup| popup.child(self.buttons_of_skill(dialog, cx)))
+            .on_mouse_down_out(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)));
+        let box_ = ui::float(box_, ("skill", dialog.opened), &self.holes, cx);
+        ui::shade(cx).child(centred(ABOVE, box_)).into_any_element()
+    }
+
+    fn inside_of_skill(
+        &self,
+        dialog: &SkillDialog,
+        whole: &SkillToReview,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let about = (!whole.about.is_empty()).then(|| {
+            ui::quiet(whole.about.clone(), cx)
+                .id("about-skill")
+                .flex_none()
+                .max_h(px(105.))
+                .overflow_y_scroll()
+                .line_height(relative(1.5))
+        });
+        let files = (whole.files.len() > 1).then(|| self.files_of_skill(dialog, whole, cx));
+        let body = div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .gap(px(24.))
+            .pt(px(6.))
+            .children(files)
+            .child(self.text_of_skill(dialog, cx));
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .children(about)
+            .child(body)
+    }
+
+    fn switch_of_open_skill(
+        &self,
+        dialog: &SkillDialog,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let stands = dialog.of.stands(&self.hub.read(cx).index)?;
+        let turn = stands.switched?;
+        let name = dialog.of.name().to_owned();
+        let switch = ui::switch("switch-open-skill", name.clone(), stands.is_on, cx);
+        let is_on = stands.is_on;
+        Some(
+            switch.on_click(cx.listener(move |shell, _, window, cx| match &turn {
+                Turn::Connector(_) if !is_on => shell.turn_open_skill_on(window, cx),
+                Turn::Connector(turn) => shell.turn_skill(&name, turn.clone(), cx),
+                Turn::Repository(change) => shell.change(change.clone(), cx),
+            })),
+        )
+    }
+
+    fn files_of_skill(
+        &self,
+        dialog: &SkillDialog,
+        whole: &SkillToReview,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut rows = vec![];
+        for (folder, files) in folders(&whole.files) {
+            if !folder.is_empty() {
+                let label = ui::label(folder, cx).flex_none().pt(px(8.)).pb(px(2.));
+                rows.push(label.into_any_element());
+            }
+            let files = files.into_iter();
+            rows.extend(files.map(|file| self.file_of_skill(dialog, file, cx)));
+        }
+        let rows = rows
+            .into_iter()
+            .map(|row| div().flex_none().pb(px(4.)).child(row).into_any_element());
+        scrolling_in("skill-files", rows, &dialog.files)
+            .flex_none()
+            .w(FILES)
+    }
+
+    fn file_of_skill(
+        &self,
+        dialog: &SkillDialog,
+        file: File,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = look(cx);
+        let is_open = file.path == dialog.open;
+        let since = file.since.map(|words| {
+            ui::quiet(words, cx)
+                .text_size(px(12.))
+                .flex_none()
+                .into_any_element()
+        });
+        let colour = if is_open { look.text } else { look.quiet };
+        let row = div()
+            .id(SharedString::from(format!("file-{}", file.path)))
+            .role(Role::Button)
+            .named(file.path.clone())
+            .w_full()
+            .h(px(30.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .rounded(px(6.))
+            .text_color(colour)
+            .bg(if is_open {
+                button_pointed_at(&look)
+            } else {
+                faint_ground(&look)
+            })
+            .child(ui::icon(file.icon).size(px(14.)).text_color(colour))
+            .child(div().flex_1().min_w_0().truncate().child(file.name))
+            .children(since)
+            .tooltip(ui::tip(file.path.clone(), &self.holes));
+        if file.is_gone {
+            return row
+                .opacity(0.5)
+                .children(names::off(true))
+                .into_any_element();
+        }
+        row.tab_index(0)
+            .cursor_pointer()
+            .ring(look.focus)
+            .when(!is_open, |row| {
+                row.hover(|style| style.bg(button_ground(&look)))
+            })
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.open_skill_file(&file.path, window, cx);
+            }))
+            .into_any_element()
+    }
+
+    fn text_of_skill(&self, dialog: &SkillDialog, cx: &mut Context<Self>) -> Div {
+        let look = look(cx);
+        let shown = match dialog.texts.get(&dialog.open) {
+            None => ui::busy("Reading", cx),
+            Some(Err(why)) => ui::quiet(ui::sentence(why), cx).into_any_element(),
+            Some(Ok(text)) if text.is_empty() => {
+                ui::quiet("There's nothing in it", cx).into_any_element()
+            }
+            Some(Ok(text)) => {
+                let shell = cx.weak_entity();
+                let follow = move |url: &str, window: &mut Window, cx: &mut App| {
+                    let _ = shell.update(cx, |shell, cx| shell.follow_in_skill(url, window, cx));
+                };
+                let id = SharedString::from(format!("skill-text-{}", dialog.open));
+                let under_code = is_a_page(&dialog.open).then(|| faint_ground(&look));
+                ui::markdown(id, text.clone(), heading_size, under_code, cx, follow)
+            }
+        };
+        let shown = div()
+            .flex_none()
+            .w_full()
+            .pr(BESIDE_THE_BAR)
+            .py(px(4.))
+            .child(shown)
+            .into_any_element();
+        scrolling_in("skill-text", [shown], &dialog.text)
+            .flex_1()
+            .min_w_0()
+    }
+
+    fn follow_in_skill(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Over::Skill(dialog)) = &self.over else {
+            return;
+        };
+        let files = dialog.whole.as_ref().map_or(&[][..], |it| &it.files);
+        match leads_to(&dialog.open, url, files) {
+            Some(path) => self.open_skill_file(&path, window, cx),
+            None => self.open_link(url, window, cx),
+        }
+    }
+
+    fn buttons_of_skill(&self, dialog: &SkillDialog, cx: &mut Context<Self>) -> Div {
+        let changed = match &dialog.of {
+            Which::Connector(it) if dialog.has_changed => Some(it.clone()),
+            _ => None,
+        };
+        let words = if changed.is_some() {
+            "Leave it off"
+        } else {
+            "Cancel"
+        };
+        let leave = ui::button("leave-skill", words, Weight::Plain, cx);
+        let leave = leave.on_click(cx.listener(move |shell, _, window, cx| {
+            shell.dismiss(window, cx);
+            if let Some(it) = &changed {
+                shell.turn_skill_off(it, cx);
+            }
+        }));
+        let is_ready = dialog.whole.is_some() && !dialog.waits;
+        let turn = ui::button("turn-skill-on", "Turn on", Weight::Main, cx)
+            .when(!is_ready, |button| button.opacity(0.5))
+            .children(names::off(!is_ready))
+            .children(ui::working(dialog.waits, Weight::Main, cx))
+            .on_click(cx.listener(|shell, _, window, cx| shell.turn_open_skill_on(window, cx)));
+        div()
+            .flex()
+            .flex_none()
+            .justify_end()
+            .gap(px(8.))
+            .pt(px(8.))
+            .child(leave)
+            .child(turn)
+    }
+}

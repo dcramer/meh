@@ -936,7 +936,12 @@ impl Shell {
             }
             Some(Over::List(list)) => list.field.clone(),
             Some(Over::Dialog(dialog)) => dialog.field.clone(),
-            Some(Over::Leaving { .. } | Over::Notifications(_) | Over::Underway { .. }) => None,
+            Some(
+                Over::Skill(_)
+                | Over::Leaving { .. }
+                | Over::Notifications(_)
+                | Over::Underway { .. },
+            ) => None,
         };
         match field {
             Some(field) => field.update(cx, |field, cx| field.focus(window, cx)),

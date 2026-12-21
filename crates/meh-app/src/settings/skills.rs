@@ -14,7 +14,7 @@ use gpui_kit::*;
 use meh_client::{
     now_ms,
     sidebar::Page,
-    skills::{self, Id, Repository, Skill, Waits},
+    skills::{self, Id, Repository, Skill, Waits, details::Which},
 };
 use meh_link::api::settings::{self, Change};
 use meh_proto::skills::{Picked, repository_of};
@@ -229,9 +229,22 @@ impl Shell {
         let id = SharedString::from(format!("skill-{}", skill.name));
         let switch = ui::switch(id, skill.name.clone(), skill.is_on, cx)
             .on_click(cx.listener(move |shell, _, _, cx| shell.change(op.clone(), cx)));
+        let of = Which::Repository {
+            id: it.id,
+            repository: it.repository.clone(),
+            skill: skill.name.clone(),
+        };
+        let open = SharedString::from(format!("open-{}", skill.name));
         Row::new(skill.name.clone())
             .detail(skill.about.clone())
+            .in_brief()
             .control(switch)
+            .opens(
+                open,
+                cx.listener(move |shell, _, window, cx| {
+                    shell.show_skill(of.clone(), None, window, cx);
+                }),
+            )
             .render(cx)
     }
 
