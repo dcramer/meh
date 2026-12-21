@@ -817,7 +817,8 @@ impl Actor {
         self.board.link.as_ref().map(|link| link.paired().device)
     }
 
-    fn tell_standing(&self) {
+    fn tell_standing(&mut self) {
+        self.told_outbox = self.board.waiting();
         let (standing, why) = match &self.standing {
             Standing::Unpaired => ("unpaired", None),
             Standing::Connecting => ("connecting", None),
@@ -842,7 +843,7 @@ impl Actor {
             "gateway": gateway,
             "address": address,
             "last_heard_ms": self.last_heard_ms,
-            "outbox_waiting": self.board.waiting(),
+            "outbox_waiting": self.told_outbox,
             "you": self.own(),
         }));
     }
@@ -1107,9 +1108,7 @@ impl Actor {
 
     fn flush(&mut self) {
         self.dirty = false;
-        let outbox_waiting = self.board.waiting();
-        if outbox_waiting != self.told_outbox {
-            self.told_outbox = outbox_waiting;
+        if self.board.waiting() != self.told_outbox {
             self.tell_standing();
         }
         let Some(own) = self.own() else { return };
@@ -3353,6 +3352,28 @@ mod tests {
         let trial = trial();
         let said = trial.answer_to(json!({"id": 7, "ask": "leaving"}));
         assert_eq!(said["error"], Value::Null);
+    }
+
+    #[test]
+    fn a_message_that_arrives_before_the_first_flush_still_clears_the_waiting_count() {
+        let mut bench = bench();
+        let thread = bench.thread(None);
+        bench.actor.board.is_cut_off();
+        let message = bench
+            .actor
+            .board
+            .write(thread, vec![Block::text("queued")])
+            .expect("a message");
+        bench.actor.set_standing(Standing::Connecting);
+        bench.actor.board.has_arrived(message);
+        bench.actor.settle();
+        bench.actor.flush();
+        let counts: Vec<_> = bench
+            .heard()
+            .iter()
+            .filter_map(|said| said["outbox_waiting"].as_u64())
+            .collect();
+        assert_eq!(counts, [1, 0]);
     }
 
     #[test]
