@@ -15,7 +15,7 @@ mod writing;
 
 use super::{Ask, Command, Result, Shared, Update, WorkerError, plans, slots::Slot};
 use crate::{
-    now_ms,
+    log_error, now_ms,
     panics::{Panics, panicked},
     runner::{
         AttachedSession, DurableOutput, EphemeralOutput, NotSent, NumberedOutput, RunId, ScriptId,
@@ -32,7 +32,7 @@ use folder::{Cleaning, SettingUp, Unpacking, finished};
 use handing::wasnt_taken;
 use meh_proto::{
     content::Block,
-    event::{CutOff, EventKind, Offer, Sender, StepStatus, TurnEnd},
+    event::{Archived, CutOff, EventKind, Offer, Sender, StepStatus, TurnEnd},
     gist,
     id::{DeviceId, EditId, MessageId, QuestionId, ThreadId},
     thread::{Summary, WaitsForYou},
@@ -378,8 +378,16 @@ impl Actor {
                         self.stop_cleaning().await;
                     }
                     if matches!(command, Command::Delete) {
-                        let _ = reply.send(self.delete().await);
-                        return;
+                        let deleted = self.delete().await;
+                        let is_over = deleted.is_ok();
+                        if !is_over {
+                            log_error("couldn't archive a thread that can't be deleted yet", self.archive(Archived::ByHand).await);
+                        }
+                        let _ = reply.send(deleted);
+                        if is_over {
+                            return;
+                        }
+                        continue;
                     }
                     if matches!(command, Command::Quit) {
                         self.stop_for_now().await;
@@ -1197,8 +1205,7 @@ impl Actor {
 
     fn had_nothing_for_you(&self) -> bool {
         let turn = self.shared.store.with(|store| store.this_turn(self.thread));
-        crate::log_error("couldn't read a turn", turn)
-            .is_some_and(|turn| had_nothing_for_you(&turn))
+        log_error("couldn't read a turn", turn).is_some_and(|turn| had_nothing_for_you(&turn))
     }
 
     fn finished_plan(&self) -> Option<EventKind> {

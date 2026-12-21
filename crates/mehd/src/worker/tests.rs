@@ -36,8 +36,8 @@ use meh_testing::passes;
 use meh_thread::{NOBODY_ASKED, NOTHING_FOR_YOU};
 use meh_thread::{Other, PrNews};
 use std::{
-    collections::BTreeMap, path::Path, process::Command as Process, sync::PoisonError,
-    time::Duration,
+    collections::BTreeMap, fs::Permissions, os::unix::fs::PermissionsExt as _, path::Path,
+    process::Command as Process, sync::PoisonError, time::Duration,
 };
 
 mod attaching;
@@ -4677,6 +4677,28 @@ async fn deleting_stops_the_agent_and_leaves_the_branch() {
     git.args(["-c", &branch])
         .current_dir(bench.dir.join("repo"));
     assert!(git.output().unwrap().status.success());
+}
+
+#[tokio::test]
+async fn a_thread_that_cant_be_deleted_yet_stands_still_and_can_be_deleted_later() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let tree = bench.worker.local(thread).unwrap().worktree;
+    let trees = tree.folder().parent().unwrap();
+    let allow = |mode| std::fs::set_permissions(trees, Permissions::from_mode(mode)).unwrap();
+    bench.say_as_a_person(thread, "two").await;
+    allow(0o555);
+    let refused = bench.worker.delete(thread).await;
+    allow(0o755);
+    refused.unwrap_err();
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!(summary.archived, Some(Archived::ByHand));
+    assert!(!summary.as_stored().running && tree.folder().exists());
+    bench.is_settled().await;
+    assert_eq!(bench.fake.heard(), ["send one"]);
+    bench.worker.delete(thread).await.unwrap();
+    assert!(bench.worker.summary(thread).is_err() && !tree.folder().exists());
 }
 
 #[tokio::test]
