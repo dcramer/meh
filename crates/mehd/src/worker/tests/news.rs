@@ -22,7 +22,7 @@ fn is_news(kind: &EventKind) -> bool {
 }
 
 impl Bench {
-    async fn child(&self, parent: ThreadId) -> ThreadId {
+    pub(super) async fn child(&self, parent: ThreadId) -> ThreadId {
         let new = NewThread {
             parent: Some(parent),
             ..self.new_thread("child")

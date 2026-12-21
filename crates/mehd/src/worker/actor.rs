@@ -359,6 +359,11 @@ impl Actor {
             let resume = self.resume_in();
             let a_wait_ends = self.a_wait_ends_in();
             let is_behind = self.unsaved.is_some();
+            if self.is_put_away() && self.shared.leaves(self.thread, commands) {
+                return;
+            }
+            let is_left = self.process.is_left();
+            let may_leave_then = self.summary.archived.is_some() && self.process.is_leaving();
             tokio::select! {
                 command = commands.recv() => {
                     let Some((command, reply)) = command else { return };
@@ -415,6 +420,7 @@ impl Actor {
                         self.output(output);
                     }
                 },
+                () = is_left, if may_leave_then => {}
                 () = comes(rests_at) => self.rest().await,
                 () = comes(should_have_read_it_at) => self.leave_what_reads_nothing(),
                 answer = its_answer(&mut self.asking) => self.answered(&answer),

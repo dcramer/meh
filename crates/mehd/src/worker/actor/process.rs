@@ -351,6 +351,11 @@ impl Process {
         }
     }
 
+    pub(super) fn is_leaving(&self) -> bool {
+        let leaving = self.leaving.as_ref();
+        leaving.is_some_and(|leaving| leaving.has_changed().is_ok())
+    }
+
     pub(super) fn is_left(&self) -> impl Future<Output = ()> + Send + use<> {
         let leaving = self.leaving.clone();
         async move {

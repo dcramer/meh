@@ -26,7 +26,6 @@ use crate::{
         inbox::{Body, Id, Item, Letter, Letters, NewItem, Told},
     },
 };
-use actor::Actor;
 use meh_link::{
     api::{
         Finished, TurnPage, UnsavedFolder, calls::Call, threads::SearchThreads, usage::TurnUsed,
@@ -328,7 +327,27 @@ enum Command {
 }
 
 type Ask = (Command, oneshot::Sender<Result<()>>);
-type Threads = Mutex<HashMap<ThreadId, mpsc::UnboundedSender<Ask>>>;
+type Commands = mpsc::UnboundedSender<Ask>;
+
+#[derive(Default)]
+struct Running {
+    all: HashMap<ThreadId, Option<Commands>>,
+    is_over: bool,
+}
+
+impl Running {
+    fn comes(&mut self, thread: ThreadId) -> (Commands, mpsc::UnboundedReceiver<Ask>) {
+        let (sender, commands) = mpsc::unbounded_channel();
+        self.all.insert(thread, Some(sender.clone()));
+        (sender, commands)
+    }
+
+    fn all_here(&self) -> impl Iterator<Item = &Commands> {
+        self.all.values().flatten()
+    }
+}
+
+type Threads = Mutex<Running>;
 
 struct Shared {
     store: Aside<Store>,
@@ -349,6 +368,7 @@ struct Shared {
     without_account: Mutex<HashSet<ThreadId>>,
     steps_done: AtomicU64,
     threads: Weak<Threads>,
+    has_looked: watch::Sender<bool>,
     letters: Notify,
     files: OnceLock<Files>,
     repos_stay: RwLock<()>,
@@ -406,7 +426,7 @@ impl Shared {
     fn tool_done_counted(&self, thread: ThreadId) {
         *self.tool_dones.lock().unwrap().entry(thread).or_default() += 1;
     }
-    fn tell(&self, told: Option<Told>) {
+    fn tell(self: &Arc<Self>, told: Option<Told>) {
         match told {
             Some(Told::Here { parent, .. }) => self.look_again(parent),
             Some(Told::Elsewhere) => self.letters.notify_one(),
@@ -414,13 +434,82 @@ impl Shared {
         }
     }
 
-    fn look_again(&self, thread: ThreadId) {
-        let Some(threads) = self.threads.upgrade() else {
-            return;
-        };
-        if let Some(thread) = threads.lock().unwrap().get(&thread) {
-            let _ = thread.send((Command::Ready, oneshot::channel().0));
+    fn look_again(self: &Arc<Self>, thread: ThreadId) {
+        if let Err(error) = self.order(thread, Command::Ready) {
+            tracing::debug!("exception.message" = %error, "gen_ai.conversation.id" = %thread, "couldn't look at a thread again");
         }
+    }
+
+    fn order(
+        self: &Arc<Self>,
+        thread: ThreadId,
+        command: Command,
+    ) -> Result<oneshot::Receiver<Result<()>>> {
+        let threads = self.threads.upgrade().ok_or(WorkerError::Gone)?;
+        let mut threads = threads.lock().unwrap();
+        let (reply, wait) = oneshot::channel();
+        let its = match threads.all.get(&thread).ok_or(StoreError::NoThread)? {
+            Some(its) => its.clone(),
+            None if threads.is_over => return Err(WorkerError::Gone),
+            None => {
+                let (its, commands) = threads.comes(thread);
+                tokio::spawn(self.clone().comes_back(thread, commands));
+                its
+            }
+        };
+        its.send((command, reply)).map_err(|_| WorkerError::Gone)?;
+        Ok(wait)
+    }
+
+    async fn comes_back(self: Arc<Self>, thread: ThreadId, commands: mpsc::UnboundedReceiver<Ask>) {
+        match self.actor(thread) {
+            Ok(mut actor) => {
+                actor.was_cut_off(CutOff::Meh, None);
+                self.run(actor, commands).await;
+            }
+            Err(error) => {
+                meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't get an archived thread");
+                self.isnt_here(thread, commands, error);
+            }
+        }
+    }
+
+    fn isnt_here(
+        &self,
+        thread: ThreadId,
+        mut commands: mpsc::UnboundedReceiver<Ask>,
+        why: WorkerError,
+    ) {
+        if let Some(threads) = self.threads.upgrade() {
+            threads.lock().unwrap().all.insert(thread, None);
+        }
+        let mut why = Some(why);
+        while let Ok((_, reply)) = commands.try_recv() {
+            let _ = reply.send(Err(why.take().unwrap_or(WorkerError::Gone)));
+        }
+    }
+
+    fn leaves(&self, thread: ThreadId, commands: &mpsc::UnboundedReceiver<Ask>) -> bool {
+        let Some(threads) = self.threads.upgrade() else {
+            return true;
+        };
+        let mut threads = threads.lock().unwrap();
+        let may_leave = commands.is_empty() && !threads.is_over;
+        if may_leave {
+            threads.all.insert(thread, None);
+        }
+        may_leave
+    }
+
+    async fn looks_through(self: Arc<Self>, archived: Vec<ThreadId>) {
+        for thread in archived {
+            match self.order(thread, Command::Ready) {
+                Ok(looked) => drop(looked.await),
+                Err(WorkerError::Gone) => break,
+                Err(_) => {}
+            }
+        }
+        self.has_looked.send_replace(true);
     }
 
     fn starts(&self, thread: ThreadId) -> Arc<tokio::sync::Mutex<()>> {
@@ -529,6 +618,7 @@ impl Worker {
             without_account: Mutex::default(),
             steps_done: AtomicU64::default(),
             threads: Arc::downgrade(&running),
+            has_looked: watch::Sender::new(true),
             letters: Notify::new(),
             files: OnceLock::new(),
             repos_stay: RwLock::default(),
@@ -537,8 +627,14 @@ impl Worker {
             shared,
             threads: running,
         };
-        let mut actors = Vec::with_capacity(threads.len());
-        for thread in threads.into_keys() {
+        let (mut actors, mut archived) = (vec![], vec![]);
+        for (thread, (_, summary)) in threads {
+            let is_attached =
+                attached.sessions.contains_key(&thread) || attached.scripts.contains_key(&thread);
+            if summary.archived.is_some() && !is_attached {
+                archived.push(thread);
+                continue;
+            }
             let mut actor = worker.shared.actor(thread)?;
             let mut handled = false;
             if let Some(session) = attached.sessions.remove(&thread) {
@@ -576,8 +672,15 @@ impl Worker {
         for (_, script) in attached.scripts {
             runtime.ack_script(&script.script_id);
         }
+        let mut threads = worker.threads.lock().unwrap();
+        threads.all = archived.iter().map(|thread| (*thread, None)).collect();
         for (thread, actor) in actors {
-            worker.run(thread, actor);
+            tokio::spawn(worker.shared.clone().run(actor, threads.comes(thread).1));
+        }
+        drop(threads);
+        if !archived.is_empty() {
+            worker.shared.has_looked.send_replace(false);
+            tokio::spawn(worker.shared.clone().looks_through(archived));
         }
         Ok(worker)
     }
@@ -648,14 +751,23 @@ impl Worker {
     }
 
     pub fn threads(&self) -> Vec<ThreadId> {
-        self.threads.lock().unwrap().keys().copied().collect()
+        self.threads.lock().unwrap().all.keys().copied().collect()
+    }
+
+    fn running(&self) -> Vec<Commands> {
+        self.threads.lock().unwrap().all_here().cloned().collect()
+    }
+
+    fn ends(&self) -> Vec<Commands> {
+        self.shared.slots.let_nobody_else_start();
+        let mut threads = self.threads.lock().unwrap();
+        threads.is_over = true;
+        threads.all_here().cloned().collect()
     }
 
     pub async fn stop(&self) {
-        self.shared.slots.let_nobody_else_start();
-        let threads: Vec<_> = self.threads.lock().unwrap().values().cloned().collect();
         let mut stopping = vec![];
-        for thread in threads {
+        for thread in self.ends() {
             let (reply, wait) = oneshot::channel();
             let _ = thread.send((Command::Quit, reply));
             stopping.push(wait);
@@ -666,10 +778,8 @@ impl Worker {
     }
 
     pub async fn detach(&self) {
-        self.shared.slots.let_nobody_else_start();
-        let threads: Vec<_> = self.threads.lock().unwrap().values().cloned().collect();
         let mut detaching = vec![];
-        for thread in threads {
+        for thread in self.ends() {
             let (reply, wait) = oneshot::channel();
             let _ = thread.send((Command::Detach, reply));
             detaching.push(wait);
@@ -717,11 +827,12 @@ impl Worker {
 
     pub async fn settled(&self) {
         let steps_done = || self.shared.steps_done.load(Ordering::SeqCst);
+        let mut has_looked = self.shared.has_looked.subscribe();
+        let _ = has_looked.wait_for(|has_looked| *has_looked).await;
         loop {
             let before = steps_done();
-            let threads: Vec<_> = self.threads.lock().unwrap().values().cloned().collect();
             let mut are_settled = true;
-            for thread in threads {
+            for thread in self.running() {
                 let (reply, settles) = oneshot::channel();
                 let is_gone = thread.send((Command::Settle, reply)).is_err();
                 are_settled &= is_gone || settles.await.is_ok();
@@ -1045,7 +1156,14 @@ impl Worker {
             });
         }
         let actor = self.shared.actor(thread)?;
-        self.run(thread, actor.asked_by(meh_telemetry::here()));
+        let actor = actor.asked_by(meh_telemetry::here());
+        let mut threads = self.threads.lock().unwrap();
+        if threads.is_over {
+            threads.all.insert(thread, None);
+        } else {
+            tokio::spawn(self.shared.clone().run(actor, threads.comes(thread).1));
+        }
+        drop(threads);
         Ok(thread)
     }
 
@@ -1307,7 +1425,10 @@ impl Worker {
 
     fn tell(&self, its: impl IntoIterator<Item = ThreadId>, command: impl Fn() -> Command) {
         let threads = self.threads.lock().unwrap();
-        for thread in its.into_iter().filter_map(|its| threads.get(&its)) {
+        for thread in its
+            .into_iter()
+            .filter_map(|its| threads.all.get(&its)?.as_ref())
+        {
             let _ = thread.send((command(), oneshot::channel().0));
         }
     }
@@ -1361,7 +1482,6 @@ impl Worker {
     }
 
     pub async fn forget_notes(&self, is_gone: impl Fn(&str) -> bool) -> Result<()> {
-        let mut forgetting = vec![];
         for (thread, (_, summary)) in self.all()? {
             for by in summary.notes.into_keys().filter(|by| is_gone(by)) {
                 let note = serde_json::Value::Null;
@@ -1369,11 +1489,8 @@ impl Worker {
                     kind: EventKind::Noted { by, note },
                     tool_call: None,
                 };
-                forgetting.push(self.order(thread, forget)?);
+                self.ask(thread, forget).await?;
             }
-        }
-        for forgotten in forgetting {
-            forgotten.await.map_err(|_| WorkerError::Gone)??;
         }
         Ok(())
     }
@@ -1504,29 +1621,13 @@ impl Worker {
 
     pub async fn delete(&self, thread: ThreadId) -> Result<()> {
         self.ask(thread, Command::Delete).await?;
-        self.threads.lock().unwrap().remove(&thread);
+        self.threads.lock().unwrap().all.remove(&thread);
         Ok(())
     }
 
     async fn ask(&self, thread: ThreadId, command: Command) -> Result<()> {
-        let wait = self.order(thread, command)?;
+        let wait = self.shared.order(thread, command)?;
         wait.await.map_err(|_| WorkerError::Gone)?
-    }
-
-    fn order(&self, thread: ThreadId, command: Command) -> Result<oneshot::Receiver<Result<()>>> {
-        let sender = self.threads.lock().unwrap().get(&thread).cloned();
-        let (reply, wait) = oneshot::channel();
-        sender
-            .ok_or(StoreError::NoThread)?
-            .send((command, reply))
-            .map_err(|_| WorkerError::Gone)?;
-        Ok(wait)
-    }
-
-    fn run(&self, thread: ThreadId, actor: Actor) {
-        let (sender, commands) = mpsc::unbounded_channel();
-        self.threads.lock().unwrap().insert(thread, sender);
-        tokio::spawn(self.shared.clone().run(actor, commands));
     }
 }
 

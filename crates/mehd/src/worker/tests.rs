@@ -51,6 +51,7 @@ mod older;
 mod once;
 mod output;
 mod places;
+mod putting_away;
 mod resting;
 mod starting;
 mod stopping;
