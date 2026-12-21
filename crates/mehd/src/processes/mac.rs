@@ -184,15 +184,23 @@ fn whose_is_what(everything: &Everything, groups: &mut Groups, own: Own) -> BTre
 }
 
 fn marks_of(id: u32, everything: &Everything, groups: &Groups, own: Own) -> Option<Marks> {
+    let mut found: Option<Vec<String>> = None;
     for its in ancestors(everything, id) {
         if let Tells::Marks(marks) = &its.tells {
-            return Some(marks.clone());
+            found.get_or_insert_default().extend_from_slice(marks);
+            if marks.iter().any(|mark| marked(mark).is_some()) {
+                break;
+            }
+        } else if [LAUNCHD, own.id].contains(&its.parent)
+            && let Some(marks) = groups.get(&its.group)
+        {
+            found.get_or_insert_default().extend_from_slice(marks);
         }
         if [LAUNCHD, own.id].contains(&its.parent) {
-            return groups.get(&its.group).cloned();
+            break;
         }
     }
-    None
+    found.map(Marks::from)
 }
 
 fn ancestors(everything: &Everything, id: u32) -> impl Iterator<Item = &Seen> {
@@ -249,6 +257,8 @@ mod tests {
     use super::*;
 
     const OWN: Own = Own { id: 10, group: 10 };
+    const A: &str = "MEH_THREAD=01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const B: &str = "MEH_THREAD=01ARZ3NDEKTSV4RRFFQ69G5FAW";
 
     fn seen(id: u32, parent: u32, group: u32, tells: Option<&str>) -> (u32, Seen) {
         let tells = tells.map_or(Tells::Nothing, |mark| {
@@ -266,7 +276,7 @@ mod tests {
     }
 
     fn of_a(found: &BTreeMap<u32, Marks>) -> Vec<u32> {
-        let is_a = |(_, marks): &(&u32, &Marks)| marks.iter().any(|mark| mark == "MEH_THREAD=a");
+        let is_a = |(_, marks): &(&u32, &Marks)| marks.iter().any(|mark| mark == A);
         found.iter().filter(is_a).map(|(id, _)| *id).collect()
     }
 
@@ -276,16 +286,20 @@ mod tests {
         let mut now = Everything::from([
             seen(10, 1, 10, Some("MEH_HOME=/")),
             seen(11, 10, 10, None),
-            seen(20, 10, 20, Some("MEH_THREAD=a")),
+            seen(20, 10, 20, Some(A)),
             seen(21, 20, 21, None),
             seen(22, 21, 21, None),
             seen(23, 21, 21, Some("PATH=/")),
             seen(24, 23, 21, None),
+            seen(26, 21, 26, Some("MEH_SOCKET=s")),
+            seen(27, 26, 27, Some("PATH=/")),
+            seen(28, 21, 28, Some(B)),
+            seen(29, 28, 29, Some("PATH=/")),
             seen(30, 1, 30, None),
             seen(31, 30, 30, None),
         ]);
         let found = whose_is_what(&now, &mut groups, OWN);
-        assert_eq!(of_a(&found), [20, 21, 22]);
+        assert_eq!(of_a(&found), [20, 21, 22, 23, 24, 26, 27]);
 
         now.remove(&20);
         now.remove(&21);
@@ -302,7 +316,7 @@ mod tests {
 
     #[test]
     fn what_was_started_for_a_thread_is_its_own_even_if_nothing_says_so() {
-        let mut groups = Groups::from([(20, marks(["MEH_THREAD=a".to_owned()].into_iter()))]);
+        let mut groups = Groups::from([(20, marks([A.to_owned()].into_iter()))]);
         let now = Everything::from([
             seen(10, 1, 10, Some("MEH_HOME=/")),
             seen(20, 10, 20, None),
