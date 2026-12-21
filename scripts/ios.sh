@@ -403,8 +403,7 @@ project, choose this phone and build once, so Xcode makes one"
   testflight)
     [ $# = 0 ] || fail 'testflight takes nothing else'
     . scripts/built-in.sh
-    [ -n "${MEH_SENTRY_DSN:-}" ] || fail "this build couldn't report to Sentry. docs/releasing.md says how to give this clone the DSN:
-git config meh.sentryDsn \"\$(gh variable get MEH_SENTRY_DSN)\"
+    [ -n "${MEH_SENTRY_DSN:-}" ] || fail "this build couldn't report to Sentry. Sign in with gh auth login, so it can read the DSN from GitHub.
 Or go without, with MEH_SENTRY_DSN=none"
     team=GYRQ5A56S5
     key_dir=$(mktemp -d)

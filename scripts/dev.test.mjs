@@ -70,7 +70,7 @@ test("setup asks for a newer sentry when what's here is too old to trace with", 
   }
 });
 
-test("a build takes the DSN and the GitHub app from this clone's git settings, unless the terminal has its own", async () => {
+test("a build takes the DSN and both apps from this clone or else GitHub, unless the terminal has its own", async () => {
   const folder = await realpath(await mkdtemp(join(tmpdir(), 'meh dev-')));
   const builtWith = (kept, own = {}) => {
     const settings = Object.entries(kept).flatMap(([name, value], at) => [[`GIT_CONFIG_KEY_${at}`, name], [`GIT_CONFIG_VALUE_${at}`, value]]);
@@ -81,24 +81,35 @@ test("a build takes the DSN and the GitHub app from this clone's git settings, u
       ...Object.fromEntries(settings),
       ...own,
     };
-    return execFileSync('sh', [join(folder, 'dev'), 'build', 'linux'], { env, encoding: 'utf8' }).split('\n')[0];
+    const { stdout, stderr } = spawnSync('sh', [join(folder, 'dev'), 'build', 'linux'], { env, encoding: 'utf8' });
+    said = stderr;
+    return stdout.split('\n')[0];
   };
+  let said = '';
   try {
     for (const at of ['programs', 'scripts']) await mkdir(join(folder, at));
     await copyFile(DEV, join(folder, 'dev'));
     await copyFile(resolve(import.meta.dirname, 'built-in.sh'), join(folder, 'scripts/built-in.sh'));
     for (const [name, does] of Object.entries({
-      cargo: 'echo "${MEH_SENTRY_DSN-no DSN}, ${MEH_GITHUB_APP-no app}, ${MEH_SENTRY_APP-no Sentry}"',
+      cargo: 'echo "${MEH_SENTRY_DSN:-no DSN}, ${MEH_GITHUB_APP:-no app}, ${MEH_SENTRY_APP:-no Sentry}"',
+      gh: '[ -n "${SIGNED_IN:-}" ] && echo "its $3"',
       mbx: 'exit 127',
       'pkg-config': 'exit 0',
       uname: 'echo Linux',
     })) await writeFile(join(folder, 'programs', name), `#!/bin/sh\n${does}\n`, { mode: 0o755 });
     const kept = { 'meh.sentryDsn': 'https://kept@example.com/1', 'meh.githubApp': "kept it's $HOME", 'meh.sentryApp': 'kept' };
     assert.equal(builtWith({}), 'no DSN, no app, no Sentry');
+    assert.match(said, /^building without MEH_SENTRY_DSN MEH_GITHUB_APP MEH_SENTRY_APP,/);
     assert.equal(builtWith(kept), "https://kept@example.com/1, kept it's $HOME, kept");
-    assert.equal(builtWith(kept, { MEH_SENTRY_DSN: '' }), ", kept it's $HOME, kept");
+    assert.equal(said, '');
+    assert.equal(builtWith(kept, { MEH_SENTRY_DSN: '' }), "no DSN, kept it's $HOME, kept");
     assert.equal(builtWith(kept, { MEH_GITHUB_APP: 'own app' }), 'https://kept@example.com/1, own app, kept');
     assert.equal(builtWith(kept, { MEH_SENTRY_APP: 'own' }), "https://kept@example.com/1, kept it's $HOME, own");
+    execFileSync('git', ['init', '-q', folder]);
+    const fromGitHub = 'its MEH_SENTRY_DSN, its MEH_GITHUB_APP, its MEH_SENTRY_APP';
+    assert.equal(builtWith({}, { SIGNED_IN: 'yes' }), fromGitHub);
+    assert.equal(builtWith({}), fromGitHub);
+    assert.equal(said, '');
   } finally {
     await rm(folder, { recursive: true });
   }

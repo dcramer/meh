@@ -63,13 +63,9 @@ gh variable set MEH_RELEASE_KEYS --body "$(scripts/release.sh --public ~/key.pem
 right away. A device trusts the old key until it has that version, and one that misses two such changes has to be
 installed again.
 
-`./dev` builds take the DSN and both apps from this clone's git settings. A variable in the terminal goes first:
-
-```bash
-git config meh.sentryDsn "$(gh variable get MEH_SENTRY_DSN)"
-git config meh.githubApp "$(gh variable get MEH_GITHUB_APP)"
-git config meh.sentryApp "$(gh variable get MEH_SENTRY_APP)"
-```
+`./dev` builds take the DSN and both apps from this clone's git settings: `meh.sentryDsn`, `meh.githubApp` and
+`meh.sentryApp`. What's missing there comes from GitHub the first time, if `gh` is signed in. A variable in the terminal
+goes first.
 
 ## Signing and releasing from a Mac
 
