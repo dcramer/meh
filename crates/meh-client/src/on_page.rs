@@ -13,19 +13,21 @@ pub struct OnPage {
     pub profile: ProfileId,
     pub pr: Option<PullRequest>,
     pub away_since_ms: Option<u64>,
+    pub is_about_to_start: bool,
     pub background: Vec<BackgroundTask>,
     pub waits: Vec<Wait>,
     pub wake_ups: Vec<WakeUp>,
 }
 
 impl OnPage {
-    pub fn new(summary: &Summary, away_since_ms: Option<u64>) -> Self {
+    pub fn new(summary: &Summary, away_since_ms: Option<u64>, is_about_to_start: bool) -> Self {
         Self {
             seq: summary.seq,
             title: summary.title.clone(),
             profile: summary.profile,
             pr: summary.pr.clone(),
             away_since_ms,
+            is_about_to_start,
             background: summary.background.clone(),
             waits: summary.waits.clone(),
             wake_ups: summary.wake_ups.clone(),

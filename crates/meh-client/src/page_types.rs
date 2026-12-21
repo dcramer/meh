@@ -229,8 +229,8 @@ fn on_page() -> Vec<OnPage> {
         at_ms: Some(1),
     }];
     vec![
-        OnPage::new(&has_pr, None),
-        OnPage::new(&summary("Compare phones"), Some(1)),
+        OnPage::new(&has_pr, None, false),
+        OnPage::new(&summary("Compare phones"), Some(1), true),
     ]
 }
 

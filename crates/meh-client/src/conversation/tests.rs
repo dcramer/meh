@@ -447,6 +447,26 @@ async fn the_page_hears_from_the_gateway_that_a_running_threads_device_is_offlin
 }
 
 #[tokio::test]
+async fn the_page_hears_from_the_gateway_that_a_turn_is_about_to_start_until_it_does() {
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |_| {});
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(thread, vec![skips(1, 1)]);
+    for does in [Does::Starting, Does::Turn] {
+        bench.board.index.beneath(|index| {
+            index.threads.get_mut(&thread).unwrap().status.does = does;
+        });
+        bench.page.shows(&bench.board);
+    }
+    let told = bench.told("summary").into_iter();
+    let told: Vec<_> = told
+        .map(|told| told["summary"]["is_about_to_start"].clone())
+        .collect();
+    assert_eq!(told, [true, false]);
+}
+
+#[tokio::test]
 async fn what_came_before_its_computer_went_off_is_shown() {
     let mut threads = Threads::new();
     let thread = threads.thread("a", |_| {});

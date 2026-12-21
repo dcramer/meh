@@ -123,12 +123,18 @@ const text = (words: string): Block[] => [{ type: "text", text: words }];
 export const idle: Summary = {
   seq: 0, title: "", profile: PROFILE, pr: null,
   away_since_ms: null,
+  is_about_to_start: false,
   background: [], waits: [], wake_ups: [],
 };
 
 export function summaryAfter(before: Summary, event: Event): Summary {
   const now = { ...before, seq: event.seq };
   switch (event.kind) {
+    case "user_message":
+      return { ...now, is_about_to_start: true };
+    case "turn_started":
+    case "delivered":
+      return { ...now, is_about_to_start: false };
     case "background": {
       const since = (id: string) => before.background.find((task) => task.id === id)?.since_ms ?? event.at_ms;
       return { ...now, background: event.tasks.map((task) => ({ since_ms: since(task.id), ...task })) };
@@ -590,6 +596,9 @@ export function scenes(now: number): Record<string, Scene> {
       [0.03, { kind: "user_message", id: "q3", device: PHONE, queued: true, content: [...text("It should look like this."), shot(2)] }],
     ], now),
 
+    starting: scene("Is this a bug?", [
+      [2, { kind: "user_message", id: "m1", device: DESK, content: text("Is this a bug?") }],
+    ] as Line[], now),
     held: {
       ...scene("Fix the burst test", [
         [32, { kind: "user_message", id: "m1", device: DESK, content: text("Why does the burst test fail now and then?") }],

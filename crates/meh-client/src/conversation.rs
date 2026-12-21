@@ -34,6 +34,7 @@ use meh_proto::{
     id::{BlobId, DeviceId, EditId, MessageId, QuestionId, ThreadId},
     outline::Turn,
     pr::{PrCard, PrId},
+    thread::Does,
 };
 use rand::RngExt as _;
 use serde_json::Value;
@@ -1058,7 +1059,9 @@ impl<V: View> Conversation<V> {
     }
 
     fn on_page(&self) -> Option<OnPage> {
-        self.read(|copy| OnPage::new(&copy.summary, self.away_since_ms))
+        let starts = |listed: &Listed| listed.status.does == Does::Starting;
+        let is_about_to_start = self.listed.as_ref().is_some_and(starts);
+        self.read(|copy| OnPage::new(&copy.summary, self.away_since_ms, is_about_to_start))
     }
 
     fn bring_older(&mut self) {

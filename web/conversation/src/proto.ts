@@ -268,6 +268,7 @@ export type Summary = {
   profile: Id;
   pr: PullRequest | null;
   away_since_ms: number | null;
+  is_about_to_start: boolean;
   background: Array<BackgroundTask>;
   waits: Array<Wait>;
   wake_ups: Array<WakeUp>;

@@ -5,7 +5,7 @@ import type { Page, Posted } from "./bridge.ts";
 import { clock, stopClock } from "./clock.ts";
 import { drawWhole } from "./cards.ts";
 import { Dock } from "./dock.ts";
-import { el, icon } from "./dom.ts";
+import { el, icon, setIcon } from "./dom.ts";
 import { GoingBox } from "./going.ts";
 import { HeldLine } from "./held.ts";
 import { Log } from "./log.ts";
@@ -137,12 +137,15 @@ const onItsWay = new SendingView(context);
 
 const waits = new Waits(send);
 const heldLine = new HeldLine(send);
+const startingMark = el("span", { class: "mark" });
+setIcon(startingMark, "running");
+const startingLine = el("div", { class: "entry line starting", hidden: true }, startingMark, el("div", {}, "Starting."));
 const going = new GoingBox(context);
 const tray = new Tray(send, tellClosable, (on) => send({ call: "queues", on }), () => host.platform !== "mobile");
 const aloud = new Aloud();
 const catchingUp = el("div", { class: "entry line", hidden: true }, el("div", {}, "Catching up."));
 const earlier = el("div", { class: "entry line", hidden: true }, el("div", { class: "on-its-way" }, "Loading."));
-const column = el("main", {}, earlier, conversation.el, onItsWay.el, going.el, waits.el, heldLine.el, catchingUp);
+const column = el("main", {}, earlier, conversation.el, onItsWay.el, going.el, waits.el, heldLine.el, startingLine, catchingUp);
 const latest = el("button", { class: "latest", hidden: true, onclick: () => scroll.toBottom() }, icon("down"), el("span"));
 const fade = el("div", { class: "fade" });
 const box = el("div", { class: "scroll" }, el("div", { class: "fade-top" }), column, fade);
@@ -229,8 +232,9 @@ function drawSending() {
 
 let saidHeld = "";
 function drawHeld() {
-  const isWaiting = turns.last?.state !== "running" && held?.of === thread;
-  saidHeld = heldLine.update(isWaiting ? held!.now : null, !opening, host.hasSettings);
+  const hasBegun = turns.last?.state === "running";
+  saidHeld = heldLine.update(!hasBegun && held?.of === thread ? held.now : null, !opening, host.hasSettings);
+  startingLine.hidden = hasBegun || !!saidHeld || mood.isAway || !summary!.is_about_to_start;
 }
 
 function dropWhatLanded() {

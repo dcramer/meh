@@ -811,6 +811,24 @@ test("what it waits for can be cancelled", async () => {
   assert.match(await tab.run("return document.querySelector('.log').innerText"), /Stopped waiting for checks/);
 });
 
+test("a thread says it's starting until its turn does, in the place where it then says what it does", async () => {
+  const { tab, scene } = await host.open("starting");
+  const line = "document.querySelector('.starting')";
+  const isShown = () => tab.run<boolean>(`return !${line}.hidden`);
+  const left = (of: string) => tab.run<number>(`return document.querySelector("${of}").getBoundingClientRect().left`);
+  assert.equal(await tab.run(`return ${line}.innerText.trim()`), "Starting.");
+  assert.equal(await isShown(), true);
+  const was = await left(".starting");
+  await tab.run(`meh.hear({ tell: "held", thread: ${JSON.stringify(scene.thread)}, held: { by: "away", device: "linux-02" } }); ${frame}`);
+  assert.equal(await isShown(), false, "what holds it up says more");
+  await tab.run(`meh.hear({ tell: "held", thread: ${JSON.stringify(scene.thread)}, held: null }); ${frame}`);
+  assert.equal(await isShown(), true);
+  await teller(tab, scene)({ kind: "turn_started" });
+  assert.equal(await isShown(), false);
+  assert.match(await tab.run("return document.querySelector('.now-line').innerText"), /Thinking\./);
+  assert.equal(await left(".now-line"), was);
+});
+
 test("a thread whose device is offline says so, until its turn starts", async () => {
   const { tab, scene } = await host.open("held");
   const line = "document.querySelector('.held')";
