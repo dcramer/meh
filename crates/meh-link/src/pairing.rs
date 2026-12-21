@@ -2,8 +2,11 @@ use crate::keys::PublicKey;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use hkdf::Hkdf;
 use hmac::{Hmac, KeyInit, Mac};
-use meh_proto::id::DeviceId;
-use serde::{Deserialize, Serialize};
+use meh_proto::{
+    id::DeviceId,
+    readable::{as_an_app, in_an_app},
+};
+use serde::{Deserialize, Deserializer, Serialize};
 use sha2::Sha256;
 use spake2::{Ed25519Group, Identity, Password, Spake2};
 use std::{fmt, str::FromStr};
@@ -65,6 +68,18 @@ pub enum DeviceKind {
     App,
     Phone,
     Script,
+    #[serde(skip_deserializing)]
+    Unknown,
+}
+
+impl DeviceKind {
+    pub fn in_an_app<'de, D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        in_an_app::or(from, Self::Unknown)
+    }
+
+    fn if_known<'de, D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        as_an_app(|| Self::in_an_app(from))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,6 +87,7 @@ pub struct Introduction {
     pub id: DeviceId,
     pub key: PublicKey,
     pub name: String,
+    #[serde(deserialize_with = "DeviceKind::if_known")]
     pub kind: DeviceKind,
 }
 

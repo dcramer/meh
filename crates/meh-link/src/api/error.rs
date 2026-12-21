@@ -1,5 +1,5 @@
 use super::Moved;
-use crate::known::if_known;
+use meh_proto::readable::if_known;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, strum::VariantArray)]

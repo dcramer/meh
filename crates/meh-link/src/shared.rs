@@ -10,7 +10,6 @@ use crate::{
     habitat::HabitatKind,
     icons::sum_of,
     keys::PublicKey,
-    known::known,
     pairing::{Bytes, DeviceKind, Fingerprint, Introduction},
 };
 pub use agreed_skill::{AgreedSkill, AgreedSkills};
@@ -19,6 +18,7 @@ use meh_proto::{
     hlc::Stamp,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::{Account, Harness},
+    readable::{in_an_app, known},
     remote::without_a_user,
     skills::Picked,
 };
@@ -297,6 +297,7 @@ impl McpServer {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Device {
     pub name: String,
+    #[serde(deserialize_with = "DeviceKind::in_an_app")]
     pub kind: DeviceKind,
     pub key: PublicKey,
     pub gateway: Option<Gateway>,
@@ -418,7 +419,7 @@ pub struct State {
     pub projects: BTreeMap<ProjectId, Project>,
     #[serde(deserialize_with = "known")]
     pub profiles: BTreeMap<ProfileId, Profile>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "in_an_app::known")]
     pub connectors: BTreeMap<ConnectorId, Connector>,
     #[serde(default)]
     pub diagnostics: Diagnostics,
@@ -430,19 +431,43 @@ pub struct State {
     pub advanced: advanced::Advanced,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub extensions_off: BTreeSet<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "in_an_app::known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub extensions: BTreeMap<String, Kept>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "in_an_app::known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub runs_on: BTreeMap<String, RunsOn>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extensions_gone: BTreeMap<String, Stamp>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "in_an_app::known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub accounts: BTreeMap<ExtensionId, SignedIn>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "in_an_app::known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub destinations: BTreeMap<ExtensionId, Destination>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "in_an_app::known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub skills: BTreeMap<String, Skills>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "in_an_app::known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub agreed_skills: AgreedSkills,
     #[serde(default)]
     pub install: Option<Uuid>,

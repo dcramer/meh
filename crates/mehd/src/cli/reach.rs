@@ -286,6 +286,7 @@ fn kind(kind: DeviceKind) -> &'static str {
         DeviceKind::App => "app",
         DeviceKind::Phone => "phone",
         DeviceKind::Script => "script",
+        DeviceKind::Unknown => "unknown",
     }
 }
 

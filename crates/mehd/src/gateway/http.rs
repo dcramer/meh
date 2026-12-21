@@ -30,7 +30,7 @@ use hyper_util::{
 };
 use meh_link::{
     answer::{Failure, FailureKind},
-    api::{ErrorCode, Linked, OLDEST_API, Problem, Report, Scope, door, mcp, moving::DATABASE},
+    api::{ErrorCode, Linked, OLDEST_API, Problem, Scope, door, mcp, moving::DATABASE},
     listen::{Encrypted, Limits, Strangers, encrypt},
     pairing::PairError,
     shared::setting::CantSet,
@@ -50,6 +50,7 @@ use tower_service::Service as _;
 use tracing::{Instrument, field::Empty};
 
 mod extract;
+mod unreadable;
 
 use extract::{Json, Path, Query};
 
@@ -385,9 +386,7 @@ async fn reports(
     }
     let Loose { link, reports } =
         serde_json::from_slice(&body).map_err(|e| Failure::from(e.to_string()))?;
-    let known = |report| serde_json::from_value::<Report>(report).ok();
-    let reports = reports.into_iter().filter_map(known).collect();
-    gateway.report(worker, link, reports).map(Json)
+    gateway.hears(worker, link, reports).map(Json)
 }
 
 async fn answers(mut encrypted: Encrypted, router: Router) {

@@ -6,6 +6,7 @@ use crate::{
 use meh_proto::{
     extension::{Fix, Kept, Works, ours_in, ready_tag},
     id::{DeviceId, ThreadId},
+    readable::if_known,
     thread,
 };
 use serde::{Deserialize, Serialize};
@@ -65,7 +66,7 @@ pub struct OnDevice {
 pub struct ExtensionState {
     pub on: BTreeMap<DeviceId, OnDevice>,
     pub works_nowhere: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "if_known", skip_serializing_if = "Option::is_none")]
     pub runs_on: Option<RunsOn>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub needs_setup: bool,

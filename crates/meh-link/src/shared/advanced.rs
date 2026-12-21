@@ -1,4 +1,5 @@
 use crate::size::{GB, MB, words};
+use meh_proto::readable::in_an_app;
 use serde::{Deserialize, Serialize};
 use std::{fmt::Display, ops::RangeInclusive};
 
@@ -26,7 +27,7 @@ pub enum TemporaryLimit {
 #[serde(default)]
 pub struct Advanced {
     pub finished_days: Option<u32>,
-    #[serde(rename = "worktrees")]
+    #[serde(rename = "worktrees", deserialize_with = "in_an_app::or_usual")]
     pub temporary: TemporaryLimit,
     pub archived_days: Option<u32>,
     pub archived_bytes: Option<u64>,

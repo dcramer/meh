@@ -1495,8 +1495,12 @@ fn a_thread_the_gateway_keeps_until_it_can_start_is_listed_in_every_app() {
     let shown = &trial.bench.index.threads[&thread];
     assert_ne!(shown.status.is, State::Working, "it won't start by itself");
 
-    trial.bench.index.starting.clear();
     trial.bench.index.held_messages.clear();
+    trial.outbox.show(&mut trial.bench.index);
+    let shown = &trial.bench.index.threads[&thread];
+    assert_eq!(shown.summary.title, "New thread", "its words can't be read");
+
+    trial.bench.index.starting.clear();
     trial.outbox.show(&mut trial.bench.index);
     assert!(trial.bench.index.threads.is_empty(), "it was removed");
 }

@@ -1,10 +1,9 @@
 use super::NewVersion;
 use crate::{
     api::{Handout, Index, Step, WorkerInfo},
-    known::if_known,
     release::{Version, name as version_name},
 };
-use meh_proto::id::DeviceId;
+use meh_proto::{id::DeviceId, readable::if_known};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

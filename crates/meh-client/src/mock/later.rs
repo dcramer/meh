@@ -1,0 +1,336 @@
+use super::fixtures::{Pacing, Scenario, build};
+use meh_link::{
+    api::{
+        Index, News, States, ThreadNews,
+        threads::{HeldMessage, NotSent, There},
+    },
+    shared::State,
+};
+use meh_proto::{
+    event::{Archived, Event, EventKind, samples::every_kind},
+    id::{MessageId, ThreadId},
+    outline::Turn,
+    profile::Harness,
+    readable::as_an_app,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+const LATER: &str = "from_later";
+
+fn is_a_word(text: &str) -> bool {
+    let is_one = |it: char| it.is_ascii_lowercase() || it.is_ascii_digit() || it == '_';
+    text.starts_with(|first: char| first.is_ascii_lowercase()) && text.chars().all(is_one)
+}
+
+fn words_in(value: &Value, path: &str, found: &mut Vec<String>) {
+    match value {
+        Value::String(text) if is_a_word(text) => found.push(path.to_owned()),
+        Value::Array(all) => {
+            for (at, one) in all.iter().enumerate() {
+                words_in(one, &format!("{path}/{at}"), found);
+            }
+        }
+        Value::Object(all) => {
+            for (key, one) in all {
+                let key = key.replace('~', "~0").replace('/', "~1");
+                words_in(one, &format!("{path}/{key}"), found);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn each_from_later(value: &Value) -> impl Iterator<Item = (String, Value)> {
+    let mut found = vec![];
+    words_in(value, "", &mut found);
+    assert!(!found.is_empty());
+    found.into_iter().map(move |path| {
+        let mut later = value.clone();
+        *later.pointer_mut(&path).unwrap() = LATER.into();
+        (path, later)
+    })
+}
+
+fn is_full(name: &str, its: &impl Serialize) {
+    let its = serde_json::to_value(its).unwrap();
+    let is_empty = its.is_null() || its == json!([]) || its == json!({}) || its == json!(false);
+    assert!(
+        !is_empty,
+        "put something in `{name}`, so it's looked at too"
+    );
+}
+
+macro_rules! are_full {
+    ($all:expr, $type:ident { $($field:ident),* $(; but $($not:ident),*)? }) => {
+        let $type { $($field,)* $($($not: _,)*)? } = $all;
+        $(is_full(stringify!($field), $field);)*
+    };
+}
+
+fn fills(into: &mut Value, with: Value) {
+    match (into, with) {
+        (Value::Object(all), Value::Object(with)) => {
+            for (key, one) in with {
+                fills(all.entry(key).or_insert(Value::Null), one);
+            }
+        }
+        (into, with) => *into = with,
+    }
+}
+
+fn a_summary_with_everything(of: &Value) -> Value {
+    let mut summary: meh_proto::thread::Summary = serde_json::from_value(of.clone()).unwrap();
+    let mut all = of.clone();
+    for kind in every_kind() {
+        let seq = summary.seq + 1;
+        if summary
+            .apply(&Event {
+                seq,
+                at_ms: seq,
+                kind,
+            })
+            .is_err()
+        {
+            continue;
+        }
+        let now = serde_json::to_value(&summary).unwrap();
+        for (key, one) in now.as_object().unwrap() {
+            let is_said = !one.is_null() && *one != json!([]) && *one != json!(false);
+            if is_said {
+                all[key] = one.clone();
+            }
+        }
+    }
+    let pr = all["pr"].clone();
+    assert!(pr.is_object());
+    all["earlier_prs"] = json!([pr]);
+    all["archived"] = json!(Archived::ByHand);
+    all
+}
+
+fn index_with_everything() -> Index {
+    let index = build(Scenario::SignIns, Pacing::Instant).index;
+    let (thread, listed) = index
+        .threads
+        .iter()
+        .find(|(_, it)| it.summary.pr.is_some())
+        .unwrap();
+    let (thread, worker) = (thread.to_string(), listed.worker.to_string());
+    let connector = index.state.connectors.keys().next().unwrap().to_string();
+    let profile = listed.summary.profile.to_string();
+    let summary = a_summary_with_everything(&serde_json::to_value(&listed.summary).unwrap());
+    let project = listed.project.to_string();
+    let [message, other] = [1, 2].map(MessageId::made_at);
+    let (question, starting) = (summary["question"].clone(), ThreadId::made_at(5));
+    let state = json!({
+        "way_in": {"type": "nothing"}, "can": [{"type": "sign_in"}], "leads_to": {"type": "host", "is": "x.dev"},
+    });
+    let device = json!({"since_ms": 1, "why": "copied_key"});
+    let mut all = serde_json::to_value(&index).unwrap();
+    let agent = serde_json::to_value(Harness::ALL[0]).unwrap();
+    let agent = agent.as_str().unwrap();
+    let start = json!({
+        "id": starting, "on": {"on": "computer", "id": worker}, "project": project,
+        "profile": profile, "choice": {"model": "Opus"}, "content": [{"type": "text", "text": "Hi"}],
+    });
+    fills(
+        &mut all,
+        json!({
+            "threads": {&thread: {
+                "summary": summary,
+                "there": {
+                    "held": {"by": "limit", "most": 1, "ahead": 2}, "is_stale": true,
+                    "unsaved": {"thread": thread}, "left": [{"id": "1", "name": "Vite"}],
+                    "branch": "meh/It", "pushed": {"commit": "A1", "turn": 1},
+                },
+                "status": {"is": "needs_you", "does": "asks"},
+            }},
+            "workers": {&worker: {
+                "own_sign_ins": {agent: "nobody"}, "sandboxes": {"is": "ready"}, "extensions": {"X": {
+                    "works": {"type": "missing", "what": "Node"}, "check": {"type": "running"},
+                }},
+            }},
+            "keys": {&connector: {"KEY": {"since_ms": 1}}},
+            "signed_out": [connector], "may_still_be_let_in": [connector],
+            "apps": {&worker: {"online": true, "system": "mac"}},
+            "updates": {&worker: {
+                "is": {"step": "failed", "version": "1.0", "how": "not_sent", "why": "No",
+                       "again": {"when": "within_a_day"}, "at_ms": 1},
+                "can": {"do": "update"},
+            }},
+            "underway": [{"of": {"kind": "agent", "agent": agent}, "is": {"stage": "waits"}}],
+            "newest_agents": {agent: {"version": "1.0"}},
+            "icons": {"X": {"sum": "A1"}},
+            "connector_tools": {&connector: "A1"},
+            "connectors": {&connector: state}, "services": {"X": state},
+            "work": {"icons/X": {"since_ms": 1}},
+            "questions": [{"device": worker, "about": "copied_key", "since_ms": 1, "answers": ["remove"]}],
+            "waiting": [{"device": worker, "name": "Studio", "since_ms": 1}],
+            "may_answer": [worker], "holds_messages": true,
+            "held_messages": {&thread: [
+                {"id": message, "thread": thread, "at_ms": 1, "content": [], "why": "asked"},
+                {"id": other, "thread": thread, "at_ms": 1,
+                 "content": [{"type": "text", "text": "Hi"}]},
+            ]},
+            "held_answers": {&thread: [{"question": question, "answer": "Yes", "by": worker, "at_ms": 1}]},
+            "starting": {starting.to_string(): {"start": start, "at_ms": 1}},
+            "states": {"extensions": {"coverage": {
+                "on": {&worker: {
+                    "is": "ready", "check": {"type": "running"},
+                    "setting_up": {"thread": thread, "is": "working"},
+                }},
+                "runs_on": {"type": "every"}, "needs_setup": true,
+            }}},
+            "state": {
+                "devices": {&worker: {"suspended": device, "concerns": {"outdated": 1}}},
+                "extensions": {"coverage": {"manifest": "{}", "service": {"name": "X", "url": "X"}}},
+                "destinations": {"coverage": {"label": "X", "dsn": "X", "since_ms": 1}},
+                "runs_on": {"coverage": {"type": "tag", "tag": "X"}}, "extensions_off": ["coverage"], "extensions_gone": {"coverage": {"ms": 1, "count": 1, "device": worker}},
+                "accounts": {"coverage": {"since_ms": 1}}, "agreed_skills": {"coverage": {"X": {"name": "X"}}},
+                "habitat": "sandbox", "install": "67e55044-10b1-426f-9247-bb680e5fe0c8", "no_updates": true,
+                "export": {"to": {"type": "sentry", "dsn": "X"}, "since_ms": 1},
+            },
+        }),
+    );
+    let read: Index = serde_json::from_value(all).unwrap();
+    are_full!(&read, Index {
+        state, threads, workers, quotas, sign_ins, keys, signed_out, may_still_be_let_in, apps,
+        loads, prs, github, skills, updates, underway, notifications, newest_agents, icons, models,
+        connector_tools, connectors, services, todos, states, work, questions, waiting,
+        may_answer, holds_messages, held_messages, held_answers, starting; but handouts
+    });
+    are_full!(
+        state,
+        State {
+            devices,
+            projects,
+            profiles,
+            connectors,
+            diagnostics,
+            habitat,
+            export,
+            no_updates,
+            advanced,
+            runs_on,
+            extensions_off,
+            extensions,
+            extensions_gone,
+            accounts,
+            destinations,
+            skills,
+            agreed_skills,
+            install
+        }
+    );
+    are_full!(
+        states.as_ref().unwrap(),
+        States {
+            devices,
+            profiles,
+            extensions
+        }
+    );
+    let there = &threads[&thread.parse::<ThreadId>().unwrap()].there;
+    are_full!(there, There { is_stale, unsaved, left, branch, pushed; but held });
+    read
+}
+
+#[test]
+fn a_value_from_a_later_version_costs_an_app_nothing_but_itself() {
+    let index = index_with_everything();
+    let is_archived = |index: &Index| {
+        let its = index.threads.values();
+        its.filter(|its| its.summary.archived.is_some()).count()
+    };
+    for (path, later) in each_from_later(&serde_json::to_value(&index).unwrap()) {
+        let read = as_an_app(|| serde_json::from_value::<Index>(later));
+        let read = read.unwrap_or_else(|error| panic!("{path}: {error}"));
+        assert!(read.threads.keys().eq(index.threads.keys()), "{path}");
+        assert!(read.workers.keys().eq(index.workers.keys()), "{path}");
+        let (now, was) = (&read.state.devices, &index.state.devices);
+        assert!(now.keys().eq(was.keys()), "{path}");
+        assert_eq!(is_archived(&read), is_archived(&index), "{path}");
+    }
+}
+
+#[test]
+fn whoever_acts_on_the_settings_refuses_them_rather_than_miss_a_part() {
+    let state = serde_json::to_value(index_with_everything().state).unwrap();
+    let has_its_own_answer = |path: &str| {
+        ["/profiles/", "/export/to/", "/habitat"]
+            .iter()
+            .any(|its| path.starts_with(its))
+            || path.ends_with("/suspended/why")
+    };
+    let mut missed = vec![];
+    for (path, later) in each_from_later(&state).filter(|(path, _)| !has_its_own_answer(path)) {
+        let read = serde_json::from_value::<State>(later.clone());
+        if read.is_ok_and(|read| serde_json::to_value(read).unwrap() != later) {
+            missed.push(path);
+        }
+    }
+    assert_eq!(missed, [""; 0]);
+}
+
+#[test]
+fn one_waiting_message_that_cant_be_read_doesnt_hide_the_others() {
+    let index = index_with_everything();
+    let (thread, messages) = index.held_messages.into_iter().next().unwrap();
+    let first = messages[0].id;
+    let mut news = serde_json::to_value(News::HeldMessages { thread, messages }).unwrap();
+    news["messages"][1]["content"][0]["type"] = LATER.into();
+    let News::HeldMessages { messages, .. } = as_an_app(|| serde_json::from_value(news)).unwrap()
+    else {
+        panic!("it's about messages");
+    };
+    let left: Vec<_> = messages.into_iter().map(|its| its.id).collect();
+    assert_eq!(left, [first]);
+}
+
+#[test]
+fn why_a_message_wasnt_sent_is_never_taken_for_one_that_may_go() {
+    let message = json!({
+        "id": MessageId::made_at(1), "thread": ThreadId::made_at(1), "at_ms": 1, "content": [],
+        "why": {LATER: "No"},
+    });
+    let read = || HeldMessage::deserialize(&message);
+    assert!(read().is_err());
+    assert_eq!(as_an_app(read).unwrap().why, Some(NotSent::Unknown));
+}
+
+#[test]
+fn an_event_that_cant_be_read_keeps_its_place() {
+    for kind in every_kind() {
+        let event = Event {
+            seq: 1,
+            at_ms: 9,
+            kind,
+        };
+        let said = serde_json::to_value(&event).unwrap();
+        let fields = said.as_object().unwrap().keys();
+        let others = fields.filter(|name| !["seq", "at_ms", "last"].contains(&name.as_str()));
+        for name in others {
+            let mut later = said.clone();
+            later[name] = match name.as_str() {
+                "kind" => LATER.into(),
+                _ => json!({LATER: true}),
+            };
+            let news = json!({"type": "event", "event": later});
+            let Ok(ThreadNews::Event { event: read }) = as_an_app(|| serde_json::from_value(news))
+            else {
+                panic!("{name} of {said}");
+            };
+            assert_eq!((read.seq, read.at_ms), (1, 9), "{name} of {said}");
+            let turn = json!({"first": 1, "last": 2, "events": [later, said]});
+            let turn: Turn = as_an_app(|| serde_json::from_value(turn)).unwrap();
+            assert_eq!(turn.events, [read.clone(), event.clone()]);
+            if name != "kind" {
+                assert_eq!(read.last_seq(), event.last_seq(), "{name} of {said}");
+            }
+            let is_strict = serde_json::from_value::<Event>(later);
+            let is_unknown = matches!(read.kind, EventKind::Unknown | EventKind::Skipped(_));
+            assert!(is_unknown || is_strict.is_ok(), "{name} of {said}");
+        }
+    }
+}

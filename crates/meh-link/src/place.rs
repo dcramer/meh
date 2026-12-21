@@ -7,7 +7,6 @@ use crate::{
         extensions::{ExtensionThere, RunsOn},
     },
     habitat::{self, HabitatKind},
-    known::those_known,
     load::{Load, Short},
     pairing::DeviceKind,
     shared::{Connector, Device, For, Project, State, Where, shares},
@@ -16,6 +15,7 @@ use meh_proto::{
     extension::{Works, is_from_an_extension, name_of, ready_tag, tags_which},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::Account,
+    readable::those_known,
 };
 use serde::{Deserialize, Serialize};
 use std::{

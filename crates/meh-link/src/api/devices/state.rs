@@ -3,13 +3,13 @@ use crate::{
         Index, WorkerInfo,
         agents::{AgentState, Presence},
     },
-    known::those_known,
     load::{Load, Short},
     place,
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
     profile::Harness,
+    readable::those_known,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

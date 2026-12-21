@@ -18,7 +18,7 @@ use meh_link::{
 use meh_proto::{event::Offer, id::DeviceId};
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     ops::Deref,
     time::{Duration, Instant},
 };
@@ -37,6 +37,7 @@ pub(super) struct Link {
     pub(super) pending: HashMap<u64, oneshot::Sender<Answer>>,
     heard: Instant,
     pub(super) lent: Option<Lent>,
+    pub(super) unreadable: BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -76,7 +77,7 @@ impl Links {
         Some(wait)
     }
 
-    fn answers(&mut self, worker: DeviceId, order: u64, result: Answer) {
+    pub(super) fn answers(&mut self, worker: DeviceId, order: u64, result: Answer) {
         let link = self.all.get_mut(&worker);
         if let Some(reply) = link.and_then(|link| link.pending.remove(&order)) {
             let _ = reply.send(result);
@@ -156,6 +157,7 @@ impl Gateway {
             pending: HashMap::new(),
             heard: Instant::now(),
             lent: None,
+            unreadable: BTreeSet::new(),
         };
         core.links.all.insert(worker, link);
         if !place::is_chosen_by_what_it_says(core.view().index(), worker) {

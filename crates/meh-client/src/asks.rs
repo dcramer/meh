@@ -174,6 +174,7 @@ pub fn detail(index: &Index, ask: &Ask, now: u64) -> String {
         Some(DeviceKind::App) => "App",
         Some(DeviceKind::Phone) => "Phone",
         Some(DeviceKind::Script) => "Script",
+        Some(DeviceKind::Unknown) => "Another kind of device",
     };
     match ask.about {
         About::Concern(Concern::Joined) => format!("{what}, {since}"),

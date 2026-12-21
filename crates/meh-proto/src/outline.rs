@@ -1,6 +1,7 @@
 use crate::{
     content::Block,
     event::{CheckedOut, Event, EventKind, FileChange, Step, StepStatus},
+    readable::in_an_app,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -21,6 +22,7 @@ pub struct Skipped {
 pub struct Turn {
     pub first: u64,
     pub last: u64,
+    #[serde(deserialize_with = "in_an_app::events")]
     pub events: Vec<Event>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked_out: Option<Vec<CheckedOut>>,

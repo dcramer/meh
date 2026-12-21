@@ -8,7 +8,6 @@ pub enum Step {
     Sql(&'static str),
     Code(fn(&Transaction) -> Result<(), Failure>),
     Rewrite(fn(&Transaction) -> Result<(), Failure>),
-    #[cfg_attr(not(test), expect(dead_code, reason = "no kind of value is new yet"))]
     Saves(&'static [&'static str]),
 }
 

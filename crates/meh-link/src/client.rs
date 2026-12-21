@@ -16,7 +16,7 @@ use crate::{
     shared::State,
     tls,
 };
-use meh_proto::id::DeviceId;
+use meh_proto::{id::DeviceId, readable::as_an_app};
 use reqwest::{
     Method, Response, StatusCode,
     header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
@@ -274,7 +274,7 @@ async fn read<T: DeserializeOwned>(answer: Answer) -> Result<T> {
         [] => b"null",
         body => body,
     };
-    serde_json::from_slice(body).map_err(|e| ClientError::Unreadable(e.to_string()))
+    as_an_app(|| serde_json::from_slice(body)).map_err(|e| ClientError::Unreadable(e.to_string()))
 }
 
 async fn check(answer: Answer) -> Result<Answer> {
@@ -922,10 +922,19 @@ impl<T: DeserializeOwned> Stream<T> {
     }
 
     pub async fn next(&mut self) -> Result<T> {
+        let message = self.next_message().await?;
+        self.read(&message)
+    }
+
+    pub fn read(&self, message: &[u8]) -> Result<T> {
+        let read = as_an_app(|| serde_json::from_slice(message));
+        read.map_err(|e| ClientError::Unreadable(e.to_string()))
+    }
+
+    pub async fn next_message(&mut self) -> Result<Vec<u8>> {
         loop {
             if let Some(message) = take_message(&mut self.buffer, &mut self.searched) {
-                return serde_json::from_slice(&message)
-                    .map_err(|e| ClientError::Unreadable(e.to_string()));
+                return Ok(message);
             }
             let number = self.way.number;
             let chunk = tokio::select! {

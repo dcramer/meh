@@ -1,7 +1,11 @@
 use super::{State, knocking};
 use crate::gateway::{
     GatewayError, Result, Step, View,
-    shared::{access::is_in, devices::another_name, signing_in::random},
+    shared::{
+        access::{is_in, not_known},
+        devices::another_name,
+        signing_in::random,
+    },
 };
 use meh_link::{
     api::{
@@ -103,6 +107,9 @@ pub fn finish(step: &mut Step, tried: Tried, asked: FinishPairing) -> Result<Pai
         name: ours.name.clone(),
         you_are: another.clone(),
     };
+    if device.kind == DeviceKind::Unknown {
+        return Err(not_known());
+    }
     let confirmation = attempt.accept(ours.certificate, &device, &asked.confirmation, &welcome)?;
     if let Some(name) = already_there(step.index(), asked.machine.as_deref()) {
         return Err(GatewayError::SetUpAlready(name));
@@ -195,6 +202,7 @@ fn kind_of(kind: DeviceKind) -> &'static str {
         DeviceKind::App => "app",
         DeviceKind::Phone => "phone",
         DeviceKind::Script => "script",
+        DeviceKind::Unknown => "device of an unknown kind",
     }
 }
 

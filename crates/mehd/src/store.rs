@@ -108,7 +108,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 const WAITS: Duration = Duration::from_secs(5);
 
-const STEPS: [Step; 28] = [
+const STEPS: [Step; 29] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -168,6 +168,7 @@ const STEPS: [Step; 28] = [
     Step::Sql(pull_requests::EARLIER),
     Step::Code(turns::keep_all_that_was_said),
     Step::Code(keep_what_apps_were_given_apart),
+    Step::Saves(&["Archived: unknown"]),
 ];
 
 const KEEPS_AN_OLDER_MEHD_FROM_RUNNING_A_SANDBOXED_THREAD_OUTSIDE: &str = "
@@ -1236,7 +1237,8 @@ pub mod tests {
                 "3d826390", "3d826390", "d9e10c28", "d9e10c28", "3a166ab7", "3a166ab7", "3a166ab7",
                 "1d2cacb0", "1d2cacb0", "51b5b416", "a74232b4", "a74232b4", "a74232b4", "efb79cac",
                 "147ab009", "e8fe2721", "99f1978a", "9cf0fed0", "00b8868d", "63f7b585", "50619220",
-                "50619220", "50619220", "c229d752", "c229d752", "c229d752", "c229d752", "c229d752"
+                "50619220", "50619220", "c229d752", "c229d752", "c229d752", "c229d752", "c229d752",
+                "c229d752"
             ],
             "add a step instead of changing one, and its shape here"
         );

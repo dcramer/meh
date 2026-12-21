@@ -5,6 +5,7 @@ use crate::{
 use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness, InASandbox},
+    readable::in_an_app,
     remote::github_repository,
     thread::Needs,
 };
@@ -79,7 +80,10 @@ impl From<&str> for WhyNot {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HabitatsThere {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        deserialize_with = "in_an_app::if_known",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub sandboxes: Option<Sandboxes>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub signed_in_for_sandboxes: BTreeSet<ProfileId>,

@@ -640,6 +640,7 @@ impl Hub {
                 self.board.forgets_what_it_knew();
                 self.forget_copies();
             }
+            Told::TooOld if self.status == Status::TooOld => {}
             Told::TooOld => {
                 self.status = Status::TooOld;
                 self.update_app(cx);

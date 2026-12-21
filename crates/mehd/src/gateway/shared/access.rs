@@ -263,6 +263,7 @@ impl Access {
             DeviceKind::Script => Role::Script,
             DeviceKind::Phone => Role::Phone,
             DeviceKind::Computer => Role::Worker,
+            DeviceKind::Unknown => return Err(not_known()),
         })
     }
 
@@ -283,6 +284,11 @@ impl Access {
         let why = "that's your gateway. Make another device the gateway first";
         Err(GatewayError::Worker(why.into()))
     }
+}
+
+pub fn not_known() -> GatewayError {
+    let why = "your gateway doesn't know this kind of device yet. Update the gateway first";
+    GatewayError::Worker(why.into())
 }
 
 pub fn not_itself(caller: DeviceId, device: DeviceId) -> Result<()> {

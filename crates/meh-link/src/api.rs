@@ -63,7 +63,6 @@ use crate::{
     habitat::HabitatKind,
     icons::Icon,
     keys::PublicKey,
-    known::those_known,
     load::Load,
     pairing::Bytes,
     shared::{McpServer, Profile, State, Where},
@@ -77,6 +76,7 @@ use meh_proto::{
     pr::{PrCard, PrId},
     profile::{Account, Harness, Model},
     quota::Reading,
+    readable::{in_an_app, known, those_known},
     skills::Skill,
     thread::{OnItsDevice, Status, Summary, Trail, WaitsForYou},
 };
@@ -118,7 +118,7 @@ pub struct Index {
     pub apps: BTreeMap<DeviceId, AppInfo>,
     #[serde(default)]
     pub loads: BTreeMap<DeviceId, Load>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "known")]
     pub prs: BTreeMap<PrId, PrCard>,
     #[serde(default)]
     pub github: GitHub,
@@ -140,9 +140,9 @@ pub struct Index {
     pub models: agents::Models,
     #[serde(default)]
     pub connector_tools: BTreeMap<ConnectorId, String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "known")]
     pub connectors: BTreeMap<ConnectorId, connectors::ConnectorState>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "known")]
     pub services: BTreeMap<String, connectors::ConnectorState>,
     #[serde(default, rename = "wanted_sign_ins", deserialize_with = "those_known")]
     pub todos: Vec<todos::Todo>,
@@ -158,11 +158,23 @@ pub struct Index {
     pub may_answer: BTreeSet<DeviceId>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub holds_messages: bool,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "in_an_app::those_known_of_each",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub held_messages: BTreeMap<ThreadId, Vec<HeldMessage>>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "in_an_app::those_known_of_each",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub held_answers: BTreeMap<ThreadId, Vec<HeldAnswer>>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
     pub starting: BTreeMap<ThreadId, Starting>,
 }
 
@@ -543,6 +555,7 @@ pub enum News {
     },
     HeldMessages {
         thread: ThreadId,
+        #[serde(deserialize_with = "those_known")]
         messages: Vec<HeldMessage>,
     },
     HeldAnswers {
@@ -700,9 +713,16 @@ pub struct TurnPage {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ThreadNews {
-    Turns { page: Box<TurnPage> },
-    Event { event: Event },
-    Live { live: Live },
+    Turns {
+        page: Box<TurnPage>,
+    },
+    Event {
+        #[serde(deserialize_with = "in_an_app::event")]
+        event: Event,
+    },
+    Live {
+        live: Live,
+    },
     CaughtUp,
     Offline,
     Gone,

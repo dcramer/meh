@@ -64,6 +64,7 @@ fn why<T>(refused: Result<T>) -> String {
 fn what_each_kind_of_device_may() {
     let (mut settings, access) = a_gateway();
     let [app, script, phone, worker] = KINDS.map(|kind| settings.joins(kind));
+    let unknown = settings.joins(DeviceKind::Unknown);
     for (device, scopes) in [
         (
             app,
@@ -72,6 +73,7 @@ fn what_each_kind_of_device_may() {
         (script, &["read", "operate", "profiles", "admin", "member"]),
         (phone, &["read", "operate", "profiles", "member"]),
         (worker, &["work", "member"]),
+        (unknown, &[]),
         (
             access.own(),
             &["read", "operate", "profiles", "admin", "work", "member"],

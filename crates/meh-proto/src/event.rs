@@ -750,6 +750,8 @@ pub enum Archived {
     Closed,
     Empty,
     WithParent,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

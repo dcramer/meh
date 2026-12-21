@@ -24,6 +24,7 @@ use meh_proto::{
     extension::Package,
     id::{DeviceId, ThreadId},
 };
+use serde::Deserialize;
 use std::{sync::Arc, time::Duration};
 use tokio::{
     runtime::{Handle, Runtime},
@@ -33,6 +34,7 @@ use tokio::{
 use tracing::{Instrument, Span, field::Empty};
 
 const SUSPENDED_RETRY: Duration = Duration::from_secs(10);
+const TOO_OLD_RETRY: Duration = Duration::from_secs(5 * 60);
 const SHOWS_AGAIN_AFTER: Duration = Duration::from_secs(1);
 const LISTS_AGAIN_AFTER: Duration = Duration::from_secs(60);
 const NOTHING_HEARD_YET: u64 = u64::MAX;
@@ -707,13 +709,17 @@ async fn stay(client: &Client, out: &UnboundedSender<Told>) {
                 code: ErrorCode::NotPaired,
                 message,
             } => Told::Refused(message),
-            ClientError::TooOld => Told::TooOld,
             ClientError::Refused {
                 code: ErrorCode::Suspended,
                 message,
             } => {
                 let _ = out.send(Told::Suspended(message));
                 tokio::time::sleep(SUSPENDED_RETRY).await;
+                continue;
+            }
+            ClientError::TooOld => {
+                let _ = out.send(Told::TooOld);
+                tokio::time::sleep(TOO_OLD_RETRY).await;
                 continue;
             }
             error => {
@@ -739,7 +745,11 @@ async fn listen(
         Err(error) => return error,
     };
     loop {
-        match absence.during(stream.next()).await {
+        let message = match absence.during(stream.next_message()).await {
+            Ok(message) => message,
+            Err(error) => return error,
+        };
+        match stream.read(&message) {
             Ok(news) => {
                 patience.connected();
                 absence.is_over();
@@ -750,10 +760,18 @@ async fn listen(
                     return ClientError::Lost;
                 }
             }
-            Err(ClientError::Unreadable(_)) => {}
-            Err(error) => return error,
+            Err(_) if is_the_whole_index(&message) => return ClientError::TooOld,
+            Err(_) => {}
         }
     }
+}
+
+fn is_the_whole_index(message: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    struct Which {
+        news: String,
+    }
+    serde_json::from_slice::<Which>(message).is_ok_and(|its| its.news == "all")
 }
 
 #[cfg(test)]
@@ -768,6 +786,14 @@ mod tests {
         assert_eq!(nobody, "It may be off, asleep or on another network");
         let stranger = why_away(&ClientError::WrongGateway { address: address() });
         assert_eq!(stranger, "A different gateway answers at 192.168.1.24:7433");
+    }
+
+    #[test]
+    fn only_a_whole_index_it_cant_read_makes_an_app_too_old() {
+        let is_whole = |said: &str| is_the_whole_index(said.as_bytes());
+        assert!(is_whole(r#"{"news":"all","index":{"state":5}}"#));
+        assert!(!is_whole(r#"{"news":"thread","thread":"all"}"#));
+        assert!(!is_whole(r#"{"news":"all","index":{"#));
     }
 
     fn maximus() -> Paired {

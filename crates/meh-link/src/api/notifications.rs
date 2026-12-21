@@ -1,5 +1,8 @@
 use super::{Threads, endpoint::endpoint};
-use meh_proto::{event::Archived, id::ThreadId};
+use meh_proto::{
+    readable::known,
+    {event::Archived, id::ThreadId},
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -62,6 +65,7 @@ impl Happened {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Notifications {
+    #[serde(deserialize_with = "known")]
     pub unread: BTreeMap<ThreadId, Notification>,
     pub seen_ms: u64,
     pub cleared_ms: u64,

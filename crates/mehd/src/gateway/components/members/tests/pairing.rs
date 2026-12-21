@@ -213,3 +213,17 @@ fn a_new_device_is_the_one_you_had_only_while_that_is_gone() {
     assert_eq!(was(new.id), None);
     assert!(bench.opened_again().index().workers[&new.id].was.is_none());
 }
+
+#[test]
+fn a_kind_of_device_the_gateway_doesnt_know_isnt_let_in() {
+    let bench = Bench::new();
+    let before = bench.shown();
+    bench.gateway.offer(code());
+    let device = Introduction {
+        kind: DeviceKind::Unknown,
+        ..device("fridge")
+    };
+    let error = pairs(&bench.gateway, &device).unwrap_err().to_string();
+    assert!(error.contains("doesn't know this kind"), "{error}");
+    assert_eq!(bench.shown(), before);
+}

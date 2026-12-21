@@ -8,7 +8,6 @@ pub mod find;
 pub mod habitat;
 pub mod icons;
 pub mod keys;
-mod known;
 pub mod large;
 pub mod listen;
 pub mod load;

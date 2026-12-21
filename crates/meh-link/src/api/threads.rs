@@ -14,10 +14,11 @@ use meh_proto::{
         BlobId, DeviceId, EditId, MessageId, ProjectId, QuestionId, SuggestionId, ThreadId, WaitId,
     },
     outline::Turn,
+    readable::in_an_app,
     thread::{Summary, Trail},
     ui::{Shown, Tab},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -137,6 +138,7 @@ pub enum Held {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct There {
+    #[serde(deserialize_with = "in_an_app::if_known")]
     pub held: Option<Held>,
     pub is_stale: bool,
     pub unsaved: Option<UnsavedFolder>,
@@ -289,6 +291,7 @@ pub struct ListEvents {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct EventList {
+    #[serde(deserialize_with = "in_an_app::events")]
     pub items: Vec<Event>,
     #[serde(default)]
     pub next: Option<u64>,
@@ -346,6 +349,10 @@ pub enum NotSent {
 }
 
 impl NotSent {
+    fn in_an_app<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Self>, D::Error> {
+        in_an_app::or(from, Some(Self::Unknown))
+    }
+
     pub fn why(&self) -> String {
         match self {
             Self::LeftOver => "An older version of meh didn't send it.".into(),
@@ -392,7 +399,11 @@ pub struct HeldMessage {
     pub paused_there: BTreeSet<EditId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_sent: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "NotSent::in_an_app",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub why: Option<NotSent>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub saw: BTreeSet<MessageId>,

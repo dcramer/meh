@@ -18,6 +18,7 @@ use crate::{
     extension::Notes,
     gist,
     id::{ProfileId, QuestionId, ThreadId},
+    readable::in_an_app,
 };
 use serde::{Deserialize, Serialize};
 
@@ -92,8 +93,13 @@ pub struct Summary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cut_off: Option<CutOff>,
     failed: bool,
+    #[serde(default, deserialize_with = "in_an_app::if_known")]
     pub pr: Option<PullRequest>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "in_an_app::those_known",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub earlier_prs: Vec<PullRequest>,
     pub usage: Usage,
     pub last_active_ms: u64,

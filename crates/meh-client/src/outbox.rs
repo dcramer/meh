@@ -751,9 +751,11 @@ impl Outbox {
             }
         }
         let kept = index.starting.iter().filter_map(|(thread, its)| {
-            let first = index.held_messages.get(thread)?.first()?;
-            let goes = first.why.is_none();
-            let listed = listed(index, &its.start, &first.content, its.on, its.at_ms, goes)?;
+            let held = index.held_messages.get(thread);
+            let first = held.and_then(|all| all.first());
+            let content = first.map_or(&[][..], |first| &first.content);
+            let goes = first.is_none_or(|first| first.why.is_none());
+            let listed = listed(index, &its.start, content, its.on, its.at_ms, goes)?;
             Some((*thread, listed))
         });
         let own = self.all.iter().filter(|unsent| !unsent.is_taken_away());
