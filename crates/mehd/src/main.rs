@@ -64,7 +64,8 @@ fn run_a_runner(args: RunnerArgs) -> Result<ExitCode, Box<dyn std::error::Error 
     match args.part {
         Part::Starts => println!("{}", collector::start(&args)?),
         Part::Collects => collector::collect(&args)?,
-        Part::Runs => {
+        Part::HoldsRoom => collector::hold_room(&args)?,
+        Part::Runs | Part::RunsOnStdin => {
             let mut runtime = tokio::runtime::Builder::new_multi_thread();
             let runtime = runtime.enable_all().build()?;
             let leaves = runtime.block_on(server::run(args))?;

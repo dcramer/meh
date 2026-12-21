@@ -94,6 +94,14 @@ fn read_runner(args: &[OsString]) -> Option<RunnerArgs> {
                 part = Part::Collects;
                 i += 1;
             }
+            Some("--room") => {
+                part = Part::HoldsRoom;
+                i += 1;
+            }
+            Some("--on-stdin") => {
+                part = Part::RunsOnStdin;
+                i += 1;
+            }
             _ => return None,
         }
     }

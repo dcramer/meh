@@ -3,7 +3,8 @@ use super::{
     HostCall, InterruptOutcome, LocalServerSpec, NotSent, NumberedOutput, ProgramMatch, RunId,
     RunningScript, Runtime, ScriptId, Session, SessionOutput, StartOutcome, StartResult,
     StartScript, StartSession, StartedLocalServer, StartedSession, TerminalSpec, scripts,
-    server::{agent_socket, cleanup_files, runner_pid_file, runner_socket},
+    server::{agent_socket, cleanup_files, runner_socket},
+    starting::{New, OnHost, Starts},
     transport::Connection,
     wire::{
         AttachRequest, HostReply, HostRequest, Inventory, PROTOCOL_VERSION, RunnerPush,
@@ -14,12 +15,10 @@ use crate::{
     adapter::{ItsSkills, Reply, Work},
     door,
     home::Home,
-    log,
     mcp::Refusal,
-    now_ms, ports,
+    now_ms,
     processes::Uses,
     screens::{Followed, Sending, Used},
-    search_path,
 };
 use axum::body::Bytes as Raw;
 use meh_link::{
@@ -37,12 +36,9 @@ use meh_proto::{
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    fs::{self, OpenOptions},
-    io,
+    fs, io,
     os::unix::fs::PermissionsExt,
-    os::unix::process::CommandExt,
     path::{Path, PathBuf},
-    process::Stdio,
     sync::{
         Arc, Mutex, OnceLock, Weak,
         atomic::{AtomicU64, Ordering},
@@ -142,9 +138,8 @@ struct RunnersState {
 }
 
 pub struct Runners {
-    home: Home,
     run_dir: PathBuf,
-    program: PathBuf,
+    starts: Arc<dyn Starts>,
     host: Arc<dyn HostCall>,
     own_version: Version,
     spawn_lock: tokio::sync::Mutex<()>,
@@ -172,13 +167,22 @@ impl Runners {
         own_version: Version,
     ) -> Arc<Self> {
         let run_dir = home.0.join("run");
+        let starts = Arc::new(OnHost { home, program });
+        Self::started_by(starts, run_dir, host, own_version)
+    }
+
+    pub fn started_by(
+        starts: Arc<dyn Starts>,
+        run_dir: PathBuf,
+        host: Arc<dyn HostCall>,
+        own_version: Version,
+    ) -> Arc<Self> {
         let (terminal_output_tx, _) = broadcast::channel(1024);
         let (extension_works_tx, extension_works_rx) = mpsc::unbounded_channel();
         let (used_tx, used_rx) = mpsc::unbounded_channel();
         Arc::new(Self {
-            home,
             run_dir,
-            program,
+            starts,
             host,
             own_version,
             spawn_lock: tokio::sync::Mutex::default(),
@@ -241,7 +245,7 @@ impl Runners {
                         "exception.message" = %error,
                         "ending unresponsive runner after connect failed"
                     );
-                    end_unresponsive_runner(&self.run_dir, &file_id, None).await;
+                    self.end_unresponsive_runner(&file_id, None).await;
                     continue;
                 }
             };
@@ -270,7 +274,7 @@ impl Runners {
                         "ending runner after unexpected attach reply"
                     );
                     conn.close();
-                    end_unresponsive_runner(&self.run_dir, &file_id, peer_pid).await;
+                    self.end_unresponsive_runner(&file_id, peer_pid).await;
                     continue;
                 }
                 Ok(Err(error)) => {
@@ -280,7 +284,7 @@ impl Runners {
                         "ending unresponsive runner after attach failed"
                     );
                     conn.close();
-                    end_unresponsive_runner(&self.run_dir, &file_id, peer_pid).await;
+                    self.end_unresponsive_runner(&file_id, peer_pid).await;
                     continue;
                 }
                 Err(_) => {
@@ -290,12 +294,17 @@ impl Runners {
                         "ending unresponsive runner after attach timed out"
                     );
                     conn.close();
-                    end_unresponsive_runner(&self.run_dir, &file_id, peer_pid).await;
+                    self.end_unresponsive_runner(&file_id, peer_pid).await;
                     continue;
                 }
             };
-            let _ = runner_id_cell.set(inv.runner_id.clone());
-            let runner_pid = (inv.pid != 0).then_some(inv.pid).or(peer_pid).unwrap_or(0);
+            let inv = Inventory {
+                runner_id: file_id.clone(),
+                ..inv
+            };
+            let _ = runner_id_cell.set(file_id.clone());
+            let pid = self.starts.pid_of(&file_id, inv.pid, peer_pid);
+            let runner_pid = pid.unwrap_or(0);
 
             if inv.version > self.own_version {
                 let _ = tokio::time::timeout(
@@ -574,6 +583,11 @@ impl Runners {
 
     pub fn runtime(self: &Arc<Self>) -> Arc<dyn Runtime> {
         Arc::new(self.clone())
+    }
+
+    pub fn next_used(&self) -> Work<Option<Used>> {
+        let rx = self.used_rx.clone();
+        Box::pin(async move { rx.lock().await.recv().await })
     }
 
     pub fn kill_spawned_now(&self) {
@@ -973,48 +987,11 @@ impl Runners {
         door::check_socket_path(&agent_path).map_err(|error| error.to_string())?;
         fs::create_dir_all(&self.run_dir).map_err(|error| error.to_string())?;
         let _ = fs::set_permissions(&self.run_dir, fs::Permissions::from_mode(0o700));
-        let log_file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(log::file(&self.home))
-            .map_err(|error| error.to_string())?;
-
-        let mut command = std::process::Command::new(&self.program);
-        command
-            .args(["runner", "--detach", "--home"])
-            .arg(&self.home.0)
-            .arg("--id")
-            .arg(&runner_id)
-            .arg("--program")
-            .arg(&self.program)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(log_file)
-            .process_group(0);
-        if let Some((key, value)) = search_path::latest() {
-            command.env(key, value);
-        }
-        ports::not_handed_on(&mut command);
-
-        let mut tokio_command = tokio::process::Command::from(command);
-        tokio_command.kill_on_drop(true);
-        let child = tokio_command
-            .spawn()
-            .map_err(|error| format!("couldn't start mehd runner: {error}"))?;
-        let output = tokio::time::timeout(SPAWN_TIMEOUT, child.wait_with_output())
-            .await
-            .map_err(|_| "mehd runner didn't start in time".to_owned())?
-            .map_err(|error| format!("couldn't start mehd runner: {error}"))?;
-        if !output.status.success() {
-            return Err(format!(
-                "mehd runner exited before starting ({})",
-                output.status
-            ));
-        }
-        let runner_pid: u32 = String::from_utf8_lossy(&output.stdout)
-            .trim()
-            .parse()
-            .map_err(|_| "mehd runner didn't report its pid".to_owned())?;
+        let new = New {
+            id: &runner_id,
+            socket: sock_path.clone(),
+        };
+        let runner_pid = self.starts.start(new).await?;
         self.state.lock().unwrap().spawned_pids.push(runner_pid);
 
         let deadline = Instant::now() + SPAWN_TIMEOUT;
@@ -1090,9 +1067,10 @@ impl Runners {
                 return Err("timed out starting mehd runner".to_owned());
             }
         }
-        let pid = if inv.pid != 0 { inv.pid } else { runner_pid };
+        let pid = self.starts.pid_of(&runner_id, inv.pid, Some(runner_pid));
+        let pid = pid.unwrap_or(runner_pid);
         let runner = Arc::new(ConnectedRunner {
-            id: inv.runner_id.clone(),
+            id: runner_id,
             version: inv.version,
             pid,
             conn,
@@ -1100,6 +1078,14 @@ impl Runners {
         self.register_connected(runner.clone(), inv.using_paths);
         self.state.lock().unwrap().own_runner = Some(runner.id.clone());
         Ok(runner)
+    }
+
+    async fn end_unresponsive_runner(&self, id: &str, peer: Option<u32>) {
+        if let Some(pid) = self.starts.pid_of(id, 0, peer)
+            && end_pid(pid).await
+        {
+            cleanup_files(&self.run_dir, id);
+        }
     }
 
     fn is_old(&self, runner_id: &str) -> bool {
@@ -2145,9 +2131,9 @@ impl Runtime for Arc<Runners> {
     }
 
     fn screen_used(&self) -> Work<Used> {
-        let rx = self.used_rx.clone();
+        let next = self.next_used();
         Box::pin(async move {
-            match rx.lock().await.recv().await {
+            match next.await {
                 Some(used) => used,
                 None => std::future::pending().await,
             }
@@ -2203,14 +2189,6 @@ async fn connect_runner(path: &Path, within: Duration) -> io::Result<UnixStream>
             }
         }
     }
-}
-
-fn read_pid_file(run_dir: &Path, id: &str) -> Option<u32> {
-    fs::read_to_string(runner_pid_file(run_dir, id))
-        .ok()?
-        .trim()
-        .parse()
-        .ok()
 }
 
 fn try_reap_child(pid: u32) -> bool {
@@ -2303,19 +2281,14 @@ async fn end_pid(pid: u32) -> bool {
     !process_alive(pid)
 }
 
-async fn end_unresponsive_runner(run_dir: &Path, id: &str, peer_pid: Option<u32>) {
-    let pid = peer_pid.or_else(|| read_pid_file(run_dir, id));
-    if let Some(pid) = pid
-        && end_pid(pid).await
-    {
-        cleanup_files(run_dir, id);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{adapter::Work, runner::server};
+    use crate::{
+        adapter::Work,
+        runner::server::{self, runner_pid_file},
+    };
+    use std::process::Stdio;
 
     struct NoHost;
 

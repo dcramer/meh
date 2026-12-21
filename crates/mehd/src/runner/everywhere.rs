@@ -1,0 +1,524 @@
+use super::{
+    Attached, CallContext, CallId, Followed, HostCall, LocalServerSpec, ProgramMatch, Refusal,
+    RunId, RunningScript, Runtime, StartResult, StartScript, StartSession, StartedLocalServer,
+    TerminalSpec, Uses, client::Runners, starting::Starts,
+};
+use crate::{
+    adapter::{Reply, Work},
+    commands::{AskToRun, Run},
+    screens::Used,
+};
+use meh_link::{
+    api::{Input, Open},
+    pairing::Bytes,
+    release::Version,
+};
+use meh_proto::{extension::Works, id::ThreadId, profile::Harness};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+use tokio::{
+    sync::{broadcast, mpsc},
+    task::JoinSet,
+};
+
+const MOST_UNREAD: usize = 1024;
+const NOT_ITS_OWN: &str = "that's another thread";
+
+pub struct ItsRoom {
+    pub starts: Arc<dyn Starts>,
+    pub sockets: PathBuf,
+}
+
+pub trait Rooms: Send + Sync {
+    fn made(&self) -> Vec<ThreadId>;
+    fn room_of(&self, thread: ThreadId) -> Result<Option<ItsRoom>, String>;
+}
+
+pub struct NoRooms;
+
+impl Rooms for NoRooms {
+    fn made(&self) -> Vec<ThreadId> {
+        vec![]
+    }
+
+    fn room_of(&self, _thread: ThreadId) -> Result<Option<ItsRoom>, String> {
+        Ok(None)
+    }
+}
+
+struct OnlyFor {
+    thread: ThreadId,
+    host: Arc<dyn HostCall>,
+}
+
+impl OnlyFor {
+    fn is_it(&self, thread: ThreadId) -> bool {
+        if thread != self.thread {
+            tracing::warn!(thread = %self.thread, "a sandbox spoke for another thread");
+        }
+        thread == self.thread
+    }
+}
+
+impl HostCall for OnlyFor {
+    fn call(
+        &self,
+        thread: ThreadId,
+        context: CallContext,
+        name: String,
+        arguments: Value,
+    ) -> Work<Value> {
+        match self.is_it(thread) {
+            true => self.host.call(thread, context, name, arguments),
+            false => Box::pin(async { Value::Null }),
+        }
+    }
+
+    fn ask_server(
+        &self,
+        thread: ThreadId,
+        context: CallContext,
+        name: String,
+        method: String,
+        params: Value,
+    ) -> Work<Result<Value, Refusal>> {
+        match self.is_it(thread) {
+            true => self.host.ask_server(thread, context, name, method, params),
+            false => Box::pin(async { Err(NOT_ITS_OWN.into()) }),
+        }
+    }
+
+    fn run_command(&self, thread: ThreadId, asked: AskToRun) -> Work<Result<Run, String>> {
+        match self.is_it(thread) {
+            true => self.host.run_command(thread, asked),
+            false => Box::pin(async { Err(NOT_ITS_OWN.into()) }),
+        }
+    }
+
+    fn call_done(&self, thread: ThreadId, call_id: CallId) {
+        if self.is_it(thread) {
+            self.host.call_done(thread, call_id);
+        }
+    }
+}
+
+impl Attached {
+    fn keep_only(&mut self, thread: ThreadId) {
+        self.sessions.retain(|its, _| *its == thread);
+        self.scripts.retain(|its, _| *its == thread);
+        let its_own = |slot: &str| named_in(slot) == Some(thread);
+        self.servers
+            .retain(|server| server.thread == Some(thread) && its_own(&server.slot));
+        self.pending_calls.retain(|(its, _)| *its == thread);
+    }
+
+    fn add(&mut self, more: Self) {
+        self.sessions.extend(more.sessions);
+        self.scripts.extend(more.scripts);
+        self.servers.extend(more.servers);
+        self.pending_calls.extend(more.pending_calls);
+    }
+}
+
+pub fn terminal_of(thread: ThreadId) -> String {
+    format!("thread-{thread}")
+}
+
+fn named_in(id: &str) -> Option<ThreadId> {
+    let kinds = ["thread-", "c:", "e:"];
+    let rest = kinds.iter().find_map(|kind| id.strip_prefix(kind))?;
+    rest.split(':').next()?.parse().ok()
+}
+
+pub struct Everywhere {
+    on_host: Arc<Runners>,
+    rooms: Arc<dyn Rooms>,
+    host: Arc<dyn HostCall>,
+    in_rooms: Mutex<BTreeMap<ThreadId, Arc<Runners>>>,
+    terminal_output: broadcast::Sender<(String, u64, Bytes)>,
+    says_used: mpsc::UnboundedSender<Used>,
+    used: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<Used>>>,
+}
+
+impl Everywhere {
+    pub fn new(on_host: Arc<Runners>, rooms: Arc<dyn Rooms>, host: Arc<dyn HostCall>) -> Arc<Self> {
+        let (terminal_output, _) = broadcast::channel(MOST_UNREAD);
+        let (says_used, used) = mpsc::unbounded_channel();
+        let it = Arc::new(Self {
+            on_host,
+            rooms,
+            host,
+            in_rooms: Mutex::default(),
+            terminal_output,
+            says_used,
+            used: Arc::new(tokio::sync::Mutex::new(used)),
+        });
+        it.passes_on(&it.on_host, None);
+        it
+    }
+
+    fn passes_on(&self, runners: &Arc<Runners>, only: Option<ThreadId>) {
+        let may = move |thread: Option<ThreadId>| only.is_none() || thread == only;
+        let runtime = runners.runtime();
+        if let Some(mut said) = runtime.terminal_output() {
+            let on = self.terminal_output.clone();
+            tokio::spawn(async move {
+                loop {
+                    match said.recv().await {
+                        Ok(output) if may(named_in(&output.0)) => {
+                            let _ = on.send(output);
+                        }
+                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => return,
+                    }
+                }
+            });
+        }
+        let (runners, on) = (Arc::downgrade(runners), self.says_used.clone());
+        tokio::spawn(async move {
+            while let Some(next) = runners.upgrade().map(|its| its.next_used()) {
+                match next.await {
+                    Some(used) if may(Some(used.thread)) => drop(on.send(used)),
+                    Some(_) => {}
+                    None => return,
+                }
+            }
+        });
+    }
+
+    fn runners_of(&self, thread: ThreadId) -> Result<Arc<Runners>, String> {
+        let Some(room) = self.rooms.room_of(thread)? else {
+            return Ok(self.on_host.clone());
+        };
+        let mut all = self.in_rooms.lock().unwrap();
+        if let Some(runners) = all.get(&thread) {
+            return Ok(runners.clone());
+        }
+        let host = Arc::new(OnlyFor {
+            thread,
+            host: self.host.clone(),
+        });
+        let runners = Runners::started_by(room.starts, room.sockets, host, Version::own());
+        self.passes_on(&runners, Some(thread));
+        all.insert(thread, runners.clone());
+        Ok(runners)
+    }
+
+    fn of(&self, thread: ThreadId) -> Result<Arc<dyn Runtime>, String> {
+        Ok(self.runners_of(thread)?.runtime())
+    }
+
+    fn named(&self, id: &str) -> Result<Arc<dyn Runtime>, String> {
+        match named_in(id) {
+            Some(thread) => self.of(thread),
+            None => Ok(self.on_host.runtime()),
+        }
+    }
+
+    fn in_rooms(&self) -> Vec<(ThreadId, Arc<Runners>)> {
+        let all = self.in_rooms.lock().unwrap();
+        all.iter()
+            .map(|(thread, runners)| (*thread, runners.clone()))
+            .collect()
+    }
+
+    fn all(&self) -> Vec<Arc<Runners>> {
+        let rooms = self.in_rooms().into_iter().map(|(_, runners)| runners);
+        std::iter::once(self.on_host.clone()).chain(rooms).collect()
+    }
+
+    async fn each<F>(&self, does: impl Fn(Arc<Runners>) -> F)
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let all = self.all().into_iter().map(does);
+        all.collect::<JoinSet<()>>().join_all().await;
+    }
+
+    pub async fn attach_all(&self, threads_restored: bool) -> Result<Attached, String> {
+        let mut attached = self.on_host.attach_all(threads_restored).await?;
+        for thread in self.rooms.made() {
+            if !matches!(self.rooms.room_of(thread), Ok(Some(_))) {
+                continue;
+            }
+            let runners = self.runners_of(thread)?;
+            let mut its = match runners.attach_all(threads_restored).await {
+                Ok(its) => its,
+                Err(error) => {
+                    tracing::warn!(%thread, "exception.message" = %error, "couldn't find what runs in a sandbox");
+                    continue;
+                }
+            };
+            its.keep_only(thread);
+            attached.sessions.remove(&thread);
+            attached.scripts.remove(&thread);
+            attached.add(its);
+        }
+        Ok(attached)
+    }
+
+    pub async fn begin_all(&self, acked: BTreeMap<RunId, u64>, tokens: BTreeMap<String, String>) {
+        self.on_host.begin_all(acked.clone(), tokens).await;
+        for (_, runners) in self.in_rooms() {
+            runners.begin_all(acked.clone(), BTreeMap::new()).await;
+        }
+    }
+
+    pub async fn prepare_detach(&self) {
+        self.each(|its| async move { its.prepare_detach().await })
+            .await;
+    }
+
+    pub fn close_connections(&self) {
+        for runners in self.all() {
+            runners.close_connections();
+        }
+    }
+
+    pub async fn shutdown_all(&self) {
+        self.each(|its| async move { its.shutdown_all().await })
+            .await;
+    }
+
+    pub async fn end_room(&self, thread: ThreadId) {
+        let runners = self.in_rooms.lock().unwrap().remove(&thread);
+        if let Some(runners) = runners {
+            runners.shutdown_all().await;
+        }
+    }
+
+    pub fn runtime(self: &Arc<Self>) -> Arc<dyn Runtime> {
+        Arc::new(self.clone())
+    }
+}
+
+impl Runtime for Arc<Everywhere> {
+    fn start_session(
+        &self,
+        spec: StartSession,
+        program_match: Option<ProgramMatch>,
+    ) -> Reply<'_, StartResult> {
+        Box::pin(async move {
+            let its = self.of(spec.thread)?;
+            its.start_session(spec, program_match).await
+        })
+    }
+
+    fn start_script(&self, spec: StartScript) -> Reply<'_, RunningScript> {
+        Box::pin(async move { self.of(spec.thread)?.start_script(spec).await })
+    }
+
+    fn stop_processes<'a>(
+        &'a self,
+        threads: &'a [ThreadId],
+        program_match: Option<ProgramMatch>,
+    ) -> Reply<'a, ()> {
+        Box::pin(async move {
+            let mut on_host = vec![];
+            for thread in threads {
+                match self.rooms.room_of(*thread) {
+                    Ok(None) => on_host.push(*thread),
+                    Ok(Some(_)) => {
+                        let its = self.of(*thread)?;
+                        its.stop_processes(&[*thread], program_match.clone())
+                            .await?;
+                    }
+                    Err(error) => {
+                        tracing::warn!("exception.message" = %error, "couldn't find where a thread runs");
+                    }
+                }
+            }
+            let host = self.on_host.runtime();
+            host.stop_processes(&on_host, program_match).await
+        })
+    }
+
+    fn stop_server(&self, thread: ThreadId, port: u16) -> Reply<'_, ()> {
+        Box::pin(async move { self.of(thread)?.stop_server(thread, port).await })
+    }
+
+    fn uses(&self) -> Reply<'_, Uses> {
+        Box::pin(async move {
+            let mut all = self.on_host.runtime().uses().await?;
+            for (thread, runners) in self.in_rooms() {
+                let Ok(mut its) = runners.runtime().uses().await else {
+                    continue;
+                };
+                its.keep_only(|one| one == thread);
+                all.or_what_another_saw(its);
+            }
+            Ok(all)
+        })
+    }
+
+    fn ack(&self, run_id: &str, seq: u64) {
+        for runners in self.all() {
+            runners.runtime().ack(run_id, seq);
+        }
+    }
+
+    fn ack_script(&self, script_id: &str) {
+        for runners in self.all() {
+            runners.runtime().ack_script(script_id);
+        }
+    }
+
+    fn is_runner_old(&self, runner_id: &str) -> bool {
+        let mut all = self.all().into_iter();
+        all.any(|it| it.runtime().is_runner_old(runner_id))
+    }
+
+    fn using_paths(&self) -> Vec<PathBuf> {
+        let all = self.all().into_iter();
+        all.flat_map(|it| it.runtime().using_paths()).collect()
+    }
+
+    fn working_harnesses(&self) -> BTreeSet<Harness> {
+        let all = self.all().into_iter();
+        all.flat_map(|it| it.runtime().working_harnesses())
+            .collect()
+    }
+
+    fn set_tokens(&self, tokens: BTreeMap<String, String>) {
+        self.on_host.runtime().set_tokens(tokens);
+    }
+
+    fn start_local_server(&self, spec: LocalServerSpec) -> Reply<'_, StartedLocalServer, Refusal> {
+        Box::pin(async move {
+            let its = self.of(spec.thread).map_err(Refusal::from)?;
+            its.start_local_server(spec).await
+        })
+    }
+
+    fn local_server_request<'a>(
+        &'a self,
+        slot: &'a str,
+        method: &'a str,
+        params: Value,
+    ) -> Reply<'a, Value, Refusal> {
+        Box::pin(async move {
+            let its = self.named(slot).map_err(Refusal::from)?;
+            its.local_server_request(slot, method, params).await
+        })
+    }
+
+    fn local_server_list_tools<'a>(&'a self, slot: &'a str) -> Reply<'a, Vec<Value>, Refusal> {
+        Box::pin(async move {
+            let its = self.named(slot).map_err(Refusal::from)?;
+            its.local_server_list_tools(slot).await
+        })
+    }
+
+    fn local_server_is_closed(&self, slot: &str) -> bool {
+        self.named(slot)
+            .map_or(true, |its| its.local_server_is_closed(slot))
+    }
+
+    fn local_server_tools_changed(&self, slot: &str) -> bool {
+        self.named(slot)
+            .is_ok_and(|its| its.local_server_tools_changed(slot))
+    }
+
+    fn stop_local_server<'a>(&'a self, slot: &'a str) -> Reply<'a, ()> {
+        Box::pin(async move { self.named(slot)?.stop_local_server(slot).await })
+    }
+
+    fn stop_thread_servers(&self, thread: ThreadId) -> Reply<'_, ()> {
+        Box::pin(async move { self.of(thread)?.stop_thread_servers(thread).await })
+    }
+
+    fn see_screens(&self, thread: ThreadId, after: u64) -> Reply<'_, Open> {
+        Box::pin(async move { self.of(thread)?.see_screens(thread, after).await })
+    }
+
+    fn has_screen(&self, thread: ThreadId, by: &str, id: &str) -> bool {
+        self.of(thread)
+            .is_ok_and(|its| its.has_screen(thread, by, id))
+    }
+
+    fn follow_screen<'a>(
+        &'a self,
+        thread: ThreadId,
+        by: &'a str,
+        id: &'a str,
+        takes_video: bool,
+    ) -> Reply<'a, Followed> {
+        Box::pin(async move {
+            let its = self.of(thread)?;
+            its.follow_screen(thread, by, id, takes_video).await
+        })
+    }
+
+    fn use_screen<'a>(
+        &'a self,
+        thread: ThreadId,
+        by: &'a str,
+        id: &'a str,
+        inputs: Vec<Input>,
+    ) -> Reply<'a, Option<String>> {
+        Box::pin(async move { self.of(thread)?.use_screen(thread, by, id, inputs).await })
+    }
+
+    fn start_terminal(&self, spec: TerminalSpec) -> Reply<'_, ()> {
+        Box::pin(async move { self.named(&spec.id)?.start_terminal(spec).await })
+    }
+
+    fn is_terminal_open(&self, id: &str) -> bool {
+        self.named(id).is_ok_and(|its| its.is_terminal_open(id))
+    }
+
+    fn has_terminal_succeeded(&self, id: &str) -> bool {
+        self.named(id)
+            .is_ok_and(|its| its.has_terminal_succeeded(id))
+    }
+
+    fn take_terminal_success(&self, id: &str) -> bool {
+        self.named(id)
+            .is_ok_and(|its| its.take_terminal_success(id))
+    }
+
+    fn replay_terminal<'a>(&'a self, id: &'a str) -> Reply<'a, Option<(Vec<u8>, u64)>> {
+        Box::pin(async move { self.named(id)?.replay_terminal(id).await })
+    }
+
+    fn write_terminal<'a>(&'a self, id: &'a str, bytes: Vec<u8>) -> Reply<'a, ()> {
+        Box::pin(async move { self.named(id)?.write_terminal(id, bytes).await })
+    }
+
+    fn resize_terminal(&self, id: &str, rows: u16, columns: u16) {
+        if let Ok(its) = self.named(id) {
+            its.resize_terminal(id, rows, columns);
+        }
+    }
+
+    fn close_terminal(&self, id: &str) {
+        if let Ok(its) = self.named(id) {
+            its.close_terminal(id);
+        }
+    }
+
+    fn terminal_output(&self) -> Option<broadcast::Receiver<(String, u64, Bytes)>> {
+        Some(self.terminal_output.subscribe())
+    }
+
+    fn screen_used(&self) -> Work<Used> {
+        let used = self.used.clone();
+        Box::pin(async move {
+            match used.lock().await.recv().await {
+                Some(used) => used,
+                None => std::future::pending().await,
+            }
+        })
+    }
+
+    fn extension_works(&self) -> Work<(String, Works)> {
+        self.on_host.runtime().extension_works()
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -13,7 +13,7 @@ pub mod door;
 mod files;
 pub mod gateway;
 pub mod git;
-mod habitat;
+pub mod habitat;
 pub mod harness;
 pub mod home;
 pub mod install;

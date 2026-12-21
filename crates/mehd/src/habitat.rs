@@ -1,5 +1,6 @@
 mod host;
 mod question;
+pub mod sandbox;
 #[cfg(test)]
 mod tests;
 mod worktree;

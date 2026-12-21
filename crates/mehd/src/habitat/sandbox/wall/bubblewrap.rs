@@ -1,0 +1,204 @@
+use super::{Behind, Raised, Runs, Wall};
+use crate::adapter::Reply;
+use serde::Deserialize;
+use std::{
+    ffi::{OsStr, OsString},
+    fs,
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
+use tokio::{io::AsyncReadExt, process::Command, time::timeout};
+
+const PROGRAM: &str = "bwrap";
+const WITHIN: Duration = Duration::from_secs(10);
+const LONGEST_INFO: u64 = 4096;
+const OF_THE_SYSTEM: [&str; 3] = ["/opt/google", "/home/linuxbrew/.linuxbrew", "/nix/store"];
+const OF_ETC: [&str; 20] = [
+    "alternatives",
+    "ca-certificates",
+    "crypto-policies",
+    "fonts",
+    "group",
+    "hosts",
+    "java",
+    "ld.so.cache",
+    "ld.so.conf",
+    "ld.so.conf.d",
+    "locale.conf",
+    "localtime",
+    "mime.types",
+    "nsswitch.conf",
+    "os-release",
+    "passwd",
+    "pki",
+    "protocols",
+    "services",
+    "ssl",
+];
+
+#[derive(Deserialize)]
+struct Info {
+    #[serde(rename = "child-pid")]
+    child_pid: u32,
+}
+
+#[derive(Default)]
+struct Mounts(Vec<OsString>);
+
+impl Mounts {
+    fn add<const N: usize>(&mut self, all: [&OsStr; N]) {
+        self.0.extend(all.map(OsStr::to_owned));
+    }
+
+    fn flag(&mut self, flag: &str) {
+        self.0.push(flag.into());
+    }
+
+    fn empty(&mut self, at: &Path) {
+        self.add(["--tmpfs".as_ref(), at.as_ref()]);
+    }
+
+    fn reads(&mut self, path: &Path) {
+        let Ok(really) = path.canonicalize() else {
+            return;
+        };
+        self.add(["--ro-bind".as_ref(), really.as_ref(), really.as_ref()]);
+        if really != path {
+            self.add(["--symlink".as_ref(), really.as_ref(), path.as_ref()]);
+        }
+    }
+
+    fn writes(&mut self, path: &Path) {
+        self.add(["--bind".as_ref(), path.as_ref(), path.as_ref()]);
+    }
+
+    fn system(&mut self) {
+        self.reads("/usr".as_ref());
+        for name in ["bin", "sbin", "lib", "lib32", "lib64", "libx32"] {
+            let at = Path::new("/").join(name);
+            match fs::read_link(&at) {
+                Ok(to) => self.add(["--symlink".as_ref(), to.as_ref(), at.as_ref()]),
+                Err(_) => self.reads(&at),
+            }
+        }
+        for name in OF_ETC {
+            let at = Path::new("/etc").join(name);
+            if at.exists() {
+                self.add(["--ro-bind".as_ref(), at.as_ref(), at.as_ref()]);
+            }
+        }
+        for path in OF_THE_SYSTEM {
+            self.reads(path.as_ref());
+        }
+        self.add(["--proc".as_ref(), "/proc".as_ref()]);
+        self.add(["--dev".as_ref(), "/dev".as_ref()]);
+        self.empty("/run".as_ref());
+        self.empty("/var".as_ref());
+        self.add(["--dir".as_ref(), "/var/tmp".as_ref()]);
+    }
+}
+
+fn arguments(behind: &Behind, home: &Path) -> Vec<OsString> {
+    let mut its = Mounts::default();
+    for flag in ["--unshare-all", "--as-pid-1", "--new-session", "--clearenv"] {
+        its.flag(flag);
+    }
+    its.add(["--hostname".as_ref(), "sandbox".as_ref()]);
+    its.add(["--info-fd".as_ref(), "1".as_ref()]);
+    its.system();
+    its.empty("/tmp".as_ref());
+    its.empty(home);
+    for path in &behind.reads {
+        its.reads(path);
+    }
+    let room = &behind.room;
+    its.writes(&behind.work);
+    its.writes(&room.inside());
+    for path in &behind.writes {
+        its.writes(path);
+    }
+    let doors = room.doors();
+    its.add(["--ro-bind".as_ref(), doors.as_ref(), doors.as_ref()]);
+    for (key, value) in &behind.environment {
+        its.add(["--setenv".as_ref(), key.as_ref(), value.as_ref()]);
+    }
+    its.add(["--chdir".as_ref(), behind.work.as_ref()]);
+    its.add(["--remount-ro".as_ref(), "/".as_ref()]);
+    its.flag("--");
+    its.0
+}
+
+pub struct Bubblewrap {
+    pub home: PathBuf,
+}
+
+async fn info_from(said: impl tokio::io::AsyncRead + Unpin) -> Option<Info> {
+    let (mut said, mut whole) = (said.take(LONGEST_INFO), vec![]);
+    loop {
+        if said.read_buf(&mut whole).await.ok()? == 0 {
+            return None;
+        }
+        if let Ok(info) = serde_json::from_slice(&whole) {
+            return Some(info);
+        }
+    }
+}
+
+impl Bubblewrap {
+    async fn raises(&self, behind: &Behind, runs: Runs) -> Result<Raised, String> {
+        let complaints = behind.room.complaints();
+        let complains = fs::File::create(&complaints).map_err(|error| error.to_string())?;
+        let mut command = Command::new(PROGRAM);
+        command
+            .args(arguments(behind, &self.home))
+            .args(&runs.command)
+            .stdin(Stdio::from(runs.listens_on))
+            .stdout(Stdio::piped())
+            .stderr(complains)
+            .process_group(0);
+        let mut child = command
+            .spawn()
+            .map_err(|error| format!("couldn't start {PROGRAM}: {error}"))?;
+        let starter = child.id().unwrap_or_default();
+        let said = child.stdout.take().ok_or("bwrap says nothing")?;
+        if let Ok(Some(info)) = timeout(WITHIN, info_from(said)).await {
+            return Ok(Raised {
+                starter,
+                first: info.child_pid,
+            });
+        }
+        let _ = child.start_kill();
+        let why = fs::read_to_string(&complaints).unwrap_or_default();
+        Err(format!("the sandbox didn't start: {}", why.trim()))
+    }
+}
+
+impl Wall for Bubblewrap {
+    fn first_part(&self) -> &'static str {
+        "--room"
+    }
+
+    fn check(&self) -> Reply<'_, ()> {
+        Box::pin(async {
+            let mut command = Command::new(PROGRAM);
+            command
+                .args(["--unshare-all", "--ro-bind", "/", "/", "--proc", "/proc"])
+                .args(["--dev", "/dev", "true"])
+                .stdin(Stdio::null())
+                .kill_on_drop(true);
+            let done = timeout(WITHIN, command.output()).await;
+            let done = done.map_err(|_| "bubblewrap doesn't answer")?;
+            let done = done.map_err(|error| format!("bubblewrap isn't here: {error}"))?;
+            let why = String::from_utf8_lossy(&done.stderr);
+            match done.status.success() {
+                true => Ok(()),
+                false => Err(format!("bubblewrap may not make one: {}", why.trim())),
+            }
+        })
+    }
+
+    fn raise<'a>(&'a self, behind: &'a Behind, runs: Runs) -> Reply<'a, Raised> {
+        Box::pin(self.raises(behind, runs))
+    }
+}

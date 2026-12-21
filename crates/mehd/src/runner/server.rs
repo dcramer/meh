@@ -8,12 +8,18 @@ use crate::{
 use meh_link::release::Version;
 use std::{
     fs, io,
-    os::unix::fs::PermissionsExt,
+    os::{
+        fd::AsFd,
+        unix::{fs::PermissionsExt, net::UnixListener as StdListener},
+    },
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
-use tokio::signal::unix::{SignalKind, signal};
+use tokio::{
+    net::UnixListener,
+    signal::unix::{SignalKind, signal},
+};
 
 pub const DETACHED_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
@@ -31,6 +37,8 @@ pub enum Part {
     Starts,
     Collects,
     Runs,
+    HoldsRoom,
+    RunsOnStdin,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,7 +110,12 @@ pub async fn run(args: RunnerArgs) -> Result<Leaves, Box<dyn std::error::Error +
             _ = interrupt.recv() => {}
         }
     };
-    let leaves = serve(
+    let listener = match args.part {
+        Part::RunsOnStdin => handed_on_stdin()?,
+        _ => listens_at(&home, &args.id)?,
+    };
+    let leaves = serve_on(
+        listener,
         &home,
         args.id,
         args.program,
@@ -112,6 +125,27 @@ pub async fn run(args: RunnerArgs) -> Result<Leaves, Box<dyn std::error::Error +
     )
     .await?;
     Ok(leaves)
+}
+
+fn handed_on_stdin() -> io::Result<UnixListener> {
+    let listener = StdListener::from(io::stdin().as_fd().try_clone_to_owned()?);
+    listener.set_nonblocking(true)?;
+    UnixListener::from_std(listener)
+}
+
+fn make_run_dir(home: &Home) -> io::Result<PathBuf> {
+    let run_dir = home.0.join("run");
+    fs::create_dir_all(&run_dir)?;
+    fs::set_permissions(&run_dir, fs::Permissions::from_mode(0o700))?;
+    Ok(run_dir)
+}
+
+fn listens_at(home: &Home, id: &str) -> io::Result<UnixListener> {
+    let sock_path = runner_socket(&make_run_dir(home)?, id);
+    let _ = fs::remove_file(&sock_path);
+    let listener = door::bind_unix(&sock_path)?;
+    fs::set_permissions(&sock_path, fs::Permissions::from_mode(0o600))?;
+    Ok(listener)
 }
 
 pub async fn serve<F>(
@@ -125,10 +159,23 @@ pub async fn serve<F>(
 where
     F: std::future::Future<Output = ()>,
 {
-    let run_dir = home.0.join("run");
-    fs::create_dir_all(&run_dir)?;
-    fs::set_permissions(&run_dir, fs::Permissions::from_mode(0o700))?;
+    let listener = listens_at(home, &id)?;
+    serve_on(listener, home, id, program, version, detached_timeout, stop).await
+}
 
+async fn serve_on<F>(
+    listener: UnixListener,
+    home: &Home,
+    id: String,
+    program: PathBuf,
+    version: Version,
+    detached_timeout: Duration,
+    stop: F,
+) -> io::Result<Leaves>
+where
+    F: std::future::Future<Output = ()>,
+{
+    let run_dir = make_run_dir(home)?;
     let door = Door::at(agent_socket(&run_dir, &id), program);
     let engine = Engine::new(id.clone(), version, run_dir.clone(), door.clone());
     door.open(Some(engine.agent_door()), engine.token_owner())
@@ -137,11 +184,6 @@ where
     let pid_path = runner_pid_file(&run_dir, &id);
     fs::write(&pid_path, std::process::id().to_string())?;
     let _ = fs::set_permissions(&pid_path, fs::Permissions::from_mode(0o600));
-
-    let sock_path = runner_socket(&run_dir, &id);
-    let _ = fs::remove_file(&sock_path);
-    let listener = door::bind_unix(&sock_path)?;
-    fs::set_permissions(&sock_path, fs::Permissions::from_mode(0o600))?;
 
     let mut shutdown = engine.shutdown_rx();
     let accept_engine = engine.clone();

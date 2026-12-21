@@ -1,5 +1,9 @@
 use super::{Context, Panel, show};
-use crate::{adapter::Reply, runner::TerminalSpec, words::say};
+use crate::{
+    adapter::Reply,
+    runner::{TerminalSpec, everywhere::terminal_of},
+    words::say,
+};
 use meh_link::answer::Failure;
 use meh_proto::ui::{Shown, View};
 use serde_json::Value;
@@ -30,7 +34,7 @@ impl Panel for Terminal {
                 );
                 return Ok(show(View::nothing(title, text)));
             }
-            let id = format!("thread-{thread}");
+            let id = terminal_of(thread);
             let environment = desk.environment(thread, local.port);
             let habitat = desk.worker().habitat_of(thread, &local);
             desk.runtime()

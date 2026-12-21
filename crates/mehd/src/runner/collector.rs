@@ -12,9 +12,9 @@ use std::{
 
 pub fn start(args: &RunnerArgs) -> io::Result<u32> {
     if !cfg!(target_os = "linux") {
-        return Ok(spawn(args, None, Stdio::null())?.id());
+        return Ok(spawn(args, None, Stdio::null(), Stdio::null())?.id());
     }
-    let collector = spawn(args, Some("--collect"), Stdio::piped())?;
+    let collector = spawn(args, Some("--collect"), Stdio::null(), Stdio::piped())?;
     let mut said = String::new();
     if let Some(output) = collector.stdout {
         BufReader::new(output).read_line(&mut said)?;
@@ -25,7 +25,7 @@ pub fn start(args: &RunnerArgs) -> io::Result<u32> {
 
 pub fn collect(args: &RunnerArgs) -> io::Result<()> {
     processes::adopt_what_is_orphaned();
-    let mut runner = spawn(args, None, Stdio::null())?;
+    let mut runner = spawn(args, None, Stdio::null(), Stdio::null())?;
     if let Err(nobody_knows_of_it) = writeln!(io::stdout(), "{}", runner.id()) {
         runner.kill()?;
         return Err(nobody_knows_of_it);
@@ -36,6 +36,13 @@ pub fn collect(args: &RunnerArgs) -> io::Result<()> {
         leaves.stop_the_rest();
         collect_what_has_ended();
     }
+    Ok(())
+}
+
+pub fn hold_room(args: &RunnerArgs) -> io::Result<()> {
+    let its_socket = Stdio::inherit();
+    let runner = spawn(args, Some("--on-stdin"), its_socket, Stdio::null())?;
+    Pid::from_raw(runner.id().cast_signed()).and_then(collect_until_it_ends);
     Ok(())
 }
 
@@ -53,7 +60,7 @@ fn collect_until_it_ends(runner: Pid) -> Option<i32> {
     }
 }
 
-fn spawn(args: &RunnerArgs, flag: Option<&str>, says: Stdio) -> io::Result<Child> {
+fn spawn(args: &RunnerArgs, flag: Option<&str>, hears: Stdio, says: Stdio) -> io::Result<Child> {
     let mut command = Command::new(&args.program);
     command
         .arg("runner")
@@ -64,7 +71,7 @@ fn spawn(args: &RunnerArgs, flag: Option<&str>, says: Stdio) -> io::Result<Child
         .arg(&args.id)
         .arg("--program")
         .arg(&args.program)
-        .stdin(Stdio::null())
+        .stdin(hears)
         .stdout(says)
         .stderr(Stdio::inherit())
         .process_group(0)
