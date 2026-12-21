@@ -1,21 +1,14 @@
 use super::{Desk, Held, accounts::Place};
-use crate::{log_error, runner::SignInSpec};
 use meh_link::{
     api::{Report, agents::ModelsSaid},
     place,
     shared::Profile,
 };
-use meh_proto::{
-    id::ProfileId,
-    profile::{Account, Harness, Model},
-};
+use meh_proto::{id::ProfileId, profile::Harness};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
-
-pub(super) const LENT: &str = "models";
-const MOST_TRIED: usize = 16;
 
 pub type Models = BTreeMap<ProfileId, ModelsSaid>;
 
@@ -26,97 +19,39 @@ impl Desk {
         version.map_or_else(String::new, |its| its.version.clone())
     }
 
-    pub(super) fn remember_lent_models(
-        &self,
-        held: &mut Held,
-        harness: Harness,
-        account: &Account,
-        models: &[Model],
-    ) {
-        if models.is_empty() {
-            return;
-        }
-        let said = ModelsSaid {
-            agent: self.version_of(harness),
-            models: models.to_vec(),
-        };
-        held.tried_models
-            .retain(|(of, who, _)| !(*of == harness && who.is(account)));
-        held.tried_models.push((harness, account.clone(), said));
-        let over = held.tried_models.len().saturating_sub(MOST_TRIED);
-        held.tried_models.drain(..over);
-    }
-
     pub(super) fn say_models(&self, held: &mut Held) {
         if !held.has_heard_the_state {
             return;
         }
-        let known = |id: &ProfileId| held.state.profiles.contains_key(id);
-        let mut changed = false;
-        if !held.lent_models.keys().all(known) {
-            held.lent_models.retain(|id, _| known(id));
-            changed = true;
-        }
-        let adopt: Vec<_> =
-            self.its_profiles(held)
-                .filter(|(id, profile)| {
-                    profile.account.is_shared() && !held.lent_models.contains_key(id)
-                })
-                .filter_map(|(id, profile)| {
-                    let its =
-                        held.tried_models.iter().rev().find(|(of, who, _)| {
-                            *of == profile.harness && who.is(&profile.account)
-                        })?;
-                    Some((id, its.2.clone()))
-                })
-                .collect();
-        for (id, said) in adopt {
-            held.lent_models.insert(id, said);
-            changed = true;
-        }
-        if changed {
-            self.save_lent_models(held);
-        }
-        let listed = |(id, profile)| Some((id, models_of(held, id, profile)?));
-        let now: Models = self.its_profiles(held).filter_map(listed).collect();
+        let listed = |(id, profile)| Some((id, models_of(held, profile)?));
+        let now: Models = self.signed_in_here(held).filter_map(listed).collect();
         if held.models.as_ref() != Some(&now) {
             held.models = Some(now.clone());
             self.report(Report::Models { models: now });
         }
     }
 
-    fn save_lent_models(&self, held: &Held) {
-        let saved = self.0.worker.set_setting(LENT, &held.lent_models);
-        log_error("couldn't save which models a profile has", saved);
-    }
-
-    fn its_profiles<'a>(&self, held: &'a Held) -> impl Iterator<Item = (ProfileId, &'a Profile)> {
+    fn signed_in_here<'a>(&self, held: &'a Held) -> impl Iterator<Item = (ProfileId, &'a Profile)> {
         let own = self.0.own;
         let all = held.state.profiles.iter().map(|(id, its)| (*id, its));
-        all.filter(move |(id, _)| place::could_use(&held.state, own, *id))
-    }
-
-    fn askable<'a>(
-        &self,
-        held: &'a Held,
-    ) -> impl Iterator<Item = (ProfileId, &'a Profile, SignInSpec)> {
-        self.its_profiles(held).filter_map(|(id, profile)| {
-            let sign_in = self.sign_in(&held.places, id, profile)?;
-            let may_ask =
-                self.may_ask(held, profile.harness) && !self.is_refused(held, id, profile);
-            may_ask.then_some((id, profile, sign_in))
+        all.filter(move |(id, profile)| {
+            !profile.account.is_shared() && place::could_use(&held.state, own, *id)
         })
     }
 
     pub fn without_current_models(&self) -> BTreeSet<ProfileId> {
         let held = self.0.held.lock().unwrap();
-        let askable = self.askable(&held);
-        let is_current = |id, profile: &Profile| {
-            let said = models_of(&held, id, profile);
-            said.is_some_and(|said| said.agent == self.version_of(profile.harness))
+        let lacks = |id: ProfileId, profile: &Profile| {
+            let may_ask = self.may_ask(&held, profile.harness)
+                && !self.is_refused(&held, id, profile)
+                && self.sign_in(&held.places, id, profile).is_some();
+            let said = models_of(&held, profile);
+            may_ask && said.is_none_or(|said| said.agent != self.version_of(profile.harness))
         };
-        let lacks = askable.filter(|(id, profile, _)| !is_current(*id, profile));
-        lacks.map(|(id, ..)| id).collect()
+        let all = self.signed_in_here(&held);
+        all.filter(|(id, profile)| lacks(*id, profile))
+            .map(|(id, _)| id)
+            .collect()
     }
 
     pub async fn look_for_models_of(&self, only: &BTreeSet<ProfileId>) {
@@ -128,53 +63,16 @@ impl Desk {
             held.places.iter().filter(is_asked).cloned().collect()
         };
         self.look_at(places).await;
-        self.look_for_lent_models(|id| only.contains(id)).await;
-    }
-
-    pub async fn look_for_lent_models(&self, among: impl Fn(&ProfileId) -> bool) {
-        let asked: Vec<_> = {
-            let held = self.0.held.lock().unwrap();
-            let lent = self.askable(&held);
-            lent.filter(|(id, profile, _)| profile.account.is_shared() && among(id))
-                .map(|(id, profile, sign_in)| (id, profile.harness, sign_in))
-                .collect()
-        };
-        for (id, harness, sign_in) in asked {
-            match self.0.catalog.inspect(harness, &sign_in).await {
-                Ok((_, models)) => self.has_lent_models(id, harness, models),
-                Err(error) => tracing::warn!(
-                    "exception.message" = %error,
-                    "gen_ai.agent.name" = harness.name(),
-                    "couldn't ask an agent for a lent profile's models"
-                ),
-            }
-        }
-    }
-
-    fn has_lent_models(&self, id: ProfileId, harness: Harness, models: Vec<Model>) {
-        let agent = self.version_of(harness);
-        let mut held = self.0.held.lock().unwrap();
-        let said = ModelsSaid { agent, models };
-        if held.lent_models.get(&id) != Some(&said) {
-            held.lent_models.insert(id, said);
-            self.save_lent_models(&held);
-            self.say_models(&mut held);
-        }
     }
 }
 
-fn models_of(held: &Held, id: ProfileId, profile: &Profile) -> Option<ModelsSaid> {
-    let said = match profile.account.is_shared() {
-        true => held.lent_models.get(&id).cloned(),
-        false => {
-            let place = held.places.iter().find(|place| place.is_for(profile));
-            place.map(|place| ModelsSaid {
-                agent: place.agent.clone(),
-                models: place.models.clone(),
-            })
-        }
+fn models_of(held: &Held, profile: &Profile) -> Option<ModelsSaid> {
+    let place = held.places.iter().find(|place| place.is_for(profile))?;
+    let said = ModelsSaid {
+        agent: place.agent.clone(),
+        models: place.models.clone(),
     };
-    said.filter(|said| !said.models.is_empty())
+    Some(said).filter(|said| !said.models.is_empty())
 }
 
 pub struct Retries {

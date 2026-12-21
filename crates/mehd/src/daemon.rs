@@ -571,7 +571,6 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
             })
         {
             desk.look_for_accounts().await;
-            desk.look_for_lent_models(|_| true).await;
             retries.tried(desk.without_current_models(), Instant::now());
             desk.set_trouble(doctor::problems().await);
             looked = Some((Instant::now(), here, signs.clone()));

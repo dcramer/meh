@@ -1,13 +1,15 @@
 use super::*;
-use crate::gateway::bench::{Adds, Bench, allow, project, summary};
+use crate::gateway::bench::{Adds, Bench, Worker, allow, project, summary};
 use crate::gateway::components::usage::Book;
 use meh_link::{
     api::{
-        Report, WorkerInfo,
-        agents::Models,
+        AgentVersion, AgentsThere, Report, What, WorkerCommand, WorkerInfo,
+        agents::{self, Models},
         members::RemoveDevice,
+        order,
         profiles::RemoveProfile,
         settings::{Change, Grouped},
+        work::{Key, Kind},
     },
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
@@ -17,6 +19,7 @@ use meh_proto::{
     profile::{Account, Harness},
     quota::Reading,
 };
+use meh_testing::until;
 
 fn model(id: &str) -> Model {
     Model {
@@ -362,4 +365,187 @@ fn a_reading_stays_when_what_came_with_it_couldnt_be_saved() {
     assert_eq!(gateway.index().quotas[&profile][0].used_percent, 97.);
     let book = gateway.with(|core| core.view().mine::<Book>().clone());
     assert_eq!(book.readings(0).unwrap()[&profile].len(), 1);
+}
+
+struct Fleet {
+    bench: Bench,
+    workers: Vec<Worker>,
+    key: ProfileId,
+}
+
+impl Fleet {
+    fn new(versions: &[&str]) -> Self {
+        let bench = Bench::new();
+        let key = ProfileId::made_at(1);
+        let profile = Adds::Profile {
+            id: key,
+            harness: Harness::Codex,
+            account: Account::key("sk-good-4f2a"),
+        };
+        bench.gateway.set(profile).unwrap();
+        let at = 2..;
+        let workers = at.zip(versions);
+        let workers = workers.map(|(at, _)| Worker::joins(&bench.gateway, at));
+        let fleet = Self {
+            workers: workers.collect(),
+            bench,
+            key,
+        };
+        for (at, version) in versions.iter().enumerate() {
+            fleet.has(at, version);
+        }
+        fleet
+    }
+
+    fn has(&self, at: usize, version: &str) {
+        let of = Harness::Codex.name().to_owned();
+        let its = AgentVersion {
+            version: version.into(),
+            ..AgentVersion::default()
+        };
+        let agents = AgentsThere {
+            profiles: [self.key].into(),
+            installed: vec![of.clone()],
+            versions: [(of, its)].into(),
+            ..AgentsThere::default()
+        };
+        let info = WorkerInfo {
+            agents,
+            ..WorkerInfo::default()
+        };
+        self.workers[at].reports(&self.bench.gateway, Report::Info { info });
+    }
+
+    fn works(&self) {
+        tokio::spawn(self.bench.gateway.clone().works());
+    }
+
+    async fn is_asked(&mut self, at: usize) -> u64 {
+        self.workers[at].is_asked(asks_for_models).await
+    }
+
+    fn wasnt_asked(&mut self, at: usize) -> bool {
+        self.workers[at].wasnt_asked(asks_for_models)
+    }
+
+    fn says(&self, at: usize, order: u64, id: &str) {
+        self.workers[at].answers(&self.bench.gateway, order, &[usual(id)]);
+    }
+
+    fn who_has(&self, id: &str) -> BTreeSet<DeviceId> {
+        let index = self.bench.gateway.index();
+        let ids = self.workers.iter().map(|its| its.id);
+        ids.filter(|device| agents::has(&index, *device, self.key, id) == agents::Has::Yes)
+            .collect()
+    }
+
+    fn ids(&self, some: &[usize]) -> BTreeSet<DeviceId> {
+        some.iter().map(|at| self.workers[*at].id).collect()
+    }
+}
+
+fn asks_for_models(what: &What) -> bool {
+    matches!(what, What::Worker(order::Worker { command }) if matches!(command, WorkerCommand::Models(_)))
+}
+
+#[tokio::test]
+async fn one_device_looks_for_a_shared_profiles_models_for_all_with_its_version() {
+    let mut fleet = Fleet::new(&["1.0.0", "1.0.0", "2.0.0"]);
+    fleet.works();
+    let (first, other) = (fleet.is_asked(0).await, fleet.is_asked(2).await);
+    fleet.says(0, first, "big");
+    fleet.says(2, other, "bigger");
+    until(
+        async || fleet.who_has("big"),
+        |has| *has == fleet.ids(&[0, 1]),
+    )
+    .await;
+    until(
+        async || fleet.who_has("bigger"),
+        |has| *has == fleet.ids(&[2]),
+    )
+    .await;
+    assert!(fleet.wasnt_asked(1), "the first one looked for it");
+
+    fleet.has(0, "1.5.0");
+    let newer = fleet.is_asked(0).await;
+    fleet.says(0, newer, "between");
+    until(
+        async || fleet.who_has("between"),
+        |has| *has == fleet.ids(&[0]),
+    )
+    .await;
+    assert_eq!(fleet.who_has("big"), fleet.ids(&[1]), "its list stays");
+
+    fleet.has(1, "2.0.0");
+    assert_eq!(fleet.who_has("bigger"), fleet.ids(&[1, 2]));
+    assert!(fleet.who_has("big").is_empty());
+    let again = fleet.bench.opened_again().index().models;
+    assert_eq!(again, fleet.bench.gateway.index().models);
+    assert!((0..3).all(|at| fleet.wasnt_asked(at)), "it's known by now");
+}
+
+#[tokio::test]
+async fn another_device_is_asked_when_one_cant_say() {
+    let mut fleet = Fleet::new(&["1.0.0", "1.0.0"]);
+    fleet.works();
+    let order = fleet.is_asked(0).await;
+    let result = Err("npm is away".into());
+    fleet.workers[0].reports(&fleet.bench.gateway, Report::Answer { order, result });
+    let order = fleet.is_asked(1).await;
+    fleet.says(1, order, "big");
+    until(
+        async || fleet.who_has("big"),
+        |has| *has == fleet.ids(&[0, 1]),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn devices_whose_version_isnt_known_each_look_for_themselves() {
+    let mut fleet = Fleet::new(&["", ""]);
+    fleet.works();
+    let (one, two) = (fleet.is_asked(0).await, fleet.is_asked(1).await);
+    fleet.says(0, one, "big");
+    fleet.says(1, two, "small");
+    until(async || fleet.who_has("big"), |has| *has == fleet.ids(&[0])).await;
+    until(
+        async || fleet.who_has("small"),
+        |has| *has == fleet.ids(&[1]),
+    )
+    .await;
+}
+
+#[test]
+fn what_a_device_leaves_out_of_a_shared_profile_stays() {
+    let fleet = Fleet::new(&["1.0.0"]);
+    let models = |models| Report::Models { models };
+    let its = list("1.0.0", [usual("big")]);
+    let said = models([(fleet.key, its)].into());
+    fleet.workers[0].reports(&fleet.bench.gateway, said);
+    fleet.workers[0].reports(&fleet.bench.gateway, models(BTreeMap::new()));
+    assert_eq!(fleet.who_has("big"), fleet.ids(&[0]));
+}
+
+#[tokio::test]
+async fn a_device_that_couldnt_say_goes_last_and_an_empty_list_says_nothing() {
+    let mut fleet = Fleet::new(&["1.0.0"; 4]);
+    fleet.works();
+    let nothing: [Model; 0] = [];
+    for at in 0..3 {
+        let order = fleet.is_asked(at).await;
+        fleet.workers[at].answers(&fleet.bench.gateway, order, &nothing);
+    }
+    let gateway = fleet.bench.gateway.clone();
+    let couldnt_say = async || gateway.with(|core| core.view().mine::<State>().couldnt_say.len());
+    until(couldnt_say, |some| *some == 3).await;
+    let key = Key::new(Kind::Models, format!("{}/1.0.0", fleet.key));
+    gateway.with(|core| core.view().work(|work| work.again(&key)));
+    let order = fleet.is_asked(3).await;
+    fleet.says(3, order, "big");
+    until(
+        async || fleet.who_has("big"),
+        |has| *has == fleet.ids(&[0, 1, 2, 3]),
+    )
+    .await;
 }

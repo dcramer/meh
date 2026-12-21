@@ -14,7 +14,7 @@ fn said_by(index: &Index, profile: ProfileId) -> Vec<DeviceId> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_device_says_which_models_it_has_also_for_a_key_its_lent() {
+async fn a_device_says_which_models_it_has_and_the_gateway_looks_for_a_keys() {
     let agents = install::Agents {
         installed: [Harness::Codex].into(),
         versions: [(
@@ -53,19 +53,6 @@ async fn a_device_says_which_models_it_has_also_for_a_key_its_lent() {
     })
     .await;
     assert!(remote.desk.without_current_models().is_empty());
-    let kept = async || {
-        let kept = Store::open(&remote.net.dir.join("gpu-01/threads.db")).unwrap();
-        kept.setting::<BTreeMap<ProfileId, ModelsSaid>>("models")
-            .unwrap()
-    };
-    let kept = meh_testing::until(kept, |kept| kept.contains_key(&key)).await;
-    assert_eq!(kept[&key].agent, "0.200.0");
-    assert_eq!(
-        kept.len(),
-        1,
-        "its own sign-ins are kept with their account"
-    );
-
     let newer = install::Agents {
         installed: [Harness::Codex].into(),
         versions: [(
@@ -80,12 +67,18 @@ async fn a_device_says_which_models_it_has_also_for_a_key_its_lent() {
     };
     *remote.net.echoes.agents.lock().unwrap() = Some(newer);
     let lacking = async || remote.desk.without_current_models();
-    meh_testing::until(lacking, |lacking| *lacking == [plan, key].into()).await;
-    remote.desk.look_for_models_of(&[plan, key].into()).await;
+    meh_testing::until(lacking, |lacking| *lacking == [plan].into()).await;
+    remote.net.works();
+    remote.desk.look_for_models_of(&[plan].into()).await;
     assert!(remote.desk.without_current_models().is_empty());
-    let kept = Store::open(&remote.net.dir.join("gpu-01/threads.db")).unwrap();
-    let kept: BTreeMap<ProfileId, ModelsSaid> = kept.setting("models").unwrap();
-    assert_eq!(kept[&key].agent, "0.201.0");
+    let database = Connection::open(remote.net.dir.join("atlas/gateway.db")).unwrap();
+    let looked_with = async || -> String {
+        let its = "SELECT agent FROM models WHERE profile = ?1";
+        database
+            .query_row(its, [key.to_string()], |row| row.get(0))
+            .unwrap()
+    };
+    meh_testing::until(looked_with, |version| version == "0.201.0").await;
 
     leaves(&remote, &mut news, &mut index).await;
     let known = has(&index, worker, key, "big-1");

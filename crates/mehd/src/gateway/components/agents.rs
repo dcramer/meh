@@ -4,6 +4,7 @@ mod leftover;
 mod profiles;
 mod quotas;
 mod requests;
+mod shared_models;
 mod signing_in;
 mod store;
 #[cfg(test)]
@@ -19,11 +20,12 @@ pub use requests::routes;
 use crate::gateway::{Result, Step, View, base::Tx};
 use meh_link::{
     api::{
-        FoundAccount, News, TerminalChunk, WorkerInfo,
+        FoundAccount, Index, News, TerminalChunk, WorkerInfo,
         agents::{ModelsOf, ModelsSaid, Offered},
     },
     place,
     release::Version,
+    shared::State as Settings,
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
@@ -50,6 +52,7 @@ const LONGEST_DESCRIPTION: usize = 300;
 pub struct State {
     leftover: Leftover,
     said: BTreeMap<ProfileId, SaidBy>,
+    couldnt_say: BTreeSet<(ProfileId, DeviceId)>,
     found: Vec<FoundModels>,
     chatgpt: ChatGpt,
     sign_ins: SignIns,
@@ -81,6 +84,7 @@ pub fn load(tx: &Tx, openai: OpenAi) -> Result<State> {
     Ok(State {
         leftover: Leftover::load(tx)?,
         said: store::models(tx)?,
+        couldnt_say: BTreeSet::new(),
         found: vec![],
         chatgpt: ChatGpt::at(openai),
         sign_ins: SignIns::default(),
@@ -88,12 +92,23 @@ pub fn load(tx: &Tx, openai: OpenAi) -> Result<State> {
 }
 
 pub fn show(view: &mut View) {
-    let all = view.mine::<State>().said.iter();
-    let all: Vec<_> = all.map(|(id, by)| (*id, merged(by))).collect();
-    for (profile, models) in all {
+    models_follow(view);
+    chatgpt::follow(view);
+}
+
+pub fn models_follow(view: &mut View) -> bool {
+    let index = view.index();
+    let said = view.mine::<State>().said.iter();
+    let now = said.map(|(id, by)| (*id, offered(index, &index.state, *id, by)));
+    let changed: Vec<_> = now
+        .filter(|(id, models)| index.models.get(id) != models.as_ref())
+        .collect();
+    let have_changed = !changed.is_empty();
+    for (profile, models) in changed {
         view.show(News::Models { profile, models });
     }
-    chatgpt::follow(view);
+    shared_models::follow(view);
+    have_changed
 }
 
 pub fn follow(view: &mut View) {
@@ -190,8 +205,8 @@ pub(super) fn models_found(
         .index()
         .workers
         .get(&device)
-        .and_then(|info| info.agents.versions.get(harness.name()))
-        .map(|its| its.version.clone())
+        .and_then(|info| shared_models::version(info, harness))
+        .map(str::to_owned)
         .unwrap_or_default();
     let Some(is) = cleaned(ModelsSaid { agent, models }) else {
         return Ok(());
@@ -204,18 +219,9 @@ pub(super) fn models_found(
     if already.is_some_and(|before| before.is == is) {
         return Ok(());
     }
-    let said = Some(Said {
-        is,
-        as_of_ms: step.now_ms(),
-    });
-    make(
-        step,
-        vec![Change {
-            device,
-            profile,
-            said,
-        }],
-    )
+    let as_of_ms = step.now_ms();
+    let all = shared_models::for_all_alike(step, device, profile, &Said { is, as_of_ms });
+    make(step, all)
 }
 
 pub fn models_said(
@@ -224,7 +230,12 @@ pub fn models_said(
     said: BTreeMap<ProfileId, ModelsSaid>,
     now_ms: u64,
 ) -> Result<()> {
-    let is_its = |id: &ProfileId| place::could_use(step.settings(), device, *id);
+    let settings = step.settings();
+    let is_its = |id: &ProfileId| place::could_use(settings, device, *id);
+    let is_shared = |id: &ProfileId| {
+        let its = settings.profiles.get(id);
+        its.is_some_and(|its| its.account.is_shared())
+    };
     let said = said.into_iter().filter(|(id, _)| is_its(id));
     let mut said: BTreeMap<_, _> = said
         .filter_map(|(id, its)| Some((id, cleaned(its)?)))
@@ -237,6 +248,7 @@ pub fn models_said(
         match said.get(profile) {
             Some(now) if *now == before.is => drop(said.remove(profile)),
             Some(_) => {}
+            None if is_shared(profile) => {}
             None => changes.push(Change {
                 device,
                 profile: *profile,
@@ -287,7 +299,10 @@ fn make(step: &mut Step, changes: Vec<Change>) -> Result<()> {
         }
     }
     for (profile, by) in &next {
-        let (profile, models) = (*profile, merged(by));
+        let (profile, models) = (
+            *profile,
+            offered(step.index(), step.settings(), *profile, by),
+        );
         if step.index().models.get(&profile) != models.as_ref() {
             step.show(News::Models { profile, models });
         }
@@ -297,6 +312,15 @@ fn make(step: &mut Step, changes: Vec<Change>) -> Result<()> {
         state.said.retain(|_, by| !by.is_empty());
     });
     Ok(())
+}
+
+fn offered(
+    index: &Index,
+    settings: &Settings,
+    profile: ProfileId,
+    by: &SaidBy,
+) -> Option<ModelsOf> {
+    merged(&shared_models::on_each_device(index, settings, profile, by))
 }
 
 fn merged(by: &SaidBy) -> Option<ModelsOf> {

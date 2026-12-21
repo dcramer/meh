@@ -217,9 +217,7 @@ pub fn models(
 ) -> Result<()> {
     core.save(While::ItMoves, Keep::Soon, |step| {
         agents::models_said(step, device, said, now_ms)
-    })?;
-    starts_what_waits(&mut core.view());
-    Ok(())
+    })
 }
 
 fn quota(core: &mut Core, profile: ProfileId, readings: Vec<Reading>) -> Result<()> {

@@ -21,7 +21,7 @@ use super::{
         sign_ins, streams,
     },
     store::Store,
-    together::{fit, follow},
+    together::{fit, follow, threads::starts_what_waits},
 };
 use crate::{aside::aside, now_ms};
 use meh_link::{
@@ -730,6 +730,7 @@ impl Core {
         let are_threads = news
             .iter()
             .any(|news| matches!(news, News::Thread { .. } | News::ThreadGone { .. }));
+        let are_models = news.iter().any(|news| matches!(news, News::Models { .. }));
         let has_skills = news.iter().any(|news| matches!(news, News::Skills { .. }));
         news.into_iter().for_each(|news| self.index.show(news));
         if are_new_settings {
@@ -743,6 +744,10 @@ impl Core {
         }
         if is_a_device || are_new_settings {
             follow::who_they_were(&mut self.view());
+        }
+        let follows_them = is_a_device || are_new_settings;
+        if follows_them && agents::models_follow(&mut self.view()) || are_models {
+            starts_what_waits(&mut self.view());
         }
         if are_threads || is_a_device || are_new_settings {
             threads::tells_of_others(&mut self.view());

@@ -528,7 +528,6 @@ impl Desk {
         let account = Account::key(key);
         let mut held = self.0.held.lock().unwrap();
         held.refused_keys.remove(key);
-        self.remember_lent_models(&mut held, harness, &account, &models);
         self.match_up(&mut held);
         Ok(FoundAccount {
             harness,
@@ -592,8 +591,6 @@ impl Desk {
             ..self.sign_in_of_its_own(harness, &name).await?
         };
         let (_, models) = self.0.catalog.inspect(harness, &sign_in).await?;
-        let mut held = self.0.held.lock().unwrap();
-        self.remember_lent_models(&mut held, harness, &account, &models);
         Ok(FoundAccount {
             harness,
             account,
