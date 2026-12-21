@@ -6,6 +6,7 @@ use rustix::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     ffi::OsString,
     fs, io,
     path::{Path, PathBuf},
@@ -94,9 +95,9 @@ impl Guarded {
             .collect()
     }
 
-    async fn somebody_else_listens(&self) -> io::Result<bool> {
+    async fn who_else_listens(&self) -> io::Result<BTreeSet<u32>> {
         let (first, room) = (self.block, self.room.clone());
-        let looks = move || block::somebody_else_listens(first, &room);
+        let looks = move || block::who_else_listens(first, &room);
         Ok(meh_telemetry::blocking(looks).await?)
     }
 
@@ -118,9 +119,10 @@ impl Guarded {
                 _ = told_to_end.recv() => break,
                 _ = interrupted.recv() => break,
                 () = sleep(BETWEEN_LOOKS) => {
-                    if self.somebody_else_listens().await? {
+                    let others = self.who_else_listens().await?;
+                    if !others.is_empty() {
                         sleep(TO_BE_SURE).await;
-                        if self.somebody_else_listens().await? {
+                        if !self.who_else_listens().await?.is_disjoint(&others) {
                             eprintln!("a program outside listens on a port of this sandbox");
                             break;
                         }

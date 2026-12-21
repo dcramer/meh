@@ -6,7 +6,7 @@ use rustix::{
 use std::{
     io,
     net::{IpAddr, SocketAddr, TcpListener},
-    os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
+    os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd},
     process::Command,
     sync::Mutex,
 };
@@ -44,7 +44,7 @@ fn open_at(address: SocketAddr) -> io::Result<TcpListener> {
     kept_to_itself(TcpListener::bind(address)?)
 }
 
-pub(crate) fn kept_to_itself(socket: TcpListener) -> io::Result<TcpListener> {
+pub(crate) fn kept_to_itself<S: AsFd>(socket: S) -> io::Result<S> {
     fcntl_setfd(&socket, KEPT_TO_ITSELF)?;
     Ok(socket)
 }

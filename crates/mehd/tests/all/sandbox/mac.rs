@@ -7,7 +7,7 @@ use mehd::{
 use rustix::process::{Pid, Signal, kill_process};
 use std::{
     fs,
-    net::{Ipv4Addr, TcpListener},
+    net::{Ipv4Addr, TcpListener, UdpSocket},
     path::PathBuf,
     process::Command,
 };
@@ -54,6 +54,17 @@ async fn a_program_that_wants_any_port_gets_one_of_its_rooms_from_every_shell() 
     assert!(ports.iter().all(|port| BLOCKS.contains(port)), "{ports:?}");
     ports.dedup();
     assert_eq!(ports.len(), ways.len(), "it takes them in turn");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a system that may make a sandbox"]
+async fn nothing_in_a_running_room_holds_a_port_that_no_program_took() {
+    may_make_one().await;
+    let its = Sandboxed::new();
+    let first = its.says("echo ${MEH_PORTS%%+*}").await;
+    let first = first.trim().parse::<u16>().unwrap();
+    TcpListener::bind((Ipv4Addr::UNSPECIFIED, first)).unwrap();
+    UdpSocket::bind((Ipv4Addr::UNSPECIFIED, first)).unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

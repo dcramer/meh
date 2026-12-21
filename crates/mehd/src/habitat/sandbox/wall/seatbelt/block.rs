@@ -1,10 +1,13 @@
 use super::names::{self, OF_EVERY_ROOM};
+use crate::ports::kept_to_itself;
 use rustix::net::{
     AddressFamily, SocketType, bind,
     ipproto::{TCP, UDP},
     socket, sockopt,
 };
 use std::{
+    collections::BTreeSet,
+    io,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     ops::Range,
     os::fd::OwnedFd,
@@ -28,13 +31,13 @@ pub fn ports(first: u16) -> Range<u16> {
     first..first + PORTS
 }
 
-fn hold(port: u16) -> rustix::io::Result<Vec<OwnedFd>> {
+fn hold(port: u16) -> io::Result<Vec<OwnedFd>> {
     let kinds = [(SocketType::STREAM, TCP), (SocketType::DGRAM, UDP)];
     let mut held = vec![];
     for (kind, protocol) in kinds {
-        let four = socket(AddressFamily::INET, kind, Some(protocol))?;
+        let four = kept_to_itself(socket(AddressFamily::INET, kind, Some(protocol))?)?;
         bind(&four, &SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)))?;
-        let six = socket(AddressFamily::INET6, kind, Some(protocol))?;
+        let six = kept_to_itself(socket(AddressFamily::INET6, kind, Some(protocol))?)?;
         sockopt::set_ipv6_v6only(&six, true)?;
         bind(&six, &SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)))?;
         held.extend([four, six]);
@@ -87,7 +90,7 @@ fn listening(said: &str) -> impl Iterator<Item = u32> {
     })
 }
 
-pub fn somebody_else_listens(first: u16, name: &str) -> bool {
+pub fn who_else_listens(first: u16, name: &str) -> BTreeSet<u32> {
     let ports = format!("{first}-{}", first + PORTS - 1);
     let mut lsof = Command::new("/usr/sbin/lsof");
     lsof.args(["-nP", "-Fpn", "-sTCP:LISTEN"]);
@@ -95,13 +98,18 @@ pub fn somebody_else_listens(first: u16, name: &str) -> bool {
     let said = lsof.output().map(|output| output.stdout);
     let said = said.unwrap_or_default();
     let said = String::from_utf8_lossy(&said);
-    listening(&said).any(|pid| !names::knows(pid, name))
+    listening(&said)
+        .filter(|pid| !names::knows(*pid, name))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::{TcpListener, UdpSocket};
+    use std::{
+        net::{TcpListener, UdpSocket},
+        process::Stdio,
+    };
 
     #[test]
     fn a_block_with_a_port_that_anything_uses_isnt_taken() {
@@ -115,8 +123,21 @@ mod tests {
         drop(listens);
         let hears = UdpSocket::bind((Ipv6Addr::LOCALHOST, within)).unwrap();
         assert!(!is_free(within));
-        assert!(somebody_else_listens(block.first, "tools.meh.room.none"));
+        let others = who_else_listens(block.first, "tools.meh.room.none");
+        assert!(others.contains(&std::process::id()));
         drop(hears);
+    }
+
+    #[test]
+    fn what_starts_while_a_block_is_held_doesnt_hold_it_too() {
+        let block = Block::take().unwrap();
+        let mut starts = Command::new("cat").stdin(Stdio::piped()).spawn().unwrap();
+        let first = block.first;
+        drop(block);
+        let is_free = is_free(first);
+        drop(starts.stdin.take());
+        starts.wait().unwrap();
+        assert!(is_free);
     }
 
     #[test]
