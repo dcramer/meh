@@ -100,7 +100,7 @@ async fn the_placeholder_is_swapped_and_the_real_one_never_comes_in() {
         let opened = company.opens(room).await;
         let service = match opened.door.inside.lodger.models {
             GetsToItsModels::ThroughMeh { service, .. } => service,
-            GetsToItsModels::Itself(_) => panic!("meh handles this one"),
+            GetsToItsModels::Itself { .. } => panic!("meh handles this one"),
         };
         company.says(([("x-odd", REAL)], format!("your key is {REAL}, right?")));
         let shown = service.key_in.value(opened.door.placeholder());
@@ -199,8 +199,6 @@ async fn only_what_is_for_models_gets_there() {
         let last = opened.kept.whys().pop();
         assert_eq!(last, Some(("api.openai.com".to_owned(), why)));
     }
-    let other = opened.client().post("http://api.anthropic.com/v1/messages");
-    assert_eq!(opened.says_no(other).await.0, 403, "it's not this room's");
     assert!(company.heard().is_empty());
 }
 

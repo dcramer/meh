@@ -1040,7 +1040,8 @@ impl Desk {
             }
             ForThread::Fetch(fetch) => {
                 answer(fetch, async |its| {
-                    self.may_open(thread, &format!("http://localhost:{}/", its.fetch.port))?;
+                    self.may_open(thread, &format!("http://localhost:{}/", its.fetch.port))
+                        .await?;
                     let host = self.0.runtime.leads_in(thread);
                     preview::fetch(host.ok_or("its dev server isn't running")?, its.fetch).await
                 })

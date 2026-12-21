@@ -257,27 +257,40 @@ async fn a_branch_that_was_renamed_is_the_one_to_push() {
 }
 
 #[tokio::test]
-async fn another_repository_is_refused_however_its_written() {
+async fn another_repository_is_read_without_mehs_access_and_never_pushed_to() {
     let inside = Inside::begins().await;
+    inside.commits("one").await;
     for from in [
         "https://github.com/acme/web.git",
         "https://github.com/acme/api-docs",
         "git@github.com:evil/api.git",
         "ssh://git@github.com/acme/web",
     ] {
-        inside.fails(&["ls-remote", from]).await;
+        inside.fails(&["push", from, "HEAD:meh/own"]).await;
         let last = inside.opened.kept.whys().pop().unwrap().1;
         assert!(
             matches!(last, Why::AnotherRepository(_)),
             "{from}: {last:?}"
         );
     }
+    let path = "/acme/web.git/info/refs?service=git-upload-pack";
+    let head = format!("GET http://github.com{path} HTTP/1.1\r\nhost: github.com\r\n\r\n");
+    let (_, answer) = inside.opened.says(&head).await;
+    assert_eq!(status_in(&answer), 307);
+    let leads_to = format!("location: https://github.com{path}\r\n");
+    assert!(answer.contains(&leads_to), "{answer}");
     for from in [
         "https://github.com/acme/api",
         "https://github.com/Acme/API.git",
     ] {
         inside.succeeds(&["ls-remote", from]).await;
     }
+    let heard = inside.github().heard();
+    assert!(
+        heard
+            .iter()
+            .all(|(path, _)| path.starts_with("acme/api.git/"))
+    );
 }
 
 #[tokio::test]
@@ -307,16 +320,6 @@ async fn only_what_git_itself_asks_gets_through() {
         (
             "GET",
             "/acme/api.git/%2e%2e/web.git/info/refs?service=git-upload-pack",
-            String::new(),
-        ),
-        (
-            "GET",
-            "/acme%2fweb.git/info/refs?service=git-upload-pack",
-            String::new(),
-        ),
-        (
-            "GET",
-            "//acme/api.git/info/refs?service=git-upload-pack",
             String::new(),
         ),
         ("POST", push, format!("content-length: {long}\r\n\r\n{own}")),

@@ -57,7 +57,6 @@ static PACKAGE: Package = Package {
 const KEY_INSIDE: &str = "MEH_MODELS_KEY";
 static MODELS: ModelService = ModelService {
     host: "api.openai.com",
-    beside_it: &["chatgpt.com"],
     asks: &[
         (Method::GET, "/v1/models"),
         (Method::GET, "/v1/responses"),

@@ -1,21 +1,20 @@
 mod git;
 mod models;
-mod sites;
+mod outside;
 
 use super::*;
 use crate::{harness::model_service::gets_to_its_models, processes::Environment};
 use axum::Router;
-use meh_link::{listen::encrypt, sites::Site, tls::GatewayCertificate};
+use meh_link::{listen::encrypt, tls::GatewayCertificate};
 use meh_proto::profile::{Account, Harness};
 use meh_testing::{soon, until};
 use std::net::{Ipv4Addr, SocketAddr};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-const LISTED: &str = "files.acme.dev";
+const SITE: &str = "files.acme.dev";
 const REAL: &str = "sk-the-real-one";
 
 struct Kept {
-    sites: Mutex<Sites>,
     branch: Mutex<Option<String>>,
     key: Mutex<Result<String, String>>,
     asked_for_a_key: Mutex<Vec<(ThreadId, ProfileId)>>,
@@ -27,7 +26,6 @@ struct Kept {
 impl Default for Kept {
     fn default() -> Self {
         Self {
-            sites: Mutex::new(vec![Site::tunnelled(LISTED)].into()),
             branch: Mutex::new(Some("meh/own".to_owned())),
             key: Mutex::new(Ok(REAL.to_owned())),
             asked_for_a_key: Mutex::default(),
@@ -39,10 +37,6 @@ impl Default for Kept {
 }
 
 impl Keeper for Kept {
-    fn sites(&self) -> Sites {
-        self.sites.lock().unwrap().clone()
-    }
-
     fn way(&self) -> Option<Way> {
         None
     }

@@ -1,5 +1,4 @@
 use super::{Owner, grounds, may_make_one, runners};
-use meh_link::sites::Sites;
 use meh_proto::id::ProfileId;
 use meh_proto::id::ThreadId;
 use mehd::{
@@ -23,10 +22,6 @@ use std::{
 struct Serves(u16);
 
 impl Keeper for Serves {
-    fn sites(&self) -> Sites {
-        Owner.sites()
-    }
-
     fn branch(&self, room: ThreadId) -> Option<String> {
         Owner.branch(room)
     }

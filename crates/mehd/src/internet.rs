@@ -72,6 +72,16 @@ impl Names {
         Ok(all.filter(|address| self.is_safe(*address)).collect())
     }
 
+    async fn only_leads_out(&self, name: &str) -> bool {
+        let (Ok(found), Ok(safe)) = tokio::join!(
+            (self.look_up)(name.to_owned()),
+            self.safe_ones(name, ENCRYPTED)
+        ) else {
+            return false;
+        };
+        !found.is_empty() && found.len() == safe.len()
+    }
+
     async fn leave_translated(&self, found: &mut Vec<IpAddr>) {
         if !found.iter().any(IpAddr::is_ipv6) {
             return;
@@ -227,6 +237,13 @@ impl Internet {
             }
         }
         Err(ended)
+    }
+
+    pub async fn only_leads_out(&self, name: &str) -> bool {
+        match &self.names {
+            Some(names) => names.only_leads_out(name).await,
+            None => false,
+        }
     }
 
     pub fn looks_names_up_itself(&self) -> bool {

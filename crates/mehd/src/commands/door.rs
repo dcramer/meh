@@ -54,7 +54,7 @@ const READS_CODED: GeneralPurpose = GeneralPurpose::new(
         .with_decode_padding_mode(DecodePaddingMode::Indifferent)
         .with_decode_allow_trailing_bits(true),
 );
-const HOP_BY_HOP: [HeaderName; 5] = [
+pub const HOP_BY_HOP: [HeaderName; 5] = [
     CONNECTION,
     PROXY_AUTHORIZATION,
     TRANSFER_ENCODING,

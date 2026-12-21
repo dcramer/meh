@@ -52,10 +52,6 @@ struct Owner {
 }
 
 impl Keeper for Owner {
-    fn sites(&self) -> meh_link::sites::Sites {
-        meh_link::sites::Sites::usual()
-    }
-
     fn branch(&self, _: ThreadId) -> Option<String> {
         None
     }

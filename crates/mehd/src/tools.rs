@@ -433,7 +433,9 @@ impl Tools {
                 let url = &arguments["url"];
                 let text = url.as_str().map_or_else(|| url.to_string(), str::to_owned);
                 let uri = page_address(&text).map_err(Problem::usage)?;
-                desk.may_open(thread, &uri).map_err(Problem::refused)?;
+                desk.may_open(thread, &uri)
+                    .await
+                    .map_err(Problem::refused)?;
                 let title = arguments["title"].as_str().map(str::trim);
                 let title = title.filter(|title| !title.is_empty());
                 let content = vec![Block::ResourceLink {

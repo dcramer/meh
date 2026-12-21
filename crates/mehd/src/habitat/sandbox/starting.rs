@@ -134,11 +134,11 @@ impl InRoom {
 
     fn own_sign_in(&self, opened: &Opened) -> Option<(&'static str, PathBuf)> {
         let lodger = opened.door.lodger();
-        let GetsToItsModels::Itself(own) = lodger.models else {
+        let GetsToItsModels::Itself { kept_where } = lodger.models else {
             return None;
         };
         let all = self.grounds.home.sign_ins_of_sandboxes();
-        Some((own.kept_where, all.join(lodger.profile.to_string())))
+        Some((kept_where, all.join(lodger.profile.to_string())))
     }
 
     fn environment(&self, opened: &Opened) -> Environment {

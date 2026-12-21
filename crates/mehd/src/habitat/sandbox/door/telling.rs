@@ -29,7 +29,7 @@ impl RoomDoor {
 
     pub fn tells(&self, models_file: Option<&Path>) -> Told {
         match self.inside.lodger.models {
-            GetsToItsModels::Itself(_) => Told::default(),
+            GetsToItsModels::Itself { .. } => Told::default(),
             GetsToItsModels::ThroughMeh { told, .. } => told(&ToTell {
                 placeholder: self.placeholder(),
                 models_file,

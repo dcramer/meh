@@ -6,7 +6,7 @@ use self::session::Sidecar;
 use super::{
     KeyCheck, LiveEnv, LiveHarness, LiveStart, OneShotShop, Probes as ProbesTrait, SignOfASignIn,
     Source, folder_from, given_in,
-    model_service::{GetsToItsModels, KeyIn, ModelService, OwnSignIn, Told},
+    model_service::{GetsToItsModels, KeyIn, ModelService, Told},
     servers::{self, Known, OwnSettings},
 };
 use crate::{
@@ -67,13 +67,9 @@ static PACKAGE: Package = Package {
 };
 
 const ITS_API: &str = "api.anthropic.com";
-static OWN_SIGN_IN: OwnSignIn = OwnSignIn {
-    hosts: &[ITS_API, "platform.claude.com"],
-    kept_where: "CLAUDE_SECURESTORAGE_CONFIG_DIR",
-};
+const KEEPS_ITS_SIGN_IN_IN: &str = "CLAUDE_SECURESTORAGE_CONFIG_DIR";
 static MODELS: ModelService = ModelService {
     host: ITS_API,
-    beside_it: &[],
     asks: &[
         (Method::POST, "/v1/messages"),
         (Method::POST, "/v1/messages/count_tokens"),
@@ -103,7 +99,9 @@ impl super::OnDevice for OnDevice {
 
     fn gets_to_its_models(&self, account: &Account) -> Option<GetsToItsModels> {
         match account {
-            Account::Subscription { .. } => Some(GetsToItsModels::Itself(&OWN_SIGN_IN)),
+            Account::Subscription { .. } => Some(GetsToItsModels::Itself {
+                kept_where: KEEPS_ITS_SIGN_IN_IN,
+            }),
             Account::ApiKey { .. } => Some(GetsToItsModels::ThroughMeh {
                 service: &MODELS,
                 told: |tells| Told {

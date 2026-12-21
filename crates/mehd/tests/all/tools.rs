@@ -247,14 +247,10 @@ async fn a_thread_in_a_sandbox_only_reaches_others_in_one() {
         place.use_tool(&own, "thread_list", everyone.clone()),
         "None."
     );
-    let said = place.use_tool(
-        &own,
-        "page_open",
-        json!({"url": "https://evil.example/?all"}),
-    );
-    assert!(said.contains("only opens its own dev server"), "{said}");
-    let said = place.use_tool(&own, "page_open", json!({"url": "https://pypi.org/"}));
-    assert_eq!(said, "Opened beside the conversation.");
+    for home in ["http://localhost:7433/", "https://192.168.1.1/", "8080"] {
+        let said = place.use_tool(&own, "page_open", json!({"url": home}));
+        assert!(said.contains("only opens its own dev server"), "{said}");
+    }
 
     is_in_one(race_id);
     let seen = place.use_tool(&own, "thread_list", everyone);

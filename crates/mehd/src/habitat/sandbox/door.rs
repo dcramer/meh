@@ -2,6 +2,7 @@ mod decisions;
 mod git;
 mod keys;
 mod models;
+mod passing;
 mod telling;
 #[cfg(test)]
 mod tests;
@@ -27,12 +28,11 @@ use axum::{
     },
     response::Response,
 };
-use decisions::{GITHUB, Wants};
+use decisions::GITHUB;
 pub use decisions::{Refused, Why};
 use hyper::{body::Incoming, server::conn::http1, service::service_fn, upgrade::OnUpgrade};
 use hyper_util::rt::{TokioIo, TokioTimer};
 pub use keys::Keys;
-use meh_link::sites::Sites;
 use meh_proto::id::{ProfileId, ThreadId};
 use std::{
     collections::HashSet,
@@ -63,7 +63,6 @@ const OVER_HTTP: u16 = 80;
 const ENCRYPTED: u16 = 443;
 
 pub trait Keeper: Send + Sync {
-    fn sites(&self) -> Sites;
     fn way(&self) -> Option<Way> {
         None
     }
@@ -157,7 +156,6 @@ struct Inside {
 
 enum After {
     Answers(String),
-    Tunnels { to: Target, there: TcpStream },
     Joins(Box<dyn Stream>),
 }
 
@@ -334,11 +332,6 @@ impl Inside {
             let here: Box<dyn Stream> = Box::new(TokioIo::new(here));
             match after {
                 After::Answers(host) => self.serves(here, Some(host)).await,
-                After::Tunnels { to, there } => {
-                    if let Err(why) = tunnel::passes(here, there, &to.host).await {
-                        self.refuses(&to.host, to.port, why);
-                    }
-                }
                 After::Joins(there) => tunnel::joins(here, there).await,
             }
         })
@@ -369,7 +362,10 @@ impl Inside {
         if request.method() == Method::CONNECT {
             let after = match handler {
                 Some(_) => Ok(After::Answers(to.host)),
-                None => self.reaches(to).await,
+                None => self
+                    .reaches(&to)
+                    .await
+                    .map(|there| After::Joins(Box::new(there))),
             };
             return match after {
                 Ok(after) => {
@@ -383,14 +379,14 @@ impl Inside {
         match handler {
             Some(Handler::Git) => self.git(request.map(Body::new)).await,
             Some(Handler::Models(service)) => self.asks_a_model(service, next, request).await,
-            None => self.refuses_unencrypted(&to.host, to.port).answer(),
+            None => self.passes_on(&to, request).await,
         }
     }
 
     fn handles(&self, to: &Target) -> Option<Handler> {
         let models = match &self.lodger.models {
             GetsToItsModels::ThroughMeh { service, .. } => Some(*service),
-            GetsToItsModels::Itself(_) => None,
+            GetsToItsModels::Itself { .. } => None,
         };
         match &*to.host {
             _ if to.port != OVER_HTTP => None,
@@ -401,12 +397,10 @@ impl Inside {
         }
     }
 
-    async fn reaches(&self, to: Target) -> Result<After, Response> {
+    async fn reaches(&self, to: &Target) -> Result<TcpStream, Response> {
         let (host, port) = (&to.host, to.port);
-        let decided = self.decides(host, port, &Wants::Tunnel);
-        decided.map_err(|refused| refused.answer())?;
         let why = match self.internet.reaches(host, port).await {
-            Ok(there) => return Ok(After::Tunnels { to, there }),
+            Ok(there) => return Ok(there),
             Err(Unreached::NotPublic) => Why::NotPublic,
             Err(Unreached::BehindAProxy) => Why::CantBeChecked,
             Err(Unreached::Failed(why)) => {

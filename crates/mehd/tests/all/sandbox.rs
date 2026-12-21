@@ -8,7 +8,6 @@ use axum::{Router, http::HeaderMap};
 use meh_link::{
     listen::encrypt,
     release::Version,
-    sites::Sites,
     tls::{self, GatewayCertificate},
 };
 use meh_proto::{
@@ -71,10 +70,6 @@ const REAL: &str = "sk-the-real-one";
 pub struct Owner;
 
 impl Keeper for Owner {
-    fn sites(&self) -> Sites {
-        Sites::usual()
-    }
-
     fn branch(&self, _: ThreadId) -> Option<String> {
         Some("meh/own".to_owned())
     }
@@ -602,17 +597,21 @@ async fn an_agent_asks_its_models_with_a_placeholder_also_after_mehd_restarts() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn only_listed_sites_are_let_through_the_door() {
+async fn the_internet_is_reached_and_this_network_isnt() {
     if !may_make_one().await {
         return;
     }
     let (at, _) = a_company().await;
     let its = Sandboxed::with(leads_to(at));
-    let status = |url: &str| format!("curl -sk -o /dev/null -w '%{{http_connect}}' {url}");
-    assert_eq!(its.says(&status("https://index.crates.io")).await, "200");
-    for elsewhere in ["https://evil.example", "https://api.openai.com"] {
-        let said = its.says(&status(elsewhere)).await;
-        assert!(said.starts_with("403"), "{elsewhere}: {said}");
+    for anywhere in ["https://index.crates.io", "https://api.openai.com:8443/v1"] {
+        let said = its.says(&format!("curl -sk {anywhere}")).await;
+        assert_eq!(said, "answered", "{anywhere}");
+    }
+    let its = Sandboxed::with(Internet::usual());
+    for home in ["localhost", "127.0.0.1", "192.168.1.1", "169.254.169.254"] {
+        let asks = format!("curl -s --noproxy '' http://{home}:7433/");
+        let said = its.says(&asks).await;
+        assert!(said.contains("not to the internet"), "{home}: {said}");
     }
 }
 

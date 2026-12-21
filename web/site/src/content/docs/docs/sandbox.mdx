@@ -21,7 +21,8 @@ Agents never ask for permission, so today only your user's own limits hold them 
   columns={["Today", "In a sandbox"]}
   rows={[
     ["Its own files, and what it runs", true, true],
-    ["The rest of the internet", true, { partly: "Sites you allow" }],
+    ["The internet", true, true],
+    ["Your network, and what else runs on the device", true, false],
     ["GitHub", { yes: "All you can reach" }, { partly: "Its own branch" }],
     ["The sign-in it runs on", true, { partly: "Only Claude's" }],
     ["Your other keys and sign-ins", true, false],
@@ -41,7 +42,7 @@ Agents never ask for permission, so today only your user's own limits hold them 
     door: { is: "planet", at: [1, 1], name: "mehd", text: "Holds the door" },
     model: { is: "far", at: [2, 0], name: "Its model", text: "mehd adds the key" },
     gateway: { is: "sun", at: [2, 1], name: "Gateway", text: "Adds GitHub and connectors" },
-    sites: { is: "far", at: [2, 2], name: "Sites you allow", text: "Nothing on your network" },
+    sites: { is: "far", at: [2, 2], name: "The internet", text: "Nothing on your network" },
   }}
   beams={[
     { from: "agent", to: "files" },
@@ -50,7 +51,7 @@ Agents never ask for permission, so today only your user's own limits hold them 
     { from: "door", to: "gateway" },
     { from: "door", to: "sites" },
   ]}
-  caption="Everything else is refused, and you see it in the thread."
+  caption="Nothing else gets out."
 />
 
 ## Your keys stay outside
@@ -68,7 +69,7 @@ The agent gets a placeholder. It works only from its own sandbox, so there's not
 />
 
 **A Claude subscription is the exception.** Only Claude Code may handle that sign-in, so it's in the sandbox, and a tricked agent could
-send it to a site you allow. All sandboxes on a device share one sign-in, so you never sign in per thread.
+send it away. You sign in once more for the sandboxes of each device, and can revoke that by itself. They share it, so you never sign in per thread.
 
 ## Its work comes home
 
@@ -89,7 +90,7 @@ When a thread is put away, its files go. Its commits, stashes and what it hadn't
 
 ## What it doesn't stop
 
-- **Sending what it can read to a site you allow.** That includes your code, and files your setup copies in, such as `.env`.
+- **Sending away what it can read.** That's your code, and files your setup copies in, such as `.env`. Keep real keys out of those.
 - **A hole in the system itself.** It shares your system's kernel. A [device](/docs/security/#what-you-can-do) or virtual machine just
   for agents keeps more out.
 

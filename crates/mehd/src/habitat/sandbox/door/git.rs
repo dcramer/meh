@@ -1,9 +1,9 @@
-use super::{ENCRYPTED, Inside, Keeper, Why, decisions::GITHUB, decisions::Wants};
+use super::{ENCRYPTED, Inside, Keeper, Why, decisions::GITHUB};
 use crate::passage::Errand;
 use axum::{
     body::{Body, BodyDataStream, Bytes},
-    http::{Method, Request, header::CONTENT_TYPE},
-    response::Response,
+    http::{Method, Request, Uri, header::CONTENT_TYPE},
+    response::{IntoResponse, Redirect, Response},
 };
 use futures_core::Stream;
 use meh_proto::id::ThreadId;
@@ -17,6 +17,7 @@ use tokio::time::timeout;
 
 const SAYS_WHAT_IT_CHANGES_WITHIN: Duration = Duration::from_secs(60);
 const LARGE_FILES: &str = "info/lfs/";
+const TO_PUSH: &str = "git-receive-pack";
 
 struct Pushed {
     keeper: Arc<dyn Keeper>,
@@ -49,6 +50,11 @@ fn asked_for(path: &str) -> Option<(String, String)> {
     Some((format!("{owner}/{name}"), rest.to_owned()))
 }
 
+fn without_mehs_access(asked: &Uri) -> Response {
+    let path = asked.path_and_query().map_or("/", |path| path.as_str());
+    Redirect::temporary(&format!("https://{GITHUB}{path}")).into_response()
+}
+
 fn is_from_git(errand: &Errand) -> bool {
     let kind = format!("application/x-{}-request", errand.rest);
     let said = errand.headers.get(CONTENT_TYPE);
@@ -63,9 +69,13 @@ impl Inside {
         let Some((repository, rest)) = asked_for(parts.uri.path()) else {
             return no(Why::NotGit);
         };
-        let wants = Wants::Repository(&repository);
-        if let Err(refused) = self.decides(GITHUB, ENCRYPTED, &wants) {
-            return refused.answer();
+        if !repository.eq_ignore_ascii_case(&self.lodger.repository) {
+            let (method, uri) = (&parts.method, &parts.uri);
+            let is_to_push = uri.query().is_some_and(|query| query.contains(TO_PUSH));
+            return match *method == Method::GET && !is_to_push {
+                true => without_mehs_access(uri),
+                false => no(Why::AnotherRepository(repository)),
+            };
         }
         let mut errand = Errand::to(self.lodger.repository.clone(), &rest, parts, body);
         if !is_from_git(&errand) {
@@ -76,9 +86,8 @@ impl Inside {
             let Ok(Some(names)) = changes else {
                 return no(Why::Unclear);
             };
-            let wants = Wants::ToPush(&names);
-            if let Err(refused) = self.decides(GITHUB, ENCRYPTED, &wants) {
-                return refused.answer();
+            if let Err(why) = self.may_push(&names) {
+                return no(why);
             }
         }
         let is_a_push = errand.is_a_push();

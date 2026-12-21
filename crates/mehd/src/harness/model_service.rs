@@ -34,7 +34,6 @@ impl KeyIn {
 
 pub struct ModelService {
     pub host: &'static str,
-    pub beside_it: &'static [&'static str],
     pub asks: &'static [(Method, &'static str)],
     pub may_add: &'static [&'static str],
     pub key_in: KeyIn,
@@ -57,18 +56,6 @@ impl ModelService {
                 .query()
                 .is_none_or(|query| query.split('&').all(may_add))
     }
-
-    pub fn is_at(&self, host: &str) -> bool {
-        [self.host]
-            .iter()
-            .chain(self.beside_it)
-            .any(|its| is_or_is_under(host, its))
-    }
-}
-
-pub fn is_or_is_under(host: &str, name: &str) -> bool {
-    let left = host.strip_suffix(name);
-    left.is_some_and(|left| left.is_empty() || left.ends_with('.'))
 }
 
 pub struct ToTell<'a> {
@@ -83,11 +70,6 @@ pub struct Told {
     pub settings: Vec<String>,
 }
 
-pub struct OwnSignIn {
-    pub hosts: &'static [&'static str],
-    pub kept_where: &'static str,
-}
-
 impl Told {
     pub fn is_nothing(&self) -> bool {
         *self == Self::default()
@@ -96,7 +78,9 @@ impl Told {
 
 #[derive(Clone, Copy)]
 pub enum GetsToItsModels {
-    Itself(&'static OwnSignIn),
+    Itself {
+        kept_where: &'static str,
+    },
     ThroughMeh {
         service: &'static ModelService,
         told: fn(&ToTell<'_>) -> Told,
@@ -105,12 +89,6 @@ pub enum GetsToItsModels {
 
 pub fn gets_to_its_models(of: Harness, account: &Account) -> Option<GetsToItsModels> {
     on_device(of).gets_to_its_models(account)
-}
-
-pub fn is_a_model_service(host: &str) -> bool {
-    let all = Harness::ALL.into_iter();
-    all.filter_map(|of| on_device(of).model_service())
-        .any(|service| service.is_at(host))
 }
 
 #[cfg(test)]
@@ -154,29 +132,13 @@ mod tests {
     }
 
     #[test]
-    fn every_name_of_a_service_is_known_as_one() {
-        for host in [
-            "api.anthropic.com",
-            "api.openai.com",
-            "eu.api.openai.com",
-            "chatgpt.com",
-            "ab.chatgpt.com",
-        ] {
-            assert!(is_a_model_service(host), "{host}");
-        }
-        for host in ["crates.io", "notapi.openai.com", "chatgpt.com.evil.example"] {
-            assert!(!is_a_model_service(host), "{host}");
-        }
-    }
-
-    #[test]
     fn meh_never_handles_a_claude_subscription() {
         let person = Account::Subscription {
             email: None,
             plan: None,
         };
         let its = gets_to_its_models(Harness::ClaudeCode, &person);
-        assert!(matches!(its, Some(GetsToItsModels::Itself(_))));
+        assert!(matches!(its, Some(GetsToItsModels::Itself { .. })));
         assert!(gets_to_its_models(Harness::Codex, &person).is_none());
         let there = Account::on_device("bedrock");
         assert!(gets_to_its_models(Harness::ClaudeCode, &there).is_none());

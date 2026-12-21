@@ -80,6 +80,7 @@ async fn only_public_addresses_of_a_name_are_left() {
             "2606:4700::1",
             "fd00::1",
         ],
+        "out.example" => vec!["8.8.8.8", "1.1.1.1"],
         "home.example" => vec!["192.168.1.1", "100.100.1.1", "::1", "fe80::1"],
         _ => vec![],
     });
@@ -89,6 +90,10 @@ async fn only_public_addresses_of_a_name_are_left() {
     assert!(led_to(&names, "home.example").await.is_empty());
     assert!(led_to(&names, "gone.example").await.is_empty());
     names.is_nearby = |address| address.is_ipv6();
+    assert!(!names.only_leads_out("both.example").await);
+    assert!(!names.only_leads_out("home.example").await);
+    assert!(!names.only_leads_out("gone.example").await);
+    assert!(names.only_leads_out("out.example").await);
     let both = led_to(&names, "both.example").await;
     assert_eq!(both, ["8.8.8.8:443"], "the other is on its own network");
 }

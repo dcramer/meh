@@ -9,16 +9,16 @@ use crate::{
         },
     },
     harness::model_service::{GetsToItsModels, gets_to_its_models},
+    internet::Internet,
     way::Way,
     words::say,
 };
-use meh_link::sites::{Says, Sites};
 use meh_proto::id::{ProfileId, ThreadId};
 use std::sync::{Arc, OnceLock};
-use url::Url;
+use url::{Host, Url};
 
 const NOT_ITS_PAGE: &str =
-    "a thread in a sandbox only opens its own dev server, or a site it can reach";
+    "a thread in a sandbox only opens its own dev server, or a site on the internet over https";
 const NOT_STARTED: &str = "meh is still starting";
 
 impl Desk {
@@ -46,7 +46,7 @@ impl Desk {
         })
     }
 
-    pub fn may_open(&self, thread: ThreadId, address: &str) -> Result<(), String> {
+    pub async fn may_open(&self, thread: ThreadId, address: &str) -> Result<(), String> {
         if !self.0.worker.is_sandboxed(thread).map_err(say)? {
             return Ok(());
         }
@@ -56,15 +56,14 @@ impl Desk {
             let here = matches!(its.host_str(), Some("localhost" | "127.0.0.1"));
             is_led_in && its.scheme() == "http" && here && its.port_or_known_default() == port
         };
-        let is_listed = |its: &Url| {
-            let (host, port) = (its.host_str(), its.port_or_known_default());
-            let says = host
-                .zip(port)
-                .map(|(host, port)| Sites::usual().says(host, port));
-            its.scheme() == "https" && says == Some(Says::Tunnel)
+        let leads_out = async |its: &Url| match its.host() {
+            Some(Host::Domain(name)) if its.scheme() == "https" => {
+                Internet::usual().only_leads_out(name).await
+            }
+            _ => false,
         };
         match Url::parse(address) {
-            Ok(its) if its_own(&its) || is_listed(&its) => Ok(()),
+            Ok(its) if its_own(&its) || leads_out(&its).await => Ok(()),
             _ => Err(NOT_ITS_PAGE.to_owned()),
         }
     }
@@ -92,10 +91,6 @@ impl Desks {
 }
 
 impl Keeper for Desks {
-    fn sites(&self) -> Sites {
-        Sites::usual()
-    }
-
     fn way(&self) -> Option<Way> {
         self.desk.get()?.way()
     }
