@@ -9,7 +9,6 @@ use meh_link::{
 };
 use meh_proto::id::DeviceId;
 use std::{future::Future, time::Duration};
-use tokio::time::timeout;
 
 const ASK: Duration = Duration::from_secs(5);
 
@@ -61,8 +60,7 @@ async fn cut_off(gateway: &Gateway, app: DeviceId, new: &Moved) -> Vec<String> {
                 let (gateway, addresses) = (gateway.clone(), vec![address]);
                 async move {
                     let command = for_worker::CanReach { addresses };
-                    let answer = timeout(ASK, gateway.ask_worker(app, worker, command)).await;
-                    answer.ok()?.ok()
+                    gateway.ask_worker(app, worker, command, ASK).await.ok()
                 }
             });
             let answers = all(asked).await;

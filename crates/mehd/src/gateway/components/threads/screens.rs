@@ -74,7 +74,7 @@ pub(super) async fn follow(gateway: Gateway, caller: Caller, screen: FollowScree
     told.await?;
     let begun = timeout(BEGINS_WITHIN, comes).await;
     let body = begun.ok().and_then(std::result::Result::ok);
-    body.ok_or(GatewayError::Offline(name))
+    body.ok_or(GatewayError::TooSlow(name))
 }
 
 pub async fn hand_on(gateway: &Gateway, device: DeviceId, to: &str, body: Body) {

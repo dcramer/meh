@@ -296,8 +296,7 @@ pub async fn could_move(
 ) -> Result<(String, Moved), GatewayError> {
     let (own, name) = gateway.may_move(device, to)?;
     let command = for_worker::CouldHost {};
-    let found = timeout(ASK, gateway.ask_worker(device, to, command)).await;
-    let mut new = found.unwrap_or_else(|_| Err(GatewayError::Offline(name.clone())))?;
+    let mut new = gateway.ask_worker(device, to, command, ASK).await?;
     if new.gateway != to {
         return Err(refuse(format!("{name} didn't say who it is")));
     }
@@ -321,9 +320,7 @@ pub async fn hand_over(
         let home = Home(gateway.folder().to_owned());
         let paired = new.paired(gateway.id());
         heads_for(&home, &own, &paired, |_| ())?;
-        let hand = gateway.hand(to, new.clone(), database);
-        let handed = timeout(HAND, hand).await;
-        let handed = handed.unwrap_or_else(|_| Err(GatewayError::Offline(name.clone())));
+        let handed = gateway.hand(to, new.clone(), database, HAND).await;
         let started = match &handed {
             Ok(()) => answers(&paired, gateway.key()).await,
             Err(_) => false,
@@ -565,5 +562,28 @@ mod tests {
         assert!(matches!(config.role, Role::Gateway { to: None, .. }));
         let devices_without_a_gateway = began.elapsed();
         assert!(devices_without_a_gateway < Duration::from_secs(30));
+    }
+
+    #[tokio::test]
+    async fn a_device_that_cant_keep_what_it_was_given_stays_a_worker() {
+        let folder = meh_testing::Folder::new();
+        let desk = crate::no_agents::desk(&folder);
+        let home = desk.home();
+        let config = save(home, |device| Role::Worker {
+            paired: Box::new(paired(device, "atlas")),
+            hosted: None,
+        });
+        std::fs::create_dir_all(home.0.join("gateway.db/full")).unwrap();
+        let to = Moved {
+            gateway: config.device,
+            key: DeviceKey::generate().public(),
+            name: "gpu".into(),
+            addresses: vec!["127.0.0.1:1".into()],
+            certificate: Bytes(vec![0; 32]),
+        };
+        let refused = take_over(&desk, &to, &Bytes(vec![]), &Lent::default()).unwrap_err();
+        assert!(refused.starts_with("couldn't keep"), "{refused}");
+        assert_eq!(Config::load(home).unwrap(), config);
+        assert!(desk.worker().hold_turns(), "it lets turns begin again");
     }
 }

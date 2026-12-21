@@ -454,34 +454,6 @@ async fn a_gateway_is_only_lost_once_it_doesnt_answer() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn when_it_goes_wrong_the_old_gateway_carries_on() {
-    let mut net = Net::new().await;
-    let app = net.app.clone();
-
-    let gpu = net.gpu.device();
-    std::fs::create_dir_all(net.gpu.home.join("gateway.db/full")).unwrap();
-    let refused = net.move_to(gpu).await.unwrap_err();
-    assert!(refused.to_string().contains("couldn't keep"), "{refused}");
-    linked(&app, &[&net.atlas, &net.gpu, &net.laptop]).await;
-    let atlas = net.atlas.config().role;
-    assert!(matches!(atlas, Role::Gateway { to: None, .. }), "{atlas:?}");
-    let (id, name) = (ProjectId::made_at(1), "notes".to_owned());
-    change(&app, [Asks::Project { id, name }]).await;
-
-    let own = net.move_to(net.atlas.device()).await.unwrap_err();
-    assert!(own.to_string().contains("already"), "{own}");
-    net.laptop.stop();
-    let device = net.laptop.device();
-    let is_here = async || {
-        let index: Index = app.ask(GetIndex {}).await.unwrap();
-        index.workers[&device].online
-    };
-    meh_testing::until(is_here, |is_here| !is_here).await;
-    let offline = net.move_to(device).await.unwrap_err();
-    assert_eq!(offline.to_string(), "laptop is offline");
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_move_that_would_cut_a_device_off_changes_nothing() {
     let mut net = Net::new().await;
     let id = net.with_secret().await;

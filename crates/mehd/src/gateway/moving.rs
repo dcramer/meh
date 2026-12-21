@@ -1,4 +1,6 @@
 mod requests;
+#[cfg(test)]
+mod tests;
 
 pub use requests::routes;
 
@@ -12,6 +14,7 @@ use super::{
 };
 use crate::{home::Home, log_error, update::trial};
 use meh_link::{
+    answer::read,
     api::{Hidden, Lent, Moved, News, moving::Expected, order, work::Kind},
     pairing::{Bytes, DeviceKind, Introduction},
     release::Version,
@@ -235,13 +238,20 @@ impl Gateway {
         Ok(Bytes(self.core().store.copy(&self.0.folder)?))
     }
 
-    pub async fn hand(&self, worker: DeviceId, to: Moved, database: Bytes) -> Result<()> {
+    pub async fn hand(
+        &self,
+        worker: DeviceId,
+        to: Moved,
+        database: Bytes,
+        within: Duration,
+    ) -> Result<()> {
         let what = order::TakeOver {
             to: Box::new(to),
             database,
             secrets: Lent::default(),
         };
-        self.order(worker, self.0.own, what).await
+        let answer = self.relay_within(worker, self.0.own, what.into(), within);
+        Ok(read::<order::TakeOver>(answer.await?)?)
     }
 
     pub fn step_down(&self, to: Moved) {

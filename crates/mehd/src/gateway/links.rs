@@ -25,7 +25,6 @@ use tokio::{
 
 const TICK: Duration = Duration::from_secs(5);
 const WORKER_SILENCE: Duration = Duration::from_secs(45);
-pub(super) const ORDER_LIMIT: Duration = Duration::from_secs(15 * 60);
 
 pub(super) struct Link {
     pub(super) id: u64,
@@ -255,31 +254,12 @@ impl Gateway {
         device: DeviceId,
         worker: DeviceId,
         request: R,
+        within: Duration,
     ) -> Result<R::Reply> {
         let command = request.into();
-        let answer = self.relay(worker, device, order::Worker { command });
-        Ok(read::<R>(answer.await?)?)
-    }
-
-    pub(super) async fn order<R: Request + Into<What>>(
-        &self,
-        worker: DeviceId,
-        device: impl Into<Option<DeviceId>>,
-        request: R,
-    ) -> Result<R::Reply> {
-        let answer = self.relay(worker, device, request).await?;
+        let what = order::Worker { command }.into();
+        let answer = self.relay_within(worker, device, what, within).await?;
         Ok(read::<R>(answer)?)
-    }
-
-    pub(super) async fn relay(
-        &self,
-        worker: DeviceId,
-        device: impl Into<Option<DeviceId>>,
-        what: impl Into<What>,
-    ) -> Result<Value> {
-        let what = what.into();
-        self.relay_within(worker, device.into(), what, ORDER_LIMIT)
-            .await
     }
 
     pub(super) async fn relay_within(
