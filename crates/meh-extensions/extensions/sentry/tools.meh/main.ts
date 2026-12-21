@@ -372,7 +372,7 @@ const overTime = async (its: Reads, range: Range) => {
   const isSample = range === "sample";
   const from = isSample ? { ...its, start: today() - SAMPLE_DAYS * DAY } : its;
   const [sample, changed, shares, models] = await Promise.all([hasASample(its), isSample ? [] : whatChanged(its), whereTimeGoes(from), modelsAtWork(from)]);
-  if (!sample && !shares.length && !models.length) return ui.nothing("Nothing yet", "It fills up as your agents work.");
+  if (!sample && !shares.length && !models.length) return ui.nothing("Nothing yet", "It counts threads sent since you signed in.");
   const ranges = [
     { label: "Last 30 days", value: "month" },
     { label: "Last 3 months", value: "sample" },

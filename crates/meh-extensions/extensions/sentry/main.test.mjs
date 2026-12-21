@@ -183,7 +183,7 @@ test("each state says what it is", async () => {
   assert.ok((await says("warehouse")).includes("No clear change in the last 7 days."));
   assert.ok((await says("emails")).includes("Too little to compare yet."));
   assert.ok((await says("search")).includes("Couldn't compare everything."));
-  assert.deepEqual(await says("landing-page"), ["It fills up as your agents work."], "a test and a colleague's work don't count");
+  assert.deepEqual(await says("landing-page"), ["It counts threads sent since you signed in."], "a test and a colleague's work don't count");
   assert.equal((await draws("gateway")).view.message, "Sentry had too many questions at once. Wait a minute");
   assert.equal((await draws("payments")).view.message, "us.sentry.io answered 503");
   assert.equal((await draws("not-there")).view.message, "Your sign-in can't see acme/not-there");
