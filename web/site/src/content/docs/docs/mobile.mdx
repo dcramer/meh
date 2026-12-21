@@ -15,7 +15,7 @@ import Status from "../../../drawings/Status.astro";
 <Plate name="pocket" alt="A moon with a bored face, looking out of a phone." />
 
 A question often takes you ten seconds, and keeps an agent waiting for an hour. The mobile app is for those ten seconds. It
-runs on iPhone and iPad. There's none for Android.
+runs on iPhone, iPad and Android.
 
 ## A thin client
 
@@ -44,7 +44,8 @@ It keeps its key, where your gateway is and what you haven't sent yet. It keeps 
 
 ## Shared with the desktop
 
-The screens are SwiftUI. What's beneath them is the [same Rust](https://github.com/dcramer/meh/tree/main/crates/meh-client)
+The screens use SwiftUI on iOS and Jetpack Compose on Android. Beneath them is the
+[same Rust](https://github.com/dcramer/meh/tree/main/crates/meh-client)
 as the desktop app's, and a thread is drawn by the [same page](https://github.com/dcramer/meh/tree/main/web/conversation) in
 both. So the two differ only on purpose, and [each difference is written down](https://github.com/dcramer/meh/blob/main/docs/ios.md).
 
