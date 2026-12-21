@@ -18,7 +18,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 @Composable
-fun ThreadComposer(gateway: Gateway, thread: String, joined: Boolean) {
+fun ThreadComposer(gateway: Gateway, thread: String) {
     val info = gateway.info(thread)
     val agent = info?.str("agent").orEmpty().ifEmpty { "the agent" }
     val prompt = when {
@@ -33,7 +33,7 @@ fun ThreadComposer(gateway: Gateway, thread: String, joined: Boolean) {
     key(thread) {
         MessageBox(
             gateway, thread, prompt, gateway.models.obj(thread),
-            joined = joined, stoppable = info?.bool("stoppable") == true
+            stoppable = info?.bool("stoppable") == true
         )
     }
 }
@@ -44,7 +44,6 @@ fun MessageBox(
     draft: String,
     prompt: String,
     models: JSONObject?,
-    joined: Boolean = false,
     stoppable: Boolean = false,
     project: String? = null,
     started: (String) -> Unit = {}
@@ -117,13 +116,11 @@ fun MessageBox(
         Modifier.widthIn(max = ReadingColumn.reading + ReadingColumn.wide.margin * 2).fillMaxWidth()
     ) {
         val gap = ReadingColumn.within(maxWidth).besideGround
-        val top = if (joined) 0.dp else Rounded.frame
-        val shape = RoundedCornerShape(top, top, Rounded.frame, Rounded.frame)
+        val shape = RoundedCornerShape(Rounded.frame)
         Column(
-            Modifier.padding(start = gap, end = gap, top = if (joined) 0.dp else 6.dp, bottom = gap)
+            Modifier.padding(start = gap, end = gap, top = 6.dp, bottom = gap)
                 .fillMaxWidth().clip(shape).background(look.raise)
         ) {
-            if (joined) Spacer(Modifier.fillMaxWidth().height(1.dp).background(look.line))
             AttachedRow(gateway, draft, files)
             MessageField(
                 gateway, draft, project, prompt, words, focus,

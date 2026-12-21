@@ -31,9 +31,6 @@ fun ThreadScreen(gateway: Gateway, thread: String, trail: Trail, showSidebar: ((
         "${info.str("worker_name")} is ${info.str("worker_state").lowercase()}, and this conversation lives there"
     } else null
     val away = if (waiting != "offline" && livesAway != null) "$livesAway." else null
-    val asking = info?.bool("question") == true || gateway.hasQueue
-    val joined = asking && waiting == "no" && trouble == null && next == null
-    LaunchedEffect(thread, joined) { gateway.ask("join", "on" to joined) }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(look.ink)) {
         val column = ReadingColumn.within(maxWidth)
@@ -64,7 +61,7 @@ fun ThreadScreen(gateway: Gateway, thread: String, trail: Trail, showSidebar: ((
                         Text(away, style = Type.control, color = look.quiet)
                     }
                 }
-                ThreadComposer(gateway, thread, joined)
+                ThreadComposer(gateway, thread)
             }
         }
     }
