@@ -50,10 +50,10 @@ pub fn names_a_part(part: &Part) -> String {
         .unwrap_or_default()
 }
 
-pub fn did_what(part: &Part) -> String {
+pub fn did_what(part: &Part, is_over: bool) -> String {
     let changed = match part.files.len() {
         0 => of_kind(part, StepKind::Edit).min(1),
-        1..=FILES_SHOWN => 0,
+        1..=FILES_SHOWN if !is_over => 0,
         many => many,
     };
     let of = |kind: StepKind| of_kind(part, kind);

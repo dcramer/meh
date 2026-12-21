@@ -2,7 +2,7 @@ use super::{Reads, Result, StoreError, exists};
 use meh_proto::{event::Event, id::ThreadId, thread::Trail};
 use rusqlite::{OptionalExtension, params};
 
-const TURNS_BACK: i64 = 40;
+const TURNS_BACK: i64 = 200;
 const AT_ONCE: i64 = 200;
 
 impl Reads<'_> {

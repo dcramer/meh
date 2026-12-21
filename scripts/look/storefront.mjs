@@ -46,8 +46,14 @@ const finished = {
 };
 const [first, then] = [Object.keys(finished).slice(0, 14), Object.keys(finished).slice(14)];
 
+const ways = [
+  [['Find where it goes wrong', find('order')], ['Fix it and test it', edit('api/orders/mod.rs', 12, 4), run('cargo test', 'Run the tests', 'test result: ok. 41 passed; 0 failed')]],
+  [['Look at how it works today', read('docs/shop.md')], ['Change the page', edit('web/shop/Page.tsx', 26, 8)], ['Try it on a phone', run('npm test shop', 'Test the page', 'Tests: 18 passed')]],
+  [['Ask what others do', read('docs/others.md')]],
+];
+
 export const storefront = {
-  ...Object.fromEntries(Object.entries(finished).map(([key, [title, answer]]) => [key, { title, ...says(answer) }])),
+  ...Object.fromEntries(Object.entries(finished).map(([key, [title, answer]], at) => [key, { title, ...plans(...ways[at % ways.length]), ...says(answer) }])),
   december: { title: 'Get the storefront ready for December', starts: first, ...plans(
     ['Read what went wrong last year', read('docs/2025-12.md'), run('git log --since 2025-11-01 --oneline', 'List the fixes of last December', 'ok')],
     ['Split it into subthreads', edit('docs/december.md')],

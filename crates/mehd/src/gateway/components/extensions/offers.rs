@@ -63,6 +63,7 @@ impl Offer {
 pub(super) fn all() -> Vec<Offer> {
     let all = packages![
         "browser" ["mcp.json", "server.mjs"],
+        "graph" ["tools.meh/main.ts"],
         "ios-simulator" ["mcp.json", "server.mjs"],
     ];
     let all = all.into_iter();

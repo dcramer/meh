@@ -3,19 +3,17 @@ use crate::{
         Event, EventKind, FileChange, PlanItem, PlanStatus, Step, StepKind, StepStatus, TurnEnd,
     },
     gist,
-    id::{MessageId, QuestionId, ThreadId},
+    id::{MessageId, QuestionId},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-const ASKS: usize = 12;
-const PARTS: usize = 12;
+const ASKS: usize = 200;
+const PARTS_AND_HELPERS: usize = 400;
 const STEPS: usize = 12;
 const STEPS_OF_A_HELPER: usize = 6;
 const STEPS_IN_ALL: usize = 150;
-const HELPERS: usize = 12;
 const FILES: usize = 6;
-const STARTED: usize = 200;
 const SPANS: usize = 48;
 const UNHEARD: usize = 40;
 const A_MOMENT_MS: u64 = 30_000;
@@ -24,12 +22,13 @@ const A_MOMENT_MS: u64 = 30_000;
 #[serde(default)]
 pub struct Trail {
     pub seq: u64,
+    pub made_by: u32,
+    #[serde(skip_serializing_if = "is_none")]
+    pub earlier: u32,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub asks: Vec<Ask>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub plan: Vec<PlanItem>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub started: Vec<Started>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub spans: Vec<Span>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -68,8 +67,6 @@ pub struct Ask {
     pub to_ms: Option<u64>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub failed: bool,
-    #[serde(skip_serializing_if = "is_none")]
-    pub earlier: u32,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<Part>,
 }
@@ -125,14 +122,6 @@ pub struct Helper {
     pub steps: Vec<Did>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub found: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Started {
-    pub thread: ThreadId,
-    pub ask: u64,
-    pub part: u64,
-    pub at_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,6 +195,14 @@ impl Part {
         self.steps.iter().any(is_open) || self.helpers.iter().any(Helper::is_going)
     }
 
+    pub fn goes_on(&mut self, with: &Self) {
+        self.to_ms = with.to_ms;
+        self.earlier += with.earlier;
+        self.steps.extend_from_slice(&with.steps);
+        self.helpers.extend_from_slice(&with.helpers);
+        changes(&mut self.files, &with.files);
+    }
+
     fn ends(&mut self, at_ms: u64) {
         self.to_ms.get_or_insert(at_ms);
         for did in &mut self.steps {
@@ -215,9 +212,15 @@ impl Part {
 }
 
 impl Trail {
+    pub const MADE_BY: u32 = 2;
+
+    pub fn is_whole(&self, seq: u64) -> bool {
+        self.seq >= seq && self.made_by >= Self::MADE_BY
+    }
+
     pub fn saw(&mut self, event: &Event) {
         let at_ms = event.at_ms;
-        self.seq = event.seq;
+        (self.seq, self.made_by) = (event.seq, Self::MADE_BY);
         match &event.kind {
             EventKind::UserMessage {
                 id,
@@ -280,17 +283,8 @@ impl Trail {
                     self.stops(at_ms);
                 }
             }
-            EventKind::SubthreadStarted { thread, .. } => {
-                let ask = self.ask(event.seq, at_ms).id;
-                let part = self.part(event.seq, at_ms).id;
-                let thread = *thread;
-                self.started.push(Started {
-                    thread,
-                    ask,
-                    part,
-                    at_ms,
-                });
-                keep_the_last(&mut self.started, STARTED, |_| true);
+            EventKind::SubthreadStarted { .. } => {
+                self.part(event.seq, at_ms);
             }
             EventKind::Asked { id, .. } => self.now.question = Some(*id),
             EventKind::Answered { id, .. } if self.now.question == Some(*id) => {
@@ -320,6 +314,7 @@ impl Trail {
             _ => {}
         }
         self.spends(at_ms);
+        self.lets_old_parts_go();
         self.lets_old_steps_go();
     }
 
@@ -331,10 +326,6 @@ impl Trail {
         now.parts = last.parts.split_off(since);
         now.from_ms = turn.at_ms;
         last.to_ms = turn.last_ended_ms.or(Some(turn.at_ms));
-        let its = |it: &&mut Started| it.ask == last.id && it.part >= turn.seq;
-        for started in self.started.iter_mut().filter(its) {
-            started.ask = now.id;
-        }
     }
 
     fn asks_for(&mut self, id: u64, text: String, at_ms: u64) {
@@ -391,9 +382,6 @@ impl Trail {
                 from_ms: at_ms,
                 ..Part::default()
             });
-            let before = ask.parts.len();
-            keep_the_last(&mut ask.parts, PARTS, |part| !part.is_going());
-            ask.earlier += (before - ask.parts.len()) as u32;
             ask.parts.len() - 1
         });
         let id = ask.parts[at].id;
@@ -480,7 +468,6 @@ impl Trail {
         let mut parts = self.asks.iter_mut().rev().flat_map(|ask| &mut ask.parts);
         let part = parts.find(|part| part.id == id);
         let part = part.expect("it was just there");
-        keep_the_last(&mut part.helpers, HELPERS - 1, |it| !it.is_going());
         part.helpers.push(helper);
         let last = part.helpers.len() - 1;
         &mut part.helpers[last]
@@ -529,6 +516,26 @@ impl Trail {
             }),
         }
         keep_the_last(&mut self.spans, SPANS, |_| true);
+    }
+
+    fn lets_old_parts_go(&mut self) {
+        let its = |part: &Part| 1 + part.helpers.len();
+        let all: usize = self.asks.iter().flat_map(|ask| &ask.parts).map(its).sum();
+        let mut too_many = all.saturating_sub(PARTS_AND_HELPERS);
+        for ask in &mut self.asks {
+            if too_many == 0 {
+                return;
+            }
+            let before = ask.parts.len();
+            ask.parts.retain(|part| {
+                let goes = too_many > 0 && !part.is_going();
+                if goes {
+                    too_many = too_many.saturating_sub(its(part));
+                }
+                !goes
+            });
+            self.earlier += (before - ask.parts.len()) as u32;
+        }
     }
 
     fn lets_old_steps_go(&mut self) {

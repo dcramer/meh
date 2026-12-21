@@ -8,7 +8,7 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::graph::{Asks, FILES_SHOWN, Is, Kind, Node, Size as Sized, Tick};
+use meh_client::graph::{Asks, FILES_SHOWN, Is, Kind, Node, Size as Sized};
 use meh_link::api::threads::AnswerQuestion;
 use meh_proto::event::PlanStatus;
 
@@ -16,21 +16,18 @@ const WIDE: f32 = 258.;
 const NARROW: f32 = 224.;
 const SLACK: f32 = 0.97;
 const AROUND: f32 = 10.;
-const ASKED_SIDES: f32 = 14.;
 const TILE: f32 = 30.;
-const TILE_FAR: f32 = 42.;
 const TILE_ICON: f32 = 0.5;
 const BESIDE: f32 = 9.;
 const MARK: f32 = 12.;
-const FAR_MARK: f32 = 1.6;
 const TITLE: Text = Text::new(13.5, 18., 2);
-const FAR_TITLE: Text = Text::new(26., 30., 3);
-const DETAIL: f32 = 16.;
-const ASKED: Text = Text::new(13.5, 18., 4);
-const FAR_ASKED: Text = Text::new(25., 30., 4);
+const DETAIL: Text = Text::new(12., 16., 1);
 const BODY: Text = Text::new(12., 17., 3);
 const QUESTION: Text = Text::new(13., 18., 7);
-const FILE: f32 = 17.;
+const FILE: Text = Text::new(11., 17., 1);
+const AMOUNTS: f32 = 60.;
+const QUIET: f32 = 0.45;
+const QUIET_TILE: f32 = 0.6;
 const WELL: f32 = 7.;
 const WELL_SIDES: f32 = 9.;
 const ABOVE_A_PART: f32 = 9.;
@@ -38,10 +35,6 @@ const BAR: f32 = 4.;
 pub const CHOICE: f32 = 25.;
 const CHOICE_SIDES: f32 = 10.;
 const BETWEEN_CHOICES: f32 = 6.;
-const TICK: f32 = 19.;
-const BETWEEN_TICKS: f32 = 3.;
-const FOLD: f32 = 20.;
-const STACKED: f32 = 5.;
 const TINT: f32 = 0.2;
 const NEEDS_YOU: f32 = 0.22;
 const PICKED: f32 = 0.16;
@@ -59,56 +52,114 @@ impl Text {
         Self { size, line, most }
     }
 
-    fn height(&self, words: &str, room: f32, weight: FontWeight, window: &Window) -> f32 {
-        self.lines(words, room, weight, window) as f32 * self.line
-    }
-
-    fn lines(&self, words: &str, room: f32, weight: FontWeight, window: &Window) -> usize {
-        let run = TextRun {
+    fn run(&self, words: &str, family: &'static str, weight: FontWeight) -> TextRun {
+        TextRun {
             len: words.len(),
             font: Font {
                 weight,
-                ..font(SANS)
+                ..font(family)
             },
             color: black(),
             background_color: None,
             underline: None,
             strikethrough: None,
-        };
-        let words = SharedString::from(words.to_owned());
-        let system = window.text_system();
-        let shaped = system.shape_text(words, px(self.size), &[run], Some(px(room * SLACK)), None);
-        let lines = shaped.iter().flatten();
-        let lines: usize = lines.map(|line| line.wrap_boundaries().len() + 1).sum();
-        lines.clamp(1, self.most)
+        }
     }
+
+    fn cut(&self, words: &str, room: f32, how: Face, window: &Window) -> SharedString {
+        const REST: char = '…';
+        let (family, weight) = how;
+        let shape = |words: &str| {
+            let run = self.run(words, family, weight);
+            let words = SharedString::from(words.to_owned());
+            let system = window.text_system();
+            system.shape_line(words, px(self.size), &[run], None)
+        };
+        let line = shape(words);
+        if f32::from(line.width) <= room {
+            return words.to_owned().into();
+        }
+        let room = px(room) - shape(&REST.to_string()).width;
+        let end = line.index_for_x(room).unwrap_or_default();
+        format!("{}{REST}", words[..end].trim_end()).into()
+    }
+
+    fn lines(&self, words: &str, room: f32, weight: FontWeight, window: &Window) -> Lines {
+        let run = self.run(words, SANS, weight);
+        let room = room * SLACK;
+        let whole = SharedString::from(words.to_owned());
+        let system = window.text_system();
+        let shaped = system.shape_text(whole, px(self.size), &[run], Some(px(room)), None);
+        let mut lines: Lines = vec![];
+        for one in shaped.iter().flatten() {
+            let breaks = one.wrap_boundaries().iter().map(|at| {
+                let runs = &one.unwrapped_layout.runs;
+                runs[at.run_ix].glyphs[at.glyph_ix].index
+            });
+            let mut from = 0;
+            for to in breaks.chain([one.text.len()]) {
+                if lines.len() + 1 == self.most {
+                    lines.push(self.cut(&one.text[from..], room, (SANS, weight), window));
+                    return lines;
+                }
+                lines.push(one.text[from..to].trim_end().to_owned().into());
+                from = to;
+            }
+        }
+        lines
+    }
+
+    fn tall(&self, lines: &Lines) -> f32 {
+        lines.len() as f32 * self.line
+    }
+
+    fn says(&self, lines: &Lines, z: f32) -> Div {
+        let lines = lines.iter().map(|line| {
+            div()
+                .h(px(self.line * z))
+                .whitespace_nowrap()
+                .child(line.clone())
+        });
+        div()
+            .text_size(px(self.size * z))
+            .line_height(px(self.line * z))
+            .children(lines)
+    }
+}
+
+type Face = (&'static str, FontWeight);
+type Lines = Vec<SharedString>;
+
+#[derive(Clone, Debug, Default)]
+pub struct Card {
+    pub size: Sized,
+    title: Lines,
+    detail: Lines,
+    question: Lines,
+    body: Lines,
+    files: Lines,
 }
 
 fn wide(node: &Node) -> f32 {
     match node.kind {
-        Kind::Asked | Kind::Done | Kind::Earlier => NARROW,
-        _ => WIDE,
+        Kind::Thread | Kind::Plain => WIDE,
+        _ => NARROW,
     }
 }
 
 fn has_mark(node: &Node) -> bool {
-    !matches!(node.is, Is::Plain) && !matches!(node.kind, Kind::Asked | Kind::Done | Kind::Earlier)
+    node.is != Is::Plain
 }
 
-fn room_for_a_title(node: &Node, is_far: bool) -> f32 {
-    let tile = if is_far { TILE_FAR } else { TILE };
-    let mark = if is_far { MARK * FAR_MARK } else { MARK };
-    let pr = if node.pr.is_some() && !is_far {
-        MARK + BESIDE
-    } else {
-        0.
-    };
-    let mark = if has_mark(node) { mark + BESIDE } else { 0. };
-    wide(node) - 2. * AROUND - tile - BESIDE - mark - pr
+fn room_for_a_title(node: &Node) -> f32 {
+    let beside = [has_mark(node), node.pr.is_some()];
+    let beside = beside.iter().filter(|is_there| **is_there).count() as f32;
+    wide(node) - 2. * AROUND - TILE - BESIDE - beside * (MARK + BESIDE)
 }
 
 fn has_well(node: &Node) -> bool {
-    node.asks.is_none() && (!node.files.is_empty() || !node.body.is_empty())
+    let has_something = !node.files.is_empty() || !node.body.is_empty();
+    has_something && node.asks.is_none() && !node.is_quiet()
 }
 
 fn in_rows(choices: &[String], room: f32, window: &Window) -> Vec<Vec<usize>> {
@@ -137,60 +188,54 @@ fn answers_height(asks: &Asks, room: f32, window: &Window) -> f32 {
     rows as f32 * (CHOICE + BETWEEN_CHOICES) - BETWEEN_CHOICES
 }
 
-pub fn lines_of_title(node: &Node, is_far: bool, window: &Window) -> usize {
-    let title = if is_far { FAR_TITLE } else { TITLE };
-    let room = room_for_a_title(node, is_far);
-    title.lines(&node.title, room, FontWeight::SEMIBOLD, window)
-}
-
-pub fn size(node: &Node, is_far: bool, window: &Window) -> Sized {
-    let width = wide(node);
-    let room = width - 2. * AROUND;
-    if node.kind == Kind::Asked {
-        let text = if is_far { FAR_ASKED } else { ASKED };
-        let room = width - 2. * ASKED_SIDES;
-        let height = text.height(&node.title, room, FontWeight::NORMAL, window);
-        return Sized {
-            width,
-            height: height + 2. * AROUND,
+impl Card {
+    pub fn of(node: &Node, window: &Window) -> Self {
+        let (normal, bold) = (FontWeight::NORMAL, FontWeight::SEMIBOLD);
+        let width = wide(node);
+        let room = width - 2. * AROUND;
+        let title_room = room_for_a_title(node);
+        let mut card = Self {
+            title: TITLE.lines(&node.title, title_room, bold, window),
+            ..Self::default()
         };
-    }
-    let bold = FontWeight::SEMIBOLD;
-    let title_room = room_for_a_title(node, is_far);
-    if is_far {
-        let title = FAR_TITLE.height(&node.title, title_room, bold, window);
-        return Sized {
-            width,
-            height: title.max(TILE_FAR) + 2. * AROUND,
-        };
-    }
-    let title = TITLE.height(&node.title, title_room, bold, window);
-    let detail = if says_detail(node) { DETAIL } else { 0. };
-    let mut height = 2. * AROUND + TILE.max(title + detail);
-    if let Some(asks) = &node.asks {
-        let question = QUESTION.height(node.question(), room, FontWeight::NORMAL, window);
-        height += 2. * ABOVE_A_PART + question + answers_height(asks, room, window);
-    }
-    if has_well(node) {
-        height += ABOVE_A_PART + 2. * WELL + node.files.len().min(FILES_SHOWN) as f32 * FILE;
-        if !node.body.is_empty() {
-            let room = room - 2. * WELL_SIDES;
-            height += BODY.height(&node.body, room, FontWeight::NORMAL, window);
+        if says_detail(node) {
+            card.detail = DETAIL.lines(node.line(), title_room, normal, window);
         }
+        let head = TITLE.tall(&card.title) + DETAIL.tall(&card.detail);
+        let mut height = 2. * AROUND + TILE.max(head);
+        if let Some(asks) = &node.asks {
+            card.question = QUESTION.lines(node.question(), room, normal, window);
+            height += 2. * ABOVE_A_PART + QUESTION.tall(&card.question);
+            height += answers_height(asks, room, window);
+        }
+        if has_well(node) {
+            let room = room - 2. * WELL_SIDES;
+            let files = node.files.iter().rev().take(FILES_SHOWN);
+            let files = files.map(|file| {
+                let name = file.path.rsplit(['/', '\\']).next();
+                FILE.cut(
+                    name.unwrap_or(&file.path),
+                    room - AMOUNTS,
+                    (MONO, normal),
+                    window,
+                )
+            });
+            card.files = files.collect();
+            if !node.body.is_empty() {
+                card.body = BODY.lines(&node.body, room, normal, window);
+            }
+            height += ABOVE_A_PART + 2. * WELL + FILE.tall(&card.files) + BODY.tall(&card.body);
+        }
+        if !node.plan.is_empty() {
+            height += ABOVE_A_PART + BAR;
+        }
+        card.size = Sized { width, height };
+        card
     }
-    if !node.plan.is_empty() {
-        height += ABOVE_A_PART + BAR;
-    }
-    if !node.ticks.is_empty() {
-        let in_a_row = ((room + BETWEEN_TICKS) / (TICK + BETWEEN_TICKS)).floor() as usize;
-        let rows = node.ticks.len().div_ceil(in_a_row) as f32;
-        height += ABOVE_A_PART + rows * (TICK + BETWEEN_TICKS) - BETWEEN_TICKS;
-    }
-    Sized { width, height }
 }
 
 fn says_detail(node: &Node) -> bool {
-    !node.detail.is_empty() && node.asks.is_none()
+    !node.line().is_empty() && node.asks.is_none()
 }
 
 pub fn colour(kind: Kind, look: &Look) -> Rgba {
@@ -205,9 +250,9 @@ pub fn colour(kind: Kind, look: &Look) -> Rgba {
     }
 }
 
-pub fn tile(kind: Kind, z: f32, is_far: bool, look: &Look) -> Div {
+pub fn tile(kind: Kind, z: f32, look: &Look) -> Div {
     let colour = colour(kind, look);
-    let wide = if is_far { TILE_FAR } else { TILE } * z;
+    let wide = TILE * z;
     let icon = ui::icon(picks_an_icon(kind));
     div()
         .flex()
@@ -221,14 +266,9 @@ pub fn tile(kind: Kind, z: f32, is_far: bool, look: &Look) -> Div {
 }
 
 pub fn mark(node: &Node, z: f32, look: &Look, cx: &App) -> AnyElement {
-    let is = match (node.is, node.hides) {
-        (Is::Asks, _) | (_, Is::Asks) => Is::Asks,
-        (Is::Failed, _) | (_, Is::Failed) => Is::Failed,
-        (is, _) => is,
-    };
     let icon = |name, colour| ui::icon(name).size(px(MARK * z)).text_color(colour);
     let dot = |colour| ui::icon("dot").size(px(9. * z)).text_color(colour);
-    let mark = match is {
+    let mark = match node.is {
         Is::Going => return motion::flash(icon("ring", look.text), cx).into_any_element(),
         Is::Asks => dot(look.needs_you),
         Is::Failed => dot(look.failed),
@@ -259,7 +299,7 @@ pub fn plan_bar(node: &Node, z: f32, look: &Look) -> Div {
 fn ground(node: &Node, is_picked: bool, look: &Look) -> Rgba {
     let own = match node.is {
         Is::Asks if node.asks.is_some() => mix(look.ink, look.needs_you, NEEDS_YOU),
-        _ if node.kind == Kind::Asked => mix(look.ink, look.text, 0.14),
+        _ if node.is_quiet() => mix(look.ink, look.raise, QUIET),
         _ => look.raise,
     };
     match is_picked {
@@ -279,71 +319,33 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let look = look(cx);
-        let (node, placed, is_far) = (&scene.nodes[at], scene.placed[at], scene.is_far);
+        let (node, its, placed) = (&scene.nodes[at], &scene.cards[at], scene.placed[at]);
         let z = view.zoom;
         let (left, top) = view.shows((placed.left, placed.top));
         let is_picked = self.canvas(key).picked.as_ref() == Some(&node.id);
         let ground = ground(node, is_picked, &look);
         let id = |what: &str| SharedString::from(format!("{what}-{key}-{}", node.id));
-        let is_a_stack = matches!(node.kind, Kind::Done | Kind::Earlier);
-        let sides = match node.kind {
-            Kind::Asked => ASKED_SIDES,
-            _ => AROUND,
-        };
         let (wide, tall) = (placed.width * z, placed.height * z);
         let card = div()
             .id(id("card"))
-            .absolute()
-            .left(px(0.))
-            .top(px(0.))
-            .w(px(wide))
-            .h(px(tall))
-            .px(px(sides * z))
-            .py(px(AROUND * z))
-            .rounded(px(ROUND * z))
-            .when(node.kind == Kind::Asked, |card| card.rounded_br(px(4. * z)))
-            .bg(ground)
-            .text_color(look.text);
-        let card = match node.kind {
-            Kind::Asked => {
-                let text = if is_far { FAR_ASKED } else { ASKED };
-                card.child(words(&node.title, &text, z))
-            }
-            _ => card
-                .child(self.render_head(node, (is_far, scene.lines[at]), z, id("mark"), &look, cx))
-                .children((!is_far).then(|| self.render_body(node, z, key, window, cx))),
-        };
-        let does_something =
-            node.has_details() || node.kind == Kind::Earlier || node.open.is_some();
-        let card = card.when(does_something, |card| {
-            let over = mix(ground, look.text, OVER);
-            self.opens(card.hover(|style| style.bg(over)), node, key, cx)
-        });
-        let fold = node.is_folded.filter(|_| node.above.is_some() && !is_far);
-        let fold = fold.map(|is_folded| {
-            self.render_fold(node, is_folded, z, id("fold"), key, cx)
-                .left(px(wide - FOLD / 2. * z))
-                .top(px((tall - FOLD * z) / 2.))
-        });
-        div()
             .absolute()
             .left(px(left))
             .top(px(top))
             .w(px(wide))
             .h(px(tall))
-            .children(is_a_stack.then(|| {
-                div()
-                    .absolute()
-                    .left(px(7. * z))
-                    .right(px(7. * z))
-                    .bottom(px(-STACKED * z))
-                    .h(px(ROUND * z))
-                    .rounded_b(px((ROUND - 1.) * z))
-                    .bg(mix(look.ink, look.raise, 0.6))
-            }))
-            .child(card)
-            .children(fold)
-            .into_any_element()
+            .px(px(AROUND * z))
+            .py(px(AROUND * z))
+            .rounded(px(ROUND * z))
+            .bg(ground)
+            .text_color(look.text)
+            .child(self.render_head(node, its, z, id("mark"), &look, cx))
+            .child(self.render_body(node, its, z, key, window, cx));
+        let does_something = node.has_details() || node.open.is_some();
+        let card = card.when(does_something, |card| {
+            let over = mix(ground, look.text, OVER);
+            self.opens(card.hover(|style| style.bg(over)), node, key, cx)
+        });
+        card.into_any_element()
     }
 
     fn opens(
@@ -354,7 +356,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let look = look(cx);
-        let (key, id, kind) = (key.clone(), node.id.clone(), node.kind);
+        let (key, id) = (key.clone(), node.id.clone());
         let (thread, open) = (node.thread, node.open.clone());
         let card = match thread {
             Some(thread) => card.on_mouse_down(
@@ -377,109 +379,41 @@ impl Shell {
                         shell.go(At::Thread(thread), window, cx);
                     }
                     (_, Some(open)) => shell.look_at(open.clone(), window, cx),
-                    _ if kind == Kind::Earlier => shell.folds(&key, &id, false, cx),
                     _ => shell.picks_a_card(&key, Some(&id), cx),
                 }
-            }))
-    }
-
-    pub(super) fn folds(&mut self, key: &str, id: &str, is_folded: bool, cx: &mut Context<Self>) {
-        if let Some(canvas) = self.canvas_mut(key) {
-            canvas.folds.insert(id.to_owned(), is_folded);
-            canvas.keeps = Keeps::Still;
-            cx.notify();
-        }
-    }
-
-    fn render_fold(
-        &self,
-        node: &Node,
-        is_folded: bool,
-        z: f32,
-        id: SharedString,
-        key: &SharedString,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let look = look(cx);
-        let (icon, name) = match is_folded {
-            true => ("chevron-right", format!("Show what came of {}", node.title)),
-            false => ("chevron-left", format!("Hide what came of {}", node.title)),
-        };
-        let hides = match node.hides {
-            Is::Asks => look.needs_you,
-            Is::Failed => look.failed,
-            Is::Going => look.text,
-            _ => look.quiet,
-        };
-        let (key, whose) = (key.clone(), node.id.clone());
-        div()
-            .id(id)
-            .role(Role::Button)
-            .named(name)
-            .aria_expanded(!is_folded)
-            .tab_index(0)
-            .absolute()
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(FOLD * z))
-            .rounded_full()
-            .bg(look.raise_2)
-            .cursor_pointer()
-            .hover(|style| style.bg(look.raise_3))
-            .ring(look.focus)
-            .child(ui::icon(icon).size(px(13. * z)).text_color(hides))
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                cx.stop_propagation();
-                shell.folds(&key, &whose, !is_folded, cx);
             }))
     }
 
     fn render_head(
         &self,
         node: &Node,
-        (is_far, lines): (bool, usize),
+        its: &Card,
         z: f32,
         id: SharedString,
         look: &Look,
         cx: &App,
     ) -> Div {
-        let title = Text {
-            most: lines,
-            ..if is_far { FAR_TITLE } else { TITLE }
-        };
-        let mark_size = if is_far { z * FAR_MARK } else { z };
-        let is_quiet = matches!(node.kind, Kind::Done | Kind::Earlier);
+        let is_quiet = node.is_quiet();
+        let tile = tile(node.kind, z, look);
         div()
             .flex()
             .gap(px(BESIDE * z))
             .items_start()
-            .child(tile(node.kind, z, is_far, look))
+            .child(tile.when(is_quiet, |tile| tile.opacity(QUIET_TILE)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .when(is_quiet || !says_detail(node), |it| {
-                        it.min_h(px(if is_far { TILE_FAR } else { TILE } * z))
-                            .flex()
-                            .flex_col()
-                            .justify_center()
+                    .when(its.detail.is_empty(), |it| {
+                        it.min_h(px(TILE * z)).flex().flex_col().justify_center()
                     })
-                    .child(
-                        words(&node.title, &title, z)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .when(is_quiet, |title| title.text_color(look.quiet)),
-                    )
-                    .children((!is_far && says_detail(node)).then(|| {
-                        div()
-                            .truncate()
-                            .text_size(px(12. * z))
-                            .line_height(px(DETAIL * z))
-                            .text_color(look.quiet)
-                            .child(node.detail.clone())
-                    })),
+                    .child(TITLE.says(&its.title, z).map(|title| match is_quiet {
+                        true => title.text_color(look.quiet),
+                        false => title.font_weight(FontWeight::SEMIBOLD),
+                    }))
+                    .child(DETAIL.says(&its.detail, z).text_color(look.quiet)),
             )
-            .children(node.pr.as_ref().filter(|_| !is_far).map(|pr| {
+            .children(node.pr.as_ref().map(|pr| {
                 let icon = ui::pr(pr, look).size(px(MARK * z));
                 div().mt(px(3. * z)).child(icon)
             }))
@@ -490,15 +424,16 @@ impl Shell {
                     .flex_none()
                     .items_center()
                     .justify_center()
-                    .size(px(MARK * mark_size))
-                    .mt(px(3. * mark_size))
-                    .child(mark(node, mark_size, look, cx))
+                    .size(px(MARK * z))
+                    .mt(px(3. * z))
+                    .child(mark(node, z, look, cx))
             }))
     }
 
     fn render_body(
         &self,
         node: &Node,
+        its: &Card,
         z: f32,
         key: &SharedString,
         window: &Window,
@@ -509,62 +444,16 @@ impl Shell {
         let asks = node.asks.as_ref();
         div()
             .children(asks.map(|asks| {
-                let question = words(node.question(), &QUESTION, z).mt(px(ABOVE_A_PART * z));
+                let question = QUESTION.says(&its.question, z).mt(px(ABOVE_A_PART * z));
                 let answers = self.render_answers(asks, &node.id, (room, z), key, window, cx);
                 div()
                     .child(question)
                     .child(answers.mt(px(ABOVE_A_PART * z)))
             }))
-            .children(has_well(node).then(|| render_well(node, z, &look)))
+            .children(has_well(node).then(|| render_well(node, its, z, &look)))
             .children(
                 (!node.plan.is_empty()).then(|| plan_bar(node, z, &look).mt(px(ABOVE_A_PART * z))),
             )
-            .children((!node.ticks.is_empty()).then(|| {
-                let ticks = node.ticks.iter();
-                let ticks = ticks.map(|tick| self.render_tick(tick, z, key, cx));
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(BETWEEN_TICKS * z))
-                    .mt(px(ABOVE_A_PART * z))
-                    .children(ticks.collect::<Vec<_>>())
-            }))
-    }
-
-    fn render_tick(
-        &self,
-        tick: &Tick,
-        z: f32,
-        key: &SharedString,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let look = look(cx);
-        let thread = tick.thread;
-        let (icon, colour) = match tick.is {
-            Is::Stopped => ("circle-stop", look.quiet),
-            Is::News => ("check", look.news),
-            _ => ("check", look.quiet),
-        };
-        div()
-            .id(SharedString::from(format!("tick-{key}-{thread}")))
-            .role(Role::Button)
-            .named(tick.title.clone())
-            .tab_index(0)
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(TICK * z))
-            .rounded(px(5. * z))
-            .cursor_pointer()
-            .hover(|style| style.bg(look.raise_3))
-            .ring(look.focus)
-            .tooltip(ui::tip_in_list(tick.title.clone(), &self.holes))
-            .child(ui::icon(icon).size(px(11. * z)).text_color(colour))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                cx.stop_propagation();
-                shell.go(At::Thread(thread), window, cx);
-            }))
-            .into_any_element()
     }
 
     pub(super) fn render_answers(
@@ -581,8 +470,11 @@ impl Shell {
         let rows = div().flex().flex_col().gap(px(BETWEEN_CHOICES * z));
         if let Some(answer) = &asks.answered {
             return rows.child(
-                words(answer, &Text::new(12., CHOICE, 1), z)
+                div()
+                    .text_size(px(BODY.size * z))
+                    .line_height(px(CHOICE * z))
                     .truncate()
+                    .child(answer.clone())
                     .text_color(look.quiet),
             );
         }
@@ -622,9 +514,13 @@ impl Shell {
             let mut line = div().flex().gap(px(BETWEEN_CHOICES * z));
             for at in row {
                 let (answer, question) = (asks.choices[at].clone(), asks.question);
+                let key = key.clone();
                 let choice =
                     button(answer.clone(), at).on_click(cx.listener(move |shell, _, _, cx| {
                         cx.stop_propagation();
+                        if let Some(canvas) = shell.canvas_mut(&key) {
+                            canvas.keeps = Keeps::Still;
+                        }
                         let answer = answer.clone();
                         shell.tell(
                             AnswerQuestion {
@@ -643,17 +539,6 @@ impl Shell {
     }
 }
 
-fn words(text: &str, how: &Text, z: f32) -> Div {
-    div()
-        .text_size(px(how.size * z))
-        .line_height(px(how.line * z))
-        .max_h(px(how.line * z * how.most as f32))
-        .overflow_hidden()
-        .text_ellipsis()
-        .line_clamp(how.most)
-        .child(text.to_owned())
-}
-
 pub fn render_file(name: &str, added: u32, removed: u32, z: f32, look: &Look) -> Div {
     let amount = |sign: &str, many: u32, colour| {
         (many > 0).then(|| div().text_color(colour).child(format!("{sign}{many}")))
@@ -661,10 +546,10 @@ pub fn render_file(name: &str, added: u32, removed: u32, z: f32, look: &Look) ->
     div()
         .flex()
         .gap(px(7. * z))
-        .h(px(FILE * z))
+        .h(px(FILE.line * z))
         .font_family(MONO)
-        .text_size(px(11. * z))
-        .line_height(px(FILE * z))
+        .text_size(px(FILE.size * z))
+        .line_height(px(FILE.line * z))
         .child(
             div()
                 .flex_1()
@@ -677,18 +562,9 @@ pub fn render_file(name: &str, added: u32, removed: u32, z: f32, look: &Look) ->
         .children(amount("−", removed, look.removed))
 }
 
-fn render_well(node: &Node, z: f32, look: &Look) -> Div {
-    let files = node.files.iter().rev().take(FILES_SHOWN);
-    let files = files.map(|file| {
-        let name = file.path.rsplit(['/', '\\']).next();
-        render_file(
-            name.unwrap_or(&file.path),
-            file.added,
-            file.removed,
-            z,
-            look,
-        )
-    });
+fn render_well(node: &Node, its: &Card, z: f32, look: &Look) -> Div {
+    let files = node.files.iter().rev().zip(&its.files);
+    let files = files.map(|(file, name)| render_file(name, file.added, file.removed, z, look));
     div()
         .mt(px(ABOVE_A_PART * z))
         .px(px(WELL_SIDES * z))
@@ -696,5 +572,5 @@ fn render_well(node: &Node, z: f32, look: &Look) -> Div {
         .rounded(px(8. * z))
         .bg(mix(look.raise, look.text, 0.06))
         .children(files)
-        .children((!node.body.is_empty()).then(|| words(&node.body, &BODY, z)))
+        .child(BODY.says(&its.body, z))
 }

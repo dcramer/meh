@@ -10,27 +10,34 @@ use crate::{
     shell::{At, Shell},
     ui::Ring as _,
 };
+use cards::Card;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::graph::{Leads, Node, Opens, Placed, Seen, Trails, arrange, moments, nodes, wants};
+use meh_client::graph::{
+    Arranged, Leads, Line, Node, Placed, Seen, Trails, arrange, moments, nodes, wants,
+};
 use meh_link::api::threads::ReadTrail;
 use meh_proto::{id::ThreadId, ui::GraphBox};
 use moves::{Glide, View};
 use std::{
     cell::Cell,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     rc::Rc,
     time::Duration,
 };
 
-const FAR: f32 = 0.55;
 const DOTS: f32 = 22.;
 const DOTS_AT_LEAST: f32 = 14.;
 const DOT: f32 = 1.4;
+const GROUP: f32 = 0.025;
+const ROUND: f32 = 16.;
 const THICK: f32 = 1.6;
-const DASHES: [Pixels; 2] = [px(5.), px(5.)];
+const THINNEST: f32 = 0.6;
+const DASH: f32 = 5.;
+const SHORTEST: f32 = 2.;
 const NESTED: f32 = 460.;
+const AT_ONCE: usize = 16;
 const AT_MOST_EACH: Duration = Duration::from_secs(1);
 const CANVASES: usize = 8;
 
@@ -53,10 +60,10 @@ impl Render for Panning {
 #[derive(Default)]
 struct Scene {
     nodes: Vec<Node>,
+    cards: Vec<Card>,
     placed: Vec<Placed>,
-    lines: Vec<usize>,
-    is_far: bool,
-    near: Placed,
+    groups: Vec<Placed>,
+    lines: Vec<Line>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -71,7 +78,6 @@ struct Canvas {
     glide: Option<Glide>,
     keeps: Keeps,
     grabbed: Option<(Point<Pixels>, View)>,
-    folds: Opens,
     picked: Option<String>,
     only_what_runs: bool,
     at_ms: Option<u64>,
@@ -89,7 +95,6 @@ impl Canvas {
             glide: None,
             keeps: Keeps::WhatRuns,
             grabbed: None,
-            folds: Opens::new(),
             picked: None,
             only_what_runs: false,
             at_ms: None,
@@ -169,7 +174,6 @@ impl Shell {
             showing: &self.showing,
             answers: hub.answers(),
             trails: &self.graphs.trails,
-            folds: &canvas.folds,
             only_what_runs: canvas.only_what_runs,
             at_ms: canvas.at_ms,
             now_ms: meh_client::now_ms(),
@@ -192,7 +196,11 @@ impl Shell {
             let index = &self.hub.read(cx).index;
             let listed = &index.threads[&thread];
             let now = (listed.summary.seq, listed.status.is_away);
+            let is_going = !listed.status.is_over();
             let graphs = &mut self.graphs;
+            if graphs.asking.len() >= AT_ONCE {
+                return;
+            }
             if graphs.asked.get(&thread) == Some(&now) || !graphs.asking.insert(thread) {
                 continue;
             }
@@ -202,7 +210,12 @@ impl Shell {
                 if let Ok(trail) = trail {
                     shell.graphs.trails.insert(thread, trail);
                 }
-                let rest = cx.background_executor().timer(AT_MOST_EACH);
+                let rest = if is_going {
+                    AT_MOST_EACH
+                } else {
+                    Duration::ZERO
+                };
+                let rest = cx.background_executor().timer(rest);
                 cx.spawn_in(window, async move |shell, cx| {
                     rest.await;
                     let _ = shell.update(cx, |shell, cx| {
@@ -219,31 +232,34 @@ impl Shell {
         let Some(canvas) = self.canvas_mut(key) else {
             return;
         };
-        let is_far = canvas.view.zoom < FAR;
-        let is_same = canvas.scene.is_far == is_far && canvas.scene.nodes == now;
         let Some(bounds) = canvas.bounds.get() else {
             return;
         };
-        if is_same {
+        if canvas.scene.nodes == now {
             return;
         }
         let anchor = canvas.anchor(bounds.size);
-        let arranged = |is_far| {
-            let sizes = now.iter().map(|node| cards::size(node, is_far, window));
-            arrange(&now, &sizes.collect::<Vec<_>>())
-        };
-        let near = arranged(false);
-        let around = Placed::around(near.iter().copied());
-        let placed = if is_far { arranged(true) } else { near };
-        let lines = now.iter();
-        let lines = lines.map(|node| cards::lines_of_title(node, is_far, window));
-        let lines = lines.collect();
-        canvas.scene = Rc::new(Scene {
-            lines,
-            nodes: now,
+        let before = canvas.scene.nodes.iter().zip(&canvas.scene.cards);
+        let before: HashMap<_, _> = before
+            .map(|(node, card)| (&node.id, (node, card)))
+            .collect();
+        let cards = now.iter().map(|node| {
+            let same = before.get(&node.id).filter(|(was, _)| *was == node);
+            same.map_or_else(|| Card::of(node, window), |(_, card)| (*card).clone())
+        });
+        let cards: Vec<_> = cards.collect();
+        let sizes: Vec<_> = cards.iter().map(|card| card.size).collect();
+        let Arranged {
             placed,
-            is_far,
-            near: around.unwrap_or_default(),
+            groups,
+            lines,
+        } = arrange(&now, &sizes);
+        canvas.scene = Rc::new(Scene {
+            nodes: now,
+            cards,
+            placed,
+            groups,
+            lines,
         });
         canvas.keeps(bounds.size, anchor);
     }
@@ -396,15 +412,19 @@ fn draw_lines(scene: Rc<Scene>, view: View, look: Look) -> impl IntoElement {
                 let (x, y) = view.shows((x, y));
                 bounds.origin + point(px(x), px(y))
             };
-            let mut all: Vec<_> = scene.nodes.iter().enumerate().collect();
-            all.sort_by_key(|(_, node)| node.leads);
-            for (it, node) in all {
-                let Some(above) = node.above else {
-                    continue;
-                };
-                let (from, to) = (scene.placed[above], scene.placed[it]);
+            let thick = px((THICK * view.zoom).max(THINNEST));
+            let dash = px((DASH * view.zoom).max(SHORTEST));
+            for group in &scene.groups {
+                let origin = at((group.left, group.top));
+                let (wide, tall) = (group.width * view.zoom, group.height * view.zoom);
+                let ground = Bounds::new(origin, size(px(wide), px(tall)));
+                let colour = mix(look.ink, look.text, GROUP);
+                window.paint_quad(fill(ground, colour).corner_radii(px(ROUND * view.zoom)));
+            }
+            for line in &scene.lines {
+                let from = scene.placed[line.from];
                 let from = at((from.right(), from.middle()));
-                let to = at((to.left, to.middle()));
+                let to = at(line.to);
                 let (top, bottom) = (from.y.min(to.y), from.y.max(to.y));
                 let is_seen = bottom >= bounds.top()
                     && top <= bounds.bottom()
@@ -413,10 +433,10 @@ fn draw_lines(scene: Rc<Scene>, view: View, look: Look) -> impl IntoElement {
                 if !is_seen {
                     continue;
                 }
-                let path = PathBuilder::stroke(px(THICK));
-                let (mut path, colour) = match node.leads {
+                let path = PathBuilder::stroke(thick);
+                let (mut path, colour) = match line.leads {
                     Leads::Nowhere => (path, look.branch),
-                    Leads::ToWork => (path.dash_array(&DASHES), look.quiet),
+                    Leads::ToWork => (path.dash_array(&[dash, dash]), look.quiet),
                     Leads::ToAFailure => (path, look.failed),
                     Leads::ToYou => (path, look.needs_you),
                 };

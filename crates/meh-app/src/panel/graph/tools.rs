@@ -1,4 +1,3 @@
-use super::Keeps;
 use super::moves::STEP;
 use crate::{
     look::look,
@@ -19,9 +18,6 @@ pub fn picks_an_icon(kind: Kind) -> &'static str {
         Kind::Reads => "file-text",
         Kind::Helper => "bot",
         Kind::Uses => "wrench",
-        Kind::Done => "check",
-        Kind::Earlier => "layers",
-        Kind::Asked => "message-square",
         Kind::Plain => "circle",
     }
 }
@@ -57,13 +53,6 @@ impl Shell {
         } else {
             only
         };
-        let folds = |is_folded: bool| {
-            self.on(key, cx, move |shell, key, _, cx| {
-                shell.folds_all(key, is_folded, cx);
-            })
-        };
-        let collapse = one("fold-vertical", "Collapse").on_click(folds(true));
-        let expand = one("unfold-vertical", "Expand").on_click(folds(false));
         let whole = self.its_page(cx).map(|(project, id)| {
             one("network", "The whole project").on_click(cx.listener(
                 move |shell, _, window, cx| {
@@ -91,9 +80,7 @@ impl Shell {
                 .left(px(EDGE))
                 .top(px(EDGE))
                 .children(whole)
-                .child(only)
-                .child(collapse)
-                .child(expand),
+                .child(only),
             group()
                 .right(px(EDGE))
                 .bottom(px(EDGE))
@@ -126,24 +113,5 @@ impl Shell {
         its.is.page.as_ref()?;
         let project = self.hub.read(cx).index.threads.get(&thread)?.project;
         Some((project, Id::of(&its.id)))
-    }
-
-    fn folds_all(&mut self, key: &str, is_folded: bool, cx: &mut Context<Self>) {
-        let Some(canvas) = self.canvas_mut(key) else {
-            return;
-        };
-        let scene = canvas.scene.clone();
-        for node in scene.nodes.iter().filter(|node| node.above.is_some()) {
-            if node.is_folded.is_some() || node.kind == Kind::Earlier {
-                canvas.folds.insert(node.id.clone(), is_folded);
-            }
-        }
-        if is_folded {
-            canvas.folds.retain(|_, is_folded| *is_folded);
-        }
-        if canvas.keeps == Keeps::WhatRuns {
-            canvas.keeps = Keeps::Still;
-        }
-        cx.notify();
     }
 }

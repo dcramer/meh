@@ -421,9 +421,15 @@ fn boxes(view: View) -> Vec<(ThreadId, Option<String>)> {
     boxes.map(|it| (it.thread.unwrap(), it.below)).collect()
 }
 
+fn graph() -> Extension {
+    let manifest = include_str!("../extensions/graph/plugin.json");
+    let code = include_str!("../extensions/graph/tools.meh/main.ts");
+    Extension::own(&Package::new(manifest, code)).unwrap()
+}
+
 #[tokio::test]
 async fn graph_shows_whole_families_where_something_goes_on() {
-    let it = ours_called("graph");
+    let it = graph();
     let draw = async |all: Vec<ThreadInList>| {
         let all = async |ask| match ask {
             Ask::List(List::Threads) => Ok(serde_json::to_value(&all).unwrap()),
@@ -459,7 +465,7 @@ async fn graph_shows_whole_families_where_something_goes_on() {
 
 #[tokio::test]
 async fn beside_a_thread_graph_shows_it_and_what_it_started() {
-    let (it, thread) = (ours_called("graph"), thread());
+    let (it, thread) = (graph(), thread());
     let draw = async |all: Vec<ThreadInList>| {
         let all = async |ask| match ask {
             Ask::List(List::Subthreads) => Ok(serde_json::to_value(&all).unwrap()),

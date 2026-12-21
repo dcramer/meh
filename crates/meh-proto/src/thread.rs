@@ -6,7 +6,7 @@ mod trail;
 pub use now::{Doing, Later, Need, Now, Pause, PausedBy, Work};
 pub use status::{Does, Needs, OnItsDevice, State, Status, Went};
 pub use stored::Stored;
-pub use trail::{Ask, Did, Helper, Now as TrailNow, Part, Span, Spent, Started, Trail};
+pub use trail::{Ask, Did, Helper, Now as TrailNow, Part, Span, Spent, Trail};
 
 use crate::{
     event::{

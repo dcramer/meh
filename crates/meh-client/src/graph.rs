@@ -3,7 +3,7 @@ mod moments;
 mod nodes;
 mod words;
 
-pub use layout::{Placed, Size, arrange};
+pub use layout::{Arranged, Line, Placed, Size, arrange};
 pub use moments::{Bar, Moments, moments};
 pub use nodes::{Seen, nodes, wants};
 
@@ -16,7 +16,6 @@ use meh_proto::{
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-pub type Opens = BTreeMap<String, bool>;
 pub type Trails = BTreeMap<ThreadId, Trail>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -24,14 +23,11 @@ pub enum Kind {
     #[default]
     Plain,
     Thread,
-    Asked,
     Reads,
     Edits,
     Runs,
     Uses,
     Helper,
-    Done,
-    Earlier,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -77,13 +73,6 @@ pub struct Asks {
     pub answered: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Tick {
-    pub thread: ThreadId,
-    pub title: String,
-    pub is: Is,
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Node {
     pub id: String,
@@ -94,9 +83,8 @@ pub struct Node {
     pub title: String,
     pub detail: String,
     pub body: String,
+    pub asked: String,
     pub is: Is,
-    pub is_folded: Option<bool>,
-    pub hides: Is,
     pub leads: Leads,
     pub pr: Option<Drawn>,
     pub plan: Vec<PlanItem>,
@@ -104,14 +92,24 @@ pub struct Node {
     pub files: Vec<FileChange>,
     pub steps: Vec<Did>,
     pub earlier: u32,
-    pub ticks: Vec<Tick>,
     pub from_ms: u64,
     pub to_ms: Option<u64>,
 }
 
 impl Node {
+    pub fn is_quiet(&self) -> bool {
+        matches!(self.is, Is::Done | Is::Stopped | Is::News)
+    }
+
+    pub fn line(&self) -> &str {
+        match self.is_quiet() && !self.body.is_empty() {
+            true => &self.body,
+            false => &self.detail,
+        }
+    }
+
     pub fn has_details(&self) -> bool {
-        !matches!(self.kind, Kind::Plain | Kind::Done | Kind::Earlier)
+        self.kind != Kind::Plain
     }
 
     pub fn question(&self) -> &str {
@@ -144,50 +142,43 @@ impl Node {
     }
 }
 
-pub fn goes_to(nodes: &[Node]) -> [Vec<usize>; 4] {
-    let open = nodes.iter().enumerate();
-    let open = open.filter(|(_, node)| node.is.is_open() || node.hides.is_open());
-    let open: Vec<_> = open.map(|(at, _)| at).collect();
-    let open = with_whats_above(nodes, &open);
-    let newest = newest(nodes);
-    let below = nodes.iter().enumerate();
-    let below = below.filter(|(_, node)| node.above.is_some_and(|at| newest.contains(&at)));
-    let mut with_below: Vec<_> = below.map(|(at, _)| at).chain(newest.clone()).collect();
-    with_below.sort_unstable();
-    with_below.dedup();
-    [(0..nodes.len()).collect(), open, with_below, newest]
-}
-
-fn newest(nodes: &[Node]) -> Vec<usize> {
-    let those = |is: Is| {
+pub fn goes_to(nodes: &[Node]) -> Vec<Vec<usize>> {
+    let those = |is_it: &dyn Fn(usize, &Node) -> bool| -> Vec<usize> {
         let all = nodes.iter().enumerate();
-        let its = all.filter(|(_, node)| node.is == is || node.hides == is);
-        its.map(|(at, _)| at).collect::<Vec<_>>()
+        let its = all.filter(|(at, node)| is_it(*at, node));
+        its.map(|(at, _)| at).collect()
     };
-    let asking = those(Is::Asks);
-    if !asking.is_empty() {
-        return with_whats_above(nodes, &asking[..1]);
-    }
-    let going = those(Is::Going);
-    let has_going_below = |at: &usize| going.iter().any(|it| nodes[*it].above == Some(*at));
-    let last: Vec<_> = going
-        .iter()
-        .copied()
-        .filter(|at| !has_going_below(at))
-        .collect();
-    let Some(newest) = last.iter().max_by_key(|at| nodes[**at].from_ms) else {
-        return nodes.len().checked_sub(1).into_iter().collect();
+    let is_open = |node: &Node| node.is.is_open();
+    let Some(newest) = newest(nodes) else {
+        return vec![those(&|_, _| true)];
     };
-    let above = |at: usize| nodes[at].above.and_then(|at| nodes[at].above);
-    let family = above(*newest);
-    let near = last.iter().copied().filter(|at| above(*at) == family);
-    with_whats_above(nodes, &near.collect::<Vec<_>>())
+    let agent = match nodes[newest].kind {
+        Kind::Thread => newest,
+        _ => nodes[newest].above.unwrap_or(newest),
+    };
+    let its = |at: usize, node: &Node| at == agent || node.above == Some(agent);
+    vec![
+        those(&|_, _| true),
+        those(&|_, node| node.above.is_none() || is_open(node)),
+        those(&|_, node| node.above.is_some() && is_open(node)),
+        those(&its),
+        those(&|at, node| its(at, node) && is_open(node)),
+        vec![newest],
+    ]
 }
 
-fn with_whats_above(nodes: &[Node], those: &[usize]) -> Vec<usize> {
-    let above = those.iter().filter_map(|at| nodes[*at].above);
-    let mut all: Vec<_> = those.iter().copied().chain(above).collect();
-    all.sort_unstable();
-    all.dedup();
-    all
+fn newest(nodes: &[Node]) -> Option<usize> {
+    let is = |is: Is| move |at: &usize| nodes[*at].is == is;
+    let has_going_below = |above: usize| {
+        let mut all = nodes.iter();
+        all.any(|node| node.above == Some(above) && node.is == Is::Going)
+    };
+    let all = || 0..nodes.len();
+    let going = all()
+        .filter(is(Is::Going))
+        .filter(|at| !has_going_below(*at));
+    all()
+        .find(is(Is::Asks))
+        .or_else(|| going.max_by_key(|at| nodes[*at].from_ms))
+        .or_else(|| nodes.len().checked_sub(1))
 }

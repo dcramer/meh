@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     content::Block,
     event::{BackgroundTask, Usage},
+    id::ThreadId,
 };
 use StepStatus::{Done, Failed, Running};
 
@@ -155,7 +156,6 @@ fn what_a_turn_did_before_it_said_which_message_it_heard_is_that_messages() {
         when.collect::<Vec<_>>(),
         [minutes(1, Some(4)), minutes(6, Some(10)), minutes(10, None)]
     );
-    assert_eq!(log.0.started[0].ask, log.0.asks[1].id);
 }
 
 #[test]
@@ -309,7 +309,7 @@ fn a_helper_goes_on_after_the_turn_only_while_something_runs_behind_it() {
 }
 
 #[test]
-fn it_knows_which_part_started_a_subthread_and_when_it_waited_for_you() {
+fn starting_a_subthread_is_a_part_and_it_knows_when_it_waited_for_you() {
     let (thread, question) = (ThreadId::made_at(1), QuestionId::made_at(1));
     let mut log = Log::default();
     log.at(1, EventKind::TurnStarted)
@@ -334,9 +334,7 @@ fn it_knows_which_part_started_a_subthread_and_when_it_waited_for_you() {
             },
         )
         .at(6, over());
-    let part = &log.0.asks[0].parts[0];
-    let started = log.0.started[0];
-    assert_eq!((started.ask, started.part), (log.0.asks[0].id, part.id));
+    assert_eq!(log.parts(), [[("I'll split it up.", 0)]]);
     let spans: Vec<_> = log.0.spans.iter().map(|it| (it.is, it.to_ms)).collect();
     let minute = 60_000;
     assert_eq!(
@@ -346,9 +344,16 @@ fn it_knows_which_part_started_a_subthread_and_when_it_waited_for_you() {
 }
 
 #[test]
-fn it_stays_small() {
+fn it_keeps_every_part_of_a_long_thread_and_stays_small_in_one_without_end() {
     let mut log = Log::default();
-    for ask in 0..40 {
+    for ask in 0..210 {
+        if ask == 6 {
+            assert_eq!(
+                log.0.asks.iter().map(|ask| ask.parts.len()).sum::<usize>(),
+                360
+            );
+            assert_eq!(log.0.earlier, 0);
+        }
         log.at(1, asks(ask, &"long words ".repeat(100), false));
         for at in 0..60 {
             log.at(1, says(&"and longer ones ".repeat(40)));
@@ -359,12 +364,13 @@ fn it_stays_small() {
     }
     let trail = &log.0;
     assert_eq!(trail.asks.len(), ASKS);
-    assert!(trail.asks.iter().all(|ask| ask.parts.len() == PARTS));
-    assert_eq!(trail.asks[0].earlier, 60 - PARTS as u32);
+    let parts: usize = trail.asks.iter().map(|ask| ask.parts.len()).sum();
+    assert_eq!(parts, PARTS_AND_HELPERS);
+    assert_eq!(trail.earlier as usize, 210 * 60 - PARTS_AND_HELPERS);
     let steps: usize = trail.asks.iter().flat_map(|ask| &ask.parts).map(kept).sum();
     assert!(steps <= STEPS_IN_ALL);
     let bytes = serde_json::to_string(trail).unwrap().len();
-    assert!(bytes < 100_000, "{bytes}");
+    assert!(bytes < 250_000, "{bytes}");
 }
 
 #[test]

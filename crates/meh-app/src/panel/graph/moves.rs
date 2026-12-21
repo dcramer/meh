@@ -1,18 +1,17 @@
-use super::{Canvas, FAR, Keeps};
+use super::{Canvas, Keeps};
 use crate::{motion, shell::Shell};
 use gpui_kit::*;
-use meh_client::graph::{Is, Placed, goes_to};
+use meh_client::graph::{Placed, goes_to};
 use std::time::{Duration, Instant};
 
 pub const LINE: f32 = 20.;
 pub const STEP: f32 = 1.3;
 const WHEEL: f32 = 300.;
 const NEAREST: f32 = 1.5;
-const FARTHEST: f32 = 0.2;
+const FARTHEST: f32 = 0.02;
 const EDGE: f32 = 16.;
 const ABOVE: f32 = 44.;
 const BELOW: f32 = 44.;
-const JUST_FAR: f32 = FAR - 0.01;
 const READABLE: f32 = 0.8;
 const NUDGE: f32 = 80.;
 const GLIDE: Duration = Duration::from_millis(260);
@@ -149,19 +148,16 @@ impl Canvas {
         let views = ways.iter().filter(|those| !those.is_empty()).map(|those| {
             let all = Placed::around(those.iter().map(|at| self.scene.placed[*at]));
             let all = all.expect("there's one at least");
-            (those, View::with(all, room, 1., FARTHEST), all)
+            (View::with(all, room, 1., FARTHEST), all)
         });
         let views: Vec<_> = views.collect();
-        let fits = views.iter().find(|(_, view, _)| view.zoom >= READABLE);
-        let Some((those, _, all)) = fits.or(views.last()) else {
+        let fits = views.iter().find(|(view, _)| view.zoom >= READABLE);
+        let Some((_, all)) = fits.or(views.last()) else {
             return;
         };
         let mut to = View::with(*all, room, 1., READABLE);
-        let first = those.iter().find(|at| {
-            let node = &self.scene.nodes[**at];
-            node.is == Is::Asks || node.hides == Is::Asks
-        });
-        let last = first.or(those.last()).map(|at| self.scene.placed[*at]);
+        let newest = ways.last().and_then(|those| those.first());
+        let last = newest.map(|at| self.scene.placed[*at]);
         if let Some(last) = last {
             let wide = f32::from(room.width);
             let right = to.shows((last.right(), 0.)).0;
@@ -172,11 +168,9 @@ impl Canvas {
     }
 
     fn sees_it_all(&mut self, room: Size<Pixels>) {
-        let near = View::with(self.scene.near, room, 1., FARTHEST);
         let all = Placed::around(self.scene.placed.iter().copied());
-        match all.filter(|_| self.scene.is_far && near.zoom < FAR) {
-            Some(far) => self.moves_to(View::with(far, room, JUST_FAR, FARTHEST)),
-            None => self.moves_to(near),
+        if let Some(all) = all {
+            self.moves_to(View::with(all, room, 1., FARTHEST));
         }
     }
 

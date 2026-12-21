@@ -108,7 +108,7 @@ pub async fn read_trail(gateway: Gateway, caller: Caller, asked: ReadTrail) -> R
         let newest = listed.ok_or(GatewayError::NoThread)?.summary.seq;
         Result::Ok((view.read(|db| store::trail(db, thread))?, newest))
     })?;
-    if let Some(kept) = kept.as_ref().filter(|kept| kept.seq >= newest) {
+    if let Some(kept) = kept.as_ref().filter(|kept| kept.is_whole(newest)) {
         return Ok(kept.clone());
     }
     match asks_about(&gateway, &caller, thread, order::Trail { thread }).await {

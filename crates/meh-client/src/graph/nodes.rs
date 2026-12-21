@@ -1,5 +1,5 @@
 use super::{
-    Asks, Is, Kind, Leads, Node, Opens, Tick, Trails,
+    Asks, Is, Kind, Leads, Node, Trails,
     words::{did_what, doing, names_a_part, until, waits_for},
 };
 use crate::{
@@ -11,14 +11,10 @@ use meh_link::api::{Index, Listed};
 use meh_proto::{
     event::StepKind,
     id::ThreadId,
-    thread::{Ask, Helper, Needs, Part, Spent, State, Trail, Went},
+    thread::{Helper, Needs, Part, Spent, State, Trail, Went},
     ui::GraphBox,
 };
-use std::collections::BTreeMap;
-
-const ASKS_SHOWN: usize = 4;
-const PARTS_SHOWN: usize = 3;
-const FEWEST_TICKS: usize = 3;
+use std::{borrow::Cow, cmp::Reverse, collections::BTreeMap};
 
 #[derive(Clone, Copy)]
 pub struct Seen<'a> {
@@ -26,7 +22,6 @@ pub struct Seen<'a> {
     pub showing: &'a Showing,
     pub answers: &'a Answers,
     pub trails: &'a Trails,
-    pub folds: &'a Opens,
     pub only_what_runs: bool,
     pub at_ms: Option<u64>,
     pub now_ms: u64,
@@ -40,21 +35,18 @@ pub fn ran(seen: &Seen, thread: ThreadId) -> Option<(u64, Option<u64>)> {
 }
 
 pub fn wants(seen: &Seen, boxes: &[GraphBox], also: Option<ThreadId>) -> Vec<ThreadId> {
-    let ids: Vec<_> = boxes.iter().filter_map(GraphBox::id).collect();
-    let is_top = |it: &GraphBox| it.below.as_ref().is_none_or(|below| !ids.contains(below));
-    let shown = boxes.iter().filter_map(|it| {
-        let thread = it.thread?;
-        let listed = seen.index.threads.get(&thread)?;
-        let is_open = stands(listed, listed.status.is).is_open();
-        (is_open || is_top(it)).then_some(thread)
-    });
+    let shown = boxes.iter().filter_map(|it| it.thread);
     let is_old = |thread: &ThreadId| {
         let newest = seen.index.threads.get(thread).map(|it| it.summary.seq);
         let known = seen.trails.get(thread).map(|trail| trail.seq);
         newest.is_some_and(|newest| known.is_none_or(|known| known < newest))
     };
     let mut wants: Vec<_> = shown.chain(also).filter(is_old).collect();
-    wants.sort_unstable();
+    let is_over = |thread: &ThreadId| {
+        let listed = &seen.index.threads[thread];
+        !stands(listed, listed.status.is).is_open()
+    };
+    wants.sort_by_key(|thread| (is_over(thread), Reverse(*thread)));
     wants.dedup();
     wants
 }
@@ -68,7 +60,7 @@ pub fn nodes(seen: &Seen, boxes: &[GraphBox]) -> Vec<Node> {
         all: vec![],
     };
     for top in &family.tops {
-        grown.takes_in(*top, None, true);
+        grown.takes_in(*top, None);
     }
     shown(seen, grown.all)
 }
@@ -128,10 +120,11 @@ struct Grown<'a> {
     all: Vec<Node>,
 }
 
-#[derive(Default)]
-struct Places {
-    asks: BTreeMap<u64, usize>,
-    parts: BTreeMap<u64, usize>,
+struct Done<'a> {
+    part: Cow<'a, Part>,
+    asked: &'a str,
+    is_last: bool,
+    has_failed: bool,
 }
 
 impl Grown<'_> {
@@ -169,16 +162,7 @@ impl Grown<'_> {
         }
     }
 
-    fn is_finished(&self, at: usize) -> Option<(ThreadId, &Listed, Is)> {
-        let thread = self.boxes[at].thread?;
-        let listed = self.seen.index.threads.get(&thread)?;
-        let is = self.is(thread, listed);
-        let is_over = matches!(is, Is::Done | Is::Stopped | Is::News);
-        let mut below = self.family.below[at].iter();
-        (is_over && below.all(|it| self.is_finished(*it).is_some())).then_some((thread, listed, is))
-    }
-
-    fn takes_in(&mut self, at: usize, above: Option<usize>, is_top: bool) {
+    fn takes_in(&mut self, at: usize, above: Option<usize>) {
         let it = &self.boxes[at];
         let Some(thread) = it.thread else {
             let node = self.all.len();
@@ -191,7 +175,7 @@ impl Grown<'_> {
                 ..Node::default()
             });
             for below in &self.family.below[at] {
-                self.takes_in(*below, Some(node), false);
+                self.takes_in(*below, Some(node));
             }
             return;
         };
@@ -213,15 +197,23 @@ impl Grown<'_> {
             },
             ..self.thread(thread, listed, is, row)
         });
-        let places = match trail {
-            Some(trail) if is_top => self.asks(trail, node, is),
-            Some(trail) => {
-                let parts = trail.asks.iter().flat_map(|ask| &ask.parts);
-                self.parts(&parts.collect::<Vec<_>>(), node, is, thread)
+        let mut steps = trail.map(|trail| self.steps(trail, node, is, thread));
+        let mut steps = steps.take().unwrap_or_default().into_iter().peekable();
+        for below in self.by_time(at) {
+            let began = self.boxes[below].thread.map(ThreadId::created_ms);
+            while let Some(step) = steps.next_if(|it| began.is_some_and(|at| it.from_ms <= at)) {
+                self.all.push(step);
             }
-            None => Places::default(),
-        };
-        self.those_it_started(at, node, trail, &places);
+            self.takes_in(below, Some(node));
+        }
+        self.all.extend(steps);
+    }
+
+    fn by_time(&self, at: usize) -> Vec<usize> {
+        let mut below = self.family.below[at].clone();
+        let began = |it: &usize| self.boxes[*it].thread.map(ThreadId::created_ms);
+        below.sort_by_key(|it| began(it).unwrap_or(u64::MAX));
+        below
     }
 
     fn thread(&self, thread: ThreadId, listed: &Listed, is: Is, row: Row) -> Node {
@@ -279,122 +271,36 @@ impl Grown<'_> {
         }
     }
 
-    fn asks(&mut self, trail: &Trail, thread: usize, is: Is) -> Places {
-        let its = self.all[thread].thread.expect("it's a thread");
-        let there = trail.asks.iter().filter(|ask| self.is_there(ask.from_ms));
-        let there: Vec<_> = there.collect();
-        let has_open_threads = |ask: &Ask| {
-            let started = trail.started.iter().filter(|it| it.ask == ask.id);
-            started
-                .filter_map(|it| {
-                    let listed = self.seen.index.threads.get(&it.thread)?;
-                    Some(self.is(it.thread, listed))
-                })
-                .any(Is::is_open)
-        };
-        let id = format!("{its}/asked");
-        let keeps = |ask: &&Ask| !self.is_over_by(ask.to_ms) || has_open_threads(ask);
-        let (earlier, shown) = self.split(&id, there, ASKS_SHOWN, keeps);
-        let mut places = Places::default();
-        if !earlier.is_empty() {
-            self.earlier(id, "Asked before", thread, earlier[0].from_ms);
-        }
-        let newest = shown.last().map(|ask| ask.id);
-        for ask in shown {
-            let node = self.all.len();
-            let is_over = self.is_over_by(ask.to_ms);
-            self.all.push(Node {
-                id: format!("{its}/{}", ask.id),
-                above: Some(thread),
-                kind: Kind::Asked,
-                title: match ask.text.is_empty() {
-                    true => "Carried on".to_owned(),
-                    false => ask.text.clone(),
-                },
-                is_folded: (newest == Some(ask.id)).then_some(false),
-                from_ms: ask.from_ms,
-                to_ms: ask.to_ms,
-                ..Node::default()
-            });
-            places.asks.insert(ask.id, node);
-            let is = match is {
-                Is::Failed if ask.failed && newest == Some(ask.id) => Is::Failed,
-                _ if is_over => Is::Done,
-                is => is,
-            };
-            let parts: Vec<_> = ask.parts.iter().collect();
-            places.parts.extend(self.parts(&parts, node, is, its).parts);
-        }
-        places
-    }
-
-    fn split<'t, T>(
-        &self,
-        id: &str,
-        all: Vec<&'t T>,
-        most: usize,
-        keeps: impl Fn(&&'t T) -> bool,
-    ) -> (Vec<&'t T>, Vec<&'t T>) {
-        if self.seen.folds.get(id) == Some(&false) {
-            return (vec![], all);
-        }
-        let from = all.len().saturating_sub(most);
-        let (mut earlier, mut shown) = (vec![], vec![]);
-        for (at, it) in all.iter().enumerate() {
-            match at < from && !keeps(it) {
-                true => earlier.push(*it),
-                false => shown.push(*it),
+    fn steps(&self, trail: &Trail, above: usize, is: Is, thread: ThreadId) -> Vec<Node> {
+        let mut all = vec![];
+        for Done {
+            part,
+            asked,
+            is_last,
+            has_failed,
+        } in in_order(trail)
+        {
+            if !self.is_there(part.from_ms) {
+                continue;
             }
-        }
-        match earlier.len() {
-            0 | 1 => (vec![], all),
-            _ => (earlier, shown),
-        }
-    }
-
-    fn earlier(&mut self, id: String, title: &str, above: usize, from_ms: u64) {
-        self.all.push(Node {
-            id,
-            above: Some(above),
-            kind: Kind::Earlier,
-            title: title.to_owned(),
-            from_ms,
-            ..Node::default()
-        });
-    }
-
-    fn parts(&mut self, parts: &[&Part], above: usize, is: Is, thread: ThreadId) -> Places {
-        let there = parts.iter().filter(|part| self.is_there(part.from_ms));
-        let there: Vec<_> = there.copied().collect();
-        let is_open = |part: &Part| !self.is_over_by(part.to_ms) || part.is_going();
-        let id = format!("{}/earlier", self.all[above].id);
-        let last = there.last().map(|part| part.id);
-        let (earlier, shown) = self.split(&id, there, PARTS_SHOWN, |part| is_open(part));
-        if !earlier.is_empty() {
-            self.earlier(id, "Earlier steps", above, earlier[0].from_ms);
-        }
-        let mut places = Places::default();
-        let says_something = |part: &&Part| {
-            let is_empty = part.what.is_empty() && part.steps.is_empty();
-            !(is_empty && part.files.is_empty() && part.helpers.is_empty())
-        };
-        for part in shown.into_iter().filter(says_something) {
             let is_open = !self.is_over_by(part.to_ms) || part.is_going();
             let is = match is {
                 Is::Asks if is_open => Is::Waits,
                 Is::Going if is_open => Is::Going,
-                Is::Failed if last == Some(part.id) => Is::Failed,
+                Is::Failed if is_last && has_failed => Is::Failed,
                 _ if is_open => Is::Stopped,
                 _ => Is::Done,
             };
-            let node = self.all.len();
-            self.all.push(self.part(part, above, is, thread));
-            places.parts.insert(part.id, node);
-            for helper in &part.helpers {
-                self.helper(helper, node, is, thread);
-            }
+            let helpers = part.helpers.iter();
+            let helpers = helpers.filter_map(|it| self.helper(it, above, is, thread));
+            all.push(Node {
+                asked: asked.to_owned(),
+                ..self.part(&part, above, is, thread)
+            });
+            all.extend(helpers);
         }
-        places
+        all.sort_by_key(|node| node.from_ms);
+        all
     }
 
     fn part(&self, part: &Part, above: usize, is: Is, thread: ThreadId) -> Node {
@@ -406,7 +312,8 @@ impl Grown<'_> {
             () if part.helpers.is_empty() => Kind::Uses,
             () => Kind::Reads,
         };
-        let did = did_what(part);
+        let is_over = matches!(is, Is::Done | Is::Stopped);
+        let did = did_what(part, is_over);
         let steps = part.steps.iter().filter(|did| self.is_there(did.from_ms));
         let steps: Vec<_> = steps.cloned().collect();
         let going = steps.iter().rev().find(|did| did.to_ms.is_none());
@@ -440,9 +347,9 @@ impl Grown<'_> {
         }
     }
 
-    fn helper(&mut self, helper: &Helper, above: usize, is: Is, thread: ThreadId) {
+    fn helper(&self, helper: &Helper, above: usize, is: Is, thread: ThreadId) -> Option<Node> {
         if !self.is_there(helper.from_ms) {
-            return;
+            return None;
         }
         let is_open = helper.is_going() || !self.is_over_by(helper.to_ms);
         let is = match is {
@@ -452,7 +359,7 @@ impl Grown<'_> {
             _ => Is::Done,
         };
         let last = helper.steps.last().filter(|_| is == Is::Going);
-        self.all.push(Node {
+        Some(Node {
             id: format!("{thread}/{}", helper.id),
             above: Some(above),
             kind: Kind::Helper,
@@ -468,111 +375,62 @@ impl Grown<'_> {
             from_ms: helper.from_ms,
             to_ms: helper.to_ms,
             ..Node::default()
-        });
-    }
-
-    fn those_it_started(&mut self, at: usize, node: usize, trail: Option<&Trail>, places: &Places) {
-        let started = trail.map(|trail| trail.started.as_slice());
-        let started = started.unwrap_or_default().iter();
-        let started: BTreeMap<_, _> = started.map(|it| (it.thread, it)).collect();
-        let mut done: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        for below in self.family.below[at].clone() {
-            let its = self.boxes[below].thread;
-            let its = its.and_then(|thread| started.get(&thread));
-            let ask = its.and_then(|it| places.asks.get(&it.ask));
-            let part = its.and_then(|it| places.parts.get(&it.part));
-            if self.is_finished(below).is_some() {
-                done.entry(*ask.unwrap_or(&node)).or_default().push(below);
-                continue;
-            }
-            let above = part.or(ask).unwrap_or(&node);
-            self.takes_in(below, Some(*above), false);
-        }
-        for (above, those) in done {
-            if those.len() < FEWEST_TICKS {
-                for one in those {
-                    self.takes_in(one, Some(above), false);
-                }
-                continue;
-            }
-            let ticks = those.iter().filter_map(|it| {
-                let (thread, listed, is) = self.is_finished(*it)?;
-                self.is_there(thread.created_ms()).then(|| Tick {
-                    thread,
-                    title: listed.summary.title.clone(),
-                    is,
-                })
-            });
-            let ticks: Vec<_> = ticks.collect();
-            let Some(first) = ticks.iter().map(|it| it.thread.created_ms()).min() else {
-                continue;
-            };
-            self.all.push(Node {
-                id: format!("{}/done", self.all[above].id),
-                above: Some(above),
-                kind: Kind::Done,
-                title: "Done".to_owned(),
-                is: Is::Done,
-                ticks,
-                from_ms: first,
-                ..Node::default()
-            });
-        }
+        })
     }
 }
 
-fn shown(seen: &Seen, all: Vec<Node>) -> Vec<Node> {
-    let mut below = vec![vec![]; all.len()];
-    let mut tops = vec![];
-    for (at, node) in all.iter().enumerate() {
-        match node.above {
-            Some(above) => below[above].push(at),
-            None => tops.push(at),
+fn in_order(trail: &Trail) -> Vec<Done<'_>> {
+    let mut all: Vec<Done> = vec![];
+    for ask in &trail.asks {
+        for part in &ask.parts {
+            let is_empty = part.what.is_empty() && part.steps.is_empty();
+            if is_empty && part.files.is_empty() && part.helpers.is_empty() {
+                continue;
+            }
+            let last = all.last_mut();
+            let goes_on = last.filter(|it| !part.what.is_empty() && it.part.what == part.what);
+            if let Some(last) = goes_on {
+                last.part.to_mut().goes_on(part);
+                last.has_failed = ask.failed;
+                continue;
+            }
+            all.push(Done {
+                part: Cow::Borrowed(part),
+                asked: &ask.text,
+                is_last: false,
+                has_failed: ask.failed,
+            });
         }
     }
-    let mut urgent = vec![Leads::Nowhere; all.len()];
-    let mut is_open = vec![false; all.len()];
-    let mut is_busy = vec![false; all.len()];
-    for (at, node) in all.iter().enumerate().rev() {
-        let its = below[at].iter();
-        urgent[at] = its.clone().map(|it| urgent[*it]).fold(
-            match node.is {
-                Is::Asks => Leads::ToYou,
-                Is::Failed => Leads::ToAFailure,
-                Is::Going => Leads::ToWork,
-                _ => Leads::Nowhere,
-            },
-            Leads::max,
-        );
-        is_open[at] = node.is.is_open() || its.clone().any(|it| is_open[*it]);
-        is_busy[at] = node.is.is_busy() || its.clone().any(|it| is_busy[*it]);
+    if let Some(last) = all.last_mut() {
+        last.is_last = true;
     }
-    let is_there = |at: &usize| !seen.only_what_runs || is_busy[*at];
-    let mut all: Vec<_> = all.into_iter().map(Some).collect();
+    all
+}
+
+fn shown(seen: &Seen, mut all: Vec<Node>) -> Vec<Node> {
+    let mut is_busy: Vec<_> = all.iter().map(|node| node.is.is_busy()).collect();
+    for at in (0..all.len()).rev() {
+        let own = match all[at].is {
+            Is::Asks => Leads::ToYou,
+            Is::Failed => Leads::ToAFailure,
+            Is::Going => Leads::ToWork,
+            _ => Leads::Nowhere,
+        };
+        all[at].leads = all[at].leads.max(own);
+        if let Some(above) = all[at].above {
+            all[above].leads = all[above].leads.max(all[at].leads);
+            is_busy[above] |= is_busy[at];
+        }
+    }
+    if !seen.only_what_runs {
+        return all;
+    }
+    let mut places = vec![None; all.len()];
     let mut shown: Vec<Node> = vec![];
-    let mut next: Vec<_> = tops.iter().rev().map(|at| (*at, None)).collect();
-    next.retain(|(at, _)| is_there(at));
-    while let Some((at, above)) = next.pop() {
-        let mut node = all[at].take().expect("each has one place");
-        let its: Vec<_> = below[at].iter().copied().filter(is_there).collect();
-        let starts_open = above.is_none() || node.is_folded == Some(false) || is_open[at];
-        let kept = seen.folds.get(&node.id).copied();
-        let is_folded = kept.unwrap_or(!starts_open);
-        node.above = above;
-        node.is_folded = (!its.is_empty()).then_some(is_folded);
-        node.leads = urgent[at];
-        if node.is_folded == Some(true) {
-            let hidden = its.iter().map(|it| urgent[*it]).max();
-            node.hides = match hidden.unwrap_or_default() {
-                Leads::ToYou => Is::Asks,
-                Leads::ToAFailure => Is::Failed,
-                Leads::ToWork => Is::Going,
-                Leads::Nowhere => Is::Plain,
-            };
-        } else {
-            let at = shown.len();
-            next.extend(its.iter().rev().map(|it| (*it, Some(at))));
-        }
+    for (at, mut node) in all.into_iter().enumerate().filter(|(at, _)| is_busy[*at]) {
+        node.above = node.above.and_then(|above| places[above]);
+        places[at] = Some(shown.len());
         shown.push(node);
     }
     shown

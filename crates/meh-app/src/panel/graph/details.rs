@@ -4,7 +4,7 @@ use super::{
     tools::picks_an_icon,
 };
 use crate::{
-    look::{look, mix},
+    look::{Look, look, mix},
     names,
     shell::{At, Shell},
     ui,
@@ -50,6 +50,19 @@ fn long(did: &Did) -> String {
         ms if ms < A_MINUTE => format!("{}s", ms / A_SECOND),
         ms => format!("{}m", ms / A_MINUTE),
     }
+}
+
+fn bubble(text: String, look: &Look) -> Div {
+    div().mt(px(10.)).flex().justify_end().child(
+        div()
+            .max_w(relative(0.9))
+            .px(px(11.))
+            .py(px(7.))
+            .rounded(px(13.))
+            .rounded_br(px(4.))
+            .bg(mix(look.raise_2, look.text, 0.12))
+            .child(text),
+    )
 }
 
 impl Shell {
@@ -150,10 +163,7 @@ impl Shell {
         let width = self.room_for_details(key);
         let field = node.thread.map(|_| self.reply_field(key, window, cx));
         let took = node.took(meh_client::now_ms());
-        let title = match node.kind {
-            Kind::Asked => "You asked".to_owned(),
-            _ => node.title.clone(),
-        };
+        let title = node.title.clone();
         let small = |id: &str, icon: &'static str, label: &'static str| {
             let id = SharedString::from(format!("{id}-{key}"));
             let button = ui::icon_button(id, icon, label, &self.holes, cx);
@@ -173,7 +183,7 @@ impl Shell {
             .flex_none()
             .items_start()
             .gap(px(9.))
-            .children((node.kind != Kind::Asked).then(|| tile(node.kind, 1., false, &look)))
+            .child(tile(node.kind, 1., &look))
             .child(
                 div()
                     .flex_1()
@@ -193,9 +203,7 @@ impl Shell {
                             .text_size(px(12.))
                             .line_height(px(16.))
                             .text_color(look.quiet)
-                            .children(
-                                (node.kind != Kind::Asked).then(|| mark(&node, 0.9, &look, cx)),
-                            )
+                            .child(mark(&node, 0.9, &look, cx))
                             .child(took),
                     ),
             )
@@ -243,9 +251,6 @@ impl Shell {
     fn about_a_step(&self, node: &Node, key: &SharedString, cx: &App) -> Div {
         let look = look(cx);
         let part = || div().mt(px(10.));
-        if node.kind == Kind::Asked {
-            return part().child(node.title.clone());
-        }
         let files = node.files.iter().rev();
         let files = files.map(|file| {
             let name = file.path.clone();
@@ -282,7 +287,9 @@ impl Shell {
                 .child(div().text_color(look.quiet).child(long(did)))
         });
         let steps: Vec<_> = steps.collect();
+        let asked = Some(node.asked.clone()).filter(|text| !text.is_empty());
         div()
+            .children(asked.map(|text| bubble(text, &look)))
             .when(!node.detail.is_empty() && node.steps.is_empty(), |it| {
                 it.child(part().text_color(look.quiet).child(node.detail.clone()))
             })
@@ -304,24 +311,13 @@ impl Shell {
     ) -> Div {
         let look = look(cx);
         let part = || div().mt(px(10.));
-        let bubble = |text: String| {
-            div().mt(px(10.)).flex().justify_end().child(
-                div()
-                    .max_w(relative(0.9))
-                    .px(px(11.))
-                    .py(px(7.))
-                    .rounded(px(13.))
-                    .rounded_br(px(4.))
-                    .bg(mix(look.raise_2, look.text, 0.12))
-                    .child(text),
-            )
-        };
         let trail = self.graphs.trails.get(&thread);
         let asked = trail.and_then(|trail| trail.asks.last());
         let asked = asked.map(|ask| ask.text.clone());
+        let asked = asked.filter(|text| !text.is_empty());
         let sent = self.canvas(key).sent.as_ref();
         let sent = sent.filter(|(to, text)| *to == thread && Some(text) != asked.as_ref());
-        let sent = sent.map(|(_, text)| bubble(text.clone()));
+        let sent = sent.map(|(_, text)| bubble(text.clone(), &look));
         let answer = trail.and_then(|trail| trail.answer.clone());
         let summary = self.hub.read(cx).index.threads.get(&thread);
         let said = summary.and_then(|listed| listed.summary.said.clone());
@@ -349,6 +345,8 @@ impl Shell {
                 .child(step.text.clone())
         });
         let plan: Vec<_> = plan.collect();
+        let earlier = trail.map_or(0, |trail| trail.earlier);
+        let earlier = (earlier > 0).then(|| words::count(u64::from(earlier), "earlier step"));
         let waits = (node.is == Is::Waits || node.is == Is::Failed) && !node.detail.is_empty();
         div()
             .when(!plan.is_empty(), |it| {
@@ -358,8 +356,9 @@ impl Shell {
             .when(waits, |it| {
                 it.child(part().text_color(look.quiet).child(node.detail.clone()))
             })
-            .children(asked.filter(|text| !text.is_empty()).map(bubble))
+            .children(asked.map(|text| bubble(text, &look)))
             .children(answer.map(|answer| part().child(answer)))
+            .children(earlier.map(|steps| part().text_color(look.quiet).child(steps)))
             .children(answers)
             .children(sent)
     }

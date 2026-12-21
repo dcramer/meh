@@ -1,10 +1,10 @@
-use super::super::{moments, newest};
+use super::super::{goes_to, moments};
 use super::*;
 use crate::sidebar::tests::Bench;
 use meh_proto::{
     event::{FileChange, PlanItem, PlanStatus},
     id::QuestionId,
-    thread::{Did, Span, Started, Summary},
+    thread::{Ask, Did, Span, Summary},
 };
 use meh_testing::Pretend as _;
 
@@ -14,7 +14,6 @@ struct Canvas {
     bench: Bench,
     boxes: Vec<GraphBox>,
     trails: Trails,
-    folds: Opens,
     only_what_runs: bool,
     at_ms: Option<u64>,
 }
@@ -25,7 +24,6 @@ impl Canvas {
             bench: Bench::new(),
             boxes: vec![],
             trails: Trails::new(),
-            folds: Opens::new(),
             only_what_runs: false,
             at_ms: None,
         }
@@ -52,7 +50,6 @@ impl Canvas {
             showing: &Showing::default(),
             answers: &Answers::memory(),
             trails: &self.trails,
-            folds: &self.folds,
             only_what_runs: self.only_what_runs,
             at_ms: self.at_ms,
             now_ms: 60 * MINUTE,
@@ -69,14 +66,7 @@ impl Canvas {
             let up = std::iter::successors(nodes[at].above, |it| nodes[*it].above);
             up.count()
         };
-        let line = |(at, node): (usize, &Node)| {
-            let folded = if node.is_folded == Some(true) {
-                " +"
-            } else {
-                ""
-            };
-            format!("{}{}{folded}", "  ".repeat(depth(at)), node.title)
-        };
+        let line = |(at, node): (usize, &Node)| format!("{}{}", "  ".repeat(depth(at)), node.title);
         nodes.iter().enumerate().map(line).collect()
     }
 }
@@ -142,26 +132,29 @@ fn asked(asks: Vec<Ask>) -> Trail {
     }
 }
 
+fn titles(nodes: &[Node], those: &[usize]) -> Vec<String> {
+    those.iter().map(|at| nodes[*at].title.clone()).collect()
+}
+
 #[test]
-fn it_goes_from_the_thread_to_what_you_asked_to_steps_to_the_threads_they_started() {
+fn each_step_and_subthread_is_beside_its_thread_in_the_order_they_began() {
     let mut canvas = Canvas::new();
     let top = canvas.has("Checkout", None, runs);
     let api = canvas.has("Cart API", Some(top), runs);
-    let stray = canvas.has("Stray", Some(top), runs);
-    let mut trail = asked(vec![
-        ask(1, "Look at it", vec![part(1, "Read it", false)]),
+    let done = canvas.has("Footer", Some(top), |_| {});
+    let began = |thread: ThreadId| thread.created_ms();
+    let from = |from_ms: u64, it: Part| Part { from_ms, ..it };
+    let trail = asked(vec![
+        ask(1, "Look at it", vec![from(1, part(1, "Read it", false))]),
         ask(
             3,
             "Build it",
-            vec![part(3, "Plan", false), part(4, "Split it up", true)],
+            vec![
+                from(began(api), part(3, "Split it up", false)),
+                from(began(done) + 1, part(4, "Wait", true)),
+            ],
         ),
     ]);
-    trail.started.push(Started {
-        thread: api,
-        ask: 3,
-        part: 4,
-        at_ms: 4 * MINUTE,
-    });
     canvas.trails.insert(top, trail);
     let its = vec![part(5, "Prices", true)];
     let trail = asked(vec![ask(5, "A long prompt from the agent", its)]);
@@ -170,54 +163,61 @@ fn it_goes_from_the_thread_to_what_you_asked_to_steps_to_the_threads_they_starte
         canvas.lines(),
         [
             "Checkout",
-            "  Look at it +",
-            "  Build it",
-            "    Plan",
-            "    Split it up",
-            "      Cart API",
-            "        Prices",
-            "  Stray",
+            "  Read it",
+            "  Split it up",
+            "  Cart API",
+            "    Prices",
+            "  Footer",
+            "  Wait",
         ]
     );
     let nodes = canvas.nodes();
-    assert_eq!(nodes[4].detail, "Reading cart.rs");
-    assert_eq!(nodes[3].detail, "Read 1 file");
-    assert!(nodes[1].leads == Leads::Nowhere && nodes[2].leads == Leads::ToWork);
-    assert_eq!(nodes[7].thread, Some(stray));
-    canvas.folds.insert(nodes[1].id.clone(), false);
-    canvas.folds.insert(nodes[2].id.clone(), true);
-    let folded = canvas.nodes();
-    assert_eq!(folded[3].hides, Is::Going);
-    assert_eq!(canvas.lines()[2], "    Read it");
+    assert_eq!(nodes[1].asked, "Look at it");
+    assert_eq!(nodes[6].detail, "Reading cart.rs");
+    assert_eq!(nodes[1].detail, "Read 1 file");
+    assert!(nodes[1].leads == Leads::Nowhere && nodes[6].leads == Leads::ToWork);
 }
 
 #[test]
-fn many_finished_threads_are_ticks_and_whats_left_is_in_front() {
+fn nothing_is_left_out_and_what_runs_is_read_first() {
     let mut canvas = Canvas::new();
     let top = canvas.has("Gateway", None, runs);
-    let done: Vec<_> = (0..32)
-        .map(|at| canvas.has(&format!("Step {at}"), Some(top), |_| {}))
-        .collect();
+    for at in 0..32 {
+        canvas.has(&format!("Thread {at}"), Some(top), |_| {});
+    }
     let last = canvas.has("The rest", Some(top), runs);
-    let started = |thread: &ThreadId| Started {
-        thread: *thread,
-        ask: 1,
-        part: 1,
-        at_ms: MINUTE,
-    };
-    let mut trail = asked(vec![ask(1, "Build it", vec![part(1, "Start them", true)])]);
-    trail.started = done.iter().chain([&last]).map(started).collect();
+    let parts = (1..=60).map(|at| part(at, &format!("Step {at}"), at == 60));
+    let trail = asked(vec![ask(1, "Build it", parts.collect())]);
     canvas.trails.insert(top, trail);
-    let nodes = canvas.nodes();
-    let titles: Vec<_> = nodes.iter().map(|node| node.title.as_str()).collect();
+    assert_eq!(canvas.nodes().len(), 1 + 32 + 1 + 60);
+    let wants = canvas.seen(|seen| wants(seen, &canvas.boxes, None));
+    assert_eq!((wants.len(), wants[0]), (33, last));
+}
+
+#[test]
+fn a_step_that_goes_on_after_a_message_stays_one_card() {
+    let mut canvas = Canvas::new();
+    let top = canvas.has("Checkout", None, runs);
+    let trail = asked(vec![
+        ask(1, "Build it", vec![part(1, "Land it", false)]),
+        ask(
+            2,
+            "In blue",
+            vec![part(2, "Land it", false), part(3, "Look", true)],
+        ),
+        ask(4, "Again", vec![part(4, "Land it", true)]),
+    ]);
+    canvas.trails.insert(top, trail);
     assert_eq!(
-        titles,
-        ["Gateway", "Build it", "Start them", "The rest", "Done"]
+        canvas.lines(),
+        ["Checkout", "  Land it", "  Look", "  Land it"]
     );
-    assert_eq!(nodes[4].ticks.len(), 32);
-    assert_eq!(nodes[4].above, Some(1));
-    let wants = canvas.seen(|seen| wants(seen, &canvas.boxes, Some(done[3])));
-    assert_eq!(wants, [done[3], last], "none of the finished ones");
+    let nodes = canvas.nodes();
+    assert_eq!(
+        (nodes[1].asked.as_str(), nodes[1].steps.len()),
+        ("Build it", 2)
+    );
+    assert_eq!(nodes[1].to_ms, Some(3 * MINUTE));
 }
 
 #[test]
@@ -234,8 +234,12 @@ fn a_question_comes_with_its_answers_and_leads_all_the_way_to_it() {
     assert_eq!(of("Cart page").aloud(), "Cart page, needs you, Which one?");
     assert_eq!(of("Checkout").leads, Leads::ToYou);
     assert_eq!(of("Webhooks").detail, "Overloaded");
-    let shown = newest(&nodes).into_iter().map(|at| nodes[at].thread);
-    assert_eq!(shown.collect::<Vec<_>>(), [Some(top), Some(cart)]);
+    let ways = goes_to(&nodes);
+    assert_eq!(nodes[ways[5][0]].thread, Some(cart));
+    assert_eq!(
+        titles(&nodes, &ways[1]),
+        ["Checkout", "Works", "Cart page", "Webhooks"]
+    );
 }
 
 #[test]
@@ -248,32 +252,11 @@ fn it_begins_at_whats_running_and_can_show_only_that() {
         .trails
         .insert(top, asked(vec![ask(1, "Build it", its)]));
     let nodes = canvas.nodes();
-    let shown = newest(&nodes).into_iter().map(|at| &nodes[at].title);
-    assert_eq!(shown.collect::<Vec<_>>(), ["Build it", "New"]);
+    let ways = goes_to(&nodes);
+    assert_eq!(titles(&nodes, &ways[4]), ["Checkout", "Failed", "New"]);
+    assert_eq!(titles(&nodes, &ways[5]), ["New"]);
     canvas.only_what_runs = true;
-    assert_eq!(canvas.lines(), ["Checkout", "  Build it", "    New"]);
-}
-
-#[test]
-fn older_steps_are_one_card_until_somebody_opens_it() {
-    let mut canvas = Canvas::new();
-    let top = canvas.has("Checkout", None, runs);
-    let parts = (1..=7).map(|at| part(at, &format!("Step {at}"), at == 7));
-    let trail = asked(vec![ask(1, "Build it", parts.collect())]);
-    canvas.trails.insert(top, trail);
-    let lines = canvas.lines();
-    assert_eq!(
-        lines[2..],
-        [
-            "    Earlier steps",
-            "    Step 5",
-            "    Step 6",
-            "    Step 7"
-        ]
-    );
-    let id = canvas.nodes()[2].id.clone();
-    canvas.folds.insert(id, false);
-    assert_eq!(canvas.lines().len(), 9);
+    assert_eq!(canvas.lines(), ["Checkout", "  New"]);
 }
 
 #[test]
@@ -293,6 +276,7 @@ fn a_step_shows_what_it_changed_and_how_it_went() {
     its.helpers.push(Helper {
         id: "h".into(),
         what: "Find it".into(),
+        from_ms: MINUTE,
         to_ms: Some(MINUTE),
         found: Some("11 calls.".into()),
         ..Helper::default()
@@ -305,14 +289,14 @@ fn a_step_shows_what_it_changed_and_how_it_went() {
     trail.plan = vec![step("One", PlanStatus::Doing)];
     canvas.trails.insert(top, trail);
     let nodes = canvas.nodes();
-    let edit = &nodes[2];
+    let edit = &nodes[1];
     assert_eq!(edit.kind, Kind::Edits);
     assert_eq!(edit.title, "Changed cart.rs");
     assert_eq!(edit.body, "41 passed");
     assert_eq!(nodes[0].plan.len(), 1);
-    assert_eq!(edit.is_folded, Some(true), "its helper is done");
-    canvas.folds.insert(edit.id.clone(), false);
-    let helper = &canvas.nodes()[3];
+    assert_eq!(edit.line(), "41 passed");
+    let helper = nodes.iter().find(|node| node.title == "Find it").unwrap();
+    assert_eq!(helper.above, Some(0));
     assert_eq!((helper.kind, helper.is), (Kind::Helper, Is::Done));
     assert_eq!(helper.body, "11 calls.");
 }
@@ -345,14 +329,10 @@ fn it_can_show_how_things_were_earlier() {
     let is = |title: &str, is| (title.to_owned(), is);
     assert_eq!(
         then(2.5),
-        [
-            is("Checkout", Is::Going),
-            is("Build it", Is::Plain),
-            is("Plan", Is::Going)
-        ]
+        [is("Checkout", Is::Going), is("Plan", Is::Going)]
     );
     assert_eq!(then(10.)[0], is("Checkout", Is::Asks));
-    assert_eq!(then(10.).len(), 3);
+    assert_eq!(then(10.).len(), 2);
     assert_eq!(then(30.)[0], is("Checkout", Is::Done));
     let bars = canvas.seen(|seen| moments(seen, &canvas.boxes));
     assert_eq!(bars.bars.len(), 3);

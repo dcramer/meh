@@ -623,8 +623,7 @@ pub fn ours() -> &'static [Arc<Extension>] {
         let read = |package: Package| Extension::read(&package).map(Arc::new);
         let all = packages![
             "extensions/changes"["tools.meh/main.ts"],
-            "extensions/files"["tools.meh/main.ts"],
-            "extensions/graph"["tools.meh/main.ts"]
+            "extensions/files"["tools.meh/main.ts"]
         ];
         let all = all.into_iter().map(read);
         all.collect::<Result<_, _>>().expect("a test reads ours")

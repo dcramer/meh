@@ -737,7 +737,7 @@ async fn a_thread_comes_with_what_its_device_has_of_it() {
 }
 
 #[tokio::test]
-async fn a_trail_is_there_when_its_device_is_off_and_asked_for_only_when_its_old() {
+async fn a_trail_is_there_when_its_device_is_off_and_asked_for_only_when_its_old_or_not_whole() {
     let mut home = Home::new();
     home.lists();
     let thread = home.start.id;
@@ -747,6 +747,7 @@ async fn a_trail_is_there_when_its_device_is_off_and_asked_for_only_when_its_old
     };
     let trail = |seq| Trail {
         seq,
+        made_by: Trail::MADE_BY,
         answer: Some(format!("answer {seq}")),
         ..Trail::default()
     };
@@ -755,10 +756,22 @@ async fn a_trail_is_there_when_its_device_is_off_and_asked_for_only_when_its_old
     let order = home.near.is_asked(asks).await;
     home.near.answers(&home.gateway, order, &trail(1));
     assert_eq!(newer.await.unwrap().unwrap(), trail(1));
-    let left = |by: &Worker, seq| {
-        let trail = Box::new(trail(seq));
+    let leaves = |by: &Worker, trail| {
+        let trail = Box::new(trail);
         by.reports(&home.gateway, Report::Trail { thread, trail });
     };
+    let left = |by: &Worker, seq| leaves(by, trail(seq));
+    leaves(
+        &home.near,
+        Trail {
+            made_by: Trail::MADE_BY - 1,
+            ..trail(1)
+        },
+    );
+    let whole = reads(&home);
+    let order = home.near.is_asked(asks).await;
+    home.near.answers(&home.gateway, order, &trail(1));
+    assert_eq!(whole.await.unwrap().unwrap(), trail(1));
     left(&home.near, 1);
     left(&home.far, 7);
     assert_eq!(reads(&home).await.unwrap().unwrap(), trail(1));
