@@ -13,7 +13,7 @@ Match the check to what changed. Start with the fastest layer that proves the ch
 
 | What changed | Verify with | Skip |
 | --- | --- | --- |
-| Rust state, protocol, drafts, view models (`crates/meh-phone`) | `cargo nextest run --locked -p meh-phone` (filter with `-E 'package(meh-phone) & test(...)'` while iterating) | Simulator, `uitest`, `qa` |
+| Rust state, protocol, drafts, view models (`crates/meh-phone`) | `cargo nextest run --locked --workspace -E 'package(meh-phone)'` (add `& test(...)` while iterating) | Simulator, `uitest`, `qa` |
 | SwiftUI layout, copy, styling, icons, themes (`ios/Meh`) | `./dev ios build`, `./dev ios look start` + `./dev ios shot <screen> dark` and `light` (plus `--size 890x626` if wide/iPad layout adapts), read the PNGs, then `./dev ios build --phone` | Full `uitest`, `qa` |
 | Platform bridge, `#if targetEnvironment(macCatalyst)` / `#if os(iOS)`, `ios/Platform`, `ios/project.yml`, FFI imports | `./dev ios build` and `./dev ios build --phone`, plus only the affected screen or test | Full `uitest`, `qa` |
 | One interactive feature (composer, skills, notifications, menus, pairing, WebKit frame, sidebar gestures) | `./dev ios uitest <Suite>/<testMethod>` (or `<Suite>`), read `target/ios-uitest/shots`, plus `./dev ios build` | Other suites, unfiltered `uitest`, `qa` |

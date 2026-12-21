@@ -8,7 +8,7 @@ const STEPS: &str = "send, send, send, send, finish, finish, step, stop, refuse,
                      crash, late send stop, finish vanish send, finish doubt send, quit, queue, \
                      hang";
 const ENDING: [&str; 4] = ["recover", "finish", "send", "finish"];
-const AGAIN: &str = "cargo nextest run --locked -p mehd -E 'test(no_history_)'";
+const AGAIN: &str = "cargo nextest run --locked --workspace -E 'test(no_history_)'";
 const ONCE_NOTHING_ELSE_HAPPENS: Duration = Duration::from_secs(1);
 
 type Prepare = Arc<dyn Fn(&mut Store) + Send + Sync>;

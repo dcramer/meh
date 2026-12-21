@@ -13,7 +13,7 @@ const STEPS: &str = "send, send, send, hear, hear, edit, edit, remove, move, mov
                      finish vanish send, finish doubt send, late, late, eager, eager, mute, \
                      compact, compact, gasp, swallow";
 const ENDING: [&str; 6] = ["recover", "answer", "end", "send", "finish", "finish"];
-const AGAIN: &str = "cargo nextest run --locked -p mehd -E 'test(no_story_)'";
+const AGAIN: &str = "cargo nextest run --locked --workspace -E 'test(no_story_)'";
 const MOST_TURNS_IT_TAKES: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

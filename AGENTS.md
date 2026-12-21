@@ -26,6 +26,9 @@
 | See the Android app on a throwaway emulator | `./dev android shot sidebar dark --mock typical` |
 | See what it did, and why it's slow, stuck or flaky | `./dev trace` |
 
+Never test or lint with `-p`. It compiles `mehd` a second time, about 5 minutes, and the checks can't use the result.
+Use `--workspace`, and choose tests with `-E`.
+
 ## Ask first
 - New UI, or feedback on UI: show mocks first, then build what they pick. A fix that keeps the design needs none.
 - The user's own meh runs on this computer: `~/.meh`, `~/.local/bin/mehd`, port 7433. Don't test against it, stop it or

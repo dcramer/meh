@@ -105,7 +105,7 @@ Call `gateway.ask_device` outside of `gateway.with`. The same request twice has 
 asks again when it got no answer.
 
 [`requests.txt`](../crates/mehd/src/gateway/together/requests.txt) lists them all.
-`MEH_WRITE_TYPES=1 cargo test -p mehd --lib the_list_has` writes it.
+`MEH_WRITE_TYPES=1 cargo nextest run --locked --workspace -E 'package(mehd) & test(the_list_has)'` writes it.
 
 ## What's true of one agent
 
