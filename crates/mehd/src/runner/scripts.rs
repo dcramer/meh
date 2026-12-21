@@ -31,6 +31,11 @@ pub async fn stop_processes(threads: &[ThreadId], program_match: Option<ProgramM
     .await;
 }
 
+pub async fn stop_server(thread: ThreadId, port: u16) {
+    processes::remember_whose_is_what().await;
+    let _ = meh_telemetry::blocking(move || processes::stop_server(thread, port)).await;
+}
+
 pub async fn uses() -> Result<Uses, String> {
     meh_telemetry::blocking(processes::used_by_each)
         .await

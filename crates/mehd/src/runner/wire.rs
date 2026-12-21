@@ -574,6 +574,10 @@ pub enum RunnerRequest {
         #[serde(default)]
         program_match: Option<ProgramMatch>,
     },
+    StopServer {
+        thread: ThreadId,
+        port: u16,
+    },
     Memory,
     EndAllSessions,
     ShutdownIfEmpty,
@@ -1245,6 +1249,10 @@ mod tests {
                 threads: vec![thread],
                 program_match: None,
             },
+        );
+        assert_wire_json(
+            r#"{"op":"stop_server","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","port":4100}"#,
+            &RunnerRequest::StopServer { thread, port: 4100 },
         );
         assert_wire_json(r#"{"op":"memory"}"#, &RunnerRequest::Memory);
         assert_wire_json(

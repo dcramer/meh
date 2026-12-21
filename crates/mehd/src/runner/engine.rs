@@ -522,6 +522,10 @@ impl Engine {
                 scripts::stop_processes(&threads, program_match).await;
                 RunnerReply::Ok
             }
+            RunnerRequest::StopServer { thread, port } => {
+                scripts::stop_server(thread, port).await;
+                RunnerReply::Ok
+            }
             RunnerRequest::Memory => match scripts::uses().await {
                 Ok(uses) => RunnerReply::Memory(uses),
                 Err(message) => RunnerReply::Error { message },

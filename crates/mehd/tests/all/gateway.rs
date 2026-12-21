@@ -69,6 +69,7 @@ use mehd::{
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
+    os::unix::process::CommandExt as _,
     path::PathBuf,
     process::Command,
     sync::{
@@ -1846,13 +1847,45 @@ async fn info_shows_the_memory_its_device_last_measured_until_everything_is_stop
         info.glance.map(|glance| glance.says)
     };
     assert_eq!(says().await.as_deref(), Some("640 MB"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_a_threads_server_leaves_the_rest_it_runs() {
+    if Command::new("python3").arg("-V").output().is_err() {
+        return;
+    }
+    let remote = remote().await;
+    remote.ready().await;
+    let thread = remote.start("hello").await;
+    settled(remote.desk.worker()).await;
+    let port = remote.desk.worker().local(thread).unwrap().port.unwrap();
+    let run = |program: &str, words: &[&str]| {
+        let mut command = Command::new(program);
+        command.args(words).env("MEH_THREAD", thread.to_string());
+        command.process_group(0).spawn().unwrap()
+    };
+    let serves = "import socket, sys, time\n\
+                  it = socket.create_server((\"127.0.0.1\", int(sys.argv[1])))\n\
+                  time.sleep(600)";
+    let mut server = run("python3", &["-c", serves, &port.to_string()]);
+    let mut other = run("sleep", &["600"]);
+    let is_up = async || {
+        let tabs = remote.app.ask(ListPanels { thread }).await.unwrap();
+        tabs.iter().any(|tab| tab.id == "preview")
+    };
+    meh_testing::until(is_up, |is_up| *is_up).await;
+    let reaper = std::thread::spawn(move || server.wait());
     let stop = UsePanel {
         thread,
-        panel: "info".into(),
+        panel: "preview".into(),
         action: json!({"do": "stop"}),
     };
     remote.app.ask(stop).await.unwrap();
-    assert_eq!(says().await, None);
+    assert!(!is_up().await);
+    reaper.join().unwrap().unwrap();
+    assert!(other.try_wait().unwrap().is_none());
+    other.kill().unwrap();
+    other.wait().unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

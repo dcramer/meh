@@ -5,7 +5,6 @@ use crate::{
     shell::Shell,
     ui::{self, Weight},
 };
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     now_ms,
@@ -14,6 +13,7 @@ use meh_client::{
     tabs::{Key, Tab, address, local_port},
     words,
 };
+use meh_link::api::threads::StopTask;
 use meh_proto::{
     pr::{PULL_REQUEST_PANEL, PrId},
     thread::State,
@@ -22,7 +22,7 @@ use meh_proto::{
 use serde_json::{Value, json};
 
 const INFO: &str = "info";
-const STOPS: &str = "Stop everything it left running?";
+const DEV_SERVER: &str = "preview";
 
 pub struct Up {
     pub name: String,
@@ -67,9 +67,23 @@ impl Shell {
         Some(info.glance.as_ref()?.says.clone())
     }
 
-    fn render_stop_all(&self, cx: &mut Context<Self>) -> AnyElement {
-        let does = Button::new("Stop", json!({"do": "stop"})).confirm(STOPS);
-        self.render_does(INFO, "Stop what it's running", does, Weight::Quiet, cx)
+    fn render_stop_running(&self, at: usize, up: &Up, cx: &mut Context<Self>) -> Stateful<Div> {
+        let server = Button::new("Stop", json!({"do": "stop"}));
+        let is_it = |doing: &Button| up.task.is_none() && doing.does == server.does;
+        let is_stopping = self.side.doing.as_ref().is_some_and(is_it);
+        let mark = ui::working(is_stopping, Weight::Quiet, cx);
+        let mark = mark.unwrap_or_else(|| ui::stop_mark(look(cx).quiet).into_any_element());
+        let (id, name) = (("stop", at), format!("Stop {}", up.name));
+        let task = up.task.clone();
+        ui::icon_button_with(mark, id, name, &self.holes, cx)
+            .mr(px(-4.))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                cx.stop_propagation();
+                match (shell.side.thread, task.clone()) {
+                    (Some(thread), Some(task)) => shell.tell(StopTask { thread, task }, cx),
+                    _ => shell.tell_tool(DEV_SERVER, server.clone(), window, cx),
+                }
+            }))
     }
 
     pub(super) fn render_running(&self, up: &[Up], cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -84,15 +98,16 @@ impl Shell {
             .gap(px(10.))
             .h(px(24.))
             .child(ui::label("Running", cx).flex_1())
-            .children(self.memory().map(|memory| note(memory, &look)))
-            .child(self.render_stop_all(cx));
+            .children(self.memory().map(|memory| note(memory, &look)));
         let rows = up.iter().enumerate().map(|(at, up)| {
             let since = up.since_ms.map(|since| words::ago(since, now));
             let since = since.unwrap_or_default();
             if let Some(tab) = &up.opens {
                 let mut tab = tab.clone();
                 tab.name.clone_from(&up.name);
-                return self.render_opens(("up", at), tab, up.about.clone(), since, cx);
+                let stop = self.render_stop_running(at, up, cx);
+                let row = self.render_opens(("up", at), tab, up.about.clone(), since, cx);
+                return row.child(stop).into_any_element();
             }
             self.render_task(at, up, since, cx)
         });
@@ -169,7 +184,8 @@ impl Shell {
             .py(px(6.))
             .child(mark)
             .child(words)
-            .child(note(since, &look));
+            .child(note(since, &look))
+            .child(self.render_stop_running(at, up, cx).my(px(-4.)));
         div().child(row).children(whole).into_any_element()
     }
 
@@ -287,7 +303,6 @@ impl Shell {
         weight: Weight,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let look = look(cx);
         let is_it = |doing: &Button| doing.does == button.does;
         let is_doing = self.side.doing.as_ref().is_some_and(is_it);
         ui::button_named(
@@ -297,7 +312,6 @@ impl Shell {
             weight,
             cx,
         )
-        .when(weight == Weight::Quiet, |it| it.text_color(look.quiet))
         .children(ui::working(is_doing, weight, cx))
         .on_click(cx.listener(move |shell, _, window, cx| {
             cx.stop_propagation();

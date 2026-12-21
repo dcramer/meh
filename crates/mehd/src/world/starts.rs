@@ -5,18 +5,17 @@ use super::{
     turn_ends,
 };
 use crate::{
-    now_ms, panels,
+    now_ms,
     worker::{Said, Update, Worker},
 };
 use meh_link::{api::Report, shared::Setup};
 use meh_proto::{
     content::Block,
-    event::{Archived, Awaited, BackgroundTask, CutOff, EventKind, TurnEnd, Wait},
+    event::{Archived, Awaited, CutOff, EventKind, TurnEnd, Wait},
     id::{DeviceId, MessageId, ThreadId, WaitId},
 };
 use meh_testing::soon;
 use meh_thread::Fact;
-use serde_json::json;
 use tokio::sync::broadcast::Receiver;
 
 async fn is_due_with(
@@ -210,24 +209,4 @@ async fn apps_hear_that_a_thread_was_woken_though_nothing_was_said() {
     assert_eq!((after.seq, before.as_stored().due), (before.seq, false));
     worker.set_most_turns(None).unwrap();
     assert!(next(false).await.as_stored().running);
-}
-
-#[tokio::test]
-async fn stopping_what_a_thread_runs_ends_the_tasks_its_agent_left() {
-    let world = World::new(1);
-    let desk = &world.devices[HERE];
-    let thread = world.thread(HERE, "One", None).await;
-    let runs = || desk.worker().summary(thread).unwrap().background.len();
-    let tests = BackgroundTask {
-        id: "b1".into(),
-        subject: "Run the tests".into(),
-        since_ms: None,
-    };
-    let tasks = vec![tests];
-    world.crowd.say(thread, EventKind::Background { tasks });
-    world.until("its tests should run", || runs() == 1).await;
-    let stop = json!({"do": "stop"});
-    let stopped = panels::act(desk, thread, None, "info", stop).await;
-    stopped.unwrap();
-    world.until("nothing should run", || runs() == 0).await;
 }

@@ -1534,6 +1534,25 @@ impl Runtime for Arc<Runners> {
         })
     }
 
+    fn stop_server(&self, thread: ThreadId, port: u16) -> Reply<'_, ()> {
+        Box::pin(async move {
+            let runners = self.state.lock().unwrap().runners.clone();
+            if runners.is_empty() {
+                scripts::stop_server(thread, port).await;
+                return Ok(());
+            }
+            let req = RunnerRequest::StopServer { thread, port };
+            for runner in runners.into_values() {
+                let _ = runner
+                    .conn
+                    .request::<RunnerRequest, RunnerReply>(&req)
+                    .await;
+                self.spawn_drain_check(runner.id.clone());
+            }
+            Ok(())
+        })
+    }
+
     fn uses(&self) -> Reply<'_, Uses> {
         Box::pin(async move {
             let runners: Vec<Arc<ConnectedRunner>> = self

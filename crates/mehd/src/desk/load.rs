@@ -69,17 +69,6 @@ impl Desk {
         Some(uses.memory.get(&thread).copied().unwrap_or(0))
     }
 
-    pub fn has_stopped_all_of(&self, thread: ThreadId) {
-        self.0.measured.send_if_modified(|measured| {
-            let Some(uses) = measured.uses.as_mut() else {
-                return false;
-            };
-            let had = uses.memory.contains_key(&thread);
-            uses.keep_only(|its| its != thread);
-            had
-        });
-    }
-
     pub fn has_measured_folders(&self, mut sizes: Sizes, own: Own) {
         self.0.measured.send_modify(|measured| {
             for (thread, had) in measured.folders.take().unwrap_or_default() {

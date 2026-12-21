@@ -223,6 +223,12 @@ pub trait Runtime: Send + Sync {
         threads: &'a [ThreadId],
         program_match: Option<ProgramMatch>,
     ) -> Reply<'a, ()>;
+    fn stop_server(&self, thread: ThreadId, port: u16) -> Reply<'_, ()> {
+        Box::pin(async move {
+            scripts::stop_server(thread, port).await;
+            Ok(())
+        })
+    }
     fn uses(&self) -> Reply<'_, Uses>;
     fn ack(&self, _run_id: &str, _seq: u64) {}
     fn ack_script(&self, _script_id: &str) {}

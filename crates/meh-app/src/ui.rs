@@ -776,6 +776,10 @@ pub fn failed(words: impl Into<SharedString>, cx: &App) -> AnyElement {
     )
 }
 
+pub fn stop_mark(colour: Rgba) -> Div {
+    div().size(px(10.)).rounded(px(2.)).bg(colour)
+}
+
 pub fn working(is: bool, on: Weight, cx: &App) -> Option<AnyElement> {
     let look = look(cx);
     let colour = match on {

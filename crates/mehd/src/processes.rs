@@ -13,7 +13,7 @@ use std::{
 };
 
 #[cfg(not(target_os = "linux"))]
-use mac::{all, first_words, memory_of, spent_by, under};
+use mac::{all, first_words, listening_on, memory_of, parents, spent_by, under};
 
 const MARK: &str = "MEH_THREAD";
 const GRACE: Duration = Duration::from_secs(5);
@@ -69,6 +69,41 @@ pub fn stop_program(thread: ThreadId, is_it: impl Fn(&str) -> bool) {
         let pids = of_the_thread.iter().map(|(pid, ())| pid.to_string());
         pids.filter(|pid| its.contains(pid)).collect()
     });
+}
+
+pub fn stop_server(thread: ThreadId, port: u16) {
+    let what_serves = RefCell::new(BTreeSet::new());
+    stop_within(GRACE, || {
+        let of_the_thread = find(of(&[thread]));
+        let mut its = what_serves.borrow_mut();
+        for pid in listening_on(port, &of_the_thread) {
+            its.extend(what_runs_with(&pid, &of_the_thread));
+        }
+        let is_one = |pid: &String| its.contains(pid);
+        of_the_thread.into_iter().filter(is_one).collect()
+    });
+}
+
+fn what_runs_with(pid: &str, of_the_thread: &[String]) -> Vec<String> {
+    let mut its = pid.parse().map(|pid| under(&[pid])).unwrap_or_default();
+    its.push(pid.to_owned());
+    if let Some(group) = group_of(pid).filter(|group| !did_meh_start(*group, of_the_thread)) {
+        let is_in_it = |pid: &&String| group_of(pid) == Some(group);
+        its.extend(of_the_thread.iter().filter(is_in_it).cloned());
+    }
+    its
+}
+
+fn did_meh_start(leader: u32, of_the_thread: &[String]) -> bool {
+    let is_the_threads = |id: u32| of_the_thread.contains(&id.to_string());
+    let its_parent = parents().get(&leader).copied();
+    is_the_threads(leader) && !its_parent.is_some_and(is_the_threads)
+}
+
+fn group_of(pid: &str) -> Option<u32> {
+    let pid = rustix::process::Pid::from_raw(pid.parse().ok()?)?;
+    let group = rustix::process::getpgid(Some(pid)).ok()?;
+    Some(group.as_raw_pid().cast_unsigned())
 }
 
 pub fn stop_with(variable: &str, grace: Duration) {
@@ -302,6 +337,33 @@ fn first_words(pid: &Pid) -> Vec<String> {
     words
         .map(|word| String::from_utf8_lossy(word).into_owned())
         .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn listening_on(port: u16, pids: &[Pid]) -> Vec<Pid> {
+    let tables = ["/proc/net/tcp", "/proc/net/tcp6"].map(std::fs::read_to_string);
+    let tables = tables.iter().flatten();
+    let sockets: BTreeSet<_> = tables.flat_map(|it| listeners_in(it, port)).collect();
+    let listens = |pid: &&Pid| {
+        let open = std::fs::read_dir(format!("/proc/{pid}/fd"));
+        let mut open = open.into_iter().flatten().flatten();
+        open.any(|it| {
+            let what = std::fs::read_link(it.path()).unwrap_or_default();
+            what.to_str().is_some_and(|what| sockets.contains(what))
+        })
+    };
+    pids.iter().filter(listens).cloned().collect()
+}
+
+#[cfg(target_os = "linux")]
+fn listeners_in(table: &str, port: u16) -> impl Iterator<Item = String> {
+    const LISTENS: &str = "0A";
+    table.lines().skip(1).filter_map(move |line| {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        let (_, at) = fields.get(1)?.rsplit_once(':')?;
+        let is_it = u16::from_str_radix(at, 16) == Ok(port) && *fields.get(3)? == LISTENS;
+        is_it.then(|| Some(format!("socket:[{}]", fields.get(9)?)))?
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -619,6 +681,66 @@ mod tests {
         stop_within(Duration::from_millis(500), || find(of(&[ours, other])));
         server.wait().unwrap();
         untouched.wait().unwrap();
+    }
+
+    const SERVER: &str = "import socket, sys, time\n\
+                          it = socket.create_server((\"127.0.0.1\", 0))\n\
+                          open(sys.argv[1], \"w\").write(str(it.getsockname()[1]))\n\
+                          time.sleep(600)";
+
+    async fn port_in(file: &Path) -> u16 {
+        let read = async || std::fs::read_to_string(file).unwrap_or_default();
+        let port = until(read, |port| !port.is_empty()).await;
+        port.parse().unwrap()
+    }
+
+    #[tokio::test]
+    async fn stops_a_server_with_what_watches_it_and_no_other() {
+        if Command::new("python3").arg("-V").output().is_err() {
+            return;
+        }
+        let folder = meh_testing::Folder::new();
+        let [program, one, other] = ["server.py", "one", "other"].map(|name| folder.join(name));
+        std::fs::write(&program, SERVER).unwrap();
+        let serve = |port: &Path| format!("python3 '{}' '{}'", program.display(), port.display());
+        let leads =
+            "import os, sys; os.setpgid(0, 0); os.execvp(\"sh\", [\"sh\", \"-c\", sys.argv[1]])";
+        let script = format!(
+            "python3 -c '{leads}' \"while :; do {}; sleep 0.1; done\" & {} & wait",
+            serve(&one),
+            serve(&other)
+        );
+        let thread = ThreadId::made_at(1);
+        let mut agent = start(thread, &script);
+        let (one, other) = (port_in(&one).await, port_in(&other).await);
+        stop_server(ThreadId::made_at(2), one);
+        assert_eq!(listening_on(one, &find(of(&[thread]))).len(), 1);
+        stop_server(thread, one);
+        let left = BTreeSet::from_iter(find(of(&[thread])));
+        let served = listening_on(other, &find(of(&[thread])));
+        assert_eq!(served.len(), 1);
+        assert_eq!(left, [agent.id().to_string(), served[0].clone()].into());
+        let reaper = std::thread::spawn(move || agent.wait());
+        stop(thread);
+        reaper.join().unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_server_in_its_agents_group_stops_without_the_agent() {
+        if Command::new("python3").arg("-V").output().is_err() {
+            return;
+        }
+        let folder = meh_testing::Folder::new();
+        let [program, port] = ["server.py", "port"].map(|name| folder.join(name));
+        std::fs::write(&program, SERVER).unwrap();
+        let (program, says) = (program.display(), port.display());
+        let thread = ThreadId::made_at(1);
+        let script = format!("python3 '{program}' '{says}' & wait; exec sleep 600");
+        let mut agent = start(thread, &script);
+        stop_server(thread, port_in(&port).await);
+        assert_eq!(find(of(&[thread])), [agent.id().to_string()]);
+        agent.kill().unwrap();
+        agent.wait().unwrap();
     }
 
     #[tokio::test]

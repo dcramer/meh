@@ -98,7 +98,7 @@ async fn a_devices_day_is_there_while_its_off_with_what_it_measured_alone() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn what_a_thread_uses_goes_once_its_stopped_or_deleted() {
+async fn what_a_thread_uses_goes_once_its_deleted() {
     let remote = remote().await;
     remote.ready().await;
     let (thread, load) = (remote.start("hello").await, nearly_out_of_memory());
@@ -117,8 +117,6 @@ async fn what_a_thread_uses_goes_once_its_stopped_or_deleted() {
             .map(|it| (it.memory_bytes, it.taken.all_bytes()))
     };
     meh_testing::until(uses, |uses| *uses == Some((GIB, GIB))).await;
-    remote.desk.has_stopped_all_of(thread);
-    meh_testing::until(uses, |uses| *uses == Some((0, GIB))).await;
     remote.desk.worker().delete(thread).await.unwrap();
     meh_testing::until(uses, Option::is_none).await;
 }

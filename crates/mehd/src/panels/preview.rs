@@ -31,17 +31,18 @@ impl Panel for Preview {
 
     fn tab(&self, context: &Context<'_>, tab: Tab) -> Option<Tab> {
         let port = context.desk.worker().local(context.thread).ok()?.port?;
-        let here = (std::net::Ipv4Addr::LOCALHOST, port).into();
-        std::net::TcpStream::connect_timeout(&here, Duration::from_millis(200)).ok()?;
-        Some(Tab {
+        is_up(port).then(|| Tab {
             url: Some(format!("http://localhost:{port}/")),
             ..tab
         })
     }
 
-    fn act<'a>(&'a self, context: Context<'a>, _: Value) -> Reply<'a, Shown, Failure> {
+    fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown, Failure> {
         Box::pin(async move {
             let worker = context.desk.worker();
+            if action["do"] == "stop" {
+                stop(&context).await?;
+            }
             let mut url = None;
             let mut after = 0;
             loop {
@@ -68,6 +69,25 @@ impl Panel for Preview {
             Ok(show(View::Page { url }))
         })
     }
+}
+
+fn is_up(port: u16) -> bool {
+    let here = (std::net::Ipv4Addr::LOCALHOST, port).into();
+    std::net::TcpStream::connect_timeout(&here, Duration::from_millis(200)).is_ok()
+}
+
+async fn stop(context: &Context<'_>) -> Result<(), Failure> {
+    let local = context.desk.worker().local(context.thread).map_err(say)?;
+    let Some(port) = local.port else {
+        return Ok(());
+    };
+    let runtime = context.desk.runtime();
+    runtime.stop_server(context.thread, port).await?;
+    let goes_on = meh_telemetry::blocking(move || is_up(port)).await;
+    if goes_on.map_err(say)? {
+        return Err(format!("something still answers on port {port}").into());
+    }
+    Ok(())
 }
 
 const HOP: [&str; 8] = [

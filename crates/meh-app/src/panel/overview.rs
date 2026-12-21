@@ -116,7 +116,8 @@ impl Shell {
             if let Some(used) = &thing.used {
                 tab.icon = self.icon_of_screens(&used.by, cx);
             }
-            rows.push(self.render_opens(("thing", at), tab, more, when, cx));
+            let row = self.render_opens(("thing", at), tab, more, when, cx);
+            rows.push(row.into_any_element());
         }
         (!rows.is_empty()).then(|| section(ui::label(self.shown_by(cx), cx), rows))
     }
@@ -137,6 +138,7 @@ impl Shell {
             when,
             cx,
         )
+        .into_any_element()
     }
 
     fn render_opens(
@@ -146,7 +148,7 @@ impl Shell {
         more: String,
         when: String,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Stateful<Div> {
         let look = look(cx);
         line(id, tab.name.clone(), cx)
             .items_center()
@@ -158,7 +160,6 @@ impl Shell {
             .on_click(
                 cx.listener(move |shell, _, window, cx| shell.open_tab(tab.clone(), window, cx)),
             )
-            .into_any_element()
     }
 }
 

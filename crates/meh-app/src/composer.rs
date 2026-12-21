@@ -763,7 +763,7 @@ impl Shell {
             .ring_outside(&look)
             .cursor_pointer()
             .tooltip(ui::tip(tip, &self.holes))
-            .child(div().size(px(10.)).rounded(px(2.)).bg(look.ink))
+            .child(ui::stop_mark(look.ink))
             .on_click(cx.listener(move |shell, click: &ClickEvent, window, cx| {
                 shell.composer.focus(window, cx);
                 let is_the_rest_of_a_double_click_on_send = click.click_count() > 1;

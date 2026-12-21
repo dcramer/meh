@@ -1,12 +1,8 @@
 use super::{Context, Panel, show};
 use crate::adapter::Reply;
-use crate::desk::Desk;
 use crate::words::say;
 use meh_link::answer::Failure;
-use meh_proto::{
-    id::ThreadId,
-    ui::{Glance, Shown, Tab, View},
-};
+use meh_proto::ui::{Glance, Shown, Tab, View};
 use serde_json::Value;
 
 pub struct Info;
@@ -34,14 +30,9 @@ impl Panel for Info {
         })
     }
 
-    fn act<'a>(&'a self, context: Context<'a>, action: Value) -> Reply<'a, Shown, Failure> {
+    fn act<'a>(&'a self, context: Context<'a>, _: Value) -> Reply<'a, Shown, Failure> {
         Box::pin(async move {
             let Context { desk, thread, .. } = context;
-            if action["do"] == "stop" {
-                stop_its_tasks(desk, thread).await;
-                let _ = desk.runtime().stop_processes(&[thread], None).await;
-                desk.has_stopped_all_of(thread);
-            }
             let local = desk.worker().local(thread).map_err(say)?;
             let mut code = vec!["Branch".to_owned()];
             let folder = if local.removed {
@@ -60,17 +51,5 @@ impl Panel for Info {
             rows.extend(local.port.map(|port| ("Port".to_owned(), port.to_string())));
             Ok(show(View::Facts { rows, code }))
         })
-    }
-}
-
-async fn stop_its_tasks(desk: &Desk, thread: ThreadId) {
-    let tasks = desk
-        .worker()
-        .summary(thread)
-        .map(|summary| summary.background);
-    for task in tasks.unwrap_or_default() {
-        if let Err(why) = desk.worker().stop_task(thread, task.id).await {
-            tracing::warn!("the agent didn't stop its task: {why}");
-        }
     }
 }
