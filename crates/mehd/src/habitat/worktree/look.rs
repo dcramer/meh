@@ -17,7 +17,8 @@ pub struct Unsaved {
 }
 
 fn status(folder: &Path) -> Result<Vec<String>> {
-    let all = ["--untracked-files=all", "--ignore-submodules=none"];
+    let doesnt_go_into_submodules = "--ignore-submodules=dirty";
+    let all = ["--untracked-files=all", doesnt_go_into_submodules];
     let ask = ["status", "--porcelain=v2", "-z", "--no-renames"];
     let said = git(folder, ask.into_iter().chain(all))?;
     let entries = said.split_terminator('\0');

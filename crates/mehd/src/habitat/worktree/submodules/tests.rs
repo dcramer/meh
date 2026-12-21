@@ -1,9 +1,10 @@
 use super::*;
 use crate::{
-    habitat::worktree::{OnUnsaved, look, look::Look, restore},
+    habitat::worktree::{OnUnsaved, last_worked_in_ms, look, look::Look, restore},
     repository::fixture::{Repo, commit, give_identity},
 };
-use std::fs;
+use meh_testing::Folder;
+use std::{fs, os::unix::fs::PermissionsExt as _};
 
 pub struct Project {
     pub repo: Repo,
@@ -338,6 +339,27 @@ fn a_submodule_replaced_by_a_link_is_kept() {
         fs::remove_dir_all(thread.at("libs/sub")).unwrap();
         std::os::unix::fs::symlink("..", thread.at("libs/sub")).unwrap();
     });
+}
+
+#[test]
+fn a_link_to_the_worktree_itself_doesnt_make_git_go_round_forever() {
+    let project = Project::new();
+    let thread = project.with_submodules("Goes round");
+    fs::remove_dir_all(thread.at("libs/sub")).unwrap();
+    std::os::unix::fs::symlink("..", thread.at("libs/sub")).unwrap();
+    let asked = Folder::new();
+    let hook = asked.join("hook");
+    let times = asked.join("times");
+    let script = format!("#!/bin/sh\necho once >> {}\nexit 1\n", times.display());
+    fs::write(&hook, script).unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    let monitor = format!("config core.fsmonitor {}", hook.display());
+    run(&thread.tree.path, &monitor);
+
+    assert!(thread.look().unsaved.uncommitted);
+    last_worked_in_ms(&thread.tree).unwrap();
+    let asked = fs::read_to_string(times).unwrap().lines().count();
+    assert!(asked <= 20, "git asked {asked} times");
 }
 
 fn push_to_shared(thread: &Thread, name: &str) {
