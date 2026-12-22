@@ -343,7 +343,7 @@ async fn an_agent_reads_any_panel_beside_its_thread() {
     };
     place.person().ask(types).await.unwrap();
     let prints = async || reads("Terminal");
-    meh_testing::until(prints, |seen| seen.contains("\n42 tests failed")).await;
+    meh_testing::until(prints, |seen| seen.contains("42 tests failed")).await;
 
     let manifest = json!({
         "name": "notes",
