@@ -136,10 +136,10 @@ impl Starting {
         let profile = self.start.profile.filter(|_| self.start.picked.profile);
         let chats = recent::chats(index, profile);
         let is_chat = state.is_for_chats(project);
-        let no_project = chats.map(|id| row(id, NO_PROJECT.to_owned(), is_chat));
+        let chat = chats.map(|id| row(id, CHAT.to_owned(), is_chat));
         let real = compose::projects(index).into_iter();
         let real = real.map(|its| row(its.id, its.name, its.id == project));
-        let rows: Vec<_> = no_project.into_iter().chain(real).collect();
+        let rows: Vec<_> = chat.into_iter().chain(real).collect();
         let used = |its: ProjectId| Pick::Project {
             project: chats.filter(|_| state.is_for_chats(its)).unwrap_or(its),
         };
@@ -248,11 +248,11 @@ fn with_a_choice(lists: Vec<List>) -> Vec<List> {
     lists.into_iter().filter(List::has_a_choice).collect()
 }
 
-const NO_PROJECT: &str = "No project";
+const CHAT: &str = "Chat";
 
 fn project_name(index: &Index, project: ProjectId) -> String {
     match index.state.is_for_chats(project) {
-        true => NO_PROJECT.to_owned(),
+        true => CHAT.to_owned(),
         false => meh_client::project_name(index, project),
     }
 }
@@ -431,13 +431,13 @@ mod tests {
         starting.pick(&bench.index, on(bench.laptop));
         let said = starting.news(&bench.index).expect("it's new");
         let projects = rows(&said, "Project");
-        assert_eq!(names(projects), ["No project", "chop"], "not one a group");
+        assert_eq!(names(projects), ["Chat", "chop"], "not one a group");
         assert_eq!(projects[0]["mark"], json!({"icon": "message-circle"}));
 
         starting.pick(&bench.index, pick(&projects[0]));
         let said = starting.news(&bench.index).expect("it changed");
-        assert_eq!(said["title"]["name"], "No project");
-        assert_eq!(chosen(&said, "Project"), ["No project"]);
+        assert_eq!(said["title"]["name"], "Chat");
+        assert_eq!(chosen(&said, "Project"), ["Chat"]);
         let state = &bench.index.state;
         assert_eq!(said["project"], json!(state.chats_of(bench.profile)));
 
@@ -446,7 +446,7 @@ mod tests {
         starting.pick(&bench.index, pick(its.expect("the other group's")));
         let said = starting.news(&bench.index).expect("it changed");
         assert_eq!(chosen(&said, "Profile"), ["Codex"]);
-        assert_eq!(chosen(&said, "Project"), ["No project"]);
+        assert_eq!(chosen(&said, "Project"), ["Chat"]);
         assert_eq!(said["project"], json!(state.chats_of(codex)));
     }
 
