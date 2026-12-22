@@ -171,22 +171,35 @@ impl Gateway {
             only_lead_out: through(Through::OnlyOut),
             certificate,
         };
-        if own.and_then(|own| own.gateway).as_ref() == Some(&its) {
+        if own.and_then(|own| own.gateway).as_ref() != Some(&its) {
+            self.core().save(While::ItMoves, Keep::ForSure, |step| {
+                step.edit(|state| {
+                    if let Some(own) = state.devices.get_mut(&self.0.own) {
+                        own.gateway = Some(its);
+                    }
+                    Ok(())
+                })
+            })?;
+        }
+        let is_moving = !matches!(self.core().access.moving(), Moving::No);
+        if !is_moving {
+            let cleared = self.is_the_only_one();
+            log_error("couldn't clear another gateway's address", cleared);
+        }
+        Ok(())
+    }
+
+    pub fn is_the_only_one(&self) -> Result<()> {
+        let mut core = self.core();
+        let own = self.0.own;
+        let mut devices = core.settings.state().devices.iter();
+        if !devices.any(|(id, device)| *id != own && device.gateway.is_some()) {
             return Ok(());
         }
-        self.leads_to(self.0.own, Some(its))
-    }
-
-    pub fn isnt_the_gateway(&self, before: DeviceId) -> Result<()> {
-        self.leads_to(before, None)
-    }
-
-    fn leads_to(&self, id: DeviceId, its: Option<meh_link::shared::Gateway>) -> Result<()> {
-        self.core().save(While::ItMoves, Keep::ForSure, |step| {
+        core.save(While::ItMoves, Keep::ForSure, |step| {
             step.edit(|state| {
-                if let Some(device) = state.devices.get_mut(&id) {
-                    device.gateway = its;
-                }
+                let others = state.devices.iter_mut().filter(|(id, _)| **id != own);
+                others.for_each(|(_, device)| device.gateway = None);
                 Ok(())
             })
         })

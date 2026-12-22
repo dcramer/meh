@@ -254,7 +254,7 @@ pub async fn settle_in(gateway: &Gateway, home: &Home, before: &Before) -> bool 
         }
     });
     log_error("couldn't save that this is the gateway", saved);
-    let noted = gateway.isnt_the_gateway(before.paired.gateway);
+    let noted = gateway.is_the_only_one();
     log_error("couldn't note who the gateway is", noted);
     true
 }

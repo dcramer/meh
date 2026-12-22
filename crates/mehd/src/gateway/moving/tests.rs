@@ -175,3 +175,35 @@ async fn a_vpn_that_only_leads_out_isnt_called_a_way_in_or_a_local_network() {
     assert_eq!(own.on_a_vpn, ["100.101.2.3:7433"]);
     assert_eq!(own.only_lead_out, ["10.64.12.7:7433"]);
 }
+
+#[tokio::test]
+async fn only_the_gateway_looks_like_one_once_no_move_is_going_on() {
+    let bench = Bench::new();
+    let gateway = &bench.gateway;
+    let before = Worker::joins(gateway, 2).id;
+    let at_home = Entrance {
+        through: Through::Network,
+        at: "192.168.1.24:7433".parse().unwrap(),
+    };
+    let look_like_one = || {
+        let devices = gateway.index().state.devices;
+        let those = devices.into_iter().filter(|(_, its)| its.gateway.is_some());
+        those.map(|(id, _)| id).collect::<Vec<_>>()
+    };
+    gateway.is_at(&[at_home]).unwrap();
+    let put_back = gateway.core().save(While::ItMoves, Keep::ForSure, |step| {
+        step.edit(|state| {
+            let its = state.devices[&gateway.id()].gateway.clone();
+            state.devices.get_mut(&before).unwrap().gateway = its;
+            Ok(())
+        })
+    });
+    put_back.unwrap();
+
+    gateway.only(before);
+    gateway.is_at(&[at_home]).unwrap();
+    assert_eq!(look_like_one().len(), 2, "the move isn't over");
+    gateway.core().moves(Moving::No);
+    gateway.is_at(&[at_home]).unwrap();
+    assert_eq!(look_like_one(), [gateway.id()]);
+}

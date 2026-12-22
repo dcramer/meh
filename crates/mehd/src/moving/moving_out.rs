@@ -321,12 +321,12 @@ pub fn settle(gateway: &Gateway, device: DeviceId, stays: bool) -> Result<(), Ga
 fn settled(gateway: &Gateway, home: &Home) {
     trial::forget_gateway_once_it_works(home);
     let taken = Config::change(home, |config| config.taken.take());
-    let Some(Some(taken)) = log_error("couldn't save that this is the gateway", taken) else {
+    let Some(Some(_)) = log_error("couldn't save that this is the gateway", taken) else {
         return;
     };
     let _ = std::fs::remove_dir_all(folder(home));
     gateway.carry_on();
     tracing::info!("this device is the gateway now");
-    let noted = gateway.isnt_the_gateway(taken.from);
+    let noted = gateway.is_the_only_one();
     log_error("couldn't note who the gateway is", noted);
 }
