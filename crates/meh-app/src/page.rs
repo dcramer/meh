@@ -1,4 +1,4 @@
-use crate::{fence, hub::Hub, web::Web};
+use crate::{fence, hub::Hub, names::InPage, web::Web};
 use gpui_kit::*;
 use meh_client::{
     board::Board,
@@ -28,6 +28,7 @@ impl View for InWindow {
 pub struct Page {
     hub: Entity<Hub>,
     conversation: Conversation<InWindow>,
+    names: InPage,
 }
 
 impl Deref for Page {
@@ -69,6 +70,8 @@ impl Page {
         let (conversation, mut came) = Conversation::new(InWindow(Rc::default()), own, copies);
         let web = Rc::downgrade(&conversation.view().0);
         let serves = conversation.serves().clone();
+        let names = InPage::default();
+        let hears_names = names.clone();
         let page = cx.new(|cx: &mut Context<Self>| {
             cx.spawn(async move |page, cx| {
                 while let Some(first) = came.recv().await {
@@ -89,7 +92,11 @@ impl Page {
                 }
             })
             .detach();
-            Self { hub, conversation }
+            Self {
+                hub,
+                conversation,
+                names,
+            }
         });
         let (post, mut posts) = unbounded_channel();
         let hears = page.downgrade();
@@ -102,7 +109,7 @@ impl Page {
                     .with_devtools(cfg!(debug_assertions))
                     .with_asynchronous_custom_protocol("meh".into(), serve_page(serves.clone()))
                     .with_asynchronous_custom_protocol("meh-app".into(), serve_frame(serves))
-                    .with_ipc_handler(listen(post))
+                    .with_ipc_handler(listen(post, hears_names))
                     .with_navigation_handler(|url| is_own(&url))
                     .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
                     .with_download_started_handler(|_, _| false)
@@ -125,6 +132,10 @@ impl Page {
             })
             .detach();
         page
+    }
+
+    pub fn names(&self) -> InPage {
+        self.names.clone()
     }
 
     pub fn web(&self) -> &Rc<Web> {
@@ -193,10 +204,10 @@ fn is_own(url: &str) -> bool {
         || url == "about:blank"
 }
 
-fn listen(post: UnboundedSender<Value>) -> impl Fn(wry::http::Request<String>) {
+fn listen(post: UnboundedSender<Value>, names: InPage) -> impl Fn(wry::http::Request<String>) {
     move |request| {
         if let Ok(message) = serde_json::from_str::<Value>(request.body())
-            && !crate::names::heard(&message)
+            && !names.heard(&message)
         {
             let _ = post.send(message);
         }

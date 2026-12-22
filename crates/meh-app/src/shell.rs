@@ -15,7 +15,7 @@ use crate::{
     leaving,
     look::{SLAB, look},
     motion::{News, pace},
-    names,
+    names::{self, PageAt},
     over::{Answer, Kind, Over, Wait, then},
     page::{self, PageEvent},
     panel::{Graphs, InProjects, Loaded, Region, Side, is_ours},
@@ -1745,9 +1745,14 @@ impl Render for Shell {
         };
         let watch = {
             let (away, shell) = (self.away.clone(), cx.entity_id());
-            let page_at = self.region.clone();
+            let mut pages = vec![(self.page.read(cx).names(), self.region.clone(), None)];
+            pages.extend(self.side.names(cx));
             move |_: Bounds<Pixels>, (): (), window: &mut Window, cx: &mut App| {
-                names::tell(window, page_at.get(), cx);
+                let pages = pages.into_iter().map(|(names, region, tab)| {
+                    let bounds = region.get();
+                    PageAt { names, bounds, tab }
+                });
+                names::tell(window, pages.collect(), cx);
                 window.on_mouse_event({
                     let away = away.clone();
                     move |_: &MouseExitEvent, _, _, cx| {

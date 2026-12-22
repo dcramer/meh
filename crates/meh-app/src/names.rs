@@ -2,7 +2,7 @@ use crate::zoom::zoom;
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{cell::RefCell, path::PathBuf, sync::LazyLock};
+use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::LazyLock};
 
 static FILE: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
     let file = std::env::var_os("MEH_LOOK").filter(|_| cfg!(debug_assertions));
@@ -31,8 +31,48 @@ if (window === top) {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Spot {
     name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tab: Option<String>,
     #[serde(flatten)]
     place: Place,
+}
+
+#[derive(Clone, Default)]
+pub struct InPage(Rc<RefCell<Vec<Spot>>>);
+
+impl InPage {
+    pub fn heard(&self, message: &Value) -> bool {
+        let Some(names) = message.get("look").filter(|_| wanted()) else {
+            return false;
+        };
+        self.are(Deserialize::deserialize(names).unwrap_or_default());
+        DRAWN.with_borrow_mut(Drawn::write);
+        true
+    }
+
+    fn are(&self, names: Vec<Spot>) {
+        self.0.replace(names);
+    }
+}
+
+pub struct PageAt {
+    pub names: InPage,
+    pub bounds: Option<Bounds<Pixels>>,
+    pub tab: Option<String>,
+}
+
+impl PageAt {
+    fn spots(&self) -> Vec<Spot> {
+        let Some(bounds) = self.bounds else {
+            return vec![];
+        };
+        let names = self.names.0.borrow();
+        let here = names.iter().cloned().map(|spot| Spot {
+            tab: self.tab.clone(),
+            ..spot.moved(bounds.origin)
+        });
+        here.collect()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -45,8 +85,7 @@ struct Place {
 #[derive(Default)]
 struct Drawn {
     window: Vec<Spot>,
-    page: Vec<Spot>,
-    region: Option<Bounds<Pixels>>,
+    pages: Vec<PageAt>,
     corner: Point<Pixels>,
     zoom: f32,
     written: String,
@@ -55,17 +94,16 @@ struct Drawn {
 thread_local!(static DRAWN: RefCell<Drawn> = RefCell::default());
 
 impl Drawn {
+    fn spots(&self) -> Vec<Spot> {
+        let pages = self.pages.iter().flat_map(PageAt::spots);
+        let all = pages.chain(self.window.iter().cloned());
+        all.map(|spot| spot.zoomed(self.zoom).moved(self.corner))
+            .collect()
+    }
+
     fn write(&mut self) {
         let Some(file) = FILE.as_ref() else { return };
-        let page = self.region.iter().flat_map(|region| {
-            let inside = self.page.iter().cloned();
-            inside.map(|spot| spot.moved(region.origin))
-        });
-        let all = page.chain(self.window.iter().cloned());
-        let all: Vec<_> = all
-            .map(|spot| spot.zoomed(self.zoom).moved(self.corner))
-            .collect();
-        let text = serde_json::to_string(&all).unwrap_or_default();
+        let text = serde_json::to_string(&self.spots()).unwrap_or_default();
         let half = file.with_extension("half");
         if text != self.written
             && std::fs::write(&half, &text).is_ok()
@@ -143,7 +181,10 @@ pub fn field(name: impl Into<SharedString>, field: impl IntoElement) -> Div {
 
 pub fn spot(name: impl Into<SharedString>) -> Option<impl IntoElement> {
     let name = name.into().to_string();
-    cover(move |drawn, place| drawn.window.push(Spot { name, place }))
+    cover(move |drawn, place| {
+        let tab = None;
+        drawn.window.push(Spot { name, tab, place });
+    })
 }
 
 pub fn off(is: bool) -> Option<impl IntoElement> {
@@ -165,32 +206,95 @@ pub fn forget() {
     DRAWN.with_borrow_mut(|drawn| drawn.window.clear());
 }
 
-pub fn tell(window: &Window, page: Option<Bounds<Pixels>>, cx: &App) {
+pub fn tell(window: &Window, pages: Vec<PageAt>, cx: &App) {
     DRAWN.with_borrow_mut(|drawn| {
-        drawn.region = page;
+        drawn.pages = pages;
         drawn.zoom = zoom(cx);
         drawn.corner = window.bounds().origin;
         drawn.write();
     });
 }
 
-pub fn heard(message: &Value) -> bool {
-    let Some(names) = message.get("look").filter(|_| wanted()) else {
-        return false;
-    };
-    DRAWN.with_borrow_mut(|drawn| {
-        drawn.page = Deserialize::deserialize(names).unwrap_or_default();
-        drawn.write();
-    });
-    true
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Bounds, Pixels, Place, point, px, size};
+    use super::{Bounds, Drawn, InPage, PageAt, Pixels, Place, Spot, point, px, size};
 
     fn area(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
+    }
+
+    const TAB: &str = "plan.png";
+
+    fn called(name: &str, x: f32, beyond: Option<[f32; 4]>) -> Spot {
+        let at = [x, 10., 20., 20.];
+        let (name, tab) = (name.to_owned(), None);
+        let place = Place { at, beyond };
+        Spot { name, tab, place }
+    }
+
+    fn shown(names: &InPage, x: f32, tab: Option<&str>) -> PageAt {
+        PageAt {
+            names: names.clone(),
+            bounds: Some(area(x, 50., 400., 600.)),
+            tab: tab.map(str::to_owned),
+        }
+    }
+
+    fn drawn(pages: Vec<PageAt>) -> Vec<(String, Option<String>, f32)> {
+        let drawn = Drawn {
+            pages,
+            zoom: 1.,
+            ..Drawn::default()
+        };
+        let all = drawn.spots().into_iter();
+        all.map(|spot| (spot.name, spot.tab, spot.place.at[0]))
+            .collect()
+    }
+
+    #[test]
+    fn each_page_has_its_names_in_its_own_place_while_it_shows() {
+        let (thread, panel) = (InPage::default(), InPage::default());
+        let both = || {
+            drawn(vec![
+                shown(&thread, 200., None),
+                shown(&panel, 800., Some(TAB)),
+            ])
+        };
+        let copy = |tab: Option<&str>, x| ("Copy".to_owned(), tab.map(str::to_owned), x);
+        thread.are(vec![called("Copy", 5., None)]);
+        panel.are(vec![called("Copy", 5., None)]);
+        assert_eq!(both(), [copy(None, 205.), copy(Some(TAB), 805.)]);
+
+        thread.are(vec![called("Copy", 6., None)]);
+        assert_eq!(both(), [copy(None, 206.), copy(Some(TAB), 805.)]);
+
+        panel.are(vec![called("Copy", 7., None)]);
+        let hidden = PageAt {
+            bounds: None,
+            ..shown(&panel, 800., Some(TAB))
+        };
+        let without = drawn(vec![shown(&thread, 200., None), hidden]);
+        assert_eq!(without, [copy(None, 206.)]);
+        assert_eq!(both(), [copy(None, 206.), copy(Some(TAB), 807.)]);
+        let alone = drawn(vec![shown(&panel, 200., Some(TAB))]);
+        assert_eq!(alone, [copy(Some(TAB), 207.)]);
+    }
+
+    #[test]
+    fn a_page_scrolls_where_it_is_on_a_screen_thats_zoomed() {
+        let panel = InPage::default();
+        panel.are(vec![called("Save", 5., Some([0., 0., 400., 600.]))]);
+        let drawn = Drawn {
+            pages: vec![shown(&panel, 800., Some(TAB))],
+            zoom: 2.,
+            corner: point(px(30.), px(40.)),
+            ..Drawn::default()
+        };
+        let place = Place {
+            at: [1640., 160., 40., 40.],
+            beyond: Some([1630., 140., 800., 1200.]),
+        };
+        assert_eq!(drawn.spots()[0].place, place);
     }
 
     #[test]

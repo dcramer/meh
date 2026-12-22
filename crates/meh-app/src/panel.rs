@@ -38,7 +38,7 @@ use crate::{
     launching::shown_once_drawn,
     look::{Look, look},
     motion,
-    names::{self, Named as _},
+    names::{self, InPage, Named as _},
     page::Page,
     preview::Preview,
     rows::{self, group, panel},
@@ -172,6 +172,16 @@ impl Side {
         let larges = self.larges.values();
         let larges = larges.map(|large| (large.web(cx), large.bounds.clone()));
         pages.chain(larges).collect()
+    }
+
+    pub fn names(&self, cx: &App) -> Vec<(InPage, Region, Option<String>)> {
+        let tabs = self.tabs.open.iter();
+        let shown = tabs.filter_map(|tab| Some((tab, self.larges.get(&tab.key)?)));
+        let names = shown.map(|(tab, large)| {
+            let names = large.page.read(cx).names();
+            (names, large.bounds.clone(), Some(tab.name.clone()))
+        });
+        names.collect()
     }
 
     pub fn blocks(&self) -> impl Iterator<Item = &Entity<Page>> {

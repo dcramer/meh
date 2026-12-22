@@ -58,7 +58,8 @@ Steps, in order:
   shot:name                 a picture on the way
   reopen                    close the app and open it again
 Names are what's written there, or what a picture does. The start of one is enough, and
-"Remove#2" is the second of several. 640,120 works in place of a name.
+"Remove#2" is the second of several. "Copy in plan.png" is the one in that tab of the side
+panel. 640,120 works in place of a name.
 
 The agents are pretend ones. They ask a question and then fix a bug, unless your message
 says quick, fail, long, huge or slow.`;
@@ -301,7 +302,7 @@ async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: 
       }
       const found = pick(spots().filter(isSeen), name);
       if (found.length > 1) {
-        throw new Error(`${found.length} are called ${name}: ${found.map((spot) => spot.name).join(' | ')}. Say more of it, or ${name}#1`);
+        throw new Error(`${found.length} are called ${name}: ${found.map(whole).join(' | ')}. Say more of it, or ${name}#1`);
       }
       const at = found.length ? middle(found[0]).join() : '';
       if (at && at === last) return at.split(',');
@@ -425,10 +426,13 @@ async function inside({ app, mehd, size, wsl, many, reach: whoConnects, github: 
   }).listen(socket);
 }
 
+const whole = ({ name, tab }) => (tab ? `${name} in ${tab}` : name);
+const called = (spot) => [spot.name, whole(spot)].map((name) => name.toLowerCase());
+
 export function pick(spots, wanted) {
   const [, name, which] = wanted.toLowerCase().match(/^(.*?)(?:#(\d+))?$/s);
   const ways = [(it) => it === name, (it) => it.startsWith(name), (it) => it.includes(name)];
-  const all = ways.map((is) => spots.filter((spot) => is(spot.name.toLowerCase()))).find((some) => some.length) ?? [];
+  const all = ways.map((is) => spots.filter((spot) => called(spot).some(is))).find((some) => some.length) ?? [];
   return which ? all.slice(which - 1, which) : all;
 }
 
@@ -436,15 +440,15 @@ const isSeen = (spot) => !spot.beyond;
 
 export function furtherOn(spots, name) {
   const [hidden, another] = pick(spots.filter((spot) => !isSeen(spot)), name);
-  const isExact = hidden?.name.toLowerCase() === name.toLowerCase();
+  const isJust = (spot) => !!spot && called(spot).includes(name.toLowerCase());
   const seen = pick(spots.filter(isSeen), name);
-  const isBetter = isExact && seen[0]?.name.toLowerCase() !== name.toLowerCase();
+  const isBetter = isJust(hidden) && !isJust(seen[0]);
   return another || (seen.length && !isBetter) ? undefined : hidden;
 }
 
 function listed(spots, between = ' | ') {
   const where = ({ at, beyond }) => (beyond ? ` (further ${at[1] < beyond[1] ? 'up' : 'down'})` : '');
-  return spots.filter((spot) => spot.name).map((spot) => spot.name + where(spot)).join(between);
+  return spots.filter((spot) => spot.name).map((spot) => whole(spot) + where(spot)).join(between);
 }
 
 function shown(screen) {
