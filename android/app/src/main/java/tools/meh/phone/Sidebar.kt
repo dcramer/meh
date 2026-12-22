@@ -128,7 +128,10 @@ fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Uni
                 if (typed.isEmpty()) {
                     items(section.rows("rows"), key = { section.str("id") + it.str("thread") }) { row ->
                         val place = Place.Thread(row.str("thread"))
-                        ThreadRow(gateway, choosing, row, pins, trail.place == place) { go(place) }
+                        ThreadRow(
+                            gateway, choosing, row, pins, trail.place == place,
+                            { go(Place.Settings("profile:$it")) }
+                        ) { go(place) }
                     }
                 } else {
                     items(section.rows("found")) { row -> Result(row) { found(row) } }
@@ -191,7 +194,15 @@ private fun Modifier.pick(active: Boolean, look: Look, corner: Dp = Rounded.card
 } else this
 
 @Composable
-private fun ThreadRow(gateway: Gateway, choosing: Choosing, row: JSONObject, pins: Boolean, active: Boolean, choose: () -> Unit) {
+private fun ThreadRow(
+    gateway: Gateway,
+    choosing: Choosing,
+    row: JSONObject,
+    pins: Boolean,
+    active: Boolean,
+    openProfile: (String) -> Unit,
+    choose: () -> Unit
+) {
     val look = LocalLook.current
     val depth = row.optInt("depth")
     val isTop = depth == 0
@@ -236,7 +247,7 @@ private fun ThreadRow(gateway: Gateway, choosing: Choosing, row: JSONObject, pin
             "bent-line", color = look.branch,
             modifier = Modifier.padding(start = Edge.icon + Edge.indent * (depth - 1) + 1.dp, top = (height - Size.icon) / 2)
         )
-        ThreadMenu(gateway, choosing, row.str("thread"), menu) { menu = false }
+        ThreadMenu(gateway, choosing, row.str("thread"), menu, openProfile) { menu = false }
     }
 }
 

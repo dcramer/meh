@@ -160,8 +160,11 @@ pub fn build(
                     "is_there": device.is_there(),
                     "online": device.is_online(),
                     "agent": profile.map(|it| it.harness.short_name()),
+                    "profile": summary.profile,
                     "profile_name": profile.map(|it| it.name.clone()),
+                    "profile_icon": profile.map(|it| meh_client::harness::agent_icon(it.harness)),
                     "model": summary.choice.model,
+                    "model_name": crate::models::says(index, summary.profile, &summary.choice),
                     "pinned": summary.pinned,
                     "archived": summary.archived.is_some(),
                     "question": summary.question.is_some(),
@@ -301,6 +304,19 @@ mod tests {
             .state
             .projects
             .insert(project, meh_link::shared::Project::default());
+        let profile_id = index.threads[&child].summary.profile;
+        index.state.profiles.insert(
+            profile_id,
+            meh_link::shared::Profile {
+                name: "Work Claude".into(),
+                harness: Harness::ClaudeCode,
+                account: meh_proto::profile::Account::Subscription {
+                    email: None,
+                    plan: None,
+                },
+                group: None,
+            },
+        );
         let showing = sidebar::Showing {
             open: Some(child),
             ..sidebar::Showing::default()
@@ -327,6 +343,11 @@ mod tests {
         assert_eq!(rows[1]["state"], "working");
         assert_eq!(view["threads"][parent.to_string()]["stoppable"], false);
         assert_eq!(view["threads"][child.to_string()]["stoppable"], true);
+        let child_info = &view["threads"][child.to_string()];
+        assert_eq!(child_info["profile"], json!(profile_id));
+        assert_eq!(child_info["profile_name"], "Work Claude");
+        assert_eq!(child_info["profile_icon"], "agent-claude");
+        assert_eq!(child_info["model_name"], "Opus");
     }
 
     #[test]
@@ -441,10 +462,15 @@ mod tests {
             "circle-check",
         ];
         let pull_requests = PrStatus::ALL.map(meh_client::pull_request::icon);
-        let all: Vec<_> = places
+        let agents: Vec<String> = Harness::ALL
+            .into_iter()
+            .map(meh_client::harness::agent_icon)
+            .collect();
+        let all: Vec<&str> = places
             .chain(systems)
             .chain(devices)
             .chain(pull_requests)
+            .chain(agents.iter().map(String::as_str))
             .collect();
         assert!(all.len() > systems.len() + devices.len());
         for icon in all {

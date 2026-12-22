@@ -10,6 +10,11 @@ struct TopBarDevice {
     let name: String
 }
 
+struct TopBarProfile {
+    let icon: String
+    let name: String
+}
+
 struct Bar<Content: View>: View {
     var back: (() -> Void)?
     @ViewBuilder let content: Content
@@ -36,6 +41,7 @@ struct TopBar<Trailing: View>: View {
     var note: String?
     var noteIcon: String?
     var parent: TopBarParent?
+    var profile: TopBarProfile?
     var device: TopBarDevice?
     var pr: PullRequests?
     var back: (() -> Void)?
@@ -76,7 +82,8 @@ struct TopBar<Trailing: View>: View {
                     } else if let note {
                         Text(note).lineLimit(1)
                     }
-                    if let device { DeviceWords(device: device).fixedSize() }
+                    if let profile { BesideItem(icon: profile.icon, name: profile.name).fixedSize() }
+                    if let device { BesideItem(icon: device.icon, name: device.name).fixedSize() }
                 }
                 .font(.besideTitle)
                 .foregroundStyle(look.quiet)
@@ -95,7 +102,8 @@ struct TopBar<Trailing: View>: View {
                     words.frame(minHeight: Size.bar).contentShape(Rectangle())
                 }
                 .buttonStyle(Press())
-                .accessibilityLabel([title, "in \(parent.title)", pr?.says].compactMap(\.self).joined(separator: ", "))
+                .accessibilityLabel(
+                    [title, "in \(parent.title)", profile?.name, pr?.says].compactMap(\.self).joined(separator: ", "))
                 .accessibilityHint("Opens \(parent.title)")
                 .named("Back to \(parent.title)")
             } else {
@@ -114,8 +122,8 @@ struct TopBar<Trailing: View>: View {
                 .font(.barTitle)
                 .foregroundStyle(look.text)
                 .lineLimit(1)
-            if note != nil || parent != nil {
-                HStack(spacing: 12) {
+            if note != nil || parent != nil || profile != nil || device != nil {
+                HStack(spacing: 10) {
                     if let parent {
                         Within(title: parent.title)
                     } else if let note {
@@ -124,8 +132,11 @@ struct TopBar<Trailing: View>: View {
                             Text(note).lineLimit(1)
                         }
                     }
+                    if let profile {
+                        BesideItem(icon: profile.icon, name: profile.name)
+                    }
                     if let device {
-                        DeviceWords(device: device).layoutPriority(1)
+                        BesideItem(icon: device.icon, name: device.name).layoutPriority(1)
                     }
                     if let pr { PullRequestNumber(pr: pr) }
                 }
@@ -136,14 +147,15 @@ struct TopBar<Trailing: View>: View {
     }
 }
 
-private struct DeviceWords: View {
-    let device: TopBarDevice
+private struct BesideItem: View {
+    let icon: String
+    let name: String
     @Environment(\.look) private var look
 
     var body: some View {
         HStack(spacing: 5) {
-            Icon(name: device.icon, size: 12).foregroundStyle(look.faint)
-            Text(device.name).lineLimit(1)
+            Icon(name: icon, size: 12).foregroundStyle(look.faint)
+            Text(name).lineLimit(1)
         }
     }
 }

@@ -170,11 +170,16 @@ private fun TopBar(
         ) {
             Text(title, style = Type.barTitle, color = look.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(Modifier.weight(1f, fill = false)) {
                     if (opensParent) Within(within) else BesideTitle(info.str("project_icon"), info.str("project_name"))
+                }
+                val profileName = info.str("profile_name")
+                val profileIcon = info.str("profile_icon")
+                if (profileName.isNotEmpty() && profileIcon.isNotEmpty()) {
+                    BesideTitle(profileIcon, profileName)
                 }
                 if (gateway.state.optInt("workers") > 1 || !info.bool("online")) {
                     val name = info.str("worker_name")
@@ -193,7 +198,9 @@ private fun TopBar(
         Box {
             var expanded by remember(thread) { mutableStateOf(false) }
             IconButton("ellipsis", "More") { expanded = true }
-            ThreadMenu(gateway, choosing, thread, expanded) { expanded = false }
+            ThreadMenu(gateway, choosing, thread, expanded, { trail.go(Place.Settings("profile:$it")) }) {
+                expanded = false
+            }
         }
     }
 }

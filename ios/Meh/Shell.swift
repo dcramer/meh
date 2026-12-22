@@ -55,8 +55,25 @@ struct Layout {
     }
 }
 
+struct OpenProfile: Equatable {
+    private let act: @MainActor (String) -> Void
+
+    init(_ act: @escaping @MainActor (String) -> Void) {
+        self.act = act
+    }
+
+    @MainActor func callAsFunction(_ id: String) {
+        act(id)
+    }
+
+    static func == (one: Self, other: Self) -> Bool {
+        true
+    }
+}
+
 extension EnvironmentValues {
     @Entry var showSidebar: ShowSidebar?
+    @Entry var openProfile: OpenProfile?
     @Entry var column = Column.narrow
     @Entry var isCovered = false
     @Entry var hasSideButtons = false
@@ -143,6 +160,7 @@ struct Shell: View {
         }
         .modifier(Asking(acts: acts))
         .environment(acts)
+        .environment(\.openProfile, OpenProfile { go(to: .profile($0)) })
         .onChange(of: gateway.panelOpen) { _, incoming in
             guard let incoming else { return }
             gateway.panelOpen = nil

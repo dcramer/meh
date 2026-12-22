@@ -5,6 +5,7 @@ struct ThreadMenu: View {
     @Environment(Gateway.self) private var gateway
     @Environment(Acts.self) private var acts
     @Environment(Choosing.self) private var choosing
+    @Environment(\.openProfile) private var openProfile
 
     var body: some View {
         if let info = gateway.threads[thread] {
@@ -20,6 +21,21 @@ struct ThreadMenu: View {
                 .named(info.pinned ? "Unpin" : "Pin")
             Button("Rename") { acts.askToRename(thread) }
                 .named("Rename")
+            if info.profileName != nil || gateway.models[thread] != nil || !info.modelName.isEmpty {
+                Divider()
+            }
+            if let name = info.profileName {
+                let canOpen = openProfile != nil && gateway.profiles.contains { $0.id == info.profile }
+                Button {
+                    openProfile?(info.profile)
+                } label: {
+                    Text("Profile")
+                    Text(name)
+                    if let icon = info.profileIcon { Image(icon) }
+                }
+                .disabled(!canOpen)
+                .named("Profile")
+            }
             if let model = gateway.models[thread] {
                 Button {
                     choosing.openModel(of: thread)
@@ -28,6 +44,13 @@ struct ThreadMenu: View {
                     Text(model.says)
                 }
                 .named(model.name)
+            } else if !info.modelName.isEmpty {
+                Button {} label: {
+                    Text("Model")
+                    Text(info.modelName)
+                }
+                .disabled(true)
+                .named("Model")
             }
             Divider()
             if info.archived {
