@@ -13,6 +13,8 @@ const USUAL: [&str; 2] = [
     "/Library/Developer/CommandLineTools",
 ];
 
+pub const TOOLS: &str = "xcrun_db";
+
 #[derive(Serialize, Deserialize)]
 pub struct UserFolders {
     pub temporary: PathBuf,

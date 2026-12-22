@@ -184,6 +184,20 @@ async fn a_folder_a_room_cant_read_isnt_where_it_looks_for_programs() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_systems_git_knows_where_it_is_also_without_a_rooms_environment() {
+    if !may_make_one().await {
+        return;
+    }
+    let git = "/usr/bin/git --version";
+    let outside = Command::new("/bin/sh").args(["-c", git]).output().unwrap();
+    let version = String::from_utf8(outside.stdout).unwrap();
+    let its = Sandboxed::new();
+    for way in [git.to_owned(), format!("env -i {git}")] {
+        assert_eq!(its.says(&way).await, version, "{way}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_room_starts_also_if_mehd_is_a_link_that_leads_over_another() {
     if !may_make_one().await {
         return;

@@ -1,4 +1,8 @@
-use super::{block::PORTS, of_apple::Apple, profile::of_everyone};
+use super::{
+    block::PORTS,
+    of_apple::{Apple, TOOLS, UserFolders},
+    profile::of_everyone,
+};
 use crate::{
     habitat::sandbox::{room::Room, wall::Behind},
     processes::Environment,
@@ -7,7 +11,7 @@ use crate::{
 use std::{
     env::{join_paths, split_paths},
     fs, io,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -88,6 +92,21 @@ fn wrap(room: &Room, path: &str, loads: &str) -> io::Result<()> {
     place(&own.join("nohup"), nohup.as_bytes(), 0o755)
 }
 
+fn finds_tools(room: &Room, folders: &UserFolders) -> io::Result<PathBuf> {
+    let cache = room.cache();
+    if !cache.symlink_metadata()?.is_dir() {
+        return Err(io::ErrorKind::NotADirectory.into());
+    }
+    let own = cache.join(TOOLS);
+    crate::private::remove(&own)?;
+    if let Ok(mut known) = fs::File::open(folders.temporary.join(TOOLS)) {
+        let mut to = fs::File::options();
+        let mut to = to.write(true).create_new(true).mode(0o600).open(&own)?;
+        io::copy(&mut known, &mut to)?;
+    }
+    Ok(own)
+}
+
 fn builds_with_xcode(room: &Room, name: &str, path: &str) -> io::Result<Option<PathBuf>> {
     let own = programs(room);
     let mut found = all_in(path, SWIFT).filter(|found| !found.starts_with(&own));
@@ -157,7 +176,10 @@ pub fn give(
         environment.extend(READ_ROOTS_FROM.map(|name| (name.to_owned(), text(&file))));
     }
     let settings = builds_with_xcode(room, name, &path)?;
+    let tools = apple.folders.as_ref();
+    let tools = tools.and_then(|folders| finds_tools(room, folders).ok());
     let developer = [
+        (TOOLS, tools),
         ("XCODE_XCCONFIG_FILE", settings),
         ("DEVELOPER_DIR", apple.developer.clone()),
         ("SDKROOT", apple.headers()),

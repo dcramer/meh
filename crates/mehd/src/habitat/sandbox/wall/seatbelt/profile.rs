@@ -1,7 +1,7 @@
 use super::{
     block,
     names::OF_EVERY_ROOM,
-    of_apple::{Apple, UserFolders},
+    of_apple::{Apple, TOOLS, UserFolders},
 };
 use crate::habitat::sandbox::wall::Behind;
 use std::{
@@ -128,6 +128,8 @@ impl Rules {
             let its = format!("(regex #\"^{temporary}/{name}(/|-|$)\")");
             self.allow("file-read* file-write*", &its);
         }
+        let tools = quoted(&format!("{temporary}/{TOOLS}"));
+        self.allow("file-read*", &format!("(literal {tools})"));
     }
 }
 
