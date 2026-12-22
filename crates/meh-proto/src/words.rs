@@ -1,11 +1,19 @@
-use std::sync::{PoisonError, RwLock};
+use std::sync::{
+    PoisonError, RwLock,
+    atomic::{AtomicBool, Ordering},
+};
 
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 
 static TOLD: RwLock<Option<TimeZone>> = RwLock::new(None);
+static CLOCK_24: AtomicBool = AtomicBool::new(true);
 
 pub fn use_zone(zone: TimeZone) {
     *TOLD.write().unwrap_or_else(PoisonError::into_inner) = Some(zone);
+}
+
+pub fn use_24_hour(on: bool) {
+    CLOCK_24.store(on, Ordering::Relaxed);
 }
 
 fn zone() -> TimeZone {
@@ -25,7 +33,22 @@ pub fn local(ms: u64) -> ZonedDateTime {
 }
 
 pub fn clock(ms: u64) -> String {
-    local(ms).strftime("%H:%M").to_string()
+    format_clock(&local(ms), CLOCK_24.load(Ordering::Relaxed))
+}
+
+fn format_clock(at: &ZonedDateTime, is_24_hour: bool) -> String {
+    if is_24_hour {
+        at.strftime("%H:%M").to_string()
+    } else {
+        let hour = at.hour();
+        let (hour12, period) = match hour {
+            0 => (12, "AM"),
+            1..=11 => (hour, "AM"),
+            12 => (12, "PM"),
+            _ => (hour - 12, "PM"),
+        };
+        format!("{hour12}:{:02} {period}", at.minute())
+    }
 }
 
 pub fn when(ms: u64, now: u64) -> String {
@@ -83,6 +106,31 @@ mod tests {
         assert!(when(now + DAY, now).starts_with("tomorrow at "));
         for at in [now - 7 * DAY, now + 7 * DAY] {
             assert_eq!(when(at, now), local(at).strftime("%-d %B").to_string());
+        }
+    }
+
+    #[test]
+    fn clock_formats_both_24_hour_and_12_hour() {
+        let at = |hour: i8, minute: i8| {
+            local(1_797_307_202_000)
+                .with()
+                .hour(hour)
+                .minute(minute)
+                .build()
+                .unwrap()
+        };
+        let cases = [
+            (0, 5, "00:05", "12:05 AM"),
+            (9, 30, "09:30", "9:30 AM"),
+            (12, 0, "12:00", "12:00 PM"),
+            (15, 16, "15:16", "3:16 PM"),
+            (20, 0, "20:00", "8:00 PM"),
+            (23, 59, "23:59", "11:59 PM"),
+        ];
+        for (hour, minute, c24, c12) in cases {
+            let zdt = at(hour, minute);
+            assert_eq!(format_clock(&zdt, true), c24);
+            assert_eq!(format_clock(&zdt, false), c12);
         }
     }
 

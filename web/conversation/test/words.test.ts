@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Block, EventKind, Names, PullRequest, Step } from "../src/proto.ts";
 import { type ItemOf, type Turn, needsFix, stretches } from "../src/items.ts";
-import { spent } from "../src/time.ts";
+import { clock, spent } from "../src/time.ts";
 import { Turns } from "../src/turns.ts";
 import { asks, gallery, goesOn, headline, lastOutput, latest, made, madeBy, modelChanged, nothingForYou, paused, pullRequest, quoted, repository, status, stepLine, stepsSentence, testResult, running, took, unanswered, waiting, worked } from "../src/words.ts";
 import { PR } from "../src/pr-status.ts";
@@ -192,14 +192,16 @@ test("a turn with nothing for you says what woke it, and how long after the last
 });
 
 test("what it goes on with by itself says when, as far as it's known", () => {
-  assert.equal(goesOn({ id: "c", text: "Look at the checks again", at_ms: at(18, 0) }, today), "Carries on at 18:00: Look at the checks again");
-  assert.equal(goesOn({ id: "c", at_ms: at(18, 0) }, today), "Carries on at 18:00.");
+  const c18 = clock(at(18, 0));
+  assert.equal(goesOn({ id: "c", text: "Look at the checks again", at_ms: at(18, 0) }, today), `Carries on at ${c18}: Look at the checks again`);
+  assert.equal(goesOn({ id: "c", at_ms: at(18, 0) }, today), `Carries on at ${c18}.`);
   assert.equal(goesOn({ id: "c", text: "Look again" }, today), "Carries on later: Look again");
 });
 
 test("what it waits for says until when", () => {
+  const c18 = clock(at(18, 0));
   const wait = { id: "w", for: { what: "checks" }, text: "checks on #482", until_ms: at(18, 0) } as unknown as Parameters<typeof waiting>[0];
-  assert.equal(waiting(wait, today), "Waiting for checks on #482, until 18:00.");
+  assert.equal(waiting(wait, today), `Waiting for checks on #482, until ${c18}.`);
 });
 
 test("attachments say what made them", () => {
@@ -252,25 +254,30 @@ test("a question it stopped asking says so", () => {
 
 test("a pause says whose limit, and whether it picks up by itself", () => {
   const pause = { window: "5-hour", until: at(14, 30), auto: true, resumed: null, over: false, at: at(13, 38) };
-  assert.equal(paused(pause, "Work Claude", today), "Work Claude hit its 5-hour limit, so the thread paused at 13:38. It'll pick up on its own at 14:30.");
+  const c1338 = clock(at(13, 38));
+  const c1430 = clock(at(14, 30));
+  assert.equal(paused(pause, "Work Claude", today), `Work Claude hit its 5-hour limit, so the thread paused at ${c1338}. It'll pick up on its own at ${c1430}.`);
   const tries = { ...pause, window: "", tries: true };
-  assert.equal(paused(tries, "Codex", today), "Codex hit its limit, so the thread paused at 13:38. OpenAI doesn't say when it resets, so meh tries again at 14:30, or when you send something.");
-  assert.equal(paused({ ...tries, auto: false }, "Codex", today), "Codex hit its limit, so the thread paused at 13:38. It won't pick up until you send something.");
-  assert.equal(paused({ ...pause, auto: false }, "Work Claude", today), "Work Claude hit its 5-hour limit, so the thread paused at 13:38. It won't pick up until you send something.");
+  assert.equal(paused(tries, "Codex", today), `Codex hit its limit, so the thread paused at ${c1338}. OpenAI doesn't say when it resets, so meh tries again at ${c1430}, or when you send something.`);
+  assert.equal(paused({ ...tries, auto: false }, "Codex", today), `Codex hit its limit, so the thread paused at ${c1338}. It won't pick up until you send something.`);
+  assert.equal(paused({ ...pause, auto: false }, "Work Claude", today), `Work Claude hit its 5-hour limit, so the thread paused at ${c1338}. It won't pick up until you send something.`);
 });
 
 test("a turn that was cut off says by what, and that it picks up", () => {
   const pause = { window: "", until: 0, auto: true, cutOff: "meh", resumed: null, over: false, at: at(13, 38) } as const;
-  assert.equal(paused(pause, "Work Claude", today), "meh restarted while this was running, at 13:38. It'll pick up on its own.");
-  assert.equal(paused({ ...pause, auto: false }, "Work Claude", today), "meh restarted while this was running, at 13:38. It won't pick up until you send something.");
-  assert.equal(paused({ ...pause, cutOff: "agent", resumed: at(13, 39), over: true }, "Work Claude", today), "The agent stopped unexpectedly at 13:38. It picked up again at 13:39.");
+  const c1338 = clock(at(13, 38));
+  const c1339 = clock(at(13, 39));
+  assert.equal(paused(pause, "Work Claude", today), `meh restarted while this was running, at ${c1338}. It'll pick up on its own.`);
+  assert.equal(paused({ ...pause, auto: false }, "Work Claude", today), `meh restarted while this was running, at ${c1338}. It won't pick up until you send something.`);
+  assert.equal(paused({ ...pause, cutOff: "agent", resumed: at(13, 39), over: true }, "Work Claude", today), `The agent stopped unexpectedly at ${c1338}. It picked up again at ${c1339}.`);
 });
 
 test("a dead sign-in says what to do, and later that it's over", () => {
   const signIn = "Sign in to Claude on linux-02 again";
   const pause = { window: "", until: 0, auto: false, signIn, resumed: null, over: false, at: at(13, 38) };
+  const c1350 = clock(at(13, 50));
   assert.equal(paused(pause, "Work Claude", today), `${signIn}, and it carries on.`);
-  assert.equal(paused({ ...pause, resumed: at(13, 50), over: true }, "Work Claude", today), "Work Claude's sign-in stopped working. It picked up again at 13:50.");
+  assert.equal(paused({ ...pause, resumed: at(13, 50), over: true }, "Work Claude", today), `Work Claude's sign-in stopped working. It picked up again at ${c1350}.`);
 });
 
 test("only a pull request that's open can need fixing", () => {

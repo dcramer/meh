@@ -4,9 +4,10 @@ const DAY = 24 * HOUR;
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
+let timeOfDay: Intl.DateTimeFormat | null = null;
 export function clock(ms: number): string {
-  const date = new Date(ms);
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  timeOfDay ??= new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
+  return timeOfDay.format(ms);
 }
 
 let whole: Intl.DateTimeFormat | null = null;

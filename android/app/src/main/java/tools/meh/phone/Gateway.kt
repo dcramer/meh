@@ -8,6 +8,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.text.format.DateFormat
 import androidx.compose.runtime.*
 import androidx.core.content.edit
 import java.io.File
@@ -221,7 +222,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     fun front() {
         delivery.front()
-        ask("zone", "name" to TimeZone.getDefault().id)
+        ask("zone", "name" to TimeZone.getDefault().id, "is_24_hour" to DateFormat.is24HourFormat(context))
         notifications.sayIfAllowed()
         lock.front()
         speech.front()
