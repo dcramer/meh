@@ -332,10 +332,11 @@ impl Desk {
         self.0.agents.notified().await;
     }
 
-    pub fn is_working(&self, harness: Harness) -> bool {
-        if self.0.runtime.working_harnesses().contains(&harness) {
-            return true;
-        }
+    pub fn is_agent_open(&self, harness: Harness) -> bool {
+        self.0.runtime.open_harnesses().contains(&harness) || self.has_a_turn(harness)
+    }
+
+    pub fn has_a_turn(&self, harness: Harness) -> bool {
         let open = self.0.worker.look_up(|reads| reads.open_threads());
         open.unwrap_or_default()
             .iter()

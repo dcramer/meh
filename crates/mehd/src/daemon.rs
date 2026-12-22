@@ -557,17 +557,24 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
             }
         }
         let mut keep = desk.used_agents();
-        keep.extend(Harness::ALL.into_iter().filter(|of| desk.is_working(*of)));
+        keep.extend(
+            Harness::ALL
+                .into_iter()
+                .filter(|of| desk.is_agent_open(*of)),
+        );
         installer
             .keep_only(&keep, desk.runs_extensions(), &desk.runtime().using_paths())
             .await;
-        for of in Harness::ALL.into_iter().filter(|of| !desk.is_working(*of)) {
+        for of in Harness::ALL
+            .into_iter()
+            .filter(|of| !desk.is_agent_open(*of))
+        {
             let cleaned = on_device(of).clean_settings();
             log_error("couldn't take meh out of an agent's settings", cleaned);
         }
         for of in used.iter().copied() {
             let is_automatic = !desk.state().no_updates;
-            let is_idle = !desk.is_working(of);
+            let is_idle = !desk.has_a_turn(of);
             let updated = installer.update(of, is_automatic, is_idle).await;
             log_error("couldn't update an agent", updated);
         }
@@ -611,7 +618,7 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
                 }
                 () = tokio::time::sleep(GLANCE) => {
                     let has_come_idle =
-                        |of: &Harness| installer.waits_to_change_over(*of) && !desk.is_working(*of);
+                        |of: &Harness| installer.waits_to_change_over(*of) && !desk.has_a_turn(*of);
                     if used.iter().any(has_come_idle) || desk.signs_of_sign_ins() != signs || desk.used_agents() != used {
                         break;
                     }

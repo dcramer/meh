@@ -547,10 +547,9 @@ impl Runtime for Arc<Everywhere> {
         all.flat_map(|it| it.runtime().using_paths()).collect()
     }
 
-    fn working_harnesses(&self) -> BTreeSet<Harness> {
+    fn open_harnesses(&self) -> BTreeSet<Harness> {
         let all = self.all().into_iter();
-        all.flat_map(|it| it.runtime().working_harnesses())
-            .collect()
+        all.flat_map(|it| it.runtime().open_harnesses()).collect()
     }
 
     fn set_tokens(&self, tokens: BTreeMap<String, String>) {

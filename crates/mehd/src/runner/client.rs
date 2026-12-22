@@ -176,6 +176,7 @@ struct RunnersState {
     detaching: bool,
     attached_until: Option<Instant>,
     spawned_pids: Vec<u32>,
+    starts_no_more: bool,
 }
 
 pub struct Runners {
@@ -779,7 +780,11 @@ impl Runners {
     }
 
     pub fn kill_spawned_now(&self) {
-        let pids = std::mem::take(&mut self.state.lock().unwrap().spawned_pids);
+        let pids = {
+            let mut state = self.state.lock().unwrap();
+            state.starts_no_more = true;
+            std::mem::take(&mut state.spawned_pids)
+        };
         for &pid in &pids {
             if let Some(pid) = rustix::process::Pid::from_raw(pid as i32) {
                 let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
@@ -1193,8 +1198,19 @@ impl Runners {
             id: &runner_id,
             socket: sock_path.clone(),
         };
+        if self.state.lock().unwrap().starts_no_more {
+            return Err("its runners were ended".to_owned());
+        }
         let runner_pid = self.starts.start(new).await?;
-        self.state.lock().unwrap().spawned_pids.push(runner_pid);
+        let came_too_late = {
+            let mut state = self.state.lock().unwrap();
+            state.spawned_pids.push(runner_pid);
+            state.starts_no_more
+        };
+        if came_too_late {
+            self.kill_spawned_now();
+            return Err("its runners were ended".to_owned());
+        }
 
         let deadline = Instant::now() + SPAWN_TIMEOUT;
         let stream = loop {
@@ -1822,7 +1838,7 @@ impl Runtime for Arc<Runners> {
         paths.into_iter().collect()
     }
 
-    fn working_harnesses(&self) -> BTreeSet<Harness> {
+    fn open_harnesses(&self) -> BTreeSet<Harness> {
         let state = self.state.lock().unwrap();
         state
             .sessions

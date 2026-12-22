@@ -314,7 +314,7 @@ pub trait Runtime: Send + Sync {
     fn using_paths(&self) -> Vec<PathBuf> {
         vec![]
     }
-    fn working_harnesses(&self) -> BTreeSet<Harness> {
+    fn open_harnesses(&self) -> BTreeSet<Harness> {
         BTreeSet::new()
     }
     fn set_tokens(&self, _tokens: BTreeMap<String, String>) {}
