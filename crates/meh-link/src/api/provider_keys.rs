@@ -27,6 +27,17 @@ pub struct ListedModel {
     pub default_effort: Option<String>,
     #[serde(default)]
     pub apis: BTreeSet<Api>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price: Option<Price>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub came_ms: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Price {
+    pub micros_in: u64,
+    pub micros_out: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,12 +45,21 @@ pub struct KeysModel {
     #[serde(flatten)]
     pub is: ListedModel,
     pub agents: BTreeSet<Harness>,
+    #[serde(default)]
+    pub is_older: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Family {
+    pub name: String,
+    pub models: Vec<KeysModel>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct KeysModels {
-    pub models: Vec<KeysModel>,
+    pub families: Vec<Family>,
     pub as_of_ms: u64,
     pub trouble: Option<String>,
 }
@@ -50,6 +70,18 @@ pub struct GetKeysModels {
 }
 
 endpoint!(GetKeysModels: GET "/v2/keys/{key}/models" (key), Profiles => KeysModels);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetKeysCredit {
+    pub key: KeyId,
+}
+
+endpoint!(GetKeysCredit: GET "/v2/keys/{key}/credit" (key), Profiles => Option<CreditLeft>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreditLeft {
+    pub usd_cents: i64,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnKeysAgent {

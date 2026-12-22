@@ -1,3 +1,5 @@
+mod credit;
+mod families;
 mod listed;
 #[cfg(test)]
 mod tests;
@@ -66,6 +68,8 @@ pub(super) struct List {
 }
 
 pub(super) type Lists = BTreeMap<KeyId, List>;
+
+pub(super) use credit::{Credits, get_credit};
 
 pub(super) fn load(tx: &Tx) -> Stored<Lists> {
     kept::kept(tx, KeptKind::ProviderModels)
@@ -161,6 +165,8 @@ async fn takes(http: &Client, provider: &Provider, name: &str, secret: &str) -> 
 pub(super) struct NewKey {
     pub provider: String,
     pub secret: Hidden,
+    pub name: Option<String>,
+    pub agents: BTreeSet<Harness>,
 }
 
 pub(super) async fn add(
@@ -170,6 +176,8 @@ pub(super) async fn add(
     NewKey {
         provider: extension,
         secret: Hidden(secret),
+        name: called,
+        agents,
     }: NewKey,
 ) -> Result<ProfileId> {
     let secret = secret.trim().to_owned();
@@ -182,34 +190,49 @@ pub(super) async fn add(
     let caller = gateway.lets_in(caller.device(), &[Scope::Profiles])?;
     gateway.with(|core| {
         core.act(&caller, Keep::ForSure, |step| {
-            is_there(step, id, group, &extension, &Secret::new(secret))
+            let asked = Asked {
+                id,
+                group,
+                called,
+                agents,
+            };
+            is_there(step, asked, &extension, &Secret::new(secret))
         })
     })
 }
 
-fn is_there(
-    step: &mut Step,
+struct Asked {
     id: ProfileId,
     group: Option<String>,
-    extension: &str,
-    secret: &Secret,
-) -> Result<ProfileId> {
+    called: Option<String>,
+    agents: BTreeSet<Harness>,
+}
+
+fn is_there(step: &mut Step, asked: Asked, extension: &str, secret: &Secret) -> Result<ProfileId> {
+    let id = asked.id;
     if step.is_gone(id) {
         return Err(was_removed());
     }
     if let Some(key) = with_that_secret(step, extension, secret) {
         let settings = step.settings();
-        let all: BTreeSet<_> = settings.paid_with(key).map(|(id, _)| *id).collect();
-        let same = all.get(&id).or_else(|| all.first());
-        return same.copied().ok_or_else(was_removed);
+        if settings.paid_with(key).any(|(its, _)| *its == id) {
+            return Ok(id);
+        }
+        let name = settings.key_name(key);
+        return Err(refused(format!("you have this key already, as {name}")));
     }
     let settings = step.settings();
-    if settings.has_profile(id) {
-        return Err(refused("another profile has that ID"));
+    if let Some(its) = settings.profiles.get(&id) {
+        let before = its.account.provider_key();
+        let is_its = its.account.provider() == Some(extension);
+        let before = before.filter(|_| is_its);
+        let key = before.ok_or_else(|| refused("another profile has that ID"))?;
+        return replaced(step, key, extension, secret).map(|()| id);
     }
     let agents = Harness::ALL.into_iter();
     let agents: Vec<_> = agents
         .filter(|agent| settings.may_use(*agent, extension))
+        .filter(|agent| asked.agents.is_empty() || asked.agents.contains(agent))
         .collect();
     let Some(first) = agents.first() else {
         let name = settings.extension_name(extension);
@@ -217,13 +240,15 @@ fn is_there(
     };
     let key = KeyId::made_at(step.now_ms());
     let account = Account::at_provider(extension, key, secret.reveal());
-    let name = name_for(settings, *first, &account);
+    let called = asked.called.map(|name| name.trim().to_owned());
+    let called = called.filter(|name| !name.is_empty());
+    let name = called.unwrap_or_else(|| name_for(settings, *first, &account));
     let ids = std::iter::once(id).chain(std::iter::repeat_with(|| ProfileId::made_at(now_ms())));
     let profile = |harness| Profile {
         name: name.clone(),
         harness,
         account: account.clone(),
-        group: group.clone(),
+        group: asked.group.clone(),
     };
     let all = ids.zip(agents.into_iter().map(profile)).collect();
     step.edit(|state| Ok(state.add_key(key, all)?))?;
@@ -232,6 +257,23 @@ fn is_there(
     step.secrets().set(&its, value, Some(Given::ByYou))?;
     step.log(format!("added profile {name}"));
     Ok(id)
+}
+
+fn replaced(step: &mut Step, key: KeyId, extension: &str, secret: &Secret) -> Result<()> {
+    let account = Account::at_provider(extension, key, secret.reveal());
+    step.edit(|state| {
+        state.replace_key(key, &account);
+        Ok(())
+    })?;
+    let value = secret.reveal().to_owned();
+    let its = SecretId::Provider { key };
+    step.secrets().set(&its, value, Some(Given::ByYou))?;
+    let name = step.settings().key_name(key);
+    step.change(move |state: &mut Agents| {
+        state.credits.remove(&key);
+    });
+    step.log(format!("replaced the key of {name}"));
+    Ok(())
 }
 
 fn with_that_secret(step: &mut Step, extension: &str, secret: &Secret) -> Option<KeyId> {
@@ -372,6 +414,16 @@ fn turned_on(
     })
 }
 
+fn that_may_use(settings: &Settings, key: KeyId) -> BTreeSet<Harness> {
+    let its = settings.paid_with(key);
+    let on = its.filter(|(id, _)| settings.is_on(**id));
+    let on: BTreeSet<_> = on.map(|(_, its)| its.harness).collect();
+    match on.is_empty() {
+        true => Harness::ALL.into(),
+        false => on,
+    }
+}
+
 fn runs(agent: &Kept, model: &ListedModel) -> bool {
     agent.runs(&model.apis, model.maker.as_deref())
 }
@@ -398,18 +450,20 @@ pub(super) async fn get_models(
         let settings = &view.index().state;
         let list = view.mine::<Agents>().lists.get(&key);
         let models = list.into_iter().flat_map(|list| &list.models);
+        let agents = that_may_use(settings, key);
         let models = models.map(|its| {
-            let agents = Harness::ALL.into_iter().filter(|agent| {
+            let agents = agents.iter().copied().filter(|agent| {
                 let agent = settings.extensions.get(agent.slug());
                 agent.is_some_and(|agent| runs(agent, its))
             });
             KeysModel {
                 is: its.clone(),
                 agents: agents.collect(),
+                is_older: false,
             }
         });
         KeysModels {
-            models: models.filter(|its| !its.agents.is_empty()).collect(),
+            families: families::of(models.filter(|its| !its.agents.is_empty())),
             as_of_ms: list.map(|list| list.as_of_ms).unwrap_or_default(),
             trouble,
         }

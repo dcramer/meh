@@ -1,4 +1,4 @@
-use meh_link::api::provider_keys::ListedModel;
+use meh_link::api::provider_keys::{ListedModel, Price};
 use meh_proto::extension::Provider;
 use serde::Deserialize;
 use serde_json::Value;
@@ -21,6 +21,18 @@ struct Said {
     architecture: Option<Architecture>,
     #[serde(default)]
     reasoning: Option<Reasoning>,
+    #[serde(default)]
+    pricing: Option<Pricing>,
+    #[serde(default)]
+    created: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct Pricing {
+    #[serde(default)]
+    prompt: Value,
+    #[serde(default)]
+    completion: Value,
 }
 
 #[derive(Deserialize)]
@@ -44,6 +56,22 @@ pub(super) fn read(provider: &Provider, answer: &Value) -> Vec<ListedModel> {
     all.filter_map(|its| its.for_an_agent(provider))
         .take(MOST)
         .collect()
+}
+
+impl Pricing {
+    fn read(&self) -> Option<Price> {
+        Some(Price {
+            micros_in: per_million(&self.prompt)?,
+            micros_out: per_million(&self.completion)?,
+        })
+    }
+}
+
+fn per_million(usd_a_token: &Value) -> Option<u64> {
+    let usd = usd_a_token.as_f64();
+    let usd = usd.or_else(|| usd_a_token.as_str()?.parse().ok())?;
+    let micros = (usd * 1e12).round();
+    (0.0..1e15).contains(&micros).then_some(micros as u64)
 }
 
 impl Said {
@@ -82,6 +110,8 @@ impl Said {
             default_effort: reasoning.default_effort.filter(|its| efforts.contains(its)),
             efforts,
             apis,
+            price: self.pricing.and_then(|its| its.read()),
+            came_ms: self.created.map(|seconds| seconds.saturating_mul(1000)),
         })
     }
 }

@@ -139,10 +139,17 @@ fn may_be_tried(
 pub(super) async fn add(gateway: Gateway, caller: Caller, asked: AddProfile) -> Result<ProfileId> {
     let AddProfile { id, group, from } = asked;
     let (new, models) = match from {
-        ProfileSource::Provider { provider, key } => {
+        ProfileSource::Provider {
+            provider,
+            key,
+            name,
+            agents,
+        } => {
             let new = NewKey {
                 provider,
                 secret: key,
+                name,
+                agents,
             };
             return providers::add(gateway, caller, (id, group), new).await;
         }

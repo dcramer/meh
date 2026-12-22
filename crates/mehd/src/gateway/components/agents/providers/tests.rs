@@ -13,7 +13,7 @@ use axum::{
 };
 use meh_link::api::{
     profiles::{AddProfile, ProfileSource, RemoveProfile},
-    provider_keys::{TurnKeysAgent, TurnKeysModels},
+    provider_keys::{CreditLeft, GetKeysCredit, Price, TurnKeysAgent, TurnKeysModels},
 };
 use meh_testing::soon;
 use serde_json::json;
@@ -44,7 +44,8 @@ fn listed(id: &str, name: &str, also: Value) -> Value {
 
 fn list() -> Value {
     json!({"data": [
-        listed("anthropic/claude-opus-5.6", "Anthropic: Claude Opus 5.6", json!({})),
+        listed("anthropic/claude-opus-5.6", "Anthropic: Claude Opus 5.6",
+            json!({"created": 9, "pricing": {"prompt": "0.000004", "completion": "0.00002"}})),
         listed("openai/gpt-5.5", "OpenAI: GPT-5.5", json!({"reasoning": null})),
         listed("openai/gpt-5.5:batch", "OpenAI: Batch", json!({"endpoints": ["/api/v1/batches"]})),
         listed("openai/gpt-image", "OpenAI: Image",
@@ -65,7 +66,9 @@ impl Pretend {
         let is_known = key.is_some_and(|key| key.to_str().unwrap().starts_with("Bearer sk-or-"));
         match &*to {
             "openrouter.ai/api/v1/key" if !is_known => Status::UNAUTHORIZED.into_response(),
-            "openrouter.ai/api/v1/key" => axum::Json(json!({"data": {}})).into_response(),
+            "openrouter.ai/api/v1/key" => {
+                axum::Json(json!({"data": {"limit_remaining": 38.2}})).into_response()
+            }
             "openrouter.ai/api/v1/models" => axum::Json(list()).into_response(),
             _ => Status::NOT_FOUND.into_response(),
         }
@@ -102,9 +105,21 @@ impl Office {
     }
 
     async fn adds(&self, id: ProfileId, key: &str) -> Result<ProfileId> {
+        self.adds_for(id, key, None, []).await
+    }
+
+    async fn adds_for(
+        &self,
+        id: ProfileId,
+        key: &str,
+        name: Option<&str>,
+        agents: impl Into<BTreeSet<Harness>>,
+    ) -> Result<ProfileId> {
         let from = ProfileSource::Provider {
             provider: PROVIDER.into(),
             key: Hidden(key.into()),
+            name: name.map(str::to_owned),
+            agents: agents.into(),
         };
         let group = None;
         let asked = AddProfile { id, group, from };
@@ -167,8 +182,8 @@ async fn one_key_is_there_for_each_agent_that_can_use_it() {
 
     let another = ProfileId::made_at(2);
     assert_eq!(office.adds(id, KEY).await.unwrap(), id, "asked twice");
-    let same = office.adds(another, KEY).await.unwrap();
-    assert!(settings.profiles.contains_key(&same));
+    let twice = office.adds(another, KEY).await.unwrap_err().to_string();
+    assert_eq!(twice, "you have this key already, as OpenRouter");
     assert_eq!(office.settings().keys.len(), 1);
     office.adds(another, "sk-or-two-77c1").await.unwrap();
     let second = &office.settings().profiles[&another];
@@ -189,8 +204,9 @@ async fn its_models_are_off_until_someone_turns_them_on_and_each_agent_gets_its_
     office.adds(ProfileId::made_at(1), KEY).await.unwrap();
     let its = office.models().await;
     let named: Vec<_> = its
-        .models
+        .families
         .iter()
+        .flat_map(|family| &family.models)
         .map(|its| (&*its.is.id, &*its.is.name, its.agents.clone()))
         .collect();
     let of = |agent: Harness| BTreeSet::from([agent]);
@@ -199,8 +215,14 @@ async fn its_models_are_off_until_someone_turns_them_on_and_each_agent_gets_its_
         ("openai/gpt-5.5", "GPT-5.5", of(Harness::Codex)),
     ];
     assert_eq!(named, expected);
-    assert_eq!(its.models[0].is.made_by.as_deref(), Some("Anthropic"));
-    assert_eq!(its.models[0].is.default_effort.as_deref(), Some("high"));
+    let first = &its.families[0].models[0].is;
+    assert_eq!(first.made_by.as_deref(), Some("Anthropic"));
+    assert_eq!(first.default_effort.as_deref(), Some("high"));
+    let price = Price {
+        micros_in: 4_000_000,
+        micros_out: 20_000_000,
+    };
+    assert_eq!((first.price, first.came_ms), (Some(price), Some(9000)));
     assert_eq!(office.offers(CLAUDE), [""; 0]);
 
     office.turns_on(&["anthropic/claude-opus-5.6", "openai/gpt-5.5"]);
@@ -227,7 +249,7 @@ async fn the_last_list_stays_when_the_provider_cant_say() {
     });
     let after = office.models().await;
     assert_eq!(after.trouble.as_deref(), Some("OpenRouter answered 502"));
-    assert_eq!(after.models, before.models);
+    assert_eq!(after.families, before.families);
 }
 
 #[tokio::test]
@@ -247,4 +269,57 @@ async fn an_agent_that_may_not_use_it_keeps_nothing_on() {
     let settings = office.settings();
     let on: Vec<_> = settings.profiles_on().map(|(_, its)| its.harness).collect();
     assert_eq!(on, [CLAUDE]);
+}
+
+#[tokio::test]
+async fn it_goes_by_the_name_and_to_the_agents_someone_picks() {
+    let office = Office::new().await;
+    let id = ProfileId::made_at(1);
+    let adds = office.adds_for(id, KEY, Some(" Work "), [Harness::Codex]);
+    adds.await.unwrap();
+    let settings = office.settings();
+    let its: Vec<_> = settings.profiles.values().collect();
+    assert_eq!(its.len(), 1);
+    assert_eq!((&*its[0].name, its[0].harness), ("Work", Harness::Codex));
+    let families = office.models().await.families;
+    let names: Vec<_> = families.iter().map(|its| &*its.name).collect();
+    assert_eq!(names, ["GPT"], "only what Codex can run");
+}
+
+#[tokio::test]
+async fn a_key_is_replaced_for_all_its_agents_once_the_provider_takes_it() {
+    let office = Office::new().await;
+    let id = ProfileId::made_at(1);
+    office.adds(id, KEY).await.unwrap();
+    office.turns_on(&["openai/gpt-5.5"]);
+    let (key, before) = (office.key(), office.settings());
+    office.adds(id, "sk-wrong").await.unwrap_err();
+    assert_eq!(office.settings(), before);
+
+    office.adds(id, "sk-or-new-9c1d").await.unwrap();
+    let after = office.settings();
+    assert_eq!(after.keys, before.keys, "its models stay on");
+    let account = Account::at_provider(PROVIDER, key, "sk-or-new-9c1d");
+    assert_eq!(after.profiles.len(), 2);
+    assert!(after.profiles.values().all(|its| its.account == account));
+    let secret = office.bench.holds(&SecretId::Provider { key });
+    assert_eq!(secret.as_deref(), Some("sk-or-new-9c1d"));
+}
+
+#[tokio::test]
+async fn whats_left_is_asked_for_when_someone_looks_and_at_most_once_a_minute() {
+    let office = Office::new().await;
+    office.adds(ProfileId::made_at(1), KEY).await.unwrap();
+    let asked = || {
+        let asked = office.pretend.asked.lock().unwrap();
+        asked.iter().filter(|to| to.ends_with("/key")).count()
+    };
+    let before = asked();
+    for _ in 0..2 {
+        let asks = GetKeysCredit { key: office.key() };
+        let gateway = office.bench.gateway.clone();
+        let left = soon(get_credit(gateway, office.caller(), asks)).await;
+        assert_eq!(left.unwrap(), Some(CreditLeft { usd_cents: 3820 }));
+    }
+    assert_eq!(asked(), before + 1);
 }

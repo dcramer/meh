@@ -19,6 +19,7 @@ pub fn routes() -> Routes {
         .on(set::<GroupProfile>)
         .on(set::<RemoveProfile>)
         .on(providers::get_models)
+        .on(providers::get_credit)
         .on(set::<TurnKeysAgent>)
         .on(set::<TurnKeysModels>)
 }

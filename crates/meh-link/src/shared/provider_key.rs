@@ -7,7 +7,7 @@ use super::{
 };
 use meh_proto::{
     id::{KeyId, ProfileId},
-    profile::Harness,
+    profile::{Account, Harness},
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fmt};
@@ -123,6 +123,12 @@ impl State {
         if let Some(key) = key {
             self.keys.remove(&key);
         }
+    }
+
+    pub fn replace_key(&mut self, key: KeyId, account: &Account) {
+        let all = self.profiles.values_mut();
+        let its = all.filter(|its| its.account.provider_key() == Some(key));
+        its.for_each(|its| its.account = account.clone());
     }
 
     pub fn may_use(&self, agent: Harness, provider: &str) -> bool {

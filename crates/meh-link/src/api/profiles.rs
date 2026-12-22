@@ -68,6 +68,10 @@ pub enum ProfileSource {
     Provider {
         provider: String,
         key: Hidden,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        agents: BTreeSet<Harness>,
     },
 }
 
