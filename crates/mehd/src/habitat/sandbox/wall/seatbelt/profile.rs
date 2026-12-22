@@ -15,6 +15,32 @@ const ALWAYS: &str = include_str!("always.sb");
 const READ: &str = "file-read* file-map-executable";
 const WRITE: &str = "file-read* file-write* file-map-executable";
 const MOST_LINKS: usize = 32;
+const OF_THE_SYSTEM: [&str; 24] = [
+    "/System",
+    "/bin",
+    "/sbin",
+    "/usr/bin",
+    "/usr/lib",
+    "/usr/libexec",
+    "/usr/sbin",
+    "/usr/share",
+    "/Library/Apple",
+    "/Library/Developer",
+    "/opt/homebrew/bin",
+    "/opt/homebrew/Cellar",
+    "/opt/homebrew/Frameworks",
+    "/opt/homebrew/include",
+    "/opt/homebrew/lib",
+    "/opt/homebrew/opt",
+    "/opt/homebrew/share",
+    "/usr/local/bin",
+    "/usr/local/Cellar",
+    "/usr/local/Frameworks",
+    "/usr/local/include",
+    "/usr/local/lib",
+    "/usr/local/opt",
+    "/usr/local/share",
+];
 
 pub struct Its<'a> {
     pub names: &'a [String],
@@ -110,8 +136,16 @@ fn is_plain(path: &str) -> bool {
     path.chars().all(plain)
 }
 
+pub fn of_everyone(apple: &Apple) -> impl Iterator<Item = PathBuf> {
+    let xcode = apple.xcode.iter().map(|app| app.join("Contents"));
+    OF_THE_SYSTEM.iter().map(PathBuf::from).chain(xcode)
+}
+
 pub fn of(behind: &Behind, its: &Its, apple: &Apple) -> String {
     let mut rules = Rules(ALWAYS.to_owned());
+    for path in OF_THE_SYSTEM.map(quoted) {
+        rules.allow(READ, &format!("(subpath {path})"));
+    }
     for name in its.names.iter().map(String::as_str).chain([OF_EVERY_ROOM]) {
         rules.allow("mach-lookup", &format!("(global-name {})", quoted(name)));
     }

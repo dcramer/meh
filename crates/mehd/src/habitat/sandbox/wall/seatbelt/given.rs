@@ -1,4 +1,4 @@
-use super::{block::PORTS, of_apple::Apple};
+use super::{block::PORTS, of_apple::Apple, profile::of_everyone};
 use crate::{
     habitat::sandbox::{room::Room, wall::Behind},
     processes::Environment,
@@ -46,10 +46,16 @@ fn for_a_shell(path: &Path) -> io::Result<String> {
     Ok(quoted.into_owned())
 }
 
-pub fn path(room: &Room, given: &str, apple: &Apple) -> String {
+pub fn path(room: &Room, reads: &[PathBuf], given: &str, apple: &Apple) -> String {
+    let reads = reads.iter().cloned().chain(of_everyone(apple));
+    let reads: Vec<_> = reads.filter_map(|path| path.canonicalize().ok()).collect();
+    let may_read = |folder: &PathBuf| {
+        let really = folder.canonicalize();
+        really.is_ok_and(|really| reads.iter().any(|path| really.starts_with(path)))
+    };
     let first = programs(room);
     let mut all = vec![first];
-    for folder in split_paths(given) {
+    for folder in split_paths(given).filter(may_read) {
         let before = match folder == Path::new(SHIMMED_BY_APPLE) {
             true => apple.programs(),
             false => vec![],

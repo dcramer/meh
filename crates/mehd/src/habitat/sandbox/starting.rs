@@ -158,10 +158,9 @@ impl InRoom {
         all
     }
 
-    fn behind(&self, opened: &Opened) -> io::Result<Behind> {
+    fn reads(&self) -> Vec<PathBuf> {
         let grounds = &self.grounds;
         let files = grounds.home.files().of(self.thread);
-        fs::create_dir_all(&files)?;
         let mut reads = toolchains(&grounds.person);
         reads.extend([grounds.program.clone(), self.store.clone(), files]);
         reads.push(grounds.home.code_of_extensions());
@@ -175,6 +174,11 @@ impl InRoom {
         let more = grounds.landlord.read_by_extensions().into_iter();
         reads.extend(more.filter(|path| !holds_everything(path)));
         reads.retain(|path| path.exists());
+        reads
+    }
+
+    fn behind(&self, opened: &Opened) -> io::Result<Behind> {
+        fs::create_dir_all(self.grounds.home.files().of(self.thread))?;
         let mut writes = vec![];
         if let Some((_, folder)) = self.own_sign_in(opened) {
             fs::create_dir_all(&folder)?;
@@ -184,7 +188,7 @@ impl InRoom {
         Ok(Behind {
             room: self.room.clone(),
             work: self.work.clone(),
-            reads,
+            reads: self.reads(),
             writes,
             port: opened.door.lodger().port,
             environment: self.environment(opened),
@@ -320,7 +324,7 @@ impl ItsRoom for InRoom {
     }
 
     fn path(&self, given: String) -> String {
-        self.grounds.wall.path(&self.room, given)
+        self.grounds.wall.path(&self.room, &self.reads(), given)
     }
 
     fn is_signed_in(&self) -> bool {

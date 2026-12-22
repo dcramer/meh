@@ -168,6 +168,22 @@ async fn swift_runs_macros_also_when_xcode_starts_it_without_a_temporary_folder(
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_folder_a_room_cant_read_isnt_where_it_looks_for_programs() {
+    if !may_make_one().await {
+        return;
+    }
+    let its = Sandboxed::new();
+    let hidden = its.folder.join("hidden");
+    fs::create_dir(&hidden).unwrap();
+    let given = format!("{}:/nowhere/bin:/usr/bin:/bin", hidden.display());
+    let path = its.its.path(given);
+    let (own, others) = path.split_once(':').unwrap();
+    assert!(own.ends_with("on-a-mac/bin"), "{path}");
+    assert!(others.ends_with("/usr/bin:/bin"), "{path}");
+    assert!(!others.contains("hidden") && !others.contains("nowhere"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_room_starts_also_if_mehd_is_a_link_that_leads_over_another() {
     if !may_make_one().await {
         return;

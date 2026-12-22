@@ -318,7 +318,7 @@ impl Wall for Bubblewrap {
         })
     }
 
-    fn path(&self, _: &Room, given: String) -> String {
+    fn path(&self, _: &Room, _: &[PathBuf], given: String) -> String {
         given
     }
 

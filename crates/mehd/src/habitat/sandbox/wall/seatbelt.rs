@@ -185,8 +185,8 @@ impl Wall for Seatbelt {
         })
     }
 
-    fn path(&self, room: &Room, given: String) -> String {
-        given::path(room, &given, &Apple::here())
+    fn path(&self, room: &Room, reads: &[PathBuf], given: String) -> String {
+        given::path(room, reads, &given, &Apple::here())
     }
 
     fn temporary(&self, room: &Room) -> PathBuf {
