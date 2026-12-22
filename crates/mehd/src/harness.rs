@@ -227,6 +227,9 @@ pub(crate) trait LiveAgent: Send + Sync {
         choice: &'a ModelChoice,
     ) -> Reply<'a, (), NotSent>;
     fn steer<'a>(&'a self, handover: &'a str, content: &'a [Block]) -> Reply<'a, (), NotSent>;
+    fn give_back<'a>(&'a self, _handover: &'a str) -> Reply<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
     fn interrupt(&self) -> Reply<'_, ()>;
     fn close(&self) -> Reply<'_, ()>;
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()>;

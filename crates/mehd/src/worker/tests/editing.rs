@@ -101,6 +101,85 @@ async fn a_working_agent_doesnt_get_a_message_being_edited_between_two_tool_call
     assert!(bench.holds_it(thread));
 }
 
+impl Bench {
+    async fn has_one_it_hasnt_read(&mut self) -> ThreadId {
+        {
+            let mut script = self.fake.0.lock().unwrap();
+            (script.steerable, script.reads_late) = (true, true);
+        }
+        let thread = self.thread("one").await;
+        self.started().await;
+        self.fake.say(step("a", StepStatus::Running));
+        self.queues(thread, "two").await;
+        self.tell(thread, "three").await;
+        self.finishes_a_step("a").await;
+        thread
+    }
+
+    async fn finishes_a_step(&self, id: &str) {
+        self.fake.say(step(id, StepStatus::Done));
+        let unread = async || self.fake.0.lock().unwrap().unread.len();
+        meh_testing::until(unread, |unread| *unread == 1).await;
+    }
+
+    fn unread(&self) -> String {
+        self.fake.0.lock().unwrap().unread[0].text.clone()
+    }
+
+    async fn reads_it(&mut self) {
+        self.fake.reads_whats_unread();
+        self.until(|kind| matches!(kind, EventKind::Delivered { .. }))
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn a_message_the_agent_has_but_hasnt_read_comes_back_to_be_edited() {
+    let mut bench = Bench::new();
+    let thread = bench.has_one_it_hasnt_read().await;
+    assert_eq!(bench.unread(), "steer two+three");
+    bench.begins(thread, 1).await;
+    assert!(bench.holds_it(thread));
+
+    bench.finishes_a_step("b").await;
+    assert_eq!(bench.unread(), "steer three", "only that one is held");
+    bench.reads_it().await;
+    bench.sends(thread, "better", 1).await;
+    bench.finishes_a_step("c").await;
+    bench.reads_it().await;
+    assert_eq!(
+        bench.fake.heard(),
+        ["send one", "steer three", "steer better"]
+    );
+}
+
+#[tokio::test]
+async fn a_message_the_agent_hasnt_read_can_be_removed_or_moved() {
+    let mut bench = Bench::new();
+    let thread = bench.has_one_it_hasnt_read().await;
+    let moved = bench.worker.move_before(thread, id(), None);
+    moved.await.unwrap();
+    bench.finishes_a_step("b").await;
+    assert_eq!(bench.unread(), "steer three+two");
+    bench.worker.remove(thread, id()).await.unwrap();
+    bench.finishes_a_step("c").await;
+    assert_eq!(bench.unread(), "steer three");
+}
+
+#[tokio::test]
+async fn a_message_that_began_the_turn_isnt_taken_from_it() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.queues(thread, "two").await;
+    bench.fake.0.lock().unwrap().is_deaf = true;
+    bench.finish().await;
+    bench.started().await;
+    let late = bench.worker.begin_edit(thread, id(), edit(1)).await;
+    assert!(matches!(late, Err(WorkerError::Taken)));
+    assert_eq!(bench.unread(), "send two");
+}
+
 #[tokio::test]
 async fn a_message_put_back_goes_in_its_old_place() {
     let mut bench = Bench::new();

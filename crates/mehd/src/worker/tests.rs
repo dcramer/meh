@@ -423,6 +423,13 @@ impl RunnerSession for FakeSession {
         }
         Box::pin(async { wont_steer.map_or(Ok(()), Err) })
     }
+    fn give_back<'a>(&'a self, handover: &'a str) -> Reply<'a, bool> {
+        let mut script = self.0.lock().unwrap();
+        let had = script.unread.len();
+        script.unread.retain(|read| read.handover != handover);
+        let is_back = script.unread.len() < had;
+        Box::pin(async move { Ok(is_back) })
+    }
     fn interrupt(&self, has_unread: bool) -> Reply<'_, InterruptOutcome> {
         if has_unread && self.may_begin_what_it_hasnt_read() {
             return Box::pin(async { Ok(InterruptOutcome::MustEnd) });

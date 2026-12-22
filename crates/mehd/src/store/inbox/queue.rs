@@ -78,6 +78,14 @@ pub fn is_held(db: &Connection, thread: ThreadId, id: MessageId) -> Result<bool>
     Ok(db.query_row(held, its, |row| row.get(0))?)
 }
 
+pub fn handover_of(db: &Connection, thread: ThreadId, id: MessageId) -> Result<Option<String>> {
+    let handover = "SELECT handover FROM inbox
+         WHERE thread = ?1 AND id = ?2 AND state = 'handed'";
+    let its = [thread.to_string(), message(id)];
+    let handover = db.query_row(handover, its, |row| row.get(0)).optional()?;
+    Ok(handover.flatten())
+}
+
 pub fn take_back(db: &Connection, thread: ThreadId, id: MessageId) -> Result<()> {
     db.execute(
         "INSERT INTO inbox (thread, id, place, body, state, starts, doubtful)

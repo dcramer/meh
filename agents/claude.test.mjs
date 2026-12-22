@@ -56,6 +56,7 @@ put('node_modules/@anthropic-ai/claude-agent-sdk/sdk.js', `
       if (options.model === 'hangs') process.stderr.write('closed');
       options.closes?.();
     },
+    cancelAsyncMessage: async (handover) => handover === 'unread',
     async setModel(model) {
       if (model === 'refused') throw new Error('no such model');
       if (model === 'dies') throw options.dies();
@@ -394,6 +395,22 @@ test('a response is heard when it begins, first says something and ends', async 
     if (method === 'message' && params.message.type === 'stream_event') came.push(params.message.event);
   }
   assert.deepEqual(came, heard);
+});
+
+test('only a message Claude Code has not read is given back', async () => {
+  const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const ask = (id, method, params) => sidecar.stdin.write(JSON.stringify({ id, method, params: { run: 1, ...params } }) + '\n');
+  ask(1, 'start', { claude_code, thread: 'one', resume: 'stays', as_it_is: true });
+  const given = [];
+  for await (const line of createInterface({ input: sidecar.stdout })) {
+    const { id, result } = JSON.parse(line);
+    if (!id) continue;
+    if (id > 1) given.push(result);
+    if (id === 1) ask(2, 'give_back', { handover: 'unread' });
+    else if (id === 2) ask(3, 'give_back', { handover: 'read' });
+    else sidecar.stdin.end();
+  }
+  assert.deepEqual(given, [{ is_back: true }, { is_back: false }]);
 });
 
 test('a thread that could not start says if its session is gone, and can be started again', async () => {

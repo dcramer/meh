@@ -514,6 +514,13 @@ impl Actor {
             Command::ToolDone | Command::Ready => return Ok(()),
             _ => written?,
         }
+        if let Command::Edit { message, .. }
+        | Command::Remove(message)
+        | Command::BeginEdit { message, .. }
+        | Command::Move { message, .. } = &command
+        {
+            self.gets_back(*message).await?;
+        }
         match command {
             Command::Send {
                 id,

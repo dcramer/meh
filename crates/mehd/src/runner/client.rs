@@ -1368,6 +1368,22 @@ impl Session for RemoteSession {
         })
     }
 
+    fn give_back<'a>(&'a self, handover: &'a str) -> Reply<'a, bool> {
+        let req = RunnerRequest::GiveBack {
+            run_id: self.run_id.clone(),
+            handover: handover.to_owned(),
+        };
+        Box::pin(async move {
+            match self.conn.request::<RunnerRequest, RunnerReply>(&req).await {
+                Ok(RunnerReply::GiveBack { is_back }) => Ok(is_back),
+                Ok(RunnerReply::Unsupported { .. }) => Ok(false),
+                Ok(RunnerReply::Error { message }) => Err(message),
+                Ok(_) => Err("unexpected runner reply".to_owned()),
+                Err(error) => Err(error),
+            }
+        })
+    }
+
     fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, ()> {
         let req = RunnerRequest::Answer {
             run_id: self.run_id.clone(),

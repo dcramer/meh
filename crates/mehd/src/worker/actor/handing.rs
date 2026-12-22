@@ -18,6 +18,7 @@ use meh_proto::{
     content::{Block, Data},
     event::EventKind,
     gist,
+    id::MessageId,
     thread::WaitsForYou,
 };
 use meh_thread::NOBODY_ASKED;
@@ -253,6 +254,26 @@ impl Actor {
             },
         };
         self.happened(change);
+    }
+
+    pub(super) async fn gets_back(&mut self, message: MessageId) -> Result<()> {
+        let store = &self.shared.store;
+        let handover = store.with(|store| store.handover_of(self.thread, message))?;
+        let began_its_turn = |handover: &String| self.local.began_with.as_ref() == Some(handover);
+        let handover = handover.filter(|handover| !began_its_turn(handover));
+        let Some((handover, session)) = handover.zip(self.process.session()) else {
+            return Ok(());
+        };
+        if session.give_back(&handover).await != Ok(true) {
+            return Ok(());
+        }
+        self.commit(Change {
+            items: vec![ItemChange::ComeBack {
+                handover,
+                is_doubtful: false,
+            }],
+            ..Change::default()
+        })
     }
 
     async fn start_turn(&mut self, going: Going, is_counted: bool) {

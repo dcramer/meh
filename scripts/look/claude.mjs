@@ -507,6 +507,11 @@ const methods = {
     heard.set(run, [...(heard.get(run) ?? []), handover]);
     return {};
   },
+  give_back({ run, handover }) {
+    const unread = heard.get(run) ?? [];
+    heard.set(run, unread.filter((one) => one !== handover));
+    return { is_back: unread.includes(handover) };
+  },
   interrupt({ run }) {
     stopped.add(run);
     return {};

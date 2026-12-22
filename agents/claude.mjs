@@ -548,6 +548,10 @@ const methods = {
     return {};
   },
 
+  async give_back({ run, handover }) {
+    return { is_back: await find(run).claude.cancelAsyncMessage(handover) };
+  },
+
   async interrupt({ run }) {
     await find(run).claude.interrupt();
     return {};

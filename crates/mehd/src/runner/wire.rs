@@ -538,6 +538,10 @@ pub enum RunnerRequest {
         handover: String,
         content: Vec<Block>,
     },
+    GiveBack {
+        run_id: RunId,
+        handover: String,
+    },
     Answer {
         run_id: RunId,
         question: QuestionId,
@@ -664,6 +668,9 @@ pub enum RunnerReply {
     StartSession(StartOutcome),
     SendResult {
         result: Result<(), NotSent>,
+    },
+    GiveBack {
+        is_back: bool,
     },
     Close {
         outcome: CloseOutcome,
@@ -1198,6 +1205,13 @@ mod tests {
             },
         );
         assert_wire_json(
+            r#"{"op":"give_back","run_id":"r1","handover":"h2"}"#,
+            &RunnerRequest::GiveBack {
+                run_id: "r1".to_owned(),
+                handover: "h2".to_owned(),
+            },
+        );
+        assert_wire_json(
             r#"{"op":"answer","run_id":"r1","question":"01ARZ3NDEKTSV4RRFFQ69G5FAW","answer":"Yes"}"#,
             &RunnerRequest::Answer {
                 run_id: "r1".to_owned(),
@@ -1553,6 +1567,10 @@ mod tests {
             &RunnerReply::SendResult {
                 result: Err(NotSent::Unsure),
             },
+        );
+        assert_wire_json(
+            r#"{"reply":"give_back","is_back":true}"#,
+            &RunnerReply::GiveBack { is_back: true },
         );
         assert_wire_json(
             r#"{"reply":"close","outcome":"Busy"}"#,

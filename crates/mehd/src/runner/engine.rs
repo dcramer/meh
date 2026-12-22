@@ -494,6 +494,7 @@ impl Engine {
                 handover,
                 content,
             } => self.steer(conn_id, &run_id, handover, content).await,
+            RunnerRequest::GiveBack { run_id, handover } => self.give_back(&run_id, handover).await,
             RunnerRequest::Answer {
                 run_id,
                 question,
@@ -1508,6 +1509,18 @@ impl Engine {
         }
     }
 
+    async fn give_back(&self, run_id: &str, handover: String) -> RunnerReply {
+        let Some(entry) = self.sessions.lock().unwrap().get(run_id).cloned() else {
+            return RunnerReply::GiveBack { is_back: false };
+        };
+        let given = timeout(ANSWERS_WITHIN, entry.agent.give_back(&handover)).await;
+        let is_back = matches!(given, Ok(Ok(true)));
+        if is_back {
+            self.push_durable(&entry, DurableOutput::Dropped(handover));
+        }
+        RunnerReply::GiveBack { is_back }
+    }
+
     async fn interrupt(&self, run_id: &str, has_unread: bool) -> RunnerReply {
         let Some(entry) = self.sessions.lock().unwrap().get(run_id).cloned() else {
             return RunnerReply::Interrupt {
@@ -1791,6 +1804,12 @@ mod tests {
         fn steer<'a>(&'a self, _: &'a str, _: &'a [Block]) -> Reply<'a, (), NotSent> {
             Box::pin(pending())
         }
+        fn give_back<'a>(&'a self, handover: &'a str) -> Reply<'a, bool> {
+            match self {
+                Self::NeverAnswers => Box::pin(pending()),
+                Self::Closes(_) => Box::pin(async move { Ok(handover == "unread") }),
+            }
+        }
         fn interrupt(&self) -> Reply<'_, ()> {
             match self {
                 Self::NeverAnswers => Box::pin(pending()),
@@ -1976,6 +1995,23 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn what_an_agent_gives_back_is_kept_until_mehd_knows() {
+        let bench = Bench::new();
+        let _say = bench.runs("run", Agent::Closes(Arc::default()));
+        let entry = bench.engine.sessions.lock().unwrap()["run"].clone();
+        entry.state.lock().unwrap().sent = vec!["read".into(), "unread".into()];
+        for (handover, expected) in [("read", false), ("unread", true)] {
+            let reply = bench.engine.give_back("run", handover.into()).await;
+            assert!(matches!(reply, RunnerReply::GiveBack { is_back } if is_back == expected));
+        }
+        let state = entry.state.lock().unwrap();
+        assert_eq!(state.sent, ["read"]);
+        let kept = state.unacked.iter().map(|numbered| &numbered.output);
+        let expected = DurableOutput::Dropped("unread".into());
+        assert_eq!(kept.collect::<Vec<_>>(), [&expected]);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn an_agent_that_never_answers_can_still_be_stopped_and_closed() {
         let bench = Bench::new();
@@ -1997,6 +2033,10 @@ mod tests {
             engine.send(1, "run", "h-1".into(), vec![], choice).await
         ));
         assert!(unsure(engine.steer(1, "run", "h-2".into(), vec![]).await));
+        assert!(matches!(
+            engine.give_back("run", "h-2".into()).await,
+            RunnerReply::GiveBack { is_back: false }
+        ));
         assert!(matches!(
             engine.stop_task("run", "one").await,
             RunnerReply::Error { .. }

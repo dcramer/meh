@@ -117,6 +117,9 @@ pub trait Session: Send + Sync {
         choice: &'a ModelChoice,
     ) -> Reply<'a, (), NotSent>;
     fn steer<'a>(&'a self, handover: &'a str, content: &'a [Block]) -> Reply<'a, (), NotSent>;
+    fn give_back<'a>(&'a self, _handover: &'a str) -> Reply<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
     fn answer<'a>(&'a self, question: QuestionId, answer: &'a str) -> Reply<'a, ()>;
     fn interrupt(&self, has_unread: bool) -> Reply<'_, InterruptOutcome>;
     fn stop_task<'a>(&'a self, task: &'a str) -> Reply<'a, ()>;

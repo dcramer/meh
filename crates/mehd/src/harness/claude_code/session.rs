@@ -731,6 +731,18 @@ impl LiveAgent for Claude {
         })
     }
 
+    fn give_back<'a>(&'a self, handover: &'a str) -> Reply<'a, bool> {
+        Box::pin(async move {
+            let params = json!({"run": self.run, "handover": handover});
+            let given = self.peer.request("give_back", params).await;
+            let is_back = given.map_err(|e| e.to_string())?["is_back"] == true;
+            if is_back {
+                self.translator.lock().unwrap().didnt_get(handover);
+            }
+            Ok(is_back)
+        })
+    }
+
     fn may_begin_what_it_hasnt_read(&self) -> bool {
         let translator = self.translator.lock().unwrap();
         translator.may_begin_what_it_hasnt_read()
@@ -1165,6 +1177,23 @@ mod tests {
         }
         is_named("h-2", true).await;
         assert!(!claude.may_begin_what_it_hasnt_read());
+
+        for (is_back, may_begin) in [(false, true), (true, false)] {
+            let handover = format!("given-{is_back}");
+            let (steered, _) =
+                tokio::join!(claude.steer(&handover, &later), takes(&mut node, "steer"));
+            steered.unwrap();
+            let gives = async {
+                let asked = node.hears("give_back").await;
+                assert_eq!(asked["params"]["handover"], handover);
+                let result = json!({"is_back": is_back});
+                node.says(json!({"id": asked["id"], "result": result}))
+                    .await;
+            };
+            let (given, ()) = tokio::join!(claude.give_back(&handover), gives);
+            assert_eq!(given, Ok(is_back));
+            assert_eq!(claude.may_begin_what_it_hasnt_read(), may_begin);
+        }
 
         let (steered, _) = tokio::join!(claude.steer("h-3", &later), takes(&mut node, "steer"));
         steered.unwrap();
