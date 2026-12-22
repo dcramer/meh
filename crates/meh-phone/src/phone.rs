@@ -102,7 +102,7 @@ const COPIES: Limits = Limits {
     pictures: 0,
 };
 
-const SAY_ITS_USED: Duration = Duration::from_secs(60);
+const A_MINUTE: Duration = Duration::from_secs(60);
 
 pub type Ear = Arc<dyn Fn(String) + Send + Sync>;
 
@@ -1075,7 +1075,7 @@ impl Actor {
         self.tell_lock();
         self.tell_standing();
         let mut tick = tokio::time::interval(Duration::from_millis(80));
-        let mut used = tokio::time::interval(SAY_ITS_USED);
+        let mut used = tokio::time::interval(A_MINUTE);
         used.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             let locks = locks(self.lock.locks_in(Moment::now()));
@@ -1090,7 +1090,7 @@ impl Actor {
                 (thread, open) = self.screens.news() => self.has_open(thread, &open),
                 Some(it) = came.recv() => self.page.came(it, &self.board),
                 _ = tick.tick(), if self.dirty => self.flush(),
-                _ = used.tick(), if self.in_front => self.say_its_used(),
+                _ = used.tick(), if self.in_front => self.a_minute_passes(),
                 () = locks => {}
             }
             self.settle();
@@ -1224,6 +1224,11 @@ impl Actor {
         if let Some(thread) = open.filter(|thread| self.left_unread != Some(*thread)) {
             self.board.read(thread);
         }
+    }
+
+    fn a_minute_passes(&mut self) {
+        self.say_its_used();
+        self.dirty |= self.board.as_of().is_some();
     }
 
     fn say_its_used(&self) {
@@ -3784,6 +3789,27 @@ mod tests {
         });
         let went: Vec<_> = went.iter().map(|it| it["event.name"].clone()).collect();
         assert_eq!(went, ["lose the gateway", "reach the gateway"]);
+    }
+
+    #[test]
+    fn the_devices_say_how_old_they_are_while_the_gateway_is_away() {
+        let mut bench = bench();
+        let index = Box::default();
+        bench.actor.told(Told::News(News::All { index }));
+        let view = |bench: &mut Bench| {
+            bench.actor.flush();
+            let heard = bench.heard().into_iter();
+            let mut views = heard.filter(|said| said["heard"] == "view");
+            let view = views.next_back().expect("a view");
+            ["devices_say", "devices_are_old"].map(|what| view[what].clone())
+        };
+        assert_eq!(view(&mut bench), [json!(""), json!(false)]);
+        bench.actor.a_minute_passes();
+        assert!(!bench.actor.dirty, "nothing gets older");
+        bench.actor.told(Told::Offline("nothing answered".into()));
+        assert_eq!(view(&mut bench), [json!("As of just now"), json!(true)]);
+        bench.actor.a_minute_passes();
+        assert!(bench.actor.dirty, "it's older now");
     }
 
     #[test]

@@ -102,6 +102,7 @@ pub fn build(
     synced: bool,
 ) -> Value {
     let (index, now) = (&*board.index, now_ms());
+    let as_of = board.as_of();
     let sections: Vec<Value> = sidebar::sections(index, showing)
         .into_iter()
         .map(|section| {
@@ -205,7 +206,8 @@ pub fn build(
         "threads": threads,
         "projects": projects,
         "devices": crate::devices::list(index, own, now),
-        "devices_online": crate::devices::online(index),
+        "devices_say": as_of.clone().unwrap_or_else(|| crate::devices::online(index)),
+        "devices_are_old": as_of.is_some(),
         "profiles": profiles,
         "todos": todos::view(index, own, in_browser),
         "sign_ins": meh_client::sign_ins::wanted(index).map(sign_ins::id).collect::<Vec<_>>(),

@@ -25,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.*
@@ -287,11 +288,12 @@ fun PullRequestIcon(pr: JSONObject) {
 }
 
 @Composable
-fun PlainButton(words: String, says: String? = null, action: () -> Unit) {
+fun PlainButton(words: String, says: String? = null, isOn: Boolean = true, action: () -> Unit) {
     val look = LocalLook.current
     Box(
-        Modifier.heightIn(min = Size.row).background(look.raise2, RoundedCornerShape(Rounded.control))
-            .press(action = action).semantics { if (says != null) contentDescription = says }
+        Modifier.alpha(if (isOn) 1f else 0.5f).heightIn(min = Size.row)
+            .background(look.raise2, RoundedCornerShape(Rounded.control))
+            .press(isOn, action).semantics { if (says != null) contentDescription = says }
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center
     ) {

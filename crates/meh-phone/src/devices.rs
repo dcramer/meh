@@ -1,13 +1,109 @@
-use crate::view::icon;
-use meh_client::{devices, limits::capital};
+use crate::{sign_ins, view::icon};
+use meh_client::{
+    asks::{self, About},
+    devices,
+    limits::capital,
+    todos,
+};
 use meh_link::{
-    api::{Index, agents::Presence, devices::DeviceIs},
+    api::{
+        Index,
+        agents::Presence,
+        devices::{DeviceIs, DeviceState},
+        sign_ins::SignInTo,
+    },
+    concern::Concern,
+    load::Short,
     pairing::DeviceKind,
     release::name as version_name,
     shared::Device,
 };
-use meh_proto::{id::DeviceId, profile::Harness};
+use meh_proto::{id::DeviceId, profile::Harness, thread::State};
+use serde::Serialize;
 use serde_json::{Value, json};
+
+#[derive(Clone, Serialize)]
+struct Need {
+    words: String,
+    state: &'static str,
+    sign_in: Option<String>,
+    button: Option<&'static str>,
+}
+
+impl Need {
+    fn of(state: State, words: String) -> Self {
+        Self {
+            words,
+            state: crate::view::state(state),
+            sign_in: None,
+            button: None,
+        }
+    }
+}
+
+fn sign_ins_on(index: &Index, id: DeviceId, its: &DeviceState) -> Vec<Need> {
+    let open = index.todos.iter();
+    let open = open.filter(|todo| !todo.is_put_off || todo.runs_nothing);
+    let needs = open.filter_map(|todo| {
+        let to = todo.what.sign_in()?;
+        let SignInTo::Profile { profile, on } = to else {
+            return None;
+        };
+        let is_here = match on {
+            Some(on) => on == id,
+            None => its.wants_sign_in == Some(profile),
+        };
+        let account = &index.state.profiles.get(&profile)?.account;
+        let words = todos::signed_out(index, profile, &[id]).filter(|_| is_here)?;
+        Some(Need {
+            sign_in: Some(sign_ins::id(to)),
+            button: Some(meh_client::sign_ins::button(account)),
+            ..Need::of(State::NeedsYou, words)
+        })
+    });
+    needs.collect()
+}
+
+fn questions_about(index: &Index, id: DeviceId, own: DeviceId) -> Vec<Need> {
+    let its = index.questions.iter().filter(|it| it.device == id);
+    let its = its.filter(|it| id != own || it.about != Concern::Joined);
+    let words = its.map(|it| asks::under_its_name(About::Concern(it.about)));
+    words
+        .map(|words| Need::of(State::NeedsYou, words.to_owned()))
+        .collect()
+}
+
+fn failures(index: &Index, id: DeviceId, its: &DeviceState, now: u64) -> Vec<Need> {
+    let problems = its.problems.iter().map(|problem| capital(problem));
+    let update = index.update_of(id).filter(|update| update.has_failed());
+    let update = update.map(|update| devices::what_it_waits_for(index, &update, now));
+    let all = problems.chain(update);
+    all.map(|words| Need::of(State::Failed, words)).collect()
+}
+
+struct Needs {
+    first: Option<Need>,
+    all: Vec<Need>,
+}
+
+fn needs(index: &Index, id: DeviceId, own: DeviceId, now: u64) -> Needs {
+    let its = index.device(id);
+    if its.is == DeviceIs::Suspended {
+        return Needs {
+            first: None,
+            all: vec![],
+        };
+    }
+    let mut all = sign_ins_on(index, id, &its);
+    all.extend(questions_about(index, id, own));
+    let disk = its.is_short_of(Short::Disk);
+    let disk = disk.then(|| Need::of(State::NeedsYou, Short::Disk.words().to_owned()));
+    let failures = failures(index, id, &its, now);
+    let first = all.first().cloned().or(disk);
+    let first = first.or_else(|| failures.first().cloned());
+    all.extend(failures);
+    Needs { first, all }
+}
 
 fn is_computer(device: &Device) -> bool {
     device.kind == DeviceKind::Computer
@@ -56,6 +152,10 @@ pub fn list(index: &Index, own: DeviceId, now: u64) -> Vec<Value> {
 fn one(index: &Index, id: DeviceId, device: &Device, own: DeviceId, now: u64) -> Value {
     let (worker, app) = (index.workers.get(&id), index.apps.get(&id));
     let its = index.device(id);
+    let needs = needs(index, id, own, now);
+    let needs_you = (its.needs_you && id != own).then(|| crate::view::state(State::NeedsYou));
+    let is_away = is_computer(device) && its.is == DeviceIs::Offline;
+    let reason = needs.first.as_ref().filter(|_| !is_away);
     let agents = |are: fn(Presence) -> bool| {
         let all = Harness::ALL.into_iter();
         let all = all.filter(|harness| are(its.presence(*harness)));
@@ -79,7 +179,9 @@ fn one(index: &Index, id: DeviceId, device: &Device, own: DeviceId, now: u64) ->
         "online": its.is_online() || id == own,
         "worker": is_computer(device),
         "state": state(index, id, device, now),
-        "needs_you": its.needs_you,
+        "mark": needs.first.as_ref().map(|first| first.state).or(needs_you),
+        "reason": reason.map(|first| &first.words),
+        "needs": needs.all,
         "tags": index.tags_of(id),
         "agents": slugs(&here),
         "installing_agents": slugs(&coming),
@@ -92,10 +194,12 @@ fn one(index: &Index, id: DeviceId, device: &Device, own: DeviceId, now: u64) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_client::mock::{Mock, Pacing, Scenario};
     use meh_link::{
-        api::{AppInfo, WorkerInfo},
+        api::{AppInfo, WorkerInfo, members::Question},
         concern::Suspended,
         keys::DeviceKey,
+        load::{Load, Room},
     };
 
     const NOW: u64 = 1_797_300_000_000;
@@ -174,6 +278,98 @@ mod tests {
         script.suspended = Some(Suspended { since_ms, why });
         assert_eq!(its(&bench, bench.script)["state"], "Suspended");
         assert_eq!(online(&Index::default()), "");
+    }
+
+    #[tokio::test]
+    async fn a_device_says_what_it_needs_and_first_what_you_can_do() {
+        let mock = Mock::new(Scenario::SignIns, Pacing::Instant);
+        let link = mock.link(tokio::runtime::Handle::current());
+        let index = link.index().await.unwrap();
+        let all = list(&index, DeviceId::made_at(9), NOW);
+        let studio = all.iter().find(|its| its["name"] == "studio").unwrap();
+        assert_eq!(studio["mark"], "needs_you");
+        assert_eq!(studio["reason"], "Work Claude is signed out");
+        let needs = studio["needs"].as_array().unwrap();
+        assert_eq!(needs.len(), 2);
+        assert_eq!(needs[0]["button"], "Sign in");
+        let to = sign_ins::named(needs[0]["sign_in"].as_str().unwrap()).unwrap();
+        assert!(meh_client::sign_ins::wanted(&index).any(|its| its == to));
+        let failed = "Codex isn't installed yet: the download failed. It keeps trying";
+        assert_eq!(
+            (&needs[1]["words"], &needs[1]["state"]),
+            (&json!(failed), &json!("failed"))
+        );
+        assert_eq!(needs[1]["button"], Value::Null);
+        let rest = all.iter().filter(|its| its["name"] != "studio");
+        assert!(rest.clone().count() > 0);
+        for its in rest {
+            assert_eq!((&its["mark"], &its["reason"]), (&Value::Null, &Value::Null));
+        }
+    }
+
+    #[test]
+    fn low_disk_is_a_reason_that_the_page_has_under_load() {
+        let mut bench = bench();
+        let room = |left_bytes| Room {
+            left_bytes,
+            all_bytes: 1_000_000_000_000,
+        };
+        let load = Load {
+            cores: 8,
+            cpu_percent: 1,
+            average: 0.1,
+            memory: room(900_000_000_000),
+            disk: room(1_000_000_000),
+            most_turns: 4,
+        };
+        bench.index.loads.insert(bench.laptop, load);
+        let laptop = its(&bench, bench.laptop);
+        assert_eq!(
+            (&laptop["mark"], &laptop["reason"]),
+            (&json!("needs_you"), &json!("Low disk"))
+        );
+        assert_eq!(laptop["needs"], json!([]));
+    }
+
+    #[test]
+    fn a_question_is_a_reason_but_not_whether_this_app_joined() {
+        let mut bench = bench();
+        for (device, about) in [
+            (bench.script, Concern::CopiedKey),
+            (bench.phone, Concern::Joined),
+        ] {
+            bench.index.questions.push(Question {
+                device,
+                about,
+                since_ms: 1,
+                answers: vec![],
+            });
+        }
+        assert_eq!(its(&bench, bench.script)["reason"], "Its key was copied");
+        let phone = its(&bench, bench.phone);
+        assert_eq!(
+            (&phone["mark"], &phone["reason"]),
+            (&Value::Null, &Value::Null)
+        );
+    }
+
+    #[test]
+    fn a_computer_thats_off_says_so_before_anything_else() {
+        let mut bench = bench();
+        let worker = bench.index.workers.get_mut(&bench.laptop).unwrap();
+        (worker.online, worker.gone_ms) = (false, Some(NOW - HOUR));
+        bench.index.questions.push(Question {
+            device: bench.laptop,
+            about: Concern::Outdated,
+            since_ms: 1,
+            answers: vec![],
+        });
+        let laptop = its(&bench, bench.laptop);
+        assert_eq!(
+            (&laptop["mark"], &laptop["reason"]),
+            (&json!("needs_you"), &Value::Null)
+        );
+        assert_eq!(laptop["needs"][0]["words"], "Needs an update");
     }
 
     #[test]

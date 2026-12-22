@@ -13,6 +13,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalConfiguration
@@ -63,9 +64,11 @@ fun SettingsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, initial: String
                 val id = page.substringAfter(':', profiles.firstOrNull()?.str("id").orEmpty())
                 ProfileScreen(gateway, profiles.find { it.str("id") == id }, ::back)
             }
-            "devices" -> DevicesScreen(devices, device, ::back) { open("device:$it") }
+            "devices" -> DevicesScreen(gateway, devices, device, ::back) { open("device:$it") }
             "device" -> {
-                val id = page.substringAfter(':', devices.firstOrNull { it.bool("worker") }?.str("id").orEmpty())
+                val workers = devices.filter { it.bool("worker") }
+                val shown = workers.firstOrNull { it.rows("needs").isNotEmpty() } ?: workers.firstOrNull()
+                val id = page.substringAfter(':', shown?.str("id").orEmpty())
                 DeviceScreen(gateway, devices.find { it.str("id") == id }, device, ::back, openThread)
             }
             "speech" -> SpeechScreen(gateway, ::back)
@@ -144,6 +147,7 @@ internal fun SettingsGroup(rows: @Composable ColumnScope.() -> Unit) {
 internal fun Setting(
     title: String,
     detail: String = "",
+    isFaint: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     open: () -> Unit
@@ -164,7 +168,7 @@ internal fun Setting(
                     )
                     if (detail.isNotEmpty()) {
                         Text(
-                            detail, style = Type.control, color = look.quiet,
+                            detail, Modifier.alpha(if (isFaint) 0.6f else 1f), style = Type.control, color = look.quiet,
                             maxLines = if (leading == null) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -195,7 +199,7 @@ private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)
                 open("profiles")
             }
             HubRow("gauge", "Usage") { open("usage") }
-            HubRow("laptop", "Devices", gateway.state.str("devices_online")) { open("devices") }
+            HubRow("laptop", "Devices", gateway.state.str("devices_say")) { open("devices") }
         }
         RowGroup("This $device") {
             Setting("Theme", leading = { ThemeMark(gateway.theme) }, trailing = {
@@ -233,23 +237,32 @@ private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)
 }
 
 @Composable
-private fun DevicesScreen(devices: List<JSONObject>, device: String, back: () -> Unit, open: (String) -> Unit) {
+private fun DevicesScreen(
+    gateway: Gateway,
+    devices: List<JSONObject>,
+    device: String,
+    back: () -> Unit,
+    open: (String) -> Unit
+) {
     val look = LocalLook.current
+    val areOld = gateway.state.bool("devices_are_old")
     val (computers, clients) = devices.partition { it.bool("gateway") || it.bool("worker") }
-    SettingsPage("Devices", back) {
+    SettingsPage("Devices", back, gateway.state.str("devices_say")) {
         for ((name, group) in listOf("Computers" to computers, "Clients" to clients)) {
             if (group.isEmpty()) continue
             RowGroup(name) {
                 for (one in group) {
                     val detail = when {
+                        !one.isNull("reason") -> one.str("reason")
                         one.bool("you") -> "This $device"
                         one.bool("gateway") -> "Gateway, ${one.str("state").replaceFirstChar { it.lowercase() }}"
                         else -> one.str("state")
                     }
                     val icon = if (one.bool("you")) "smartphone" else one.str("icon")
-                    Setting(one.str("name"), detail, leading = { Icon(icon) }, trailing = {
-                        if (one.bool("needs_you")) StateMark("needs_you")
-                        else if (one.bool("online")) Spacer(Modifier.size(8.dp).background(look.open, CircleShape))
+                    val isFaint = areOld && !one.bool("you")
+                    Setting(one.str("name"), detail, isFaint, leading = { Icon(icon) }, trailing = {
+                        if (!one.isNull("mark")) StateMark(one.str("mark"))
+                        else if (one.bool("online") && !areOld) Spacer(Modifier.size(8.dp).background(look.open, CircleShape))
                     }) { open(one.str("id")) }
                 }
             }
@@ -278,8 +291,13 @@ private fun DeviceScreen(
     }
     val status = if (one?.bool("you") == true) "This $device" else one?.str("state").orEmpty()
     val load = gateway.deviceLoad?.takeIf { it.str("device") == id }
-    SettingsPage(one?.str("name") ?: "Device", back, status) {
+    val areOld = gateway.state.bool("devices_are_old")
+    SettingsPage(one?.str("name") ?: "Device", back, if (areOld) gateway.state.str("devices_say") else status) {
         if (one == null) return@SettingsPage
+        val needs = one.rows("needs")
+        if (needs.isNotEmpty()) SettingsGroup {
+            for (need in needs) NeedRow(gateway, need, areOld)
+        }
         if (one.bool("worker") && load != null) {
             DeviceLoadSection(load, openThread)
         }
@@ -305,6 +323,20 @@ private fun DeviceScreen(
         }
         if (one.bool("worker")) {
             load?.obj("cleaned")?.let { DeviceCleanedSection(it, openThread) }
+        }
+    }
+}
+
+@Composable
+private fun NeedRow(gateway: Gateway, need: JSONObject, isOld: Boolean) {
+    val (words, button) = need.str("words") to need.str("button")
+    Panel {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            StateMark(need.str("state"))
+            Text(words, Modifier.weight(1f), style = Type.control, color = LocalLook.current.text)
+            if (button.isNotEmpty()) {
+                PlainButton(button, "$button, $words", isOn = !isOld) { gateway.signIn(need.str("sign_in")) }
+            }
         }
     }
 }

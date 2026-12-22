@@ -235,7 +235,7 @@ pub fn said(
         "device": id,
         "is_now": is_now,
         "opens_on": short_name(load::opens_on(&device)),
-        "beside": as_of.clone().or(running),
+        "beside": running.filter(|_| as_of.is_none()),
         "is_old": as_of.is_some(),
         "why_none": why_not.filter(|_| report.is_none()),
         "meters": meters,
@@ -299,7 +299,7 @@ mod tests {
 
         let [as_of, why] = ["As of 5 minutes ago", "Can't reach atlas."].map(|it| Some(it.into()));
         let value = said(&index, id, &seen(None), as_of, why, NOW);
-        assert_eq!(value["beside"], "As of 5 minutes ago");
+        assert_eq!(value["beside"], Value::Null);
         assert_eq!(value["is_old"], true);
         assert_eq!(value["meters"][0]["value"], "42%");
         assert_eq!(value["why_none"], "Can't reach atlas.");

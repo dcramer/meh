@@ -33,7 +33,7 @@ struct SettingsScreen: View {
                     RowGroup(title: "Gateway") {
                         HubRow(icon: "plug", title: "Profiles", value: profileSummary) { open(.profiles) }
                         HubRow(icon: "gauge", title: "Usage") { open(.usage) }
-                        HubRow(icon: "laptop", title: "Devices", value: gateway.devicesOnline) {
+                        HubRow(icon: "laptop", title: "Devices", value: gateway.devicesSay) {
                             open(.devices)
                         }
                     }
@@ -157,7 +157,7 @@ struct DevicesScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            TopBar(title: "Devices", back: back) { EmptyView() }
+            TopBar(title: "Devices", note: gateway.devicesSay, back: back) { EmptyView() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     if !computers.isEmpty {
@@ -204,11 +204,17 @@ struct DeviceScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             if let device {
-                TopBar(title: device.name, note: status(of: device), back: back) {
+                TopBar(title: device.name, note: gateway.devicesAreOld ? gateway.devicesSay : status(of: device), back: back) {
                     EmptyView()
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
+                        if !device.needs.isEmpty {
+                            VStack(spacing: 2) {
+                                ForEach(device.needs, id: \.self) { NeedRow(need: $0) }
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+                        }
                         if device.worker, let load {
                             DeviceLoadSection(load: load, openThread: openThread)
                         }
@@ -456,9 +462,34 @@ private struct ProfileRow: View {
     }
 }
 
+private struct NeedRow: View {
+    let need: DeviceNeed
+    @Environment(Gateway.self) private var gateway
+    @Environment(\.look) private var look
+
+    var body: some View {
+        Panel {
+            HStack(spacing: 12) {
+                StateMark(state: need.state)
+                Text(need.words)
+                    .font(.control)
+                    .foregroundStyle(look.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if let to = need.signIn, let button = need.button {
+                    PlainButton(words: button, name: "\(button), \(need.words)") { gateway.signIn(to) }
+                        .accessibilityLabel("\(button), \(need.words)")
+                        .disabled(gateway.devicesAreOld)
+                }
+            }
+        }
+    }
+}
+
 private struct DeviceRow: View {
     let device: DeviceInfo
     let open: () -> Void
+    @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
     var body: some View {
@@ -477,11 +508,12 @@ private struct DeviceRow: View {
                             .font(.control)
                             .foregroundStyle(look.quiet)
                             .lineLimit(1)
+                            .opacity(gateway.devicesAreOld && !device.you ? 0.6 : 1)
                     }
                     Spacer(minLength: 8)
-                    if device.needsYou == true {
-                        StateMark(state: .needsYou)
-                    } else if device.online {
+                    if let mark = device.mark {
+                        StateMark(state: mark)
+                    } else if device.online, !gateway.devicesAreOld {
                         Circle()
                             .fill(look.open)
                             .frame(width: 8, height: 8)
@@ -499,6 +531,7 @@ private struct DeviceRow: View {
     }
 
     private var detail: String {
+        if let reason = device.reason { return reason }
         if device.you { return "This \(Platform.device)" }
         return device.gateway ? "Gateway, \(device.state.prefix(1).lowercased() + device.state.dropFirst())" : device.state
     }

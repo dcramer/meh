@@ -57,6 +57,7 @@ const NO_NEW_WORK: &str = "It takes no new work until then.";
 struct Words {
     of_one: &'static str,
     of_several: &'static str,
+    of_itself: &'static str,
     advice: &'static str,
     settle: Option<&'static str>,
 }
@@ -64,6 +65,7 @@ struct Words {
 const SIGN_IN: Words = Words {
     of_one: " isn't signed in",
     of_several: " aren't signed in",
+    of_itself: "Isn't signed in",
     advice: "It can't run threads until then.",
     settle: None,
 };
@@ -80,24 +82,28 @@ fn words_for_a_concern(concern: Concern) -> Words {
         Concern::Joined => Words {
             of_one: " joined",
             of_several: " joined",
+            of_itself: "Joined",
             advice: "If it isn't yours, remove it in Settings.",
             settle: Some("It's mine"),
         },
         Concern::CopiedKey => Words {
             of_one: "'s key was copied",
             of_several: "' keys were copied",
+            of_itself: "Its key was copied",
             advice: "Two devices use it. Suspend it in Settings.",
             settle: Some("Ignore"),
         },
         Concern::Outdated => Words {
             of_one: " needs an update",
             of_several: " need an update",
+            of_itself: "Needs an update",
             advice: NO_NEW_WORK,
             settle: None,
         },
         Concern::Unknown => Words {
             of_one: " needs a look",
             of_several: " need a look",
+            of_itself: "Needs a look",
             advice: "Update this app to see why.",
             settle: None,
         },
@@ -159,6 +165,10 @@ pub fn line(about: About, names: &[String]) -> String {
             format!("{devices}{}", words.of_several)
         }
     }
+}
+
+pub fn under_its_name(about: About) -> &'static str {
+    words_for(about).of_itself
 }
 
 pub fn advice(about: About) -> &'static str {

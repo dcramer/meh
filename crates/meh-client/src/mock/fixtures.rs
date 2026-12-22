@@ -4,7 +4,7 @@ use meh_link::{
     api::{
         ConnectorSignIn, GitHub, Index, KnownSkill, KnownSkills, Listed, Notification, States,
         WorkerInfo,
-        agents::{AgentVersion, AgentsThere, ModelsOf, Offered},
+        agents::{AgentFailure, AgentVersion, AgentsThere, ModelsOf, Offered},
         notifications::Happened,
         projects::ProjectsThere,
         sign_ins::SignInTo,
@@ -1062,6 +1062,13 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
     if scenario == Scenario::SignIns {
         let signed_in = index.sign_ins.get_mut(&tickets_id);
         signed_in.expect("Linear is signed in").is_over = true;
+        let studio = index.workers.get_mut(&studio_id).expect("studio is there");
+        let failure = AgentFailure {
+            why: "the download failed".into(),
+            ..AgentFailure::default()
+        };
+        let agent = studio.agents.installed.pop().expect("an agent");
+        studio.agents.failed_agents = Some([(agent, failure)].into());
         let on = Some(studio_id);
         let profile = primary_profile;
         let all = [

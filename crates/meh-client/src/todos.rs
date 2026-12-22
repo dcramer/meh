@@ -145,10 +145,23 @@ pub fn can_update_agent(index: &Index, agent: Harness, devices: &[DeviceId]) -> 
     devices.iter().copied().filter(can).collect()
 }
 
-fn of_profile(index: &Index, profile: ProfileId, on: &[DeviceId]) -> Option<(Logo, String)> {
+pub fn signed_out(index: &Index, profile: ProfileId, on: &[DeviceId]) -> Option<String> {
     let its = index.state.profiles.get(&profile)?;
     if sign_ins::has_key(&its.account) {
-        let words = format!("{}'s key stopped working", its.name);
+        return Some(format!("{}'s key stopped working", its.name));
+    }
+    let lacks_one_for_sandboxes = |on| index.sign_in_lacks(on, profile) == HabitatKind::Sandbox;
+    let is = match !on.is_empty() && on.iter().all(|on| lacks_one_for_sandboxes(*on)) {
+        true => "isn't signed in for sandboxes",
+        false => "is signed out",
+    };
+    Some(format!("{} {is}", its.name))
+}
+
+fn of_profile(index: &Index, profile: ProfileId, on: &[DeviceId]) -> Option<(Logo, String)> {
+    let its = index.state.profiles.get(&profile)?;
+    let words = signed_out(index, profile, on)?;
+    if sign_ins::has_key(&its.account) {
         let logo = match its.account.provider() {
             Some(provider) => Logo::Extension(provider_icon(&index.state, provider)),
             None => Logo::Agent(its.harness),
@@ -162,13 +175,7 @@ fn of_profile(index: &Index, profile: ProfileId, on: &[DeviceId]) -> Option<(Log
         [] | [_] => String::new(),
         several => format!(" on {}", words::count(several.len() as u64, "device")),
     };
-    let lacks_one_for_sandboxes = |on| index.sign_in_lacks(on, profile) == HabitatKind::Sandbox;
-    let is = match !on.is_empty() && on.iter().all(|on| lacks_one_for_sandboxes(*on)) {
-        true => "isn't signed in for sandboxes",
-        false => "is signed out",
-    };
-    let words = format!("{} {is}{place}", its.name);
-    Some((Logo::Agent(its.harness), words))
+    Some((Logo::Agent(its.harness), format!("{words}{place}")))
 }
 
 pub(crate) fn logo_of(index: &Index, connector: Whose) -> Option<(String, Logo)> {
