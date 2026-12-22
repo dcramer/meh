@@ -77,8 +77,8 @@ nightly of the same commit. The App Store then takes that build.
 
 ## A nightly
 
-GitHub makes one every night, on its own schedule in [`nightly.yml`](../.github/workflows/nightly.yml), and nobody can start one by
-hand. It does nothing if `main` hasn't moved since the last one. Otherwise it runs a release's checks, builds
+GitHub makes one every night, on its own schedule in [`nightly.yml`](../.github/workflows/nightly.yml), and
+`gh workflow run nightly.yml` is only for when the person wants one sooner. It does nothing if `main` hasn't moved since the last one. Otherwise it runs a release's checks, builds
 the same files, signs them with the nightly key, inspects them, and publishes a pre-release. Only then does it offer it, by
 replacing `notice` on the branch `nightly-notice`, since a published release can't change. If anything fails before that, people
 keep the last one. Then the iPhone app goes to TestFlight. If only that fails, computers have the nightly and phones don't. The VMs

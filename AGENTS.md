@@ -36,8 +36,8 @@ Use `--workspace`, and choose tests with `-E`.
 - Ignored tests with `real` in their name use their accounts and cost money.
 - Tags, releases and the Release workflow.
 
-**Never start, stop or repeat a nightly,** and don't offer to. GitHub makes one every night. If it failed or lacks a fix, the next
-one brings it.
+**Never stop or repeat a nightly, and never start one unless the person asks for it now.** Don't offer to. GitHub makes one every
+night. If it failed or lacks a fix, the next one brings it.
 
 ## Git
 - **Only for those who can push to `dcramer/meh`,** not just to a fork. If you don't know,

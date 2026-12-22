@@ -96,7 +96,8 @@ verify use the same newer commit of `main`, and you say so in the report.
 
 ## A nightly
 
-1. **Never start, stop or repeat one.** GitHub makes it every night. It ends right away if `main` hasn't moved since the last one.
+1. **Never stop or repeat one.** GitHub makes it every night. Only if the person asks for one now, and none is running:
+   `gh workflow run nightly.yml`. It ends right away if `main` hasn't moved since the last one.
 2. **If one failed,** it goes on by itself, 3 times in all. Only then there's the issue "Nightlies don't get through": read the log
    it links to, and fix `main`. The next one brings it, and closes the issue. If a job before `publish` failed, people keep the
    last nightly. If only TestFlight failed, computers have the nightly and phones don't.
