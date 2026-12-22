@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import test from 'node:test';
 
 const root = resolve(import.meta.dirname, '..');
@@ -9,7 +9,7 @@ const read = (file) => readFileSync(join(root, file), 'utf8');
 const SITE = 'web/site/src/content/docs';
 const files = execFileSync('git', ['ls-files', '*.md', '*.mdx'], { cwd: root, encoding: 'utf8' })
   .split('\n')
-  .filter((file) => file && file !== 'CLAUDE.md' && existsSync(join(root, file)));
+  .filter((file) => file && basename(file) !== 'CLAUDE.md' && existsSync(join(root, file)));
 
 const PAGES = `${SITE}/docs/`;
 

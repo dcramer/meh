@@ -16,7 +16,6 @@
 | --- | --- |
 | Test one module | `cargo nextest run --locked --workspace -E 'package(mehd) & test(worker::)'` |
 | Lint | `cargo clippy --locked --workspace --all-targets` |
-| Site and docs | `npm test` and `npm run build` in `web/site` |
 | Build the Android app, or see it on a throwaway emulator | `./dev android` |
 | See what it did, and why it's slow, stuck or flaky | `./dev trace` |
 
@@ -42,7 +41,7 @@ Never test or lint with `-p`: it compiles `mehd` again, for 5 minutes. Use `--wo
 - Then push `main` without asking. If it moved, rebase, and lint once if Rust changed. Test again only what you changed to solve
   a conflict. Only if GitHub's ruleset blocks the push, open a pull request and merge it right away:
   `gh pr merge --rebase --delete-branch`.
-- Pushing publishes `web/site`. If you changed it, check that it deployed. If commits you didn't make go along, say which.
+- If commits you didn't make go along, say which.
 - **Fix a bug you find in the code you're changing,** if you know its cause, in a commit of its own, and say so in your report.
   Don't look for more, tidy what works, or ask about it.
 - **File a bug only if it's separate work:** in other code, without a clear cause, much larger, or in need of a decision, a design
@@ -68,9 +67,6 @@ Never test or lint with `-p`: it compiles `mehd` again, for 5 minutes. Use `--wo
 ## Docs
 - **By default, touch none.** If your change makes a sentence false, correct or delete only that. Add something only if you were
   asked to, or if a reader has to act to not lose work, expose a key or break something, and the program can't tell them.
-- **`web/site` explains to people** how the parts fit together and what happens to their work, not features, edge cases, limits
-  or timings. Draw it instead of writing it: a `Route` for what happens next, a `Sky` for what's where and who talks to whom, a
-  `Seq` for who says what when. Never boxes and arrows. Then delete the text it replaces.
 - **`docs/` tells agents** where things go, what's decided, and what the code can't enforce. Plans and research go in an issue.
 
 ## Read before you change
@@ -83,6 +79,7 @@ Never test or lint with `-p`: it compiles `mehd` again, for 5 minutes. Use `--wo
 | How an agent is run. We never touch its prompt or tools | `docs/terms.md` |
 | Installers and updates | `docs/installers.md` |
 | The conversation page | `web/conversation/README.md` |
+| The site and its docs | `web/site/AGENTS.md` |
 | The mobile apps | `docs/ios.md` |
 | Extensions | `docs/extensions.md` |
 | Traces and logs | `docs/telemetry.md` |
