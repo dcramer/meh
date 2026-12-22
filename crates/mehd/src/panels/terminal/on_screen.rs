@@ -2,8 +2,11 @@ use crate::{runner::Replay, terminal::FIRST_SIZE};
 use alacritty_terminal::{
     event::VoidListener,
     grid::Dimensions,
-    index::{Column, Line},
-    term::{Config, Term, cell::Flags},
+    index::{Column, Point},
+    term::{
+        Config, Term,
+        cell::{Cell, Flags},
+    },
     vte::ansi::Processor,
 };
 
@@ -42,7 +45,13 @@ pub fn read(replay: &Replay) -> String {
     let mut term = Term::new(config, &size, VoidListener);
     Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::new()
         .advance(&mut term, &replay.bytes);
-    let text = text_of(&term, &size);
+    hides_secrets(&mut term);
+    let grid = term.grid();
+    let from = Point::new(grid.topmost_line(), Column(0));
+    let to = Point::new(grid.bottommost_line(), grid.last_column());
+    let text = term.bounds_to_string(from, to);
+    let lines: Vec<_> = text.lines().map(str::trim_end).collect();
+    let text = lines.join("\n");
     let text = text.trim_end();
     match text.char_indices().rev().nth(MOST) {
         Some((from, _)) => format!("…{}", &text[from..]),
@@ -50,40 +59,25 @@ pub fn read(replay: &Replay) -> String {
     }
 }
 
-fn text_of(term: &Term<VoidListener>, size: &Size) -> String {
-    let grid = term.grid();
-    let first = grid.topmost_line().0;
-    let last = grid.bottommost_line().0;
-    let mut text = String::new();
-    for line in first..=last {
-        let row = &grid[Line(line)];
-        let mut words = String::new();
-        for column in 0..size.columns {
-            let cell = &row[Column(column)];
-            let is_padding = Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER;
-            if cell.flags.intersects(is_padding) {
-                continue;
-            }
-            match cell.flags.contains(Flags::HIDDEN) {
-                true => words.push(' '),
-                false => {
-                    words.push(cell.c);
-                    words.extend(cell.zerowidth().into_iter().flatten());
-                }
-            }
-        }
-        let goes_on = row[Column(size.columns - 1)]
-            .flags
-            .contains(Flags::WRAPLINE);
-        match goes_on {
-            true => text.push_str(&words),
-            false => {
-                text.push_str(words.trim_end());
-                text.push('\n');
-            }
-        }
+fn hides_secrets(term: &mut Term<VoidListener>) {
+    let hidden: Vec<_> = {
+        let cells = term.grid().iter_from(Point::new(
+            term.grid().topmost_line() - 1,
+            term.grid().last_column(),
+        ));
+        cells
+            .filter(|it| it.flags.contains(Flags::HIDDEN))
+            .map(|it| it.point)
+            .collect()
+    };
+    for at in hidden {
+        let cell = &mut term.grid_mut()[at];
+        let blank = Cell {
+            flags: cell.flags & Flags::WRAPLINE,
+            ..Cell::default()
+        };
+        *cell = blank;
     }
-    text
 }
 
 #[cfg(test)]
@@ -106,6 +100,7 @@ mod tests {
         assert_eq!(shows(editor, (5, 40)), "fn main() {}");
         let secret = "key: \x1b[8mhunter2\x1b[0m!";
         assert_eq!(shows(secret, (5, 40)), "key:        !");
+        assert_eq!(shows("\tgo\ta\r\nb", (5, 40)), "\tgo\ta\nb");
     }
 
     #[test]

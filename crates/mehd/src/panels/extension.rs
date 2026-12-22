@@ -7,6 +7,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use tokio::runtime::Handle;
 
 pub async fn all(desk: &Desk, thread: ThreadId) -> Vec<Arc<Extension>> {
     let state = desk.state();
@@ -32,7 +33,10 @@ pub async fn all(desk: &Desk, thread: ThreadId) -> Vec<Arc<Extension>> {
     meh_telemetry::blocking(reads).await.unwrap_or_default()
 }
 
-pub async fn read(desk: &Desk, thread: ThreadId, it: &Extension) -> Result<String, String> {
+pub async fn read(desk: &Desk, thread: ThreadId, it: &Arc<Extension>) -> Result<String, String> {
+    if it.is_only_a_page() {
+        return Ok("It's a page of the project. extension_try says what it draws".to_owned());
+    }
     let project = desk.worker().project(thread).map_err(say)?;
     let threads = match it.is.scopes.threads {
         true => desk
@@ -44,30 +48,36 @@ pub async fn read(desk: &Desk, thread: ThreadId, it: &Extension) -> Result<Strin
     };
     let listed = threads.get(&thread).ok_or("this thread is gone")?;
     let known = Thread::known(thread, listed, &desk.state());
-    let below = Arc::new(ThreadInList::those(
-        threads_below(&threads, thread),
-        &threads,
-    ));
+    let below = ThreadInList::those(threads_below(&threads, thread), &threads);
+    let (desk, it, here) = (desk.clone(), it.clone(), Handle::current());
+    let draws = move || here.block_on(draw(&desk, &it, &known, below));
+    let view = meh_telemetry::blocking(draws).await.map_err(say)??;
+    Ok(view.in_words())
+}
+
+async fn draw(
+    desk: &Desk,
+    it: &Extension,
+    known: &Thread,
+    below: Vec<ThreadInList>,
+) -> Result<View, String> {
+    let (thread, below) = (known.id, &below);
     let call = Call::Panel { at: Value::Null };
     let is_gone = &AtomicBool::new(false);
-    let drawn = it.panel(&known, &call, |ask| {
-        let below = below.clone();
-        async move {
-            match ask {
-                Ask::Look(look) => {
-                    let found = desk.look_in_folder(thread, look).await?.found;
-                    is_gone.fetch_or(matches!(found, Found::Gone), Ordering::Relaxed);
-                    found.answer()
-                }
-                Ask::List(_) => Ok(json!(below)),
-                Ask::Account(_) | Ask::Say(_) => Err("a panel can't do that by itself".to_owned()),
+    let drawn = it.panel(known, &call, |ask| async move {
+        match ask {
+            Ask::Look(look) => {
+                let found = desk.look_in_folder(thread, look).await?.found;
+                is_gone.fetch_or(matches!(found, Found::Gone), Ordering::Relaxed);
+                found.answer()
             }
+            Ask::List(_) => Ok(json!(below)),
+            Ask::Account(_) | Ask::Say(_) => Err("a panel can't do that by itself".to_owned()),
         }
     });
     let drawn = drawn.await;
-    let view = match is_gone.load(Ordering::Relaxed) {
-        true => View::no_folder(),
-        false => drawn?.view,
-    };
-    Ok(view.in_words())
+    match is_gone.load(Ordering::Relaxed) {
+        true => Ok(View::no_folder()),
+        false => Ok(drawn?.view),
+    }
 }

@@ -1,5 +1,7 @@
 use super::{Button, CheckRow, Gate, GraphBox, Icon, PullRequestView, Row, Said, Standing, View};
 
+const DEEPEST: u32 = 20;
+
 impl View {
     pub fn in_words(&self) -> String {
         match self {
@@ -130,7 +132,7 @@ fn row(row: &Row) -> String {
         indented(row.body.as_deref().unwrap_or_default(), 2),
         indented(&all_buttons(&row.buttons), 2),
     ];
-    indented(&lines(more), row.indent as usize * 2)
+    indented(&lines(more), row.indent.min(DEEPEST) as usize * 2)
 }
 
 fn in_a_graph(it: &GraphBox, all: &[GraphBox]) -> String {
@@ -220,6 +222,12 @@ mod tests {
              Page | Time\n/ | 1.2 s\n\
              Covered: 81%"
         );
+    }
+
+    #[test]
+    fn a_row_far_to_the_right_takes_no_more_room_than_it_can_use() {
+        let far = json!({"view": "rows", "rows": [{"title": "Far", "indent": u32::MAX}]});
+        assert_eq!(words(far), format!("{}- Far", " ".repeat(40)));
     }
 
     #[test]
