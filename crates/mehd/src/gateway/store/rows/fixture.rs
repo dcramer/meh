@@ -8,6 +8,7 @@ use meh_link::{
     api::{HeldMessage, Listed},
     keys::DeviceKey,
     pairing::DeviceKind,
+    push::PushKeyPair,
     release::Version,
     shared::{Connector, Device, McpServer, Profile, Project, Skills, State, UsedIn, Where},
 };
@@ -381,6 +382,7 @@ fn kept(db: &Connection, its: &Those) {
         },
         "at_ms": 6, "on": device,
     });
+    let push_key = PushKeyPair::generate().public();
     let question = QuestionId::made_at(its.number);
     let answer = json!([{"question": question, "answer": "Left", "by": device, "at_ms": now}]);
     for (kind, id, held) in [
@@ -418,6 +420,11 @@ fn kept(db: &Connection, its: &Those) {
             KeptKind::ProviderModels,
             its.key.to_string(),
             json!({"models": [], "as_of_ms": now}),
+        ),
+        (
+            KeptKind::PushRegistration,
+            device.to_string(),
+            json!({"token": "t", "pass": "p", "key": push_key, "sandbox": true}),
         ),
         (KeptKind::ReadUpto, thread.to_string(), json!(5)),
         (KeptKind::Receipt, device.to_string(), receipt),
