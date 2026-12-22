@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttp } from "node:http2";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -334,6 +334,7 @@ const tests = () => {
     NODE_TEST_CONTEXT: "",
     PRETEND_FOLDER: folder,
     HOME: folder,
+    TMPDIR: folder,
     LC_ALL: "C",
     PATH: `${join(folder, "bin")}:${process.env.PATH}`,
     PLUGIN_DATA: join(folder, "data"),
@@ -872,15 +873,21 @@ const tests = () => {
   });
 
   test("its phones are off once it ends, and gone once the thread is", async () => {
+    const sockets = () => readdirSync(folder).filter((name) => name.startsWith("meh-ios-"));
+    assert.equal(sockets().length, 1);
     const isOver = new Promise((done) => running.once("exit", done));
     running.kill();
     await isOver;
+    assert.deepEqual(sockets(), []);
+    mkdirSync(join(folder, "meh-ios-ID-0"));
+    writeFileSync(join(folder, "meh-ios-ID-0/idb"), "");
     await until(() => states().every((state) => state.endsWith("Shutdown")));
     const logs = join(folder, "Library/Logs/CoreSimulator");
     for (const id of ["ID-0", "yours"]) mkdirSync(join(logs, id), { recursive: true });
     const { status, stderr } = alone("MEH_CLEAN_UP");
     assert.equal(status, 0, stderr);
     assert.deepEqual([existsSync(join(logs, "ID-0")), existsSync(join(logs, "yours"))], [false, true]);
+    assert.deepEqual(sockets(), [], "one that a crash left goes too");
     assert.deepEqual(states(), []);
   });
 };

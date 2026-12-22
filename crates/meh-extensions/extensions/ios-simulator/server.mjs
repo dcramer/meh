@@ -134,11 +134,14 @@ if (MEH_CHECK) {
 
 const phones = () => (existsSync(known) ? JSON.parse(readFileSync(known, "utf8")) : {});
 
+const socketFolder = (id) => join(tmpdir(), `meh-ios-${id.slice(0, 8)}`);
+
 if (MEH_CLEAN_UP) {
   for (const id of Object.values(phones()).filter(Boolean)) {
     await quietly(simctl("shutdown", id));
     await simctl("delete", id).catch(({ message }) => console.error(message));
     rmSync(join(homedir(), "Library/Logs/CoreSimulator", id), { recursive: true, force: true });
+    rmSync(socketFolder(id), { recursive: true, force: true });
   }
   process.exit();
 }
@@ -1062,7 +1065,9 @@ const starts = async (wanted) => {
   its.isOff = new Promise((done) => its.boots.once("exit", done).once("error", done)).then(() => gone(its));
   try {
     await firstLine(its.boots, "The phone");
-    its.folder = mkdtempSync(join(tmpdir(), "meh-ios-"));
+    its.folder = socketFolder(id);
+    rmSync(its.folder, { recursive: true, force: true });
+    mkdirSync(its.folder, { mode: 0o700 });
     const at = join(its.folder, "idb");
     its.serves = spawn(companion, ["--udid", id, "--grpc-domain-sock", at], { stdio });
     its.serves.once("exit", () => gone(its)).once("error", () => gone(its));
