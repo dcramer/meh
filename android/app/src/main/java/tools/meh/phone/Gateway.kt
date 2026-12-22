@@ -160,21 +160,24 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     private fun watchNetwork() {
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return
         var current = manager.activeNetwork
+        var hadInternet = false
         fun update(network: Network?, path: NetworkCapabilities?) {
             val label = when {
-                path == null || !path.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) -> "Offline"
+                path == null -> "Offline"
                 path.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
                 path.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Cellular"
                 path.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
                 else -> "Online"
             }
-            val changed = current != network || networkLabel != label
+            val hasInternet = path?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+            val changed = current != network || networkLabel != label || hasInternet && !hadInternet
             current = network
+            hadInternet = hasInternet
             networkLabel = label
-            if (isNetworkSatisfied && path != null) {
+            if (path != null && hasInternet) {
                 speech.network(!path.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
-                if (changed && canLookAgain && delivery.awake) lookAgain()
             }
+            if (isNetworkSatisfied && changed && canLookAgain && delivery.awake) lookAgain()
         }
         update(current, manager.getNetworkCapabilities(current))
         manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
