@@ -2168,6 +2168,7 @@ fn code_box(path: &str, key: &str, look: &Look) -> Stateful<Div> {
 
 fn line_list(key: &str, lines: Vec<(String, Option<Rgba>, Rgba)>) -> UniformList {
     let count = lines.len();
+    let longest = longest(lines.iter().map(|(text, ..)| text.as_str()));
     let lines = Rc::new(lines);
     let height = px((count as f32 * line::HEIGHT).min(2400.));
     uniform_list(
@@ -2191,8 +2192,14 @@ fn line_list(key: &str, lines: Vec<(String, Option<Rgba>, Rgba)>) -> UniformList
         },
     )
     .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+    .with_width_from_item(longest)
     .h(height)
     .w_full()
+}
+
+fn longest<'a>(lines: impl Iterator<Item = &'a str>) -> Option<usize> {
+    let widths = lines.map(|line| line.chars().count()).enumerate();
+    widths.max_by_key(|(_, width)| *width).map(|(at, _)| at)
 }
 
 pub fn render_bars(
@@ -2284,4 +2291,21 @@ pub fn render_meter(
                 )),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::longest;
+
+    #[test]
+    fn code_is_as_wide_as_its_longest_line() {
+        let diff = [
+            "@@ -1 +1 @@",
+            "-let short = 1;",
+            "+let much_longer = 1;",
+            "",
+        ];
+        assert_eq!(longest(diff.into_iter()), Some(2));
+        assert_eq!(longest([].into_iter()), None);
+    }
 }
