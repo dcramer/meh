@@ -53,7 +53,6 @@ An hour after its thread is archived, its worktree goes. Always, however it was 
 - **If the script fails,** or git can't save something, meh tries again for a day. Then the worktree goes anyway.
 - **A restored worktree** is made ready again as above, and submodules come back empty. You can choose how long saved changes stay, or
   a size limit, under **Settings > Advanced**.
-- **When the disk is almost full,** it goes after 5 minutes instead of an hour.
 - **A finished thread's worktree goes too,** once nobody has used it for a while, but only if all its uncommitted changes can be saved. The
   [janitor](/docs/janitor/) sees to that. A pinned thread keeps its worktree until you archive it.
 

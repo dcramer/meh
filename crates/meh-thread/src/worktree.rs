@@ -1,7 +1,6 @@
 use meh_proto::thread::{Doing, OnItsDevice, Status, Summary};
 
 pub const STAYS_ARCHIVED_MS: u64 = 60 * 60 * 1000;
-const STAYS_WHEN_SHORT_MS: u64 = 5 * 60 * 1000;
 const MAY_STILL_BE_USED_MS: u64 = 60 * 60 * 1000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,11 +34,11 @@ impl Goes {
 
 #[must_use]
 pub fn when_it_goes(summary: &Summary, its: Worktree, finished_stays_ms: Option<u64>) -> Goes {
-    let may_make_room = |at_ms: u64| (!its.is_for_a_chat).then_some(at_ms);
     if let Some(archived_at_ms) = summary.archived.and(summary.archived_at_ms) {
+        let at_ms = Some(archived_at_ms.saturating_add(STAYS_ARCHIVED_MS));
         return Goes {
-            at_ms: Some(archived_at_ms.saturating_add(STAYS_ARCHIVED_MS)),
-            for_room_at_ms: may_make_room(archived_at_ms.saturating_add(STAYS_WHEN_SHORT_MS)),
+            at_ms,
+            for_room_at_ms: at_ms,
         };
     }
     if its.is_for_a_chat || !is_finished(summary) {
@@ -49,7 +48,7 @@ pub fn when_it_goes(summary: &Summary, its: Worktree, finished_stays_ms: Option<
     let stays_ms = finished_stays_ms.filter(|_| !summary.restored);
     Goes {
         at_ms: stays_ms.map(|stays_ms| used_ms.saturating_add(stays_ms)),
-        for_room_at_ms: may_make_room(summary.last_active_ms.saturating_add(MAY_STILL_BE_USED_MS)),
+        for_room_at_ms: Some(summary.last_active_ms.saturating_add(MAY_STILL_BE_USED_MS)),
     }
 }
 
@@ -69,8 +68,7 @@ mod tests {
     };
     use meh_testing::Pretend as _;
 
-    const MINUTE: u64 = 60 * 1000;
-    const HOUR: u64 = 60 * MINUTE;
+    const HOUR: u64 = 60 * 60 * 1000;
     const DAY: u64 = 24 * HOUR;
 
     fn finished_at(last_active_ms: u64) -> Summary {
@@ -111,8 +109,8 @@ mod tests {
     };
 
     #[test]
-    fn every_archived_one_goes_in_an_hour_and_in_minutes_when_room_is_short() {
-        let its_time = (Some(DAY + HOUR), Some(DAY + 5 * MINUTE));
+    fn every_archived_one_goes_in_an_hour_also_when_room_is_short() {
+        let its_time = (Some(DAY + HOUR), Some(DAY + HOUR));
         for why in [Archived::ByHand, Archived::WithParent, Archived::Merged] {
             let mut archived = archived_at(DAY);
             archived.archived = Some(why);
@@ -148,13 +146,16 @@ mod tests {
     }
 
     #[test]
-    fn a_chats_folder_goes_only_once_its_archived_and_never_for_room() {
+    fn a_chats_folder_goes_only_once_its_archived() {
         let chat = Worktree {
             is_for_a_chat: true,
             ..CLEAN
         };
         assert_eq!(goes(&finished_at(DAY), chat), (None, None));
-        assert_eq!(goes(&archived_at(DAY), chat), (Some(DAY + HOUR), None));
+        assert_eq!(
+            goes(&archived_at(DAY), chat),
+            (Some(DAY + HOUR), Some(DAY + HOUR))
+        );
     }
 
     #[test]
@@ -185,7 +186,7 @@ mod tests {
     fn it_is_due_from_that_moment_on() {
         let goes = when_it_goes(&archived_at(0), CLEAN, None);
         assert!(!goes.is_due(HOUR - 1) && goes.is_due(HOUR));
-        assert!(!goes.may_make_room(5 * MINUTE - 1) && goes.may_make_room(5 * MINUTE));
+        assert!(!goes.may_make_room(HOUR - 1) && goes.may_make_room(HOUR));
         assert!(!Goes::NEVER.is_due(u64::MAX) && !Goes::NEVER.may_make_room(u64::MAX));
     }
 }
