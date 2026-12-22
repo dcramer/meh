@@ -7,7 +7,7 @@ use crate::{
     adapter::new_uuid,
     files::as_paths,
     notes::note,
-    runner::{CloseOutcome, CloseWhen, NotSent},
+    runner::{CloseOutcome, NotSent},
     store::{
         Change, Local, StoreError,
         inbox::{Body, Id, Item, ItemChange, NewItem, PAST, past},
@@ -162,8 +162,10 @@ impl Actor {
         if self.unsaved.is_some() || self.begin_setup() {
             return;
         }
-        if !self.summary.as_stored().running && self.agent_is_outdated() {
-            match self.close_agent(CloseWhen::MakeWay).await {
+        if !self.summary.as_stored().running
+            && let Some(when) = self.makes_way()
+        {
+            match self.close_agent(when).await {
                 CloseOutcome::Busy => {}
                 CloseOutcome::Closed | CloseOutcome::NotFound => {
                     self.catch_up().await;

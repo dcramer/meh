@@ -521,6 +521,7 @@ impl Catalog for TestCatalog {
         let path = std::env::var("PATH").ok();
         let spec = StartSession {
             thread: launch.thread,
+            paid_with: None,
             told: Default::default(),
             harness,
             program,

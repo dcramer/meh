@@ -79,12 +79,15 @@ impl Actor {
         true
     }
 
-    pub(super) fn agent_is_outdated(&self) -> bool {
+    pub(super) fn makes_way(&self) -> Option<CloseWhen> {
+        let (catalog, runtime) = (&*self.shared.catalog, &*self.shared.runtime);
+        let pays = catalog.paid_with(self.summary.profile);
+        if self.process.is_paid_otherwise(pays) {
+            return Some(CloseWhen::Always);
+        }
         let has_more = !self.summary.background.is_empty() || !self.summary.wake_ups.is_empty();
-        !has_more
-            && self
-                .process
-                .wants_replacement(&*self.shared.catalog, &*self.shared.runtime)
+        let is_outdated = !has_more && self.process.wants_replacement(catalog, runtime);
+        is_outdated.then_some(CloseWhen::MakeWay)
     }
 
     pub(super) async fn close_agent(&mut self, when: CloseWhen) -> CloseOutcome {

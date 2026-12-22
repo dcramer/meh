@@ -22,7 +22,7 @@ use meh_proto::{
     tally::Tally,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     future::Future,
     path::{Path, PathBuf},
     pin::Pin,
@@ -161,6 +161,9 @@ pub trait Catalog: Send + Sync {
     fn is_outdated(&self, _harness: Harness, _running: Option<Version>) -> bool {
         false
     }
+    fn paid_with(&self, _: ProfileId) -> Option<String> {
+        None
+    }
     fn ask<'a>(&'a self, _: &'a Asks) -> Reply<'a, Known> {
         Box::pin(async { Err("this agent can't say what it heard".to_owned()) })
     }
@@ -175,6 +178,7 @@ pub trait Catalog: Send + Sync {
     }
     fn set_profile(&self, id: ProfileId, harness: Harness, sign_in: SignInSpec);
     fn expect_sign_in(&self, _: ProfileId, _: Harness) {}
+    fn forget_keys(&self, _: &BTreeSet<ProfileId>) {}
     fn inspect<'a>(&'a self, harness: Harness, sign_in: &'a SignInSpec) -> Reply<'a, Inspected>;
     fn skills<'a>(&'a self, _: &'a Looks) -> Reply<'a, Vec<Skill>> {
         Box::pin(async { Ok(vec![]) })

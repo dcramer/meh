@@ -1026,6 +1026,7 @@ mod tests {
         let spec = StartSession {
             thread: ThreadId::made_at(1),
             told: Default::default(),
+            paid_with: None,
             harness: Harness::ClaudeCode,
             program: crate::runner::ProgramSpec::default(),
             sidecar: None,

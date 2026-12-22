@@ -128,6 +128,7 @@ impl Catalog for Echoes {
             program: ProgramSpec::default(),
             sidecar: None,
             sign_in: SignInSpec::default(),
+            paid_with: None,
             told: Default::default(),
             folder: launch.folder,
             title: launch.title,

@@ -90,6 +90,7 @@ struct Script {
     titles: Vec<Option<String>>,
     is_busy: bool,
     is_outdated: bool,
+    key: Option<String>,
     closes_after: Option<Arc<tokio::sync::Notify>>,
     starts_after: Option<Arc<tokio::sync::Notify>>,
     starting: usize,
@@ -523,6 +524,7 @@ impl Catalog for Fake {
             program: ProgramSpec::default(),
             sidecar: None,
             sign_in: SignInSpec::default(),
+            paid_with: self.0.lock().unwrap().key.clone(),
             folder: launch.folder,
             title: launch.title,
             resume: launch.resume,
@@ -547,6 +549,9 @@ impl Catalog for Fake {
     }
     fn is_outdated(&self, _: Harness, _: Option<meh_link::release::Version>) -> bool {
         self.0.lock().unwrap().is_outdated
+    }
+    fn paid_with(&self, _: ProfileId) -> Option<String> {
+        self.0.lock().unwrap().key.clone()
     }
     fn ask<'a>(&'a self, asks: &'a Asks) -> Reply<'a, Known> {
         let answers_after = {

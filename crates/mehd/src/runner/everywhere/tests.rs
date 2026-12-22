@@ -144,6 +144,7 @@ fn session(run: &str, thread: ThreadId) -> SessionInventory {
         session_id: run.to_owned(),
         program_version: None,
         program_match: None,
+        paid_with: None,
         capabilities: super::super::Capabilities::default(),
         has_skills: false,
         in_turn: false,

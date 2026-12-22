@@ -196,6 +196,7 @@ impl Catalog for Crowd {
         let spec = StartSession {
             thread: launch.thread,
             told: Default::default(),
+            paid_with: None,
             harness: Harness::ALL[0],
             program: ProgramSpec::default(),
             sidecar: None,

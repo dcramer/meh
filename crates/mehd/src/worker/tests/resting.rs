@@ -380,3 +380,30 @@ async fn an_agent_whose_tools_changed_is_replaced_once_it_is_done() {
     bench.started().await;
     assert_eq!(bench.closed(), 2);
 }
+
+#[tokio::test]
+async fn a_replaced_key_is_used_from_the_next_turn_also_with_something_in_the_background() {
+    let mut bench = Bench::new();
+    let pays_with = |key: &str| Some(key.to_owned());
+    bench.fake.0.lock().unwrap().key = pays_with("old");
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.finish().await;
+    bench.say_as_a_person(thread, "two").await;
+    bench.started().await;
+    {
+        let mut script = bench.fake.0.lock().unwrap();
+        (script.key, script.is_busy) = (pays_with("new"), true);
+    }
+    bench.finish().await;
+    assert_eq!(bench.closed(), 0, "the turn ends on the key it began with");
+    for text in ["three", "four"] {
+        bench.say_as_a_person(thread, text).await;
+        bench.started().await;
+        bench.finish().await;
+    }
+    let heard = ["send one", "send two", "close ", "send three", "send four"];
+    assert_eq!(bench.fake.heard(), heard);
+    let session = Some("session-1".to_owned());
+    assert_eq!(bench.launches(), [None, session]);
+}

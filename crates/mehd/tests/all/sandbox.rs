@@ -622,6 +622,7 @@ pub fn leads_to(at: SocketAddr) -> Internet {
 fn a_session(its: &Sandboxed) -> StartSession {
     StartSession {
         told: Default::default(),
+        paid_with: None,
         thread: its.thread,
         harness: Harness::Codex,
         program: ProgramSpec {

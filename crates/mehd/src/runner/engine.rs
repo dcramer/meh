@@ -97,6 +97,7 @@ struct SessionEntry {
     harness: Harness,
     program_version: Option<Version>,
     program_match: Option<ProgramMatch>,
+    paid_with: Option<String>,
     using_paths: Vec<PathBuf>,
     tools: Value,
     instructions: String,
@@ -859,6 +860,7 @@ impl Engine {
                         session_id: state.session_id.clone(),
                         program_version: entry.program_version,
                         program_match: entry.program_match.clone(),
+                        paid_with: entry.paid_with.clone(),
                         capabilities: state.capabilities,
                         has_skills: entry.has_skills,
                         in_turn: state.in_turn,
@@ -1176,6 +1178,7 @@ impl Engine {
         let thread = spec.thread;
         let harness = spec.harness;
         let program_version = spec.program.version;
+        let paid_with = spec.paid_with.clone();
         let mut using_paths = vec![spec.program.path.clone()];
         if let Some(sidecar) = &spec.sidecar {
             using_paths.push(sidecar.node.clone());
@@ -1232,6 +1235,7 @@ impl Engine {
                     harness,
                     program_version,
                     program_match,
+                    paid_with,
                     using_paths,
                     tools,
                     instructions,
@@ -1874,6 +1878,7 @@ mod tests {
                 harness: Harness::ClaudeCode,
                 program_version: None,
                 program_match: None,
+                paid_with: None,
                 using_paths: vec![],
                 tools: Value::Null,
                 instructions: String::new(),

@@ -22,7 +22,7 @@ use meh_proto::{
 };
 use reqwest::StatusCode;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -224,6 +224,7 @@ impl Agents {
                 version: program.version,
             },
             sidecar,
+            paid_with: sign_in.paid_with(),
             sign_in,
             folder: launch.folder,
             title: launch.title,
@@ -312,6 +313,10 @@ impl Catalog for Agents {
         now.is_some_and(|now| now.version > running)
     }
 
+    fn paid_with(&self, profile: ProfileId) -> Option<String> {
+        self.profile(profile).ok()?.1.paid_with()
+    }
+
     fn ask<'a>(&'a self, asks: &'a Asks) -> Reply<'a, Known> {
         Box::pin(async {
             let known = tokio::time::timeout(ANSWERS_WITHIN, self.ask_its_session(asks)).await;
@@ -334,6 +339,17 @@ impl Catalog for Agents {
 
     fn expect_sign_in(&self, id: ProfileId, harness: Harness) {
         self.signed_out.lock().unwrap().insert(id, harness);
+    }
+
+    fn forget_keys(&self, profiles: &BTreeSet<ProfileId>) {
+        let mut all = self.profiles.lock().unwrap();
+        let gone = all.iter_mut().filter(|(id, _)| profiles.contains(id));
+        for (_, (_, sign_in)) in gone {
+            *sign_in = SignInSpec {
+                home: sign_in.home.take(),
+                ..SignInSpec::default()
+            };
+        }
     }
 
     fn harness(&self, id: ProfileId) -> Option<Harness> {

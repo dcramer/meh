@@ -1044,6 +1044,8 @@ impl Desk {
             let saved = meh_link::reporting::save(&self.0.home.0, &state);
             log_error("couldn't save the diagnostics setting", saved);
         }
+        let (off, gone) = self.profiles_off(&state, &held);
+        self.catalog().forget_keys(&gone);
         let mut known = held.known_profiles.clone();
         known.retain(|id, _| !held.listed_profiles.contains(id));
         held.listed_profiles = state.profiles.keys().copied().collect();
@@ -1053,7 +1055,7 @@ impl Desk {
             log_error("couldn't save which profiles there are", saved);
             held.known_profiles = known;
         }
-        self.0.worker.agents_are_off(self.profiles_off(&state));
+        self.0.worker.agents_are_off(off);
         self.follow_skills(&state);
         self.0.here.forget_whats_off(&state);
         let github_is_off = state.github_is_off();
@@ -1103,16 +1105,22 @@ impl Desk {
         });
     }
 
-    fn profiles_off(&self, state: &State) -> BTreeSet<ProfileId> {
-        let is_off = |id: &ProfileId| {
-            let is_gone = !state.profiles.contains_key(id);
-            let agent = is_gone.then(|| self.catalog().harness(*id)).flatten();
-            !state.is_on(*id) || agent.is_some_and(|agent| state.agent_is_off(agent))
-        };
+    fn profiles_off(
+        &self,
+        state: &State,
+        held: &Held,
+    ) -> (BTreeSet<ProfileId>, BTreeSet<ProfileId>) {
         let mut all = self.0.worker.profiles_in_use();
+        all.extend(held.known_profiles.keys());
         all.extend(state.profiles.keys());
-        all.retain(is_off);
-        all
+        let mut gone = all.clone();
+        gone.retain(|id| match held.known_profiles.get(id) {
+            _ if state.has_profile(*id) || held.known_profiles.is_from_later(id) => false,
+            Some(its) => its.account.is_shared() || held.listed_profiles.contains(id),
+            None => self.0.worker.agent_is_off(*id),
+        });
+        all.retain(|id| gone.contains(id) || !state.is_on(*id));
+        (all, gone)
     }
 
     async fn asked_of_thread(
@@ -2154,6 +2162,7 @@ mod tests {
         content::Block,
         event::ModelChoice,
         id::{ProfileId, ProjectId},
+        profile::{Account, Harness},
     };
 
     pub(super) async fn with_a_thread(desk: &Desk, folder: &meh_testing::Folder) -> ThreadId {
@@ -2184,6 +2193,42 @@ mod tests {
         desk.worker().hold_turns();
         desk.worker().create(new).await.unwrap();
         thread
+    }
+
+    #[tokio::test]
+    async fn a_removed_profile_stops_its_threads_but_not_one_the_gateway_hasnt_heard_of() {
+        let folder = meh_testing::Folder::new();
+        let desk = no_agents::desk(&folder);
+        let thread = with_a_thread(&desk, &folder).await;
+        let its = desk.worker().summary(thread).unwrap().profile;
+        let own = Account::Subscription {
+            email: None,
+            plan: None,
+            organization: None,
+        };
+        for (account, is_claimed) in [(own, true), (Account::key("sk-one-4f2a"), false)] {
+            let mut with_it = State::default();
+            let profile = Profile {
+                name: "Mine".into(),
+                harness: Harness::Codex,
+                account,
+                group: None,
+            };
+            with_it.profiles.insert(its, profile);
+            desk.set_state(with_it.clone());
+            assert!(!desk.worker().agent_is_off(its));
+
+            let _another_gateway = desk.open(None);
+            desk.set_state(State::default());
+            assert_eq!(desk.worker().agent_is_off(its), !is_claimed);
+
+            desk.set_state(with_it);
+            assert!(!desk.worker().agent_is_off(its));
+            for _ in 0..2 {
+                desk.set_state(State::default());
+                assert!(desk.worker().agent_is_off(its));
+            }
+        }
     }
 
     #[tokio::test]

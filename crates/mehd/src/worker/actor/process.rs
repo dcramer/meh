@@ -25,14 +25,17 @@ pub(super) struct Started {
 }
 
 enum PreparedStart {
-    Started {
-        started: Box<StartedSession>,
-        harness: Harness,
-        program_version: Option<Version>,
-        program_match: Option<ProgramMatch>,
-        hold: Option<Program>,
-    },
+    Started(Box<Underway>),
     NotSignedIn,
+}
+
+struct Underway {
+    started: StartedSession,
+    harness: Harness,
+    program_version: Option<Version>,
+    program_match: Option<ProgramMatch>,
+    paid_with: Option<String>,
+    hold: Option<Program>,
 }
 
 #[derive(Default)]
@@ -59,6 +62,7 @@ struct Runs {
     harness: Harness,
     program_version: Option<Version>,
     program_match: Option<ProgramMatch>,
+    paid_with: Option<String>,
     _hold: Option<Program>,
     outputs: UnboundedReceiver<SessionOutput>,
     fresh: Option<Fresh>,
@@ -100,19 +104,21 @@ async fn start_one(
         return Ok(PreparedStart::NotSignedIn);
     };
     let (thread, harness, program_version) = (spec.thread, spec.harness, spec.program.version);
+    let paid_with = spec.paid_with.clone();
     if program_match.is_some() {
         let _ = runtime
             .stop_processes(&[thread], program_match.clone())
             .await;
     }
     match runtime.start_session(*spec, program_match.clone()).await {
-        Ok(StartResult::Started(started)) => Ok(PreparedStart::Started {
-            started: Box::new(started),
+        Ok(StartResult::Started(started)) => Ok(PreparedStart::Started(Box::new(Underway {
+            started,
             harness,
             program_version,
             program_match,
+            paid_with,
             hold,
-        }),
+        }))),
         Ok(StartResult::NotSignedIn) => Ok(PreparedStart::NotSignedIn),
         Ok(StartResult::SessionGone) => match resume {
             Some(session) => Err(catalog.why_session_gone(thread, profile, session).await?),
@@ -157,6 +163,7 @@ impl Process {
             harness: attached.harness,
             program_version: attached.program_version,
             program_match: attached.program_match,
+            paid_with: attached.paid_with,
             _hold: None,
             outputs: attached.outputs,
             fresh: None,
@@ -252,15 +259,15 @@ impl Process {
         self.state = State::Starting(Box::pin(starting.in_current_span()));
     }
 
-    fn is_there(
-        &mut self,
-        started: StartedSession,
-        harness: Harness,
-        program_version: Option<Version>,
-        program_match: Option<ProgramMatch>,
-        hold: Option<Program>,
-        starts_over: bool,
-    ) {
+    fn is_there(&mut self, its: Underway, starts_over: bool) {
+        let Underway {
+            started,
+            harness,
+            program_version,
+            program_match,
+            paid_with,
+            hold,
+        } = its;
         let StartedSession {
             run_id,
             runner_id,
@@ -278,6 +285,7 @@ impl Process {
             harness,
             program_version,
             program_match,
+            paid_with,
             _hold: hold,
             outputs,
             fresh: Some(Fresh { starts_over }),
@@ -309,6 +317,11 @@ impl Process {
                 || runtime.is_runner_old(&runs.runner_id);
             is_old && runs.fresh.is_none() && runs.outputs.is_empty()
         })
+    }
+
+    pub(super) fn is_paid_otherwise(&self, now: Option<String>) -> bool {
+        let before = self.runs().and_then(|runs| runs.paid_with.as_ref());
+        before.zip(now).is_some_and(|(before, now)| *before != now)
     }
 
     pub(super) fn already_said(&mut self) -> Option<SessionOutput> {
@@ -421,23 +434,9 @@ impl Actor {
                 }
             }
             Ok(Started {
-                outcome:
-                    PreparedStart::Started {
-                        started,
-                        harness,
-                        program_version,
-                        program_match,
-                        hold,
-                    },
+                outcome: PreparedStart::Started(its),
                 starts_over,
-            }) => self.process.is_there(
-                *started,
-                harness,
-                program_version,
-                program_match,
-                hold,
-                starts_over,
-            ),
+            }) => self.process.is_there(*its, starts_over),
             Err(error) => {
                 meh_telemetry::report!(
                     error,

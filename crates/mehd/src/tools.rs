@@ -151,7 +151,9 @@ pub fn state(status: &Status) -> &'static str {
     match status.held.filter(|_| is_at_rest) {
         Some(WaitsForYou::YouStoppedIt) => return "stopped by the person, and waits for them",
         Some(WaitsForYou::OutOfTurns) => return "used up its turns, and waits for the person",
-        Some(WaitsForYou::AgentOff) => return "its agent is off, and it waits for the person",
+        Some(WaitsForYou::AgentOff) => {
+            return "its agent is off or removed, and it waits for the person";
+        }
         Some(
             WaitsForYou::AThreadStoppedIt
             | WaitsForYou::Failed

@@ -22,8 +22,10 @@ use meh_proto::{
 use meh_screens::host::Used;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fmt,
     path::{Path, PathBuf},
 };
 
@@ -124,7 +126,7 @@ pub struct PlanSpec {
     pub api: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProviderSpec {
     pub name: String,
@@ -132,6 +134,15 @@ pub struct ProviderSpec {
     pub key: String,
     pub lent_as: String,
     pub models: BTreeSet<String>,
+}
+
+impl fmt::Debug for ProviderSpec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            name, api, models, ..
+        } = self;
+        write!(f, "ProviderSpec({name} at {api}, {models:?})")
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,6 +161,14 @@ pub struct SignInSpec {
 impl SignInSpec {
     pub fn is_lent(&self) -> bool {
         self.api_key.is_some() || self.plan.is_some() || self.provider.is_some()
+    }
+
+    pub fn paid_with(&self) -> Option<String> {
+        let provider = self.provider.as_ref();
+        let provider = provider.map(|its| (its.api.as_str(), its.key.as_str()));
+        let (api, key) = provider.or_else(|| Some(("", self.api_key.as_deref()?)))?;
+        let hash = Sha256::digest(format!("{api}\n{key}"));
+        Some(hash[..8].iter().map(|byte| format!("{byte:02x}")).collect())
     }
 }
 
@@ -177,6 +196,8 @@ pub struct StartSession {
     pub sidecar: Option<SidecarSpec>,
     #[serde(default)]
     pub sign_in: SignInSpec,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paid_with: Option<String>,
     #[serde(default, skip_serializing_if = "Told::is_nothing")]
     pub told: Told,
     pub folder: PathBuf,
@@ -395,6 +416,8 @@ pub struct SessionInventory {
     pub program_version: Option<Version>,
     #[serde(default)]
     pub program_match: Option<ProgramMatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paid_with: Option<String>,
     #[serde(default)]
     pub capabilities: Capabilities,
     #[serde(default)]
@@ -865,10 +888,40 @@ mod tests {
     }
 
     #[test]
+    fn a_sign_in_is_told_apart_by_its_key_and_never_shows_it() {
+        let provider = |api: &str, key: &str| SignInSpec {
+            provider: Some(ProviderSpec {
+                api: api.to_owned(),
+                key: key.to_owned(),
+                ..ProviderSpec::default()
+            }),
+            ..SignInSpec::default()
+        };
+        let own = SignInSpec {
+            api_key: Some("sk-one".to_owned()),
+            ..SignInSpec::default()
+        };
+        let its = provider("https://acme.dev", "sk-one");
+        let others = [
+            provider("https://acme.dev", "sk-two"),
+            provider("https://other.dev", "sk-one"),
+            own,
+        ];
+        assert!(its.paid_with().is_some());
+        for other in others {
+            assert_ne!(its.paid_with(), other.paid_with());
+        }
+        assert_eq!(its.paid_with(), its.clone().paid_with());
+        assert_eq!(SignInSpec::default().paid_with(), None);
+        assert!(!format!("{:?}", its.provider).contains("sk-one"));
+    }
+
+    #[test]
     fn start_session_and_outcomes_round_trip_with_defaults() {
         let start = StartSession {
             thread: ThreadId::made_at(7),
             told: Default::default(),
+            paid_with: None,
             harness: Harness::Codex,
             program: ProgramSpec {
                 path: PathBuf::from("/opt/agents/codex"),
@@ -1172,6 +1225,7 @@ mod tests {
                 spec: Box::new(StartSession {
                     thread,
                     told: Default::default(),
+                    paid_with: None,
                     harness: Harness::ClaudeCode,
                     program: ProgramSpec {
                         path: PathBuf::from("/opt/claude"),
@@ -1551,6 +1605,7 @@ mod tests {
                     session_id: "s1".to_owned(),
                     program_version: Some(Version::new(0, 150, 0)),
                     program_match: None,
+                    paid_with: None,
                     capabilities: Capabilities {
                         steer: true,
                         steers_at_once: false,
