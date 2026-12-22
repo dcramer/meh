@@ -13,7 +13,10 @@ use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
-use meh_link::{coming_back::is_published, shared::Whose};
+use meh_link::{
+    coming_back::is_published,
+    shared::{Whose, is_this_device},
+};
 use meh_proto::extension::Account;
 use reqwest::{
     StatusCode,
@@ -1008,12 +1011,12 @@ fn stays_signed_in(scope: &str) -> bool {
 }
 
 fn is_loopback(url: &Url) -> bool {
-    match url.host() {
-        Some(Host::Domain(name)) => name == "localhost",
-        Some(Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(Host::Ipv6(ip)) => ip.is_loopback(),
-        None => false,
-    }
+    let is_any_of_its_own = match url.host() {
+        Some(Host::Ipv4(ip)) => ip.is_unspecified(),
+        Some(Host::Ipv6(ip)) => ip.to_canonical().is_unspecified(),
+        _ => false,
+    };
+    is_any_of_its_own || is_this_device(url)
 }
 
 fn safe(url: &str) -> Result<Url> {
@@ -1574,6 +1577,25 @@ mod tests {
                 "{free}"
             );
         }
+    }
+
+    #[test]
+    fn a_server_elsewhere_cant_send_a_sign_in_to_this_computer_by_any_name() {
+        let elsewhere = Url::parse("https://mcp.acme.dev/mcp").unwrap();
+        for host in [
+            "localhost",
+            "localhost.",
+            "its.localhost",
+            "127.0.0.2",
+            "0.0.0.0",
+            "[::1]",
+            "[::]",
+            "[::ffff:127.0.0.1]",
+        ] {
+            let url = format!("https://{host}/authorize");
+            assert!(safe_for(&elsewhere, &url).is_err(), "{host}");
+        }
+        safe_for(&elsewhere, "https://login.acme.dev/authorize").unwrap();
     }
 
     #[tokio::test]

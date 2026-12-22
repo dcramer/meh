@@ -313,6 +313,18 @@ pub enum McpServer {
     },
 }
 
+pub fn is_this_device(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Domain(name)) => {
+            let name = name.trim_end_matches('.');
+            name == "localhost" || name.ends_with(".localhost")
+        }
+        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => ip.to_canonical().is_loopback(),
+        None => false,
+    }
+}
+
 impl McpServer {
     pub fn mark(&self) -> String {
         let leads_to = match self {
@@ -328,17 +340,7 @@ impl McpServer {
         let Self::Http { url, .. } = self else {
             return true;
         };
-        let host = Url::parse(url).ok().and_then(|url| {
-            Some(match url.host()? {
-                Host::Domain(name) => {
-                    let name = name.trim_end_matches('.');
-                    name == "localhost" || name.ends_with(".localhost")
-                }
-                Host::Ipv4(ip) => ip.is_loopback(),
-                Host::Ipv6(ip) => ip.to_canonical().is_loopback(),
-            })
-        });
-        host.unwrap_or_default()
+        Url::parse(url).is_ok_and(|url| is_this_device(&url))
     }
 }
 
