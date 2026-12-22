@@ -187,8 +187,12 @@ pub fn state(status: &Status) -> &'static str {
     }
 }
 
-fn in_text(text: &str) -> Value {
+pub fn in_text(text: &str) -> Value {
     json!({"type": "text", "text": text})
+}
+
+pub fn in_picture(mime: &str, base64: &str) -> Value {
+    json!({"type": "image", "mimeType": mime, "data": base64})
 }
 
 pub fn ok_answer(text: &str) -> Value {

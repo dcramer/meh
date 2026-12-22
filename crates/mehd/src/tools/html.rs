@@ -1,5 +1,6 @@
 mod chrome;
 
+use super::{in_picture, in_text};
 use crate::{
     desk::Desk,
     problem::{self, Problem},
@@ -10,7 +11,7 @@ use meh_proto::{
     id::ThreadId,
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 const CONVERSATION: u32 = 700;
 const NARROWEST: u32 = 240;
@@ -83,9 +84,8 @@ pub async fn check(desk: &Desk, thread: ThreadId, check: Check) -> problem::Resu
         is_dark: matches!(check.theme, Theme::Dark),
     };
     let drawn = page.draw().await?;
-    let text = json!({"type": "text", "text": about(&drawn)});
-    let picture = |data: &String| json!({"type": "image", "mimeType": "image/png", "data": data});
-    Ok([text]
+    let picture = |data: &String| in_picture("image/png", data);
+    Ok([in_text(&about(&drawn))]
         .into_iter()
         .chain(drawn.pictures.iter().map(picture))
         .collect())
