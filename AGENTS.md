@@ -69,6 +69,9 @@ Use `--workspace`, and choose tests with `-E`.
   test gets faster, not a suite of its own.
 - When something fails, read its trace before you guess or repeat it. Others share this computer, and a loop breaks
   their tests.
+- To search another repository's code, clone it to a temporary directory and use `rg`:
+  `git clone --depth 1 <url> "$(mktemp -d)/<name>"`. Don't use GitHub's code search (`gh search code`,
+  `gh api search/code`): all threads together get 10 a minute.
 - The app and `mehd` can be different versions: a new field between them needs `#[serde(default)]`. Say so when a change
   needs both updated.
 - Never change a database step that's on `main`. Add one to the end of `STEPS`, and test it with old data.
