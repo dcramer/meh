@@ -20,7 +20,7 @@ use crate::{
     rpc,
 };
 use meh_link::{api::mcp::AskConnector, shared::State};
-use meh_proto::{event::EventKind, id::ThreadId, skills::short};
+use meh_proto::{id::ThreadId, skills::short};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, io, sync::Arc, time::Duration};
 use tokio::{
@@ -334,27 +334,18 @@ impl Proxy {
             kept: Arc::new(kept.map_err(|error| error.to_string())?),
             given,
         };
-        let key = (thread, reading.given.called());
         match Box::pin(reading.reads(asked)).await {
-            Ok(told) => {
-                self.changed_skills.lock().unwrap().remove(&key);
-                Ok(told)
-            }
+            Ok(told) => Ok(told),
             Err(Refused::Because(why)) => Err(why),
             Err(Refused::HasChanged(_)) if reading.is_newer_and_agreed_to().await => {
                 Err(there_is_a_newer_one(&reading.given))
             }
             Err(Refused::HasChanged(why)) => {
                 reading.turns_it_off(why).await;
-                let called = &reading.given.called();
-                if self.changed_skills.lock().unwrap().insert(key) {
-                    let text = format!("{called} is off until you've looked at it: {why}.");
-                    let told = desk.worker().record(thread, EventKind::note(text)).await;
-                    log_error("couldn't say that a skill changed", told);
-                }
                 Err(format!(
-                    "{called} is off until the person has looked at it, since {why}. Tell them, \
-                     and carry on without it if you can"
+                    "{} is off until the person has looked at it, since {why}. Tell them, \
+                     and carry on without it if you can",
+                    reading.given.called()
                 ))
             }
         }

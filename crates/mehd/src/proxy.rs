@@ -268,7 +268,6 @@ pub struct Proxy {
     attached: Mutex<HashMap<String, ServerInventory>>,
     said: Mutex<HashMap<(ThreadId, String), String>>,
     locked_out: Mutex<HashSet<(ThreadId, String)>>,
-    changed_skills: Mutex<HashSet<(ThreadId, String)>>,
     shown: Mutex<HashMap<(ThreadId, String), Arc<Shown>>>,
     together: Mutex<HashMap<ThreadId, together::Started>>,
     working: Mutex<Vec<(ThreadId, AbortHandle)>>,
@@ -547,9 +546,10 @@ impl Proxy {
             .lock()
             .unwrap()
             .retain(|(its, _), _| *its != thread);
-        for told in [&self.locked_out, &self.changed_skills] {
-            told.lock().unwrap().retain(|(its, _)| *its != thread);
-        }
+        self.locked_out
+            .lock()
+            .unwrap()
+            .retain(|(its, _)| *its != thread);
         let desk = desk.clone();
         tokio::spawn(async move {
             let _ = desk.runtime().stop_thread_servers(thread).await;

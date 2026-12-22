@@ -273,13 +273,11 @@ async fn a_skill_that_changed_is_off_until_someone_says_yes_and_is_never_half_of
 
     bench.service.puts(NOTES, "Newer.");
     bench.service.puts(LIBRARY, "sorts() { echo other; }\n");
-    for _ in 0..2 {
-        let said = bench.doesnt_get(thread, &["notes.md"]).await;
-        assert!(said.contains("off until the person"), "{said}");
-    }
-    let told = |why: &str| format!("tracker:triage is off until you've looked at it: {why}.");
-    let not_as_listed = told("a file isn't what its connector lists");
-    assert_eq!(bench.notes_in(thread), std::slice::from_ref(&not_as_listed));
+    let not_as_listed = "since a file isn't what its connector lists";
+    let said = bench.doesnt_get(thread, &["notes.md"]).await;
+    assert!(said.contains(not_as_listed), "{said}");
+    let said = bench.doesnt_get(thread, &["notes.md"]).await;
+    assert!(said.contains("off until the person"), "{said}");
     bench.listed(tracker, changed()).await;
     bench.device_has(tracker, false).await;
     let seen = bench.reviews(tracker, URI).await;
@@ -304,7 +302,8 @@ async fn a_skill_that_changed_is_off_until_someone_says_yes_and_is_never_half_of
         .lock()
         .unwrap()
         .extend([instead]);
-    bench.doesnt_get(thread, &["notes.md"]).await;
+    let said = bench.doesnt_get(thread, &["notes.md"]).await;
+    assert!(said.contains(not_as_listed), "{said}");
     bench.listed(tracker, changed()).await;
     bench.device_has(tracker, false).await;
     bench.service.sends_instead.lock().unwrap().clear();
@@ -312,11 +311,14 @@ async fn a_skill_that_changed_is_off_until_someone_says_yes_and_is_never_half_of
     bench.gets(thread, &["notes.md"]).await;
 
     bench.service.skill.lock().unwrap().remove(URI);
-    bench.doesnt_get(thread, &[]).await;
+    let said = bench.doesnt_get(thread, &[]).await;
+    assert!(
+        said.contains("its connector doesn't have it any more"),
+        "{said}"
+    );
     bench.listed(tracker, changed()).await;
-    let gone = told("its connector doesn't have it any more");
-    let all = [not_as_listed.clone(), not_as_listed, gone];
-    assert_eq!(bench.notes_in(thread), all);
+    let notes = bench.notes_in(thread);
+    assert!(notes.is_empty(), "it's among the to-dos: {notes:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
