@@ -205,6 +205,8 @@ async function check(changes, isStillThat = () => {}) {
   const chosen = harnesses ? ['--run-ignored', 'all', '-E', `(${which}) - test(${COSTS_OR_MEASURES})`] : ['-E', which];
   const tests = crates.size ? [run('Rust tests', [...NEXTEST, ...chosen])] : [];
   if (crates.has('meh-extensions') && has('google-chrome')) tests.push(run('the browser extension', ['node', '--test', 'crates/meh-extensions/extensions/browser/server.test.mjs']));
+  if (crates.has('meh-extensions')) tests.push(run('the Blender extension', ['node', '--test', 'crates/meh-extensions/extensions/blender/server.test.mjs']));
+  if (crates.has('meh-extensions') && has('blender')) tests.push(run('Blender itself', ['node', '--test', 'crates/meh-extensions/extensions/blender/view.test.mjs']));
   if (crates.has('meh-extensions')) tests.push(run('the Android emulator extension', ['node', '--test', 'crates/meh-extensions/extensions/android-emulator/server.test.mjs']));
   if (crates.has('meh-extensions')) tests.push(run('the iOS simulator extension', ['node', '--test', 'crates/meh-extensions/extensions/ios-simulator/server.test.mjs']));
   if (browser && has(CHROME)) tests.push(run('conversation in a browser', ['npm', '--prefix', 'web/conversation', 'run', 'test:browser']));

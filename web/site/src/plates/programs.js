@@ -73,6 +73,20 @@ export const programs = {
   },
 
 
+  wheel: {
+    size: [720, 330],
+    paint({ body, lathe, tube, hatch, line, stars }) {
+      const [x, y] = [360, 128];
+      lathe([x, 236], [x, 312], [[0, 26], [0.5, 20], [0.75, 24], [1, 66]], { tilt: 0.16 });
+      lathe([x, 214], [x, 238], [[0, 138], [0.6, 138], [1, 126]], { tilt: 0.16 });
+      body("moon", x, y, 94, { lids: 0.4, gaze: [0.07, 0.03] });
+      for (const turn of [0, 1, 2]) line([[x - 176 - turn * 13, 214 - turn * 5], [x - 168 - turn * 13, 232], [x - 148 - turn * 13, 248 + turn * 5]], 1.5 - turn * 0.3);
+      hatch([[x + 98, 118], [x + 122, 102], [x + 134, 118], [x + 110, 134]], 0.35, { lean: 0.5, gap: 2.7 });
+      tube([[x + 124, 114], [x + 236, 50]], (t) => 6 + 3 * Math.sin(t * Math.PI), { cut: true });
+      stars([70, 70, 6], [150, 40, 4], [120, 190, 5], [210, 110, 6], [60, 280, 6], [520, 190, 5], [640, 60, 7], [600, 270, 6], [660, 180, 4]);
+    },
+  },
+
   caliper: {
     size: [720, 320],
     paint({ body, hatch, line, stars }) {

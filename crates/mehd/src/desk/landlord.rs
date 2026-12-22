@@ -14,7 +14,10 @@ use crate::{
     words::say,
 };
 use meh_proto::id::{ProfileId, ThreadId};
-use std::sync::{Arc, OnceLock};
+use std::{
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+};
 use url::{Host, Url};
 
 const NOT_ITS_PAGE: &str =
@@ -121,5 +124,12 @@ impl Keeper for Desks {
 impl Landlord for Desks {
     fn lodger(&self, thread: ThreadId) -> Result<Lodger, String> {
         self.desk.get().ok_or(NOT_STARTED)?.lodger(thread)
+    }
+
+    fn read_by_extensions(&self) -> Vec<PathBuf> {
+        let desk = self.desk.get();
+        desk.map_or_else(Vec::new, |desk| {
+            desk.0.here.read_in_sandboxes(&desk.state())
+        })
     }
 }

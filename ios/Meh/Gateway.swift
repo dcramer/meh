@@ -561,6 +561,10 @@ final class Gateway {
         }
     }
 
+    func say(_ words: String, in key: String) {
+        type(Words.below(words, drafts[key] ?? ""), in: key)
+    }
+
     func went(_ files: [Attached], from key: String) {
         let gone = Set(files.map(\.id))
         attached[key]?.removeAll { gone.contains($0.id) }
@@ -865,6 +869,10 @@ private enum Words {
     static func above(_ words: String, _ typed: String) -> String {
         if isBlank(typed) { return words }
         return isBlank(words) ? typed : "\(words)\n\n\(typed)"
+    }
+
+    static func below(_ words: String, _ typed: String) -> String {
+        isBlank(typed) ? words : "\(typed)\n\n\(words)"
     }
 
     static func without(_ words: String, _ typed: String) -> String {

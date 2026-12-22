@@ -35,6 +35,7 @@ pub(super) fn open(log: &ThreadLog) -> Open {
             address: Some("http://localhost:4321/".into()),
             icon: "globe".into(),
             buttons: buttons(),
+            ..OnScreen::default()
         }),
         _ => None,
     });
@@ -61,11 +62,13 @@ fn buttons() -> Vec<Button> {
                 .map(|name| Choice {
                     id: name.to_lowercase(),
                     name: name.into(),
+                    say: None,
                 })
                 .to_vec()
         } else {
             vec![]
         },
+        say: None,
     })
     .collect()
 }

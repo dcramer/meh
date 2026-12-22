@@ -1,0 +1,491 @@
+import { execFile, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { connect, createServer } from "node:net";
+import { freemem, homedir } from "node:os";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { promisify } from "node:util";
+
+const IDLE_MS = 10 * 60 * 1000;
+const STARTS_WITHIN_MS = 60_000;
+const ANSWERS_WITHIN_MS = 10_000;
+const DRAWS_WITHIN_MS = 60_000;
+const LEAST_FREE = 2 * 1024 ** 3;
+const LEAST_VERSION = [5, 2];
+const TOOLS = {
+  url: "https://projects.blender.org/lab/blender_mcp",
+  commit: "dbbf836ad4b1025f14a2b3b504c43903f39e0b04",
+  packagesUntil: "2026-12-15T00:00:00Z",
+};
+const ID = "blender";
+const { PLUGIN_DATA: data = "", MEH_CACHE: cache = "", MEH_SCREEN, MEH_FOR } = process.env;
+const VIEW = process.argv[2];
+
+const run = promisify(execFile);
+const quietly = (asked) => asked?.catch(() => {});
+const within = (ms, asked, why) => {
+  let timer;
+  const isLate = new Promise((_, failed) => (timer = setTimeout(() => failed(new Error(why)), ms)));
+  return Promise.race([asked, isLate]).finally(() => clearTimeout(timer));
+};
+
+const inFolders = (name, more = []) =>
+  [...(process.env.PATH ?? "").split(delimiter), ...more]
+    .filter(Boolean)
+    .map((folder) => join(folder, name))
+    .find(existsSync);
+const inApps = ["/Applications", join(homedir(), "Applications")].map((folder) => join(folder, "Blender.app/Contents/MacOS"));
+
+const lacks = (missing, about, yourself, setup) =>
+  Object.assign(new Error(`This device needs ${missing}. ${setup} Ask the person first.`), {
+    lack: { missing, about, yourself, setup },
+  });
+const NO_BLENDER = [
+  `Blender ${LEAST_VERSION.join(".")}`,
+  "It works without opening a window. The Blender you use yourself isn't touched.",
+  `Install Blender ${LEAST_VERSION.join(".")} or newer`,
+  `Install Blender ${LEAST_VERSION.join(".")} or newer from https://www.blender.org/download/, so that \`blender\` is in the PATH, or in Applications on a Mac.`,
+];
+const NO_UV = [
+  "uv",
+  "It runs the tools that Blender makes for agents, which are written in Python.",
+  "Install uv",
+  "Install uv as https://docs.astral.sh/uv/ says, so that `uv` is in the PATH.",
+];
+
+const found = async () => {
+  const blender = inFolders("blender", process.platform === "darwin" ? inApps : []);
+  if (!blender) throw lacks(...NO_BLENDER);
+  const { stdout } = await run(blender, ["--version"]);
+  const [, major, minor] = stdout.match(/^Blender (\d+)\.(\d+)/m) ?? [];
+  if (!(major > LEAST_VERSION[0] || (major == LEAST_VERSION[0] && minor >= LEAST_VERSION[1]))) throw lacks(...NO_BLENDER);
+  const uv = inFolders("uv");
+  if (!uv) throw lacks(...NO_UV);
+  return { blender, uv };
+};
+
+if (MEH_FOR === "check") {
+  const works = await found().then(
+    ({ blender, uv }) => ({ ready: true, reads: [dirname(realpathSync(blender)), blender, uv] }),
+    (error) => {
+      if (!error.lack) throw error;
+      return error.lack;
+    },
+  );
+  console.log(JSON.stringify(works));
+  process.exit();
+}
+
+const freePort = () =>
+  new Promise((done, failed) => {
+    const server = createServer().once("error", failed);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => done(port));
+    });
+  });
+
+const port = await freePort();
+
+const fetched = async (uv) => {
+  const folder = join(cache, `tools-${TOOLS.commit.slice(0, 12)}`);
+  if (existsSync(folder)) return folder;
+  mkdirSync(cache, { recursive: true });
+  const partly = mkdtempSync(join(cache, "partly-"));
+  const git = (...args) => run("git", ["-C", partly, ...args], { env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+  const [python, server, packages] = ["python", "mcp", "packages"].map((name) => join(partly, name));
+  const uses = (...args) => run(uv, [...args, "--quiet"], { env: { ...process.env, UV_CACHE_DIR: packages } });
+  try {
+    await git("init", "-q");
+    await git("fetch", "-q", "--depth", "1", TOOLS.url, TOOLS.commit);
+    await git("checkout", "-q", TOOLS.commit);
+    await uses("venv", "--relocatable", python);
+    await uses("pip", "install", "--python", python, "--exclude-newer", TOOLS.packagesUntil, server);
+    for (const used of [join(partly, ".git"), server, packages]) rmSync(used, { recursive: true, force: true });
+    if (!existsSync(folder)) renameSync(partly, folder);
+    return folder;
+  } catch (error) {
+    if (existsSync(folder)) return folder;
+    throw new Error(`Blender's tools couldn't be downloaded. ${error.stderr?.trim() || error.message}`);
+  } finally {
+    rmSync(partly, { recursive: true, force: true });
+  }
+};
+
+const eachLine = (from, hear) => {
+  let parts = [];
+  from.setEncoding("utf8").on("data", (more) => {
+    const [ends, ...begins] = more.split("\n");
+    parts.push(ends);
+    for (const next of begins) {
+      hear(parts.join(""));
+      parts = [next];
+    }
+  });
+};
+
+const asks = (send, why) => {
+  const waiting = new Map();
+  let last = 0;
+  return {
+    ask: (what) =>
+      new Promise((done, failed) => {
+        last += 1;
+        waiting.set(last, { done, failed });
+        send(last, what);
+      }),
+    answered: (id, answer, error) => {
+      const { done, failed } = waiting.get(id) ?? {};
+      waiting.delete(id);
+      if (error) failed?.(new Error(error));
+      else done?.(answer);
+    },
+    isOver: () => {
+      for (const { failed } of waiting.values()) failed(new Error(why()));
+      waiting.clear();
+    },
+  };
+};
+
+const program = (command, args, how, why) => {
+  const its = spawn(command, args, how);
+  let said = "";
+  for (const from of [its.stderr, how.isQuiet && its.stdout]) from && from.on("data", (more) => (said = `${said}${more}`.slice(-2000)));
+  its.once("error", ({ message }) => (said = message));
+  for (const to of its.stdio) to?.on("error", () => {});
+  return { its, why: () => `${why} ${said.trim()}`.trim(), isGone: new Promise((done) => its.once("close", done)) };
+};
+
+const screen = connect(MEH_SCREEN);
+const show = (message) => screen.write(`${JSON.stringify(message)}\n`);
+screen.on("error", () => {});
+const showsIfItWorks = (works) => MEH_FOR && show(works);
+
+const NAMES = {
+  around: "Around",
+  camera: "Camera",
+  front: "Front",
+  back: "Back",
+  right: "Right",
+  left: "Left",
+  top: "Top",
+  bottom: "Bottom",
+};
+const SHADINGS = { solid: "Solid", materials: "Materials" };
+const VIEWS = {
+  id: "view",
+  name: "View",
+  icon: "eye",
+  choices: Object.entries({ agent: "What the agent sees", front: "Front", right: "Right", top: "Top", ...SHADINGS }).map(
+    ([id, name]) => ({ id, name }),
+  ),
+};
+const requests = (about) => ({
+  id: "ask",
+  name: "Ask for",
+  icon: "message-square",
+  choices: [
+    { id: "render", name: "Render it from here", say: `Render ${basename(about.file)} from where I'm looking, and show me the picture.` },
+    { id: "model", name: "Show the model here", say: `Export ${basename(about.file)} as a .glb and show it to me here.` },
+  ],
+});
+
+let blender;
+let tools;
+let file = "";
+let used = 0;
+let isWatched = false;
+let shown = "[]";
+let calls = 0;
+let lastUsed = Date.now();
+
+const tell = () => {
+  const about = blender?.about;
+  const words = about && [NAMES[about.side], SHADINGS[about.shading], about.unsaved && "Unsaved"];
+  const open = about?.file
+    ? [
+        {
+          id: ID,
+          title: basename(about.file),
+          icon: "box",
+          about: words.filter(Boolean).join(" · "),
+          buttons: [VIEWS, requests(about)],
+          looks: true,
+          used,
+        },
+      ]
+    : [];
+  const now = JSON.stringify(open);
+  if (now === shown) return;
+  shown = now;
+  show({ open });
+};
+
+const remembers = join(data, "open");
+const nowOpen = (its) => {
+  file = its;
+  if (file) writeFileSync(remembers, file);
+  else rmSync(remembers, { force: true });
+};
+if (existsSync(remembers)) file = readFileSync(remembers, "utf8");
+
+const startBlender = async () => {
+  const programs = await found().catch((error) => {
+    if (error.lack) showsIfItWorks(error.lack);
+    throw error;
+  });
+  showsIfItWorks({ ready: true });
+  if (process.platform === "linux" && freemem() < LEAST_FREE) {
+    throw new Error("This device has under 2 GB of memory free, which is too little for Blender. Try again later.");
+  }
+  const folder = await fetched(programs.uv);
+  const temporary = join(data, "tmp");
+  mkdirSync(temporary, { recursive: true });
+  const { its, why, isGone } = program(
+    programs.blender,
+    ["--background", "--factory-startup", "--disable-autoexec", "--offline-mode", "--python-exit-code", "1", "--python", VIEW, "--", join(folder, "addon"), port],
+    {
+      stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"],
+      env: { ...process.env, BLENDER_USER_RESOURCES: join(data, "blender"), TMPDIR: temporary },
+      isQuiet: true,
+    },
+    "Blender stopped.",
+  );
+  const send = (what) => its.stdio[3].write(`${JSON.stringify(what)}\n`);
+  const { ask, answered, isOver } = asks((id, what) => send({ ask: id, ...what }), why);
+  const now = { its, send, ask, isGone };
+  isGone.then(() => {
+    isOver();
+    if (blender !== now) return;
+    blender = undefined;
+    tell();
+  });
+  let begun;
+  const isReady = new Promise((done) => (begun = done));
+  eachLine(its.stdio[4], (line) => {
+    const { ready, answer, error, about, ...more } = JSON.parse(line);
+    if (ready) begun(true);
+    else if (answer) answered(answer, more, error);
+    else if (about) {
+      now.about = about;
+      if (about.file) nowOpen(about.file);
+      tell();
+    } else show({ screen: ID, ...more });
+  });
+  const works = await within(STARTS_WITHIN_MS, Promise.race([isReady, isGone]), "Blender didn't start within a minute.").catch((error) => {
+    its.kill("SIGKILL");
+    throw error;
+  });
+  if (works !== true) throw new Error(`${why()}${process.platform === "darwin" ? " On a Mac, it can't run in a sandbox yet." : ""}`);
+  blender = now;
+  if (isWatched) send({ do: "watch" });
+};
+
+const startTools = async () => {
+  const { uv } = await found();
+  const folder = await fetched(uv);
+  const { its, why, isGone } = program(
+    join(folder, "python/bin/python"),
+    ["-m", "blmcp"],
+    {
+      stdio: ["pipe", "pipe", "pipe"],
+      env: { ...process.env, BLENDER_MCP_HOST: "127.0.0.1", BLENDER_MCP_PORT: `${port}` },
+    },
+    "Blender's tools stopped.",
+  );
+  const send = (what) => its.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...what })}\n`);
+  const { ask, answered, isOver } = asks((id, what) => send({ id, ...what }), why);
+  isGone.then(() => {
+    isOver();
+    if (tools?.its === its) tools = undefined;
+  });
+  eachLine(its.stdout, (line) => {
+    const { id, result, error } = JSON.parse(line);
+    if (id !== undefined) answered(id, result, error?.message);
+  });
+  const hello = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "meh", version: "1.0.0" } };
+  await ask({ method: "initialize", params: hello });
+  send({ method: "notifications/initialized" });
+  tools = { its, ask };
+};
+
+const BUSY = "Blender is still busy with what it was asked before. Its changes come once it's done, so don't run that again. Try this again in a while.";
+const asksBlender = (what, ms = ANSWERS_WITHIN_MS) => within(ms, blender.ask(what), BUSY);
+
+const isOpen = async () => {
+  if (blender?.hasOpened) return;
+  if (!file) throw new Error("No file is open. Open one with blender_open first.");
+  await opens(file);
+  return `Blender had closed, so ${basename(file)} was opened again as it was last saved.`;
+};
+const opens = async (path) => {
+  if (!blender) await startBlender();
+  const its = blender;
+  const { is_new: isNew } = await asksBlender({ do: "open", file: path }, DRAWS_WITHIN_MS);
+  its.hasOpened = true;
+  nowOpen(path);
+  return isNew;
+};
+
+const text = { type: "string" };
+const whole = { type: "integer" };
+const its = (description, properties = {}, required = []) => ({
+  description,
+  inputSchema: { type: "object", properties, required, additionalProperties: false },
+});
+const SEARCH = [{ query: text, max_results: whole, context: { ...whole, description: "Paragraphs around each result" }, index: { ...whole, description: "Only this result, with its whole section" } }, ["query"]];
+const says = (words) => ({ content: [{ type: "text", text: words }] });
+
+const seenFrom = ({ at, turn, sees }) => {
+  const [place, rotation] = [at.map((it) => it.toFixed(3)), turn.map((it) => it.toFixed(1))].map((all) => all.join(", "));
+  return `The camera is at (${place}), rotated (${rotation})° in XYZ order, with a ${sees}° horizontal field of view.`;
+};
+const ours = {
+  blender_open: {
+    ...its("Open a .blend file, or make one if it's not there yet. Do this before anything else", { file: text }, ["file"]),
+    does: async ({ file: wanted = "" }) => {
+      const path = resolve(wanted);
+      if (!path.endsWith(".blend")) throw new Error("Give the path of a .blend file.");
+      return says((await opens(path)) ? `Made ${path}. It's empty.` : `Opened ${path}.`);
+    },
+  },
+  blender_look: {
+    ...its("See the scene. Quick, so look after each change. The person sees what you look at", {
+      side: {
+        enum: [...Object.keys(NAMES), "sides", "person"],
+        description: "sides is four at once: around, front, right and top. person is what the person sees now, with where that is. Default around",
+      },
+      around: { ...text, description: "An object to look at closely, with its children. Default everything" },
+      shading: { enum: Object.keys(SHADINGS), description: "materials takes longer. Default solid" },
+      frames: { type: "array", items: whole, maxItems: 4, description: "Up to 4 frames of an animation, in one picture" },
+    }),
+    does: async ({ side, around, shading, frames }) => {
+      const { picture, place } = await asksBlender({ do: "look", side, around, shading, frames }, DRAWS_WITHIN_MS);
+      return withNotes({ content: [{ type: "image", data: picture, mimeType: "image/jpeg" }] }, [place && seenFrom(place)]);
+    },
+  },
+  blender_close: {
+    ...its("Close Blender once you're done, since it takes a lot of memory", {
+      drop: { type: "boolean", description: "Also if changes aren't saved. They're lost" },
+    }),
+    does: async ({ drop }) => {
+      if (blender) {
+        const { its, isGone } = blender;
+        if (drop) its.kill("SIGKILL");
+        else await asksBlender({ do: "close" });
+        await isGone;
+      }
+      nowOpen("");
+      return says("It's closed.");
+    },
+  },
+};
+const inBlender = {
+  execute_blender_code: its(
+    "Run Python in Blender, with bpy. Assign a dict to `result` to get data back. Only bpy.ops.wm.save_mainfile() saves",
+    { code: text },
+    ["code"],
+  ),
+  get_objects_summary: its("The scene's collections and the objects in them"),
+  get_object_detail_summary: its("An object's transforms, modifiers, constraints and materials", { name: text }, ["name"]),
+  get_blendfile_summary_missing_files: its("Files that the .blend uses, but that aren't there"),
+};
+const inBooks = {
+  search_api_docs: its("Search the reference of Blender's Python API. All words have to match", ...SEARCH),
+  get_python_api_docs: its("The reference of one thing, such as bpy.types.Object", { identifier: text }, ["identifier"]),
+  search_manual_docs: its("Search Blender's manual. All words have to match", ...SEARCH),
+};
+const all = { ...ours, ...inBlender, ...inBooks };
+
+const INSTRUCTIONS = `A Blender of your own, without a window. The person watches it, and can turn their view and point at things.
+Open a file with blender_open, change it with execute_blender_code, and check each step with blender_look.
+Work in small scripts, so the person sees it grow. Save when something is worth keeping: nothing saves by itself.
+Set the mode, the selection and the active object yourself before an operator needs them.
+For a real render, use bpy.ops.render.render(write_still=True) with few samples first, since Blender does nothing else meanwhile.
+To let the person turn a model themselves, export a .glb and show it with image_show.`;
+
+const uses = async (name, about) => {
+  if (Object.hasOwn(ours, name)) {
+    const again = name === "blender_look" ? await isOpen() : undefined;
+    return withNotes(await ours[name].does(about), [again]);
+  }
+  const called = { method: "tools/call", params: { name, arguments: about } };
+  if (Object.hasOwn(inBooks, name)) return asksTools(called);
+  if (!Object.hasOwn(inBlender, name)) throw new Error(`There's no tool called ${name}.`);
+  const again = await isOpen();
+  const { note } = await asksBlender({ do: "fresh", changes: name === "execute_blender_code" });
+  const answer = await asksTools(called);
+  return withNotes(answer, [again, note]);
+};
+const asksTools = async (called) => {
+  if (!tools) await startTools();
+  return tools.ask(called);
+};
+const withNotes = (answer, notes) => {
+  const more = notes.filter(Boolean).map((note) => ({ type: "text", text: note }));
+  return { ...answer, content: [...answer.content, ...more] };
+};
+
+let turn = Promise.resolve();
+const inTurn = (does) => {
+  const its = turn.then(does);
+  turn = quietly(its);
+  return its;
+};
+
+const methods = {
+  initialize: ({ protocolVersion }) => ({
+    protocolVersion,
+    capabilities: { tools: {} },
+    serverInfo: { name: "blender", version: "1.0.0" },
+    instructions: INSTRUCTIONS,
+  }),
+  ping: () => ({}),
+  "tools/list": () => ({
+    tools: Object.entries(all).map(([name, { description, inputSchema }]) => ({ name, description, inputSchema })),
+  }),
+  "tools/call": async ({ name, arguments: about = {} }) => {
+    calls += 1;
+    try {
+      return await inTurn(() => uses(name, about));
+    } catch ({ message }) {
+      return { ...says(message), isError: true };
+    } finally {
+      calls -= 1;
+      lastUsed = Date.now();
+      if (blender?.hasOpened && !Object.hasOwn(inBooks, name)) {
+        used += 1;
+        tell();
+      }
+    }
+  },
+};
+
+const end = () => {
+  blender?.its.kill("SIGKILL");
+  tools?.its.kill();
+  process.exit();
+};
+for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) process.once(signal, end);
+
+createInterface({ input: screen }).on("line", (line) => {
+  const { screen: _, ...what } = JSON.parse(line);
+  lastUsed = Date.now();
+  if (what.do === "watch" || what.do === "unwatch") isWatched = what.do === "watch";
+  blender?.send(what);
+});
+
+createInterface({ input: process.stdin })
+  .on("line", async (told) => {
+    const { id, method, params = {} } = JSON.parse(told);
+    if (id === undefined) return;
+    const answer = methods[method]
+      ? { result: await methods[method](params) }
+      : { error: { code: -32601, message: `There's no ${method}` } };
+    process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, ...answer })}\n`);
+  })
+  .on("close", end);
+
+setInterval(() => {
+  if (!isWatched && !calls && !blender?.about?.unsaved && Date.now() - lastUsed > IDLE_MS) end();
+}, 30_000);

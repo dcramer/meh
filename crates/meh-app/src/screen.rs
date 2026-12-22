@@ -1,14 +1,20 @@
 use crate::{look::look, names::Named as _, ui};
 use gpui_kit::{
     component::input::{InputEvent, InputState},
+    prelude::FluentBuilder as _,
     *,
 };
 use image::{ExtendedColorType, ImageEncoder as _, RgbaImage, codecs::png::PngEncoder};
-use meh_client::{inputs::Inputs, link::Link, tabs::read_url};
+use meh_client::{
+    attached,
+    inputs::{Inputs, points},
+    link::Link,
+    tabs::read_url,
+};
 use meh_link::api::{
     self, Frame, Held, Input, MouseIs, OnScreen, Picture, screen::FollowScreen, threads::UseScreen,
 };
-use meh_proto::id::ThreadId;
+use meh_proto::{content::Block, id::ThreadId};
 use meh_video::{CantDecode, Decoder};
 use std::{
     sync::{Arc, Mutex},
@@ -18,11 +24,22 @@ use std::{
 const LOOKS_IF_ITS_DRAWN: Duration = Duration::from_secs(5);
 const SAYS_IT_STARTS_AFTER: Duration = Duration::from_millis(500);
 const LINE: Pixels = px(20.);
+const DRAGS_FROM: f64 = 4.;
 
 struct Shown {
     image: Arc<RenderImage>,
     size: Size<Pixels>,
 }
+
+struct Began {
+    at: Point<Pixels>,
+    which: MouseButton,
+    modifiers: Modifiers,
+}
+
+pub struct Pointed(pub Block);
+
+impl EventEmitter<Pointed> for Screen {}
 
 pub struct Screen {
     link: Link,
@@ -35,6 +52,8 @@ pub struct Screen {
     inputs: Inputs,
     was_drawn: bool,
     pressed: Option<MouseButton>,
+    looks: bool,
+    began: Option<Began>,
     focus: FocusHandle,
     following: Option<[Task<()>; 2]>,
     takes_video: bool,
@@ -150,6 +169,8 @@ impl Screen {
             inputs: Inputs::default(),
             was_drawn: true,
             pressed: None,
+            looks: false,
+            began: None,
             focus: cx.focus_handle(),
             following: None,
             takes_video: meh_video::IS_HERE,
@@ -182,6 +203,7 @@ impl Screen {
 
     pub fn is_now(&mut self, its: &OnScreen, window: &mut Window, cx: &mut Context<Self>) {
         self.name = its.title.clone().into();
+        self.looks = its.looks;
         self.is_at(its.address.as_deref(), window, cx);
         cx.notify();
     }
@@ -296,6 +318,7 @@ impl Screen {
             return;
         };
         let (by, id) = (self.by.clone(), self.id.clone());
+        let points = points(&inputs);
         let sent = self.link.ask(UseScreen {
             thread: self.thread,
             by,
@@ -307,8 +330,11 @@ impl Screen {
             let _ = screen.update(cx, |screen, cx| {
                 screen.inputs.arrived(sent.is_ok());
                 match sent {
-                    Ok(copied) => {
-                        if let Some(text) = copied {
+                    Ok(said) => {
+                        if points {
+                            let pointed = said.as_deref().and_then(attached::pointed);
+                            pointed.into_iter().for_each(|it| cx.emit(Pointed(it)));
+                        } else if let Some(text) = said {
                             #[expect(
                                 clippy::disallowed_methods,
                                 reason = "the text is still selected"
@@ -358,6 +384,46 @@ impl Screen {
             held: held(modifiers),
         };
         self.does(input, cx);
+    }
+
+    fn begins(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        self.began = Some(Began {
+            at: event.position,
+            which: event.button,
+            modifiers: event.modifiers,
+        });
+        cx.stop_propagation();
+    }
+
+    fn drags(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let is_far = |began: &mut Began| {
+            let went = event.position - began.at;
+            went.magnitude() > DRAGS_FROM
+        };
+        if let Some(Began {
+            at,
+            which,
+            modifiers,
+        }) = self.began.take_if(is_far)
+        {
+            self.mouse(MouseIs::Down, at, Some(which), 1, modifiers, cx);
+        }
+        if self.pressed.is_some() {
+            let (at, which) = (event.position, self.pressed);
+            self.mouse(MouseIs::Moved, at, which, 0, event.modifiers, cx);
+        }
+    }
+
+    fn lets_go(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+        let which = Some(event.button);
+        let Some(began) = self.began.take() else {
+            return self.mouse(MouseIs::Up, event.position, which, 1, event.modifiers, cx);
+        };
+        let its = self.shown.as_ref().map(|shown| shown.size);
+        let at = its.and_then(|its| within(self.bounds, its, began.at));
+        if let Some((x, y)) = at.filter(|_| began.which == MouseButton::Left) {
+            self.does(Input::Point { x, y }, cx);
+        }
     }
 
     fn scrolled(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
@@ -481,17 +547,23 @@ impl Render for Screen {
             let edge = if is_focused { look.focus } else { look.line };
             window.paint_quad(outline(bounds, edge, BorderStyle::Solid).corner_radii(round));
         };
+        let looks = self.looks;
         let area = div()
             .id("screen")
-            .key_context("Terminal")
-            .track_focus(&self.focus)
             .role(Role::Image)
             .named(format!("{} screen", self.name))
             .size_full()
             .overflow_hidden()
-            .on_key_down(cx.listener(|screen, event, _, cx| screen.key(event, cx)))
+            .when(!looks, |area| {
+                area.key_context("Terminal")
+                    .track_focus(&self.focus)
+                    .on_key_down(cx.listener(|screen, event, _, cx| screen.key(event, cx)))
+            })
             .on_scroll(cx.listener(|screen, event, _, cx| screen.scrolled(event, cx)))
             .on_mouse_move(cx.listener(|screen, event: &MouseMoveEvent, _, cx| {
+                if screen.looks {
+                    return screen.drags(event, cx);
+                }
                 let (at, held) = (event.position, event.modifiers);
                 screen.mouse(MouseIs::Moved, at, event.pressed_button, 0, held, cx);
             }));
@@ -501,6 +573,9 @@ impl Render for Screen {
                              event: &MouseDownEvent,
                              window: &mut Window,
                              cx: &mut Context<Self>| {
+                if screen.looks {
+                    return screen.begins(event, cx);
+                }
                 screen.focus.focus(window, cx);
                 let (at, held) = (event.position, event.modifiers);
                 screen.mouse(MouseIs::Down, at, Some(which), event.click_count, held, cx);
@@ -509,6 +584,9 @@ impl Render for Screen {
                            event: &MouseUpEvent,
                            _: &mut Window,
                            cx: &mut Context<Self>| {
+                if screen.looks {
+                    return screen.lets_go(event, cx);
+                }
                 let (at, held) = (event.position, event.modifiers);
                 screen.mouse(MouseIs::Up, at, Some(which), event.click_count, held, cx);
             };

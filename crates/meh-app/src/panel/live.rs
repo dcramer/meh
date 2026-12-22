@@ -69,8 +69,20 @@ impl Shell {
             .into_any_element()
     }
 
-    fn press_on_screen(&self, button: String, choice: Option<String>, cx: &mut Context<Self>) {
+    fn does_on_screen(
+        &mut self,
+        button: &str,
+        choice: Option<&String>,
+        say: Option<&String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(say) = say {
+            self.side.wide = false;
+            return self.say_below(say, window, cx);
+        }
         if let Some(screen) = &self.side.screen {
+            let (button, choice) = (button.to_owned(), choice.cloned());
             screen.update(cx, |screen, cx| screen.press(button, choice, cx));
         }
     }
@@ -83,7 +95,7 @@ impl Shell {
             .child(self.spots.record(id.clone().into()))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 if button.choices.is_empty() {
-                    return shell.press_on_screen(button.id.clone(), None, cx);
+                    return shell.does_on_screen(&button.id, None, button.say.as_ref(), window, cx);
                 }
                 let at = shell.spots.menu(id.clone());
                 shell.show_choices(&button, at, window, cx);
@@ -99,9 +111,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let lines = button.choices.iter().map(|it| {
-            let (button, choice) = (button.id.clone(), it.id.clone());
-            Line::new(it.name.clone(), move |shell, _, cx| {
-                shell.press_on_screen(button.clone(), Some(choice.clone()), cx);
+            let (button, it) = (button.id.clone(), it.clone());
+            Line::new(it.name.clone(), move |shell, window, cx| {
+                shell.does_on_screen(&button, Some(&it.id), it.say.as_ref(), window, cx);
             })
         });
         self.show_menu(at, lines.collect(), window, cx);

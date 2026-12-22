@@ -38,6 +38,7 @@ use std::{
     fs,
     io::Write as _,
     net::{Ipv4Addr, SocketAddr, TcpListener},
+    os::unix::fs::{PermissionsExt as _, symlink},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -93,6 +94,32 @@ impl Landlord for Owner {
             repository: "acme/api".to_owned(),
             models: gets_to_its_models(Harness::Codex, &account).unwrap(),
         })
+    }
+}
+
+struct WithExtensions(Vec<PathBuf>);
+
+impl Keeper for WithExtensions {
+    fn branch(&self, room: ThreadId) -> Option<String> {
+        Owner.branch(room)
+    }
+
+    fn model_key(&self, room: ThreadId, profile: ProfileId) -> Reply<'_, String> {
+        Owner.model_key(room, profile)
+    }
+
+    fn refused(&self, _: ThreadId, _: Refused) {}
+
+    fn pushed(&self, _: ThreadId) {}
+}
+
+impl Landlord for WithExtensions {
+    fn lodger(&self, thread: ThreadId) -> Result<Lodger, String> {
+        Owner.lodger(thread)
+    }
+
+    fn read_by_extensions(&self) -> Vec<PathBuf> {
+        self.0.clone()
     }
 }
 
@@ -280,6 +307,58 @@ fn bubblewrap_runs() -> bool {
     let mut empty = std::process::Command::new("bwrap");
     empty.args(["--unshare-all", "--ro-bind", "/", "/", "true"]);
     empty.output().is_ok_and(|its| its.status.success())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_reads_what_an_extension_needs_but_never_a_folder_with_everything() {
+    if !may_make_one().await {
+        return;
+    }
+    let mut its = Sandboxed::new();
+    let folder = its.folder.canonicalize().unwrap();
+    let [home, app, bin, other] = ["meh", "app", "bin", "other"].map(|name| {
+        let made = folder.join(name);
+        fs::create_dir_all(&made).unwrap();
+        made
+    });
+    for (file, holds) in [
+        (
+            app.join("tool"),
+            "#!/bin/sh\ncat \"$(dirname \"$(readlink -f \"$0\")\")/data\"\n",
+        ),
+        (app.join("data"), "It works\n"),
+        (other.join("secret"), "A key\n"),
+    ] {
+        fs::write(&file, holds).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let tool = bin.join("tool");
+    symlink("../app/tool", &tool).unwrap();
+    let not_there = folder.join("gone");
+    let more = ["/", "/usr/bin/env", "/bin/sh"].map(PathBuf::from);
+    let reads = [
+        app.clone(),
+        tool.clone(),
+        tool.clone(),
+        folder.clone(),
+        not_there,
+    ];
+    let grounds = Grounds {
+        landlord: Arc::new(WithExtensions(reads.into_iter().chain(more).collect())),
+        ..grounds(Home(home), Internet::nowhere())
+    };
+    let lodging = Lodging {
+        room: its.room.clone(),
+        store: its.folder.join("store"),
+        repository: "acme/api".to_owned(),
+    };
+    let room = InRoom::new(Arc::new(grounds), its.thread, lodging, its.work.clone());
+    its.runners = runners(&Arc::new(room));
+    assert_eq!(its.says(&tool.display().to_string()).await, "It works\n");
+    let writes = format!("echo changed > '{}'", app.join("data").display());
+    assert!(its.runs(&writes).await.is_err());
+    let looks = format!("cat '{}'", other.join("secret").display());
+    assert!(its.runs(&looks).await.is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]

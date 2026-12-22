@@ -1,0 +1,229 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { createServer, Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { createInterface } from "node:readline";
+import { after, before, test } from "node:test";
+
+const PATIENCE_MS = 20_000;
+const FOLDER = process.env.PRETEND_FOLDER;
+const notes = (what) => appendFileSync(join(FOLDER, "log"), `${what}\n`);
+const PLACE = { at: [1, 2, 3], turn: [90, 0, 45], sees: 40 };
+
+const pretendBlender = (...args) => {
+  if (args[0] === "--version") return console.log(`Blender ${process.env.PRETEND_VERSION ?? "5.2.6 LTS"}`);
+  notes("blender");
+  const say = (what) => writeSync(4, `${JSON.stringify(what)}\n`);
+  const about = { file: "", unsaved: false, side: "agent", shading: "solid" };
+  const tells = (more) => say({ about: Object.assign(about, more) });
+  const port = Number(args.at(-1));
+  createServer((from) =>
+    from.on("data", (code) => {
+      if (`${code}` === "crash") process.exit(11);
+      tells({ unsaved: true });
+      from.end("ran");
+    }),
+  ).listen(port, "127.0.0.1");
+  const does = {
+    open: ({ file }) => {
+      if (about.unsaved) return { error: "it has changes" };
+      tells({ file });
+      return { is_new: !existsSync(file) };
+    },
+    look: ({ side = "around" }) =>
+      side === "camera" ? { error: "the scene has no camera" } : { picture: `a picture from ${side}`, ...(side === "person" && { place: PLACE }) },
+    fresh: () => ({ note: "it changed on disk" }),
+    close: () => (about.unsaved ? { error: "it has changes" } : {}),
+  };
+  const watches = {
+    watch: () => say({ picture: "what it looks like", width: 1280, height: 800 }),
+    point: () => say({ pointed: "Nose\nThey pointed at Nose" }),
+  };
+  createInterface({ input: new Socket({ fd: 3 }) }).on("line", (line) => {
+    const { ask, do: what, ...more } = JSON.parse(line);
+    if (!ask) return watches[what]?.(more);
+    const answer = does[what](more);
+    say({ answer: ask, ...answer });
+    if (what === "close" && !answer.error) process.exit();
+  });
+  say({ ready: true });
+};
+
+const pretendGit = (...args) => {
+  const [, folder, what] = args;
+  if (what === "init") mkdirSync(join(folder, ".git"));
+  if (what === "fetch") notes(`fetch ${args.at(-1)}`);
+  if (what === "checkout") mkdirSync(join(folder, "addon"));
+};
+
+const pretendUv = (...args) => {
+  if (args[0] !== "venv") return;
+  const programs = join(args.find((it) => it.startsWith("/")), "bin");
+  mkdirSync(programs, { recursive: true });
+  writesProgram(join(programs, "python"), "tools");
+};
+
+const pretendTools = () => {
+  notes("tools");
+  const runs = (code) =>
+    new Promise((done) => {
+      const link = spawnSync(process.execPath, ["-e", `const s = require("net").connect(${process.env.BLENDER_MCP_PORT}, "127.0.0.1", () => s.write(${JSON.stringify(code)})); s.on("error", () => {}).pipe(process.stdout)`]);
+      done(`${link.stdout}` || "Empty response from Blender");
+    });
+  createInterface({ input: process.stdin }).on("line", async (line) => {
+    const { id, method, params } = JSON.parse(line);
+    if (!id) return;
+    const answers = {
+      initialize: () => ({}),
+      "tools/call": async ({ name, arguments: { code = name } }) => ({
+        content: [{ type: "text", text: name.startsWith("search") ? "found in the manual" : await runs(code) }],
+      }),
+    };
+    process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result: await answers[method](params) })}\n`);
+  });
+};
+
+const PRETENDS = { blender: pretendBlender, git: pretendGit, uv: pretendUv, tools: pretendTools };
+const writesProgram = (at, name) =>
+  writeFileSync(at, `#!/bin/sh\nexec '${process.execPath}' '${import.meta.filename}' ${name} "$@"\n`, { mode: 0o755 });
+
+const tests = () => {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "meh-blender-")));
+  const programs = join(folder, "bin");
+  const work = join(folder, "work");
+  const said = [];
+  const answers = new Map();
+  let screen;
+  let server;
+  let last = 0;
+  const environment = {
+    ...process.env,
+    PATH: [programs, process.env.PATH].join(delimiter),
+    PLUGIN_DATA: join(folder, "data"),
+    MEH_CACHE: join(folder, "cache"),
+    MEH_SCREEN: join(folder, "screen"),
+    MEH_FOR: "run",
+    NODE_TEST_CONTEXT: "",
+    PRETEND_FOLDER: folder,
+  };
+  const command = [join(import.meta.dirname, "server.mjs"), join(import.meta.dirname, "view.py")];
+  const log = () => (existsSync(join(folder, "log")) ? readFileSync(join(folder, "log"), "utf8").trim().split("\n") : []);
+
+  before(async () => {
+    for (const made of [programs, work, join(folder, "data")]) mkdirSync(made);
+    for (const name of ["blender", "git", "uv"]) writesProgram(join(programs, name), name);
+    const listening = createServer();
+    await new Promise((done) => listening.listen(join(folder, "screen"), done));
+    const connected = new Promise((done) => listening.once("connection", done));
+    server = spawn(process.execPath, command, { cwd: work, env: environment, stdio: ["pipe", "pipe", "inherit"] });
+    createInterface({ input: server.stdout }).on("line", (line) => {
+      const { id, result } = JSON.parse(line);
+      answers.get(id)(result);
+    });
+    screen = await connected;
+    listening.close();
+    createInterface({ input: screen }).on("line", (line) => said.push(JSON.parse(line)));
+  });
+
+  after(async () => {
+    const isOver = new Promise((done) => server.once("exit", done));
+    server.stdin.end();
+    await isOver;
+    rmSync(folder, { recursive: true, force: true, maxRetries: 10 });
+  });
+
+  const ask = (method, params) => {
+    last += 1;
+    const answered = new Promise((done) => answers.set(last, done));
+    server.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: last, method, params })}\n`);
+    return answered;
+  };
+  const call = async (name, its = {}) => {
+    const { content, isError } = await ask("tools/call", { name, arguments: its });
+    return { said: content.map(({ text, data }) => text ?? data), isError: isError ?? false };
+  };
+  const use = (what) => screen.write(`${JSON.stringify({ screen: "blender", ...what })}\n`);
+  const until = async (what) => {
+    const by = Date.now() + PATIENCE_MS;
+    for (;;) {
+      const now = what();
+      if (now) return now;
+      assert.ok(Date.now() < by, JSON.stringify(said.at(-1)));
+      await new Promise((done) => setTimeout(done, 20));
+    }
+  };
+  const onScreen = () => said.findLast((it) => it.open)?.open[0];
+
+  test("nothing starts before it's needed", async () => {
+    const { tools } = await ask("tools/list", {});
+    assert.ok(tools.length === 10 && tools.every(({ description }) => description.length < 220));
+    const { said, isError } = await call("get_objects_summary");
+    assert.ok(isError && said[0].includes("blender_open"));
+    assert.deepEqual(log(), []);
+  });
+
+  test("Blender's manual needs no Blender", async () => {
+    assert.deepEqual((await call("search_manual_docs", { query: "bevel" })).said, ["found in the manual"]);
+    assert.ok(log().includes("tools") && !log().includes("blender"));
+  });
+
+  test("a file is open, on the screen too, and looked at", async () => {
+    const { said: made } = await call("blender_open", { file: "rocket.blend" });
+    assert.deepEqual(made, [`Made ${join(work, "rocket.blend")}. It's empty.`]);
+    const { title, about, looks } = await until(onScreen);
+    assert.deepEqual({ title, about, looks }, { title: "rocket.blend", about: "Solid", looks: true });
+    assert.deepEqual((await call("blender_look", { side: "top" })).said, ["a picture from top"]);
+    assert.deepEqual(await call("blender_look", { side: "camera" }), { said: ["the scene has no camera"], isError: true });
+    assert.ok((await call("blender_open", { file: "notes.txt" })).isError);
+  });
+
+  test("who watches sees it, and says what they mean", async () => {
+    use({ do: "watch" });
+    const { screen, picture } = await until(() => said.find((it) => it.picture));
+    assert.deepEqual({ screen, picture }, { screen: "blender", picture: "what it looks like" });
+    use({ do: "point", x: 1, y: 2 });
+    assert.match((await until(() => said.find((it) => it.pointed))).pointed, /^Nose\n/);
+    const [asks] = onScreen().buttons.find(({ id }) => id === "ask").choices;
+    assert.equal(asks.say, "Render rocket.blend from where I'm looking, and show me the picture.");
+    const [drawn, where] = (await call("blender_look", { side: "person" })).said;
+    assert.equal(drawn, "a picture from person");
+    assert.match(where, /at \(1\.000, 2\.000, 3\.000\), rotated \(90\.0, 0\.0, 45\.0\)°/);
+    use({ do: "unwatch" });
+  });
+
+  test("what isn't saved is kept, unless it's dropped", async () => {
+    assert.deepEqual((await call("execute_blender_code", { code: "grow" })).said, ["ran", "it changed on disk"]);
+    await until(() => onScreen().about.endsWith("Unsaved"));
+    assert.ok((await call("blender_open", { file: "other.blend" })).isError);
+    assert.ok((await call("blender_close")).isError);
+    assert.deepEqual(await call("blender_close", { drop: true }), { said: ["It's closed."], isError: false });
+    await until(() => !onScreen());
+  });
+
+  test("after a crash the file is opened again, and the agent hears so", async () => {
+    await call("blender_open", { file: "rocket.blend" });
+    await call("execute_blender_code", { code: "crash" });
+    await until(() => !onScreen());
+    const { said } = await call("get_objects_summary");
+    assert.match(said[1], /rocket\.blend was opened again as it was last saved/);
+    assert.equal(log().filter((it) => it.startsWith("fetch")).length, 1);
+  });
+
+  test("a device says what it lacks", () => {
+    const checked = (more) => {
+      const { stdout } = spawnSync(process.execPath, command, { env: { ...environment, MEH_FOR: "check", ...more }, encoding: "utf8" });
+      return JSON.parse(stdout);
+    };
+    const reads = [programs, ...["blender", "uv"].map((name) => join(programs, name))];
+    assert.deepEqual(checked({}), { ready: true, reads });
+    assert.equal(checked({ PRETEND_VERSION: "5.1.2" }).missing, "Blender 5.2");
+    rmSync(join(programs, "uv"));
+    assert.equal(checked({ PATH: programs }).missing, "uv");
+  });
+};
+
+const [, , name, ...args] = process.argv;
+if (PRETENDS[name]) PRETENDS[name](...args);
+else tests();

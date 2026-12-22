@@ -29,6 +29,11 @@ impl Inputs {
     }
 }
 
+pub fn points(inputs: &[Input]) -> bool {
+    let is_one = |input: &Input| matches!(input, Input::Point { .. });
+    inputs.iter().any(is_one)
+}
+
 fn add(waiting: &mut Vec<Input>, input: Input) {
     let is_a_move = |input: &Input| {
         matches!(

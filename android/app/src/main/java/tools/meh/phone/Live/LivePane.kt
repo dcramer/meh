@@ -40,6 +40,7 @@ fun LivePane(
     screen: JSONObject,
     expanded: Boolean,
     expand: (() -> Unit)?,
+    showMessage: () -> Unit,
     close: () -> Unit
 ) {
     val context = LocalContext.current
@@ -58,6 +59,23 @@ fun LivePane(
         }
     }
     val picture = remember(context, send) { LivePicture(context, send) }
+    val looks = current?.bool("looks") ?: false
+    val press: (JSONObject, JSONObject?) -> Unit = { button, choice ->
+        val words = listOfNotNull(choice, button).firstNotNullOfOrNull { it.str("say").ifEmpty { null } }
+        if (words == null) {
+            val input = json("do" to "press", "button" to button.str("id"))
+            send(if (choice == null) input else input.put("choice", choice.str("id")))
+        } else {
+            gateway.say(thread, words)
+            showMessage()
+        }
+    }
+    val count = gateway.attached[thread].orEmpty().size
+    var before by remember { mutableIntStateOf(count) }
+    LaunchedEffect(count) {
+        if (count > before) showMessage()
+        before = count
+    }
     var slow by remember { mutableStateOf(false) }
     var video by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
@@ -89,16 +107,14 @@ fun LivePane(
 
     Column(Modifier.fillMaxSize().background(look.ink)) {
         PanelHeader(title, if (closed) "Closed" else current?.str("about").orEmpty(), expanded, expand, close)
-        LiveBar(current, picture, send) {
-            picture.snapshot()?.let { image ->
-                gateway.attachScreen(thread, image)
-                close()
-            }
+        LiveBar(current, picture, looks, send, press) {
+            picture.snapshot()?.let { gateway.attachScreen(thread, it) }
         }
         Box(Modifier.fillMaxWidth().weight(1f).background(look.raise).padding(12.dp), contentAlignment = Alignment.Center) {
             AndroidView(factory = { picture }, modifier = Modifier.fillMaxSize()) {
                 it.contentDescription = title
                 it.isEnabled = !closed
+                it.looks = looks
             }
             if (slow && !picture.hasPicture && !closed) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -125,7 +141,14 @@ private fun Gateway.attachScreen(thread: String, image: Bitmap) {
 }
 
 @Composable
-private fun LiveBar(screen: JSONObject?, picture: LivePicture, send: (JSONObject) -> Unit, capture: () -> Unit) {
+private fun LiveBar(
+    screen: JSONObject?,
+    picture: LivePicture,
+    looks: Boolean,
+    send: (JSONObject) -> Unit,
+    press: (JSONObject, JSONObject?) -> Unit,
+    capture: () -> Unit
+) {
     val buttons = screen?.rows("buttons").orEmpty()
     val address = screen?.takeUnless { it.isNull("address") }?.str("address")
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
@@ -138,7 +161,7 @@ private fun LiveBar(screen: JSONObject?, picture: LivePicture, send: (JSONObject
             Row(Modifier.fillMaxWidth().heightIn(min = Size.row), verticalAlignment = Alignment.CenterVertically) {
                 if (address == null) Spacer(Modifier.weight(1f))
                 buttons.take(shown).forEach { button ->
-                    key(button.str("id")) { LiveButton(button, send) }
+                    key(button.str("id")) { LiveButton(button, press) }
                 }
                 if (shown < buttons.size) {
                     var more by remember { mutableStateOf(false) }
@@ -146,9 +169,9 @@ private fun LiveBar(screen: JSONObject?, picture: LivePicture, send: (JSONObject
                         IconButton("ellipsis", "More") { more = true }
                         Menu(more, { more = false }) {
                             buttons.drop(shown).forEach { button ->
-                                ButtonOptions(button) { input ->
+                                ButtonOptions(button) { choice ->
                                     more = false
-                                    send(input)
+                                    press(button, choice)
                                 }
                             }
                         }
@@ -158,7 +181,7 @@ private fun LiveBar(screen: JSONObject?, picture: LivePicture, send: (JSONObject
                     if (separate) Spacer(Modifier.weight(1f))
                     else Address(address, Modifier.weight(1f).padding(horizontal = 4.dp), send)
                 }
-                if (screen != null) {
+                if (screen != null && !looks) {
                     val typing = picture.keys.typing
                     IconButton("keyboard", if (typing) "Hide the keyboard" else "Type", typing) {
                         picture.keys.show(!typing)
@@ -171,33 +194,31 @@ private fun LiveBar(screen: JSONObject?, picture: LivePicture, send: (JSONObject
     }
 }
 
-private fun JSONObject.press() = json("do" to "press", "button" to str("id"))
-
 @Composable
-private fun ButtonOptions(button: JSONObject, choose: (JSONObject) -> Unit) {
+private fun ButtonOptions(button: JSONObject, choose: (JSONObject?) -> Unit) {
     val choices = button.rows("choices")
     if (choices.isEmpty()) {
-        MenuChoice(button.str("name")) { choose(button.press()) }
+        MenuChoice(button.str("name")) { choose(null) }
     } else {
         MenuTitle(button.str("name"))
-        MenuChoices(choices) { choice -> choose(button.press().put("choice", choice.str("id"))) }
+        MenuChoices(choices, choose)
     }
 }
 
 @Composable
-private fun LiveButton(button: JSONObject, send: (JSONObject) -> Unit) {
+private fun LiveButton(button: JSONObject, press: (JSONObject, JSONObject?) -> Unit) {
     val assets = LocalContext.current.assets
     val name = button.str("icon")
     val icon = remember(name) { if (assets.list("icons")?.contains("$name.svg") == true) name else "circle" }
     var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(icon, button.str("name")) {
-            if (button.rows("choices").isEmpty()) send(button.press()) else expanded = true
+            if (button.rows("choices").isEmpty()) press(button, null) else expanded = true
         }
         Menu(expanded, { expanded = false }) {
-            ButtonOptions(button) { input ->
+            ButtonOptions(button) { choice ->
                 expanded = false
-                send(input)
+                press(button, choice)
             }
         }
     }

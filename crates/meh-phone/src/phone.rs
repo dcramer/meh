@@ -31,6 +31,7 @@ use meh_client::{
     fence::Fence,
     files::{self, Linked, Opened},
     frames,
+    inputs::points,
     link::{Following, Link, Network, Told, forget_this_app},
     look::{Look, Theme},
     mock::{Mock, Pacing, Scenario},
@@ -498,7 +499,7 @@ enum Done {
     Paired(Result<Box<(Paired, DeviceKey)>, String>, Option<u64>),
     Forgot(Option<u64>),
     Skills(WantSkills, Result<SkillsThere, String>),
-    UsedScreen(Which, Result<Option<String>, ClientError>),
+    UsedScreen(Which, bool, Result<Option<String>, ClientError>),
     Titles(String, Result<ThreadsFound, ClientError>),
     SignedIn(shared::Whose, Result<(), ClientError>),
     AgentSignInBegan(ProfileId, Result<u64, ClientError>),
@@ -1106,6 +1107,7 @@ impl Actor {
             return;
         };
         let (thread, by, id) = which.clone();
+        let points = points(&inputs);
         let sent = link.ask(UseScreen {
             thread,
             by,
@@ -1114,7 +1116,7 @@ impl Actor {
         });
         let done = self.done.clone();
         self.runtime.spawn(async move {
-            let _ = done.send(Done::UsedScreen(which, sent.await));
+            let _ = done.send(Done::UsedScreen(which, points, sent.await));
         });
     }
 
@@ -1430,14 +1432,24 @@ impl Actor {
 
     fn finished(&mut self, done: Done) {
         match done {
-            Done::UsedScreen(which, answer) => {
+            Done::UsedScreen(which, points, answer) => {
                 if let Err(error) = &answer {
                     tracing::warn!("couldn't use a screen: {error}");
                 }
+                let thread = which.0;
                 let more = self.screens.arrived(&which, answer.is_ok());
                 self.use_screen(which, more);
-                if let Ok(Some(text)) = answer {
-                    self.tell(json!({"heard": "copy", "text": text}));
+                match answer {
+                    Ok(Some(said)) if points => {
+                        let file = attached::pointed(&said).and_then(|it| File::of(&it));
+                        if let Some(file) = file {
+                            self.tell(
+                                json!({"heard": "attached", "key": thread, "attached": [file]}),
+                            );
+                        }
+                    }
+                    Ok(Some(text)) => self.tell(json!({"heard": "copy", "text": text})),
+                    _ => {}
                 }
             }
             Done::Paired(Ok(paired), id) => {
@@ -4216,6 +4228,21 @@ mod tests {
         bench.ask(json!({"ask": "in_back"}));
         bench.actor.settle();
         assert_eq!(bench.actor.screens.of(), None);
+    }
+
+    #[test]
+    fn what_you_point_at_is_attached_to_your_message() {
+        let mut bench = bench();
+        let thread = showing(&mut bench, &json!([]));
+        bench.heard();
+        let which = (thread, "blender".to_owned(), "a".to_owned());
+        for said in [None, Some("Nose\nA cone".to_owned())] {
+            let answered = Done::UsedScreen(which.clone(), true, Ok(said));
+            bench.actor.finished(answered);
+        }
+        let file = json!({"name": "Nose", "data": "QSBjb25l"});
+        let told = json!({"heard": "attached", "key": thread, "attached": [file]});
+        assert_eq!(bench.heard(), [told]);
     }
 
     #[test]

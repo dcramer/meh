@@ -674,6 +674,23 @@ impl Shell {
         taken
     }
 
+    pub fn attach_pointed(&mut self, it: Block, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.attached.push(attach(it));
+        self.composer.focus(window, cx);
+        cx.notify();
+    }
+
+    pub fn say_below(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.field.update(cx, |field, cx| {
+            let text = compose::below(&field.value(), words);
+            let end = text.len();
+            field.set_value(lists::content(text), window, cx);
+            field.set_selected_range(end..end, cx);
+        });
+        self.composer.focus(window, cx);
+        self.composer_changed(cx);
+    }
+
     pub fn attach_picture(
         &mut self,
         picture: &gpui_kit::Image,

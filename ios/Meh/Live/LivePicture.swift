@@ -6,8 +6,10 @@ final class LivePicture: UIView, UIGestureRecognizerDelegate {
     private static let clicksFor = Duration.milliseconds(50)
     private static let slowsBy: CGFloat = 0.996
     private static let isStill: CGFloat = 20
+    private static let wheelForAPinch: CGFloat = 667
 
     var does: (Input) -> Void = { _ in }
+    var looks = false
     let keys = Keys()
     private(set) var still: Still?
 
@@ -19,6 +21,7 @@ final class LivePicture: UIView, UIGestureRecognizerDelegate {
     private var speed = CGPoint.zero
     private var fling: CADisplayLink?
     private var stoppedAFling = false
+    private var isTurning = false
 
     init() {
         super.init(frame: .zero)
@@ -115,7 +118,8 @@ final class LivePicture: UIView, UIGestureRecognizerDelegate {
     }
 
     override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-        gesture is UIPinchGestureRecognizer ? still != nil : drawn.frame.contains(gesture.location(in: self))
+        if looks, gesture is UILongPressGestureRecognizer { return false }
+        return gesture is UIPinchGestureRecognizer ? still != nil : drawn.frame.contains(gesture.location(in: self))
     }
 
     func gestureRecognizer(_: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
@@ -132,6 +136,10 @@ final class LivePicture: UIView, UIGestureRecognizerDelegate {
     @objc private func taps(_ tap: UITapGestureRecognizer) {
         guard !stoppedAFling else { return }
         let at = tap.location(in: self)
+        if looks {
+            let at = inFrame(at)
+            return does(["do": "point", "x": at.x, "y": at.y])
+        }
         mouse("down", at)
         Task {
             try? await Task.sleep(for: Self.clicksFor)
@@ -152,6 +160,8 @@ final class LivePicture: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func drags(_ drag: UIPanGestureRecognizer) {
+        if drag.state == .began { isTurning = looks && drag.numberOfTouches > 0 }
+        if isTurning { return turns(drag) }
         switch drag.state {
         case .began:
             stop()
@@ -159,11 +169,21 @@ final class LivePicture: UIView, UIGestureRecognizerDelegate {
         case .changed:
             moves(by: drag.translation(in: self))
             drag.setTranslation(.zero, in: self)
-        case .ended:
+        case .ended where !looks:
             speed = drag.velocity(in: self)
             let fling = CADisplayLink(target: self, selector: #selector(flings))
             fling.add(to: .main, forMode: .common)
             self.fling = fling
+        default: break
+        }
+    }
+
+    private func turns(_ drag: UIPanGestureRecognizer) {
+        let at = drag.location(in: self)
+        switch drag.state {
+        case .began: mouse("down", at)
+        case .changed: mouse("moved", at)
+        case .ended, .cancelled: mouse("up", at)
         default: break
         }
     }
@@ -185,6 +205,11 @@ final class LivePicture: UIView, UIGestureRecognizerDelegate {
         let at = pinch.location(in: self)
         if pinch.state == .began { pinched = at }
         guard pinch.state == .changed, pinch.numberOfTouches > 1 else { return }
+        if looks {
+            let on = inFrame(at)
+            does(["do": "wheel", "x": on.x, "y": on.y, "dx": 0, "dy": -log(pinch.scale) * Self.wheelForAPinch])
+            return pinch.scale = 1
+        }
         let before = zoom
         zoom = min(max(zoom * pinch.scale, 1), Self.mostZoom)
         pinch.scale = 1

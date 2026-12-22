@@ -1,0 +1,54 @@
+---
+title: Blender
+description: A Blender that agents make models in. You watch, turn it and point at what you mean.
+---
+
+import Plate from "../../../../drawings/Plate.astro";
+import Route from "../../../../drawings/Route.astro";
+import Sky from "../../../../drawings/Sky.astro";
+
+<Plate name="wheel" alt="A moon on a potter's wheel eyes the tool that shapes it." />
+
+An agent models with Python, looks at the result, and corrects it. You see the model grow in a panel beside the conversation.
+
+You don't work in it yourself. You turn it, and click the part you mean: it's attached to your next message, so “make this longer” is
+enough. Turning changes only your view.
+
+## How it works
+
+<Sky
+  zones={[{ name: "The thread's device", has: ["agent", "tools", "blender", "file"] }]}
+  bodies={{
+    agent: { is: "moon", at: [0, 0], name: "Agent" },
+    tools: { is: "craft", at: [1, 0], name: "The extension", text: "With Blender's own tools for agents" },
+    blender: { is: "window", at: [2, 0], name: "Blender", text: "Without a window" },
+    you: { is: "star", at: [3, 0], name: "You", text: "On any computer" },
+    file: { is: "log", at: [2, 1], name: "Your .blend", text: "In the worktree" },
+  }}
+  beams={[
+    { from: "agent", to: "tools", say: "Python", back: "Pictures" },
+    { from: "tools", to: "blender", say: "Python", back: "The scene" },
+    { from: "blender", to: "you", say: "Pictures", back: "What you mean" },
+    { from: "blender", to: "file", say: "Saves" },
+  ]}
+  caption="The tools are Blender's <a href='https://projects.blender.org/lab/blender_mcp'>MCP server</a>. <a href='https://github.com/dcramer/meh/tree/main/crates/meh-extensions/extensions/blender'>A small program of ours</a> starts both and draws what you see."
+/>
+
+It needs Blender 5.2 or newer, and [uv](https://docs.astral.sh/uv/).
+
+## One for each thread
+
+<Route
+  wanes
+  stops={[
+    { name: "First model", text: "An agent opens a .blend" },
+    { name: "Its own Blender", text: "Never the one you have open" },
+    { name: "Closed", text: "When the agent is done with it" },
+  ]}
+  turns={[{ from: 1, to: 1, name: "Unused for a while", text: "It closes once all is saved. The next use opens the file again" }]}
+/>
+
+## What to look out for
+
+The Python it runs can do all that you can on that device. In a [sandbox](/docs/sandbox/) it can't, but on a Mac Blender doesn't start in one
+yet.

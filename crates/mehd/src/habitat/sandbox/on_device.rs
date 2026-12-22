@@ -12,6 +12,7 @@ use meh_link::habitat::WhyNot;
 use meh_proto::id::ThreadId;
 use std::{
     collections::{BTreeSet, HashMap},
+    path::PathBuf,
     sync::{Arc, Mutex},
 };
 
@@ -21,6 +22,10 @@ pub trait Lodgers: Send + Sync {
 
 pub trait Landlord: Keeper {
     fn lodger(&self, thread: ThreadId) -> Result<Lodger, String>;
+
+    fn read_by_extensions(&self) -> Vec<PathBuf> {
+        vec![]
+    }
 }
 
 pub struct OnDevice {

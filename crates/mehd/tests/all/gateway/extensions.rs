@@ -10,7 +10,7 @@ use meh_link::{
     place,
 };
 use meh_proto::extension::{CODE, Fix, InFolder, Kept, MANIFEST, Package, SERVERS, Tried, Works};
-use mehd::worker::Cleanup;
+use mehd::{desk::landlord::Desks, habitat::sandbox::Landlord as _, worker::Cleanup};
 
 const TOY: &str = "own:toy";
 
@@ -132,6 +132,11 @@ async fn an_extension_brings_tools_and_a_screen_for_as_long_as_it_is_on() {
     for (cut, words) in [(false, Some("words")), (true, None)] {
         let copied = remote.uses(thread, vec![Input::Copy { cut }]).await;
         assert_eq!(copied.as_deref(), words);
+    }
+
+    for (x, words) in [(1., Some("Nose\nA cone")), (0., None)] {
+        let pointed = remote.uses(thread, vec![Input::Point { x, y: 2. }]).await;
+        assert_eq!(pointed.as_deref(), words);
     }
 
     change(&remote.app, [turned(false)]).await;
@@ -356,13 +361,15 @@ async fn a_server_has_its_own_buttons_and_address_and_hears_when_they_are_used()
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
     let at = "http://localhost:3000/";
-    let button = json!({"id": "more", "name": "More", "icon": "ellipsis", "choices": [{"id": "off", "name": "Turn off"}]});
-    let show = json!({"jpeg": "one", "title": "a", "address": at, "buttons": [button]});
+    let button = json!({"id": "more", "name": "More", "icon": "ellipsis", "choices": [{"id": "off", "name": "Turn off"}, {"id": "ask", "name": "Render it", "say": "Render this"}]});
+    let show =
+        json!({"jpeg": "one", "title": "a", "address": at, "looks": true, "buttons": [button]});
     remote.calls(thread, "show", show).await.unwrap();
     let open = remote.opens(thread, 0).await;
     let button: Button = serde_json::from_value(button).unwrap();
     assert_eq!(open.all[0].address.as_deref(), Some(at));
     assert_eq!(open.all[0].buttons, [button]);
+    assert!(open.all[0].looks);
 
     let press = Input::Press {
         button: "more".into(),
@@ -676,8 +683,12 @@ async fn a_device_is_tagged_for_as_long_as_what_one_needs_is_there() {
     };
     assert!(listed.contains("needs a wheel"), "{listed}");
 
-    remote.answers(r#"{"ready": true}"#);
+    let desks = Desks::new();
+    desks.connect(remote.desk.clone());
+    assert!(desks.read_by_extensions().is_empty());
+    remote.answers(r#"{"ready": true, "reads": ["/opt/toy"]}"#);
     remote.checks_again(Works::Ready, true).await;
+    assert_eq!(desks.read_by_extensions(), [PathBuf::from("/opt/toy")]);
     remote.is_tagged(true).await;
     remote.serves(thread, true).await;
     let gone = json!({"missing": "a wheel"});

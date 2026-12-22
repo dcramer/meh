@@ -289,6 +289,11 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         }
     }
 
+    fun say(key: String, words: String) {
+        val typed = drafts[key].orEmpty()
+        type(key, if (typed.isBlank()) words else "$typed\n\n$words")
+    }
+
     fun keepDrafts() {
         saving?.cancel()
         for (key in unsaved) ask("draft", "key" to key, "text" to drafts[key].orEmpty())

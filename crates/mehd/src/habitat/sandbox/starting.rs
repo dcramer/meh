@@ -166,6 +166,14 @@ impl InRoom {
         reads.extend([grounds.program.clone(), self.store.clone(), files]);
         reads.push(grounds.home.code_of_extensions());
         reads.extend(grounds.agents.iter().cloned());
+        let holds_everything = |path: &PathBuf| {
+            let really = path.canonicalize().unwrap_or_default();
+            [&grounds.person, &grounds.home.0]
+                .iter()
+                .any(|it| it.canonicalize().is_ok_and(|it| it.starts_with(&really)))
+        };
+        let more = grounds.landlord.read_by_extensions().into_iter();
+        reads.extend(more.filter(|path| !holds_everything(path)));
         reads.retain(|path| path.exists());
         let mut writes = vec![];
         if let Some((_, folder)) = self.own_sign_in(opened) {

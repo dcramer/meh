@@ -96,15 +96,18 @@ struct Info {
 }
 
 #[derive(Default)]
-struct Mounts(Vec<OsString>);
+struct Mounts {
+    all: Vec<OsString>,
+    opened: Vec<PathBuf>,
+}
 
 impl Mounts {
     fn add<const N: usize>(&mut self, all: [&OsStr; N]) {
-        self.0.extend(all.map(OsStr::to_owned));
+        self.all.extend(all.map(OsStr::to_owned));
     }
 
     fn flag(&mut self, flag: &str) {
-        self.0.push(flag.into());
+        self.all.push(flag.into());
     }
 
     fn empty(&mut self, at: &Path) {
@@ -115,10 +118,18 @@ impl Mounts {
         let Ok(really) = path.canonicalize() else {
             return;
         };
-        self.add(["--ro-bind".as_ref(), really.as_ref(), really.as_ref()]);
-        if really != path {
-            self.add(["--symlink".as_ref(), really.as_ref(), path.as_ref()]);
+        if !self.is_open(&really) {
+            self.add(["--ro-bind".as_ref(), really.as_ref(), really.as_ref()]);
+            self.opened.push(really.clone());
         }
+        if !self.is_open(path) {
+            self.add(["--symlink".as_ref(), really.as_ref(), path.as_ref()]);
+            self.opened.push(path.to_owned());
+        }
+    }
+
+    fn is_open(&self, path: &Path) -> bool {
+        self.opened.iter().any(|it| path.starts_with(it))
     }
 
     fn writes(&mut self, path: &Path) {
@@ -130,7 +141,10 @@ impl Mounts {
         for name in ["bin", "sbin", "lib", "lib32", "lib64", "libx32"] {
             let at = Path::new("/").join(name);
             match fs::read_link(&at) {
-                Ok(to) => self.add(["--symlink".as_ref(), to.as_ref(), at.as_ref()]),
+                Ok(to) => {
+                    self.add(["--symlink".as_ref(), to.as_ref(), at.as_ref()]);
+                    self.opened.push(at);
+                }
                 Err(_) => self.reads(&at),
             }
         }
@@ -180,7 +194,7 @@ fn arguments(behind: &Behind, home: &Path) -> Vec<OsString> {
     its.add(["--chdir".as_ref(), behind.work.as_ref()]);
     its.add(["--remount-ro".as_ref(), "/".as_ref()]);
     its.flag("--");
-    its.0
+    its.all
 }
 
 fn left_in(room: &Room) -> Vec<Pid> {

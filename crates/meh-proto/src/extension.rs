@@ -2,7 +2,7 @@ use crate::folder::{Found, Look, Seen, Watched};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
-use std::{collections::BTreeMap, fmt::Write as _, sync::Arc};
+use std::{collections::BTreeMap, fmt::Write as _, path::PathBuf, sync::Arc};
 
 mod account;
 mod brings;
@@ -37,6 +37,7 @@ const MOST_NOTES: usize = 16;
 const READY: &str = "ready";
 const FOR_OLDER: &str = "tags";
 const LONGEST_LACK: usize = 80;
+const MOST_READS: usize = 16;
 const LONGEST_SETUP: usize = 2000;
 const LONGEST_ABOUT: usize = 300;
 const LONGEST_COMMAND: usize = 200;
@@ -495,16 +496,31 @@ pub struct Answer {
     ready: bool,
     #[serde(default)]
     missing: Option<String>,
+    #[serde(default)]
+    reads: Vec<PathBuf>,
     #[serde(flatten)]
     fix: Fix,
 }
 
-impl Works {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Checked {
+    pub works: Works,
+    pub reads: Vec<PathBuf>,
+}
+
+impl Checked {
     pub fn said(printed: &str) -> Result<Self, String> {
         let last = printed.trim_end().lines().next_back().unwrap_or_default();
-        let answer: Answer =
+        let mut answer: Answer =
             serde_json::from_str(last).map_err(|_| "it didn't say if it works here".to_owned())?;
-        answer.works()
+        let reads = std::mem::take(&mut answer.reads);
+        if reads.len() > MOST_READS || !reads.iter().all(|path| path.is_absolute()) {
+            return Err(format!(
+                "what it reads isn't at most {MOST_READS} full paths"
+            ));
+        }
+        let works = answer.works()?;
+        Ok(Self { works, reads })
     }
 }
 
@@ -1331,7 +1347,7 @@ mod tests {
 
     #[test]
     fn a_check_answers_with_its_last_line() {
-        let ready = |said: &str| Works::said(said);
+        let ready = |said: &str| Checked::said(said).map(|it| it.works);
         assert_eq!(ready("Looking\n{\"ready\": true}\n"), Ok(Works::Ready));
         let lacks = json!({"missing": "an iOS runtime", "setup": "Open Xcode", "about": " "});
         let missing = |fix| Works::Missing {
@@ -1355,10 +1371,22 @@ mod tests {
     }
 
     #[test]
+    fn a_check_can_say_what_it_reads_in_a_sandbox() {
+        let reads = |paths: &[&str]| {
+            let said = json!({"ready": true, "reads": paths}).to_string();
+            Checked::said(&said).map(|it| it.reads)
+        };
+        assert_eq!(reads(&["/opt/tool"]), Ok(vec!["/opt/tool".into()]));
+        assert_eq!(reads(&[]), Ok(vec![]));
+        assert!(reads(&["tool"]).is_err());
+        assert!(reads(&["/opt/tool"; MOST_READS + 1]).is_err());
+    }
+
+    #[test]
     fn a_command_is_one_plain_line_that_no_agent_runs() {
         let says = |command: &str| {
             let said = json!({"missing": "KVM", "command": command, "setup": "Run it"});
-            match Works::said(&said.to_string()) {
+            match Checked::said(&said.to_string()).map(|it| it.works) {
                 Ok(Works::Missing { fix, .. }) => Ok((fix.command, fix.setup)),
                 other => Err(other),
             }

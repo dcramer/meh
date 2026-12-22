@@ -30,6 +30,13 @@ pub fn above(words: &str, typed: &str) -> String {
     }
 }
 
+pub fn below(typed: &str, words: &str) -> String {
+    match typed.trim_end() {
+        "" => words.to_owned(),
+        typed => format!("{typed}\n\n{words}"),
+    }
+}
+
 pub fn without(words: &str, typed: &str) -> String {
     let rest = typed.trim_start().strip_prefix(words.trim());
     let rest = rest.filter(|rest| !rest.starts_with(char::is_alphanumeric));

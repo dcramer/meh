@@ -383,6 +383,17 @@ async function turn(run, words, handover) {
       await say('The page is open. Sign in there, and I will carry on.');
       return end();
     }
+    if (what === 'blender') {
+      await server(run, 'blender', 'blender_open', { file: 'rocket.blend' });
+      const parts = ['cylinder_add(radius=0.6, depth=3', 'cone_add(radius1=0.6, depth=1.2', 'cube_add(size=0.9'];
+      for (const [at, part] of parts.entries()) {
+        const code = `import bpy\nbpy.ops.mesh.primitive_${part}, location=(0, 0, ${[0, 2.1, -1.4][at]}))\nbpy.context.object.name = "${['Body', 'Nose', 'Fins'][at]}"`;
+        await server(run, 'blender', 'execute_blender_code', { code });
+      }
+      await server(run, 'blender', 'blender_look', {});
+      await say('The rocket stands. Turn it around, or click a part to talk about it.');
+      return end();
+    }
     if (what === 'phone') {
       await server(run, 'ios-simulator', 'open', {});
       await say('The phone is on. Try it.');

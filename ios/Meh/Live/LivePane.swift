@@ -13,11 +13,13 @@ struct OnScreen: Decodable, Equatable, Sendable {
         let name: String
         let icon: String
         let choices: [Choice]?
+        let say: String?
     }
 
     struct Choice: Decodable, Identifiable, Equatable, Sendable {
         let id: String
         let name: String
+        let say: String?
     }
 
     let by: String
@@ -26,6 +28,7 @@ struct OnScreen: Decodable, Equatable, Sendable {
     let about: String
     let address: String?
     let buttons: [Button]?
+    let looks: Bool?
 
     var ref: ScreenRef { ScreenRef(by: by, id: id) }
 }
@@ -99,7 +102,7 @@ struct LivePane<Buttons: View>: View {
             }
             LiveBar(
                 its: its, hasPicture: live.hasPicture, isTyping: live.isTyping, does: does,
-                types: live.types, takesPicture: takePicture)
+                presses: press, types: live.types, takesPicture: takePicture)
             Picture(view: live.picture, name: title, isOpen: !isClosed)
                 .overlay {
                     if isSlow, !live.hasPicture, !isClosed { ProgressView("Starting").font(.control) }
@@ -119,6 +122,10 @@ struct LivePane<Buttons: View>: View {
         }
         .onChange(of: its, initial: true) {
             if let its { last = its } else { live.types(false) }
+            live.picture.looks = its?.looks ?? false
+        }
+        .onChange(of: gateway.attached[thread, default: []].count) { before, now in
+            if now > before { showMessage() }
         }
     }
 
@@ -126,10 +133,19 @@ struct LivePane<Buttons: View>: View {
         gateway.tell(["ask": "use_screen", "thread": thread, "screen": screen.said, "inputs": [input]])
     }
 
+    private func press(_ button: OnScreen.Button, _ choice: OnScreen.Choice?) {
+        guard let words = choice?.say ?? button.say else {
+            var input: Input = ["do": "press", "button": button.id]
+            input["choice"] = choice?.id
+            return does(input)
+        }
+        gateway.say(words, in: thread)
+        showMessage()
+    }
+
     private func takePicture() {
         guard let image = live.picture.still?.image else { return }
         gateway.attach(to: thread) { [Attached.picture(image, name: "screen.jpg")] }
-        showMessage()
     }
 }
 
@@ -151,6 +167,7 @@ private struct LiveBar: View {
     let hasPicture: Bool
     let isTyping: Bool
     let does: (Input) -> Void
+    let presses: (OnScreen.Button, OnScreen.Choice?) -> Void
     let types: (Bool) -> Void
     let takesPicture: () -> Void
 
@@ -158,17 +175,17 @@ private struct LiveBar: View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 0) {
                 if let address = its?.address {
-                    presses
+                    buttons
                     AddressField(address: address, does: does).frame(minWidth: 120, idealWidth: 120, maxWidth: .infinity).padding(.horizontal, 4)
                 } else {
                     Spacer(minLength: 0)
-                    presses
+                    buttons
                 }
                 ours
             }
             VStack(spacing: 4) {
                 HStack(spacing: 0) {
-                    ScrollView(.horizontal) { presses }.scrollIndicators(.hidden)
+                    ScrollView(.horizontal) { buttons }.scrollIndicators(.hidden)
                     ours
                 }
                 if let address = its?.address { AddressField(address: address, does: does) }
@@ -179,15 +196,15 @@ private struct LiveBar: View {
         .padding(.vertical, 8)
     }
 
-    private var presses: some View {
+    private var buttons: some View {
         HStack(spacing: 0) {
-            ForEach(its?.buttons ?? []) { LiveButton(button: $0, does: does) }
+            ForEach(its?.buttons ?? []) { LiveButton(button: $0, presses: presses) }
         }
     }
 
     @ViewBuilder
     private var ours: some View {
-        if its != nil {
+        if let its, its.looks != true {
             IconButton(icon: "keyboard", name: isTyping ? "Hide the keyboard" : "Type", isOn: isTyping) { types(!isTyping) }
         }
         if hasPicture {
@@ -198,7 +215,7 @@ private struct LiveBar: View {
 
 private struct LiveButton: View {
     let button: OnScreen.Button
-    let does: (Input) -> Void
+    let presses: (OnScreen.Button, OnScreen.Choice?) -> Void
     @Environment(\.look) private var look
 
     private var icon: String { UIImage(named: button.icon) == nil ? "circle" : button.icon }
@@ -207,7 +224,7 @@ private struct LiveButton: View {
         if let choices = button.choices, !choices.isEmpty {
             Menu {
                 ForEach(choices) { choice in
-                    SwiftUI.Button(choice.name) { does(["do": "press", "button": button.id, "choice": choice.id]) }
+                    SwiftUI.Button(choice.name) { presses(button, choice) }
                 }
             } label: {
                 Icon(name: icon)
@@ -221,7 +238,7 @@ private struct LiveButton: View {
             .accessibilityLabel(button.name)
             .named(button.name)
         } else {
-            IconButton(icon: icon, name: button.name) { does(["do": "press", "button": button.id]) }
+            IconButton(icon: icon, name: button.name) { presses(button, nil) }
         }
     }
 }

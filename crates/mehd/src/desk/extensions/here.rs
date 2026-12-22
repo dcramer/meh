@@ -8,10 +8,11 @@ use meh_link::{
     api::extensions::{Check, ExtensionThere},
     shared::State,
 };
-use meh_proto::extension::{Ours, Package, Works, is_own, name_of, ours_in, tags_which};
+use meh_proto::extension::{Checked, Ours, Package, Works, is_own, name_of, ours_in, tags_which};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
     sync::Mutex,
 };
 use tokio::sync::Notify;
@@ -23,6 +24,8 @@ struct Record {
     installation: Option<String>,
     package: Package,
     works: Works,
+    #[serde(default)]
+    reads: Vec<PathBuf>,
 }
 
 type Records = BTreeMap<String, Record>;
@@ -102,6 +105,14 @@ impl Here {
             Some((id.clone(), package))
         });
         on.collect()
+    }
+
+    pub fn read_in_sandboxes(&self, state: &State) -> Vec<PathBuf> {
+        let used = self.in_use(state).into_iter();
+        used.filter(|(_, package)| !package.runs_on_the_device())
+            .filter_map(|(id, _)| self.record(state, &id))
+            .flat_map(|record| record.reads)
+            .collect()
     }
 
     pub fn forget_whats_off(&self, state: &State) {
@@ -243,7 +254,7 @@ impl Desk {
         self.is_checked(id, Check::Running);
         let checked = self.run_check(&wanted.id, &wanted.mark, &package).await;
         let checked = match checked {
-            Ok(works) => self.now_works(&wanted, package, works),
+            Ok(checked) => self.now_works(&wanted, package, checked),
             Err(why) => Err(why),
         };
         let check = match checked {
@@ -258,7 +269,12 @@ impl Desk {
         self.tell_connectors();
     }
 
-    fn now_works(&self, wanted: &Wanted, package: Package, works: Works) -> Result<(), String> {
+    fn now_works(
+        &self,
+        wanted: &Wanted,
+        package: Package,
+        Checked { works, reads }: Checked,
+    ) -> Result<(), String> {
         let state = self.state();
         if !state.has_on(&wanted.id) || state.installation(&wanted.id) != wanted.installation {
             return Ok(());
@@ -267,6 +283,7 @@ impl Desk {
             installation: wanted.installation.clone(),
             package,
             works,
+            reads,
         };
         let id = wanted.id.clone();
         let kept = self.change_records(|records| drop(records.insert(id, record)));

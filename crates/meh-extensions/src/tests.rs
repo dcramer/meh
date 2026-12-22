@@ -948,9 +948,15 @@ fn all_that_meh_ships_and_every_example_can_be_kept() {
     let kept = folders.map(|folder| {
         let manifest = read(folder.join(extension::MANIFEST)).unwrap();
         let mut package = Package::new(manifest, read(folder.join(CODE)).unwrap_or_default());
-        for file in [extension::SERVERS, "server.mjs"] {
-            let its = read(folder.join(file)).map(|its| (file.to_owned(), its.into()));
-            package.files.extend(its);
+        if let Some(servers) = read(folder.join(extension::SERVERS)) {
+            let its = extension::Server::read(&servers).unwrap();
+            package
+                .files
+                .insert(extension::SERVERS.to_owned(), servers.into());
+            for file in its.program().iter().flat_map(|its| its.files()) {
+                let its = read(folder.join(file)).unwrap();
+                package.files.insert(file.to_owned(), its.into());
+            }
         }
         Extension::own(&package).unwrap().id
     });
@@ -960,6 +966,7 @@ fn all_that_meh_ships_and_every_example_can_be_kept() {
         kept,
         [
             "own:android-emulator",
+            "own:blender",
             "own:browser",
             "own:changes",
             "own:coverage",

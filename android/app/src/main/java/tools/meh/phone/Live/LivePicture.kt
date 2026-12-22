@@ -20,10 +20,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlin.math.hypot
+import kotlin.math.ln
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import org.json.JSONObject
+
+private const val WHEEL_FOR_A_PINCH = 667
 
 internal class LivePicture(context: Context, private val send: (JSONObject) -> Unit) :
     FrameLayout(context), TextureView.SurfaceTextureListener {
@@ -31,6 +34,7 @@ internal class LivePicture(context: Context, private val send: (JSONObject) -> U
         private set
     var hasPicture by mutableStateOf(false)
         private set
+    var looks = false
     val keys = Keys(context, send)
     private val video = TextureView(context)
     private val picture = ImageView(context)
@@ -177,6 +181,11 @@ internal class LivePicture(context: Context, private val send: (JSONObject) -> U
         }
 
         override fun onScale(detector: ScaleGestureDetector): Boolean {
+            if (looks) {
+                send(json("do" to "wheel", "x" to x(detector.focusX), "y" to y(detector.focusY),
+                    "dx" to 0, "dy" to -ln(detector.scaleFactor) * WHEEL_FOR_A_PINCH))
+                return true
+            }
             val old = zoom
             zoom = (zoom * detector.scaleFactor).coerceIn(1f, 5f)
             place(
@@ -228,7 +237,7 @@ internal class LivePicture(context: Context, private val send: (JSONObject) -> U
             moved = false
             pinching = false
             tracker = VelocityTracker.obtain()
-            postDelayed(hold, 300)
+            if (!looks) postDelayed(hold, 300)
         }
         pinch.onTouchEvent(event)
         tracker?.addMovement(event)
@@ -244,6 +253,11 @@ internal class LivePicture(context: Context, private val send: (JSONObject) -> U
                     mouse("moved", x(event.x), y(event.y))
                 } else {
                     if (!moved && hypot(dx, dy) < config.scaledTouchSlop) return true
+                    if (looks) {
+                        held = true
+                        mouse("down", x(lastX), y(lastY))
+                        return true
+                    }
                     if (!moved) {
                         removeCallbacks(hold)
                         draggedX = x(event.x)
@@ -280,6 +294,10 @@ internal class LivePicture(context: Context, private val send: (JSONObject) -> U
         if (!hasPicture || !isEnabled) return false
         val atX = x(lastX)
         val atY = y(lastY)
+        if (looks) {
+            send(json("do" to "point", "x" to atX, "y" to atY))
+            return true
+        }
         mouse("down", atX, atY)
         postDelayed({ mouse("up", atX, atY) }, 50)
         return true

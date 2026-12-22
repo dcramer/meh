@@ -1,7 +1,7 @@
 use crate::{json_lines, now_ms};
 use axum::body::{Body, Bytes as Raw};
 use meh_link::{
-    api::{Button, Frame, Input, OnScreen, Open, Picture},
+    api::{Button, Choice, Frame, Input, OnScreen, Open, Picture},
     pairing::Bytes,
 };
 use meh_proto::{
@@ -39,8 +39,9 @@ const MOST_WAITING: usize = 256;
 const MOST_BUTTONS: usize = 8;
 const MOST_CHOICES: usize = 100;
 const LONGEST_ADDRESS: usize = 4000;
+const LONGEST_SAID: usize = 4000;
 const ANSWERS_WITHIN: Duration = Duration::from_secs(25);
-const COPIES_WITHIN: Duration = Duration::from_secs(2);
+const SAYS_WITHIN: Duration = Duration::from_secs(2);
 const STILL_WATCHED: Duration = Duration::from_secs(3);
 const SIGN_OF_LIFE: Duration = Duration::from_secs(10);
 const SIGN: &str = ":\n\n";
@@ -80,6 +81,10 @@ enum FromProgram {
         screen: String,
         copied: String,
     },
+    Pointed {
+        screen: String,
+        pointed: String,
+    },
     Works(Answer),
 }
 
@@ -98,17 +103,33 @@ struct About {
     #[serde(default)]
     video: bool,
     #[serde(default)]
+    looks: bool,
+    #[serde(default)]
     used: u64,
+}
+
+fn up_to(most: usize, words: &str) -> String {
+    words.chars().take(most).collect()
 }
 
 impl About {
     fn on_screen(self, by: &str) -> OnScreen {
-        let short = |words: String| words.chars().take(LONGEST_WORDS).collect::<String>();
+        let short = |words: String| up_to(LONGEST_WORDS, &words);
+        let said = |say: Option<String>| say.map(|say| up_to(LONGEST_SAID, &say));
+        let choices = |all: Vec<Choice>| {
+            let all = all.into_iter().take(MOST_CHOICES);
+            let all = all.map(|choice| Choice {
+                say: said(choice.say),
+                ..choice
+            });
+            all.collect()
+        };
         let buttons = self.buttons.into_iter().take(MOST_BUTTONS);
         let buttons = buttons.map(|button| Button {
             name: short(button.name),
             icon: short(button.icon),
-            choices: button.choices.into_iter().take(MOST_CHOICES).collect(),
+            choices: choices(button.choices),
+            say: said(button.say),
             ..button
         });
         OnScreen {
@@ -119,6 +140,7 @@ impl About {
             about: short(self.about),
             address: self.address.filter(|at| at.len() <= LONGEST_ADDRESS),
             buttons: buttons.collect(),
+            looks: self.looks,
         }
     }
 }
@@ -168,7 +190,7 @@ pub struct Screen {
     shows: watch::Sender<Shows>,
     video: broadcast::Sender<Moment>,
     to: mpsc::Sender<ToProgram>,
-    copied: watch::Sender<String>,
+    said: watch::Sender<String>,
     of_pictures: Mutex<Watchers>,
     of_video: Mutex<Watchers>,
     looks: Mutex<Looks>,
@@ -502,7 +524,7 @@ impl Screen {
             shows: watch::Sender::default(),
             video: broadcast::Sender::new(FRAMES_BEHIND),
             to,
-            copied: watch::Sender::default(),
+            said: watch::Sender::default(),
             of_pictures: Mutex::default(),
             of_video: Mutex::default(),
             looks: Mutex::default(),
@@ -634,16 +656,16 @@ impl Screen {
     }
 
     pub async fn use_it(&self, inputs: Vec<Input>) -> Result<Option<String>, String> {
-        let copies = |input: &Input| matches!(input, Input::Copy { .. });
-        let mut copied = inputs.iter().any(copies).then(|| self.copied.subscribe());
+        let asks = |input: &Input| matches!(input, Input::Copy { .. } | Input::Point { .. });
+        let mut said = inputs.iter().any(asks).then(|| self.said.subscribe());
         for input in inputs {
             self.send(Does::Input(input))?;
         }
-        let Some(copied) = &mut copied else {
+        let Some(said) = &mut said else {
             return Ok(None);
         };
-        let answered = tokio::time::timeout(COPIES_WITHIN, copied.changed()).await;
-        let text = matches!(answered, Ok(Ok(()))).then(|| copied.borrow().clone());
+        let answered = tokio::time::timeout(SAYS_WITHIN, said.changed()).await;
+        let text = matches!(answered, Ok(Ok(()))).then(|| said.borrow().clone());
         Ok(text.filter(|text| !text.is_empty()))
     }
 }
@@ -802,7 +824,12 @@ async fn read(
             }
             Ok(FromProgram::Copied { screen, copied }) => {
                 if let Some((_, screen)) = all.of(key, &screen) {
-                    screen.copied.send_replace(copied);
+                    screen.said.send_replace(copied);
+                }
+            }
+            Ok(FromProgram::Pointed { screen, pointed }) => {
+                if let Some((_, screen)) = all.of(key, &screen) {
+                    screen.said.send_replace(up_to(LONGEST_SAID, &pointed));
                 }
             }
             Ok(FromProgram::Open { open }) => all.opens(key, to, open),

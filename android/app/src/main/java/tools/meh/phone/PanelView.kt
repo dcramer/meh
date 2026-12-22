@@ -28,10 +28,11 @@ fun PanelPane(
     expanded: Boolean,
     expand: (() -> Unit)?,
     coversThread: Boolean,
+    showMessage: () -> Unit,
     close: () -> Unit
 ) {
     Column(Modifier.fillMaxSize().background(LocalLook.current.ink)) {
-        Box(Modifier.weight(1f)) { PanelPages(gateway, thread, panel, expanded, expand, close) }
+        Box(Modifier.weight(1f)) { PanelPages(gateway, thread, panel, expanded, expand, showMessage, close) }
         if (coversThread) BoxWithConstraints(Modifier.fillMaxWidth()) {
             val column = ReadingColumn.within(maxWidth)
             Column(Modifier.padding(bottom = 6.dp)) { ThreadNews(gateway, column) }
@@ -46,6 +47,7 @@ private fun PanelPages(
     panel: JSONObject,
     expanded: Boolean,
     expand: (() -> Unit)?,
+    showMessage: () -> Unit,
     close: () -> Unit
 ) {
     val initial = panel.str("panel")
@@ -53,7 +55,7 @@ private fun PanelPages(
     val ref = panel.obj("screen") ?: at
     if (initial == "screen" && ref != null) {
         key(thread, ref.str("by"), ref.str("id")) {
-            LivePane(gateway, thread, ref, expanded, expand, close)
+            LivePane(gateway, thread, ref, expanded, expand, showMessage, close)
         }
         return
     }

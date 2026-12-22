@@ -16,7 +16,7 @@ use crate::{
     worker::WorkerError,
 };
 use meh_proto::{
-    extension::{Package, SERVERS, Server, Works, in_root, name_of},
+    extension::{Checked, Package, SERVERS, Server, in_root, name_of},
     hlc::Stamp,
     id::ThreadId,
 };
@@ -75,7 +75,7 @@ impl Ready {
         Ok(start)
     }
 
-    async fn check(&self, name: &str) -> Result<Works, String> {
+    async fn check(&self, name: &str) -> Result<Checked, String> {
         let why = [(FOR.to_owned(), "check".to_owned())];
         let start = self.starts(name, why.into()).await?;
         let mut child = Command::new(&start.command)
@@ -101,7 +101,7 @@ impl Ready {
         Process::new(child).end().await;
         let ended = ended.map_err(|_| "it took over a minute".to_owned())?;
         match ended.map_err(say)?.success() {
-            true => Works::said(&String::from_utf8_lossy(&said)),
+            true => Checked::said(&String::from_utf8_lossy(&said)),
             false => Err("it stopped with an error".to_owned()),
         }
     }
@@ -189,7 +189,7 @@ impl Desk {
         self.worker().set_setting(GONE, &gone)
     }
 
-    async fn run_check(&self, id: &str, mark: &str, package: &Package) -> Result<Works, String> {
+    async fn run_check(&self, id: &str, mark: &str, package: &Package) -> Result<Checked, String> {
         let (all, name) = (self.home().extensions(), name_of(id));
         let cache = all.join(CACHE).join(here::folder_of(&self.state(), id));
         let ready = Ready {

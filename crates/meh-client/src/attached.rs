@@ -4,6 +4,7 @@ use meh_proto::content::{Block, Data};
 use serde::{Deserialize, Serialize};
 
 const MOST_BYTES: u64 = 20 * 1024 * 1024;
+const LONGEST_NAME: usize = 40;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct File {
@@ -102,6 +103,13 @@ pub fn block(name: &str, bytes: Vec<u8>) -> Block {
     }
 }
 
+pub fn pointed(said: &str) -> Option<Block> {
+    let (name, about) = said.split_once('\n').unwrap_or((said, said));
+    let name = name.replace(['/', '.'], " ");
+    let name: String = name.trim().chars().take(LONGEST_NAME).collect();
+    (!name.is_empty()).then(|| block(&name, about.into()))
+}
+
 pub fn with_text(files: impl IntoIterator<Item = Block>, text: &str) -> Vec<Block> {
     let text = (!text.is_empty()).then(|| Block::text(text));
     files.into_iter().chain(text).collect()
@@ -127,6 +135,20 @@ mod tests {
         }
         let video = block("clip.mov", b"\x00\x00\x00\x14ftyp\xff".to_vec());
         assert!(matches!(video, Block::Resource { mime, .. } if mime == "video/quicktime"));
+    }
+
+    #[test]
+    fn what_someone_pointed_at_is_attached_as_words_whatever_its_called() {
+        let block = pointed("logo/dark.png\nThe <img> in the header").unwrap();
+        assert_eq!(name(&block), "logo dark png");
+        let file = File::of(&block).unwrap();
+        assert_eq!(file.block(), Ok(block.clone()));
+        assert!(matches!(
+            block,
+            Block::Resource { mime, data: Data::Text(text), .. }
+                if mime == "text/plain" && text == "The <img> in the header"
+        ));
+        assert_eq!(pointed(""), None);
     }
 
     #[test]

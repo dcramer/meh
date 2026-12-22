@@ -42,7 +42,7 @@ use crate::{
     page::Page,
     preview::Preview,
     rows::{self, group, panel},
-    screen::Screen,
+    screen::{Pointed, Screen},
     shell::{At, Shell},
     terminal::Terminal,
     titlebar,
@@ -959,6 +959,15 @@ impl Shell {
                 let name = self.side.tabs.current().map(|tab| tab.name.clone());
                 let name = name.unwrap_or_default();
                 let screen = cx.new(|cx| Screen::new(link, thread, by, id, name, cx));
+                let points = |shell: &mut Self,
+                              _: &Entity<Screen>,
+                              Pointed(it): &Pointed,
+                              window: &mut Window,
+                              cx: &mut Context<Self>| {
+                    shell.side.wide = false;
+                    shell.attach_pointed(it.clone(), window, cx);
+                };
+                cx.subscribe_in(&screen, window, points).detach();
                 self.side.screen = Some(screen);
                 self.sync_screen(window, cx);
             }
