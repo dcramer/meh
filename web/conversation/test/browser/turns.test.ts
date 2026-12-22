@@ -880,6 +880,22 @@ test("an agent in the background shows its own latest steps, and keeps its heigh
   }
 });
 
+test("an agent in the background goes on into your next turn, and the page with it", async () => {
+  const { tab, scene } = await host.open("helpers", { width: 1000 });
+  const tell = teller(tab, scene);
+  await tell({ kind: "turn_finished", outcome: "finished", usage: { input: 0, output: 0, cache_read: 0, cache_write: 0 } });
+  await tell({ kind: "user_message", id: "m2", device: "desk", content: [{ type: "text", text: "Label them too." }] });
+  await tell({ kind: "turn_started" });
+  await tab.run(openTasks);
+  assert.match((await cells(tab)).at(-1)!, /^Running git log/);
+  await tell({ kind: "step", id: "h5", helper: "a0", action: "run", subject: "git log --grep='#142' origin/main", status: "done" });
+  await tell({ kind: "step", id: "h6", helper: "a0", action: "read", subject: "a.rs", status: "running" });
+  const [, , ended, next] = await cells(tab);
+  assert.match(ended!, /^Ran git log/);
+  assert.match(next!, /^Reading a\.rs/);
+  assert.deepEqual([...tab.errors, ...(await calls(tab)).filter(({ call }) => call === "broke")], []);
+});
+
 test("a long command in the background ends in an ellipsis, clear of its time", async () => {
   for (const width of [1000, 360]) {
     const { tab } = await host.open("backgroundLong", { width });

@@ -56,6 +56,8 @@ export interface Turn {
   pr: PullRequest | null;
   card: PrCard | null;
   passedPrOn: boolean;
+  readonly stepGroups: Map<string | null, ItemOf<"steps">>;
+  workGallery: ItemOf<"gallery"> | null;
 }
 
 export function standsAlone(block: Block): boolean {

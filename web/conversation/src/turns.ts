@@ -50,6 +50,7 @@ const ARCHIVED: Record<string, string> = {
 };
 
 type Of<K extends Item["is"]> = { turn: Turn; item: ItemOf<K> };
+type Begun = { readonly turn: Turn; readonly group: ItemOf<"steps">; step: PlacedStep };
 type Fresh = Item extends infer I ? (I extends Item ? Omit<I, "at" | "rev" | "workedMs"> : never) : never;
 
 const SAYS_NOTHING_OF_THE_TURN: ReadonlySet<Event["kind"]> = new Set([
@@ -68,9 +69,8 @@ export class Turns {
   asideRev = 0;
   news = 0;
   #changed = new Set<Turn>();
-  #groups = new Map<string | null, ItemOf<"steps">>();
-  #steps = new Map<string, { group: ItemOf<"steps">; at: number }>();
-  #lastOf = new Map<string, string[]>();
+  #steps = new Map<string, Begun>();
+  #lastOf = new Map<string, Begun[]>();
   #behind = new Set<string>();
   #questions = new Map<Id, Of<"question">>();
   #began = new Map<Id, { title: string; at: number }>();
@@ -86,7 +86,6 @@ export class Turns {
   #pr: PullRequest | null = null;
   #now: Record<Id, SubthreadNow> = {};
   #card: PrCard | null = null;
-  #seen: ItemOf<"gallery"> | null = null;
   #screens = new Map<string, Of<"screen">>();
   #openNow = new Set<string>();
   #hasPr: Turn | null = null;
@@ -141,17 +140,12 @@ export class Turns {
   }
 
   latestOf(helper: string): PlacedStep[] {
-    return (this.#lastOf.get(helper) ?? []).map((id) => {
-      const { group, at } = this.#steps.get(id)!;
-      return group.steps[at]!;
-    });
+    return (this.#lastOf.get(helper) ?? []).map(({ step }) => step);
   }
 
   showBehind(tasks: readonly BackgroundTask[]) {
-    const before = this.#behind;
     this.#behind = new Set(tasks.flatMap(({ helper }) => helper ?? []));
-    if (![...before].some((helper) => !this.#behind.has(helper))) return;
-    for (const turn of this.all) if (turn.state !== "running") this.#cutOff(turn);
+    for (const begun of this.#steps.values()) this.#settle(begun);
   }
 
   changes(): Set<Turn> {
@@ -238,7 +232,7 @@ export class Turns {
       }
       case "replied": {
         const { turn, item } = this.#push(this.#working(), { key: event.id, is: "reply", content: place(event.content, seq) }, at);
-        this.#endStepGroups();
+        this.#endStepGroups(turn);
         this.#startClock(turn, at);
         turn.answer = item;
         this.news++;
@@ -247,9 +241,12 @@ export class Turns {
       case "step":
         this.#step(event, at, seq);
         break;
-      case "shown":
-        this.#standAlone(this.#working(), place(event.content, seq), String(seq), event.by, at, false);
+      case "shown": {
+        const turn = this.#working();
+        this.#startClock(turn, at);
+        this.#standAlone(turn, place(event.content, seq), String(seq), event.by, at, false);
         break;
+      }
       case "screen_used": {
         const turn = this.#working();
         const { by, id, title, about = "" } = event;
@@ -277,10 +274,11 @@ export class Turns {
         } else turn.plan = this.#push(turn, { key, is: "plan", items: event.items }, at).item;
         break;
       }
-      case "compacted":
-        this.#push(this.#working(), { key, is: "note", isWork: true, text: "Compacted the conversation to make room." }, at);
-        this.#endStepGroups();
+      case "compacted": {
+        const { turn } = this.#push(this.#working(), { key, is: "note", isWork: true, text: "Compacted the conversation to make room." }, at);
+        this.#endStepGroups(turn);
         break;
+      }
       case "waiting":
         this.#waits.set(event.id, event);
         break;
@@ -421,6 +419,7 @@ export class Turns {
       case "archived":
         this.#dropQuestions();
         this.#takeBack();
+        this.showBehind([]);
         this.#say({ key, is: "note", text: `Archived${ARCHIVED[event.why] ?? ""}.`, isDone: event.why === "merged" }, at, this.#between(seq));
         break;
       case "restored":
@@ -473,7 +472,7 @@ export class Turns {
   #skip({ seq, steps, files }: Extract<Event, { kind: "skipped" }>, at: number) {
     const turn = this.#working();
     this.#startClock(turn, at);
-    this.#endStepGroups();
+    this.#endStepGroups(turn);
     for (const file of files ?? []) change(turn, file, 1);
     if (steps) this.#push(turn, { key: `away ${seq}`, is: "away", seq }, at);
   }
@@ -543,9 +542,10 @@ export class Turns {
     const turn: Turn = {
       key: `turn ${key}`, rev: 0, items: [], state: "ahead", begun: false, leadCount: 0, workedMs: 0, workingSince: null,
       answer: null, plan: null, gallery: null, suggestions: null, end: null, quiet: false, sinceLastMs: null, files: new Map(), pr: null, card: null, passedPrOn: false,
+      stepGroups: new Map(), workGallery: null,
     };
     this.all.push(turn);
-    this.#steps.clear();
+    for (const [id, { step }] of this.#steps) if (step.status !== "running") this.#steps.delete(id);
     this.#touch(turn);
     return turn;
   }
@@ -596,7 +596,11 @@ export class Turns {
       turn.leadCount = turn.items.findLastIndex((item) => item.is === "message" || isNews(item)) + 1;
       turn.begun = true;
       turn.sinceLastMs = this.#finishedAt === null ? null : at - this.#finishedAt;
-      for (const item of turn.items.slice(turn.leadCount)) if (item.is === "note") item.isWork = true;
+      for (const item of turn.items.slice(turn.leadCount)) {
+        if (item.is !== "note") continue;
+        item.isWork = true;
+        this.#touch(turn, item);
+      }
     }
     turn.state = "running";
     turn.workingSince = at;
@@ -648,17 +652,18 @@ export class Turns {
   }
 
   #cutOffSteps(turn: Turn) {
-    this.#endStepGroups();
-    this.#cutOff(turn);
+    this.#endStepGroups(turn);
+    for (const begun of this.#steps.values()) if (begun.turn === turn) this.#settle(begun, true);
   }
 
-  #cutOff(turn: Turn) {
-    for (const item of turn.items) {
-      if (item.is !== "steps" || (item.helper && this.#behind.has(item.helper))) continue;
-      const going = item.steps.filter(isRunning);
-      for (const step of going) step.cutOff = true;
-      if (going.length) this.#touch(turn, item);
-    }
+  #settle({ turn, group, step }: Begun, isOver = turn.state === "paused" || turn.state === "done") {
+    if (step.status !== "running") return;
+    const isBehind = group.helper !== null && this.#behind.has(group.helper);
+    const isCutOff = !isBehind && (isOver || step.cutOff === true);
+    if (isRunning(step) !== isCutOff) return;
+    if (isCutOff) step.cutOff = true;
+    else delete step.cutOff;
+    this.#touch(turn, group);
   }
 
   #handToYou(line: Extract<Fresh, { is: "yourTurn" }>, at: number, seq: number) {
@@ -672,8 +677,9 @@ export class Turns {
   }
 
   #leaveOutWhatResultsSay() {
-    if (!this.#awaited || !this.#hasResultsOf(this.#awaited.wait)) return;
-    this.#leaveOut(this.#awaited.line);
+    const awaited = this.#awaited;
+    if (!awaited || awaited.line.turn !== this.last || !this.#hasResultsOf(awaited.wait)) return;
+    this.#leaveOut(awaited.line);
     this.#awaited = null;
   }
 
@@ -711,48 +717,63 @@ export class Turns {
   }
 
   #step(event: Extract<Event, { kind: "step" }>, at: number, seq: number) {
-    const turn = this.#working();
+    const now = this.#working();
     const { seq: _seq, at_ms: _at, kind: _kind, ...what } = event;
-    const known = this.#steps.get(event.id);
-    const before = known?.group.steps[known.at];
-    const began = before ? before.began : event.status === "running" ? at : null;
+    const known = this.#begun(event, now);
+    const began = known ? known.step.began : event.status === "running" ? at : null;
     const took = event.status === "running" || began === null ? null : at - began;
     const step: PlacedStep = { ...what, seq, began, took };
-    this.#startClock(turn, at);
+    const begun = known ?? this.#begin(step, now, at);
+    const { turn, group } = begun;
     if (known) {
-      known.group.steps[known.at] = step;
-      this.#touch(turn, known.group);
-    } else {
-      const helper = event.helper ?? null;
-      let group = this.#groups.get(helper);
-      if (!group) {
-        group = this.#push(turn, { key: String(seq), is: "steps", helper, steps: [] }, at).item;
-        this.#groups.set(helper, group);
-      }
-      this.#steps.set(event.id, { group, at: group.steps.push(step) - 1 });
-      if (helper) this.#lastOf.set(helper, [...(this.#lastOf.get(helper) ?? []), event.id].slice(-LATEST_STEPS));
-      this.#touch(turn, group);
+      count(turn, known.step, -1);
+      group.steps[group.steps.lastIndexOf(known.step)] = step;
+      known.step = step;
     }
-    count(turn, before, -1);
     count(turn, step, 1);
+    this.#startClock(turn, at);
+    this.#settle(begun);
+    this.#touch(turn, group);
     const lifted = place(event.result ?? [], seq).filter(({ block }) => standsAlone(block));
-    if (lifted.length) this.#standAlone(turn, lifted, event.id, step, at, true);
+    if (lifted.length) this.#standAlone(now, lifted, event.id, step, at, true);
+  }
+
+  #begun({ id, status, helper }: Step, now: Turn): Begun | undefined {
+    const known = this.#steps.get(id);
+    const isAnother = known && known.turn !== now && (known.step.helper !== helper || (known.step.cutOff && status === "running"));
+    return isAnother ? undefined : known;
+  }
+
+  #begin(step: PlacedStep, turn: Turn, at: number): Begun {
+    const helper = step.helper ?? null;
+    let group = turn.stepGroups.get(helper);
+    if (!group) {
+      group = this.#push(turn, { key: String(step.seq), is: "steps", helper, steps: [] }, at).item;
+      turn.stepGroups.set(helper, group);
+    }
+    group.steps.push(step);
+    const begun = { turn, group, step };
+    this.#steps.set(step.id, begun);
+    if (helper !== null) this.#lastOf.set(helper, [...(this.#lastOf.get(helper) ?? []), begun].slice(-LATEST_STEPS));
+    return begun;
   }
 
   #standAlone(turn: Turn, content: Placed[], from: string, by: Step | string, at: number, isWork: boolean) {
-    this.#startClock(turn, at);
     for (const placed of content) {
       const key = `${from}/${placed.ref.index}`;
       if (!isPicture(placed.block)) {
         const known = turn.items.find((item) => item.key === key);
         if (!known) this.#push(turn, { key, is: "card", placed, by }, at);
-        else if (known.is === "card") known.placed.ref = placed.ref;
+        else if (known.is === "card") {
+          known.placed.ref = placed.ref;
+          this.#touch(turn, known);
+        }
         continue;
       }
       const gallery = turn.items.find((item): item is ItemOf<"gallery"> => item.is === "gallery" && item.pictures.some((one) => one.key === key))
-        ?? (isWork ? this.#seen : turn.gallery)
+        ?? (isWork ? turn.workGallery : turn.gallery)
         ?? this.#push(turn, { key: `${key} gallery`, is: "gallery", pictures: [], isWork }, at).item;
-      if (isWork) this.#seen = gallery;
+      if (isWork) turn.workGallery = gallery;
       else turn.gallery = gallery;
       const picture = { ...placed, key, by };
       const known = gallery.pictures.findIndex((one) => one.key === key);
@@ -764,7 +785,7 @@ export class Turns {
 
   #say<F extends Fresh>(fresh: F, at: number, turn = this.#working()) {
     if (fresh.is === "message") this.news++;
-    this.#endStepGroups();
+    this.#endStepGroups(turn);
     const said = this.#push(turn, fresh, at);
     if (fresh.is === "said") {
       this.#startClock(turn, at);
@@ -788,9 +809,9 @@ export class Turns {
     return turn.items.at(this.#isYourTurn(turn) ? -2 : -1);
   }
 
-  #endStepGroups() {
-    this.#groups.clear();
-    this.#seen = null;
+  #endStepGroups(turn: Turn) {
+    turn.stepGroups.clear();
+    turn.workGallery = null;
   }
 
   #said(id: Id): Of<"said"> | null {
@@ -899,8 +920,8 @@ function lastPage({ items }: Turn): Placed | null {
 
 const place = (content: Block[], seq: number): Placed[] => content.map((block, index) => ({ block, ref: { seq, index } }));
 
-function count(turn: Turn, step: Step | undefined, sign: 1 | -1) {
-  for (const file of step?.files ?? []) change(turn, file, sign);
+function count(turn: Turn, step: Step, sign: 1 | -1) {
+  for (const file of step.files ?? []) change(turn, file, sign);
 }
 
 function change(turn: Turn, { path, added, removed }: FileChange, sign: 1 | -1) {

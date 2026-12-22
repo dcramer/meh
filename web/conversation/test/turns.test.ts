@@ -963,3 +963,62 @@ test("an agent in the background goes on after the turn, and only its latest ste
   const later = turnsOf(...begun, behind("a"));
   assert.deepEqual([how(later, "a").at(-1), how(later, "b")], ["a5 running", ["b1 cut off"]]);
 });
+
+const its = (id: string, helper: string | null, status: "running" | "done" = "running", more: Partial<Extract<EventKind, { kind: "step" }>> = {}): EventKind => ({ kind: "step", id, action: "edit", subject: id, status, ...(helper !== null && { helper }), ...more });
+const behind = (...helpers: string[]): EventKind => ({ kind: "background", tasks: helpers.map((helper) => ({ id: `task ${helper}`, subject: helper, helper })) });
+const stepsIn = (turns: Turns) => turns.all.map((turn) => turn.items.flatMap((item) => (item.is === "steps" ? item.steps : [])).map(({ id, status, cutOff = false }) => `${id} ${cutOff ? "cut off" : status}`));
+
+test("a step of an agent in the background ends in the turn it began in, however many came since", () => {
+  const files = [{ path: "a.ts", added: 3, removed: 0 }];
+  const turns = turnsOf(you("a"), started, behind("h"), its("1", "h"), finished, you("b"), started);
+  assert.deepEqual(turns.latestOf("h").map(({ id }) => id), ["1"]);
+  turns.changes();
+  turns.apply({ seq: 8, at_ms: 8 * MINUTE, ...its("1", "h", "done", { files }) });
+  assert.deepEqual(stepsIn(turns), [["1 done"], []]);
+  assert.deepEqual([...turns.changes()], [turns.all[0]]);
+  assert.deepEqual(turns.latestOf("h").map(({ id, took }) => [id, took]), [["1", 5 * MINUTE]]);
+  assert.deepEqual(turns.all.map((turn) => [...turn.files.keys()]), [["a.ts"], []]);
+  turns.apply({ seq: 9, at_ms: 9 * MINUTE, ...its("2", "h") });
+  assert.deepEqual(stepsIn(turns), [["1 done"], ["2 running"]], "what it does next is in the turn it's in");
+});
+
+test("what a step from an earlier turn shows is news, so it's in the turn that's going on", () => {
+  const turns = turnsOf(you("a"), started, behind("h"), its("1", "h"), finished, you("b"), started, its("1", "h", "done", { result: [file] }));
+  assert.deepEqual(turns.all.map((turn) => is(turn.items)), [["message", "steps"], ["message", "card"]]);
+});
+
+test("a step that ends after its turn was cut short did finish", () => {
+  assert.deepEqual(stepsIn(turnsOf(you("a"), started, its("1", null), interrupted, you("b"), started, its("1", null, "done"))), [["1 done"], []]);
+  assert.deepEqual(stepsIn(turnsOf(you("a"), started, its("1", null), interrupted, you("b"), started, its("1", null))), [["1 cut off"], ["1 running"]], "one that begins is another, with the same ID");
+});
+
+test("a step that comes before its turn starts isn't cut off", () => {
+  assert.deepEqual(stepsIn(turnsOf(you("a"), its("1", null))), [["1 running"]]);
+  assert.deepEqual(stepsIn(turnsOf(you("a"), its("1", null), started)), [["1 running"]]);
+});
+
+test("a step of the agent isn't one of an agent in the background that has the same ID", () => {
+  const turns = turnsOf(you("a"), started, behind("h"), its("1", "h"), finished, you("b"), started, its("1", null));
+  assert.deepEqual(stepsIn(turns), [["1 running"], ["1 running"]]);
+  assert.deepEqual(turns.latestOf("h").map(({ helper }) => helper), ["h"]);
+});
+
+test("an agent still runs in the background when that's only known after its turn, and none does in the archive", () => {
+  const late = [you("a"), started, its("1", "h"), finished];
+  assert.deepEqual(stepsIn(turnsOf(...late)), [["1 cut off"]]);
+  assert.deepEqual(stepsIn(turnsOf(...late, behind("h"))), [["1 running"]]);
+  assert.deepEqual(stepsIn(turnsOf(...late, behind("h"), { kind: "archived", why: "merged" }))[0], ["1 cut off"]);
+});
+
+test("steps and pictures that come between two turns don't draw the next one's in", () => {
+  const seen = { result: [image] };
+  const turns = turnsOf(you("a"), started, finished, its("1", null, "done", seen), started, its("2", null, "done", seen));
+  assert.deepEqual(turns.all.map((turn) => is(turn.items)), [["message", "steps", "gallery"], ["steps", "gallery"]]);
+});
+
+test("a line about a wait stays in its turn once that's over, whatever results come later", () => {
+  const waits: EventKind = { kind: "waiting", id: "w", for: { what: "threads", threads: ["s"] }, text: "s", until_ms: 0 };
+  const over: EventKind = { kind: "wait_over", id: "w", end: "happened", note: "It finished." };
+  const result: EventKind = { kind: "subthread_finished", thread: "s", title: "s", summary: "Done.", end: "finished" };
+  assert.deepEqual(turnsOf(you("a"), started, waits, finished, over, started, finished, result).all.map((turn) => is(turn.items)), [["message"], ["waited"], ["subthreads"]]);
+});
