@@ -140,7 +140,7 @@ for name in primary-key spare-key; do
 done
 for name in primary-key spare-key; do scripts/release.sh --public ~/$name.pem; done > scripts/release-keys.txt
 scripts/release.sh --check "$(cat scripts/release-keys.txt)"
-openssl ec -in ~/primary-key.pem | gh secret set MEH_RELEASE_KEY -R dcramer/meh --env release
+key=$(openssl ec -in ~/primary-key.pem) && printf '%s\n' "$key" | gh secret set MEH_RELEASE_KEY -R dcramer/meh --env release; unset key
 ```
 
 The last line gives GitHub a copy without the passphrase. **Set up the environment `release` before that:** the person as its
