@@ -3320,7 +3320,7 @@ mod tests {
         let heard = bench.heard();
         let start = heard.iter().find(|said| said["heard"] == "start");
         let title = &start.expect("choices")["title"];
-        assert_eq!(title["said"], "api, Anywhere, Early");
+        assert_eq!(title["said"], "api, Anywhere, Claude, Early");
     }
 
     #[test]

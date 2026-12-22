@@ -242,7 +242,7 @@ test("the work before a question folds, and what comes after your answer goes un
   assert.equal(await tab.run("return document.querySelector('.turn > .arrives').classList.contains('you')"), true);
   await tell(said("m9", "It builds."));
   await tell(finished);
-  assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /Worked for 13m 00s .*How should I handle it\?.* Keep the macros on 0\.8 for now Worked for .* \d\d:\d\d It builds\. 4 files \+4 −4/);
+  assert.match(await tab.run("return document.querySelector('.log').innerText.replace(/\\s+/g, ' ')"), /Worked for 13m 00s .*How should I handle it\?.* Keep the macros on 0\.8 for now Worked for .* \d{1,2}:\d\d(?:\s[AP]M)? It builds\. 4 files \+4 −4/);
 });
 
 test("a reply shows at once, and a subthread is a row below that opens it", async () => {
@@ -897,7 +897,7 @@ test("a pull request's card is two lines at any width", async () => {
 
 test("what it waits for can be cancelled", async () => {
   const { tab, scene } = await host.open("waiting");
-  assert.match(await tab.run("return document.querySelector('.waits').innerText"), /^Waiting for checks on #482, until \d\d:\d\d( tomorrow)?\. Cancel$/);
+  assert.match(await tab.run("return document.querySelector('.waits').innerText"), /^Waiting for checks on #482, until \d{1,2}:\d\d(?:\s[AP]M)?( tomorrow)?\. Cancel$/);
   await tab.run(`${button("Cancel")}.click()`);
   assert.deepEqual((await calls(tab)).map((call) => call.call === "cancelWait" && call.wait), ["w1"]);
   await teller(tab, scene)({ kind: "wait_over", id: "w1", end: "cancelled", note: "Stopped waiting for checks on #482." });
