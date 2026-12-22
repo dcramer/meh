@@ -37,6 +37,10 @@ From reviews in this repository in December 2026.
 | The briefs that worked named the commits, what's decided and where to look, and allowed no changes | "Ask for it" |
 | 13 of 17 consolidations had lost something, and nearly always only the review saw it | The SPEC of `consolidate` has them |
 
+**Two models reviewed this skill** before it landed, and agreed on most of what they found. It read a pull request and checked
+it out later, so somebody could push in between. It listed what runs by itself without `.cargo/`. `gh pr view --comments` leaves
+out the description when it isn't a terminal. A small change to the updater never reached the row that asks for two reviewers.
+
 `AGENTS.md` told every agent to push to `main` or merge its own pull request, also one that works for somebody else. It now
 sends those to `CONTRIBUTING.md`.
 

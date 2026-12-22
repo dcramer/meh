@@ -22,14 +22,17 @@ your fix too. We hold it to what we hold ours to:
    mistake may be in the other apps too. [docs/architecture.md](docs/architecture.md#who-decides) says who decides what.
 2. **It does one thing.** Leave out what you'd also like to tidy up.
 3. **A test fails without it,** and `./dev test` passes. No checks run on GitHub, so say which system you ran it on.
-4. **Someone else reviewed it:** a person, or an agent that hasn't seen your reasoning, on another model if you have one. The
-   skill [review-change](.agents/skills/review-change/SKILL.md) says how. Fix what they find before you open the pull request.
+4. **Someone else reviewed it,** if it's more than a few lines: a person, or an agent that hasn't seen your reasoning, on another
+   model if you have one. The skill [review-change](.agents/skills/review-change/SKILL.md) says how. Fix what they find before you
+   open the pull request.
 5. **You can explain it.** Read all of it, and answer questions yourself.
 
-The [template](.github/pull_request_template.md) asks for each of these. If an agent opens it, have it fill that in.
+The description answers what [the template](.github/pull_request_template.md) asks. GitHub's website puts it there. With
+`gh pr create`, write the answers to a file outside the repository and pass it with `--body-file`.
 
 **Then we review it ourselves,** with the same skill. We merge it, say what's missing, or fix it in another place and name you
-as co-author. We close what adds a feature and carry on in an issue. What you send is under the [license](LICENSE) of the rest.
+as co-author. We close one that's a feature and carry on in an issue. If a fix has a feature in it, we ask you to take that out.
+What you send is under the [license](LICENSE) of the rest.
 
 ## How we work
 

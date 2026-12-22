@@ -6,7 +6,7 @@ Answer each part in a sentence or two. If an agent fills this in, read it before
 
 ## What goes wrong
 
-<!-- What someone does, what happens, and what should happen. "Fixes #12" if there's an issue. -->
+<!-- What someone does, what happens, and what should happen. "Refs #12" if there's an issue: we close it once a release has the fix. -->
 
 ## The cause, and why it's fixed here
 
@@ -18,4 +18,5 @@ Answer each part in a sentence or two. If an agent fills this in, read it before
 
 ## Who reviewed it
 
-<!-- The agent and model, or the person, that hadn't seen your reasoning. What it found, and what you did about each. -->
+<!-- The agent and model, or the person, that hadn't seen your reasoning. What it found, and what you did about each.
+     For a few lines, say why their test is enough. -->

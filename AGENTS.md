@@ -39,10 +39,12 @@ Use `--workspace`, and choose tests with `-E`.
 **Never stop a nightly that's running,** whoever started it, and don't offer to. If it lacks a fix, the next one brings it.
 
 ## Git
-- **Only for those who can push here.** If you don't know, `gh repo view dcramer/meh --json viewerPermission` says. With `READ`,
-  follow `CONTRIBUTING.md` instead of this section: no pull request that adds a feature, and before you open one with a fix,
-  have it reviewed and fill in `.github/pull_request_template.md`.
+- **Only for those who can push to `dcramer/meh`,** not just to a fork. If you don't know,
+  `gh repo view dcramer/meh --json viewerPermission` says. Unless it's `WRITE`, `MAINTAIN` or `ADMIN`, follow `CONTRIBUTING.md`
+  instead, and of this section only how a commit is written. Don't open a pull request that adds a feature, nor any before the
+  person has read it.
 - More than a small change is reviewed before it lands, by an agent that hasn't seen your reasoning: the skill `review-change`.
+  Load it before you build anything about updates, releases, stored data, sign-ins, keys or the sandbox, however small.
 - Commit finished slices to `main`, only your own files: `./dev test --staged && git commit …`. `type(scope): Subject`,
   then why. If it fails, read the file in `target/failed` that it names before you run it again.
 - Test once. If `main` moved, rebase and push: a clean rebase needs only the lint, once, and only if Rust changed. Test

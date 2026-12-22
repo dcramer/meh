@@ -100,8 +100,8 @@ Put the old code back and see it refused. No limits on size or number of copies.
 - **Test today's behavior first,** then change the code. Pick the cases that tell the copies apart: let what they read
   disagree, and interrupt work halfway and let it go on.
 - One question for each commit. It says what was decided where, and what behaves differently.
-- More than a small change is reviewed as `review-change` says. Ask what each commit lost compared with its parent. Include
-  what this thread built before, if nobody has reviewed that.
+- More than a small change is reviewed as `review-change` says, which also has when to test. Ask what each commit lost
+  compared with its parent. Include what this thread built before, if nobody has reviewed that.
 
 ## Report
 
