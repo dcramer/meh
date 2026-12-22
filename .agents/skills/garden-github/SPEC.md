@@ -3,18 +3,20 @@
 ## Intent
 
 Have an agent go through the open issues now and then, and find those that no longer say something true: they're fixed,
-a later decision settled them, or another issue covers them. It proves each one, and the person says yes once.
+a later decision settled them, or another issue covers them. It proves each one, and the person says yes once. What users
+reported comes first, and none of them is left without an answer.
 
 ## Scope
 
-- In: judging the open issues of this repository, closing them after a yes, a comment where only a part is left, and
-  labels.
-- Out: fixing issues, filing new ones, priorities, what to work on next, pull requests. Nothing runs on a timer.
+- In: judging the open issues of this repository, closing them after a yes, a comment where only a part is left, replies
+  to users, and labels.
+- Out: fixing issues, filing new ones, priorities beyond users first, what to work on next, pull requests. Nothing runs on
+  a timer.
 
 ## Triggers
 
 - Should: "garden the issues", "which issues can we close?", "are there duplicates in GitHub?", "is #123 still valid?",
-  "label the issues".
+  "label the issues", "did any users report something?".
 - Should not: "fix #143", "file an issue for this", "what should we build next?", "review this pull request".
 
 ## Runtime contract
@@ -32,6 +34,7 @@ From this repository on 21 December 2026, with 141 issues open.
 | Of 14 files that open issues name and `main` doesn't have, six had moved, five were never in this repository, and three were deleted | So is a missing file |
 | #417 and #430 are the same assertion of the same test, filed 13 hours apart | Comparing issues with each other |
 | #320, #331 and #398 are designs that were put aside on purpose | "Not now" isn't "no" |
+| On 22 December #460 was the only one of 411 issues from a user. Six commits had fixed most of its 12 problems, nobody had answered, and the user's own branch had fixes that `main` lacked | Users' issues first, taken apart, with a reply |
 | An agent's doc was once taken for a decision, see the SPEC of `consolidate` | Only the person decides |
 
 **Tried on 21 December.** An agent with only the skill looked at the 46 open issues from #380 up, and changed nothing.

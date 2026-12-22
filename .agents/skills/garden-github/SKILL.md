@@ -1,12 +1,15 @@
 ---
 name: garden-github
-description: Goes through meh's open GitHub issues and finds the ones that can be closed, because they're fixed, a later decision settled them, or another issue covers them. Shows the proof for each, and closes them after one yes. Also labels the ones that lack a label. Use when asked to garden, triage, clean up or prune the issues, find stale, outdated or duplicate ones, label or categorize them, or check which issues are still valid. Not for fixing issues, filing one, choosing what to work on next, or pull requests.
+description: Goes through meh's open GitHub issues and finds the ones that can be closed, because they're fixed, a later decision settled them, or another issue covers them. Shows the proof for each, and closes them after one yes. Looks at issues from users first, and says which of them nobody answered. Also labels the ones that lack a label. Use when asked to garden, triage, clean up or prune the issues, find stale, outdated or duplicate ones, see what users reported and who still waits for an answer, label or categorize them, or check which issues are still valid. Not for fixing issues, filing one, choosing what to work on next, or pull requests.
 ---
 
 # Garden GitHub
 
 Find the open issues that no longer say something true, and prove it. An issue closed by mistake is a bug nobody looks
 for anymore, and one left open costs a line in a list. So when in doubt, it stays open. Finding few is a good result.
+
+**Issues from users go first,** in reading, asking and reporting. Someone outside the project took the time to write, and
+doesn't see our threads or commits.
 
 Until the person says yes, change nothing on GitHub but labels.
 
@@ -27,7 +30,13 @@ Until the person says yes, change nothing on GitHub but labels.
 4. **Read the subject of every commit since the oldest of them:**
    `TZ=UTC git log --date=iso-local --format='%h %cd %s' --since=… origin/main`. Most fixes don't name their issue, and
    this is how you find them. The dates are then in UTC, as GitHub's are.
-5. **See what's being worked on** with `thread_list` and `scope: project`. Leave an issue to a thread that's clearly on
+5. **Find the ones from users:** everyone who can't push. No label says it.
+   ```sh
+   ours=$(gh api --paginate 'repos/{owner}/{repo}/collaborators' --jq 'select(length > 0) | map(select(.permissions.push).login)' | jq -s add)
+   jq -r --argjson ours "$ours" '.[] | select(.author.login as $by | $ours | index($by) | not)
+     | "#\(.number) \(.author.login), \(.comments | map(select(.author.login as $by | $ours | index($by))) | length) answers: \(.title)"' $d/open.json
+   ```
+6. **See what's being worked on** with `thread_list` and `scope: project`. Leave an issue to a thread that's clearly on
    it.
 
 If you were given a few issues or an area, judge only those, but compare them with the titles of all the others, closed
@@ -74,6 +83,20 @@ Read code and history; that's nearly always enough. Run at most a single test th
 Then try to prove yourself wrong on each one you'd close: read the issue again from the top, and look for a part you
 skipped.
 
+## Issues from users
+
+Read these first. For each one, whether it can be closed or not:
+
+- **Take it apart.** People put several problems into one issue. Say for each if it's fixed on `main`, in a release they
+  can get, or still open.
+- **See if anyone answered.** Fixing it isn't answering: they don't read our commits. If nobody told them what's true
+  now, suggest a reply.
+- **Look at what they offer:** a branch, a pull request, or trying a fix on a computer we don't have. Read a branch as
+  text and never run it. Say what it has that `main` lacks.
+
+A reply thanks them, says what's fixed, what isn't and why, and asks for what only they can check. It says that an AI
+agent wrote it, and keeps to what was verified. Posting one needs a yes.
+
 ## Label
 
 `gh label list` says what each label is for. Go by what the issue says, not its title, and give each open one:
@@ -90,12 +113,13 @@ Add what's missing, and correct one only if it's plainly wrong. This needs no ye
 ## Ask once
 
 Put everything into one `user_ask`, not a question for each issue. Give each its number as a link, its title, and one
-line of proof that needs no background. Group them by verdict, and mark the ones that someone else filed. The choices
+line of proof that needs no background. Start with the ones from users, then group the rest by verdict. The choices
 are to close all of them, to close only the fixed ones and duplicates, or to close none. They can also answer with
 numbers to leave out.
 
 List separately, without asking for a yes to each:
 
+- replies you'd post to users
 - comments you'd add to those that are partly done
 - issues where only the person can say if they still want it. At most five, each with your suggestion
 
@@ -108,7 +132,9 @@ For each one they agreed to:
 
 1. **Look at it again.** If it changed since you read it, judge it anew.
 2. **Of a duplicate, first bring over what only it knows,** as a comment on the one that stays.
-3. **Close it with the reason and a comment:**
+3. **Close one from a user only if they can get the fix,** or it's a duplicate or decided. If it's on `main` but in no
+   release yet, reply and leave it open.
+4. **Close it with the reason and a comment:**
    ```sh
    gh issue close 12 --reason completed --comment "Fixed in 1a2b3c4d: …"
    gh issue close 12 --reason "not planned" --comment "Decided: …"
@@ -126,5 +152,7 @@ in the report.
 
 ## Report
 
-Short: how many you read and labelled, what you closed for each reason, and what's left for the person. Then the ones
-you nearly closed, each with what was missing. If you couldn't judge some, say which and why.
+First the open issues from users: what's left in each, and who still waits for an answer. Say so if there are none.
+
+Then, short: how many you read and labelled, what you closed for each reason, and what's left for the person. Then the
+ones you nearly closed, each with what was missing. If you couldn't judge some, say which and why.
