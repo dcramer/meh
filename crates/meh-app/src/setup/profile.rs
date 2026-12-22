@@ -9,8 +9,8 @@ use crate::{
     ui::{self, Hangs as _, Ring as _, Weight, busy, failed, field, text},
 };
 use gpui_kit::{component::input::InputState, *};
-use meh_client::door::Door;
 use meh_client::{
+    door::Door,
     harness::{By, CHATGPT, about},
     known::Shows,
     now_ms,
@@ -477,6 +477,7 @@ impl Shell {
                 });
                 let started = started.await;
                 let page = started.map_err(say)?.url;
+                let asked = page.clone();
                 let _ = shell.update_in(cx, |shell, _, cx| {
                     cx.open_url(&page);
                     if let Some(Adding {
@@ -488,7 +489,8 @@ impl Shell {
                     }
                     cx.notify();
                 });
-                let back = link.run(async { Ok(door.wait().await) }).await;
+                let back = link.run(async move { Ok(door.answer_to(&asked).await) });
+                let back = back.while_its_wanted().await;
                 back.map_err(say)?.map_err(lost)
             };
             let back = work.await;

@@ -153,7 +153,7 @@ pub(super) async fn renews(
         Ok(()) => {}
         Err(Error::Over) => session.end(),
         Err(error) => {
-            if !matches!(error, Error::Unreachable(_)) {
+            if !error.passes() {
                 hearing::didnt_help(gateway, whose, before.as_deref());
             }
             tracing::warn!("exception.message" = %error, "couldn't renew a sign-in");

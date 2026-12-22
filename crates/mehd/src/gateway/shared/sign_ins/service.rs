@@ -13,7 +13,7 @@ use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
-use meh_link::shared::Whose;
+use meh_link::{coming_back::is_published, shared::Whose};
 use meh_proto::extension::Account;
 use reqwest::{
     StatusCode,
@@ -53,6 +53,7 @@ const WRONG_APP: [&str; 3] = [
 const MARGIN_MS: u64 = 20 * 60 * 1000;
 const SOONEST_MS: u64 = 60 * 1000;
 const LARGEST: usize = 256 * 1024;
+pub(super) const PUBLISHED_AT: &str = "https://meh.tools/oauth/client-metadata.json";
 const STAYS_SIGNED_IN: &str = "offline_access";
 const LONGEST_SCOPE: usize = 4 * 1024;
 const MOST_SCOPES: usize = 100;
@@ -67,8 +68,16 @@ pub enum Error {
     Over,
     #[error("this build of meh can't sign in there")]
     WrongApp,
+    #[error("it couldn't read who meh is. Try again")]
+    CouldntReadMeh,
     #[error("{0}")]
     Refused(String),
+}
+
+impl Error {
+    pub(super) fn passes(&self) -> bool {
+        matches!(self, Self::Unreachable(_) | Self::CouldntReadMeh)
+    }
 }
 
 pub(super) type Result<T> = std::result::Result<T, Error>;
@@ -102,6 +111,12 @@ struct ClientAt {
     sends_secret_in_body: bool,
     token_endpoint: String,
     revocation_endpoint: Option<String>,
+}
+
+impl ClientAt {
+    fn shared_at(&self) -> Option<&str> {
+        (self.id == PUBLISHED_AT).then_some(&*self.token_endpoint)
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -180,6 +195,20 @@ impl Session {
         self.tokens = None;
     }
 
+    pub fn shared_at(&self) -> Option<&str> {
+        self.client.shared_at()
+    }
+
+    pub fn could_end_with(&self, other: &Self, now: u64) -> bool {
+        let whos = || self.who.as_ref().zip(other.who.as_ref());
+        let is_the_same = self.is_of_the_same_user(other);
+        let is_the_same = is_the_same.or_else(|| whos().map(|(its, others)| its == others));
+        self.still_open(now).is_some()
+            && self.shared_at().is_some()
+            && self.shared_at() == other.shared_at()
+            && is_the_same != Some(false)
+    }
+
     pub fn still_open(&self, now: u64) -> Option<Open> {
         let tokens = self.tokens.as_ref()?;
         let until_ms = tokens.ends_ms.filter(|_| tokens.refresh.is_none());
@@ -219,6 +248,10 @@ impl fmt::Debug for Attempt {
 }
 
 impl Attempt {
+    pub fn shared_at(&self) -> Option<&str> {
+        self.client.shared_at()
+    }
+
     fn asks_at(&self, mut url: Url) -> String {
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(&self.verifier));
         url.query_pairs_mut()
@@ -300,6 +333,8 @@ struct Issuer {
     #[serde(default, deserialize_with = "if_well_typed")]
     authorization_response_iss_parameter_supported: bool,
     #[serde(default, deserialize_with = "if_well_typed")]
+    client_id_metadata_document_supported: bool,
+    #[serde(default, deserialize_with = "if_well_typed")]
     scopes_supported: Vec<String>,
 }
 
@@ -324,6 +359,16 @@ struct Registered {
     client_id: String,
     client_secret: Option<String>,
     token_endpoint_auth_method: Option<String>,
+}
+
+impl Registered {
+    fn as_published() -> Self {
+        Self {
+            client_id: PUBLISHED_AT.to_owned(),
+            client_secret: None,
+            token_endpoint_auth_method: None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -378,14 +423,29 @@ impl Granted {
     }
 }
 
-type Turns = Arc<Mutex<BTreeMap<Whose, Arc<RwLock<()>>>>>;
+#[derive(Clone, Debug)]
+struct Turns<T>(Arc<Mutex<BTreeMap<T, Arc<RwLock<()>>>>>);
+
+impl<T> Default for Turns<T> {
+    fn default() -> Self {
+        Self(Arc::default())
+    }
+}
+
+impl<T: Ord> Turns<T> {
+    fn of(&self, it: T) -> Arc<RwLock<()>> {
+        let mut turns = self.0.lock().expect("nothing here panics");
+        turns.entry(it).or_default().clone()
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Services {
     http: reqwest::Client,
     internet: Internet,
     built_in: BuiltIn,
-    turns: Turns,
+    turns: Turns<Whose>,
+    shared: Turns<String>,
 }
 
 impl PartialEq for Services {
@@ -412,20 +472,24 @@ impl Services {
             internet,
             built_in,
             turns: Turns::default(),
+            shared: Turns::default(),
         }
     }
 
-    fn turn(&self, whose: Whose) -> Arc<RwLock<()>> {
-        let mut turns = self.turns.lock().expect("nothing here panics");
-        turns.entry(whose).or_default().clone()
-    }
-
     pub async fn gets_one(&self, whose: Whose) -> OwnedRwLockReadGuard<()> {
-        self.turn(whose).read_owned().await
+        self.turns.of(whose).read_owned().await
     }
 
     pub async fn ends_one(&self, whose: Whose) -> OwnedRwLockWriteGuard<()> {
-        self.turn(whose).write_owned().await
+        self.turns.of(whose).write_owned().await
+    }
+
+    pub async fn gets_a_shared_one(&self, at: Option<&str>) -> Option<OwnedRwLockReadGuard<()>> {
+        Some(self.shared.of(at?.to_owned()).read_owned().await)
+    }
+
+    pub async fn ends_a_shared_one(&self, at: Option<&str>) -> Option<OwnedRwLockWriteGuard<()>> {
+        Some(self.shared.of(at?.to_owned()).write_owned().await)
     }
 
     pub fn guarded(&self) -> Option<&reqwest::Client> {
@@ -485,7 +549,7 @@ impl Services {
             }
         });
         let client = self
-            .register(&at, &found, &redirect, scope.as_deref())
+            .client(&at, &found, &redirect, scope.as_deref())
             .await?;
         let attempt = Attempt {
             server: server.to_owned(),
@@ -757,41 +821,28 @@ impl Services {
         Err(refused("it doesn't say how to sign in. Use a key instead"))
     }
 
-    async fn register(
+    async fn client(
         &self,
         server: &Url,
         issuer: &Issuer,
         redirect: &str,
         scope: Option<&str>,
     ) -> Result<ClientAt> {
-        let Some(at) = &issuer.registration_endpoint else {
-            return Err(refused(
-                "it only lets in apps that it knows, and meh isn't one. Use a key instead",
-            ));
-        };
-        let mut who = json!({
-            "client_name": "meh",
-            "client_uri": "https://meh.tools",
-            "application_type": "native",
-            "redirect_uris": [redirect],
-            "grant_types": ["authorization_code", "refresh_token"],
-            "response_types": ["code"],
-            "token_endpoint_auth_method": "none",
-        });
-        if let Some(scope) = scope {
-            who["scope"] = scope.into();
-        }
         let token_endpoint = safe_for(server, &issuer.token_endpoint)?.into();
         let revocation_endpoint = issuer.revocation_endpoint.clone();
         let revocation_endpoint = revocation_endpoint.filter(|at| safe_for(server, at).is_ok());
-        let post = self.http.post(safe_for(server, at)?);
-        let post = post.header(CONTENT_TYPE, "application/json");
-        let reply = post.body(who.to_string()).send().await;
-        let reply = reply.map_err(|_| unreachable(server))?;
-        if !reply.status().is_success() {
-            return Err(refused("it doesn't let meh sign in. Use a key instead"));
-        }
-        let client: Registered = read(reply).await.ok_or_else(|| unreachable(server))?;
+        let reads = issuer.client_id_metadata_document_supported;
+        let client = match &issuer.registration_endpoint {
+            Some(at) if !reads || !is_published(redirect) => {
+                self.register(server, at, redirect, scope).await?
+            }
+            _ if reads => Registered::as_published(),
+            _ => {
+                return Err(refused(
+                    "it only lets in apps that it knows, and meh isn't one. Use a key instead",
+                ));
+            }
+        };
         let method = client.token_endpoint_auth_method.as_deref();
         Ok(ClientAt {
             id: client.client_id,
@@ -800,6 +851,27 @@ impl Services {
             token_endpoint,
             revocation_endpoint,
         })
+    }
+
+    async fn register(
+        &self,
+        server: &Url,
+        at: &str,
+        redirect: &str,
+        scope: Option<&str>,
+    ) -> Result<Registered> {
+        let mut who = about_meh(&[redirect]);
+        if let Some(scope) = scope {
+            who["scope"] = scope.into();
+        }
+        let post = self.http.post(safe_for(server, at)?);
+        let post = post.header(CONTENT_TYPE, "application/json");
+        let reply = post.body(who.to_string()).send().await;
+        let reply = reply.map_err(|_| unreachable(server))?;
+        if !reply.status().is_success() {
+            return Err(refused("it doesn't let meh sign in. Use a key instead"));
+        }
+        read(reply).await.ok_or_else(|| unreachable(server))
     }
 
     async fn get<T: DeserializeOwned>(&self, server: &Url, at: &Url) -> Result<Option<T>> {
@@ -837,6 +909,7 @@ impl Services {
             return granted.ok_or_else(away);
         }
         match code.unwrap_or_default() {
+            "invalid_client" if client.shared_at().is_some() => Err(Error::CouldntReadMeh),
             code if WRONG_APP.contains(&code) => match self.built_in.of(whose, made_for) {
                 Some(_) => Err(Error::WrongApp),
                 None => Err(refused("it no longer knows meh. Sign in again")),
@@ -901,6 +974,18 @@ async fn read<T: DeserializeOwned>(mut reply: reqwest::Response) -> Option<T> {
 fn form(fields: &[(&str, &str)]) -> String {
     let mut all = url::form_urlencoded::Serializer::new(String::new());
     all.extend_pairs(fields).finish()
+}
+
+fn about_meh(redirects: &[&str]) -> Value {
+    json!({
+        "client_name": "meh",
+        "client_uri": "https://meh.tools",
+        "application_type": "native",
+        "redirect_uris": redirects,
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "none",
+    })
 }
 
 fn origin_of(url: &str) -> String {
@@ -995,8 +1080,15 @@ mod tests {
         response::{IntoResponse, Response},
         routing::{get, post},
     };
-    use meh_link::{listen::encrypt, tls::GatewayCertificate};
-    use std::sync::{Arc, Mutex};
+    use meh_link::{
+        coming_back::{PORTS, redirect},
+        listen::encrypt,
+        tls::GatewayCertificate,
+    };
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
     use tokio::net::TcpListener;
 
     fn whose() -> Whose {
@@ -1013,6 +1105,8 @@ mod tests {
         resource: String,
         pkce: Vec<String>,
         registers: bool,
+        turns_apps_away: bool,
+        forgets_meh: Arc<AtomicBool>,
         also_says: Value,
         scope: String,
         grants: Value,
@@ -1059,7 +1153,14 @@ mod tests {
         Json(said)
     }
 
-    async fn register(State(server): State<Server>, Json(who): Json<Value>) -> impl IntoResponse {
+    async fn register(
+        State(server): State<Server>,
+        Json(who): Json<Value>,
+    ) -> (StatusCode, Json<Value>) {
+        if server.turns_apps_away {
+            let why = json!({"error": "invalid_client_metadata"});
+            return (StatusCode::BAD_REQUEST, Json(why));
+        }
         server.registered.lock().unwrap().push(who);
         let client = json!({"client_id": "meh-1", "client_secret": "s3cret",
             "token_endpoint_auth_method": "client_secret_basic"});
@@ -1074,7 +1175,15 @@ mod tests {
         let asked = url::form_urlencoded::parse(asked.as_bytes());
         let asked: BTreeMap<_, _> = asked.into_owned().collect();
         let basic = format!("Basic {}", STANDARD.encode("meh-1:s3cret"));
-        assert_eq!(headers[AUTHORIZATION], basic.as_str());
+        let sent = headers
+            .get(AUTHORIZATION)
+            .map(|sent| sent.to_str().unwrap());
+        let is_registered = asked["client_id"] != PUBLISHED_AT;
+        assert_eq!(sent, is_registered.then_some(&*basic));
+        if server.forgets_meh.load(Ordering::Relaxed) {
+            let forgot = json!({"error": "invalid_client"});
+            return (StatusCode::UNAUTHORIZED, Json(forgot));
+        }
         let renews = asked["grant_type"] == "refresh_token";
         server.asked.lock().unwrap().push(asked.clone());
         if renews && asked["refresh_token"] != "refresh-1" {
@@ -1131,6 +1240,8 @@ mod tests {
             registered: Arc::default(),
             pkce: vec!["S256".into()],
             registers: true,
+            turns_apps_away: false,
+            forgets_meh: Arc::default(),
             also_says: json!({}),
             scope: "read write".into(),
             grants: Value::Null,
@@ -1468,6 +1579,117 @@ mod tests {
         let resource: Resource = serde_json::from_value(resource).unwrap();
         assert_eq!(resource.authorization_servers.len(), 1);
         assert!(resource.scopes_supported.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_server_reads_what_meh_published_if_it_can_and_registers_it_if_not() {
+        let sign_ins = Services::default();
+        let listed = redirect(PORTS[1]);
+        for (registers, reads, comes_back, id) in [
+            (false, true, &*listed, PUBLISHED_AT),
+            (true, true, &listed, PUBLISHED_AT),
+            (true, false, &listed, "meh-1"),
+            (false, true, REDIRECT, PUBLISHED_AT),
+            (true, true, REDIRECT, "meh-1"),
+        ] {
+            let server = serve(|server| {
+                server.registers = registers;
+                server.also_says = json!({"client_id_metadata_document_supported": reads});
+            });
+            let server = server.await;
+            let address = format!("{}/mcp", server.at);
+            let (url, attempt) = sign_ins
+                .begin_at(&address, comes_back.into())
+                .await
+                .unwrap();
+            let url = Url::parse(&url).unwrap();
+            let asks: BTreeMap<_, _> = url.query_pairs().into_owned().collect();
+            assert_eq!(asks["client_id"], id);
+            assert_eq!(asks["redirect_uri"], comes_back);
+
+            let back = format!("{comes_back}?code=the-code&state={}", attempt.state);
+            let session = sign_ins.finish(whose(), attempt, &back).await.unwrap();
+            let mut session = Session::read(&session.kept()).unwrap();
+            sign_ins.renew(whose(), &mut session).await.unwrap();
+            assert_eq!(session.access(), Some("access-2"));
+            let asked = server.asked.lock().unwrap();
+            assert_eq!(asked.len(), 2);
+            assert!(asked.iter().all(|asked| asked["client_id"] == id));
+        }
+        let closed = serve(|server| server.turns_apps_away = true).await;
+        let address = format!("{}/mcp", closed.at);
+        let refused = sign_ins.begin_at(&address, REDIRECT.into()).await;
+        let refused = refused.map(drop).unwrap_err().to_string();
+        assert_eq!(refused, "it doesn't let meh sign in. Use a key instead");
+    }
+
+    #[tokio::test]
+    async fn sign_ins_could_end_together_only_at_one_server_and_for_one_person() {
+        let reads = json!({"client_id_metadata_document_supported": true});
+        let session = async || {
+            let server = serve(|server| {
+                (server.registers, server.also_says) = (false, reads.clone());
+            });
+            signed_in_to(&server.await).await
+        };
+        let (one, elsewhere) = (session().await, session().await);
+        let now = now_ms();
+        assert!(one.could_end_with(&one.clone(), now));
+        assert!(!one.could_end_with(&elsewhere, now));
+        let with = |change: fn(&mut Session)| {
+            let mut other = one.clone();
+            change(&mut other);
+            other.could_end_with(&one, now)
+        };
+        assert!(with(|it| it.who = None), "nobody said who");
+        assert!(!with(|it| it.who = Some("bob@acme.dev".into())));
+        assert!(!with(|it| it.client.id = "meh-1".into()));
+        assert!(!with(Session::end));
+        assert!(!with(|it| {
+            let tokens = it.tokens.as_mut().unwrap();
+            (tokens.refresh, tokens.ends_ms) = (None, Some(0));
+        }));
+    }
+
+    #[tokio::test]
+    async fn a_server_that_cant_read_who_meh_is_right_now_ends_nothing() {
+        let server = serve(|server| {
+            server.registers = false;
+            server.also_says = json!({"client_id_metadata_document_supported": true});
+        });
+        let server = server.await;
+        let sign_ins = Services::default();
+        let mut session = signed_in_to(&server).await;
+        server.forgets_meh.store(true, Ordering::Relaxed);
+        let renewed = sign_ins.renew(whose(), &mut session).await.unwrap_err();
+        assert_eq!(
+            renewed.to_string(),
+            "it couldn't read who meh is. Try again"
+        );
+        assert_eq!(session.access(), Some("access-1"));
+
+        server.forgets_meh.store(false, Ordering::Relaxed);
+        sign_ins.renew(whose(), &mut session).await.unwrap();
+        assert_eq!(session.access(), Some("access-2"));
+    }
+
+    #[test]
+    fn what_meh_published_is_what_it_says_when_it_registers() {
+        let published =
+            include_str!("../../../../../../web/site/public/oauth/client-metadata.json");
+        let published: Value = serde_json::from_str(published).unwrap();
+        let mut redirects = PORTS.map(redirect).to_vec();
+        redirects.push(REDIRECT.replace(":5000", ""));
+        assert!(
+            PORTS
+                .map(redirect)
+                .iter()
+                .all(|at| comes_back_to_this_device(at))
+        );
+        let redirects: Vec<_> = redirects.iter().map(String::as_str).collect();
+        let mut said = about_meh(&redirects);
+        said["client_id"] = PUBLISHED_AT.into();
+        assert_eq!(published, said);
     }
 
     #[tokio::test]

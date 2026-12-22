@@ -178,6 +178,12 @@ impl Secrets {
         self.held.get(name).map(|kept| &kept.value)
     }
 
+    pub fn sign_ins(&self) -> impl Iterator<Item = &Secret> {
+        let its = self.held.iter();
+        let its = its.filter(|(name, _)| whose_sign_in(name).is_some());
+        its.map(|(_, kept)| &kept.value)
+    }
+
     pub fn chatgpts(&self) -> impl Iterator<Item = String> {
         self.held.keys().filter_map(|name| chatgpt_account(name))
     }

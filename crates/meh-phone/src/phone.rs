@@ -2288,9 +2288,11 @@ impl Actor {
                         .map_err(|error| ClientError::GaveUp(error.to_string()))?;
                     let redirect = door.redirect();
                     let started = link.ask(StartChatGptSignIn { redirect, profile }).await?;
+                    let page = started.url.clone();
                     tokio::spawn(async move {
                         let limit = Duration::from_secs(10 * 60);
-                        if let Ok(Ok(back)) = tokio::time::timeout(limit, door.wait()).await {
+                        let back = door.answer_to(&page);
+                        if let Ok(Ok(back)) = tokio::time::timeout(limit, back).await {
                             ear(json!({"heard": "chatgpt_callback", "back": back}).to_string());
                         }
                     });

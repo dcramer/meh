@@ -22,9 +22,9 @@ pub use adding::{SEARCH as ADDING, TITLE as ADD_CONNECTOR};
 pub use found::SEARCH as FOUND;
 use gpui_kit::*;
 use lines::Pointed;
-use meh_client::door::Door;
 use meh_client::{
     connectors::{self, Act, JustAdded, Offer, Row as Connector, Shown},
+    door::Door,
     known::Fresh,
     link::Link,
     servers,
@@ -494,7 +494,7 @@ impl Shell {
                     }
                     cx.notify();
                 });
-                come_back(&link, id, door).await
+                come_back(&link, id, door, page).await
             };
             let done = work.await;
             let _ = shell.update(cx, |shell, cx| {
@@ -666,8 +666,9 @@ async fn open_the_browser(link: &Link, id: Whose) -> Result<(Door, String), Stri
     Ok((door, begun.await.map_err(said)?.url))
 }
 
-async fn come_back(link: &Link, id: Whose, door: Door) -> Result<(), String> {
-    let back = link.run(async { Ok(door.wait().await) }).await;
+async fn come_back(link: &Link, id: Whose, door: Door, page: String) -> Result<(), String> {
+    let back = link.run(async move { Ok(door.answer_to(&page).await) });
+    let back = back.while_its_wanted().await;
     let back = back.map_err(said)?.map_err(lost)?;
     let finish = FinishSignIn {
         connector: id,

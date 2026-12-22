@@ -467,6 +467,7 @@ async fn finishes(gateway: Gateway, caller: Caller, it: Finishing) -> Result<()>
         installation,
         sign_outs,
     };
+    let shared = services.gets_a_shared_one(attempt.shared_at()).await;
     let session = match services.finish(whose, attempt, &back).await {
         Ok(session) => session,
         Err(why) => {
@@ -493,6 +494,7 @@ async fn finishes(gateway: Gateway, caller: Caller, it: Finishing) -> Result<()>
             Ok(())
         })
     });
+    drop(shared);
     match &kept {
         Ok(()) => drop(unsaved::save(&gateway, whose, None)),
         Err(_) => got_too_late(&gateway, &services, whose, session, exchange).await,
@@ -580,7 +582,7 @@ async fn got_too_late(
         return;
     };
     meh_telemetry::report!(error, "couldn't save a sign-in to end");
-    match services.revoke(whose, &session, Ends::OnlyIt).await {
+    match ending::ends_alone(gateway, services, whose, &session, Ends::OnlyIt).await {
         Ok(Ended::There) => unsaved::has_ended(gateway, whose, exchange),
         Ok(Ended::OnlyHere) => {}
         Err(error) => {

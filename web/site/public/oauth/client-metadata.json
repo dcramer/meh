@@ -1,0 +1,15 @@
+{
+  "client_id": "https://meh.tools/oauth/client-metadata.json",
+  "client_name": "meh",
+  "client_uri": "https://meh.tools",
+  "application_type": "native",
+  "redirect_uris": [
+    "http://127.0.0.1:17433/auth/callback",
+    "http://127.0.0.1:17434/auth/callback",
+    "http://127.0.0.1:17435/auth/callback",
+    "http://127.0.0.1/auth/callback"
+  ],
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none"
+}

@@ -67,8 +67,9 @@ pub async fn signs_in(
         connector,
         redirect,
     });
-    shows(started.await?.url);
-    let Ok(back) = tokio::time::timeout(LIMIT, door.wait()).await else {
+    let page = started.await?.url;
+    shows(page.clone());
+    let Ok(back) = tokio::time::timeout(LIMIT, door.answer_to(&page)).await else {
         return Ok(());
     };
     let back = back.map_err(|error| ClientError::GaveUp(error.to_string()))?;

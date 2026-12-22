@@ -3,7 +3,7 @@ use super::{
     built_in::Ends,
     held,
     renewing::renews,
-    service::{Ended, Session},
+    service::{Ended, Services, Session},
     still_open,
     unsaved::save,
 };
@@ -115,5 +115,27 @@ async fn revokes(gateway: &Gateway, whose: Whose, was: Secret, it: Session) -> R
         true => Ends::OnlyIt,
         false => Ends::All,
     };
-    Ok(services.revoke(whose, &session, ends).await?)
+    ends_alone(gateway, &services, whose, &session, ends).await
+}
+
+pub(super) async fn ends_alone(
+    gateway: &Gateway,
+    services: &Services,
+    whose: Whose,
+    session: &Session,
+    ends: Ends,
+) -> Result<Ended> {
+    let _nobody_gets_one = services.ends_a_shared_one(session.shared_at()).await;
+    let would_end_another = gateway.with(|core| {
+        let view = core.view();
+        let mut others = view.secrets().sign_ins();
+        others.any(|other| {
+            let other = Session::read(other.reveal());
+            other.is_some_and(|other| other.could_end_with(session, now_ms()))
+        })
+    });
+    if would_end_another {
+        return Ok(Ended::OnlyHere);
+    }
+    Ok(services.revoke(whose, session, ends).await?)
 }

@@ -68,6 +68,26 @@ async fn a_refused_token_is_renewed_once_and_whoever_asks_meanwhile_waits() {
 }
 
 #[tokio::test]
+async fn a_server_that_cant_read_who_meh_is_right_now_is_asked_again() {
+    let office = Office::new().await;
+    let session = |client| office.service.session_of(client, 7, in_an_hour(), true);
+    office.holds(session(PUBLISHED_AT));
+    let grants = |grants| office.service.seen.lock().unwrap().grants = grants;
+    grants(Grants::Refuses("invalid_client"));
+    let _works = office.works();
+    office.hears(7, REFUSED);
+    office.until_renewed().await;
+    assert_eq!(office.renewals(), ["refresh-7"]);
+    assert!(!office.asks_for_a_sign_in());
+
+    grants(Grants::Another);
+    meh_testing::soon(renew_now(&office.bench.gateway)).await;
+    assert_eq!(office.renewals(), ["refresh-7", "refresh-7"]);
+    assert_eq!(office.lent().as_deref(), Some("access-2"));
+    assert!(!office.asks_for_a_sign_in());
+}
+
+#[tokio::test]
 async fn one_that_cant_be_renewed_stays_and_asks_for_a_sign_in() {
     let office = Office::new().await;
     office.holds(office.service.session(0, in_an_hour(), false));

@@ -26,6 +26,7 @@ const ALSO_READ_BY = [
   { files: /^crates\/meh-link\/src\/api\//, crates: ['mehd'] },
   { files: /^crates\/meh-app\/assets\/licenses\.json$/, crates: ['meh-desktop'] },
   { files: /^scripts\/version\.sh$/, crates: ['meh-version'] },
+  { files: /^web\/site\/public\/oauth\//, crates: ['mehd'] },
   { files: /^web\/site\/src\/content\/docs\/docs\/api\.mdx$/, crates: ['mehd'] },
   { files: /^web\/site\/src\/content\/docs\/docs\/extensions\/building\.mdx$/, crates: ['meh-extensions'] },
   { files: /^web\/site\/src\/content\/docs\/docs\/agent-tools\.mdx$/, crates: ['mehd'] },
