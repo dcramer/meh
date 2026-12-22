@@ -159,6 +159,29 @@ fn what_a_turn_did_before_it_said_which_message_it_heard_is_that_messages() {
 }
 
 #[test]
+fn a_message_an_agent_hears_again_after_it_died_is_asked_for_once() {
+    let quickly = asks(2, "Quickly", true);
+    let EventKind::UserMessage { id, .. } = quickly else {
+        unreachable!()
+    };
+    let heard = || EventKind::Delivered {
+        messages: vec![id],
+        answers: vec![],
+    };
+    let mut log = Log::default();
+    log.at(1, asks(1, "Fix it", false))
+        .at(1, EventKind::TurnStarted)
+        .at(2, quickly)
+        .at(3, heard())
+        .at(3, step("a", None, Done))
+        .at(4, over())
+        .at(5, EventKind::TurnStarted)
+        .at(5, heard())
+        .at(6, step("b", None, Done));
+    assert_eq!(log.asked(), ["Fix it", "Quickly"]);
+}
+
+#[test]
 fn a_turn_nobody_asked_for_carries_on_with_the_last_thing() {
     let mut log = Log::default();
     log.at(1, asks(1, "Fix it", false))

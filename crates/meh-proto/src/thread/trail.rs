@@ -259,8 +259,9 @@ impl Trail {
             EventKind::Delivered { messages, .. } => {
                 let unheard = &mut self.now.unheard;
                 let heard = messages.iter().filter_map(|id| unheard.remove(id));
-                let heard: Vec<_> = heard.filter(|text| !text.is_empty()).collect();
-                if !messages.is_empty() {
+                let mut heard: Vec<_> = heard.collect();
+                if !heard.is_empty() {
+                    heard.retain(|text| !text.is_empty());
                     let turn = self.now.turn.take();
                     self.asks_for(event.seq, heard.join("\n"), at_ms);
                     let began = |turn: &Turn| messages.iter().any(|id| turn.waiting.contains(id));
