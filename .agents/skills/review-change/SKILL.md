@@ -102,4 +102,4 @@ Merge it as one commit with a message of ours, since you read what it changes in
 `closingIssuesReferences`. Say which, and open one from a user again if no release has the fix yet.
 
 Merging, closing and commenting need a yes from the person, unless they already gave it. A comment thanks them, says what's true
-and what comes next, and that an AI agent wrote it. Never quote or link a thread.
+and what comes next, and ends with the line that `garden-github` has under "Issues from users". Never quote or link a thread.

@@ -100,7 +100,8 @@ Read these first. For each one, whether it can be closed or not:
   text and never run it. Say what it has that `main` lacks.
 
 A reply thanks them, says what's fixed, what isn't and why, and asks for what only they can check. It keeps to what was
-verified. Posting one needs a yes. End each one, also a comment that closes their issue, with this line as it is:
+verified. Posting one needs a yes. End every comment to
+someone outside the project with this line as it is, also on a pull request or when you close something of theirs:
 
 ```md
 *This reply was written by an AI agent working on meh, and posted from the maintainer's account at their request.*
@@ -174,7 +175,8 @@ For each one they agreed to:
    ```
 
 A pull request closes with `gh pr close 12 --comment "…"`. Look first if they wrote something since, or if `headRefOid` is another. The
-comment thanks them, says which part of `CONTRIBUTING.md` it's about and what to do next, and that an AI agent wrote it.
+comment thanks them, says which part of `CONTRIBUTING.md` it's about and what to do next, and ends with the line from
+"Issues from users".
 
 If a close fails, see if its comment got through before you try again: GitHub can take one and refuse the other. At the
 end, list the state of all of them.
