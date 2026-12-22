@@ -132,6 +132,8 @@ test("each choice is told before it's drawn, and then looks different", async ()
     assert.notEqual(picture, last, button);
     last = picture;
   }
+  const { card } = said.find((it) => it.ready);
+  assert.equal(about().only_solid, !card);
 });
 
 const followsFrom = async (side) => {

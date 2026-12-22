@@ -22,6 +22,7 @@ impl Shell {
         let buttons = its.map(|it| it.buttons.clone()).unwrap_or_default();
         let icons = buttons.into_iter().map(|it| self.render_press(it, cx));
         let icons: Vec<_> = icons.collect();
+        let about = its.map(|it| it.about.clone()).unwrap_or_default();
         let has_picture = |screen: &Entity<_>| {
             let screen: &crate::screen::Screen = screen.read(cx);
             screen.has_picture()
@@ -56,7 +57,9 @@ impl Shell {
             .gap(px(4.))
             .map(|bar| match address {
                 Some(address) => bar.children(icons).child(address),
-                None => bar.child(div().flex_1()).children(icons),
+                None => bar
+                    .child(ui::quiet(about, cx).flex_1().min_w_0().truncate())
+                    .children(icons),
             })
             .children(points)
             .children(takes);

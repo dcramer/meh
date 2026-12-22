@@ -237,9 +237,6 @@ class Studio:
     def is_slow(self, shading):
         return self.took.get(shading, 0) > SLOW
 
-    def takes_too_long(self):
-        return not self.has_card and self.is_slow("solid")
-
     def can_sharpen(self, shading):
         return shading == "solid" and self.took.get(shading, math.inf) * SHARP_TAKES < SHARPENS_WITHIN
 
@@ -373,7 +370,7 @@ class View:
             "side": "agent" if self.own is None else look.side,
             "shading": shading,
             "slow": self.is_slow,
-            "only_solid": self.studio.takes_too_long() and shading == "solid",
+            "only_solid": not self.studio.has_card and shading == "solid",
         }
         if about != self.told:
             self.told = about
