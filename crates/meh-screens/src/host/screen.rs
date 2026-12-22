@@ -38,7 +38,7 @@ const TOO_BUSY: &str = "it's too busy to take that";
 struct Shows {
     at: u64,
     picture: Option<Raw>,
-    jpeg: Option<Arc<Bytes>>,
+    still: Option<Arc<Bytes>>,
     is_closed: bool,
 }
 
@@ -127,8 +127,8 @@ impl Screen {
         drop(looks);
         tokio::spawn(async move {
             loop {
-                if let Some(jpeg) = self.looks_now().await {
-                    tells(jpeg);
+                if let Some(still) = self.looks_now().await {
+                    tells(still);
                 }
                 let mut looks = self.looks.lock().unwrap();
                 if matches!(*looks, Looks::Now) {
@@ -153,7 +153,7 @@ impl Screen {
         }
         let is_new = |shows: &Shows| shows.is_closed || shows.at != last;
         let _ = timeout(within, shows.wait_for(is_new)).await;
-        shows.borrow().jpeg.clone()
+        shows.borrow().still.clone()
     }
 
     pub fn is_now(&self, about: &About) -> bool {
@@ -167,10 +167,10 @@ impl Screen {
         let (is_whole, line) = (frame.is_whole, line(&frame));
         match frame.picture {
             Picture::H264 => self.films(Moment { is_whole, line }),
-            Picture::Jpeg => self.shows.send_modify(|shows| {
+            Picture::Still => self.shows.send_modify(|shows| {
                 shows.at = next();
                 shows.picture = Some(line);
-                shows.jpeg = Some(Arc::new(frame.bytes));
+                shows.still = Some(Arc::new(frame.bytes));
             }),
         }
     }

@@ -5,6 +5,7 @@ mod turns;
 
 pub use screen::Sending;
 
+use crate::mime_of;
 use bytes::Bytes as Raw;
 use meh_link::{
     api::{Frame, InTurn, Input, OnScreen, Open, Picture},
@@ -54,7 +55,8 @@ fn next() -> u64 {
 pub struct Used {
     pub thread: ThreadId,
     pub screen: OnScreen,
-    pub jpeg: Bytes,
+    #[serde(alias = "jpeg")]
+    pub picture: Bytes,
 }
 
 pub type Binds = fn(&Path) -> io::Result<UnixListener>;
@@ -192,13 +194,13 @@ impl All {
             return;
         };
         let (all, key, id) = (self.clone(), key.clone(), id.to_owned());
-        its.was_used(move |jpeg| {
+        its.was_used(move |picture| {
             let now = all.of(&key, &id).map(|(now, _)| now);
             if let Some(on_used) = &all.on_used {
                 on_used(Used {
                     thread: key.0,
                     screen: now.unwrap_or_else(|| screen.clone()),
-                    jpeg: Arc::unwrap_or_clone(jpeg),
+                    picture: Arc::unwrap_or_clone(picture),
                 });
             }
         });
@@ -347,7 +349,11 @@ async fn serve(stream: UnixStream, all: &Arc<All>, key: &Key) {
     };
     tokio::select! {
         () = writing => {}
-        () = read(reader, all, key, &to) => {}
+        read = read(reader, all, key, &to) => {
+            if let Err(why) = read {
+                tracing::warn!(extension = key.1, "a screen was closed: {why}");
+            }
+        }
     }
 }
 
@@ -356,7 +362,7 @@ async fn read(
     all: &Arc<All>,
     key: &Key,
     to: &mpsc::Sender<ToProgram>,
-) {
+) -> Result<(), String> {
     let mut reader = BufReader::new(reader);
     let mut told = vec![];
     loop {
@@ -365,8 +371,16 @@ async fn read(
             .take(LARGEST)
             .read_until(b'\n', &mut told)
             .await;
-        if !matches!(read, Ok(1..)) || told.last() != Some(&b'\n') {
-            return;
+        if !matches!(read, Ok(1..)) {
+            return Ok(());
+        }
+        if told.last() != Some(&b'\n') {
+            let is_too_much = told.len() as u64 == LARGEST;
+            let most = LARGEST / 1024 / 1024;
+            return match is_too_much {
+                true => Err(format!("it sent more than {most} MB at once")),
+                false => Ok(()),
+            };
         }
         match json_lines::read(&told) {
             Ok(FromProgram::Picture {
@@ -375,9 +389,12 @@ async fn read(
                 width,
                 height,
             }) => {
+                if mime_of(&picture.0).is_none() {
+                    return Err("it sent a picture that isn't a PNG or JPEG".to_owned());
+                }
                 if let Some((_, screen)) = all.of(key, &screen) {
                     screen.shows(Frame {
-                        picture: Picture::Jpeg,
+                        picture: Picture::Still,
                         is_whole: true,
                         bytes: picture,
                         width,
@@ -420,14 +437,26 @@ async fn read(
                     }
                 }
                 Err(_) => {
-                    tracing::warn!("a screen sent something meh doesn't know");
-                    return;
+                    return Err("it sent something meh doesn't know".to_owned());
                 }
             },
             Err(error) => {
-                tracing::warn!("a screen sent something meh can't read: {error}");
-                return;
+                return Err(format!("it sent something meh can't read: {error}"));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_an_older_runner_says_was_used_is_read() {
+        let thread: ThreadId = "01ARZ3NDEKTSV4RRFFQ69G5FAV".parse().unwrap();
+        let old =
+            serde_json::json!({"thread": thread, "screen": OnScreen::default(), "jpeg": "aGk="});
+        let used: Used = serde_json::from_value(old).unwrap();
+        assert_eq!((used.thread, &*used.picture.0), (thread, &b"hi"[..]));
     }
 }

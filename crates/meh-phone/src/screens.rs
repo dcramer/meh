@@ -74,7 +74,7 @@ impl Screens {
         let mut frames = link.follow_screen(asked);
         let sees = runtime.spawn(async move {
             while let Some(frame) = frames.next().await {
-                let is_late = frame.picture == Picture::Jpeg && frames.has_more();
+                let is_late = frame.picture == Picture::Still && frames.has_more();
                 if is_late {
                     continue;
                 }

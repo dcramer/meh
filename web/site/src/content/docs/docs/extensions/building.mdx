@@ -543,7 +543,7 @@ What your program sends:
 | | |
 | --- | --- |
 | `open` | All it has open, each time something opens, closes or has a new title. `id` is yours, and stays the same for as long as it's open. Without an `icon`, or with one meh doesn't have, it gets the one from `plugin.json`. `about` is a few words for the overview. 32 at most |
-| `picture` | A JPEG as base64, of the one with that `id`. The size is the one that clicks are counted in, so the picture itself can be sharper. 8 MB at most |
+| `picture` | A PNG or JPEG as base64, of the one with that `id`. The size is the one that clicks are counted in, so the picture itself can be sharper. 8 MB at most |
 | `video` | For one with `video`: a frame of H.264 as base64, with start codes and no B-frames. It's `whole` if it can be drawn without those before it, and then it has the stream's parameter sets too |
 | `copied` | The answer to `copy`, and `""` if nothing was selected. Without one within 2 seconds, nothing is copied |
 | `pointed` | The answer to `point`, within 2 seconds. The first line is a short name, which is attached to the person's next message. The rest is what the agent gets. `""` if nothing is there |

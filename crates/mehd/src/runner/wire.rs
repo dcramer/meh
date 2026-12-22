@@ -1898,7 +1898,7 @@ mod tests {
             },
         );
         assert_wire_json(
-            r#"{"push":"screen_used","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","screen":{"by":"browser","id":"main","icon":"","title":"To-dos","about":""},"jpeg":"aGk="}"#,
+            r#"{"push":"screen_used","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","screen":{"by":"browser","id":"main","icon":"","title":"To-dos","about":""},"picture":"aGk="}"#,
             &RunnerPush::ScreenUsed(Used {
                 thread,
                 screen: OnScreen {
@@ -1907,7 +1907,7 @@ mod tests {
                     title: "To-dos".to_owned(),
                     ..OnScreen::default()
                 },
-                jpeg: Bytes(b"hi".to_vec()),
+                picture: Bytes(b"hi".to_vec()),
             }),
         );
         assert_wire_json(

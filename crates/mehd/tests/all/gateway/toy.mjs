@@ -36,12 +36,13 @@ const has = async (what) => {
   return heard.splice(0);
 };
 
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
 const TAKES = { "tools.meh/takes": { files: ["app"], addresses: ["url"] } };
 const tools = {
-  show: ({ jpeg, title, id = "a", ...more }) => {
+  show: ({ picture, title, id = "a", ...more }) => {
     open.set(id, { id, title, ...more });
     send({ open: [...open.values()] });
-    send({ screen: id, picture: Buffer.from(jpeg).toString("base64"), width: 1280, height: 800 });
+    send({ screen: id, picture: Buffer.concat([PNG, Buffer.from(picture)]).toString("base64"), width: 1280, height: 800 });
     return process.env.PLUGIN_DATA;
   },
   heard: async ({ what }) => JSON.stringify(await has(what)),

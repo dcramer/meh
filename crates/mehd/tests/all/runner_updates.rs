@@ -2995,7 +2995,7 @@ async fn who_watches_a_screen_slowly_skips_ahead_and_holds_nobody_up() {
     let films = async |picture: &str, is_whole: bool| {
         calls("film", json!({"frames": [[picture, is_whole]]})).await;
     };
-    calls("show", json!({"jpeg": "a", "title": "a", "video": true})).await;
+    calls("show", json!({"picture": "a", "title": "a", "video": true})).await;
     let is_there = async || runtime.has_screen(thread, "toy", "a");
     meh_testing::until(is_there, |is_there| *is_there).await;
     let follows = async || {

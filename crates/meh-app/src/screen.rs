@@ -1,4 +1,4 @@
-use crate::{look::look, names::Named as _, ui};
+use crate::{look::look, names::Named as _, panel::image_format, ui};
 use gpui_kit::{
     component::input::{InputEvent, InputState},
     prelude::FluentBuilder as _,
@@ -252,8 +252,8 @@ impl Screen {
             while let Some(frame) = frames.next().await {
                 let is_late = frames.has_more();
                 let Ok(drawn) = cx.update(|_, cx| match frame.picture {
-                    Picture::Jpeg if is_late => Task::ready(Ok(None)),
-                    Picture::Jpeg => decode(frame, cx),
+                    Picture::Still if is_late => Task::ready(Ok(None)),
+                    Picture::Still => decode(frame, cx),
                     Picture::H264 => decode_video(frame, video.clone(), is_late, cx),
                 }) else {
                     return;
@@ -436,7 +436,11 @@ fn decode(frame: Frame, cx: &App) -> Task<Result<Option<Shown>, CantDecode>> {
     let renderer = cx.svg_renderer();
     cx.background_spawn(async move {
         let size = size(px(frame.width as f32), px(frame.height as f32));
-        let picture = Image::from_bytes(ImageFormat::Jpeg, frame.bytes.0);
+        let Some(format) = image_format(&frame.bytes.0) else {
+            tracing::warn!("a screen sent something that isn't a picture");
+            return Ok(None);
+        };
+        let picture = Image::from_bytes(format, frame.bytes.0);
         let image = picture.to_image_data(renderer);
         let image = image.inspect_err(|why| tracing::warn!("couldn't draw a screen: {why}"));
         Ok(image.ok().and_then(|image| shown(image, size)))

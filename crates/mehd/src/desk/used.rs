@@ -32,19 +32,24 @@ impl Turn {
     }
 }
 
-fn event(Used { screen, jpeg, .. }: &Used) -> EventKind {
-    EventKind::ScreenUsed {
+fn event(
+    Used {
+        screen, picture, ..
+    }: &Used,
+) -> Option<EventKind> {
+    let mime = meh_screens::mime_of(&picture.0)?;
+    Some(EventKind::ScreenUsed {
         by: screen.by.clone(),
         id: screen.id.clone(),
         title: screen.title.clone(),
         about: screen.about.clone(),
         content: vec![Block::Image {
-            mime: "image/jpeg".to_owned(),
-            data: Data::Base64(STANDARD.encode(&jpeg.0)),
+            mime: mime.to_owned(),
+            data: Data::Base64(STANDARD.encode(&picture.0)),
             name: Some(screen.title.clone()),
             size: None,
         }],
-    }
+    })
 }
 
 impl Desk {
@@ -70,8 +75,11 @@ impl Desk {
     }
 
     async fn keep_what_was_used(&self, all: impl IntoIterator<Item = Used>) {
-        for used in all {
-            let kept = self.worker().record(used.thread, event(&used)).await;
+        for (thread, event) in all
+            .into_iter()
+            .filter_map(|used| Some((used.thread, event(&used)?)))
+        {
+            let kept = self.worker().record(thread, event).await;
             log_error("couldn't keep which screen an agent used", kept);
         }
     }
@@ -97,7 +105,7 @@ mod tests {
                 id: id.into(),
                 ..OnScreen::default()
             },
-            jpeg: Bytes(vec![picture]),
+            picture: Bytes(vec![picture]),
         }
     }
 
@@ -106,7 +114,7 @@ mod tests {
         let mut turn = Turn::default();
         let first = [("a", 1), ("a", 2), ("b", 3), ("a", 4)];
         let first = first.map(|(id, picture)| turn.hears(used(id, picture)));
-        let picture = |used: Used| used.jpeg.0[0];
+        let picture = |used: Used| used.picture.0[0];
         assert_eq!(
             first.map(|used| used.map(picture)),
             [Some(1), None, Some(3), None]

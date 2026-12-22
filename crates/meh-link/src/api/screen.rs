@@ -67,13 +67,20 @@ endpoint!(FollowScreen: GET "/v2/threads/{thread}/screens/{by}/{id}" (thread, by
 #[serde(rename_all = "snake_case")]
 pub enum Picture {
     #[default]
-    Jpeg,
+    #[serde(alias = "jpeg")]
+    Still,
     H264,
+}
+
+impl Picture {
+    fn is_still(&self) -> bool {
+        *self == Self::Still
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Frame {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Picture::is_still")]
     pub picture: Picture,
     #[serde(default)]
     pub is_whole: bool,
@@ -171,4 +178,25 @@ pub enum Input {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         choice: Option<String>,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_still_is_what_older_apps_and_devices_take_for_one() {
+        let still = Frame {
+            picture: Picture::Still,
+            is_whole: true,
+            bytes: Bytes(b"hi".to_vec()),
+            width: 1280,
+            height: 800,
+        };
+        let said = serde_json::to_value(&still).unwrap();
+        assert!(said.get("picture").is_none(), "{said}");
+        let mut old = said;
+        old["picture"] = "jpeg".into();
+        assert_eq!(serde_json::from_value::<Frame>(old).unwrap(), still);
+    }
 }

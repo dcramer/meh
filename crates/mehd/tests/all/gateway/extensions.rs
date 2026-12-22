@@ -105,12 +105,12 @@ async fn an_extension_brings_tools_and_a_screen_for_as_long_as_it_is_on() {
     remote.serves(thread, true).await;
     assert!(remote.follows(thread, false).await.is_none());
 
-    let show = |jpeg: &str| json!({"jpeg": jpeg, "title": "To-dos"});
+    let show = |picture: &str| json!({"picture": picture, "title": "To-dos"});
     let data = remote.calls(thread, "show", show("one")).await.unwrap();
     assert!(data.ends_with(&format!("{thread}/toy")), "{data}");
     assert!(std::path::Path::new(&data).is_dir());
     let (mut screen, first) = remote.sees_a_page(thread).await;
-    assert_eq!((&*first.bytes.0, first.width), (&b"one"[..], 1280));
+    assert_eq!((&*first.bytes.0, first.width), (&b"\x89PNGone"[..], 1280));
 
     let heard = remote.calls(thread, "heard", json!({"what": "next"})).await;
     assert_eq!(
@@ -119,7 +119,8 @@ async fn an_extension_brings_tools_and_a_screen_for_as_long_as_it_is_on() {
     );
     for next in ["two", "three", "four"] {
         remote.calls(thread, "show", show(next)).await.unwrap();
-        assert_eq!(screen.next().await.unwrap().bytes.0, next.as_bytes());
+        let shown = screen.next().await.unwrap().bytes.0;
+        assert_eq!(shown, [&b"\x89PNG"[..], next.as_bytes()].concat());
     }
 
     let text = "hi".to_owned();
@@ -172,7 +173,7 @@ async fn who_takes_video_gets_it_from_a_whole_picture_on() {
     .await;
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
-    let show = json!({"jpeg": "still", "title": "a", "video": true});
+    let show = json!({"picture": "still", "title": "a", "video": true});
     remote.calls(thread, "show", show).await.unwrap();
     let film = async |frames: Value| {
         let sent = remote.calls(thread, "film", json!({"frames": frames}));
@@ -208,7 +209,7 @@ async fn who_takes_video_gets_it_from_a_whole_picture_on() {
     let (_still, first) = remote.sees_a_page(thread).await;
     assert_eq!(
         (first.picture, &*first.bytes.0),
-        (Picture::Jpeg, &b"still"[..])
+        (Picture::Still, &b"\x89PNGstill"[..])
     );
     drop((one, two));
     let heard = remote
@@ -235,7 +236,7 @@ async fn who_looks_away_from_a_screen_finds_little_that_is_old() {
         let sent = remote.calls(thread, "film", json!({"frames": frames}));
         sent.await.unwrap();
     };
-    let show = json!({"jpeg": "still", "title": "a", "video": true});
+    let show = json!({"picture": "still", "title": "a", "video": true});
     remote.calls(thread, "show", show).await.unwrap();
     let is_there = async || remote.opens(thread, 0).await;
     meh_testing::until(is_there, |open| !open.all.is_empty()).await;
@@ -284,7 +285,7 @@ async fn a_server_only_runs_for_a_thread_that_uses_it() {
         listed.await.unwrap()["tools"].as_array().unwrap().len()
     };
     assert_eq!(tools(asks).await, 8);
-    let show = json!({"jpeg": "one", "title": "a"});
+    let show = json!({"picture": "one", "title": "a"});
     let data = remote.calls(uses, "show", show).await.unwrap();
     assert_eq!(tools(uses).await, 8);
     let started = |thread: ThreadId| {
@@ -379,7 +380,7 @@ async fn each_thing_a_server_has_open_is_a_screen_of_its_own() {
         let all = open.all.iter().map(|it| format!("{} {}", it.id, it.title));
         all.collect::<Vec<_>>()
     };
-    let show = |id: &str, title: &str| json!({"jpeg": id, "title": title, "id": id});
+    let show = |id: &str, title: &str| json!({"picture": id, "title": title, "id": id});
     let next = async |after, tool: &'static str, about| {
         let (open, done) = tokio::join!(
             remote.opens(thread, after),
@@ -396,7 +397,7 @@ async fn each_thing_a_server_has_open_is_a_screen_of_its_own() {
     let renamed = next(two.at, "show", show("a", "2 to-dos")).await;
     assert_eq!(titles(&renamed), ["a 2 to-dos", "b Docs"]);
     let (mut screen, first) = remote.sees_a_page(thread).await;
-    assert_eq!(first.bytes.0, b"a", "not what b shows");
+    assert_eq!(first.bytes.0, b"\x89PNGa", "not what b shows");
 
     let shut = next(renamed.at, "hide", json!({"id": "a"})).await;
     assert_eq!(titles(&shut), ["b Docs"]);
@@ -420,7 +421,7 @@ async fn a_server_has_its_own_buttons_and_address_and_hears_when_they_are_used()
     remote.serves(thread, true).await;
     let at = "http://localhost:3000/";
     let button = json!({"id": "more", "name": "More", "icon": "ellipsis", "on": true, "choices": [{"id": "off", "name": "Turn off"}, {"id": "ask", "name": "Render it", "say": "Render this"}]});
-    let show = json!({"jpeg": "one", "title": "a", "address": at, "looks": true, "points": true, "buttons": [button]});
+    let show = json!({"picture": "one", "title": "a", "address": at, "looks": true, "points": true, "buttons": [button]});
     remote.calls(thread, "show", show).await.unwrap();
     let open = remote.opens(thread, 0).await;
     let button: Button = serde_json::from_value(button).unwrap();
@@ -453,11 +454,11 @@ async fn a_phone_sees_and_uses_what_an_agent_has_open() {
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
     remote.app = remote.net.join("phone", DeviceKind::Phone).await;
-    let show = json!({"jpeg": "one", "title": "To-dos"});
+    let show = json!({"picture": "one", "title": "To-dos"});
     remote.calls(thread, "show", show).await.unwrap();
 
     let (_screen, first) = remote.sees_a_page(thread).await;
-    assert_eq!(first.bytes.0, b"one");
+    assert_eq!(first.bytes.0, b"\x89PNGone");
     let text = "hi".to_owned();
     remote.uses(thread, vec![Input::Text { text }]).await;
     let heard = remote.calls(thread, "heard", json!({"what": "text"})).await;
@@ -487,14 +488,14 @@ async fn what_an_agent_used_is_in_the_conversation_with_a_picture() {
                 content,
             } => {
                 assert_eq!((&*by, &*about), (TOY, "localhost"));
-                assert!(matches!(&content[..], [Block::Image { .. }]));
+                assert!(matches!(&content[..], [Block::Image { mime, .. }] if mime == "image/png"));
                 Some(format!("{id} {title}"))
             }
             _ => None,
         });
         kept.collect::<Vec<_>>()
     };
-    let show = |id: &str, title: &str, used: u64| json!({"jpeg": id, "title": title, "id": id, "about": "localhost", "used": used});
+    let show = |id: &str, title: &str, used: u64| json!({"picture": id, "title": title, "id": id, "about": "localhost", "used": used});
     remote
         .calls(thread, "show", show("b", "Docs", 0))
         .await
@@ -514,14 +515,15 @@ async fn a_new_version_takes_over_and_a_screen_that_ends_is_closed() {
     change(&remote.app, [Asks::Extension(package(code))]).await;
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
-    let show = json!({"jpeg": "one", "title": "a"});
+    let show = json!({"picture": "one", "title": "a"});
     remote.calls(thread, "show", show.clone()).await.unwrap();
     let (mut screen, _) = remote.sees_a_page(thread).await;
     remote.calls(thread, "hide", Value::Null).await.unwrap();
     assert!(screen.next().await.is_err());
     remote.calls(thread, "show", show.clone()).await.unwrap();
     let (mut screen, _) = remote.sees_a_page(thread).await;
-    remote.calls(thread, "leave", Value::Null).await.unwrap();
+    let webp = json!({"screen": "a", "picture": "UklGRg==", "width": 1, "height": 1});
+    remote.calls(thread, "works", webp).await.unwrap();
     assert!(screen.next().await.is_err());
 
     let newer = code.replace("return process.env.PLUGIN_DATA", "return \"newer\"");
@@ -774,7 +776,7 @@ async fn a_device_is_tagged_for_as_long_as_what_one_needs_is_there() {
     let again = remote.there().installation;
     assert_eq!((first, again.is_some()), (None, true));
     remote.serves(thread, true).await;
-    let show = json!({"jpeg": "one", "title": "To-dos"});
+    let show = json!({"picture": "one", "title": "To-dos"});
     let data = remote.calls(thread, "show", show).await.unwrap();
     let its = format!("toy.{}", again.unwrap());
     assert!(data.ends_with(&its), "{data}");
@@ -825,7 +827,7 @@ async fn one_that_asks_to_cleans_up_once_its_data_goes() {
     for title in ["Archived", "Removed", "Never asks", "Finished"] {
         let thread = remote.start(title).await;
         remote.serves(thread, true).await;
-        let show = json!({"jpeg": "one", "title": "a"});
+        let show = json!({"picture": "one", "title": "a"});
         let its = remote.calls(thread, "show", show).await.unwrap();
         data.push((thread, PathBuf::from(its)));
     }
@@ -880,7 +882,7 @@ async fn what_an_extension_couldnt_clean_up_is_tried_again() {
     change(&remote.app, [Asks::Extension(toy)]).await;
     let thread = remote.start("Archived").await;
     remote.serves(thread, true).await;
-    let show = json!({"jpeg": "one", "title": "a"});
+    let show = json!({"picture": "one", "title": "a"});
     let data = PathBuf::from(remote.calls(thread, "show", show).await.unwrap());
     let made = meh_testing::Folder::new();
     std::fs::write(data.join("clean-up"), made.display().to_string()).unwrap();
@@ -1147,7 +1149,7 @@ async fn a_tried_server_only_runs_once_one_of_its_tools_is_used() {
     let trial = Trial::new().await;
     trial.agrees().await;
     trial.lists_its_tools().await;
-    let show = json!({"jpeg": "one", "title": "a"});
+    let show = json!({"picture": "one", "title": "a"});
     let data = trial
         .remote
         .calls(trial.thread, "show", show)
@@ -1190,7 +1192,7 @@ async fn a_restart_deletes_nothing_before_it_knows_which_extensions_there_are() 
     change(&remote.app, [Asks::Extension(package(code))]).await;
     let thread = remote.start("One").await;
     remote.serves(thread, true).await;
-    let show = json!({"jpeg": "one", "title": "a"});
+    let show = json!({"picture": "one", "title": "a"});
     let data = PathBuf::from(remote.calls(thread, "show", show).await.unwrap());
     let signed_in = data.join("cookies");
     std::fs::write(&signed_in, "1").unwrap();

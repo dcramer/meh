@@ -81,7 +81,7 @@ fn buttons() -> Vec<Button> {
 pub(super) fn frame(log: &ThreadLog, asked: &FollowScreen) -> Option<Frame> {
     let screen = open(log).all.pop()?;
     (screen.by == asked.by && screen.id == asked.id).then(|| Frame {
-        picture: Picture::Jpeg,
+        picture: Picture::Still,
         is_whole: true,
         bytes: Bytes(include_bytes!("screen/preview.jpg").to_vec()),
         width: 480,
@@ -123,7 +123,7 @@ mod tests {
             takes_video: true,
         });
         let frame = soon(frames.next()).await.unwrap();
-        assert_eq!(frame.picture, Picture::Jpeg);
+        assert_eq!(frame.picture, Picture::Still);
         assert!(frame.is_whole);
         assert!(frame.bytes.0.starts_with(&[0xff, 0xd8]));
     }
