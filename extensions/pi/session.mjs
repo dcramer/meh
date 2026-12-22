@@ -53,7 +53,7 @@ export class Session {
     const only = ['-ne', ...own, '-e', join(import.meta.dirname, 'inside.mjs'), '-ns', '-np', ...given];
     this.#pi = spawn(program, [...args, '--model', `meh/${choice.model}`, ...only], {
       cwd: folder,
-      env: { ...environmentFor(provider), MEH_ROOT: folder },
+      env: environmentFor(provider),
       stdio: ['pipe', 'pipe', 'inherit'],
     });
     eachLine(this.#pi.stdout, (line) => this.#hears(JSON.parse(line)));

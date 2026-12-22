@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -163,6 +163,17 @@ test('a turn is said whole, and only what is in the repository is read', { skip:
   assert.equal(headers.authorization, 'Bearer a-word');
   assert.match(JSON.stringify(said), /IN THE REPOSITORY/);
   assert.doesNotMatch(JSON.stringify(said), /ABOVE THE REPOSITORY/);
+  await adapter.close();
+});
+
+test('what is in the repository is read behind a link too', { skip: !program }, async () => {
+  const link = join(folder, 'link');
+  symlinkSync(join(folder, 'work'), link);
+  const { adapter } = await begins({ folder: join(link, 'project') });
+  await turn(adapter, 'm1', 'hello');
+  const said = JSON.stringify(asked.at(-1).said);
+  assert.match(said, /IN THE REPOSITORY/);
+  assert.doesNotMatch(said, /ABOVE THE REPOSITORY/);
   await adapter.close();
 });
 

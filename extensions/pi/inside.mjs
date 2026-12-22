@@ -53,8 +53,8 @@ export default function (pi) {
     handsOn();
     while (waiting && !ctx.hasPendingMessages() && !is_over()) await new Promise((done) => setTimeout(done, 1));
   });
-  pi.on("before_agent_start", (event) => {
-    const root = process.env.MEH_ROOT + "/";
+  pi.on("before_agent_start", (event, ctx) => {
+    const root = ctx.cwd + "/";
     const options = event.systemPromptOptions;
     if (options?.contextFiles) options.contextFiles = options.contextFiles.filter((file) => file.path.startsWith(root));
   });
