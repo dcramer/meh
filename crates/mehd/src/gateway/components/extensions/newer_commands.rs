@@ -5,10 +5,10 @@ use super::State;
 use crate::{
     gateway::{
         Gateway, Keep, View, While,
-        base::work::{Did, Every, Job, Next},
+        base::work::{Asking, Did, Every, Job, Next},
         shared::trouble::Trouble,
     },
-    log_error,
+    log_error, now_ms,
 };
 use meh_link::{
     api::work::{Key, Kind},
@@ -152,6 +152,18 @@ fn followed(state: &shared::State) -> BTreeMap<String, Command> {
         all.extend(its);
     }
     all
+}
+
+pub(super) fn look_now(view: &mut View) -> Vec<Asking> {
+    let state = &view.index().state;
+    let names = match state.no_updates {
+        true => vec![],
+        false => followed(state).into_keys().collect(),
+    };
+    view.work(|work| {
+        let asked = names.iter().map(|name| work.now(&key(name), now_ms()));
+        asked.collect()
+    })
 }
 
 pub(super) fn follow(view: &mut View) {

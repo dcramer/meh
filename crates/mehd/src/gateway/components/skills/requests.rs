@@ -7,6 +7,7 @@ use super::{
 use crate::{
     gateway::{
         Gateway, GatewayError, Keep, Result,
+        base::work::Asking,
         shared::{access::Caller, api::Routes},
     },
     now_ms,
@@ -56,12 +57,15 @@ async fn get_project_skills(
     there(gateway, caller, of, wait).await
 }
 
-pub async fn check(gateway: Gateway, caller: Caller, asked: CheckSkills) -> Result<()> {
-    let CheckSkills { repository: only } = asked;
+pub fn look_now(
+    gateway: &Gateway,
+    caller: &Caller,
+    only: Option<&str>,
+) -> Result<Vec<(String, Asking)>> {
     gateway.with(|core| {
-        let asked = core.act(&caller, Keep::Soon, |step| {
+        let asked = core.act(caller, Keep::Soon, |step| {
             let listed = step.settings().skills.keys();
-            let asked = listed.filter(|its| only.as_ref().is_none_or(|only| only == *its));
+            let asked = listed.filter(|its| only.is_none_or(|only| only == *its));
             let asked: Vec<_> = asked.cloned().collect();
             settle(step, |known| {
                 for repository in &asked {
@@ -72,11 +76,19 @@ pub async fn check(gateway: Gateway, caller: Caller, asked: CheckSkills) -> Resu
             })?;
             Ok(asked)
         })?;
-        let looks = asked.iter().map(|repository| key(repository));
-        core.view()
-            .work(|work| looks.for_each(|look| drop(work.now(&look, now_ms()))));
-        Ok(())
+        let looks = core.view().work(|work| {
+            let looks = asked.into_iter().map(|repository| {
+                let look = work.now(&key(&repository), now_ms());
+                (repository, look)
+            });
+            looks.collect()
+        });
+        Ok(looks)
     })
+}
+
+pub async fn check(gateway: Gateway, caller: Caller, asked: CheckSkills) -> Result<()> {
+    look_now(&gateway, &caller, asked.repository.as_deref()).map(drop)
 }
 
 pub async fn update(gateway: Gateway, caller: Caller, asked: UpdateSkills) -> Result<()> {

@@ -2,7 +2,7 @@ import SwiftUI
 
 struct NotificationLine: Codable, Identifiable, Hashable, Sendable {
     let id: String
-    let thread: String
+    let thread: String?
     let title: String
     let within: String?
     let what: String
@@ -44,6 +44,11 @@ struct Bell: View {
                 if let news = gateway.news {
                     StateMark(state: news)
                         .background { Circle().fill(isOn ? look.pick : look.rail).frame(width: 11, height: 11) }
+                        .offset(x: 8, y: -8)
+                        .allowsHitTesting(false)
+                } else if let updating = gateway.updating {
+                    BellUpdate(mark: updating)
+                        .background { Circle().fill(isOn ? look.pick : look.rail).frame(width: 12, height: 12) }
                         .offset(x: 8, y: -8)
                         .allowsHitTesting(false)
                 }
@@ -104,10 +109,11 @@ struct NotificationsScreen: View {
             TodoRow(row: row, isFirst: row.id == todos.first?.id, isLast: row.id == todos.last?.id)
         }
         if !todos.isEmpty { Color.clear.frame(height: 8).accessibilityHidden(true).modifier(InList()) }
+        ForEach(gateway.updates) { UpdateRow(update: $0) }
         ForEach(gateway.unread) { line in
-            NotificationRow(line: line) { go(line.thread) }
+            NotificationRow(line: line, go: go)
         }
-        if gateway.unread.isEmpty, todos.isEmpty { Words(text: gateway.nothingNew) }
+        if gateway.unread.isEmpty, todos.isEmpty, gateway.updates.isEmpty { Words(text: gateway.nothingNew) }
         Button {
             showsAll = true
         } label: {
@@ -134,7 +140,7 @@ struct NotificationsScreen: View {
                 .accessibilityAddTraits(.isHeader)
                 .modifier(InList())
             ForEach(day.lines) { line in
-                NotificationRow(line: line) { go(line.thread) }
+                NotificationRow(line: line, go: go)
             }
         }
         if let history = gateway.history {
@@ -177,42 +183,52 @@ private struct Words: View {
 
 private struct NotificationRow: View {
     let line: NotificationLine
-    let action: () -> Void
+    let go: (String) -> Void
     @Environment(Gateway.self) private var gateway
     @Environment(Acts.self) private var acts
     @Environment(\.look) private var look
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Icon(name: line.icon)
-                    .foregroundStyle(line.tone.map(look.colour) ?? (line.isUnread ? look.text : look.faint))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(line.title)
-                        .font(.sans(Size.control, line.isUnread ? .semibold : .regular))
-                        .foregroundStyle(line.isUnread ? look.text : look.thread)
-                    if line.within != nil || line.words != nil { below }
-                }
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 8) {
-                    if !line.detail.isEmpty { Text(line.detail) }
-                    Text(line.when)
-                }
-                .font(.note)
-                .foregroundStyle(look.faint)
-                .fixedSize()
-                StateMark(state: line.state)
-            }
-            .frame(minHeight: line.within != nil || line.words != nil ? 56 : 44)
-            .contentShape(Rectangle())
+        if let thread = line.thread {
+            Button { go(thread) } label: { content }
+                .buttonStyle(Press())
+                .accessibilityLabel(line.aloud)
+                .named(line.title)
+                .swipeActions(edge: .trailing) { actions(thread).tint(look.underWhite) }
+                .contextMenu { actions(thread) }
+                .modifier(InList())
+        } else {
+            content
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(line.aloud)
+                .named(line.title)
+                .modifier(InList())
         }
-        .buttonStyle(Press())
-        .accessibilityLabel(line.aloud)
-        .named(line.title)
-        .swipeActions(edge: .trailing) { actions.tint(look.underWhite) }
-        .contextMenu { actions }
-        .modifier(InList())
+    }
+
+    private var content: some View {
+        HStack(spacing: 10) {
+            Icon(name: line.icon)
+                .foregroundStyle(line.tone.map(look.colour) ?? (line.isUnread ? look.text : look.faint))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(line.title)
+                    .font(.sans(Size.control, line.isUnread ? .semibold : .regular))
+                    .foregroundStyle(line.isUnread ? look.text : look.thread)
+                if line.within != nil || line.words != nil { below }
+            }
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 8) {
+                if !line.detail.isEmpty { Text(line.detail) }
+                Text(line.when)
+            }
+            .font(.note)
+            .foregroundStyle(look.faint)
+            .fixedSize()
+            StateMark(state: line.state)
+        }
+        .frame(minHeight: line.within != nil || line.words != nil ? 56 : 44)
+        .contentShape(Rectangle())
     }
 
     private var below: some View {
@@ -229,19 +245,19 @@ private struct NotificationRow: View {
     }
 
     @ViewBuilder
-    private var actions: some View {
+    private func actions(_ thread: String) -> some View {
         if line.canRead {
             Button("Mark as read") { gateway.read([line.id]) }
         }
         if line.canPutBack {
             Button("Mark as unread") {
-                acts.markUnread(line.thread)
+                acts.markUnread(thread)
             }
         }
         if line.canRestore {
             Button("Restore") {
                 gateway.read([line.id])
-                acts.restore(line.thread)
+                acts.restore(thread)
             }
         }
     }

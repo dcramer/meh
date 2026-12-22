@@ -144,6 +144,7 @@ impl Daemon {
             agents,
             runtime,
         )?;
+        desk.set_info(|info| info.update.is_proving = trial::is_on(&home));
         desk.attach_servers(live_servers);
         tools.connect(desk.clone());
         landlord.connect(desk.clone());

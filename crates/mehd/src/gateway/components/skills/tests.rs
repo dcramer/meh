@@ -4,6 +4,7 @@ use crate::gateway::{
     base::{kept::KeptKind, work::Next},
     bench::{Adds, Bench, Worker, at_once, project},
 };
+use crate::now_ms;
 use axum::{Router, extract::State as Shared, http::Uri};
 use meh_link::api::{
     Scope, What,
@@ -11,6 +12,7 @@ use meh_link::api::{
     profiles::RemoveProfile,
     settings::{Change, Pick},
     skills::CheckSkills,
+    todos::{Repositories, What as Todo},
 };
 use meh_proto::{
     id::{ProfileId, ProjectId},
@@ -19,6 +21,7 @@ use meh_proto::{
 use serde_json::json;
 use std::{
     fs,
+    iter::repeat_with,
     sync::{Arc, Mutex},
 };
 use tokio::net::TcpListener;
@@ -50,7 +53,7 @@ fn someone_elses_change_waits_only_when_its_to_a_skill_thats_on() {
     let before = version("1", false, &[("a", "1"), ("b", "1")]);
     let newest = version("2", false, &[("a", "1"), ("b", "2"), ("c", "1")]);
     let decided = |picked: &Picked| {
-        let version = decide(Some(&before), &newest, picked);
+        let version = decide(Some(&before), &newest, picked, true);
         let waiting: Vec<_> = version.waiting.into_iter().collect();
         (version.commit, waiting.join(" "))
     };
@@ -59,7 +62,7 @@ fn someone_elses_change_waits_only_when_its_to_a_skill_thats_on() {
     assert_eq!(decided(&Picked::All), ("1".into(), "b c".into()));
     assert_eq!(decided(&Picked::default()), ("2".into(), String::new()));
     let gone = version("3", false, &[("a", "1")]);
-    let waiting = decide(Some(&before), &gone, &only("b")).waiting;
+    let waiting = decide(Some(&before), &gone, &only("b"), true).waiting;
     assert_eq!(waiting, ["b".to_owned()].into());
 }
 
@@ -67,23 +70,79 @@ fn someone_elses_change_waits_only_when_its_to_a_skill_thats_on() {
 fn switching_a_skill_off_and_on_doesnt_take_its_change() {
     let before = version("1", false, &[("a", "1"), ("b", "1")]);
     let newest = version("2", false, &[("a", "2"), ("b", "1")]);
-    let waits = decide(Some(&before), &newest, &only("a"));
-    let off = decide(Some(&waits), &newest, &Picked::default());
+    let waits = decide(Some(&before), &newest, &only("a"), true);
+    let off = decide(Some(&waits), &newest, &Picked::default(), true);
     assert_eq!((&*off.commit, off.waiting.len()), ("1", 1));
-    let on = decide(Some(&off), &newest, &Picked::All);
+    let on = decide(Some(&off), &newest, &Picked::All, true);
     assert_eq!(on, waits);
     let back = version("3", false, &[("a", "1"), ("b", "2")]);
-    assert_eq!(decide(Some(&off), &back, &only("a")), back);
+    assert_eq!(decide(Some(&off), &back, &only("a"), true), back);
 }
 
 #[test]
 fn the_first_version_and_every_one_of_yours_is_used() {
     let newest = version("2", false, &[("a", "2")]);
-    assert_eq!(decide(None, &newest, &Picked::All), newest);
+    assert_eq!(decide(None, &newest, &Picked::All, true), newest);
     let before = version("1", true, &[("a", "1")]);
     let yours = version("2", true, &[("a", "2")]);
-    let decided = decide(Some(&before), &yours, &Picked::All);
+    let decided = decide(Some(&before), &yours, &Picked::All, true);
     assert_eq!(decided, yours);
+}
+
+#[test]
+fn nothing_changes_by_itself_while_automatic_updates_are_off() {
+    let before = version("1", true, &[("a", "1")]);
+    let yours = version("2", true, &[("a", "2")]);
+    let waits = decide(Some(&before), &yours, &Picked::All, false);
+    assert_eq!((&*waits.commit, waits.waiting.len()), ("1", 1));
+    assert_eq!(decide(Some(&waits), &yours, &Picked::All, true), yours);
+    assert_eq!(decide(None, &yours, &Picked::All, false), yours);
+}
+
+#[test]
+fn what_waits_says_since_when_and_anew_when_more_does() {
+    let bench = Bench::new();
+    adds(&bench);
+    let changed_ms = |newest: &Version| {
+        finds(&bench, newest);
+        bench.gateway.index().skills[ITS].changed_ms
+    };
+    assert_eq!(
+        changed_ms(&version("1", false, &[("a", "1"), ("b", "1")])),
+        0
+    );
+    let first = version("2", false, &[("a", "2"), ("b", "1")]);
+    let since = changed_ms(&first);
+    assert!(since > 0);
+    assert!(repeat_with(now_ms).any(|now| now > since));
+    assert_eq!(changed_ms(&first), since);
+    assert!(changed_ms(&version("3", false, &[("a", "2"), ("b", "2")])) > since);
+    let asks = || {
+        let todos = bench.gateway.index().todos;
+        todos.iter().map(|its| its.what).collect::<Vec<_>>()
+    };
+    let picks = |pick: Pick| {
+        let repository = ITS.to_owned();
+        let picked = Change::Skills { repository, pick };
+        bench.gateway.set(picked).unwrap();
+    };
+    let review = Todo::RepositorySkills {
+        skills_in: Repositories::GitHub,
+    };
+    assert_eq!(asks(), [review]);
+    let again = changed_ms(&version("3", false, &[("a", "2"), ("b", "2")]));
+    assert!(repeat_with(now_ms).any(|now| now > again));
+    let more = changed_ms(&version("3.1", false, &[("a", "2.1"), ("b", "2")]));
+    assert!(more > again, "the same skill changed once more");
+    picks(Pick::Nothing);
+    assert_eq!(asks(), [], "what's off needs no review");
+    picks(Pick::All);
+    assert_eq!(asks(), [review]);
+    assert_eq!(
+        changed_ms(&version("4", true, &[("a", "3"), ("b", "2")])),
+        0
+    );
+    assert!(bench.gateway.index().todos.is_empty());
 }
 
 fn adds(bench: &Bench) {
@@ -339,7 +398,7 @@ async fn only_what_no_version_names_is_tidied_away() {
 }
 
 #[derive(Clone, Default)]
-struct Repository(Arc<Mutex<(char, String, u32)>>);
+struct Repository(Arc<Mutex<(char, String, u32, bool)>>);
 
 impl Repository {
     async fn starts() -> (Self, String) {
@@ -358,15 +417,21 @@ impl Repository {
         (its.0, its.1) = (commit, file.to_owned());
     }
 
+    fn is_yours(&self) {
+        self.0.lock().unwrap().3 = true;
+    }
+
     fn archives(&self) -> u32 {
         self.0.lock().unwrap().2
     }
 }
 
 async fn answers(Shared(repository): Shared<Repository>, uri: Uri) -> Vec<u8> {
-    let (commit, file, archives) = &mut *repository.0.lock().unwrap();
+    let (commit, file, archives, is_yours) = &mut *repository.0.lock().unwrap();
     match uri.path() {
-        "/repos/acme/skills" => b"{}".to_vec(),
+        "/repos/acme/skills" => json!({ "permissions": { "push": is_yours } })
+            .to_string()
+            .into_bytes(),
         "/repos/acme/skills/commits/HEAD" => commit.to_string().repeat(40).into_bytes(),
         _ => {
             *archives += 1;
@@ -411,6 +476,31 @@ async fn whats_refused_is_downloaded_again_only_once_its_new_or_somebody_asks() 
     repository.push('2', "skills/ship/SKILL.md");
     assert_eq!(look(gateway).await, Ok(Next::Usual));
     assert_eq!(repository.archives(), 4, "that version is still here");
+}
+
+#[tokio::test]
+async fn only_what_will_be_used_by_itself_shows_that_its_updating() {
+    let (repository, at) = Repository::starts().await;
+    let bench = Bench::with_github(&at);
+    let gateway = &bench.gateway;
+    adds(&bench);
+    let (_, mut news) = gateway.news();
+    let mut shows = async |commit: char| {
+        repository.push(commit, "skills/ship/SKILL.md");
+        looking::look(gateway.clone(), ITS.into()).await.unwrap();
+        let told = std::iter::from_fn(|| news.try_recv().ok());
+        let is_coming =
+            |its: &News| matches!(its, News::Skills { skills } if skills[ITS].is_coming);
+        told.filter(|(_, its)| is_coming(its)).count() > 0
+    };
+    assert!(!shows('1').await, "it's read for the first time");
+    assert!(!shows('2').await, "someone else's could have to wait");
+    repository.is_yours();
+    assert!(shows('3').await);
+    assert!(!gateway.index().skills[ITS].is_coming);
+    let off = Change::AutomaticUpdates { on: false };
+    gateway.set(off).unwrap();
+    assert!(!shows('4').await);
 }
 
 #[tokio::test]

@@ -167,13 +167,15 @@ fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Uni
                 Box(Modifier.offset(x = 7.dp), contentAlignment = Alignment.Center) {
                     val active = trail.place == Place.Notifications
                     val news = gateway.state.str("news")
+                    val updating = gateway.state.str("updating")
                     val label = when (news) {
-                        "" -> "Notifications"
+                        "" -> if (updating.isEmpty()) "Notifications" else "Notifications, updating"
                         "needs_you" -> "Notifications, needs you"
                         else -> "Notifications, new"
                     }
                     IconButton("bell", label, active) { go(Place.Notifications) }
-                    if (news.isNotEmpty()) SidebarMark(news, active)
+                    if (news.isNotEmpty()) SidebarMark(active) { StateMark(news) }
+                    else if (updating.isNotEmpty()) SidebarMark(active) { BellUpdate(updating) }
                 }
             }
             if (showsReachability) ReachabilitySheet(gateway) { showsReachability = false }
@@ -296,13 +298,13 @@ private fun Result(row: JSONObject, choose: () -> Unit) {
 }
 
 @Composable
-private fun SidebarMark(state: String, active: Boolean) {
+private fun SidebarMark(active: Boolean, mark: @Composable () -> Unit) {
     val look = LocalLook.current
     Box(
         Modifier.offset(x = 8.dp, y = (-8).dp).size(11.dp)
             .background(if (active) look.pick else look.rail, CircleShape),
         contentAlignment = Alignment.Center
-    ) { StateMark(state) }
+    ) { mark() }
 }
 
 @Composable
@@ -320,7 +322,7 @@ private fun ReachabilityButton(name: String, waiting: Int, active: Boolean, acti
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon("unplug", Size.iconAlone, color = if (active) look.text else look.quiet)
-            SidebarMark("failed", active)
+            SidebarMark(active) { StateMark("failed") }
         }
         if (waiting > 0) {
             Text(waiting.toString(), style = Type.besideTitle.copy(fontFeatureSettings = "tnum"), color = look.quiet)

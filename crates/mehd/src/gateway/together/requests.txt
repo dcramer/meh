@@ -1,7 +1,6 @@
 POST   /v2/agent-sign-ins               profiles SignInToAgent
 POST   /v2/agent-sign-ins/{profile}/code profiles SendAgentSignInCode
 DELETE /v2/agent-sign-ins/{profile}/{run} profiles EndAgentSignIn
-POST   /v2/agents/check                 admin    CheckAgents
 POST   /v2/agents/update                admin    UpdateAgents
 POST   /v2/agents/{agent}/check         profiles CheckAgent
 POST   /v2/agents/{agent}/update        profiles UpdateAgent
@@ -167,6 +166,7 @@ DELETE /v2/threads/{thread}/waits/{wait} operate  CancelWait
 POST   /v2/tokens                       anyone   SignIn
 POST   /v2/updates                      admin    UpdateDevices
 POST   /v2/updates/channel              app      UseChannel
+POST   /v2/updates/check                admin    CheckForUpdates
 POST   /v2/updates/look                 admin    LookForRelease
 POST   /v2/updates/own                  member   UpdateItself
 GET    /v2/usage                        read     GetUsage

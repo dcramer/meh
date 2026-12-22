@@ -1,11 +1,15 @@
 use super::{
     State,
     keeping::keep_offered,
+    newer_commands,
     offers::{Offer, yours},
 };
-use crate::gateway::{
-    Gateway, Keep, Result, Step, View, While,
-    base::work::{Did, Every, Job, Next},
+use crate::{
+    gateway::{
+        Gateway, Keep, Result, Step, View, While,
+        base::work::{Asking, Did, Every, Job, Next},
+    },
+    now_ms,
 };
 use meh_link::{
     api::{
@@ -99,6 +103,15 @@ pub fn follow(view: &mut View) {
         is_shown: false,
     };
     view.work(|work| work.want(job, update));
+}
+
+pub fn look_now(view: &mut View) -> Vec<Asking> {
+    let mut asked = newer_commands::look_now(view);
+    if !is_all_there(view) {
+        let update = Key::new(Kind::ExtensionUpdates, "");
+        asked.push(view.work(|work| work.now(&update, now_ms())));
+    }
+    asked
 }
 
 async fn update(gateway: Gateway, _: String) -> Did {

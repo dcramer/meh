@@ -100,7 +100,10 @@ known! {
     GetProjectGuide: |_it, _index| Version::newest();
     GetThreadUsage: |it, index| Version::newest_of(with_those_below(index, it.thread)),
         with it.thread, at most every USED_AT_MOST_EVERY_MS;
-    ListNotifications: |_it, _index| Version::newest();
+    ListNotifications: |it, index| {
+        let is_first = it.after.is_none();
+        Version::newest_of(is_first.then_some(index.notifications.updated_ms))
+    };
     ReadTrail: |it, index| Version::newest_of((seq(index, it.thread), is_away(index, it.thread))),
         with it.thread;
 }

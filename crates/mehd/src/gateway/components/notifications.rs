@@ -2,6 +2,7 @@ mod news;
 mod requests;
 mod ringing;
 mod store;
+mod updated;
 
 #[cfg(test)]
 pub use news::whats_news;
@@ -9,6 +10,7 @@ pub use requests::routes;
 #[cfg(test)]
 pub use requests::{list_notifications, say_what_rings};
 pub use ringing::{Due, Ringing, due, settle, who_rings};
+pub use updated::have_updated;
 
 use crate::gateway::{
     Result, Step, View,
@@ -30,6 +32,7 @@ use news::{Around, Next, next};
 use ringing::{is_away, last_used_ms};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use store::Entry;
 
 const MINUTE_MS: u64 = 60 * 1000;
 const HOUR_MS: u64 = 60 * MINUTE_MS;
@@ -361,15 +364,26 @@ fn page(view: &View, after: Option<&str>, limit: usize) -> Result<NotificationPa
     let unread = view.mine::<State>().unread.keys();
     let hidden = unread.filter(|thread| !is_shown(thread)).count();
     let rows = view.read(|db| store::page(db, after, limit + hidden + 1, shown.cleared_ms))?;
-    let came = rows.into_iter().map(|row| row.is);
-    let came = came.filter(|is| is.read_ms.is_some() || is_shown(&is.thread));
-    let mut items: Vec<_> = came.collect();
-    let has_more = items.len() > limit;
-    items.truncate(limit);
-    let next = items.last().filter(|_| has_more).map(|is| is.id.clone());
+    let came = rows.into_iter().filter(|entry| match entry {
+        Entry::OfAThread(row) => row.is.read_ms.is_some() || is_shown(&row.is.thread),
+        Entry::OfAnUpdate(_) => true,
+    });
+    let mut came: Vec<_> = came.collect();
+    let has_more = came.len() > limit;
+    came.truncate(limit);
+    let next = came.last().filter(|_| has_more);
+    let next = next.map(|entry| entry.id().to_owned());
+    let (mut items, mut updates) = (vec![], vec![]);
+    for entry in came {
+        match entry {
+            Entry::OfAThread(row) => items.push(row.is),
+            Entry::OfAnUpdate(logged) => updates.push(logged.is),
+        }
+    }
     let not_on_the_list = view.not_on_the_list(items.iter().map(|is| is.thread));
     Ok(NotificationPage {
         items,
+        updates,
         next,
         not_on_the_list,
     })

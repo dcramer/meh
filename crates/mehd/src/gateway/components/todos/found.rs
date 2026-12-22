@@ -6,7 +6,7 @@ use meh_link::{
         connectors::{Act, ConnectorState, WayIn},
         extensions::{OnDevice, RunsOn},
         sign_ins::SignInTo,
-        todos::What,
+        todos::{Repositories, What},
         updates::{Of, Stage},
     },
     concern::Concern,
@@ -146,6 +146,16 @@ fn of_wanted_skills(index: &Index, found: &mut Found) {
     }
 }
 
+fn of_repositories(index: &Index, found: &mut Found) {
+    let changed = index.skills.iter();
+    let changed = changed.filter(|(id, _)| index.skills_to_review(id).next().is_some());
+    if let Some(newest_ms) = changed.map(|(_, its)| its.changed_ms).max() {
+        let skills_in = Repositories::GitHub;
+        let asks = found.entry(What::RepositorySkills { skills_in });
+        asks.or_default().newest_ms = Some(newest_ms);
+    }
+}
+
 fn of_the_devices_themselves(index: &Index, found: &mut Found) {
     let updates = index.updates.iter().flatten();
     let gave_up = updates.filter(|(_, its)| its.is.needs_a_look());
@@ -250,6 +260,7 @@ pub(super) fn found(index: &Index) -> Found {
     of_profiles(index, &mut found);
     of_connectors(index, &mut found);
     of_wanted_skills(index, &mut found);
+    of_repositories(index, &mut found);
     of_the_devices_themselves(index, &mut found);
     of_agents(index, &mut found);
     of_extensions(index, &mut found);
@@ -329,6 +340,6 @@ pub(super) fn cant_tell_yet(index: &Index, what: What) -> bool {
                 is_unknown && from.as_mark() == wanted_from
             })
         }
-        What::SignIn(SignInTo::Connector { .. }) => false,
+        What::SignIn(SignInTo::Connector { .. }) | What::RepositorySkills { .. } => false,
     }
 }

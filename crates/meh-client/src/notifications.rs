@@ -3,12 +3,13 @@ use crate::{
     board::Board,
     known::Showings,
     pull_request::{self, Tone},
-    todos, words,
+    todos, underway, words,
 };
 use meh_link::api::{
     Index, Threads,
     notifications::{
-        About, Happened, ListNotifications, Notification, NotificationPage, Notifications,
+        About, FinishedUpdate, Happened, ListNotifications, Notification, NotificationPage,
+        Notifications, Updated,
     },
 };
 use meh_proto::{
@@ -31,7 +32,7 @@ fn newest() -> ListNotifications {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Line {
     pub id: String,
-    pub thread: ThreadId,
+    pub thread: Option<ThreadId>,
     pub title: String,
     pub within: Option<String>,
     pub what: String,
@@ -52,6 +53,11 @@ impl Line {
     }
 
     pub fn aloud(&self) -> String {
+        if self.thread.is_none() {
+            let said = [&self.title, &self.detail, &self.when].into_iter();
+            let said = said.filter(|said| !said.is_empty()).map(String::as_str);
+            return said.collect::<Vec<_>>().join(", ");
+        }
         let state = match self.state {
             State::NeedsYou => ", needs you",
             State::Failed => ", failed, unread",
@@ -124,7 +130,7 @@ fn line(named: Named, is: &Notification, when: String) -> Option<Line> {
     let needs_you = is.what.needs_you();
     Some(Line {
         id: is.id.clone(),
-        thread: is.thread,
+        thread: Some(is.thread),
         title: summary.title.clone(),
         within: named.parent(is.thread).map(|(_, title)| title),
         what: what(&is.what, is_archived),
@@ -150,6 +156,33 @@ fn line(named: Named, is: &Notification, when: String) -> Option<Line> {
         can_read: state != State::Quiet && !needs_you,
         can_put_back: state == State::Quiet && !needs_you,
         can_restore: is_archived && matches!(is.what, Happened::Archived { .. }),
+    })
+}
+
+fn line_of_update(index: &Index, is: &FinishedUpdate, when: String) -> Option<Line> {
+    let name = match &is.what {
+        Updated::Meh => "meh".to_owned(),
+        Updated::Agent { agent } => agent.name().to_owned(),
+        Updated::Extension { extension } => index.state.extension_name(extension),
+        Updated::Skills { repository } => underway::repository_name(index, repository),
+        Updated::Unknown => return None,
+    };
+    let on: Vec<_> = is.on.iter().copied().collect();
+    Some(Line {
+        id: is.id.clone(),
+        thread: None,
+        title: format!("Updated {name}"),
+        within: None,
+        what: "Updated".into(),
+        words: None,
+        detail: underway::on_devices(index, &on).unwrap_or_default(),
+        icon: "circle-check",
+        tone: None,
+        when,
+        state: State::Quiet,
+        can_read: false,
+        can_put_back: false,
+        can_restore: false,
     })
 }
 
@@ -224,6 +257,7 @@ fn short(at_ms: u64, now: u64) -> String {
 pub struct History {
     pages: Showings<ListNotifications>,
     all: Vec<Notification>,
+    updates: Vec<FinishedUpdate>,
     besides: Threads,
     newest: Option<Arc<NotificationPage>>,
     paged: BTreeSet<String>,
@@ -282,11 +316,14 @@ impl History {
         if self.newest.as_ref().is_some_and(has_it) {
             return;
         }
-        let oldest = newest.items.last();
-        let joins = oldest.is_some_and(|oldest| self.paged.contains(&oldest.id));
+        let threads = newest.items.iter().map(|is| (is.at_ms, &is.id));
+        let updates = newest.updates.iter().map(|is| (is.at_ms, &is.id));
+        let oldest = threads.chain(updates).min();
+        let joins = oldest.is_some_and(|(_, oldest)| self.paged.contains(oldest));
         let next = self.next.take();
         if !joins {
             self.all.retain(|is| is.read_ms.is_none());
+            self.updates.clear();
             self.paged.clear();
         }
         self.add(&newest);
@@ -331,12 +368,19 @@ impl History {
             self.all.push(is.clone());
             self.paged.insert(is.id.clone());
         }
+        for is in &page.updates {
+            self.updates.retain(|own| own.id != is.id);
+            self.updates.push(is.clone());
+            self.paged.insert(is.id.clone());
+        }
         self.sort();
     }
 
     fn sort(&mut self) {
         let key = |is: &Notification| Reverse((is.at_ms, is.id.clone()));
         self.all.sort_by_cached_key(key);
+        let key = |is: &FinishedUpdate| Reverse((is.at_ms, is.id.clone()));
+        self.updates.sort_by_cached_key(key);
     }
 
     fn older(&self) -> Option<ListNotifications> {
@@ -358,15 +402,14 @@ impl History {
     pub fn days(&self, index: &Index, now: u64) -> Vec<Day> {
         let today = words::start_of_day(now);
         let cleared_ms = self.cleared_ms.unwrap_or_default();
-        let mut days: Vec<(u64, Day)> = vec![];
+        let when = |at_ms| match words::start_of_day(at_ms) == today {
+            true => short(at_ms, now),
+            false => words::clock(at_ms),
+        };
+        let mut lines = vec![];
         let mut had = BTreeSet::new();
         for is in &self.all {
-            let day = words::start_of_day(is.at_ms);
-            let when = match day == today {
-                true => short(is.at_ms, now),
-                false => words::clock(is.at_ms),
-            };
-            let Some(mut line) = line(Named::new(index, &self.besides), is, when) else {
+            let Some(mut line) = line(Named::new(index, &self.besides), is, when(is.at_ms)) else {
                 continue;
             };
             let is_its_newest = had.insert(is.thread);
@@ -375,6 +418,17 @@ impl History {
             }
             line.can_put_back &= is_its_newest;
             line.can_restore &= is_its_newest;
+            lines.push((is.at_ms, line));
+        }
+        let updates = self.updates.iter().filter(|is| is.at_ms > cleared_ms);
+        lines.extend(updates.filter_map(|is| {
+            let line = line_of_update(index, is, when(is.at_ms))?;
+            Some((is.at_ms, line))
+        }));
+        lines.sort_by_key(|(at_ms, _)| Reverse(*at_ms));
+        let mut days: Vec<(u64, Day)> = vec![];
+        for (at_ms, line) in lines {
+            let day = words::start_of_day(at_ms);
             match days.last_mut().filter(|(at, _)| *at == day) {
                 Some((_, last)) => last.lines.push(line),
                 None => {
@@ -401,6 +455,7 @@ fn name_of_day(day: u64, today: u64) -> String {
 mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
+    use meh_proto::profile::Harness;
 
     const HOUR: u64 = 3_600_000;
     const NOW: u64 = 1_790_000_000_000;
@@ -665,7 +720,12 @@ mod tests {
             is_told(&mut bench, &note(thread, NOW, what));
         }
         let lines = unread(&bench.index, NOW);
-        let of = |thread| lines.iter().find(|line| line.thread == thread).unwrap();
+        let of = |thread| {
+            lines
+                .iter()
+                .find(|line| line.thread == Some(thread))
+                .unwrap()
+        };
         let adds = |thread| {
             let line = of(thread);
             (line.within.as_deref(), line.words.as_deref(), &*line.detail)
@@ -682,5 +742,47 @@ mod tests {
             of(asked).aloud(),
             "Check it on a Mac, needs you, Which?, in Clear the backlog, now"
         );
+    }
+
+    #[test]
+    fn finished_updates_are_read_lines_between_the_threads() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("Fix the menus", |_| {});
+        let update = |id: &str, at_ms, what| FinishedUpdate {
+            id: id.into(),
+            at_ms,
+            what,
+            on: BTreeSet::new(),
+        };
+        let agent = Harness::Codex;
+        let page = NotificationPage {
+            items: vec![Notification {
+                read_ms: Some(NOW - 2 * HOUR),
+                ..note(thread, NOW - 2 * HOUR, Happened::Finished)
+            }],
+            updates: vec![
+                update("meh", NOW - HOUR, Updated::Meh),
+                update("codex", NOW - 3 * HOUR, Updated::Agent { agent }),
+                update("later", NOW, Updated::Unknown),
+            ],
+            ..NotificationPage::default()
+        };
+        let mut history = History::default();
+        history.starts_with(Arc::new(page));
+        history.learn(&bench.index.notifications, NOW);
+        let days = history.days(&bench.index, NOW);
+        let lines: Vec<_> = days.iter().flat_map(|day| &day.lines).collect();
+        let titles: Vec<_> = lines.iter().map(|line| &*line.title).collect();
+        let its = &*bench.index.threads[&thread].summary.title;
+        assert_eq!(titles, ["Updated meh", its, "Updated Codex"]);
+        assert!(lines.iter().all(|line| !line.is_unread()));
+        assert_eq!(lines[0].thread, None);
+        assert!(!lines[0].can_put_back && can_be_cleared(&[lines[0].clone()]));
+        assert_eq!(lines[0].aloud(), format!("Updated meh, {}", lines[0].when));
+
+        bench.index.notifications.cleared_ms = NOW - HOUR;
+        history.learn(&bench.index.notifications, NOW);
+        history.cleared_ms = Some(NOW - HOUR);
+        assert_eq!(history.days(&bench.index, NOW), []);
     }
 }

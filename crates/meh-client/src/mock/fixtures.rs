@@ -5,10 +5,11 @@ use meh_link::{
         ConnectorSignIn, GitHub, Index, KnownSkill, KnownSkills, Listed, Notification, States,
         WorkerInfo,
         agents::{AgentFailure, AgentVersion, AgentsThere, ModelsOf, Offered},
-        notifications::Happened,
+        notifications::{FinishedUpdate, Happened, Updated},
         projects::ProjectsThere,
         sign_ins::SignInTo,
         todos::{Todo, What},
+        updates::{Of, Stage, Underway, UpdateState, Updating},
         usage::{UsageKept, Used},
     },
     client::Paired,
@@ -147,6 +148,7 @@ pub struct Seed {
     pub usage: UsageKept,
     pub loads: HashMap<DeviceId, LoadReport>,
     pub history: Vec<Notification>,
+    pub updates: Vec<FinishedUpdate>,
     pub initial_offline: Option<String>,
     pub initial_refused: Option<String>,
     pub is_suspended: bool,
@@ -270,6 +272,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
             usage: UsageKept::default(),
             loads: HashMap::new(),
             history: vec![],
+            updates: vec![],
             initial_offline: None,
             initial_refused: None,
             is_suspended: false,
@@ -376,6 +379,8 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
             changed: vec![],
             newest: "a1b2c3d".into(),
             updated_ms: now.saturating_sub(DAY),
+            changed_ms: 0,
+            is_coming: false,
         },
     );
 
@@ -1192,6 +1197,10 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
         now,
     );
 
+    let updates = match scenario {
+        Scenario::Long => updating(&mut index, [gateway_id, studio_id], now),
+        _ => vec![],
+    };
     let initial_offline =
         (scenario == Scenario::Offline).then(|| "macbook is offline (simulated)".into());
     let initial_refused =
@@ -1204,11 +1213,58 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
         usage,
         loads,
         history,
+        updates,
         initial_offline,
         initial_refused,
         is_suspended: scenario == Scenario::Suspended,
         now_ms: now,
     }
+}
+
+fn updating(index: &mut Index, devices: [DeviceId; 2], now: u64) -> Vec<FinishedUpdate> {
+    let [first, second] = devices;
+    let [.., codex, antigravity] = Harness::ALL;
+    let skills = || "acme/skills".to_owned();
+    let agent = |agent, on| Of::Agent { agent, on };
+    let rows = [
+        (Of::Device { device: first }, Stage::Going),
+        (Of::Device { device: second }, Stage::Waits),
+        (agent(codex, first), Stage::Going),
+        (agent(antigravity, second), Stage::Waits),
+        (
+            Of::Skills {
+                repository: skills(),
+            },
+            Stage::Going,
+        ),
+    ];
+    index.underway = rows.map(|(of, is)| Underway { of, is }).into();
+    let sending = UpdateState {
+        is: Updating::Sending {
+            version: "0.2.0".into(),
+            percent: 42,
+        },
+        ..UpdateState::default()
+    };
+    index.updates.get_or_insert_default().insert(first, sending);
+    let finished = [
+        (Updated::Meh, devices.into(), 20),
+        (
+            Updated::Skills {
+                repository: skills(),
+            },
+            BTreeSet::new(),
+            95,
+        ),
+        (Updated::Agent { agent: codex }, [first].into(), 400),
+    ];
+    let finished = finished.map(|(what, on, minutes)| FinishedUpdate {
+        id: format!("update {minutes}"),
+        at_ms: now.saturating_sub(minutes * 60 * 1000),
+        what,
+        on,
+    });
+    finished.into()
 }
 
 fn start_log(

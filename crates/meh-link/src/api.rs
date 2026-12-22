@@ -121,7 +121,7 @@ pub struct Index {
     pub skills: BTreeMap<String, KnownSkills>,
     #[serde(default)]
     pub updates: Option<updates::Updates>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "those_known")]
     pub underway: Vec<updates::Underway>,
     #[serde(default, deserialize_with = "if_known")]
     pub newer: Option<updates::NewerBuild>,
@@ -212,6 +212,8 @@ pub struct KnownSkills {
     pub changed: Vec<String>,
     pub newest: String,
     pub updated_ms: u64,
+    pub changed_ms: u64,
+    pub is_coming: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -432,6 +434,13 @@ pub struct ConnectorSignIn {
 }
 
 impl Index {
+    pub fn skills_to_review(&self, repository: &str) -> impl Iterator<Item = &String> {
+        let picked = self.state.skills.get(repository).map(|its| &its.picked);
+        let changed = self.skills.get(repository).map(|its| its.changed.iter());
+        let changed = changed.into_iter().flatten();
+        changed.filter(move |name| picked.is_some_and(|picked| picked.has(name)))
+    }
+
     pub fn apply(&mut self, news: News) {
         match news {
             News::All { index: all } => *self = *all,
@@ -545,6 +554,7 @@ impl Index {
             News::Notified { thread, .. } => drop(self.notifications.unread.remove(&thread)),
             News::NotificationsSeen { at_ms } => self.notifications.seen_ms = at_ms,
             News::NotificationsCleared { at_ms } => self.notifications.cleared_ms = at_ms,
+            News::UpdatesFinished { at_ms } => self.notifications.updated_ms = at_ms,
             News::NotOnTheList { .. }
             | News::Alert { .. }
             | News::SignInAlert { .. }
@@ -678,7 +688,7 @@ pub enum News {
     },
     Updates {
         updates: updates::Updates,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "those_known")]
         underway: Vec<updates::Underway>,
         #[serde(default, deserialize_with = "if_known")]
         newer: Option<updates::NewerBuild>,
@@ -717,6 +727,9 @@ pub enum News {
         at_ms: u64,
     },
     NotificationsCleared {
+        at_ms: u64,
+    },
+    UpdatesFinished {
         at_ms: u64,
     },
     Moved {

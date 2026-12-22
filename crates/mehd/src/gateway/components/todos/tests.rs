@@ -187,6 +187,31 @@ fn an_account_rings_once_however_many_threads_wait_for_it() {
 }
 
 #[test]
+fn a_kind_from_a_newer_mehd_doesnt_take_the_others_along() {
+    let home = Home::new();
+    home.is_signed_in(false);
+    home.a_thread_waits(1, now_ms());
+    home.puts_off(home.on_atlas());
+    {
+        let mut core = home.bench.gateway.core();
+        let known = core.view().mine::<State>().known.clone();
+        let mut rows = serde_json::to_value(Vec::from_iter(known)).unwrap();
+        let newer = serde_json::json!([{ "from_the_future": 1 }, Told::default()]);
+        rows.as_array_mut().unwrap().push(newer);
+        core.store.keep(KeptKind::Todos, &ALL, Some(&rows)).unwrap();
+    }
+    let known = &home
+        .bench
+        .opened_again()
+        .core()
+        .view()
+        .mine::<State>()
+        .known
+        .clone();
+    assert!(known[&What::SignIn(home.on_atlas())].put_off_ms.is_some());
+}
+
+#[test]
 fn what_was_put_off_is_quiet_until_another_thread_needs_it() {
     let home = Home::new();
     let gateway = &home.bench.gateway;

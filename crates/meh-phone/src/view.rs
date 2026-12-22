@@ -1,7 +1,7 @@
 use crate::{profiles, sign_ins, todos};
 use meh_client::{
     board::Board,
-    devices,
+    devices::{self, Shows},
     extensions::Pages,
     notifications::{self, History, Line},
     now_ms,
@@ -10,6 +10,7 @@ use meh_client::{
     pull_request::Together,
     questions, search, sidebar,
     system::{System, device_icon},
+    underway::{self, Mark, Row},
 };
 use meh_link::{api::Index, shared::Whose};
 use meh_proto::{id::DeviceId, thread::State};
@@ -93,6 +94,31 @@ fn lines(all: Vec<Line>) -> Vec<Value> {
     said.collect()
 }
 
+fn updates(rows: &[Row]) -> Vec<Value> {
+    let said = rows.iter().map(|row| {
+        json!({
+            "key": row.what.to_string(),
+            "words": row.words,
+            "beside": row.beside(),
+            "aloud": row.aloud(),
+            "stage": match row.shows {
+                Shows::Ready | Shows::Waiting => "waiting",
+                Shows::Sending(_) | Shows::Restarting | Shows::Proving => "going",
+                Shows::Updated => "done",
+            },
+            "share": row.percent().map(|percent| f64::from(percent) / 100.),
+        })
+    });
+    said.collect()
+}
+
+fn mark(mark: Mark) -> &'static str {
+    match mark {
+        Mark::Turning => "turning",
+        Mark::Waiting => "waiting",
+    }
+}
+
 pub fn build(
     board: &Board,
     own: DeviceId,
@@ -103,6 +129,7 @@ pub fn build(
 ) -> Value {
     let (index, now) = (&*board.index, now_ms());
     let as_of = board.as_of();
+    let underway = underway::rows(as_of.is_none().then_some(index), false);
     let sections: Vec<Value> = sidebar::sections(index, showing)
         .into_iter()
         .map(|section| {
@@ -215,6 +242,8 @@ pub fn build(
         "agent_choices": agent_choices,
         "ways_to_pay": profiles::ways_to_pay(&index.state),
         "news": notifications::news(index, own).map(state),
+        "updates": updates(&underway),
+        "updating": underway::mark(&underway).map(mark),
         "unread": lines(notifications::unread(index, now)),
         "nothing_new": board.nothing_new(),
         "history": history.map(|all| {

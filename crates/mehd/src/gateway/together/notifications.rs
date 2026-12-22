@@ -4,7 +4,7 @@ use crate::gateway::{
     components::{
         members,
         notifications::{self, Due, Ringing},
-        todos,
+        todos, updates,
     },
     shared::{access::Caller, api::Routes},
 };
@@ -67,9 +67,28 @@ pub fn tick(core: &mut Core, now_ms: u64) {
         return;
     }
     notifications::show_what_came(&mut view, now_ms);
+    log_updates(core);
     ring(core, now_ms);
     ring_for_todos(core, now_ms);
     ring_at_the_door(core, now_ms);
+}
+
+fn log_updates(core: &mut Core) {
+    let finished = updates::finished(&core.view());
+    if finished.is_empty() {
+        return;
+    }
+    let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
+        notifications::have_updated(step, &finished)
+    });
+    let is_new = updates::starts_to_fail(&mut core.view(), saved.is_err());
+    match saved {
+        Ok(()) => updates::were_logged(&mut core.view()),
+        Err(error) if is_new => {
+            meh_telemetry::report!(error, "couldn't save what was updated");
+        }
+        Err(_) => {}
+    }
 }
 
 fn ring_at_the_door(core: &mut Core, now_ms: u64) {

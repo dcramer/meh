@@ -3,7 +3,9 @@ use crate::{
     connectors::{self, Skill},
     extensions,
     provider_keys::provider_icon,
-    sign_ins, skills, words,
+    sign_ins,
+    skills::{self, Repository},
+    words,
 };
 use meh_link::{
     api::{
@@ -56,7 +58,8 @@ impl Row {
             What::SignIn(SignInTo::Connector { .. })
             | What::Extension { .. }
             | What::Skills { .. }
-            | What::WantedSkills { .. } => None,
+            | What::WantedSkills { .. }
+            | What::RepositorySkills { .. } => None,
         });
         all.collect()
     }
@@ -75,6 +78,7 @@ enum Kind {
     Extension,
     Skills,
     WantedSkills(SourceMark),
+    RepositorySkills,
 }
 
 impl Kind {
@@ -93,6 +97,7 @@ impl Kind {
             What::Extension { .. } => Self::Extension,
             What::Skills { .. } => Self::Skills,
             What::WantedSkills { wanted_from } => Self::WantedSkills(wanted_from),
+            What::RepositorySkills { .. } => Self::RepositorySkills,
         }
     }
 
@@ -109,6 +114,7 @@ impl Kind {
             Self::Extension => "extension".to_owned(),
             Self::Skills => "skills".to_owned(),
             Self::WantedSkills(from) => format!("wanted-skills-{}", String::from(from)),
+            Self::RepositorySkills => "repository-skills".to_owned(),
         }
     }
 }
@@ -227,6 +233,29 @@ fn of_skills(index: &Index, whats: &[What]) -> Option<(Logo, String)> {
     (many > 0).then_some((Logo::Extensions, words))
 }
 
+pub fn changed_repositories(index: &Index) -> Vec<Repository> {
+    let mut all = skills::repositories(index);
+    all.retain(|its| index.skills_to_review(&its.repository).next().is_some());
+    all
+}
+
+fn of_repositories(index: &Index) -> Option<(Logo, String)> {
+    let all = changed_repositories(index);
+    let many = all.iter();
+    let many: usize = many
+        .map(|its| index.skills_to_review(&its.repository).count())
+        .sum();
+    let skills = words::count(many as u64, "skill");
+    let words = match &all[..] {
+        [] => return None,
+        [only] => format!("{skills} changed in {}", only.name),
+        several => {
+            format!("{skills} changed in {} repositories", several.len())
+        }
+    };
+    Some((Logo::Extensions, words))
+}
+
 pub fn can_update(index: &Index, devices: &[DeviceId]) -> Vec<DeviceId> {
     let can = |id: &DeviceId| index.update_of(*id).is_some_and(|its| its.can.is_some());
     devices.iter().copied().filter(can).collect()
@@ -283,6 +312,7 @@ fn row(index: &Index, own: DeviceId, kind: Kind, whats: Vec<What>) -> Option<Row
             let its = skills::wanted(index, from);
             (its.map(|its| (its.logo, its.words)), "Review")
         }
+        Kind::RepositorySkills => (of_repositories(index), "Review"),
     };
     ((row.logo, row.words), row.button) = (said?, button);
     Some(row)

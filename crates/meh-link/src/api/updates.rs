@@ -218,9 +218,27 @@ pub struct CheckAgent {
 endpoint!(CheckAgent: POST "/v2/agents/{agent}/check" (agent), Profiles => NewestAgent);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CheckAgents {}
+pub struct CheckForUpdates {}
 
-endpoint!(CheckAgents: POST "/v2/agents/check" (), Admin => BTreeMap<String, NewestAgent>);
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FoundUpdates {
+    pub release: Option<String>,
+    pub release_trouble: Option<String>,
+    pub agents: BTreeMap<String, NewestAgent>,
+    pub skills: BTreeMap<String, FoundSkills>,
+    pub extensions_trouble: Option<String>,
+    pub is_still_looking: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FoundSkills {
+    pub is_newer: bool,
+    pub trouble: Option<String>,
+}
+
+endpoint!(CheckForUpdates: POST "/v2/updates/check" (), Admin => FoundUpdates);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateAgents {

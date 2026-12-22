@@ -1,4 +1,6 @@
-use super::{news, notifications as its_notifications, offers, setting_up, threads as its_threads};
+use super::{
+    checking, news, notifications as its_notifications, offers, setting_up, threads as its_threads,
+};
 use crate::gateway::{
     components::{
         agents, connectors, devices, exports, extensions, github, members, notifications, projects,
@@ -10,6 +12,7 @@ use crate::gateway::{
 pub fn routes() -> Routes {
     Routes::default()
         .and(agents::routes())
+        .and(checking::routes())
         .and(connectors::routes())
         .and(devices::routes())
         .and(exports::routes())

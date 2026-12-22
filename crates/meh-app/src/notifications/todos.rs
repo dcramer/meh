@@ -137,6 +137,14 @@ impl Shell {
                     self.show_skill(its.first, None, window, cx);
                 }
             }
+            What::RepositorySkills { .. } => {
+                let changed = todos::changed_repositories(&self.hub.read(cx).index);
+                let at = match &changed[..] {
+                    [only] => At::Skills(only.id),
+                    _ => At::Settings(Page::Skills),
+                };
+                self.go_from_the_bell(at, window, cx);
+            }
         }
     }
 

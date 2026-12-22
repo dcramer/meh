@@ -41,6 +41,7 @@ fun NotificationsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, go: (Strin
     val days = history?.rows("days").orEmpty()
     val shown = if (all) days.flatMap { it.rows("lines") } else gateway.state.rows("unread")
     val todos = gateway.state.rows("todos")
+    val updates = gateway.state.rows("updates")
     val readable = shown.filter { it.bool("can_read") }.map { it.str("id") }
     val news = if (LocalCovered.current) "" else gateway.state.str("news")
     LifecycleResumeEffect(news) {
@@ -76,8 +77,9 @@ fun NotificationsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, go: (Strin
                         TodoRow(gateway, row, at == 0, at == todos.lastIndex)
                     }
                     if (todos.isNotEmpty()) item { Spacer(Modifier.height(8.dp)) }
+                    items(updates, key = { "update-" + it.str("key") }) { UpdateRow(it) }
                     items(shown, key = { it.str("id") }) { line -> NotificationRow(gateway, line, go) }
-                    if (shown.isEmpty() && todos.isEmpty()) item { EmptyLine(gateway.state.str("nothing_new")) }
+                    if (shown.isEmpty() && todos.isEmpty() && updates.isEmpty()) item { EmptyLine(gateway.state.str("nothing_new")) }
                     item {
                         Box(Modifier.fillMaxWidth().height(Size.row).press { all = true }, Alignment.Center) {
                             Text("Show all", style = Type.control, color = look.quiet)
@@ -123,7 +125,7 @@ private fun NotificationRow(gateway: Gateway, line: JSONObject, go: (String) -> 
     }
     SwipeRow(
         actions, if (!line.isNull("within") || !line.isNull("words")) 56.dp else Size.row,
-        Modifier.semantics { contentDescription = line.str("aloud") }, { go(thread) }
+        Modifier.semantics { contentDescription = line.str("aloud") }, if (thread.isEmpty()) null else ({ go(thread) })
     ) {
         val unread = line.bool("is_unread")
         val tint = if (!line.isNull("tone")) look.colour(line.str("tone")) else if (unread) look.text else look.faint

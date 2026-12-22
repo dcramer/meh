@@ -16,6 +16,13 @@ pub enum What {
     Extension { extension: ExtensionId },
     Skills { skills_of: Whose },
     WantedSkills { wanted_from: SourceMark },
+    RepositorySkills { skills_in: Repositories },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Repositories {
+    GitHub,
 }
 
 impl What {

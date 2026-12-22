@@ -137,16 +137,16 @@ impl Shell {
         let hub = self.hub.read(cx);
         let news = notifications::news(&hub.index, hub.device);
         let is_open = matches!(self.over, Some(Over::Notifications(_)));
-        let is_updating = self.is_updating(cx);
+        let updating = meh_client::underway::mark(&self.underway(cx));
         let says = match news {
             Some(State::NeedsYou) => "Notifications, needs you",
             Some(_) => "Notifications, new",
-            None if is_updating => "Notifications, updating",
+            None if updating.is_some() => "Notifications, updating",
             None => "Notifications",
         };
         let (mark, edge) = match news {
             Some(state) => (Some(ui::mark(state, false, &look, cx)), 3.),
-            None => (is_updating.then(|| underway::ring(&look)), 1.),
+            None => (updating.map(|mark| underway::ring(mark, &look)), 1.),
         };
         ui::icon_button("bell", "bell", says, &self.holes, cx)
             .relative()
@@ -194,13 +194,13 @@ impl Shell {
         };
         let here = lines
             .iter()
-            .position(|line| popover.chosen == Some(line.thread));
+            .position(|line| popover.chosen.is_some() && popover.chosen == line.thread);
         let next = match here {
             Some(at) => at.checked_add_signed(by),
             None => (by > 0).then_some(0),
         };
         if let Some((at, line)) = next.and_then(|at| Some((at, lines.get(at)?))) {
-            popover.chosen = Some(line.thread);
+            popover.chosen = line.thread;
             popover.scroll.scroll_to_item(at + above);
             cx.notify();
         }
@@ -234,7 +234,7 @@ impl Shell {
         let rows: Vec<_> = lines
             .iter()
             .map(|line| {
-                let is_chosen = popover.chosen == Some(line.thread);
+                let is_chosen = popover.chosen.is_some() && popover.chosen == line.thread;
                 self.render_notification(line, is_chosen, cx)
             })
             .collect();
@@ -370,7 +370,7 @@ impl Shell {
             ui::icon_button(id, icon, label, &self.holes, cx)
         };
         let id = line.id.clone();
-        let restore = line.can_restore.then(|| {
+        let restore = thread.filter(|_| line.can_restore).map(|thread| {
             let restore = button("restore", "archive-restore", "Restore", cx);
             restore.on_click(cx.listener(move |shell, _, _, cx| {
                 cx.stop_propagation();
@@ -388,7 +388,7 @@ impl Shell {
                     .update(cx, |hub, cx| hub.read_notifications(ids, cx));
             }))
         });
-        let unread = line.can_put_back.then(|| {
+        let unread = thread.filter(|_| line.can_put_back).map(|thread| {
             let unread = button("unread", "circle-dot", "Mark as unread", cx);
             unread.on_click(cx.listener(move |shell, _, _, cx| {
                 cx.stop_propagation();
@@ -448,12 +448,20 @@ impl Shell {
                 None if is_unread => look.text,
                 None => look.faint,
             }));
-        div()
-            .id(group.clone())
-            .role(Role::Link)
-            .named(line.aloud())
-            .tab_index(0)
-            .group(group.clone())
+        let row = div().id(group.clone()).named(line.aloud());
+        let row = match thread {
+            None => row.role(Role::ListItem),
+            Some(thread) => row
+                .role(Role::Link)
+                .tab_index(0)
+                .cursor_pointer()
+                .lit(is_chosen.then_some(look.raise_3), look.raise_2)
+                .ring(look.focus)
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.open_notification(thread, window, cx);
+                })),
+        };
+        row.group(group.clone())
             .relative()
             .flex()
             .flex_none()
@@ -462,9 +470,6 @@ impl Shell {
             .h(if below.is_some() { TWO_LINES } else { ROW })
             .px(px(9.))
             .rounded(px(6.))
-            .cursor_pointer()
-            .lit(is_chosen.then_some(look.raise_3), look.raise_2)
-            .ring(look.focus)
             .child(icon)
             .child(
                 div()
@@ -495,9 +500,6 @@ impl Shell {
                             .group_hover(group, |style| style.visible())
                     })
                     .children(buttons)
-            }))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.open_notification(thread, window, cx);
             }))
             .into_any_element()
     }

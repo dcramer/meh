@@ -15,8 +15,8 @@ use crate::gateway::{
 use meh_link::api::{
     AskedUpdate, NewestAgent, for_worker, order,
     updates::{
-        AgentNotAsked, CheckAgent, CheckAgents, LookForRelease, UpdateAgent, UpdateAgents,
-        UpdateDevices, UpdateItself, UseChannel,
+        AgentNotAsked, CheckAgent, LookForRelease, UpdateAgent, UpdateAgents, UpdateDevices,
+        UpdateItself, UseChannel,
     },
 };
 use meh_link::release::name;
@@ -40,7 +40,6 @@ pub fn routes() -> Routes {
         .on(update_itself)
         .on(look_for_release)
         .on(check_agent)
-        .on(check_agents)
         .on(update_agent)
         .on(update_agents)
 }
@@ -181,7 +180,7 @@ async fn update_itself(gateway: Gateway, caller: Caller, _: UpdateItself) -> Res
     Ok(asked.remove(&own).unwrap_or_default())
 }
 
-async fn look_for_release(
+pub async fn look_for_release(
     gateway: Gateway,
     caller: Caller,
     _: LookForRelease,
@@ -221,12 +220,4 @@ async fn update_agents(
         );
     }
     Ok(not_asked)
-}
-
-async fn check_agents(
-    gateway: Gateway,
-    _: Caller,
-    _: CheckAgents,
-) -> Result<BTreeMap<String, NewestAgent>> {
-    Ok(newest_agents::check_all(&gateway).await)
 }

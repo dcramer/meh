@@ -1,10 +1,14 @@
 use super::{Threads, endpoint::endpoint};
 use meh_proto::{
-    readable::known,
-    {event::Archived, id::ThreadId},
+    readable::{known, those_known},
+    {
+        event::Archived,
+        id::{DeviceId, ThreadId},
+        profile::Harness,
+    },
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notification {
@@ -56,6 +60,32 @@ pub enum About {
     Other,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Updated {
+    Meh,
+    Agent {
+        agent: Harness,
+    },
+    Extension {
+        extension: String,
+    },
+    Skills {
+        repository: String,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FinishedUpdate {
+    pub id: String,
+    pub at_ms: u64,
+    pub what: Updated,
+    #[serde(default)]
+    pub on: BTreeSet<DeviceId>,
+}
+
 impl Happened {
     pub fn needs_you(&self) -> bool {
         matches!(self, Self::NeedsYou { .. })
@@ -69,6 +99,7 @@ pub struct Notifications {
     pub unread: BTreeMap<ThreadId, Notification>,
     pub seen_ms: u64,
     pub cleared_ms: u64,
+    pub updated_ms: u64,
 }
 
 const MOST_IDS: usize = 512 * 1024;
@@ -84,6 +115,8 @@ pub struct ListNotifications {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct NotificationPage {
     pub items: Vec<Notification>,
+    #[serde(default, deserialize_with = "those_known")]
+    pub updates: Vec<FinishedUpdate>,
     #[serde(default)]
     pub next: Option<String>,
     #[serde(default)]

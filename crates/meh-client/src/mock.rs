@@ -35,7 +35,7 @@ use meh_link::{
         family,
         files::GetFile,
         notifications::{
-            ClearNotifications, ListNotifications, Notification, NotificationPage,
+            ClearNotifications, FinishedUpdate, ListNotifications, Notification, NotificationPage,
             ReadNotifications, SeeNotifications,
         },
         profiles::{AddProfile, ProfileSource},
@@ -97,6 +97,7 @@ struct World {
     usage: UsageKept,
     loads: HashMap<DeviceId, LoadReport>,
     history: Vec<Notification>,
+    updates: Vec<FinishedUpdate>,
     offline: Option<String>,
     refused: Option<String>,
     is_suspended: bool,
@@ -114,6 +115,7 @@ impl World {
             usage: seed.usage,
             loads: seed.loads,
             history: seed.history,
+            updates: seed.updates,
             offline: seed.initial_offline,
             refused: seed.initial_refused,
             is_suspended: seed.is_suspended,
@@ -318,6 +320,7 @@ impl Mock {
         world.usage = seed.usage;
         world.loads = seed.loads;
         world.history = seed.history;
+        world.updates = seed.updates;
         world.offline = seed.initial_offline;
         world.refused = seed.initial_refused;
         world.is_suspended = seed.is_suspended;
@@ -487,6 +490,10 @@ impl Mock {
                     .flatten();
                 reply(&NotificationPage {
                     items,
+                    updates: match start {
+                        0 => world.updates.clone(),
+                        _ => vec![],
+                    },
                     next,
                     ..NotificationPage::default()
                 })

@@ -35,7 +35,7 @@ pub use newer_commands::hold_back as hold_commands_back;
 pub use requests::routes;
 pub use shipped::{App, Apps};
 pub use store::packages_of_their_own;
-pub use updating::put_in;
+pub use updating::{look_now, put_in};
 
 use crate::gateway::{Result, View, base::Tx};
 use meh_link::{api::Index, place, release::Version, shared};

@@ -15,6 +15,7 @@ use crate::{
             Tx,
             kept::{KeptKind, keep, kept},
         },
+        shared::finished::Finished,
     },
     install::Sources,
     now_ms,
@@ -41,9 +42,11 @@ use underway::Following;
 
 use ages::is_current;
 pub use ages::{is_outdated, who_is_outdated};
-pub use newest_agents::{file as agent_file, follow};
-pub use requests::routes;
+pub use newest_agents::{check_all as check_agents, file as agent_file, follow};
+pub use requests::{look_for_release, routes};
 pub use sending::{hand_out, handed_out};
+
+const MOST_FINISHED: usize = 500;
 
 pub struct State {
     itself: Itself,
@@ -56,6 +59,8 @@ pub struct State {
     fetches: Fetches,
     notice: Option<String>,
     following: Following,
+    finished: Vec<Finished>,
+    is_failing: bool,
     changed: Arc<Notify>,
 }
 
@@ -78,6 +83,8 @@ pub fn load(tx: &Tx, home: &Path, agents: Sources) -> Result<State> {
         fetches: Fetches::default(),
         notice: None,
         following: Following::default(),
+        finished: vec![],
+        is_failing: false,
         changed: Arc::default(),
     })
 }
@@ -127,8 +134,12 @@ pub fn show(view: &mut View) {
     let (updates, newer) = (fleet(view).states(), newer(view));
     let has_nightlies = view.mine::<State>().itself.has_nightlies();
     let mut following = std::mem::take(&mut view.mine_mut::<State>().following);
-    let underway = following.follow(view.index(), &updates, now_ms());
-    view.mine_mut::<State>().following = following;
+    let (underway, finished) = following.follow(view.index(), &updates, now_ms());
+    let state = view.mine_mut::<State>();
+    state.following = following;
+    state.finished.extend(finished);
+    let too_many = state.finished.len().saturating_sub(MOST_FINISHED);
+    state.finished.drain(..too_many);
     let index = view.index();
     let is_same = index.updates.as_ref() == Some(&updates)
         && index.underway == underway
@@ -142,6 +153,19 @@ pub fn show(view: &mut View) {
             has_nightlies,
         });
     }
+}
+
+pub fn finished(view: &View) -> Vec<Finished> {
+    view.mine::<State>().finished.clone()
+}
+
+pub fn were_logged(view: &mut View) {
+    view.mine_mut::<State>().finished.clear();
+}
+
+pub fn starts_to_fail(view: &mut View, is_failing: bool) -> bool {
+    let was_failing = std::mem::replace(&mut view.mine_mut::<State>().is_failing, is_failing);
+    is_failing && !was_failing
 }
 
 pub fn changed(view: &mut View) {

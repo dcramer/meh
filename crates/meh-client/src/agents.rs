@@ -1,10 +1,9 @@
-use crate::{devices::Shows, limits::capital, todos::can_update_agent, words};
+use crate::{devices::Shows, limits::capital, words};
 use meh_link::{
     api::{
         Index, Listed, NewestAgent, NewestAgents,
         agents::{AgentState, AgentUpdate},
         settings::Change,
-        todos::What,
     },
     place,
     release::Version,
@@ -132,90 +131,7 @@ pub fn mark(index: &Index, of: Harness, now: u64) -> Option<(Shows, String)> {
     is_behind.then(|| (shows, format!("{} {}", of.name(), standing.title)))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Step {
-    Failed,
-    Downloads,
-    KeepsTrying,
-    Waits,
-    Soon,
-    Away,
-    Out,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Shown {
-    Calm,
-    Going,
-    Failed,
-    Out,
-}
-
 pub type OnDevices = BTreeMap<Harness, Vec<DeviceId>>;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Overall {
-    pub words: String,
-    pub is: Shown,
-    pub can_update: OnDevices,
-}
-
-impl Step {
-    fn of(index: &Index, on: DeviceId, agent: Harness, its: &AgentState) -> Option<Self> {
-        let what = What::FailedAgent {
-            failed_on: on,
-            agent,
-        };
-        if index.todos.iter().any(|todo| todo.what == what) {
-            return Some(Self::Failed);
-        }
-        Some(match its.behind.as_ref()? {
-            AgentUpdate::Failed {
-                tries_again: false, ..
-            } => Self::Failed,
-            AgentUpdate::Failed { .. } => Self::KeepsTrying,
-            AgentUpdate::Downloads => Self::Downloads,
-            AgentUpdate::Waits { .. } => Self::Waits,
-            AgentUpdate::Soon => Self::Soon,
-            AgentUpdate::WhenItsBack => Self::Away,
-            AgentUpdate::Out | AgentUpdate::IsAway => Self::Out,
-            AgentUpdate::IsGiven | AgentUpdate::Unknown => return None,
-        })
-    }
-
-    fn words(self, agents: &str, on: &str) -> String {
-        match self {
-            Self::Failed => format!("{agents} didn't update{on}"),
-            Self::Downloads => format!("Updating {agents}{on}"),
-            Self::KeepsTrying => format!("Couldn't update {agents}{on} yet. meh keeps trying"),
-            Self::Waits => format!("Updating {agents}{on} once no turn is running"),
-            Self::Soon => format!("Updating {agents}{on} soon"),
-            Self::Away => format!("Updating {agents}{on} once back online"),
-            Self::Out => format!("There's an update for {agents}"),
-        }
-    }
-
-    fn shown(self) -> Shown {
-        match self {
-            Self::Failed => Shown::Failed,
-            Self::Downloads => Shown::Going,
-            Self::Out => Shown::Out,
-            Self::KeepsTrying | Self::Waits | Self::Soon | Self::Away => Shown::Calm,
-        }
-    }
-}
-
-fn place(index: &Index, agents: &OnDevices) -> String {
-    let mut each = agents.values();
-    match (each.next().map(Vec::as_slice), each.next()) {
-        (Some(on @ ([_] | [_, _])), None) => {
-            let names = on.iter().map(|id| index.state.device_name(*id));
-            format!(" on {}", words::all(&names.collect::<Vec<_>>()))
-        }
-        (Some(on), None) => format!(" on {}", words::count(on.len() as u64, "device")),
-        _ => String::new(),
-    }
-}
 
 pub fn would_stop(index: &Index, change: &Change, now: u64) -> usize {
     let mut after = index.clone();
@@ -249,44 +165,7 @@ pub fn turning_on(index: &Index, profile: ProfileId) -> Option<Change> {
     })
 }
 
-pub fn overall(index: &Index) -> Option<Overall> {
-    let mut steps = BTreeMap::<Step, OnDevices>::new();
-    let mut has_agents = false;
-    for of in index.state.agents_on() {
-        for (device, its) in states(index, of) {
-            has_agents |= its.version.is_some();
-            if let Some(step) = Step::of(index, device, of, &its) {
-                let agents = steps.entry(step).or_default();
-                agents.entry(of).or_default().push(device);
-            }
-        }
-    }
-    let Some((step, agents)) = steps.pop_first() else {
-        let was_looked_for = |its: &NewestAgent| its.as_of_ms > 0;
-        let words = match index.newest_agents.values().any(was_looked_for) {
-            true => "Up to date",
-            false => "Not checked yet",
-        };
-        return has_agents.then(|| Overall {
-            words: words.to_owned(),
-            is: Shown::Calm,
-            can_update: OnDevices::new(),
-        });
-    };
-    let names: Vec<_> = agents.keys().map(|of| of.name().to_owned()).collect();
-    let words = step.words(&words::all(&names), &place(index, &agents));
-    let can_update = agents.into_iter().filter_map(|(of, on)| {
-        let on = can_update_agent(index, of, &on);
-        (!on.is_empty()).then_some((of, on))
-    });
-    Some(Overall {
-        words,
-        is: step.shown(),
-        can_update: can_update.collect(),
-    })
-}
-
-pub fn found(index: &Index, now: &NewestAgents) -> Vec<String> {
+pub(crate) fn found(index: &Index, now: &NewestAgents) -> Vec<String> {
     let is_behind = |name: &str, newest: &NewestAgent| {
         let mut workers = index.workers.values();
         workers.any(|info| {
@@ -306,7 +185,7 @@ pub fn found(index: &Index, now: &NewestAgents) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::devices::tests::Bench;
-    use meh_link::api::{AgentVersion, NextAgent, todos::Todo};
+    use meh_link::api::{AgentVersion, NextAgent};
 
     const NOW: u64 = 1_790_000_000_000;
     const OF: Harness = Harness::ClaudeCode;
@@ -438,77 +317,12 @@ mod tests {
         );
     }
 
-    impl Bench {
-        fn overall(&self) -> (String, Shown, usize) {
-            let its = overall(&self.index).unwrap();
-            (its.words, its.is, its.can_update.values().flatten().count())
-        }
-    }
-
-    #[test]
-    fn one_line_says_how_all_agents_are_with_the_worst_first() {
-        let mut bench = Bench::new();
-        let (first, second) = (bench.first, bench.second);
-        assert_eq!(overall(&bench.index), None);
-        bench.newest("2.1.354", None);
-        bench.has(first, "2.1.354", None);
-        bench.has(second, "2.1.354", None);
-        assert_eq!(bench.overall(), ("Up to date".into(), Shown::Calm, 0));
-        let names = [first, second].map(|id| bench.index.state.device_name(id));
-        let says = |bench: &Bench, words: &str, is, many| {
-            assert_eq!(bench.overall(), (words.to_owned(), is, many));
-        };
-
-        bench.has(first, "2.1.353", next(Some(NOW + 60_000), None));
-        let waits = format!(
-            "Updating Claude Code on {} once no turn is running",
-            names[0]
-        );
-        says(&bench, &waits, Shown::Calm, 1);
-        bench.has(second, "2.1.353", next(None, Some("no network")));
-        let tries = format!(
-            "Couldn't update Claude Code on {} yet. meh keeps trying",
-            names[1]
-        );
-        says(&bench, &tries, Shown::Calm, 1);
-        for id in [first, second] {
-            bench.has(id, "2.1.353", next(None, None));
-        }
-        let both = format!("Updating Claude Code on {}", words::all(&names));
-        says(&bench, &both, Shown::Going, 2);
-
-        let what = What::FailedAgent {
-            failed_on: second,
-            agent: OF,
-        };
-        bench.index.todos.push(Todo {
-            what,
-            since_ms: 1,
-            is_put_off: true,
-            runs_nothing: false,
-        });
-        let failed = format!("Claude Code didn't update on {}", names[1]);
-        says(&bench, &failed, Shown::Failed, 1);
-
-        bench.index.todos.clear();
-        bench.index.state.no_updates = true;
-        bench.has(first, "2.1.353", None);
-        bench.has(second, "2.1.354", None);
-        says(&bench, "There's an update for Claude Code", Shown::Out, 1);
-        bench.at(first).online = false;
-        says(&bench, "There's an update for Claude Code", Shown::Out, 0);
-        bench.index.state.no_updates = false;
-        let back = format!("Updating Claude Code on {} once back online", names[0]);
-        says(&bench, &back, Shown::Calm, 0);
-    }
-
     #[test]
     fn checking_says_who_is_behind_and_what_couldnt_be_checked() {
         let mut bench = Bench::new();
         let (first, second) = (bench.first, bench.second);
         bench.has(first, "2.1.354", None);
         bench.has(second, "2.1.354", None);
-        assert_eq!(bench.overall().0, "Not checked yet");
         let all = |version: &str, trouble: Option<&str>| {
             let its = NewestAgent {
                 version: version.into(),

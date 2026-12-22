@@ -11,9 +11,9 @@ use crate::{
     now_ms,
 };
 use meh_link::api::{
-    News, Report, Scope,
+    AgentVersion, News, Report, Scope,
     members::Knock,
-    notifications::{ListNotifications, Notification, SayWhatRings},
+    notifications::{ListNotifications, Notification, NotificationPage, SayWhatRings, Updated},
 };
 use meh_link::{
     concern::Concern,
@@ -23,6 +23,7 @@ use meh_link::{
 use meh_proto::{
     event::{Event, EventKind, TurnEnd, Usage},
     id::{DeviceId, ProjectId, QuestionId, ThreadId},
+    profile::Harness,
 };
 
 const MINUTE_MS: u64 = 60 * 1000;
@@ -125,11 +126,15 @@ impl Home {
         gateway.lets_in(self.laptop.id, &[Scope::Admin]).unwrap()
     }
 
-    fn all(&self) -> Vec<Notification> {
+    fn page(&self) -> NotificationPage {
         let asked = ListNotifications::default();
         let gateway = self.bench.gateway.clone();
         let page = at_once(list_notifications(gateway, self.caller(), asked));
-        page.unwrap().items
+        page.unwrap()
+    }
+
+    fn all(&self) -> Vec<Notification> {
+        self.page().items
     }
 
     fn its_id(&self) -> String {
@@ -317,4 +322,33 @@ fn a_device_at_the_door_rings_once_while_it_waits() {
     let alert = News::DoorAlert { device };
     assert_eq!(rang(), [(home.laptop.id, alert)]);
     assert_eq!(rang(), []);
+}
+
+#[test]
+fn what_a_device_says_it_updated_is_a_read_notification() {
+    let home = Home::new();
+    let gateway = &home.bench.gateway;
+    let (worker, link) = home.worker;
+    let agent = Harness::Codex;
+    let has = |version: &str| {
+        let mut info = gateway.index().workers[&worker].clone();
+        let its = AgentVersion {
+            version: version.into(),
+            ..AgentVersion::default()
+        };
+        info.agents.versions.insert(agent.name().to_owned(), its);
+        let reports = vec![Report::Info { info }];
+        gateway.report(worker, link, reports).unwrap();
+        gateway.tick(now_ms());
+        home.page().updates
+    };
+    assert_eq!(has("0.150.0"), []);
+    let updates = has("0.151.0");
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].what, Updated::Agent { agent });
+    assert_eq!(updates[0].on, [worker].into());
+    let index = gateway.index();
+    assert!(index.notifications.unread.is_empty());
+    assert_eq!(index.notifications.updated_ms, updates[0].at_ms);
+    assert_eq!(has("0.151.0").len(), 1, "it's logged once");
 }

@@ -12,8 +12,8 @@ use meh_link::{
         for_worker, order,
         settings::Change,
         updates::{
-            Act, Again, Blocked, CheckAgent, CheckAgents, Failing, GetBuildPart, GetBuildsToJoin,
-            GiveBuildPart, LookForRelease, Of, OfferBuilds, Stage, Underway, UpdateAgent,
+            Act, Again, Blocked, CheckAgent, CheckForUpdates, Failing, GetBuildPart,
+            GetBuildsToJoin, GiveBuildPart, Of, OfferBuilds, Stage, Underway, UpdateAgent,
             UpdateAgents, UpdateDevices, UpdateState, Updating, UseChannel,
         },
     },
@@ -647,12 +647,13 @@ async fn an_app_looks_for_updates() {
     let group = Handed::new().await;
     group.net.works();
     let (app, agent) = (&group.app, Harness::Codex);
-    let found = app.ask(LookForRelease {}).await.unwrap();
-    assert_eq!(found.as_deref(), Some("1.1.0"));
+    let found = app.ask(CheckForUpdates {}).await.unwrap();
+    assert_eq!(found.release.as_deref(), Some("1.1.0"));
+    assert_eq!(found.release_trouble, None);
+    assert!(found.agents.is_empty() && found.skills.is_empty());
     let behind = app.ask(UpdateAgent { agent }).await.unwrap();
     assert!(behind.is_empty());
     app.ask(CheckAgent { agent }).await.unwrap();
-    assert!(app.ask(CheckAgents {}).await.unwrap().is_empty());
     let on = [(agent, vec![group.own.id])].into();
     assert!(app.ask(UpdateAgents { on }).await.unwrap().is_empty());
     let odd = AskForAgent {

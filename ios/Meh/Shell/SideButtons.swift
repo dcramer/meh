@@ -49,7 +49,9 @@ struct SideButtons: View {
             Spacer(minLength: 0)
             if isList, fits(top: [1], bottom: [2]) {
                 group {
-                    button("bell", gateway.newsName, dot: gateway.news) { act(.go(.notifications)) }
+                    button("bell", gateway.newsName, dot: gateway.news, updating: gateway.updating) {
+                        act(.go(.notifications))
+                    }
                     button("settings", "Settings") { act(.go(.settings)) }
                 }
             }
@@ -117,7 +119,8 @@ struct SideButtons: View {
     }
 
     private func button(
-        _ icon: String, _ name: String, isOn: Bool = false, dot: RowState? = nil, action: @escaping () -> Void
+        _ icon: String, _ name: String, isOn: Bool = false, dot: RowState? = nil, updating: UpdateMark? = nil,
+        action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Slot(icon: icon, colour: isOn ? look.text : look.quiet)
@@ -125,6 +128,11 @@ struct SideButtons: View {
                 .overlay(alignment: .topTrailing) {
                     if let dot {
                         StateMark(state: dot)
+                            .background { Circle().fill(isOn ? look.raise3 : ground).frame(width: 12, height: 12) }
+                            .padding(.top, 6)
+                            .padding(.trailing, 5)
+                    } else if let updating {
+                        BellUpdate(mark: updating)
                             .background { Circle().fill(isOn ? look.raise3 : ground).frame(width: 12, height: 12) }
                             .padding(.top, 6)
                             .padding(.trailing, 5)

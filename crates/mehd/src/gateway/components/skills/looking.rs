@@ -1,5 +1,5 @@
 use super::{
-    LONGEST_LOOK, Newest, Refused, State, Version, archive, changed_versions,
+    LONGEST_LOOK, Newest, Refused, State, Version, archive, changed_versions, comes,
     packs::{self, Coming, Packed},
     settle,
 };
@@ -14,7 +14,7 @@ use crate::gateway::{
 use meh_proto::skills::repository_of;
 use reqwest::Method;
 use serde_json::Value;
-use std::{collections::BTreeSet, io::Write, path::Path, time::Duration};
+use std::{io::Write, path::Path, time::Duration};
 use tokio::time::timeout;
 
 const LARGEST_ARCHIVE: u64 = 200 * 1024 * 1024;
@@ -51,6 +51,20 @@ impl From<Unusable> for Failed {
     }
 }
 
+fn shows_an_update(gateway: &Gateway, repository: &str) -> crate::gateway::Result<()> {
+    gateway.with(|core| {
+        let view = core.view();
+        let in_use = &view.mine::<State>().known.in_use;
+        if view.index().state.no_updates || !in_use.contains_key(repository) {
+            return Ok(());
+        }
+        core.save(While::ItsTheGateway, Keep::Soon, |step| {
+            comes(step, repository.to_owned());
+            Ok(())
+        })
+    })
+}
+
 pub(super) async fn look(gateway: Gateway, repository: String) -> Did {
     let github = gateway.with(|core| core.view().github().clone());
     let head = head(&github, &repository).await?;
@@ -78,14 +92,19 @@ pub(super) async fn look(gateway: Gateway, repository: String) -> Did {
             };
             (Ok(same), None)
         }
-        None => match fetch(&github, &folder, &repository, &head).await {
-            Ok((version, coming)) => (Ok(version), Some(coming)),
-            Err(Unusable::AsLongAsItsThis(why)) => {
-                let commit = head.commit;
-                (Err(Refused { commit, why }), None)
+        None => {
+            if head.is_yours {
+                shows_an_update(&gateway, &repository)?;
             }
-            Err(Unusable::ForNow(trouble)) => return Err(trouble.into()),
-        },
+            match fetch(&github, &folder, &repository, &head).await {
+                Ok((version, coming)) => (Ok(version), Some(coming)),
+                Err(Unusable::AsLongAsItsThis(why)) => {
+                    let commit = head.commit;
+                    (Err(Refused { commit, why }), None)
+                }
+                Err(Unusable::ForNow(trouble)) => return Err(trouble.into()),
+            }
+        }
     };
     let has_come = coming.is_some();
     let why = newest.as_ref().err().map(|refused| refused.why.clone());
@@ -93,6 +112,8 @@ pub(super) async fn look(gateway: Gateway, repository: String) -> Did {
         if has_come {
             packs::may_be_left(&mut core.view());
         }
+        let mut view = core.view();
+        view.mine_mut::<State>().coming.remove(&repository);
         core.save(While::ItsTheGateway, Keep::Soon, |step| {
             if let (Some(coming), Ok(version)) = (coming, &newest) {
                 coming.stays_as(&version.sum).map_err(packs::unsaved)?;
@@ -178,8 +199,7 @@ pub(super) async fn fetch(
         is_yours: head.is_yours,
         has_whole_abouts: true,
         skills,
-        waiting: BTreeSet::new(),
-        since_ms: 0,
+        ..Version::default()
     };
     Ok((version, coming))
 }

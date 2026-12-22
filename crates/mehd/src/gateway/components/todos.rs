@@ -18,6 +18,7 @@ use meh_link::api::{
 };
 use meh_proto::id::{DeviceId, ProfileId};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 const GATHER_MS: u64 = 30 * 1000;
@@ -40,8 +41,10 @@ pub struct State {
 }
 
 pub fn load(tx: &Tx) -> Result<State> {
-    let mut rows = kept::kept::<String, Vec<(What, Told)>>(tx, KeptKind::Todos)?;
-    let known: Known = rows.remove(ALL).into_iter().flatten().collect();
+    let mut rows = kept::kept::<String, Vec<(Value, Told)>>(tx, KeptKind::Todos)?;
+    let rows = rows.remove(ALL).into_iter().flatten();
+    let known = rows.filter_map(|(what, told)| Some((serde_json::from_value(what).ok()?, told)));
+    let known: Known = known.collect();
     Ok(State {
         kept: known.clone(),
         known,
@@ -163,7 +166,8 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
         What::SignIn(SignInTo::Connector { .. })
         | What::Extension { .. }
         | What::Skills { .. }
-        | What::WantedSkills { .. } => false,
+        | What::WantedSkills { .. }
+        | What::RepositorySkills { .. } => false,
     };
     let stays = before.iter().filter(|(what, _)| !goes(what));
     let stays: Known = stays.map(|(what, told)| (*what, *told)).collect();

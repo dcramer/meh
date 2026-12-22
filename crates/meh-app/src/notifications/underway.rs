@@ -2,7 +2,7 @@ use super::*;
 use crate::{hub::Status, update_ring, updates::Standing};
 use meh_client::{
     sidebar::Page,
-    underway::{self, Row, What},
+    underway::{self, Mark, Row, What},
 };
 use std::time::Instant;
 
@@ -18,10 +18,6 @@ impl Shell {
         };
         let app_updates = matches!(hub.updates.standing, Standing::Getting(_));
         underway::rows(is_current.then_some(&hub.index), app_updates)
-    }
-
-    pub(super) fn is_updating(&self, cx: &App) -> bool {
-        self.underway(cx).iter().any(Row::goes_on)
     }
 
     pub(super) fn render_underway(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -43,23 +39,21 @@ impl Shell {
 
     fn render_update(&self, row: &Row, cx: &mut Context<Self>) -> Stateful<Div> {
         let look = look(cx);
-        let (key, proven) = match row.what {
-            What::Device(device) => {
-                let trials = &self.hub.read(cx).updates.trials;
-                (device.to_string(), trials.share(device, Instant::now()))
-            }
-            What::App => ("app".to_owned(), 0.),
+        let key = row.what.to_string();
+        let trials = &self.hub.read(cx).updates.trials;
+        let (proven, leads_to) = match row.what {
+            What::Device(device) => (trials.share(device, Instant::now()), Page::Devices),
+            What::Agent(_) => (0., Page::Profiles),
+            What::Extension(_) => (0., Page::Extensions),
+            What::Skills(_) => (0., Page::Skills),
+            What::App => (0., Page::Devices),
         };
-        let percent = row.percent().map(|percent| format!("{percent}%"));
-        let aloud = match &percent {
-            Some(percent) => format!("{}, {percent}", row.words),
-            None => row.words.clone(),
-        };
+        let beside = row.beside();
         let ring = update_ring::draw(row.shows, proven, format!("bell-ring-{key}"), cx);
         div()
             .id(SharedString::from(format!("underway-{key}")))
             .role(Role::Button)
-            .named(aloud)
+            .named(row.aloud())
             .tab_index(0)
             .flex()
             .flex_none()
@@ -74,15 +68,19 @@ impl Shell {
             .ring(look.focus)
             .child(ring)
             .child(div().flex_1().min_w_0().truncate().child(row.words.clone()))
-            .children(percent.map(|percent| div().flex_none().text_size(px(12.)).child(percent)))
-            .on_click(cx.listener(|shell, _, window, cx| {
+            .children(beside.map(|beside| div().flex_none().text_size(px(12.)).child(beside)))
+            .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.over = None;
-                shell.go(At::Settings(Page::Devices), window, cx);
+                shell.go(At::Settings(leads_to), window, cx);
                 cx.notify();
             }))
     }
 }
 
-pub(super) fn ring(look: &crate::look::Look) -> AnyElement {
-    ui::turning(ui::icon("updating").size(RING), look.text)
+pub(super) fn ring(mark: Mark, look: &crate::look::Look) -> AnyElement {
+    let icon = ui::icon("updating").size(RING);
+    match mark {
+        Mark::Turning => ui::turning(icon, look.text),
+        Mark::Waiting => icon.text_color(look.quiet).into_any_element(),
+    }
 }

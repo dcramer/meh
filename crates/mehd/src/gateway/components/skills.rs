@@ -21,7 +21,7 @@ use crate::{
     packs::about::shortened,
 };
 use meh_link::api::{
-    KnownSkill, KnownSkills, News, order,
+    Index, KnownSkill, KnownSkills, News, order,
     work::{Key, Kind},
 };
 use meh_proto::{id::DeviceId, skills::Picked};
@@ -33,7 +33,7 @@ use std::{
 };
 
 pub use packs::pack_for;
-pub use requests::routes;
+pub use requests::{look_now, routes};
 pub use store::{NOTHING_FROM_CONNECTORS, NOTHING_PERSONAL, WITHOUT_MARKS};
 
 const OPEN: Duration = Duration::from_secs(5 * 60);
@@ -51,6 +51,8 @@ struct Version {
     has_whole_abouts: bool,
     skills: BTreeMap<String, Skill>,
     waiting: BTreeSet<String>,
+    waits_for: BTreeMap<String, String>,
+    waiting_ms: u64,
     since_ms: u64,
 }
 
@@ -87,6 +89,7 @@ type Abouts = BTreeMap<String, BTreeMap<String, String>>;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     known: Known,
+    coming: BTreeSet<String>,
     folder: PathBuf,
     tidied: Option<BTreeSet<String>>,
     told: BTreeMap<DeviceId, (Packs, Abouts)>,
@@ -120,14 +123,29 @@ fn changed(before: &Version, now: &Version, picked: &Picked) -> BTreeSet<String>
     names.into_iter().filter(differs).cloned().collect()
 }
 
-fn decide(before: Option<&Version>, newest: &Version, picked: &Picked) -> Version {
-    let Some(before) = before.filter(|_| !newest.is_yours) else {
+fn sum_of(version: &Version, name: &str) -> (String, String) {
+    let its = version.skills.get(name);
+    (
+        name.to_owned(),
+        its.map(|its| its.sum.clone()).unwrap_or_default(),
+    )
+}
+
+fn decide(
+    before: Option<&Version>,
+    newest: &Version,
+    picked: &Picked,
+    is_automatic: bool,
+) -> Version {
+    let takes_it = newest.is_yours && is_automatic;
+    let Some(before) = before.filter(|_| !takes_it) else {
         return newest.clone();
     };
     let waiting = changed(before, newest, picked);
     match waiting.is_empty() {
         true => newest.clone(),
         false => Version {
+            waits_for: waiting.iter().map(|name| sum_of(newest, name)).collect(),
             waiting,
             ..before.clone()
         },
@@ -136,13 +154,18 @@ fn decide(before: Option<&Version>, newest: &Version, picked: &Picked) -> Versio
 
 fn since(had: Option<&Version>, version: Version, picked: &Picked, now_ms: u64) -> Version {
     let same = had.filter(|had| changed(had, &version, picked).is_empty());
+    let waits_for_same = had.filter(|had| had.waits_for == version.waits_for);
     Version {
+        waiting_ms: match version.waiting.is_empty() {
+            true => 0,
+            false => waits_for_same.map_or(now_ms, |had| had.waiting_ms),
+        },
         since_ms: same.map_or(now_ms, |had| had.since_ms),
         ..version
     }
 }
 
-fn shown(version: &Version, newest: &str) -> KnownSkills {
+fn shown(version: &Version, newest: &str, is_coming: bool) -> KnownSkills {
     let skills = version.skills.iter().map(|(name, skill)| KnownSkill {
         name: name.clone(),
         about: shortened(&skill.about),
@@ -154,6 +177,8 @@ fn shown(version: &Version, newest: &str) -> KnownSkills {
         changed: version.waiting.iter().cloned().collect(),
         newest: newest.to_owned(),
         updated_ms: version.since_ms,
+        changed_ms: version.waiting_ms,
+        is_coming,
     }
 }
 
@@ -161,12 +186,13 @@ impl Known {
     fn shown<'a>(
         &self,
         repositories: impl Iterator<Item = &'a String>,
+        coming: &BTreeSet<String>,
     ) -> BTreeMap<String, KnownSkills> {
         let shown = repositories.map(|repository| {
             let newest = self.newest.get(repository).and_then(|its| its.is.as_ref());
             let its = self.in_use.get(repository).map(|its| {
                 let newest = newest.map_or(&*its.commit, |newest| &*newest.commit);
-                shown(its, newest)
+                shown(its, newest, coming.contains(repository))
             });
             (repository.clone(), its.unwrap_or_default())
         });
@@ -186,6 +212,7 @@ fn settle(step: &mut Step, change: impl FnOnce(&mut Known)) -> Result<()> {
     change(&mut known);
     let listed = &step.settings().skills;
     let unread = step.unread_skills();
+    let is_automatic = !step.settings().no_updates;
     let is_there = |its: &String| listed.contains_key(its) || unread.contains(its);
     known.newest.retain(|its, _| is_there(its));
     known.in_use.retain(|its, _| is_there(its));
@@ -194,12 +221,17 @@ fn settle(step: &mut Step, change: impl FnOnce(&mut Known)) -> Result<()> {
         let Some(newest) = newest.and_then(|its| its.is.as_ref()) else {
             continue;
         };
-        let version = decide(known.in_use.get(repository), newest, &its.picked);
+        let version = decide(
+            known.in_use.get(repository),
+            newest,
+            &its.picked,
+            is_automatic,
+        );
         let had = before.in_use.get(repository);
         let version = since(had, version, &its.picked, step.now_ms());
         known.in_use.insert(repository.clone(), version);
     }
-    let shown = known.shown(listed.keys());
+    let shown = known.shown(listed.keys(), &step.mine::<State>().coming);
     if known != *before {
         store::put(step.tx(), before, &known)?;
         step.change(move |state: &mut State| state.known = known);
@@ -217,9 +249,35 @@ pub fn fit(step: &mut Step) -> Result<()> {
 
 pub fn show(view: &mut View) {
     let (index, state) = (view.index(), view.mine::<State>());
-    let skills = state.known.shown(index.state.skills.keys());
+    let skills = state.known.shown(index.state.skills.keys(), &state.coming);
     view.show(News::Skills { skills });
     follow(view);
+}
+
+fn with_coming(index: &Index, repository: &str, is_coming: bool) -> Option<News> {
+    let its = index.skills.get(repository)?;
+    if its.is_coming == is_coming {
+        return None;
+    }
+    let mut skills = index.skills.clone();
+    skills.get_mut(repository)?.is_coming = is_coming;
+    Some(News::Skills { skills })
+}
+
+fn comes(step: &mut Step, repository: String) {
+    if let Some(news) = with_coming(step.index(), &repository, true) {
+        step.show(news);
+        step.change(move |state: &mut State| {
+            state.coming.insert(repository);
+        });
+    }
+}
+
+pub fn has_looked(view: &mut View, repository: &str) {
+    view.mine_mut::<State>().coming.remove(repository);
+    if let Some(news) = with_coming(view.index(), repository, false) {
+        view.show(news);
+    }
 }
 
 pub fn follow(view: &mut View) {

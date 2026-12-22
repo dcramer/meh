@@ -264,6 +264,8 @@ private struct ViewHeard: Codable {
     let agentChoices: [AgentChoice]
     let waysToPay: WaysToPay
     let news: RowState?
+    let updates: [UpdateLine]
+    let updating: UpdateMark?
     let unread: [NotificationLine]
     let nothingNew: String
     let history: NotificationHistory?
@@ -374,6 +376,8 @@ final class Gateway {
     private(set) var start: StartChoices?
     private(set) var models: [String: ChoiceList] = [:]
     private(set) var news: RowState?
+    private(set) var updates: [UpdateLine] = []
+    private(set) var updating: UpdateMark?
     private(set) var unread: [NotificationLine] = []
     private(set) var nothingNew = ""
     private(set) var history: NotificationHistory?
@@ -795,6 +799,7 @@ final class Gateway {
             start = nil
             models = [:]
             news = nil
+            (updates, updating) = ([], nil)
             unread = []
             history = nil
             deviceLoad = nil
@@ -840,6 +845,8 @@ final class Gateway {
         agentChoices = view.agentChoices
         waysToPay = view.waysToPay
         news = view.news
+        updates = view.updates
+        updating = view.updating
         unread = view.unread
         nothingNew = view.nothingNew
         history = view.history
@@ -889,7 +896,7 @@ final class Gateway {
     var newsName: String {
         switch news {
         case .needsYou: "Notifications, needs you"
-        case nil: "Notifications"
+        case nil: updating == nil ? "Notifications" : "Notifications, updating"
         default: "Notifications, new"
         }
     }

@@ -2,12 +2,16 @@ use super::*;
 use crate::gateway::{
     Keep, While,
     bench::{Bench, summary},
+    shared::finished::Finished,
 };
-use meh_link::api::notifications::Happened;
+use crate::now_ms;
+use meh_link::api::notifications::{FinishedUpdate, Happened, Updated};
 use meh_proto::{
     id::{ProfileId, ProjectId, QuestionId},
+    profile::Harness,
     thread::Summary,
 };
+use std::iter::repeat_with;
 
 fn read_at(id: &str, at_ms: u64) -> Row {
     Row {
@@ -160,4 +164,85 @@ fn archives_above_a_question(why: Archived, drops_it: bool) {
     let mut core = bench.gateway.core();
     let kept = core.save(While::ItsTheGateway, Keep::Soon, |step| load(step.tx()));
     assert!(kept.unwrap().unread.into_keys().eq(left));
+}
+
+#[test]
+fn a_finished_update_is_read_and_joins_the_others_of_its_version() {
+    let bench = Bench::new();
+    let [atlas, forge] = [1, 2].map(DeviceId::made_at);
+    let meh = |version: &str, on| Finished {
+        what: Updated::Meh,
+        version: version.into(),
+        on: Some(on),
+    };
+    let logs = |finished: &[Finished]| {
+        let mut core = bench.gateway.core();
+        let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
+            have_updated(step, finished)
+        });
+        saved.unwrap();
+        let page = page(&core.view(), None, 50).unwrap();
+        assert!(page.items.is_empty());
+        page.updates
+    };
+    let on = |its: &FinishedUpdate| its.on.iter().copied().collect::<Vec<_>>();
+    let first = logs(&[meh("0.2.0", atlas)]);
+    assert_eq!((first.len(), on(&first[0])), (1, vec![atlas]));
+    let index = bench.gateway.index();
+    assert!(index.notifications.unread.is_empty());
+    assert!(index.notifications.updated_ms >= first[0].at_ms);
+
+    let both = logs(&[meh("0.2.0", forge)]);
+    assert_eq!((both.len(), on(&both[0])), (1, vec![atlas, forge]));
+    assert_eq!(both[0].id, first[0].id);
+    let codex = Finished {
+        what: Updated::Agent {
+            agent: Harness::Codex,
+        },
+        ..meh("0.151.0", atlas)
+    };
+    let apart = [meh("0.3.0", atlas), meh("0.3.1", forge), codex.clone()];
+    assert_eq!(logs(&apart).len(), 4, "each version has its own line");
+
+    let mut core = bench.gateway.core();
+    core.save(While::ItsTheGateway, Keep::Soon, clear).unwrap();
+    let cleared = core.view().index().notifications.cleared_ms;
+    drop(core);
+    assert!(repeat_with(now_ms).any(|now| now > cleared));
+    let after = logs(&[Finished {
+        on: Some(forge),
+        ..codex
+    }]);
+    assert_eq!((after.len(), on(&after[0])), (1, vec![forge]));
+}
+
+#[test]
+fn pages_go_on_past_updates_and_past_threads() {
+    let bench = having(&[("a", 1), ("b", 2)]);
+    let logged = |step: &mut Step| {
+        for repository in ["x", "y"] {
+            let what = Updated::Skills {
+                repository: repository.into(),
+            };
+            let finished = Finished {
+                what,
+                version: "1".into(),
+                on: None,
+            };
+            have_updated(step, &[finished])?;
+        }
+        Ok(())
+    };
+    let mut core = bench.gateway.core();
+    core.save(While::ItsTheGateway, Keep::Soon, logged).unwrap();
+    let view = core.view();
+    let of = |after: Option<&str>, limit| {
+        let page = page(&view, after, limit).unwrap();
+        (page.items.len(), page.updates.len(), page.next)
+    };
+    let (threads, updates, next) = of(None, 1);
+    assert_eq!((threads, updates), (0, 1));
+    let (threads, updates, next) = of(next.as_deref(), 2);
+    assert_eq!((threads, updates, next.as_deref()), (1, 1, Some("b")));
+    assert_eq!(of(next.as_deref(), 2), (1, 0, None));
 }

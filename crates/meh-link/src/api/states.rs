@@ -81,6 +81,7 @@ fn could_change_any(news: &News) -> bool {
         | News::Notified { .. }
         | News::NotificationsSeen { .. }
         | News::NotificationsCleared { .. }
+        | News::UpdatesFinished { .. }
         | News::Moved { .. } => false,
     }
 }

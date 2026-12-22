@@ -1,4 +1,4 @@
-use meh_proto::id::DeviceId;
+use meh_proto::{id::DeviceId, profile::Harness};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -9,6 +9,13 @@ pub enum Of {
     },
     Extension {
         extension: String,
+    },
+    Agent {
+        agent: Harness,
+        on: DeviceId,
+    },
+    Skills {
+        repository: String,
     },
     #[default]
     #[serde(other)]

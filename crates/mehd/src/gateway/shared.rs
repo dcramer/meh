@@ -2,6 +2,7 @@ pub mod access;
 pub mod account;
 pub mod api;
 pub mod devices;
+pub mod finished;
 pub mod github;
 pub mod servers;
 pub mod settings;
