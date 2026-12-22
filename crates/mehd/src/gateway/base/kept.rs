@@ -49,6 +49,7 @@ kinds! {
     Placed "placed" Goes,
     ProviderModels "provider_models" Goes,
     PullRequest "pr" Goes,
+    PushRegistration "push_registration" Goes,
     Ran "ran" Goes,
     ReadUpto "read_upto" Goes,
     Receipt "receipt" Goes,

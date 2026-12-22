@@ -220,7 +220,10 @@ describe("push relay", () => {
     assert.equal(apnsSessions, sessionsBefore);
     assert.equal(apnsRequests[1].headers["apns-push-type"], "background");
     assert.equal(apnsRequests[1].headers["apns-priority"], "5");
-    assert.deepEqual(apnsRequests[1].body, { aps: { "content-available": 1 }, sealed: "" });
+    assert.deepEqual(apnsRequests[1].body, {
+      aps: { "content-available": 1, "thread-id": "t-collapse-1" },
+      sealed: "",
+    });
   });
 
   it("blocks another gateway, another device token, header injection, and bad timestamps", async () => {

@@ -245,6 +245,7 @@ pub fn build(
         "updates": updates(&underway),
         "updating": underway::mark(&underway).map(mark),
         "unread": lines(notifications::unread(index, now)),
+        "push_relay": !index.state.no_push_relay,
         "nothing_new": board.nothing_new(),
         "history": history.map(|all| {
             let days = all.days(index, now);

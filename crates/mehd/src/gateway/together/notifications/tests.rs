@@ -352,3 +352,71 @@ fn what_a_device_says_it_updated_is_a_read_notification() {
     assert_eq!(index.notifications.updated_ms, updates[0].at_ms);
     assert_eq!(has("0.151.0").len(), 1, "it's logged once");
 }
+
+#[test]
+fn an_offline_phone_with_a_push_pass_is_picked_unless_the_relay_is_off() {
+    use crate::gateway::components::notifications::register_push;
+    use meh_link::{
+        api::{
+            notifications::{PushRegistration, RegisterPush},
+            settings::Change,
+        },
+        push::PushKeyPair,
+    };
+
+    let home = Home::new();
+    let gateway = &home.bench.gateway;
+    let phone = home.opens_another(DeviceKind::Phone);
+    let caller = gateway.lets_in(phone, &[Scope::Read]).unwrap();
+    let keys = PushKeyPair::generate();
+    let registration = PushRegistration {
+        token: "a".repeat(64),
+        pass: "pass.mac".into(),
+        key: keys.public(),
+        sandbox: false,
+    };
+    at_once(register_push(
+        gateway.clone(),
+        caller,
+        RegisterPush {
+            push: Some(registration),
+        },
+    ))
+    .unwrap();
+
+    gateway.core().view().devices_mut().closes(home.laptop.id);
+    gateway.core().view().devices_mut().closes(phone);
+
+    assert_eq!(
+        notifications::who_rings(&gateway.core().view(), now_ms(), Ringing::NeedsYou),
+        Some(phone)
+    );
+    home.asks();
+    let due = notifications::due(&gateway.core().view(), now_ms());
+    assert_eq!(due.alerts.len(), 0);
+    assert_eq!(due.pushes.len(), 1);
+    assert_eq!(due.pushes[0].0, phone);
+    assert!(
+        due.settled.is_empty(),
+        "not settled until the relay takes it"
+    );
+
+    gateway.set(Change::PushRelay { on: false }).unwrap();
+    assert_eq!(
+        notifications::who_rings(&gateway.core().view(), now_ms(), Ringing::NeedsYou),
+        None
+    );
+
+    gateway.set(Change::PushRelay { on: true }).unwrap();
+    assert_eq!(
+        notifications::who_rings(&gateway.core().view(), now_ms(), Ringing::NeedsYou),
+        Some(phone)
+    );
+
+    let again = home.bench.opened_again();
+    assert_eq!(
+        notifications::who_rings(&again.core().view(), now_ms(), Ringing::NeedsYou),
+        Some(phone),
+        "push registration survives restarts"
+    );
+}

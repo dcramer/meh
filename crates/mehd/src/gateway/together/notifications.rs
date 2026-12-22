@@ -37,10 +37,16 @@ pub async fn read_notifications(
     asked: ReadNotifications,
 ) -> Result<()> {
     gateway.with(|core| {
-        let unheard = core.save(While::ItsTheGateway, Keep::Soon, |step| {
-            read_these(step, &asked.ids)
+        let (unheard, cleared) = core.save(While::ItsTheGateway, Keep::Soon, |step| {
+            let cleared = notifications::threads_of(step, &asked.ids);
+            let unheard = read_these(step, &asked.ids)?;
+            Ok((unheard, cleared))
         })?;
-        hear(&mut core.view(), unheard);
+        let mut view = core.view();
+        hear(&mut view, unheard);
+        for thread in cleared {
+            notifications::enqueue_push_clear(&mut view, thread);
+        }
         Ok(())
     })
 }
@@ -51,12 +57,17 @@ pub async fn clear_notifications(
     asked: ClearNotifications,
 ) -> Result<()> {
     gateway.with(|core| {
-        let unheard = core.save(While::ItsTheGateway, Keep::Soon, |step| {
+        let (unheard, cleared) = core.save(While::ItsTheGateway, Keep::Soon, |step| {
+            let cleared = notifications::threads_of(step, &asked.ids);
             let unheard = read_these(step, &asked.ids)?;
             notifications::clear(step)?;
-            Ok(unheard)
+            Ok((unheard, cleared))
         })?;
-        hear(&mut core.view(), unheard);
+        let mut view = core.view();
+        hear(&mut view, unheard);
+        for thread in cleared {
+            notifications::enqueue_push_clear(&mut view, thread);
+        }
         Ok(())
     })
 }
@@ -135,8 +146,13 @@ fn ring_for_todos(core: &mut Core, now_ms: u64) {
         return;
     }
     for (app, alert) in alerts {
-        tracing::info!(%app, "told an app to ring for what needs you");
-        core.view().tell(app, alert);
+        let mut view = core.view();
+        if view.devices().is_open_app(app) {
+            tracing::info!(%app, "told an app to ring for what needs you");
+            view.tell(app, alert);
+        } else {
+            notifications::enqueue_push(&mut view, app, &alert);
+        }
     }
 }
 
@@ -145,23 +161,29 @@ pub fn ring(core: &mut Core, now_ms: u64) {
     if !view.is_the_gateway() {
         return;
     }
-    let Due { settled, alerts } = notifications::due(&view, now_ms);
-    if settled.is_empty() {
-        return;
-    }
-    let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
-        notifications::settle(step, &settled)
-    });
-    let is_new = notifications::starts_to_fail(&mut core.view(), saved.is_err());
-    if let Err(error) = saved {
-        if is_new {
-            meh_telemetry::report!(error, "couldn't save that a notification rang");
+    let Due {
+        settled,
+        alerts,
+        pushes,
+    } = notifications::due(&view, now_ms);
+    if !settled.is_empty() {
+        let saved = core.save(While::ItsTheGateway, Keep::Soon, |step| {
+            notifications::settle(step, &settled)
+        });
+        let is_new = notifications::starts_to_fail(&mut core.view(), saved.is_err());
+        if let Err(error) = saved {
+            if is_new {
+                meh_telemetry::report!(error, "couldn't save that a notification rang");
+            }
+            return;
         }
-        return;
+        for (app, alert) in alerts {
+            tracing::info!(%app, "told an app to ring");
+            core.view().tell(app, alert);
+        }
     }
-    for (app, alert) in alerts {
-        tracing::info!(%app, "told an app to ring");
-        core.view().tell(app, alert);
+    for (app, alert) in pushes {
+        notifications::enqueue_push(&mut core.view(), app, &alert);
     }
 }
 

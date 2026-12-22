@@ -68,8 +68,15 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
     func sayIfAllowed() {
         UNUserNotificationCenter.current().getNotificationSettings { @Sendable [weak self] settings in
             let isAllowed = [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus)
-            Task { @MainActor [weak self] in self?.gateway?.tell(["ask": "may_notify", "on": isAllowed]) }
+            Task { @MainActor [weak self] in
+                self?.gateway?.tell(["ask": "may_notify", "on": isAllowed])
+                PushRegistration.shared.authorizationChanged(isAllowed)
+            }
         }
+    }
+
+    func reconcileDelivered() {
+        takeAwayRead()
     }
 
     private func followLock() {
@@ -79,18 +86,8 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
     }
 
     private func offerAnswers() {
-        let options: UNNotificationActionOptions = opensToAnswer ? [.authenticationRequired, .foreground] : .authenticationRequired
         let all = kinds.map { kind, choices in
-            var actions: [UNNotificationAction] = choices.prefix(3).enumerated().map { at, choice in
-                UNNotificationAction(identifier: "choice \(at)", title: choice, options: options)
-            }
-            actions.append(
-                UNTextInputNotificationAction(
-                    identifier: Self.own, title: "Answer in your own words", options: options,
-                    textInputButtonTitle: "Answer", textInputPlaceholder: "Your answer"))
-            return UNNotificationCategory(
-                identifier: kind, actions: actions, intentIdentifiers: [],
-                hiddenPreviewsBodyPlaceholder: "A thread needs you", options: [.hiddenPreviewsShowTitle])
+            PushCategories.question(identifier: kind, choices: choices, opensToAnswer: opensToAnswer)
         }
         UNUserNotificationCenter.current().setNotificationCategories(Set(all))
     }

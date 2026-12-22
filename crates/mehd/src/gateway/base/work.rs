@@ -29,7 +29,8 @@ fn most(of: Kind) -> Option<usize> {
         | Kind::SignIns
         | Kind::NewestAgents
         | Kind::ProviderModels
-        | Kind::ProviderCredit => Some(4),
+        | Kind::ProviderCredit
+        | Kind::Push => Some(4),
         Kind::Icons => Some(6),
         Kind::SkillPacks
         | Kind::ExtensionUpdates

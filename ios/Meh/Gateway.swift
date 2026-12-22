@@ -267,6 +267,7 @@ private struct ViewHeard: Codable {
     let updates: [UpdateLine]
     let updating: UpdateMark?
     let unread: [NotificationLine]
+    let pushRelay: Bool?
     let nothingNew: String
     let history: NotificationHistory?
 }
@@ -345,7 +346,9 @@ private let see: MehSee = { context, seen in
 final class Gateway {
     var standing: Standing = .starting
     var gatewayName: String?
+    var gatewayKey: String?
     var gatewayAddress: String?
+    var pushRelay = true
     var lastHeardAt: Date?
     var outboxWaiting = 0
     var isNetworkSatisfied = true
@@ -778,6 +781,7 @@ final class Gateway {
 
     private func hearStanding(_ said: [String: Any]) {
         gatewayName = said["gateway"] as? String
+        gatewayKey = said["gateway_key"] as? String
         gatewayAddress = said["address"] as? String
         outboxWaiting = (said["outbox_waiting"] as? NSNumber)?.intValue ?? 0
         if let ms = (said["last_heard_ms"] as? NSNumber)?.doubleValue {
@@ -788,7 +792,9 @@ final class Gateway {
         switch said["standing"] as? String {
         case "unpaired":
             standing = .unpaired
+            gatewayKey = nil
             gatewayAddress = nil
+            pushRelay = true
             lastHeardAt = nil
             outboxWaiting = 0
             hasView = false
@@ -848,6 +854,7 @@ final class Gateway {
         updates = view.updates
         updating = view.updating
         unread = view.unread
+        pushRelay = view.pushRelay ?? true
         nothingNew = view.nothingNew
         history = view.history
         isSynced = view.synced

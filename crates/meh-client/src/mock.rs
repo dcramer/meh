@@ -676,7 +676,8 @@ impl Mock {
                 })
             }
             meh_link::api::notifications::SayHere::NAME
-            | meh_link::api::notifications::SayWhatRings::NAME => reply(&()),
+            | meh_link::api::notifications::SayWhatRings::NAME
+            | meh_link::api::notifications::RegisterPush::NAME => reply(&()),
             StartThread::NAME => {
                 drop(world);
                 self.start(parse(body)?)

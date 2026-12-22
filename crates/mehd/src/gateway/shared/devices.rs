@@ -29,6 +29,10 @@ impl Devices {
         self.open_apps.keys()
     }
 
+    pub fn is_open_app(&self, app: DeviceId) -> bool {
+        self.open_apps.contains_key(&app)
+    }
+
     pub fn has_an_app_open(&self) -> bool {
         !self.open_apps.is_empty()
     }

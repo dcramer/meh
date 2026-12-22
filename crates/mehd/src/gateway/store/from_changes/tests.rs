@@ -83,6 +83,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
         diagnostics,
         export,
         no_updates,
+        no_push_relay,
         channel,
         advanced,
         extensions_off,
@@ -104,7 +105,13 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
     assert_eq!((devices.len(), projects.len(), profiles.len()), (5, 2, 6));
     assert_eq!((connectors.len(), skills.len()), (4, 2));
     assert_eq!((export, *habitat), (&None, HabitatKind::Worktree));
-    assert!(diagnostics.is_on() && *no_updates && install.is_some() && channel.is_none());
+    assert!(
+        diagnostics.is_on()
+            && *no_updates
+            && !*no_push_relay
+            && install.is_some()
+            && channel.is_none()
+    );
     assert_eq!(*advanced, Advanced::USUAL);
     assert!(newer_commands.is_empty() && keys.is_empty());
     assert_eq!(extensions_off.iter().collect::<Vec<_>>(), ["own:quiet"]);

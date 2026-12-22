@@ -1,4 +1,5 @@
 use super::{Threads, endpoint::endpoint};
+use crate::push::PushPublicKey;
 use meh_proto::{
     readable::{known, those_known},
     {
@@ -167,6 +168,23 @@ impl SayWhatRings {
 }
 
 endpoint!(SayWhatRings: POST "/v2/here/rings" (), Read => ());
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushRegistration {
+    pub token: String,
+    pub pass: String,
+    pub key: PushPublicKey,
+    #[serde(default)]
+    pub sandbox: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegisterPush {
+    #[serde(default)]
+    pub push: Option<PushRegistration>,
+}
+
+endpoint!(RegisterPush: POST "/v2/here/push" (), Read => ());
 
 #[cfg(test)]
 mod tests {

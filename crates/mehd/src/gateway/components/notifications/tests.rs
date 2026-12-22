@@ -162,7 +162,9 @@ fn archives_above_a_question(why: Archived, drops_it: bool) {
     };
     assert_eq!(saves(&after), left);
     let mut core = bench.gateway.core();
-    let kept = core.save(While::ItsTheGateway, Keep::Soon, |step| load(step.tx()));
+    let kept = core.save(While::ItsTheGateway, Keep::Soon, |step| {
+        load(step.tx(), DeviceKey::generate())
+    });
     assert!(kept.unwrap().unread.into_keys().eq(left));
 }
 

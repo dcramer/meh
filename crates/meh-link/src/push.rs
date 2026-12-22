@@ -208,6 +208,55 @@ pub fn canonical_push_body(
     format!("{sent}\n{token}\n{thread}\n{until}\n{silent}\n{sealed}")
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushAlert {
+    pub thread: String,
+    pub why: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub threads: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
+    #[serde(default)]
+    pub badge: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<String>,
+}
+
+impl PushAlert {
+    pub fn fit(mut self) -> Vec<u8> {
+        self.choices.truncate(3);
+        let bytes = serde_json::to_vec(&self).expect("PushAlert serializes");
+        if bytes.len() <= MAX_PLAIN_LEN {
+            return bytes;
+        }
+        let excess = bytes.len() - MAX_PLAIN_LEN + 16;
+        let keep = self.text.len().saturating_sub(excess);
+        let cut = self.text.floor_char_boundary(keep);
+        self.text.truncate(cut);
+        self.text.push('…');
+        let bytes = serde_json::to_vec(&self).expect("PushAlert serializes");
+        if bytes.len() <= MAX_PLAIN_LEN {
+            return bytes;
+        }
+        self.choices.clear();
+        self.text.clear();
+        serde_json::to_vec(&self).expect("PushAlert serializes")
+    }
+}
+
+pub fn seal_alert(
+    gateway: &DeviceKey,
+    recipient: PushPublicKey,
+    alert: PushAlert,
+) -> Result<String, PushCryptoError> {
+    seal(gateway, recipient, &alert.fit())
+}
+
 fn alert_signed_bytes(
     eph_pub: &[u8; KEY_LEN],
     phone_pub: &[u8; KEY_LEN],

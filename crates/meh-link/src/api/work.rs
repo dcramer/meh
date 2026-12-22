@@ -30,6 +30,7 @@ pub enum Kind {
     Changes,
     Tidying,
     TurnedOff,
+    Push,
     Unknown,
 }
 
@@ -62,6 +63,7 @@ impl Kind {
             Self::Changes => "changes",
             Self::Tidying => "tidying",
             Self::TurnedOff => "turned_off",
+            Self::Push => "push",
             Self::Unknown => "",
         }
     }

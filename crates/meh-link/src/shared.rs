@@ -475,6 +475,8 @@ pub struct State {
     pub export: Option<Export>,
     #[serde(default)]
     pub no_updates: bool,
+    #[serde(default)]
+    pub no_push_relay: bool,
     #[serde(
         default,
         deserialize_with = "in_an_app::if_known",
