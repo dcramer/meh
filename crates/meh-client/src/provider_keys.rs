@@ -3,7 +3,7 @@ mod tests;
 
 use crate::{
     board::Board,
-    known::{Seen, Slot, Version},
+    known::{Is, Seen, Slot, Version},
     now_ms, words,
 };
 use meh_link::{
@@ -57,6 +57,39 @@ impl Board {
 
     pub fn models_of_key(&self, key: KeyId) -> Seen<KeysModels> {
         self.seen(&Slot::of(&GetKeysModels { key }))
+    }
+
+    pub fn credit_says(&self, key: KeyId) -> Option<String> {
+        let state = &self.index.state;
+        if !tells_credit(state, key) {
+            return None;
+        }
+        let (_, its) = state.paid_with(key).next()?;
+        let provider = state.extension_name(its.account.provider()?);
+        let seen = self.credit_of_key(key);
+        Some(match (seen.answer.as_deref(), &seen.is) {
+            (Some(Some(left)), _) => credit(*left),
+            (_, Is::Coming) => "Asking".to_owned(),
+            (_, Is::Current) => format!("{provider} doesn't tell meh what's left"),
+            (_, is) => self
+                .why_not(is)
+                .unwrap_or_else(|| format!("Couldn't ask {provider}")),
+        })
+    }
+
+    pub fn waits_for_models(&self, key: KeyId) -> Option<(String, bool)> {
+        let seen = self.models_of_key(key);
+        let listed = seen.answer.as_deref();
+        if listed.is_some_and(|its| !its.families.is_empty()) {
+            return None;
+        }
+        let trouble = listed.and_then(|its| its.trouble.clone());
+        let why = trouble.or_else(|| self.why_not(&seen.is));
+        Some(match (why, &seen.is) {
+            (Some(why), _) => (why, false),
+            (None, Is::Current) => ("Its agents can't run any".to_owned(), false),
+            (None, _) => ("Getting its models".to_owned(), true),
+        })
     }
 
     pub fn credit_of_key(&self, key: KeyId) -> Seen<Option<CreditLeft>> {

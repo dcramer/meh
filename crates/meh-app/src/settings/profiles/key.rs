@@ -10,7 +10,6 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    known::Is,
     provider_keys::{self, KeysAgent, how_many_on, turning_agent, turning_provider_on},
     sign_ins, words,
 };
@@ -71,7 +70,7 @@ impl Shell {
             .action(more);
         let mut content = vec![head.render()];
         content.extend(self.why_a_key_waits(id, key, cx));
-        content.extend(self.render_credit(key, profile, cx));
+        content.extend(self.render_credit(key, cx));
         content.push(self.render_used(id, cx));
         let agents = provider_keys::agents(&self.hub.read(cx).index.state, key);
         let agents = agents.into_iter().map(|its| self.agent_row(key, its, cx));
@@ -104,32 +103,14 @@ impl Shell {
         Some(group([row.control(replace).render(cx)]))
     }
 
-    fn render_credit(
-        &self,
-        key: KeyId,
-        profile: &Profile,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    fn render_credit(&self, key: KeyId, cx: &mut Context<Self>) -> Option<AnyElement> {
         let hub = self.hub.read(cx);
         let state = &hub.index.state;
-        if !provider_keys::tells_credit(state, key) {
-            return None;
-        }
         let add = provider_keys::add_credit(state, key).map(|page| {
             ui::button("add-credit", "Add credit", Weight::Plain, cx)
                 .on_click(move |_, _, cx| cx.open_url(&page))
         });
-        let seen = hub.board.credit_of_key(key);
-        let provider = state.extension_name(profile.account.provider().unwrap_or_default());
-        let row = match (self.credit_of(key, cx), &seen.is) {
-            (Some(left), _) => Row::new(left),
-            (None, Is::Coming) => Row::new("Asking"),
-            (None, Is::Current) => Row::new(format!("{provider} doesn't tell meh what's left")),
-            (None, is) => {
-                let why = hub.why_not(is);
-                Row::new(why.unwrap_or_else(|| format!("Couldn't ask {provider}")))
-            }
-        };
+        let row = Row::new(hub.board.credit_says(key)?);
         let row = match add {
             Some(add) => row.control(add),
             None => row,

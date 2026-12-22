@@ -1,3 +1,4 @@
+use super::keys;
 use crate::{crowd::Crowd, now_ms};
 use meh_link::{
     api::{
@@ -372,7 +373,13 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
     );
 
     let all_projects = BTreeSet::from([calc_id, web_id, api_id]);
-    let profile_ids: BTreeSet<_> = profiles.iter().map(|(id, _, _)| *id).collect();
+    let its_key = ProfileId::made_at(now.saturating_sub(2 * DAY));
+    keys::provider(&mut index.state);
+    let key = (None, "sk-or-v1-4f2a");
+    keys::add(&mut index, its_key, key, None, &BTreeSet::new());
+    keys::turn_on(&mut index, its_key, &["anthropic/opus", "openai/gpt"]);
+    keys::offer(&mut index, gateway_id);
+    let profile_ids: BTreeSet<_> = index.state.profiles.keys().copied().collect();
     index.workers.insert(
         gateway_id,
         worker_info(true, "macos", &profile_ids, &all_projects, now),

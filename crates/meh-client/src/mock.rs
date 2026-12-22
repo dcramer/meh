@@ -1,6 +1,7 @@
 mod agent;
 mod fixtures;
 mod folder;
+mod keys;
 #[cfg(test)]
 mod later;
 mod screen;
@@ -36,7 +37,9 @@ use meh_link::{
             ClearNotifications, ListNotifications, Notification, NotificationPage,
             ReadNotifications, SeeNotifications,
         },
+        profiles::{AddProfile, ProfileSource},
         projects::{AddProject, AddProjectFrom, AddedProject, RemoveProject},
+        provider_keys::{GetKeysCredit, GetKeysModels},
         settings::ChangeSettings,
         sign_ins::SignInTo,
         skills::{GetProjectSkills, GetThreadSkills},
@@ -126,6 +129,27 @@ impl World {
                 self.index.apply(state.clone());
                 self.tell(&Told::News(state));
             }
+        }
+    }
+
+    fn says_settings(&mut self) {
+        let by = self.index.workers.keys().next().copied();
+        if let Some(by) = by {
+            keys::offer(&mut self.index, by);
+        }
+        let state = Box::new(self.index.state.clone());
+        let questions = self.index.questions.clone();
+        let may_answer = self.index.may_answer.clone();
+        self.broadcast(Told::News(News::State {
+            state,
+            questions,
+            may_answer,
+        }));
+        let keys = self.index.state.profiles.iter();
+        let keys = keys.filter(|(_, its)| its.account.provider_key().is_some());
+        for profile in keys.map(|(id, _)| *id).collect::<Vec<_>>() {
+            let models = self.index.models.get(&profile).cloned();
+            self.broadcast(Told::News(News::Models { profile, models }));
         }
     }
 
@@ -402,6 +426,20 @@ impl Mock {
                     time: vec![],
                 })
             }
+            GetKeysModels::NAME => reply(&keys::listed(now_ms())),
+            GetKeysCredit::NAME => reply(&Some(keys::CREDIT)),
+            AddProfile::NAME => {
+                let AddProfile { id, group, from } = parse(body)?;
+                let ProfileSource::Provider {
+                    key, name, agents, ..
+                } = from
+                else {
+                    return Err(unavailable());
+                };
+                keys::add(&mut world.index, id, (name, &key.0), group, &agents);
+                world.says_settings();
+                reply(&id)
+            }
             GetLoad::NAME => {
                 let asked: GetLoad = parse(body)?;
                 let report = world.loads.get(&asked.device).cloned().unwrap_or_default();
@@ -540,14 +578,7 @@ impl Mock {
                 for change in &asked.changes {
                     let _ = world.index.state.show(change, at_ms);
                 }
-                let state = Box::new(world.index.state.clone());
-                let questions = world.index.questions.clone();
-                let may_answer = world.index.may_answer.clone();
-                world.broadcast(Told::News(News::State {
-                    state,
-                    questions,
-                    may_answer,
-                }));
+                world.says_settings();
                 reply(&())
             }
             AddProject::NAME => {

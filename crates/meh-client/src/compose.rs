@@ -2,7 +2,10 @@ mod bullets;
 
 pub use bullets::{Edit, ListMarker, MarkerKind, after_newline, list_markers, newline};
 
-use crate::outbox::{To, Unsent};
+use crate::{
+    outbox::{To, Unsent},
+    provider_keys,
+};
 use meh_link::{
     api::{
         Index, Whose, WorkerInfo,
@@ -532,7 +535,32 @@ pub struct Candidate {
     pub used_last: bool,
 }
 
-pub fn last_of(index: &Index, id: ProfileId) -> Vec<Harness> {
+pub fn what_removing_does(index: &Index, id: ProfileId) -> String {
+    let its = index.state.profiles.get(&id);
+    let key = its.and_then(|its| its.account.provider_key());
+    let within = key.map(|key| provider_keys::agents_on(&index.state, key));
+    let within = match within.unwrap_or_default().as_slice() {
+        [] => String::new(),
+        on => format!(" in {}", names(on)),
+    };
+    let last = last_of(index, id);
+    let agent = match last.len() {
+        0 => String::new(),
+        many => {
+            let that = if many == 1 { "that" } else { "those" };
+            let of = names(&last);
+            format!(" It's your last profile for {of}, so meh removes its copy of {that} too.")
+        }
+    };
+    format!("Threads that use it{within} can't go any further.{agent}")
+}
+
+fn names(agents: &[Harness]) -> String {
+    let names = agents.iter().map(|agent| agent.name().to_owned());
+    crate::words::all(&names.collect::<Vec<_>>())
+}
+
+fn last_of(index: &Index, id: ProfileId) -> Vec<Harness> {
     let gone = index.state.with_the_same_key(id);
     let all = index.state.profiles.iter();
     let (gone, left): (Vec<_>, Vec<_>) = all.partition(|(id, _)| gone.contains(id));

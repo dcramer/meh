@@ -1,6 +1,9 @@
+use crate::keys;
 use meh_client::{
+    harness::agent_icon,
     known::Seen,
     limits::{self, LOW},
+    provider_keys::listed,
     usage::{self, DAYS_SHOWN, Used},
     words,
 };
@@ -14,20 +17,19 @@ use std::collections::BTreeSet;
 
 pub fn said(index: &Index, seen: &Seen<UsageKept>, why_not: Option<String>, now: u64) -> Value {
     let known = seen.answer.as_deref();
-    let mut profiles: Vec<_> = index.state.profiles_on().collect();
-    profiles.sort_by_key(|(_, profile)| profile.name.to_lowercase());
+    let profiles = listed(&index.state);
     let used: Vec<_> = profiles
         .iter()
-        .filter_map(|(id, _)| Some(usage::used(index, known?, **id, DAYS_SHOWN, now)))
+        .filter_map(|(id, _)| Some(usage::used(index, known?, *id, DAYS_SHOWN, now)))
         .collect();
     let cards: Vec<_> = profiles
         .iter()
         .enumerate()
-        .map(|(at, (id, profile))| card(index, known, **id, profile, used.get(at), now))
+        .map(|(at, (id, profile))| card(index, known, *id, profile, used.get(at), now))
         .collect();
     let uncounted: BTreeSet<DeviceId> = profiles
         .iter()
-        .filter_map(|(id, _)| Some(usage::uncounted(index, known?, **id)))
+        .filter_map(|(id, _)| Some(usage::uncounted(index, known?, *id)))
         .flatten()
         .collect();
     let uncounted: Vec<_> = uncounted
@@ -99,15 +101,14 @@ fn card(
         "id": id,
         "name": profile.name,
         "account": words::pays_with(&index.state, profile),
-        "icon": logo(profile.harness.slug()),
+        "icon": match profile.account.provider() {
+            Some(provider) => keys::icon(&index.state, provider),
+            None => agent_icon(profile.harness),
+        },
         "windows": windows,
         "note": note,
         "used": used,
     })
-}
-
-fn logo(agent: &str) -> String {
-    format!("agent-{agent}")
 }
 
 fn total(tokens: u64) -> String {
@@ -250,7 +251,7 @@ mod tests {
     #[test]
     fn the_phone_has_every_agents_logo() {
         for agent in Harness::ALL {
-            let icon = logo(agent.slug());
+            let icon = agent_icon(agent);
             let at = format!("../../ios/Meh/Assets.xcassets/Icons/{icon}.imageset/{icon}.svg");
             let at = Path::new(env!("CARGO_MANIFEST_DIR")).join(at);
             assert!(at.exists(), "{icon} isn't in the phone's icons");

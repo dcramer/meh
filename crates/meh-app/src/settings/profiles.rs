@@ -43,11 +43,6 @@ fn big_logo(harness: Harness, cx: &App) -> Svg {
     big(ui::agent(harness, &look(cx)))
 }
 
-fn names(agents: &[Harness]) -> String {
-    let names = agents.iter().map(|agent| agent.name().to_owned());
-    words::all(&names.collect::<Vec<_>>())
-}
-
 impl Shell {
     pub fn render_profiles(
         &mut self,
@@ -143,7 +138,7 @@ impl Shell {
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(200.))
+                    .min_w(px(140.))
                     .child(
                         div()
                             .text_size(px(15.))
@@ -151,7 +146,7 @@ impl Shell {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(profile.name.clone()),
                     )
-                    .child(ui::quiet(who, cx)),
+                    .child(ui::quiet(who, cx).truncate()),
             )
             .children(left)
             .children(used)
@@ -390,27 +385,13 @@ impl Shell {
                 "You stay signed in on your devices. To sign out there too, run this first:"
             }
         };
-        let of = profile.account.provider_key();
-        let within = of.map(|key| provider_keys::agents_on(&index.state, key));
-        let within = match within.unwrap_or_default().as_slice() {
-            [] => String::new(),
-            on => format!(" in {}", names(on)),
-        };
-        let last = compose::last_of(index, id);
-        let agent = match last.len() {
-            0 => String::new(),
-            many => {
-                let that = if many == 1 { "that" } else { "those" };
-                let of = names(&last);
-                format!(" It's your last profile for {of}, so meh removes its copy of {that} too.")
-            }
-        };
+        let does = compose::what_removing_does(index, id);
         lines.push(Line {
             danger: true,
             ..Line::new("Remove…", move |shell, window, cx| {
                 shell.confirm_removal(
                     format!("Remove {remove}?"),
-                    format!("Threads that use it{within} can't go any further.{agent} {kept}"),
+                    format!("{does} {kept}"),
                     sign_outs.clone(),
                     "Remove profile",
                     then(move |shell, window, cx| {

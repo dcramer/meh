@@ -1,6 +1,7 @@
 mod devices;
 mod drafts;
 mod folded;
+mod keys;
 mod load;
 mod lock;
 mod menu;

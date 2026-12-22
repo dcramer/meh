@@ -1,8 +1,10 @@
+use crate::keys;
 use meh_client::{
     agents::{self, Act, Behind},
     compose, devices,
     harness::{By, about, agent_icon},
-    paying::KeyFrom,
+    paying::{self, KeyFrom},
+    provider_keys, sign_ins,
     system::{System, device_icon},
     words,
 };
@@ -25,18 +27,20 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
+const PROVIDER: &str = "provider";
 const CALLBACK_PATH: &str = "/auth/callback";
 const CALLBACK_DONE: &str = "<!doctype html><meta charset=utf-8><meta name=color-scheme content='light dark'>\
 <title>meh</title><body style='font:16px system-ui;max-width:30em;margin:20vh auto;padding:0 1em'>\
 <p>That's all meh needed. Go back to it, and close this tab.";
 
 pub fn list(index: &Index) -> Vec<Value> {
-    let mut profiles: Vec<_> = index.state.profiles_on().collect();
-    profiles.sort_by_key(|(_, profile)| profile.name.to_lowercase());
-    profiles
-        .into_iter()
-        .map(|(id, profile)| profile_view(index, *id, profile))
+    let all = provider_keys::listed(&index.state).into_iter();
+    all.map(|(id, profile)| profile_view(index, id, profile))
         .collect()
+}
+
+pub fn listed_as(state: &State, id: ProfileId) -> ProfileId {
+    state.with_the_same_key(id).first().copied().unwrap_or(id)
 }
 
 pub fn groups(index: &Index) -> Vec<String> {
@@ -44,33 +48,60 @@ pub fn groups(index: &Index) -> Vec<String> {
 }
 
 pub fn agent_choices(state: &State) -> Vec<Value> {
-    state
-        .agents_on()
-        .map(|harness| {
-            let info = about(harness);
-            let ways: Vec<Value> = info
-                .ways
-                .iter()
-                .map(|way| {
-                    json!({
-                        "by": by_name(way.by),
-                        "name": way.name,
-                        "detail": way.detail,
-                    })
-                })
-                .collect();
-            json!({
-                "harness": harness.slug(),
-                "name": harness.name(),
-                "short_name": harness.short_name(),
-                "icon": agent_icon(harness),
-                "key_title": KeyFrom::Maker(harness).title(),
-                "key_placeholder": info.key.starts,
-                "site_name": info.site.name,
-                "ways": ways,
-            })
+    let agents = state.agents_on().map(|harness| {
+        json!({
+            "harness": harness.slug(),
+            "name": harness.name(),
+            "icon": agent_icon(harness),
+            "site_name": about(harness).site.name,
         })
-        .collect()
+    });
+    agents.collect()
+}
+
+pub fn ways_to_pay(state: &State) -> Value {
+    let agents: Vec<_> = state.agents_on().collect();
+    let plans = paying::plans(&agents).into_iter().map(|(harness, way)| {
+        json!({
+            "harness": harness.slug(),
+            "icon": agent_icon(harness),
+            "by": by_name(way.by),
+            "name": way.name,
+            "detail": way.detail,
+        })
+    });
+    let keys = paying::keys(state, &agents);
+    json!({
+        "plans": plans.collect::<Vec<_>>(),
+        "whose_keys": (!keys.is_empty()).then(|| paying::whose_keys(&keys)),
+        "keys": keys.iter().map(|from| key_from(state, from)).collect::<Vec<_>>(),
+    })
+}
+
+fn key_from(state: &State, from: &KeyFrom) -> Value {
+    let (harness, starts, icon, needs_a_name) = match from {
+        KeyFrom::Maker(agent) => (
+            Some(agent.slug()),
+            about(*agent).key.starts,
+            agent_icon(*agent),
+            false,
+        ),
+        KeyFrom::Provider(its) => (None, "", keys::icon(state, &its.id), its.has_one_already),
+    };
+    let agents = from.agents().iter().map(
+        |agent| json!({"harness": agent.slug(), "name": agent.name(), "icon": agent_icon(*agent)}),
+    );
+    json!({
+        "id": from.id(),
+        "harness": harness,
+        "name": from.name(),
+        "title": from.title(),
+        "icon": icon,
+        "starts": starts,
+        "needs_a_name": needs_a_name,
+        "says": paying::names(from.agents()),
+        "agents": agents.collect::<Vec<_>>(),
+    })
 }
 
 pub fn found_accounts(accounts: Vec<SignedInAccount>, device_name: &str) -> Vec<Value> {
@@ -80,6 +111,7 @@ pub fn found_accounts(accounts: Vec<SignedInAccount>, device_name: &str) -> Vec<
         .map(|its| {
             json!({
                 "harness": its.harness.slug(),
+                "icon": agent_icon(its.harness),
                 "account": its.account,
                 "name": words::account(its.harness, &its.account),
                 "detail": format!("Already signed in on {device_name}"),
@@ -99,14 +131,23 @@ fn by_name(by: By) -> &'static str {
 
 fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
     let now = meh_client::now_ms();
+    let state = &index.state;
+    let key = profile.account.provider_key();
     let method = By::of(&profile.account);
-    let devices = devices_for(index, id, profile, method.is_some());
-    let sign_in_on = signs_in_on(index, &devices, &profile.account);
-    let needs = match sign_in_on {
-        Some(device) if !profile.account.is_shared() => format!("Needs sign-in on {}", device.name),
-        _ => "Needs sign-in".to_owned(),
+    let devices = match key {
+        Some(_) => vec![],
+        None => devices_for(index, id, profile, method.is_some()),
     };
-    let needs_sign_in = index.profile(id, now).needs_sign_in;
+    let sign_in_on = signs_in_on(index, &devices, &profile.account);
+    let mut same = state.with_the_same_key(id).into_iter();
+    let needs_sign_in = same.any(|id| index.profile(id, now).needs_sign_in);
+    let refused = sign_ins::key_refused(index, id);
+    let needs = refused.unwrap_or_else(|| "Not signed in".to_owned());
+    let can_sign_in = key.is_some() || sign_in_on.is_some();
+    let icon = match profile.account.provider() {
+        Some(provider) => keys::icon(state, provider),
+        None => agent_icon(profile.harness),
+    };
     let limits_about = if profile.account.pays_per_use() {
         None
     } else if let Some(elsewhere) = meh_client::harness::limits_seen_elsewhere(&profile.account) {
@@ -114,25 +155,31 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
     } else {
         Some("Shown after its first reply.".to_owned())
     };
-    let agent_update = agent_update_view(index, profile.harness, now);
-    let has_update = agents::mark(index, profile.harness, now).is_some();
+    let is_its_agents = key.is_none();
+    let agent_update = is_its_agents.then(|| agent_update_view(index, profile.harness, now));
+    let has_update = is_its_agents && agents::mark(index, profile.harness, now).is_some();
     json!({
         "id": id,
         "name": profile.name,
         "agent": profile.harness.short_name(),
         "harness": profile.harness.slug(),
-        "icon": agent_icon(profile.harness),
+        "icon": icon,
+        "key": key,
         "account": words::pays_with(&index.state, profile),
         "group": profile.group,
         "needs": needs_sign_in.then_some(needs),
+        "sign_in_button": can_sign_in.then(|| sign_ins::button(&profile.account)),
         "sign_in_on": sign_in_on.map(|device| device.id),
         "is_shared": profile.account.is_shared(),
         "can_sign_in_again": matches!(profile.account, Account::ChatGpt { .. }),
-        "sign_in_method": method.map(by_name),
+        "sign_in_method": match key {
+            Some(_) => Some(PROVIDER),
+            None => method.map(by_name),
+        },
         "devices": devices,
         "remove_summary": remove_summary(index, id, profile),
         "limits_about": limits_about,
-        "agent_update": agent_update,
+        "agent_update": agent_update.flatten(),
         "has_update": has_update,
     })
 }
@@ -186,6 +233,9 @@ struct ItsDevice {
 
 pub fn signs_in_where(index: &Index, id: ProfileId) -> Option<DeviceId> {
     let profile = index.state.profiles.get(&id)?;
+    if profile.account.provider_key().is_some() {
+        return None;
+    }
     let has_a_method = By::of(&profile.account).is_some();
     let devices = devices_for(index, id, profile, has_a_method);
     signs_in_on(index, &devices, &profile.account).map(|device| device.id)
@@ -266,21 +316,7 @@ fn remove_summary(index: &Index, id: ProfileId, profile: &Profile) -> String {
         Account::OnDevice { .. } => "Nothing changes on your devices.",
         Account::Subscription { .. } => "The account stays signed in on your devices.",
     };
-    let harness = profile.harness;
-    let is_last = !index
-        .state
-        .profiles
-        .iter()
-        .any(|(other, its)| *other != id && its.harness == harness);
-    let agent = if is_last && compose::is_anywhere(index, harness) {
-        format!(
-            " It's your last profile for {}, so meh removes its copy of that too.",
-            harness.name()
-        )
-    } else {
-        String::new()
-    };
-    format!("Threads that use it can't go any further.{agent} {kept}")
+    format!("{} {kept}", compose::what_removing_does(index, id))
 }
 
 pub struct Door {

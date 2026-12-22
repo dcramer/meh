@@ -1,6 +1,7 @@
 use crate::{
     drafts::{self, Drafts},
     folded::{self, Folded},
+    keys::Keys,
     load,
     lock::{self, Choice, Lock, Moment},
     menu::Pick,
@@ -37,6 +38,7 @@ use meh_client::{
     notifications::{self, History},
     now_ms,
     outbox::{self, Outbox, Unsent, is_starting},
+    provider_keys,
     said::{self, BlockRef, Opens, ScreenRef},
     saving::Went,
     search::{Looking, Typed},
@@ -57,6 +59,7 @@ use meh_link::{
             StartChatGptSignIn,
         },
         screen::FollowScreen,
+        settings::Change,
         sign_ins::SignInTo,
         threads::{
             AnswerQuestion, ArchiveThread, ChooseModel, MarkUnread, PinThread, RenameThread,
@@ -74,7 +77,7 @@ use meh_proto::{
     content::Block,
     event::ModelChoice,
     extension::Notes,
-    id::{DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
+    id::{DeviceId, KeyId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
     profile::{Account, Harness},
     thread::Needs,
     words,
@@ -297,6 +300,32 @@ enum Ask {
         #[serde(default)]
         group: Option<String>,
     },
+    AddProviderProfile {
+        provider: String,
+        key: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        agents: Vec<String>,
+        #[serde(default)]
+        profile: Option<ProfileId>,
+        #[serde(default)]
+        group: Option<String>,
+    },
+    LookAtKey {
+        #[serde(default)]
+        key: Option<KeyId>,
+    },
+    TurnKeyAgent {
+        key: KeyId,
+        harness: String,
+        on: bool,
+    },
+    TurnKeyModels {
+        key: KeyId,
+        models: BTreeSet<String>,
+        on: bool,
+    },
     AddCloudProfile {
         device: DeviceId,
         project: String,
@@ -417,6 +446,7 @@ impl Ask {
             | Self::ReviewSkill { .. }
             | Self::Usage { .. }
             | Self::DeviceLoad { .. }
+            | Self::LookAtKey { .. }
             | Self::History { .. }
             | Self::OlderHistory
             | Self::GetAccounts { .. }
@@ -454,6 +484,9 @@ impl Ask {
             | Self::AddFoundProfile { .. }
             | Self::AddKeyProfile { .. }
             | Self::AddCloudProfile { .. }
+            | Self::AddProviderProfile { .. }
+            | Self::TurnKeyAgent { .. }
+            | Self::TurnKeyModels { .. }
             | Self::SendAgentSignInCode { .. } => WhileLocked::IsRefused,
         }
     }
@@ -537,6 +570,7 @@ impl Phone {
             looking: Looking::default(),
             shows_usage: false,
             shows_load: None,
+            keys: Keys::default(),
             offers: Offers::default(),
             standing: Standing::Unpaired,
             last_heard_ms: None,
@@ -671,6 +705,7 @@ struct Actor {
     looking: Looking,
     shows_usage: bool,
     shows_load: Option<DeviceId>,
+    keys: Keys,
     offers: Offers,
     standing: Standing,
     last_heard_ms: Option<u64>,
@@ -1175,6 +1210,9 @@ impl Actor {
             let index = &self.board.index;
             self.tell(load::said(index, device, &seen, as_of, why_not, now_ms()));
         }
+        if let Some(said) = self.keys.news(&mut self.board, now_ms()) {
+            self.tell(said);
+        }
         self.page.set_up(&self.board, around(self.look));
         self.page.shows(&self.board);
     }
@@ -1209,6 +1247,7 @@ impl Actor {
         if let Some(device) = self.shows_load {
             self.board.looks_at_load(device);
         }
+        self.keys.looks_again(&mut self.board);
         self.dirty = true;
     }
 
@@ -1562,6 +1601,7 @@ impl Actor {
         match sign_ins::goes(&self.board.index, to) {
             None => {}
             Some(Goes::Asks { profile, device }) => {
+                let profile = profiles::listed_as(&self.board.index.state, profile);
                 self.tell(json!({"heard": "sign_in", "profile": profile, "device": device}));
             }
             Some(Goes::ToItsPage(connector)) => self.opens_its_page(connector),
@@ -1913,6 +1953,25 @@ impl Actor {
                 self.looks_again();
                 self.reply(id, Ok(Value::Null));
             }
+            Ask::LookAtKey { key } => {
+                self.keys.looks_at(&mut self.board, key);
+                self.dirty = true;
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::TurnKeyAgent { key, harness, on } => {
+                let state = &self.board.index.state;
+                let all = provider_keys::agents(state, key);
+                let its = all.iter().find(|its| its.agent.slug() == harness);
+                let changes = its.map(|its| provider_keys::turning_agent(state, key, its, on));
+                for change in changes.unwrap_or_default() {
+                    self.board.change(change);
+                }
+                self.reply(id, Ok(Value::Null));
+            }
+            Ask::TurnKeyModels { key, models, on } => {
+                self.board.change(Change::KeyModels { key, models, on });
+                self.reply(id, Ok(Value::Null));
+            }
             Ask::SeeNotifications => {
                 self.board.see_notifications();
                 self.reply(id, Ok(Value::Null));
@@ -2068,6 +2127,34 @@ impl Actor {
                         harness,
                         key: Hidden(key),
                     },
+                });
+                self.asking(id, async move {
+                    let profile = asked.await?;
+                    Ok(json!({"profile": profile}))
+                });
+            }
+            Ask::AddProviderProfile {
+                provider,
+                key,
+                name,
+                agents,
+                profile,
+                group,
+            } => {
+                let agents = agents.iter().map(|agent| agent.parse::<Harness>());
+                let Ok(agents) = agents.collect::<Result<_, _>>() else {
+                    return self.reply(id, Err("not an agent meh knows".into()));
+                };
+                let from = ProfileSource::Provider {
+                    provider,
+                    key: Hidden(key),
+                    name,
+                    agents,
+                };
+                let asked = link.ask(AddProfile {
+                    id: profile.unwrap_or_else(|| ProfileId::made_at(now_ms())),
+                    group,
+                    from,
                 });
                 self.asking(id, async move {
                     let profile = asked.await?;
@@ -2342,7 +2429,10 @@ impl Actor {
                 if let Some(listed) = self.board.index.threads.get(&thread) {
                     self.tell(json!({
                         "heard": "sign_in",
-                        "profile": listed.summary.profile,
+                        "profile": profiles::listed_as(
+                            &self.board.index.state,
+                            listed.summary.profile,
+                        ),
                         "device": listed.worker,
                     }));
                 }
@@ -2865,6 +2955,7 @@ mod tests {
             looking: Looking::default(),
             shows_usage: false,
             shows_load: None,
+            keys: Keys::default(),
             offers: Offers::default(),
             standing: Standing::Online,
             last_heard_ms: None,

@@ -2,7 +2,9 @@ use crate::menu::{List, Mark, Pick, Row};
 use meh_client::{
     harness::agent_icon,
     models::{Effort, Menu, NOT_LISTED_YET, Offer},
-    now_ms, words,
+    now_ms,
+    provider_keys::needs_a_model,
+    words,
 };
 use meh_link::api::{Index, Listed, agents};
 use meh_proto::{event::ModelChoice, id::ProfileId};
@@ -46,6 +48,20 @@ pub fn list(
     let harness = index.state.profiles.get(&profile).map(|its| its.harness);
     let logo = Mark::icon(harness.map_or_else(|| "server".to_owned(), agent_icon));
     let menu = Menu::of(index, offered, profile, chosen, now);
+    if needs_a_model(index, profile).is_some() {
+        let none = Row {
+            mark: logo.clone(),
+            name: "No model is on".to_owned(),
+            says: "Turn one on in its profile".to_owned(),
+            is_refused: true,
+            is_chosen: false,
+            pick: Pick::Model {
+                profile,
+                choice: chosen.clone(),
+            },
+        };
+        return List::new(MODEL, logo, "Choose models".to_owned(), vec![none]);
+    }
     let pick = |choice| Pick::Model { profile, choice };
     let row = |offer: Offer| {
         let lost = offer.lost_effort.as_ref();

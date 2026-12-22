@@ -7,7 +7,6 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    known::Is,
     now_ms,
     provider_keys::{self, FamilyRow, ModelRow, Ticked, WHAT_MODELS_ARE_FOR},
 };
@@ -59,17 +58,13 @@ impl Shell {
 
     pub fn render_models_of(&self, key: KeyId, typed: &str, cx: &mut Context<Self>) -> AnyElement {
         let hub = self.hub.read(cx);
-        let seen = hub.board.models_of_key(key);
-        let trouble = seen.answer.as_ref().and_then(|its| its.trouble.clone());
-        let listed = seen.answer.filter(|its| !its.families.is_empty());
-        let Some(listed) = listed else {
-            let why = trouble.or_else(|| hub.why_not(&seen.is));
-            return match (why, seen.is) {
-                (Some(why), _) => ui::quiet(why, cx).into_any_element(),
-                (None, Is::Current) => ui::quiet("Its agents can't run any", cx).into_any_element(),
-                (None, _) => ui::busy("Getting its models", cx),
+        if let Some((why, is_coming)) = hub.board.waits_for_models(key) {
+            return match is_coming {
+                true => ui::busy(why, cx),
+                false => ui::quiet(why, cx).into_any_element(),
             };
-        };
+        }
+        let listed = hub.board.models_of_key(key).answer.unwrap_or_default();
         let models = provider_keys::models(&hub.index.state, key, &listed, now_ms());
         if !typed.is_empty() {
             let found = models.found(typed).into_iter();
