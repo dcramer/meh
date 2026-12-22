@@ -500,6 +500,6 @@ private struct DeviceRow: View {
 
     private var detail: String {
         if device.you { return "This \(Platform.device)" }
-        return device.gateway ? "Gateway, \(device.state.lowercased())" : device.state
+        return device.gateway ? "Gateway, \(device.state.prefix(1).lowercased() + device.state.dropFirst())" : device.state
     }
 }

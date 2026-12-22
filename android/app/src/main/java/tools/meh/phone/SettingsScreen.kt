@@ -243,7 +243,7 @@ private fun DevicesScreen(devices: List<JSONObject>, device: String, back: () ->
                 for (one in group) {
                     val detail = when {
                         one.bool("you") -> "This $device"
-                        one.bool("gateway") -> "Gateway, ${one.str("state").lowercase()}"
+                        one.bool("gateway") -> "Gateway, ${one.str("state").replaceFirstChar { it.lowercase() }}"
                         else -> one.str("state")
                     }
                     val icon = if (one.bool("you")) "smartphone" else one.str("icon")
