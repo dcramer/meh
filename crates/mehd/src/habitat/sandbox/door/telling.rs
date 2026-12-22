@@ -28,9 +28,10 @@ impl RoomDoor {
     }
 
     pub fn tells(&self, models_file: Option<&Path>) -> Told {
-        match self.inside.lodger.models {
+        match &self.inside.lodger.models {
             GetsToItsModels::Itself { .. } => Told::default(),
-            GetsToItsModels::ThroughMeh { told, .. } => told(&ToTell {
+            GetsToItsModels::ThroughMeh { service, told } => told(&ToTell {
+                address: &service.over_http(),
                 placeholder: self.placeholder(),
                 models_file,
             }),

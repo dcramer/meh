@@ -5,6 +5,9 @@ use meh_proto::profile::{Account, Harness};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+const THE_KEY: &str = "${KEY}";
+
+#[derive(Clone, Copy, Debug)]
 pub enum KeyIn {
     Bearer,
     Header(&'static str),
@@ -32,16 +35,40 @@ impl KeyIn {
     }
 }
 
+#[derive(Clone, Debug)]
 pub struct ModelService {
-    pub host: &'static str,
+    pub host: String,
+    pub under: String,
     pub asks: &'static [(Method, &'static str)],
     pub may_add: &'static [&'static str],
-    pub key_in: KeyIn,
+    pub shown_in: KeyIn,
+    pub sends: Vec<(HeaderName, String)>,
 }
 
 impl ModelService {
+    pub fn of_its_maker(
+        host: &str,
+        asks: &'static [(Method, &'static str)],
+        may_add: &'static [&'static str],
+        key_in: KeyIn,
+    ) -> Self {
+        Self {
+            host: host.to_owned(),
+            under: String::new(),
+            asks,
+            may_add,
+            shown_in: key_in,
+            sends: vec![(key_in.header(), key_in.value(THE_KEY))],
+        }
+    }
+
     pub fn over_http(&self) -> String {
-        format!("http://{}", self.host)
+        format!("http://{}{}", self.host, self.under)
+    }
+
+    pub fn sent_with(&self, key: &str) -> impl Iterator<Item = (HeaderName, String)> {
+        let all = self.sends.iter();
+        all.map(move |(name, value)| (name.clone(), value.replace(THE_KEY, key)))
     }
 
     pub fn takes(&self, method: &Method, asked: &Uri) -> bool {
@@ -50,8 +77,9 @@ impl ModelService {
             let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
             self.may_add.contains(&name) && value.bytes().all(plain)
         };
+        let path = asked.path().strip_prefix(&*self.under);
         let mut asks = self.asks.iter();
-        asks.any(|(its, path)| its == method && *path == asked.path())
+        asks.any(|(its, one)| its == method && Some(*one) == path)
             && asked
                 .query()
                 .is_none_or(|query| query.split('&').all(may_add))
@@ -59,6 +87,7 @@ impl ModelService {
 }
 
 pub struct ToTell<'a> {
+    pub address: &'a str,
     pub placeholder: &'a str,
     pub models_file: Option<&'a Path>,
 }
@@ -76,14 +105,14 @@ impl Told {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum GetsToItsModels {
     Itself {
         kept_where: &'static str,
         file: &'static str,
     },
     ThroughMeh {
-        service: &'static ModelService,
+        service: ModelService,
         told: fn(&ToTell<'_>) -> Told,
     },
 }
@@ -98,8 +127,35 @@ mod tests {
     use meh_proto::profile::InASandbox;
 
     fn takes(of: Harness, method: Method, asked: &str) -> bool {
-        let service = on_device(of).model_service().unwrap();
+        let its = gets_to_its_models(of, &Account::key("sk-1234"));
+        let Some(GetsToItsModels::ThroughMeh { service, .. }) = its else {
+            panic!("meh handles a key for {of:?}");
+        };
         service.takes(&method, &asked.parse().unwrap())
+    }
+
+    #[test]
+    fn a_service_under_a_path_takes_nothing_beside_it() {
+        let service = ModelService {
+            under: "/api".to_owned(),
+            ..ModelService::of_its_maker(
+                "models.acme.dev",
+                &[(Method::POST, "/v1/messages")],
+                &[],
+                KeyIn::Bearer,
+            )
+        };
+        let takes = |asked: &str| service.takes(&Method::POST, &asked.parse().unwrap());
+        assert_eq!(service.over_http(), "http://models.acme.dev/api");
+        assert!(takes("/api/v1/messages"));
+        for odd in [
+            "/v1/messages",
+            "/api/api/v1/messages",
+            "/apiv1/messages",
+            "/api/v1/keys",
+        ] {
+            assert!(!takes(odd), "{odd}");
+        }
     }
 
     #[test]

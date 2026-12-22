@@ -55,24 +55,20 @@ static PACKAGE: Package = Package {
 };
 
 const KEY_INSIDE: &str = "MEH_MODELS_KEY";
-static MODELS: ModelService = ModelService {
-    host: "api.openai.com",
-    asks: &[
-        (Method::GET, "/v1/models"),
-        (Method::GET, "/v1/responses"),
-        (Method::POST, "/v1/responses"),
-        (Method::POST, "/v1/responses/compact"),
-        (Method::POST, "/v1/alpha/search"),
-        (Method::POST, "/v1/images/edits"),
-        (Method::POST, "/v1/images/generations"),
-        (Method::POST, "/v1/memories/trace_summarize"),
-    ],
-    may_add: &["client_version"],
-    key_in: KeyIn::Bearer,
-};
+const ITS_API: &str = "api.openai.com";
+const ASKS: [(Method, &str); 8] = [
+    (Method::GET, "/v1/models"),
+    (Method::GET, "/v1/responses"),
+    (Method::POST, "/v1/responses"),
+    (Method::POST, "/v1/responses/compact"),
+    (Method::POST, "/v1/alpha/search"),
+    (Method::POST, "/v1/images/edits"),
+    (Method::POST, "/v1/images/generations"),
+    (Method::POST, "/v1/memories/trace_summarize"),
+];
 
-fn api_inside() -> String {
-    format!("{}/v1", MODELS.over_http())
+fn api_at(address: &str) -> String {
+    format!("{address}/v1")
 }
 
 pub struct OnDevice;
@@ -90,17 +86,13 @@ impl super::OnDevice for OnDevice {
         Source::Npm(&PACKAGE)
     }
 
-    fn model_service(&self) -> Option<&'static ModelService> {
-        Some(&MODELS)
-    }
-
     fn gets_to_its_models(&self, account: &Account) -> Option<GetsToItsModels> {
         let told: fn(&ToTell<'_>) -> Told = match account {
-            Account::ApiKey { .. } => |_| Told {
+            Account::ApiKey { .. } => |tells| Told {
                 environment: Environment::new(),
                 settings: vec![
                     "-c".to_owned(),
-                    format!("openai_base_url={}", json!(api_inside())),
+                    format!("openai_base_url={}", json!(api_at(tells.address))),
                 ],
             },
             Account::ChatGpt { .. } => |tells| Told {
@@ -109,7 +101,7 @@ impl super::OnDevice for OnDevice {
                     tells.placeholder.to_owned(),
                 )]),
                 settings: plan::settings(
-                    &api_inside(),
+                    &api_at(tells.address),
                     &plan::Token::In(KEY_INSIDE),
                     tells.models_file,
                 ),
@@ -119,7 +111,7 @@ impl super::OnDevice for OnDevice {
             | Account::OnDevice { .. } => return None,
         };
         Some(GetsToItsModels::ThroughMeh {
-            service: &MODELS,
+            service: ModelService::of_its_maker(ITS_API, &ASKS, &["client_version"], KeyIn::Bearer),
             told,
         })
     }

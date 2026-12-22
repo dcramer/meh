@@ -43,8 +43,7 @@ const NEVER_BACK: [HeaderName; 9] = [
 ];
 
 pub struct RealOne {
-    header: HeaderName,
-    value: HeaderValue,
+    headers: Vec<(HeaderName, HeaderValue)>,
     hides: Replacing,
 }
 
@@ -87,15 +86,17 @@ pub struct Asks<'a> {
 
 impl RealOne {
     pub fn new(
-        header: HeaderName,
-        value: &str,
+        headers: impl IntoIterator<Item = (HeaderName, String)>,
         secrets: impl IntoIterator<Item = String>,
     ) -> Option<Self> {
-        let mut value = HeaderValue::from_str(value).ok()?;
-        value.set_sensitive(true);
+        let as_a_secret = |(name, value): (HeaderName, String)| {
+            let mut value = HeaderValue::from_str(&value).ok()?;
+            value.set_sensitive(true);
+            Some((name, value))
+        };
+        let headers = headers.into_iter().map(as_a_secret);
         Some(Self {
-            header,
-            value,
+            headers: headers.collect::<Option<_>>()?,
             hides: Replacing::secrets(secrets),
         })
     }
@@ -107,7 +108,9 @@ impl RealOne {
     ) -> Result<reqwest::Response, String> {
         let mut headers = without(asks.headers, &NEVER_THERE);
         headers.insert(ACCEPT_ENCODING, HeaderValue::from_static(PLAIN));
-        headers.insert(self.header.clone(), self.value.clone());
+        for (name, value) in &self.headers {
+            headers.insert(name, value.clone());
+        }
         if let Some(protocol) = asks.to_switch_to {
             headers.insert(CONNECTION, HeaderValue::from_static("upgrade"));
             headers.insert(UPGRADE, protocol);

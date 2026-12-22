@@ -140,7 +140,7 @@ pub async fn carry(
         Ok(signed) => signed,
         Err(why) => return no(&why),
     };
-    let real = RealOne::new(AUTHORIZATION, &token.header(), token.as_its_sent());
+    let real = RealOne::new([(AUTHORIZATION, token.header())], token.as_its_sent());
     let Some(real) = real else {
         return no("meh can't send that sign-in");
     };

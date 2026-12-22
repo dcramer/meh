@@ -2,7 +2,7 @@ use super::*;
 use crate::harness::model_service::Told;
 use axum::{
     extract::Request as Asked,
-    http::{HeaderMap, header::AUTHORIZATION},
+    http::{HeaderMap, HeaderName, header::AUTHORIZATION},
     response::IntoResponse,
 };
 use futures_core::Stream;
@@ -98,12 +98,12 @@ async fn the_placeholder_is_swapped_and_the_real_one_never_comes_in() {
     ] {
         let company = Company::default();
         let opened = company.opens(room).await;
-        let service = match opened.door.inside.lodger.models {
+        let service = match &opened.door.inside.lodger.models {
             GetsToItsModels::ThroughMeh { service, .. } => service,
             GetsToItsModels::Itself { .. } => panic!("meh handles this one"),
         };
         company.says(([("x-odd", REAL)], format!("your key is {REAL}, right?")));
-        let shown = service.key_in.value(opened.door.placeholder());
+        let shown = service.shown_in.value(opened.door.placeholder());
         let asks = opened
             .client()
             .post(format!("{}{path}", service.over_http()))
@@ -123,7 +123,7 @@ async fn the_placeholder_is_swapped_and_the_real_one_never_comes_in() {
             panic!("it was asked {} times", heard.len());
         };
         assert_eq!(*what, format!("POST {path}"));
-        assert_eq!(headers[header], service.key_in.value(REAL));
+        assert_eq!(headers[header], service.shown_in.value(REAL));
         assert_eq!(headers[HOST], service.host);
         assert_eq!(headers["anthropic-beta"], "one,two");
         for gone in ["cookie", "proxy-authorization"] {
@@ -133,9 +133,39 @@ async fn the_placeholder_is_swapped_and_the_real_one_never_comes_in() {
         let asked = opened.kept.asked_for_a_key.lock().unwrap().clone();
         let Lodger {
             thread, profile, ..
-        } = opened.door.inside.lodger;
-        assert_eq!(asked, [(thread, profile)]);
+        } = &opened.door.inside.lodger;
+        assert_eq!(asked, [(*thread, *profile)]);
     }
+}
+
+#[tokio::test]
+async fn a_service_gets_the_key_in_the_headers_it_names_and_the_placeholder_in_none() {
+    let company = Company::default();
+    let mut lodger = with_a_key(Harness::ClaudeCode);
+    let GetsToItsModels::ThroughMeh { service, .. } = &mut lodger.models else {
+        panic!("meh handles this one");
+    };
+    service.host = "models.acme.dev".to_owned();
+    service.under = "/api".to_owned();
+    service.sends = [("authorization", "Bearer ${KEY}"), ("x-acme-key", "${KEY}")]
+        .map(|(name, value)| (HeaderName::from_static(name), value.to_owned()))
+        .into();
+    let opened = company.opens(lodger).await;
+    let at = &opened.door.tells(None).environment["ANTHROPIC_BASE_URL"];
+    let own = opened.door.placeholder();
+    let asks = opened.client().post(format!("{at}/v1/messages"));
+    let asks = asks.header("x-api-key", own).header("x-acme-key", "mine");
+    let answer = soon(asks.body("{}").send()).await.unwrap();
+    assert_eq!(answer.status(), 200);
+    let heard = company.heard();
+    let (what, headers) = &heard[0];
+    assert_eq!(what, "POST /api/v1/messages");
+    assert_eq!(headers[HOST], "models.acme.dev");
+    assert_eq!(headers[AUTHORIZATION], format!("Bearer {REAL}"));
+    let its: Vec<_> = headers.get_all("x-acme-key").iter().collect();
+    assert_eq!(its, [REAL]);
+    assert!(!headers.contains_key("x-api-key"));
+    assert!(!format!("{headers:?}").contains(own));
 }
 
 #[tokio::test]

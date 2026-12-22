@@ -167,9 +167,9 @@ struct Target {
     port: u16,
 }
 
-enum Handler {
+enum Handler<'a> {
     Git,
-    Models(&'static ModelService),
+    Models(&'a ModelService),
 }
 
 fn is_it(one: &[u8], other: &str) -> bool {
@@ -383,9 +383,9 @@ impl Inside {
         }
     }
 
-    fn handles(&self, to: &Target) -> Option<Handler> {
+    fn handles(&self, to: &Target) -> Option<Handler<'_>> {
         let models = match &self.lodger.models {
-            GetsToItsModels::ThroughMeh { service, .. } => Some(*service),
+            GetsToItsModels::ThroughMeh { service, .. } => Some(service),
             GetsToItsModels::Itself { .. } => None,
         };
         match &*to.host {

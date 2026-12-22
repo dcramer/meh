@@ -31,18 +31,18 @@ fn failed(why: &str) -> Response {
 impl Inside {
     pub async fn asks_a_model(
         &self,
-        service: &'static ModelService,
+        service: &ModelService,
         next: &Next,
         mut request: Request<Incoming>,
     ) -> Response {
         let (method, uri) = (request.method(), request.uri());
         if !service.takes(method, uri) {
             let asked = format!("{method} {}", uri.path());
-            let refused = self.refuses(service.host, ENCRYPTED, Why::NotForModels(asked));
+            let refused = self.refuses(&service.host, ENCRYPTED, Why::NotForModels(asked));
             return refused.answer();
         }
-        let expected = service.key_in.value(&self.placeholder);
-        let shown = service.key_in.the_one_in(request.headers());
+        let expected = service.shown_in.value(&self.placeholder);
+        let shown = service.shown_in.the_one_in(request.headers());
         if !shown.is_some_and(|shown| is_it(shown, &expected)) {
             let why = "this sandbox has another key for its models";
             return said(StatusCode::UNAUTHORIZED, why);
@@ -52,8 +52,7 @@ impl Inside {
             Ok(key) => key,
             Err(why) => return failed(&why),
         };
-        let real = service.key_in.value(&key);
-        let real = RealOne::new(service.key_in.header(), &real, [key]);
+        let real = RealOne::new(service.sent_with(&key), [key.clone()]);
         let path = uri.path_and_query().map_or("/", |path| path.as_str());
         let at = Url::parse(&format!("https://{}{path}", service.host));
         let (Some(real), Ok(at), Some(http)) = (real, at, self.internet.client()) else {
@@ -61,7 +60,8 @@ impl Inside {
         };
         let upgrades =
             wants_a_websocket(request.headers()).then(|| hyper::upgrade::on(&mut request));
-        let (parts, body) = request.into_parts();
+        let (mut parts, body) = request.into_parts();
+        parts.headers.remove(service.shown_in.header());
         let moved = Moved::now();
         let asks = Asks {
             method: parts.method,

@@ -25,7 +25,7 @@ use meh_proto::{
     quota::Reading,
     skills::Skill,
 };
-use model_service::{GetsToItsModels, ModelService};
+use model_service::GetsToItsModels;
 use reqwest::{Client, RequestBuilder};
 use servers::OwnSettings;
 use std::{
@@ -110,9 +110,6 @@ pub trait OnDevice: Sync {
     }
     fn has_one_account_a_device(&self) -> bool {
         false
-    }
-    fn model_service(&self) -> Option<&'static ModelService> {
-        None
     }
     fn gets_to_its_models(&self, _: &Account) -> Option<GetsToItsModels> {
         None

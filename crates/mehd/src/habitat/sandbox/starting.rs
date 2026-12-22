@@ -134,7 +134,7 @@ impl InRoom {
 
     fn own_sign_in(&self, opened: &Opened) -> Option<(&'static str, PathBuf)> {
         let lodger = opened.door.lodger();
-        let GetsToItsModels::Itself { kept_where, .. } = lodger.models else {
+        let GetsToItsModels::Itself { kept_where, .. } = &lodger.models else {
             return None;
         };
         let all = self.grounds.home.sign_ins_of_sandboxes();
@@ -331,7 +331,7 @@ impl ItsRoom for InRoom {
         let Ok(opened) = self.door() else {
             return true;
         };
-        let GetsToItsModels::Itself { file, .. } = opened.door.lodger().models else {
+        let GetsToItsModels::Itself { file, .. } = &opened.door.lodger().models else {
             return true;
         };
         let its = self.own_sign_in(&opened);

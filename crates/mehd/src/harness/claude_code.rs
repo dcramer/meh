@@ -71,15 +71,10 @@ static PACKAGE: Package = Package {
 const ITS_API: &str = "api.anthropic.com";
 const ITS_SIGN_IN: &str = ".credentials.json";
 const KEEPS_ITS_SIGN_IN_IN: &str = "CLAUDE_SECURESTORAGE_CONFIG_DIR";
-static MODELS: ModelService = ModelService {
-    host: ITS_API,
-    asks: &[
-        (Method::POST, "/v1/messages"),
-        (Method::POST, "/v1/messages/count_tokens"),
-    ],
-    may_add: &["beta"],
-    key_in: KeyIn::Header("x-api-key"),
-};
+const ASKS: [(Method, &str); 2] = [
+    (Method::POST, "/v1/messages"),
+    (Method::POST, "/v1/messages/count_tokens"),
+];
 
 fn whose_in(own: Option<&Path>) -> Value {
     whose(&own.map_or_else(|| folder_from(HOME, ""), Path::to_owned))
@@ -133,10 +128,6 @@ impl super::OnDevice for OnDevice {
         true
     }
 
-    fn model_service(&self) -> Option<&'static ModelService> {
-        Some(&MODELS)
-    }
-
     fn gets_to_its_models(&self, account: &Account) -> Option<GetsToItsModels> {
         match account {
             Account::Subscription { .. } => Some(GetsToItsModels::Itself {
@@ -144,10 +135,15 @@ impl super::OnDevice for OnDevice {
                 file: ITS_SIGN_IN,
             }),
             Account::ApiKey { .. } => Some(GetsToItsModels::ThroughMeh {
-                service: &MODELS,
+                service: ModelService::of_its_maker(
+                    ITS_API,
+                    &ASKS,
+                    &["beta"],
+                    KeyIn::Header("x-api-key"),
+                ),
                 told: |tells| Told {
                     environment: Environment::from([
-                        ("ANTHROPIC_BASE_URL".to_owned(), MODELS.over_http()),
+                        ("ANTHROPIC_BASE_URL".to_owned(), tells.address.to_owned()),
                         ("ANTHROPIC_API_KEY".to_owned(), tells.placeholder.to_owned()),
                     ]),
                     settings: vec![],
