@@ -61,6 +61,27 @@ async fn moves_to_a_new_version_between_turns() {
     for once in ["What colour is the shed?", "Is it dry?", "Is it dry now?"] {
         assert_eq!(heard.matches(once).count(), 1, "{once}: {heard}");
     }
+
+    let serves = json!({"CommandLine": "exec sleep 60", "runs_on": true});
+    let serves = format!("Use run_command {serves}");
+    bench.say(&worker, thread, &serves).await;
+    assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
+    let serving = processes_of(thread);
+    assert_eq!(serving.len(), 2);
+    bench.site.write("agents/antigravity/version", "1.6.2");
+    bench.say(&worker, thread, "Is it up?").await;
+    assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
+    assert_eq!(processes_of(thread), serving, "the server went with it");
+    let server = serving.iter().find(|pid| !after.contains(pid)).unwrap();
+    assert!(Command::new("kill").arg(server).status().unwrap().success());
+    meh_testing::until(async || processes_of(thread), |left| *left == after).await;
+    bench.say(&worker, thread, "Is it down?").await;
+    assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
+    let newest = processes_of(thread);
+    assert!(
+        newest.len() == 1 && newest != after,
+        "the old one still runs"
+    );
     worker.delete(thread).await.unwrap();
     assert!(processes_of(thread).is_empty());
 }

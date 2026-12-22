@@ -239,12 +239,7 @@ pub(crate) trait LiveAgent: Send + Sync {
     fn may_begin_what_it_hasnt_read(&self) -> bool {
         false
     }
-    fn can_rest(&self) -> bool {
-        false
-    }
-    fn can_make_way(&self) -> bool {
-        self.can_rest()
-    }
+    fn can_rest(&self) -> bool;
 }
 
 pub(crate) enum LiveStart {

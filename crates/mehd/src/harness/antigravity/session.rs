@@ -10,7 +10,7 @@ use crate::{
     harness::{LiveAgent, models},
     now_ms,
     process::Process,
-    processes::Environment,
+    processes::{Environment, runs_something_besides},
     rpc::{self, INTERNAL, Incoming, NOT_FOUND, Peer, RpcError},
     runner::{Capabilities, Cloud, NotSent, SignInSpec},
 };
@@ -23,19 +23,26 @@ use meh_proto::{
 };
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeSet,
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex, OnceLock},
+    time::Duration,
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     process::{Child, Command},
     sync::mpsc,
+    time::Instant,
 };
 
 const MODEL: &str = "model";
 const EFFORT: &str = "thought_level";
 const MOST_MODELS: usize = 40;
+const SCHEDULE: &str = "schedule";
+const WORKFLOW: &str = "run_workflow";
+const WORKFLOW_ENDS_WITHIN: Duration = Duration::from_hours(24);
+const MAY_GO_ON_WITHIN: Duration = Duration::from_mins(10);
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
@@ -333,9 +340,36 @@ struct State {
     asked_ms: u64,
     takes_no_more: bool,
     was_stopped: bool,
+    has_had_a_turn: bool,
+    schedules: BTreeSet<String>,
+    stays_until: Option<Instant>,
 }
 
 impl State {
+    fn sees(&mut self, update: &Value) {
+        let name = update["name"].as_str();
+        if let (Some(SCHEDULE), Some(id)) = (name, update["toolCallId"].as_str()) {
+            match update["status"].as_str() {
+                Some("completed" | "failed") => self.schedules.remove(id),
+                _ => self.schedules.insert(id.to_owned()),
+            };
+        }
+        let stays = if name == Some(WORKFLOW) {
+            WORKFLOW_ENDS_WITHIN
+        } else if self.asked.is_empty() && works(update) {
+            MAY_GO_ON_WITHIN
+        } else {
+            return;
+        };
+        self.stays_until = self.stays_until.max(Some(Instant::now() + stays));
+    }
+
+    fn is_done(&self) -> bool {
+        let may_go_on = self.stays_until.is_some_and(|until| Instant::now() < until);
+        let goes_on = may_go_on || !self.schedules.is_empty();
+        self.has_had_a_turn && self.asked.is_empty() && !goes_on
+    }
+
     fn hears_the_next(&mut self) -> Option<Output> {
         let oldest = self.asked.first_mut().filter(|asked| !asked.is_heard)?;
         oldest.is_heard = true;
@@ -497,6 +531,7 @@ impl Pump {
                         let update = &params["update"];
                         let (heard, asked_ms) = {
                             let mut state = self.state.lock().unwrap();
+                            state.sees(update);
                             let is_asked = !state.asked.is_empty();
                             let heard = works(update).then(|| state.hears_the_next());
                             (heard.flatten(), is_asked.then_some(state.asked_ms))
@@ -567,6 +602,7 @@ impl Pump {
             self.translator.reply(result);
         }
         if state.asked.is_empty() {
+            state.has_had_a_turn = true;
             if std::mem::take(&mut state.takes_no_more) {
                 outputs.push(Output::Capabilities(CAPABILITIES));
             }
@@ -602,6 +638,15 @@ impl Pump {
 pub struct Antigravity {
     pub session: Session,
     pub process: Process,
+    pub helpers: PathBuf,
+}
+
+impl Antigravity {
+    fn left_something_running(&self) -> bool {
+        let is_helper = |words: &[String]| matches!(words, [program, mcp, ..] if Path::new(program) == self.helpers && mcp == "mcp");
+        let id = self.process.id();
+        id.is_some_and(|id| runs_something_besides(id, is_helper))
+    }
 }
 
 impl LiveAgent for Antigravity {
@@ -651,8 +696,9 @@ impl LiveAgent for Antigravity {
         })
     }
 
-    fn can_make_way(&self) -> bool {
-        self.session.state.lock().unwrap().asked.is_empty()
+    fn can_rest(&self) -> bool {
+        let is_done = self.session.state.lock().unwrap().is_done();
+        is_done && !self.left_something_running()
     }
 
     fn stop_task<'a>(&'a self, _: &'a str) -> Reply<'a, ()> {
@@ -1344,24 +1390,82 @@ mod tests {
         let antigravity = Antigravity {
             session,
             process: Process::new(child),
+            helpers: "mehd".into(),
         };
-        assert!(antigravity.can_make_way());
+        assert!(!antigravity.can_rest(), "it hasn't had a turn yet");
         let (hello, choice) = (says("hello"), choice("", None));
         antigravity.send(HANDOVER, &hello, &choice).await.unwrap();
-        assert!(!antigravity.can_make_way(), "a turn");
+        assert!(!antigravity.can_rest(), "a turn");
         let asked = agy.hears("session/prompt").await;
         agy.answer(&asked, json!({"stopReason": "end_turn"})).await;
         while !matches!(
             meh_testing::soon(outputs.recv()).await,
             Some(Output::Event(EventKind::TurnFinished { .. }))
         ) {}
-        assert!(antigravity.can_make_way());
-        assert!(!antigravity.can_rest(), "it doesn't say what it still runs");
+        assert!(antigravity.can_rest());
         antigravity.close().await.unwrap();
         let found = std::process::Command::new("kill")
             .args(["-0", &pid])
             .output();
         assert!(!found.unwrap().status.success());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_goes_on_after_its_turn_keeps_it_open_but_not_forever() {
+        for (tool, stays) in [
+            ("run_command", Duration::ZERO),
+            ("invoke_subagent", Duration::ZERO),
+            (WORKFLOW, WORKFLOW_ENDS_WITHIN),
+        ] {
+            let mut state = State {
+                has_had_a_turn: true,
+                ..State::default()
+            };
+            let asked = Asked {
+                id: 1,
+                handover: HANDOVER.to_owned(),
+                is_first: true,
+                is_heard: false,
+            };
+            state.asked.push(asked);
+            state.sees(&json!({"sessionUpdate": "tool_call", "toolCallId": "1", "name": tool}));
+            assert!(!state.is_done(), "a turn");
+            state.asked.clear();
+            assert_eq!(state.is_done(), stays.is_zero(), "{tool}");
+            tokio::time::advance(stays).await;
+            assert!(state.is_done(), "{tool}");
+        }
+        let mut state = State {
+            has_had_a_turn: true,
+            ..State::default()
+        };
+        state.sees(&json!({"sessionUpdate": "available_commands_update"}));
+        assert!(state.is_done());
+        state.sees(&json!({"sessionUpdate": "agent_thought_chunk"}));
+        assert!(!state.is_done(), "it went on by itself");
+        tokio::time::advance(MAY_GO_ON_WITHIN).await;
+        assert!(state.is_done());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_schedule_keeps_it_open_until_it_ends() {
+        let mut state = State {
+            has_had_a_turn: true,
+            ..State::default()
+        };
+        let every_day = |kind: &str, status: &str| {
+            json!({"sessionUpdate": kind, "toolCallId": "s1", "name": "schedule", "status": status,
+                "rawInput": {"CronExpression": "0 9 * * *", "IsDaemon": true, "Prompt": "Look"}})
+        };
+        state.sees(&every_day("tool_call", "in_progress"));
+        for _ in 0..30 {
+            tokio::time::advance(Duration::from_hours(24)).await;
+            assert!(!state.is_done(), "it would never look again");
+            state.sees(&json!({"sessionUpdate": "agent_message_chunk"}));
+        }
+        state.sees(&every_day("tool_call_update", "completed"));
+        tokio::time::advance(MAY_GO_ON_WITHIN).await;
+        assert!(state.is_done());
     }
 
     #[tokio::test]

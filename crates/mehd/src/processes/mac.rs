@@ -1,4 +1,4 @@
-use super::{Environment, PROGRAM_AND_SCRIPT, Spent, marked};
+use super::{Environment, PROGRAM_AND_SCRIPT, ParentAndGroup, Spent, marked};
 use rustix::process::{Pid as Id, getpgid, getpgrp, getuid};
 use std::{
     collections::BTreeMap,
@@ -110,9 +110,33 @@ pub fn all<T>(read: impl Fn(&str) -> Option<T>) -> Vec<(Pid, T)> {
         .collect()
 }
 
+pub fn parents_and_groups() -> BTreeMap<u32, ParentAndGroup> {
+    let everything = everything().into_iter();
+    everything
+        .map(|(id, its)| (id, (its.parent, its.group)))
+        .collect()
+}
+
 pub fn parents() -> BTreeMap<u32, u32> {
     let everything = everything().into_iter();
     everything.map(|(id, its)| (id, its.parent)).collect()
+}
+
+pub fn words_of(id: u32) -> Vec<String> {
+    let Ok(mut system) = System::new() else {
+        return vec![];
+    };
+    let pid = sysinfo::Pid::from_u32(id);
+    let what = ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always);
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, what);
+    system.process(pid).map(words_in).unwrap_or_default()
+}
+
+fn words_in(process: &Process) -> Vec<String> {
+    let words = process.cmd().iter().take(PROGRAM_AND_SCRIPT);
+    words
+        .map(|word| word.to_string_lossy().into_owned())
+        .collect()
 }
 
 pub fn under(tops: &[u32]) -> Vec<String> {
@@ -255,7 +279,6 @@ fn seen(id: u32, process: &Process) -> Option<Seen> {
     let variables = environment
         .iter()
         .map(|its| its.to_string_lossy().into_owned());
-    let first_words = process.cmd().iter().take(PROGRAM_AND_SCRIPT);
     Some(Seen {
         parent: process.parent()?.as_u32(),
         group: group.as_raw_pid().cast_unsigned(),
@@ -265,9 +288,7 @@ fn seen(id: u32, process: &Process) -> Option<Seen> {
         },
         memory: process.memory(),
         spent: Duration::from_millis(process.accumulated_cpu_time()),
-        first_words: first_words
-            .map(|word| word.to_string_lossy().into_owned())
-            .collect(),
+        first_words: words_in(process),
     })
 }
 

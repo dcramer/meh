@@ -27,9 +27,13 @@ async fn stops_while_idle_and_comes_back(harness: Harness) {
             format!("Use Bash {}", json!({"command": serve})),
             json!({"command": "sleep 9", "run_in_background": true}),
         ),
-        _ => (
+        Harness::Codex => (
             format!("Use exec_command {}", json!({"cmd": serve})),
             json!({"cmd": "sleep 9", "yield_time_ms": 300}),
+        ),
+        Harness::Antigravity => (
+            format!("Use run_command {}", json!({"CommandLine": serve})),
+            json!({"CommandLine": "sleep 9", "runs_on": true}),
         ),
     };
     let thread = bench.thread(&worker, &serve).await;
@@ -74,4 +78,10 @@ fn claude_stops_while_idle_and_comes_back() {
 #[ignore = "needs scripts/agents-for-tests.sh"]
 fn codex_stops_while_idle_and_comes_back() {
     without_the_internet(stops_while_idle_and_comes_back(Harness::Codex));
+}
+
+#[test]
+#[ignore = "needs scripts/agents-for-tests.sh"]
+fn antigravity_stops_while_idle_and_comes_back() {
+    without_the_internet(stops_while_idle_and_comes_back(Harness::Antigravity));
 }

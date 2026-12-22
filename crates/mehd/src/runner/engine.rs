@@ -1603,8 +1603,7 @@ impl Engine {
             };
         };
         let allowed = match when {
-            CloseWhen::Idle => entry.agent.can_rest(),
-            CloseWhen::MakeWay => entry.agent.can_make_way(),
+            CloseWhen::Idle | CloseWhen::MakeWay => entry.agent.can_rest(),
             CloseWhen::Always => true,
         };
         if !allowed {
@@ -1849,6 +1848,9 @@ mod tests {
         }
         fn answer(&self, _: QuestionId, _: &str) -> Result<(), String> {
             Ok(())
+        }
+        fn can_rest(&self) -> bool {
+            false
         }
     }
 

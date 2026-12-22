@@ -64,6 +64,11 @@ impl Process {
         })))
     }
 
+    pub fn id(&self) -> Option<u32> {
+        let group = self.0.lock().unwrap();
+        Some(group.as_ref()?.id.as_raw_pid().cast_unsigned())
+    }
+
     pub async fn end(&self) {
         let group = self.0.lock().unwrap().take();
         if let Some(group) = group {

@@ -279,7 +279,11 @@ impl LiveHarness for Live {
             };
             match Session::start(stdout, stdin, options).await {
                 Ok((session, outputs)) => Ok(LiveStart::Started {
-                    agent: Box::new(Antigravity { session, process }),
+                    agent: Box::new(Antigravity {
+                        session,
+                        process,
+                        helpers: env.program.clone(),
+                    }),
                     outputs,
                 }),
                 Err(SessionError::Rpc(RpcError::Refused(SIGN_IN_NEEDED, ..))) => {

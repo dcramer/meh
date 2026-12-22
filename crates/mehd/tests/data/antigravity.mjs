@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -22,6 +23,11 @@ const read = (id) => {
   }
 };
 
+function run({ CommandLine, runs_on }) {
+  const start = runs_on ? spawn : spawnSync;
+  start('sh', ['-c', CommandLine], { stdio: 'ignore' });
+}
+
 const methods = {
   initialize: () => ({ protocolVersion: 1, agentCapabilities: { loadSession: true } }),
   authenticate: () => ({}),
@@ -40,7 +46,10 @@ const methods = {
   },
   'session/prompt'({ sessionId, prompt }) {
     const said = open.get(sessionId);
-    said.push(prompt.map((part) => part.text ?? '').join(''));
+    const asked = prompt.map((part) => part.text ?? '').join('');
+    said.push(asked);
+    const command = asked.match(/^Use run_command (.*)$/s)?.[1];
+    if (command) run(JSON.parse(command));
     fs.appendFileSync(join(home, 'heard.jsonl'), `${JSON.stringify(said)}\n`);
     said.push('Done.');
     fs.mkdirSync(conversations, { recursive: true });

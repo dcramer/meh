@@ -18,7 +18,7 @@ use std::{
 };
 
 #[cfg(not(target_os = "linux"))]
-use mac::{all, first_words, memory_of, parents, spent_by, under};
+use mac::{all, first_words, memory_of, parents, parents_and_groups, spent_by, under, words_of};
 
 const MARK: &str = "MEH_THREAD";
 const GRACE: Duration = Duration::from_secs(5);
@@ -102,6 +102,40 @@ fn what_runs_with(pid: &str, of_the_thread: &[String]) -> Vec<String> {
     its
 }
 
+#[cfg(all(test, target_os = "linux"))]
+pub fn is_there_under(top: u32) -> bool {
+    !under(&[top]).is_empty()
+}
+
+pub fn runs_something_besides(
+    leads_a_group: u32,
+    is_its_helper: impl Fn(&[String]) -> bool,
+) -> bool {
+    let all = parents_and_groups();
+    let is_helper = |id: u32| is_its_helper(&words_of(id));
+    let mut others = what_runs_besides(leads_a_group, &all, is_helper);
+    others.next().is_some()
+}
+
+fn what_runs_besides(
+    top: u32,
+    all: &BTreeMap<u32, ParentAndGroup>,
+    is_helper: impl Fn(u32) -> bool,
+) -> impl Iterator<Item = u32> {
+    let up_to_it = move |id: u32| {
+        let parent = move |id: &u32| all.get(id).map(|(parent, _)| *parent);
+        let and_up = std::iter::successors(Some(id), parent).take(all.len());
+        and_up.take_while(move |up| *up != top)
+    };
+    let is_under =
+        move |id: u32| up_to_it(id).any(|up| all.get(&up).is_some_and(|its| its.0 == top));
+    let its = all
+        .iter()
+        .filter(move |(id, (_, group))| **id != top && (*group == top || is_under(**id)));
+    its.map(|(id, _)| *id)
+        .filter(move |id| !up_to_it(*id).any(&is_helper))
+}
+
 fn did_meh_start(leader: u32, of_the_thread: &[String]) -> bool {
     let is_the_threads = |id: u32| of_the_thread.contains(&id.to_string());
     let its_parent = parents().get(&leader).copied();
@@ -171,7 +205,8 @@ fn under(tops: &[u32]) -> Vec<String> {
         );
     }
     let stat = |id: &u32| std::fs::read_to_string(format!("/proc/{id}/stat")).ok();
-    let is_there = |id: &u32| stat(id).is_some_and(|stat| with_its_parent(&stat).is_some());
+    let is_there =
+        |id: &u32| stat(id).is_some_and(|stat| with_its_parent_and_group(&stat).is_some());
     under
         .iter()
         .filter(|id| is_there(id))
@@ -194,11 +229,21 @@ fn children_of(id: u32) -> Vec<u32> {
     ids.collect()
 }
 
+type ParentAndGroup = (u32, u32);
+
 #[cfg(target_os = "linux")]
-fn parents() -> BTreeMap<u32, u32> {
+fn parents_and_groups() -> BTreeMap<u32, ParentAndGroup> {
     let processes = std::fs::read_dir("/proc").into_iter().flatten().flatten();
     let stats = processes.filter_map(|it| std::fs::read_to_string(it.path().join("stat")).ok());
-    stats.filter_map(|stat| with_its_parent(&stat)).collect()
+    stats
+        .filter_map(|stat| with_its_parent_and_group(&stat))
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn parents() -> BTreeMap<u32, u32> {
+    let all = parents_and_groups().into_iter();
+    all.map(|(id, (parent, _))| (id, parent)).collect()
 }
 
 fn ancestors(parents: &BTreeMap<u32, u32>, id: u32) -> impl Iterator<Item = u32> {
@@ -207,13 +252,14 @@ fn ancestors(parents: &BTreeMap<u32, u32>, id: u32) -> impl Iterator<Item = u32>
 }
 
 #[cfg(target_os = "linux")]
-fn with_its_parent(stat: &str) -> Option<(u32, u32)> {
+fn with_its_parent_and_group(stat: &str) -> Option<(u32, ParentAndGroup)> {
     let (pid, _) = stat.split_once(" (")?;
     let (_, after_its_name) = stat.rsplit_once(") ")?;
     let mut fields = after_its_name.split(' ');
     let has_ended = fields.next()? == "Z";
-    let parent = fields.next()?.parse().ok()?;
-    (!has_ended).then_some((pid.parse().ok()?, parent))
+    let mut number = || fields.next()?.parse().ok();
+    let its = (number()?, number()?);
+    (!has_ended).then_some((pid.parse().ok()?, its))
 }
 
 fn of(threads: &[ThreadId]) -> impl Fn(&str) -> bool {
@@ -373,6 +419,11 @@ fn first_words(pid: &Pid) -> Vec<String> {
     words
         .map(|word| String::from_utf8_lossy(word).into_owned())
         .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn words_of(id: u32) -> Vec<String> {
+    first_words(&id.to_string())
 }
 
 #[cfg(target_os = "linux")]
@@ -605,9 +656,9 @@ mod tests {
     #[test]
     fn a_process_can_call_itself_anything() {
         let stat = "42 (a) R 7 (b)) S 17 42 42 0";
-        assert_eq!(with_its_parent(stat), Some((42, 17)));
-        assert_eq!(with_its_parent("42 (gone) Z 17 42 42 0"), None);
-        assert_eq!(with_its_parent(""), None);
+        assert_eq!(with_its_parent_and_group(stat), Some((42, (17, 42))));
+        assert_eq!(with_its_parent_and_group("42 (gone) Z 17 42 42 0"), None);
+        assert_eq!(with_its_parent_and_group(""), None);
     }
 
     #[cfg(target_os = "linux")]
@@ -620,7 +671,8 @@ mod tests {
              sh -c 'sleep 600 & wait' & exec sleep 600",
             ended.display()
         );
-        let mut top = start(ThreadId::made_at(1), &script);
+        let thread = ThreadId::made_at(1);
+        let mut top = start(thread, &script);
         let nobody_waited_for_it = |stat: &String| stat.contains(") Z ");
         let stat = async || {
             let ended = std::fs::read_to_string(&ended).unwrap_or_default();
@@ -634,7 +686,59 @@ mod tests {
         assert_eq!(under(&[top.id(), top.id()]), found);
         top.kill().unwrap();
         top.wait().unwrap();
-        stop(ThreadId::made_at(1));
+        stop(thread);
+    }
+
+    #[test]
+    fn what_an_agent_left_running_isnt_its_helper() {
+        const AGENT: u32 = 20;
+        let quiet = [
+            (10, (1, 10)),
+            (AGENT, (10, AGENT)),
+            (21, (AGENT, AGENT)),
+            (22, (21, 22)),
+            (30, (10, 30)),
+            (31, (30, 30)),
+        ];
+        let besides = |more: &[(u32, ParentAndGroup)]| -> Vec<u32> {
+            let all = quiet.iter().chain(more).copied().collect();
+            what_runs_besides(AGENT, &all, |id| id == 21).collect()
+        };
+        assert_eq!(besides(&[]), [0; 0]);
+        assert_eq!(besides(&[(23, (AGENT, 23)), (24, (23, 23))]), [23, 24]);
+        assert_eq!(besides(&[(25, (1, AGENT))]), [25], "it lost its parent");
+    }
+
+    #[tokio::test]
+    async fn an_agent_with_only_its_helpers_runs_nothing_else() {
+        let runs = |script: &str| {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]).process_group(0);
+            command.spawn().unwrap()
+        };
+        let is_helper = |words: &[String]| words.iter().any(|word| word == "sleep");
+        for (script, runs_more) in [
+            ("sleep 600 & sleep 600 & wait", false),
+            ("sleep 600 & tail -f /dev/null & wait", true),
+            ("(tail -f /dev/null &); exec sleep 600", true),
+        ] {
+            let mut agent = runs(script);
+            let id = agent.id();
+            until(
+                async || under(&[id]).len(),
+                |found| *found > 0 || script.contains("exec"),
+            )
+            .await;
+            until(
+                async || runs_something_besides(id, is_helper),
+                |more| *more == runs_more,
+            )
+            .await;
+            let _ = Command::new("kill")
+                .args(["-KILL", "--", &format!("-{id}")])
+                .output();
+            agent.wait().unwrap();
+        }
     }
 
     #[cfg(target_os = "linux")]

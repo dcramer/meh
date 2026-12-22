@@ -59,7 +59,10 @@ impl Actor {
     pub(super) async fn rest(&mut self) {
         self.rests_at = None;
         if self.process.is_running() && !self.process.has_said_more() {
-            self.closes_if_idle().await;
+            let has_stopped = self.closes_if_idle().await;
+            if !has_stopped {
+                tracing::info!("gen_ai.conversation.id" = %self.thread, "an idle agent stays open for what it still does");
+            }
         }
     }
 
