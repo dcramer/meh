@@ -8,34 +8,15 @@ use crate::{
     panel::Wants,
     settings::Take,
     shell::{At, Shell},
-    ui::{self, Weight, heading, sign, text},
+    ui::{self, Weight, heading, sign},
 };
 use gpui_kit::*;
-use meh_client::{
-    extensions::{
-        devices::{SinceAdded, since_added},
-        to_recommend,
-    },
-    words,
+use meh_client::extensions::{
+    devices::{SinceAdded, since_added},
+    to_recommend,
 };
 use meh_link::api::extensions::OfferedExtension;
 use meh_proto::id::ProjectId;
-
-fn what_they_may(offers: &[OfferedExtension]) -> String {
-    let runs = match offers {
-        [_] => "It runs a program on your devices.",
-        _ => "Each runs a program on your devices.",
-    };
-    let on_the_device = offers.iter().filter(|offer| offer.on_device);
-    let on_the_device: Vec<_> = on_the_device.map(|offer| offer.name.clone()).collect();
-    match on_the_device.is_empty() {
-        true => runs.to_owned(),
-        false => {
-            let names = words::all(&on_the_device);
-            format!("{runs} Apps in {names} aren't sandboxed.")
-        }
-    }
-}
 
 impl Setup {
     fn into_face(self) -> Option<Entity<Face>> {
@@ -118,7 +99,6 @@ impl Shell {
         vec![
             title.into_any_element(),
             group(rows.collect()).into_any_element(),
-            text(what_they_may(offers), cx).into_any_element(),
             div()
                 .flex()
                 .child(self.next_button("Continue", true, cx))
@@ -180,33 +160,5 @@ impl Shell {
                     .text_color(look(cx).quiet)
                     .child(control),
             )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::prelude::v1::test;
-
-    #[test]
-    fn it_names_what_isnt_sandboxed() {
-        let offer = |name: &str, on_device| OfferedExtension {
-            name: name.to_owned(),
-            on_device,
-            ..OfferedExtension::default()
-        };
-        let (browser, phone) = (offer("Browser", false), offer("Phone", true));
-        assert_eq!(
-            what_they_may(std::slice::from_ref(&browser)),
-            "It runs a program on your devices."
-        );
-        assert_eq!(
-            what_they_may(&[browser, phone.clone(), offer("Tablet", true)]),
-            "Each runs a program on your devices. Apps in Phone and Tablet aren't sandboxed."
-        );
-        assert_eq!(
-            what_they_may(&[phone]),
-            "It runs a program on your devices. Apps in Phone aren't sandboxed."
-        );
     }
 }
