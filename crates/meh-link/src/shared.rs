@@ -26,7 +26,7 @@ use meh_proto::{
     profile::{Account, Harness},
     readable::{WithLater, in_an_app},
     remote::{github_repository, without_a_user},
-    skills::Picked,
+    skills::{Picked, pack_name},
 };
 use meh_telemetry::Uuid;
 pub use newer_command::{NewerCommand, NewerCommands, is_newer_than};
@@ -68,6 +68,20 @@ impl State {
         });
         all.filter(|(_, skills)| !skills.picked.is_empty())
             .map(|(repository, skills)| (repository.as_str(), &skills.picked))
+    }
+
+    pub fn skill_sources(&self) -> BTreeMap<&str, String> {
+        let own: BTreeSet<_> = self.skills.keys().map(|its| pack_name(its)).collect();
+        let mut taken = BTreeSet::new();
+        let all = self.skills.keys().map(|repository| {
+            let name = pack_name(repository);
+            let others = (2..).map(|n| format!("{name}-{n}"));
+            let others = others.filter(|other| !own.contains(other));
+            let mut names = std::iter::once(name.clone()).chain(others);
+            let source = names.find(|name| taken.insert(name.clone()));
+            (repository.as_str(), source.unwrap_or(name.clone()))
+        });
+        all.collect()
     }
 
     pub fn settle(&mut self, now_ms: u64) {

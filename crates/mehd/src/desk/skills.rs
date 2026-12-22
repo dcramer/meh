@@ -19,7 +19,7 @@ use crate::{
 use meh_link::{api::for_worker, shared::State};
 use meh_proto::{
     id::{ProjectId, ThreadId},
-    skills::Skill,
+    skills::{Skill, pack_name},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -40,7 +40,7 @@ pub struct Skills {
     folder: PathBuf,
     known: Mutex<Known>,
     laying: tokio::sync::Mutex<()>,
-    began_with: Mutex<BTreeMap<ThreadId, BTreeSet<String>>>,
+    began_with: Mutex<BTreeMap<ThreadId, BTreeSet<(String, String)>>>,
 }
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -48,6 +48,7 @@ pub struct Skills {
 pub struct Known {
     in_use: BTreeMap<String, InUse>,
     for_projects: BTreeMap<ProjectId, Vec<String>>,
+    sources: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -70,14 +71,20 @@ impl Known {
         self.for_projects = all
             .filter(|(_, its): &(_, Vec<_>)| !its.is_empty())
             .collect();
+        let sources = state.skill_sources().into_iter();
+        let sources = sources.map(|(repository, source)| (repository.to_owned(), source));
+        self.sources = sources.collect();
     }
 
     fn of(&self, project: ProjectId) -> Vec<OfRepository> {
         let repositories = self.for_projects.get(&project).into_iter().flatten();
         let in_use = repositories.filter_map(|its| Some((its, self.in_use.get(its)?)));
         let skills = in_use.flat_map(|(repository, its)| {
-            its.abouts.iter().map(|(name, about)| OfRepository {
+            let source = self.sources.get(repository).cloned();
+            let source = source.unwrap_or_else(|| pack_name(repository));
+            its.abouts.iter().map(move |(name, about)| OfRepository {
                 repository: repository.clone(),
+                source: source.clone(),
                 sum: its.sum.clone(),
                 name: name.clone(),
                 about: about.clone(),
@@ -354,6 +361,35 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::shared::{Project, Skills as FromRepository};
+    use meh_proto::skills::Picked;
+
+    #[test]
+    fn two_that_look_alike_are_told_apart_also_when_nothing_was_heard_yet() {
+        let project = ProjectId::made_at(1);
+        let mut state = State::default();
+        state.projects.insert(project, Project::default());
+        let mut known = Known::default();
+        for repository in ["acme/a-b", "acme/a_b"] {
+            let its = FromRepository {
+                picked: Picked::All,
+                group: None,
+            };
+            state.skills.insert(repository.into(), its);
+            let abouts = [("ship".to_owned(), String::new())].into();
+            let its = InUse {
+                abouts,
+                ..InUse::default()
+            };
+            known.in_use.insert(repository.into(), its);
+        }
+        known.follow(&state);
+        let saved = serde_json::to_string(&known).unwrap();
+        let after_a_restart: Known = serde_json::from_str(&saved).unwrap();
+        let all = after_a_restart.of(project).into_iter();
+        let sources: Vec<_> = all.map(|its| its.source).collect();
+        assert_eq!(sources, ["acme-a-b", "acme-a-b-2"]);
+    }
 
     #[tokio::test]
     async fn a_folder_is_laid_out_once_and_goes_when_its_long_unused() {

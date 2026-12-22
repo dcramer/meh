@@ -72,7 +72,7 @@ use meh_proto::{
     id::{DeviceId, MessageId, ThreadId},
     outline::{Turn, outline},
     pr::{PrCard, PrId},
-    skills::{Skill, full_name},
+    skills::Skill,
     thing::Thing,
     thread::Summary,
 };
@@ -657,17 +657,18 @@ impl Mock {
                 reply(&())
             }
             GetProjectSkills::NAME | GetThreadSkills::NAME => {
-                let skills = world
-                    .index
-                    .skills
-                    .iter()
-                    .flat_map(|(from, known)| known.skills.iter().map(move |skill| (from, skill)))
-                    .map(|(from, skill)| Skill {
-                        name: full_name(from, &skill.name),
+                let sources = world.index.state.skill_sources();
+                let known = sources.into_iter().filter_map(|(repository, source)| {
+                    Some((source, &world.index.skills.get(repository)?.skills))
+                });
+                let skills = known.flat_map(|(source, skills)| {
+                    skills.iter().map(move |skill| Skill {
+                        name: format!("{source}:{}", skill.name),
                         about: skill.about.clone(),
                         ..Skill::default()
                     })
-                    .collect();
+                });
+                let skills = skills.collect();
                 reply(&SkillsThere {
                     off: vec![],
                     skills,

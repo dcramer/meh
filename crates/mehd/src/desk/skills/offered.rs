@@ -16,7 +16,7 @@ use meh_proto::{
     content::Block,
     id::{ProjectId, ThreadId},
     profile::Harness,
-    skills::{Skill, Sought, Which, called, full_name, named, pack_name},
+    skills::{Skill, Sought, Which, called, named, pack_name},
 };
 use serde_json::json;
 use std::{
@@ -32,6 +32,7 @@ const REPOSITORY: &str = "the repository ";
 #[derive(Clone, Debug, PartialEq)]
 pub struct OfRepository {
     pub repository: String,
+    pub source: String,
     pub sum: String,
     pub name: String,
     pub about: String,
@@ -47,7 +48,14 @@ impl Offered {
     pub fn called(&self) -> String {
         match self {
             Self::Connector(its) => its.called(),
-            Self::Repository(its) => full_name(&its.repository, &its.name),
+            Self::Repository(its) => format!("{}:{}", its.source, its.name),
+        }
+    }
+
+    fn asked_for_as(&self) -> String {
+        match self {
+            Self::Connector(its) => its.called(),
+            Self::Repository(its) => format!("{}:{}", its.repository, its.name),
         }
     }
 
@@ -78,7 +86,7 @@ impl Offered {
     fn label(&self) -> String {
         match self {
             Self::Connector(its) => its.label.clone(),
-            Self::Repository(its) => pack_name(&its.repository),
+            Self::Repository(its) => its.source.clone(),
         }
     }
 
@@ -133,7 +141,7 @@ impl Offered {
              {}\n\n\
              Then do what it says. If that fails, say why, and don't guess what the skill would \
              say.\n",
-            json!({"skill": self.called()})
+            json!({"skill": self.asked_for_as()})
         )
     }
 }
@@ -243,7 +251,7 @@ impl Desk {
         let on = self
             .skills_offered(project)
             .iter()
-            .map(Offered::called)
+            .map(|its| (its.called(), its.asked_for_as()))
             .collect();
         let mut all = self.0.skills.began_with.lock().unwrap();
         all.insert(thread, on);
@@ -267,13 +275,13 @@ impl Desk {
         let lines = names.into_iter().filter_map(|name| {
             let its = self.skill_offered_as(project, name)?;
             let knows_the_name = name == its.called() || name == its.name();
-            if knows_the_name && began_with.contains(&its.called()) {
+            if knows_the_name && began_with.contains(&(its.called(), its.asked_for_as())) {
                 return None;
             }
             Some(format!(
                 "{name} is a skill. If you don't have it, since it was turned on after you were \
                  started, get it with the tool {TOOL} of the MCP server {CONNECTORS}, as {}.",
-                json!({"skill": its.called()})
+                json!({"skill": its.asked_for_as()})
             ))
         });
         let lines: Vec<_> = lines.collect();
@@ -320,6 +328,7 @@ mod tests {
     fn of_a_repository() -> Offered {
         Offered::Repository(OfRepository {
             repository: "acme/skills".into(),
+            source: "acme-skills".into(),
             sum: sum_of(b"it"),
             name: "ship".into(),
             about: why(),
@@ -328,15 +337,17 @@ mod tests {
 
     #[test]
     fn an_agent_sees_what_a_skill_is_for_and_how_to_get_it_wherever_its_from() {
-        for (its, called, from) in [
+        for (its, called, asked_for_as, from) in [
             (
                 of_a_connector(),
+                "sentry:debug-issue",
                 "sentry:debug-issue",
                 "the connector Sentry",
             ),
             (
                 of_a_repository(),
                 "acme-skills:ship",
+                "acme/skills:ship",
                 "the repository acme/skills",
             ),
         ] {
@@ -352,7 +363,7 @@ mod tests {
             assert_eq!(by_itself[called], called, "nothing else puts it apart");
             let sheet = folder.join(BY_ITSELF).join(its.name());
             let sheet = fs::read_to_string(sheet.join("SKILL.md")).unwrap();
-            assert!(sheet.contains(&json!({"skill": called}).to_string()));
+            assert!(sheet.contains(&json!({"skill": asked_for_as}).to_string()));
             let mut lines = sheet.lines();
             let said = lines.find_map(|line| line.strip_prefix("description: "));
             let said: String = serde_json::from_str(said.unwrap()).unwrap();

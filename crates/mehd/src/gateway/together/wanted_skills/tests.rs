@@ -4,6 +4,7 @@ use meh_link::{
     shared::{Connector, McpServer, Project, Skills, UsedIn},
 };
 use meh_proto::id::{ConnectorId, ThreadId};
+use std::collections::BTreeMap;
 
 const REFUNDS: &str = "skill://acme/billing/refunds/SKILL.md";
 const ELSEWHERE: &str = "skill://elsewhere/SKILL.md";
@@ -117,6 +118,18 @@ fn names(all: &[&str]) -> Found {
 const NOT_THERE: Found = Found::Is(SkillIs::NotThere);
 
 #[test]
+fn each_of_two_repositories_that_look_alike_can_be_asked_for() {
+    let mut home = Home::new();
+    home.has_repository("acme/a-b", Some("Work"), &["ship"]);
+    home.has_repository("acme/a_b", Some("Work"), &["ship"]);
+    let [first, second] = ["acme-a-b:ship", "acme-a-b-2:ship"];
+    assert_eq!(home.wants(first), of("acme/a-b", first, "ship"));
+    assert_eq!(home.wants(second), of("acme/a_b", second, "ship"));
+    assert_eq!(home.wants("acme/a_b:ship"), of("acme/a_b", second, "ship"));
+    assert_eq!(home.finds("ship"), names(&[first, second]));
+}
+
+#[test]
 fn only_a_whole_name_of_what_the_project_may_use_asks_the_person() {
     let mut home = Home::new();
     home.has_repository("dana/skills", Some("Work"), &["changelog", "ship"]);
@@ -140,19 +153,6 @@ fn only_a_whole_name_of_what_the_project_may_use_asks_the_person() {
     its.picked = meh_proto::skills::Picked::All;
     assert_eq!(home.finds("dana-skills:changelog"), Found::Is(SkillIs::On));
     assert_eq!(home.finds("changelog"), NOT_THERE, "none of them is off");
-}
-
-#[test]
-fn two_repositories_with_one_short_name_are_told_apart() {
-    let mut home = Home::new();
-    home.has_repository("acme/big-skills", None, &["ship"]);
-    home.has_repository("acme-big/skills", None, &["ship", "test"]);
-    let both = names(&["acme-big/skills:ship", "acme/big-skills:ship"]);
-    assert_eq!(home.finds("acme-big-skills:ship"), both);
-    let ship = of("acme/big-skills", "acme/big-skills:ship", "ship");
-    assert_eq!(home.wants("acme/big-skills:ship"), ship);
-    let test = of("acme-big/skills", "acme-big/skills:test", "test");
-    assert_eq!(home.wants("acme-big-skills:test"), test);
 }
 
 #[test]

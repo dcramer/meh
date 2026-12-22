@@ -128,3 +128,26 @@ fn suspending_a_device_answers_what_was_asked_about_it() {
     let why = state.devices[&id].suspended.unwrap().why;
     assert_eq!(why, Some(Concern::CopiedKey), "that's still told");
 }
+
+#[test]
+fn repositories_that_look_alike_have_their_skills_under_different_names() {
+    let mut state = State::default();
+    for repository in [
+        "acme/a-b",
+        "acme/a-b-2",
+        "acme/a.b",
+        "acme/a_b",
+        "dana/skills",
+    ] {
+        state.skills.insert(repository.into(), Skills::default());
+    }
+    let sources = [
+        ("acme/a-b", "acme-a-b"),
+        ("acme/a-b-2", "acme-a-b-2"),
+        ("acme/a.b", "acme-a-b-3"),
+        ("acme/a_b", "acme-a-b-4"),
+        ("dana/skills", "dana-skills"),
+    ];
+    let sources = sources.map(|(repository, source)| (repository, source.to_owned()));
+    assert_eq!(state.skill_sources(), sources.into());
+}

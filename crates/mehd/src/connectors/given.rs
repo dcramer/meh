@@ -56,9 +56,10 @@ pub fn without_a_number(label: &str) -> &str {
 }
 
 pub fn labelled(state: &State, project: ProjectId, plugins: &BTreeSet<String>) -> Vec<Labelled> {
+    let sources = state.skill_sources();
     let packs = state
         .skills_for(project)
-        .map(|(repository, _)| pack_name(repository));
+        .filter_map(|(repository, _)| sources.get(repository).cloned());
     let mut taken: BTreeSet<_> = packs.chain(plugins.iter().cloned()).collect();
     let mut known = BTreeMap::new();
     let all = serving(state, project, vec![], None).into_iter();

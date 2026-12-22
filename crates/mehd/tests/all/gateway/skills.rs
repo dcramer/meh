@@ -313,7 +313,7 @@ async fn a_thread_anywhere_has_the_skills_you_picked_and_others_changes_wait() {
     let stand_in = remote.desk.skills(thread).await[0].join("skills/ship/SKILL.md");
     let stand_in = std::fs::read_to_string(stand_in).unwrap();
     assert!(stand_in.contains("From the repository acme/skills. Ships it"));
-    assert!(stand_in.contains(r#"{"skill":"acme-skills:ship"}"#));
+    assert!(stand_in.contains(r#"{"skill":"acme/skills:ship"}"#));
     assert_eq!(remote.desk.mcp_servers(thread), [CONNECTORS]);
     let since = remote.start("since").await;
     let tools = asks(&remote.desk, since, "tools/list", json!({})).await;

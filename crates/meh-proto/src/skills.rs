@@ -49,10 +49,6 @@ pub fn pack_name(repository: &str) -> String {
     repository.chars().map(plain).collect()
 }
 
-pub fn full_name(repository: &str, skill: &str) -> String {
-    format!("{}:{skill}", pack_name(repository))
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Skill {
     pub name: String,
@@ -299,6 +295,5 @@ mod tests {
     #[test]
     fn a_pack_is_named_after_its_repository() {
         assert_eq!(pack_name("acme/agent.skills"), "acme-agent-skills");
-        assert_eq!(full_name("acme/skills", "ship"), "acme-skills:ship");
     }
 }

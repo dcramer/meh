@@ -19,9 +19,9 @@ use meh_link::{
 };
 use meh_proto::{
     id::{DeviceId, ProjectId},
-    skills::{Sought, Which, full_name, pack_name},
+    skills::{Sought, Which, pack_name},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 const LONGEST_ADDRESS: usize = 2000;
 const ENDS_IN: &str = "/SKILL.md";
@@ -122,22 +122,14 @@ impl There {
         };
         let its = index.state.skills.iter();
         let its = its.filter(|(_, its)| shares(&project.group, &its.group));
-        let its: Vec<_> = its.collect();
-        let mut called: BTreeMap<String, usize> = BTreeMap::new();
-        for (repository, _) in &its {
-            *called.entry(pack_name(repository)).or_default() += 1;
-        }
-        let skills = its.into_iter().flat_map(|(repository, its)| {
-            let source = pack_name(repository);
-            let is_shared = called[&source] > 1;
+        let sources = index.state.skill_sources();
+        let skills = its.flat_map(|(repository, its)| {
+            let source = sources[repository.as_str()].clone();
             let known = index.skills.get(repository).into_iter();
             known
                 .flat_map(|known| &known.skills)
                 .map(move |skill| Skill {
-                    name: match is_shared {
-                        true => format!("{repository}:{}", skill.name),
-                        false => full_name(repository, &skill.name),
-                    },
+                    name: format!("{source}:{}", skill.name),
                     source: source.clone(),
                     from: SkillsFrom::Repository(repository.clone()),
                     which: skill.name.clone(),
