@@ -601,6 +601,17 @@ fn waits_as_now(mut arguments: Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn the_site_lists_every_tool_and_no_other() {
+        let page =
+            include_str!("../../../../web/site/src/content/docs/docs/agent-tools.mdx").lines();
+        let named = page.filter_map(|line| line.strip_prefix("| `")?.split_once('`'));
+        let listed: BTreeSet<_> = named.map(|(name, _)| name).collect();
+        let ours: BTreeSet<_> = TOOLS.iter().map(|tool| tool.name).collect();
+        assert_eq!(listed, ours);
+    }
 
     #[test]
     fn a_name_from_before_still_works_and_nobody_is_told_of_it() {
@@ -650,7 +661,6 @@ mod tests {
 
     #[test]
     fn every_tool_has_a_short_description() {
-        assert_eq!(TOOLS.len(), 26);
         for tool in TOOLS {
             assert!(tool.about.len() < 220, "{}", tool.name);
         }
