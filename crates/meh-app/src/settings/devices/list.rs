@@ -13,7 +13,6 @@ use gpui_kit::*;
 use meh_client::{
     devices::{self, Home, Shows},
     limits::capital,
-    reach::Reach,
     words,
 };
 use meh_link::{
@@ -266,7 +265,7 @@ impl Shell {
         if devices::cant_update(&update) {
             warnings.add(Tone::NeedsYou, CANT_UPDATE);
         }
-        if self.gateway(cx) == Some(id) && Reach::of(index, id) == Reach::OnlyItsPc {
+        if self.gateway(cx) == Some(id) && self.hub.read(cx).is_shut_in() {
             warnings.add(Tone::Note, "Only reachable from this PC");
         }
         let info = index.workers.get(&id).filter(|_| its.is_there());

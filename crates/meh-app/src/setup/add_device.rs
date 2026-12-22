@@ -806,11 +806,7 @@ impl Shell {
             "Other devices can't connect to {}",
             self.hub.read(cx).gateway_name()
         );
-        let mut content = vec![notice(
-            title,
-            "It isn't on a network. Put it on yours, or on Tailscale.",
-            cx,
-        )];
+        let mut content = vec![notice(title, reach::ISNT_ON_A_NETWORK, cx)];
         content.extend(self.render_here(cx));
         content.push(self.foot(None, vec![ui::get_tailscale(cx).into_any_element()], cx));
         content

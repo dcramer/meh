@@ -542,13 +542,8 @@ impl Hub {
         let Some(gateway) = self.board.link.as_ref().map(|link| link.paired().gateway) else {
             return Reach::ItsNetwork;
         };
-        let its_own = Reach::of(&self.board.index, gateway);
-        let worker = self.board.index.workers.get(&gateway);
-        let says_so = worker.is_some_and(|worker| worker.wsl.is_some());
-        match self.in_wsl(gateway) {
-            Some(_) if !says_so && its_own != Reach::Anywhere => Reach::OnlyItsPc,
-            _ => its_own,
-        }
+        let is_in_wsl_here = self.in_wsl(gateway).is_some();
+        Reach::of(&self.board.index, gateway, is_in_wsl_here)
     }
 
     pub fn is_shut_in(&self) -> bool {

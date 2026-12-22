@@ -1,6 +1,7 @@
 use meh_link::{api::Index, listen::is_itself, pretend, shared::Gateway};
 use meh_proto::id::DeviceId;
 
+pub const ISNT_ON_A_NETWORK: &str = "It isn't on a network. Put it on yours, or on Tailscale.";
 pub const TAILSCALE: &str = "https://tailscale.com/download";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,15 +13,17 @@ pub enum Reach {
 }
 
 impl Reach {
-    pub fn of(index: &Index, gateway: DeviceId) -> Self {
+    pub fn of(index: &Index, gateway: DeviceId, is_in_wsl_here: bool) -> Self {
         if let Some(pretended) = pretend::reach() {
             return Self::pretended(&pretended);
         }
         let wsl = index.workers.get(&gateway).and_then(|it| it.wsl.as_ref());
-        if wsl.is_some_and(|wsl| wsl.is_shut_in) {
-            return Self::OnlyItsPc;
+        let through = its(index, gateway).map_or(Self::ItsNetwork, Self::through);
+        match wsl {
+            Some(wsl) if wsl.is_shut_in => Self::OnlyItsPc,
+            None if is_in_wsl_here && through != Self::Anywhere => Self::OnlyItsPc,
+            Some(_) | None => through,
         }
-        its(index, gateway).map_or(Self::ItsNetwork, Self::through)
     }
 
     fn through(its: &Gateway) -> Self {
@@ -71,7 +74,12 @@ pub fn addresses(index: &Index, gateway: DeviceId) -> &[String] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::pairing::Bytes;
+    use meh_link::{
+        api::{InWsl, WorkerInfo},
+        keys::DeviceKey,
+        pairing::{Bytes, DeviceKind},
+        shared::Device,
+    };
 
     fn through(addresses: &[&str], on_a_vpn: &[&str]) -> Reach {
         let all = |of: &[&str]| of.iter().map(|&it| it.to_owned()).collect();
@@ -94,6 +102,42 @@ mod tests {
         for vpn in ["100.72.3.4:7433", "10.8.0.2:7433"] {
             assert_eq!(through(&[vpn, home], &[vpn]), Reach::Anywhere);
             assert_eq!(through(&[vpn, home], &[]), Reach::ItsNetwork);
+        }
+    }
+
+    #[test]
+    fn a_gateway_in_wsl_here_is_shut_in_until_it_says_otherwise() {
+        let gateway = DeviceId::made_at(1);
+        let says = |is_shut_in| {
+            let mut index = Index::default();
+            let wsl = Some(InWsl {
+                is_shut_in,
+                ..InWsl::default()
+            });
+            let info = WorkerInfo {
+                wsl,
+                ..WorkerInfo::default()
+            };
+            index.workers.insert(gateway, info);
+            index
+        };
+        let of = |index: &Index, is_in_wsl_here| Reach::of(index, gateway, is_in_wsl_here);
+        assert_eq!(of(&Index::default(), true), Reach::OnlyItsPc);
+        assert_eq!(of(&Index::default(), false), Reach::ItsNetwork);
+        let vpn = vec!["10.8.0.2:7433".to_owned()];
+        let mut index = Index::default();
+        let key = DeviceKey::generate().public();
+        let mut device = Device::new("atlas".into(), DeviceKind::Computer, key);
+        device.gateway = Some(Gateway {
+            addresses: vpn.clone(),
+            on_a_vpn: vpn,
+            certificate: Bytes(vec![]),
+        });
+        index.state.devices.insert(gateway, device);
+        assert_eq!(of(&index, true), Reach::Anywhere, "it's on a VPN");
+        for is_in_wsl_here in [true, false] {
+            assert_eq!(of(&says(true), is_in_wsl_here), Reach::OnlyItsPc);
+            assert_eq!(of(&says(false), is_in_wsl_here), Reach::ItsNetwork);
         }
     }
 

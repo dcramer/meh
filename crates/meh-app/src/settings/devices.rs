@@ -28,7 +28,7 @@ use meh_client::{
     compose,
     devices::{self, Act, Shows, Sign},
     limits::capital,
-    reach::Reach,
+    reach::{ISNT_ON_A_NETWORK, Reach},
     sidebar::Page,
     underway::has_updated,
     words,
@@ -492,7 +492,7 @@ impl Shell {
         content.extend(self.render_threads(id, cx));
         content.push(group(self.device_settings(id, &device, &info, cx)));
         if gateway == Some(id) {
-            content.push(self.render_addresses(id, device.gateway.as_ref(), cx));
+            content.push(self.render_addresses(device.gateway.as_ref(), cx));
         }
         if let Some(row) = self.update_row(id, &update, cx) {
             content.push(section("Updates", [row]));
@@ -607,15 +607,10 @@ impl Shell {
         rows
     }
 
-    fn render_addresses(
-        &self,
-        id: DeviceId,
-        its: Option<&Gateway>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_addresses(&self, its: Option<&Gateway>, cx: &mut Context<Self>) -> AnyElement {
         let hub = self.hub.read(cx);
         let ours = hub.link.as_ref().and_then(|link| link.address());
-        let reach = Reach::of(&hub.index, id);
+        let reach = hub.reach();
         let mut rows: Vec<_> = its
             .into_iter()
             .flat_map(|its| its.addresses.iter().map(move |address| (its, address)))
@@ -643,10 +638,7 @@ impl Shell {
                 "Other computers can't connect",
                 "It's in WSL. Install Tailscale in it, or move the gateway to a device that stays on.",
             )),
-            Reach::OnlyItself => Some((
-                "Other devices can't connect",
-                "It isn't on a network. Put it on yours, or on Tailscale.",
-            )),
+            Reach::OnlyItself => Some(("Other devices can't connect", ISNT_ON_A_NETWORK)),
         };
         if let Some((title, detail)) = missing {
             let row = Row::new(title).detail(detail);

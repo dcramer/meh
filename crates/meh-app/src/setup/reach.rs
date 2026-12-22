@@ -535,10 +535,17 @@ mod tests {
 
     #[test]
     fn what_a_device_says_about_itself_makes_sense_from_here() {
-        let said = "Your gateway is on Tailscale and this device isn't. Install Tailscale here, then try again.";
-        assert_eq!(
-            from_afar(said, "lab-box"),
-            "Your gateway is on Tailscale and lab-box isn't. Install Tailscale there, then try again."
-        );
+        for (said, from_here) in [
+            (
+                "If your gateway is on a VPN such as Tailscale, this device isn't: connect it, then try again.",
+                "If your gateway is on a VPN such as Tailscale, lab-box isn't: connect it, then try again.",
+            ),
+            (
+                "Your gateway is on Tailscale and this device isn't. Install Tailscale here, then try again.",
+                "Your gateway is on Tailscale and lab-box isn't. Install Tailscale there, then try again.",
+            ),
+        ] {
+            assert_eq!(from_afar(said, "lab-box"), from_here);
+        }
     }
 }
