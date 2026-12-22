@@ -271,6 +271,18 @@ fn also_what_started_while_it_looked(find: impl Fn() -> Vec<String>) -> Vec<Stri
     if found.is_empty() { find() } else { found }
 }
 
+type Asked = BTreeMap<u32, u32>;
+
+fn still_there(asked: &Asked) -> Vec<String> {
+    if asked.is_empty() {
+        return vec![];
+    }
+    let now = parents_and_groups();
+    let is_the_same = |(id, group): &(&u32, &u32)| now.get(id).is_some_and(|its| its.1 == **group);
+    let still = asked.iter().filter(is_the_same);
+    still.map(|(id, _)| id.to_string()).collect()
+}
+
 fn stop_within(grace: Duration, find: impl Fn() -> Vec<String>) {
     let started = Instant::now();
     stop_as_time_passes(|| started.elapsed(), grace, find);
@@ -281,9 +293,10 @@ fn stop_as_time_passes(
     grace: Duration,
     find: impl Fn() -> Vec<String>,
 ) {
-    let (mut asked, mut has_insisted) = (BTreeSet::new(), false);
+    let (mut asked, mut has_insisted) = (Asked::new(), false);
     loop {
-        let found = also_what_started_while_it_looked(&find);
+        let mut found = BTreeSet::from_iter(also_what_started_while_it_looked(&find));
+        found.extend(still_there(&asked));
         let waited = waited();
         if found.is_empty() || (has_insisted && waited >= grace + DYING) {
             return;
@@ -291,12 +304,16 @@ fn stop_as_time_passes(
         let insists = waited >= grace;
         has_insisted |= insists;
         let signal = if insists { "-KILL" } else { "-TERM" };
-        let is_next = |pid: &&String| insists || !asked.contains(*pid);
+        let was_asked = |pid: &String| pid.parse().is_ok_and(|id| asked.contains_key(&id));
+        let is_next = |pid: &&String| insists || !was_asked(pid);
         let next: Vec<_> = found.iter().filter(is_next).cloned().collect();
         if !next.is_empty() {
+            let ids = next
+                .iter()
+                .filter_map(|pid| Some((pid.parse().ok()?, group_of(pid)?)));
+            asked.extend(ids);
             let mut kill = Command::new("kill");
             let _ = kill.arg(signal).arg("--").args(&next).output();
-            asked.extend(next);
         }
         sleep(Duration::from_millis(50));
     }
@@ -929,6 +946,25 @@ mod tests {
         let reaper = std::thread::spawn(move || untouched.wait());
         stop_as_time_passes(after_asking_once(GRACE), GRACE, || find(of(&[other])));
         reaper.join().unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn insists_on_what_only_its_parent_led_to_once_that_has_gone() {
+        let folder = meh_testing::Folder::new();
+        let left = folder.join("left");
+        let script = format!(
+            "env -u {MARK} sh -c 'trap \"\" TERM; echo $$ > \"{}\"; while :; do sleep 0.1; done' & wait",
+            left.display()
+        );
+        let thread = ThreadId::made_at(1);
+        let mut parent = start(thread, &script);
+        let read = async || std::fs::read_to_string(&left).unwrap_or_default();
+        let left = until(read, |pid| pid.ends_with('\n')).await;
+        let reaper = std::thread::spawn(move || parent.wait());
+        stop_within(Duration::from_millis(500), || find(of(&[thread])));
+        reaper.join().unwrap().unwrap();
+        let left = left.trim().parse().unwrap();
+        assert!(!parents_and_groups().contains_key(&left));
     }
 
     #[tokio::test]
