@@ -3,10 +3,10 @@ use crate::{
     habitat::{delete, sandbox::room::threads_in},
     worker::WorkerError,
 };
-use meh_thread::STAYS_ARCHIVED_MS;
 use std::{collections::HashSet, fs::Metadata, path::Path, time::Duration};
 
 const MAY_BE_STARTING: Duration = Duration::from_secs(60 * 60);
+const ITS_MESSAGE_MAY_COME: Duration = Duration::from_secs(5 * 60);
 
 impl Desk {
     pub async fn clean_chats(&self) -> Result<(), WorkerError> {
@@ -34,7 +34,7 @@ impl Desk {
         }
         let clean = move || {
             remove_unused(files.folder(), |one| match over.contains(one) {
-                true => Some(Duration::from_millis(STAYS_ARCHIVED_MS)),
+                true => Some(ITS_MESSAGE_MAY_COME),
                 false => {
                     let is_over = !used.contains(one) && !is_being_written(one);
                     is_over.then_some(MAY_BE_STARTING)

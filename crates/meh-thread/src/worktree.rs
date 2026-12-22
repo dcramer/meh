@@ -1,6 +1,6 @@
 use meh_proto::thread::{Doing, OnItsDevice, Status, Summary};
 
-pub const STAYS_ARCHIVED_MS: u64 = 60 * 60 * 1000;
+const STAYS_ARCHIVED_MS: u64 = 60 * 60 * 1000;
 const STAYS_WHEN_SHORT_MS: u64 = 5 * 60 * 1000;
 const MAY_STILL_BE_USED_MS: u64 = 60 * 60 * 1000;
 
