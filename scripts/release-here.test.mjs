@@ -57,6 +57,7 @@ before(async () => {
   await cp(resolve(import.meta.dirname, 'release-image'), join(repo, 'scripts/release-image'), { recursive: true });
   for (const name of ['.node-version', 'agents/node.sums', 'rust-toolchain.toml']) await cp(resolve(import.meta.dirname, '..', name), join(repo, name));
   await writeFile(join(repo, 'scripts/notice.txt'), 'version latest\n');
+  await writeFile(join(repo, 'scripts/nightly-keys.txt'), 'one\ntwo\n');
   await writeFile(join(repo, 'Cargo.toml'), '[workspace.package]\nversion = "0.1.0"\n');
   await writeFile(join(repo, '.gitignore'), '/target\n');
   await program('uname', 'case "$1" in -s) echo Linux ;; *) echo x86_64 ;; esac');

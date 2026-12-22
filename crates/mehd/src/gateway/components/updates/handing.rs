@@ -1,13 +1,13 @@
 use super::sets::Held;
-use crate::update::{CANT_REPLACE, Offer};
+use crate::update::Offer;
 use meh_link::{
     api::{
         Handout, Index, Step, WorkerInfo,
-        updates::{NewVersion, Percent, UpdateState, Updates},
+        updates::{Blocked, NewVersion, Percent, UpdateState, Updates, Updating},
         work::{Doing, Key, Kind},
     },
-    build::Build,
-    release::{BuildNumber, Channel, Version, name},
+    build::{Build, Unfit},
+    release::{BuildNumber, Channel, Version},
 };
 use meh_proto::id::DeviceId;
 use serde::{Deserialize, Serialize};
@@ -204,33 +204,54 @@ impl<'a> Fleet<'a> {
         }
     }
 
-    fn fits(&self, info: &WorkerInfo, held: &Held) -> Result<Build, String> {
-        let running = info.update.build.as_ref().ok_or(CANT_REPLACE)?;
-        let build = held.build(&running.file, self.channel);
-        let build = build.ok_or_else(|| format!("that build has nothing for {}", running.file))?;
+    fn fits(&self, info: &WorkerInfo, held: &Held) -> Result<Build, Blocked> {
+        let running = info.update.build.as_ref().ok_or(Blocked::Unknown)?;
         if running.cant_be_replaced {
-            return Err(CANT_REPLACE.to_owned());
+            return Err(Blocked::CantReplaceItself);
         }
+        let build = held.build(&running.file, self.channel);
+        let build = build.ok_or(Blocked::NothingForIt)?;
         if !held.is_release() && info.update.only_takes_releases() {
-            let its = name(&info.update.release);
-            return Err(format!(
-                "{its} only takes releases, so update it there once"
-            ));
+            return Err(Blocked::OnlyTakesReleases);
         }
-        let own = info.update.number();
-        let own = own.ok_or("it doesn't say which build it runs")?;
-        build.fits(running, own).map_err(|why| why.to_string())?;
-        Ok(build)
+        let own = info.update.number().ok_or(Blocked::Unknown)?;
+        match build.fits(running, own) {
+            Ok(()) => Ok(build),
+            Err(Unfit::Older) => Err(Blocked::WaitsForTheNext),
+            Err(_) => Err(Blocked::Unknown),
+        }
     }
 
-    fn takes(&self, id: DeviceId, held: &Held) -> Result<Build, String> {
-        let info = self.info(id).ok_or("that device is gone")?;
-        let build = self.fits(info, held)?;
+    fn takes(&self, id: DeviceId, held: &Held) -> Option<Build> {
+        let build = self.fits(self.info(id)?, held).ok()?;
         let handed = self.handed.get(&id);
-        match handed.is_some_and(|it| it.went_back_from(held, &build.sum, self.now)) {
-            true => Err(format!("it went back from {} before", name(&build.version))),
-            false => Ok(build),
+        let went_back = handed.is_some_and(|it| it.went_back_from(held, &build.sum, self.now));
+        (!went_back).then_some(build)
+    }
+
+    fn blocked(&self, id: DeviceId) -> Option<Blocked> {
+        let info = self.info(id).filter(|info| info.online && self.is_proven)?;
+        let is_the_gateway = id == self.gateway;
+        let held = match is_the_gateway {
+            true => self.coming,
+            false => self
+                .running
+                .filter(|held| self.is_what_the_gateway_runs(held)),
+        }?;
+        if held.is_run_by(info) {
+            return None;
         }
+        let by = match self.fits(info, held) {
+            Err(Blocked::CantReplaceItself) => Blocked::CantReplaceItself,
+            _ if !self.allows(held) => {
+                let offer = self.offered.as_ref()?;
+                let comes_after_the_gateway = offer.build > held.set.number;
+                (!comes_after_the_gateway).then_some(Blocked::WaitsForTheNext)?
+            }
+            fits => fits.err()?,
+        };
+        let is_known = by != Blocked::Unknown;
+        (is_known && (by.needs_you() || !is_the_gateway)).then_some(by)
     }
 
     pub fn could_give(&self, info: &WorkerInfo) -> bool {
@@ -247,7 +268,7 @@ impl<'a> Fleet<'a> {
 
     fn for_the_gateway(&self) -> Option<(&'a Held, Build)> {
         let held = self.coming.filter(|held| self.allows(held))?;
-        Some((held, self.takes(self.gateway, held).ok()?))
+        Some((held, self.takes(self.gateway, held)?))
     }
 
     fn for_a_worker(&self, id: DeviceId) -> Option<(&'a Held, Build)> {
@@ -255,7 +276,7 @@ impl<'a> Fleet<'a> {
         if !self.is_proven || !self.is_what_the_gateway_runs(held) {
             return None;
         }
-        Some((held, self.takes(id, held).ok()?))
+        Some((held, self.takes(id, held)?))
     }
 
     fn target(&self, id: DeviceId) -> Option<(&'a Held, Build)> {
@@ -298,7 +319,7 @@ impl<'a> Fleet<'a> {
         let info = self.info(id)?;
         let gets = self.gateway_gets()?;
         let takes = match self.for_the_gateway() {
-            Some((held, _)) => self.takes(id, held).is_ok(),
+            Some((held, _)) => self.takes(id, held).is_some(),
             None => {
                 let offer = self.offered.as_ref()?;
                 info.update.number().is_some_and(|own| own < offer.build)
@@ -397,7 +418,17 @@ impl<'a> Fleet<'a> {
         let workers = self.index.workers.keys().copied();
         let all = workers.filter_map(|id| {
             let handout = self.handout(id);
-            Some((id, UpdateState::of(self.index, id, handout.as_ref())?))
+            let blocked = || {
+                let is = Updating::Blocked {
+                    by: self.blocked(id)?,
+                };
+                Some(UpdateState {
+                    is,
+                    ..UpdateState::default()
+                })
+            };
+            let state = UpdateState::of(self.index, id, handout.as_ref());
+            Some((id, state.or_else(blocked)?))
         });
         all.collect()
     }

@@ -1,7 +1,7 @@
 use super::NewVersion;
 use crate::{
     api::{Handout, Index, Step, WorkerInfo},
-    release::{Version, name as version_name},
+    release::{Channel, Version, name as version_name},
 };
 use meh_proto::{id::DeviceId, readable::if_known};
 use serde::{Deserialize, Serialize};
@@ -34,6 +34,55 @@ pub enum Failing {
 pub enum Again {
     At { at_ms: u64 },
     WithinADay,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Blocked {
+    OnlyTakesReleases,
+    CantReplaceItself,
+    NothingForIt,
+    WaitsForTheNext,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+impl Blocked {
+    pub fn needs_you(self) -> bool {
+        matches!(
+            self,
+            Self::OnlyTakesReleases | Self::CantReplaceItself | Self::NothingForIt
+        )
+    }
+
+    pub fn why(self, channel: Channel) -> &'static str {
+        match (self, channel) {
+            (Self::OnlyTakesReleases, Channel::Dev) => {
+                "It only takes releases. Install your build there once."
+            }
+            (Self::OnlyTakesReleases, _) => {
+                "It only takes releases. Install meh from meh.tools there once."
+            }
+            (Self::CantReplaceItself, _) => {
+                "meh can't replace its own file there. Update it by hand."
+            }
+            (Self::NothingForIt, Channel::Dev) => {
+                "Your build has nothing for this device. Install one that does."
+            }
+            (Self::NothingForIt, _) => "There's no build for this kind of device.",
+            (Self::WaitsForTheNext, Channel::Production) => "Updates with the next release.",
+            (Self::WaitsForTheNext, Channel::Nightly) => "Updates with the next nightly.",
+            (Self::WaitsForTheNext, Channel::Dev) => "Updates with your next build.",
+            (Self::Unknown, _) => "",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewerBuild {
+    pub channel: Channel,
+    pub version: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +120,9 @@ pub enum Updating {
         again: Option<Again>,
         at_ms: Option<u64>,
     },
+    Blocked {
+        by: Blocked,
+    },
     #[default]
     #[serde(other)]
     Unknown,
@@ -99,7 +151,14 @@ impl Updating {
             | Self::Sending { version, .. }
             | Self::Restarting { version }
             | Self::Failed { version, .. } => Some(version),
-            Self::Proving | Self::Unknown => None,
+            Self::Proving | Self::Blocked { .. } | Self::Unknown => None,
+        }
+    }
+
+    pub fn blocked(&self) -> Option<Blocked> {
+        match self {
+            Self::Blocked { by } => Some(*by),
+            _ => None,
         }
     }
 

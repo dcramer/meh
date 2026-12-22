@@ -11,7 +11,10 @@ use crate::{
     spare::why_not_written,
 };
 use meh_link::{
-    api::{NewVersion, updates::OfferBuilds},
+    api::{
+        NewVersion,
+        updates::{NewerBuild, OfferBuilds},
+    },
     build::{Build, Running, Unfit, sum_of},
     client::Client,
     notice::{Notice, Notices},
@@ -231,6 +234,18 @@ impl Updates {
         }
     }
 
+    pub fn newer_than(&self, runs: BuildNumber) -> Option<NewerBuild> {
+        let offers = |channel| self.offered(channel).map(|offer| (channel, offer));
+        let mut all = [Channel::Production, Channel::Nightly]
+            .into_iter()
+            .filter_map(offers);
+        let (channel, offer) = all.find(|(_, offer)| offer.build > runs)?;
+        Some(NewerBuild {
+            channel,
+            version: offer.version.to_string(),
+        })
+    }
+
     pub async fn list_on(&self, channel: Channel) -> Result<Option<(SetText, Set)>, ReleaseError> {
         let (Some(offer), Some(keys)) = (self.offered(channel), self.keys) else {
             return Ok(None);
@@ -399,10 +414,15 @@ impl Updates {
             self.heard.send_replace(Some(Instant::now()));
         }
         let nightlies = self.nightlies.as_ref();
-        let is_on = *self.channel.borrow() == Channel::Nightly || !self.has_nightlies();
-        if let Some(nightlies) = nightlies.filter(|_| is_on) {
-            let nightly = nightlies.look().await?;
-            self.nightly.send_replace(Some(nightly));
+        let channel = *self.channel.borrow();
+        let is_on = channel != Channel::Production || !self.has_nightlies();
+        let Some(nightlies) = nightlies.filter(|_| is_on) else {
+            return Ok(());
+        };
+        match nightlies.look().await {
+            Ok(nightly) => drop(self.nightly.send_replace(Some(nightly))),
+            Err(error) if channel == Channel::Nightly => return Err(error),
+            Err(error) => tracing::debug!("exception.message" = %error, "there are no nightlies"),
         }
         Ok(())
     }
@@ -658,6 +678,41 @@ mod tests {
             keys: Some(Keys::of_releases("")),
             ..Updates::default()
         }
+    }
+
+    #[test]
+    fn an_own_build_hears_of_a_newer_release_before_a_newer_nightly() {
+        let notice = |version: &str, build| Notice {
+            at: 0,
+            version: version.parse().unwrap(),
+            build: BuildNumber::new(build),
+            no_nightlies: false,
+            newest_agents: Default::default(),
+            newest_commands: Default::default(),
+            reports: Default::default(),
+            text: String::new(),
+        };
+        let updates = Updates {
+            keys: Some(Keys::of_releases("")),
+            ..Updates::default()
+        };
+        let newer = |runs| {
+            let newer = updates.newer_than(BuildNumber::new(runs))?;
+            Some((newer.channel, newer.version))
+        };
+        assert_eq!(newer(10), None, "nothing is known yet");
+        updates.notice.send_replace(Some(notice("0.2.0", 20)));
+        updates.heard.send_replace(Some(Instant::now()));
+        let release = Some((Channel::Production, "0.2.0".to_owned()));
+        assert_eq!(newer(19), release);
+        assert_eq!(newer(20), None);
+        updates
+            .nightly
+            .send_replace(Some(notice("0.2.1-dev.30", 30)));
+        assert_eq!(newer(19), release, "the calmer one");
+        let nightly = Some((Channel::Nightly, "0.2.1-dev.30".to_owned()));
+        assert_eq!(newer(20), nightly);
+        assert_eq!(newer(30), None);
     }
 
     #[tokio::test]

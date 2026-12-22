@@ -15,6 +15,7 @@ from_this_clone_or_github MEH_SENTRY_DSN meh.sentryDsn
 from_this_clone_or_github MEH_GITHUB_APP meh.githubApp
 from_this_clone_or_github MEH_SENTRY_APP meh.sentryApp
 MEH_RELEASE_KEYS=${MEH_RELEASE_KEYS:-$(tr '\n' ' ' < scripts/release-keys.txt)}
+MEH_NIGHTLY_KEYS=${MEH_NIGHTLY_KEYS-$(tr '\n' ' ' < scripts/nightly-keys.txt)}
 MEH_BUILT_FOR=${MEH_BUILT_FOR:-dev}
-export MEH_RELEASE_KEYS MEH_BUILT_FOR
+export MEH_RELEASE_KEYS MEH_NIGHTLY_KEYS MEH_BUILT_FOR
 [ -z "$not_built_in" ] || echo "building without$not_built_in, which gh couldn't read from GitHub. Is it signed in? gh auth status says" >&2

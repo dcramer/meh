@@ -75,7 +75,7 @@ use meh_proto::{
     pr::{PrCard, PrId},
     profile::{Account, Harness, Model},
     quota::Reading,
-    readable::{WithLater, in_an_app, known, those_known},
+    readable::{WithLater, if_known, in_an_app, known, those_known},
     skills::Skill,
     thread::{OnItsDevice, Status, Summary, Trail, WaitsForYou},
 };
@@ -121,6 +121,10 @@ pub struct Index {
     pub updates: Option<updates::Updates>,
     #[serde(default)]
     pub underway: Vec<updates::Underway>,
+    #[serde(default, deserialize_with = "if_known")]
+    pub newer: Option<updates::NewerBuild>,
+    #[serde(default)]
+    pub has_nightlies: bool,
     #[serde(default, skip_serializing)]
     pub handouts: Option<Handouts>,
     #[serde(default)]
@@ -506,8 +510,14 @@ impl Index {
                 None => drop(self.work.remove(&key)),
             },
             News::Waiting { waiting } => self.waiting = waiting,
-            News::Updates { updates, underway } => {
+            News::Updates {
+                updates,
+                underway,
+                newer,
+                has_nightlies,
+            } => {
                 (self.updates, self.underway) = (Some(updates), underway);
+                (self.newer, self.has_nightlies) = (newer, has_nightlies);
             }
             News::Handouts { handouts } => self.handouts = Some(handouts),
             News::NewestAgents { newest_agents } => self.newest_agents = newest_agents,
@@ -649,6 +659,10 @@ pub enum News {
         updates: updates::Updates,
         #[serde(default)]
         underway: Vec<updates::Underway>,
+        #[serde(default, deserialize_with = "if_known")]
+        newer: Option<updates::NewerBuild>,
+        #[serde(default)]
+        has_nightlies: bool,
     },
     Handouts {
         handouts: Handouts,

@@ -234,6 +234,10 @@ impl Group {
         handed.collect()
     }
 
+    fn blocked(&self, id: DeviceId) -> Option<Blocked> {
+        self.fleet().states().get(&id)?.is.blocked()
+    }
+
     fn step(&self, id: DeviceId) -> Option<Step> {
         self.handouts().get(&id).map(|it| it.step)
     }
@@ -638,8 +642,14 @@ fn one_that_only_takes_releases_never_gets_an_own_build_but_does_get_a_release()
     group.running = Some(own("2.0.0-dev.8", &[LINUX]));
     assert_eq!(group.next(), None);
     assert_eq!(group.step(first), None);
+    assert_eq!(group.blocked(first), Some(Blocked::OnlyTakesReleases));
+    assert_eq!(group.blocked(group.gateway), None);
 
     group.channel = Channel::Production;
+    group.offers("1.9.0");
+    group.gets_the_release("1.9.0");
+    assert_eq!(group.blocked(first), None, "it gets the release");
+    group.coming = None;
     group.now_runs(group.gateway, "1.9.0");
     group.offers("1.9.0");
     group.running = Some(release("1.9.0").with(&[LINUX]));
@@ -655,6 +665,30 @@ fn one_that_cant_be_replaced_is_left_alone() {
     running.cant_be_replaced = true;
     assert_eq!(group.next(), None);
     assert_eq!(group.step(packaged), None);
+    assert_eq!(group.blocked(packaged), Some(Blocked::CantReplaceItself));
+    group.now_runs(packaged, "2.0.0-dev.8");
+    assert_eq!(group.blocked(packaged), None, "it's the same build");
+    group.now_runs(packaged, "2.0.0-dev.7");
+    group.info(packaged).online = false;
+    assert_eq!(group.blocked(packaged), None, "nobody can do it now");
+}
+
+#[test]
+fn one_that_only_has_to_wait_doesnt_need_anybody() {
+    let mut group = Group::new("2.0.0-dev.8");
+    let behind = group.worker(LINUX, "2.0.0-dev.7");
+    let ahead = group.worker(LINUX, "2.0.0-dev.9");
+    let other = group.worker(ARM, "2.0.0-dev.7");
+    group.running = Some(own("2.0.0-dev.8", &[LINUX]));
+    assert_eq!(group.blocked(ahead), Some(Blocked::WaitsForTheNext));
+    assert_eq!(group.blocked(other), Some(Blocked::NothingForIt));
+    assert_eq!(group.blocked(behind), None, "it's next");
+
+    group.channel = Channel::Production;
+    assert_eq!(group.blocked(behind), None, "no release is known yet");
+    group.offers("1.5.0");
+    assert_eq!(group.blocked(behind), Some(Blocked::WaitsForTheNext));
+    assert!(!Blocked::WaitsForTheNext.needs_you());
 }
 
 #[test]

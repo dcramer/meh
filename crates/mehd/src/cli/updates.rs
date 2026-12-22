@@ -16,7 +16,7 @@ use meh_link::{
             Again, Failing, LookForRelease, UpdateDevices, UpdateItself, UpdateState, Updating,
         },
     },
-    release::{Channel, Keys, Version, name as version_name},
+    release::{Channel, Keys, name as version_name},
 };
 use meh_proto::id::DeviceId;
 use serde_json::json;
@@ -57,7 +57,7 @@ pub fn say(is: &Updating, name_of: impl Fn(DeviceId) -> String, now: u64) -> Opt
             ..
         } => format!("{}. {}", failure(is)?, next_try(*at_ms)),
         Updating::Failed { .. } => failure(is)?,
-        Updating::Proving | Updating::Unknown => return None,
+        Updating::Proving | Updating::Blocked { .. } | Updating::Unknown => return None,
     })
 }
 
@@ -220,6 +220,7 @@ async fn newest(reach: &Reach) -> Option<UpdateState> {
 }
 
 fn list(reach: &Reach, known: &[Known], out: Out) -> Result<()> {
+    let channel = reach.index.state.channel.unwrap_or(Channel::Production);
     let mut data = vec![];
     let mut rows = vec![];
     for Known {
@@ -232,8 +233,10 @@ fn list(reach: &Reach, known: &[Known], out: Out) -> Result<()> {
         let name = reach.device_name(*id);
         let next = update.as_ref();
         let next = next.and_then(|it| say(&it.is, |id| reach.device_name(id), now_ms()));
-        let gateway = reach.index.workers.get(&reach.gateway());
-        let next = next.unwrap_or_else(|| why_nothing_is_newer(info, gateway));
+        let blocked = update.as_ref().and_then(|it| it.is.blocked());
+        let blocked = blocked.map(|by| by.why(channel).trim_end_matches('.').to_owned());
+        let next = next.or(blocked.filter(|why| !why.is_empty()));
+        let next = next.unwrap_or_else(|| "nothing newer that it knows of".to_owned());
         rows.push(vec![name.clone(), version_name(&info.update.release), next]);
         data.push(json!({
             "device": id, "name": name, "release": info.update.release, "online": its.is_online(),
@@ -243,7 +246,12 @@ fn list(reach: &Reach, known: &[Known], out: Out) -> Result<()> {
     out.table(&rows);
     out.data(&data);
     let is_none = known.iter().all(|it| it.update.is_none());
-    if is_none && reach.index.state.channel == Some(Channel::Dev) {
+    if let Some(newer) = &reach.index.newer {
+        let (its, to) = (version_name(&newer.version), newer.channel.name());
+        out.say(format!(
+            "{its} is newer than your build. Switch to {to} in the app, or install a newer build."
+        ));
+    } else if is_none && channel == Channel::Dev {
         out.say("You're on Dev, so your devices only get what you install.");
     } else if is_none && Keys::BUILT_IN.is_some() {
         out.say("Your gateway checks every few hours, and it just did.");
@@ -251,29 +259,10 @@ fn list(reach: &Reach, known: &[Known], out: Out) -> Result<()> {
     Ok(())
 }
 
-fn why_nothing_is_newer(info: &WorkerInfo, gateway: Option<&WorkerInfo>) -> String {
-    let nothing = "nothing newer that it knows of";
-    if !info.update.only_takes_releases() {
-        return nothing.to_owned();
-    }
-    let runs = |info: &WorkerInfo| info.update.release.parse::<Version>().ok();
-    let Some(gateway) = gateway else {
-        return format!("{nothing}. It only takes signed releases");
-    };
-    let its = runs(gateway);
-    match its.is_some_and(|its| !its.is_release()) && its > runs(info) {
-        true => format!(
-            "only takes signed releases, and your gateway runs {}",
-            version_name(&gateway.update.release)
-        ),
-        false => nothing.to_owned(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::{api::devices::DeviceIs, build::Running};
+    use meh_link::api::devices::DeviceIs;
 
     #[test]
     fn whats_given_up_there_isnt_asked_for_again_also_while_its_off() {
@@ -315,38 +304,6 @@ mod tests {
             assert!(!could_start(&known(online, Failing::RolledBack)));
             assert!(could_start(&known(online, Failing::NotSent)));
         }
-    }
-
-    #[test]
-    fn a_device_that_only_takes_releases_says_so_beside_a_gateway_with_your_own_build() {
-        let runs = |release: &str, follows_channels| {
-            let mut info = WorkerInfo::default();
-            info.update.release = release.into();
-            info.update.build = Some(Running {
-                file: "mehd-darwin-arm64".into(),
-                follows_channels,
-                ..Running::default()
-            });
-            info
-        };
-        let nothing = "nothing newer that it knows of";
-        let own_build = runs("0.1.1-dev.7", true);
-        let said = |release, follows_channels, gateway: Option<WorkerInfo>| {
-            why_nothing_is_newer(&runs(release, follows_channels), gateway.as_ref())
-        };
-        assert_eq!(
-            said("0.1.0", false, Some(own_build.clone())),
-            "only takes signed releases, and your gateway runs build 7"
-        );
-        assert_eq!(said("0.1.0", true, Some(own_build.clone())), nothing);
-        assert_eq!(said("0.1.1", false, Some(own_build)), nothing);
-        assert_eq!(said("0.1.0", false, Some(runs("0.1.1", false))), nothing);
-        assert_eq!(said("0.1.0", true, None), nothing);
-        assert_eq!(
-            said("0.1.0", false, None),
-            "nothing newer that it knows of. It only takes signed releases",
-            "a device that only runs threads doesn't hear about its gateway"
-        );
     }
 
     #[test]

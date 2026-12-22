@@ -134,7 +134,8 @@ jobs:
         run: |
           MEH_VERSION=$(scripts/version.sh)
           MEH_RELEASE_KEYS=$(cat scripts/release-keys.txt)
-          export MEH_VERSION MEH_RELEASE_KEYS
+          MEH_NIGHTLY_KEYS=$(cat scripts/nightly-keys.txt)
+          export MEH_VERSION MEH_RELEASE_KEYS MEH_NIGHTLY_KEYS
           rustup target add "$TARGET"
           cargo build --locked --release -p mehd --target "$TARGET"
           mkdir out
@@ -212,7 +213,8 @@ jobs:
         run: |
           chmod +x mehds/*
           MEH_RELEASE_KEYS=$(cat scripts/release-keys.txt)
-          export MEH_RELEASE_KEYS
+          MEH_NIGHTLY_KEYS=$(cat scripts/nightly-keys.txt)
+          export MEH_RELEASE_KEYS MEH_NIGHTLY_KEYS
           scripts/package.sh ${FOR:+"$FOR"} "mehds/$MEHD" out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

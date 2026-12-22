@@ -61,6 +61,8 @@ pub enum Check {
     Done(String),
 }
 
+const CANT_UPDATE: &str = "Can't update";
+
 fn resumes(device: DeviceId) -> ResumeDevice {
     let since_ms = None;
     ResumeDevice { device, since_ms }
@@ -369,6 +371,7 @@ impl Shell {
             "Updates",
             self.channel_row(cx)
                 .into_iter()
+                .chain(self.newer_row(cx))
                 .chain(own)
                 .chain(agents)
                 .chain(rows)
@@ -536,6 +539,10 @@ impl Shell {
                 None => row.render(cx),
             });
         }
+        if devices::cant_update(update) {
+            let why = self.what_it_waits_for(update, cx);
+            rows.push(Row::new(CANT_UPDATE).detail(why).render(cx));
+        }
         if let Some(words) = info.to_stay_on.clone().filter(|_| its.is_there()) {
             rows.push(Row::new("Keep it on").detail(words).render(cx));
         }
@@ -674,7 +681,7 @@ impl Shell {
         update: &UpdateState,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        if self.has_failed_to_update(id, update, cx) {
+        if self.has_failed_to_update(id, update, cx) || devices::cant_update(update) {
             return None;
         }
         let sign = self.sign(id, update, cx);

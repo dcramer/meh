@@ -100,13 +100,14 @@ counts, and can't turn reports on.
 | What | Where |
 | --- | --- |
 | **Two release keys.** The first signs, and has a passphrase that no agent knows. The spare is kept offline | Both public halves in [`release-keys.txt`](../scripts/release-keys.txt) |
+| **Two nightly keys.** The first signs on GitHub, for `main` only. The spare is kept offline | Both public halves in [`nightly-keys.txt`](../scripts/nightly-keys.txt), secret `MEH_NIGHTLY_KEY` in the environment `nightly` |
 | **Apple certificate,** a "Developer ID Application" `.p12` | Secrets `MAC_CERTIFICATE` (base64), `MAC_CERTIFICATE_PASSWORD` |
 | **App Store Connect API key,** a team key (Admin role) `.p8` | Secrets `APPLE_KEY` (the `.p8` file, or base64), `APPLE_KEY_ID`, `APPLE_ISSUER` |
 | **Sentry project** that stores no IP addresses | Variable `MEH_SENTRY_DSN`, secret `SENTRY_AUTH_TOKEN` for debug files |
 | **GitHub OAuth app,** with the callback `http://127.0.0.1/auth/callback` and device flow off. Its secret is in every download, so it isn't one | Variable `MEH_GITHUB_APP`: client ID, space, client secret |
 | **Sentry app,** a public one with the callback `http://127.0.0.1/auth/callback`. It has no secret | Variable `MEH_SENTRY_APP`: client ID |
 
-All but the release keys are in no file here, so a fork never uses ours. A release stops if one is missing. The last three
+All but the public halves are in no file here, so a fork never uses ours. A release stops if one is missing. The last three
 can be `none`. Never lose both release keys: no installed meh could update again.
 
 To make both keys:
@@ -125,8 +126,7 @@ installed again.
 
 `./dev` builds take the DSN and both apps from this clone's git settings: `meh.sentryDsn`, `meh.githubApp` and
 `meh.sentryApp`. What's missing there comes from GitHub the first time, if `gh` is signed in. A variable in the terminal
-goes first. The public halves of the release keys come from GitHub at every build, and from `meh.releaseKeys` when it can't
-be reached, so a dev build knows a release too.
+goes first.
 
 ## Signing and releasing from a Mac
 

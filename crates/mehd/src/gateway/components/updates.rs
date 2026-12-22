@@ -24,7 +24,7 @@ use ages::Ages;
 use fetching::Fetches;
 use handing::{Fleet, Handed};
 use meh_link::{
-    api::{Index, News, WorkerInfo, order, updates::Updates},
+    api::{Index, News, WorkerInfo, order, updates::NewerBuild},
     release::{Channel, Version},
     shared,
 };
@@ -114,18 +114,33 @@ fn fleet<'a>(view: &'a View) -> Fleet<'a> {
     view.mine::<State>().fleet(view.index(), view.own())
 }
 
-fn states(view: &View) -> Updates {
-    fleet(view).states()
+fn newer(view: &View) -> Option<NewerBuild> {
+    if channel_of(&view.index().state) != Channel::Dev {
+        return None;
+    }
+    let own = view.index().workers.get(&view.own())?;
+    let itself = &view.mine::<State>().itself;
+    itself.newer_than(own.update.number()?)
 }
 
 pub fn show(view: &mut View) {
-    let updates = states(view);
+    let (updates, newer) = (fleet(view).states(), newer(view));
+    let has_nightlies = view.mine::<State>().itself.has_nightlies();
     let mut following = std::mem::take(&mut view.mine_mut::<State>().following);
     let underway = following.follow(view.index(), &updates, now_ms());
     view.mine_mut::<State>().following = following;
     let index = view.index();
-    if index.updates.as_ref() != Some(&updates) || index.underway != underway {
-        view.show(News::Updates { updates, underway });
+    let is_same = index.updates.as_ref() == Some(&updates)
+        && index.underway == underway
+        && index.newer == newer
+        && index.has_nightlies == has_nightlies;
+    if !is_same {
+        view.show(News::Updates {
+            updates,
+            underway,
+            newer,
+            has_nightlies,
+        });
     }
 }
 

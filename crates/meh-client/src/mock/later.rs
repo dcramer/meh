@@ -157,6 +157,8 @@ fn index_with_everything() -> Index {
                        "again": {"when": "within_a_day"}, "at_ms": 1},
                 "can": {"do": "update"},
             }},
+            "newer": {"channel": "nightly", "version": "1.0"},
+            "has_nightlies": true,
             "underway": [{"of": {"kind": "device", "device": &worker}, "is": {"stage": "waits"}}],
             "newest_agents": {agent: {"version": "1.0"}},
             "agent_sign_ins": {&profile: {"run": 1, "device": worker, "harness": agent,
@@ -198,7 +200,7 @@ fn index_with_everything() -> Index {
     let read: Index = serde_json::from_value(all).unwrap();
     are_full!(&read, Index {
         state, threads, workers, quotas, sign_ins, apps,
-        loads, prs, github, skills, updates, underway, notifications, newest_agents, icons, models,
+        loads, prs, github, skills, updates, underway, newer, has_nightlies, notifications, newest_agents, icons, models,
         agent_sign_ins,
         connector_tools, connectors, services, todos, states, work, questions, waiting,
         may_answer, holds_messages, held_messages, held_answers, starting; but handouts

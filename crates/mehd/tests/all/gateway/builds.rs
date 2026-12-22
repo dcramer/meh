@@ -12,7 +12,7 @@ use meh_link::{
         for_worker, order,
         settings::Change,
         updates::{
-            Act, Again, CheckAgent, CheckAgents, Failing, GetBuildPart, GetBuildsToJoin,
+            Act, Again, Blocked, CheckAgent, CheckAgents, Failing, GetBuildPart, GetBuildsToJoin,
             GiveBuildPart, LookForRelease, Of, OfferBuilds, Stage, Underway, UpdateAgent,
             UpdateAgents, UpdateDevices, UpdateState, Updating, UseChannel,
         },
@@ -437,7 +437,10 @@ async fn an_installed_build_reaches_every_device_its_made_for_with_updates_off_t
         fake.restarts_as_new();
     }
     group.is_done().await;
-    assert_eq!(group.net.gateway.index().updates, Some(BTreeMap::new()));
+    let by = Blocked::NothingForIt;
+    let is = |fake: &Fake| fake.update().map(|update| update.is);
+    assert_eq!(is(&other), Some(Updating::Blocked { by }));
+    assert_eq!((is(&same), is(&mac), is(&group.own)), (None, None, None));
     assert!(other.versions().is_empty(), "there was none for it");
     let channel = group.net.gateway.index().state.channel;
     assert_eq!(channel, Some(Channel::Dev));
@@ -995,6 +998,41 @@ async fn a_gateway_fetches_a_release_and_hands_it_on_without_any_app() {
     for new in [&linux, &darwin] {
         assert_eq!(releases.was_asked_for(new), 1);
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn looking_for_updates_works_while_there_are_no_nightlies() {
+    let (us, releases) = (Signer::new(), Releases::default());
+    let notice = us.notice(1, "1.1.0").into();
+    let its = releases
+        .files
+        .lock()
+        .unwrap()
+        .insert("/notice".into(), notice);
+    assert!(its.is_none());
+    let folder = meh_testing::Folder::new();
+    let release = us.keys().release;
+    let keys = Keys {
+        release,
+        nightly: release,
+    };
+    let feed = Feed::at(releases.serves().await);
+    let updates = Updates::checked_with(keys, &Home(folder.to_path_buf())).reading(feed);
+    updates.follows(Channel::Production);
+    let looking = tokio::spawn(updates.clone().look());
+    let asked = async || releases.asked.lock().unwrap().clone();
+    meh_testing::until(asked, |asked| asked.len() == 2).await;
+
+    updates.look_now().await.unwrap();
+    let newer = updates.newer_than(BuildNumber::new(0)).unwrap();
+    assert_eq!(
+        (newer.channel, &*newer.version),
+        (Channel::Production, "1.1.0")
+    );
+    assert!(!updates.has_nightlies());
+    updates.follows(Channel::Nightly);
+    updates.look_now().await.unwrap_err();
+    looking.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]

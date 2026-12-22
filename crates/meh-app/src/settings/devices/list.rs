@@ -1,4 +1,4 @@
-use super::{joined, load::says};
+use super::{CANT_UPDATE, joined, load::says};
 use crate::{
     logos,
     look::look,
@@ -263,6 +263,9 @@ impl Shell {
         }
         if self.has_failed_to_update(id, &update, cx) {
             warnings.add(Tone::Failed, self.what_it_waits_for(&update, cx));
+        }
+        if devices::cant_update(&update) {
+            warnings.add(Tone::NeedsYou, CANT_UPDATE);
         }
         if self.gateway(cx) == Some(id) && Reach::of(index, id) == Reach::OnlyItsPc {
             warnings.add(Tone::Note, "Only reachable from this PC");

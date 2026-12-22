@@ -4,10 +4,10 @@ use meh_link::{
     api::{
         Index, WorkerInfo,
         devices::{DeviceIs, DeviceState},
-        updates::{Again, Failing, UpdateState, Updating},
+        updates::{Again, Blocked, Failing, UpdateState, Updating},
     },
     load::Load,
-    release::name as version_name,
+    release::{Channel, name as version_name},
 };
 use meh_proto::id::DeviceId;
 use std::time::Duration;
@@ -66,11 +66,20 @@ pub fn what_it_waits_for(index: &Index, update: &UpdateState, now: u64) -> Strin
             format!("{version} couldn't be sent. {why}.{again}")
         }
         failed @ Updating::Failed { .. } => capital(&failed.failure().unwrap_or_default()),
+        Updating::Blocked { by } => by.why(channel_of(index)).to_owned(),
         Updating::Sending { .. }
         | Updating::Restarting { .. }
         | Updating::Proving
         | Updating::Unknown => String::new(),
     }
+}
+
+fn channel_of(index: &Index) -> Channel {
+    index.state.channel.unwrap_or(Channel::Production)
+}
+
+pub fn cant_update(update: &UpdateState) -> bool {
+    update.is.blocked().is_some_and(Blocked::needs_you)
 }
 
 pub const RESTARTS_WITHIN: Duration = Duration::from_secs(30);

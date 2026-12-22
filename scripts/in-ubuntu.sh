@@ -20,6 +20,6 @@ mkdir -p "$kept/$ubuntu" "$kept/registry"
 docker run --rm --user "$(id -u):$(id -g)" --workdir /meh \
   --volume "$checkout:/meh" --volume "$out:/out" \
   --volume "$kept/$ubuntu:/target" --volume "$kept/registry:/opt/cargo/registry" \
-  --env CARGO_TARGET_DIR=/target --env MEH_VERSION --env MEH_BUILD --env MEH_RELEASE_KEYS --env MEH_BUILT_FOR \
+  --env CARGO_TARGET_DIR=/target --env MEH_VERSION --env MEH_BUILD --env MEH_RELEASE_KEYS --env MEH_NIGHTLY_KEYS --env MEH_BUILT_FOR \
   --env MEH_SENTRY_DSN --env MEH_GITHUB_APP --env MEH_SENTRY_APP \
   "$image" "$@"

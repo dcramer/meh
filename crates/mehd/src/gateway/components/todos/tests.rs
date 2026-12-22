@@ -308,6 +308,8 @@ impl Home {
         self.shows(News::Updates {
             updates: Updates::new(),
             underway: vec![Underway { of, is }],
+            newer: None,
+            has_nightlies: false,
         })
     }
 

@@ -114,14 +114,15 @@ test("a build takes the DSN and both apps from this clone or else GitHub, and th
     await copyFile(DEV, join(folder, 'dev'));
     await copyFile(resolve(import.meta.dirname, 'built-in.sh'), join(folder, 'scripts/built-in.sh'));
     for (const [name, does] of Object.entries({
-      cargo: 'echo "${MEH_SENTRY_DSN:-no DSN}, ${MEH_GITHUB_APP:-no app}, ${MEH_SENTRY_APP:-no Sentry}, ${MEH_RELEASE_KEYS:-no keys}, for $MEH_BUILT_FOR"',
+      cargo: 'echo "${MEH_SENTRY_DSN:-no DSN}, ${MEH_GITHUB_APP:-no app}, ${MEH_SENTRY_APP:-no Sentry}, ${MEH_RELEASE_KEYS:-no keys}, ${MEH_NIGHTLY_KEYS:-no nightlies}, for $MEH_BUILT_FOR"',
       gh: '[ -n "${SIGNED_IN:-}" ] && echo "its $3"',
       mbx: 'exit 127',
       'pkg-config': 'exit 0',
       uname: 'echo Linux',
     })) await writeFile(join(folder, 'programs', name), `#!/bin/sh\n${does}\n`, { mode: 0o755 });
     await writeFile(join(folder, 'scripts/release-keys.txt'), 'one\ntwo\n');
-    const dev = 'one two , for dev';
+    await writeFile(join(folder, 'scripts/nightly-keys.txt'), 'three\n');
+    const dev = 'one two , three , for dev';
     const kept = { 'meh.sentryDsn': 'https://kept@example.com/1', 'meh.githubApp': "kept it's $HOME", 'meh.sentryApp': 'kept' };
     assert.equal(builtWith({}), `no DSN, no app, no Sentry, ${dev}`);
     assert.match(said, /^building without MEH_SENTRY_DSN MEH_GITHUB_APP MEH_SENTRY_APP,/);
@@ -130,7 +131,7 @@ test("a build takes the DSN and both apps from this clone or else GitHub, and th
     assert.equal(builtWith(kept, { MEH_SENTRY_DSN: '' }), `no DSN, kept it's $HOME, kept, ${dev}`);
     assert.equal(builtWith(kept, { MEH_GITHUB_APP: 'own app' }), `https://kept@example.com/1, own app, kept, ${dev}`);
     assert.equal(builtWith(kept, { MEH_SENTRY_APP: 'own' }), `https://kept@example.com/1, kept it's $HOME, own, ${dev}`);
-    assert.match(builtWith(kept, { MEH_RELEASE_KEYS: 'given', MEH_BUILT_FOR: 'production' }), /, given, for production$/);
+    assert.match(builtWith(kept, { MEH_RELEASE_KEYS: 'given', MEH_NIGHTLY_KEYS: '', MEH_BUILT_FOR: 'production' }), /, given, no nightlies, for production$/);
     execFileSync('git', ['init', '-q', folder]);
     const fromGitHub = `its MEH_SENTRY_DSN, its MEH_GITHUB_APP, its MEH_SENTRY_APP, ${dev}`;
     assert.equal(builtWith({}, { SIGNED_IN: 'yes' }), fromGitHub);
@@ -147,7 +148,7 @@ const didWith = async (asked, { gateway = 'linux-x64', ...more } = {}) => {
     for (const at of ['programs', 'scripts']) await mkdir(join(folder, at));
     await copyFile(DEV, join(folder, 'dev'));
     for (const name of ['built-in', 'kind-here']) await copyFile(resolve(import.meta.dirname, `${name}.sh`), join(folder, `scripts/${name}.sh`));
-    await writeFile(join(folder, 'scripts/release-keys.txt'), 'one\n');
+    for (const of of ['release', 'nightly']) await writeFile(join(folder, `scripts/${of}-keys.txt`), 'one\n');
     const says = (name) => `echo "${name} $*" >> "$DID"`;
     for (const [path, does] of Object.entries({
       'scripts/version.sh': '[ $# = 0 ] && echo 0.1.1-dev.7 || echo 7',
