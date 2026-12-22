@@ -68,7 +68,7 @@ fn plain_row(
     led_by(None, id, title, detail, cx)
 }
 
-fn led_by(
+pub(super) fn led_by(
     lead: Option<AnyElement>,
     id: impl Into<ElementId>,
     title: impl Into<SharedString>,
@@ -160,6 +160,7 @@ impl Shell {
                 content.extend(self.why_tailscale(cx));
                 content
             }
+            Step::Extensions { offers } => self.render_extensions_step(offers, cx),
             _ => self.render_where_agents_run(cx),
         };
         let size = window.viewport_size();
@@ -548,7 +549,7 @@ impl Shell {
             .children(names::off(waiting))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 if !waiting {
-                    shell.start_without_a_project(window, cx);
+                    shell.leave_projects(None, window, cx);
                 }
             }))
     }

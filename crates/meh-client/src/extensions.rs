@@ -11,13 +11,13 @@ use crate::{
 use meh_link::{
     api::{
         Index,
-        extensions::{GetOfferedExtensions, OfferedExtensions},
+        extensions::{GetOfferedExtensions, OfferedExtension, OfferedExtensions},
         family,
     },
     shared::{GITHUB, State},
 };
 use meh_proto::{
-    extension::{ExtensionId, Panel, ours_in},
+    extension::{ExtensionId, Needs, Panel, ours_in},
     id::{DeviceId, ProjectId, ThreadId},
 };
 use std::{
@@ -174,6 +174,20 @@ pub fn threads_below(index: &Index, thread: ThreadId) -> Vec<ThreadId> {
     below
 }
 
+pub fn to_recommend(index: &Index, known: &OfferedExtensions) -> Vec<OfferedExtension> {
+    let could_run = |offer: &&OfferedExtension| match offer.needs.as_deref() {
+        None => true,
+        Some(needs) => Needs::named(needs).is_some_and(|needs| {
+            let mut devices = index.workers.values();
+            devices.any(|its| needs.fits(&its.system))
+        }),
+    };
+    let is_new = |id: &&String| !index.state.extensions.contains_key(*id);
+    let ids = known.recommended.iter().filter(is_new);
+    let offers = ids.filter_map(|id| known.offers.iter().find(|offer| offer.extension == *id));
+    offers.filter(could_run).cloned().collect()
+}
+
 pub fn one_needs_setup(index: &Index) -> bool {
     let mut all = index.state.extensions.keys();
     all.any(|id| index.extension(id).needs_setup)
@@ -231,6 +245,41 @@ mod tests {
             index.workers.insert(id, info);
         }
         index
+    }
+
+    #[test]
+    fn whats_recommended_is_new_in_the_gateways_order_and_can_run_somewhere() {
+        let offer = |id: &str, needs: Option<&str>| OfferedExtension {
+            extension: id.to_owned(),
+            needs: needs.map(str::to_owned),
+            ..OfferedExtension::default()
+        };
+        let ids = ["own:web", "own:mac", "own:odd", PHONE, "own:gone"];
+        let known = OfferedExtensions {
+            offers: vec![
+                offer("own:graph", None),
+                offer(PHONE, None),
+                offer("own:odd", Some("a moon")),
+                offer("own:mac", Some("mac")),
+                offer("own:web", None),
+            ],
+            recommended: ids.map(str::to_owned).into(),
+        };
+        let recommends = |index: &Index| {
+            let all = to_recommend(index, &known).into_iter();
+            all.map(|offer| offer.extension).collect::<Vec<_>>()
+        };
+        let mut index = Index::default();
+        assert_eq!(recommends(&index), ["own:web", PHONE]);
+        let mac = WorkerInfo {
+            system: "macos".to_owned(),
+            ..WorkerInfo::default()
+        };
+        index.workers.insert(DeviceId::made_at(1), mac);
+        assert_eq!(recommends(&index), ["own:web", "own:mac", PHONE]);
+        let kept = Kept::without_files(&Package::new("{}", ""));
+        index.state.extensions.insert(PHONE.to_owned(), kept);
+        assert_eq!(recommends(&index), ["own:web", "own:mac"]);
     }
 
     #[test]

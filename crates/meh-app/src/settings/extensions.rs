@@ -5,8 +5,8 @@ mod page;
 mod runs_on;
 
 use marks::Marks;
-pub use offers::State;
-use offers::{Take, to_add, updates};
+pub use offers::{State, Take};
+use offers::{to_add, updates};
 use runs_on::said;
 
 use crate::{

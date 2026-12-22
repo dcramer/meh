@@ -344,24 +344,68 @@ pub enum OnceAdded {
     IsDone,
 }
 
-pub fn once_added(index: &Index, id: ExtensionId) -> OnceAdded {
-    let Some(kept) = index.state.extensions.get(id.as_str()) else {
-        return OnceAdded::IsDone;
-    };
+fn could_run(index: &Index, id: ExtensionId) -> Vec<DeviceId> {
     let needs = needs(index, id);
     let could_run = index.workers.iter().filter(|(id, info)| {
         let its = index.state.devices.get(id);
         its.is_some_and(|its| !its.no_threads) && needs.is_none_or(|it| it.fits(&info.system))
     });
-    let could_run: Vec<_> = could_run.collect();
+    could_run.map(|(id, _)| *id).collect()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SinceAdded {
+    Checking,
+    Works,
+    NeedsYou {
+        words: String,
+        only_on: Option<DeviceId>,
+    },
+}
+
+pub fn since_added(index: &Index, id: ExtensionId) -> SinceAdded {
+    if works_somewhere(index, id) {
+        return SinceAdded::Works;
+    }
+    let state = index.extension(id.as_str());
+    let is_checking = |device: &DeviceId| {
+        let is = state.is_on(*device);
+        index.device(*device).is_online()
+            && matches!(is, ExtensionOn::Checking | ExtensionOn::Unknown)
+    };
+    if could_run(index, id).iter().any(is_checking) {
+        return SinceAdded::Checking;
+    }
+    let devices = Where::of(index, id).map(|its| its.devices);
+    let devices = devices.unwrap_or_default().into_iter();
+    let stuck = devices.filter(|its| its.ticked == Some(true) && its.does != Does::Nothing);
+    let mut stuck: Vec<_> = stuck.collect();
+    match (stuck.pop(), stuck.is_empty()) {
+        (None, _) => SinceAdded::Works,
+        (Some(its), true) => SinceAdded::NeedsYou {
+            only_on: (its.does != Does::CheckAgain).then_some(its.id),
+            words: its.says.words,
+        },
+        (Some(_), false) => SinceAdded::NeedsYou {
+            words: "Needs setup".to_owned(),
+            only_on: None,
+        },
+    }
+}
+
+pub fn once_added(index: &Index, id: ExtensionId) -> OnceAdded {
+    let Some(kept) = index.state.extensions.get(id.as_str()) else {
+        return OnceAdded::IsDone;
+    };
+    let could_run = could_run(index, id);
     if kept.account().is_some() {
         return OnceAdded::SetsUp;
     }
     match could_run[..] {
         _ if !kept.has_program => OnceAdded::IsDone,
         [] => OnceAdded::IsDone,
-        [(device, _)] if !index.device(*device).is_online() => OnceAdded::IsDone,
-        [(device, _)] => match index.extension(id.as_str()).is_on(*device) {
+        [device] if !index.device(device).is_online() => OnceAdded::IsDone,
+        [device] => match index.extension(id.as_str()).is_on(device) {
             ExtensionOn::Ready => OnceAdded::IsDone,
             ExtensionOn::Checking | ExtensionOn::Unknown => OnceAdded::Waits,
             _ => OnceAdded::SetsUp,

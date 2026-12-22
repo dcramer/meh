@@ -152,6 +152,7 @@ mod tests {
             kept.mark = mark.to_owned();
             let known = OfferedExtensions {
                 offers: vec![offer],
+                ..OfferedExtensions::default()
             };
             let kept = [("own:toy".to_owned(), kept)].into();
             assert!(to_add(&known, &kept).is_empty());

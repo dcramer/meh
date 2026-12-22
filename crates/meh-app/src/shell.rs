@@ -22,7 +22,7 @@ use crate::{
     places::Places,
     saving::Saving,
     settings::Fields,
-    setup::{Settling, Setup, add_device::Added, first_run::own_name},
+    setup::{Settling, Setup, Step, add_device::Added, first_run::own_name},
     speech::{Talk, TalkKey},
     tips::Tips,
     titlebar,
@@ -815,6 +815,8 @@ impl Shell {
 
     fn arrive(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) {
         self.stop_talking(cx);
+        self.setup
+            .take_if(|setup| matches!(setup.step, Step::Extensions { .. }));
         self.at = at;
         self.coming = None;
         self.tell_whats_open(window, cx);
@@ -1781,7 +1783,7 @@ impl Render for Shell {
                 let enter = event.keystroke.key == "enter" && !event.keystroke.modifiers.modified();
                 if enter
                     && shell.over.is_none()
-                    && shell.is_welcoming()
+                    && shell.goes_on_with_enter()
                     && shell.focus.is_focused(window)
                 {
                     shell.setup_next(window, cx);

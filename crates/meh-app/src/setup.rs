@@ -1,6 +1,7 @@
 pub mod add_device;
 mod bring;
 mod clones;
+mod extensions;
 pub mod first_run;
 mod handoff;
 mod installer;
@@ -44,6 +45,7 @@ use meh_link::{
         CloneFolders, ErrorCode, Index,
         agents::Presence,
         devices::{DeviceState, GetIndex},
+        extensions::OfferedExtension,
         profiles::{AddProfile, GetAccounts, ProfileSource, SignedInAccount},
         projects::{
             AddProject, AddProjectFrom, AddedProject, ProjectOffer, StartProject, UseProjectFolder,
@@ -112,6 +114,9 @@ pub enum Step {
         worker: Option<DeviceId>,
         listing: Listing,
         chosen: Option<Offer>,
+    },
+    Extensions {
+        offers: Vec<OfferedExtension>,
     },
     New(Making),
     Computer(Box<NewDevice>),
@@ -689,12 +694,6 @@ impl Shell {
         cx.notify();
     }
 
-    pub fn start_without_a_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.setup = None;
-        self.leave_settings(window, cx);
-        cx.notify();
-    }
-
     pub fn setup_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(setup) = &mut self.setup else { return };
         if setup.waiting {
@@ -786,6 +785,7 @@ impl Shell {
                     self.ask_about_new(worker, &typed, None, window, cx);
                 }
             }
+            Step::Extensions { .. } => self.leave_extensions(window, cx),
             Step::New(_) => self.new_next(window, cx),
             Step::Computer(_) => self.new_device_next(typed, window, cx),
             Step::Joined { worker, .. } => {
@@ -1142,8 +1142,7 @@ impl Shell {
         };
         self.ask_either(asked, window, cx, |shell, added, window, cx| match added {
             Ok(Ok(AddedProject { project, .. })) => {
-                shell.setup = None;
-                shell.go(At::New(Some(project)), window, cx);
+                shell.leave_projects(Some(project), window, cx);
             }
             Ok(Err((worker, path, why))) => shell.look_for_new(worker, path, why, window, cx),
             Err(error) => {

@@ -79,11 +79,11 @@ impl Shell {
     }
 
     fn close_whats_open(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.over.is_some() || self.setup.is_some() || self.is_side_wide() {
-            self.dismiss(window, cx);
+        if self.over.is_none() && self.close_extension_dialog(window, cx) {
             return true;
         }
-        if self.close_extension_dialog(window, cx) {
+        if self.over.is_some() || self.setup.is_some() || self.is_side_wide() {
+            self.dismiss(window, cx);
             return true;
         }
         if self.talk.is_some() {

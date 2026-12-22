@@ -202,7 +202,9 @@ export async function setsUpByItself(home, release) {
     home.picture('desk', '2-where');
     home.screen('desk', `click:Set up this ${home.itself}`, "wait:I'll do this later");
     home.picture('desk', '3-project');
-    home.screen('desk', "click:I'll do this later", 'wait:Settings');
+    home.screen('desk', "click:I'll do this later", 'wait:Continue');
+    home.picture('desk', '4-extensions');
+    home.screen('desk', 'click:Continue', 'wait:Settings');
     home.pair('desk');
     await home.becomes('desk', "it doesn't run the release's mehd", (index) => runs(index, 'desk', release));
     await home.becomes('desk', "the app doesn't say it's this release", (index) => showsApp(index, release));

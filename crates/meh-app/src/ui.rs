@@ -787,7 +787,7 @@ pub fn field(name: &'static str, state: &Entity<InputState>, cx: &App) -> AnyEle
         .into_any_element()
 }
 
-fn sign(icon: AnyElement, words: impl Into<SharedString>) -> AnyElement {
+pub fn sign(icon: AnyElement, words: impl Into<SharedString>) -> AnyElement {
     div()
         .flex()
         .items_start()

@@ -1,4 +1,8 @@
-use super::{State, keeping::add, offers::yours};
+use super::{
+    State,
+    keeping::add,
+    offers::{recommended, yours},
+};
 use crate::gateway::{
     Gateway, Keep, Result,
     base::db::json,
@@ -60,6 +64,7 @@ pub async fn get_offers(
         let offers = offers.map(|offer| offer.shown(yours(state, settings, offer, Version::own())));
         Ok(OfferedExtensions {
             offers: offers.collect(),
+            recommended: recommended(&state.offered),
         })
     })
 }

@@ -3,6 +3,7 @@ mod advanced;
 mod connectors;
 mod devices;
 mod extensions;
+pub use extensions::Take;
 mod general;
 mod habitat;
 mod licenses;
@@ -162,6 +163,7 @@ impl Shell {
         let (at, is_for) = (self.at, &self.fields.connectors.adds_to);
         let has_a_service = |id: &Whose| row_of(&self.hub.read(cx).index, *id).is_some();
         let whose = at.whose().filter(has_a_service);
+        let is_at_projects_first = self.is_at_projects_first();
         let extensions_of_ms = self.hub.update(cx, |hub, _| {
             let board = &mut hub.board;
             match at {
@@ -175,7 +177,7 @@ impl Shell {
             }
             let has_extensions = board.offered_extensions().answer.is_some();
             let lists_extensions = at.page() == Some(Page::Extensions);
-            if lists_extensions || is_in_settings && !has_extensions {
+            if lists_extensions || (is_in_settings || is_at_projects_first) && !has_extensions {
                 board.wants_offered_extensions();
             }
             if let Some(id) = whose {

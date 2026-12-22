@@ -7,6 +7,13 @@ use meh_link::{
 use meh_proto::extension::{CODE, Package, is_experimental, ours_in, own_id};
 use serde_json::Value;
 
+const RECOMMENDED: [&str; 4] = [
+    "own:browser",
+    "own:ios-simulator",
+    "own:android-emulator",
+    "own:blender",
+];
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Offer {
     pub(super) id: String,
@@ -77,6 +84,12 @@ pub(super) fn all() -> Vec<Offer> {
         .collect()
 }
 
+pub(super) fn recommended(offered: &[Offer]) -> Vec<String> {
+    let is_offered = |id: &&str| offered.iter().any(|offer| offer.id == *id);
+    let all = RECOMMENDED.into_iter().filter(is_offered);
+    all.map(str::to_owned).collect()
+}
+
 pub(super) fn yours(state: &State, settings: &shared::State, offer: &Offer, own: Version) -> Yours {
     let Some(kept) = settings.extensions.get(&offer.id) else {
         return Yours::Nothing;
@@ -120,4 +133,15 @@ pub(super) fn is_within(offered: &Package, had: &Package) -> bool {
         && (!new.sends_threads || had.sends_threads)
         && (!new.settings_writes || had.settings_writes)
         && new.scopes.is_within(&had.scopes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_thats_recommended_is_offered() {
+        assert_eq!(recommended(&all()), RECOMMENDED);
+        assert!(recommended(&[]).is_empty());
+    }
 }

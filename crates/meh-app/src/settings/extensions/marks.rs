@@ -53,6 +53,7 @@ mod tests {
         };
         OfferedExtensions {
             offers: vec![offer],
+            ..OfferedExtensions::default()
         }
     }
 

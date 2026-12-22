@@ -33,6 +33,7 @@ endpoint!(
 #[serde(default)]
 pub struct OfferedExtensions {
     pub offers: Vec<OfferedExtension>,
+    pub recommended: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

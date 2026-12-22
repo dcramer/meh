@@ -6,7 +6,7 @@ use super::{
 use crate::{
     look::look,
     names,
-    shell::{At, Shell},
+    shell::Shell,
     ui::{self, busy, field, text},
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -155,8 +155,7 @@ impl Shell {
             }
             match (made, path) {
                 (Ok(AddedProject { project, .. }), _) => {
-                    shell.setup = None;
-                    shell.go(At::New(Some(project)), window, cx);
+                    shell.leave_projects(Some(project), window, cx);
                 }
                 (Err(why), Some(path)) => shell.look_for_new(worker, path, why, window, cx),
                 (Err(why), None) => shell.setup_failed(why, cx),

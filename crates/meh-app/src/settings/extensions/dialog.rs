@@ -174,7 +174,7 @@ impl Shell {
         self.open_extension_dialog(id, Step::SetUp, window, cx);
     }
 
-    pub(super) fn fix_in_dialog(
+    pub fn fix_in_dialog(
         &mut self,
         id: ExtensionId,
         device: DeviceId,

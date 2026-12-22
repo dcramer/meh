@@ -315,3 +315,33 @@ fn an_agent_sets_up_a_device_in_a_thread_there_that_says_what_its_for() {
     there.get_mut(PHONE).unwrap().works = Works::Ready;
     assert!(matches!(begins(&bench.index), Begins::Cant(_)));
 }
+
+#[test]
+fn right_after_its_added_it_checks_then_works_or_says_what_it_needs() {
+    let lacks = || missing("Xcode", an_agent_can());
+    let since = |bench: &Bench| since_added(&bench.index, Bench::id());
+    let mut bench = Bench::new(&[("mini", "macos", lacks())]);
+    let needs = |words: &str, only_on| SinceAdded::NeedsYou {
+        words: words.to_owned(),
+        only_on,
+    };
+    let mini = bench.device("mini");
+    assert_eq!(since(&bench), needs("Needs Xcode", Some(mini)));
+
+    let its = &mut bench.index.workers.get_mut(&mini).unwrap().extensions;
+    let checked = its.checked.replace([].into());
+    assert_eq!(since(&bench), SinceAdded::Checking);
+    let its = &mut bench.index.workers.get_mut(&mini).unwrap().extensions;
+    its.checked = checked;
+    let there = its.checked.as_mut().unwrap().get_mut(PHONE).unwrap();
+    there.works = Works::Ready;
+    assert_eq!(since(&bench), SinceAdded::Works);
+
+    let both = Bench::new(&[("mini", "macos", lacks()), ("studio", "macos", lacks())]);
+    assert_eq!(since(&both), needs("Needs setup", None));
+    let one = Bench::new(&[
+        ("mini", "macos", lacks()),
+        ("studio", "macos", Works::Ready),
+    ]);
+    assert_eq!(since(&one), SinceAdded::Works);
+}

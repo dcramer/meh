@@ -83,6 +83,10 @@ impl Wants {
             settings_writes: offer.settings_writes,
         })
     }
+
+    pub fn is_only_a_program(&self) -> bool {
+        matches!(Permission::all(self)[..], [Permission::Program(_)])
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -507,7 +511,15 @@ mod tests {
             on_device,
             ..OfferedExtension::default()
         };
-        let says = |on_device| all_of(&Wants::of_an_offer(&offer(on_device)).unwrap());
+        let wants = |offer| Wants::of_an_offer(&offer).unwrap();
+        assert!(wants(offer(true)).is_only_a_program());
+        let and_says = OfferedExtension {
+            scopes: json!({"say": true}),
+            ..offer(true)
+        };
+        assert!(!wants(and_says).is_only_a_program());
+        assert!(!wants(OfferedExtension::default()).is_only_a_program());
+        let says = |on_device| all_of(&wants(offer(on_device)));
         let row = "Run a program on your devices";
         assert_eq!(says(false), [row]);
         let also = "Apps your agents run on it aren't sandboxed";
