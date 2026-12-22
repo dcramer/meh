@@ -5,6 +5,9 @@ use std::sync::{
 
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
 
+const MINUTE: u64 = 60_000;
+const HOUR: u64 = 60 * MINUTE;
+
 static TOLD: RwLock<Option<TimeZone>> = RwLock::new(None);
 static CLOCK_24: AtomicBool = AtomicBool::new(true);
 
@@ -69,6 +72,35 @@ pub fn all(names: &[String]) -> String {
         [one] => one.clone(),
         [most @ .., last] => format!("{} and {last}", most.join(", ")),
     }
+}
+
+pub fn ago(ms: u64, now: u64) -> String {
+    let past = now.saturating_sub(ms);
+    if past < MINUTE {
+        return "just now".into();
+    }
+    if past < HOUR {
+        return format!("{} ago", count(past / MINUTE, "minute"));
+    }
+    if past < 12 * HOUR {
+        return format!("{} ago", count(past / HOUR, "hour"));
+    }
+    match (local(now).date() - local(ms).date()).get_days() {
+        0 => format!("{} ago", count(past / HOUR, "hour")),
+        1 => "yesterday".into(),
+        days @ 2..=6 => format!("{days} days ago"),
+        7..=13 => "last week".into(),
+        _ => local(ms).strftime("%-d %B").to_string(),
+    }
+}
+
+pub fn count(n: u64, thing: &str) -> String {
+    let ending = match thing {
+        _ if n == 1 => "",
+        _ if thing.ends_with('s') || thing.ends_with("ch") => "es",
+        _ => "s",
+    };
+    format!("{n} {thing}{ending}")
 }
 
 pub fn minutes(ms: u64) -> String {

@@ -13,6 +13,8 @@ pub enum Room {
         percent: f64,
         window: String,
         as_of_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resets_at_ms: Option<u64>,
     },
     Out {
         until_ms: u64,
@@ -68,6 +70,7 @@ impl Room {
                 percent,
                 window: tightest.window.clone(),
                 as_of_ms: tightest.as_of_ms,
+                resets_at_ms: tightest.resets_at_ms,
             },
         }
     }
@@ -136,6 +139,15 @@ impl ProfileState {
 
     pub fn room_of(&self, model: &str) -> Room {
         self.models.get(model).cloned().unwrap_or_default()
+    }
+
+    pub fn has_a_limit_for_each_model(&self) -> bool {
+        self.is_limited_by_model && !self.models.is_empty()
+    }
+
+    pub fn tighter_room_of(&self, model: &str) -> Option<&Room> {
+        let own = self.models.get(model)?;
+        (self.has_a_limit_for_each_model() || own.rank() < self.room.rank()).then_some(own)
     }
 
     pub fn room_with(&self, model: &str) -> &Room {

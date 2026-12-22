@@ -1,7 +1,7 @@
 use crate::harness;
-use meh_link::api::{Index, agents::EVERY_DEVICE_TAKES, profiles::Room};
-pub use meh_link::words::sentence;
-pub use meh_proto::words::{all, clock, local, tokens, when};
+use meh_link::api::{Index, agents::EVERY_DEVICE_TAKES};
+pub use meh_link::words::{room, sentence};
+pub use meh_proto::words::{ago, all, clock, count, local, tokens, when};
 use meh_proto::{
     event::ModelChoice,
     id::ProfileId,
@@ -11,26 +11,6 @@ use meh_proto::{
 const MINUTE: u64 = 60_000;
 const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;
-
-pub fn ago(ms: u64, now: u64) -> String {
-    let past = now.saturating_sub(ms);
-    if past < MINUTE {
-        return "just now".into();
-    }
-    if past < HOUR {
-        return format!("{} ago", count(past / MINUTE, "minute"));
-    }
-    if past < 12 * HOUR {
-        return format!("{} ago", count(past / HOUR, "hour"));
-    }
-    match (local(now).date() - local(ms).date()).get_days() {
-        0 => format!("{} ago", count(past / HOUR, "hour")),
-        1 => "yesterday".into(),
-        days @ 2..=6 => format!("{days} days ago"),
-        7..=13 => "last week".into(),
-        _ => local(ms).strftime("%-d %B").to_string(),
-    }
-}
 
 pub fn age(ms: u64, now: u64) -> String {
     let past = now.saturating_sub(ms);
@@ -61,15 +41,6 @@ pub fn some(names: &[String], most: usize) -> String {
     }
     let (named, rest) = names.split_at(most.saturating_sub(1));
     format!("{} and {} more", named.join(", "), rest.len())
-}
-
-pub fn count(n: u64, thing: &str) -> String {
-    let ending = match thing {
-        _ if n == 1 => "",
-        _ if thing.ends_with('s') || thing.ends_with("ch") => "es",
-        _ => "s",
-    };
-    format!("{n} {thing}{ending}")
 }
 
 pub fn span(ms: u64) -> String {
@@ -197,26 +168,6 @@ pub fn effort_name(effort: &str) -> String {
     }
 }
 
-pub fn room(room: &Room, now: u64) -> String {
-    match room {
-        Room::Left {
-            percent,
-            window,
-            as_of_ms,
-        } => {
-            let left = format!("{percent:.0}% of {window} left");
-            if now.saturating_sub(*as_of_ms) < HOUR {
-                left
-            } else {
-                format!("{left}, {}", ago(*as_of_ms, now))
-            }
-        }
-        Room::Out { until_ms } => format!("Out until {}", when(*until_ms, now)),
-        Room::PerUse => "Billed per use".into(),
-        Room::Unknown => String::new(),
-    }
-}
-
 pub fn same_day(a: u64, b: u64) -> bool {
     local(a).date() == local(b).date()
 }
@@ -236,7 +187,7 @@ mod tests {
     use meh_link::{
         api::{
             agents::{ModelsOf, Offered},
-            profiles::ProfileState,
+            profiles::{ProfileState, Room},
         },
         shared::Profile,
     };

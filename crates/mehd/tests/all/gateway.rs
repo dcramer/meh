@@ -2248,7 +2248,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     });
     change(&remote.app, [add, name]).await;
     let models = "Models:\n  big-1 \"Big\" (default). Efforts: low, high (default)";
-    let theirs = format!("\"Work, Claude\": Claude Code, on gpu-01. {models}");
+    let theirs = format!("\"Work, Claude\": Claude Code, on gpu-01. Billed per use. {models}");
     let listed = async || use_tool("profile_list", json!({})).await.unwrap();
     let profiles = meh_testing::until(listed, |all| all.contains(&theirs)).await;
     assert!(
@@ -2317,7 +2317,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     let thread = parent;
     remote.app.ask(ArchiveThread { thread }).await.unwrap();
     let profiles = use_tool("profile_list", json!({})).await.unwrap();
-    let known = "on gpu-01. Models:\n  big-1 \"Big\" (default)";
+    let known = "on gpu-01. Billed per use. Models:\n  big-1 \"Big\" (default)";
     assert!(profiles.contains(known), "{profiles}");
     tokio::spawn(link::stay_linked(
         remote.client.clone(),

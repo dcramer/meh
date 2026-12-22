@@ -1,3 +1,29 @@
+use crate::api::profiles::Room;
+use meh_proto::words::{ago, when};
+
+const HOUR: u64 = 60 * 60_000;
+
+pub fn room(room: &Room, now: u64) -> String {
+    match room {
+        Room::Left {
+            percent,
+            window,
+            as_of_ms,
+            ..
+        } => {
+            let left = format!("{percent:.0}% of {window} left");
+            if now.saturating_sub(*as_of_ms) < HOUR {
+                left
+            } else {
+                format!("{left}, {}", ago(*as_of_ms, now))
+            }
+        }
+        Room::Out { until_ms } => format!("Out until {}", when(*until_ms, now)),
+        Room::PerUse => "Billed per use".into(),
+        Room::Unknown => String::new(),
+    }
+}
+
 pub fn sentence(why: &str) -> String {
     let why = why.trim_end_matches('.');
     let end = if why.ends_with(['?', '!']) { "" } else { "." };

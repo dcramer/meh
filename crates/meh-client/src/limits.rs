@@ -327,6 +327,7 @@ mod tests {
             percent: 3.0,
             window: "5-hour".into(),
             as_of_ms: NOW,
+            resets_at_ms: None,
         };
         assert_eq!(notice("Work", &little, true, NOW), None);
     }

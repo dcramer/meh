@@ -275,9 +275,9 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "profile_list",
-        about: "List profiles a subthread could use: each one's agent, the devices it's signed in \
-                on, and its models and efforts. Check before starting a subthread with a profile, \
-                model or effort other than yours.",
+        about: "List profiles a subthread could use: each one's agent, devices, what's left of its \
+                limits, models and efforts. Check before starting a subthread with a profile, model \
+                or effort other than yours. Avoid one that's out.",
         arguments: &[],
         before: &[],
     },

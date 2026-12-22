@@ -980,6 +980,8 @@ pub struct UsableProfile {
     pub models: Vec<Model>,
     #[serde(default)]
     pub no_models_because: Option<String>,
+    #[serde(default)]
+    pub state: profiles::ProfileState,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

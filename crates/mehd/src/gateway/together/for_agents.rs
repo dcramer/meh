@@ -230,6 +230,7 @@ fn usable_profiles(index: &Index, asker: DeviceId, asked: &ask::Profiles) -> Vec
             devices: names.collect(),
             no_models_because,
             models,
+            state: index.profile(id, now_ms()).into_owned(),
         }
     };
     all.map(usable).collect()
