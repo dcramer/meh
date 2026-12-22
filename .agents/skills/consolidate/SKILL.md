@@ -13,13 +13,15 @@ The goal is fewer places that can disagree, not fewer lines. Finding nothing is 
 
 ## Find
 
-1. **Stay in one area:** what the person named, or what the last changes touched. Fetch, read it as it is on `main`,
-   and see which open threads are changing it.
+1. **Stay in one area:** what the person named, what this thread just built, or what the last changes touched. Fetch,
+   and read it as it is on `main`. See what open threads are doing there. If one is changing the same decision, send it
+   what you found and leave that decision to it.
 2. **Write down the questions its code answers,** such as "may this worktree go?" or "which services do we know?"
 3. **Find every place that answers each one.** Copies are rarely worded alike, so search for the facts they read and
-   what they lead to, not for names. Look in the gateway, the worker, both apps, the page, the Swift code, the `meh`
-   command, the agents' tools, and what runs after a restart.
-4. **Put the answers side by side:** what each reads, when it runs, and what it does if something fails.
+   what they lead to, not for names. Look in the gateway, the worker, the desktop app, the phones' Swift and Kotlin,
+   the page, the `meh` command, the agents' tools, and what runs after a restart.
+4. **Put the answers side by side:** which cases each accepts and refuses, which facts it reads and from where, when it
+   runs, and what it does if something fails.
 5. **Go through each field, setting and request once.** Who reads it? Is it called the same on the screen?
 
 If you were only asked to look, sort what you found with the next three sections, then report.
@@ -33,7 +35,6 @@ people would notice, see "When the answers differ" first.
 | --- | --- |
 | **Decide it once,** where all the facts are known. Everyone else asks | Changing one copy and not the other would be a bug |
 | **Delete what nothing uses:** code, fields, settings, requests, ways for old versions | Nothing reads it: no stored data, no version still supported, no other language, no name in a string. A plan to use it later isn't a use, unless someone is building it now |
-| **Delete the old way** in the same change | The new one does all it did |
 | **Keep one list.** For another language, write its file from that list, as `./dev types` does | A new entry has to be in all of them |
 | **Name every case** in place of a catch-all, so a new one doesn't compile until someone decides | It's our own type, and its cases already get different answers |
 | **Make steps that belong together one call,** and one save | Doing only some of them leaves something wrong |
@@ -50,8 +51,7 @@ people would notice, see "When the answers differ" first.
 | Splitting a long file or function | Its parts have different owners, and you know where each goes. Length alone isn't a reason |
 | A trait, a generic or a layer | Two things use it today |
 | A helper for a few lines | It holds a decision, not typing |
-| Merging tests that repeat each other | Another test fails for the same broken code |
-| Making it faster, running things at once, a new package, another style | Not here. That's a change of its own |
+| Something it couldn't do before, making it faster, running things at once, a new package, another style | Not here, also if it looks like a gap. That's a change of its own. Fixing a bug isn't |
 
 ## When the answers differ
 
@@ -70,6 +70,10 @@ Take the first that fits:
 Most consolidations here broke something, and nearly always one of these. Compare with the code before, for every
 caller:
 
+- **Which cases:** does each still get the answer it got? A merged rule often reads fewer facts, or reads one from
+  another place. If an answer changes, which line of "When the answers differ" allows it?
+- **When it's interrupted:** what if `mehd` restarts, the link drops before the answer, or the clock is set back? Is
+  anything now only in memory that was saved?
 - **When it fails:** is the error still passed on, or does it now say it worked? Is it still tried again, and no more
   often? Is the old copy kept until the new one is saved?
 - **When it happens:** does anything now wait for something slower? Does a click still show at once? Does an early
@@ -85,23 +89,28 @@ caller:
 Use the first that works, and only for what could easily be written again:
 
 1. **It can't be written:** a private field, a type, a case the compiler asks for, a file written from the one list.
-2. **A rule in `rules/`,** when the compiler can't see it. Its message says where to go instead. Test it with each way
-   someone might write it: with and without `use`, in a macro, through a variable.
+2. **A rule in `rules/`,** when the compiler can't see it. Try it on the ways it was really written, and on code like it
+   that's right. If it can't tell them apart, leave it out. Its message says where to go instead.
 3. **One test that asks every place about the same case,** when they can't share code.
 
-Put the old code back and see it refused. No exceptions for old uses, no limits on size or number of copies, and no
-line in the docs in place of a check.
+Put the old code back and see it refused. No limits on size or number of copies.
 
 ## Land it
 
-- Test today's behavior first where no test has it, then change the code.
+- **Test today's behavior first,** then change the code. Pick the cases that tell the copies apart: let what they read
+  disagree, and interrupt work halfway and let it go on.
 - One question for each commit. It says what was decided where, and what behaves differently.
-- More than a small change gets one review by a thread that hasn't seen your reasoning. Ask it what the change lost
-  compared with its parent, not if the code is good.
+- More than a small change gets a review by a thread that hasn't seen your reasoning. Ask it what each commit lost
+  compared with its parent and if its message is true, not if the code is good. Include what this thread built before,
+  if nobody has reviewed that. If a fix changes the design, the same thread looks at that part once more.
+- **The full check comes after the review, once, over all of it.** Most reviews change the code. Commit on your branch
+  for the reviewer, with only the tests around it run.
 
 ## Report
 
 Short, in this order: what's decided once now, what people will notice, what needs their decision, and what you left
-alone and why. If you were only asked to look, say what you'd do, with the places that disagree. What's wrong on
-someone's screen today comes first, then what could drift, then what's only untidy. Say if one has to come before
-another.
+alone, why, and what you'd do about it. Before you ask, look at the screens beside it and at how the service it's about
+does it. Then say what you'd pick.
+
+If you were only asked to look, say what you'd do, with the places that disagree: first what's wrong on someone's
+screen today, then what could drift, then what's only untidy. Say if one has to come before another.

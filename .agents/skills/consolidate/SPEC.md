@@ -58,6 +58,24 @@ anything" is the list of what they found:
 | A test | The only one for a pairing code whose maker is in doubt had an old name |
 | The rule meant to guard it | It missed six ways to write the same mistake |
 
+**The first 18 passes with this skill, 20 to 22 December.** No later fix clearly repaired one, but that's only two
+days, and few were tried in the running app. Of the 17 that were reviewed, 13 had lost something, and it was nearly
+always the review that found it. In about five, some of it was new work done in the same pass.
+
+| Seen | So the skill says |
+| --- | --- |
+| In 7 of the 13, a case got another answer. Splitting off a sandboxed thread was refused since the project's saved remote was empty, though the checkout was on GitHub | "Which cases" |
+| In 5, something was interrupted. The count of failed tries was only in memory, so an archived worktree could stay forever | "When it's interrupted" |
+| Tests passed since they didn't tell the copies apart. The one for that worktree gave the answer itself | "Test today's behavior first" |
+| Several full checks had to run again after the review | The full check comes after it |
+| The second look at deleting and archiving still found four blockers | One more look at a new design |
+| `95ac95ae9` added a download for projects nobody had cloned. `3c85bea5c` took it out 25 minutes later | Nothing it couldn't do before |
+| Three of four new rule files refused code that was right, and one missed four ways to write the mistake | Try a rule on both |
+| People answered the end of a report with "Do what GitHub does" and "give me recommendations" | "Report" |
+
+Gemini Neon and Astra reviewed these changes. They turned down three: a rule only for what came back a second time,
+asking before deleting what a screen once showed, and an issue for each open question.
+
 **From outside.**
 
 - [Juergens and others, 2009](https://arxiv.org/abs/1701.05472): about half of the copies had changed differently. Of
@@ -74,8 +92,7 @@ anything" is the list of what they found:
 **Tried on 20 December.** An agent with only the skill and the code from before `5c7e1430f` found the worktree rule in
 four places, and asked about pinned threads instead of deciding. It missed a field nobody read and a limit with another
 name than on the screen, which is why each field is gone through once. A second one audited the panel on that day's
-`main`. Both found "When the answers differ" contradictory, so it's now a list in order. The new wording hasn't been
-tried.
+`main`. Both found "When the answers differ" contradictory, so it's now a list in order.
 
 ## Maintenance
 
