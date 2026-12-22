@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFile, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -52,6 +52,17 @@ function worktree(context) {
     installs: () => fs.readFileSync(env.INSTALLS, 'utf8').split('\n').filter(Boolean),
   };
 }
+
+test('a new npm package waits three days, wherever there\'s a lockfile', () => {
+  const listed = execFileSync('git', ['ls-files', '*package-lock.json'], { cwd: root, encoding: 'utf8' });
+  const folders = listed.split('\n').filter(Boolean).map((file) => join(file, '..'));
+  assert.ok(folders.length > 0);
+  for (const folder of folders) {
+    const settings = join(root, folder, '.npmrc');
+    assert.ok(fs.existsSync(settings), `${folder} has no .npmrc`);
+    assert.match(fs.readFileSync(settings, 'utf8'), /^min-release-age=3$/m, folder);
+  }
+});
 
 test('packages are installed when they\'re missing or from another lockfile, and only then', (context) => {
   const { lock, run, installs } = worktree(context);
