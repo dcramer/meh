@@ -5,7 +5,7 @@ use crate::{
     door,
     home::Home,
     install, log,
-    problem::Exit,
+    problem::{Exit, Problem},
     search_path::{self, Answer},
     service::{self, Starts},
 };
@@ -186,6 +186,32 @@ fn about_its_start(starts: Starts) -> Check {
     (false, wrong)
 }
 
+pub fn why_not_connected(status: &Value, config: &Config) -> Option<Problem> {
+    if !status["gateway"].is_null() || status["linked"] == true {
+        return None;
+    }
+    let gateway = config.belongs_to().unwrap_or("its gateway");
+    let refused: Option<Refused> =
+        serde_json::from_value(status["refused"].clone()).unwrap_or_default();
+    let Some(refused) = refused else {
+        let text = format!("not connected to {gateway}");
+        let check = "Check that it's on, and on the same network or VPN as this device.";
+        return Some(Problem::unreachable(text).detail(check));
+    };
+    let said = Problem::refused(format!("{gateway} says {}", refused.message));
+    Some(match refused.way_back() {
+        Some(back) => said.hint(back),
+        None => said,
+    })
+}
+
+fn in_a_line(why: &Problem) -> String {
+    let said = std::iter::once(&why.text).chain(&why.details);
+    let mut said: Vec<_> = said.map(|it| it.trim_end_matches('.').to_owned()).collect();
+    said.extend(why.hint.as_ref().map(|hint| format!("Run: {hint}")));
+    said.join(". ")
+}
+
 pub async fn check(home: &Home) -> Vec<Check> {
     let mut checks = vec![];
     let config = match Config::load(home) {
@@ -228,21 +254,10 @@ pub async fn check(home: &Home) -> Vec<Check> {
                 ),
             ));
             if matches!(config.role, Role::Worker { .. }) {
-                let linked = status["linked"] == true;
-                let refused: Option<Refused> =
-                    serde_json::from_value(status["refused"].clone()).unwrap_or_default();
-                let text = match refused {
-                    _ if linked => "connected to its gateway".to_owned(),
-                    Some(refused) => {
-                        let back = refused.way_back();
-                        let back = back.map_or_else(String::new, |back| format!(". Run: {back}"));
-                        format!("its gateway says {}{back}", refused.message)
-                    }
-                    None => "not connected to its gateway. Check that the gateway is on, and that \
-                             this device is on the same network or VPN"
-                        .to_owned(),
-                };
-                checks.push((linked, text));
+                checks.push(match why_not_connected(&status, &config) {
+                    None => (true, "connected to its gateway".to_owned()),
+                    Some(why) => (false, in_a_line(&why)),
+                });
             }
             if let Some(addresses) = status["gateway"].as_array() {
                 let list = addresses
@@ -367,6 +382,31 @@ mod tests {
             assert!(!clean.contains(secret), "{clean}");
         }
         assert!(clean.contains("192.168.1.24:7433"));
+    }
+
+    #[test]
+    fn a_worker_says_why_it_isnt_connected_and_what_to_do() {
+        let folder = meh_testing::Folder::new();
+        let config = Config::load(&Home(folder.clone())).unwrap();
+        let line = |status: Value| {
+            let why = why_not_connected(&status, &config);
+            why.map(|why| (why.exit, in_a_line(&why)))
+        };
+        assert_eq!(line(json!({"linked": true})), None);
+        assert_eq!(line(json!({"gateway": ["127.0.0.1:7433"]})), None);
+        let (exit, said) = line(json!({"linked": false})).unwrap();
+        assert_eq!(exit, Exit::Unreachable);
+        assert_eq!(
+            said,
+            "not connected to its gateway. Check that it's on, and on the same network or VPN as this device"
+        );
+        let refused = json!({"refused": {"code": "not_paired", "message": "you were removed"}});
+        let (exit, said) = line(refused).unwrap();
+        assert_eq!(exit, Exit::Refused);
+        assert_eq!(
+            said,
+            "its gateway says you were removed. Run: meh setup reset, and then meh setup join <address>"
+        );
     }
 
     #[test]

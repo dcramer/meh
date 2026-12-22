@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     config::{self, Config, Role},
-    desk::Refused,
+    doctor,
     home::Home,
     now_ms,
     problem::{Exit, Problem, Result},
@@ -145,23 +145,13 @@ fn say_what_runs(status: &Value, out: Out) {
 }
 
 fn is_connected(status: &Value, config: &Config) -> Result<()> {
-    let is_cut_off = status["gateway"].is_null() && status["linked"] != true;
-    if !is_cut_off {
+    let Some(why) = doctor::why_not_connected(status, config) else {
         return Ok(());
-    }
-    let gateway = config.belongs_to().unwrap_or("its gateway");
-    let refused: Option<Refused> =
-        serde_json::from_value(status["refused"].clone()).unwrap_or_default();
-    if let Some(refused) = refused {
-        let said = Problem::refused(format!("{gateway} says {}", refused.message));
-        return Err(match refused.way_back() {
-            Some(back) => said.hint(back),
-            None => said,
-        });
-    }
-    Err(Problem::unreachable(format!("not connected to {gateway}"))
-        .detail("Check that it's on, and on the same network or VPN as this device.")
-        .hint("meh doctor"))
+    };
+    Err(match why.exit {
+        Exit::Unreachable => why.hint("meh doctor"),
+        _ => why,
+    })
 }
 
 fn what_that_means(problem: Problem, home: &Home, config: &Config) -> Problem {

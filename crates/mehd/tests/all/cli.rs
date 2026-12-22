@@ -476,7 +476,7 @@ async fn a_worker_thats_cut_off_says_so_and_how_to_come_back() {
     );
     let doctor = run("meh doctor").out;
     assert!(
-        doctor.contains("✗ its gateway says this device is suspended"),
+        doctor.contains("✗ atlas says this device is suspended"),
         "{doctor}"
     );
 
