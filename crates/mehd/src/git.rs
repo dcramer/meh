@@ -110,7 +110,7 @@ fn run_for<S: AsRef<OsStr>>(
         .env("GIT_SEQUENCE_EDITOR", "true")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("LC_ALL", "C");
-    let out = output(&mut git, limit)?;
+    let out = output(&mut git, limit).inspect_err(|_| meh_telemetry::exited(&span, None))?;
     let code = out.status.code();
     if is_an_answer(&verb, code) {
         meh_telemetry::answered(&span, code);
@@ -162,7 +162,10 @@ fn output(git: &mut Command, limit: Option<Duration>) -> io::Result<Output> {
     let Some(limit) = limit else {
         return git.output();
     };
-    output_within(limit, git)
+    output_within(limit, git).unwrap_or_else(|| {
+        let why = format!("it didn't finish in {} seconds", limit.as_secs());
+        Err(io::Error::new(io::ErrorKind::TimedOut, why))
+    })
 }
 
 #[cfg(test)]

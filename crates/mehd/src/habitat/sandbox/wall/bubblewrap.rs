@@ -305,6 +305,7 @@ impl Wall for Bubblewrap {
             let tries = move || output_within(WITHIN, &mut command);
             let done = meh_telemetry::blocking(tries).await;
             let done = done.map_err(|error| WhyNot::from(error.to_string()))?;
+            let done = done.ok_or("bubblewrap doesn't answer")?;
             let done = done.map_err(|_| lacks(Lacks::Program))?;
             if done.status.code().is_none() {
                 return Err("bubblewrap doesn't answer".into());

@@ -1,5 +1,7 @@
-use crate::{pc::is_wsl, search_path};
-use std::{collections::BTreeSet, path::Path};
+use crate::{patience::output_within, pc::is_wsl, search_path};
+use std::{collections::BTreeSet, path::Path, time::Duration};
+
+const LISTS_WITHIN: Duration = Duration::from_secs(60);
 
 pub fn automatic() -> BTreeSet<String> {
     let system = meh_link::pretend::system();
@@ -24,8 +26,10 @@ pub fn automatic() -> BTreeSet<String> {
 
 fn has_gpu() -> bool {
     let lists_one = |program: &str| {
-        let output = search_path::command(program).arg("-L").output();
-        output.is_ok_and(|output| output.status.success() && output.stdout.starts_with(b"GPU "))
+        let output = output_within(LISTS_WITHIN, search_path::command(program).arg("-L"));
+        output
+            .and_then(Result::ok)
+            .is_some_and(|output| output.status.success() && output.stdout.starts_with(b"GPU "))
     };
     Path::new("/dev/kfd").exists()
         || lists_one("nvidia-smi")

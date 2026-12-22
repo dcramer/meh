@@ -1,9 +1,12 @@
 use crate::{
     home::{Home, home_folder},
+    patience::output_within,
     pc,
 };
 use sha2::{Digest, Sha256};
-use std::{fmt::Write, path::Path, process::Command};
+use std::{fmt::Write, path::Path, process::Command, time::Duration};
+
+const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
 
 pub fn id(home: &Home) -> Option<String> {
     let is_its_own_copy = home.0 != home_folder().join(".meh");
@@ -32,10 +35,9 @@ fn from_linux(path: &Path) -> Option<String> {
 }
 
 fn from_mac() -> Option<String> {
-    let asked = Command::new("/usr/sbin/ioreg")
-        .args(["-rd1", "-c", "IOPlatformExpertDevice"])
-        .output()
-        .ok()?;
+    let mut asks = Command::new("/usr/sbin/ioreg");
+    asks.args(["-rd1", "-c", "IOPlatformExpertDevice"]);
+    let asked = output_within(ANSWERS_WITHIN, &mut asks)?.ok()?;
     uuid_in(&String::from_utf8_lossy(&asked.stdout))
 }
 

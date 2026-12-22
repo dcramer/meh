@@ -1,5 +1,5 @@
 use super::names::{self, OF_EVERY_ROOM};
-use crate::ports::kept_to_itself;
+use crate::{patience::output_within, ports::kept_to_itself};
 use rustix::net::{
     AddressFamily, SocketType, bind,
     ipproto::{TCP, UDP},
@@ -12,7 +12,10 @@ use std::{
     ops::Range,
     os::fd::OwnedFd,
     process::Command,
+    time::Duration,
 };
+
+const LISTS_WITHIN: Duration = Duration::from_secs(10);
 
 pub const PORTS: u16 = 128;
 const ALL: Range<u16> = 30_000..49_152;
@@ -95,8 +98,8 @@ pub fn who_else_listens(first: u16, name: &str) -> BTreeSet<u32> {
     let mut lsof = Command::new("/usr/sbin/lsof");
     lsof.args(["-nP", "-Fpn", "-sTCP:LISTEN"]);
     lsof.args([format!("-iTCP:{ports}"), format!("-iUDP:{ports}")]);
-    let said = lsof.output().map(|output| output.stdout);
-    let said = said.unwrap_or_default();
+    let said = output_within(LISTS_WITHIN, &mut lsof).and_then(Result::ok);
+    let said = said.map(|output| output.stdout).unwrap_or_default();
     let said = String::from_utf8_lossy(&said);
     listening(&said)
         .filter(|pid| !names::knows(*pid, name))

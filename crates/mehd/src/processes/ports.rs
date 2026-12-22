@@ -41,11 +41,13 @@ fn listens(line: &str) -> Option<(String, u16)> {
 
 #[cfg(not(target_os = "linux"))]
 pub fn ports(of: &BTreeSet<u32>) -> Vec<(u32, u16)> {
+    const LISTS_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
     let ids: Vec<_> = of.iter().map(u32::to_string).collect();
     let mut lsof = std::process::Command::new("/usr/sbin/lsof");
     lsof.args(["-nP", "-iTCP", "-sTCP:LISTEN", "-a", "-Fpn", "-p"]);
-    let said = lsof.arg(ids.join(",")).output();
-    said.map(|said| lsof_says(&String::from_utf8_lossy(&said.stdout)))
+    let said = crate::patience::output_within(LISTS_WITHIN, lsof.arg(ids.join(",")));
+    said.and_then(Result::ok)
+        .map(|said| lsof_says(&String::from_utf8_lossy(&said.stdout)))
         .unwrap_or_default()
 }
 
