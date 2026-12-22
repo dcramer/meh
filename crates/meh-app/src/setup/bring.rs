@@ -300,8 +300,7 @@ impl Shell {
                 Ok(moved) => {
                     let mut now = before.with(&moved);
                     for address in there.addresses.iter().rev() {
-                        now.addresses.retain(|known| known != address);
-                        now.addresses.insert(0, address.clone());
+                        now.is_now_at(address.clone());
                     }
                     let name = now.gateway_name.clone();
                     shell.hub.update(cx, |hub, cx| hub.moved_to(now, wsl, cx));

@@ -8,7 +8,7 @@ use axum::{
 };
 use meh_link::{
     client,
-    listen::{Encrypted, addresses, encrypt},
+    listen::{Encrypted, addresses, encrypt, for_others},
     pairing::Code,
     release::Version,
     tls::GatewayCertificate,
@@ -116,12 +116,8 @@ fn command(from: &[SocketAddr], pin: &str, setup: &str, code: &str) -> String {
 }
 
 async fn listen(port: u16) -> io::Result<Vec<TcpListener>> {
-    let mut all = addresses(&[], port);
-    if all.iter().any(|at| !at.ip().is_loopback()) {
-        all.retain(|at| !at.ip().is_loopback());
-    }
     let mut listeners: Vec<TcpListener> = vec![];
-    for mut at in all {
+    for mut at in for_others(&addresses(&[], port)) {
         if let Some(first) = listeners.first() {
             at.set_port(first.local_addr()?.port());
         }

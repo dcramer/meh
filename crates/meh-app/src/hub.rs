@@ -453,8 +453,7 @@ impl Hub {
         let here = here.or_else(|| setup::address_here(paired.gateway));
         (self.hosted_here, self.start_failed) = (here.is_some(), None);
         if let Some(address) = here {
-            paired.addresses.retain(|known| *known != address);
-            paired.addresses.insert(0, address);
+            paired.is_now_at(address);
         }
         let link = match Link::new(paired, self.key.clone(), self.network.handle()) {
             Ok(link) => link,

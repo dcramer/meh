@@ -95,7 +95,10 @@ pub fn could_host(home: &Home, own: DeviceId) -> Result<Moved, String> {
         gateway: own,
         key: key.public(),
         name,
-        addresses: reachable(addresses),
+        addresses: listen::for_others(addresses)
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
         certificate: Bytes(certificate.fingerprint().to_vec()),
     };
     if let Role::Worker {
@@ -118,11 +121,6 @@ pub fn could_host(home: &Home, own: DeviceId) -> Result<Moved, String> {
     let until = Instant::now();
     held.insert(Held { until, sockets }).keep_for(TRY_IT);
     Ok(there(&listen::addresses(&[], port), config.name))
-}
-
-pub fn reachable(addresses: &[SocketAddr]) -> Vec<String> {
-    let all: Vec<_> = addresses.iter().map(ToString::to_string).collect();
-    listen::for_others(&all)
 }
 
 pub async fn take_over(desk: &Desk, take: TakeOver) -> Result<(), String> {

@@ -23,8 +23,8 @@ impl Announcing {
         }
     }
 
-    pub fn keep_at(&mut self, ways: &[Entrance]) {
-        let addresses = on_the_local_network(ways);
+    pub fn keep_at(&mut self, entrances: &[Entrance]) {
+        let addresses = on_the_local_network(entrances);
         if self.at == addresses {
             return;
         }
@@ -49,12 +49,16 @@ impl Drop for Announcing {
     }
 }
 
-fn on_the_local_network(ways: &[Entrance]) -> Vec<SocketAddr> {
-    let is_local = |way: &&Entrance| {
-        let ip = way.at.ip();
-        way.through == Through::Network && !ip.is_unspecified() && !listen::is_public(ip)
+fn on_the_local_network(entrances: &[Entrance]) -> Vec<SocketAddr> {
+    let is_local = |entrance: &&Entrance| {
+        let ip = entrance.at.ip();
+        entrance.through == Through::Network && !ip.is_unspecified() && !listen::is_public(ip)
     };
-    ways.iter().filter(is_local).map(|way| way.at).collect()
+    entrances
+        .iter()
+        .filter(is_local)
+        .map(|entrance| entrance.at)
+        .collect()
 }
 
 fn announce(
@@ -81,17 +85,17 @@ mod tests {
 
     #[test]
     fn its_announced_only_on_the_network_its_in() {
-        let way = |through, at: &str| Entrance {
+        let entrance = |through, at: &str| Entrance {
             through,
             at: at.parse().unwrap(),
         };
-        let home = way(Through::Network, "192.168.1.24:7433");
+        let home = entrance(Through::Network, "192.168.1.24:7433");
         let others = [
-            way(Through::Itself, "127.0.0.1:7433"),
-            way(Through::Vpn, "100.101.102.103:7433"),
-            way(Through::Vpn, "10.8.0.2:7433"),
-            way(Through::Network, "0.0.0.0:7433"),
-            way(Through::Network, "8.8.8.8:7433"),
+            entrance(Through::Itself, "127.0.0.1:7433"),
+            entrance(Through::Vpn, "100.101.102.103:7433"),
+            entrance(Through::Vpn, "10.8.0.2:7433"),
+            entrance(Through::Network, "0.0.0.0:7433"),
+            entrance(Through::Network, "8.8.8.8:7433"),
         ];
         assert_eq!(on_the_local_network(&others), []);
         let all = [&others[..], &[home]].concat();

@@ -152,7 +152,7 @@ impl Gateway {
         Ok((name, database))
     }
 
-    pub fn is_at(&self, ways: &[Entrance]) -> Result<()> {
+    pub fn is_at(&self, entrances: &[Entrance]) -> Result<()> {
         let own = self
             .core()
             .settings
@@ -161,9 +161,9 @@ impl Gateway {
             .get(&self.0.own)
             .cloned();
         let certificate = Bytes(self.certificate().fingerprint().to_vec());
-        let on_a_vpn = ways.iter().filter(|way| way.through == Through::Vpn);
+        let on_a_vpn = entrances.iter().filter(|it| it.through == Through::Vpn);
         let its = meh_link::shared::Gateway {
-            addresses: for_others(&from_afar_first(ways.iter().copied())),
+            addresses: for_others(&from_afar_first(entrances.iter().copied())),
             on_a_vpn: from_afar_first(on_a_vpn.copied()),
             certificate,
         };

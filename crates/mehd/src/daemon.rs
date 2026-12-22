@@ -644,15 +644,15 @@ async fn point(gateway: Gateway, home: Home, hosted: Hosted) {
 
 async fn listen_on(
     gateway: &Gateway,
-    ways: &[Entrance],
+    entrances: &[Entrance],
     listening: &Mutex<BTreeSet<Entrance>>,
 ) -> Result<(), Error> {
     let known: Vec<_> = listening.lock().unwrap().iter().map(|it| it.at).collect();
-    for way in ways.iter().filter(|way| !known.contains(&way.at)) {
-        let address = way.at;
+    for entrance in entrances.iter().filter(|it| !known.contains(&it.at)) {
+        let address = entrance.at;
         match http::serve(gateway.clone(), &[address]).await {
-            Ok(_) => drop(listening.lock().unwrap().insert(*way)),
-            Err(error) if ways.len() > 1 && !address.ip().is_loopback() => {
+            Ok(_) => drop(listening.lock().unwrap().insert(*entrance)),
+            Err(error) if entrances.len() > 1 && !address.ip().is_loopback() => {
                 tracing::warn!("exception.message" = %error, "network.local.address" = %address.ip(), "couldn't listen on a network");
             }
             Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
@@ -661,7 +661,7 @@ async fn listen_on(
             Err(error) => return Err(format!("couldn't listen on {address}: {error}").into()),
         }
     }
-    Ok(gateway.is_at(ways)?)
+    Ok(gateway.is_at(entrances)?)
 }
 
 fn owner(

@@ -18,3 +18,14 @@ rule:
   kind: call_expression
   regex: 'starts_with\(\s*"127\.'
   has: { field: function, kind: field_expression, regex: 'starts_with$' }
+---
+id: which-address-comes-first
+language: rust
+severity: error
+message: >-
+  Paired::is_now_at puts an address first, once, and forgets the oldest when there are too many.
+ignores: ['crates/meh-link/src/client.rs']
+rule:
+  kind: call_expression
+  regex: 'addresses\s*\.\s*insert\(\s*0\s*,'
+  has: { field: function, regex: 'addresses\s*\.\s*insert$' }

@@ -11,7 +11,7 @@ const FOR_GUESTS_ON_WINDOWS: [&str; 3] = ["vEthernet", "VMware", "VirtualBox"];
 pub enum Through {
     Network,
     Vpn,
-    WayOut,
+    OnlyOut,
     Itself,
 }
 
@@ -79,7 +79,7 @@ impl Networks {
         let is_for_others = is_shared(own.ip) || !own.is_all_there_is;
         let takes_everything = self.towards_the_internet == Some(own.ip);
         if own.is_p2p && takes_everything && !is_for_others {
-            return Some(Through::WayOut);
+            return Some(Through::OnlyOut);
         }
         let is_zerotier = ZEROTIER.iter().any(|its| own.name.starts_with(its));
         if own.is_p2p || is_zerotier || is_shared(own.ip) {
@@ -134,13 +134,13 @@ mod tests {
     const LAN: Has = ("en0", "192.168.1.24", false);
 
     #[test]
-    fn a_vpn_that_only_leads_out_is_no_way_in() {
+    fn a_vpn_that_only_leads_out_isnt_a_way_in() {
         let through = |ip: &'static str, main: &str| {
             let all = found(&[LAN, ("utun4", ip, true)], main);
             let its = ip.trim_end_matches("/32");
             all.into_iter().find(|(it, _)| it == its).unwrap().1
         };
-        assert_eq!(through("10.64.12.7/32", "10.64.12.7"), Through::WayOut);
+        assert_eq!(through("10.64.12.7/32", "10.64.12.7"), Through::OnlyOut);
         assert_eq!(through("10.8.0.2/32", LAN.1), Through::Vpn);
         assert_eq!(through("10.8.0.2", "10.8.0.2"), Through::Vpn);
         assert_eq!(through("100.101.2.3/32", "100.101.2.3"), Through::Vpn);

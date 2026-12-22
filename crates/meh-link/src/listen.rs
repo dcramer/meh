@@ -204,8 +204,8 @@ pub fn from_afar_first(entrances: impl IntoIterator<Item = Entrance>) -> Vec<Str
 }
 
 pub fn addresses(listen: &[IpAddr], port: u16) -> Vec<SocketAddr> {
-    let ways = entrances(listen, port).into_iter();
-    ways.map(|way| way.at).collect()
+    let all = entrances(listen, port).into_iter();
+    all.map(|entrance| entrance.at).collect()
 }
 
 pub fn is_itself(address: &str) -> bool {
@@ -217,8 +217,8 @@ pub fn is_itself(address: &str) -> bool {
     host == "localhost" || ip.is_ok_and(|ip| ip.is_loopback())
 }
 
-pub fn for_others(addresses: &[String]) -> Vec<String> {
-    let others = addresses.iter().filter(|address| !is_itself(address));
+pub fn for_others<A: Clone + ToString>(addresses: &[A]) -> Vec<A> {
+    let others = addresses.iter().filter(|it| !is_itself(&it.to_string()));
     let others: Vec<_> = others.cloned().collect();
     if others.is_empty() {
         return addresses.to_vec();
@@ -343,7 +343,7 @@ mod tests {
         let all = [
             entrance(Through::Network, "192.168.1.24:1"),
             entrance(Through::Vpn, "10.8.0.2:1"),
-            entrance(Through::WayOut, "10.64.12.7:1"),
+            entrance(Through::OnlyOut, "10.64.12.7:1"),
             entrance(Through::Itself, "127.0.0.1:1"),
         ];
         assert!(all.is_sorted());
@@ -383,7 +383,9 @@ mod tests {
         let all = ["100.72.3.4:1", "192.168.1.24:1", "127.0.0.1:1"].map(str::to_owned);
         assert_eq!(for_others(&all), all[..2]);
         assert_eq!(for_others(&all[2..]), all[2..]);
-        assert!(for_others(&[]).is_empty());
+        assert!(for_others::<String>(&[]).is_empty());
+        let bound = ["192.168.1.24:1", "127.0.0.1:1"].map(|at| at.parse::<SocketAddr>().unwrap());
+        assert_eq!(for_others(&bound), bound[..1]);
     }
 
     #[test]

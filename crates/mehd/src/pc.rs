@@ -51,7 +51,7 @@ pub fn is_shut_in(listen: &[IpAddr], own: &[Entrance]) -> bool {
 }
 
 fn can_be_reached(listen: &[IpAddr], own: &[Entrance]) -> bool {
-    !listen.is_empty() || own.iter().any(|way| way.through == Through::Vpn)
+    !listen.is_empty() || own.iter().any(|entrance| entrance.through == Through::Vpn)
 }
 
 pub fn host_name() -> String {
@@ -120,17 +120,17 @@ mod tests {
         assert!(shuts_in("virtioproxy"));
         assert!(shuts_in(""));
         assert!(!shuts_in("mirrored"));
-        let way = |through, at: &str| Entrance {
+        let entrance = |through, at: &str| Entrance {
             through,
             at: at.parse().unwrap(),
         };
         let own = [
-            way(Through::Network, "172.22.16.4:7433"),
-            way(Through::Itself, "127.0.0.1:7433"),
+            entrance(Through::Network, "172.22.16.4:7433"),
+            entrance(Through::Itself, "127.0.0.1:7433"),
         ];
         assert!(!can_be_reached(&[], &own));
         assert!(can_be_reached(&["172.22.16.4".parse().unwrap()], &own));
-        let vpn = way(Through::Vpn, "10.8.0.2:7433");
+        let vpn = entrance(Through::Vpn, "10.8.0.2:7433");
         assert!(can_be_reached(&[], &[vpn, own[0], own[1]]));
     }
 }
