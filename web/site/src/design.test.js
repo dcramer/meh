@@ -58,7 +58,7 @@ test("the site greets people as the app does, with the moon in the evening and t
   const app = [...read("crates/meh-client/src/pleasantries.rs").matchAll(/\(Self::NewThread, (?:(\d+)\.\.=(\d+)|_)\) => &\["Good (\w+)\."\]/g)];
   assert.equal(app.length, 3);
   for (const [, , , name] of app) assert.ok(page.includes(`<span class="${name}">${name}.</span>`), name);
-  const script = page.match(/<script is:inline>(.*?)<\/script>/s)[1];
+  const script = read("web/site/src/Splash.astro").match(/<script is:inline>(.*?)<\/script>/s)[1];
   for (let hour = 0; hour < 24; hour++) {
     const dataset = {};
     const clock = class { getHours() { return hour; } };

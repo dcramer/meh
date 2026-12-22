@@ -50,6 +50,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 header, main, footer { position: relative; }
 header { display: flex; align-items: baseline; gap: 24px; font: 800 30px/1 var(--slab); letter-spacing: -0.03em; }
 header a { padding: 8px 0; color: var(--text); font: 600 18px/1 var(--sans); letter-spacing: 0; text-underline-offset: 4px; }
+header .home { padding: 0; font: inherit; letter-spacing: inherit; }
 header a:not(:hover) { text-decoration-color: transparent; }
 footer { display: flex; gap: 24px; font-size: 15px; }
 footer a { padding: 8px 0; color: var(--quiet); text-underline-offset: 4px; }
@@ -67,6 +68,8 @@ main {
 
 h1 { margin: 0; font: 800 min(7.7vw, 135px)/0.88 var(--slab); letter-spacing: -0.045em; }
 p { margin: 0; max-width: min(24em, 41vw); font-size: clamp(20px, 1.65vw, 24px); line-height: 1.42; color: var(--quiet); text-wrap: pretty; }
+p a, .more { color: inherit; text-underline-offset: 4px; }
+.more { padding: 8px 0; font-size: 17px; }
 .together { white-space: nowrap; }
 
 .get { position: relative; width: fit-content; max-width: 100%; }
