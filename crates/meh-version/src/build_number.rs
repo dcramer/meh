@@ -1,7 +1,8 @@
+use crate::{Stage, Version};
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
-const OF_THE_FIRST_RELEASE: (&str, BuildNumber) = ("0.1.0", BuildNumber(1441));
+const OF_THE_FIRST_RELEASE: (Version, BuildNumber) = (Version::new(0, 1, 0), BuildNumber(1441));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -23,14 +24,12 @@ impl BuildNumber {
     }
 
     pub fn of(version: &str) -> Option<Self> {
-        let version = version.trim();
+        let version: Version = version.parse().ok()?;
         let (first, its) = OF_THE_FIRST_RELEASE;
-        if version == first {
-            return Some(its);
+        match version.stage {
+            Stage::Build(build) => Some(Self(build)),
+            Stage::Release => (version == first).then_some(its),
         }
-        let (_, build) = version.split_once("-dev.")?;
-        let build = build.split_once('+').map_or(build, |(build, _)| build);
-        build.parse().ok()
     }
 }
 
