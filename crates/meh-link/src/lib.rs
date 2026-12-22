@@ -16,6 +16,7 @@ pub mod pairing;
 pub mod place;
 pub mod pretend;
 pub mod problem;
+pub mod push;
 mod receipt;
 pub mod recent;
 pub mod release;

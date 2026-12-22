@@ -11,12 +11,16 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
     SignIn,
+    Push,
+    PushAlert,
 }
 
 impl Purpose {
     fn wrap(self, message: &[u8]) -> Vec<u8> {
         let label: &[u8] = match self {
             Self::SignIn => b"meh sign-in v1\0",
+            Self::Push => b"meh-push-v1\n",
+            Self::PushAlert => b"meh-push-alert-v1\n",
         };
         [label, message].concat()
     }
