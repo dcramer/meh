@@ -5,7 +5,7 @@ use super::{
 use crate::{
     adapter::{
         self, ItsSkills, NotStarted, Output, Reply,
-        skills::{in_packs, spelled_in},
+        skills::{in_packs, own_names, spelled_in},
     },
     harness::{LiveAgent, models},
     now_ms,
@@ -19,11 +19,11 @@ use meh_proto::{
     event::{EventKind, ModelChoice},
     id::QuestionId,
     profile::{Account, Model},
-    skills::{Skill, short},
+    skills::Skill,
 };
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex, OnceLock},
@@ -401,6 +401,7 @@ pub struct Session {
     options: tokio::sync::Mutex<Value>,
     state: Arc<Mutex<State>>,
     skills: Vec<Skill>,
+    own_names: BTreeMap<String, String>,
     outputs: mpsc::WeakUnboundedSender<Output>,
 }
 
@@ -423,7 +424,7 @@ impl Session {
         if !given.is_empty() {
             asked["additionalDirectories"] = json!(given);
         }
-        let skills = in_packs(given);
+        let (skills, own_names) = (in_packs(given), own_names(given));
         let (mut opened, id) = match options.resume {
             Some(id) => {
                 asked["sessionId"] = json!(id);
@@ -452,6 +453,7 @@ impl Session {
             options: config.into(),
             state,
             skills,
+            own_names,
             outputs: pump.outputs.downgrade(),
         };
         tokio::spawn(pump.run(incoming));
@@ -459,7 +461,8 @@ impl Session {
     }
 
     fn input(&self, content: &[Block]) -> Value {
-        let spell = |name: &str| format!("/{}", short(name));
+        let own = |name: &str| self.own_names.get(name).cloned();
+        let spell = |name: &str| format!("/{}", own(name).unwrap_or_else(|| name.to_owned()));
         input(&spelled_in(content, &self.skills, spell)).into()
     }
 
@@ -787,6 +790,7 @@ pub fn remove_hooks(settings: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::adapter::skills::{BY_ITSELF, IN_A_PLUGIN};
     use meh_proto::event::{Live, TurnEnd};
     use tokio::io::{
         AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf,
@@ -1008,6 +1012,53 @@ mod tests {
             };
             let (session, ()) = tokio::join!(start, agys);
             assert!(session.is_ok());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_skill_is_called_what_its_own_file_says() {
+        let folder = meh_testing::Folder::new();
+        let has = |of: &str, skill: &str, sheet: &str| {
+            let pack = folder.join(of);
+            for root in [IN_A_PLUGIN, BY_ITSELF] {
+                let at = pack.join(root).join(skill);
+                std::fs::create_dir_all(&at).unwrap();
+                std::fs::write(at.join("SKILL.md"), sheet).unwrap();
+            }
+            let manifest = json!({"name": of}).to_string();
+            std::fs::write(pack.join("plugin.json"), manifest).unwrap();
+            pack
+        };
+        let ship = "---\nname: \"acme-skills:ship\"\n---\n";
+        has("uncommitted", "plain", "No name.");
+        let given = vec![
+            has("acme-skills", "ship", ship),
+            has("uncommitted", "mine", "---\nname: mine\n---\n"),
+        ];
+        let (mut agy, reader, writer) = wires();
+        let options = Options {
+            skills: given,
+            ..options(None, choice("", None))
+        };
+        let start = Session::start(reader, writer, options);
+        let agys = async {
+            let hello = agy.hears("initialize").await;
+            let can_do = json!({"sessionCapabilities": {"additionalDirectories": {}}});
+            agy.answer(&hello, json!({"agentCapabilities": can_do}))
+                .await;
+            let new = agy.hears("session/new").await;
+            agy.answer(&new, json!({"sessionId": SESSION})).await;
+        };
+        let (session, ()) = tokio::join!(start, agys);
+        let (session, _outputs) = session.unwrap();
+        for (said, hears) in [
+            ("/ship it", "/acme-skills:ship it"),
+            ("$acme-skills:ship it", "/acme-skills:ship it"),
+            ("$uncommitted:mine", "/mine"),
+            ("$plain", "/plain"),
+        ] {
+            let input = session.input(&says(said));
+            assert_eq!(input[0]["text"], hears, "{said}");
         }
     }
 

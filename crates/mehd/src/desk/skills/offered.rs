@@ -1,5 +1,6 @@
 use super::{UNCOMMITTED, make_a_plugin};
 use crate::{
+    adapter::skills::{BY_ITSELF, IN_A_PLUGIN},
     connectors::{
         Serving,
         given::{Given, given, without_a_number},
@@ -116,8 +117,15 @@ impl Offered {
         matches!(self, Self::Connector(its) if its.is_called_so_elsewhere(name))
     }
 
-    fn stand_in(&self) -> String {
-        let (name, about, from) = (json!(self.name()), json!(self.about()), self.from());
+    fn stand_ins(&self) -> [(&'static str, String); 2] {
+        [
+            (IN_A_PLUGIN, self.stand_in(self.name())),
+            (BY_ITSELF, self.stand_in(&self.called())),
+        ]
+    }
+
+    fn stand_in(&self, name: &str) -> String {
+        let (name, about, from) = (json!(name), json!(self.about()), self.from());
         format!(
             "---\nname: {name}\ndescription: {about}\n---\n\n\
              This skill is from {from}, and only this stand-in is on disk. Before you do \
@@ -144,11 +152,11 @@ pub(super) fn folder_of(serving: &Serving) -> String {
 }
 
 fn put_stand_ins(all: &[&Offered], label: &str, sum: &str, folder: &Path) -> io::Result<()> {
-    for root in ["skills", ".agents/skills"] {
-        for its in all {
+    for its in all {
+        for (root, stand_in) in its.stand_ins() {
             let skill = folder.join(root).join(its.name());
             fs::create_dir_all(&skill)?;
-            fs::write(skill.join("SKILL.md"), its.stand_in())?;
+            fs::write(skill.join("SKILL.md"), stand_in)?;
         }
     }
     let about = format!("Skills from {}", all[0].from());
@@ -222,7 +230,7 @@ impl Desk {
         }
         let mut ready = vec![];
         for (label, all) in by_label {
-            let texts: Vec<_> = all.iter().map(|its| its.stand_in()).collect();
+            let texts: Vec<_> = all.iter().map(|its| its.stand_ins()).collect();
             let sum = sum_of(json!([label, texts]).to_string().as_bytes());
             let name = format!("{label}-{}", &sum[..SUM]);
             let put = async |folder: &Path| put_stand_ins(&all, &label, &sum, folder).map_err(say);
@@ -276,7 +284,10 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{adapter::skills::in_packs, packs::about::LONGEST_FOR_AGENTS};
+    use crate::{
+        adapter::skills::{in_packs, own_names},
+        packs::about::LONGEST_FOR_AGENTS,
+    };
     use meh_link::shared::{AgreedSkill, Connector, McpServer, UsedIn};
     use meh_proto::id::ConnectorId;
 
@@ -337,7 +348,9 @@ mod tests {
             let begins = format!("From {from}. Say \"why\": long");
             assert!(about.starts_with(&begins), "{about}");
             assert!(is_a_stand_in(&listed[0]));
-            let sheet = folder.join(".agents/skills").join(its.name());
+            let by_itself = own_names(&[folder.join("")]);
+            assert_eq!(by_itself[called], called, "nothing else puts it apart");
+            let sheet = folder.join(BY_ITSELF).join(its.name());
             let sheet = fs::read_to_string(sheet.join("SKILL.md")).unwrap();
             assert!(sheet.contains(&json!({"skill": called}).to_string()));
             let mut lines = sheet.lines();

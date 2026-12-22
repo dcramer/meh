@@ -1,5 +1,6 @@
 use super::{NEWEST_WITHIN, make_a_plugin};
 use crate::{
+    adapter::skills::{BY_ITSELF, IN_A_PLUGIN},
     desk::Desk,
     packs::sum_of,
     repository::{included_for_agents, uncommitted_skills},
@@ -16,7 +17,7 @@ use std::{
 pub(super) const UNCOMMITTED: &str = "uncommitted";
 
 fn link(skills: &BTreeMap<String, PathBuf>, sum: &str, folder: &Path) -> io::Result<()> {
-    for into in ["skills", ".agents/skills"] {
+    for into in [IN_A_PLUGIN, BY_ITSELF] {
         let into = folder.join(into);
         std::fs::create_dir_all(&into)?;
         for (name, its) in skills {

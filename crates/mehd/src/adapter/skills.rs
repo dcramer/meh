@@ -1,16 +1,22 @@
-use crate::{notes::noted, packs::about::about};
+use crate::{
+    notes::noted,
+    packs::about::{About, about},
+};
 use meh_proto::{
     content::Block,
-    skills::{Skill, named, spelled},
+    skills::{Skill, named, short, spelled},
 };
 use serde_json::Value;
 use std::{
     borrow::Cow,
+    collections::BTreeMap,
     fmt::Display,
     path::{Path, PathBuf},
     time::Duration,
 };
 
+pub const IN_A_PLUGIN: &str = "skills";
+pub const BY_ITSELF: &str = ".agents/skills";
 const ANSWERS_WITHIN: Duration = Duration::from_secs(5);
 
 pub async fn as_it_reads_them<'a, E: Display>(
@@ -52,20 +58,39 @@ pub fn in_packs(packs: &[PathBuf]) -> Vec<Skill> {
     all
 }
 
+pub fn own_names(packs: &[PathBuf]) -> BTreeMap<String, String> {
+    let all = packs.iter().filter_map(|pack| sheets(pack, BY_ITSELF));
+    let named = all.flatten().map(|(name, its)| {
+        let own = match its.name.is_empty() {
+            true => short(&name).to_owned(),
+            false => its.name,
+        };
+        (name, own)
+    });
+    named.collect()
+}
+
 fn in_pack(pack: &Path) -> Option<Vec<Skill>> {
+    let skills = sheets(pack, IN_A_PLUGIN)?.into_iter();
+    let skills = skills.map(|(name, its)| Skill {
+        name,
+        about: its.description,
+        ..Skill::default()
+    });
+    Some(skills.collect())
+}
+
+fn sheets(pack: &Path, root: &str) -> Option<Vec<(String, About)>> {
     let manifest = std::fs::read(pack.join("plugin.json")).ok()?;
     let manifest: Value = serde_json::from_slice(&manifest).ok()?;
     let of = manifest["name"].as_str()?;
-    let folders = std::fs::read_dir(pack.join("skills")).ok()?.flatten();
-    let skills = folders.filter_map(|folder| {
+    let folders = std::fs::read_dir(pack.join(root)).ok()?.flatten();
+    let sheets = folders.filter_map(|folder| {
         let sheet = std::fs::read_to_string(folder.path().join("SKILL.md")).ok()?;
-        Some(Skill {
-            name: format!("{of}:{}", folder.file_name().to_str()?),
-            about: about(&sheet).description,
-            ..Skill::default()
-        })
+        let name = format!("{of}:{}", folder.file_name().to_str()?);
+        Some((name, about(&sheet)))
     });
-    Some(skills.collect())
+    Some(sheets.collect())
 }
 
 #[cfg(test)]
