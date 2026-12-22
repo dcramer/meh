@@ -190,6 +190,7 @@ fn a_question_stays_until_its_answered() {
         answer: "1".into(),
         device: DeviceId::made_at(1),
         queued: false,
+        from: None,
     });
     assert_eq!((bench.row.is_none(), bench.read.len()), (true, 1));
 }

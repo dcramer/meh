@@ -14,7 +14,8 @@ use meh_link::api::usage::TurnUsed;
 use meh_proto::{
     content::Block,
     event::{
-        CheckedOut, CutOff, Event, EventKind, Response, Step, StepKind, StepStatus, TurnEnd, Usage,
+        CheckedOut, CutOff, Event, EventKind, Response, Sender, Step, StepKind, StepStatus,
+        TurnEnd, Usage,
     },
     id::{MessageId, QuestionId, ThreadId},
     tally::Tally,
@@ -89,6 +90,10 @@ struct Helper {
     about: Option<String>,
 }
 
+fn as_heard(answer: &str, from: Option<&Sender>) -> String {
+    from.map_or_else(|| answer.to_owned(), |from| from.introduces(answer))
+}
+
 impl Queued {
     pub(super) fn hears(&mut self, event: &Event) {
         match &event.kind {
@@ -96,8 +101,10 @@ impl Queued {
             | EventKind::MessageEdited { id, content } => {
                 self.messages.insert(*id, content.clone());
             }
-            EventKind::Answered { id, answer, .. } => {
-                self.answers.insert(*id, answer.clone());
+            EventKind::Answered {
+                id, answer, from, ..
+            } => {
+                self.answers.insert(*id, as_heard(answer, from.as_ref()));
             }
             _ => {}
         }
@@ -180,8 +187,12 @@ impl Turn {
             EventKind::Answered {
                 answer,
                 queued: false,
+                from,
                 ..
-            } => self.hears(&[parts(&[Block::text(answer)])], at_ms),
+            } => {
+                let answer = as_heard(answer, from.as_ref());
+                self.hears(&[parts(&[Block::text(answer)])], at_ms);
+            }
             EventKind::Delivered { messages, answers } => {
                 let queued = &self.queued;
                 let messages = messages.iter().filter_map(|id| queued.messages.get(id));

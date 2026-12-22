@@ -4,7 +4,9 @@ use meh_proto::id::{DeviceId, ProjectId, ThreadId};
 
 const NOT_FOR_IT: &str = "this device isn't for that project";
 const NOT_ITS_OWN: &str = "a device can only speak for its own threads";
-const ONLY_MESSAGES: &str = "an agent can only message or interrupt another thread";
+const NOT_BELOW: &str = "an agent can only do that to threads below its own";
+const NOT_ITS_PARENT: &str = "only the thread that started it can answer its question";
+const NOT_FOR_AGENTS: &str = "an agent can't do that to another thread";
 
 fn only_if(is_allowed: bool, why: &str) -> Result<()> {
     match is_allowed {
@@ -26,6 +28,16 @@ impl Rights<'_> {
     fn runs(&self, thread: ThreadId) -> bool {
         let listed = self.view.index().threads.get(&thread);
         listed.is_some_and(|listed| listed.worker == self.device)
+    }
+
+    fn above(&self, thread: ThreadId) -> impl Iterator<Item = ThreadId> {
+        let threads = &self.view.index().threads;
+        let parent = |id: &ThreadId| threads.get(id)?.summary.parent;
+        std::iter::successors(parent(&thread), parent).take(threads.len())
+    }
+
+    fn is_below(&self, thread: ThreadId, is_source: impl Fn(ThreadId) -> bool) -> bool {
+        self.above(thread).any(|id| self.runs(id) && is_source(id))
     }
 
     fn may_have(&self, project: ProjectId) -> Result<()> {
@@ -52,13 +64,18 @@ impl Rights<'_> {
     fn may_tell(&self, told: &ask::Thread) -> Result<()> {
         self.may_reach(told.thread)?;
         match &told.command {
-            ThreadCommand::Interrupt => Ok(()),
+            ThreadCommand::Interrupt => only_if(self.is_below(told.thread, |_| true), NOT_BELOW),
+            ThreadCommand::AnswerAsThread { from, .. } => {
+                let parent = self.above(told.thread).next();
+                let is_its_parent = |id| id == from.thread && Some(id) == parent;
+                only_if(self.is_below(told.thread, is_its_parent), NOT_ITS_PARENT)
+            }
             ThreadCommand::Send { from, .. } => {
                 let from = from.as_ref();
                 let is_its_own = from.is_some_and(|from| self.runs(from.thread));
                 only_if(is_its_own, NOT_ITS_OWN)
             }
-            _ => only_if(false, ONLY_MESSAGES),
+            _ => only_if(false, NOT_FOR_AGENTS),
         }
     }
 

@@ -247,9 +247,18 @@ impl Actor {
             EventKind::Asked { question, .. } => {
                 record.said(seq, "You asked", &[Block::text(&question)]);
             }
-            EventKind::Answered { id, answer, .. } => {
+            EventKind::Answered {
+                id, answer, from, ..
+            } => {
                 let answer = [Block::text(answer)];
-                let entry = record.said(seq, "The person answered", &answer);
+                let who = match from {
+                    Some(from) => format!(
+                        "The thread \"{}\" ({}), not the person, answered",
+                        from.title, from.thread
+                    ),
+                    None => "The person answered".to_owned(),
+                };
+                let entry = record.said(seq, who, &answer);
                 entry.heard = Some(Heard::Answer(id));
             }
             EventKind::QuestionWithdrawn { question, .. } => {

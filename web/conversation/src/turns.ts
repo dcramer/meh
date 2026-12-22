@@ -317,8 +317,9 @@ export class Turns {
         this.#touch(asked.turn, asked.item);
         const isElsewhere = this.#offers.has(event.id) && event.answer === asked.item.choices[0];
         if (isElsewhere) break;
-        const answers = { question: asked.item.question, device: event.device };
-        const message: Queued = { id: event.id, from: "you", content: [{ type: "text", text: event.answer }], seq, answers };
+        const { from: sender } = event;
+        const answers = { question: asked.item.question, device: sender ? null : event.device };
+        const message: Queued = { id: event.id, from: sender ? "thread" : "you", ...(sender && { sender }), content: [{ type: "text", text: event.answer }], seq, answers };
         if (event.queued) {
           this.#startClock(asked.turn, at);
           this.queue.push(message);

@@ -59,6 +59,8 @@ pub enum Body {
         answer: String,
         #[serde(default)]
         queued: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<Sender>,
     },
     Secret {
         id: SecretRequestId,
@@ -745,7 +747,9 @@ impl Store {
                 Some(line) => line <= seen.line,
                 None => self.is_the_first(thread, finished.thread, item.place)?,
             };
-            if is_the_same && (seen.needs_you || !finished.waits_for_you) {
+            let has_told =
+                finished.question.is_none() && (seen.needs_you || !finished.waits_for_you);
+            if is_the_same && has_told {
                 return Ok(true);
             }
         }
@@ -868,8 +872,15 @@ impl Item {
             Body::Message { from_a_person, .. } => What::Message {
                 from_a_person: *from_a_person,
             },
-            Body::Answer { .. } | Body::Secret { .. } => What::Answer,
-            Body::Note { answers, .. } if !answers.is_empty() => What::Answer,
+            Body::Answer { from, .. } => What::Answer {
+                from_a_person: from.is_none(),
+            },
+            Body::Secret { .. } => What::Answer {
+                from_a_person: true,
+            },
+            Body::Note { answers, .. } if !answers.is_empty() => What::Answer {
+                from_a_person: true,
+            },
             Body::Over { finished, .. } => What::Subthread {
                 is_shown: self.event.is_some(),
                 is_awaited: waits.iter().any(|wait| wait.is_for(finished.thread)),

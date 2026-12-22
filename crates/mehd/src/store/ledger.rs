@@ -442,6 +442,7 @@ mod tests {
             answer: "This".into(),
             device,
             queued: false,
+            from: None,
         };
         let wrote = EventKind::UserMessage {
             id: MessageId::made_at(1),

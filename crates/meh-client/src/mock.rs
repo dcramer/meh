@@ -698,6 +698,7 @@ impl Mock {
                         answer: answer.clone(),
                         device: self.0.paired.device,
                         queued: false,
+                        from: None,
                     },
                 );
                 self.isnt_unread(thread);

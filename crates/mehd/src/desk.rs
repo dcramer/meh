@@ -1264,6 +1264,20 @@ impl Desk {
                 let person = device.unwrap_or(self.own());
                 worker.give_secret(thread, request, value, person).await
             }
+            ThreadCommand::AnswerAsThread {
+                question,
+                answer,
+                from,
+            } => {
+                let own = self.own();
+                worker
+                    .answer_as_thread(thread, question, answer, own, from)
+                    .await?;
+                return Ok(Some(PutAway {
+                    waits_for_you: worker.summary(thread)?.waits_for_you,
+                    ..PutAway::default()
+                }));
+            }
             ThreadCommand::Suggestion { suggestion, act } => {
                 self.act_on_suggestion(thread, suggestion, act, device)
                     .await?;

@@ -27,7 +27,7 @@ use definitions::{CHAT_INSTRUCTIONS, INSTRUCTIONS, as_now, definitions};
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        Listed, StartThread, ThreadCommand, Threads,
+        Listed, PutAway, StartThread, ThreadCommand, Threads,
         ask::{self, KnownComputer},
         family, order,
     },
@@ -41,7 +41,7 @@ use meh_proto::{
     event::{EventKind, FileChange, ModelChoice, SecretRequest, Sender},
     extension::{Notes, tags_which},
     gist,
-    id::{DeviceId, MessageId, ThreadId},
+    id::{DeviceId, MessageId, QuestionId, ThreadId},
     thread::{Does, Needs, Status, WaitsForYou, Went},
 };
 use search::search;
@@ -100,6 +100,13 @@ struct Send {
     message: String,
     #[serde(default)]
     files: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct GivesAnswer {
+    thread: ThreadId,
+    question: QuestionId,
+    answer: String,
 }
 
 #[derive(Deserialize)]
@@ -235,7 +242,7 @@ impl Tools {
                     thread,
                     title: worker.summary(thread).map_err(say)?.title,
                 };
-                let words = Block::text(introduced(&from, &message));
+                let words = Block::text(from.introduces(&message));
                 let id = Some(
                     call_id
                         .and_then(|id| id.parse().ok())
@@ -289,6 +296,31 @@ impl Tools {
                         .record_tool(thread, told, saved_call(call_id, &reply))
                         .await,
                 );
+                Ok(reply)
+            }
+            "thread_answer" => {
+                let GivesAnswer {
+                    thread: to,
+                    question,
+                    answer,
+                } = read(arguments)?;
+                if answer.trim().is_empty() {
+                    return Err(Problem::usage("an answer can't be empty"));
+                }
+                let from = Sender {
+                    thread,
+                    title: worker.summary(thread).map_err(say)?.title,
+                };
+                let command = ThreadCommand::AnswerAsThread {
+                    question,
+                    answer,
+                    from,
+                };
+                let left = tell_as_thread(desk, to, command).await?;
+                let reply = got_its("answer", left.waits_for_you);
+                if let Some(saved) = saved_call(call_id, &reply) {
+                    let _ = worker.save_tool_call(thread, saved).await;
+                }
                 Ok(reply)
             }
             "wait" => {
@@ -815,6 +847,10 @@ fn with_minutes(mut arguments: Value) -> problem::Result<Value> {
 }
 
 fn sent(waits_for_you: Option<WaitsForYou>) -> String {
+    got_its("message", waits_for_you)
+}
+
+fn got_its(what: &str, waits_for_you: Option<WaitsForYou>) -> String {
     let Some(why) = waits_for_you.filter(|why| why.needs_a_person()) else {
         return "Sent.".to_owned();
     };
@@ -830,7 +866,7 @@ fn sent(waits_for_you: Option<WaitsForYou>) -> String {
         | WaitsForYou::Unknown => "The thread is held",
     };
     format!(
-        "Sent, but your message waits for the person. {why}, and it goes on once they say so. Don't \
+        "Sent, but your {what} waits for the person. {why}, and it goes on once they say so. Don't \
          wait for an answer."
     )
 }
@@ -842,11 +878,6 @@ fn is_held(computer: &str) -> String {
     )
 }
 
-fn introduced(from: &Sender, message: &str) -> String {
-    let title = &from.title;
-    format!("From the thread \"{title}\", not the person:\n\n{message}")
-}
-
 async fn tell(desk: &Desk, thread: ThreadId, command: ThreadCommand) -> problem::Result<()> {
     let parcel = None;
     desk.ask(ask::Thread {
@@ -856,6 +887,20 @@ async fn tell(desk: &Desk, thread: ThreadId, command: ThreadCommand) -> problem:
     })
     .await?;
     Ok(())
+}
+
+async fn tell_as_thread(
+    desk: &Desk,
+    thread: ThreadId,
+    command: ThreadCommand,
+) -> problem::Result<PutAway> {
+    let parcel = None;
+    let told = desk.ask_until_answered(ask::Thread {
+        thread,
+        command,
+        parcel,
+    });
+    Ok(told.await?.unwrap_or_default())
 }
 
 async fn offer(
@@ -1272,7 +1317,21 @@ fn described(
         true => format!("\"{title}\", {state}"),
         false => format!("\"{title}\", {state}, on branch {branch}"),
     };
-    Ok(format!("{head}\n\nChanged files:\n{changes}\n\n{wanted}"))
+    let asks = worker.asks(thread).map_err(say)?.map(|asks| {
+        let who_answers = match asks.only_the_person {
+            true => "Only the person can answer it.".to_owned(),
+            false => format!(
+                "The person was asked. The thread that started it can answer too, with \
+                 thread_answer: thread {thread}, question {}.",
+                asks.id
+            ),
+        };
+        format!("\n\nIt asks: {}\n\n{who_answers}", words::asked(&asks))
+    });
+    let asks = asks.unwrap_or_default();
+    Ok(format!(
+        "{head}\n\nChanged files:\n{changes}\n\n{wanted}{asks}"
+    ))
 }
 
 fn around<T>(messages: &[(u64, T)], at: Option<u64>, limit: usize) -> &[(u64, T)] {

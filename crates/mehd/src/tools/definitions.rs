@@ -361,6 +361,18 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
     },
     Tool {
+        name: "thread_answer",
+        about: "Answer a question of a thread you started, in place of the person. Only if you \
+                know the answer from your task or conversation. Otherwise leave it for them: they \
+                were asked too.",
+        arguments: &[
+            THREAD,
+            text("question", "The question's ID, from its news or thread_read").required(),
+            text("answer", "One of its choices, or your own words").required(),
+        ],
+        before: &[],
+    },
+    Tool {
         name: "user_ask",
         about: "Ask the person to decide something only they can. They see it once your turn \
                 ends, and the answer comes as a message. For a password or key, use user_secret.",
@@ -606,7 +618,7 @@ mod tests {
 
     #[test]
     fn every_tool_has_a_short_description() {
-        assert_eq!(TOOLS.len(), 24);
+        assert_eq!(TOOLS.len(), 25);
         for tool in TOOLS {
             assert!(tool.about.len() < 220, "{}", tool.name);
         }

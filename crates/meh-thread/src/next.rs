@@ -56,7 +56,7 @@ pub struct Item {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum What {
     Message { from_a_person: bool },
-    Answer,
+    Answer { from_a_person: bool },
     Subthread { is_shown: bool, is_awaited: bool },
     GoOn,
     Lost,
@@ -122,10 +122,11 @@ impl Item {
     pub(crate) fn is_from_a_person(&self) -> bool {
         matches!(
             self.what,
-            What::Answer
-                | What::Message {
-                    from_a_person: true
-                }
+            What::Answer {
+                from_a_person: true
+            } | What::Message {
+                from_a_person: true
+            }
         )
     }
 

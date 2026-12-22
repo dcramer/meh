@@ -58,6 +58,11 @@ use tokio::{
 };
 use writing::{Unsaved, failed, stopped};
 
+struct AnsweredBy {
+    device: DeviceId,
+    from: Option<Sender>,
+}
+
 const CLOSES_WITHIN: Duration = Duration::from_secs(10);
 const MINUTE_MS: u64 = 60 * 1000;
 pub(crate) const WRITE_AGAIN: Duration = Duration::from_secs(5);
@@ -561,9 +566,11 @@ impl Actor {
                 question,
                 answer,
                 device,
+                from,
                 splits_off,
             } => {
-                self.hear_the_answer(question, answer, device, splits_off)
+                let by = AnsweredBy { device, from };
+                self.hear_the_answer(question, answer, by, splits_off)
                     .await?
             }
             Command::GiveSecret {
@@ -883,12 +890,19 @@ impl Actor {
         Ok(())
     }
 
-    fn was_answered_so(&self, question: QuestionId, answer: &str) -> Result<bool> {
+    fn was_answered_so(
+        &self,
+        question: QuestionId,
+        answer: &str,
+        from: Option<&Sender>,
+    ) -> Result<bool> {
         let (store, id) = (&self.shared.store, question.to_string());
         let ended = store.with(|store| store.how_it_ended(self.thread, &id))?;
+        let thread = |from: Option<&Sender>| from.map(|from| from.thread);
         Ok(matches!(
             ended,
-            Some(EventKind::Answered { answer: before, .. }) if before.trim() == answer.trim()
+            Some(EventKind::Answered { answer: before, from: by, .. })
+                if before.trim() == answer.trim() && thread(by.as_ref()) == thread(from)
         ))
     }
 
@@ -896,11 +910,11 @@ impl Actor {
         &mut self,
         question: QuestionId,
         answer: String,
-        device: DeviceId,
+        AnsweredBy { device, from }: AnsweredBy,
         splits_off: Option<EventKind>,
     ) -> Result<()> {
         if self.summary.question != Some(question) {
-            return match self.was_answered_so(question, &answer)? {
+            return match self.was_answered_so(question, &answer, from.as_ref())? {
                 true => Ok(()),
                 false => Err(WorkerError::NoQuestion),
             };
@@ -908,23 +922,32 @@ impl Actor {
         let is_native =
             self.native == Some(question) && !self.outlived && self.process.is_running();
         let (asked, offer) = self.shared.asked(self.thread)?;
+        let from_a_person = from.is_none();
+        if !from_a_person {
+            let asks = self.shared.store.with(|store| store.asks(self.thread))?;
+            if asks.is_none_or(|asks| asks.only_the_person) {
+                return Err(WorkerError::OnlyThePerson);
+            }
+        }
         let runs_elsewhere = offer.is_some() && answer == Offer::NEW_THREAD;
         let mut local = self.next_local();
         if !runs_elsewhere {
-            local.hold.hears(true);
+            local.hold.hears(from_a_person);
         }
-        if !runs_elsewhere && !is_native {
+        if from_a_person && !runs_elsewhere && !is_native {
             local.wakes = 0;
             local.new_task_is_settled |= offer.is_some();
         }
         let waits_its_turn = !is_native && !runs_elsewhere;
-        let queued = waits_its_turn && self.is_queued(What::Answer, false, &mut local);
+        let queued =
+            waits_its_turn && self.is_queued(What::Answer { from_a_person }, false, &mut local);
         let id = items::answer(question);
         let answered = EventKind::Answered {
             id: question,
             answer: answer.clone(),
             device,
             queued,
+            from: from.clone(),
         };
         let mut change = Change {
             events: [answered].into_iter().chain(splits_off).collect(),
@@ -937,6 +960,7 @@ impl Actor {
                         offer,
                         answer: answer.clone(),
                         queued,
+                        from,
                     },
                     starts: !runs_elsewhere,
                 },
@@ -1019,7 +1043,10 @@ impl Actor {
         let mut local = self.next_local();
         local.hold.hears(true);
         local.wakes = 0;
-        self.is_queued(What::Answer, false, &mut local);
+        let what = What::Answer {
+            from_a_person: true,
+        };
+        self.is_queued(what, false, &mut local);
         let told = match kept.clone() {
             Some(Kept { path, until_ms }) => EventKind::SecretGiven {
                 id,

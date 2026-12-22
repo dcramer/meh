@@ -291,9 +291,12 @@ impl Place {
         let message = json!({"thread": thread.to_string(), "message": "Wrap it up."});
         self.use_tool(own, "thread_send", message);
         let own: Vec<_> = own.iter().map(|(name, its)| (*name, &**its)).collect();
-        assert_eq!(self.run_with("mehd hook", &own).json(), json!({}));
-        let ended = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
-        self.until_event(thread, ended).await;
+        let finishes_a_tool = async || {
+            assert_eq!(self.run_with("mehd hook", &own).json(), json!({}));
+            self.events(thread).await
+        };
+        let ended = |event: &Event| matches!(event.kind, EventKind::TurnFinished { .. });
+        meh_testing::until(finishes_a_tool, |events| events.iter().any(ended)).await;
     }
 
     pub async fn until_it_asks(

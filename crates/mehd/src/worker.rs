@@ -28,7 +28,7 @@ use crate::{
     },
 };
 use meh_link::{
-    api::{Finished, Hidden, TurnPage, threads::SearchThreads, usage::TurnUsed},
+    api::{Asks, Finished, Hidden, TurnPage, threads::SearchThreads, usage::TurnUsed},
     load::usual_turns,
     search::Hit,
     shared::{Setup, advanced::Advanced},
@@ -84,6 +84,8 @@ pub enum WorkerError {
     NoName,
     #[error("a secret stays for 1 to {} minutes", SecretRequest::MOST_MINUTES)]
     NoTime,
+    #[error("only the person can answer that question")]
+    OnlyThePerson,
     #[error("that suggestion was already started, dismissed or withdrawn")]
     NoSuggestion,
     #[error("a message can't be empty")]
@@ -262,6 +264,7 @@ enum Command {
         question: QuestionId,
         answer: String,
         device: DeviceId,
+        from: Option<Sender>,
         splits_off: Option<EventKind>,
     },
     GiveSecret {
@@ -1294,6 +1297,7 @@ impl Worker {
                 question,
                 answer,
                 device,
+                from: None,
                 splits_off,
             },
         )
@@ -1316,6 +1320,31 @@ impl Worker {
             },
         )
         .await
+    }
+
+    pub async fn answer_as_thread(
+        &self,
+        thread: ThreadId,
+        question: QuestionId,
+        answer: String,
+        device: DeviceId,
+        from: Sender,
+    ) -> Result<()> {
+        self.ask(
+            thread,
+            Command::Answer {
+                question,
+                answer,
+                device,
+                from: Some(from),
+                splits_off: None,
+            },
+        )
+        .await
+    }
+
+    pub fn asks(&self, thread: ThreadId) -> Result<Option<Asks>> {
+        Ok(self.shared.store.with(|store| store.asks(thread))?)
     }
 
     pub async fn choose(&self, thread: ThreadId, choice: ModelChoice) -> Result<()> {

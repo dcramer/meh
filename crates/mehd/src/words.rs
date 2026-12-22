@@ -1,10 +1,23 @@
 use crate::problem::{Exit, Problem};
-use meh_link::shared::Where;
+use meh_link::{api::Asks, shared::Where};
 use meh_proto::words::local;
 pub use meh_proto::words::{all, when};
 
 pub fn say(error: impl std::fmt::Display) -> String {
     error.to_string()
+}
+
+pub fn asked(asks: &Asks) -> String {
+    let choices = (1..).zip(&asks.choices).map(|(number, choice)| {
+        let is_its_pick = asks.pick.map(|pick| pick + 1) == Some(number);
+        let its_pick = if is_its_pick { " (its pick)" } else { "" };
+        format!("\n{number}. {choice}{its_pick}")
+    });
+    let choices: String = choices.collect();
+    match choices.is_empty() {
+        true => asks.question.clone(),
+        false => format!("{}\n{choices}", asks.question),
+    }
 }
 
 pub fn stamp(ms: u64) -> String {

@@ -29,6 +29,33 @@ async fn agents_reach_meh_through_mcp() {
         children.starts_with(&format!("{name} \"Test\": ")),
         "{children}"
     );
+    let threads = place.index().await.threads;
+    let mut below = threads
+        .iter()
+        .filter(|(_, its)| its.summary.title == "Test");
+    let (&test, _) = below.next().unwrap();
+    place.until_in_a_turn(test).await;
+    let its_own = place.key_of_the_last_thread();
+    let question = json!({"question": "Which refresh?", "choices": ["Ours", "Theirs"]});
+    place.use_tool(&its_own, "user_ask", question);
+    place.ends_its_turn(test, &its_own).await;
+    let (question, ..) = place.until_it_asks(test).await;
+    let answer = json!({"thread": name, "question": question, "answer": "Ours"});
+    let answered = place.use_tool(&own, "thread_answer", answer.clone());
+    assert_eq!(answered, "Sent.");
+    let by_the_parent = |kind: &EventKind| {
+        let EventKind::Answered { answer, from, .. } = kind else {
+            return false;
+        };
+        answer == "Ours" && from.as_ref().is_some_and(|from| from.thread == race)
+    };
+    place.until_event(test, by_the_parent).await;
+    let refused = place.use_tool(&its_own, "thread_answer", answer);
+    assert!(
+        refused.contains("only the thread that started it"),
+        "{refused}"
+    );
+    place.until_in_a_turn(test).await;
     let waiting = json!({"on": [name], "minutes": 60});
     place.use_tool(&own, "wait", waiting);
     let elsewhere = place.use_tool(&own, "thread_read", json!({"thread": "nobody"}));
@@ -48,11 +75,6 @@ async fn agents_reach_meh_through_mcp() {
     let answered = place.index().await.threads[&race].summary.mark();
     assert_ne!(answered, Mark::NeedsYou);
 
-    let threads = place.index().await.threads;
-    let mut below = threads
-        .iter()
-        .filter(|(_, its)| its.summary.title == "Test");
-    let (&test, _) = below.next().unwrap();
     place.archive(test).await;
     let was_stopped = |kind: &EventKind| {
         let EventKind::SubthreadFinished { end, .. } = kind else {

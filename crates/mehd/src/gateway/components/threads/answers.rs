@@ -76,6 +76,7 @@ fn is_answered(answer: &HeldAnswer, listed: &mut Listed) {
         answer: answer.answer.clone(),
         device: answer.by,
         queued: true,
+        from: None,
     };
     listed.happens(vec![answered], answer.at_ms);
 }

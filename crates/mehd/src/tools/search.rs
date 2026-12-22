@@ -5,7 +5,10 @@ use crate::{
     problem::Problem,
     words::{say, when},
 };
-use meh_link::api::{ask, threads::SearchThreads};
+use meh_link::{
+    api::{ask, threads::SearchThreads},
+    search::By,
+};
 use meh_proto::id::ThreadId;
 
 pub async fn search(desk: &Desk, own: ThreadId, words: String, file: Option<String>) -> Answer {
@@ -28,7 +31,11 @@ pub async fn search(desk: &Desk, own: ThreadId, words: String, file: Option<Stri
             let (name, title) = (names::name(&all, thread), &thread.summary().title);
             let (best, now) = (&hit.best, now_ms());
             let (when, at, line) = (when(best.at_ms, now), best.seq, &best.line);
-            Some(format!("{name} \"{title}\", {when}, at {at}: {line}"))
+            let by = match best.by {
+                By::Thread => ", from another thread",
+                _ => "",
+            };
+            Some(format!("{name} \"{title}\", {when}, at {at}{by}: {line}"))
         })
         .collect();
     if lines.is_empty() {

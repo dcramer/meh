@@ -107,7 +107,7 @@ export type EventKind =
   | { "kind": "screen_used", by: string, id: string, title: string, about?: string, content: Array<Block> }
   | { "kind": "note", text: string, waits_for_you?: boolean }
   | { "kind": "asked", id: Id, question: string, choices: Array<string>, pick: number | null, blocks?: boolean, offer?: Offer }
-  | { "kind": "answered", id: Id, answer: string, device: Id, queued?: boolean }
+  | { "kind": "answered", id: Id, answer: string, device: Id, queued?: boolean, from?: Sender }
   | { "kind": "question_withdrawn", id: Id, question: string }
   | { "kind": "secret_asked" } & SecretRequest
   | { "kind": "secret_given", id: Id, name: string, device: Id, path: string, until_ms: number }

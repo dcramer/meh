@@ -334,6 +334,17 @@ export function scenes(now: number): Record<string, Scene> {
       [2, { kind: "turn_finished", outcome: "finished", usage }],
     ], now),
 
+    parentAnswered: scene("Bump sqlx to 0.9", [
+      [19, { kind: "user_message", id: "m1", device: null, from: { thread: RELEASE, title: "Release 2.5" }, content: text("Bump sqlx to 0.9 across the workspace and fix whatever breaks.") }],
+      [19, { kind: "turn_started" }],
+      [15, { kind: "asked", id: "q1", question: "How should CI get its query data? sqlx 0.9 removes the offline mode it uses now.", choices: ["Generate it with `cargo sqlx prepare` and commit it", "Start Postgres in CI"], pick: 0 }],
+      [14, { kind: "turn_finished", outcome: "finished", usage }],
+      [13, { kind: "answered", id: "q1", answer: "Generate it with `cargo sqlx prepare` and commit it", device: DESK, from: { thread: RELEASE, title: "Release 2.5" } }],
+      [13, { kind: "turn_started" }],
+      [12, { kind: "agent_message", id: "a3", content: text("Generating it now, with a check in CI that it's up to date.") }],
+      [12, { kind: "turn_finished", outcome: "finished", usage }],
+    ], now),
+
     withdrawn: scene("Bump sqlx to 0.9", [
       [19, { kind: "user_message", id: "m1", device: DESK, content: text("Bump sqlx to 0.9 across the workspace and fix whatever breaks.") }],
       [19, { kind: "turn_started" }],

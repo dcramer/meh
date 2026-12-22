@@ -60,7 +60,18 @@ fn a_threads() -> Item {
 }
 
 fn answer() -> Item {
-    item("answer", What::Answer, true)
+    item(
+        "answer",
+        What::Answer {
+            from_a_person: true,
+        },
+        true,
+    )
+}
+
+fn a_threads_answer() -> Item {
+    let from_a_person = false;
+    item("a thread's answer", What::Answer { from_a_person }, true)
 }
 
 fn ended_wait() -> Item {
@@ -126,6 +137,7 @@ fn what_waits_starts_a_turn_or_goes_along() {
         ("your answer", with([answer()]), start(["answer"])),
         ("a wait is over", with([ended_wait()]), start_counted(["ended wait"])),
         ("a thread wrote", with([a_threads()]), start_counted(["a thread's"])),
+        ("a thread answered", with([a_threads_answer()]), start_counted(["a thread's answer"])),
         ("a new thread's first message isn't counted", Thread { has_session: false, ..with([a_threads()]) }, start(["a thread's"])),
         ("news in a new session is", Thread { has_session: false, ..with([ended_wait()]) }, start_counted(["ended wait"])),
         ("one from you makes it yours", with([a_threads(), yours()]), start(["a thread's", "yours"])),
@@ -168,6 +180,7 @@ fn turns_without_a_person_end() {
     check([
         ("one is left", with([ended_wait()]), start_counted(["ended wait"])),
         ("none for news", Thread { is_out_of_turns: true, ..with([ended_wait(), note()]) }, hold(["ended wait", "note"])),
+        ("none for a thread's answer", Thread { is_out_of_turns: true, ..with([a_threads_answer()]) }, hold(["a thread's answer"])),
         ("none for a thread", Thread { is_out_of_turns: true, has_place: false, ..with([a_threads()]) }, hold(["a thread's"])),
         ("in line", Thread { is_out_of_turns: true, state: InLine, ..with([a_threads()]) }, hold(["a thread's"])),
         ("nothing starts", Thread { is_out_of_turns: true, ..with([note()]) }, Rest),

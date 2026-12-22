@@ -228,7 +228,8 @@ class TrayRow {
     });
     const { answers } = message;
     this.#buttons = answers ? [this.#now] : [this.#now, this.#again, this.#edit, this.#delete];
-    if (answers) this.#note.append(...drawSaid(asks(answers.question), send));
+    const from = answers && !this.#plain ? [...drawSender(message.sender, send), " · "] : [];
+    if (answers) this.#note.append(...from, ...drawSaid(asks(answers.question), send));
     const words = el("div", { class: "tray-words" }, this.#said, this.#note, this.#paused);
     this.#actions = el("div", { class: "tray-actions" }, ...this.#buttons);
     this.#isAnswer = answers !== undefined;

@@ -427,6 +427,7 @@ fn told() -> Vec<Vec<Event>> {
                 answer: "This".into(),
                 device: id(1),
                 queued: false,
+                from: None,
             },
             step(
                 "c",

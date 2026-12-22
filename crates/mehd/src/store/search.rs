@@ -47,7 +47,10 @@ fn change(kind: &EventKind) -> Option<Change> {
         }
         EventKind::Asked { question, .. } => says(By::Agent, question.clone()),
         EventKind::SecretAsked(its) => says(By::Agent, format!("{}\n{}", its.name, its.why)),
-        EventKind::Answered { answer, .. } => says(By::You, answer.clone()),
+        EventKind::Answered { answer, from, .. } => {
+            let by = if from.is_some() { By::Thread } else { By::You };
+            says(by, answer.clone())
+        }
         EventKind::Suggested(it) => says(By::Agent, format!("{}\n{}", it.title, it.why)),
         EventKind::Step(step) if step.status != StepStatus::Running => {
             says(doing(step.kind), did(step))

@@ -298,9 +298,11 @@ impl Summary {
                 self.said = gist::question(question);
                 self.waiting_since_ms = Some(event.at_ms);
             }
-            EventKind::Answered { id, .. } if self.question == Some(*id) => {
+            EventKind::Answered { id, from, .. } if self.question == Some(*id) => {
                 self.stop_waiting();
-                self.read();
+                if from.is_none() {
+                    self.read();
+                }
             }
             EventKind::QuestionWithdrawn { id, .. } if self.question == Some(*id) => {
                 self.stop_waiting();
@@ -570,7 +572,7 @@ mod tests {
     use super::*;
     use crate::{
         content::Block,
-        event::{Checks, PrState, PrStatus, Response, Step, StepKind, WaitEnd},
+        event::{Checks, PrState, PrStatus, Response, Sender, Step, StepKind, WaitEnd},
         id::{DeviceId, MessageId, WaitId},
     };
 
@@ -740,6 +742,7 @@ mod tests {
             answer: "1".into(),
             device: DeviceId::made_at(1),
             queued: false,
+            from: None,
         };
         assert_eq!(
             log.push(answer(QuestionId::made_at(2))),
@@ -748,6 +751,42 @@ mod tests {
         );
         assert_eq!(log.push(answer(id)), Mark::Running);
         assert_eq!(log.push(finished(TurnEnd::Finished)), Mark::Idle);
+    }
+
+    #[test]
+    fn only_a_persons_answer_reads_a_thread_and_an_older_one_is_a_persons() {
+        let older = r#"{"kind":"answered","id":"00000000000000000000000001","answer":"A",
+            "device":"00000000000000000000000001"}"#;
+        let theirs: EventKind = serde_json::from_str(older).unwrap();
+        let mut a_threads = theirs.clone();
+        let EventKind::Answered { id, from, .. } = &mut a_threads else {
+            panic!("{theirs:?}");
+        };
+        assert_eq!(*from, None);
+        *from = Some(Sender {
+            thread: ThreadId::made_at(1),
+            title: "Parent".into(),
+        });
+        let asked = EventKind::Asked {
+            id: *id,
+            question: "Which?".into(),
+            choices: vec![],
+            pick: None,
+            blocks: false,
+            offer: None,
+        };
+        for (answered, is_unread) in [(theirs, false), (a_threads, true)] {
+            let mut log = Log::new();
+            log.push(EventKind::TurnStarted);
+            log.push(asked.clone());
+            log.push(finished(TurnEnd::Finished));
+            log.push(EventKind::Unread {
+                unread: true,
+                because: None,
+            });
+            log.push(answered);
+            assert_eq!((log.0.question, log.0.is_unread()), (None, is_unread));
+        }
     }
 
     #[test]
@@ -780,6 +819,7 @@ mod tests {
             answer: "A".into(),
             device: DeviceId::made_at(1),
             queued: false,
+            from: None,
         });
         assert!(works(&log));
 
@@ -1104,6 +1144,7 @@ mod tests {
             answer: "Yes".into(),
             device: DeviceId::made_at(1),
             queued: false,
+            from: None,
         };
         assert_eq!(after(answer), (None, None));
         after(said("Fixed."));
@@ -1339,6 +1380,7 @@ mod tests {
             answer: "A".into(),
             device: DeviceId::made_at(1),
             queued: false,
+            from: None,
         };
         let cases: Vec<(&str, Vec<(EventKind, bool)>)> = vec![
             ("a new one", vec![(message(), true), (start(), true)]),

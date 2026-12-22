@@ -81,7 +81,7 @@ impl Pace {
             (EventKind::Paused { .. }, Some(turn)) => turn.rest(at_ms, false),
             (EventKind::Answered { .. }, Some(turn)) if turn.rests_for_you() => turn.go_on(at_ms),
             (
-                EventKind::Answered { .. }
+                EventKind::Answered { from: None, .. }
                 | EventKind::SecretGiven { .. }
                 | EventKind::SecretDeclined { .. }
                 | EventKind::UserMessage {
@@ -99,8 +99,8 @@ impl Pace {
 mod tests {
     use super::*;
     use crate::{
-        event::{TurnEnd, Usage},
-        id::{DeviceId, MessageId, QuestionId},
+        event::{Sender, TurnEnd, Usage},
+        id::{DeviceId, MessageId, QuestionId, ThreadId},
     };
 
     fn after(events: impl IntoIterator<Item = (u64, EventKind)>) -> Pace {
@@ -128,7 +128,19 @@ mod tests {
             answer: "This".into(),
             device: DeviceId::made_at(1),
             queued: false,
+            from: None,
         }
+    }
+
+    fn answered_by_a_thread() -> EventKind {
+        let mut its = answered();
+        if let EventKind::Answered { from, .. } = &mut its {
+            *from = Some(Sender {
+                thread: ThreadId::made_at(1),
+                title: "Parent".into(),
+            });
+        }
+        its
     }
 
     fn wrote(device: Option<DeviceId>) -> EventKind {
@@ -198,6 +210,7 @@ mod tests {
         assert!(by_itself(vec![wrote(None)]));
         assert!(!by_itself(vec![wrote(you)]));
         assert!(!by_itself(vec![answered()]));
+        assert!(by_itself(vec![answered_by_a_thread()]));
         assert!(by_itself(vec![wrote(you), EventKind::TurnStarted, end()]));
     }
 

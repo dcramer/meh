@@ -294,6 +294,7 @@ async fn attach_delivers_native_answer_that_was_saved_before_restart() {
                     answer: "Yes".into(),
                     device: DeviceId::made_at(1),
                     queued: false,
+                    from: None,
                 }],
                 ..Change::default()
             },

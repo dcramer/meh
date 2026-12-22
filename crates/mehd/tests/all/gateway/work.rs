@@ -137,7 +137,7 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
             parcel: None,
         };
         let why = desk.ask(told).await.unwrap_err().words;
-        assert!(why.contains("only message or interrupt"), "{why}");
+        assert!(why.contains("can't do that to another thread"), "{why}");
     }
     let why = search(None).await.unwrap_err().words;
     assert!(why.contains("isn't for that project"), "{why}");

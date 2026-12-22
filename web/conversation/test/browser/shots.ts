@@ -110,6 +110,7 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "offered", scene: "offered", height: 640, inset: 96, joined: true },
   { name: "offer-settled", scene: "settled", height: 640 },
   { name: "answered", scene: "answered", height: 900, inset: 96 },
+  { name: "parent-answered", scene: "parentAnswered", height: 640 },
   { name: "asks-about-page", scene: "asksAboutPage", height: 860, inset: 96, joined: true },
   { name: "asks-about-page-top", scene: "asksAboutPage", height: 1500 },
   { name: "asks-about-page-phone", scene: "asksAboutPage", height: 660, inset: 96, joined: true, platform: "mobile" },

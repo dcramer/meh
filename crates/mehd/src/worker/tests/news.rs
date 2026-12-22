@@ -14,6 +14,7 @@ fn far_news(parent: ThreadId) -> Finished {
         end: SubthreadEnd::Finished,
         waits_for_you: false,
         line: Some(5),
+        question: None,
     }
 }
 

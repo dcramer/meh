@@ -1,3 +1,4 @@
+mod questions;
 mod waits;
 
 use super::{DATABASE, HERE, MAY_REPEAT, THERE, World, database, rows, turn_ends};
@@ -420,6 +421,7 @@ fn from_elsewhere(thread: ThreadId, parent: ThreadId, line: Option<u64>) -> Fini
         parent,
         title: "Far".into(),
         summary: format!("line {line:?}"),
+        question: None,
         end: SubthreadEnd::Finished,
         waits_for_you: false,
         line,

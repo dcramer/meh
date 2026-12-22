@@ -6,11 +6,13 @@ use crate::{
     harness::on_device,
     now_ms,
     store::inbox::{Body, GoesOn, Item, Kept},
+    words::asked,
     worker::offers,
 };
-use meh_link::api::Finished;
+use meh_link::api::{Asks, Finished};
 use meh_proto::{
     event::{CutOff, Sender, SubthreadEnd},
+    id::ThreadId,
     profile::Harness,
     words,
 };
@@ -36,10 +38,17 @@ impl Item {
                 asked,
                 offer,
                 answer,
+                from,
                 ..
-            } => match offer {
-                Some(offer) => offers::answered(offer, answer),
-                None => format!("The person answered your question \"{asked}\": {answer}"),
+            } => match (offer, from) {
+                (Some(offer), _) => offers::answered(offer, answer),
+                (None, Some(Sender { title, .. })) => format!(
+                    "The thread \"{title}\", not the person, answered your question \"{asked}\": \
+                     {answer}"
+                ),
+                (None, None) => {
+                    format!("The person answered your question \"{asked}\": {answer}")
+                }
             },
             Body::Secret {
                 name,
@@ -109,11 +118,10 @@ impl Body {
 
     pub(super) fn sender(&self) -> Option<&Sender> {
         match self {
-            Self::Message { from, .. } => from.as_ref(),
+            Self::Message { from, .. } | Self::Answer { from, .. } => from.as_ref(),
             Self::Over { .. }
             | Self::WaitOver { .. }
             | Self::WaitCancelled { .. }
-            | Self::Answer { .. }
             | Self::Secret { .. }
             | Self::PullRequest(_)
             | Self::GoOn { .. }
@@ -216,8 +224,13 @@ pub(super) fn news_of(finished: &Finished) -> String {
         summary,
         end,
         waits_for_you,
+        question,
+        thread,
         ..
     } = finished;
+    if let Some(asks) = question {
+        return asked_by_a_subthread(title, *thread, asks);
+    }
     match end {
         _ if *waits_for_you => format!("Your subthread \"{title}\" needs the person. {summary}"),
         SubthreadEnd::Finished => format!("Your subthread \"{title}\" finished: {summary}"),
@@ -226,6 +239,19 @@ pub(super) fn news_of(finished: &Finished) -> String {
             format!("Your subthread \"{title}\" didn't finish. {summary}")
         }
     }
+}
+
+fn asked_by_a_subthread(title: &str, thread: ThreadId, asks: &Asks) -> String {
+    let asked = asked(asks);
+    let who_answers = match asks.only_the_person {
+        true => "Only the person can answer it.".to_owned(),
+        false => format!(
+            "The person was asked too. If you know the answer from your task or conversation, give \
+             it with thread_answer: thread {thread}, question {}. Otherwise leave it for them.",
+            asks.id
+        ),
+    };
+    format!("Your subthread \"{title}\" needs the person. It asks: {asked}\n\n{who_answers}")
 }
 
 #[cfg(test)]

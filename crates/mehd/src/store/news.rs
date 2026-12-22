@@ -1,5 +1,5 @@
 use super::{Result, last_message, last_of};
-use meh_link::api::Finished;
+use meh_link::api::{Asks, Finished};
 use meh_proto::{
     event::{EventKind, SubthreadEnd, TurnEnd},
     id::ThreadId,
@@ -16,7 +16,8 @@ pub fn of(
     summary: &Summary,
     why: &[EventKind],
 ) -> Result<Finished> {
-    let needs_someone = what_it_needs(db, thread, summary, why)?;
+    let question = what_it_asks(db, thread, summary)?;
+    let needs_someone = what_it_needs(summary, question.as_ref(), why);
     let waits_for_you = needs_someone.is_some();
     let (end, said) = match needs_someone {
         Some(what) => (SubthreadEnd::Finished, what),
@@ -30,6 +31,7 @@ pub fn of(
         end,
         waits_for_you,
         line: Some(summary.seq),
+        question: question.map(Box::new),
     })
 }
 
@@ -48,6 +50,7 @@ pub fn of_deleted(thread: ThreadId, parent: ThreadId, summary: &Summary) -> Fini
         end: SubthreadEnd::Stopped,
         waits_for_you: false,
         line: Some(summary.seq + 1),
+        question: None,
     }
 }
 
@@ -85,40 +88,53 @@ fn says_it_waits(kind: &EventKind) -> bool {
     )
 }
 
-fn what_it_needs(
-    db: &Connection,
-    thread: ThreadId,
-    summary: &Summary,
-    why: &[EventKind],
-) -> Result<Option<String>> {
-    if summary.archived.is_some() {
+pub fn what_it_asks(db: &Connection, thread: ThreadId, summary: &Summary) -> Result<Option<Asks>> {
+    let Some(open) = summary.question.filter(|_| summary.archived.is_none()) else {
         return Ok(None);
+    };
+    let asked = last_of(db, thread, "asked")?.map(|event| event.kind);
+    Ok(match asked {
+        Some(EventKind::Asked {
+            id,
+            question,
+            choices,
+            pick,
+            blocks,
+            offer,
+        }) if id == open => Some(Asks {
+            id,
+            question,
+            choices,
+            pick,
+            only_the_person: blocks || offer.is_some(),
+        }),
+        _ => None,
+    })
+}
+
+fn what_it_needs(summary: &Summary, asks: Option<&Asks>, why: &[EventKind]) -> Option<String> {
+    if summary.archived.is_some() {
+        return None;
     }
     if summary.question.is_some() {
-        let asked = last_of(db, thread, "asked")?.map(|event| event.kind);
-        let question = match asked {
-            Some(EventKind::Asked { question, .. }) => first_line(&question),
-            _ => None,
-        };
+        let question = asks.and_then(|asks| first_line(&asks.question));
         let question = question.unwrap_or_default();
-        return Ok(Some(format!("It asks: {question}").trim().to_owned()));
+        return Some(format!("It asks: {question}").trim().to_owned());
     }
     if let Some(secret) = &summary.secret {
-        return Ok(Some(format!(
+        return Some(format!(
             "It needs {}, which only the person can give it.",
             secret.name
-        )));
-    }
-    if let Some(sign_in) = &summary.sign_in {
-        return Ok(Some(format!("It's signed out. {sign_in}")));
-    }
-    if summary.pause().is_some() {
-        return Ok(Some(
-            "It was interrupted, and goes on once someone writes to it.".to_owned(),
         ));
     }
+    if let Some(sign_in) = &summary.sign_in {
+        return Some(format!("It's signed out. {sign_in}"));
+    }
+    if summary.pause().is_some() {
+        return Some("It was interrupted, and goes on once someone writes to it.".to_owned());
+    }
     let waits = why.iter().any(says_it_waits);
-    Ok(waits.then(|| what_holds(summary.waits_for_you)))
+    waits.then(|| what_holds(summary.waits_for_you))
 }
 
 fn what_holds(why: Option<WaitsForYou>) -> String {

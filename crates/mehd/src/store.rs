@@ -26,7 +26,10 @@ use crate::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use inbox::{ItemChange, Told};
-use meh_link::shared::{Setup, advanced::Advanced};
+use meh_link::{
+    api::Asks,
+    shared::{Setup, advanced::Advanced},
+};
 use meh_proto::{
     content::{Block, Data, INLINE_LIMIT, Size},
     event::{self, Event, EventKind, SecretRequest, StepStatus, Suggestion, TurnEnd, Usage},
@@ -672,6 +675,13 @@ impl Store {
             }
         }
         Ok(running.into_iter().map(|step| step.subject).collect())
+    }
+
+    pub fn asks(&self, thread: ThreadId) -> Result<Option<Asks>> {
+        match self.summary(thread)? {
+            Some(summary) => news::what_it_asks(&self.db, thread, &summary),
+            None => Ok(None),
+        }
     }
 
     pub fn summary(&self, thread: ThreadId) -> Result<Option<Summary>> {
@@ -1682,6 +1692,7 @@ pub mod tests {
                     answer: "Red".into(),
                     device: meh_proto::id::DeviceId::made_at(1),
                     queued: false,
+                    from: None,
                 },
             ],
             local: Some(local.clone()),

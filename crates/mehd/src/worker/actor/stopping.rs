@@ -263,11 +263,12 @@ impl Actor {
             _ => None,
         });
         let messages = change.events.iter().filter_map(|kind| match kind {
-            EventKind::UserMessage { device, from, .. } => Some((device, from)),
+            EventKind::UserMessage { device, from, .. } => Some((device.is_none(), from)),
+            EventKind::Answered { from, .. } => Some((from.is_some(), from)),
             _ => None,
         });
         let is_open = self.summary.archived.is_none() || messages.clone().next().is_some();
-        let from_threads = messages.filter(|(device, _)| device.is_none());
+        let from_threads = messages.filter(|(is_from_a_thread, _)| *is_from_a_thread);
         let is_any = news.clone().next().is_some() || from_threads.clone().next().is_some();
         let why = hold.why().filter(|_| is_open && is_any)?;
         let senders = from_threads.filter_map(|(_, from)| from.as_ref());

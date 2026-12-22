@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Item, type ItemOf, type Turn, awaited, isPending, isUnseen, lead, shownResults, stretches } from "../src/items.ts";
 import type { Archived, Block, Event, EventKind, PrCard, Sending, SubthreadEnd, SubthreadNow, Wait } from "../src/proto.ts";
-import { Turns } from "../src/turns.ts";
+import { type Queued, Turns } from "../src/turns.ts";
 import { Log } from "../src/log.ts";
 import { made, nextInPlan, restOfPlan, worked } from "../src/words.ts";
 import { events, outlined, told } from "./from-rust.ts";
@@ -126,6 +126,16 @@ test("what it made is below what it said once a turn is over", () => {
 });
 
 const offered: EventKind = { kind: "asked", id: "o", question: "Start “Fix the footer” in its own thread?", choices: ["New thread", "Do it here"], pick: null, offer: { title: "Fix the footer", prompt: "Fix it" } };
+test("an answer from a thread says which, waiting and heard, and is never yours", () => {
+  const from = { thread: "parent", title: "Parent" };
+  const theirs: EventKind = { kind: "answered", id: "q", answer: "A", device: "phone", from };
+  const its = ({ from: whose, sender, answers }: Pick<ItemOf<"message"> | Queued, "from" | "sender" | "answers">) => [whose, sender, answers?.question, answers?.device];
+  const heard = lead(turnsOf(started, asked, finished, theirs, started).all[1]!)[0] as ItemOf<"message">;
+  assert.deepEqual(its(heard), ["thread", from, "Which?", null]);
+  const [waiting] = turnsOf(started, asked, finished, { ...theirs, queued: true }).queue;
+  assert.deepEqual(its(waiting!), ["thread", from, "Which?", null]);
+});
+
 const chose = (choice: string): EventKind => ({ kind: "answered", id: "o", answer: choice, device: "phone" });
 
 test("a task that got its own thread leaves a line, and no message for this one", () => {

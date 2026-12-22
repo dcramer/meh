@@ -69,6 +69,11 @@ pub enum ThreadCommand {
         request: SecretRequestId,
         value: Option<Hidden>,
     },
+    AnswerAsThread {
+        question: QuestionId,
+        answer: String,
+        from: Sender,
+    },
     Suggestion {
         suggestion: SuggestionId,
         act: SuggestionAct,
@@ -180,7 +185,7 @@ impl ThreadCommand {
             Self::CancelWait { .. } => "cancelled a wait in",
             Self::StopTask { .. } => "stopped something in the background of",
             Self::Interrupt => "interrupted",
-            Self::Answer { .. } => "answered",
+            Self::Answer { .. } | Self::AnswerAsThread { .. } => "answered",
             Self::GiveSecret { value: Some(_), .. } => "gave a secret to",
             Self::GiveSecret { value: None, .. } => "didn't give a secret to",
             Self::Suggestion { .. } => "acted on a suggestion in",

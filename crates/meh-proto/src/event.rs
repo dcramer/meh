@@ -198,6 +198,13 @@ pub struct Sender {
     pub title: String,
 }
 
+impl Sender {
+    pub fn introduces(&self, message: &str) -> String {
+        let title = &self.title;
+        format!("From the thread \"{title}\", not the person:\n\n{message}")
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
@@ -653,6 +660,8 @@ pub enum EventKind {
         device: DeviceId,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         queued: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<Sender>,
     },
     QuestionWithdrawn {
         id: QuestionId,

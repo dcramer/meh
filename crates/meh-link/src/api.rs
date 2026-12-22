@@ -70,7 +70,7 @@ use meh_proto::{
     content::Block,
     event::{Archived, Event, EventKind, Live, ModelChoice, Sender, SubthreadEnd, TurnEnd, Usage},
     extension::Notes,
-    id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, ThreadId},
+    id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
     outline::Turn,
     pr::{PrCard, PrId},
     profile::{Account, Harness, Model},
@@ -1002,6 +1002,21 @@ pub struct Finished {
     pub waits_for_you: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<Box<Asks>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct Asks {
+    pub id: QuestionId,
+    pub question: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick: Option<usize>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_the_person: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

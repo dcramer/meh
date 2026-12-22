@@ -41,6 +41,7 @@ use std::{
     process::Command as Process, sync::PoisonError, time::Duration,
 };
 
+mod answering;
 mod attaching;
 mod cleaning;
 mod editing;
@@ -3486,6 +3487,7 @@ async fn a_new_session_knows_the_others_and_what_is_still_open() {
             end,
             waits_for_you: false,
             line: Some(title.len() as u64),
+            question: None,
         };
         let commits = (title == "Kid").then(|| "Its commits are here as kid.".to_owned());
         bench.worker.put_news(news, commits).unwrap();

@@ -4,7 +4,7 @@ import { parse } from "./markdown.ts";
 
 export type Placed = { block: Block; ref: BlockRef };
 export type PlacedStep = Step & { seq: number; began: number | null; took: number | null; cutOff?: boolean };
-export type Answers = { question: string; device: Id };
+export type Answers = { question: string; device: Id | null };
 export type Result = { thread: Id; title: string; tookMs: number | null; end: SubthreadEnd; said: string; asks: boolean; isLatest: boolean; now: SubthreadNow | null };
 export type Going = SubthreadNow & { thread: Id };
 export type Suggested = Suggestion & { started: Id | null };

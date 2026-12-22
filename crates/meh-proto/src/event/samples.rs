@@ -327,6 +327,17 @@ pub fn every_kind() -> Vec<EventKind> {
             answer: text(),
             device,
             queued: true,
+            from: None,
+        },
+        EventKind::Answered {
+            id: question,
+            answer: text(),
+            device,
+            queued: false,
+            from: Some(Sender {
+                thread,
+                title: text(),
+            }),
         },
         EventKind::SubthreadStarted {
             thread,

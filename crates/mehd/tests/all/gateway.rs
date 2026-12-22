@@ -2184,6 +2184,29 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         files: vec![],
     }));
 
+    let choices = vec!["The small one".into(), "The big one".into()];
+    let asked = "Which model?\n\nThe big one takes a day.".to_owned();
+    let asks = there.worker().ask_user(child, asked.clone(), choices, None);
+    asks.await.unwrap();
+    let its_question = async || there.worker().summary(child).unwrap().question;
+    let question = meh_testing::until(its_question, Option::is_some).await;
+    let reads = async || use_tool("thread_read", json!({"thread": child})).await;
+    let shows_it = |read: &Result<String, _>| read.as_ref().is_ok_and(|read| read.contains(&asked));
+    let read = meh_testing::until(reads, shows_it).await.unwrap();
+    assert!(read.contains("2. The big one"), "{read}");
+    use_tool("wait", wait.clone()).await.unwrap();
+    let said = async || told(&here, parent);
+    let points_to_it = |told: &String| told.contains("Its whole question is in thread_read");
+    meh_testing::until(said, points_to_it).await;
+    let answer = json!({"thread": child, "question": question, "answer": "The big one"});
+    for _ in 0..2 {
+        let answered = use_tool("thread_answer", answer.clone()).await.unwrap();
+        assert_eq!(answered, "Sent.");
+    }
+    let said = async || there.worker().last_message(child).unwrap().unwrap();
+    let heard = |said: &String| said.contains("\"Parent\", not the person, answered");
+    meh_testing::until(said, heard).await;
+
     assert!(there.worker().hold_turns());
     let once_more = json!({"thread": child, "message": "Once more"});
     let sent = use_tool("thread_send", once_more).await.unwrap();

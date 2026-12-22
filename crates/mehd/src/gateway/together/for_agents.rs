@@ -18,6 +18,7 @@ use crate::{
         shared::api::{LINKS_AGAIN_WITHIN, comes_back, where_it_runs},
     },
     log_error, now_ms,
+    worker::WorkerError,
 };
 use axum::body::Body;
 use meh_link::{
@@ -106,6 +107,17 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
                         seen: None,
                     };
                     sends_or_holds(gateway, None, thread, sent, parcel).await
+                }
+                ThreadCommand::AnswerAsThread { question, .. } => {
+                    let is_answered = |view: &View| {
+                        let index = view.index();
+                        let mut held = threads::waiting_answers(index, thread).iter();
+                        held.any(|its| its.question == question && threads::may_go(index, its))
+                    };
+                    if gateway.with(|core| is_answered(&core.view())) {
+                        return Err(Failure::from(WorkerError::NoQuestion).into());
+                    }
+                    passes(gateway, thread, command).await
                 }
                 command => passes(gateway, thread, command).await,
             })

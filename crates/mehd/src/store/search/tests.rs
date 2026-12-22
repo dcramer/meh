@@ -7,7 +7,7 @@ use crate::{
     store::{Local, STEPS, Store},
 };
 use meh_proto::{
-    event::{Checks, FileChange, ModelChoice, PrState, PrStatus, PullRequest, StepKind},
+    event::{Checks, FileChange, ModelChoice, PrState, PrStatus, PullRequest, Sender, StepKind},
     id::{DeviceId, ProfileId, ProjectId, QuestionId},
 };
 
@@ -160,9 +160,28 @@ fn commands_files_questions_and_pull_requests_are_found_but_not_what_was_printed
         answer: "Commit the queries".into(),
         device: DeviceId::made_at(1),
         queued: false,
+        from: None,
     };
     bench.log(thread, answered);
     assert_eq!(bench.lines("queries"), ["Commit the queries"]);
+    let by_a_thread = EventKind::Answered {
+        id,
+        answer: "Leave the migrations".into(),
+        device: DeviceId::made_at(1),
+        queued: false,
+        from: Some(Sender {
+            thread,
+            title: "Parent".into(),
+        }),
+    };
+    bench.log(thread, by_a_thread);
+    let search = SearchThreads {
+        words: "migrations".into(),
+        project: None,
+        file: None,
+    };
+    let hits = bench.store.reads().search(&search).unwrap();
+    assert_eq!(hits[0].best.by, By::Thread);
     let pr = PullRequest {
         number: 491,
         url: "https://github.com/acme/api/pull/491".into(),

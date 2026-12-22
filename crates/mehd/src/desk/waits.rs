@@ -228,7 +228,11 @@ impl Desk {
                 continue;
             };
             let its = &listed.summary;
-            let is = format!("{id} \"{}\": {}", its.title, state(&listed.status));
+            let asks = match its.question {
+                Some(_) => ". Its whole question is in thread_read",
+                None => "",
+            };
+            let is = format!("{id} \"{}\": {}{asks}", its.title, state(&listed.status));
             known.insert(id, Other::there(its, is));
             let has_work = listed.status.is_over();
             if has_work && listed.worker != self.own() {
