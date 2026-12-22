@@ -264,13 +264,13 @@ export function createRelay({
 
   async function route(req, res) {
     const pathname = new URL(req.url || "/", "http://localhost").pathname;
-    if (pathname === "/v1/health" || pathname === "/api/v1/health" || pathname === "/") {
+    if (pathname === "/v1/health" || pathname === "/api/push/v1/health" || pathname === "/") {
       return health(req, res);
     }
-    if (pathname === "/v1/pass" || pathname === "/api/v1/pass") {
+    if (pathname === "/v1/pass" || pathname === "/api/push/v1/pass") {
       return pass(req, res);
     }
-    if (pathname === "/v1/push" || pathname === "/api/v1/push") {
+    if (pathname === "/v1/push" || pathname === "/api/push/v1/push") {
       return push(req, res);
     }
     return reply(res, 404, { error: "not_found" });

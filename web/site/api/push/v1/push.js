@@ -1,4 +1,4 @@
-import { sharedRelay } from "../../src/config.js";
+import { sharedRelay } from "../../../src/push/config.js";
 
 export default function handler(req, res) {
   return sharedRelay().push(req, res);
