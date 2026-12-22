@@ -117,7 +117,7 @@ function isTalk(item: Item): boolean {
     case "contact":
       return item.did === "started";
     case "pause":
-      return !item.over;
+      return item.resumed === null;
     case "pr":
       return item.canAct && needsFix(item.pr);
     default:

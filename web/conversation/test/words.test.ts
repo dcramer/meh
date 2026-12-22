@@ -257,6 +257,7 @@ test("a pause says whose limit, and whether it picks up by itself", () => {
   const c1338 = clock(at(13, 38));
   const c1430 = clock(at(14, 30));
   assert.equal(paused(pause, "Work Claude", today), `Work Claude hit its 5-hour limit, so the thread paused at ${c1338}. It'll pick up on its own at ${c1430}.`);
+  assert.equal(paused({ ...pause, over: true }, "Work Claude", today), `Work Claude hit its 5-hour limit, so the thread paused at ${c1338}.`, "it was archived");
   const tries = { ...pause, window: "", tries: true };
   assert.equal(paused(tries, "Codex", today), `Codex hit its limit, so the thread paused at ${c1338}. OpenAI doesn't say when it resets, so meh tries again at ${c1430}, or when you send something.`);
   assert.equal(paused({ ...tries, auto: false }, "Codex", today), `Codex hit its limit, so the thread paused at ${c1338}. It won't pick up until you send something.`);

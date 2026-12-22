@@ -681,6 +681,17 @@ test("a dead sign-in holds the turn, which goes on as the same one", () => {
   assert.equal(only(all[0]!.items, "pause").over, true);
 });
 
+test("archiving ends a pause, and a message after that begins another turn", () => {
+  const pause: EventKind = { kind: "paused", window: "5-hour", until_ms: 0, auto_resume: true, tries_again: false };
+  const archived = [you("a"), started, pause, interrupted, { kind: "archived", why: "by_hand" }] satisfies EventKind[];
+  const { all } = turnsOf(...archived);
+  const { over, resumed } = only(all[0]!.items, "pause");
+  assert.deepEqual([all[0]!.state, over, resumed], ["done", true, null]);
+  assert.deepEqual(all.map((turn) => is(shown(turn))), [["message", "pause"], ["note"]], "why it ended is still there");
+  const { last } = turnsOf(...archived, { kind: "restored" }, you("b"), started);
+  assert.deepEqual([last!.state, only(last!.items, "message").key], ["running", "b"]);
+});
+
 test("tries that hit the limit again stay one pause", () => {
   const out: EventKind[] = [{ kind: "paused", window: "", until_ms: 0, auto_resume: true, tries_again: true }, interrupted];
   const again: EventKind[] = [{ kind: "resumed" }, started, ...out];

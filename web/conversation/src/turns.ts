@@ -420,6 +420,7 @@ export class Turns {
         this.#dropQuestions();
         this.#takeBack();
         this.showBehind([]);
+        this.#endPause();
         this.#say({ key, is: "note", text: `Archived${ARCHIVED[event.why] ?? ""}.`, isDone: event.why === "merged" }, at, this.#between(seq));
         break;
       case "restored":
@@ -707,6 +708,14 @@ export class Turns {
     this.#stopClock(turn, at);
     if (turn.state === "running") turn.state = "paused";
     this.#cutOffSteps(turn);
+  }
+
+  #endPause() {
+    if (!this.#pause || this.#pause.item.over) return;
+    const { turn, item } = this.#pause;
+    item.over = true;
+    this.#touch(turn, item);
+    if (turn.state === "paused") this.#close(turn);
   }
 
   #resume(at: number) {
