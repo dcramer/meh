@@ -236,13 +236,7 @@ mod cutter {
     }
 
     pub fn zoom(scale: f32, _: f32) -> f64 {
-        let whole = gtk::gdk::Display::default()
-            .and_then(|d| d.monitor(0))
-            .map_or(1, |m| {
-                use gtk::gdk::prelude::MonitorExt;
-                m.scale_factor()
-            });
-        f64::from(scale) / f64::from(whole.max(1))
+        scale.into()
     }
 
     fn listen(view: &impl IsA<gtk::Widget>, wanted: bool) {
@@ -567,10 +561,17 @@ mod cutter {
 
 #[cfg(target_os = "linux")]
 pub fn start(cx: &App) -> anyhow::Result<()> {
+    use gtk::{glib::object::CastNone as _, prelude::GtkSettingsExt as _};
     use std::time::{Duration, Instant};
     const BUSY: Duration = Duration::from_millis(6);
     const IDLE: Duration = Duration::from_millis(40);
+    const UNSCALED_DPI: i32 = 96 * 1024;
+    gtk::gdk::set_allowed_backends("x11");
     gtk::init()?;
+    let display = gtk::gdk::Display::default().and_downcast::<gdkx11::X11Display>();
+    display.inspect(|display| display.set_window_scale(1));
+    let settings = gtk::Settings::default();
+    settings.inspect(|settings| settings.set_gtk_xft_dpi(UNSCALED_DPI));
     cx.spawn(async move |cx| {
         let mut last = Instant::now();
         loop {

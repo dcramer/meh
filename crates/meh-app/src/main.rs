@@ -55,6 +55,8 @@ mod unsent;
 mod update_ring;
 mod updates;
 mod web;
+#[cfg(target_os = "linux")]
+mod x11;
 mod zoom;
 
 use gpui_kit::*;
@@ -339,12 +341,6 @@ fn let_another_come_to_the_front() {
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
 }
 
-#[cfg(target_os = "linux")]
-fn in_wsl() -> bool {
-    let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
-    kernel.to_lowercase().contains("microsoft")
-}
-
 fn main() {
     if let Some(answered) = meh_desktop::ssh::answer_ssh() {
         std::process::exit(i32::from(!answered));
@@ -354,13 +350,12 @@ fn main() {
         return;
     }
     #[cfg(target_os = "linux")]
-    unsafe {
-        std::env::remove_var("WAYLAND_DISPLAY");
-        std::env::set_var("GDK_BACKEND", "x11");
-        if in_wsl() && std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none() {
-            std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
-        }
+    if !x11::is_there() {
+        eprintln!("{}", x11::NO_DISPLAY);
+        std::process::exit(1);
     }
+    #[cfg(target_os = "linux")]
+    x11::let_pages_draw();
     #[cfg(windows)]
     fence::folder::tidy();
     #[cfg(windows)]
