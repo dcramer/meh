@@ -12,6 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     compose::{self, Fit},
+    provider_keys::needs_a_model,
     words,
 };
 use meh_link::api::profiles::Room;
@@ -125,6 +126,10 @@ impl Shell {
             .and_then(|id| Some((id, hub.index.state.profiles.get(&id)?)));
         let choice = self.choice(cx).zip(self.profile(cx));
         let of = |(choice, profile): &(ModelChoice, ProfileId)| {
+            if needs_a_model(&hub.index, *profile).is_some() {
+                let words = "Choose models".to_owned();
+                return (words.clone(), words);
+            }
             let model = words::model(&hub.index, *profile, &choice.model);
             (model, words::choice(&hub.index, *profile, choice))
         };

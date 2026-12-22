@@ -4,6 +4,7 @@ mod connectors;
 mod devices;
 mod extensions;
 pub use extensions::Take;
+pub use profiles::Unfolded;
 mod general;
 pub mod habitat;
 mod licenses;
@@ -11,6 +12,7 @@ mod long_list;
 pub mod meters;
 mod page;
 mod profiles;
+
 mod projects;
 mod search;
 mod size_row;
@@ -34,7 +36,10 @@ use gpui_kit::{
 };
 use meh_client::{connectors::row_of, settings::Wanted, sidebar::Page};
 use meh_link::{load::Short, shared::Whose};
-use meh_proto::{id::DeviceId, profile::Harness};
+use meh_proto::{
+    id::{DeviceId, KeyId},
+    profile::Harness,
+};
 use page::page;
 use size_row::Saves;
 use std::{
@@ -64,6 +69,7 @@ pub struct Fields {
     pub turned: BTreeSet<String>,
     refused_sizes: BTreeMap<&'static str, (String, String)>,
     searches: search::Searches,
+    pub models: profiles::Unfolded,
     pub scroll: ScrollHandle,
 }
 
@@ -120,12 +126,39 @@ impl Fields {
 type Save = Rc<dyn Fn(&mut Shell, String, &mut Context<Shell>)>;
 
 impl Shell {
+    pub fn arrive_at_models(&mut self, key: KeyId, cx: &mut Context<Self>) {
+        self.fields.searches.remove(profiles::SEARCH);
+        self.fields.models = profiles::Unfolded::default();
+        self.hub.update(cx, |hub, _| hub.board.looks_at_key(key));
+    }
+
+    fn keys_shown(&self, cx: &App) -> Vec<KeyId> {
+        let state = &self.hub.read(cx).index.state;
+        let shown: Vec<_> = match self.at {
+            At::Settings(Page::Profiles) => state.once_for_each_key().collect(),
+            At::Profile(id) => state.profiles.get_key_value(&id).into_iter().collect(),
+            _ => vec![],
+        };
+        let shown = shown.into_iter();
+        let shown = shown.filter_map(|(_, its)| its.account.provider_key());
+        shown.chain(self.key_being_added(cx)).collect()
+    }
+
     pub fn arrive_at_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.at {
             At::Settings(Page::Profiles) => {
                 self.hub.update(cx, |hub, _| hub.board.looks_at_usage());
             }
-            At::Profile(_) => self.hub.update(cx, |hub, _| hub.board.looks_at_usage()),
+            At::Profile(id) => {
+                let state = &self.hub.read(cx).index.state;
+                let its = state.profiles.get(&id);
+                let key = its.and_then(|its| its.account.provider_key());
+                self.hub.update(cx, |hub, _| {
+                    hub.board.looks_at_usage();
+                    key.into_iter().for_each(|key| hub.board.looks_at_key(key));
+                });
+            }
+            At::KeyModels(key) => self.arrive_at_models(key, cx),
             At::Device(id) => self.follow_load(id, cx),
             At::Settings(Page::Connectors) | At::FoundConnectors | At::AddConnector(_) => {
                 match self.at {
@@ -164,13 +197,16 @@ impl Shell {
         let has_a_service = |id: &Whose| row_of(&self.hub.read(cx).index, *id).is_some();
         let whose = at.whose().filter(has_a_service);
         let is_at_projects_first = self.is_at_projects_first();
+        let keys = self.keys_shown(cx);
         let extensions_of_ms = self.hub.update(cx, |hub, _| {
             let board = &mut hub.board;
             match at {
                 At::Settings(Page::Profiles) | At::Profile(_) => board.wants_usage(),
+                At::KeyModels(key) => board.wants_key(key),
                 At::Device(id) => board.wants_load(id),
                 _ => {}
             }
+            keys.into_iter().for_each(|key| board.wants_key(key));
             let is_in_settings = matches!(at, At::Settings(_));
             if at.offers_connectors() || is_in_settings && board.offers(is_for).answer.is_none() {
                 board.wants_offers(is_for);
@@ -288,6 +324,7 @@ impl Shell {
             At::Credits => self.render_credits(cx),
             At::Settings(Page::Profiles) => self.render_profiles(window, cx),
             At::Profile(id) => self.render_profile(id, cx),
+            At::KeyModels(key) => self.render_models_page(key, window, cx),
             At::Settings(Page::Projects) => self.render_projects(window, cx),
             At::Settings(Page::Connectors) => self.render_connectors(window, cx),
             At::Connector(id) => self.render_connector(id, window, cx),

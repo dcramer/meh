@@ -79,6 +79,16 @@ impl State {
         self.profiles.iter().filter(|(id, _)| self.is_on(**id))
     }
 
+    pub fn once_for_each_key(&self) -> impl Iterator<Item = (&ProfileId, &Profile)> {
+        let mut seen = BTreeSet::new();
+        self.profiles.iter().filter(move |(id, its)| {
+            match its.account.provider().zip(its.account.provider_key()) {
+                Some((provider, key)) => !self.is_turned_off(provider) && seen.insert(key),
+                None => self.is_on(**id),
+            }
+        })
+    }
+
     pub fn extension_name(&self, id: &str) -> String {
         let its = self.extensions.get(id).and_then(|kept| kept.name());
         its.unwrap_or_else(|| meh_proto::extension::name_of(id).to_owned())
@@ -95,7 +105,7 @@ impl State {
         its.unwrap_or_else(|| key.to_string())
     }
 
-    fn with_the_same_key(&self, id: ProfileId) -> BTreeSet<ProfileId> {
+    pub fn with_the_same_key(&self, id: ProfileId) -> BTreeSet<ProfileId> {
         let its = self.profiles.get(&id);
         let key = its.and_then(|its| its.account.provider_key());
         let all = key.into_iter().flat_map(|key| self.paid_with(key));

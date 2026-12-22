@@ -837,6 +837,16 @@ impl Kept {
         Some(ours.shown_as().name.clone())
     }
 
+    pub fn icon(&self) -> Option<String> {
+        let ours = ours_in(&self.manifest).ok()?;
+        Some(ours.shown_as().icon.clone())
+    }
+
+    pub fn makers(&self) -> BTreeSet<String> {
+        let agent = ours_in(&self.manifest).ok().and_then(|ours| ours.agent);
+        agent.map(|agent| agent.makers).unwrap_or_default()
+    }
+
     pub fn runs(&self, apis: &BTreeSet<Api>, maker: Option<&str>) -> bool {
         let agent = ours_in(&self.manifest).ok().and_then(|ours| ours.agent);
         agent.is_some_and(|agent| agent.runs(apis, maker))

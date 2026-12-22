@@ -307,6 +307,7 @@ pub struct Listed {
     pub brings_tools: bool,
     pub is_experimental: bool,
     pub agent: Option<Harness>,
+    pub is_a_provider: bool,
     pub stands: Stands,
 }
 
@@ -320,6 +321,7 @@ impl Listed {
             brings_tools: it.brings.tools.is_some(),
             is_experimental: it.is_experimental,
             agent: None,
+            is_a_provider: it.is.provider.is_some(),
             stands: Stands::Works,
         }
     }
@@ -344,6 +346,7 @@ impl Listed {
             brings_tools: package.is_some_and(|its| its.brings().tools.is_some()),
             is_experimental: is_experimental(&kept.manifest),
             agent: kept.agent(),
+            is_a_provider: kept.provider().is_some(),
             stands: match is_broken {
                 _ if kept.mark.is_empty() => Stands::NeedsANewerGateway,
                 _ if is_newer => Stands::NeedsANewerMeh,

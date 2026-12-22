@@ -12,6 +12,7 @@ use meh_client::{
     compose::{self, Place, ProjectChoice},
     extensions, harness, limits,
     models::{Effort, Menu, NOT_LISTED_YET, Offer},
+    provider_keys::needs_a_model,
     sidebar::Page,
     usage, words,
 };
@@ -242,6 +243,15 @@ impl Shell {
         };
         let now = meh_client::now_ms();
         let menu = Menu::of(index, offered, profile, &choice, now);
+        if let Some(key) = needs_a_model(index, profile) {
+            let turn_on = Line {
+                icon: Some("list-checks"),
+                ..Line::new("Turn one on…", move |shell, window, cx| {
+                    shell.go(At::KeyModels(key), window, cx);
+                })
+            };
+            return below(vec![Line::note("No model is on")], vec![turn_on]);
+        }
         if menu.is_empty() {
             return vec![Line::note(NOT_LISTED_YET)];
         }

@@ -49,13 +49,16 @@ impl Shell {
         let marks = self.marks_experimental_ones(cx);
         let listed = self.listed_extensions(cx).into_iter();
         let (mut agents, others): (Vec<_>, Vec<_>) = listed.partition(|it| it.agent.is_some());
+        let (mut providers, others): (Vec<_>, Vec<_>) =
+            others.into_iter().partition(|it| it.is_a_provider);
+        providers.sort_by_key(|it| it.name.to_lowercase());
         agents.sort_by_key(|it| Harness::ALL.iter().position(|of| Some(*of) == it.agent));
         let mut rows = |those: Vec<Listed>| -> Vec<_> {
             let rows = those.into_iter();
             rows.map(|it| self.render_extension(it, &marks, cx))
                 .collect()
         };
-        let (agents, others) = (rows(agents), rows(others));
+        let (agents, providers, others) = (rows(agents), rows(providers), rows(others));
         let kept = &self.hub.read(cx).index.state.extensions;
         let has_own = kept.keys().any(|id| is_own(id));
         let offered = self.hub.read(cx).offered_extensions();
@@ -64,6 +67,7 @@ impl Shell {
         let more = new.map(|offer| self.render_offered_extension(offer, &marks, cx));
         let others: Vec<_> = others.into_iter().chain(more).collect();
         let agents = (!agents.is_empty()).then(|| section("Agents", agents));
+        let providers = (!providers.is_empty()).then(|| section("Providers", providers));
         let trouble = match (&offered.answer, &offered.is) {
             (Some(_), Is::Unreachable) => None,
             (_, is) => self.hub.read(cx).why_not(is),
@@ -77,7 +81,7 @@ impl Shell {
             Some(all) => head.action(all),
             None => head,
         };
-        let all = [head.render()].into_iter().chain(agents);
+        let all = [head.render()].into_iter().chain(agents).chain(providers);
         let all = all.chain([section("Panels and tools", others)]);
         all.chain(trouble).chain(how).collect()
     }
@@ -161,7 +165,7 @@ impl Shell {
         self.change_agents(Change::TurnExtension { extension, on }, asks, window, cx);
     }
 
-    fn change_agents(
+    pub fn change_agents(
         &mut self,
         change: Change,
         asks: String,

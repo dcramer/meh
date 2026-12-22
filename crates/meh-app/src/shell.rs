@@ -57,7 +57,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     extension::ExtensionId,
-    id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
+    id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId, ThreadId},
     thread::State,
 };
 use std::{cell::Cell, collections::BTreeSet, rc::Rc, time::Duration};
@@ -72,6 +72,7 @@ pub enum At {
     New(Option<ProjectId>),
     Settings(Page),
     Profile(ProfileId),
+    KeyModels(KeyId),
     Connector(ConnectorId),
     ConnectorTools(Whose),
     FoundConnectors,
@@ -128,7 +129,7 @@ impl At {
     pub fn page(self) -> Option<Page> {
         match self {
             Self::Settings(page) => Some(page),
-            Self::Profile(_) => Some(Page::Profiles),
+            Self::Profile(_) | Self::KeyModels(_) => Some(Page::Profiles),
             Self::Project(_) | Self::AddConnector(_) => Some(Page::Projects),
             Self::ExtensionSettings(_) | Self::ConnectorTools(Whose::Extension(_)) => {
                 Some(Page::Extensions)
@@ -152,6 +153,7 @@ impl At {
             | Self::AddConnector(id)
             | Self::Extension(id, _) => state.projects.contains_key(&id),
             Self::Profile(id) => state.profiles.contains_key(&id),
+            Self::KeyModels(key) => state.paid_with(key).next().is_some(),
             Self::ExtensionSettings(id) => {
                 state.extensions.contains_key(id.as_str()) || is_ours(id.as_str())
             }
@@ -1533,7 +1535,7 @@ impl Shell {
                     return Answer::Done;
                 };
                 Answer::Waits(Wait {
-                    on: link.find_at(typed),
+                    on: Box::pin(link.find_at(typed)),
                     to: "connect".into(),
                     then: then(|shell, _, cx| {
                         shell.hub.update(cx, |hub, cx| hub.keep_addresses(cx));

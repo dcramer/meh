@@ -1,15 +1,19 @@
 use crate::{
     hub::Hub,
     look::look,
-    rows::{Row, group, segment, segments},
-    setup::{Setup, Step, handoff::Handoff, listen},
+    names::{self, Named as _},
+    rows::{CORNER, Row, grid, group},
+    settings::Unfolded,
+    setup::{Setup, Step, handoff::Handoff, listen, new_field},
     shell::{At, Shell},
-    ui::{self, Hangs as _, Weight, busy, failed, field, text},
+    ui::{self, Hangs as _, Ring as _, Weight, busy, failed, field, text},
 };
 use gpui_kit::{component::input::InputState, *};
 use meh_client::{
     harness::{By, CHATGPT, about},
     now_ms,
+    paying::{self, KeyFrom},
+    provider_keys::{KEPT_BY_THE_GATEWAY, Provider, WHAT_MODELS_ARE_FOR, how_many_on},
     sidebar::Page,
     words,
 };
@@ -29,9 +33,10 @@ use meh_link::{
     shared::Profile,
 };
 use meh_proto::{
-    id::{DeviceId, ProfileId},
+    id::{DeviceId, KeyId, ProfileId},
     profile::{Account, Harness},
 };
+use std::collections::{BTreeMap, BTreeSet};
 
 const EVERYWHERE: &str = "global";
 const NOWHERE: &str = "None of your devices are online, so there's nowhere to sign in.";
@@ -41,6 +46,7 @@ pub struct Adding {
     harness: Harness,
     how: How,
     here: Vec<SignedInAccount>,
+    here_on: DeviceId,
     new: ProfileId,
     again: Option<ProfileId>,
     then: Vec<DeviceId>,
@@ -53,8 +59,35 @@ enum How {
     Signing(By),
 }
 
+#[derive(Clone)]
+struct ItsKey {
+    its: Provider,
+    name: Entity<InputState>,
+    agents: BTreeSet<Harness>,
+}
+
+impl ItsKey {
+    fn name(&self, cx: &App) -> Option<String> {
+        let name = self.name.read(cx).value().trim().to_owned();
+        Some(name).filter(|name| !name.is_empty())
+    }
+
+    fn lacks(&self, key: &str, cx: &App) -> Option<&'static str> {
+        if self.its.has_one_already && self.name(cx).is_none() {
+            return Some("Enter a name");
+        }
+        if key.is_empty() {
+            return Some("Enter the key");
+        }
+        self.agents.is_empty().then_some("Pick an agent")
+    }
+}
+
 enum Stage {
     Kind,
+    Keys,
+    Provider(ItsKey),
+    Models(ProfileId),
     Installing,
     Key,
     AgentPlatform {
@@ -89,7 +122,7 @@ impl Adding {
     }
 
     pub fn is_choosing(&self) -> bool {
-        matches!(self.stage, Stage::Kind) && self.again.is_none()
+        matches!(self.stage, Stage::Kind | Stage::Keys) && self.again.is_none()
     }
 
     pub fn is_getting_a_page(&self) -> bool {
@@ -109,12 +142,21 @@ impl Adding {
         matches!(self.stage, Stage::Installing) && its.presence(self.harness) == Presence::Here
     }
 
+    pub fn is_new(&self) -> bool {
+        self.again.is_none()
+    }
+
+    pub fn has_added_it(&self) -> bool {
+        matches!(self.stage, Stage::Models(_))
+    }
+
     fn new(worker: DeviceId, harness: Harness) -> Self {
         Self {
             worker,
             harness,
             how: How::Signing(By::Subscription),
             here: vec![],
+            here_on: worker,
             new: ProfileId::made_at(now_ms()),
             again: None,
             then: vec![],
@@ -167,16 +209,6 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.add_profile_for(worker, None, window, cx);
-    }
-
-    fn add_profile_for(
-        &mut self,
-        worker: DeviceId,
-        agent: Option<Harness>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
         let index = &self.hub.read(cx).index;
         let group = match self.at {
             At::New(Some(project)) => index.state.projects.get(&project),
@@ -187,7 +219,7 @@ impl Shell {
         let used = |harness: &Harness| its.presence(*harness) == Presence::Here;
         let on = Harness::ALL.into_iter();
         let mut on = on.filter(|agent| place::runs_agent(index, worker, *agent));
-        let first = agent.or_else(|| on.clone().find(used));
+        let first = on.clone().find(used);
         let Some(first) = first.or_else(|| on.next()) else {
             return self.go(At::Settings(Page::Extensions), window, cx);
         };
@@ -213,6 +245,10 @@ impl Shell {
 
     pub fn sign_in_to(&mut self, profile: ProfileId, window: &mut Window, cx: &mut Context<Self>) {
         let index = &self.hub.read(cx).index;
+        let its = index.state.profiles.get(&profile);
+        if its.is_some_and(|its| its.account.provider_key().is_some()) {
+            return self.ask_for_another_key(profile, window, cx);
+        }
         let could =
             |id: &DeviceId| place::could_run(index, *id, profile) && index.device(*id).is_online();
         let gateway = self.link(cx).map(|link| link.paired().gateway);
@@ -245,6 +281,9 @@ impl Shell {
         else {
             return;
         };
+        if shared.account.provider_key().is_some() {
+            return self.ask_for_another_key(profile, window, cx);
+        }
         let Some(how) = By::of(&shared.account) else {
             return self.look_on_device(worker, (profile, shared), window, cx);
         };
@@ -309,9 +348,7 @@ impl Shell {
         }
         if adding.how == How::Signing(By::Key) {
             adding.stage = Stage::Key;
-            let starts = about(harness).key.starts;
-            let field = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(starts));
-            listen(&field, window, cx);
+            let field = secret_field(about(harness).key.starts, window, cx);
             field.update(cx, |field, cx| field.focus(window, cx));
             if let Some(setup) = &mut self.setup {
                 setup.field = field;
@@ -390,6 +427,7 @@ impl Shell {
             window,
             cx,
             move |shell, added, window, cx| match added {
+                Ok(id) if matches!(back, Stage::Provider(_)) => shell.picks_models(id, window, cx),
                 Ok(id) => shell.use_profile(id, window, cx),
                 Err(error) => shell.profile_failed(back, error, cx),
             },
@@ -550,8 +588,26 @@ impl Shell {
         }
         let Some(adding) = self.adding() else { return };
         match &adding.stage {
-            Stage::Kind if adding.again.is_none() => {}
-            Stage::Kind => self.begin(window, cx),
+            Stage::Kind | Stage::Keys if adding.again.is_none() => {}
+            Stage::Models(id) => {
+                let id = *id;
+                self.use_profile(id, window, cx);
+            }
+            Stage::Provider(asked) => {
+                let asked = asked.clone();
+                if asked.lacks(&typed, cx).is_some() {
+                    return;
+                }
+                let from = ProfileSource::Provider {
+                    provider: asked.its.id.clone(),
+                    key: Hidden(typed),
+                    name: asked.name(cx),
+                    agents: asked.agents.clone(),
+                };
+                self.waits_for_an_answer();
+                self.tries(from, Stage::Provider(asked), window, cx);
+            }
+            Stage::Kind | Stage::Keys => self.begin(window, cx),
             Stage::Browser { .. } if !typed.is_empty() => self.back_from_chatgpt(typed, window, cx),
             Stage::Key if typed.is_empty() => {}
             Stage::Key => {
@@ -639,7 +695,10 @@ impl Shell {
     fn pick_an_account_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.end_handoff(cx);
         if let Some(adding) = self.adding() {
-            adding.stage = Stage::Kind;
+            adding.stage = match adding.stage {
+                Stage::Provider(_) | Stage::Key => Stage::Keys,
+                _ => Stage::Kind,
+            };
         }
         if let Some(setup) = &mut self.setup {
             (setup.trouble, setup.waiting) = (None, false);
@@ -663,28 +722,30 @@ impl Shell {
         let ready = !typed.read(cx).value().trim().is_empty();
         let sign_in = format!("Sign in to {agent} on {device}");
         match &adding.stage {
-            Stage::Kind if adding.again.is_some() => {
+            Stage::Kind | Stage::Keys if adding.again.is_some() => {
                 let again = self.next_button("Try again", true, cx);
                 (sign_in, vec![self.foot(None, vec![again], cx)])
             }
-            Stage::Kind => (
-                "Add a profile".into(),
-                self.render_kind(adding, &device, cx),
+            Stage::Kind => ("Add a profile".into(), self.render_kind(adding, cx)),
+            Stage::Keys => ("Add an API key".into(), self.render_keys(adding, cx)),
+            Stage::Provider(asked) => (
+                KeyFrom::Provider(asked.its.clone()).title(),
+                self.render_provider(asked, cx),
             ),
+            Stage::Models(_) => self.render_pick_models(cx),
             Stage::Handoff(its) if *its.is() == AgentSignInIs::Installing => {
                 self.render_installing(adding, &device, cx)
             }
             Stage::Installing => self.render_installing(adding, &device, cx),
             Stage::Key => {
-                let kept = "Your gateway keeps it for all your devices. It can't be read back.";
                 let label = if *waiting { "Checking it" } else { "Add" };
                 let next = self.next_button(label, ready, cx);
                 let content = vec![
                     field("API key", typed, cx),
-                    ui::quiet(kept, cx).mt(px(-10.)).into_any_element(),
+                    kept_by_the_gateway(cx),
                     self.foot(None, vec![next], cx),
                 ];
-                (about(adding.harness).key.title.to_owned(), content)
+                (KeyFrom::Maker(adding.harness).title(), content)
             }
             Stage::AgentPlatform { location } => {
                 let how = format!("{device} signs in with the login gcloud keeps on it.");
@@ -756,7 +817,7 @@ impl Shell {
         let Step::Profile(adding) = &self.setup.as_ref()?.step else {
             return None;
         };
-        let can = adding.again.is_none() && !matches!(adding.stage, Stage::Kind);
+        let can = adding.is_new() && !matches!(adding.stage, Stage::Kind | Stage::Models(_));
         can.then(|| {
             ui::button("accounts", "Back", Weight::Quiet, cx)
                 .on_click(
@@ -766,79 +827,260 @@ impl Shell {
         })
     }
 
-    fn render_kind(
-        &self,
-        adding: &Adding,
-        device: &str,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let now = adding.harness;
+    fn render_kind(&self, adding: &Adding, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let state = &self.hub.read(cx).index.state;
+        let on = self.agents_that_run(adding, cx);
+        let agents: Vec<_> = on.keys().copied().collect();
+        let device = self.hub.read(cx).device_name(adding.here_on);
+        let here = adding.here.iter().enumerate();
+        let here = here.filter(|(_, its)| on.contains_key(&its.harness));
+        let here = here.map(|(at, its)| {
+            let who = words::account(its.harness, &its.account);
+            let detail = format!("Already signed in on {device}");
+            (How::Here(at), its.harness, who, detail)
+        });
+        let plans = paying::plans(&agents).into_iter().map(|(agent, way)| {
+            let (name, detail) = (way.name.to_owned(), way.detail.to_owned());
+            (How::Signing(way.by), agent, name, detail)
+        });
+        let keys = paying::keys(state, &agents);
+        let ways = here.chain(plans).enumerate();
+        let ways = ways.map(|(at, (how, agent, name, detail))| {
+            let worker = on[&agent];
+            let begin = cx.listener(move |shell, _, window, cx| {
+                if let Some(adding) = shell.adding() {
+                    (adding.how, adding.harness, adding.worker) = (how, agent, worker);
+                }
+                shell.trouble_is_over();
+                shell.begin(window, cx);
+            });
+            Row::new(name)
+                .detail(detail)
+                .state(agent.name(), cx)
+                .on_one_line()
+                .opens(("way", at), begin)
+                .render(cx)
+        });
+        let mut ways: Vec<_> = ways.collect();
+        if !keys.is_empty() {
+            let open = cx.listener(|shell, _, _, cx| shell.shows(Stage::Keys, cx));
+            let row = Row::new("API key").detail(paying::whose_keys(&keys));
+            ways.push(row.opens("keys", open).render(cx));
+        }
+        let mut content = vec![group(ways)];
+        content.extend(self.group_of_new(cx));
+        content.push(self.foot(None, vec![], cx));
+        content
+    }
+
+    fn agents_that_run(&self, adding: &Adding, cx: &App) -> BTreeMap<Harness, DeviceId> {
         let index = &self.hub.read(cx).index;
-        let runs_on = |agent: Harness| {
-            let is_there = |id: &DeviceId| index.device(*id).is_online();
-            let others = index.workers.keys().copied().filter(is_there);
-            let mut all = std::iter::once(adding.worker).chain(others);
-            all.find(|id| place::runs_agent(index, *id, agent))
-        };
-        let on = Harness::ALL.into_iter();
-        let on = on.filter_map(|agent| Some((agent, runs_on(agent)?)));
-        let on: Vec<_> = on.collect();
-        let worker = adding.worker;
-        let agents = on.into_iter().map(|(harness, on)| {
-            segment(harness.name(), harness.name(), now == harness, cx)
-                .flex_row_reverse()
-                .gap(px(8.))
-                .child(ui::agent(harness, &look(cx)))
+        let is_there = |id: &DeviceId| index.device(*id).is_online();
+        let others = index.workers.keys().copied().filter(is_there);
+        let devices: Vec<_> = std::iter::once(adding.worker).chain(others).collect();
+        let all = Harness::ALL.into_iter().filter_map(|agent| {
+            let mut devices = devices.iter().copied();
+            let on = devices.find(|id| place::runs_agent(index, *id, agent))?;
+            Some((agent, on))
+        });
+        all.collect()
+    }
+
+    fn render_keys(&self, adding: &Adding, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let look = look(cx);
+        let on = self.agents_that_run(adding, cx);
+        let agents: Vec<_> = on.keys().copied().collect();
+        let keys = paying::keys(&self.hub.read(cx).index.state, &agents);
+        let tiles = keys.into_iter().map(|from| {
+            let device = match &from {
+                KeyFrom::Maker(agent) => on.get(agent).copied(),
+                KeyFrom::Provider(_) => None,
+            };
+            let name = SharedString::from(from.name().to_owned());
+            let runs = ui::quiet(paying::names(from.agents()), cx).truncate();
+            let tile = div()
+                .id(SharedString::from(format!("key-of-{}", from.id())))
+                .role(Role::Link)
+                .named(name.clone())
+                .relative()
+                .tab_index(0)
+                .size_full()
+                .min_h(px(60.))
+                .px(px(16.))
+                .py(px(10.))
+                .flex()
+                .flex_col()
+                .justify_center()
+                .gap(px(1.))
+                .cursor_pointer()
+                .hover(|style| style.bg(look.raise_2))
+                .ring(look.focus)
+                .child(ui::steady(name, true))
+                .child(runs)
                 .on_click(cx.listener(move |shell, _, window, cx| {
-                    if on != worker {
-                        return shell.add_profile_for(on, Some(harness), window, cx);
-                    }
-                    if let Some(adding) = shell.adding() {
-                        adding.harness = harness;
-                    }
-                    if let Some(setup) = &mut shell.setup {
-                        setup.trouble = None;
+                    shell.asks_for_a_key(from.clone(), device, window, cx);
+                }));
+            div().bg(look.panel).overflow_hidden().child(tile)
+        });
+        let tiles = tiles.collect();
+        vec![grid(tiles, 2), self.foot(None, vec![], cx)]
+    }
+
+    fn asks_for_a_key(
+        &mut self,
+        from: KeyFrom,
+        device: Option<DeviceId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.trouble_is_over();
+        let Some(adding) = self.adding() else { return };
+        let its = match from {
+            KeyFrom::Maker(agent) => {
+                (adding.how, adding.harness) = (How::Signing(By::Key), agent);
+                adding.worker = device.unwrap_or(adding.worker);
+                return self.begin(window, cx);
+            }
+            KeyFrom::Provider(its) => its,
+        };
+        let name = new_field("Such as Work", window, cx);
+        let key = secret_field("", window, cx);
+        let first = if its.has_one_already { &name } else { &key };
+        first.update(cx, |field, cx| field.focus(window, cx));
+        if let Some(setup) = &mut self.setup {
+            setup.field = key;
+        }
+        let agents = its.agents.iter().copied().collect();
+        self.shows(Stage::Provider(ItsKey { its, name, agents }), cx);
+    }
+
+    fn render_provider(&self, asked: &ItsKey, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(setup) = &self.setup else {
+            return vec![];
+        };
+        let chips = asked.its.agents.iter().map(|agent| {
+            let agent = *agent;
+            let on = asked.agents.contains(&agent);
+            ui::choice(agent.slug(), agent.name(), on, cx)
+                .role(Role::CheckBox)
+                .aria_selected(on)
+                .flex_row_reverse()
+                .gap(px(7.))
+                .child(ui::agent(agent, &look(cx)))
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    if let Some(Stage::Provider(asked)) = shell.adding().map(|it| &mut it.stage)
+                        && !asked.agents.remove(&agent)
+                    {
+                        asked.agents.insert(agent);
                     }
                     cx.notify();
                 }))
         });
-        let mut ways: Vec<(How, String, String)> = vec![];
-        for (at, account) in adding.here.iter().enumerate() {
-            if account.harness == now {
-                let who = words::account(now, &account.account);
-                ways.push((How::Here(at), who, format!("Already signed in on {device}")));
-            }
-        }
-        ways.extend(about(now).ways.iter().map(|way| {
-            let (name, detail) = (way.name.to_owned(), way.detail.to_owned());
-            (How::Signing(way.by), name, detail)
-        }));
-        let ways = ways
-            .into_iter()
-            .enumerate()
-            .map(|(at, (how, name, detail))| {
-                Row::new(name)
-                    .detail(detail)
-                    .opens(
-                        ("way", at),
-                        cx.listener(move |shell, _, window, cx| {
-                            if let Some(adding) = shell.adding() {
-                                adding.how = how;
-                            }
-                            if let Some(setup) = &mut shell.setup {
-                                setup.trouble = None;
-                            }
-                            shell.begin(window, cx);
-                        }),
-                    )
-                    .render(cx)
-                    .min_h(px(52.))
-            });
-        let ways = group(ways.collect::<Vec<_>>());
-        let mut content = vec![segments(agents, cx).self_start().into_any_element()];
-        content.extend(self.group_of_new(cx));
-        content.push(ways);
-        content.push(self.foot(None, vec![], cx));
+        let chips = div().flex().flex_wrap().gap(px(4.)).children(chips);
+        let agents = div().flex().flex_col().gap(px(6.));
+        let agents = agents
+            .child(ui::label("Agents that may use it", cx))
+            .child(chips);
+        let lacks = asked.lacks(setup.field.read(cx).value().trim(), cx);
+        let label = if setup.waiting { "Checking it" } else { "Next" };
+        let next = self.next_button(label, lacks.is_none(), cx);
+        let lacks = lacks.map(|lacks| ui::quiet(lacks, cx).into_any_element());
+        let name = asked.its.has_one_already;
+        let name = name.then(|| field("Name", &asked.name, cx));
+        let mut content: Vec<_> = name.into_iter().collect();
+        content.push(field("API key", &setup.field, cx));
+        content.push(kept_by_the_gateway(cx));
+        content.push(agents.into_any_element());
+        content.push(self.foot(lacks, vec![next], cx));
         content
     }
+
+    fn picks_models(&mut self, id: ProfileId, window: &mut Window, cx: &mut Context<Self>) {
+        let search = new_field("Search models", window, cx);
+        if let Some(setup) = &mut self.setup {
+            (setup.field, setup.waiting) = (search, false);
+        }
+        self.trouble_is_over();
+        self.fields.models = Unfolded::default();
+        self.shows(Stage::Models(id), cx);
+        self.follow_whats_shown(cx);
+    }
+
+    pub fn key_being_added(&self, cx: &App) -> Option<KeyId> {
+        let Step::Profile(adding) = &self.setup.as_ref()?.step else {
+            return None;
+        };
+        let Stage::Models(id) = adding.stage else {
+            return None;
+        };
+        let state = &self.hub.read(cx).index.state;
+        state.profiles.get(&id)?.account.provider_key()
+    }
+
+    fn render_pick_models(&self, cx: &mut Context<Self>) -> (String, Vec<AnyElement>) {
+        let Some(setup) = &self.setup else {
+            return Default::default();
+        };
+        let hub = self.hub.read(cx);
+        let key = self.key_being_added(cx);
+        let listed = key.and_then(|key| hub.board.models_of_key(key).answer);
+        let on = key.map_or(0, |key| {
+            how_many_on(&hub.index.state, key, listed.as_deref())
+        });
+        let name = key.map(|key| hub.index.state.key_name(key));
+        let typed = setup.field.read(cx).value().trim().to_owned();
+        let models = match key {
+            Some(key) => self.render_models_of(key, &typed, cx),
+            None => busy("Getting its models", cx),
+        };
+        let models = div()
+            .id("models-to-pick")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .rounded(CORNER)
+            .child(models);
+        let search = ui::input(&setup.field).cleanable();
+        let search = names::field("Search models", search.aria_label("Search models"));
+        let on = ui::quiet(format!("{on} on"), cx).into_any_element();
+        let done = self.next_button("Done", true, cx);
+        let content = vec![
+            ui::quiet(WHAT_MODELS_ARE_FOR, cx)
+                .mt(px(-10.))
+                .into_any_element(),
+            search.into_any_element(),
+            models.into_any_element(),
+            self.foot(Some(on), vec![done], cx),
+        ];
+        (format!("Models in {}", name.unwrap_or_default()), content)
+    }
+
+    fn shows(&mut self, stage: Stage, cx: &mut Context<Self>) {
+        if let Some(adding) = self.adding() {
+            adding.stage = stage;
+        }
+        cx.notify();
+    }
+
+    fn trouble_is_over(&mut self) {
+        if let Some(setup) = &mut self.setup {
+            setup.trouble = None;
+        }
+    }
+}
+
+fn kept_by_the_gateway(cx: &App) -> AnyElement {
+    ui::quiet(KEPT_BY_THE_GATEWAY, cx)
+        .mt(px(-10.))
+        .into_any_element()
+}
+
+fn secret_field(
+    starts: &'static str,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> Entity<InputState> {
+    let field = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(starts));
+    listen(&field, window, cx);
+    field
 }

@@ -5,6 +5,7 @@ import { createServer } from 'node:https';
 import { join, resolve } from 'node:path';
 import * as github from './github.mjs';
 import * as icons from './icons.mjs';
+import * as openrouter from './openrouter.mjs';
 import * as sentry from './sentry.mjs';
 import { answers } from './tickets.mjs';
 
@@ -69,7 +70,7 @@ export const ODD = {
   variables: { command: 'tickets', env: Object.fromEntries(many(150, (at) => [`VARIABLE_${at}`, '1'])) },
 };
 
-export const hosts = () => [...new Set([SENTRY, TAKES_A_TOKEN, ...sentry.hosts(), ...[...fs.readFileSync(LIST, 'utf8').matchAll(/"https:\/\/((?:mcp|api)\.[^/"]+)/g)].map(([, host]) => host)])];
+export const hosts = () => [...new Set([SENTRY, TAKES_A_TOKEN, ...sentry.hosts(), ...openrouter.hosts(), ...[...fs.readFileSync(LIST, 'utf8').matchAll(/"https:\/\/((?:mcp|api)\.[^/"]+)/g)].map(([, host]) => host)])];
 
 export function certify(folder) {
   const at = (name) => join(folder, name);
@@ -102,6 +103,10 @@ async function answer(request, response) {
   const { pathname, searchParams } = new URL(request.url, here);
   if (icons.sites().includes(host)) return icons.answer(host, pathname, response);
   const say = (it, status = 200) => response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(it));
+  if (openrouter.hosts().includes(host)) {
+    const { status, body: its } = await openrouter.answers(new URL(request.url, here), request.headers.authorization);
+    return say(its, status);
+  }
   const parts = [];
   for await (const part of request) parts.push(part);
   const bytes = Buffer.concat(parts);

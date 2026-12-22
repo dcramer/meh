@@ -18,7 +18,7 @@ use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     profile::Harness,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const NEW: &str = "new";
 
@@ -530,6 +530,18 @@ pub struct Candidate {
     pub room: Room,
     pub signed_in: bool,
     pub used_last: bool,
+}
+
+pub fn last_of(index: &Index, id: ProfileId) -> Vec<Harness> {
+    let gone = index.state.with_the_same_key(id);
+    let all = index.state.profiles.iter();
+    let (gone, left): (Vec<_>, Vec<_>) = all.partition(|(id, _)| gone.contains(id));
+    let stays = |agent| left.iter().any(|(_, its)| its.harness == agent);
+    let agents: BTreeSet<_> = gone.iter().map(|(_, its)| its.harness).collect();
+    let agents = agents.into_iter();
+    agents
+        .filter(|agent| !stays(*agent) && is_anywhere(index, *agent))
+        .collect()
 }
 
 pub fn candidates(

@@ -2,6 +2,7 @@ use meh_client::{
     agents::{self, Act, Behind},
     compose, devices,
     harness::{By, about, agent_icon},
+    paying::KeyFrom,
     system::{System, device_icon},
     words,
 };
@@ -63,7 +64,7 @@ pub fn agent_choices(state: &State) -> Vec<Value> {
                 "name": harness.name(),
                 "short_name": harness.short_name(),
                 "icon": agent_icon(harness),
-                "key_title": info.key.title,
+                "key_title": KeyFrom::Maker(harness).title(),
                 "key_placeholder": info.key.starts,
                 "site_name": info.site.name,
                 "ways": ways,
