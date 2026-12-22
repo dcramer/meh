@@ -692,7 +692,19 @@ mod tests {
         command.current_dir(&*folder);
         let mut runs = command.process_group(0).spawn().unwrap();
         started(Some(runs.id()), &environment);
-        until(async || ready.exists(), |is_ready| *is_ready).await;
+        let is_agent = |program: &String| Path::new(program) == agent;
+        let not_yet_programs_of_their_own = || {
+            let its = all(|variable| of(&[thread])(variable).then_some(()));
+            let copies = its
+                .iter()
+                .filter(|(pid, ())| first_words(pid).iter().any(is_agent));
+            copies.count() - 1
+        };
+        until(
+            async || ready.exists() && not_yet_programs_of_their_own() == 0,
+            |is_ready| *is_ready,
+        )
+        .await;
         let reaper = std::thread::spawn(move || runs.wait());
         stop_program(thread, |program| Path::new(program) == agent);
         reaper.join().unwrap().unwrap();
