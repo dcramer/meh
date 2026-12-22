@@ -22,6 +22,7 @@ async fn signing_in_or_out_outside_meh_is_noticed() {
         account: Account::Subscription {
             email: Some("dana@acme.dev".into()),
             plan: Some("max".into()),
+            organization: None,
         },
     };
     change(&client, [profile]).await;

@@ -23,7 +23,7 @@ use crate::{
 use axum::http::Method;
 use meh_link::release::Version;
 use meh_proto::{
-    profile::{Account, Harness},
+    profile::{Account, Harness, Organization},
     quota::Reading,
     skills::Skill,
 };
@@ -80,6 +80,33 @@ static MODELS: ModelService = ModelService {
     may_add: &["beta"],
     key_in: KeyIn::Header("x-api-key"),
 };
+
+fn whose_in(own: Option<&Path>) -> Value {
+    whose(&own.map_or_else(|| folder_from(HOME, ""), Path::to_owned))
+}
+
+fn plan_of(about: &Value) -> Account {
+    let text = |key: &str| about[key].as_str().map(str::to_owned);
+    Account::Subscription {
+        email: text("emailAddress"),
+        plan: None,
+        organization: text("organizationUuid").map(|id| Organization {
+            id,
+            name: text("organizationName").unwrap_or_default(),
+        }),
+    }
+}
+
+fn with_its_organization(mut account: Account, about: &Value) -> Account {
+    let kept = plan_of(about);
+    let is_its = account.has_the_email_of(&kept);
+    if let Account::Subscription { organization, .. } = &mut account
+        && is_its
+    {
+        *organization = kept.organization().cloned();
+    }
+    account
+}
 
 fn whose(folder: &Path) -> Value {
     let about = std::fs::read(folder.join(".claude.json")).unwrap_or_default();
@@ -186,17 +213,17 @@ impl super::OnDevice for OnDevice {
 
     fn sign_of_a_sign_in(&self, own: Option<&Path>) -> SignOfASignIn {
         let folder = own.map_or_else(|| self.settings_folder(), Path::to_owned);
-        let about = own.map_or_else(|| folder_from(HOME, ""), Path::to_owned);
-        let about = whose(&about);
-        let account = about["accountUuid"].as_str();
+        let about = whose_in(own);
+        let ids = ["accountUuid", "organizationUuid"].map(|id| about[id].as_str());
+        let ids: Vec<_> = ids.into_iter().flatten().collect();
         SignOfASignIn {
             is_kept: folder.join(ITS_SIGN_IN).is_file(),
-            account: account.map(str::to_owned),
+            account: (!ids.is_empty()).then(|| ids.join("/")),
         }
     }
 
-    fn signed_in_as(&self, folder: &Path) -> Option<String> {
-        Some(whose(folder)["emailAddress"].as_str()?.to_owned())
+    fn signed_in_as(&self, folder: &Path) -> Option<Account> {
+        Some(plan_of(&whose(folder)))
     }
 
     fn can_run_as_it_is(&self) -> bool {
@@ -345,7 +372,10 @@ impl ProbesTrait for Probes {
             let lease = self.lease(shop).await?;
             let claude = shop.programs.ready(Harness::ClaudeCode)?;
             let asked = lease.sidecar.inspect(&claude.path, sign_in).await;
-            asked.map_err(|error| error.to_string())
+            let (account, models) = asked.map_err(|error| error.to_string())?;
+            let about = whose_in(sign_in.home.as_deref());
+            let account = account.map(|its| with_its_organization(its, &about));
+            Ok((account, models))
         })
     }
 
@@ -475,7 +505,30 @@ impl LiveHarness for Live {
 #[cfg(test)]
 mod tests {
     use super::{OTHER_WAYS_IN, has_another_way_in, settings_file};
-    use meh_proto::profile::Harness;
+    use meh_proto::profile::{Account, Harness};
+
+    #[test]
+    fn a_plan_has_the_organization_claude_code_keeps_for_its_address() {
+        let about = serde_json::json!({
+            "accountUuid": "a", "emailAddress": "Dana@acme.dev",
+            "organizationUuid": "o", "organizationName": "Acme",
+        });
+        let organization_of = |email: &str| {
+            let account = Account::Subscription {
+                email: Some(email.into()),
+                plan: Some("team".into()),
+                organization: None,
+            };
+            let its = super::with_its_organization(account, &about);
+            its.organization()
+                .map(|its| (its.id.clone(), its.name.clone()))
+        };
+        assert_eq!(
+            organization_of("dana@acme.dev"),
+            Some(("o".into(), "Acme".into()))
+        );
+        assert_eq!(organization_of("sam@acme.dev"), None, "it kept another's");
+    }
     use std::{collections::BTreeSet, path::Path};
 
     #[test]

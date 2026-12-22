@@ -16,7 +16,7 @@ use crate::{
 use meh_proto::{
     event::ModelChoice,
     id::{DeviceId, ProfileId, ProjectId},
-    profile::{Harness, Model},
+    profile::{Harness, Model, Organization},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -97,6 +97,8 @@ pub struct AgentsThere {
     pub versions: BTreeMap<String, AgentVersion>,
     pub sign_outs: BTreeMap<ProfileId, String>,
     pub own_sign_ins: Option<BTreeMap<String, OwnSignIn>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub organizations: BTreeMap<ProfileId, Organization>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -315,6 +317,7 @@ mod tests {
                 account: Account::Subscription {
                     email: None,
                     plan: None,
+                    organization: None,
                 },
                 group: None,
             };

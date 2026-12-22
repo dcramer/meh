@@ -210,6 +210,7 @@ fn account() -> Account {
     Account::Subscription {
         email: Some("dana@acme.dev".into()),
         plan: None,
+        organization: None,
     }
 }
 

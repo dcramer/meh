@@ -27,6 +27,7 @@ fn found(email: &str) -> FoundAccount {
     let account = Account::Subscription {
         email: Some(email.into()),
         plan: None,
+        organization: None,
     };
     let opus = Model {
         id: "opus".into(),

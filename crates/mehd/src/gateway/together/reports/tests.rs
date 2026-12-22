@@ -26,6 +26,7 @@ fn codex(of: &str) -> Profile {
         account: Account::Subscription {
             email: Some(format!("dana@{of}")),
             plan: None,
+            organization: None,
         },
         group: None,
     }

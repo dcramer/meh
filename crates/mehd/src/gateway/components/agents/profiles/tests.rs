@@ -4,7 +4,7 @@ use crate::gateway::{
     bench::{Adds, Bench, allow, project},
 };
 use meh_link::api::{Report, WorkerInfo, profiles::RemoveProfile};
-use meh_proto::id::ProjectId;
+use meh_proto::{id::ProjectId, profile::Organization};
 
 const CLAUDE: Harness = Harness::ClaudeCode;
 
@@ -12,6 +12,7 @@ fn person(email: &str) -> Account {
     Account::Subscription {
         email: Some(email.into()),
         plan: Some("max".into()),
+        organization: None,
     }
 }
 
@@ -84,6 +85,60 @@ fn a_brought_profile_keeps_its_name_unless_another_has_it() {
     );
 }
 
+fn plan_in(id: &str, name: &str) -> Account {
+    Account::Subscription {
+        email: Some("dana@acme.dev".into()),
+        plan: None,
+        organization: Some(Organization {
+            id: id.into(),
+            name: name.into(),
+        }),
+    }
+}
+
+#[test]
+fn a_plan_of_your_own_and_a_companys_seat_with_one_address_are_two_profiles() {
+    let bench = Bench::new();
+    let (own, seat) = (ProfileId::made_at(1), ProfileId::made_at(2));
+    let personal = plan_in("1", "dana@acme.dev's Organization");
+    assert_eq!(adds(&bench, own, personal, None).unwrap(), own);
+    let companys = || plan_in("2", "Acme");
+    assert_eq!(adds(&bench, seat, companys(), None).unwrap(), seat);
+    assert_eq!(
+        adds(&bench, ProfileId::made_at(3), companys(), None).unwrap(),
+        seat
+    );
+    let profiles = bench.gateway.index().state.profiles;
+    assert_eq!(profiles[&own].name, "Claude");
+    assert_eq!(profiles[&seat].name, "Claude (Acme)");
+    let why = adds(&bench, own, companys(), None).unwrap_err().to_string();
+    assert_eq!(why, "that's another organization, not the one Claude uses");
+}
+
+#[test]
+fn a_profile_from_before_gets_the_organization_its_device_found_once() {
+    let bench = Bench::new();
+    let (gateway, id) = (&bench.gateway, ProfileId::made_at(1));
+    adds(&bench, id, person("dana@acme.dev"), None).unwrap();
+    let (link, _orders) = gateway.link(gateway.id());
+    let found = |id: ProfileId, organization: &str| {
+        let its = plan_in(organization, "Acme").organization().cloned();
+        let mut info = WorkerInfo::default();
+        info.agents.organizations = [(id, its.unwrap())].into();
+        let reported = gateway.report(gateway.id(), link, vec![Report::Info { info }]);
+        assert!(reported.unwrap());
+    };
+    let has = |id: ProfileId| {
+        let account = gateway.index().state.profiles[&id].account.clone();
+        account.organization().map(|its| its.id.clone())
+    };
+    found(id, "1");
+    assert_eq!(has(id).as_deref(), Some("1"));
+    found(id, "2");
+    assert_eq!(has(id).as_deref(), Some("1"), "another device has another");
+    assert_eq!(bench.after_a_restart(), bench.shown());
+}
+
 #[test]
 fn what_a_device_brings_is_taken_in_whole_or_asked_for_again() {
     let bench = Bench::new();
@@ -92,6 +147,7 @@ fn what_a_device_brings_is_taken_in_whole_or_asked_for_again() {
     let account = Account::Subscription {
         email: None,
         plan: None,
+        organization: None,
     };
     let profile = Profile {
         name: "Work".into(),

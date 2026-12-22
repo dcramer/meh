@@ -115,6 +115,7 @@ mod tests {
         let person = Account::Subscription {
             email: Some("dana@acme.dev".into()),
             plan: None,
+            organization: None,
         };
         let chatgpt = Account::ChatGpt {
             id: "oaiapp_1".into(),

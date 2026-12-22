@@ -435,6 +435,7 @@ mod tests {
         Account::Subscription {
             email: Some(email.into()),
             plan: None,
+            organization: None,
         }
     }
 

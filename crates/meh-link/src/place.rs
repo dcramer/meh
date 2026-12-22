@@ -895,6 +895,7 @@ mod tests {
             its.account = Account::Subscription {
                 email: None,
                 plan: None,
+                organization: None,
             };
             id
         }

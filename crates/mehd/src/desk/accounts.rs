@@ -18,7 +18,7 @@ use meh_link::{
 };
 use meh_proto::{
     id::{ProfileId, ProjectId},
-    profile::{Account, Harness, Model},
+    profile::{Account, Harness, Model, Organization},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -85,6 +85,16 @@ impl Place {
             ..SignInSpec::default()
         }
     }
+}
+
+fn organizations_missing(held: &Held) -> BTreeMap<ProfileId, Organization> {
+    let profiles = held.state.profiles.iter();
+    let lack_one = profiles.filter(|(_, its)| its.account.organization().is_none());
+    let found = lack_one.filter_map(|(id, profile)| {
+        let place = held.places.iter().find(|place| place.is_for(profile))?;
+        Some((*id, place.account.as_ref()?.organization()?.clone()))
+    });
+    found.collect()
 }
 
 pub type SignsOfSignIns = Vec<(Harness, Option<PathBuf>, SignOfASignIn)>;
@@ -417,6 +427,7 @@ impl Desk {
                 self.0.catalog.expect_sign_in(*id, profile.harness);
             }
         }
+        let organizations = organizations_missing(held);
         let here = |id: &&ProjectId| held.checkouts.get(id).is_some_and(|path| path.is_dir());
         let mut projects: BTreeSet<_> = held.state.projects.keys().filter(here).copied().collect();
         let unknown = projects.iter().filter(|id| {
@@ -438,6 +449,7 @@ impl Desk {
                 profiles,
                 refused,
                 sign_outs,
+                organizations,
                 own_sign_ins: self.own_sign_ins(held),
                 ..held.info.clone().agents
             },
@@ -729,6 +741,43 @@ mod tests {
         let kept = desk.0.home.accounts().join("codex/auth.json");
         std::fs::write(kept, "{}").unwrap();
         assert!(desk.used_agents().contains(&Harness::Codex));
+    }
+
+    #[test]
+    fn a_profile_without_its_organization_gets_the_one_found_here() {
+        let folder = meh_testing::Folder::new();
+        let desk = no_agents::desk(&folder);
+        let id = ProfileId::made_at(1);
+        let account = |organization| Account::Subscription {
+            email: Some("dana@acme.dev".into()),
+            plan: None,
+            organization,
+        };
+        let in_one = |id: &str| Organization {
+            id: id.into(),
+            name: "Acme".into(),
+        };
+        let found = Place {
+            account: Some(account(Some(in_one("1")))),
+            ..Place::new(Harness::ClaudeCode, None)
+        };
+        desk.0.held.lock().unwrap().places = vec![found].into();
+        let says = |organization| {
+            let profile = Profile {
+                name: "Claude".into(),
+                harness: Harness::ClaudeCode,
+                account: account(organization),
+                group: None,
+            };
+            let mut state = State::default();
+            state.profiles.insert(id, profile);
+            desk.set_state(state);
+            let agents = desk.info().agents;
+            (agents.organizations, agents.profiles.contains(&id))
+        };
+        assert_eq!(says(None), ([(id, in_one("1"))].into(), true));
+        assert_eq!(says(Some(in_one("1"))), ([].into(), true));
+        assert_eq!(says(Some(in_one("2"))), ([].into(), false), "another one's");
     }
 
     #[test]

@@ -483,6 +483,7 @@ fn read_account(account: &Value, as_it_is: bool) -> Option<Account> {
         Some("chatgpt") => Some(Account::Subscription {
             email: text("email"),
             plan: text("planType"),
+            organization: None,
         }),
         Some(_) => Some(Account::unknown_key()),
         None => None,

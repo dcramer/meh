@@ -501,6 +501,7 @@ fn read_account(account: &Value) -> Option<Account> {
         return Some(Account::Subscription {
             email: text("email"),
             plan: Some(plan),
+            organization: None,
         });
     }
     let has_key = account["apiKeySource"]

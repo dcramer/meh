@@ -409,6 +409,7 @@ impl Place {
                 account: Account::Subscription {
                     email: Some("dana@acme.dev".into()),
                     plan: Some("max".into()),
+                    organization: None,
                 },
             },
         ];

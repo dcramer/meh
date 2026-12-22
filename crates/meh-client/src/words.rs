@@ -110,12 +110,14 @@ pub fn dollars(micros: u64) -> String {
 
 pub fn account(of: Harness, account: &Account) -> String {
     match account {
-        Account::Subscription { email, plan } => {
+        Account::Subscription { email, plan, .. } => {
             let its = &harness::about(of).accounts;
             let plan = plan.as_ref();
             let plan = plan.map(|plan| plan.strip_prefix(its.plan_starts).unwrap_or(plan));
             let plan = plan.map(|plan| format!("{}{}", its.plan_of, plan_name(plan)));
-            let parts: Vec<_> = plan.into_iter().chain(email.clone()).collect();
+            let company = account.company().map(str::to_owned);
+            let parts = plan.into_iter().chain(email.clone()).chain(company);
+            let parts: Vec<_> = parts.collect();
             if parts.is_empty() {
                 its.nameless.into()
             } else {
@@ -151,7 +153,10 @@ pub fn signed_in(of: Harness, found: &Account) -> String {
                 email: Some(email), ..
             },
             _,
-        ) => format!("Signed in as {email}"),
+        ) => match found.company() {
+            Some(company) => format!("Signed in as {email}, {company}"),
+            None => format!("Signed in as {email}"),
+        },
         (Account::Subscription { .. }, Some(words)) => words.to_owned(),
         (Account::OnDevice { way }, _) => format!("Uses {}", Account::way_name(way)),
         _ => format!("Signed in as {}", account(of, found)),
@@ -235,7 +240,10 @@ mod tests {
         },
         shared::Profile,
     };
-    use meh_proto::{profile::Model, quota::Reading};
+    use meh_proto::{
+        profile::{Model, Organization},
+        quota::Reading,
+    };
 
     const NOW: u64 = 1_797_300_000_000;
 
@@ -336,6 +344,7 @@ mod tests {
         let profile = profile(Account::Subscription {
             email: None,
             plan: Some("max".into()),
+            organization: None,
         });
         let readings = [
             reading("all", "5-hour", 29.0, NOW + HOUR),
@@ -375,6 +384,7 @@ mod tests {
         let profile = profile(Account::Subscription {
             email: None,
             plan: None,
+            organization: None,
         });
         let models = [model("opus", "Opus"), model("sonnet", "Sonnet")];
         let its = state(&profile, &readings, &models, NOW);
@@ -388,6 +398,7 @@ mod tests {
         let account = Account::Subscription {
             email: None,
             plan: None,
+            organization: None,
         };
         let google = Profile {
             harness: Harness::Antigravity,
@@ -428,18 +439,33 @@ mod tests {
         let person = Account::Subscription {
             email: Some("dana@acme.dev".into()),
             plan: Some("pro".into()),
+            organization: None,
         };
         assert_eq!(
             account(Harness::Codex, &person),
             "ChatGPT Pro, dana@acme.dev"
         );
+        let seat = Account::Subscription {
+            email: Some("dana@acme.dev".into()),
+            plan: Some("team".into()),
+            organization: Some(Organization {
+                id: "1".into(),
+                name: "Acme".into(),
+            }),
+        };
+        let said = account(Harness::ClaudeCode, &seat);
+        assert!(said.ends_with("Team, dana@acme.dev, Acme"), "{said}");
         assert_eq!(
             account(Harness::ClaudeCode, &Account::key("sk-ant-4f2a")),
             "API key ending in 4f2a"
         );
         let google = |plan: Option<&str>| {
             let plan = plan.map(str::to_owned);
-            let account = Account::Subscription { email: None, plan };
+            let account = Account::Subscription {
+                email: None,
+                plan,
+                organization: None,
+            };
             super::account(Harness::Antigravity, &account)
         };
         assert_eq!(google(None), "Google account");

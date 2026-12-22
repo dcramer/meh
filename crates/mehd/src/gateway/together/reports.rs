@@ -198,6 +198,7 @@ fn take_in(
     connectors::nobody_looked_in_the_future(step, worker, &mut info);
     updates::heard(step, worker, &info)?;
     agents::brings_profiles(step, worker, brought.profiles, &brought.used)?;
+    agents::learns_organizations(step, worker, &info)?;
     agents::heard(step, worker, &info)?;
     threads::device_is(step, worker, &info)?;
     devices::worker_is(step, worker, info)

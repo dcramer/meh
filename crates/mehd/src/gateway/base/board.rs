@@ -261,6 +261,7 @@ mod tests {
         let account = Account::Subscription {
             email: None,
             plan: None,
+            organization: None,
         };
         let its = Profile {
             name: "Claude".into(),

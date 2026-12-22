@@ -52,6 +52,7 @@ impl Home {
         let account = Account::Subscription {
             email: None,
             plan: None,
+            organization: None,
         };
         let harness = Harness::ClaudeCode;
         let id = claude;

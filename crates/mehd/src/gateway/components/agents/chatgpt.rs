@@ -289,7 +289,7 @@ fn is_the_same(
 fn whose(step: &mut Step, profile: ProfileId, session: &Session) -> Result<(String, String)> {
     let its = step.settings().profiles.get(&profile);
     let its = its.ok_or_else(profiles::was_removed)?.clone();
-    let another = || profiles::is_another(&its);
+    let another = || profiles::is_another(&its, &account_of(session));
     let Account::ChatGpt { id, email } = &its.account else {
         return Err(another());
     };

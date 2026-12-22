@@ -233,6 +233,7 @@ pub async fn inspect(
         None => Account::Subscription {
             email: None,
             plan: tier.map(str::to_owned),
+            organization: None,
         },
     };
     let options = opened["configOptions"].take();
@@ -1406,7 +1407,8 @@ mod tests {
             account,
             Some(Account::Subscription {
                 email: None,
-                plan: Some("Google AI Pro".into())
+                plan: Some("Google AI Pro".into()),
+                organization: None
             })
         );
         let [flash, pro] = &models[..] else {

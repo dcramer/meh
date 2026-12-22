@@ -158,6 +158,7 @@ mod tests {
         Account::Subscription {
             email: None,
             plan: None,
+            organization: None,
         }
     }
 

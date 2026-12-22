@@ -190,7 +190,10 @@ pub fn detail(index: &Index, ask: &Ask, now: u64) -> String {
             match &its.account {
                 Account::Subscription {
                     email: Some(email), ..
-                } => format!("Sign in to {agent} as {email}"),
+                } => match its.account.company() {
+                    Some(company) => format!("Sign in to {agent} as {email}, {company}"),
+                    None => format!("Sign in to {agent} as {email}"),
+                },
                 _ => format!("Sign in to {agent}"),
             }
         }
@@ -273,6 +276,7 @@ mod tests {
         let account = Account::Subscription {
             email: Some("dana@acme.dev".into()),
             plan: Some("max".into()),
+            organization: None,
         };
         let profile = Profile {
             name: "Claude".into(),

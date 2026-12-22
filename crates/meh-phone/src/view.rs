@@ -313,6 +313,7 @@ mod tests {
                 account: meh_proto::profile::Account::Subscription {
                     email: None,
                     plan: None,
+                    organization: None,
                 },
                 group: None,
             },

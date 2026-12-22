@@ -13,7 +13,7 @@ mod tests;
 pub use chatgpt::{Error as ChatGptError, OpenAi, keep_unsaved, renew_now, token_to_lend};
 #[cfg(test)]
 pub use leftover::{have_some_leftover, is_leftover};
-pub use profiles::brings_profiles;
+pub use profiles::{brings_profiles, learns_organizations};
 pub use quotas::quota_read;
 pub use requests::routes;
 

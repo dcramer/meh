@@ -360,6 +360,7 @@ impl Catalog for Echoes {
         let account = (harness == Harness::Codex).then(|| Account::Subscription {
             email: Some("dana@acme.dev".into()),
             plan: None,
+            organization: None,
         });
         Box::pin(async { Ok((account, vec![model])) })
     }
@@ -570,6 +571,7 @@ impl Catalog for Stocked {
         let account = Account::Subscription {
             email: Some("dana@acme.dev".into()),
             plan: None,
+            organization: None,
         };
         Box::pin(async { Ok((Some(account), vec![])) })
     }
@@ -887,6 +889,7 @@ async fn remote_of(net: Net, clones: Option<String>) -> Remote {
     let account = Account::Subscription {
         email: Some("dana@acme.dev".into()),
         plan: None,
+        organization: None,
     };
     let name = "api".to_owned();
     let added = match clones {
@@ -1095,6 +1098,7 @@ async fn threads_can_go_on_when_their_computer_joins_another_gateway() {
     let account = Account::Subscription {
         email: Some("dana@acme.dev".into()),
         plan: None,
+        organization: None,
     };
     let there = ProfileId::made_at(7);
     for (has_it_already, name) in [(false, "Codex"), (true, "Codex, on gpu-01")] {

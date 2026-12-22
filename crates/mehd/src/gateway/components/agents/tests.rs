@@ -178,6 +178,7 @@ impl Office {
         let account = Account::Subscription {
             email: Some(email.into()),
             plan: None,
+            organization: None,
         };
         let harness = Harness::Codex;
         let profile = Adds::Profile {

@@ -42,6 +42,7 @@ impl Home {
         let account = Account::Subscription {
             email: None,
             plan: None,
+            organization: None,
         };
         let profile = Profile {
             name: "Claude".into(),

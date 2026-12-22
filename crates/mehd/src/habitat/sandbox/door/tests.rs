@@ -99,6 +99,7 @@ fn with_a_subscription() -> Lodger {
     let person = Account::Subscription {
         email: None,
         plan: None,
+        organization: None,
     };
     room(Harness::ClaudeCode, &person)
 }

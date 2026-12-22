@@ -1398,6 +1398,7 @@ async fn a_device_in_a_group_reaches_no_repository_by_naming_it() {
     let account = Account::Subscription {
         email: None,
         plan: None,
+        organization: None,
     };
     let groups = [
         Asks::Set(Change::Group {

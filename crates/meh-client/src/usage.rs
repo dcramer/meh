@@ -301,6 +301,7 @@ mod tests {
         let (mut bench, id) = bench(Account::Subscription {
             email: None,
             plan: None,
+            organization: None,
         });
         let other = ProfileId::made_at(2);
         let (a, b) = (bench.thread("Small", |_| {}), bench.thread("Big", |_| {}));
@@ -398,6 +399,7 @@ mod tests {
         let plan = Account::Subscription {
             email: None,
             plan: None,
+            organization: None,
         };
         let (mut bench, id) = bench(key);
         let other = ProfileId::made_at(2);
@@ -422,6 +424,7 @@ mod tests {
         let (bench, id) = bench(Account::Subscription {
             email: None,
             plan: None,
+            organization: None,
         });
         let kept = [on_a_day(&bench, id, ThreadId::made_at(9), NOW, 5)];
         let used = used(&bench.index, &whole(&kept), id, 7, NOW);
@@ -433,6 +436,7 @@ mod tests {
         let (bench, id) = bench(Account::Subscription {
             email: None,
             plan: None,
+            organization: None,
         });
         let old = ThreadId::made_at(9);
         let kept = UsageKept {
@@ -483,6 +487,7 @@ mod tests {
         let plan = Account::Subscription {
             email: None,
             plan: None,
+            organization: None,
         };
         assert_eq!(spent_by(plan), None);
     }

@@ -7,7 +7,8 @@ use crate::gateway::{
 };
 use meh_link::{
     answer::Failure,
-    place::could_use_one_in,
+    api::WorkerInfo,
+    place::{self, could_use_one_in},
     shared::{Profile, State},
 };
 use meh_proto::{
@@ -65,7 +66,7 @@ pub(super) fn takes(step: &mut Step, new: New) -> Result<ProfileId> {
                 .zip(secret.as_ref())
                 .is_some_and(|(its, new)| its != *new);
             if !is_it || is_other_key {
-                return Err(is_another(&its));
+                return Err(is_another(&its, &account));
             }
             Some(id)
         }
@@ -86,9 +87,12 @@ pub(super) fn takes(step: &mut Step, new: New) -> Result<ProfileId> {
     Ok(id)
 }
 
-pub(super) fn is_another(its: &Profile) -> GatewayError {
+pub(super) fn is_another(its: &Profile, found: &Account) -> GatewayError {
     let name = &its.name;
     let why = match &its.account {
+        account if account.has_the_email_of(found) => {
+            format!("that's another organization, not the one {name} uses")
+        }
         Account::ApiKey { .. } => format!("that's another key, not the one {name} uses"),
         Account::AgentPlatform { .. } => {
             format!("that's another project, not the one {name} uses")
@@ -178,7 +182,10 @@ fn name_for(state: &State, harness: Harness, account: &Account) -> String {
     if !is_taken(state, agent) {
         return agent.to_owned();
     }
+    let mut others = state.profiles.values();
+    let shares_its_email = others.any(|its| its.account.has_the_email_of(account));
     let about = match account {
+        account if shares_its_email && let Some(company) = account.company() => company.to_owned(),
         Account::Subscription {
             email: Some(email), ..
         }
@@ -208,6 +215,40 @@ fn name_for(state: &State, harness: Harness, account: &Account) -> String {
     let others = (2..).map(|number| format!("{name} {number}"));
     let mut all = std::iter::once(name.clone()).chain(others);
     all.find(|name| !is_taken(state, name)).unwrap_or(name)
+}
+
+pub fn learns_organizations(step: &mut Step, worker: DeviceId, info: &WorkerInfo) -> Result<()> {
+    for (id, its) in &info.agents.organizations {
+        let state = step.settings();
+        let Some(profile) = state.profiles.get(id) else {
+            continue;
+        };
+        let mut account = profile.account.clone();
+        let Account::Subscription {
+            organization: organization @ None,
+            ..
+        } = &mut account
+        else {
+            continue;
+        };
+        *organization = Some(its.clone());
+        let is_anothers = |(other, theirs): (&ProfileId, &Profile)| {
+            other != id
+                && theirs.harness == profile.harness
+                && theirs.account.organization().is_some()
+                && theirs.account.is(&account)
+        };
+        if !place::could_use(state, worker, *id) || state.profiles.iter().any(is_anothers) {
+            continue;
+        }
+        step.edit(|state| {
+            if let Some(profile) = state.profiles.get_mut(id) {
+                profile.account = account;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
 }
 
 pub fn brings_profiles(

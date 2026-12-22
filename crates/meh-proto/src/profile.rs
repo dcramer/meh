@@ -172,11 +172,21 @@ impl Harness {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct Organization {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Account {
     Subscription {
         email: Option<String>,
         plan: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        organization: Option<Organization>,
     },
     ApiKey {
         #[serde(default)]
@@ -265,14 +275,44 @@ impl Account {
         matches!(self, Self::Subscription { .. })
     }
 
+    pub fn organization(&self) -> Option<&Organization> {
+        match self {
+            Self::Subscription { organization, .. } => organization.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub fn has_the_email_of(&self, other: &Self) -> bool {
+        let (Self::Subscription { email: a, .. }, Self::Subscription { email: b, .. }) =
+            (self, other)
+        else {
+            return false;
+        };
+        match (a, b) {
+            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+            (a, b) => a == b,
+        }
+    }
+
+    pub fn company(&self) -> Option<&str> {
+        let Self::Subscription {
+            email,
+            organization: Some(Organization { name, .. }),
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let is_named_after = |email: &String| name.contains(&**email);
+        let is_the_persons = name.is_empty() || email.as_ref().is_some_and(is_named_after);
+        (!is_the_persons).then_some(name)
+    }
+
     pub fn is(&self, other: &Self) -> bool {
         match (self, other) {
-            (
-                Self::Subscription { email: Some(a), .. },
-                Self::Subscription { email: Some(b), .. },
-            ) => a.eq_ignore_ascii_case(b),
-            (Self::Subscription { email: None, .. }, Self::Subscription { email: None, .. }) => {
-                true
+            (Self::Subscription { .. }, Self::Subscription { .. }) => {
+                let ids = self.organization().zip(other.organization());
+                self.has_the_email_of(other) && ids.is_none_or(|(a, b)| a.id == b.id)
             }
             (Self::ApiKey { ends: a, .. }, Self::ApiKey { ends: b, .. }) => a == b && !a.is_empty(),
             (Self::ChatGpt { id: a, .. }, Self::ChatGpt { id: b, .. }) => a == b,
@@ -300,6 +340,7 @@ mod tests {
         let person = |email: &str, plan: &str| Account::Subscription {
             email: Some(email.into()),
             plan: Some(plan.into()),
+            organization: None,
         };
         assert!(person("Dana@acme.dev", "pro").is(&person("dana@acme.dev", "max")));
         assert!(!person("dana@acme.dev", "pro").is(&person("sam@acme.dev", "pro")));
@@ -316,9 +357,25 @@ mod tests {
         let nameless = |plan: &str| Account::Subscription {
             email: None,
             plan: Some(plan.into()),
+            organization: None,
         };
         assert!(nameless("pro").is(&nameless("ultra")), "a plan can change");
         assert!(!nameless("pro").is(&person("dana@acme.dev", "pro")));
+        let seat = |organization: &str, name: &str| Account::Subscription {
+            email: Some("dana@acme.dev".into()),
+            plan: None,
+            organization: Some(Organization {
+                id: organization.into(),
+                name: name.into(),
+            }),
+        };
+        let own = seat("1", "dana@acme.dev's Organization");
+        let works = seat("2", "Acme");
+        assert!(!own.is(&works), "a company's seat has the same address");
+        assert!(works.is(&seat("2", "Acme Inc")), "it was renamed");
+        let before = person("dana@acme.dev", "pro");
+        assert!(before.is(&own) && before.is(&works), "it had none noted");
+        assert_eq!((own.company(), works.company()), (None, Some("Acme")));
         let cloud = |location: &str| Account::AgentPlatform {
             project: "acme-1".into(),
             location: location.into(),

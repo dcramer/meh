@@ -268,6 +268,7 @@ mod tests {
             account: Account::Subscription {
                 email: None,
                 plan: None,
+                organization: None,
             },
             group: None,
         };
@@ -286,6 +287,7 @@ mod tests {
         let account = Account::Subscription {
             email: None,
             plan: None,
+            organization: None,
         };
         let profile = Profile {
             name: "Work".into(),

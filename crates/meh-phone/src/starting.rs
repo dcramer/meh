@@ -317,6 +317,7 @@ mod tests {
             account: Account::Subscription {
                 email: None,
                 plan: None,
+                organization: None,
             },
             group: None,
         };

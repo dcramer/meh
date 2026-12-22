@@ -138,6 +138,7 @@ mod tests {
         let person = Account::Subscription {
             email: None,
             plan: None,
+            organization: None,
         };
         let its = gets_to_its_models(Harness::ClaudeCode, &person);
         assert!(matches!(its, Some(GetsToItsModels::Itself { .. })));
@@ -152,6 +153,7 @@ mod tests {
             Account::Subscription {
                 email: None,
                 plan: None,
+                organization: None,
             },
             Account::key("sk-1234"),
             Account::ChatGpt {

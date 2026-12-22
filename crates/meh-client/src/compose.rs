@@ -666,6 +666,7 @@ mod tests {
         let account = Account::Subscription {
             email: Some(format!("{name}@acme.dev")),
             plan: None,
+            organization: None,
         };
         let profile = Profile {
             name: name.into(),

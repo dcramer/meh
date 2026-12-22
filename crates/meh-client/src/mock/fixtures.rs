@@ -192,6 +192,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
         let account = Account::Subscription {
             email: Some(format!("dev{}@acme.example", at + 1)),
             plan: Some("pro".into()),
+            organization: None,
         };
         index.state.profiles.insert(
             id,

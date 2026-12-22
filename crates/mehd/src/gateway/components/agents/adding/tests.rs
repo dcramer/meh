@@ -24,6 +24,7 @@ fn person(email: &str) -> Account {
     Account::Subscription {
         email: Some(email.into()),
         plan: None,
+        organization: None,
     }
 }
 
@@ -379,6 +380,7 @@ async fn adding_a_profile_lists_its_models_right_away() {
     let account = Account::Subscription {
         email: None,
         plan: Some("pro".into()),
+        organization: None,
     };
     let neon = with_model(Harness::Antigravity, account.clone(), "gemini-4-neon");
     office.says(finds, &[&neon]).await;

@@ -347,6 +347,7 @@ async fn accounts_added_twice_are_one_profile_each() {
             account: Account::Subscription {
                 email: Some(email.into()),
                 plan: None,
+                organization: None,
             },
         },
     };
@@ -386,6 +387,7 @@ async fn a_profile_a_worker_brings_gets_a_name_of_its_own() {
         account: Account::Subscription {
             email: Some(email.into()),
             plan: None,
+            organization: None,
         },
         group: None,
     };

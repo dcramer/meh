@@ -39,6 +39,7 @@ fn add(gateway: &Gateway, at: u64) -> ProfileId {
     let account = Account::Subscription {
         email: Some(format!("{at}@acme.dev")),
         plan: None,
+        organization: None,
     };
     let profile = Adds::Profile {
         id,

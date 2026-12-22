@@ -75,6 +75,7 @@ impl Crowd {
                 it.account = Account::Subscription {
                     email: Some(format!("{part}{again}@{team}.example")),
                     plan: Some("max".into()),
+                    organization: None,
                 };
                 it.name = format!("{} for {name}", it.harness.name());
                 state.profiles.entry(member.profile).or_insert(it);

@@ -12,7 +12,7 @@ use meh_link::{
 };
 use meh_proto::{
     id::ProfileId,
-    profile::{Account, Harness, InASandbox},
+    profile::{Harness, InASandbox},
 };
 use std::{
     collections::BTreeSet,
@@ -29,11 +29,8 @@ pub(super) fn signs_in_apart(profile: &Profile) -> bool {
 }
 
 fn is_whose(profile: &Profile, folder: &Path) -> bool {
-    let found = Account::Subscription {
-        email: on_device(profile.harness).signed_in_as(folder),
-        plan: None,
-    };
-    profile.account.is(&found)
+    let found = on_device(profile.harness).signed_in_as(folder);
+    found.is_some_and(|found| profile.account.is(&found))
 }
 
 fn only_yours(folder: &Path) -> std::io::Result<()> {
@@ -149,6 +146,7 @@ mod tests {
     use super::*;
     use crate::no_agents;
     use meh_link::{habitat::HabitatKind, shared::State};
+    use meh_proto::profile::Account;
 
     const FILE: &str = ".credentials.json";
 
@@ -156,6 +154,7 @@ mod tests {
         let account = Account::Subscription {
             email: Some("ada@example.com".into()),
             plan: None,
+            organization: None,
         };
         let profile = Profile {
             name: "Claude".into(),
