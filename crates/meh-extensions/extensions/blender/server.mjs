@@ -417,7 +417,7 @@ const inBooks = {
 };
 const all = { ...ours, ...inBlender, ...inBooks };
 
-const INSTRUCTIONS = `A Blender of your own, without a window. The person watches it, and can turn their view and point at things.
+const INSTRUCTIONS = `Use this instead of running blender yourself: the person watches it live, and can turn their view and point at things. It's your own, without a window.
 Open a file with blender_open, change it with execute_blender_code, and check each step with blender_look.
 Work in small scripts, so the person sees it grow. Save when something is worth keeping: nothing saves by itself.
 Set the mode, the selection and the active object yourself before an operator needs them.
