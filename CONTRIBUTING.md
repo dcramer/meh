@@ -1,6 +1,49 @@
 # Working on meh
 
-We don't take pull requests yet. Found a bug, or missing something? [Open an issue](https://github.com/dcramer/meh/issues).
+## What to send
+
+| You have | Do this |
+| --- | --- |
+| **A bug** | [Open an issue](https://github.com/dcramer/meh/issues). A report we can follow helps as much as a fix |
+| **A fix for a bug** | Open a pull request, as below. If it changes how something is designed, or what people see beyond the bug, agree on it in the issue first |
+| **An idea** | [Open an issue](https://github.com/dcramer/meh/issues), and say what you were trying to do. **We don't take pull requests that add features,** however good they are. That includes a new setting, a new agent, a redesign and a refactor |
+| **Something only you need** | [Build an extension](https://meh.tools/docs/extensions/building/). It needs nothing from us |
+| **A security hole** | [Report it privately](https://github.com/dcramer/meh/security/advisories/new), never in an issue |
+
+Why no features: each one has to fit the gateway, the desktop app and both phones, and be kept working for years. We'd
+rather hear what you need and work out where it belongs.
+
+## Before you open a pull request
+
+A fix that works on your computer is a good start, but not yet one we can merge. Agents write most of meh, and yours may write
+your fix too. We hold it to what we hold ours to:
+
+1. **It fixes the cause, where the decision is made.** Hiding a symptom, trying again or waiting longer isn't a fix. The same
+   mistake may be in the other apps too. [docs/architecture.md](docs/architecture.md#who-decides) says who decides what.
+2. **It does one thing.** Leave out what you'd also like to tidy up.
+3. **A test fails without it,** and `./dev test` passes. No checks run on GitHub, so say which system you ran it on.
+4. **Someone else reviewed it:** a person, or an agent that hasn't seen your reasoning, on another model if you have one. The
+   skill [review-change](.agents/skills/review-change/SKILL.md) says how. Fix what they find before you open the pull request.
+5. **You can explain it.** Read all of it, and answer questions yourself.
+
+The [template](.github/pull_request_template.md) asks for each of these. If an agent opens it, have it fill that in.
+
+**Then we review it ourselves,** with the same skill. We merge it, say what's missing, or fix it in another place and name you
+as co-author. We close what adds a feature and carry on in an issue. What you send is under the [license](LICENSE) of the rest.
+
+## How we work
+
+We keep to the same steps, but push to `main` without a pull request. [AGENTS.md](AGENTS.md) has the conventions, for people
+and agents. These skills have the rest, and an agent that works in this repository finds them by itself:
+
+| | |
+| --- | --- |
+| [look](.agents/skills/look/SKILL.md), [ios](.agents/skills/ios/SKILL.md) | See a change in the running app, before you call it done |
+| [review-change](.agents/skills/review-change/SKILL.md) | Have a change reviewed before it lands, or review a pull request |
+| [consolidate](.agents/skills/consolidate/SKILL.md) | Bring together what several changes decided separately |
+| [upkeep](.agents/skills/upkeep/SKILL.md), [garden-github](.agents/skills/garden-github/SKILL.md), [release](.agents/skills/release/SKILL.md) | For maintainers: the codebase as a whole, the issues, and releases |
+
+## Set up
 
 To run and change meh yourself, install what the [README](README.md#build-it-yourself) lists, clone it and run `./dev setup`.
 `./dev setup --check` only says what's missing.
@@ -57,4 +100,3 @@ device becomes a gateway. With `--join`, it joins the one on this computer.
 | [`web/site`](web/site) | [meh.tools](https://meh.tools) and its docs |
 
 [How it works](https://meh.tools/docs/) explains the parts, and [docs/architecture.md](docs/architecture.md) where new code goes.
-[AGENTS.md](AGENTS.md) has the conventions, for people and agents.

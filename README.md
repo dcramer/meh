@@ -30,8 +30,8 @@ To update, quit the app, then run `git pull` and `./dev install`.
 
 ## Contributing
 
-We don't take pull requests yet, but [issues](https://github.com/dcramer/meh/issues) are welcome.
-[CONTRIBUTING.md](CONTRIBUTING.md) says how to run and change meh yourself.
+Bug reports, ideas and fixes are welcome, but no pull requests that add features. [CONTRIBUTING.md](CONTRIBUTING.md) says what
+we take, what a fix needs, and how to run and change meh yourself.
 
 ## License
 

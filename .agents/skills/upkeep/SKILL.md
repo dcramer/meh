@@ -63,7 +63,7 @@ once, with what changed.
 
 ## Build what was chosen
 
-- A small one you do yourself. A larger one gets a thread, and another reviews it once.
+- A small one you do yourself. A larger one gets a thread, and a review as `review-change` says.
 - Wait for threads that are changing the same files.
 - Show that it works: undo a fix it should catch and see it fail, or measure before and after with the
   load beside it. If it doesn't earn its cost, say so and leave it out.

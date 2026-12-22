@@ -39,6 +39,10 @@ Use `--workspace`, and choose tests with `-E`.
 **Never stop a nightly that's running,** whoever started it, and don't offer to. If it lacks a fix, the next one brings it.
 
 ## Git
+- **Only for those who can push here.** If you don't know, `gh repo view dcramer/meh --json viewerPermission` says. With `READ`,
+  follow `CONTRIBUTING.md` instead of this section: no pull request that adds a feature, and before you open one with a fix,
+  have it reviewed and fill in `.github/pull_request_template.md`.
+- More than a small change is reviewed before it lands, by an agent that hasn't seen your reasoning: the skill `review-change`.
 - Commit finished slices to `main`, only your own files: `./dev test --staged && git commit …`. `type(scope): Subject`,
   then why. If it fails, read the file in `target/failed` that it names before you run it again.
 - Test once. If `main` moved, rebase and push: a clean rebase needs only the lint, once, and only if Rust changed. Test
@@ -95,6 +99,6 @@ Use `--workspace`, and choose tests with `-E`.
 | The mobile apps | `docs/ios.md` |
 | Extensions | `docs/extensions.md` |
 | Traces and logs | `docs/telemetry.md` |
-| Builds, tests, other devices | `CONTRIBUTING.md` |
+| Builds, tests, other devices, and what we take from others | `CONTRIBUTING.md` |
 | Releases, and what a build has built in | `docs/releasing.md` |
 | Why meh is as it is, and what's next | `design.mdx` and `roadmap.mdx` in `web/site/src/content/docs/docs` |
