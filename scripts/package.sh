@@ -59,6 +59,14 @@ notary() {
     --key "$apple_key_path" --key-id "$apple_key_id" --issuer "$apple_issuer"
 }
 its() { printf '%s' "$2" | sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'; }
+pack_disk() {
+  for try in first second third; do
+    ! hdiutil create -ov -volname meh -srcfolder "$1" -format UDZO "$2" > "$work/said" 2>&1 || return 0
+    echo "couldn't make $2, for the $try time: $(cat "$work/said")" >&2
+    sleep 10
+  done
+  fail "macOS can't make $2"
+}
 notarize() {
   submission=''
   for try in first second; do
@@ -148,7 +156,7 @@ case "$name" in
     runs "$bundle/MacOS/meh-app"
     ln -s /Applications "$work/disk/Applications"
     disk="$to/meh-mac-$chip.dmg"
-    hdiutil create -quiet -ov -volname meh -srcfolder "$work/disk" -format UDZO "$disk"
+    pack_disk "$work/disk" "$disk"
     if [ -n "${MAC_IDENTITY:-}" ]; then
       if [ -n "${MAC_KEYCHAIN:-}" ]; then
         codesign --force --timestamp --keychain "$MAC_KEYCHAIN" --sign "$MAC_IDENTITY" "$disk"

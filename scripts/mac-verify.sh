@@ -103,7 +103,7 @@ case "${1:-}" in
     xcrun stapler validate "$disk" > /dev/null || fail "$disk has no valid notarization staple"
     mount=$(mktemp -d)
     trap 'hdiutil detach -quiet "$mount" 2> /dev/null || true; rmdir "$mount" 2> /dev/null || true' EXIT
-    hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount" "$disk"
+    hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$disk" > /dev/null
     codesign --verify --deep --strict "$mount/meh.app" 2> /dev/null || fail "meh.app in $disk failed deep codesign verification"
     spctl --assess --type execute "$mount/meh.app" || fail "Gatekeeper wouldn't open meh.app in $disk"
     ;;

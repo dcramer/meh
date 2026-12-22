@@ -31,7 +31,7 @@ into_applications() {
   disk=$(mktemp -d)
   trap 'hdiutil detach -quiet "$disk" 2> /dev/null || true; rmdir "$disk"' EXIT
   trap 'exit 1' INT TERM HUP
-  hdiutil attach -quiet -nobrowse -readonly -mountpoint "$disk" "$package"
+  hdiutil attach -nobrowse -readonly -mountpoint "$disk" "$package" > /dev/null
   next=$applications/.meh-next.app old=$applications/.meh-old.app
   rm -rf "$next" "$old"
   ditto "$disk/meh.app" "$next"

@@ -298,7 +298,7 @@ fi`,
     await writeProgram(
       join(bin, 'hdiutil'),
       `if [ "$1" = attach ]; then
-        mount=$6
+        mount=$5
         mkdir -p "$mount/meh.app"
       fi`,
     );
@@ -453,10 +453,15 @@ test('package.sh notarizes with .p8 key and dumps Apple log on rejection', async
       join(bin, 'hdiutil'),
       `printf 'hdiutil %s\\n' "$*" >> "${logFile}"
 if [ "$1" = create ]; then
+  if [ "\${MOCK_BUSY:-}" = always ] || { [ -n "\${MOCK_BUSY:-}" ] && [ ! -e "${folder}/was-busy" ]; }; then
+    : > "${folder}/was-busy"
+    echo 'hdiutil: create failed - Resource busy' >&2
+    exit 1
+  fi
   while [ $# -gt 1 ]; do shift; done
   printf 'fake-dmg' > "$1"
 elif [ "$1" = attach ]; then
-  mkdir -p "$6/meh.app"
+  mkdir -p "$5/meh.app"
 fi`,
     );
     await writeProgram(
@@ -552,6 +557,14 @@ esac`,
     const neverSent = packed({ MOCK_STUCK: 'always' });
     assert.notEqual(neverSent.status, 0);
     assert.match(neverSent.stderr, /couldn't send .*meh-mac-arm64\.dmg to Apple/);
+
+    await writeProgram(join(bin, 'sleep'), 'exit 0');
+    const packedAgain = packed({ MOCK_BUSY: 'once' });
+    assert.equal(packedAgain.status, 0, packedAgain.stderr);
+    assert.match(packedAgain.stderr, /for the first time: hdiutil: create failed - Resource busy/);
+    const neverPacked = packed({ MOCK_BUSY: 'always' });
+    assert.notEqual(neverPacked.status, 0);
+    assert.match(neverPacked.stderr, /for the third time[^]*macOS can't make .*meh-mac-arm64\.dmg/);
 
     const built = join(folder, 'target/aarch64-apple-darwin/release/meh-app');
     await writeFile(built, '#!/bin/sh\necho "dyld: Library not loaded" >&2\nexit 134\n');
