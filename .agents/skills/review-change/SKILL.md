@@ -1,6 +1,6 @@
 ---
 name: review-change
-description: Has a change to meh reviewed before it lands, by an agent that hasn't seen the reasoning behind it, and checks first that it's made at the right level - the cause and not the symptom, in the place that decides. Also reviews a pull request from somebody else, and says if it can be merged. Use before landing or opening a pull request for more than a small change, when asked to review, audit or get a second opinion on a change, a commit, a branch or a bug fix, or to look at a contributor's pull request. Not for tidying up after a run of changes (consolidate), the codebase as a whole (upkeep), or issues (garden-github).
+description: Has a change to meh reviewed before it lands, by an agent that hasn't seen the reasoning behind it, and checks first that it's made at the right level - the cause and not the symptom, in the place that decides. Also reviews a pull request from somebody else, and says if it can be merged. Use before landing or opening a pull request for more than a small change, when asked to review, audit or get a second opinion on a change, a commit, a branch or a bug fix, or to look at a contributor's pull request. Not for tidying up after a run of changes (consolidate), the codebase as a whole (upkeep), or going through all open issues and pull requests (garden-github).
 ---
 
 # Review a change

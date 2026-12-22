@@ -4,19 +4,20 @@
 
 Have an agent go through the open issues now and then, and find those that no longer say something true: they're fixed,
 a later decision settled them, or another issue covers them. It proves each one, and the person says yes once. What users
-reported comes first, and none of them is left without an answer.
+reported comes first, and none of them is left without an answer. It's also where the contribution policy is held to: nothing
+on GitHub checks it.
 
 ## Scope
 
 - In: judging the open issues of this repository, closing them after a yes, a comment where only a part is left, replies
-  to users, and labels.
-- Out: fixing issues, filing new ones, priorities beyond users first, what to work on next, pull requests. Nothing runs on
-  a timer.
+  to users, and labels. Whether pull requests from others are something we take, and have what `CONTRIBUTING.md` asks for.
+- Out: fixing issues, filing new ones, priorities beyond users first, what to work on next, and the code of a pull request,
+  which is for `review-change`. Nothing runs on a timer.
 
 ## Triggers
 
 - Should: "garden the issues", "which issues can we close?", "are there duplicates in GitHub?", "is #123 still valid?",
-  "label the issues", "did any users report something?".
+  "label the issues", "did any users report something?", "are there pull requests we don't take?".
 - Should not: "fix #143", "file an issue for this", "what should we build next?", "review this pull request".
 
 ## Runtime contract
@@ -50,6 +51,9 @@ and narrowing issues at the same time.
 **Labels, on 21 December.** 46 of 120 open issues had none, and about 20 of those marked as bugs or without a label were
 about our own tests and builds. Agents file nearly all issues, so the one that files it labels it, as `AGENTS.md` says,
 and this finds what was missed. There are no priorities: agents would guess them.
+
+**Pull requests, on 22 December.** The repository was about to take fixes from anyone, and features from nobody. The person
+asked for this skill to hold them to it. Not tried yet, since there were none from outside.
 
 ## Maintenance
 
