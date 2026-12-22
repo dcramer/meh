@@ -990,8 +990,10 @@ esac
     async fn a_profile_that_leaves_something_running_doesnt_hold_it_up() {
         let place = Place::new();
         place.mehd("there/.local/bin/mehd", "0.1.0-dev.1");
-        let profile = "sleep 90 &\necho hello\nPATH=/own/tools:$PATH\n";
-        std::fs::write(place.0.join("there/.profile"), profile).unwrap();
+        let at = place.0.join("there/.profile");
+        let runs_on = format!("while [ -e '{}' ]; do sleep 0.05; done &", at.display());
+        let profile = format!("{runs_on}\necho hello\nPATH=/own/tools:$PATH\n");
+        std::fs::write(at, profile).unwrap();
         let brings = Brings::for_a_gateway(vec![]);
         let joining = place.set_up(join(&["atlas:7433"]), &brings);
         let joined = meh_testing::soon(joining).await;

@@ -425,9 +425,8 @@ export default extension({ panel: () => ui.text("3 toys") });"#;
     assert!(text.contains("3 toys"), "{text}");
 
     change(&remote.app, [turned(false)]).await;
-    let read = panel_read(&remote, thread, "Toys").await;
-    let text = read[0]["text"].as_str().unwrap();
-    assert!(!text.contains("3 toys"), "{text}");
+    let reads = async || panel_read(&remote, thread, "Toys").await[0]["text"].to_string();
+    meh_testing::until(reads, |text| !text.contains("3 toys")).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

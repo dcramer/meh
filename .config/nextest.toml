@@ -7,7 +7,7 @@ command = { command-line = "scripts/room-for-tests.sh", relative-to = "workspace
 command = { command-line = "scripts/group-for-tests.sh", relative-to = "workspace-root" }
 
 [scripts.wrapper.one-test]
-command = { command-line = "scripts/one-test.sh 2000", relative-to = "workspace-root" }
+command = { command-line = "scripts/one-test.sh 2000 20", relative-to = "workspace-root" }
 
 [profile.default]
 fail-fast = false

@@ -6,14 +6,14 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 const script = (name) => join(import.meta.dirname, name);
-const RUN = `"$GROUP" && . "$NEXTEST_ENV" && export MEH_TESTS_GROUP && "$ONE_TEST" 20 sh -c "$TEST"`;
+const RUN = `"$GROUP" && . "$NEXTEST_ENV" && export MEH_TESTS_GROUP && "$ONE_TEST" 20 "$ENDS_WITHIN" sh -c "$TEST"`;
 const hasGroups = spawnSync('systemd-run', ['--user', '--scope', '--quiet', 'true']).status === 0;
 
-function runs(t, code) {
+function runs(t, code, endsWithin = 2) {
   const folder = mkdtempSync(join(tmpdir(), 'meh-one-test-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
-  const env = { ...process.env, GROUP: script('group-for-tests.sh'), ONE_TEST: script('one-test.sh'), NEXTEST_ENV: join(folder, 'env'), LEFT: join(folder, 'left'), TEST: code };
-  const { status, stderr } = spawnSync('sh', ['-c', `${RUN}; exit $?`], { env, encoding: 'utf8', timeout: 60_000 });
+  const env = { ...process.env, GROUP: script('group-for-tests.sh'), ONE_TEST: script('one-test.sh'), NEXTEST_ENV: join(folder, 'env'), LEFT: join(folder, 'left'), TEST: code, ENDS_WITHIN: String(endsWithin) };
+  const { status, stderr } = spawnSync('sh', ['-c', `${RUN}; exit $?`], { env, encoding: 'utf8', timeout: 40_000 });
   return { status, stderr, left: () => Number(readFileSync(env.LEFT, 'utf8')) };
 }
 
@@ -35,15 +35,33 @@ test('a test that starts itself again and again fails, also if it says it passed
   assert.match(stderr, /more than 20 processes/);
 });
 
-test('what a test leaves running ends with it', { skip: !hasGroups }, (t) => {
-  const { status, left } = runs(t, 'setsid sleep 60 > /dev/null 2>&1 & echo $! > "$LEFT"; exit 0');
+test('a test that leaves something running fails, says what, and that ends with it', { skip: !hasGroups }, (t) => {
+  const { status, stderr, left } = runs(t, 'setsid sleep 60 > /dev/null 2>&1 & echo $! > "$LEFT"; exit 0');
+
+  assert.equal(status, 1);
+  assert.match(stderr, /left these running/);
+  assert.match(stderr, /sleep 60/);
+  assert.ok(!isRunning(left()));
+});
+
+test('what is still ending when a test is over is not left running', { skip: !hasGroups }, (t) => {
+  const { status, stderr } = runs(t, 'setsid sleep 0.3 > /dev/null 2>&1 & exit 0');
 
   assert.equal(status, 0);
+  assert.doesNotMatch(stderr, /left these running/);
+});
+
+test('a test that is ended for taking too long is ended at once, with all it left', { skip: !hasGroups }, (t) => {
+  const ends = 'setsid sleep 60 > /dev/null 2>&1 & echo $! > "$LEFT"; kill -TERM $PPID; exit 0';
+  const { status, stderr, left } = runs(t, ends, 50);
+
+  assert.equal(status, 1);
+  assert.match(stderr, /sleep 60/);
   assert.ok(!isRunning(left()));
 });
 
 test('without groups a test just runs', () => {
   const env = { ...process.env };
   delete env.MEH_TESTS_GROUP;
-  assert.equal(spawnSync(script('one-test.sh'), ['20', 'sh', '-c', 'exit 7'], { env }).status, 7);
+  assert.equal(spawnSync(script('one-test.sh'), ['20', '2', 'sh', '-c', 'exit 7'], { env }).status, 7);
 });
