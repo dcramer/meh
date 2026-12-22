@@ -224,12 +224,14 @@ private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)
         }
     }
     if (unpairing) {
+        val name = gateway.name.ifEmpty { "your gateway" }
         ConfirmAction("Unpair this $device?", "Unpair this $device", { unpairing = false }, {
             unpairing = false
             gateway.ask("forget")
         }) {
             Text(
-                "It forgets ${gateway.name.ifEmpty { "your gateway" }}, and the gateway forgets it.",
+                if (gateway.standing == "offline") "It forgets $name, which can't be reached, so remove this $device there too."
+                else "It forgets $name, and the gateway forgets it.",
                 style = Type.reading, color = look.quiet
             )
         }

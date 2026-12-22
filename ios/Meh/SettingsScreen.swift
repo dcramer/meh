@@ -25,6 +25,12 @@ struct SettingsScreen: View {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
     }
 
+    private var whatUnpairingDoes: String {
+        let name = gateway.gatewayName ?? "your gateway"
+        if gateway.unreachable == nil { return "It forgets \(name), and the gateway forgets it." }
+        return "It forgets \(name), which can't be reached, so remove this \(Platform.device) there too."
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             TopBar(title: "Settings") { EmptyView() }
@@ -68,7 +74,7 @@ struct SettingsScreen: View {
                     .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
                     .named("Unpair this \(Platform.device)")
                     .confirmationDialog(
-                        "Unpair this \(Platform.device)? It forgets \(gateway.gatewayName ?? "your gateway"), and the gateway forgets it.",
+                        "Unpair this \(Platform.device)? \(whatUnpairingDoes)",
                         isPresented: $unpairing,
                         titleVisibility: .visible
                     ) {
