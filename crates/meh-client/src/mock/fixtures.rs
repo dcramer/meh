@@ -49,6 +49,7 @@ pub enum Scenario {
     Typical,
     Empty,
     Offline,
+    Suspended,
     Error,
     Crowd,
     Long,
@@ -56,10 +57,11 @@ pub enum Scenario {
 }
 
 impl Scenario {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Typical,
         Self::Empty,
         Self::Offline,
+        Self::Suspended,
         Self::Error,
         Self::Crowd,
         Self::Long,
@@ -71,6 +73,7 @@ impl Scenario {
             Self::Typical => "typical",
             Self::Empty => "empty",
             Self::Offline => "offline",
+            Self::Suspended => "suspended",
             Self::Error => "error",
             Self::Crowd => "crowd",
             Self::Long => "long",
@@ -146,6 +149,7 @@ pub struct Seed {
     pub history: Vec<Notification>,
     pub initial_offline: Option<String>,
     pub initial_refused: Option<String>,
+    pub is_suspended: bool,
     pub now_ms: u64,
 }
 
@@ -267,6 +271,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
             history: vec![],
             initial_offline: None,
             initial_refused: None,
+            is_suspended: false,
             now_ms: now,
         };
     }
@@ -1200,6 +1205,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
         history,
         initial_offline,
         initial_refused,
+        is_suspended: scenario == Scenario::Suspended,
         now_ms: now,
     }
 }

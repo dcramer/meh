@@ -27,8 +27,14 @@ struct SettingsScreen: View {
 
     private var whatUnpairingDoes: String {
         let name = gateway.gatewayName ?? "your gateway"
-        if gateway.unreachable == nil { return "It forgets \(name), and the gateway forgets it." }
-        return "It forgets \(name), which can't be reached, so remove this \(Platform.device) there too."
+        switch gateway.standing {
+        case .offline:
+            return "It forgets \(name), which can't be reached, so remove this \(Platform.device) there too."
+        case .suspended:
+            return "It forgets \(name). This \(Platform.device) is suspended, so remove it there too."
+        default:
+            return "It forgets \(name), and the gateway forgets it."
+        }
     }
 
     var body: some View {

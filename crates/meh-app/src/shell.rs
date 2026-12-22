@@ -35,6 +35,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     agents::turning_on,
+    asks::how_to_resume,
     blocks::{self, Clip},
     board::Problem,
     compose, connectors,
@@ -1581,10 +1582,10 @@ impl Shell {
             Status::Connecting => format!("Connecting to {}.", hub.gateway_name()),
             Status::Offline(_) => String::new(),
             Status::Refused(why) => format!("{} won't let this app in: {why}.", hub.gateway_name()),
-            Status::Suspended => format!(
-                "This app is suspended. Resume it in another app, or on {} with meh device resume.",
-                hub.gateway_name()
-            ),
+            Status::Suspended => {
+                let back = how_to_resume(&hub.gateway_name());
+                format!("This app is suspended. {back}")
+            }
             Status::TooOld => format!("{} needs a newer version of this app.", hub.gateway_name()),
             Status::Online => "Add a project to start a thread in it.".into(),
         };

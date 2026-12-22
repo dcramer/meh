@@ -27,6 +27,7 @@ async fn every_scenario_builds_and_streams_its_initial_state() {
         let first = soon(following.news.recv()).await.unwrap();
         match scenario {
             Scenario::Offline => assert!(matches!(first, Told::Offline(_))),
+            Scenario::Suspended => assert!(matches!(first, Told::Suspended(_))),
             Scenario::Error => assert!(matches!(first, Told::Refused(_))),
             Scenario::Empty => {
                 let Told::News(News::All { index }) = first else {

@@ -52,6 +52,11 @@ struct Sidebar: View {
     @Environment(\.look) private var look
     @Environment(\.bottomLine) private var bottomLine
 
+    private var whenThreadsShow: String {
+        if case .suspended = gateway.standing { return "Threads will show up once this \(Platform.device) is resumed." }
+        return "Threads will show up once \(gateway.gatewayName ?? "your gateway") is back."
+    }
+
     private var gutter: EdgeInsets {
         if case .column = form { return EdgeInsets() }
         return EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
@@ -101,7 +106,7 @@ struct Sidebar: View {
                                 }
                                 .padding(Self.toIcon)
                             } else {
-                                Text("Threads will show up once \(gateway.gatewayName ?? "your gateway") is back.")
+                                Text(whenThreadsShow)
                                     .font(.threadTitle)
                                     .foregroundStyle(look.quiet)
                                     .padding(Self.toIcon)
@@ -126,8 +131,8 @@ struct Sidebar: View {
                     Line(icon: "settings", words: "Settings", isOn: isInSettings) {
                         go(.settings)
                     }
-                    if gateway.hasReachabilityIssue {
-                        ReachabilityButton(waiting: gateway.outboxWaiting, isOn: showsReachability) {
+                    if let cutOff = gateway.cutOff {
+                        ReachabilityButton(name: cutOff, waiting: gateway.outboxWaiting, isOn: showsReachability) {
                             showsReachability = true
                         }
                     }
@@ -317,13 +322,14 @@ struct Sidebar: View {
 }
 
 private struct ReachabilityButton: View {
+    let name: String
     let waiting: Int
     let isOn: Bool
     let action: () -> Void
     @Environment(\.look) private var look
 
     private var label: String {
-        waiting > 0 ? "Gateway unreachable, \(waiting) waiting" : "Gateway unreachable"
+        waiting > 0 ? "\(name), \(waiting) waiting" : name
     }
 
     var body: some View {
@@ -363,10 +369,7 @@ private struct ReachabilitySheet: View {
 
     private var headline: String {
         if !gateway.isNetworkSatisfied { return "No internet connection" }
-        switch gateway.standing {
-        case .tooOld: return "Update meh"
-        default: return gateway.unreachable ?? "Gateway offline"
-        }
+        return gateway.cutOff ?? "Gateway offline"
     }
 
     private var detail: String {
@@ -374,8 +377,8 @@ private struct ReachabilitySheet: View {
             return "meh will reconnect automatically once this \(Platform.device) is back online."
         }
         switch gateway.standing {
-        case .offline(let why), .tooOld(let why):
-            return why.isEmpty ? "It may be off, asleep or on another network." : why
+        case .offline(let why), .suspended(let why), .tooOld(let why):
+            return why
         default:
             return ""
         }

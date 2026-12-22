@@ -22,6 +22,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -47,6 +48,7 @@ private object Edge {
 fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Unit)? = null) {
     val look = LocalLook.current
     val focus = LocalFocusManager.current
+    val device = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) "tablet" else "phone"
     var looking by remember { mutableStateOf(gateway.shot == "jump") }
     var showsReachability by remember { mutableStateOf(gateway.shot == "reachability") }
     var query by remember { mutableStateOf(if (looking) gateway.typed.orEmpty() else "") }
@@ -144,6 +146,7 @@ fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Uni
                     typed.isNotEmpty() -> "No matches."
                     gateway.state.bool("synced") -> "No threads yet. Start one, and it shows up here."
                     gateway.standing == "connecting" -> "Loading threads…"
+                    gateway.standing == "suspended" -> "Threads will show up once this $device is resumed."
                     else -> "Threads will show up once ${gateway.name.ifEmpty { "your gateway" }} is back."
                 }
                 Text(line, Modifier.padding(Edge.icon), style = Type.threadTitle, color = look.quiet)
@@ -158,8 +161,8 @@ fun Sidebar(gateway: Gateway, choosing: Choosing, trail: Trail, hide: (() -> Uni
                 Box(Modifier.weight(1f)) {
                     SidebarAction("settings", "Settings", trail.place is Place.Settings) { go(Place.Settings()) }
                 }
-                if (gateway.hasReachabilityIssue) {
-                    ReachabilityButton(gateway.outboxWaiting, showsReachability) { showsReachability = true }
+                gateway.cutOff(device)?.let { cutOff ->
+                    ReachabilityButton(cutOff, gateway.outboxWaiting, showsReachability) { showsReachability = true }
                 }
                 Box(Modifier.offset(x = 7.dp), contentAlignment = Alignment.Center) {
                     val active = trail.place == Place.Notifications
@@ -303,12 +306,12 @@ private fun SidebarMark(state: String, active: Boolean) {
 }
 
 @Composable
-private fun ReachabilityButton(waiting: Int, active: Boolean, action: () -> Unit) {
+private fun ReachabilityButton(name: String, waiting: Int, active: Boolean, action: () -> Unit) {
     val look = LocalLook.current
     Row(
         Modifier.offset(x = 7.dp).pick(active, look).press(action = action)
             .clearAndSetSemantics {
-                contentDescription = if (waiting > 0) "Gateway unreachable, $waiting waiting" else "Gateway unreachable"
+                contentDescription = if (waiting > 0) "$name, $waiting waiting" else name
                 selected = active
             }
             .sizeIn(minWidth = Size.row, minHeight = Size.row).padding(horizontal = if (waiting > 0) 8.dp else 0.dp),

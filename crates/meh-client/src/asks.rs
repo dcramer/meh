@@ -221,6 +221,10 @@ pub fn label(answer: Answer, about: About) -> &'static str {
     }
 }
 
+pub fn how_to_resume(gateway: &str) -> String {
+    format!("Resume it in another app, or on {gateway} with meh device resume.")
+}
+
 pub fn why_suspended(suspended: &Suspended) -> &'static str {
     match suspended.why {
         Some(Concern::CopiedKey) => "Its key was copied. Remove it and add it again for a new one.",

@@ -313,6 +313,7 @@ enum Standing: Equatable, Sendable {
     case connecting
     case online
     case offline(String)
+    case suspended(String)
     case removed(String)
     case tooOld(String)
 }
@@ -436,7 +437,7 @@ final class Gateway {
         speech.start(phone: phone, gateway: self)
         watchNetwork()
         if phone == nil {
-            standing = .offline("This \(Platform.device) couldn't start its connection")
+            standing = .offline("This \(Platform.device) couldn't start its connection.")
         }
     }
 
@@ -470,7 +471,7 @@ final class Gateway {
 
     private var canLookAgain: Bool {
         switch standing {
-        case .connecting, .online, .offline: true
+        case .connecting, .online, .offline, .suspended: true
         case .starting, .unpaired, .removed, .tooOld: false
         }
     }
@@ -545,15 +546,12 @@ final class Gateway {
         }
     }
 
-    var unreachable: String? {
-        guard case .offline = standing else { return nil }
-        return "Can't reach \(gatewayName ?? "your gateway")"
-    }
-
-    var hasReachabilityIssue: Bool {
+    var cutOff: String? {
         switch standing {
-        case .offline, .tooOld: true
-        default: false
+        case .offline: "Can't reach \(gatewayName ?? "your gateway")"
+        case .suspended: "This \(Platform.device) is suspended"
+        case .tooOld: "Update meh"
+        case .starting, .unpaired, .connecting, .online, .removed: nil
         }
     }
 
@@ -806,6 +804,7 @@ final class Gateway {
         case "connecting": standing = .connecting
         case "online": standing = .online
         case "offline": standing = .offline(why)
+        case "suspended": standing = .suspended(why)
         case "removed": standing = .removed(why)
         case "too_old": standing = .tooOld(why)
         default: break

@@ -21,19 +21,24 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
+internal fun Gateway.cutOff(device: String) = when (standing) {
+    "offline" -> "Can't reach ${name.ifEmpty { "your gateway" }}"
+    "suspended" -> "This $device is suspended"
+    "too_old" -> "Update meh"
+    else -> null
+}
+
 @Composable
 internal fun ReachabilitySheet(gateway: Gateway, dismiss: () -> Unit) {
     val look = LocalLook.current
     val device = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) "tablet" else "phone"
     val headline = when {
         !gateway.isNetworkSatisfied -> "No internet connection"
-        gateway.standing == "too_old" -> "Update meh"
-        gateway.standing == "offline" -> "Can't reach ${gateway.name.ifEmpty { "your gateway" }}"
-        else -> "Gateway offline"
+        else -> gateway.cutOff(device) ?: "Gateway offline"
     }
     val detail = when {
         !gateway.isNetworkSatisfied -> "meh will reconnect automatically once this $device is back online."
-        gateway.hasReachabilityIssue -> gateway.why.ifEmpty { "It may be off, asleep or on another network." }
+        gateway.hasReachabilityIssue -> gateway.why
         else -> ""
     }
     LaunchedEffect(gateway) {

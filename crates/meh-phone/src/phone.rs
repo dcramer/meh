@@ -22,6 +22,7 @@ use jiff::tz::TimeZone;
 use meh_client::{
     agent_sign_in::AgentSignIn,
     answers::Answer,
+    asks::how_to_resume,
     attached::{self, File},
     blocks::{self, Clip},
     board::{Board, Changed, Happened, Notice, Problem, Stores},
@@ -526,6 +527,7 @@ enum Standing {
     Connecting,
     Online,
     Offline(String),
+    Suspended,
     Removed(String),
     TooOld,
 }
@@ -868,11 +870,12 @@ impl Actor {
             Standing::Unpaired => ("unpaired", None),
             Standing::Connecting => ("connecting", None),
             Standing::Online => ("online", None),
-            Standing::Offline(why) => ("offline", Some(why.clone())),
+            Standing::Offline(why) => ("offline", Some(sentence(why))),
+            Standing::Suspended => ("suspended", Some(how_to_resume(&self.board.gateway_name()))),
             Standing::Removed(why) => ("removed", Some(why.clone())),
             Standing::TooOld => (
                 "too_old",
-                Some("This app is too old for your gateway. Update it".to_owned()),
+                Some("This app is too old for your gateway. Update it.".to_owned()),
             ),
         };
         let gateway = self
@@ -1377,7 +1380,9 @@ impl Actor {
             Told::Reached => {
                 self.last_heard_ms = Some(now_ms());
                 self.board.reaches();
-                if let Standing::Connecting | Standing::Offline(_) = self.standing {
+                if let Standing::Connecting | Standing::Offline(_) | Standing::Suspended =
+                    self.standing
+                {
                     self.set_standing(match self.board.knows_a_list() {
                         true => Standing::Online,
                         false => Standing::Connecting,
@@ -1468,7 +1473,7 @@ impl Actor {
                 self.board.was_refused();
                 self.set_standing(Standing::Removed(why));
             }
-            Told::Suspended(why) => self.set_standing(Standing::Offline(why)),
+            Told::Suspended(_) => self.set_standing(Standing::Suspended),
             Told::TooOld => self.set_standing(Standing::TooOld),
             Told::Moved(paired) => {
                 self.save(&paired);
@@ -3801,6 +3806,23 @@ mod tests {
         bench.actor.board.starts_over();
         comes_back(&mut bench);
         assert!(bench.actor.standing == Standing::Connecting);
+    }
+
+    #[test]
+    fn a_suspended_phone_says_so_and_not_that_the_gateway_is_away() {
+        let mut bench = bench();
+        let index = Box::default();
+        bench.actor.told(Told::News(News::All { index }));
+        bench.heard();
+        bench.actor.told(Told::Suspended("it's suspended".into()));
+        let heard = bench.heard();
+        let said = heard.iter().find(|said| said["heard"] == "standing");
+        let said = said.expect("how it stands");
+        assert_eq!(said["standing"], "suspended");
+        let why = said["why"].as_str().expect("a way back");
+        assert!(why.starts_with("Resume it in another app"), "{why}");
+        bench.actor.told(Told::Reached);
+        assert!(bench.actor.standing == Standing::Online, "it was resumed");
     }
 
     #[test]

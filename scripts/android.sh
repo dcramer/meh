@@ -20,7 +20,7 @@ usage() {
                                      profiles, profile, devices, device, notifications, speech, about,
                                      live, changes, files, lock, locked, milestone2 or all.
                                      The look is dark, light or both
-  --mock <scenario>                  typical (default), empty, offline, error, crowd, long or sign-ins
+  --mock <scenario>                  typical (default), empty, offline, suspended, error, crowd, long or sign-ins
   --thread words                     the thread whose title has these words
   --typed words                      what's typed in a new thread, a thread or a search, but not sent
   --types words                      the same, while the keyboard is up

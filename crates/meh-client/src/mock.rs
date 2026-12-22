@@ -99,6 +99,7 @@ struct World {
     history: Vec<Notification>,
     offline: Option<String>,
     refused: Option<String>,
+    is_suspended: bool,
     clock_ms: u64,
     news: Vec<UnboundedSender<Told>>,
     thread_news: HashMap<ThreadId, Vec<UnboundedSender<ThreadNews>>>,
@@ -115,6 +116,7 @@ impl World {
             history: seed.history,
             offline: seed.initial_offline,
             refused: seed.initial_refused,
+            is_suspended: seed.is_suspended,
             clock_ms: seed.now_ms,
             news: vec![],
             thread_news: HashMap::new(),
@@ -123,6 +125,20 @@ impl World {
 
     fn log(&self, thread: ThreadId) -> Result<&ThreadLog, ClientError> {
         self.threads.get(&thread).ok_or_else(no_thread)
+    }
+
+    fn says_first(&self) -> Told {
+        if let Some(why) = self.refused.clone() {
+            return Told::Refused(why);
+        }
+        if self.is_suspended {
+            return Told::Suspended("this device is suspended".into());
+        }
+        if let Some(why) = self.offline.clone() {
+            return Told::Offline(why);
+        }
+        let index = Box::new(self.index.clone());
+        Told::News(News::All { index })
     }
 
     fn broadcast(&mut self, told: Told) {
@@ -242,6 +258,7 @@ impl Mock {
         let mut world = self.lock();
         world.offline = None;
         world.refused = None;
+        world.is_suspended = false;
         let index = Box::new(world.index.clone());
         world.broadcast(Told::News(News::All { index }));
     }
@@ -303,15 +320,10 @@ impl Mock {
         world.history = seed.history;
         world.offline = seed.initial_offline;
         world.refused = seed.initial_refused;
+        world.is_suspended = seed.is_suspended;
         world.clock_ms = seed.now_ms;
-        if let Some(why) = world.refused.clone() {
-            world.broadcast(Told::Refused(why));
-        } else if let Some(why) = world.offline.clone() {
-            world.broadcast(Told::Offline(why));
-        } else {
-            let index = Box::new(world.index.clone());
-            world.broadcast(Told::News(News::All { index }));
-        }
+        let first = world.says_first();
+        world.broadcast(first);
     }
 
     pub(crate) fn next_tick(&self) -> u64 {
@@ -377,6 +389,12 @@ impl Mock {
             return Err(ClientError::Refused {
                 code: ErrorCode::NotPaired,
                 message: why.clone(),
+            });
+        }
+        if world.is_suspended {
+            return Err(ClientError::Refused {
+                code: ErrorCode::Suspended,
+                message: "this device is suspended".into(),
             });
         }
         if world.offline.is_some() {
@@ -984,15 +1002,7 @@ impl Fake for Mock {
     fn follow(&self) -> UnboundedReceiver<Told> {
         let (tx, rx) = unbounded_channel();
         let mut world = self.lock();
-        if let Some(why) = world.refused.clone() {
-            let _ = tx.send(Told::Refused(why));
-        } else if let Some(why) = world.offline.clone() {
-            let _ = tx.send(Told::Offline(why));
-        } else {
-            let _ = tx.send(Told::News(News::All {
-                index: Box::new(world.index.clone()),
-            }));
-        }
+        let _ = tx.send(world.says_first());
         world.news.push(tx);
         rx
     }
@@ -1000,7 +1010,7 @@ impl Fake for Mock {
     fn follow_thread(&self, thread: ThreadId, since: Since) -> UnboundedReceiver<ThreadNews> {
         let (tx, rx) = unbounded_channel();
         let mut world = self.lock();
-        if world.offline.is_some() || world.refused.is_some() {
+        if Self::check_online(&world).is_err() {
             let _ = tx.send(ThreadNews::Offline);
         } else if let Some(log) = world.threads.get(&thread) {
             match since {

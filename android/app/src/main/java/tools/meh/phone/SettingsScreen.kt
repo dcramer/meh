@@ -230,8 +230,11 @@ private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)
             gateway.ask("forget")
         }) {
             Text(
-                if (gateway.standing == "offline") "It forgets $name, which can't be reached, so remove this $device there too."
-                else "It forgets $name, and the gateway forgets it.",
+                when (gateway.standing) {
+                    "offline" -> "It forgets $name, which can't be reached, so remove this $device there too."
+                    "suspended" -> "It forgets $name. This $device is suspended, so remove it there too."
+                    else -> "It forgets $name, and the gateway forgets it."
+                },
                 style = Type.reading, color = look.quiet
             )
         }

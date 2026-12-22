@@ -107,8 +107,8 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var networkLabel by mutableStateOf("Online")
         private set
     val isNetworkSatisfied get() = networkLabel != "Offline"
-    val hasReachabilityIssue get() = standing == "offline" || standing == "too_old"
-    val canLookAgain get() = standing == "connecting" || standing == "online" || standing == "offline"
+    val hasReachabilityIssue get() = standing in listOf("offline", "suspended", "too_old")
+    val canLookAgain get() = standing in listOf("connecting", "online", "offline", "suspended")
     var start by mutableStateOf<JSONObject?>(null)
         private set
     var models by mutableStateOf(JSONObject())
