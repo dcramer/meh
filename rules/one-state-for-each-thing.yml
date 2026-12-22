@@ -45,3 +45,4 @@ rule:
         - pattern: States::of($$$)
         - pattern: Presence::of($$$)
         - pattern: place::checked($$$)
+        - pattern: set_up_by($$$)

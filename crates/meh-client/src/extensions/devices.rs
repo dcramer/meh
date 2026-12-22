@@ -2,9 +2,7 @@ use crate::{connectors, words};
 use meh_link::{
     api::{
         Index,
-        extensions::{
-            Check, ExtensionOn, ExtensionState, OnDevice, RunsOn, SettingUp, SetupIs, set_up_by,
-        },
+        extensions::{Check, ExtensionOn, ExtensionState, OnDevice, RunsOn, SetupIs},
         settings::Change,
     },
     place::could_be_picked_by_tag,
@@ -80,8 +78,7 @@ fn where_it_runs(index: &Index, id: ExtensionId, state: &ExtensionState) -> Opti
         return None;
     }
     let needs = needs(index, id);
-    let could_run = |its: &OnDevice| !matches!(its.is, ExtensionOn::CantRun { .. });
-    if let Some(needs) = needs.filter(|_| !state.on.values().any(could_run)) {
+    if let Some(needs) = needs.filter(|_| could_run(state).next().is_none()) {
         return Some(needs.words().to_owned());
     }
     let named = |devices: Vec<DeviceId>| match devices.len() {
@@ -118,12 +115,9 @@ fn is_every(runs_on: &RunsOn, needs: Option<Needs>) -> bool {
     }
 }
 
-fn tags_to_pick(index: &Index, needs: Option<Needs>) -> BTreeSet<String> {
-    let could_run = |id: &DeviceId| {
-        let info = index.workers.get(id);
-        needs.is_none_or(|needs| info.is_some_and(|info| needs.fits(&info.system)))
-    };
-    index.tags_where(|its| its.on.iter().any(could_run))
+fn tags_to_pick(index: &Index, state: &ExtensionState) -> BTreeSet<String> {
+    let could_run: BTreeSet<_> = could_run(state).collect();
+    index.tags_where(|its| !its.on.is_disjoint(&could_run))
 }
 
 fn words_for(runs_on: &RunsOn, needs: Option<Needs>) -> String {
@@ -183,7 +177,7 @@ impl Where {
                 runs_on,
             },
         };
-        let mut tags = tags_to_pick(index, needs);
+        let mut tags = tags_to_pick(index, &state);
         if let RunsOn::Tag { tag } = &now {
             tags.insert(tag.clone());
         }
@@ -204,19 +198,14 @@ impl Where {
             },
         };
         let is_on = index.state.has_on(id.as_str());
-        let begun = set_up_by(index, id.as_str());
         let all = state.on.iter().map(|(device, its)| {
             let is_away = !index.device(*device).is_there();
-            let set_up_by = its.setting_up.or_else(|| begun.get(device).copied());
             let is_stuck = state.needs_setup && !is_away;
-            let (says, does) = on_a_device(its, set_up_by, is_stuck, is_away && is_on);
+            let (says, does) = on_a_device(its, is_stuck, is_away && is_on);
             Device {
                 id: *device,
                 name: index.state.device_name(*device),
-                ticked: match its.is {
-                    ExtensionOn::CantRun { .. } => None,
-                    _ => Some(its.is.is_chosen()),
-                },
+                ticked: its.is.could_run().then(|| its.is.is_chosen()),
                 says,
                 does,
                 is_checking: its.check == Check::Running,
@@ -254,12 +243,7 @@ impl Where {
     }
 }
 
-fn on_a_device(
-    its: &OnDevice,
-    set_up_by: Option<SettingUp>,
-    is_stuck: bool,
-    is_away: bool,
-) -> (Says, Does) {
+fn on_a_device(its: &OnDevice, is_stuck: bool, is_away: bool) -> (Says, Does) {
     let stuck = match is_stuck {
         true => Mark::NeedsYou,
         false => Mark::Nothing,
@@ -272,8 +256,7 @@ fn on_a_device(
         };
         (Says::quietly(format!("Couldn't check: {why}")), does)
     };
-    let at_it = set_up_by.filter(|_| its.is.could_be_fixed().is_some());
-    match at_it.map(|it| (it.is, Does::Open(it.thread))) {
+    match its.setting_up.map(|it| (it.is, Does::Open(it.thread))) {
         Some((SetupIs::Working, opens)) => {
             return (Says::new(Mark::Working, "An agent is on it"), opens);
         }
@@ -319,13 +302,9 @@ pub enum OnceAdded {
     IsDone,
 }
 
-fn could_run(index: &Index, id: ExtensionId) -> Vec<DeviceId> {
-    let needs = needs(index, id);
-    let could_run = index.workers.iter().filter(|(id, info)| {
-        let its = index.state.devices.get(id);
-        its.is_some_and(|its| !its.no_threads) && needs.is_none_or(|it| it.fits(&info.system))
-    });
-    could_run.map(|(id, _)| *id).collect()
+fn could_run(state: &ExtensionState) -> impl Iterator<Item = DeviceId> {
+    let all = state.on.iter().filter(|(_, its)| its.is.could_run());
+    all.map(|(id, _)| *id)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -345,7 +324,7 @@ pub fn since_added(index: &Index, id: ExtensionId) -> SinceAdded {
         index.device(*device).is_online()
             && matches!(is, ExtensionOn::Checking | ExtensionOn::Unknown)
     };
-    if could_run(index, id).iter().any(is_checking) {
+    if could_run(&state).any(|id| is_checking(&id)) {
         return SinceAdded::Checking;
     }
     let devices = Where::of(index, id).map(|its| its.devices);
@@ -363,15 +342,17 @@ pub fn once_added(index: &Index, id: ExtensionId) -> OnceAdded {
     let Some(kept) = index.state.extensions.get(id.as_str()) else {
         return OnceAdded::IsDone;
     };
-    let could_run = could_run(index, id);
+    let state = index.extension(id.as_str());
+    let could_run: Vec<_> = could_run(&state).collect();
     if kept.account().is_some() {
         return OnceAdded::SetsUp;
     }
     match could_run[..] {
         _ if !kept.has_program => OnceAdded::IsDone,
+        _ if state.runs_on.is_none() => OnceAdded::Waits,
         [] => OnceAdded::IsDone,
         [device] if !index.device(device).is_online() => OnceAdded::IsDone,
-        [device] => match index.extension(id.as_str()).is_on(device) {
+        [device] => match state.is_on(device) {
             ExtensionOn::Ready { but: None } => OnceAdded::IsDone,
             ExtensionOn::Checking | ExtensionOn::Unknown => OnceAdded::Waits,
             _ => OnceAdded::SetsUp,

@@ -1,6 +1,6 @@
 use super::*;
 use meh_link::{
-    api::{WorkerInfo, extensions::ExtensionThere},
+    api::{States, WorkerInfo, extensions::ExtensionThere},
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{Device as Paired, setting::Setting as _},
@@ -206,6 +206,23 @@ fn a_lone_device_is_set_up_only_if_its_check_says_it_lacks_something() {
     away.index.workers.get_mut(&atlas).unwrap().online = false;
     let when_away = once_added(&away.index, Bench::id());
     assert_eq!(when_away, OnceAdded::IsDone, "nobody can tell now");
+}
+
+#[test]
+fn one_thats_known_before_the_gateway_says_how_it_is_is_waited_for() {
+    let devices = [
+        ("atlas", "linux", Works::Unknown),
+        ("forge", "linux", Works::Unknown),
+    ];
+    for devices in [&devices[..1], &devices[..]] {
+        let mut bench = Bench::new(devices);
+        bench.index.states = Some(States::default());
+        let just_added = once_added(&bench.index, Bench::id());
+        assert_eq!(just_added, OnceAdded::Waits);
+        bench.index.states = Some(States::of(&bench.index, 1));
+        let once_told = once_added(&bench.index, Bench::id());
+        assert_ne!(once_told, OnceAdded::IsDone);
+    }
 }
 
 #[test]

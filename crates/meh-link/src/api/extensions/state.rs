@@ -91,15 +91,19 @@ impl ExtensionOn {
         }
     }
 
+    pub fn could_run(&self) -> bool {
+        !matches!(self, Self::CantRun { .. })
+    }
+
     pub fn is_chosen(&self) -> bool {
-        !matches!(self, Self::NotChosen | Self::CantRun { .. })
+        self.could_run() && *self != Self::NotChosen
     }
 
     pub fn is_ready(&self) -> bool {
         matches!(self, Self::Ready { .. })
     }
 
-    pub fn could_be_fixed(&self) -> Option<(&str, &Fix)> {
+    fn could_be_fixed(&self) -> Option<(&str, &Fix)> {
         match self {
             Self::Lacks { what, fix } => Some((what, fix)),
             Self::Ready { but } => but.as_ref().map(|it| (it.what.as_str(), &it.fix)),
