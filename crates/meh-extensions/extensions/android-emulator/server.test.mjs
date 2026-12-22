@@ -394,12 +394,12 @@ const tests = () => {
       const off = check({ MEH_ANDROID_KVM: join(folder, "no-kvm") });
       assert.deepEqual([off.missing, off.setup, off.command], ["KVM", undefined, undefined]);
       chmodSync(kvm, 0o000);
-      const locked = check();
+      const found = check();
       chmodSync(kvm, 0o666);
       if (process.getuid() !== 0) {
-        const { missing, command, setup } = locked;
-        assert.deepEqual([missing, command], ["KVM access", "sudo usermod -aG kvm $USER"]);
-        assert.match(setup, /the person has to run/i, "for a device that doesn't know commands");
+        const { missing, locked, command, setup } = found;
+        assert.deepEqual([missing, locked, command], ["KVM access", kvm, undefined]);
+        assert.match(setup, /what would let it/, "for a device that can't find out by itself");
       }
     }
     const emptySdk = join(folder, "empty-sdk");

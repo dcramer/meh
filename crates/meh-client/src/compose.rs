@@ -693,7 +693,7 @@ mod tests {
             add_computer(&mut bench, name, info)
         };
         add("atlas", &["linux", "arm64"], Works::Unknown);
-        let studio = add("studio", &["mac", "arm64"], Works::Ready);
+        let studio = add("studio", &["mac", "arm64"], Works::READY);
         let offered = |bench: &Bench| {
             let [_, tags, _] = places(&bench.index, project, None);
             let tags = tags.into_iter().map(|its| (its.name, its.about));

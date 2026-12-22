@@ -470,18 +470,21 @@ without an error:
 ```json
 {"ready": true}
 {"missing": "an iOS runtime", "about": "Xcode has no iOS to simulate. One is over 8 GB.", "setup": "`xcodebuild -downloadPlatform iOS` gets it."}
-{"missing": "KVM access", "about": "Android needs it.", "command": "sudo usermod -aG kvm $USER"}
+{"missing": "KVM access", "about": "Android needs it.", "locked": "/dev/kvm"}
+{"ready": true, "but": "Slow without its graphics card", "locked": "/dev/dri/renderD128"}
 ```
 
 | | |
 | --- | --- |
 | `ready` | The device gets a tag, such as `ios-simulator:ready`. Agents can start a subthread on any that has it |
+| `but` | With `ready`: what could be better, in a few words of its own. Agents get the tools anyway. 80 characters at most |
 | `reads` | With `ready`: full paths of programs and folders it needs from the device. In a [sandbox](/docs/sandbox/) it can read those too, and little else of yours. 16 at most |
 | `missing` | Agents there don't get the tools, and its page says "Needs an iOS runtime" beside the device. So it has to fit after "needs". 80 characters at most |
 | `about` | What **Set up** says about it, in a sentence or two. 300 characters at most |
 | `yourself` | How somebody gets it without an agent, such as "Install Xcode, and open it once". 80 characters at most |
 | `setup` | What an agent should know to install it. Then **Set up** offers to start one. 2,000 characters at most |
-| `command` | Instead of `setup`, for what needs a password: one line to copy, 200 characters at most |
+| `locked` | The full path of something this user may not open, such as a device. meh finds out which group may, and shows the command that joins it, or says that only a restart is missing. If neither helps, an agent gets `setup` |
+| `command` | Instead of `setup`, for anything else that needs a password: one line to copy, 200 characters at most |
 
 If a program notices later that this changed, it sends the same line to `MEH_SCREEN`.
 

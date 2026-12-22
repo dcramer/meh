@@ -22,9 +22,13 @@ pub enum Begins {
     Cant(String),
 }
 
-fn asked(name: &str, what: &str, how: &str) -> String {
+fn asked(name: &str, is: &ExtensionOn, what: &str, how: &str) -> String {
+    let why = match is.is_ready() {
+        true => format!("It works, but this could be better: {what}."),
+        false => format!("It needs {what}."),
+    };
     format!(
-        "Set up {name} for meh on this device. It needs {what}.\n\n{how}\n\n\
+        "Set up {name} for meh on this device. {why}\n\n{how}\n\n\
          Ask me before you install or change anything, and about each licence. If something needs \
          a password, give me the command to run. meh checks again by itself after each of your \
          turns."
@@ -47,7 +51,8 @@ fn cant_yet(
 
 pub fn sets_up(index: &Index, id: ExtensionId, device: DeviceId, now_ms: u64) -> Begins {
     let state = index.extension(id.as_str());
-    let ExtensionOn::Lacks { what, fix } = state.is_on(device) else {
+    let is = state.is_on(device);
+    let Some((what, fix)) = is.could_be_fixed() else {
         return Begins::Cant("Nothing is missing there any more".to_owned());
     };
     let Some(how) = &fix.setup else {
@@ -97,7 +102,7 @@ pub fn sets_up(index: &Index, id: ExtensionId, device: DeviceId, now_ms: u64) ->
         project,
         profile,
         choice,
-        content: vec![Block::text(asked(&name, what, how))],
+        content: vec![Block::text(asked(&name, is, what, how))],
         parent: None,
         sender: None,
         title: Some(format!("Set up {name}")),

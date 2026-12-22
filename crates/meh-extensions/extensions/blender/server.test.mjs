@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { createServer, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -14,6 +14,7 @@ const PLACE = { at: [1, 2, 3], turn: [90, 0, 45], sees: 40 };
 
 const pretendBlender = (...args) => {
   if (args[0] === "--version") return console.log(`Blender ${process.env.PRETEND_VERSION ?? "5.2.6 LTS"}`);
+  if (args.includes("--python-expr")) return console.log(`DRAWS WITH ${process.env.PRETEND_CARD ?? "SOFTWARE"}`);
   notes("blender");
   const say = (what) => writeSync(4, `${JSON.stringify(what)}\n`);
   const about = { file: "", unsaved: false, side: "agent", shading: "solid" };
@@ -106,6 +107,7 @@ const tests = () => {
     MEH_CACHE: join(folder, "cache"),
     MEH_SCREEN: join(folder, "screen"),
     MEH_FOR: "run",
+    MEH_BLENDER_CARDS: "",
     NODE_TEST_CONTEXT: "",
     PRETEND_FOLDER: folder,
   };
@@ -226,6 +228,15 @@ const tests = () => {
     };
     const reads = [programs, ...["blender", "uv"].map((name) => join(programs, name))];
     assert.deepEqual(checked({}), { ready: true, reads });
+    const card = join(folder, "card");
+    writeFileSync(card, "");
+    const withACard = (more) => checked({ MEH_BLENDER_CARDS: card, ...more });
+    assert.deepEqual(withACard({ PRETEND_CARD: "AMD" }), { ready: true, reads });
+    const unused = withACard({});
+    assert.deepEqual([unused.ready, unused.but, unused.locked], [true, "Slow without its graphics card", undefined]);
+    assert.match(unused.setup, /such as a driver/);
+    chmodSync(card, 0o000);
+    if (process.getuid() !== 0) assert.equal(withACard({}).locked, card);
     assert.equal(checked({ PRETEND_VERSION: "5.1.2" }).missing, "Blender 5.2");
     rmSync(join(programs, "uv"));
     assert.equal(checked({ PATH: programs }).missing, "uv");

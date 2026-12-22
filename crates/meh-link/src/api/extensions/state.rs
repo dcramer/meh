@@ -4,7 +4,7 @@ use crate::{
     place,
 };
 use meh_proto::{
-    extension::{Fix, Kept, Works, ours_in, ready_tag},
+    extension::{Fix, Kept, Lack, Works, ours_in, ready_tag},
     id::{DeviceId, ThreadId},
     readable::if_known,
     thread,
@@ -15,7 +15,10 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum ExtensionOn {
-    Ready,
+    Ready {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        but: Option<Lack>,
+    },
     Lacks {
         what: String,
         #[serde(default, flatten)]
@@ -73,9 +76,11 @@ pub struct ExtensionState {
 }
 
 impl ExtensionOn {
+    pub const READY: Self = Self::Ready { but: None };
+
     fn of(there: &ExtensionThere) -> Self {
         match (&there.works, &there.check) {
-            (Works::Ready, _) => Self::Ready,
+            (Works::Ready { but }, _) => Self::Ready { but: but.clone() },
             (Works::Missing { what, fix }, _) => Self::Lacks {
                 what: what.clone(),
                 fix: fix.clone(),
@@ -88,6 +93,18 @@ impl ExtensionOn {
 
     pub fn is_chosen(&self) -> bool {
         !matches!(self, Self::NotChosen | Self::CantRun { .. })
+    }
+
+    pub fn is_ready(&self) -> bool {
+        matches!(self, Self::Ready { .. })
+    }
+
+    pub fn could_be_fixed(&self) -> Option<(&str, &Fix)> {
+        match self {
+            Self::Lacks { what, fix } => Some((what, fix)),
+            Self::Ready { but } => but.as_ref().map(|it| (it.what.as_str(), &it.fix)),
+            _ => None,
+        }
     }
 
     pub fn lacks(&self) -> Option<&str> {
@@ -112,7 +129,7 @@ impl ExtensionState {
         let mut on: BTreeMap<_, _> = on.collect();
         for (device, setting_up) in setting_up::set_up_by(index, id) {
             let its = on.get_mut(&device);
-            if let Some(its) = its.filter(|its| its.is.lacks().is_some()) {
+            if let Some(its) = its.filter(|its| its.is.could_be_fixed().is_some()) {
                 its.setting_up = Some(setting_up);
             }
         }
@@ -122,8 +139,7 @@ impl ExtensionState {
             let mut there = on.iter().filter(|(id, _)| is_there(id));
             there.find_map(|(_, its)| its.is.lacks())
         };
-        let may_work =
-            |its: &OnDevice| matches!(its.is, ExtensionOn::Ready | ExtensionOn::Checking);
+        let may_work = |its: &OnDevice| its.is.is_ready() || its.is == ExtensionOn::Checking;
         let works_nowhere = lacks().filter(|_| !on.values().any(may_work));
         let is_picked = matches!(runs_on, RunsOn::Only { .. });
         Self {
@@ -166,10 +182,10 @@ fn on_device(
         return OnDevice::default();
     }
     if ours.is_some_and(|ours| !ours.checks) {
-        return ExtensionOn::Ready.into();
+        return ExtensionOn::READY.into();
     }
     if info.extensions.checked.is_none() && info.tags.contains(&ready_tag(id)) {
-        return ExtensionOn::Ready.into();
+        return ExtensionOn::READY.into();
     }
     let mut all = place::checked(index, device);
     let there = all.find(|(its, _)| *its == id);

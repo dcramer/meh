@@ -10,6 +10,7 @@ const IDLE_MS = 10 * 60 * 1000;
 const STARTS_WITHIN_MS = 60_000;
 const ANSWERS_WITHIN_MS = 10_000;
 const DRAWS_WITHIN_MS = 60_000;
+const LOOKS_FOR_A_CARD_MS = 30_000;
 const LEAST_FREE = 2 * 1024 ** 3;
 const LEAST_VERSION = [5, 2];
 const TOOLS = {
@@ -64,9 +65,45 @@ const found = async () => {
   return { blender, uv };
 };
 
+const CARDS = "/dev/dri";
+const MAKERS_OF_CARDS = ["0x1002", "0x10de", "0x8086"];
+const isACard = (name) => {
+  const maker = `/sys/class/drm/${name}/device/vendor`;
+  return name.startsWith("renderD") && existsSync(maker) && MAKERS_OF_CARDS.includes(readFileSync(maker, "utf8").trim());
+};
+const cardsHere = () => (process.platform === "linux" && existsSync(CARDS) ? readdirSync(CARDS).filter(isACard).map((name) => join(CARDS, name)) : []);
+const cards = process.env.MEH_BLENDER_CARDS?.split(delimiter).filter(Boolean) ?? cardsHere();
+const isLocked = (card) => {
+  try {
+    accessSync(card, constants.R_OK | constants.W_OK);
+    return false;
+  } catch {
+    return true;
+  }
+};
+const DRAWS_WITH = "import gpu; gpu.init(); print('DRAWS WITH', gpu.platform.device_type_get())";
+const drawsWithout = async (blender) => {
+  const { stdout } = await run(blender, ["--background", "--factory-startup", "--offline-mode", "--python-expr", DRAWS_WITH], {
+    env: { ...process.env, BLENDER_USER_RESOURCES: join(data, "blender") },
+    timeout: LOOKS_FOR_A_CARD_MS,
+  });
+  return stdout.includes("DRAWS WITH SOFTWARE");
+};
+const couldBeFaster = async (blender) => {
+  if (!cards.length || !(await quietly(drawsWithout(blender)))) return {};
+  const but = "Slow without its graphics card";
+  const slow = "So big scenes are slow, and there's no Materials view.";
+  if (cards.every(isLocked)) return { but, about: `Blender works, but your user can't use the graphics card yet. ${slow}`, locked: cards[0], setup: `The user can't open ${cards[0]}. Find out what would let it.` };
+  return {
+    but,
+    about: `Blender works, but doesn't use the graphics card. ${slow}`,
+    setup: `The user may open ${cards.find((card) => !isLocked(card))}, and still Blender draws without the graphics card. Find out why, such as a driver that's missing.`,
+  };
+};
+
 if (MEH_FOR === "check") {
   const works = await found().then(
-    ({ blender, uv }) => ({ ready: true, reads: [dirname(realpathSync(blender)), blender, uv] }),
+    async ({ blender, uv }) => ({ ready: true, ...(await couldBeFaster(blender)), reads: [dirname(realpathSync(blender)), blender, uv] }),
     (error) => {
       if (!error.lack) throw error;
       return error.lack;
@@ -200,7 +237,7 @@ let lastUsed = Date.now();
 
 const tell = () => {
   const about = blender?.about;
-  const words = about && [seenAs(about.side), about.unsaved && "Unsaved", about.slow && "Drawing"];
+  const words = about && [seenAs(about.side), about.unsaved && "Unsaved", about.slow && (blender.lacksCard ? "Drawing without the graphics card" : "Drawing")];
   const open = about?.file
     ? [
         {
@@ -220,22 +257,8 @@ const tell = () => {
   show({ open });
 };
 
-const CARDS = "/dev/dri";
-const hasALockedCard = () => {
-  if (process.platform !== "linux" || !existsSync(CARDS)) return false;
-  const cards = readdirSync(CARDS).filter((name) => name.startsWith("renderD"));
-  const isLocked = (name) => {
-    try {
-      accessSync(join(CARDS, name), constants.R_OK | constants.W_OK);
-      return false;
-    } catch {
-      return true;
-    }
-  };
-  return cards.length > 0 && cards.every(isLocked);
-};
-const LOCKED_CARD =
-  "Blender draws without the graphics card here, because this user may not use it. That's slow in a big scene. Tell the person once: `sudo usermod -aG render $USER`, then restart the computer.";
+const NO_CARD =
+  "Blender draws without this computer's graphics card, which is slow in a big scene. Tell the person once: how to change it is in Settings, under Extensions, Blender.";
 
 const remembers = join(data, "open");
 const nowOpen = (its) => {
@@ -281,7 +304,7 @@ const startBlender = async () => {
   eachLine(its.stdio[4], (line) => {
     const { ready, card, answer, error, about, ...more } = JSON.parse(line);
     if (ready) {
-      now.lacksCard = card === false && hasALockedCard();
+      now.lacksCard = card === false && cards.length > 0;
       begun(true);
     }
     else if (answer) answered(answer, more, error);
@@ -366,7 +389,7 @@ const ours = {
       const path = resolve(wanted);
       if (!path.endsWith(".blend")) throw new Error("Give the path of a .blend file.");
       const isNew = await opens(path);
-      return withNotes(says(isNew ? `Made ${path}. It's empty.` : `Opened ${path}.`), [blender.lacksCard && LOCKED_CARD]);
+      return withNotes(says(isNew ? `Made ${path}. It's empty.` : `Opened ${path}.`), [blender.lacksCard && NO_CARD]);
     },
   },
   blender_look: {

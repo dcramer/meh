@@ -185,7 +185,7 @@ pub(crate) fn own_tags(index: &Index, id: DeviceId) -> BTreeSet<String> {
     let hidden: BTreeSet<_> = hidden.iter().map(|its| ready_tag(its)).collect();
     let own = info.tags.iter();
     let own = own.filter(|tag| !is_from_an_extension(tag) || (is_older && !hidden.contains(*tag)));
-    let ready = checked(index, id).filter(|(_, its)| its.works == Works::Ready);
+    let ready = checked(index, id).filter(|(_, its)| its.works.is_ready());
     let ready = ready.map(|(id, _)| ready_tag(id));
     own.cloned().chain(ready).collect()
 }
@@ -1754,13 +1754,13 @@ mod tests {
         let (what, fix) = ("Xcode".to_owned(), Fix::default());
         let missing = Works::Missing { what, fix };
         assert_eq!(says(&mut bench, None, missing.clone()), [old]);
-        assert_eq!(says(&mut bench, None, Works::Ready), [mac, old]);
-        assert_eq!(says(&mut bench, Some("1-0"), Works::Ready), [old]);
+        assert_eq!(says(&mut bench, None, Works::READY), [mac, old]);
+        assert_eq!(says(&mut bench, Some("1-0"), Works::READY), [old]);
         bench.index.workers.remove(&old);
         assert!(says(&mut bench, None, missing).is_empty());
         let why = why_none_has(&bench.index, "phone:ready");
         assert_eq!(why, "No device is tagged phone:ready: mac needs Xcode");
-        says(&mut bench, None, Works::Ready);
+        says(&mut bench, None, Works::READY);
         bench.index.state.extensions_off.insert(id.to_owned());
         assert!(!tags(&bench.index, mac).contains("phone:ready"));
     }

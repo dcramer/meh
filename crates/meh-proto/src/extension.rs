@@ -485,7 +485,10 @@ fn needs_api(what: &str, since: u32) -> String {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Works {
-    Ready,
+    Ready {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        but: Option<Lack>,
+    },
     Missing {
         what: String,
         #[serde(default, flatten)]
@@ -494,6 +497,29 @@ pub enum Works {
     #[default]
     #[serde(other)]
     Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lack {
+    pub what: String,
+    #[serde(default, flatten)]
+    pub fix: Fix,
+}
+
+impl Works {
+    pub const READY: Self = Self::Ready { but: None };
+
+    pub fn is_ready(&self) -> bool {
+        matches!(self, Self::Ready { .. })
+    }
+
+    pub fn fix_mut(&mut self) -> Option<&mut Fix> {
+        match self {
+            Self::Ready { but } => but.as_mut().map(|it| &mut it.fix),
+            Self::Missing { fix, .. } => Some(fix),
+            Self::Unknown => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -507,6 +533,8 @@ pub struct Fix {
     pub command: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub setup: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locked: Option<PathBuf>,
 }
 
 impl Fix {
@@ -520,7 +548,11 @@ impl Fix {
             yourself,
             command,
             setup,
+            locked,
         } = self;
+        if locked.as_ref().is_some_and(|path| !path.is_absolute()) {
+            return Err("what it says is locked isn't a full path".to_owned());
+        }
         let command = command.map(|it| it.trim().to_owned());
         let command = command.filter(|it| !it.is_empty());
         let is_plain = |it: &String| {
@@ -538,6 +570,7 @@ impl Fix {
             yourself: words(yourself, LONGEST_LACK),
             setup: words(setup, LONGEST_SETUP).filter(|_| command.is_none()),
             command,
+            locked,
         })
     }
 }
@@ -552,6 +585,8 @@ pub struct Answer {
     ready: bool,
     #[serde(default)]
     missing: Option<String>,
+    #[serde(default)]
+    but: Option<String>,
     #[serde(default)]
     reads: Vec<PathBuf>,
     #[serde(flatten)]
@@ -584,7 +619,17 @@ impl Answer {
     pub fn works(self) -> Result<Works, String> {
         let missing = self.missing.map(|what| short(&what, LONGEST_LACK));
         match (self.ready, missing) {
-            (true, None) => Ok(Works::Ready),
+            (true, None) => {
+                let but = self.but.map(|what| short(&what, LONGEST_LACK));
+                let but = but.filter(|what| !what.is_empty());
+                let but = but.map(|what| {
+                    let fix = self.fix.checked()?;
+                    Ok::<_, String>(Lack { what, fix })
+                });
+                Ok(Works::Ready {
+                    but: but.transpose()?,
+                })
+            }
             (false, Some(what)) if !what.is_empty() => Ok(Works::Missing {
                 what,
                 fix: self.fix.checked()?,
@@ -1513,7 +1558,17 @@ mod tests {
     #[test]
     fn a_check_answers_with_its_last_line() {
         let ready = |said: &str| Checked::said(said).map(|it| it.works);
-        assert_eq!(ready("Looking\n{\"ready\": true}\n"), Ok(Works::Ready));
+        assert_eq!(ready("Looking\n{\"ready\": true}\n"), Ok(Works::READY));
+        let slow = json!({"ready": true, "but": "Slow", "locked": "/dev/kvm"});
+        let locked = Fix {
+            locked: Some("/dev/kvm".into()),
+            ..Fix::default()
+        };
+        let but = Some(Lack {
+            what: "Slow".to_owned(),
+            fix: locked,
+        });
+        assert_eq!(ready(&slow.to_string()), Ok(Works::Ready { but }));
         let lacks = json!({"missing": "an iOS runtime", "setup": "Open Xcode", "about": " "});
         let missing = |fix| Works::Missing {
             what: "an iOS runtime".to_owned(),
@@ -1530,9 +1585,28 @@ mod tests {
             "{}",
             r#"{"ready": false}"#,
             r#"{"missing": " "}"#,
+            r#"{"missing": "KVM", "locked": "kvm"}"#,
         ] {
             assert!(ready(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn an_older_meh_and_a_newer_one_agree_on_whats_ready() {
+        #[derive(Debug, PartialEq, Deserialize)]
+        #[serde(tag = "type", rename_all = "snake_case")]
+        enum Older {
+            Ready,
+        }
+        let but = Some(Lack {
+            what: "Slow".to_owned(),
+            fix: Fix::default(),
+        });
+        let said = serde_json::to_string(&Works::Ready { but }).unwrap();
+        assert_eq!(said, r#"{"type":"ready","but":{"what":"Slow"}}"#);
+        assert_eq!(serde_json::from_str::<Older>(&said).unwrap(), Older::Ready);
+        let before = serde_json::from_str::<Works>(r#"{"type":"ready"}"#);
+        assert_eq!(before.unwrap(), Works::READY);
     }
 
     #[test]
@@ -1553,7 +1627,7 @@ mod tests {
             let said = json!({"missing": "KVM", "command": command, "setup": "Run it"});
             match Checked::said(&said.to_string()).map(|it| it.works) {
                 Ok(Works::Missing { fix, .. }) => Ok((fix.command, fix.setup)),
-                other => Err(other),
+                other => Err(format!("{other:?}")),
             }
         };
         let command = "sudo usermod -aG kvm $USER";

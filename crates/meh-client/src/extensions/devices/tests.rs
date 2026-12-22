@@ -10,7 +10,7 @@ use meh_link::{
     shared::{Device as Paired, Profile, Project, setting::Setting as _},
 };
 use meh_proto::{
-    extension::{Fix, Kept, Package, Works},
+    extension::{Fix, Kept, Lack, Package, Works},
     id::{ProfileId, ProjectId},
     profile::{Account, Harness},
 };
@@ -25,6 +25,13 @@ struct Bench {
 fn missing(what: &str, fix: Fix) -> Works {
     let what = what.to_owned();
     Works::Missing { what, fix }
+}
+
+fn slow(fix: Fix) -> Works {
+    let what = "Slow without its card".to_owned();
+    Works::Ready {
+        but: Some(Lack { what, fix }),
+    }
 }
 
 fn an_agent_can() -> Fix {
@@ -129,9 +136,9 @@ fn drawn(its: &Says) -> String {
 fn the_list_says_one_thing_and_names_those_that_can_run_it() {
     let lacks = || missing("KVM", an_agent_can());
     let mut bench = Bench::new(&[
-        ("atlas", "linux", Works::Ready),
-        ("forge", "linux", Works::Ready),
-        ("mini", "macos", Works::Ready),
+        ("atlas", "linux", Works::READY),
+        ("forge", "linux", Works::READY),
+        ("mini", "macos", Works::READY),
     ]);
     assert_eq!(bench.list(), "Every device");
     bench.runs_on(RunsOn::Tag { tag: "gpu".into() });
@@ -145,7 +152,7 @@ fn the_list_says_one_thing_and_names_those_that_can_run_it() {
     bench.index.state.extensions_off.insert(PHONE.to_owned());
     assert_eq!(bench.list(), "", "its switch says so");
 
-    let ready = Works::Ready;
+    let ready = Works::READY;
     let some = Bench::new(&[("atlas", "linux", ready), ("forge", "linux", lacks())]);
     assert_eq!(some.list(), "atlas");
     let mut none = Bench::new(&[("atlas", "linux", lacks()), ("forge", "linux", lacks())]);
@@ -159,7 +166,7 @@ fn one_for_a_mac_has_a_box_only_where_it_could_run() {
     let ours = json!({"api": 1, "checks": true, "needs": "mac"});
     let devices = [
         ("atlas", "linux", Works::Unknown),
-        ("mini", "macos", Works::Ready),
+        ("mini", "macos", Works::READY),
     ];
     let bench = Bench::of(ours.clone(), &devices);
     assert_eq!(bench.list(), "Every Mac");
@@ -173,7 +180,7 @@ fn every_mac_and_those_tagged_mac_are_one_choice() {
     let ours = json!({"api": 1, "checks": true, "needs": "mac"});
     let devices = [
         ("atlas", "linux", Works::Unknown),
-        ("mini", "macos", Works::Ready),
+        ("mini", "macos", Works::READY),
     ];
     let mut bench = Bench::of(ours, &devices);
     for (name, tags) in [("atlas", ["linux", "gpu"]), ("mini", ["mac", "arm64"])] {
@@ -200,7 +207,7 @@ fn a_lone_device_is_set_up_only_if_its_check_says_it_lacks_something() {
         once_added(&bench.index, Bench::id())
     };
     assert_eq!(is(Works::Unknown), OnceAdded::Waits);
-    assert_eq!(is(Works::Ready), OnceAdded::IsDone);
+    assert_eq!(is(Works::READY), OnceAdded::IsDone);
     assert_eq!(is(missing("KVM", an_agent_can())), OnceAdded::SetsUp);
     let mut away = Bench::new(&[("atlas", "linux", Works::Unknown)]);
     let atlas = away.device("atlas");
@@ -212,7 +219,7 @@ fn a_lone_device_is_set_up_only_if_its_check_says_it_lacks_something() {
 #[test]
 fn a_device_says_what_it_lacks_and_is_only_loud_if_you_picked_it() {
     let mut bench = Bench::new(&[
-        ("atlas", "linux", Works::Ready),
+        ("atlas", "linux", Works::READY),
         ("forge", "linux", missing("KVM", an_agent_can())),
         ("mini", "macos", missing("a wheel", Fix::default())),
     ]);
@@ -242,9 +249,31 @@ fn a_device_says_what_it_lacks_and_is_only_loud_if_you_picked_it() {
 }
 
 #[test]
+fn one_that_works_but_could_be_better_says_so_quietly() {
+    let mut bench = Bench::new(&[
+        ("atlas", "linux", slow(an_agent_can())),
+        ("forge", "linux", slow(Fix::default())),
+    ]);
+    bench.only(&["atlas", "forge"]);
+    let rows = [
+        "[x] atlas Slow without its card (Set up)",
+        "[x] forge Slow without its card",
+    ];
+    assert_eq!(bench.rows(), rows);
+    assert_eq!(bench.list(), "atlas and forge");
+    assert!(works_somewhere(&bench.index, Bench::id()));
+    let its = |name| lacks(&bench.index, Bench::id(), bench.device(name)).unwrap();
+    assert!(its("atlas").works);
+    assert_eq!(its("atlas").about, "It works. Slow without its card.");
+
+    let alone = Bench::new(&[("atlas", "linux", slow(an_agent_can()))]);
+    assert_eq!(once_added(&alone.index, Bench::id()), OnceAdded::SetsUp);
+}
+
+#[test]
 fn a_check_that_failed_says_so_and_one_thats_away_is_quiet() {
     let mut bench = Bench::new(&[
-        ("atlas", "linux", Works::Ready),
+        ("atlas", "linux", Works::READY),
         ("forge", "linux", missing("KVM", an_agent_can())),
     ]);
     bench.only(&["atlas", "forge"]);
@@ -264,7 +293,7 @@ fn a_check_that_failed_says_so_and_one_thats_away_is_quiet() {
 
 #[test]
 fn every_tag_of_a_device_can_be_picked_but_not_an_extensions_own() {
-    let mut bench = Bench::new(&[("atlas", "linux", Works::Ready)]);
+    let mut bench = Bench::new(&[("atlas", "linux", Works::READY)]);
     let atlas = bench.device("atlas");
     let its = bench.index.state.devices.get_mut(&atlas).unwrap();
     its.tags = ["gpu".to_owned()].into();
@@ -312,7 +341,16 @@ fn an_agent_sets_up_a_device_in_a_thread_there_that_says_what_its_for() {
 
     let its = bench.index.workers.get_mut(&forge).unwrap();
     let there = its.extensions.checked.as_mut().unwrap();
-    there.get_mut(PHONE).unwrap().works = Works::Ready;
+    there.get_mut(PHONE).unwrap().works = slow(an_agent_can());
+    let Begins::Starts(start) = begins(&bench.index) else {
+        panic!("{:?}", begins(&bench.index));
+    };
+    let words = format!("{:?}", start.content);
+    assert!(words.contains("It works, but this could be better: Slow without its card."));
+
+    let its = bench.index.workers.get_mut(&forge).unwrap();
+    let there = its.extensions.checked.as_mut().unwrap();
+    there.get_mut(PHONE).unwrap().works = Works::READY;
     assert!(matches!(begins(&bench.index), Begins::Cant(_)));
 }
 
@@ -334,14 +372,14 @@ fn right_after_its_added_it_checks_then_works_or_says_what_it_needs() {
     let its = &mut bench.index.workers.get_mut(&mini).unwrap().extensions;
     its.checked = checked;
     let there = its.checked.as_mut().unwrap().get_mut(PHONE).unwrap();
-    there.works = Works::Ready;
+    there.works = Works::READY;
     assert_eq!(since(&bench), SinceAdded::Works);
 
     let both = Bench::new(&[("mini", "macos", lacks()), ("studio", "macos", lacks())]);
     assert_eq!(since(&both), needs("Needs setup", None));
     let one = Bench::new(&[
         ("mini", "macos", lacks()),
-        ("studio", "macos", Works::Ready),
+        ("studio", "macos", Works::READY),
     ]);
     assert_eq!(since(&one), SinceAdded::Works);
 }

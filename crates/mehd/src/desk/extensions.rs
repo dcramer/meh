@@ -1,4 +1,5 @@
 mod here;
+mod locked;
 mod tidying;
 
 pub use here::{Here, fits_here, folder_of};

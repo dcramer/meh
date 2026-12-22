@@ -1,4 +1,4 @@
-use super::{ExtensionOn, SettingUp, SetupIs};
+use super::{SettingUp, SetupIs};
 use crate::api::{Index, Listed, News};
 use meh_proto::{
     extension::Notes,
@@ -45,10 +45,8 @@ impl SetsUp {
             return Err("Another thread sets that up already");
         }
         let state = index.extension(&self.extension);
-        match state.is_on(self.device) {
-            ExtensionOn::Lacks { fix, .. } if self.is_current(index) && fix.setup.is_some() => {
-                Ok(())
-            }
+        match state.is_on(self.device).could_be_fixed() {
+            Some((_, fix)) if self.is_current(index) && fix.setup.is_some() => Ok(()),
             _ => Err("There's nothing to set up there any more"),
         }
     }

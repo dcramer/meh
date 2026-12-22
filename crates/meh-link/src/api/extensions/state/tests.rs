@@ -117,7 +117,7 @@ fn a_new_check_keeps_the_last_answer_until_there_is_another() {
         assert!(bench.state().works_nowhere.is_none());
         bench.state().is_on(id).clone()
     };
-    assert_eq!(on(Works::Ready, broke()), ExtensionOn::Ready);
+    assert_eq!(on(Works::READY, broke()), ExtensionOn::READY);
     assert_eq!(on(Works::Unknown, Check::Running), ExtensionOn::Checking);
     assert_eq!(on(Works::Unknown, Check::Over), ExtensionOn::Unknown);
     let why = "it broke".to_owned();
@@ -128,7 +128,7 @@ fn a_new_check_keeps_the_last_answer_until_there_is_another() {
 #[test]
 fn one_that_isnt_chosen_has_no_tag_and_never_warns() {
     let mut bench = Bench::checked();
-    let first = bench.device("atlas", Works::Ready, Check::Over);
+    let first = bench.device("atlas", Works::READY, Check::Over);
     let second = bench.device("forge", missing("KVM"), Check::Over);
     assert!(bench.tags(first) && !bench.state().needs_setup);
     bench.tick(first, false);
@@ -152,7 +152,7 @@ fn one_that_isnt_chosen_has_no_tag_and_never_warns() {
 #[test]
 fn an_older_workers_own_tag_goes_too() {
     let mut bench = Bench::checked();
-    let id = bench.device("atlas", Works::Ready, Check::Over);
+    let id = bench.device("atlas", Works::READY, Check::Over);
     let info = bench.index.workers.get_mut(&id).unwrap();
     info.extensions.checked = None;
     info.tags.insert("phone:ready".to_owned());
@@ -160,7 +160,7 @@ fn an_older_workers_own_tag_goes_too() {
     let state = bench.state();
     assert_eq!(
         state.is_on(id),
-        &ExtensionOn::Ready,
+        &ExtensionOn::READY,
         "its tag is all it says"
     );
     bench.tick(id, false);
@@ -170,7 +170,7 @@ fn an_older_workers_own_tag_goes_too() {
 #[test]
 fn a_menu_left_open_undoes_nobodys_choice() {
     let mut bench = Bench::checked();
-    let [first, second] = ["atlas", "forge"].map(|it| bench.device(it, Works::Ready, Check::Over));
+    let [first, second] = ["atlas", "forge"].map(|it| bench.device(it, Works::READY, Check::Over));
     let (from, all) = (RunsOn::Every, BTreeSet::from([first, second]));
     let extension = || PHONE.to_owned();
     let only_these = Change::ExtensionOnlyThese {
@@ -213,7 +213,7 @@ fn a_device_thats_away_never_warns() {
 #[test]
 fn nothing_is_kept_of_a_check_where_its_not_chosen() {
     let mut bench = Bench::checked();
-    let id = bench.device("atlas", Works::Ready, Check::Over);
+    let id = bench.device("atlas", Works::READY, Check::Over);
     let mut info = bench.index.workers[&id].clone();
     info.tags.insert("phone:ready".to_owned());
     let before = info.clone();
@@ -229,8 +229,8 @@ fn nothing_is_kept_of_a_check_where_its_not_chosen() {
 #[test]
 fn a_tag_covers_who_gets_it_later() {
     let mut bench = Bench::checked();
-    let first = bench.device("atlas", Works::Ready, Check::Over);
-    let second = bench.device("forge", Works::Ready, Check::Over);
+    let first = bench.device("atlas", Works::READY, Check::Over);
+    let second = bench.device("forge", Works::READY, Check::Over);
     let tag = "gpu".to_owned();
     bench.runs_on(RunsOn::Tag { tag: tag.clone() });
     assert!(bench.chosen().is_empty());
@@ -257,7 +257,7 @@ fn only_a_mac_gets_what_needs_one() {
     let mac = bench.device("mac", Works::Unknown, Check::Over);
     let other = bench.device("atlas", Works::Unknown, Check::Over);
     let state = bench.state();
-    assert_eq!(state.is_on(mac), &ExtensionOn::Ready, "it has no check");
+    assert_eq!(state.is_on(mac), &ExtensionOn::READY, "it has no check");
     let why = "Needs a Mac".to_owned();
     assert_eq!(state.is_on(other), &ExtensionOn::CantRun { why });
     assert_eq!(bench.chosen(), [mac]);
@@ -266,7 +266,7 @@ fn only_a_mac_gets_what_needs_one() {
 #[test]
 fn a_choice_goes_with_its_device_and_its_extension() {
     let mut bench = Bench::checked();
-    let [old, new] = ["old", "new"].map(|name| bench.device(name, Works::Ready, Check::Over));
+    let [old, new] = ["old", "new"].map(|name| bench.device(name, Works::READY, Check::Over));
     bench.tick(new, false);
     assert_eq!(bench.chosen(), [old]);
     bench.set(&ReplaceDevice { device: new, old });
@@ -338,7 +338,7 @@ fn the_newest_thread_still_setting_it_up_is_shown_until_its_ready() {
     assert_eq!((its.is, its.thread), (SetupIs::Working, older));
     let info = bench.index.workers.get_mut(&device).unwrap();
     let there = info.extensions.checked.as_mut().unwrap();
-    there.get_mut(PHONE).unwrap().works = Works::Ready;
+    there.get_mut(PHONE).unwrap().works = Works::READY;
     assert_eq!(shown(&bench), None);
 }
 

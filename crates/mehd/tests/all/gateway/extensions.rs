@@ -811,7 +811,7 @@ async fn a_device_is_tagged_for_as_long_as_what_one_needs_is_there() {
     assert!(list().await.unwrap().contains("toy:ready"));
 
     remote.answers("broken");
-    remote.checks_again(Works::Ready, false).await;
+    remote.checks_again(Works::READY, false).await;
     remote.is_tagged(true).await;
 
     remote.answers(r#"{"missing": "a wheel"}"#);
@@ -828,7 +828,7 @@ async fn a_device_is_tagged_for_as_long_as_what_one_needs_is_there() {
     desks.connect(remote.desk.clone());
     assert!(desks.read_by_extensions().is_empty());
     remote.answers(r#"{"ready": true, "reads": ["/opt/toy"]}"#);
-    remote.checks_again(Works::Ready, true).await;
+    remote.checks_again(Works::READY, true).await;
     assert_eq!(desks.read_by_extensions(), [PathBuf::from("/opt/toy")]);
     remote.is_tagged(true).await;
     remote.serves(thread, true).await;

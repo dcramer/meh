@@ -1,4 +1,4 @@
-use super::super::Desk;
+use super::{super::Desk, locked};
 use crate::{
     connectors::{self, Serving, Source},
     log_error,
@@ -149,6 +149,13 @@ impl Here {
     }
 }
 
+fn after_a_run(before: &Works, says: Works) -> Works {
+    match (before, says) {
+        (Works::Ready { .. }, Works::Ready { but: None }) => before.clone(),
+        (_, says) => locked::with_a_way_in(says),
+    }
+}
+
 impl Desk {
     pub fn extensions(&self, state: &State) -> Vec<Serving> {
         connectors::extensions(&self.0.here.in_use(state))
@@ -275,6 +282,7 @@ impl Desk {
         package: Package,
         Checked { works, reads }: Checked,
     ) -> Result<(), String> {
+        let works = locked::with_a_way_in(works);
         let state = self.state();
         if !state.has_on(&wanted.id) || state.installation(&wanted.id) != wanted.installation {
             return Ok(());
@@ -297,7 +305,7 @@ impl Desk {
         }
         let changed = self.change_records(|records| {
             if let Some(record) = records.get_mut(id) {
-                record.works = works;
+                record.works = after_a_run(&record.works, works);
             }
         });
         log_error("couldn't keep if an extension works here", changed);
@@ -310,7 +318,7 @@ impl Desk {
         let name = name_of(id);
         let record = self.0.here.record(&state, id).filter(|_| state.has_on(id));
         match record.map(|it| it.works) {
-            Some(Works::Ready) => Ok(()),
+            Some(works) if works.is_ready() => Ok(()),
             Some(Works::Missing { what, .. }) => Err(format!("{name} needs {what} there")),
             _ => Err(format!("{name} doesn't work there")),
         }
@@ -320,6 +328,24 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_proto::extension::{Fix, Lack};
+
+    #[test]
+    fn only_a_check_takes_back_what_could_be_better() {
+        let slow = Works::Ready {
+            but: Some(Lack {
+                what: "Slow".to_owned(),
+                fix: Fix::default(),
+            }),
+        };
+        assert_eq!(after_a_run(&slow, Works::READY), slow);
+        let missing = Works::Missing {
+            what: "uv".to_owned(),
+            fix: Fix::default(),
+        };
+        assert_eq!(after_a_run(&slow, missing.clone()), missing);
+        assert_eq!(after_a_run(&missing, Works::READY), Works::READY);
+    }
 
     #[test]
     fn one_from_meh_and_your_own_with_its_name_share_no_files() {

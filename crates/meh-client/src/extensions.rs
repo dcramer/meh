@@ -283,7 +283,7 @@ mod tests {
         assert!(one_needs_setup(&index));
         index.state.extensions_off.insert(PHONE.to_owned());
         assert!(!one_needs_setup(&index));
-        let elsewhere = lacks(&[("mini", Works::Ready, Check::Over)]);
+        let elsewhere = lacks(&[("mini", Works::READY, Check::Over)]);
         assert!(!one_needs_setup(&elsewhere));
         let checking = lacks(&[("mini", Works::Unknown, Check::Running)]);
         assert!(!one_needs_setup(&checking));

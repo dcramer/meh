@@ -61,10 +61,9 @@ const quietly = (asked) => asked?.catch(() => {});
 const run = promisify(execFile);
 const said = ({ stderr, message }) => stderr?.trim() || message;
 const lacks = (missing, fix = {}) => {
-  const { about, command } = fix;
-  const setup = fix.setup ?? (command && `The person has to run \`${command}\`, since it needs a password.`);
-  const how = fix.setup ? `${setup} Ask the person first.` : (setup ?? about);
-  return Object.assign(new Error([`This device needs ${missing}.`, how].filter(Boolean).join(" ")), { lack: { missing, ...fix, setup } });
+  const { about, locked, setup } = fix;
+  const how = locked ? `${about} The person sees how to change that in Settings, under Extensions.` : setup ? `${setup} Ask the person first.` : (about ?? "");
+  return Object.assign(new Error(`This device needs ${missing}. ${how}`.trim()), { lack: { missing, ...fix } });
 };
 
 const inPath = (name) =>
@@ -188,10 +187,7 @@ const NO_KVM = {
   about: "The emulator needs KVM, and this computer has it turned off or can't do it.",
   yourself: "Turn on virtualization in its BIOS or UEFI settings",
 };
-const NOT_IN_KVM = {
-  about: "The emulator needs KVM, and your user can't use it yet. Run this on that computer, then restart it.",
-  command: "sudo usermod -aG kvm $USER",
-};
+const lockedKvm = (locked) => ({ about: "The emulator needs KVM, and your user can't use it yet.", locked, setup: `The user can't open ${locked}. Find out what would let it.` });
 const noImage = (abi) => ({
   about: "The Android SDK there has no system image for this computer. One is about 2 GB.",
   yourself: "Get one in Android Studio, in its Device Manager",
@@ -211,7 +207,7 @@ const systems = () => {
     try {
       accessSync(kvm, constants.R_OK | constants.W_OK);
     } catch {
-      throw lacks("KVM access", NOT_IN_KVM);
+      throw lacks("KVM access", lockedKvm(kvm));
     }
   }
   const images = listImages(sdk);

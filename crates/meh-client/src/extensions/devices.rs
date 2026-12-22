@@ -96,7 +96,7 @@ fn where_it_runs(index: &Index, id: ExtensionId, state: &ExtensionState) -> Opti
         let its = state.chosen().filter(|(_, its)| is(&its.is));
         its.map(|(id, _)| id).collect::<Vec<_>>()
     };
-    let ready = that(|is| *is == ExtensionOn::Ready);
+    let ready = that(ExtensionOn::is_ready);
     let some_lack_it = !that(|is| is.lacks().is_some()).is_empty();
     Some(match runs_on {
         _ if some_lack_it && !ready.is_empty() => named(ready),
@@ -267,16 +267,18 @@ fn on_a_device(
         };
         (Says::quietly(format!("Couldn't check: {why}")), does)
     };
-    match (&its.is, set_up_by) {
-        (ExtensionOn::Lacks { .. }, Some(it)) if it.is == SetupIs::Working => {
-            let says = Says::new(Mark::Working, "An agent is on it");
-            (says, Does::Open(it.thread))
+    let at_it = set_up_by.filter(|_| its.is.could_be_fixed().is_some());
+    match at_it.map(|it| (it.is, Does::Open(it.thread))) {
+        Some((SetupIs::Working, opens)) => {
+            return (Says::new(Mark::Working, "An agent is on it"), opens);
         }
-        (ExtensionOn::Lacks { .. }, Some(it)) if it.is == SetupIs::NeedsYou => {
-            let says = Says::new(Mark::NeedsYou, "The agent needs you");
-            (says, Does::Open(it.thread))
+        Some((SetupIs::NeedsYou, opens)) => {
+            return (Says::new(Mark::NeedsYou, "The agent needs you"), opens);
         }
-        (ExtensionOn::Lacks { what, fix }, _) => {
+        Some((SetupIs::Stopped, _)) | None => {}
+    }
+    match &its.is {
+        ExtensionOn::Lacks { what, fix } => {
             let says = Says::new(stuck, format!("Needs {what}"));
             let does = match (fix.is_none(), is_away) {
                 (false, _) => Does::SetUp,
@@ -285,23 +287,26 @@ fn on_a_device(
             };
             (says, does)
         }
-        (ExtensionOn::NotChecked { .. }, _) if is_checking => {
+        ExtensionOn::NotChecked { .. } if is_checking => {
             (Says::new(Mark::Working, "Checking"), Does::Nothing)
         }
-        (ExtensionOn::NotChecked { why }, _) => couldnt(why),
-        (ExtensionOn::Checking, _) => (Says::new(Mark::Working, "Checking"), Does::Nothing),
-        (ExtensionOn::CantRun { why }, _) => (Says::quietly(why), Does::Nothing),
-        (ExtensionOn::Ready, _) => match &its.check {
-            Check::Failed { why } => couldnt(why),
-            Check::Running | Check::Over => (Says::quietly("Ready"), Does::Nothing),
+        ExtensionOn::NotChecked { why } => couldnt(why),
+        ExtensionOn::Checking => (Says::new(Mark::Working, "Checking"), Does::Nothing),
+        ExtensionOn::CantRun { why } => (Says::quietly(why), Does::Nothing),
+        ExtensionOn::Ready { but } => match (&its.check, but) {
+            (Check::Failed { why }, _) => couldnt(why),
+            (_, Some(but)) if but.fix.is_none() => (Says::quietly(&but.what), Does::Nothing),
+            (_, Some(but)) => (Says::quietly(&but.what), Does::SetUp),
+            (_, None) => (Says::quietly("Ready"), Does::Nothing),
         },
-        (ExtensionOn::Unknown, _) if is_away => (Says::quietly("Offline"), Does::Nothing),
-        (ExtensionOn::Unknown | ExtensionOn::NotChosen, _) => (Says::quietly(""), Does::Nothing),
+        ExtensionOn::Unknown if is_away => (Says::quietly("Offline"), Does::Nothing),
+        ExtensionOn::Unknown | ExtensionOn::NotChosen => (Says::quietly(""), Does::Nothing),
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lacks {
+    pub works: bool,
     pub about: String,
     pub fix: Fix,
     pub at_it: Option<(ThreadId, Says)>,
@@ -311,9 +316,7 @@ pub struct Lacks {
 pub fn lacks(index: &Index, id: ExtensionId, device: DeviceId) -> Option<Lacks> {
     let state = index.extension(id.as_str());
     let its = state.on.get(&device)?;
-    let ExtensionOn::Lacks { what, fix } = &its.is else {
-        return None;
-    };
+    let (what, fix) = its.is.could_be_fixed()?;
     let begun = || set_up_by(index, id.as_str()).remove(&device);
     let at_it = its.setting_up.or_else(begun);
     let at_it = at_it.map(|it| {
@@ -325,10 +328,14 @@ pub fn lacks(index: &Index, id: ExtensionId, device: DeviceId) -> Option<Lacks> 
         (it.thread, says)
     });
     Some(Lacks {
+        works: its.is.is_ready(),
         about: fix
             .about
             .clone()
-            .unwrap_or_else(|| format!("It needs {what}.")),
+            .unwrap_or_else(|| match its.is.is_ready() {
+                true => format!("It works. {what}."),
+                false => format!("It needs {what}."),
+            }),
         fix: fix.clone(),
         at_it,
         couldnt_check: match &its.check {
@@ -407,7 +414,7 @@ pub fn once_added(index: &Index, id: ExtensionId) -> OnceAdded {
         [] => OnceAdded::IsDone,
         [device] if !index.device(device).is_online() => OnceAdded::IsDone,
         [device] => match index.extension(id.as_str()).is_on(device) {
-            ExtensionOn::Ready => OnceAdded::IsDone,
+            ExtensionOn::Ready { but: None } => OnceAdded::IsDone,
             ExtensionOn::Checking | ExtensionOn::Unknown => OnceAdded::Waits,
             _ => OnceAdded::SetsUp,
         },
@@ -421,7 +428,7 @@ pub fn works_somewhere(index: &Index, id: ExtensionId) -> bool {
     let mut chosen = state.chosen();
     let is_signed_in = its.is_none_or(|its| its.wants_sign_in.is_none());
     let runs_nothing = state.runs_on.is_none();
-    is_signed_in && (runs_nothing || chosen.any(|(_, its)| its.is == ExtensionOn::Ready))
+    is_signed_in && (runs_nothing || chosen.any(|(_, its)| its.is.is_ready()))
 }
 
 #[cfg(test)]

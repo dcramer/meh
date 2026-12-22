@@ -578,7 +578,7 @@ fn an_extension_is_listed_while_it_needs_setup_and_stays_while_its_checked_again
     home.puts_off_what(home.laptop.id, what).unwrap();
     assert_eq!(is(ExtensionOn::Checking, None), [(what, true)]);
     assert_eq!(is(lacks(), Some("KVM")), [(what, true)]);
-    assert_eq!(is(ExtensionOn::Ready, None), []);
+    assert_eq!(is(ExtensionOn::READY, None), []);
     assert_eq!(is(lacks(), Some("KVM")), [(what, false)]);
     assert_eq!(is(ExtensionOn::NotChosen, None), []);
 }
@@ -591,7 +591,7 @@ fn an_extension_thats_ready_elsewhere_is_listed_only_for_a_device_picked_by_name
     let (atlas, laptop) = (home.atlas.id, home.laptop.id);
     let is = |on: ExtensionOn, runs_on: RunsOn, needs_setup: bool| {
         let state = Some(ExtensionState {
-            on: [(atlas, on.into()), (laptop, ExtensionOn::Ready.into())].into(),
+            on: [(atlas, on.into()), (laptop, ExtensionOn::READY.into())].into(),
             works_nowhere: None,
             needs_setup,
             runs_on: Some(runs_on),

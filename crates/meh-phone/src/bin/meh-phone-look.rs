@@ -20,7 +20,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    extension::{Notes, Works, own_id},
+    extension::{Notes, own_id},
     id::{ConnectorId, DeviceId, ProfileId, ProjectId, ThreadId},
 };
 use serde_json::json;
@@ -170,7 +170,7 @@ async fn add_extension(link: &Link, gateway: DeviceId, name: &str) -> Result<()>
         let all = index.workers.get(&gateway);
         let all = all.and_then(|worker| worker.extensions.checked.as_ref());
         let its = all.and_then(|all| all.get(&id));
-        its.is_some_and(|its| its.works == Works::Ready)
+        its.is_some_and(|its| its.works.is_ready())
     };
     wait_until(link, works, "the extension doesn't work on this computer").await
 }

@@ -235,7 +235,8 @@ impl Shell {
         let extension = dialog.map(|dialog| dialog.id);
         self.leave_step(window, cx);
         let is_closed = self.fields.extensions.dialog.is_none();
-        if let Some(extension) = extension.filter(|_| is_closed) {
+        let works = |id: &ExtensionId| works_somewhere(&self.hub.read(cx).index, *id);
+        if let Some(extension) = extension.filter(|id| is_closed && !works(id)) {
             let whats = vec![What::Extension { extension }];
             self.hub.update(cx, |hub, cx| hub.put_off(whats, cx));
         }
@@ -295,7 +296,7 @@ impl Shell {
             }
             Step::Fix { device, .. } => match state.is_on(device) {
                 ExtensionOn::Lacks { .. } => self.keeps_looking(cx),
-                ExtensionOn::Ready
+                ExtensionOn::Ready { but: None }
                     if matches!(
                         dialog.step,
                         Step::Fix {
@@ -412,7 +413,7 @@ impl Shell {
             }
             Step::SetUp => works_somewhere(index, dialog.id),
             Step::Fix { device, .. } => {
-                *index.extension(dialog.id.as_str()).is_on(*device) == ExtensionOn::Ready
+                *index.extension(dialog.id.as_str()).is_on(*device) == ExtensionOn::READY
             }
         };
         match is_done {
@@ -644,7 +645,7 @@ impl Shell {
         };
         let Some(its) = lacks(&hub.index, id, device) else {
             return vec![match state.is_on(device) {
-                ExtensionOn::Ready => {
+                ExtensionOn::Ready { .. } => {
                     status(quiet_icon("check", cx), format!("{name} is ready"), cx)
                 }
                 _ => status(ring(cx), format!("Checking {name}"), cx),
@@ -660,7 +661,7 @@ impl Shell {
             let lead = quiet_icon("terminal", cx);
             all.push(two_lines(lead, "Do it yourself", about, cx).into_any_element());
         }
-        let waits = its.fix.setup.is_none() || its.fix.command.is_some();
+        let waits = !its.works && (its.fix.setup.is_none() || its.fix.command.is_some());
         if !self.is_online(device, cx) {
             all.push(ui::quiet(format!("{name} is offline"), cx).into_any_element());
         } else if let Some(why) = &its.couldnt_check {
