@@ -283,7 +283,11 @@ impl Place {
         thread: ThreadId,
         is_wanted: impl Fn(&Summary) -> bool,
     ) -> impl Future<Output = Summary> {
-        let its = move |index: &Index| Some(index.threads.get(&thread)?.summary.clone());
+        let its = move |index: &Index| {
+            let listed = index.threads.get(&thread)?;
+            let is_up = index.workers.get(&listed.worker)?.online;
+            is_up.then(|| listed.summary.clone())
+        };
         let found = self.until_index(move |index| its(index).is_some_and(|its| is_wanted(&its)));
         async move { its(&found.await).unwrap() }
     }
