@@ -679,6 +679,8 @@ pub enum EventKind {
     QuestionWithdrawn {
         id: QuestionId,
         question: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        dismissed: bool,
     },
     SecretAsked(SecretRequest),
     SecretGiven {

@@ -2,8 +2,8 @@ use crate::to_thread::ToThread;
 use meh_link::api::{
     HeldMessage, Hidden, SuggestionAct,
     threads::{
-        ActOnSuggestion, BeginEdit, CancelWait, DontResume, EditMessage, LeaveEdit, MoveMessage,
-        RemoveMessage, SendPaused, StopTask, StopThread,
+        ActOnSuggestion, BeginEdit, CancelWait, DismissQuestion, DontResume, EditMessage,
+        LeaveEdit, MoveMessage, RemoveMessage, SendPaused, StopTask, StopThread,
     },
 };
 use meh_proto::{
@@ -62,6 +62,9 @@ pub enum Said {
         #[serde(default)]
         #[cfg_attr(test, ts(optional = nullable))]
         typed: Option<String>,
+    },
+    DismissQuestion {
+        question: QuestionId,
     },
     GiveSecret {
         request: SecretRequestId,
@@ -227,6 +230,7 @@ impl Said {
     fn decides(&self) -> bool {
         match self {
             Self::Answer { .. }
+            | Self::DismissQuestion { .. }
             | Self::GiveSecret { .. }
             | Self::DontResume
             | Self::Resume
@@ -338,6 +342,10 @@ impl Said {
             Self::CancelWait { wait } => {
                 let wait = *wait;
                 CancelWait { thread, wait }.into()
+            }
+            Self::DismissQuestion { question } => {
+                let question = *question;
+                DismissQuestion { thread, question }.into()
             }
             Self::Suggestion { suggestion, act } => {
                 let (suggestion, act) = (*suggestion, *act);

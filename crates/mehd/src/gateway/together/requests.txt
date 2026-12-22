@@ -136,6 +136,7 @@ PUT    /v2/threads/{thread}/notes/{by}  admin    KeepNote 1 MB
 GET    /v2/threads/{thread}/panels      admin    ListPanels
 POST   /v2/threads/{thread}/panels/{panel} admin    UsePanel 1 MB
 PUT    /v2/threads/{thread}/pinned      operate  PinThread
+DELETE /v2/threads/{thread}/questions/{question} operate  DismissQuestion
 POST   /v2/threads/{thread}/questions/{question}/answer operate  AnswerQuestion 1 MB
 POST   /v2/threads/{thread}/read        operate  ReadThread
 POST   /v2/threads/{thread}/restore     operate  RestoreThread

@@ -105,7 +105,7 @@ export class Turns {
   }
 
   get question(): Of<"question"> | null {
-    return [...this.#questions.values()].at(-1) ?? null;
+    return [...this.#questions.values()].findLast(({ item }) => item.state === "open") ?? null;
   }
 
   get secret(): Of<"secret"> | null {
@@ -329,14 +329,16 @@ export class Turns {
       }
       case "question_withdrawn": {
         const { id, question } = event;
+        const state = event.dismissed ? "dismissed" : "withdrawn";
         const asked = this.#questions.get(id);
         if (!asked) {
-          this.#say({ key: id, is: "question", id, question, choices: [], pick: null, page: null, state: "withdrawn" }, at, this.#askedIn());
+          this.#say({ key: id, is: "question", id, question, choices: [], pick: null, page: null, state }, at, this.#askedIn());
           break;
         }
         this.#questions.delete(id);
-        asked.item.state = "withdrawn";
+        asked.item.state = state;
         this.#touch(asked.turn, asked.item);
+        if (event.dismissed) this.#startClock(asked.turn, at);
         break;
       }
       case "secret_asked": {
@@ -968,8 +970,18 @@ export class Turns {
     this.#given = this.#given.filter((given) => !isIt(given));
   }
 
+  showDismissed(isDismissed: boolean) {
+    const state = isDismissed ? "dismissed" : "open";
+    for (const { turn, item } of this.#questions.values()) {
+      if (item.state === state) continue;
+      item.state = state;
+      this.#touch(turn, item);
+    }
+  }
+
   #dropQuestions() {
     for (const { turn, item } of [...this.#questions.values(), ...this.#secrets.values()]) {
+      if (item.state === "dismissed") continue;
       item.state = "dropped";
       this.#touch(turn, item);
     }

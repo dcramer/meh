@@ -98,6 +98,8 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "key-archived", scene: "keyArchived", height: 560, do: OPENED },
   { name: "key-declined", scene: "keyDeclined", height: 560, do: OPENED },
   { name: "question-withdrawn", scene: "withdrawn", height: 460 },
+  { name: "question-dismissed", scene: "dismissed", height: 460 },
+  { name: "question-dismissed-open", scene: "dismissed", height: 460, do: `document.querySelector(".line .act[aria-expanded]").click()` },
   { name: "question-apart", scene: "question", height: 760, inset: 130 },
   { name: "question-reading", scene: "asksInLong", height: 760, inset: 96, joined: true, do: `document.querySelector(".scroll").scrollTop -= 700` },
   { name: "question-phone", scene: "asksInLong", height: 460, inset: 8, platform: "mobile" },

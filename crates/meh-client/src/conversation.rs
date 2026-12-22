@@ -1179,6 +1179,7 @@ impl<V: View> Conversation<V> {
             | Said::SendNow { .. }
             | Said::MoveMessage { .. }
             | Said::CancelWait { .. }
+            | Said::DismissQuestion { .. }
             | Said::Suggestion { .. }
             | Said::StopTask { .. } => {
                 self.asks_for(thread, &said, edit, board);

@@ -296,6 +296,10 @@ export const unanswered = (question: string, agent: string): Part[] => [`${agent
 
 export const withdrawn = (question: string, agent: string): Part[] => [`${agent} asked, “`, { said: asks(question) }, "” before it read your message."];
 
+export const dismissed = (question: string): Part[] => ["You dismissed “", { said: asks(question) }, "”"];
+
+export const wholeQuestion = ({ question, choices }: ItemOf<"question">) => [question, choices.map((choice, i) => `${i + 1}. ${choice}`).join("\n")].filter(Boolean).join("\n\n");
+
 export function secret({ name, state }: ItemOf<"secret">, agent: string): Part[] {
   const who = agent === "The agent" ? "the agent" : agent;
   switch (state) {

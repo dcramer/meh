@@ -643,6 +643,23 @@ test("a question asked before your message was read becomes a line above it", ()
   assert.equal(only(seen.all.flatMap((turn) => turn.items), "question").state, "withdrawn");
 });
 
+test("a question you dismissed becomes a line, also before its device knows", () => {
+  const dismissed: EventKind = { kind: "question_withdrawn", id: "q", question: "Which?", dismissed: true };
+  const its = (turns: Turns) => only(turns.all.flatMap((turn) => turn.items), "question").state;
+  const over = turnsOf(started, asked, finished, dismissed);
+  assert.deepEqual([over.question, its(over)], [null, "dismissed"]);
+
+  const waits = turnsOf(started, asked, finished);
+  waits.showDismissed(true);
+  assert.deepEqual([waits.question, its(waits)], [null, "dismissed"]);
+  waits.showDismissed(false);
+  assert.deepEqual([waits.question?.item.id, its(waits)], ["q", "open"], "it was refused");
+
+  const goesOn = turnsOf(started, asked, dismissed).last!;
+  assert.equal(goesOn.state, "running");
+  assert.notEqual(goesOn.workingSince, null, "it held its turn, and goes on");
+});
+
 test("only a message of yours closes a question", () => {
   const news = you("b", "Done.", { device: null });
   assert.equal(turnsOf(started, asked, finished, news, started).question?.item.id, "q");

@@ -91,7 +91,8 @@ function history(seed: number): Event[] {
     },
     () => {
       const question = take(asked);
-      return question === undefined ? undefined : { kind: "answered", id: question, answer: "A", device: "phone" };
+      if (question === undefined) return;
+      return one<EventKind>([{ kind: "answered", id: question, answer: "A", device: "phone" }, { kind: "question_withdrawn", id: question, question: "Which?", dismissed: true }]);
     },
     () => {
       secrets.push(id("secret"));

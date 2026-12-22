@@ -1,5 +1,12 @@
-use super::{Actor, Result, WorkerError, handing::Going, words::withdrawn};
-use crate::store::{Change, Local, inbox::Item};
+use super::{
+    Actor, Result, WorkerError,
+    handing::Going,
+    words::{dismissed, withdrawn},
+};
+use crate::store::{
+    Change, Local,
+    inbox::{Body, Id, Item, ItemChange, NewItem},
+};
 use meh_proto::{
     event::{EventKind, Offer, SecretRequest},
     id::QuestionId,
@@ -37,7 +44,11 @@ impl Open {
 
     fn withdrawn(self) -> EventKind {
         match self {
-            Self::Question { id, text, .. } => EventKind::QuestionWithdrawn { id, question: text },
+            Self::Question { id, text, .. } => EventKind::QuestionWithdrawn {
+                id,
+                question: text,
+                dismissed: false,
+            },
             Self::Secret(SecretRequest { id, name, .. }) => EventKind::SecretWithdrawn { id, name },
         }
     }
@@ -184,6 +195,76 @@ impl Actor {
             secret.take_if(|its| withdraws.secrets.contains(&its.id));
         }
         events
+    }
+
+    pub(super) fn holds_its_turn(&self, question: QuestionId) -> bool {
+        self.native == Some(question) && !self.outlived && self.process.is_running()
+    }
+
+    pub(super) async fn answers_in_its_turn(
+        &mut self,
+        question: QuestionId,
+        answer: &str,
+        id: String,
+        mut change: Change,
+    ) -> Result<()> {
+        change.items.push(ItemChange::Hand {
+            ids: vec![id.clone()],
+            handover: question.to_string(),
+        });
+        self.commit(change)?;
+        let Some(session) = self.process.session() else {
+            return Ok(());
+        };
+        let answered = session.answer(question, answer).await;
+        self.native = None;
+        if let Err(error) = answered {
+            tracing::warn!(
+                "gen_ai.conversation.id" = %self.thread,
+                "exception.message" = %error,
+                "an agent didn't take an answer"
+            );
+            self.happened(Change {
+                items: vec![ItemChange::TheseComeBack {
+                    ids: vec![id],
+                    is_doubtful: false,
+                }],
+                ..Change::default()
+            });
+        }
+        Ok(())
+    }
+
+    pub(super) async fn dismiss(&mut self, question: QuestionId) -> Result<()> {
+        if self.summary.question != Some(question) {
+            return Ok(());
+        }
+        let (asked, offer) = self.shared.asked(self.thread)?;
+        let text = dismissed(&asked, offer.as_ref());
+        let id = format!("dismissed:{question}");
+        let change = Change {
+            events: vec![EventKind::QuestionWithdrawn {
+                id: question,
+                question: asked,
+                dismissed: true,
+            }],
+            items: vec![ItemChange::Put {
+                item: NewItem {
+                    id: Id::Is(id.clone()),
+                    body: Body::Note {
+                        text: text.clone(),
+                        answers: vec![],
+                    },
+                    starts: false,
+                },
+                shown_by: Some(0),
+            }],
+            ..Change::default()
+        };
+        match self.holds_its_turn(question) {
+            true => self.answers_in_its_turn(question, &text, id, change).await,
+            false => self.commit(change),
+        }
     }
 
     pub(super) fn what_is_open(&self, going: &Going) -> Option<String> {

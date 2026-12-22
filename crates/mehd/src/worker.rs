@@ -273,6 +273,7 @@ enum Command {
         from: Option<Sender>,
         splits_off: Option<EventKind>,
     },
+    DismissQuestion(QuestionId),
     GiveSecret {
         request: SecretRequestId,
         value: Option<Hidden>,
@@ -1311,6 +1312,10 @@ impl Worker {
             },
         )
         .await
+    }
+
+    pub async fn dismiss_question(&self, thread: ThreadId, question: QuestionId) -> Result<()> {
+        self.ask(thread, Command::DismissQuestion(question)).await
     }
 
     pub async fn give_secret(

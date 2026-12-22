@@ -15,7 +15,8 @@ mod turned_off;
 pub use answering::answer_question;
 pub use archiving::{archive_thread, restore_thread, stays_open_at_the_gateway};
 pub use changing::{
-    cancel_wait, choose_model, dont_resume, keep_note, mark_unread, pin_thread, rename_thread,
+    cancel_wait, choose_model, dismiss_question, dont_resume, keep_note, mark_unread, pin_thread,
+    rename_thread,
 };
 pub use deleting::delete_thread;
 pub use delivering::starts_what_waits;
@@ -57,6 +58,7 @@ pub fn routes() -> Routes {
         .on(read_thread)
         .on(pin_thread)
         .on(cancel_wait)
+        .on(dismiss_question)
         .on(dont_resume)
         .on(keep_note)
         .on(rename_thread)

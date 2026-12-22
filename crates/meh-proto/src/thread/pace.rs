@@ -79,7 +79,13 @@ impl Pace {
                 turn.rest(at_ms, true);
             }
             (EventKind::Paused { .. }, Some(turn)) => turn.rest(at_ms, false),
-            (EventKind::Answered { .. }, Some(turn)) if turn.rests_for_you() => turn.go_on(at_ms),
+            (
+                EventKind::Answered { .. }
+                | EventKind::QuestionWithdrawn {
+                    dismissed: true, ..
+                },
+                Some(turn),
+            ) if turn.rests_for_you() => turn.go_on(at_ms),
             (
                 EventKind::Answered { from: None, .. }
                 | EventKind::SecretGiven { .. }

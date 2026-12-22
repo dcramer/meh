@@ -564,6 +564,17 @@ asks_a_thread!(
     at most LONG
 );
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DismissQuestion {
+    pub thread: ThreadId,
+    pub question: QuestionId,
+}
+
+asks_a_thread!(
+    DismissQuestion: DELETE "/v2/threads/{thread}/questions/{question}" (thread, question), Operate => (),
+    ThreadCommand: |it| ThreadCommand::DismissQuestion { question: it.question }
+);
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GiveSecret {
     pub thread: ThreadId,

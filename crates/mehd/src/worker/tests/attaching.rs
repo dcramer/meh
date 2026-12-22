@@ -257,11 +257,29 @@ async fn one_that_was_told_and_hasnt_begun_keeps_its_place_across_a_restart() {
 
 #[tokio::test]
 async fn attach_delivers_native_answer_that_was_saved_before_restart() {
+    let question = QuestionId::made_at(301);
+    let answered = EventKind::Answered {
+        id: question,
+        answer: "Yes".into(),
+        device: DeviceId::made_at(1),
+        queued: false,
+        from: None,
+    };
+    let dismissed = EventKind::QuestionWithdrawn {
+        id: question,
+        question: "Ship it?".into(),
+        dismissed: true,
+    };
+    hears_how_it_ended(question, answered, "answer Yes").await;
+    let told = "answer The person dismissed your question \"Ship it?\"";
+    hears_how_it_ended(question, dismissed, told).await;
+}
+
+async fn hears_how_it_ended(question: QuestionId, ended: EventKind, told: &str) {
     let mut bench = Bench::new();
     let thread = bench.thread("one").await;
     bench.started().await;
 
-    let question = QuestionId::made_at(301);
     bench.fake.say(EventKind::Asked {
         id: question,
         question: "Ship it?".into(),
@@ -291,13 +309,7 @@ async fn attach_delivers_native_answer_that_was_saved_before_restart() {
             thread,
             now_ms(),
             &Change {
-                events: vec![EventKind::Answered {
-                    id: question,
-                    answer: "Yes".into(),
-                    device: DeviceId::made_at(1),
-                    queued: false,
-                    from: None,
-                }],
+                events: vec![ended],
                 ..Change::default()
             },
         )
@@ -344,7 +356,13 @@ async fn attach_delivers_native_answer_that_was_saved_before_restart() {
     bench.updates = bench.worker.updates();
 
     meh_testing::until(
-        || async { bench.fake.heard().iter().any(|heard| heard == "answer Yes") },
+        || async {
+            bench
+                .fake
+                .heard()
+                .iter()
+                .any(|heard| heard.starts_with(told))
+        },
         |heard| *heard,
     )
     .await;

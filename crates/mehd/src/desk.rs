@@ -1267,6 +1267,9 @@ impl Desk {
                     .await?;
                 Ok(())
             }
+            ThreadCommand::DismissQuestion { question } => {
+                worker.dismiss_question(thread, question).await
+            }
             ThreadCommand::GiveSecret { request, value } => {
                 let person = device.unwrap_or(self.own());
                 worker.give_secret(thread, request, value, person).await

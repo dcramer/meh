@@ -281,6 +281,7 @@ pub fn every_kind() -> Vec<EventKind> {
         EventKind::QuestionWithdrawn {
             id: question,
             question: text(),
+            dismissed: true,
         },
         EventKind::SecretAsked(SecretRequest {
             id: secret,

@@ -11,6 +11,7 @@ import { drawPr, prIcon } from "./pr-view.ts";
 import { StepsView } from "./step-view.ts";
 import { ResultsView } from "./results-view.ts";
 import { ScreenView } from "./screen-view.ts";
+import { DismissedView } from "./dismissed-view.ts";
 import { SecretView } from "./secret-view.ts";
 import { SuggestionsView } from "./suggestions-view.ts";
 import { Stamp } from "./stamp.ts";
@@ -267,7 +268,7 @@ export class TurnView {
 
   #item(item: Item, news: boolean): HTMLElement {
     const drawn = this.#items.get(item.key);
-    if (drawn && !(drawn.view instanceof AskView && isAsk(item) && item.state !== "open")) {
+    if (drawn && (!isAsk(item) || drawn.view instanceof AskView === (item.state === "open"))) {
       if (drawn.rev !== item.rev) drawn.view.update(item, this.turn);
       drawn.rev = item.rev;
       return drawn.view.el;
@@ -305,6 +306,7 @@ export class TurnView {
       case "suggestions":
         return new SuggestionsView(item, context);
       case "question":
+        if (item.state === "dismissed") return new DismissedView(item, context);
         return item.state === "open" ? new AskView(item, context) : new LineView(item, context);
       case "secret":
         return item.state === "open" ? new AskView(item, context) : new SecretView(item, context);

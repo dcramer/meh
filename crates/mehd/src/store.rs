@@ -33,7 +33,7 @@ use meh_link::{
 use meh_proto::{
     content::{Block, Data, INLINE_LIMIT, Size},
     event::{self, Event, EventKind, SecretRequest, StepStatus, Suggestion, TurnEnd, Usage},
-    id::{BlobId, DeviceId, ProjectId, QuestionId, ThreadId},
+    id::{BlobId, DeviceId, ProjectId, ThreadId},
     tally::Tally,
     thread::{ApplyError, Summary},
 };
@@ -640,8 +640,8 @@ impl Store {
     pub fn how_it_ended(&self, thread: ThreadId, id: &str) -> Result<Option<EventKind>> {
         let mut query = self.db.prepare_cached(
             "SELECT body FROM events WHERE thread = ?1
-             AND body ->> '$.kind' IN ('answered', 'suggestion_over', 'secret_given',
-                                       'secret_declined')
+             AND body ->> '$.kind' IN ('answered', 'question_withdrawn', 'suggestion_over',
+                                       'secret_given', 'secret_declined')
              AND body ->> '$.id' = ?2 ORDER BY seq DESC LIMIT 1",
         )?;
         let row = |row: &rusqlite::Row<'_>| row.get::<_, String>(0);
@@ -872,27 +872,6 @@ impl Store {
         }
         tx.commit()?;
         Ok(())
-    }
-
-    pub fn answered_text(&self, thread: ThreadId, question: QuestionId) -> Result<Option<String>> {
-        let mut query = self.db.prepare_cached(
-            "SELECT body FROM events WHERE thread = ?1
-             AND body ->> '$.kind' = 'answered'
-             AND body ->> '$.id' = ?2 ORDER BY seq DESC LIMIT 1",
-        )?;
-        let body: Option<String> = query
-            .query_row(params![thread.to_string(), question.to_string()], |row| {
-                row.get(0)
-            })
-            .optional()?;
-        let Some(body) = body else {
-            return Ok(None);
-        };
-        let event: Event = serde_json::from_str(&body)?;
-        Ok(match event.kind {
-            EventKind::Answered { answer, .. } => Some(answer),
-            _ => None,
-        })
     }
 }
 
@@ -1224,7 +1203,7 @@ pub mod tests {
     use crate::habitat::{Lodging, sandbox::room::Room};
     use meh_proto::{
         event::ModelChoice,
-        id::{MessageId, ProfileId},
+        id::{MessageId, ProfileId, QuestionId},
         thread::Mark,
     };
 
@@ -1725,10 +1704,8 @@ pub mod tests {
             store.tool_call_answer(thread, "call-1").unwrap(),
             Some(serde_json::json!({"ok": true}))
         );
-        assert_eq!(
-            store.answered_text(thread, question).unwrap().as_deref(),
-            Some("Red")
-        );
+        let ended = store.how_it_ended(thread, &question.to_string()).unwrap();
+        assert!(matches!(ended, Some(EventKind::Answered { answer, .. }) if answer == "Red"));
         store
             .commit(
                 thread,

@@ -19,7 +19,7 @@ export type Item = { key: string; at: number; rev: number; workedMs: number } & 
   | { is: "gallery"; pictures: Picture[]; isWork: boolean }
   | { is: "card"; placed: Placed; by: Step | string }
   | { is: "screen"; by: string; id: string; title: string; about: string; picture: Picture | null; isOpen: boolean }
-  | { is: "question"; id: Id; question: string; choices: string[]; pick: number | null; page: Placed | null; state: "open" | "answered" | "dropped" | "withdrawn" }
+  | { is: "question"; id: Id; question: string; choices: string[]; pick: number | null; page: Placed | null; state: "open" | "answered" | "dropped" | "withdrawn" | "dismissed" }
   | { is: "secret"; id: Id; name: string; why: string; minutes: number; state: "open" | "given" | "declined" | "dropped" | "withdrawn"; device: Id | null; toldAt: number; path: string | null; until: number | null; gone: "archived" | "replaced" | null }
   | { is: "subthreads"; results: Result[] }
   | { is: "suggestions"; all: Suggested[] }

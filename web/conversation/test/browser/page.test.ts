@@ -58,6 +58,26 @@ test("a number shows what Enter sends, and the answer is your message when the l
   assert.match(await tab.run(text(".menu .when")), /\d:\d\d.*, from your phone$/);
 });
 
+test("a dismissed question leaves a line at once, which opens the whole question", async () => {
+  const { tab, scene } = await host.open("question");
+  await tab.run("document.querySelector('.question [title=Dismiss]').click()");
+  const dismissals = (await calls(tab)).filter((call) => call.call === "dismissQuestion");
+  assert.deepEqual(dismissals, [{ token: TOKEN, thread: scene.thread, call: "dismissQuestion", question: "q1" }]);
+  const nothing = (asks_nothing: boolean) => tab.run(`meh.hear({ tell: "summary", summary: ${JSON.stringify({ ...scene.summary, asks_nothing })} }); ${frame}`);
+  const isAsked = () => tab.run<boolean>("return document.querySelector('.question') !== null");
+  await nothing(true);
+  assert.equal(await isAsked(), false);
+  assert.equal(await tab.run(text(".line .act[aria-expanded]")), "You dismissed “How should I handle it?”");
+  await nothing(false);
+  assert.equal(await isAsked(), true, "it was refused");
+  const seq = scene.events.length + 1;
+  await append(tab, { seq, at_ms: Date.now(), kind: "question_withdrawn", id: "q1", question: "", dismissed: true }, { ...scene.summary, seq, asks_nothing: true });
+  await tab.until("return !document.querySelector('.question')");
+  await tab.run("document.querySelector('.line .act[aria-expanded]').click()");
+  assert.equal(await tab.run("return document.querySelector('.whole-question').checkVisibility()"), true);
+  assert.match((await tab.run<string>(text(".whole-question")))!, /^sqlx 0\.9 removes.*Keep the macros on 0\.8 for now/s);
+});
+
 test("an answer that looks like a key is held until you say so", async () => {
   const { tab } = await host.open("question");
   const answers = async () => (await calls(tab)).filter((call) => call.call === "answer").length;

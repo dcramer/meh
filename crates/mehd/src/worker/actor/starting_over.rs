@@ -261,8 +261,16 @@ impl Actor {
                 let entry = record.said(seq, who, &answer);
                 entry.heard = Some(Heard::Answer(id));
             }
-            EventKind::QuestionWithdrawn { question, .. } => {
-                record.done(seq, "Your question was withdrawn unanswered", &question);
+            EventKind::QuestionWithdrawn {
+                question,
+                dismissed,
+                ..
+            } => {
+                let how = match dismissed {
+                    true => "The person dismissed your question without answering",
+                    false => "Your question was withdrawn unanswered",
+                };
+                record.done(seq, how, &question);
             }
             EventKind::SecretAsked(SecretRequest { name, why, .. }) => {
                 let asked = [Block::text(format!("{name}. {why}"))];

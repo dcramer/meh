@@ -82,6 +82,9 @@ function received(message: Posted) {
     case "answer":
       push({ kind: "answered", id: message.question, answer: message.text, device: Object.keys(names.devices)[1] });
       break;
+    case "dismissQuestion":
+      push({ kind: "question_withdrawn", id: message.question, question: "", dismissed: true });
+      break;
     case "dontResume":
       push({ kind: "paused", window: "", until_ms: Date.now(), auto_resume: false, tries_again: false });
       break;

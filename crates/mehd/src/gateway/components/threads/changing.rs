@@ -65,7 +65,9 @@ pub(super) fn comes_before_messages(state: &State, thread: ThreadId) -> bool {
         let to = &its.to;
         matches!(
             to,
-            ThreadCommand::Choose { .. } | ThreadCommand::DontResume { .. }
+            ThreadCommand::Choose { .. }
+                | ThreadCommand::DontResume { .. }
+                | ThreadCommand::DismissQuestion { .. }
         )
     })
 }

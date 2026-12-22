@@ -255,6 +255,7 @@ function drawNow() {
   if (!summary) return;
   if (mood.trouble || mood.isAway) turns.begin();
   const before = asking.card?.id;
+  if (log.missingAfter === null) turns.showDismissed(summary.asks_nothing);
   scroll.resize(() => {
     asking.update((turns.question ?? turns.secret)?.item ?? null, agentName(names, summary!.profile));
     conversation.update(hasLanded);

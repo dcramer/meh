@@ -11,7 +11,7 @@ use crate::{
 };
 use meh_link::api::{Asks, Finished};
 use meh_proto::{
-    event::{CutOff, Sender, SubthreadEnd},
+    event::{CutOff, Offer, Sender, SubthreadEnd},
     id::ThreadId,
     profile::Harness,
     words,
@@ -155,6 +155,19 @@ pub(super) fn withdrawn(its: &Unanswered) -> String {
         ),
         Open::Question { text, .. } => format!(
             "Your question \"{text}\" is withdrawn. {why}. If you still need an answer, ask again."
+        ),
+    }
+}
+
+pub(super) fn dismissed(asked: &str, offer: Option<&Offer>) -> String {
+    match offer {
+        Some(Offer { title, .. }) => format!(
+            "The person dismissed your offer to start \"{title}\" in its own thread. That's \
+             neither a yes nor a no. Don't start on it or offer it again, unless they bring it up."
+        ),
+        None => format!(
+            "The person dismissed your question \"{asked}\" without answering it. That's no yes to \
+             any choice. Don't ask it again, unless you can't go on without an answer."
         ),
     }
 }

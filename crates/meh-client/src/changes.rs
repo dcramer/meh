@@ -438,6 +438,7 @@ fn means(told: &ToThread, summary: &Summary) -> Option<EventKind> {
         }),
         ToThread::KeepNote(asked) => asked.clone().command().changes(summary),
         ToThread::CancelWait(asked) => asked.command().changes(summary),
+        ToThread::DismissQuestion(asked) => asked.command().changes(summary),
         ToThread::DontResume(asked) => asked.command().changes(summary),
         ToThread::ArchiveThread(_)
         | ToThread::ReadThread(_)
@@ -502,6 +503,7 @@ impl Change {
             ToThread::CancelWait(_) => "stop that wait".into(),
             ToThread::StopTask(_) => "stop that".into(),
             ToThread::AnswerQuestion(_) => "answer that".into(),
+            ToThread::DismissQuestion(_) => "dismiss that question".into(),
             ToThread::ActOnSuggestion(asked) => match asked.act {
                 SuggestionAct::Start => "start that thread".into(),
                 SuggestionAct::Here => "send that".into(),

@@ -177,3 +177,74 @@ async fn only_the_person_answers_what_holds_a_turn_open_or_is_an_offer() {
         .await;
     assert!(matches!(refused, Err(WorkerError::OnlyThePerson)));
 }
+
+fn is_dismissed(kind: &EventKind) -> bool {
+    matches!(kind, EventKind::QuestionWithdrawn { dismissed, .. } if *dismissed)
+}
+
+#[tokio::test]
+async fn a_dismissed_question_starts_nothing_and_the_agent_hears_of_it_with_your_next_message() {
+    let (mut bench, thread, question) = Bench::that_asks().await;
+    let before = bench.fake.heard().len();
+    for _ in 0..2 {
+        let dismissed = bench.worker.dismiss_question(thread, question);
+        dismissed.await.unwrap();
+    }
+    bench.is_settled().await;
+    assert_eq!(bench.times(thread, is_dismissed), 1);
+    assert_eq!(bench.fake.heard().len(), before, "no turn starts");
+    let summary = bench.worker.summary(thread).unwrap();
+    assert_eq!((summary.question, summary.unread), (None, None));
+    assert_eq!(meh_thread::stays_open(&summary), None, "it's over");
+    let late = bench.person_answers(thread, question, "A").await;
+    assert!(matches!(late, Err(WorkerError::NoQuestion)));
+
+    bench.say_as_a_person(thread, "go on").await;
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    assert!(heard.contains("go on"), "{heard}");
+    let told = "The person dismissed your question \"Which?\" without answering it.";
+    assert_eq!(heard.matches(told).count(), 1, "{heard}");
+    assert!(!heard.contains("withdrawn"), "{heard}");
+}
+
+#[tokio::test]
+async fn an_agent_that_holds_its_turn_for_a_question_hears_at_once_that_its_dismissed() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    let question = QuestionId::made_at(301);
+    bench.fake.say(EventKind::Asked {
+        id: question,
+        question: "Ship it?".into(),
+        choices: vec!["Yes".into()],
+        pick: None,
+        blocks: true,
+        offer: None,
+    });
+    bench
+        .until(|kind| matches!(kind, EventKind::Asked { .. }))
+        .await;
+    let dismissed = bench.worker.dismiss_question(thread, question);
+    dismissed.await.unwrap();
+    let heard = bench.fake.heard().pop().unwrap();
+    let told = "answer The person dismissed your question \"Ship it?\"";
+    assert!(heard.starts_with(told), "{heard}");
+    let summary = bench.worker.summary(thread).unwrap();
+    assert!(summary.now().is_in_a_turn() && !summary.asks_something());
+}
+
+#[tokio::test]
+async fn a_dismissed_offer_is_neither_a_yes_nor_a_no() {
+    let mut bench = Bench::new();
+    let (thread, question) = offered(&mut bench).await;
+    let title = bench.worker.open_offer(thread, question).unwrap();
+    let title = title.unwrap().title;
+    let dismissed = bench.worker.dismiss_question(thread, question);
+    dismissed.await.unwrap();
+    bench.say_as_a_person(thread, "go on").await;
+    bench.started().await;
+    let heard = bench.fake.heard().pop().unwrap();
+    let told = format!("The person dismissed your offer to start \"{title}\"");
+    assert!(heard.contains(&told), "{heard}");
+}

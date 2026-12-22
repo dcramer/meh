@@ -1,5 +1,5 @@
 import { type Panel, nameOf, openingIcon } from "../cards.ts";
-import { el, icon } from "../dom.ts";
+import { el, icon, iconButton } from "../dom.ts";
 import { standOut } from "../headline.ts";
 import type { ItemOf } from "../items.ts";
 import { MarkdownView, type Send, drawSaid } from "../markdown-view.ts";
@@ -17,6 +17,7 @@ export class QuestionCard {
   #agent = "";
   #options: { button: HTMLButtonElement; about: HTMLElement }[];
   #sent = el("p", { class: "hint", hidden: true });
+  #dismiss = iconButton("close", "Dismiss", () => this.#send({ call: "dismissQuestion", question: this.id }));
   readonly warning = el("div", { class: "warning", hidden: true });
 
   constructor(asked: ItemOf<"question">, agent: string, send: Send, panel: Panel, changed: () => void) {
@@ -46,7 +47,7 @@ export class QuestionCard {
       el(
         "div",
         { class: "asking" },
-        el("div", { class: "asks" }, el("span", { class: "needs-you" }), question.el),
+        el("div", { class: "asks" }, el("span", { class: "needs-you" }), question.el, this.#dismiss),
         page && el("button", { class: "asks-about", label: `Open ${nameOf(page.block)}`, onclick: () => panel.openWhole(page.block, page.ref) }, el("span", {}, nameOf(page.block)), icon(openingIcon(panel))),
         this.#options.length > 0 && el("div", { class: "options" }, ...this.#options.map(({ button }) => button)),
       ),
@@ -106,7 +107,7 @@ export class QuestionCard {
 
   sending(answer: Answering | null) {
     this.el.classList.toggle("sending", answer !== null);
-    for (const { button } of this.#options) button.disabled = answer !== null;
+    for (const button of [this.#dismiss, ...this.#options.map(({ button }) => button)]) button.disabled = answer !== null;
     this.#label(answer);
   }
 

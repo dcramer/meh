@@ -45,12 +45,13 @@ use meh_link::{
         skills::{GetProjectSkills, GetThreadSkills},
         terminals::TerminalNews,
         threads::{
-            ActOnSuggestion, AnswerQuestion, ArchiveThread, BeginEdit, CancelWait, ChooseModel,
-            DeleteThread, DontResume, EditMessage, EventList, GetBlob, GetThread, GiveSecret,
-            KeepNote, KeepThread, LeaveEdit, LetTrialRun, ListEvents, ListPanels, ListScreens,
-            ListTurns, LookInFolder, MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn,
-            RemoveMessage, RenameThread, RestoreThread, SearchThreads, SearchTitles, SendMessage,
-            SendPaused, StartedThread, StopTask, StopThread, StopTrial, ThreadsFound, UseScreen,
+            ActOnSuggestion, AnswerQuestion, ArchiveThread, AsksAThread as _, BeginEdit,
+            CancelWait, ChooseModel, DeleteThread, DismissQuestion, DontResume, EditMessage,
+            EventList, GetBlob, GetThread, GiveSecret, KeepNote, KeepThread, LeaveEdit,
+            LetTrialRun, ListEvents, ListPanels, ListScreens, ListTurns, LookInFolder, MarkUnread,
+            MoveMessage, PinThread, ReadThread, ReadTurn, RemoveMessage, RenameThread,
+            RestoreThread, SearchThreads, SearchTitles, SendMessage, SendPaused, StartedThread,
+            StopTask, StopThread, StopTrial, ThreadsFound, UseScreen,
         },
         todos::{PutOff, What},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
@@ -735,6 +736,19 @@ impl Mock {
                 self.isnt_unread(thread);
                 let got_it = format!("Got it (“{answer}”).");
                 agent::respond_to_answer(self.clone(), thread, got_it);
+                reply(&())
+            }
+            DismissQuestion::NAME => {
+                let asked: DismissQuestion = parse(body)?;
+                let dismissed = {
+                    let world = self.lock();
+                    let listed = world.index.threads.get(&thread);
+                    listed.and_then(|its| asked.command().changes(&its.summary))
+                };
+                if let Some(dismissed) = dismissed {
+                    self.append_event(thread, dismissed);
+                }
+                self.isnt_unread(thread);
                 reply(&())
             }
             GiveSecret::NAME => {

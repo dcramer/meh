@@ -133,6 +133,7 @@ button.file:hover { background: color-mix(in srgb, var(--chip), var(--text) 10%)
 .held .needs-you { margin-top: 3px; }
 main:has(> .agent-off:not([hidden])) .resume { display: none; }
 .line .code { margin: 8px 0 0; }
+.line .whole-question { margin: 6px 0 4px; }
 
 .act, .step-line { font-size: var(--control); line-height: 20px; color: var(--quiet); border-radius: 4px; }
 .act, .did > .step-line { display: block; width: fit-content; max-width: 100%; }
@@ -453,6 +454,8 @@ figcaption code { font-size: 12px; }
 .asking-line .icon { stroke: var(--quiet); }
 .asking-line.up .icon { rotate: 180deg; }
 .asks { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 10px; padding: 0 8px; color: var(--yours); }
+.asks:has(> .icon-button) { grid-template-columns: 20px minmax(0, 1fr) auto; }
+.asks > .icon-button { margin: -3px -2px -5px 0; }
 .asks .needs-you { justify-self: center; margin-top: 7px; }
 .asks .md { font-size: var(--control); line-height: 20px; }
 .asks .headline { font-size: 15px; line-height: 22px; font-weight: 600; color: var(--text); text-wrap: balance; }
@@ -568,6 +571,7 @@ kbd { font: 600 12px/20px var(--mono); color: var(--thread); background: var(--k
   .under .link { padding-block: 3px; margin-block: -3px; }
   figcaption:has(> .actions) { padding-block: 13px; }
   :is(.asks-about, .option) { padding-block: 12px; }
+  .asks > .icon-button { width: 44px; height: 44px; margin: -12px -14px -12px 0; }
   .secret .field { height: 44px; margin-left: 8px; }
   .secret .field .icon-button { width: 44px; }
   .secret input { padding-left: 14px; font-size: 16px; }

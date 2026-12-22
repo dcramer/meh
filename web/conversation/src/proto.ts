@@ -31,6 +31,7 @@ export type Brief = { exit_code?: number, tests?: Tests, is_gone?: boolean, is_c
 
 export type Call =
   | { "call": "answer", question: Id, text: string, typed?: string }
+  | { "call": "dismissQuestion", question: Id }
   | { "call": "giveSecret", request: Id, value: string | null }
   | { "call": "openPanel", name: Opens, detail: string }
   | { "call": "openScreen", screen: ScreenRef }
@@ -108,7 +109,7 @@ export type EventKind =
   | { "kind": "note", text: string, waits_for_you?: boolean }
   | { "kind": "asked", id: Id, question: string, choices: Array<string>, pick: number | null, blocks?: boolean, offer?: Offer }
   | { "kind": "answered", id: Id, answer: string, device: Id, queued?: boolean, from?: Sender }
-  | { "kind": "question_withdrawn", id: Id, question: string }
+  | { "kind": "question_withdrawn", id: Id, question: string, dismissed?: boolean }
   | { "kind": "secret_asked" } & SecretRequest
   | { "kind": "secret_given", id: Id, name: string, device: Id, path: string, until_ms: number }
   | { "kind": "secret_declined", id: Id, name: string, device: Id }
@@ -301,6 +302,7 @@ export type Summary = {
   pr: PullRequest | null;
   away_since_ms: number | null;
   is_about_to_start: boolean;
+  asks_nothing: boolean;
   background: Array<BackgroundTask>;
   waits: Array<Wait>;
   wake_ups: Array<WakeUp>;

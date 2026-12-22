@@ -304,8 +304,11 @@ impl Summary {
                     self.read();
                 }
             }
-            EventKind::QuestionWithdrawn { id, .. } if self.question == Some(*id) => {
+            EventKind::QuestionWithdrawn { id, dismissed, .. } if self.question == Some(*id) => {
                 self.stop_waiting();
+                if *dismissed {
+                    self.read();
+                }
             }
             EventKind::SecretAsked(request) => {
                 self.stop_waiting();
@@ -937,6 +940,7 @@ mod tests {
         let withdrawn = |id| EventKind::QuestionWithdrawn {
             id,
             question: "?".into(),
+            dismissed: false,
         };
         let another = withdrawn(QuestionId::made_at(2));
         assert_eq!(log.push(another), Mark::NeedsYou);

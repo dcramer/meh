@@ -130,6 +130,7 @@ export const idle: Summary = {
   seq: 0, title: "", profile: PROFILE, pr: null,
   away_since_ms: null,
   is_about_to_start: false,
+  asks_nothing: false,
   background: [], waits: [], wake_ups: [],
 };
 
@@ -306,6 +307,15 @@ export function scenes(now: number): Record<string, Scene> {
       [18, { kind: "step", id: "s1", action: "edit", subject: "Cargo.toml", status: "done", files: ["Cargo.toml", "crates/api/Cargo.toml", "crates/db/Cargo.toml", "crates/jobs/Cargo.toml"].map((path) => ({ path, added: 1, removed: 1 })) }],
       [16, { kind: "step", id: "s2", action: "run", subject: "cargo build", status: "failed", result: text("error: `DATABASE_URL` must be set, or `cargo sqlx prepare` must have been run\n  --> crates/db/src/users.rs:14:5\n\nerror: could not compile `db` (lib) due to 2 previous errors") }],
       [6, { kind: "asked", id: "q1", question: "sqlx 0.9 removes the offline mode your CI uses (`SQLX_OFFLINE` in `ci.yml`). How should I handle it?", choices: ["Generate query data with `cargo sqlx prepare` and commit it", "Keep the macros on 0.8 for now", "Stop here, I'll look at it"], pick: 0 }],
+    ], now),
+
+    dismissed: scene("Bump sqlx to 0.9", [
+      [19, { kind: "user_message", id: "m1", device: DESK, content: text("Bump sqlx to 0.9 across the workspace and fix whatever breaks.") }],
+      [19, { kind: "turn_started" }],
+      [18, { kind: "step", id: "s1", action: "edit", subject: "Cargo.toml", status: "done", files: ["Cargo.toml", "crates/api/Cargo.toml", "crates/db/Cargo.toml", "crates/jobs/Cargo.toml"].map((path) => ({ path, added: 1, removed: 1 })) }],
+      [16, { kind: "step", id: "s2", action: "run", subject: "cargo build", status: "failed", result: text("error: `DATABASE_URL` must be set, or `cargo sqlx prepare` must have been run\n  --> crates/db/src/users.rs:14:5\n\nerror: could not compile `db` (lib) due to 2 previous errors") }],
+      [6, { kind: "asked", id: "q1", question: "sqlx 0.9 removes the offline mode your CI uses (`SQLX_OFFLINE` in `ci.yml`). How should I handle it?", choices: ["Generate query data with `cargo sqlx prepare` and commit it", "Keep the macros on 0.8 for now", "Stop here, I'll look at it"], pick: 0 }],
+      [2, { kind: "question_withdrawn", id: "q1", question: "How should I handle it?", dismissed: true }],
     ], now),
 
     answered: scene("Bump sqlx to 0.9", [

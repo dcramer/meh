@@ -2,18 +2,21 @@ use super::*;
 use crate::gateway::{
     Core, Keep, While,
     together::threads::{
-        cancel_wait, choose_model, dont_resume, keep_note, mark_unread, pin_thread, rename_thread,
+        cancel_wait, choose_model, dismiss_question, dont_resume, keep_note, mark_unread,
+        pin_thread, rename_thread,
     },
 };
 use meh_link::api::{
     WorkerCommand,
     extensions::SetsUp,
-    threads::{CancelWait, ChooseModel, DontResume, KeepNote, PinThread, RenameThread},
+    threads::{
+        CancelWait, ChooseModel, DismissQuestion, DontResume, KeepNote, PinThread, RenameThread,
+    },
 };
 use meh_proto::{
     event::{Awaited, Wait},
     hlc::Stamp,
-    id::WaitId,
+    id::{QuestionId, WaitId},
 };
 use meh_testing::Pretend as _;
 
@@ -232,6 +235,48 @@ async fn a_message_waits_until_its_thread_was_told_not_to_resume() {
         assert!(home.near.wasnt_asked(is_message));
         home.near.answers(&home.gateway, order, &Value::Null);
     }
+    home.near
+        .is_asked(is_told(say(*WRITTEN, Some(its[0].1.seq))))
+        .await;
+}
+
+#[tokio::test]
+async fn a_question_dismissed_while_its_device_is_off_is_gone_at_once_and_told_before_a_message() {
+    let mut home = Home::new();
+    let question = QuestionId::made_at(5);
+    let mut asks = home.its();
+    let kind = EventKind::Asked {
+        id: question,
+        question: "Which?".into(),
+        choices: vec![],
+        pick: None,
+        blocks: false,
+        offer: None,
+    };
+    let (seq, at_ms) = (asks.seq + 1, 1);
+    asks.apply(&Event { seq, at_ms, kind }).unwrap();
+    let its = [(home.start.id, asks)];
+    home.has(&home.near, &its);
+    home.works();
+    home.is_off();
+    let thread = home.start.id;
+    let asked = DismissQuestion { thread, question };
+    let dismissed = dismiss_question(home.gateway.clone(), home.someone(), asked);
+    at_once(dismissed).unwrap();
+    assert_eq!(home.listed().summary.question, None);
+    soon(home.writes(None)).await.unwrap();
+    home.comes_back_with(&its);
+    assert_eq!(
+        home.listed().summary.question,
+        None,
+        "its device doesn't know"
+    );
+    let command = ThreadCommand::DismissQuestion { question };
+    let order = home.near.is_asked(is_told(command)).await;
+    meh_testing::comes_to_rest().await;
+    let is_message = |what: &What| matches!(what, What::Thread(its) if matches!(its.command, ForThread::ThreadCommand(ThreadCommand::Send { .. })));
+    assert!(home.near.wasnt_asked(is_message));
+    home.near.answers(&home.gateway, order, &Value::Null);
     home.near
         .is_asked(is_told(say(*WRITTEN, Some(its[0].1.seq))))
         .await;

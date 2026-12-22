@@ -20,8 +20,8 @@ use meh_link::{
     api::{
         ThreadCommand, agents, order,
         threads::{
-            AsksAThread as _, CancelWait, ChooseModel, DontResume, KeepNote, MarkUnread, PinThread,
-            RenameThread,
+            AsksAThread as _, CancelWait, ChooseModel, DismissQuestion, DontResume, KeepNote,
+            MarkUnread, PinThread, RenameThread,
         },
         work::Kind,
     },
@@ -111,6 +111,14 @@ pub async fn mark_unread(gateway: Gateway, caller: Caller, asked: MarkUnread) ->
 }
 
 pub async fn cancel_wait(gateway: Gateway, caller: Caller, asked: CancelWait) -> Result<()> {
+    changes(gateway, caller, asked.thread, asked.command()).await
+}
+
+pub async fn dismiss_question(
+    gateway: Gateway,
+    caller: Caller,
+    asked: DismissQuestion,
+) -> Result<()> {
     changes(gateway, caller, asked.thread, asked.command()).await
 }
 

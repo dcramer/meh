@@ -65,6 +65,9 @@ pub enum ThreadCommand {
         question: QuestionId,
         answer: String,
     },
+    DismissQuestion {
+        question: QuestionId,
+    },
     GiveSecret {
         request: SecretRequestId,
         value: Option<Hidden>,
@@ -153,6 +156,13 @@ impl ThreadCommand {
                     note: format!("Stopped waiting for {}.", its.text),
                 })
             }
+            Self::DismissQuestion { question } => {
+                (summary.question == Some(*question)).then(|| EventKind::QuestionWithdrawn {
+                    id: *question,
+                    question: summary.asked.clone(),
+                    dismissed: true,
+                })
+            }
             Self::DontResume { until_ms } => {
                 let pause = summary.pause()?;
                 let is_it = until_ms.is_none_or(|until_ms| until_ms == pause.until_ms);
@@ -193,6 +203,7 @@ impl ThreadCommand {
             Self::StopTask { .. } => "stopped something in the background of",
             Self::Interrupt => "interrupted",
             Self::Answer { .. } | Self::AnswerAsThread { .. } => "answered",
+            Self::DismissQuestion { .. } => "dismissed a question in",
             Self::GiveSecret { value: Some(_), .. } => "gave a secret to",
             Self::GiveSecret { value: None, .. } => "didn't give a secret to",
             Self::Suggestion { .. } => "acted on a suggestion in",

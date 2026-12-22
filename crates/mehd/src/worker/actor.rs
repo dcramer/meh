@@ -242,12 +242,8 @@ impl Actor {
             if self.summary.question == Some(question) {
                 self.native = Some(question);
                 self.outlived = false;
-            } else if let Ok(Some(answer)) = self
-                .shared
-                .store
-                .with(|store| store.answered_text(self.thread, question))
-            {
-                deliver_answer = Some((question, answer));
+            } else {
+                deliver_answer = self.what_it_was_told(question).map(|told| (question, told));
             }
         }
         let reconcile = Reconcile {
@@ -573,6 +569,7 @@ impl Actor {
                 self.hear_the_answer(question, answer, by, splits_off)
                     .await?
             }
+            Command::DismissQuestion(question) => self.dismiss(question).await?,
             Command::GiveSecret {
                 request,
                 value,
@@ -893,6 +890,20 @@ impl Actor {
         Ok(())
     }
 
+    fn what_it_was_told(&self, question: QuestionId) -> Option<String> {
+        let (store, id) = (&self.shared.store, question.to_string());
+        let ended = store.with(|store| store.how_it_ended(self.thread, &id));
+        match ended.ok()?? {
+            EventKind::Answered { answer, .. } => Some(answer),
+            EventKind::QuestionWithdrawn {
+                question,
+                dismissed: true,
+                ..
+            } => Some(words::dismissed(&question, None)),
+            _ => None,
+        }
+    }
+
     fn was_answered_so(
         &self,
         question: QuestionId,
@@ -922,8 +933,7 @@ impl Actor {
                 false => Err(WorkerError::NoQuestion),
             };
         }
-        let is_native =
-            self.native == Some(question) && !self.outlived && self.process.is_running();
+        let is_native = self.holds_its_turn(question);
         let (asked, offer) = self.shared.asked(self.thread)?;
         let from_a_person = from.is_none();
         if !from_a_person {
@@ -952,7 +962,7 @@ impl Actor {
             queued,
             from: from.clone(),
         };
-        let mut change = Change {
+        let change = Change {
             events: [answered].into_iter().chain(splits_off).collect(),
             items: vec![ItemChange::Put {
                 item: NewItem {
@@ -972,34 +982,13 @@ impl Actor {
             local: Some(local),
             ..Change::default()
         };
-        let ids = vec![id];
-        if is_native {
-            change.items.push(ItemChange::Hand {
-                ids: ids.clone(),
-                handover: question.to_string(),
-            });
+        match is_native {
+            true => {
+                self.answers_in_its_turn(question, &answer, id, change)
+                    .await
+            }
+            false => self.commit(change),
         }
-        self.commit(change)?;
-        let Some(session) = self.process.session().filter(|_| is_native) else {
-            return Ok(());
-        };
-        let answered = session.answer(question, &answer).await;
-        self.native = None;
-        if let Err(error) = answered {
-            tracing::warn!(
-                "gen_ai.conversation.id" = %self.thread,
-                "exception.message" = %error,
-                "an agent didn't take an answer"
-            );
-            self.happened(Change {
-                items: vec![ItemChange::TheseComeBack {
-                    ids,
-                    is_doubtful: false,
-                }],
-                ..Change::default()
-            });
-        }
-        Ok(())
     }
 
     fn was_told_so(&self, request: SecretRequestId, value: Option<&Hidden>) -> Result<bool> {

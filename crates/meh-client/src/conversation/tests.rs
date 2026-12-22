@@ -340,6 +340,21 @@ async fn an_answer_goes_through_the_page_once() {
 }
 
 #[tokio::test]
+async fn a_dismissed_question_is_gone_from_the_page_before_its_device_hears() {
+    let question = QuestionId::made_at(5);
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |summary| summary.question = Some(question));
+    let mut bench = bench(threads);
+    bench.ready();
+    bench.shows(thread, vec![skips(1, 1)]);
+    let dismisses = json!({"call": "dismissQuestion", "question": question});
+    assert_eq!(bench.says(dismisses), None);
+    let told = bench.told("summary");
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0]["summary"]["asks_nothing"], true);
+}
+
+#[tokio::test]
 async fn a_choice_leaves_what_was_typed_alone() {
     let question = QuestionId::made_at(5);
     let mut threads = Threads::new();
