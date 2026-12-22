@@ -65,7 +65,10 @@ export async function invite({
   for (const raw of emails) {
     const email = raw.trim();
     if (!email || !email.includes('@')) throw new Error(`"${raw}" doesn't look like an email address`);
-    const existing = await ask('GET', `/v1/betaTesters?filter[email]=${encodeURIComponent(email)}`);
+    const existing = await ask(
+      'GET',
+      `/v1/betaTesters?filter[apps]=${encodeURIComponent(app.id)}&filter[email]=${encodeURIComponent(email)}`,
+    );
     const tester = existing.data?.[0];
     if (tester) {
       await ask('POST', `/v1/betaGroups/${group.id}/relationships/betaTesters`, {
