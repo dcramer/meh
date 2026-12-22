@@ -490,9 +490,8 @@ impl<'a> Fleet<'a> {
 
     fn on_its_way_here(&self, id: DeviceId) -> Option<Handout> {
         let (version, _, percent) = self.arriving.filter(|_| id == self.gateway)?;
-        let new = self.info(id)?.update.next.as_ref();
-        let installs = new.is_some_and(|new| !new.went_wrong());
-        (!installs).then(|| Handout {
+        let is_installing = self.info(id)?.update.is_installing();
+        (!is_installing).then(|| Handout {
             version: version.to_owned(),
             step: Step::Arriving,
             percent,

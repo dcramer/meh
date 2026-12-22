@@ -325,12 +325,8 @@ fn why_not(view: &View, set: &Set) -> std::result::Result<(), Failure> {
     let own = own.ok_or_else(|| {
         not_yet("your gateway doesn't say what it runs yet. Try again in a minute")
     })?;
-    let installs = own
-        .update
-        .next
-        .as_ref()
-        .is_some_and(|new| !new.went_wrong());
-    if !state.is_proven || own.update.is_restarting || own.update.is_proving || installs {
+    let its = &own.update;
+    if !state.is_proven || its.is_restarting || its.is_proving || its.is_installing() {
         return Err(not_yet(
             "your gateway is still trying another build. Try again in a few minutes",
         ));

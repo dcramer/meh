@@ -47,6 +47,10 @@ impl UpdateThere {
         self.runs(set) && !self.is_proving
     }
 
+    pub fn is_installing(&self) -> bool {
+        self.next.as_ref().is_some_and(|new| !new.went_wrong())
+    }
+
     pub fn only_takes_releases(&self) -> bool {
         let follows = |build: &Running| build.follows_channels;
         let is_release = self

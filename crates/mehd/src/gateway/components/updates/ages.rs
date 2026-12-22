@@ -95,8 +95,8 @@ fn turns_outdated(view: &mut View, worker: DeviceId, now: u64) -> bool {
         return false;
     };
     let by_itself = !view.index().state.no_updates;
-    let update = info.update.next.as_ref().filter(|new| !new.went_wrong());
-    let is_busy_with_it = update.is_some() || info.update.is_proving || is_on_its_way(view, worker);
+    let its = &info.update;
+    let is_busy_with_it = its.is_installing() || its.is_proving || is_on_its_way(view, worker);
     let had_time = view.mine_mut::<State>().ages.had_time(worker, now);
     !is_busy_with_it && (had_time || !by_itself)
 }
