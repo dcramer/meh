@@ -1,5 +1,5 @@
-use crate::profiles::{self, Door};
-use meh_client::{link::Link, sign_ins};
+use crate::profiles;
+use meh_client::{door::Door, link::Link, sign_ins};
 use meh_link::{
     api::{
         Hidden, Index,

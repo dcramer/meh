@@ -9,6 +9,7 @@ use crate::{
     ui::{self, Hangs as _, Ring as _, Weight, busy, failed, field, text},
 };
 use gpui_kit::{component::input::InputState, *};
+use meh_client::door::Door;
 use meh_client::{
     harness::{By, CHATGPT, about},
     known::Shows,
@@ -18,7 +19,7 @@ use meh_client::{
     sidebar::Page,
     words,
 };
-use meh_desktop::{browser::Door, setup};
+use meh_desktop::setup;
 use meh_link::{
     api::{
         Hidden,

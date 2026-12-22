@@ -2283,7 +2283,7 @@ impl Actor {
                 let ear = self.ear.clone();
                 let link = link.clone();
                 self.asking(id, async move {
-                    let door = profiles::Door::open()
+                    let door = meh_client::door::Door::open()
                         .await
                         .map_err(|error| ClientError::GaveUp(error.to_string()))?;
                     let redirect = door.redirect();

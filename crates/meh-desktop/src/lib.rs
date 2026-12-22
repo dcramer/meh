@@ -1,5 +1,4 @@
 pub mod brings;
-pub mod browser;
 pub mod carried;
 pub mod catching_up;
 pub mod claim;

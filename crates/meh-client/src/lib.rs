@@ -17,6 +17,7 @@ pub mod corners;
 pub mod crowd;
 pub mod devices;
 pub mod disk;
+pub mod door;
 pub mod extensions;
 pub mod fence;
 pub mod files;

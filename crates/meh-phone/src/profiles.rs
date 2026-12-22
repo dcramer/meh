@@ -21,18 +21,8 @@ use meh_proto::{
 };
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::io;
-use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    net::{TcpListener, TcpStream},
-};
 
 const PROVIDER: &str = "provider";
-const CALLBACK_PATH: &str = "/auth/callback";
-const CALLBACK_DONE: &str = "<!doctype html><meta charset=utf-8><meta name=color-scheme content='light dark'>\
-<title>meh</title><body style='font:16px system-ui;max-width:30em;margin:20vh auto;padding:0 1em'>\
-<p>That's all meh needed. Go back to it, and close this tab.";
-
 pub fn list(index: &Index) -> Vec<Value> {
     let all = provider_keys::listed(&index.state).into_iter();
     all.map(|(id, profile)| profile_view(index, id, profile))
@@ -323,58 +313,6 @@ fn remove_summary(index: &Index, id: ProfileId, profile: &Profile) -> String {
         Account::Subscription { .. } => "The account stays signed in on your devices.",
     };
     format!("{} {kept}", compose::what_removing_does(index, id))
-}
-
-pub struct Door {
-    listener: TcpListener,
-    address: String,
-}
-
-impl Door {
-    pub async fn open() -> io::Result<Self> {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
-        let address = format!("http://{}", listener.local_addr()?);
-        Ok(Self { listener, address })
-    }
-
-    pub fn redirect(&self) -> String {
-        format!("{}{CALLBACK_PATH}", self.address)
-    }
-
-    pub async fn wait(self) -> io::Result<String> {
-        loop {
-            let (stream, _) = self.listener.accept().await?;
-            let limit = std::time::Duration::from_secs(5);
-            if let Ok(Ok(Some(target))) = tokio::time::timeout(limit, answer(stream)).await {
-                return Ok(format!("{}{target}", self.address));
-            }
-        }
-    }
-}
-
-async fn answer(mut stream: TcpStream) -> io::Result<Option<String>> {
-    let (reader, mut writer) = stream.split();
-    let mut line = String::new();
-    BufReader::new(reader.take(32 * 1024))
-        .read_line(&mut line)
-        .await?;
-    let target = line
-        .strip_prefix("GET ")
-        .and_then(|rest| rest.split(' ').next());
-    let target = target.filter(|target| target.starts_with(&format!("{CALLBACK_PATH}?")));
-    let (status, page) = if target.is_some() {
-        ("200 OK", CALLBACK_DONE)
-    } else {
-        ("404 Not Found", "")
-    };
-    let reply = format!(
-        "HTTP/1.1 {status}\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\
-         referrer-policy: no-referrer\r\ncache-control: no-store\r\nconnection: close\r\n\r\n{page}",
-        page.len()
-    );
-    writer.write_all(reply.as_bytes()).await?;
-    writer.shutdown().await?;
-    Ok(target.map(str::to_owned))
 }
 
 #[cfg(test)]

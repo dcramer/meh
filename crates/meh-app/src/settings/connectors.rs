@@ -22,6 +22,7 @@ pub use adding::{SEARCH as ADDING, TITLE as ADD_CONNECTOR};
 pub use found::SEARCH as FOUND;
 use gpui_kit::*;
 use lines::Pointed;
+use meh_client::door::Door;
 use meh_client::{
     connectors::{self, Act, JustAdded, Offer, Row as Connector, Shown},
     known::Fresh,
@@ -30,7 +31,6 @@ use meh_client::{
     sidebar::Page,
     sign_ins,
 };
-use meh_desktop::browser::Door;
 use meh_link::{
     api::{
         Hidden,
