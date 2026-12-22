@@ -5,7 +5,12 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
-use std::{collections::BTreeMap, fmt::Write as _, path::PathBuf, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
+    path::PathBuf,
+    sync::Arc,
+};
 
 mod account;
 mod brings;
@@ -13,6 +18,7 @@ mod command;
 mod display;
 mod id;
 mod program;
+mod provider;
 
 pub use account::{Account, Who, name_in};
 pub use brings::{Brings, Tools};
@@ -20,6 +26,7 @@ pub use command::{Command, Commands, Download, FilledIn, Packed};
 pub use display::is_experimental;
 pub use id::{ExtensionId, NotAnExtension};
 pub use program::{Program, Server, Service, in_root};
+pub use provider::{Api, Credit, Place, Provider};
 
 pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
@@ -220,11 +227,19 @@ pub struct Page {
 #[serde(deny_unknown_fields)]
 pub struct Agent {
     pub in_meh: String,
+    pub speaks: BTreeSet<Api>,
+    #[serde(default)]
+    pub makers: BTreeSet<String>,
 }
 
 impl Agent {
     pub fn harness(&self) -> Option<Harness> {
         self.in_meh.parse().ok()
+    }
+
+    pub fn runs(&self, apis: &BTreeSet<Api>, maker: Option<&str>) -> bool {
+        let is_its = |maker| self.makers.contains(maker);
+        !self.speaks.is_disjoint(apis) && (self.makers.is_empty() || maker.is_some_and(is_its))
     }
 }
 
@@ -246,6 +261,7 @@ pub struct Ours {
     pub commands: Commands,
     pub on_device: bool,
     pub agent: Option<Agent>,
+    pub provider: Option<Provider>,
     is_named: bool,
     shown_as: Panel,
     others: BTreeMap<String, Value>,
@@ -286,6 +302,8 @@ struct Said {
     on_device: bool,
     #[serde(default)]
     agent: Option<Agent>,
+    #[serde(default)]
+    provider: Option<Provider>,
     #[serde(flatten)]
     others: BTreeMap<String, Value>,
 }
@@ -310,6 +328,7 @@ impl From<Said> for Ours {
             commands,
             on_device,
             agent,
+            provider,
             others,
         } = said;
         let is_named = name.is_some() || icon.is_some();
@@ -357,6 +376,7 @@ impl From<Said> for Ours {
             commands,
             on_device,
             agent,
+            provider,
             is_named,
             others,
         }
@@ -420,6 +440,9 @@ impl Ours {
         }
         if self.api < SINCE_AGENTS && self.agent.is_some() {
             return Err(needs_api("agent", SINCE_AGENTS));
+        }
+        if self.api < SINCE_AGENTS && self.provider.is_some() {
+            return Err(needs_api("provider", SINCE_AGENTS));
         }
         if self.agent.as_ref().is_some_and(|it| it.harness().is_none()) {
             return Err(format!("{MANIFEST}: agent: this meh has no such agent"));
@@ -665,6 +688,7 @@ impl Package {
         let only_mehs = [
             (ours.on_device, "on_device"),
             (ours.agent.is_some(), "agent"),
+            (ours.provider.is_some(), "provider"),
         ];
         if let Some((_, field)) = only_mehs.into_iter().find(|(has_it, _)| *has_it) {
             return Err(format!(
@@ -802,6 +826,10 @@ impl Kept {
         ours_in(&self.manifest).ok()?.agent?.harness()
     }
 
+    pub fn provider(&self) -> Option<Provider> {
+        ours_in(&self.manifest).ok()?.provider
+    }
+
     pub fn is_an_agent(&self) -> bool {
         ours_in(&self.manifest).is_ok_and(|ours| ours.agent.is_some())
     }
@@ -823,7 +851,7 @@ impl Kept {
     #[must_use]
     pub fn as_known_to(&self, api: u32) -> Option<Self> {
         let ours = ours_in(&self.manifest).ok()?;
-        if api < SINCE_AGENTS && ours.agent.is_some() {
+        if api < SINCE_AGENTS && (ours.agent.is_some() || ours.provider.is_some()) {
             return None;
         }
         let has_a_newer_page = api < SINCE_ACCOUNT_PAGES && ours.page_of_its_account().is_some();
@@ -1215,7 +1243,7 @@ mod tests {
     #[test]
     fn only_one_from_meh_brings_an_agent_and_only_one_that_meh_has() {
         let brings = |api: u32, agent: &str| {
-            let its = json!({"api": api, "agent": {"in_meh": agent}});
+            let its = json!({"api": api, "agent": {"in_meh": agent, "speaks": ["responses"]}});
             Package::new(json!({"extensions": {"tools.meh": its}}).to_string(), "")
         };
         let codex = brings(5, "codex");
@@ -1232,6 +1260,44 @@ mod tests {
         assert!(kept.runs_on_devices() && !kept.has_program);
         assert_eq!(kept.as_known_to(4), None);
         assert_eq!(kept.as_known_to(5).unwrap().agent(), kept.agent());
+    }
+
+    #[test]
+    fn an_agent_runs_a_model_if_it_speaks_its_api_and_takes_its_maker() {
+        let agent = |its: Value| serde_json::from_value::<Agent>(its).unwrap();
+        let picky =
+            agent(json!({"in_meh": "claude", "speaks": ["messages"], "makers": ["anthropic"]}));
+        let any = agent(json!({"in_meh": "codex", "speaks": ["responses", "messages"]}));
+        let both = BTreeSet::from([Api::Messages, Api::ChatCompletions]);
+        let other = BTreeSet::from([Api::ChatCompletions]);
+        assert!(picky.runs(&both, Some("anthropic")) && any.runs(&both, None));
+        assert!(!picky.runs(&both, Some("openai")) && !picky.runs(&both, None));
+        assert!(!picky.runs(&other, Some("anthropic")) && !any.runs(&other, Some("openai")));
+    }
+
+    #[test]
+    fn only_one_from_meh_brings_a_provider_and_it_runs_nothing() {
+        let brings = |api: u32| {
+            let place = json!({"at": "https://acme.dev/v1/models"});
+            let provider = json!({"apis": {"messages": {"at": "https://acme.dev"}},
+                "models": place, "check": place});
+            let its = json!({"api": api, "name": "Acme", "provider": provider});
+            Package::new(json!({"extensions": {"tools.meh": its}}).to_string(), "")
+        };
+        let acme = brings(5);
+        assert_eq!(acme.is_all_known(), Ok(()));
+        assert!(acme.brings().provider && !acme.brings().agent);
+        let why = acme.can_be_yours().unwrap_err();
+        assert!(
+            why.contains("provider") && why.contains("come with meh"),
+            "{why}"
+        );
+        let why = brings(4).is_all_known().unwrap_err();
+        assert!(why.contains(r#""api": 5"#), "{why}");
+        let kept = Kept::without_files(&acme).with_files_of(&acme);
+        assert!(kept.provider().is_some() && !kept.runs_on_devices());
+        assert_eq!(kept.as_known_to(4), None);
+        assert_eq!(kept.as_known_to(5).unwrap().provider(), kept.provider());
     }
 
     #[test]

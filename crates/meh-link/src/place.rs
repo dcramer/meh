@@ -1362,7 +1362,7 @@ mod tests {
         let nowhere = refused("Codex is off on every device");
         assert_eq!(bench.pick(codex, "anywhere"), nowhere);
 
-        let its = json!({"api": SINCE_AGENTS, "agent": {"in_meh": Harness::Codex.slug()}});
+        let its = json!({"api": SINCE_AGENTS, "agent": {"in_meh": Harness::Codex.slug(), "speaks": ["responses"]}});
         let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
         let kept = Kept::without_files(&Package::new(manifest, ""));
         let state = &mut bench.index.state;

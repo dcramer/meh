@@ -599,7 +599,7 @@ pub(crate) mod tests {
         }
 
         pub fn turn_off(&mut self, agent: Harness) {
-            let its = json!({"api": 5, "agent": {"in_meh": agent.slug()}});
+            let its = json!({"api": 5, "agent": {"in_meh": agent.slug(), "speaks": ["responses"]}});
             let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
             let kept = Kept::without_files(&Package::new(manifest, ""));
             let state = &mut self.index.state;

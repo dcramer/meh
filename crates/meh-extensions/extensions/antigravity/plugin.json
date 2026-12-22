@@ -8,7 +8,7 @@
       "api": 5,
       "name": "Antigravity",
       "icon": "agent-antigravity",
-      "agent": { "in_meh": "antigravity" }
+      "agent": { "in_meh": "antigravity", "speaks": ["gemini"], "makers": ["google"] }
     }
   }
 }

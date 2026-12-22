@@ -182,7 +182,7 @@ impl Account {
     }
 }
 
-fn is_plain(text: &str) -> bool {
+pub(super) fn is_plain(text: &str) -> bool {
     let is_fine = |c: char| c.is_ascii_graphic() && !matches!(c, '"' | '\\');
     text.len() <= LONGEST && text.chars().all(is_fine)
 }

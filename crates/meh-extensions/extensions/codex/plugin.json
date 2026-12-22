@@ -8,7 +8,7 @@
       "api": 5,
       "name": "Codex",
       "icon": "agent-codex",
-      "agent": { "in_meh": "codex" }
+      "agent": { "in_meh": "codex", "speaks": ["responses"], "makers": ["openai"] }
     }
   }
 }
