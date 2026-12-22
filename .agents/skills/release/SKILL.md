@@ -102,8 +102,9 @@ verify use the same newer commit of `main`, and you say so in the report.
    computers have the nightly and phones don't.
 3. **Check what people get:** `curl -fsSL https://meh.tools/releases/nightly/notice` names the build. `gh run view <run>` says what
    the inspection found, and whether the testers have the iPhone app.
-4. **Stopping one** takes the release key, so the person approves it: [how](../../../docs/releasing.md#a-nightly). Never delete the
-   pre-release instead: whoever is about to install it would only see an error.
+4. **Never stop a run.** Taking back a nightly that's out takes the release key, so the person approves it:
+   [how](../../../docs/releasing.md#a-nightly). Never delete the pre-release instead: whoever is about to install it would only
+   see an error.
 
 ## What this can't try
 

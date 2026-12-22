@@ -36,6 +36,8 @@ Use `--workspace`, and choose tests with `-E`.
 - Ignored tests with `real` in their name use their accounts and cost money.
 - Tags, releases and the Release workflow.
 
+**Never stop a nightly that's running,** whoever started it, and don't offer to. If it lacks a fix, the next one brings it.
+
 ## Git
 - Commit finished slices to `main`, only your own files: `./dev test --staged && git commit …`. `type(scope): Subject`,
   then why. If it fails, read the file in `target/failed` that it names before you run it again.
