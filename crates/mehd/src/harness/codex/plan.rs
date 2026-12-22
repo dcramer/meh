@@ -5,6 +5,7 @@ use std::{
 };
 use tokio::process::Command;
 
+const MAKER: &str = "openai";
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub fn token_command(program: &Path, socket: &Path, name: &str) -> Vec<String> {
@@ -16,13 +17,34 @@ pub fn token_command(program: &Path, socket: &Path, name: &str) -> Vec<String> {
     ]
 }
 
+pub enum Whose {
+    ThePlans,
+    AProviders,
+}
+
+impl Whose {
+    fn id(&self) -> &'static str {
+        match self {
+            Self::ThePlans => "chatgpt_plan",
+            Self::AProviders => "shared_key",
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        match self {
+            Self::ThePlans => "ChatGPT plan",
+            Self::AProviders => "Shared key",
+        }
+    }
+}
+
 pub enum Token<'a> {
     From(&'a [String]),
     In(&'a str),
 }
 
-pub fn settings(api: &str, token: &Token<'_>, models: Option<&Path>) -> Vec<String> {
-    let api = json!(api);
+pub fn settings(whose: &Whose, api: &str, token: &Token<'_>, models: Option<&Path>) -> Vec<String> {
+    let (id, name, api) = (whose.id(), json!(whose.name()), json!(api));
     let signs_in = match token {
         Token::From(command) => {
             let (command, args) = (json!(command.first()), json!(command.get(1..)));
@@ -33,13 +55,13 @@ pub fn settings(api: &str, token: &Token<'_>, models: Option<&Path>) -> Vec<Stri
         Token::In(variable) => format!("env_key={}", json!(variable)),
     };
     let provider = format!(
-        "{{name=\"ChatGPT plan\",base_url={api},wire_api=\"responses\",\
+        "{{name={name},base_url={api},wire_api=\"responses\",\
          requires_openai_auth=false,supports_websockets=false,{signs_in}}}"
     );
     let models = models.map(|file| format!("model_catalog_json={}", json!(file)));
     [
-        "model_provider=\"chatgpt_plan\"".to_owned(),
-        format!("model_providers.chatgpt_plan={provider}"),
+        format!("model_provider={}", json!(id)),
+        format!("model_providers.{id}={provider}"),
     ]
     .into_iter()
     .chain(models)
@@ -72,30 +94,68 @@ pub async fn prepare(
         Err(_) if age.is_some() => return Ok(()),
         Err(_) => json!(null),
     };
-    let known = |listed: &Value| {
-        listed["models"]
-            .as_array()
-            .is_some_and(|all| !all.is_empty())
-    };
-    if !known(&listed) {
-        let own = Command::new(codex)
-            .args(["debug", "models", "--bundled"])
-            .envs(path.map(|path| ("PATH", path)))
-            .env("CODEX_HOME", home)
-            .output();
-        let own = own
-            .await
-            .map_err(|e| format!("couldn't start Codex: {e}"))?;
-        listed = serde_json::from_slice(&own.stdout).unwrap_or_default();
-        if !known(&listed) {
-            return Err("Codex didn't say which models it knows".to_owned());
-        }
+    if !lists_some(&listed) {
+        listed = its_own(codex, home, path).await?;
     }
     keep_to_what_a_plan_takes(&mut listed);
+    save(&file, &listed)
+}
+
+pub async fn prepare_for_a_provider(
+    codex: &Path,
+    home: &Path,
+    version: &str,
+    path: Option<&str>,
+) -> Result<(), String> {
+    let file = models_file(home, version);
+    if file.exists() {
+        return Ok(());
+    }
+    let own = its_own(codex, home, path).await?;
+    save(&file, &as_providers_name_them(&own))
+}
+
+fn lists_some(listed: &Value) -> bool {
+    let all = listed["models"].as_array();
+    all.is_some_and(|all| !all.is_empty())
+}
+
+async fn its_own(codex: &Path, home: &Path, path: Option<&str>) -> Result<Value, String> {
+    let own = Command::new(codex)
+        .args(["debug", "models", "--bundled"])
+        .envs(path.map(|path| ("PATH", path)))
+        .env("CODEX_HOME", home)
+        .output();
+    let own = own.await;
+    let own = own.map_err(|e| format!("couldn't start Codex: {e}"))?;
+    let listed = serde_json::from_slice(&own.stdout).unwrap_or_default();
+    match lists_some(&listed) {
+        true => Ok(listed),
+        false => Err("Codex didn't say which models it knows".to_owned()),
+    }
+}
+
+fn save(file: &Path, listed: &Value) -> Result<(), String> {
     let partial = file.with_extension(format!("{:x}", rand::random::<u32>()));
     std::fs::write(&partial, listed.to_string())
-        .and_then(|()| std::fs::rename(&partial, &file))
-        .map_err(|e| format!("couldn't save the plan's models: {e}"))
+        .and_then(|()| std::fs::rename(&partial, file))
+        .map_err(|e| format!("couldn't save the models for Codex: {e}"))
+}
+
+fn as_providers_name_them(listed: &Value) -> Value {
+    let own = listed["models"].as_array().into_iter().flatten();
+    let named = own.flat_map(|model| {
+        let slug = model["slug"].as_str().unwrap_or_default();
+        [slug.to_owned(), format!("{MAKER}/{slug}")].map(|slug| {
+            let mut model = model.clone();
+            model["slug"] = json!(slug);
+            model["use_responses_lite"] = json!(false);
+            model["supports_search_tool"] = json!(false);
+            model["tool_mode"] = json!(null);
+            model
+        })
+    });
+    json!({"models": named.collect::<Vec<_>>()})
 }
 
 fn keep_to_what_a_plan_takes(listed: &mut Value) {

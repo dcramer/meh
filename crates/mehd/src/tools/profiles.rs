@@ -7,11 +7,13 @@ use crate::{
 };
 use meh_link::{
     api::{UsableProfile, ask, profiles::Room},
+    place,
+    shared::State,
     words::room,
 };
 use meh_proto::{
     event::ModelChoice,
-    id::{ProfileId, ThreadId},
+    id::{ProfileId, ProjectId, ThreadId},
     profile::Model,
 };
 use std::time::Duration;
@@ -60,6 +62,45 @@ pub async fn usual_choice(
         model: usual.id.clone(),
         effort: effort.or(usual.default_effort.clone()),
     })
+}
+
+pub fn called(state: &State, project: ProjectId, wanted: &str) -> problem::Result<ProfileId> {
+    let all = state.profiles.keys().copied();
+    let all: Vec<_> = all
+        .filter(|id| place::is_for(state, project, *id))
+        .collect();
+    let its = all.iter().copied();
+    let mut its: Vec<_> = its
+        .filter(|id| state.called_by_agents(wanted, *id))
+        .collect();
+    if its.iter().any(|id| state.is_on(*id)) {
+        its.retain(|id| state.is_on(*id));
+    }
+    match its[..] {
+        [] => {}
+        [its] => return Ok(its),
+        _ => {
+            let ids = its.iter().map(ProfileId::to_string).collect::<Vec<_>>();
+            let why = format!("{} profiles are called {wanted}", its.len());
+            return Err(Problem::from(why).hint(format!("one of their IDs: {}", ids.join(", "))));
+        }
+    }
+    let of_one_key = |id: &&ProfileId| {
+        let its = &state.profiles[id];
+        its.name.eq_ignore_ascii_case(wanted) && state.is_on(**id)
+    };
+    let same: Vec<_> = all.iter().filter(of_one_key).collect();
+    if let [its] = same[..] {
+        return Ok(*its);
+    }
+    let names = same.iter().filter_map(|id| state.name_for_agents(**id));
+    let names: Vec<_> = names.map(|name| format!("\"{name}\"")).collect();
+    if names.is_empty() {
+        let why = format!("this project has no profile called {wanted}");
+        return Err(Problem::from(why).hint("profile_list, to see them"));
+    }
+    let why = format!("{wanted} is for several agents");
+    Err(Problem::from(why).hint(format!("one of {}", names.join(", "))))
 }
 
 fn left(its: &Room, now: u64) -> String {
@@ -122,7 +163,11 @@ fn model(its: &Model, left: Option<String>) -> String {
 mod tests {
     use super::*;
     use meh_link::api::profiles::ProfileState;
-    use meh_proto::profile::Harness;
+    use meh_link::shared::{Profile, Project};
+    use meh_proto::{
+        id::KeyId,
+        profile::{Account, Harness},
+    };
 
     const NOW: u64 = 1_797_300_000_000;
     const HOUR: u64 = 60 * 60 * 1000;
@@ -137,6 +182,51 @@ mod tests {
             is_default: false,
             is_older: false,
         }
+    }
+
+    #[test]
+    fn a_keys_name_is_enough_until_several_agents_use_it() {
+        let mut state = State::default();
+        let project = ProjectId::made_at(1);
+        state.projects.insert(project, Project::default());
+        let key = KeyId::made_at(1);
+        let paid_by = |harness| Profile {
+            name: "Acme".into(),
+            harness,
+            account: Account::at_provider("acme", key, "sk-acme-4f2a"),
+            group: None,
+        };
+        let [one, two] = [1, 2].map(ProfileId::made_at);
+        let one_uses_it = vec![(one, paid_by(Harness::Codex))];
+        state.add_key(key, one_uses_it).unwrap();
+        assert_eq!(called(&state, project, "acme").unwrap(), one);
+        state.profiles.insert(two, paid_by(Harness::Antigravity));
+        assert_eq!(called(&state, project, "Acme in Codex").unwrap(), one);
+        assert_eq!(called(&state, project, &two.to_string()).unwrap(), two);
+        let refused = called(&state, project, "Acme").unwrap_err().to_string();
+        assert!(refused.contains("several agents"), "{refused}");
+        assert!(called(&state, project, "Other").is_err());
+
+        let (again, third) = (KeyId::made_at(2), ProfileId::made_at(3));
+        let same_name = Profile {
+            account: Account::at_provider("acme", again, "sk-acme-77c1"),
+            ..paid_by(Harness::Codex)
+        };
+        state
+            .add_key(again, vec![(third, same_name.clone())])
+            .unwrap();
+        let fourth = ProfileId::made_at(4);
+        state.profiles.insert(
+            fourth,
+            Profile {
+                harness: Harness::Antigravity,
+                ..same_name
+            },
+        );
+        let refused = called(&state, project, "Acme in Codex").unwrap_err();
+        let refused = format!("{refused:?}");
+        assert!(refused.contains(&one.to_string()) && refused.contains(&third.to_string()));
+        assert_eq!(called(&state, project, &third.to_string()).unwrap(), third);
     }
 
     #[test]

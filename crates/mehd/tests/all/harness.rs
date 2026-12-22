@@ -13,5 +13,6 @@ mod openai;
 mod personal;
 mod real;
 mod sandboxed;
+mod shared_key;
 mod site;
 mod work;

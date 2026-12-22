@@ -9,11 +9,12 @@ use meh_link::{
         agents::Presence,
         devices::GetLoad,
         notifications::ListNotifications,
+        profiles::{AddProfile, ProfileSource},
         settings::{Change, ChangeSettings, Named},
     },
     shared::Where,
 };
-use meh_proto::{event::SecretRequest, extension::Notes};
+use meh_proto::{event::SecretRequest, extension::Notes, id::ProfileId};
 use meh_testing::{hears, soon};
 
 #[tokio::test]
@@ -308,5 +309,36 @@ async fn a_message_about_a_secret_makes_the_agent_ask_for_one_and_go_on() {
         link.ask(given).await.unwrap();
         let goes_on = |its: &Listed| its.summary.secret.is_none() && !its.status.is_in_a_turn();
         meh_testing::until(listed, goes_on).await;
+    }
+}
+
+#[tokio::test]
+async fn a_replaced_key_is_the_same_one_and_still_works() {
+    let link = Mock::new(Scenario::Typical, Pacing::Instant).link(Handle::current());
+    let before = link.index().await.unwrap().state;
+    let mut all = before.profiles.iter();
+    let its = all.find_map(|(id, its)| Some((*id, its.account.provider_key()?)));
+    let (id, key) = its.expect("a profile with a provider's key");
+    let provider = before.profiles[&id].account.provider().unwrap().to_owned();
+    let gives = |id, name: Option<&str>| AddProfile {
+        id,
+        group: None,
+        from: ProfileSource::Provider {
+            provider: provider.clone(),
+            key: Hidden("sk-or-v1-9z8y".into()),
+            name: name.map(str::to_owned),
+            agents: [].into(),
+        },
+    };
+    link.ask(gives(id, None)).await.unwrap();
+    let new = ProfileId::made_at(1);
+    link.ask(gives(new, Some("Work"))).await.unwrap();
+    let index = link.index().await.unwrap();
+    let replaced = &index.state.profiles[&id].account;
+    assert_ne!(replaced, &before.profiles[&id].account);
+    assert_eq!(replaced.provider_key(), Some(key));
+    assert_eq!(index.state.keys[&key], before.keys[&key]);
+    for id in [id, new] {
+        assert!(!index.profile(id, now_ms()).needs_sign_in);
     }
 }

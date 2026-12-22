@@ -15,7 +15,7 @@ use crate::{
     log_error,
     processes::Environment,
     runner::{
-        LOCALHOST, SignInSpec, StartSession,
+        LOCALHOST, ProviderSpec, SignInSpec, StartSession,
         everywhere::ItsRoom,
         server::runner_pid_file,
         starting::{New, Starts},
@@ -271,10 +271,16 @@ impl InRoom {
             spec.told.environment.insert(name.to_owned(), folder);
         }
         let has_a_key = spec.sign_in.api_key.is_some();
+        let provider = spec.sign_in.provider.map(|its| ProviderSpec {
+            api: opened.door.models_address().unwrap_or_default(),
+            key: opened.door.placeholder().to_owned(),
+            ..its
+        });
         spec.sign_in = SignInSpec {
             home: Some(self.room.agent()),
             api_key: has_a_key.then(|| opened.door.placeholder().to_owned()),
             plan: spec.sign_in.plan,
+            provider,
             cloud: None,
             as_it_is: false,
             on_plan: spec.sign_in.on_plan,

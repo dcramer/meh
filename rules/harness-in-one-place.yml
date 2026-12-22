@@ -47,7 +47,7 @@ rule:
   regex: '(?i)claude|codex|antigravity'
   not:
     any:
-      - regex: '^\.claude-plugin/|, such as Claude with your work account\.$'
+      - regex: '^\.claude-plugin/'
       - inside:
           kind: mod_item
           stopBy: end

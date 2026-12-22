@@ -1,4 +1,8 @@
 mod agent;
+mod key;
+mod models;
+
+pub use models::{SEARCH, Unfolded};
 
 use crate::{
     groups::Grouped,
@@ -13,7 +17,8 @@ use crate::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    agents::turning_on, compose, harness, limits, sidebar::Page, sign_ins, usage::DAYS_SHOWN, words,
+    agents::turning_on, compose, harness, limits, provider_keys, sidebar::Page, sign_ins,
+    usage::DAYS_SHOWN, words,
 };
 use meh_link::{
     api::{
@@ -25,12 +30,17 @@ use meh_link::{
     shared::Profile,
 };
 use meh_proto::{
+    extension::ExtensionId,
     id::{ProfileId, ProjectId},
     profile::{Account, Harness},
 };
 
+fn big(logo: Svg) -> Svg {
+    logo.size(px(28.))
+}
+
 fn big_logo(harness: Harness, cx: &App) -> Svg {
-    ui::agent(harness, &look(cx)).size(px(28.))
+    big(ui::agent(harness, &look(cx)))
 }
 
 impl Shell {
@@ -41,12 +51,11 @@ impl Shell {
     ) -> Vec<AnyElement> {
         let add = ui::button("add-profile", "Add profile", Weight::Main, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.add_profile(window, cx)));
-        let profiles = self.hub.read(cx).index.state.profiles_on();
-        let mut profiles: Vec<_> = profiles.map(|(id, its)| (*id, its.clone())).collect();
-        profiles.sort_by_key(|(_, profile)| profile.name.to_lowercase());
+        let profiles = provider_keys::listed(&self.hub.read(cx).index.state).into_iter();
+        let mut profiles: Vec<_> = profiles.map(|(id, its)| (id, its.clone())).collect();
         let search = self.search_page(Page::Profiles, profiles.len(), window, cx);
         profiles.retain(|(_, profile)| {
-            let account = words::account(profile.harness, &profile.account);
+            let account = words::pays_with(&self.hub.read(cx).index.state, profile);
             search.finds(&profile.name, &[Some(&account), profile.group.as_deref()])
         });
         let cards: Vec<_> = profiles
@@ -59,7 +68,7 @@ impl Shell {
         content.push(if cards.is_empty() && is_searched {
             Search::nothing(cx)
         } else if cards.is_empty() {
-            let words = "A profile is an agent and the account it uses, such as Claude with your work account.";
+            let words = "A profile is a plan or a key, and the agents that use it.";
             ui::quiet(words, cx)
                 .text_size(ui::CONTROL)
                 .line_height(relative(1.5))
@@ -87,11 +96,17 @@ impl Shell {
             let much = much.unwrap_or_else(|| format!("{} tokens", words::tokens(used.tokens)));
             ui::quiet(format!("{much} in {DAYS_SHOWN} days"), cx).flex_none()
         });
-        let who = words::account(profile.harness, &profile.account);
+        let key = profile.account.provider_key();
+        let left = key
+            .filter(|_| !waits)
+            .and_then(|key| self.credit_of(key, cx));
+        let left = left.map(|left| ui::quiet(left, cx).flex_none());
+        let used = used.filter(|_| left.is_none());
+        let who = words::pays_with(&self.hub.read(cx).index.state, &profile);
         let sign_in = (waits || wanted.is_some()).then(|| {
             let button = ui::button(
                 SharedString::from(format!("sign-in-{id}")),
-                "Sign in",
+                sign_ins::button(&profile.account),
                 Weight::Plain,
                 cx,
             )
@@ -119,11 +134,11 @@ impl Shell {
             .flex_wrap()
             .items_center()
             .gap(px(12.))
-            .child(big_logo(profile.harness, cx))
+            .child(self.key_logo(&profile, cx))
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(200.))
+                    .min_w(px(140.))
                     .child(
                         div()
                             .text_size(px(15.))
@@ -131,10 +146,17 @@ impl Shell {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(profile.name.clone()),
                     )
-                    .child(ui::quiet(who, cx)),
+                    .child(ui::quiet(who, cx).truncate()),
             )
+            .children(left)
             .children(used)
-            .children(self.agent_mark(id, profile.harness, cx))
+            .children(match key {
+                Some(key) => Some(self.agents_of_key(key, cx).into_any_element()),
+                None => {
+                    let mark = self.agent_mark(id, profile.harness, cx);
+                    mark.map(IntoElement::into_any_element)
+                }
+            })
             .children(profile.group.map(|group| ui::tag(group, true, cx)))
             .children(sign_in);
         let top = div()
@@ -169,6 +191,15 @@ impl Shell {
         let Some(profile) = index.state.profiles.get(&id).cloned() else {
             return vec![];
         };
+        let more = ui::more("profile", &self.spots, &self.holes, cx)
+            .bg(button_ground(&look(cx)))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                let at = shell.spots.menu("profile");
+                shell.show_profile_menu(id, at, window, cx)
+            }));
+        if let Some(key) = profile.account.provider_key() {
+            return self.render_key((id, key), &profile, more.into_any_element(), cx);
+        }
         let waits = index.profile(id, meh_client::now_ms()).needs_sign_in;
         let mut wanted = sign_ins::of_profile(index, id);
         if waits && wanted.is_empty() {
@@ -186,13 +217,7 @@ impl Shell {
         });
         let sign_ins: Vec<_> = sign_ins.collect();
         let sign_in = (!sign_ins.is_empty()).then(|| group(sign_ins));
-        let more = ui::more("profile", &self.spots, &self.holes, cx)
-            .bg(button_ground(&look(cx)))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                let at = shell.spots.menu("profile");
-                shell.show_profile_menu(id, at, window, cx)
-            }));
-        let who = words::account(profile.harness, &profile.account);
+        let who = words::pays_with(&self.hub.read(cx).index.state, &profile);
         let head = Head::new(profile.name.clone())
             .below(self.at, &cx.weak_entity(), cx)
             .lead(big_logo(profile.harness, cx))
@@ -210,31 +235,38 @@ impl Shell {
     fn why_its_off(&self, id: ProfileId, cx: &mut Context<Self>) -> Option<AnyElement> {
         let index = &self.hub.read(cx).index;
         let change = turning_on(index, id)?;
-        let agent = index.state.profiles.get(&id)?.harness;
-        let why = place::why_agent_is_off(index, None, agent)?;
+        let why = place::why_off(index, None, id)?;
         let turn_on = ui::button("turn-on", "Turn on", Weight::Plain, cx)
             .on_click(cx.listener(move |shell, _, _, cx| shell.change(change.clone(), cx)));
         let row = Row::new(why).lead(needs_you(cx));
         Some(group([row.control(turn_on).render(cx)]))
     }
 
-    pub(super) fn profiles_of(&self, agent: Harness, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn profiles_of(
+        &self,
+        id: ExtensionId,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let index = &self.hub.read(cx).index;
-        let why_off = place::why_agent_is_off(index, None, agent);
         let now = meh_client::now_ms();
-        let its = index.state.profiles.iter();
-        let mut its: Vec<_> = its.filter(|(_, its)| its.harness == agent).collect();
-        its.sort_by_key(|(_, its)| its.name.to_lowercase());
+        let its = provider_keys::with_extension(&index.state, id.as_str());
         let rows = its.into_iter().map(|(id, its)| {
-            let (id, seen) = (*id, index.profile(*id, now));
-            let says = match (&why_off, seen.needs_sign_in) {
-                (Some(why), _) => why.clone(),
-                (None, true) => "Not signed in".to_owned(),
-                (None, false) => words::room(seen.room_with(""), now),
+            let seen = index.profile(id, now);
+            let key = its.account.provider_key();
+            let says = match place::why_off(index, None, id) {
+                Some(why) => why,
+                None => match key {
+                    Some(key) if provider_keys::why_its_refused(index, key).is_some() => {
+                        "Needs another key".to_owned()
+                    }
+                    Some(key) => self.credit_of(key, cx).unwrap_or_default(),
+                    None if seen.needs_sign_in => "Not signed in".to_owned(),
+                    None => words::room(seen.room_with(""), now),
+                },
             };
             Row::new(its.name.clone())
-                .lead(big_logo(agent, cx))
-                .detail(words::account(agent, &its.account))
+                .lead(self.key_logo(its, cx))
+                .detail(words::pays_with(&index.state, its))
                 .show_some(its.group.clone().map(|group| ui::tag(group, true, cx)))
                 .state(says, cx)
                 .opens(
@@ -326,6 +358,11 @@ impl Shell {
                 cx,
             );
         })];
+        if profile.account.provider_key().is_some() {
+            lines.push(Line::new("Replace key…", move |shell, window, cx| {
+                shell.ask_for_another_key(id, window, cx)
+            }));
+        }
         if matches!(profile.account, Account::ChatGpt { .. }) {
             lines.push(Line::new("Sign in again", move |shell, window, cx| {
                 shell.sign_in_to(id, window, cx)
@@ -338,7 +375,9 @@ impl Shell {
             .collect();
         let kept = match profile.account {
             Account::ChatGpt { .. } => "Your gateway signs out of ChatGPT.",
-            Account::ApiKey { .. } => "Your gateway deletes its copy of the key.",
+            Account::ApiKey { .. } | Account::Provider { .. } => {
+                "Your gateway deletes its copy of the key."
+            }
             Account::AgentPlatform { .. } => "Google Cloud stays signed in on your devices.",
             Account::OnDevice { .. } => "Nothing changes on your devices.",
             Account::Subscription { .. } if sign_outs.is_empty() => {
@@ -348,23 +387,13 @@ impl Shell {
                 "You stay signed in on your devices. To sign out there too, run this first:"
             }
         };
-        let harness = profile.harness;
-        let mut all = index.state.profiles.iter();
-        let is_last = !all.any(|(other, its)| *other != id && its.harness == harness);
-        let agent = if is_last && compose::is_anywhere(index, harness) {
-            format!(
-                " It's your last profile for {}, so meh removes its copy of that too.",
-                harness.name()
-            )
-        } else {
-            String::new()
-        };
+        let does = compose::what_removing_does(index, id);
         lines.push(Line {
             danger: true,
             ..Line::new("Remove…", move |shell, window, cx| {
                 shell.confirm_removal(
                     format!("Remove {remove}?"),
-                    format!("Threads that use it can't go any further.{agent} {kept}"),
+                    format!("{does} {kept}"),
                     sign_outs.clone(),
                     "Remove profile",
                     then(move |shell, window, cx| {

@@ -2,7 +2,10 @@ mod bullets;
 
 pub use bullets::{Edit, ListMarker, MarkerKind, after_newline, list_markers, newline};
 
-use crate::outbox::{To, Unsent};
+use crate::{
+    outbox::{To, Unsent},
+    provider_keys,
+};
 use meh_link::{
     api::{
         Index, Whose, WorkerInfo,
@@ -18,7 +21,7 @@ use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     profile::Harness,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const NEW: &str = "new";
 
@@ -532,6 +535,43 @@ pub struct Candidate {
     pub used_last: bool,
 }
 
+pub fn what_removing_does(index: &Index, id: ProfileId) -> String {
+    let its = index.state.profiles.get(&id);
+    let key = its.and_then(|its| its.account.provider_key());
+    let within = key.map(|key| provider_keys::agents_on(&index.state, key));
+    let within = match within.unwrap_or_default().as_slice() {
+        [] => String::new(),
+        on => format!(" in {}", names(on)),
+    };
+    let last = last_of(index, id);
+    let agent = match last.len() {
+        0 => String::new(),
+        many => {
+            let that = if many == 1 { "that" } else { "those" };
+            let of = names(&last);
+            format!(" It's your last profile for {of}, so meh removes its copy of {that} too.")
+        }
+    };
+    format!("Threads that use it{within} can't go any further.{agent}")
+}
+
+fn names(agents: &[Harness]) -> String {
+    let names = agents.iter().map(|agent| agent.name().to_owned());
+    crate::words::all(&names.collect::<Vec<_>>())
+}
+
+fn last_of(index: &Index, id: ProfileId) -> Vec<Harness> {
+    let gone = index.state.with_the_same_key(id);
+    let all = index.state.profiles.iter();
+    let (gone, left): (Vec<_>, Vec<_>) = all.partition(|(id, _)| gone.contains(id));
+    let stays = |agent| left.iter().any(|(_, its)| its.harness == agent);
+    let agents: BTreeSet<_> = gone.iter().map(|(_, its)| its.harness).collect();
+    let agents = agents.into_iter();
+    agents
+        .filter(|agent| !stays(*agent) && is_anywhere(index, *agent))
+        .collect()
+}
+
 pub fn candidates(
     index: &Index,
     project: ProjectId,
@@ -553,7 +593,7 @@ pub fn candidates(
     let there = on.and_then(|on| place::may(index, project, on).ok());
     let is_off_there = |id: ProfileId| {
         let mut there = there.iter().flatten().peekable();
-        there.peek().is_some() && there.all(|on| place::why_off(index, *on, id).is_some())
+        there.peek().is_some() && there.all(|on| place::why_off(index, Some(*on), id).is_some())
     };
     let hidden = state.profiles_on().count() - allowed.len();
     let last = recent::profile(index, project);
@@ -566,7 +606,7 @@ pub fn candidates(
                 profile: id,
                 name: profile.name.clone(),
                 harness: profile.harness,
-                account: crate::words::account(profile.harness, &profile.account),
+                account: crate::words::pays_with(state, profile),
                 room: index.profile(id, now).room.clone(),
                 signed_in: on.is_none_or(|on| is_signed_in_at(index, project, id, on)),
                 used_last: last == Some(id),

@@ -404,14 +404,36 @@ pub fn select(
         .child(spots.record(id))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Tick {
+    Off,
+    Some,
+    On,
+}
+
+impl From<bool> for Tick {
+    fn from(on: bool) -> Self {
+        if on { Self::On } else { Self::Off }
+    }
+}
+
 pub fn checkbox(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     on: bool,
     cx: &App,
 ) -> Stateful<Div> {
+    checkbox_of(id, label, on.into(), cx)
+}
+
+pub fn checkbox_of(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    tick: Tick,
+    cx: &App,
+) -> Stateful<Div> {
     let look = look(cx);
-    tick_box(id, on, cx)
+    ticked(id, tick, cx)
         .role(Role::CheckBox)
         .named(label.into())
         .tab_index(0)
@@ -421,10 +443,15 @@ pub fn checkbox(
 }
 
 pub fn tick_box(id: impl Into<ElementId>, on: bool, cx: &App) -> Stateful<Div> {
+    ticked(id, on.into(), cx)
+}
+
+fn ticked(id: impl Into<ElementId>, tick: Tick, cx: &App) -> Stateful<Div> {
     let look = look(cx);
     let id = id.into();
-    let tick = icon("check").size(px(12.)).text_color(look.text);
-    let share = if on { 1. } else { 0. };
+    let share = if tick == Tick::Off { 0. } else { 1. };
+    let sign = if tick == Tick::Some { "minus" } else { "check" };
+    let tick = icon(sign).size(px(12.)).text_color(look.text);
     div()
         .id(id.clone())
         .flex()

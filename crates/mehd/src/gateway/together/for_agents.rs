@@ -50,7 +50,9 @@ fn usable_models(
     profile: ProfileId,
 ) -> Vec<Model> {
     let offered = agents::offered(index, project, profile, &Where::Anywhere);
-    if offered.is_empty() {
+    let its = index.state.profiles.get(&profile);
+    let has_a_provider = its.is_some_and(|its| its.account.provider().is_some());
+    if offered.is_empty() && !has_a_provider {
         return vec![whatever_the_agent_picks()];
     }
     let is_there = |its: &Offered| has(index, asker, profile, &its.model.id) != Has::No;
@@ -225,7 +227,7 @@ fn usable_profiles(index: &Index, asker: DeviceId, asked: &ask::Profiles) -> Vec
         let names = devices.iter().map(|its| index.state.device_name(*its));
         UsableProfile {
             id,
-            name: profile.name.clone(),
+            name: index.state.name_for_agents(id).unwrap_or_default(),
             harness: profile.harness,
             devices: names.collect(),
             no_models_because,

@@ -38,6 +38,13 @@ impl RoomDoor {
         }
     }
 
+    pub fn models_address(&self) -> Option<String> {
+        match &self.inside.lodger.models {
+            GetsToItsModels::Itself { .. } => None,
+            GetsToItsModels::ThroughMeh { service, .. } => Some(service.over_http()),
+        }
+    }
+
     pub fn environment(&self, port: u16) -> Environment {
         let mut environment = Environment::new();
         let proxy = self.proxy(port);

@@ -74,6 +74,10 @@ POST   /v2/here/rings                   read     SayWhatRings
 POST   /v2/icons/look                   admin    LookForIcons
 GET    /v2/icons/{sum}                  read     GetIcon
 GET    /v2/index                        member   GetIndex
+PUT    /v2/keys/{key}/agents/{agent}    profiles TurnKeysAgent
+GET    /v2/keys/{key}/credit            profiles GetKeysCredit
+GET    /v2/keys/{key}/models            profiles GetKeysModels
+PUT    /v2/keys/{key}/models            profiles TurnKeysModels
 POST   /v2/knocks                       anyone   Knock
 POST   /v2/knocks/{device}/turn-away    admin    TurnAway
 POST   /v2/leave                        member   Leave

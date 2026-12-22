@@ -5,7 +5,7 @@ use crate::{
 use meh_client::{
     compose::{self, Candidate, Place, Start},
     harness::agent_icon,
-    now_ms, project_icon,
+    now_ms, project_icon, sign_ins,
     system::{System, device_icon, place_icon},
     words,
 };
@@ -215,7 +215,8 @@ impl Starting {
         let row = |its: Candidate| Row {
             mark: Mark::icon(agent_icon(its.harness)),
             says: match its.signed_in {
-                false => "Not signed in there".to_owned(),
+                false => sign_ins::key_refused(index, its.profile)
+                    .unwrap_or_else(|| "Not signed in there".to_owned()),
                 true if its.room.is_out() => words::room(&its.room, now),
                 true => String::new(),
             },

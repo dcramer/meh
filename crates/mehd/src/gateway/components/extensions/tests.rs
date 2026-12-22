@@ -931,7 +931,7 @@ fn a_device_that_doesnt_know_commands_never_hears_of_gh() {
 }
 
 #[test]
-fn a_device_or_app_from_before_agents_never_hears_of_theirs() {
+fn a_device_or_app_from_before_agents_and_providers_never_hears_of_theirs() {
     let hears = |knows: u32| {
         let mut state = shared::State::default();
         for offer in shipped_with("c1") {
@@ -941,10 +941,11 @@ fn a_device_or_app_from_before_agents_never_hears_of_theirs() {
         }
         without_newer(&mut state, knows);
         let has = |id: &str| state.extensions.contains_key(id) || state.extensions_off.contains(id);
-        (Harness::ALL.map(|of| has(of.slug())), has(GITHUB))
+        let agents = Harness::ALL.map(|of| has(of.slug()));
+        (agents, has("openrouter"), has(GITHUB))
     };
-    assert_eq!(hears(4), ([false; 3], true));
-    assert_eq!(hears(API), ([true; 3], true));
+    assert_eq!(hears(4), ([false; 3], false, true));
+    assert_eq!(hears(API), ([true; 3], true, true));
 }
 
 fn sentry_as(change: impl FnOnce(&mut Value)) -> Vec<Offer> {

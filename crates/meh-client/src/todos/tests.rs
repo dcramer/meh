@@ -14,7 +14,7 @@ use meh_link::{
 };
 use meh_proto::{
     extension::{ExtensionId, Kept, Package},
-    id::ConnectorId,
+    id::{ConnectorId, KeyId},
     profile::Account,
     thread::State,
 };
@@ -249,4 +249,29 @@ fn an_app_in_doubt_isnt_told_of_devices_except_that_its_own_key_was_copied() {
     home.is_asked_about_itself(Concern::CopiedKey);
     let own = said(&[("This app's key was copied", "Review")]);
     assert_eq!(home.says(), own);
+}
+
+#[test]
+fn a_key_that_stopped_working_is_one_thing_to_do_whichever_agents_use_it() {
+    let mut home = Home::new(&["Truckee"]);
+    let key = KeyId::made_at(1);
+    let [one, two] = [2, 3].map(ProfileId::made_at);
+    let with = |harness| Profile {
+        name: "OpenRouter".into(),
+        harness,
+        account: Account::at_provider("openrouter", key, "sk-or-4f2a"),
+        group: None,
+    };
+    let its = vec![
+        (one, with(Harness::ClaudeCode)),
+        (two, with(Harness::Codex)),
+    ];
+    home.index.state.add_key(key, its).unwrap();
+    let sign_in = |profile| What::SignIn(SignInTo::Profile { profile, on: None });
+    home.wants([one, two].map(sign_in));
+    let all = rows(&home.index, home.own);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].words, "OpenRouter's key stopped working");
+    assert_eq!(all[0].whats.len(), 2, "putting it off puts off both");
+    assert!(matches!(all[0].logo, Logo::Extension(_)));
 }

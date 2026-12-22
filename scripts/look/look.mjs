@@ -28,6 +28,8 @@ const USAGE = `./dev look start            build meh and open it as someone new 
                             Notion says no and Neon is down.
                             Their websites have made-up icons. Supabase's is slow, and Atlassian, Neon
                             and DeepWiki have none. LOOK_ICONS=folder has your own, as linear.app.png
+                            OpenRouter takes any key that starts with sk-or-. With slow in it, its models
+                            take 8 seconds, and with empty it lists none. LOOK_CREDIT=0 has nothing left
   --found linear,github     what Claude Code already has: any of linear, sentry, github, tickets and
                             long, which has a very long name, or none. docs, repl and sse are in Codex,
                             and sse is Linear at another address. several gives each project 7 of its own.

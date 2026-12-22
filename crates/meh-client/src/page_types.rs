@@ -514,6 +514,7 @@ fn names() -> Names {
     let profile = ProfileName {
         agent: "Claude".into(),
         name: "Work".into(),
+        has_key: false,
     };
     Names {
         devices: [(id(1), "desk".to_owned())].into(),

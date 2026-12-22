@@ -1,6 +1,6 @@
 use crate::{
     gateway::{View, components::agents, shared::sign_ins},
-    secrets::{account_name, connector_secrets, is_chatgpt, key_of, profile_key},
+    secrets::{account_name, connector_secrets, is_chatgpt, is_provider_key, key_of, profile_key},
 };
 use meh_link::{
     api::{Lent, order::Lend},
@@ -28,6 +28,8 @@ fn has_a_use_for(view: &View, worker: DeviceId) -> Lend {
         .collect();
     let keys = profiles.iter();
     let keys = keys.filter_map(|(id, profile)| key_of(**id, profile));
+    let knows_providers = view.links_as(worker).knows_providers();
+    let keys = keys.filter(|name| knows_providers || !is_provider_key(name));
     let held = |name: String| {
         let kept = match is_chatgpt(&name) {
             true => agents::token_to_lend(view.mine(), view.secrets(), &name),
@@ -86,13 +88,15 @@ mod tests {
     use meh_link::{
         api::{
             Report, WorkerInfo,
+            mcp::Links,
             settings::{Change, Grouped},
         },
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
     };
     use meh_proto::{
-        id::{ProjectId, ThreadId},
+        extension::SINCE_AGENTS,
+        id::{KeyId, ProjectId, ThreadId},
         profile::Harness,
     };
 
@@ -175,6 +179,36 @@ mod tests {
             gateway.with(|core| has_a_use_for(&core.view(), worker)),
             Lend::nothing()
         );
+    }
+
+    #[test]
+    fn a_device_from_before_providers_isnt_lent_their_keys() {
+        let bench = Bench::new();
+        let gateway = &bench.gateway;
+        let (id, key) = (ProfileId::made_at(1), KeyId::made_at(1));
+        let secret = "sk-or-one-4f2a";
+        let profile = Profile {
+            name: "OpenRouter".to_owned(),
+            harness: Harness::Codex,
+            account: Account::at_provider("openrouter", key, secret),
+            group: None,
+        };
+        bench
+            .edits(|state| state.add_key(key, vec![(id, profile)]).unwrap())
+            .unwrap();
+        bench.is_given(&SecretId::Provider { key }, secret).unwrap();
+        let own = gateway.id();
+        let lent_to = |knows_extensions| {
+            let links = Links {
+                knows_extensions,
+                ..Links::OURS
+            };
+            let _link = gateway.links_as(own, links);
+            let lent = gateway.with(|core| has_a_use_for(&core.view(), own)).lent.0;
+            lent.into_values().collect::<Vec<_>>()
+        };
+        assert_eq!(lent_to(SINCE_AGENTS - 1), [""; 0]);
+        assert_eq!(lent_to(SINCE_AGENTS), [secret]);
     }
 
     #[test]

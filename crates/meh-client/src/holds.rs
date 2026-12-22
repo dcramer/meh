@@ -27,8 +27,10 @@ pub fn of(index: &Index, thread: ThreadId) -> Option<Held> {
     let listed = index.threads.get(&thread)?;
     let profile = listed.summary.profile;
     let is_archived = listed.summary.archived.is_some();
-    if let Some(words) = place::why_off(index, listed.worker, profile).filter(|_| !is_archived) {
-        let can_turn_on = !index.state.has_its_agent_on(profile);
+    if let Some(words) =
+        place::why_off(index, Some(listed.worker), profile).filter(|_| !is_archived)
+    {
+        let can_turn_on = !index.state.is_on(profile);
         return Some(Held::AgentOff { words, can_turn_on });
     }
     let held = listed.there.held?;

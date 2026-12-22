@@ -1171,19 +1171,7 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
     }
     let profile = match &start.profile {
         None => own.profile,
-        Some(wanted) => {
-            let named = |(id, name): (&_, &str)| {
-                name.eq_ignore_ascii_case(wanted) || format!("{id}") == *wanted
-            };
-            let found = state.profiles.iter().find(|(its, profile)| {
-                place::is_for(&state, id, **its) && named((its, &profile.name))
-            });
-            let missing = || {
-                let why = format!("this project has no profile called {wanted}");
-                Problem::from(why).hint("profile_list, to see them")
-            };
-            *found.ok_or_else(missing)?.0
-        }
+        Some(wanted) => profiles::called(&state, id, wanted)?,
     };
     let choice = match start.model {
         Some(model) => ModelChoice {
@@ -1266,10 +1254,10 @@ async fn start(desk: &Desk, parent: ThreadId, start: Start, call_id: Option<&str
         Some(name) if !is_here => format!(" on {name}"),
         _ => String::new(),
     };
-    let waits = match state.profiles.get(&profile) {
-        Some(its) if waits_for_a_sign_in(desk, parent, picked, &its.name).await => format!(
+    let waits = match state.name_for_agents(profile) {
+        Some(its) if waits_for_a_sign_in(desk, parent, picked, &its).await => format!(
             " It waits until the person signs in to {} there. meh asked them, so don't ask again.",
-            its.name
+            its
         ),
         _ => String::new(),
     };

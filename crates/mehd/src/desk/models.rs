@@ -44,7 +44,9 @@ impl Desk {
         let lacks = |id: ProfileId, profile: &Profile| {
             let may_ask = self.may_ask(&held, profile.harness)
                 && !self.is_refused(&held, id, profile)
-                && self.sign_in(&held.places, id, profile).is_some();
+                && self
+                    .sign_in(&held.state, &held.places, id, profile)
+                    .is_some();
             let said = models_of(&held, profile);
             may_ask && said.is_none_or(|said| said.agent != self.version_of(profile.harness))
         };

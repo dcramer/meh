@@ -74,7 +74,7 @@ pub fn without_newer(state: &mut shared::State, knows: u32) {
         if kept.is_known_to(knows) {
             return true;
         }
-        if kept.is_an_agent() {
+        if kept.is_an_agent() || kept.provider().is_some() {
             off.remove(id);
             runs_on.remove(id);
             return false;

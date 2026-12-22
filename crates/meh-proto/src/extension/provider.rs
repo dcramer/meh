@@ -1,0 +1,354 @@
+use super::account::{host_of, is_plain};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+const KEY: &str = "${KEY}";
+const MOST_HEADERS: usize = 8;
+const LONGEST_HEADER: usize = 60;
+const LONGEST_VALUE: usize = 200;
+const NOT_FOR_A_KEY: [&str; 16] = [
+    "accept",
+    "accept-encoding",
+    "connection",
+    "content-encoding",
+    "content-length",
+    "content-type",
+    "cookie",
+    "expect",
+    "host",
+    "keep-alive",
+    "proxy-authorization",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+    "user-agent",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Api {
+    Messages,
+    Responses,
+    ChatCompletions,
+    Gemini,
+}
+
+impl Api {
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::Messages => "/v1/messages",
+            Self::Responses => "/responses",
+            Self::ChatCompletions => "/chat/completions",
+            Self::Gemini => "/v1beta/models",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "SaidPlace")]
+pub struct Place {
+    at: String,
+    sends: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SaidPlace {
+    at: String,
+    #[serde(default)]
+    sends: Option<BTreeMap<String, String>>,
+}
+
+impl TryFrom<SaidPlace> for Place {
+    type Error = String;
+
+    fn try_from(SaidPlace { at, sends }: SaidPlace) -> Result<Self, String> {
+        let refused = |why: &str| Err(format!("provider: {at} {why}"));
+        if let Err(why) = host_of(&at) {
+            return refused(&why);
+        }
+        if !path_of(&at).split('/').skip(1).all(is_a_step) {
+            return refused("needs a plain path, without a / at its end");
+        }
+        let sends = sends.unwrap_or_else(as_a_bearer);
+        if sends.len() > MOST_HEADERS || !sends.values().any(|value| value.contains(KEY)) {
+            return refused("needs 1 to 8 headers, and one with ${KEY}");
+        }
+        if let Some(name) = sends.keys().find(|name| !is_a_header(name)) {
+            return refused(&format!("can't be sent {name}"));
+        }
+        if let Some(value) = sends.values().find(|value| !is_a_value(value)) {
+            return refused(&format!("can't be sent {value:?}"));
+        }
+        Ok(Self { at, sends })
+    }
+}
+
+impl Place {
+    pub fn at(&self) -> &str {
+        &self.at
+    }
+
+    pub fn host(&self) -> &str {
+        host_of(&self.at).unwrap_or_default()
+    }
+
+    pub fn path(&self) -> &str {
+        path_of(&self.at)
+    }
+
+    pub fn sends<'a>(&'a self, key: &'a str) -> impl Iterator<Item = (&'a str, String)> {
+        let all = self.sends.iter();
+        all.map(move |(name, value)| (name.as_str(), value.replace(KEY, key)))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "SaidCredit")]
+pub struct Credit {
+    pub place: Place,
+    pub left: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SaidCredit {
+    at: String,
+    #[serde(default)]
+    sends: Option<BTreeMap<String, String>>,
+    left: String,
+    #[serde(rename = "in")]
+    currency: String,
+}
+
+impl TryFrom<SaidCredit> for Credit {
+    type Error = String;
+
+    fn try_from(said: SaidCredit) -> Result<Self, String> {
+        let SaidCredit {
+            at,
+            sends,
+            left,
+            currency,
+        } = said;
+        if !left.starts_with('/') || !is_plain(&left) {
+            return Err("provider: credit needs a place in the answer, such as /left".to_owned());
+        }
+        if currency != "usd" {
+            return Err("provider: credit can only be in usd".to_owned());
+        }
+        let place = SaidPlace { at, sends }.try_into()?;
+        Ok(Self { place, left })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "Said")]
+pub struct Provider {
+    pub apis: BTreeMap<Api, Place>,
+    pub models: Place,
+    pub check: Place,
+    pub credit: Option<Credit>,
+    pub add_credit: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Said {
+    apis: BTreeMap<Api, Place>,
+    models: Place,
+    check: Place,
+    #[serde(default)]
+    credit: Option<Credit>,
+    #[serde(default)]
+    add_credit: Option<String>,
+}
+
+impl TryFrom<Said> for Provider {
+    type Error = String;
+
+    fn try_from(said: Said) -> Result<Self, String> {
+        let Said {
+            apis,
+            models,
+            check,
+            credit,
+            add_credit,
+        } = said;
+        if apis.is_empty() {
+            return Err("provider: apis says where its models are, at least one".to_owned());
+        }
+        if let Some(odd) = apis.values().find(|place| place.sends != as_a_bearer()) {
+            let at = &odd.at;
+            return Err(format!(
+                "provider: {at} has to take its key as a bearer, which is all agents can send"
+            ));
+        }
+        if let Some(Err(why)) = add_credit.as_deref().map(host_of) {
+            return Err(format!("provider: add_credit {why}"));
+        }
+        Ok(Self {
+            apis,
+            models,
+            check,
+            credit,
+            add_credit,
+        })
+    }
+}
+
+impl Provider {
+    pub fn hosts(&self) -> BTreeSet<&str> {
+        let credit = self.credit.as_ref().map(|credit| &credit.place);
+        let others = [Some(&self.models), Some(&self.check), credit];
+        let all = self.apis.values().chain(others.into_iter().flatten());
+        all.map(Place::host).collect()
+    }
+}
+
+fn as_a_bearer() -> BTreeMap<String, String> {
+    BTreeMap::from([("authorization".into(), format!("Bearer {KEY}"))])
+}
+
+fn path_of(url: &str) -> &str {
+    let rest = url.strip_prefix("https://").unwrap_or(url);
+    rest.find('/').map_or("", |at| &rest[at..])
+}
+
+fn is_a_step(step: &str) -> bool {
+    let is_fine = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.');
+    !step.is_empty() && step.bytes().all(is_fine) && !step.bytes().all(|byte| byte == b'.')
+}
+
+fn is_a_header(name: &str) -> bool {
+    let is_fine = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
+    let is_short = (1..=LONGEST_HEADER).contains(&name.len());
+    is_short && name.bytes().all(is_fine) && !NOT_FOR_A_KEY.contains(&name)
+}
+
+fn is_a_value(value: &str) -> bool {
+    let is_fine = |c: char| c.is_ascii_graphic() || c == ' ';
+    let is_all_filled_in = !value.replace(KEY, "").contains("${");
+    value.len() <= LONGEST_VALUE && value.chars().all(is_fine) && is_all_filled_in
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn said() -> Value {
+        json!({
+            "apis": {
+                "messages": {"at": "https://models.acme.dev/api"},
+                "responses": {"at": "https://acme.dev"},
+            },
+            "models": {
+                "at": "https://models.acme.dev/api/v1/models",
+                "sends": {"x-acme-key": "${KEY}", "x-acme-team": "a b"},
+            },
+            "check": {"at": "https://models.acme.dev/api/v1/key"},
+            "credit": {"at": "https://pay.acme.dev/left", "left": "/data/left", "in": "usd"},
+            "add_credit": "https://acme.dev/credits",
+        })
+    }
+
+    fn with(pointer: &str, value: Value) -> Result<Provider, String> {
+        let mut said = said();
+        let (above, field) = pointer.rsplit_once('/').unwrap();
+        said.pointer_mut(above).unwrap()[field] = value;
+        serde_json::from_value(said).map_err(|why| why.to_string())
+    }
+
+    #[test]
+    fn it_says_where_each_api_is_and_how_the_key_is_sent_there() {
+        let its: Provider = serde_json::from_value(said()).unwrap();
+        let sent = |place: &Place| {
+            let all = place
+                .sends("k1")
+                .map(|(name, value)| (name.to_owned(), value));
+            all.collect::<Vec<_>>()
+        };
+        let bearer = [("authorization".to_owned(), "Bearer k1".to_owned())];
+        assert_eq!(sent(&its.apis[&Api::Messages]), bearer);
+        let named = [("x-acme-key", "k1"), ("x-acme-team", "a b")];
+        let named = named.map(|(name, value)| (name.to_owned(), value.to_owned()));
+        assert_eq!(sent(&its.models), named);
+        let place = &its.apis[&Api::Messages];
+        assert_eq!((place.host(), place.path()), ("models.acme.dev", "/api"));
+        assert_eq!(its.apis[&Api::Responses].path(), "");
+        let hosts: Vec<_> = its.hosts().into_iter().collect();
+        assert_eq!(hosts, ["acme.dev", "models.acme.dev", "pay.acme.dev"]);
+    }
+
+    #[test]
+    fn a_key_never_goes_where_nobody_can_see_that_it_would() {
+        for odd in [
+            "http://acme.dev/api",
+            "https://acme.dev:8443/api",
+            "https://key@acme.dev/api",
+            "https://localhost/api",
+            "https://10.0.0.1/api",
+            "https://acme.dev/api/",
+            "https://acme.dev//api",
+            "https://acme.dev/a/../b",
+            "https://acme.dev/a%2fb",
+            "https://acme.dev/api?key=1",
+        ] {
+            for place in ["/apis/messages/at", "/models/at", "/check/at", "/credit/at"] {
+                assert!(with(place, json!(odd)).is_err(), "{place} at {odd}");
+            }
+        }
+        assert!(with("/add_credit", json!("http://acme.dev")).is_err());
+    }
+
+    #[test]
+    fn what_this_meh_cant_send_or_read_is_refused() {
+        for (at, value, why) in [
+            ("/apis", json!({}), "at least one"),
+            (
+                "/apis/telepathy",
+                json!({"at": "https://acme.dev"}),
+                "unknown variant",
+            ),
+            ("/apis/messages/sends", json!({}), "one with ${KEY}"),
+            (
+                "/apis/messages/sends",
+                json!({"x-api-key": "${KEY}"}),
+                "as a bearer",
+            ),
+            (
+                "/apis/messages/sends",
+                json!({"x-key": "mine"}),
+                "one with ${KEY}",
+            ),
+            (
+                "/check/sends",
+                json!({"host": "${KEY}"}),
+                "can't be sent host",
+            ),
+            (
+                "/check/sends",
+                json!({"X-Key": "${KEY}"}),
+                "can't be sent X-Key",
+            ),
+            (
+                "/check/sends",
+                json!({"x-key": "${KEY}\n"}),
+                "can't be sent",
+            ),
+            (
+                "/check/sends",
+                json!({"x-key": "${KEY} ${HOME}"}),
+                "can't be sent",
+            ),
+            ("/models/body", json!("{}"), "unknown field"),
+            ("/credit/left", json!("left"), "a place in the answer"),
+            ("/credit/in", json!("eur"), "only be in usd"),
+        ] {
+            let said = with(at, value).unwrap_err();
+            assert!(said.contains(why), "{at}: {said}");
+        }
+    }
+}

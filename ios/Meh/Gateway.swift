@@ -176,6 +176,10 @@ struct ProfileInfo: Codable, Identifiable, Equatable, Sendable {
     let account: String
     let group: String?
     let needs: String?
+    let key: String?
+    let provider: String?
+    let same: [String]
+    let signInButton: String?
     let signInOn: String?
     let isShared: Bool
     let canSignInAgain: Bool
@@ -187,22 +191,11 @@ struct ProfileInfo: Codable, Identifiable, Equatable, Sendable {
     let hasUpdate: Bool?
 }
 
-struct SignInWay: Codable, Identifiable, Equatable, Sendable {
-    let by: String
-    let name: String
-    let detail: String
-    var id: String { by }
-}
-
 struct AgentChoice: Codable, Identifiable, Equatable, Sendable {
     let harness: String
     let name: String
-    let shortName: String
     let icon: String
-    let keyTitle: String
-    let keyPlaceholder: String
     let siteName: String
-    let ways: [SignInWay]
     var id: String { harness }
 }
 
@@ -259,6 +252,7 @@ private struct ViewHeard: Codable {
     let signIns: [String]
     let groups: [String]
     let agentChoices: [AgentChoice]
+    let waysToPay: WaysToPay
     let news: RowState?
     let unread: [NotificationLine]
     let nothingNew: String
@@ -356,6 +350,7 @@ final class Gateway {
     var profiles: [ProfileInfo] = []
     var groups: [String] = []
     var agentChoices: [AgentChoice] = []
+    var waysToPay: WaysToPay?
     private(set) var todos: [Todo] = []
     private(set) var signIns: [String] = []
     var signInSheet: SignInSheet?
@@ -388,6 +383,7 @@ final class Gateway {
     var left: String?
     var usage: Usage?
     var deviceLoad: DeviceLoad?
+    var keyPage: KeyPage?
     private(set) var skillsHeard = 0
     private(set) var savings: [Saving] = []
     let speech: Speech
@@ -639,6 +635,7 @@ final class Gateway {
         case "view": hearView(data)
         case "usage": usage = Self.read(Usage.self, from: data)
         case "device_load": deviceLoad = Self.read(DeviceLoad.self, from: data)
+        case "key": keyPage = Self.read(KeyPage.self, from: data)
         case "models": models = Self.read(ThreadModels.self, from: data)?.each ?? [:]
         case "start": start = Self.read(StartChoices.self, from: data)
         case "page":
@@ -776,6 +773,7 @@ final class Gateway {
             unread = []
             history = nil
             deviceLoad = nil
+            keyPage = nil
             (todos, signIns) = ([], [])
             signInSheet = nil
         case "connecting": standing = .connecting
@@ -813,6 +811,7 @@ final class Gateway {
         signIns = view.signIns
         groups = view.groups
         agentChoices = view.agentChoices
+        waysToPay = view.waysToPay
         news = view.news
         unread = view.unread
         nothingNew = view.nothingNew

@@ -89,6 +89,7 @@ ids! {
     DeviceId,
     ProjectId,
     ProfileId,
+    KeyId,
     ConnectorId,
     ThreadId,
     MessageId,

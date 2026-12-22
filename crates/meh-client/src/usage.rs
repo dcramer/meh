@@ -98,7 +98,8 @@ fn billed<'a>(
 
 pub fn spent(index: &Index, kept: &[usage::Used], id: ProfileId, now: u64) -> Option<String> {
     let month = |at_ms| words::local(at_ms).strftime("%Y-%m").to_string();
-    let its = kept.iter().filter(|used| used.profile == id);
+    let same = index.state.with_the_same_key(id);
+    let its = kept.iter().filter(|used| same.contains(&used.profile));
     let its = its.filter(|used| month(used.since_ms) == month(now));
     billed(index, id, its).map(|dollars| format!("{dollars} this month"))
 }
@@ -123,7 +124,8 @@ pub fn used(index: &Index, kept: &UsageKept, id: ProfileId, most: u64, now: u64)
     let days = days(now, most).into_iter();
     let mut by_day: BTreeMap<u64, u64> = days.map(|day| (day, 0)).collect();
     let (mut all, mut counted) = (0, vec![]);
-    for its in kept.used.iter().filter(|its| its.profile == id) {
+    let same = index.state.with_the_same_key(id);
+    for its in kept.used.iter().filter(|its| same.contains(&its.profile)) {
         let Some(day) = by_day.get_mut(&words::start_of_day(its.since_ms)) else {
             continue;
         };
@@ -238,7 +240,8 @@ fn billed_in_all(index: &Index, by_profile: &BTreeMap<ProfileId, Usage>) -> Opti
 
 pub fn uncounted(index: &Index, kept: &UsageKept, id: ProfileId) -> Vec<DeviceId> {
     let workers = index.workers.iter();
-    let its = workers.filter(|(_, info)| info.agents.profiles.contains(&id));
+    let same = index.state.with_the_same_key(id);
+    let its = workers.filter(|(_, info)| !info.agents.profiles.is_disjoint(&same));
     let uncounted = its.filter(|(worker, _)| !kept.devices.contains(worker));
     uncounted.map(|(worker, _)| *worker).collect()
 }

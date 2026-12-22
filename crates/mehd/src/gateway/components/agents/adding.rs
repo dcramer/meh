@@ -4,6 +4,7 @@ mod tests;
 use super::{
     is_set_up_again, models_found,
     profiles::{New, no_keys_for, takes},
+    providers::{self, NewKey},
     remember_models, remembered_models,
 };
 use crate::{
@@ -138,6 +139,20 @@ fn may_be_tried(
 pub(super) async fn add(gateway: Gateway, caller: Caller, asked: AddProfile) -> Result<ProfileId> {
     let AddProfile { id, group, from } = asked;
     let (new, models) = match from {
+        ProfileSource::Provider {
+            provider,
+            key,
+            name,
+            agents,
+        } => {
+            let new = NewKey {
+                provider,
+                secret: key,
+                name,
+                agents,
+            };
+            return providers::add(gateway, caller, (id, group), new).await;
+        }
         ProfileSource::Found { harness, account } => {
             if account.is_shared() {
                 return Err(Failure::from(ISNT_TRIED).into());

@@ -12,8 +12,10 @@ use crate::{
 };
 use meh_proto::{
     extension::{self, fits},
-    id::{ConnectorId, DeviceId, ProfileId, ProjectId},
+    id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId},
+    profile::Harness,
     skills::{Picked, repository_of},
+    words,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -155,6 +157,17 @@ pub enum Change {
     DeviceHabitat {
         device: DeviceId,
         habitat: Option<HabitatKind>,
+    },
+    KeyAgent {
+        key: KeyId,
+        agent: Harness,
+        profile: ProfileId,
+        on: bool,
+    },
+    KeyModels {
+        key: KeyId,
+        models: BTreeSet<String>,
+        on: bool,
     },
     #[serde(rename = "project_setup", alias = "pick_skills", alias = "diagnostics")]
     FromAnOlderApp {},
@@ -399,6 +412,13 @@ impl Setting for Change {
             Self::RemoveSkills { repository } => {
                 state.skills.remove(repository);
             }
+            Self::KeyAgent {
+                key,
+                agent,
+                profile,
+                on,
+            } => state.turn_agent(*key, *agent, *profile, *on)?,
+            Self::KeyModels { key, models, on } => state.turn_models(*key, models, *on)?,
             Self::Reports { to } => to.change(&mut state.diagnostics)?,
             Self::FullReports { on } => {
                 if *on && state.diagnostics.dsn.is_none() {
@@ -535,6 +555,18 @@ impl Setting for Change {
                 }
             },
             Self::RemoveSkills { repository } => format!("removed the skills of {repository}"),
+            Self::KeyAgent { key, agent, on, .. } => {
+                let (agent, key) = (agent.name(), state.key_name(*key));
+                match on {
+                    true => format!("let {agent} use {key}"),
+                    false => format!("stopped {agent} from using {key}"),
+                }
+            }
+            Self::KeyModels { key, models, on } => {
+                let (did, key) = (if *on { "on" } else { "off" }, state.key_name(*key));
+                let models = words::count(models.len() as u64, "model");
+                format!("turned {models} of {key} {did}")
+            }
             Self::Reports { to } => match to {
                 ReportTo::Nobody => "turned diagnostics off".to_owned(),
                 ReportTo::Meh => "sent diagnostics to meh's Sentry".to_owned(),
@@ -595,7 +627,9 @@ impl Named {
                 not_for_chats(state, id)?;
                 &mut there(&mut state.projects, &id, "project")?.name
             }
-            Self::Profile(id) => &mut there(&mut state.profiles, &id, "profile")?.name,
+            Self::Profile(id) => {
+                return state.set_on_all_with_its_key(id, |its| its.name.clone_from(&name));
+            }
             Self::Connector(id) => {
                 let is_for = there(&mut state.connectors, &id, "connector")?
                     .is_for
@@ -627,7 +661,9 @@ impl Grouped {
                 not_for_chats(state, *id)?;
                 &mut there(&mut state.projects, id, "project")?.group
             }
-            Self::Profile(id) => &mut there(&mut state.profiles, id, "profile")?.group,
+            Self::Profile(id) => {
+                return state.set_on_all_with_its_key(*id, |its| its.group.clone_from(&group));
+            }
             Self::Connector(id) => return put_connector(state, *id, &For::in_group(group)),
             Self::Skills(repository) => {
                 &mut there(&mut state.skills, repository, "repository of skills")?.group

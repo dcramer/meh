@@ -1,7 +1,9 @@
 use crate::{
     asks,
     connectors::{self, Skill},
-    extensions, words,
+    extensions,
+    provider_keys::provider_icon,
+    sign_ins, words,
 };
 use meh_link::{
     api::{
@@ -145,6 +147,14 @@ pub fn can_update_agent(index: &Index, agent: Harness, devices: &[DeviceId]) -> 
 
 fn of_profile(index: &Index, profile: ProfileId, on: &[DeviceId]) -> Option<(Logo, String)> {
     let its = index.state.profiles.get(&profile)?;
+    if sign_ins::has_key(&its.account) {
+        let words = format!("{}'s key stopped working", its.name);
+        let logo = match its.account.provider() {
+            Some(provider) => Logo::Extension(provider_icon(&index.state, provider)),
+            None => Logo::Agent(its.harness),
+        };
+        return Some((logo, words));
+    }
     let mut could = index.workers.keys();
     let has_others = could.any(|id| !on.contains(id) && place::could_run(index, *id, profile));
     let place = match on {
@@ -231,7 +241,13 @@ fn row(index: &Index, own: DeviceId, kind: Kind, whats: Vec<What>) -> Option<Row
         Kind::CopiedKey => (of(Concern::CopiedKey), "Review"),
         Kind::Strange => (of(Concern::Unknown), "Review"),
         Kind::Joined => (of(Concern::Joined), "Review"),
-        Kind::Profile(profile) => (of_profile(index, profile, &devices), "Sign in"),
+        Kind::Profile(profile) => {
+            let its = index.state.profiles.get(&profile)?;
+            (
+                of_profile(index, profile, &devices),
+                sign_ins::button(&its.account),
+            )
+        }
         Kind::Connector(connector) => {
             let its = logo_of(index, connector);
             let said = its.map(|(name, logo)| (logo, format!("{name} is signed out")));
@@ -271,7 +287,14 @@ fn open(index: &Index, own: DeviceId) -> Vec<&Todo> {
 pub fn rows(index: &Index, own: DeviceId) -> Vec<Row> {
     let mut kinds = BTreeMap::<_, Vec<_>>::new();
     for its in open(index, own) {
-        kinds.entry(Kind::of(its.what)).or_default().push(its.what);
+        let kind = match Kind::of(its.what) {
+            Kind::Profile(id) => {
+                let mut same = index.state.with_the_same_key(id);
+                Kind::Profile(same.pop_first().unwrap_or(id))
+            }
+            kind => kind,
+        };
+        kinds.entry(kind).or_default().push(its.what);
     }
     let rows = kinds.into_iter();
     rows.filter_map(|(kind, whats)| row(index, own, kind, whats))

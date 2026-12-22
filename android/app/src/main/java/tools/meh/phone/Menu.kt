@@ -75,25 +75,29 @@ fun MenuChoice(
 }
 
 @Composable
+internal fun SearchField(typed: String, prompt: String, modifier: Modifier = Modifier, change: (String) -> Unit) {
+    val look = LocalLook.current
+    BasicTextField(
+        typed, change,
+        modifier.fillMaxWidth().background(look.raise2, RoundedCornerShape(Rounded.control))
+            .padding(12.dp).semantics { contentDescription = prompt },
+        singleLine = true,
+        textStyle = Type.control.copy(color = look.text),
+        cursorBrush = SolidColor(look.text),
+        decorationBox = { field ->
+            Box {
+                if (typed.isEmpty()) Text(prompt, style = Type.control, color = look.quiet)
+                field()
+            }
+        }
+    )
+}
+
+@Composable
 fun MenuChoices(all: List<JSONObject>, pick: (JSONObject) -> Unit) {
     var typed by remember { mutableStateOf("") }
     if (all.size > 8) {
-        val look = LocalLook.current
-        BasicTextField(
-            typed, { typed = it },
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp)
-                .background(look.raise2, RoundedCornerShape(Rounded.control))
-                .padding(12.dp).semantics { contentDescription = "Search" },
-            singleLine = true,
-            textStyle = Type.control.copy(color = look.text),
-            cursorBrush = SolidColor(look.text),
-            decorationBox = { field ->
-                Box {
-                    if (typed.isEmpty()) Text("Search", style = Type.control, color = look.quiet)
-                    field()
-                }
-            }
-        )
+        SearchField(typed, "Search", Modifier.padding(horizontal = 8.dp)) { typed = it }
     }
     val shown = if (all.size > 8) all.filter { it.str("name").contains(typed, ignoreCase = true) } else all
     if (all.isNotEmpty() && shown.isEmpty()) MenuTitle("No matches")

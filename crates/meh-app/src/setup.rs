@@ -78,6 +78,8 @@ use {
     stage::Stage,
 };
 
+const TO_ADD_A_PROFILE: Pixels = px(540.);
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pick {
     Here,
@@ -353,7 +355,12 @@ impl Setup {
     }
 
     pub fn closable(&self) -> bool {
-        !self.is_first_run() && !matches!(self.step, Step::Joined { .. })
+        let is_done = match &self.step {
+            Step::Joined { .. } => true,
+            Step::Profile(adding) => adding.has_added_it(),
+            _ => false,
+        };
+        !self.is_first_run() && !is_done
     }
 
     pub fn profile(
@@ -1239,12 +1246,17 @@ impl Shell {
         let foot = content.pop();
         let size = window.viewport_size();
         let top = (size.height * 0.14).min(px(120.));
+        let keeps_its_size = matches!(&setup.step, Step::Profile(it) if it.is_new());
+        let most = size.height - top - px(24.);
         let dialog = ui::popup(cx)
             .id("setup-dialog")
             .role(Role::Dialog)
             .aria_label(title.clone())
             .w(px(520.).min(size.width - px(40.)))
-            .max_h(size.height - top - px(24.))
+            .max_h(most)
+            .when(keeps_its_size, |dialog| {
+                dialog.h(TO_ADD_A_PROFILE.min(most))
+            })
             .overflow_y_scroll()
             .p(px(20.))
             .gap(px(18.))
@@ -1256,7 +1268,7 @@ impl Shell {
             )
             .children(content)
             .children(trouble)
-            .children(foot)
+            .children(foot.map(|foot| div().mt_auto().child(foot)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         let dialog = ui::float(dialog, "setup-dialog", &self.holes, cx);
         let shade = ui::shade(cx)

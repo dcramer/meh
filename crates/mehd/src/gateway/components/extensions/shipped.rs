@@ -73,7 +73,9 @@ pub(super) fn all(apps: &Apps) -> Vec<Offer> {
         Offer::shipped(package).expect("a test reads what ships")
     });
     let others = [github(apps), shipped(sentry, SENTRYS, &apps.sentry)];
-    agents.chain(others).collect()
+    let providers = packages!["openrouter"[]]
+        .map(|package| Offer::shipped(package).expect("a test reads what ships"));
+    agents.chain(others).chain(providers).collect()
 }
 
 #[cfg(test)]
@@ -133,6 +135,21 @@ mod tests {
             (of, [id, name, format!("agent-{}", of.slug())])
         };
         assert_eq!(agents.collect::<Vec<_>>(), Harness::ALL.map(named));
+    }
+
+    #[test]
+    fn a_provider_is_only_text_and_some_agent_can_use_it() {
+        let kept = |offer: &Offer| Kept::without_files(&offer.package);
+        let all = all(&Apps::default());
+        let agents: Vec<_> = all.iter().map(kept).filter(Kept::is_an_agent).collect();
+        let providers = all.iter().filter_map(|offer| {
+            let provider = kept(offer).provider()?;
+            offer.package.is_all_known().unwrap();
+            assert!(offer.package.files.is_empty() && offer.package.code.is_empty());
+            assert!(agents.iter().any(|agent| agent.may_use(&provider)));
+            Some(offer.id.clone())
+        });
+        assert_eq!(providers.collect::<Vec<_>>(), ["openrouter"]);
     }
 
     #[test]

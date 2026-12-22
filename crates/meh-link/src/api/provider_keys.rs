@@ -1,0 +1,152 @@
+use super::{endpoint::endpoint, settings::Change};
+use crate::shared::{
+    State,
+    setting::{CantSet, Setting},
+};
+use meh_proto::{
+    extension::Api,
+    id::{KeyId, ProfileId},
+    profile::Harness,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListedModel {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maker: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub efforts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
+    #[serde(default)]
+    pub apis: BTreeSet<Api>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price: Option<Price>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub came_ms: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Price {
+    pub micros_in: u64,
+    pub micros_out: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeysModel {
+    #[serde(flatten)]
+    pub is: ListedModel,
+    pub agents: BTreeSet<Harness>,
+    #[serde(default)]
+    pub is_older: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Family {
+    pub name: String,
+    pub models: Vec<KeysModel>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeysModels {
+    pub families: Vec<Family>,
+    pub as_of_ms: u64,
+    pub trouble: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetKeysModels {
+    pub key: KeyId,
+}
+
+endpoint!(GetKeysModels: GET "/v2/keys/{key}/models" (key), Profiles => KeysModels);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetKeysCredit {
+    pub key: KeyId,
+}
+
+endpoint!(GetKeysCredit: GET "/v2/keys/{key}/credit" (key), Profiles => Option<CreditLeft>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreditLeft {
+    pub usd_cents: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnKeysAgent {
+    pub key: KeyId,
+    pub agent: Harness,
+    pub profile: ProfileId,
+    pub on: bool,
+}
+
+endpoint!(TurnKeysAgent: PUT "/v2/keys/{key}/agents/{agent}" (key, agent), Profiles => ());
+
+impl TurnKeysAgent {
+    fn change(&self) -> Change {
+        let Self {
+            key,
+            agent,
+            profile,
+            on,
+        } = *self;
+        Change::KeyAgent {
+            key,
+            agent,
+            profile,
+            on,
+        }
+    }
+}
+
+impl Setting for TurnKeysAgent {
+    fn apply(&self, state: &mut State, now_ms: u64) -> Result<(), CantSet> {
+        self.change().apply(state, now_ms)
+    }
+
+    fn describe(&self, state: &State) -> String {
+        self.change().describe(state)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnKeysModels {
+    pub key: KeyId,
+    pub models: BTreeSet<String>,
+    pub on: bool,
+}
+
+endpoint!(TurnKeysModels: PUT "/v2/keys/{key}/models" (key), Profiles => () {
+    const MOST: usize = 64 * 1024;
+});
+
+impl TurnKeysModels {
+    fn change(&self) -> Change {
+        Change::KeyModels {
+            key: self.key,
+            models: self.models.clone(),
+            on: self.on,
+        }
+    }
+}
+
+impl Setting for TurnKeysModels {
+    fn apply(&self, state: &mut State, now_ms: u64) -> Result<(), CantSet> {
+        self.change().apply(state, now_ms)
+    }
+
+    fn describe(&self, state: &State) -> String {
+        self.change().describe(state)
+    }
+}

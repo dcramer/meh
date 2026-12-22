@@ -47,6 +47,7 @@ kinds! {
     MadeOn "made_on" Stays,
     Notifications "notifications" Goes,
     Placed "placed" Goes,
+    ProviderModels "provider_models" Goes,
     PullRequest "pr" Goes,
     Ran "ran" Goes,
     ReadUpto "read_upto" Goes,

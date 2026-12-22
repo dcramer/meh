@@ -430,7 +430,7 @@ impl Engine {
                     "token" => {
                         let name = params["name"].as_str().unwrap_or_default();
                         let token = engine.tokens.lock().unwrap().get(name).cloned();
-                        let why = "your gateway hasn't lent this device a ChatGPT sign-in";
+                        let why = "your gateway hasn't lent this device that sign-in";
                         token.map(Value::String).ok_or_else(|| why.to_owned())
                     }
                     _ => Err(format!("mehd has no method called {method}")),

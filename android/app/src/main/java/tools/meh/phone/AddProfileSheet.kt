@@ -30,9 +30,10 @@ import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import org.json.JSONArray
 import org.json.JSONObject
 
-internal enum class SignInStep { Choose, Installing, Checking, Agent, ChatGpt, Key, Cloud }
+internal enum class SignInStep { Choose, Installing, Checking, Agent, ChatGpt, Keys, Key, Provider, Models, Cloud }
 
 internal class ProfileSessions : ViewModel() {
     private val sessions = mutableMapOf<String, SignIn>()
@@ -56,7 +57,12 @@ internal class SignIn(
     val agents get() = gateway.state.rows("agent_choices")
     val workers get() = gateway.onlineWorkers
     var deviceId by mutableStateOf(initialDevice ?: workers.firstOrNull()?.str("id").orEmpty())
-    var harness by mutableStateOf(existing?.str("harness") ?: agents.firstOrNull()?.str("harness").orEmpty())
+    val ways get() = gateway.state.optJSONObject("ways_to_pay") ?: JSONObject()
+    var harness by mutableStateOf(existing?.str("harness").orEmpty())
+    private var picked by mutableStateOf(existing?.str("provider")?.ifEmpty { null })
+    val from get() = ways.rows("keys").find { if (picked == null) it.str("harness") == harness else it.str("id") == picked }
+    var addedKey by mutableStateOf<String?>(null)
+    val newProfile get() = addedKey?.let { id -> gateway.state.rows("profiles").find { id in it.strings("same") } }
     var group by mutableStateOf(existing?.str("group").orEmpty())
     var method by mutableStateOf(existing?.str("sign_in_method").orEmpty())
     var step by mutableStateOf(SignInStep.Choose)
@@ -73,7 +79,10 @@ internal class SignIn(
         SignInStep.Checking -> "Checking sign-in"
         SignInStep.Agent -> if (agentStage == "installing") installing else "Sign in on ${device?.str("name") ?: "device"}"
         SignInStep.ChatGpt -> "Sign in to ChatGPT"
-        SignInStep.Key -> agent?.str("key_title") ?: "Add an API key"
+        SignInStep.Keys -> "Add an API key"
+        SignInStep.Key, SignInStep.Provider ->
+            if (existing == null) from?.str("title").orEmpty() else "Replace the key of ${existing.str("name")}"
+        SignInStep.Models -> ""
         SignInStep.Cloud -> "Use a Google Cloud project"
     }
 
@@ -84,6 +93,31 @@ internal class SignIn(
         method = ""
         trouble = null
         reply = JSONObject()
+    }
+
+    fun back() = if (step == SignInStep.Provider || step == SignInStep.Key && picked != null) pickKey() else choose()
+
+    fun pickKey() {
+        choose()
+        picked = null
+        step = SignInStep.Keys
+    }
+
+    fun pick(way: JSONObject) {
+        picked = null
+        harness = way.str("harness")
+        method = way.str("by")
+    }
+
+    fun pickFrom(key: JSONObject) {
+        trouble = null
+        picked = key.str("id")
+        if (key.isNull("harness")) {
+            step = SignInStep.Provider
+            return
+        }
+        harness = key.str("harness")
+        method = "key"
     }
 
     suspend fun attempt(block: suspend () -> Unit) {
@@ -106,6 +140,10 @@ internal class SignIn(
     }
 
     private suspend fun start() {
+        if (method == "provider") {
+            step = SignInStep.Provider
+            return
+        }
         val selected = device
         if (selected == null) {
             choose()
@@ -145,6 +183,21 @@ internal class SignIn(
         val asked = json("ask" to kind, "profile" to existing?.str("id"), "group" to group.ifBlank { null }, *values)
         val result = gateway.request(asked) as JSONObject
         added = result.getString("profile")
+    }
+
+    suspend fun submitProvider(key: String, name: String, agents: Set<String>) {
+        val asked = json(
+            "ask" to "add_provider_profile", "provider" to (existing?.str("provider") ?: from?.str("id")),
+            "key" to key.trim(), "name" to name.trim().ifEmpty { null }, "agents" to JSONArray(agents.toList()),
+            "profile" to existing?.str("id"), "group" to group.ifBlank { null }
+        )
+        val profile = (gateway.request(asked) as JSONObject).getString("profile")
+        if (existing != null) {
+            added = profile
+            return
+        }
+        addedKey = profile
+        step = SignInStep.Models
     }
 
     suspend fun send(block: suspend () -> Unit) {
@@ -206,7 +259,12 @@ fun AddProfileSheet(
     val signIn = remember(id) { sessions.session(id, gateway, existing, initialDevice) }
     DisposableEffect(id) {
         onDispose {
-            if (!activity.isChangingConfigurations && !gateway.lock.covered) sessions.close(id)
+            if (!activity.isChangingConfigurations && !gateway.lock.covered) {
+                if (signIn.step == SignInStep.Models && signIn.added == null) {
+                    gateway.ask("look_at_key", "key" to JSONObject.NULL)
+                }
+                sessions.close(id)
+            }
         }
     }
     LaunchedEffect(signIn.added) {
@@ -226,9 +284,15 @@ fun AddProfileSheet(
         }
     }
     Sheet(dismiss, large = true) {
+        if (signIn.step == SignInStep.Models) {
+            val profile = signIn.newProfile
+            if (profile == null) Box(Modifier.padding(16.dp)) { Waiting("Getting its models") }
+            else ModelsPage(gateway, profile.str("key"), profile.str("name")) { signIn.added = profile.str("id") }
+            return@Sheet
+        }
         Row(Modifier.fillMaxWidth().height(Size.bar), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(80.dp).height(Size.row).press {
-                if (cancel) dismiss() else signIn.choose()
+                if (cancel) dismiss() else signIn.back()
             }, Alignment.Center) {
                 Text(if (cancel) "Cancel" else "Back", style = Type.control, color = look.text)
             }
@@ -249,7 +313,7 @@ fun AddProfileSheet(
                     signIn.step = SignInStep.Checking
                     scope.launch {
                         signIn.attempt {
-                            signIn.submit("add_found_profile", "harness" to signIn.harness, "account" to account)
+                            signIn.submit("add_found_profile", "harness" to account.str("harness"), "account" to account.getJSONObject("account"))
                         }
                     }
                 }
@@ -257,7 +321,16 @@ fun AddProfileSheet(
                 SignInStep.Checking -> Waiting("Checking who's signed in…")
                 SignInStep.Agent -> AgentSignIn(signIn)
                 SignInStep.ChatGpt -> PlanSignIn(signIn) { back -> scope.launch { signIn.attempt { signIn.finishPlan(back) } } }
+                SignInStep.Keys -> SettingsGroup {
+                    for (key in signIn.ways.rows("keys")) {
+                        Setting(key.str("name"), key.str("says"), leading = { Icon(key.str("icon"), color = look.code) }) {
+                            signIn.pickFrom(key)
+                        }
+                    }
+                }
                 SignInStep.Key -> KeySignIn(signIn)
+                SignInStep.Provider -> ProviderKey(signIn)
+                SignInStep.Models -> Unit
                 SignInStep.Cloud -> CloudSignIn(signIn)
             }
         }
@@ -306,23 +379,26 @@ private fun ChooseSignIn(signIn: SignIn, foundAccount: (JSONObject) -> Unit) {
             }
         }
     }
-    if (signIn.agents.isNotEmpty() && signIn.existing == null) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Agent", style = Type.heading, color = look.text)
-            Segments(signIn.agents.map { it.str("harness") to it.str("short_name") }, signIn.harness) {
-                signIn.harness = it
+    RowGroup("Plan or key") {
+        for (found in accounts) {
+            Setting(found.str("name"), found.str("detail"), leading = { Icon(found.str("icon"), color = look.code) }) {
+                foundAccount(found)
             }
         }
-    }
-    val agent = signIn.agent ?: return
-    RowGroup("Way to sign in") {
-        for (found in accounts.filter { it.str("harness") == signIn.harness }) {
-            Setting(found.str("name"), found.str("detail")) {
-                foundAccount(found.getJSONObject("account"))
+        val existing = signIn.existing
+        val plans = signIn.ways.rows("plans").filter { existing == null || it.str("harness") == existing.str("harness") }
+        val itsMakers = existing?.let { its -> signIn.ways.rows("keys").find { it.str("harness") == its.str("harness") } }
+        for (way in plans) {
+            Setting(way.str("name"), way.str("detail"), leading = { Icon(way.str("icon"), color = look.code) }) {
+                signIn.pick(way)
             }
         }
-        for (way in agent.rows("ways")) {
-            Setting(way.str("name"), way.str("detail")) { signIn.method = way.str("by") }
+        if (itsMakers != null) {
+            Setting("API key", itsMakers.str("name"), leading = { Icon("key", color = look.code) }) {
+                signIn.pickFrom(itsMakers)
+            }
+        } else if (existing == null && !signIn.ways.isNull("whose_keys")) {
+            Setting("API key", signIn.ways.str("whose_keys"), leading = { Icon("key", color = look.code) }) { signIn.pickKey() }
         }
     }
     if (signIn.gateway.state.strings("groups").isNotEmpty()) {
@@ -331,7 +407,7 @@ private fun ChooseSignIn(signIn: SignIn, foundAccount: (JSONObject) -> Unit) {
 }
 
 @Composable
-private fun Waiting(words: String) {
+internal fun Waiting(words: String) {
     val look = LocalLook.current
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         CircularProgressIndicator(Modifier.size(Size.icon), color = look.quiet, trackColor = Color.Transparent, strokeWidth = 2.dp)
@@ -424,17 +500,46 @@ private fun PlanSignIn(signIn: SignIn, submit: (String) -> Unit) {
 private fun KeySignIn(signIn: SignIn) {
     val scope = rememberCoroutineScope()
     var key by remember { mutableStateOf("") }
-    ProfileField("API key", signIn.agent?.str("key_placeholder") ?: "sk-…", key, secret = true) { key = it }
+    ProfileField("API key", signIn.from?.str("starts").orEmpty(), key, secret = true) { key = it }
     Text(
         "Your gateway keeps it for all your devices. It can't be read back.",
         style = Type.note, color = LocalLook.current.quiet
     )
-    SubmitButton(if (signIn.busy) "Checking it" else "Add", key.isNotBlank() && !signIn.busy) {
+    val button = if (signIn.existing == null) "Add" else "Replace key"
+    SubmitButton(if (signIn.busy) "Checking it" else button, key.isNotBlank() && !signIn.busy) {
         scope.launch {
             signIn.send {
                 signIn.submit("add_key_profile", "device" to signIn.deviceId, "harness" to signIn.harness, "key" to key.trim())
             }
         }
+    }
+}
+
+@Composable
+private fun ProviderKey(signIn: SignIn) {
+    val look = LocalLook.current
+    val scope = rememberCoroutineScope()
+    val from = signIn.from.takeIf { signIn.existing == null }
+    val all = from?.rows("agents").orEmpty()
+    var name by remember { mutableStateOf("") }
+    var key by remember { mutableStateOf("") }
+    var agents by remember { mutableStateOf(all.map { it.str("harness") }.toSet()) }
+    val needsAName = from?.bool("needs_a_name") == true
+    if (needsAName) ProfileField("Name", "Such as Work", name) { name = it }
+    ProfileField("API key", signIn.from?.str("starts").orEmpty(), key, secret = true) { key = it }
+    val about = if (from == null) "Your agents use it from their next turn, and your gateway deletes the old one."
+    else "Your gateway keeps it for all your devices. It can't be read back."
+    Text(about, style = Type.note, color = look.quiet)
+    if (from != null) RowGroup("Agents that may use it") {
+        for (agent in all) {
+            val its = agent.str("harness")
+            AgentRow(agent, its in agents) { agents = if (its in agents) agents - its else agents + its }
+        }
+    }
+    val isReady = key.isNotBlank() && (from == null || agents.isNotEmpty()) && (!needsAName || name.isNotBlank())
+    val button = if (from == null) "Replace key" else "Next"
+    SubmitButton(if (signIn.busy) "Checking it" else button, isReady && !signIn.busy) {
+        scope.launch { signIn.send { signIn.submitProvider(key, name, agents) } }
     }
 }
 

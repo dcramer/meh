@@ -1,0 +1,177 @@
+use super::*;
+use meh_link::{api::provider_keys::ListedModel, shared::setting::Setting as _};
+use meh_proto::{extension::Package, profile::Account};
+use serde_json::{Value, json};
+
+const PROVIDER: &str = "acme";
+const NOW: u64 = 1_797_300_000_000;
+
+fn extension(state: &mut State, id: &str, its: Value) {
+    let manifest = json!({"name": id, "extensions": {"tools.meh": its}}).to_string();
+    let kept = Kept::without_files(&Package::new(manifest, ""));
+    state.extensions.insert(id.to_owned(), kept);
+}
+
+fn agent(state: &mut State, agent: Harness, speaks: &str, makers: &[&str]) {
+    let slug = agent.slug();
+    let its = json!({"api": 5, "name": agent.name(), "icon": "box",
+        "agent": {"in_meh": slug, "speaks": [speaks], "makers": makers}});
+    extension(state, slug, its);
+}
+
+fn state() -> (State, KeyId, ProfileId) {
+    let mut state = State::default();
+    agent(&mut state, Harness::ClaudeCode, "messages", &["anthropic"]);
+    agent(&mut state, Harness::Codex, "responses", &["openai"]);
+    agent(&mut state, Harness::Antigravity, "gemini", &[]);
+    let place = |at: &str| json!({"at": format!("https://acme.dev/{at}")});
+    let its = json!({"api": 5, "name": "Acme", "icon": "globe", "provider": {
+        "apis": {"messages": place("api"), "responses": place("api")},
+        "models": place("models"), "check": place("key"), "add_credit": "https://acme.dev/pay",
+    }});
+    extension(&mut state, PROVIDER, its);
+    let (id, key) = (ProfileId::made_at(1), KeyId::made_at(1));
+    let profile = Profile {
+        name: "Work".into(),
+        harness: Harness::ClaudeCode,
+        account: Account::at_provider(PROVIDER, key, "sk-acme-4f2a"),
+        group: None,
+    };
+    state.add_key(key, vec![(id, profile)]).unwrap();
+    (state, key, id)
+}
+
+fn turned(state: &State, key: KeyId, at: usize, on: bool) -> State {
+    let mut after = state.clone();
+    for change in turning_agent(state, key, &agents(state, key)[at], on) {
+        change.apply(&mut after, 0).unwrap();
+    }
+    after
+}
+
+#[test]
+fn a_key_is_listed_once_and_can_always_be_turned_on_again() {
+    let (state, key, id) = state();
+    let ids = |state: &State| listed(state).iter().map(|(id, _)| *id).collect::<Vec<_>>();
+    let both = turned(&state, key, 1, true);
+    assert_eq!(both.profiles.len(), 2);
+    assert_eq!(ids(&both).len(), 1);
+    assert_eq!(agents_on(&both, key), [Harness::ClaudeCode, Harness::Codex]);
+
+    let none = turned(&state, key, 0, false);
+    assert_eq!(agents_on(&none, key), []);
+    assert_eq!(ids(&none), [id]);
+
+    let mut gone = both;
+    gone.extensions_off.insert(PROVIDER.to_owned());
+    assert_eq!(ids(&gone), []);
+    assert_eq!(providers(&gone), []);
+    let still = agents_on(&gone, key);
+    assert_eq!(still, [Harness::ClaudeCode, Harness::Codex]);
+    let (why, change) = turning_provider_on(&gone, key).unwrap();
+    assert_eq!(why, "Acme is off");
+    change.apply(&mut gone, 0).unwrap();
+    assert_eq!(turning_provider_on(&gone, key), None);
+    assert_eq!(ids(&gone).len(), 1);
+}
+
+#[test]
+fn turning_on_an_agent_thats_off_everywhere_turns_that_on_too() {
+    let (mut state, key, _) = state();
+    state.extensions_off.insert("codex".to_owned());
+    let its = &agents(&state, key)[1];
+    assert_eq!((its.agent, its.is_on), (Harness::Codex, false));
+    assert_eq!(its.only.as_deref(), Some("Its GPT models"));
+    let on = turned(&state, key, 1, true);
+    assert_eq!(agents_on(&on, key), [Harness::ClaudeCode, Harness::Codex]);
+}
+
+#[test]
+fn a_provider_says_which_agents_can_use_it_and_if_you_have_one() {
+    let (mut state, key, id) = state();
+    assert_eq!(
+        add_credit(&state, key).as_deref(),
+        Some("https://acme.dev/pay")
+    );
+    let its = &providers(&state)[0];
+    assert_eq!((&*its.name, &*its.icon), ("Acme", "globe"));
+    assert_eq!(its.agents, [Harness::ClaudeCode, Harness::Codex]);
+    assert!(its.has_one_already);
+    state.remove_profile(id);
+    assert!(!providers(&state)[0].has_one_already);
+}
+
+fn listed_model(name: &str, came_ms: u64, is_older: bool) -> KeysModel {
+    KeysModel {
+        is: ListedModel {
+            id: name.to_lowercase().replace(' ', "-"),
+            name: name.to_owned(),
+            came_ms: Some(came_ms),
+            price: Some(Price {
+                micros_in: 4 * MICROS,
+                micros_out: 12_500_000,
+            }),
+            ..ListedModel::default()
+        },
+        agents: [].into(),
+        is_older,
+    }
+}
+
+#[test]
+fn a_family_is_ticked_as_a_whole_and_older_ones_only_by_themselves() {
+    let (mut state, key, _) = state();
+    let listed = KeysModels {
+        families: vec![Family {
+            name: "Opus".into(),
+            models: vec![
+                listed_model("Opus 3", NOW, false),
+                listed_model("Opus 2", 1, false),
+                listed_model("Opus 1", 1, true),
+            ],
+        }],
+        ..KeysModels::default()
+    };
+    let turn = |state: &mut State, models: BTreeSet<String>, on| {
+        let change = Change::KeyModels { key, models, on };
+        change.apply(state, 0).unwrap();
+    };
+    let seen = |state: &State| models(state, key, &listed, NOW).families.remove(0);
+    let before = seen(&state);
+    assert_eq!((before.on, before.ticked), (0, Ticked::None));
+    let says: Vec<_> = before.front.iter().map(|its| &*its.says).collect();
+    assert_eq!(says, ["New. $4 in, $12.50 out", "$4 in, $12.50 out"]);
+
+    turn(&mut state, ["opus-1".to_owned()].into(), true);
+    let one = seen(&state);
+    assert_eq!((one.on, one.ticked), (1, Ticked::Some));
+    turn(&mut state, one.turns.0, one.turns.1);
+    let all = seen(&state);
+    assert_eq!((all.on, all.ticked), (3, Ticked::All));
+    turn(&mut state, all.turns.0, all.turns.1);
+    assert_eq!(seen(&state).ticked, Ticked::None);
+
+    let gone = ["gone".to_owned(), "opus-2".to_owned()];
+    turn(&mut state, gone.into(), true);
+    assert_eq!(how_many_on(&state, key, None), 2);
+    assert_eq!(how_many_on(&state, key, Some(&listed)), 1);
+    let found = models(&state, key, &listed, NOW);
+    let found = found.found("opus 2");
+    assert_eq!(found[0].name, "Opus 2");
+}
+
+#[test]
+fn prices_and_credit_read_like_money() {
+    let of = |micros_in, micros_out| {
+        price(Price {
+            micros_in,
+            micros_out,
+        })
+    };
+    assert_eq!(of(0, 0), "Free");
+    assert_eq!(of(100_000, 21_000_000), "$0.10 in, $21 out");
+    assert_eq!(of(1_000, 75_000), "$0.01 in, $0.08 out");
+    let left = |usd_cents| credit(CreditLeft { usd_cents });
+    assert_eq!(left(3820), "$38.20 left");
+    assert_eq!(left(-50), "No credit left");
+}

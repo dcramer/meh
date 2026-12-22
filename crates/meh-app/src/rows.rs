@@ -35,6 +35,7 @@ pub struct Row {
     ends: Vec<AnyElement>,
     below: Vec<AnyElement>,
     opens: Option<(ElementId, Open)>,
+    is_unfolded: Option<bool>,
     others_open: bool,
     is_a_thing: bool,
     is_refused: bool,
@@ -45,6 +46,7 @@ pub struct Row {
     two_lines: Option<TwoLines>,
     arrives: Option<ElementId>,
     focus: Option<FocusHandle>,
+    id: Option<ElementId>,
 }
 
 impl Row {
@@ -53,6 +55,11 @@ impl Row {
             name: name.into(),
             ..Self::default()
         }
+    }
+
+    pub fn id(mut self, id: impl Into<ElementId>) -> Self {
+        self.id = Some(id.into());
+        self
     }
 
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
@@ -125,6 +132,17 @@ impl Row {
     ) -> Self {
         self.opens = Some((id.into(), Box::new(open)));
         self.is_a_thing = true;
+        self
+    }
+
+    pub fn unfolds(
+        mut self,
+        id: impl Into<ElementId>,
+        is_open: bool,
+        turn: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.opens = Some((id.into(), Box::new(turn)));
+        self.is_unfolded = Some(is_open);
         self
     }
 
@@ -296,13 +314,21 @@ impl Row {
             })
             .child(parts)
             .when(has_chevron || self.others_open, |row| {
-                row.child(chevron(cx).when(!has_chevron, Styled::invisible))
+                let chevron = match self.is_unfolded {
+                    Some(true) => ui::icon("chevron-down").text_color(look.faint),
+                    _ => chevron(cx),
+                };
+                row.child(chevron.when(!has_chevron, Styled::invisible))
             });
         match self.opens {
-            None => row.id(self.name),
+            None => row.id(self.id.unwrap_or_else(|| self.name.into())),
             Some((id, open)) => row
                 .id(id)
-                .role(Role::Link)
+                .role(match self.is_unfolded {
+                    Some(_) => Role::Button,
+                    None => Role::Link,
+                })
+                .when_some(self.is_unfolded, |row, is| row.aria_expanded(is))
                 .named(self.name)
                 .relative()
                 .tab_index(0)

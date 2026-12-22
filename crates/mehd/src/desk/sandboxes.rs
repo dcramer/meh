@@ -41,7 +41,7 @@ fn only_yours(folder: &Path) -> std::io::Result<()> {
 
 impl Desk {
     fn kept_for_sandboxes(&self, id: ProfileId, profile: &Profile) -> Option<PathBuf> {
-        let models = on_device(profile.harness).gets_to_its_models(&profile.account);
+        let models = on_device(profile.harness).gets_to_its_models(&profile.account, None);
         let Some(GetsToItsModels::Itself { file, .. }) = models else {
             return None;
         };

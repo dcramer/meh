@@ -32,6 +32,9 @@ struct ProfileScreen: View {
                             newName = profile.name
                             renaming = true
                         }
+                        if profile.key != nil {
+                            Button("Replace key…") { signingInAgain = true }
+                        }
                         if profile.canSignInAgain {
                             Button("Sign in again") { signingInAgain = true }
                         }
@@ -51,16 +54,19 @@ struct ProfileScreen: View {
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 28) {
-                        if profile.needs != nil {
+                        if let needs = profile.needs {
                             Panel {
                                 HStack(spacing: 12) {
                                     StateMark(state: .needsYou)
-                                    Text("Not signed in")
+                                    Text(needs)
                                         .font(.sans(Size.control, .medium))
                                         .foregroundStyle(look.text)
                                     Spacer(minLength: 0)
-                                    if let first = profile.signInOn {
-                                        PlainButton(words: "Sign in") { signInDevice = first }
+                                    if let button = profile.signInButton {
+                                        PlainButton(words: button) {
+                                            signInDevice = profile.signInOn
+                                            signingInAgain = true
+                                        }
                                     }
                                 }
                             }
@@ -96,6 +102,7 @@ struct ProfileScreen: View {
                                 }
                             }
                         }
+                        if let key = profile.key { KeySections(key: key, name: profile.name) }
                         RowGroup(title: "Group") {
                             Panel {
                                 HStack(spacing: 16) {
@@ -302,6 +309,7 @@ private struct FoundAccount: Identifiable {
     let id: Int
     let harness: String
     let account: [String: Any]
+    let icon: String
     let name: String
     let detail: String
 }
@@ -311,7 +319,10 @@ private enum SignInStep: Equatable {
     case installing(by: String)
     case oauth
     case chatgpt(url: String?)
+    case keys
     case key
+    case provider
+    case models(ofProfile: String)
     case cloud
     case checking
 }
@@ -327,13 +338,18 @@ struct AddProfileSheet: View {
     @State private var step: SignInStep = .choose
     @State private var foundAccounts: [FoundAccount] = []
     @State private var code = ""
+    @State private var picked: KeyChoice?
     @State private var apiKey = ""
+    @State private var keyName = ""
+    @State private var keyAgents: Set<String> = []
     @State private var cloudProject = ""
     @State private var cloudLocation = "global"
     @State private var chatGptBack = ""
     @State private var busy = false
     @State private var trouble: String?
     @State private var pendingFound: FoundAccount?
+    @State private var isDone = false
+    @State private var afterKey: SignInStep?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(Gateway.self) private var gateway
@@ -359,7 +375,29 @@ struct AddProfileSheet: View {
     }
 
     private var currentAgent: AgentChoice? {
-        gateway.agentChoices.first { $0.harness == harness } ?? gateway.agentChoices.first
+        gateway.agentChoices.first { $0.harness == harness }
+    }
+
+    private var keyChoice: KeyChoice? {
+        if let picked { return picked }
+        let provider = existing?.provider
+        return gateway.waysToPay?.keys.first { provider == nil ? $0.harness == harness : $0.id == provider }
+    }
+
+    private var plans: [PlanChoice] {
+        let all = gateway.waysToPay?.plans ?? []
+        guard let existing else { return all }
+        return all.filter { $0.harness == existing.harness }
+    }
+
+    private var itsMakersKey: KeyChoice? {
+        guard let existing else { return nil }
+        return gateway.waysToPay?.keys.first { $0.harness == existing.harness }
+    }
+
+    private var newKey: ProfileInfo? {
+        guard case .models(let added) = step else { return nil }
+        return gateway.profiles.first { $0.same.contains(added) }
     }
 
     private var title: String {
@@ -374,8 +412,12 @@ struct AddProfileSheet: View {
             "Sign in on \(currentDevice?.name ?? "device")"
         case .chatgpt:
             "Sign in to ChatGPT"
-        case .key:
-            currentAgent?.keyTitle ?? "Add an API key"
+        case .keys:
+            "Add an API key"
+        case .key, .provider:
+            if let existing { "Replace the key of \(existing.name)" } else { keyChoice?.title ?? "Add an API key" }
+        case .models:
+            newKey.map { "Models in \($0.name)" } ?? "Models"
         case .cloud:
             "Use a Google Cloud project"
         case .checking:
@@ -385,35 +427,50 @@ struct AddProfileSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    if let trouble {
-                        FailedLine(words: trouble).named("Trouble")
+            Group {
+                if let key = newKey?.key {
+                    KeyModelsList(key: key)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            if let trouble {
+                                FailedLine(words: trouble).named("Trouble")
+                            }
+                            content
+                        }
+                        .padding(.horizontal, Layout.margin)
+                        .padding(.vertical, Layout.margin)
+                        .frame(maxWidth: Layout.narrow, alignment: .leading)
+                        .frame(maxWidth: .infinity)
                     }
-                    content
+                    .scrollDismissesKeyboard(.interactively)
                 }
-                .padding(.horizontal, Layout.margin)
-                .padding(.vertical, Layout.margin)
-                .frame(maxWidth: Layout.narrow, alignment: .leading)
-                .frame(maxWidth: .infinity)
             }
-            .scrollDismissesKeyboard(.interactively)
             .background(look.ink.ignoresSafeArea())
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    if step == .choose || existing != nil {
-                        Button("Cancel") { close() }
-                    } else {
-                        Button("Back") { goBack() }
+                if case .models = step {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { finishSuccess(profileId: newKey?.id) }
+                    }
+                } else {
+                    ToolbarItem(placement: .cancellationAction) {
+                        if step == .choose || existing != nil {
+                            Button("Cancel") { close() }
+                        } else {
+                            Button("Back") { goBack() }
+                        }
                     }
                 }
             }
         }
         .tint(look.text)
         .onAppear { startUp() }
-        .onDisappear { endOAuth() }
+        .onDisappear {
+            endOAuth()
+            if case .models = step, !isDone { gateway.tell(["ask": "look_at_key", "key": NSNull()]) }
+        }
         .onChange(of: deviceId) { _, next in
             if !next.isEmpty, existing == nil {
                 loadAccounts(on: next)
@@ -426,6 +483,11 @@ struct AddProfileSheet: View {
             {
                 beginAfterInstall(by: by)
             }
+        }
+        .onChange(of: apiKey) {
+            guard apiKey.isEmpty, let next = afterKey else { return }
+            afterKey = nil
+            step = next
         }
         .onChange(of: gateway.agentSignIn) { _, its in
             if case .oauth = step, let its { hearOAuth(its) }
@@ -449,8 +511,19 @@ struct AddProfileSheet: View {
             oauthView(gateway.agentSignIn)
         case .chatgpt(let url):
             chatGptView(url: url)
+        case .keys:
+            keysView
         case .key:
             keyView
+        case .provider:
+            providerView
+        case .models:
+            HStack(spacing: 12) {
+                ProgressView()
+                Text("Getting its models")
+                    .font(.control)
+                    .foregroundStyle(look.quiet)
+            }
         case .cloud:
             cloudView
         case .checking:
@@ -522,69 +595,22 @@ struct AddProfileSheet: View {
                     }
                 }
             }
-            if !gateway.agentChoices.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Agent")
-                        .font(.heading)
-                        .foregroundStyle(look.text)
-                    Segments(
-                        choices: gateway.agentChoices.map { ($0.harness, $0.shortName) },
-                        chosen: $harness
-                    )
+            RowGroup(title: "Plan or key") {
+                ForEach(foundAccounts) { found in
+                    wayRow(icon: found.icon, name: found.name, detail: found.detail) { pickFound(found) }
                 }
-            }
-            if let agent = currentAgent {
-                let already = foundAccounts.filter { $0.harness == agent.harness }
-                RowGroup(title: "Way to sign in") {
-                    ForEach(already) { found in
-                        Button {
-                            pickFound(found)
-                        } label: {
-                            Panel {
-                                HStack(spacing: 12) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(found.name)
-                                            .font(.sans(Size.control, .semibold))
-                                            .foregroundStyle(look.text)
-                                        Text(found.detail)
-                                            .font(.control)
-                                            .foregroundStyle(look.quiet)
-                                    }
-                                    Spacer(minLength: 0)
-                                    Icon(name: "chevron-left", size: 14)
-                                        .foregroundStyle(look.quiet)
-                                        .rotationEffect(.degrees(180))
-                                }
-                            }
-                        }
-                        .buttonStyle(Press())
+                ForEach(plans, id: \.name) { plan in
+                    wayRow(icon: plan.icon, name: plan.name, detail: plan.detail) {
+                        harness = plan.harness
+                        pickWay(plan.by)
                     }
-                    ForEach(agent.ways) { way in
-                        Button {
-                            pickWay(way.by)
-                        } label: {
-                            Panel {
-                                HStack(spacing: 12) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(way.name)
-                                            .font(.sans(Size.control, .semibold))
-                                            .foregroundStyle(look.text)
-                                        if !way.detail.isEmpty {
-                                            Text(way.detail)
-                                                .font(.control)
-                                                .foregroundStyle(look.quiet)
-                                                .fixedSize(horizontal: false, vertical: true)
-                                        }
-                                    }
-                                    Spacer(minLength: 0)
-                                    Icon(name: "chevron-left", size: 14)
-                                        .foregroundStyle(look.quiet)
-                                        .rotationEffect(.degrees(180))
-                                }
-                            }
-                        }
-                        .buttonStyle(Press())
-                        .named(way.name)
+                }
+                if let key = itsMakersKey {
+                    wayRow(icon: "key", name: "API key", detail: key.name) { pickKey(key) }
+                } else if existing == nil, let whose = gateway.waysToPay?.whoseKeys {
+                    wayRow(icon: "key", name: "API key", detail: whose) {
+                        trouble = nil
+                        step = .keys
                     }
                 }
             }
@@ -617,6 +643,34 @@ struct AddProfileSheet: View {
                 }
             }
         }
+    }
+
+    private func wayRow(icon: String, name: String, detail: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Panel {
+                HStack(spacing: 14) {
+                    Icon(name: icon)
+                        .foregroundStyle(look.code)
+                        .frame(width: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(name)
+                            .font(.sans(Size.control, .semibold))
+                            .foregroundStyle(look.text)
+                        if !detail.isEmpty {
+                            Text(detail)
+                                .font(.control)
+                                .foregroundStyle(look.quiet)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Icon(name: "chevron-right", size: 14)
+                        .foregroundStyle(look.quiet)
+                }
+            }
+        }
+        .buttonStyle(Press())
+        .named(name)
     }
 
     @ViewBuilder
@@ -713,33 +767,79 @@ struct AddProfileSheet: View {
         }
     }
 
-    @ViewBuilder
+    private var keysView: some View {
+        VStack(spacing: 2) {
+            ForEach(gateway.waysToPay?.keys ?? []) { key in
+                wayRow(icon: key.icon, name: key.name, detail: key.says) { pickKey(key) }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: Rounded.popup))
+    }
+
     private var keyView: some View {
         VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("API key")
-                    .font(.sans(Size.note, .semibold))
-                    .foregroundStyle(look.quiet)
-                SecureField(
-                    "API key",
-                    text: $apiKey,
-                    prompt: Text(currentAgent?.keyPlaceholder ?? "sk-…").foregroundStyle(look.quiet)
-                )
-                .font(.control)
-                .foregroundStyle(look.text)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .padding(.horizontal, 12)
-                .frame(height: Size.row)
-                .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
-                .named("API key")
-            }
+            keyField
             Text("Your gateway keeps it for all your devices. It can't be read back.")
                 .font(.note)
                 .foregroundStyle(look.quiet)
                 .fixedSize(horizontal: false, vertical: true)
-            MainButton(words: busy ? "Checking it" : "Add", busy: busy) { submitKey() }
-                .disabled(apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
+            MainButton(words: busy ? "Checking it" : existing == nil ? "Add" : "Replace key", busy: busy) { submitKey() }
+                .disabled(isBlank(apiKey) || busy)
+        }
+    }
+
+    private var providerView: some View {
+        let choice = existing == nil ? keyChoice : nil
+        let needsAName = choice?.needsAName ?? false
+        let lacks = isBlank(apiKey) || (needsAName && isBlank(keyName)) || (choice != nil && keyAgents.isEmpty)
+        return VStack(alignment: .leading, spacing: 16) {
+            if needsAName { Field(words: "Name", text: $keyName, prompt: "Such as Work") }
+            keyField
+            Text(
+                choice == nil
+                    ? "Your agents use it from their next turn, and your gateway deletes the old one."
+                    : "Your gateway keeps it for all your devices. It can't be read back."
+            )
+            .font(.note)
+            .foregroundStyle(look.quiet)
+            .fixedSize(horizontal: false, vertical: true)
+            if let choice {
+                RowGroup(title: "Agents that may use it") {
+                    ForEach(choice.agents) { agent in
+                        AgentRow(agent: agent, isOn: keyAgents.contains(agent.harness)) {
+                            keyAgents.formSymmetricDifference([agent.harness])
+                        }
+                    }
+                }
+            }
+            MainButton(words: busy ? "Checking it" : choice == nil ? "Replace key" : "Next", busy: busy) { submitProvider() }
+                .disabled(lacks || busy)
+        }
+    }
+
+    private func isBlank(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var keyField: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("API key")
+                .font(.sans(Size.note, .semibold))
+                .foregroundStyle(look.quiet)
+            SecureField(
+                "API key",
+                text: $apiKey,
+                prompt: Text(keyChoice?.starts ?? "").foregroundStyle(look.quiet)
+            )
+            .font(.control)
+            .foregroundStyle(look.text)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .padding(.horizontal, 12)
+            .frame(height: Size.row)
+            .background(look.raise2, in: RoundedRectangle(cornerRadius: Rounded.control))
+            .accessibilityLabel("API key")
+            .named("API key")
         }
     }
 
@@ -759,9 +859,11 @@ struct AddProfileSheet: View {
 
     private func startUp() {
         deviceId = initialDevice ?? onlineWorkers.first?.id ?? ""
-        harness = existing?.harness ?? gateway.agentChoices.first?.harness ?? "claude"
+        harness = existing?.harness ?? ""
         group = existing?.group
-        if let existing, let method = existing.signInMethod, !deviceId.isEmpty {
+        if existing?.signInMethod == "provider" {
+            step = .provider
+        } else if let existing, let method = existing.signInMethod, !deviceId.isEmpty {
             pickWay(method)
         } else if !deviceId.isEmpty {
             loadAccounts(on: deviceId)
@@ -776,10 +878,11 @@ struct AddProfileSheet: View {
             foundAccounts = raw.enumerated().compactMap { index, one in
                 guard let h = one["harness"] as? String,
                       let account = one["account"] as? [String: Any],
+                      let icon = one["icon"] as? String,
                       let name = one["name"] as? String,
                       let detail = one["detail"] as? String
                 else { return nil }
-                return FoundAccount(id: index, harness: h, account: account, name: name, detail: detail)
+                return FoundAccount(id: index, harness: h, account: account, icon: icon, name: name, detail: detail)
             }
         }
     }
@@ -802,6 +905,20 @@ struct AddProfileSheet: View {
                 trouble = error.localizedDescription
                 step = .choose
             }
+        }
+    }
+
+    private func pickKey(_ key: KeyChoice) {
+        trouble = nil
+        picked = key
+        apiKey = ""
+        keyName = ""
+        if let maker = key.harness {
+            harness = maker
+            pickWay("key")
+        } else {
+            keyAgents = Set(key.agents.map(\.harness))
+            step = .provider
         }
     }
 
@@ -954,6 +1071,34 @@ struct AddProfileSheet: View {
         }
     }
 
+    private func submitProvider() {
+        guard let provider = existing?.provider ?? keyChoice?.id else { return }
+        busy = true
+        trouble = nil
+        Task {
+            var ask: [String: Any] = [
+                "ask": "add_provider_profile",
+                "provider": provider,
+                "key": apiKey.trimmingCharacters(in: .whitespacesAndNewlines),
+                "agents": Array(keyAgents),
+            ]
+            if !isBlank(keyName) { ask["name"] = keyName.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if let existing { ask["profile"] = existing.id }
+            if let group { ask["group"] = group }
+            do {
+                let added = try await gateway.askObject(ask)["profile"] as? String
+                if let added, existing == nil {
+                    leaveKey(for: .models(ofProfile: added))
+                } else {
+                    finishSuccess(profileId: added)
+                }
+            } catch {
+                trouble = error.localizedDescription
+            }
+            busy = false
+        }
+    }
+
     private func submitCloud() {
         guard let device = currentDevice else { return }
         busy = true
@@ -978,6 +1123,7 @@ struct AddProfileSheet: View {
     }
 
     private func finishSuccess(profileId: String?) {
+        isDone = profileId != nil
         dismiss()
         if let profileId { onDone(profileId) }
     }
@@ -989,7 +1135,18 @@ struct AddProfileSheet: View {
     private func goBack() {
         endOAuth()
         trouble = nil
-        step = .choose
+        let isWithinKeys = step == .provider || (step == .key && picked != nil)
+        picked = nil
+        leaveKey(for: isWithinKeys ? .keys : .choose)
+    }
+
+    private func leaveKey(for next: SignInStep) {
+        guard !apiKey.isEmpty else {
+            step = next
+            return
+        }
+        afterKey = next
+        apiKey = ""
     }
 
     private func close() {

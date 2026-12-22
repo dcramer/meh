@@ -48,7 +48,9 @@ impl Shell {
             .below(self.at, &cx.weak_entity(), cx);
         let head = match site {
             Some(site) => head.about(ui::quiet(site, cx)),
-            None if listed.agent.is_some() => head.about(ui::quiet(listed.about.clone(), cx)),
+            None if listed.agent.is_some() || listed.is_a_provider => {
+                head.about(ui::quiet(listed.about.clone(), cx))
+            }
             None => head,
         };
         let head = head.action(self.what_you_can_do(id, &listed.name, &listed.stands, cx));
@@ -62,7 +64,7 @@ impl Shell {
             content.push(group(rows.chain(used_at(&account, cx))));
         }
         content.extend(self.render_runs_on(id, cx));
-        content.extend(listed.agent.and_then(|agent| self.profiles_of(agent, cx)));
+        content.extend(self.profiles_of(id, cx));
         content.extend(self.render_its_view(id, window, cx));
         content.extend(self.where_threads_go(id, cx));
         content.extend(self.opens_its_page(id, cx));

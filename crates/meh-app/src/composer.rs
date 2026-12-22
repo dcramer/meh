@@ -24,10 +24,10 @@ use meh_client::{
     limits,
     outbox::is_starting,
     pleasantries::{Moment, say},
-    words,
+    sign_ins, words,
 };
 use meh_link::{
-    api::{StartThread, profiles::Room, threads::StopThread},
+    api::{StartThread, profiles::Room, sign_ins::SignInTo, threads::StopThread},
     habitat, place,
     shared::Where,
 };
@@ -377,7 +377,7 @@ impl Shell {
         }
         let (worker, summary) = (listed.worker, listed.summary.clone());
         let profile = summary.profile;
-        if let Some(why) = place::why_off(&hub.index, worker, profile) {
+        if let Some(why) = place::why_off(&hub.index, Some(worker), profile) {
             let Some(change) = turning_on(&hub.index, profile) else {
                 return self.cant(why, cx);
             };
@@ -404,10 +404,18 @@ impl Shell {
             } else {
                 hub.device_name(worker)
             };
+            let (title, why) = if sign_ins::has_key(&shared.account) {
+                let to = SignInTo::Profile { profile, on: None };
+                let title = sign_ins::not_signed_in(&hub.index, to);
+                (title, "Your message is still here.".to_owned())
+            } else {
+                let why = format!("{place} got signed out. Your message is still here.");
+                (format!("Sign in to {}?", shared.name), why)
+            };
             return self.confirm(
-                format!("Sign in to {}?", shared.name),
-                format!("{place} got signed out. Your message is still here."),
-                "Sign in",
+                title,
+                why,
+                sign_ins::button(&shared.account),
                 then(move |shell, window, cx| shell.sign_in_to(profile, window, cx)),
                 window,
                 cx,

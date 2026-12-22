@@ -1,6 +1,6 @@
 ---
 title: Profiles
-description: A profile is an agent and the account that pays for it.
+description: A profile is a plan or a key, and the agents that use it.
 ---
 
 import Grid from "../../../drawings/Grid.astro";
@@ -18,7 +18,7 @@ meh makes one for each Claude account that's already signed in on a worker. Add 
 | | You sign in |
 | --- | --- |
 | **The agent's own sign-in,** such as a Claude subscription | On each worker |
-| **API key** | Once |
+| **API key** from the agent's maker, or from OpenRouter for several agents | Once |
 | **Sign in with ChatGPT,** for Codex | Once |
 | **Agent Platform,** for Antigravity | On each worker, with `gcloud` |
 | **What Claude Code or Codex is set up with there,** such as Amazon Bedrock | On each worker, outside meh |
@@ -48,7 +48,7 @@ If an agent starts a thread there first, the thread waits and starts by itself o
   caption="Lent means in memory only, and gone when mehd stops. Clients never have any of these."
 />
 
-Claude Code and Antigravity get an API key as an environment variable, so commands they run can use it too. With ChatGPT, the sign-in never leaves the gateway, and a worker gets a pass that soon runs out.
+Claude Code and Antigravity get an API key as an environment variable, and Codex gets one from OpenRouter that way, so commands they run can use it too. With ChatGPT, the sign-in never leaves the gateway, and a worker gets a pass that soon runs out.
 
 Remove a profile and meh deletes its key, or signs out of ChatGPT. A sign-in kept on a device can only be signed out there, so the
 app shows you the command.

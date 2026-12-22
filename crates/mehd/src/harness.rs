@@ -20,6 +20,7 @@ use meh_link::{release::Version, servers::CONNECTORS};
 use meh_proto::{
     content::Block,
     event::ModelChoice,
+    extension::Provider,
     id::QuestionId,
     profile::{Account, Harness, Model},
     quota::Reading,
@@ -111,7 +112,7 @@ pub trait OnDevice: Sync {
     fn has_one_account_a_device(&self) -> bool {
         false
     }
-    fn gets_to_its_models(&self, _: &Account) -> Option<GetsToItsModels> {
+    fn gets_to_its_models(&self, _: &Account, _: Option<&Provider>) -> Option<GetsToItsModels> {
         None
     }
     fn models_file(&self, _: &SignInSpec, _: Option<Version>) -> Option<PathBuf> {

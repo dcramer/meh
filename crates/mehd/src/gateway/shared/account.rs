@@ -197,7 +197,7 @@ async fn page(
         });
     }
     let next = pages::next(answer.headers(), at);
-    let bytes = whole(answer, host, room).await?;
+    let bytes = whole(answer, host, room, LARGEST).await?;
     let json = serde_json::from_slice(&bytes);
     let mut json = json.map_err(|_| refused(format!("{host} answered with something else")))?;
     hidden.leave(&mut json);
@@ -209,12 +209,17 @@ async fn page(
     })
 }
 
-async fn whole(mut answer: Response, host: &str, room: &mut usize) -> Result<Vec<u8>> {
+pub async fn whole(
+    mut answer: Response,
+    host: &str,
+    room: &mut usize,
+    most: usize,
+) -> Result<Vec<u8>> {
     let mut all = vec![];
     let lost = |_| refused(format!("lost the connection to {host}"));
     while let Some(chunk) = answer.chunk().await.map_err(lost)? {
         *room = room.checked_sub(chunk.len()).ok_or_else(|| {
-            let most = LARGEST / 1024 / 1024;
+            let most = most / 1024 / 1024;
             refused(format!("{host} answered with more than {most} MB"))
         })?;
         all.extend_from_slice(&chunk);

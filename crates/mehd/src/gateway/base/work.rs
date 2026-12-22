@@ -25,7 +25,11 @@ const STOPPED: &str = "the gateway stopped looking at that";
 
 fn most(of: Kind) -> Option<usize> {
     match of {
-        Kind::Skills | Kind::SignIns | Kind::NewestAgents => Some(4),
+        Kind::Skills
+        | Kind::SignIns
+        | Kind::NewestAgents
+        | Kind::ProviderModels
+        | Kind::ProviderCredit => Some(4),
         Kind::Icons => Some(6),
         Kind::SkillPacks
         | Kind::ExtensionUpdates

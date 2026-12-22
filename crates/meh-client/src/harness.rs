@@ -26,7 +26,7 @@ impl By {
             Account::ChatGpt { .. } => Some(Self::Plan),
             Account::Subscription { .. } => Some(Self::Subscription),
             Account::AgentPlatform { .. } => Some(Self::AgentPlatform),
-            Account::OnDevice { .. } => None,
+            Account::Provider { .. } | Account::OnDevice { .. } => None,
         }
     }
 }
@@ -48,6 +48,7 @@ pub fn limits_seen_elsewhere(account: &Account) -> Option<&'static SeenElsewhere
         Account::ChatGpt { .. } => Some(&CHATGPT),
         Account::Subscription { .. }
         | Account::ApiKey { .. }
+        | Account::Provider { .. }
         | Account::AgentPlatform { .. }
         | Account::OnDevice { .. } => None,
     }
@@ -60,7 +61,7 @@ pub struct Way {
 }
 
 pub struct Key {
-    pub title: &'static str,
+    pub from: &'static str,
     pub starts: &'static str,
 }
 
@@ -71,23 +72,14 @@ pub struct Accounts {
     pub signed_in_nameless: Option<&'static str>,
 }
 
-const BILLED: &str = "Billed per use";
-
 const CLAUDE_CODE: About = About {
-    ways: &[
-        Way {
-            by: By::Subscription,
-            name: "Claude subscription",
-            detail: "Pro, Max, Team or Enterprise",
-        },
-        Way {
-            by: By::Key,
-            name: "API key",
-            detail: BILLED,
-        },
-    ],
+    ways: &[Way {
+        by: By::Subscription,
+        name: "Claude",
+        detail: "Pro, Max, Team or Enterprise",
+    }],
     key: Key {
-        title: "Add a Claude API key",
+        from: "Anthropic",
         starts: "sk-ant-…",
     },
     site: Harness::ClaudeCode.site(),
@@ -103,20 +95,13 @@ const CLAUDE_CODE: About = About {
 };
 
 const CODEX: About = About {
-    ways: &[
-        Way {
-            by: By::Plan,
-            name: "ChatGPT plan",
-            detail: "",
-        },
-        Way {
-            by: By::Key,
-            name: "API key",
-            detail: BILLED,
-        },
-    ],
+    ways: &[Way {
+        by: By::Plan,
+        name: "ChatGPT",
+        detail: "Plus, Pro, Business or Enterprise",
+    }],
     key: Key {
-        title: "Add an OpenAI API key",
+        from: "OpenAI",
         starts: "sk-…",
     },
     site: Harness::Codex.site(),
@@ -134,23 +119,18 @@ const CODEX: About = About {
 const ANTIGRAVITY: About = About {
     ways: &[
         Way {
-            by: By::Key,
-            name: "Gemini API key",
-            detail: BILLED,
+            by: By::Subscription,
+            name: "Google",
+            detail: "Free, Plus, Pro or Ultra",
         },
         Way {
             by: By::AgentPlatform,
-            name: "Google Cloud project",
-            detail: "Billed to the project",
-        },
-        Way {
-            by: By::Subscription,
-            name: "Google account",
-            detail: "Free, Plus, Pro or Ultra",
+            name: "Google Cloud",
+            detail: "Billed to a project",
         },
     ],
     key: Key {
-        title: "Add a Gemini API key",
+        from: "Gemini",
         starts: "AIza…",
     },
     site: Harness::Antigravity.site(),
@@ -167,6 +147,15 @@ const ANTIGRAVITY: About = About {
 
 pub fn agent_icon(harness: Harness) -> String {
     format!("agent-{}", harness.slug())
+}
+
+pub fn models_by(maker: &str) -> &str {
+    match maker {
+        "anthropic" => "Claude",
+        "openai" => "GPT",
+        "google" => "Gemini",
+        maker => maker,
+    }
 }
 
 pub fn about(of: Harness) -> &'static About {

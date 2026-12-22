@@ -1,3 +1,4 @@
+use crate::sign_ins;
 use meh_link::api::Index;
 use meh_proto::id::{DeviceId, ProfileId};
 use serde::Serialize;
@@ -8,6 +9,7 @@ use std::collections::BTreeMap;
 pub struct ProfileName {
     pub agent: String,
     pub name: String,
+    pub has_key: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -28,6 +30,7 @@ impl Names {
             let name = ProfileName {
                 agent: profile.harness.short_name().to_owned(),
                 name: profile.name.clone(),
+                has_key: sign_ins::has_key(&profile.account),
             };
             (*id, name)
         });

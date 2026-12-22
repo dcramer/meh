@@ -35,6 +35,10 @@ impl Links {
         self.knows_extensions >= SINCE_AGENTS
     }
 
+    pub fn knows_providers(self) -> bool {
+        self.knows_extensions >= SINCE_AGENTS
+    }
+
     pub fn path(self) -> String {
         let asked = serde_urlencoded::to_string(self).expect("both are only text");
         format!("{ORDERS}?{asked}")

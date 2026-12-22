@@ -8,6 +8,7 @@ use meh_link::{
     },
     place,
     release::Version,
+    shared::Off,
     shared::setting::Setting as _,
 };
 use meh_proto::{
@@ -221,21 +222,31 @@ pub fn would_stop(index: &Index, change: &Change, now: u64) -> usize {
     if change.apply(&mut after.state, now).is_err() {
         return 0;
     }
-    let is_off = |index, its: &Listed| place::why_off(index, its.worker, its.summary.profile);
+    let is_off = |index, its: &Listed| place::why_off(index, Some(its.worker), its.summary.profile);
     let working = index.threads.values().filter(|its| its.status.is_busy());
     let stops = working.filter(|its| is_off(index, its).is_none() && is_off(&after, its).is_some());
     stops.count()
 }
 
+pub fn what_turning_off_stops(index: &Index, change: &Change, now: u64) -> Option<String> {
+    let stops = would_stop(index, change, now);
+    let threads = words::count(stops as u64, "working thread");
+    (stops > 0).then(|| {
+        format!("{threads} will stop. Nothing is lost, and you can go on once it's on again.")
+    })
+}
+
 pub fn turning_on(index: &Index, profile: ProfileId) -> Option<Change> {
-    let agent = index.state.profiles.get(&profile)?.harness;
-    index
-        .state
-        .agent_is_off(agent)
-        .then(|| Change::TurnExtension {
-            extension: agent.slug().to_owned(),
-            on: true,
-        })
+    let on = true;
+    Some(match index.state.whats_off(profile)? {
+        Off::Extension { id, .. } => Change::TurnExtension { extension: id, on },
+        Off::WithThatKey { key, agent, .. } => Change::KeyAgent {
+            key,
+            agent,
+            profile,
+            on,
+        },
+    })
 }
 
 pub fn overall(index: &Index) -> Option<Overall> {

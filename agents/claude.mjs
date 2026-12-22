@@ -107,7 +107,7 @@ function saysWhenItGoesOn({ run, folder }) {
 
 const SIGNS_IN = /^CLAUDE_CODE_(USE_|SKIP_\w+_AUTH$|OAUTH_|API_KEY_|CLIENT_)/;
 
-function environment({ config_dir, as_it_is, on_plan, api_key, env }) {
+function environment({ config_dir, as_it_is, on_plan, api_key, provider, env }) {
   const result = { ...process.env };
   const inClaudeCode = 'CLAUDECODE' in result;
   for (const name of Object.keys(result)) {
@@ -128,6 +128,7 @@ function environment({ config_dir, as_it_is, on_plan, api_key, env }) {
   if (api_key) {
     result.ANTHROPIC_API_KEY = api_key;
   }
+  Object.assign(result, provider);
   if (config_dir) result.CLAUDE_CONFIG_DIR = config_dir;
   result.MCP_TIMEOUT ??= '120000';
   result.DISABLE_AUTOUPDATER = '1';
@@ -155,12 +156,12 @@ const addressOf = ({ env }) => env?.ANTHROPIC_BASE_URL ?? ANTHROPICS_OWN_ADDRESS
 const keepsToOneAccount = ({ as_it_is, on_plan }) => !as_it_is || on_plan;
 
 function paying(params) {
-  const { as_it_is, api_key } = params;
+  const { as_it_is, api_key, provider } = params;
   const env = Object.fromEntries(OTHER_WAYS_TO_PAY.map((name) => [name, '']));
   env.ANTHROPIC_BASE_URL = addressOf(params);
   if (!as_it_is) env.CLAUDE_CODE_OAUTH_TOKEN = '';
   if (api_key) env.ANTHROPIC_API_KEY = api_key;
-  return env;
+  return { ...env, ...provider };
 }
 
 const PROXIES = ['HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY'];

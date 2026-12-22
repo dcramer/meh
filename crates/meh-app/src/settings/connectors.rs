@@ -648,7 +648,7 @@ impl Shell {
             value: Hidden(value),
         };
         Answer::Waits(Wait {
-            on: link.ask_again(key),
+            on: Box::pin(link.ask_again(key)),
             to,
             then: then(|_, _, _| {}),
         })

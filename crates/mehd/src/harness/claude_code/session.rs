@@ -1,5 +1,6 @@
 use super::{
     background::{LOOKS_EVERY, Watching},
+    provider,
     translator::{CAPABILITIES, Translator},
 };
 use crate::{
@@ -211,6 +212,7 @@ impl Sidecar {
             "as_it_is": sign_in.as_it_is,
             "on_plan": sign_in.on_plan,
             "api_key": sign_in.api_key,
+            "provider": provider::variables(sign_in, Some(&spec.choice.model)),
             "env": environment,
             "instructions": spec.instructions,
             "tools": spec.tools,
@@ -533,6 +535,9 @@ fn pays_instead(account: &Value, sign_in: &SignInSpec) -> Option<String> {
         SignInSpec {
             api_key: Some(_), ..
         } => KEY,
+        SignInSpec {
+            provider: Some(_), ..
+        } => provider::KEY,
         SignInSpec { as_it_is: true, .. } => Harness::ClaudeCode.plan_token().unwrap_or_default(),
         _ => "",
     };
@@ -588,6 +593,7 @@ impl Drop for Claude {
 fn who_asks(claude: &Path, sign_in: &SignInSpec) -> Value {
     json!({"claude_code": claude, "config_dir": sign_in.home,
         "as_it_is": sign_in.as_it_is, "api_key": sign_in.api_key,
+        "provider": provider::variables(sign_in, None),
         "env": search_path::latest().into_iter().collect::<BTreeMap<_, _>>()})
 }
 

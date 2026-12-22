@@ -1104,16 +1104,14 @@ impl Desk {
     }
 
     fn profiles_off(&self, state: &State) -> BTreeSet<ProfileId> {
-        if state.agents_on().count() == Harness::ALL.len() {
-            return BTreeSet::new();
-        }
-        let agent_of = |id: &ProfileId| match state.profiles.get(id) {
-            Some(its) => Some(its.harness),
-            None => self.catalog().harness(*id),
+        let is_off = |id: &ProfileId| {
+            let is_gone = !state.profiles.contains_key(id);
+            let agent = is_gone.then(|| self.catalog().harness(*id)).flatten();
+            !state.is_on(*id) || agent.is_some_and(|agent| state.agent_is_off(agent))
         };
         let mut all = self.0.worker.profiles_in_use();
         all.extend(state.profiles.keys());
-        all.retain(|id| agent_of(id).is_some_and(|agent| state.agent_is_off(agent)));
+        all.retain(is_off);
         all
     }
 

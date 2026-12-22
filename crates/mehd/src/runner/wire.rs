@@ -23,7 +23,7 @@ use meh_screens::host::Used;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
@@ -126,13 +126,31 @@ pub struct PlanSpec {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ProviderSpec {
+    pub name: String,
+    pub api: String,
+    pub key: String,
+    pub lent_as: String,
+    pub models: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SignInSpec {
     pub home: Option<PathBuf>,
     pub api_key: Option<String>,
     pub plan: Option<PlanSpec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<ProviderSpec>,
     pub cloud: Option<Cloud>,
     pub as_it_is: bool,
     pub on_plan: bool,
+}
+
+impl SignInSpec {
+    pub fn is_lent(&self) -> bool {
+        self.api_key.is_some() || self.plan.is_some() || self.provider.is_some()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -867,6 +885,13 @@ mod tests {
                     name: "chatgpt-1".to_owned(),
                     api: "https://api.openai.com/v1".to_owned(),
                 }),
+                provider: Some(ProviderSpec {
+                    name: "Acme".to_owned(),
+                    api: "https://models.acme.dev/api".to_owned(),
+                    key: "k".to_owned(),
+                    lent_as: "provider/1".to_owned(),
+                    models: ["big".to_owned()].into(),
+                }),
                 cloud: Some(Cloud {
                     project: "p".to_owned(),
                     location: "us-central1".to_owned(),
@@ -1163,6 +1188,7 @@ mod tests {
                             name: "p".to_owned(),
                             api: "https://a".to_owned(),
                         }),
+                        provider: None,
                         cloud: Some(Cloud {
                             project: "pr".to_owned(),
                             location: "us".to_owned(),

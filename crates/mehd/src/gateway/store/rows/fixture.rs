@@ -14,7 +14,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     extension,
-    id::{ConnectorId, DeviceId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
+    id::{ConnectorId, DeviceId, KeyId, MessageId, ProfileId, ProjectId, QuestionId, ThreadId},
     profile::{Account, Harness},
     skills::Picked,
 };
@@ -30,6 +30,7 @@ pub struct Those {
     pub device: DeviceId,
     pub project: ProjectId,
     pub profile: ProfileId,
+    pub key: KeyId,
     pub connector: ConnectorId,
     pub thread: ThreadId,
 }
@@ -41,6 +42,7 @@ impl Those {
             device: DeviceId::made_at(number * 10),
             project: ProjectId::made_at(number * 10 + 1),
             profile: ProfileId::made_at(number * 10 + 2),
+            key: KeyId::made_at(number * 10 + 6),
             connector: ConnectorId::made_at(number * 10 + 3),
             thread: ThreadId::made_at(number * 10 + 4),
         }
@@ -169,6 +171,11 @@ fn settings(db: &Connection, its: &Those) {
         ("device", its.device.to_string(), json!(device)),
         ("project", its.project.to_string(), json!(project)),
         ("profile", its.profile.to_string(), json!(profile)),
+        (
+            "provider_key",
+            its.key.to_string(),
+            json!({"models": ["big"]}),
+        ),
         ("connector", its.connector.to_string(), json!(connector)),
         ("skills", its.named("acme/skills"), json!(skills)),
         ("extension", is_on(its), extension),
@@ -401,6 +408,11 @@ fn kept(db: &Connection, its: &Those) {
             KeptKind::PullRequest,
             format!("acme/api#{}", its.number),
             json!({"is": pr, "as_of_ms": 1, "mark": "m"}),
+        ),
+        (
+            KeptKind::ProviderModels,
+            its.key.to_string(),
+            json!({"models": [], "as_of_ms": now}),
         ),
         (KeptKind::ReadUpto, thread.to_string(), json!(5)),
         (KeptKind::Receipt, device.to_string(), receipt),

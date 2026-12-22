@@ -40,7 +40,7 @@ internal fun ProfilesScreen(gateway: Gateway, back: () -> Unit, open: (String) -
         }
     }) {
         if (profiles.isEmpty()) {
-            NoProfiles(gateway, "A profile is an agent and the account it uses.", open)
+            NoProfiles(gateway, "A profile is a plan or a key, and the agents that use it.", open)
         } else SettingsGroup {
             for (profile in profiles) {
                 Setting(
@@ -90,6 +90,7 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
     val id = profile.str("id")
     val name = profile.str("name")
     val needs = profile.str("sign_in_on")
+    val key = profile.str("key").ifEmpty { null }
     var signingIn by rememberSaveable(id) { mutableStateOf<String?>(null) }
     var dialog by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
@@ -107,6 +108,12 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
                 MenuChoice("Rename") {
                     menu = false
                     dialog = "rename"
+                }
+                if (key != null) {
+                    MenuChoice("Replace key…") {
+                        menu = false
+                        signingIn = ""
+                    }
                 }
                 if (profile.bool("can_sign_in_again")) {
                     MenuChoice("Sign in again") {
@@ -127,8 +134,10 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
                 Panel {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         StateMark("needs_you")
-                        Text("Not signed in", Modifier.weight(1f), style = Type.sans(Size.control, FontWeight.Medium), color = look.text)
-                        if (needs.isNotEmpty()) PlainButton("Sign in") { signingIn = needs }
+                        Text(profile.str("needs"), Modifier.weight(1f), style = Type.sans(Size.control, FontWeight.Medium), color = look.text)
+                        if (!profile.isNull("sign_in_button")) {
+                            PlainButton(profile.str("sign_in_button")) { signingIn = needs }
+                        }
                     }
                 }
             }
@@ -154,6 +163,7 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
                 }
             }
         }
+        if (key != null) KeySections(gateway, key, name)
         GroupPicker(gateway, profile.str("group"), { dialog = "group" }, ::group)
         if (!profile.isNull("limits_about")) {
             RowGroup("Limits") {

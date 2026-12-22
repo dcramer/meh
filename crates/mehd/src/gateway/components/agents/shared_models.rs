@@ -17,7 +17,7 @@ use meh_link::{
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
-    profile::{Harness, Model},
+    profile::{Account, Harness, Model},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -40,6 +40,10 @@ enum With {
 }
 
 type Lookup = (ProfileId, With);
+
+fn are_alike(account: &Account) -> bool {
+    account.is_shared() && account.provider().is_none()
+}
 
 fn key((profile, with): &Lookup) -> Key {
     let with = match with {
@@ -66,7 +70,7 @@ pub(super) fn on_each_device(
     by: &SaidBy,
 ) -> SaidBy {
     let its = settings.profiles.get(&profile);
-    let Some(shared) = its.filter(|its| its.account.is_shared()) else {
+    let Some(shared) = its.filter(|its| are_alike(&its.account)) else {
         return by.clone();
     };
     let devices = by.keys().chain(index.workers.keys());
@@ -95,7 +99,7 @@ pub(super) fn for_all_alike(
 ) -> Vec<Change> {
     let settings = step.settings();
     let its = settings.profiles.get(&profile);
-    let shared = its.filter(|its| its.account.is_shared());
+    let shared = its.filter(|its| are_alike(&its.account));
     let is_alike =
         |info| shared.is_some_and(|its| version(info, its.harness) == Some(said.is.agent.as_str()));
     let workers = step.index().workers.iter();
@@ -116,7 +120,7 @@ fn who_could_look(view: &View) -> BTreeMap<Lookup, BTreeSet<DeviceId>> {
     let index = view.index();
     let mut all = BTreeMap::<_, BTreeSet<_>>::new();
     let profiles = index.state.profiles.iter();
-    for (profile, its) in profiles.filter(|(_, its)| its.account.is_shared()) {
+    for (profile, its) in profiles.filter(|(_, its)| are_alike(&its.account)) {
         for (device, info) in &index.workers {
             let agents = &info.agents;
             let can_look = info.online

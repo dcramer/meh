@@ -16,20 +16,22 @@ use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::input::InputState, *};
 use meh_client::find::is_many;
-use meh_client::link::Asked;
 use meh_client::look::Theme;
 use meh_client::pleasantries::{Moment, say};
 use meh_client::{pull_request::Tone, search::Quoted, sidebar::Place};
-use meh_link::find::score;
+use meh_link::{client::ClientError, find::score};
 use meh_proto::{id::ThreadId, profile::Harness, thread::State};
 use std::{
     cmp::Reverse,
+    pin::Pin,
     rc::Rc,
     time::{Duration, Instant},
 };
 
 pub type Then = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
 pub type Submit = Rc<dyn Fn(&mut Shell, String, &mut Window, &mut Context<Shell>) -> Answer>;
+
+pub type Asks = Pin<Box<dyn Future<Output = Result<(), ClientError>>>>;
 
 pub enum Answer {
     Done,
@@ -38,7 +40,7 @@ pub enum Answer {
 }
 
 pub struct Wait {
-    pub on: Asked<()>,
+    pub on: Asks,
     pub to: String,
     pub then: Then,
 }
@@ -769,6 +771,12 @@ impl Shell {
             && let Some(field) = field
         {
             field.update(cx, |field, cx| field.set_masked(true, window, cx));
+        }
+    }
+
+    pub fn names_the_dialog(&mut self, text: &str, button: &str) {
+        if let Some(Over::Dialog(dialog)) = &mut self.over {
+            (dialog.text, dialog.button) = (text.into(), button.into());
         }
     }
 

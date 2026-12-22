@@ -8,7 +8,7 @@
       "api": 5,
       "name": "Claude Code",
       "icon": "agent-claude",
-      "agent": { "in_meh": "claude" }
+      "agent": { "in_meh": "claude", "speaks": ["messages"], "makers": ["anthropic"] }
     }
   }
 }

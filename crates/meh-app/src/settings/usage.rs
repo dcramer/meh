@@ -6,6 +6,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
+    provider_keys::could_start_with,
     usage::{self, DAYS_SHOWN, Day, Used},
     words,
 };
@@ -33,11 +34,14 @@ impl Shell {
             return section_with(title, div(), [row]);
         };
         if used.tokens == 0 {
-            let start = ui::button("new-with", "New thread", ui::Weight::Plain, cx).on_click(
-                cx.listener(move |shell, _, window, cx| shell.new_thread_with(id, window, cx)),
-            );
+            let with = could_start_with(&self.hub.read(cx).index, id);
+            let start = with.map(|id| {
+                ui::button("new-with", "New thread", ui::Weight::Plain, cx).on_click(
+                    cx.listener(move |shell, _, window, cx| shell.new_thread_with(id, window, cx)),
+                )
+            });
             let row = panel(cx).min_h(px(52.)).justify_between();
-            let row = row.child(ui::quiet("Nothing used", cx)).child(start);
+            let row = row.child(ui::quiet("Nothing used", cx)).children(start);
             return section_with(title, div(), [row.id("used")]);
         }
         let tokens = format!("{} tokens", words::tokens(used.tokens));

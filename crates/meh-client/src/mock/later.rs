@@ -8,7 +8,7 @@ use meh_link::{
 };
 use meh_proto::{
     event::{Archived, Event, EventKind, samples::every_kind},
-    id::{MessageId, ThreadId},
+    id::{KeyId, MessageId, ThreadId},
     outline::Turn,
     profile::Harness,
     readable::as_an_app,
@@ -119,6 +119,7 @@ fn index_with_everything() -> Index {
     let (thread, worker) = (thread.to_string(), listed.worker.to_string());
     let connector = index.state.connectors.keys().next().unwrap().to_string();
     let profile = listed.summary.profile.to_string();
+    let key = KeyId::made_at(1).to_string();
     let summary = a_summary_with_everything(&serde_json::to_value(&listed.summary).unwrap());
     let project = listed.project.to_string();
     let [message, other] = [1, 2].map(MessageId::made_at);
@@ -197,6 +198,7 @@ fn index_with_everything() -> Index {
             },
         }),
     );
+    all["state"]["keys"] = json!({key: {"models": ["X"], "off": [profile]}});
     let read: Index = serde_json::from_value(all).unwrap();
     are_full!(&read, Index {
         state, threads, workers, quotas, sign_ins, apps,
@@ -211,6 +213,7 @@ fn index_with_everything() -> Index {
             devices,
             projects,
             profiles,
+            keys,
             connectors,
             diagnostics,
             habitat,

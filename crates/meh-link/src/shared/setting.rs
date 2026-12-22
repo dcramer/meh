@@ -132,10 +132,6 @@ impl State {
         }
     }
 
-    pub fn remove_profile(&mut self, id: ProfileId) {
-        self.profiles.remove(&id);
-    }
-
     pub fn remove_connector(&mut self, id: ConnectorId) {
         self.connectors.remove(&id);
         self.agreed_skills.remove(&id.into());
@@ -221,22 +217,12 @@ impl State {
         self.is_turned_off(agent.slug())
     }
 
-    pub fn has_its_agent_on(&self, id: ProfileId) -> bool {
-        let its = self.profiles.get(&id);
-        its.is_none_or(|its| !self.agent_is_off(its.harness))
-    }
-
     pub fn agents_on(&self) -> impl Iterator<Item = Harness> {
         let all = Harness::ALL.into_iter();
         all.filter(|agent| !self.agent_is_off(*agent))
     }
 
-    pub fn profiles_on(&self) -> impl Iterator<Item = (&ProfileId, &Profile)> {
-        let all = self.profiles.iter();
-        all.filter(|(_, its)| !self.agent_is_off(its.harness))
-    }
-
-    fn is_turned_off(&self, id: &str) -> bool {
+    pub(super) fn is_turned_off(&self, id: &str) -> bool {
         let kept = self.extensions.get(id);
         self.extensions_off.contains(id) && kept.is_some_and(|kept| kept.is_known_to(API))
     }

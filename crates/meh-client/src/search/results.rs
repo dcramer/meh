@@ -274,7 +274,7 @@ fn places_named(index: &Index, read: &Typed, pages: &Pages) -> Vec<Match> {
     let connectors = connectors.map(|id| (Place::Connector(id), "Connector", ""));
     let skills = skills::repositories(index).into_iter();
     let skills = skills.map(|it| (Place::Skills(it.id), "Skills", ""));
-    let profiles = state.profiles_on();
+    let profiles = state.once_for_each_key();
     let profiles = profiles.map(|(id, _)| (Place::Profile(*id), "Profile", "limits usage"));
     let all = chat.into_iter().chain(projects).chain(doing).map(plain);
     let all = all.chain(devices).chain(connectors).chain(skills);

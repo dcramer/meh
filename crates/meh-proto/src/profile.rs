@@ -1,3 +1,4 @@
+use crate::id::KeyId;
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
@@ -134,7 +135,7 @@ impl Harness {
 
     pub fn in_a_sandbox(self, account: &Account) -> InASandbox {
         match (self, account) {
-            (Self::ClaudeCode | Self::Codex, Account::ApiKey { .. })
+            (Self::ClaudeCode | Self::Codex, Account::ApiKey { .. } | Account::Provider { .. })
             | (Self::Codex, Account::ChatGpt { .. }) => InASandbox::ThroughMeh,
             (Self::ClaudeCode, Account::Subscription { .. }) => InASandbox::SignsInApart,
             _ => InASandbox::CantRun,
@@ -194,6 +195,11 @@ pub enum Account {
         #[serde(default)]
         ends: String,
     },
+    Provider {
+        key: KeyId,
+        provider: String,
+        ends: String,
+    },
     ChatGpt {
         id: String,
         email: Option<String>,
@@ -236,7 +242,7 @@ impl Account {
 
     pub fn pays_per_use(&self) -> bool {
         match self {
-            Self::ApiKey { .. } | Self::AgentPlatform { .. } => true,
+            Self::ApiKey { .. } | Self::Provider { .. } | Self::AgentPlatform { .. } => true,
             Self::OnDevice { way } => {
                 let mut tokens = Harness::ALL.iter().filter_map(|of| of.plan_token());
                 tokens.all(|token| token != way)
@@ -253,22 +259,39 @@ impl Account {
     }
 
     pub fn key(key: &str) -> Self {
-        let ends = key
-            .chars()
-            .rev()
-            .take(4)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
         Self::ApiKey {
             organization: None,
-            ends,
+            ends: end_of(key),
+        }
+    }
+
+    pub fn at_provider(provider: &str, id: KeyId, key: &str) -> Self {
+        Self::Provider {
+            key: id,
+            provider: provider.to_owned(),
+            ends: end_of(key),
+        }
+    }
+
+    pub fn provider_key(&self) -> Option<KeyId> {
+        match self {
+            Self::Provider { key, .. } => Some(*key),
+            _ => None,
+        }
+    }
+
+    pub fn provider(&self) -> Option<&str> {
+        match self {
+            Self::Provider { provider, .. } => Some(provider),
+            _ => None,
         }
     }
 
     pub fn is_shared(&self) -> bool {
-        matches!(self, Self::ApiKey { .. } | Self::ChatGpt { .. })
+        matches!(
+            self,
+            Self::ApiKey { .. } | Self::Provider { .. } | Self::ChatGpt { .. }
+        )
     }
 
     pub fn is_signed_in_on_each_device(&self) -> bool {
@@ -315,11 +338,17 @@ impl Account {
                 self.has_the_email_of(other) && ids.is_none_or(|(a, b)| a.id == b.id)
             }
             (Self::ApiKey { ends: a, .. }, Self::ApiKey { ends: b, .. }) => a == b && !a.is_empty(),
+            (Self::Provider { key: a, .. }, Self::Provider { key: b, .. }) => a == b,
             (Self::ChatGpt { id: a, .. }, Self::ChatGpt { id: b, .. }) => a == b,
             (Self::ApiKey { .. }, _) | (_, Self::ApiKey { .. }) => false,
             _ => self == other,
         }
     }
+}
+
+fn end_of(key: &str) -> String {
+    let skipped = key.chars().count().saturating_sub(4);
+    key.chars().skip(skipped).collect()
 }
 
 impl Model {

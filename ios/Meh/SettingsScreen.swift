@@ -111,7 +111,7 @@ struct ProfilesScreen: View {
                 VStack(alignment: .leading, spacing: 24) {
                     if gateway.profiles.isEmpty {
                         VStack(alignment: .leading, spacing: 14) {
-                            Text("A profile is an agent and the account it uses.")
+                            Text("A profile is a plan or a key, and the agents that use it.")
                                 .font(.reading)
                                 .foregroundStyle(look.quiet)
                                 .fixedSize(horizontal: false, vertical: true)

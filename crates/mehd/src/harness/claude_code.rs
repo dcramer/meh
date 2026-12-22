@@ -1,4 +1,5 @@
 mod background;
+mod provider;
 mod session;
 mod translator;
 
@@ -23,6 +24,7 @@ use crate::{
 use axum::http::Method;
 use meh_link::release::Version;
 use meh_proto::{
+    extension::{Api, Provider},
     profile::{Account, Harness, Organization},
     quota::Reading,
     skills::Skill,
@@ -128,7 +130,11 @@ impl super::OnDevice for OnDevice {
         true
     }
 
-    fn gets_to_its_models(&self, account: &Account) -> Option<GetsToItsModels> {
+    fn gets_to_its_models(
+        &self,
+        account: &Account,
+        provider: Option<&Provider>,
+    ) -> Option<GetsToItsModels> {
         match account {
             Account::Subscription { .. } => Some(GetsToItsModels::Itself {
                 kept_where: KEEPS_ITS_SIGN_IN_IN,
@@ -148,6 +154,14 @@ impl super::OnDevice for OnDevice {
                     ]),
                     settings: vec![],
                 },
+            }),
+            Account::Provider { .. } => Some(GetsToItsModels::ThroughMeh {
+                service: ModelService::of_a_provider(
+                    provider?.apis.get(&Api::Messages)?,
+                    &ASKS,
+                    &["beta"],
+                ),
+                told: |_| Told::default(),
             }),
             Account::ChatGpt { .. } | Account::AgentPlatform { .. } | Account::OnDevice { .. } => {
                 None

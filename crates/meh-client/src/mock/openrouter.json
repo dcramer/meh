@@ -1,0 +1,52 @@
+{
+  "extensions": {
+    "claude": {
+      "api": 5,
+      "name": "Claude Code",
+      "icon": "box",
+      "agent": { "in_meh": "claude", "speaks": ["messages"], "makers": ["anthropic"] }
+    },
+    "codex": {
+      "api": 5,
+      "name": "Codex",
+      "icon": "box",
+      "agent": { "in_meh": "codex", "speaks": ["responses"], "makers": ["openai"] }
+    },
+    "openrouter": {
+      "api": 5,
+      "name": "OpenRouter",
+      "icon": "openrouter",
+      "provider": {
+        "apis": {
+          "messages": { "at": "https://openrouter.ai/api/v1" },
+          "responses": { "at": "https://openrouter.ai/api/v1" }
+        },
+        "models": { "at": "https://openrouter.ai/api/v1/models" },
+        "check": { "at": "https://openrouter.ai/api/v1/key" },
+        "credit": { "at": "https://openrouter.ai/api/v1/key", "left": "/data/left", "in": "usd" },
+        "add_credit": "https://openrouter.ai/credits"
+      }
+    }
+  },
+  "families": [
+    {
+      "name": "Claude",
+      "agent": "claude",
+      "models": [
+        { "id": "anthropic/opus", "name": "Claude Opus", "days": 9, "micros_in": 4000000, "micros_out": 20000000 },
+        { "id": "anthropic/sonnet", "name": "Claude Sonnet", "days": 40, "micros_in": 2000000, "micros_out": 10000000 },
+        { "id": "anthropic/haiku", "name": "Claude Haiku", "days": 60, "micros_in": 100000, "micros_out": 500000 },
+        { "id": "anthropic/opus-old", "name": "Claude Opus, last year's", "days": 400, "micros_in": 5000000, "micros_out": 25000000 }
+      ]
+    },
+    {
+      "name": "GPT",
+      "agent": "codex",
+      "models": [
+        { "id": "openai/gpt", "name": "GPT", "days": 12, "micros_in": 2000000, "micros_out": 10000000 },
+        { "id": "openai/gpt-mini", "name": "GPT mini", "days": 50, "micros_in": 200000, "micros_out": 1250000 },
+        { "id": "openai/gpt-old", "name": "GPT, last year's", "days": 380, "micros_in": 5000000, "micros_out": 30000000 }
+      ]
+    }
+  ]
+}
