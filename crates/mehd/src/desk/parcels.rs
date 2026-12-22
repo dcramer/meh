@@ -78,6 +78,7 @@ fn why_not(given: &str, why: NotTaken) -> Problem {
     let problem = Problem::usage(why.about(given));
     match why {
         NotTaken::IsAFolder => problem.hint("an archive of it"),
+        NotTaken::IsASecret => Problem::refused(problem.text),
         _ => problem,
     }
 }
@@ -138,16 +139,26 @@ impl Desk {
         self.0.offered.lock().unwrap()
     }
 
-    async fn take_out(&self, thread: ThreadId, given: &str, most: u64) -> Result<Taken, Problem> {
+    pub async fn take_out(
+        &self,
+        thread: ThreadId,
+        given: &str,
+        wants: Wants,
+    ) -> Result<Result<Taken, NotTaken>, String> {
         let habitat = self.worker().habitat(thread).map_err(say)?;
         if self.holds_a_secret_at(&habitat.runs_in().join(given)) {
-            return Err(Problem::refused(
-                "a key the person gave you stays in its file",
-            ));
+            return Ok(Err(NotTaken::IsASecret));
         }
-        let wants = Wants::a_file(most);
-        let taken = habitat.take_out(given.to_owned(), wants).await;
-        let taken = taken.map_err(say)?;
+        habitat.take_out(given.to_owned(), wants).await.map_err(say)
+    }
+
+    async fn take_a_file(
+        &self,
+        thread: ThreadId,
+        given: &str,
+        most: u64,
+    ) -> Result<Taken, Problem> {
+        let taken = self.take_out(thread, given, Wants::a_file(most)).await?;
         taken.map_err(|why| why_not(given, why))
     }
 
@@ -160,7 +171,7 @@ impl Desk {
         let mut left = self.worker().advanced().parcel_bytes;
         for given in paths {
             let name = name_of(given);
-            let taken = self.take_out(thread, given, left).await?;
+            let taken = self.take_a_file(thread, given, left).await?;
             let mut path = taken.path().to_owned();
             if taken.is_a_copy() {
                 let (files, name) = (self.home().files(), name.clone());
@@ -184,7 +195,7 @@ impl Desk {
         given: &str,
         most: u64,
     ) -> Result<Contents, Problem> {
-        let taken = self.take_out(thread, given, most).await?;
+        let taken = self.take_a_file(thread, given, most).await?;
         let read = meh_telemetry::blocking(move || read_up_to(most, taken.path()));
         let (name, bytes) = (name_of(given), read.await.map_err(say)?);
         let bytes = bytes.map_err(|why| why_not(given, why))?;

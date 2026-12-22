@@ -343,6 +343,11 @@ async fn one_on_the_device_gets_paths_from_the_worktree_and_is_no_part_of_it() {
 
     let why = given(json!({"app": "none"})).await.unwrap_err();
     assert_eq!(why, "there's no file none");
+    let key = Hidden("sk-1234".to_owned());
+    let files = remote.desk.home().files();
+    let key = files.save_secret(thread, "KEY", &key, crate::place::now_ms() + 60_000);
+    let why = given(json!({"app": key.unwrap()})).await.unwrap_err();
+    assert_eq!(why, "a key the person gave you stays in its file");
     let why = given(json!({"app": 1})).await.unwrap_err();
     assert_eq!(why, "app has to be text");
     let listed = remote.desk.proxy();

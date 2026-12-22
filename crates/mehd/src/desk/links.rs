@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use url::Url;
 
 const OUTSIDE: &str = "that's outside this thread's folder";
-pub(super) const SECRET: &str = "that's a key you gave it, which meh doesn't show";
+const SECRET: &str = "that's a key you gave it, which meh doesn't show";
 const GONE: &str = "that file is gone";
 const GUARDED: &str = "macOS keeps that folder private, so meh can't open it";
 
@@ -38,6 +38,7 @@ pub(super) fn why_not(why: NotTaken) -> Failure {
         NotTaken::IsMissing => Failure::new(FailureKind::Gone, GONE),
         NotTaken::IsAFolder => "that's a folder".into(),
         NotTaken::IsNoFile => "that isn't a file".into(),
+        NotTaken::IsASecret => SECRET.into(),
         why => why.about("that").into(),
     }
 }
@@ -105,6 +106,13 @@ impl Desk {
         })
     }
 
+    fn file_at(&self, path: PathBuf) -> Result<Taken, Failure> {
+        match self.holds_a_secret_at(&path) {
+            true => Err(why_not(NotTaken::IsASecret)),
+            false => is_a_file(path),
+        }
+    }
+
     pub(super) fn holds_a_secret_at(&self, path: &Path) -> bool {
         self.home().files().holds_a_secret_at(path)
     }
@@ -125,28 +133,25 @@ impl Desk {
     ) -> Result<Result<Taken, NotTaken>, Failure> {
         let path = &linked.place.path;
         let on_it = in_wsl(path).unwrap_or_else(|| path.clone());
-        let habitat = self.worker().habitat(thread).map_err(say)?;
-        if self.holds_a_secret_at(&habitat.runs_in().join(&on_it)) {
-            return Err(SECRET.into());
-        }
         if linked.is == Is::Given {
-            return is_a_file(on_it.into()).map(Ok);
+            return self.file_at(on_it.into()).map(Ok);
         }
         let is_sandboxed = self.worker().is_sandboxed(thread).map_err(say)?;
         if linked.is == Is::Named && !is_sandboxed {
             let user = self.0.user.clone();
             let path = match on_it.strip_prefix("~/") {
                 Some(rest) => user.join(rest),
-                None => habitat.runs_in().join(on_it),
+                None => {
+                    let habitat = self.worker().habitat(thread).map_err(say)?;
+                    habitat.runs_in().join(on_it)
+                }
             };
-            if self.holds_a_secret_at(&path) {
-                return Err(SECRET.into());
-            }
-            let opened = move || is_a_file(openable(&user, &path)?);
+            let desk = self.clone();
+            let opened = move || desk.file_at(openable(&user, &path)?);
             return meh_telemetry::blocking(opened).await.map_err(say)?.map(Ok);
         }
         let wants = Wants::a_file(most_bytes);
-        Ok(habitat.take_out(on_it, wants).await.map_err(say)?)
+        Ok(self.take_out(thread, &on_it, wants).await?)
     }
 
     pub(super) async fn finds(&self, thread: ThreadId, link: &str) -> Result<Place, Failure> {

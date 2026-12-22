@@ -46,9 +46,8 @@ pub async fn prepare(
             let Some(path) = given(&mut params, &name)? else {
                 continue;
             };
-            let habitat = desk.worker().habitat(thread).map_err(say)?;
-            let its = habitat.take_out(path.clone(), Wants::AN_APP).await;
-            let its = its.map_err(say)?.map_err(|why| why.about(path))?;
+            let its = desk.take_out(thread, path, Wants::AN_APP).await?;
+            let its = its.map_err(|why| why.about(path))?;
             *path = its.path().to_string_lossy().into_owned();
             taken.push(its);
         }

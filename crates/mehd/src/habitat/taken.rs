@@ -67,6 +67,7 @@ pub enum NotTaken {
     Holds { name: String },
     Changed,
     WaitsForRest,
+    IsASecret,
 }
 
 impl NotTaken {
@@ -87,6 +88,7 @@ impl NotTaken {
             Self::WaitsForRest => "this sandbox is from before meh was updated, and can't do that \
                  yet. It works once the thread has rested for a while"
                 .to_owned(),
+            Self::IsASecret => "a key the person gave you stays in its file".to_owned(),
         }
     }
 }
