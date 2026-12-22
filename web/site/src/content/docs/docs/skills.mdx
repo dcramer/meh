@@ -5,6 +5,7 @@ description: Add a repository of skills once, and every agent on every device ha
 
 import Plate from "../../../drawings/Plate.astro";
 import Route from "../../../drawings/Route.astro";
+import Seq from "../../../drawings/Seq.astro";
 
 <Plate name="reading" alt="Three moons read from the same open book." />
 
@@ -15,9 +16,45 @@ In **Settings > Skills**, add a repository on GitHub and switch on the skills yo
 agent, on every device. **All** also switches on the ones added later. In a
 [group](/docs/profiles/#keeping-work-and-personal-apart), only that group's projects have them.
 
+A [connector](/docs/mcp/) can bring skills too. You switch on the ones you want on its page.
+
 :::caution[Read a skill before you switch it on]
 Outside a [sandbox](/docs/sandbox/), it can do anything you can. A skill you didn't read is like a script you didn't read.
 :::
+
+## How an agent gets one
+
+It's the same for every agent, whether the skill is from a repository or a connector.
+
+<Seq
+  actors={["Agent", "meh", "Its source"]}
+  steps={[
+    { from: "meh", to: "Agent", say: "Which skills there are" },
+    { later: "When one fits the work" },
+    { from: "Agent", to: "meh", say: "Asks for it" },
+    { from: "meh", to: "Its source", say: "Asks for what's missing" },
+    { from: "Its source", to: "meh", say: "The files" },
+    { at: "meh", do: "Checks and keeps them" },
+    { from: "meh", to: "Agent", say: "A folder with the skill" },
+  ]}
+  caption="The agent runs a skill's scripts from that folder. It can read what's there, but not change it."
+/>
+
+So a script from a connector isn't on your device until an agent asks for it.
+
+## When it needs one that's off
+
+A skill can mention another one that you haven't switched on. An agent can ask for it, if it's from a repository or connector you added.
+
+<Route
+  stops={[
+    { name: "An agent asks", text: "It's told that the skill is off" },
+    { name: "You hear of it", text: "In your notifications" },
+    { name: "You switch it on", is: "you" },
+    { name: "It gets the skill", text: "Once you tell it to go on" },
+  ]}
+  turns={[{ from: 1, is: "you", name: "You don't", text: "It stays off, and you aren't asked again" }]}
+/>
 
 ## Updates
 
@@ -35,7 +72,16 @@ A skill can make an agent run commands as you, so who can change one matters.
 meh only knows what you can push to once you [sign in to GitHub](/docs/pull-requests/#signing-in). Until then every repository counts
 as someone else's.
 
-A [connector](/docs/mcp/)'s skills are on its own page. When one changes, it's off until you turn it on again.
+A connector's skill always needs your yes:
+
+<Route
+  stops={[
+    { name: "A connector's skill changes", text: "On its server" },
+    { name: "It's off", text: "For every agent" },
+    { name: "You switch it on again", is: "you" },
+    { name: "Agents get it" },
+  ]}
+/>
 
 ## What meh takes
 
@@ -49,5 +95,5 @@ A skill that uses a command, such as `sentry-cli`, needs that command and its si
 Agents open a skill when they think it fits. To make sure, type `$` or `/` anywhere in a message and pick one. The list has the
 skills you picked and the project's own, also those you haven't committed yet. With Antigravity it only has the ones you picked.
 
-A skill's name starts with the repository it's from: `/acme-skills:ship`. If you type it yourself, `/ship` is enough when only one
+A skill's name starts with where it's from: `/acme-skills:ship`. If you type it yourself, `/ship` is enough when only one
 is called that. To write a path such as `/test` without naming a skill, put it in backticks.
