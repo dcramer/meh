@@ -23,6 +23,7 @@ pub use tried::Tried;
 const EVERY: Duration = Duration::from_secs(60);
 const MEASURES_EVERY: Duration = Duration::from_secs(60 * 60);
 const DELETES_AGAIN_EVERY: Duration = Duration::from_secs(60 * 60);
+const FORGETS_EVERY: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Chore {
@@ -66,6 +67,7 @@ impl Chore {
         match self {
             Self::MeasureFolders => MEASURES_EVERY,
             Self::DeleteWhatsLeft => DELETES_AGAIN_EVERY,
+            Self::ForgetSnapshots => FORGETS_EVERY,
             _ => EVERY,
         }
     }

@@ -164,6 +164,9 @@ pub fn drop_branch_merged_at(repo: &Path, tree: &Worktree, commit: &str) -> Resu
 }
 
 pub fn forget(repo: &Path, tree: &Worktree) -> Result<()> {
+    if !repo.try_exists()? {
+        return Ok(());
+    }
     git(repo, ["update-ref", "-d", &uncommitted(&tree.branch)])?;
     git(repo, ["update-ref", "-d", &kept(&tree.branch)]).map(drop)
 }
@@ -269,6 +272,18 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn nothing_is_left_to_forget_once_the_repository_is_gone() {
+        let repo = Repo::new();
+        let tree = repo.thread("Work");
+        assert!(repo.puts_away(&tree, OnUnsaved::Keep));
+        fs::remove_dir_all(repo.repo()).unwrap();
+        forget(&repo.repo(), &tree).unwrap();
+
+        fs::create_dir(repo.repo()).unwrap();
+        forget(&repo.repo(), &tree).unwrap_err();
     }
 
     #[test]

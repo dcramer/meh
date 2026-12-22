@@ -21,11 +21,10 @@ impl Desk {
             .into_iter()
             .chain(made_room.map(|(thread, ..)| thread))
             .collect();
+        let mut went = Ok(());
         for thread in goes {
-            if let Err(error) = worker.forget_folder(thread, now_ms()).await {
-                meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't delete a thread's snapshot");
-            }
+            went = went.and(worker.forget_folder(thread, now_ms()).await);
         }
-        Ok(())
+        went
     }
 }
