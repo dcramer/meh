@@ -11,7 +11,7 @@ const APP = 'meh-app';
 const PAGES = 'meh-pages';
 
 const BUILT_INTO_NOTHING = [
-  /^(\.agents|\.claude|\.githooks|\.github|brand|docs|ios|rules|web\/site)\//,
+  /^(\.agents|\.claude|\.githooks|\.github|brand|docs|ios|relay|rules|web\/site)\//,
   /^scripts\/(?!agents-for-tests|commands-for-tests|checks|keep-log|room-for-tests|group-for-tests|one-test|staged)/,
   /^[^/]+\.md$/,
   /^(\.gitignore|LICENSE|deny\.toml|sgconfig\.yml)$/,
@@ -138,6 +138,7 @@ const quickChecks = () => [
   run('extension types', ['web/conversation/node_modules/.bin/tsc', '-p', 'crates/meh-extensions']),
   run('conversation', ['npm', '--prefix', 'web/conversation', 'test']),
   run('site', ['npm', '--prefix', 'web/site', 'test']),
+  run('push relay', ['npm', '--prefix', 'relay', 'test']),
   run('the Sentry extension', ['node', '--test', 'crates/meh-extensions/extensions/sentry/main.test.mjs']),
   run('scripts', ['node', '--test', 'scripts/**/*.test.mjs', 'agents/claude.test.mjs']),
   run('licenses', ['node', 'scripts/licenses/licenses.mjs', '--check']),
