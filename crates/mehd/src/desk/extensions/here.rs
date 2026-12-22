@@ -1,7 +1,7 @@
-use super::{super::Desk, locked};
+use super::{super::Desk, NotChecked, locked};
 use crate::{
     connectors::{self, Serving, Source},
-    log_error,
+    log_error, search_path,
     worker::{Worker, WorkerError},
 };
 use meh_link::{
@@ -41,6 +41,7 @@ pub struct Here {
     records: Mutex<Records>,
     checks: Mutex<BTreeMap<String, (Option<String>, Check)>>,
     checked: Mutex<BTreeSet<Wanted>>,
+    unsure: Mutex<BTreeSet<Wanted>>,
     one_at_a_time: tokio::sync::Mutex<()>,
     pub changed: Notify,
 }
@@ -84,6 +85,7 @@ impl Here {
             records: Mutex::new(worker.setting(HERE)?),
             checks: Mutex::default(),
             checked: Mutex::default(),
+            unsure: Mutex::default(),
             one_at_a_time: tokio::sync::Mutex::default(),
             changed: Notify::new(),
         })
@@ -262,7 +264,11 @@ impl Desk {
         let checked = self.run_check(&wanted.id, &wanted.mark, &package).await;
         let checked = match checked {
             Ok(checked) => self.now_works(&wanted, package, checked),
-            Err(why) => Err(why),
+            Err(NotChecked::Failed(why)) => Err(why),
+            Err(NotChecked::Unsure(why)) => {
+                self.checks_once_sure(wanted);
+                Err(why)
+            }
         };
         let check = match checked {
             Ok(()) => Check::Over,
@@ -274,6 +280,26 @@ impl Desk {
         self.is_checked(id, check);
         self.proxy().end_replaced_extensions(self);
         self.tell_connectors();
+    }
+
+    fn checks_once_sure(&self, wanted: Wanted) {
+        let mut unsure = self.0.here.unsure.lock().unwrap();
+        let is_waiting = !unsure.is_empty();
+        unsure.insert(wanted);
+        drop(unsure);
+        if is_waiting {
+            return;
+        }
+        let desk = self.clone();
+        tokio::spawn(async move {
+            search_path::is_sure().await;
+            let here = &desk.0.here;
+            let unsure = std::mem::take(&mut *here.unsure.lock().unwrap());
+            let mut checked = here.checked.lock().unwrap();
+            checked.retain(|it| !unsure.contains(it));
+            drop(checked);
+            here.changed.notify_one();
+        });
     }
 
     fn now_works(

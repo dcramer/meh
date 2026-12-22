@@ -24,7 +24,7 @@ const FOR_THE_ANSWER_TO_ARRIVE: Duration = Duration::from_secs(2);
 const IF_IT_FAILED_LAST_TIME: Duration = Duration::from_secs(1);
 const ONE_START: Duration = Duration::from_secs(5);
 
-type Variable = (String, String);
+pub type Variable = (String, String);
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Answer {
@@ -33,6 +33,17 @@ pub struct Answer {
     pub problem: Option<String>,
     #[serde(default)]
     pub is_from_before: bool,
+}
+
+impl Answer {
+    pub fn doubt(&self) -> Option<&str> {
+        let problem = self.problem.as_deref();
+        problem.filter(|_| !self.is_from_before)
+    }
+
+    pub fn variable(&self) -> Variable {
+        (VARIABLE.to_owned(), self.path.clone())
+    }
 }
 
 #[derive(Default)]
@@ -88,6 +99,17 @@ pub async fn first() -> Option<Variable> {
 
 pub async fn now() -> Option<Variable> {
     OF_THIS_DEVICE.get()?.now().await
+}
+
+pub async fn answers_now() -> Option<Answer> {
+    OF_THIS_DEVICE.get()?.answers_now().await
+}
+
+pub async fn is_sure() {
+    match OF_THIS_DEVICE.get() {
+        Some(path) => path.is_sure().await,
+        None => std::future::pending().await,
+    }
 }
 
 pub async fn to_start(thread: ThreadId) -> Option<Variable> {
@@ -151,12 +173,25 @@ impl SearchPath {
     }
 
     fn latest(&self) -> Option<Variable> {
-        let known = self.known.borrow();
-        Some((VARIABLE.to_owned(), known.answer.as_ref()?.path.clone()))
+        self.known.borrow().answer.as_ref().map(Answer::variable)
     }
 
     async fn now(&self) -> Option<Variable> {
         self.heard(self.ask()).await
+    }
+
+    async fn answers_now(&self) -> Option<Answer> {
+        self.now().await?;
+        self.known.borrow().answer.clone()
+    }
+
+    async fn is_sure(&self) {
+        let mut known = self.known.subscribe();
+        let is_sure = |known: &Known| {
+            let answer = known.answer.as_ref();
+            answer.is_some_and(|answer| answer.doubt().is_none())
+        };
+        let _ = known.wait_for(is_sure).await;
     }
 
     async fn to_start(&self, thread: ThreadId) -> Option<Variable> {

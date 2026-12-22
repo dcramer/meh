@@ -1,4 +1,12 @@
-use crate::place::{Place, Said, until_heard};
+use crate::{
+    asks::{Asks, change},
+    place::{Place, Said, until_heard},
+};
+use meh_link::api::{
+    Index,
+    extensions::{Check, ExtensionThere},
+};
+use meh_proto::extension::{Package, SERVERS, Works};
 use serde_json::{Value, json};
 use std::{os::unix::fs::PermissionsExt, process::Command};
 
@@ -72,10 +80,50 @@ async fn a_shell_that_cant_answer_is_a_problem_until_it_can() {
     let only = format!("✗ {why}. They only get /usr/bin:/bin\n");
     assert!(said.contains(&only), "{said}");
 
-    std::fs::write(&profile, "").unwrap();
+    change(place.person(), [Asks::Extension(needs_a_wheel())]).await;
+    let couldnt_say = |index: &Index| {
+        let there = toy_in(index);
+        there.works == Works::Unknown
+            && matches!(there.check, Check::Failed { why: its } if its == why)
+    };
+    place.until_index(couldnt_say).await;
+
+    let folder = place.folder.join("new");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("wheel"), "").unwrap();
+    std::fs::write(&profile, format!("PATH=\"{}:$PATH\"\n", folder.display())).unwrap();
     place.start_a_thread("Look again", "Again").await;
     let is_fine = |said: &Said| said.json()[0]["problems"] == json!([]);
     place.until("meh device --json", is_fine).await;
+    let works = |index: &Index| toy_in(index).works == Works::READY;
+    place.until_index(works).await;
+}
+
+fn toy_in(index: &Index) -> ExtensionThere {
+    let mut all = index.workers.values();
+    let its = all.find_map(|its| its.extensions.checked.as_ref()?.get("own:toy").cloned());
+    its.unwrap_or_default()
+}
+
+fn needs_a_wheel() -> Package {
+    let looks = r#"
+IFS=:
+for folder in $PATH; do
+  [ ! -e "$folder/wheel" ] || { echo '{"ready": true}'; exit; }
+done
+echo '{"missing": "a wheel"}'
+"#;
+    let its = json!({"command": "sh", "args": ["${PLUGIN_ROOT}/toy.sh"]});
+    let servers = json!({"mcpServers": {"toy": its}}).to_string();
+    let manifest = json!({"name": "toy", "extensions": {"tools.meh": {"api": 1, "checks": true}}});
+    Package {
+        files: [
+            (SERVERS.to_owned(), servers.into()),
+            ("toy.sh".to_owned(), looks.into()),
+        ]
+        .into(),
+        ..Package::new(manifest.to_string(), "")
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

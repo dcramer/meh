@@ -12,12 +12,12 @@ use crate::{
     mcp::{self, Start},
     process::Process,
     processes::{self, Environment},
-    search_path,
+    search_path::{self, Answer, Variable},
     words::say,
     worker::WorkerError,
 };
 use meh_proto::{
-    extension::{Checked, Package, SERVERS, Server, in_root, name_of},
+    extension::{Checked, Package, SERVERS, Server, Works, in_root, name_of},
     hlc::Stamp,
     id::ThreadId,
 };
@@ -40,6 +40,17 @@ const MOST_SAID: u64 = 64 * 1024;
 const GONE: &str = "extensions-gone";
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
+enum NotChecked {
+    Unsure(String),
+    Failed(String),
+}
+
+impl From<String> for NotChecked {
+    fn from(why: String) -> Self {
+        Self::Failed(why)
+    }
+}
+
 pub struct Ready {
     pub root: PathBuf,
     pub data: PathBuf,
@@ -58,12 +69,17 @@ impl Ready {
         unpacking.await.map_err(say)?.map_err(say)
     }
 
-    async fn starts(&self, name: &str, more: Environment) -> Result<Start, String> {
+    fn starts(
+        &self,
+        name: &str,
+        path: Option<Variable>,
+        more: Environment,
+    ) -> Result<Start, String> {
         let servers = fs::read_to_string(self.root.join(SERVERS)).map_err(say)?;
         let program = Server::read(&servers)?.program();
         let program = program.ok_or("it has no program")?;
         let mut environment = more;
-        environment.extend(search_path::now().await);
+        environment.extend(path);
         let mut start = Start {
             name: name.to_owned(),
             command: program.command,
@@ -76,9 +92,20 @@ impl Ready {
         Ok(start)
     }
 
-    async fn check(&self, name: &str) -> Result<Checked, String> {
+    async fn check(&self, name: &str) -> Result<Checked, NotChecked> {
+        let answer = search_path::answers_now().await;
+        let path = answer.as_ref().map(Answer::variable);
+        let checked = self.run_with(name, path).await?;
+        let doubt = answer.as_ref().and_then(Answer::doubt);
+        match (&checked.works, doubt) {
+            (Works::Missing { .. }, Some(why)) => Err(NotChecked::Unsure(why.to_owned())),
+            _ => Ok(checked),
+        }
+    }
+
+    async fn run_with(&self, name: &str, path: Option<Variable>) -> Result<Checked, String> {
         let why = [(FOR.to_owned(), "check".to_owned())];
-        let start = self.starts(name, why.into()).await?;
+        let start = self.starts(name, path, why.into())?;
         let mut child = Command::new(&start.command)
             .args(&start.args)
             .current_dir(&start.folder)
@@ -110,7 +137,7 @@ impl Ready {
     async fn clean_up(&self, name: &str, more: Environment) -> Result<(), String> {
         let mut more = more;
         more.insert("MEH_CLEAN_UP".to_owned(), "1".to_owned());
-        let start = self.starts(name, more).await?;
+        let start = self.starts(name, search_path::now().await, more)?;
         let running = mcp::Program::start(&start).map_err(|why| why.message)?;
         let is_done = timeout(IS_DONE_WITHIN, running.exits()).await.is_ok();
         running.end().await;
@@ -190,7 +217,12 @@ impl Desk {
         self.worker().set_setting(GONE, &gone)
     }
 
-    async fn run_check(&self, id: &str, mark: &str, package: &Package) -> Result<Checked, String> {
+    async fn run_check(
+        &self,
+        id: &str,
+        mark: &str,
+        package: &Package,
+    ) -> Result<Checked, NotChecked> {
         let (all, name) = (self.home().extensions(), name_of(id));
         let cache = all.join(CACHE).join(here::folder_of(&self.state(), id));
         let ready = Ready {
@@ -273,8 +305,8 @@ mod tests {
         assert_eq!(fs::read_dir(all.join("toy")).unwrap().count(), 1);
     }
 
-    #[tokio::test]
-    async fn what_npx_fetches_for_it_goes_when_it_goes() {
+    #[test]
+    fn what_npx_fetches_for_it_goes_when_it_goes() {
         let server = json!({"command": "npx", "args": ["-y", "toy@1.2.3"]});
         let servers = json!({"mcpServers": {"toy": server}}).to_string();
         let all = meh_testing::Folder::new();
@@ -288,7 +320,7 @@ mod tests {
             cache,
             node,
         };
-        let start = ready.starts("toy", Environment::new()).await.unwrap();
+        let start = ready.starts("toy", None, Environment::new()).unwrap();
         let its = Path::new(&start.environment["npm_config_cache"]);
         assert!(its.starts_with(&ready.cache), "{its:?}");
     }
