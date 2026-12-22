@@ -210,25 +210,27 @@ impl Shell {
     fn why_its_off(&self, id: ProfileId, cx: &mut Context<Self>) -> Option<AnyElement> {
         let index = &self.hub.read(cx).index;
         let change = turning_on(index, id)?;
-        let agent = index.state.profiles.get(&id)?.harness.name();
+        let agent = index.state.profiles.get(&id)?.harness;
+        let why = place::why_agent_is_off(index, None, agent)?;
         let turn_on = ui::button("turn-on", "Turn on", Weight::Plain, cx)
             .on_click(cx.listener(move |shell, _, _, cx| shell.change(change.clone(), cx)));
-        let row = Row::new(format!("{agent} is off")).lead(needs_you(cx));
+        let row = Row::new(why).lead(needs_you(cx));
         Some(group([row.control(turn_on).render(cx)]))
     }
 
     pub(super) fn profiles_of(&self, agent: Harness, cx: &mut Context<Self>) -> Option<AnyElement> {
         let index = &self.hub.read(cx).index;
-        let (is_off, now) = (index.state.agent_is_off(agent), meh_client::now_ms());
+        let why_off = place::why_agent_is_off(index, None, agent);
+        let now = meh_client::now_ms();
         let its = index.state.profiles.iter();
         let mut its: Vec<_> = its.filter(|(_, its)| its.harness == agent).collect();
         its.sort_by_key(|(_, its)| its.name.to_lowercase());
         let rows = its.into_iter().map(|(id, its)| {
             let (id, seen) = (*id, index.profile(*id, now));
-            let says = match (is_off, seen.needs_sign_in) {
-                (true, _) => format!("{} is off", agent.name()),
-                (false, true) => "Not signed in".to_owned(),
-                (false, false) => words::room(seen.room_with(""), now),
+            let says = match (&why_off, seen.needs_sign_in) {
+                (Some(why), _) => why.clone(),
+                (None, true) => "Not signed in".to_owned(),
+                (None, false) => words::room(seen.room_with(""), now),
             };
             Row::new(its.name.clone())
                 .lead(big_logo(agent, cx))

@@ -596,8 +596,8 @@ fn choose_among(
     (may_wait, is_later): (&dyn Fn(DeviceId) -> bool, &dyn Fn(DeviceId) -> bool),
 ) -> Result<DeviceId, NotPlaced> {
     let shared = index.state.profile(profile).map_err(str::to_owned)?;
-    if index.state.agent_is_off(shared.harness) {
-        return Err(is_off(shared.harness).into());
+    if let Some(why) = why_agent_is_off(index, None, shared.harness) {
+        return Err(why.into());
     }
     if let Some(group) = &shared.group
         && !allows(&index.state, project, profile)
@@ -632,9 +632,13 @@ fn choose_among(
         habitat::suits_project(index, kind(id), project)
     };
     let first = left[0];
-    left.retain(|id| is_chosen(index, shared.harness.slug(), *id));
+    left.retain(|id| runs_agent(index, *id, shared.harness));
     if left.is_empty() {
-        let place = if one { name(first) } else { kind_of(on, "any") };
+        let place = if one {
+            name(first)
+        } else {
+            kind_of(on, "every")
+        };
         return Err(format!("{} on {place}", is_off(shared.harness)).into());
     }
     let first = left[0];
@@ -879,7 +883,7 @@ mod tests {
         keys::DeviceKey,
         shared::{Connector, For, McpServer, Profile},
     };
-    use meh_proto::extension::{Fix, Kept, Package};
+    use meh_proto::extension::{Fix, Kept, Package, SINCE_AGENTS};
     use meh_proto::profile::Harness;
     use meh_proto::{
         event::{Event, EventKind, ModelChoice},
@@ -888,6 +892,7 @@ mod tests {
         thread::Summary,
     };
     use meh_testing::Pretend as _;
+    use serde_json::json;
 
     struct Bench {
         index: Index,
@@ -1335,6 +1340,39 @@ mod tests {
         bench.info(a).update.is_restarting = true;
         assert_eq!(bench.pick(codex, "a"), Ok(a), "it's back in a moment");
         assert_eq!(bench.pick(codex, "anywhere"), Ok(b), "that one's here");
+    }
+
+    #[test]
+    fn an_agent_is_picked_only_where_it_may_run_and_otherwise_you_hear_it_is_off() {
+        let mut bench = Bench::new();
+        let (a, b) = (bench.computer("a", &["work"]), bench.computer("b", &[]));
+        let codex = bench.profile("Codex", None, &[a, b]);
+        let agent = Harness::Codex.slug().to_owned();
+        let runs_on = |bench: &mut Bench, devices: &[DeviceId]| {
+            let devices = devices.iter().copied().collect();
+            let only = RunsOn::Only { devices };
+            bench.index.state.runs_on.insert(agent.clone(), only);
+        };
+        runs_on(&mut bench, &[b]);
+        assert_eq!(bench.pick(codex, "anywhere"), Ok(b));
+        assert_eq!(bench.pick(codex, "a"), refused("Codex is off on a"));
+        let none_there = refused("Codex is off on every work device");
+        assert_eq!(bench.pick(codex, "work"), none_there);
+        runs_on(&mut bench, &[]);
+        let nowhere = refused("Codex is off on every device");
+        assert_eq!(bench.pick(codex, "anywhere"), nowhere);
+
+        let its = json!({"api": SINCE_AGENTS, "agent": {"in_meh": Harness::Codex.slug()}});
+        let manifest = json!({"extensions": {"tools.meh": its}}).to_string();
+        let kept = Kept::without_files(&Package::new(manifest, ""));
+        let state = &mut bench.index.state;
+        state
+            .extensions
+            .insert(Harness::Codex.slug().to_owned(), kept);
+        state
+            .extensions_off
+            .insert(Harness::Codex.slug().to_owned());
+        assert_eq!(bench.pick(codex, "a"), refused("Codex is off"));
     }
 
     fn has_codex(info: &mut WorkerInfo) {
