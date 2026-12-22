@@ -93,6 +93,7 @@ extension View {
 
     func nativePushDestination() -> some View {
         toolbar(.hidden, for: .navigationBar)
+            .ignoresSafeArea(.keyboard, edges: .bottom)
     }
 }
 
@@ -113,6 +114,7 @@ private struct NativeStackRoot: ViewModifier {
     func body(content: Content) -> some View {
         content
             .toolbar(.hidden, for: .navigationBar)
+            .ignoresSafeArea(.keyboard, edges: .bottom)
             .background(InteractivePop(ground: look.ink, depth: depth))
     }
 }
