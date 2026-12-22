@@ -1,7 +1,11 @@
 #[cfg(test)]
 mod tests;
 
-use super::{LONGEST_LOOK, Look, State, asking, rules::is_among};
+use super::{
+    LONGEST_LOOK, Look, State, asking,
+    pulls::{between, once_allowed},
+    rules::is_among,
+};
 use crate::{
     gateway::{
         Gateway, View,
@@ -20,13 +24,8 @@ use meh_proto::{
     thread::Summary,
     watched::Watched,
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    time::Duration,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
-const USUAL: Duration = Duration::from_secs(30);
-const SLOW: Duration = Duration::from_secs(5 * 60);
 const MOST: usize = 50;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -77,13 +76,6 @@ fn waits(index: &Index) -> BTreeSet<WaitId> {
     sought(index).into_iter().map(|(id, ..)| id).collect()
 }
 
-fn between(pace: Pace) -> Duration {
-    match pace {
-        Pace::Usual => USUAL,
-        Pace::Slow | Pace::Stopped => SLOW,
-    }
-}
-
 pub fn has_changed(before: Option<&Summary>, now: Option<&Summary>) -> bool {
     let of = |summary: Option<&Summary>| -> Vec<WaitId> {
         let waits = summary.into_iter().flat_map(waited_for);
@@ -104,23 +96,19 @@ pub fn plan(view: &mut View) {
         view.work(|work| work.stop(&key()));
         return;
     }
-    let pace = github.pace();
     let builds = &view.mine::<State>().builds;
     let is_new = !looks_for.is_subset(&builds.looked_for);
     let last_ms = Some(builds.looked_ms).filter(|at| *at <= now);
-    let next_ms = last_ms.map_or(0, |at| at + between(pace).as_millis() as u64);
-    let at = if is_new && pace == Pace::Usual {
-        now
-    } else {
-        next_ms
+    let next = |pace| match last_ms {
+        Some(_) if is_new && pace == Pace::Usual => Some(now),
+        Some(at) => Some(at + between(pace).as_millis() as u64),
+        None => Some(now),
     };
+    let at = once_allowed(github, next).unwrap_or(now);
     view.work(|work| {
         let job = Job {
             key: key(),
-            every: Every {
-                open: Some(USUAL),
-                closed: Some(USUAL),
-            },
+            every: Every::ONLY_WHEN_ASKED,
             last_ms: None,
             limit: LONGEST_LOOK,
             is_shown: false,
@@ -131,27 +119,18 @@ pub fn plan(view: &mut View) {
 }
 
 async fn looks(gateway: Gateway, _: String) -> Did {
-    let begun = gateway.with(|core| {
+    let (github, look, all) = gateway.with(|core| {
         let mut view = core.view();
         let now = now_ms();
         let github = view.github().clone();
-        let looked_ms = view.mine::<State>().builds.looked_ms;
-        let is_early = looked_ms <= now && now - looked_ms < SLOW.as_millis() as u64;
-        if github.pace() == Pace::Stopped || (github.pace() == Pace::Slow && is_early) {
-            return None;
-        }
         let looked_for = waits(view.index());
         let all = wanted(view.index(), |name| github.now_called(name));
         view.mine_mut::<State>().builds = Builds {
             looked_for,
             looked_ms: now,
         };
-        let look = Look::begins(&mut view, now);
-        Some((github, look, all))
+        (github, Look::begins(&mut view, now), all)
     });
-    let Some((github, look, all)) = begun else {
-        return Ok(Next::Usual);
-    };
     let found = asking::built(&github, all.keys()).await?;
     gateway.with(|core| {
         let mut view = core.view();
@@ -166,5 +145,5 @@ async fn looks(gateway: Gateway, _: String) -> Did {
             }
         }
     });
-    Ok(Next::Usual)
+    Ok(Next::Never)
 }

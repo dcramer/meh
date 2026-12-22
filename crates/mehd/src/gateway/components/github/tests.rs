@@ -9,7 +9,7 @@ use axum::{
     body::{Body, to_bytes},
     extract::{Request, State as Shared},
     http::{HeaderMap, Method, StatusCode, Uri},
-    response::{IntoResponse, Response},
+    response::{AppendHeaders, IntoResponse, Response},
     routing::post,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -78,7 +78,8 @@ pub(super) struct Seen {
     holds: Option<&'static str>,
     pub(super) why: Option<&'static str>,
     is_open_already: bool,
-    most_at_once: Option<usize>,
+    pub(super) most_at_once: Option<usize>,
+    pub(super) points_left: Option<u64>,
     pub(super) rest: BTreeMap<String, Value>,
     pub(super) commits: BTreeMap<String, Value>,
 }
@@ -291,7 +292,23 @@ fn about_branches(query: &str, seen: &Seen) -> Value {
     json!({"data": each.collect::<serde_json::Map<_, _>>()})
 }
 
-async fn answers(Shared(github): Shared<Pretend>, Json(asked): Json<Value>) -> Response {
+async fn answers(github: Shared<Pretend>, asked: Json<Value>) -> Response {
+    let left = github.seen.lock().unwrap().points_left;
+    let said = says(github, asked).await;
+    let points = left.map(|left| {
+        [
+            ("x-ratelimit-remaining", left.to_string()),
+            ("x-ratelimit-limit", "5000".to_owned()),
+            ("x-ratelimit-reset", "99999999999".to_owned()),
+        ]
+    });
+    match points {
+        Some(points) => (AppendHeaders(points), said).into_response(),
+        None => said,
+    }
+}
+
+async fn says(Shared(github): Shared<Pretend>, Json(asked): Json<Value>) -> Response {
     let query = asked["query"].as_str().unwrap();
     let (holds, why, is_open_already) = {
         let mut seen = github.seen.lock().unwrap();

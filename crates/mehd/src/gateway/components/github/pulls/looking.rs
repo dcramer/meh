@@ -162,14 +162,7 @@ impl Pulls {
     }
 }
 
-fn next_look_ms(
-    pulls: &Pulls,
-    threads: &[&Summary],
-    is_seen: bool,
-    github: &GitHub,
-) -> Option<u64> {
-    let now = now_ms();
-    let next = |pace| pulls.next_ms(&how_often(threads, pulls, is_seen, pace, now), now);
+pub fn once_allowed(github: &GitHub, next: impl Fn(Pace) -> Option<u64>) -> Option<u64> {
     let usual = next(Pace::Usual)?;
     let once_its_over = usual.max(github.paced_until_ms().unwrap_or_default());
     Some(match github.pace() {
@@ -194,7 +187,8 @@ pub fn plan(view: &mut View) {
     let is_seen = view.devices().has_an_app_open();
     let pulls = &view.mine::<State>().pulls;
     let threads = listed(view);
-    let looks = next_look_ms(pulls, &threads, is_seen, view.github());
+    let next = |pace| pulls.next_ms(&how_often(&threads, pulls, is_seen, pace, now), now);
+    let looks = once_allowed(view.github(), next);
     let forgets = pulls.unused(&theirs(&threads), now);
     let forgets = forgets.into_iter().map(|(_, at)| at);
     match looks.into_iter().chain(forgets).min() {

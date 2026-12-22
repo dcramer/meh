@@ -33,6 +33,7 @@ use std::{collections::BTreeSet, time::Duration};
 
 pub use finding::note_panel;
 pub(super) use held::Pulls;
+pub use looking::{between, once_allowed};
 pub use telling::catch_up;
 
 const NOBODY_CLICKED: &str = "only you can change a pull request, in the app";

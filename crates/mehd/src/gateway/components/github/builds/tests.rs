@@ -1,4 +1,7 @@
-use super::super::tests::{HOUR, Pretend, has_a_project, is_signed_in, with};
+use super::{
+    super::tests::{HOUR, Pretend, has_a_project, is_signed_in, with},
+    *,
+};
 use crate::{
     gateway::bench::{Bench, Worker},
     now_ms,
@@ -109,6 +112,25 @@ async fn a_device_hears_how_the_builds_went_that_its_threads_wait_for() {
         ],
         "and nothing of the one that still runs"
     );
+}
+
+#[tokio::test]
+async fn once_github_allows_no_more_it_rests_until_it_does() {
+    let its = Watching::begins().await;
+    its.github.set(|seen| seen.points_left = Some(0));
+    its.waits_for(&[commit('c')]);
+    let gateway = &its.bench.gateway;
+    let pace = async || gateway.with(|core| core.view().github().pace());
+    meh_testing::until(pace, |pace| *pace == Pace::Stopped).await;
+    let is_due = async || {
+        gateway.with(|core| {
+            let mut view = core.view();
+            view.mine_mut::<State>().builds.looked_ms = now_ms() - HOUR;
+            plan(&mut view);
+            view.work(|work| work.now_if_due(&key(), now_ms()).is_some())
+        })
+    };
+    meh_testing::until(is_due, |is_due| !is_due).await;
 }
 
 #[tokio::test]
