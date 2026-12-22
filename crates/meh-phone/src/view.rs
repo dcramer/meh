@@ -40,7 +40,8 @@ pub fn icon(index: &Index, device: DeviceId) -> &'static str {
 }
 
 pub fn found(index: &Index, typed: &str, looking: &search::Looking, now: u64) -> Value {
-    let groups = search::groups(index, typed, looking, &Pages::default(), now);
+    let opens = |of| place(of).is_some();
+    let groups = search::groups_of(index, typed, looking, &Pages::default(), now, opens);
     let groups = groups.into_iter().map(|group| {
         let found = group.found.into_iter().map(one_found);
         json!({"name": group.name, "found": found.collect::<Vec<_>>()})
@@ -48,16 +49,24 @@ pub fn found(index: &Index, typed: &str, looking: &search::Looking, now: u64) ->
     groups.collect()
 }
 
-fn one_found(found: search::Found) -> Value {
-    let place = match found.place {
+fn place(of: sidebar::Place) -> Option<Value> {
+    use sidebar::Page;
+    Some(match of {
         sidebar::Place::Thread(thread) => json!({"thread": thread}),
         sidebar::Place::Project(project) => json!({"project": project}),
         sidebar::Place::NewThread => json!({"new_thread": true}),
-        sidebar::Place::Settings(page) => json!({"settings": page.name()}),
+        sidebar::Place::Settings(Page::General) => json!({"settings": "Settings"}),
+        sidebar::Place::Settings(page @ (Page::Devices | Page::Profiles)) => {
+            json!({"settings": page.name()})
+        }
         sidebar::Place::Profile(id) => json!({"profile": id}),
         sidebar::Place::Notifications => json!({"notifications": true}),
-        _ => json!({"elsewhere": true}),
-    };
+        _ => return None,
+    })
+}
+
+fn one_found(found: search::Found) -> Value {
+    let place = place(found.place);
     let (title, icon) = (found.title, found.icon);
     match found.is {
         search::Is::Elsewhere { kind } => {
@@ -283,6 +292,26 @@ mod tests {
     fn has_drawing(icon: &str) -> bool {
         let at = format!("{ICONS}/{icon}.imageset/{icon}.svg");
         Path::new(env!("CARGO_MANIFEST_DIR")).join(at).exists()
+    }
+
+    #[test]
+    fn it_finds_only_what_a_phone_can_open() {
+        let index = Index::default();
+        let titles = |typed| {
+            let found = found(&index, typed, &search::Looking::default(), 0);
+            let groups = found.as_array().unwrap().iter();
+            let rows = groups.flat_map(|group| group["found"].as_array().unwrap());
+            let titles = rows.map(|row| row["title"].as_str().unwrap().to_owned());
+            titles.collect::<Vec<_>>()
+        };
+        assert_eq!(titles("notifications"), ["Notifications"]);
+        assert_eq!(titles("activity"), [""; 0]);
+        assert_eq!(titles(""), ["New thread", "Notifications"]);
+        assert_eq!(titles("add a device"), [""; 0]);
+        let settings = ["Devices settings", "General settings", "Profiles settings"];
+        let mut found = titles("settings");
+        found.sort();
+        assert_eq!(found, settings);
     }
 
     fn thread(project: ProjectId, title: &str, parent: Option<ThreadId>, running: bool) -> Listed {

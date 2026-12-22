@@ -63,13 +63,26 @@ pub fn groups(
     pages: &Pages,
     now: u64,
 ) -> Vec<Group> {
+    groups_of(index, typed, looking, pages, now, |_| true)
+}
+
+pub fn groups_of(
+    index: &Index,
+    typed: &str,
+    looking: &Looking,
+    pages: &Pages,
+    now: u64,
+    opens: impl Fn(Place) -> bool,
+) -> Vec<Group> {
     if typed.trim().is_empty() {
-        return before_you_type(index, pages, now);
+        return before_you_type(index, pages, now, opens);
     }
     let read = Typed::read(index, typed);
     let threads = threads_named(index, looking, &read, now);
     let threads = best(threads, read.most_threads());
-    let places = best(places_named(index, &read, pages), MOST_PLACES);
+    let mut places = places_named(index, &read, pages);
+    places.retain(|its| opens(its.found.place));
+    let places = best(places, MOST_PLACES);
     let listed: BTreeSet<_> = threads
         .iter()
         .filter_map(|its| thread(&its.found))
@@ -92,7 +105,12 @@ pub fn groups(
     all.filter(|group| !group.found.is_empty()).collect()
 }
 
-fn before_you_type(index: &Index, pages: &Pages, now: u64) -> Vec<Group> {
+fn before_you_type(
+    index: &Index,
+    pages: &Pages,
+    now: u64,
+    opens: impl Fn(Place) -> bool,
+) -> Vec<Group> {
     let open = index.threads.iter();
     let mut open: Vec<_> = open
         .filter(|(_, listed)| listed.summary.archived.is_none())
@@ -117,6 +135,7 @@ fn before_you_type(index: &Index, pages: &Pages, now: u64) -> Vec<Group> {
         pages.map(move |page| of_a_project(index, project, page))
     });
     let of_accounts = pages.of_accounts.iter().map(of_an_account);
+    let places = here.chain(of_accounts).chain(places);
     let groups = [
         Group {
             name: "Recent",
@@ -124,7 +143,7 @@ fn before_you_type(index: &Index, pages: &Pages, now: u64) -> Vec<Group> {
         },
         Group {
             name: "Go to",
-            found: here.chain(of_accounts).chain(places).collect(),
+            found: places.filter(|its| opens(its.place)).collect(),
         },
     ];
     let groups = groups.into_iter();

@@ -12,7 +12,7 @@ use meh_link::{
 use meh_proto::id::{ProjectId, ThreadId};
 pub use preview::{Near, Preview, preview};
 use results::found_thread;
-pub use results::{Found, Group, Is, groups};
+pub use results::{Found, Group, Is, groups, groups_of};
 use std::{cmp::Reverse, collections::BTreeSet, ops::Range};
 
 const FEWEST_LETTERS: usize = 2;
