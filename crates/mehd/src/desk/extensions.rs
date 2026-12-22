@@ -1,6 +1,5 @@
 mod here;
 mod locked;
-mod looking;
 mod tidying;
 
 pub use here::{Here, fits_here, folder_of};
@@ -13,6 +12,7 @@ use crate::{
     mcp::{self, Start},
     process::Process,
     processes::{self, Environment},
+    programs,
     search_path::{self, Answer, Variable},
     words::say,
     worker::WorkerError,
@@ -116,8 +116,8 @@ impl Ready {
         path: Option<Variable>,
     ) -> Result<Checked, String> {
         let folders = folders_in(path.as_ref().map(|(_, path)| path));
-        let found = looking::places(&ours.programs, &folders);
-        let lacks = looking::lacks(&ours.programs, &found, &folders).await;
+        let found = programs::places(&ours.programs, &folders);
+        let lacks = programs::lacks(&ours.programs, &found, &folders).await;
         if !lacks.is_empty() {
             return Ok(Checked {
                 works: lacking(&lacks),
@@ -131,7 +131,7 @@ impl Ready {
                 reads: vec![],
             },
         };
-        checked.reads.extend(looking::read_by(&found));
+        checked.reads.extend(programs::read_by(&found));
         Ok(checked)
     }
 
@@ -197,7 +197,7 @@ impl Ready {
         start.environment.extend(its);
         let path = folders_in(start.environment.get("PATH"));
         if !self.programs.is_empty() {
-            let found = json!(looking::places(&self.programs, &path)).to_string();
+            let found = json!(programs::places(&self.programs, &path)).to_string();
             start.environment.insert(PROGRAMS.to_owned(), found);
         }
         if let Some(bin) = self.node.parent().filter(|bin| bin.is_absolute()) {

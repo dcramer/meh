@@ -1,11 +1,15 @@
 use crate::{
     problem::{self, Exit, Problem},
     process::{Process, pipes},
+    programs,
     scratch::Scratch,
     search_path,
     words::say,
 };
-use meh_proto::content::frame::policy;
+use meh_proto::{
+    content::frame::policy,
+    extension::{Needed, ours_in},
+};
 use serde_json::{Value, json};
 use std::{
     fs::File,
@@ -23,21 +27,7 @@ use tokio::{
 
 const BEFORE: &str = include_str!("../../../../meh-pages/shown.html");
 const LOOKS: &str = include_str!("../../../../meh-pages/looks.json");
-const NAMES: [&str; 7] = [
-    "google-chrome-stable",
-    "google-chrome",
-    "microsoft-edge-stable",
-    "microsoft-edge",
-    "brave-browser",
-    "chromium",
-    "chromium-browser",
-];
-const APPS: [&str; 4] = [
-    "Google Chrome",
-    "Microsoft Edge",
-    "Brave Browser",
-    "Chromium",
-];
+const BROWSER: &str = include_str!("../../../../meh-extensions/extensions/browser/plugin.json");
 const ADDRESS: &str = "http://page.meh.localhost/";
 const DRAWS_WITHIN: Duration = Duration::from_secs(20);
 const AT_ONCE: usize = 2;
@@ -74,6 +64,8 @@ const SIZE: &str = "(() => { const root = document.documentElement; \
     return [root.scrollWidth, Math.ceil(Math.max(root.getBoundingClientRect().height, below))]; })()";
 
 static DRAWING: Semaphore = Semaphore::const_new(AT_ONCE);
+static BROWSERS: LazyLock<Vec<Needed>> =
+    LazyLock::new(|| ours_in(BROWSER).map_or_else(|_| vec![], |ours| ours.programs));
 static LOOK: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(LOOKS).unwrap_or_default());
 
 pub struct Page {
@@ -162,21 +154,10 @@ fn no_chrome() -> Problem {
 }
 
 async fn installed() -> Option<PathBuf> {
-    if cfg!(target_os = "macos") {
-        let own = std::env::home_dir().map(|home| home.join("Applications"));
-        let folders = [Some(PathBuf::from("/Applications")), own];
-        let folders: Vec<_> = folders.into_iter().flatten().collect();
-        let program = |app: &str| format!("{app}.app/Contents/MacOS/{app}");
-        let mut all = APPS
-            .iter()
-            .flat_map(|app| folders.iter().map(move |folder| folder.join(program(app))));
-        return all.find(|program| program.is_file());
-    }
-    let path = search_path::now().await.map(|(_, path)| path);
-    let path = path.or_else(|| std::env::var("PATH").ok())?;
-    NAMES
-        .iter()
-        .find_map(|name| search_path::found_in(&path, name))
+    let path = search_path::first().await.map(|(_, path)| path);
+    let path = path.or_else(|| std::env::var("PATH").ok());
+    let path = path.unwrap_or_default();
+    programs::places(&BROWSERS, &path).into_values().next()
 }
 
 fn last_words(scratch: &Path) -> Option<String> {
@@ -369,14 +350,12 @@ mod tests {
     use super::*;
     use base64::{Engine, engine::general_purpose::STANDARD};
 
-    const EXTENSION: &str =
-        include_str!("../../../../meh-extensions/extensions/browser/plugin.json");
-
     #[test]
-    fn it_finds_the_browsers_the_extension_finds() {
-        for name in NAMES.iter().chain(&APPS) {
-            assert!(EXTENSION.contains(&format!("\"{name}\"")), "{name}");
-        }
+    fn it_looks_for_the_browsers_the_extension_lists() {
+        let [chrome] = &BROWSERS[..] else {
+            panic!("{:?}", *BROWSERS);
+        };
+        assert!(!chrome.programs().is_empty() && !chrome.apps().is_empty());
     }
 
     #[test]

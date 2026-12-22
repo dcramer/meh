@@ -59,7 +59,7 @@ looking. It ends when `mcp.json` or a file it names changes.
 | **Reading from an account's hosts** | `gateway/shared/account.rs` |
 | **Its commands on a device,** and the door they go through | `mehd/src/desk/commands.rs`, `mehd/src/commands.rs` and its folder |
 | **The door's other end,** which checks each request and adds the sign-in | `gateway/components/connectors/door.rs` |
-| **What a device lacks, and an agent that gets it** | `desk/extensions/looking.rs` finds the programs, `gateway/together/setting_up.rs` hands over what's missing |
+| **What a device lacks, and an agent that gets it** | `programs.rs` in `mehd` finds the programs, `gateway/together/setting_up.rs` hands over what's missing |
 | **Sending threads** | `gateway/components/exports.rs` and its folder |
 | **Its server, and trying one** | `mehd/src/desk/extensions.rs`, `desk/trying.rs` |
 | **Live screens** | `crates/meh-screens`: `host` speaks to the program, `viewer` is what every app uses |

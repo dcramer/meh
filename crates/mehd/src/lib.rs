@@ -44,6 +44,7 @@ mod no_agents;
 mod private;
 mod process;
 mod processes;
+mod programs;
 mod proxy;
 mod repository;
 mod rpc;
