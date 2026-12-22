@@ -118,6 +118,18 @@ test("a click finds what's there, also from the side somebody turned to", async 
   assert.ok(Math.abs(Math.abs(place.turn[0]) - 35) < 1, JSON.stringify(place));
 });
 
+test("each choice is told before it's drawn, and then looks different", async () => {
+  let last;
+  for (const [kind, choice] of [["side", "front"], ["side", "top"], ["shading", "materials"], ["shading", "solid"]]) {
+    const before = said.length;
+    tell({ do: "press", button: "view", choice });
+    const told = await until(() => said.slice(before).findIndex((it) => it.about?.[kind] === choice) + 1);
+    const { picture } = await until(() => said.slice(before + told).find((it) => it.picture));
+    assert.notEqual(picture, last, choice);
+    last = picture;
+  }
+});
+
 test("what isn't saved is never dropped, and reading changes nothing", async () => {
   assert.match((await ask("open", { file: join(folder, "b.blend") })).error, /aren't saved/);
   assert.match((await ask("close")).error, /aren't saved/);

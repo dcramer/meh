@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { freemem, homedir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
@@ -172,14 +172,13 @@ const NAMES = {
   bottom: "Bottom",
 };
 const SHADINGS = { solid: "Solid", materials: "Materials" };
-const VIEWS = {
+const SIDES = { agent: "What the agent sees", front: "Front", right: "Right", top: "Top" };
+const views = (about) => ({
   id: "view",
   name: "View",
   icon: "eye",
-  choices: Object.entries({ agent: "What the agent sees", front: "Front", right: "Right", top: "Top", ...SHADINGS }).map(
-    ([id, name]) => ({ id, name }),
-  ),
-};
+  choices: Object.entries({ ...SIDES, ...(!about.only_solid && SHADINGS) }).map(([id, name]) => ({ id, name })),
+});
 const requests = (about) => ({
   id: "ask",
   name: "Ask for",
@@ -201,7 +200,7 @@ let lastUsed = Date.now();
 
 const tell = () => {
   const about = blender?.about;
-  const words = about && [NAMES[about.side], SHADINGS[about.shading], about.unsaved && "Unsaved"];
+  const words = about && [NAMES[about.side], SHADINGS[about.shading], about.unsaved && "Unsaved", about.slow && "Drawing"];
   const open = about?.file
     ? [
         {
@@ -209,7 +208,7 @@ const tell = () => {
           title: basename(about.file),
           icon: "box",
           about: words.filter(Boolean).join(" · "),
-          buttons: [VIEWS, requests(about)],
+          buttons: [views(about), requests(about)],
           looks: true,
           used,
         },
@@ -220,6 +219,23 @@ const tell = () => {
   shown = now;
   show({ open });
 };
+
+const CARDS = "/dev/dri";
+const hasALockedCard = () => {
+  if (process.platform !== "linux" || !existsSync(CARDS)) return false;
+  const cards = readdirSync(CARDS).filter((name) => name.startsWith("renderD"));
+  const isLocked = (name) => {
+    try {
+      accessSync(join(CARDS, name), constants.R_OK | constants.W_OK);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  return cards.length > 0 && cards.every(isLocked);
+};
+const LOCKED_CARD =
+  "Blender draws without the graphics card here, because this user may not use it. That's slow in a big scene. Tell the person once: `sudo usermod -aG render $USER`, then restart the computer.";
 
 const remembers = join(data, "open");
 const nowOpen = (its) => {
@@ -263,8 +279,11 @@ const startBlender = async () => {
   let begun;
   const isReady = new Promise((done) => (begun = done));
   eachLine(its.stdio[4], (line) => {
-    const { ready, answer, error, about, ...more } = JSON.parse(line);
-    if (ready) begun(true);
+    const { ready, card, answer, error, about, ...more } = JSON.parse(line);
+    if (ready) {
+      now.lacksCard = card === false && hasALockedCard();
+      begun(true);
+    }
     else if (answer) answered(answer, more, error);
     else if (about) {
       now.about = about;
@@ -346,7 +365,8 @@ const ours = {
     does: async ({ file: wanted = "" }) => {
       const path = resolve(wanted);
       if (!path.endsWith(".blend")) throw new Error("Give the path of a .blend file.");
-      return says((await opens(path)) ? `Made ${path}. It's empty.` : `Opened ${path}.`);
+      const isNew = await opens(path);
+      return withNotes(says(isNew ? `Made ${path}. It's empty.` : `Opened ${path}.`), [blender.lacksCard && LOCKED_CARD]);
     },
   },
   blender_look: {

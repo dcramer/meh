@@ -29,6 +29,10 @@ TURNS = math.radians(0.35)
 ZOOMS = 0.0015
 MOST_FRAMES = 4
 NEARLY = 1e-4
+SHARP_TAKES = 8
+SHARPENS_WITHIN = 1.5
+STILL_AFTER = 0.15
+SLOW = 1
 HAS_A_SHAPE = {"MESH", "CURVE", "SURFACE", "META", "FONT", "CURVES", "POINTCLOUD", "VOLUME", "GREASEPENCIL"}
 SHADINGS = {"solid": "SOLID", "materials": "MATERIAL"}
 SIDES = {
@@ -140,8 +144,25 @@ class Studio:
     def __init__(self):
         gpu.init()
         self.off = gpu.types.GPUOffScreen(WIDE, HIGH)
+        self.took = {"materials": math.inf}
+        self.has_card = gpu.platform.device_type_get() != "SOFTWARE"
 
-    def draw(self, look, shading):
+    def is_slow(self, shading):
+        return self.took.get(shading, 0) > SLOW
+
+    def takes_too_long(self):
+        return not self.has_card and self.is_slow("solid")
+
+    def can_sharpen(self, shading):
+        return shading == "solid" and self.took.get(shading, math.inf) * SHARP_TAKES < SHARPENS_WITHIN
+
+    def draw_well(self, look, shading):
+        quick = self.draw(look, shading)
+        return self.draw(look, shading, is_sharp=True) if self.can_sharpen(shading) else quick
+
+    def draw(self, look, shading, is_sharp=False):
+        began = time.monotonic()
+        bpy.context.preferences.system.viewport_aa = "8" if is_sharp else "FXAA"
         space, region = space_and_region()
         space.overlay.show_overlays = False
         space.shading.type = SHADINGS[shading]
@@ -153,6 +174,8 @@ class Studio:
         with self.off.bind():
             pixels = gpu.state.active_framebuffer_get().read_color(0, 0, WIDE, HIGH, 4, 0, "UBYTE")
         pixels.dimensions = WIDE * HIGH * 4
+        if not is_sharp:
+            self.took[shading] = time.monotonic() - began
         return np.array(pixels, dtype=np.uint8).reshape(HIGH, WIDE, 4)
 
     def close(self):
@@ -191,7 +214,8 @@ class View:
         self.is_watched = False
         self.wants_next = False
         self.is_news = True
-        self.is_drawing = False
+        self.is_drawing = self.is_slow = False
+        self.may_sharpen = False
         self.may_draw_at = 0
         self.dragged = None
         self.heard = b""
@@ -216,23 +240,38 @@ class View:
             "unsaved": self.is_unsaved,
             "side": "agent" if self.own is None else look.side,
             "shading": shading,
+            "slow": self.is_slow,
+            "only_solid": self.studio.takes_too_long() and shading == "solid",
         }
         if about != self.told:
             self.told = about
             say(about=about)
 
-    def shows(self, is_whole):
-        if not (self.is_watched and self.wants_next and self.is_news) or self.is_drawing:
+    def waits(self):
+        if self.later:
+            return 0
+        if not (self.is_watched and self.wants_next):
+            return None
+        return 0 if self.is_news else STILL_AFTER if self.may_sharpen else None
+
+    def shows(self, is_whole, is_still=False):
+        self.tell()
+        is_sharp = is_still and self.may_sharpen and not self.is_news
+        if not (self.is_watched and self.wants_next and (self.is_news or is_sharp)) or self.is_drawing:
             return
         began = time.monotonic()
         if not is_whole and began < self.may_draw_at:
             return
+        look, shading = self.sees()
+        self.is_slow = self.studio.is_slow(shading)
+        self.tell()
         self.is_drawing = True
         try:
-            picture = jpeg(self.studio.draw(*self.sees()))
+            picture = jpeg(self.studio.draw(look, shading, is_sharp))
         finally:
-            self.is_drawing = False
+            self.is_drawing = self.is_slow = False
         self.wants_next = self.is_news = False
+        self.may_sharpen = not is_sharp and self.studio.can_sharpen(shading)
         say(picture=picture, width=WIDE, height=HIGH)
         took = time.monotonic() - began
         self.may_draw_at = time.monotonic() + max(1 / MOST_A_SECOND, took / DRAWS_AT_MOST - took)
@@ -387,18 +426,18 @@ class View:
         if side == "person":
             look, shading = self.sees()
             place = {} if look.side == "camera" else {"place": look.place()}
-            return {"picture": jpeg(self.studio.draw(look, shading)), **place}
+            return {"picture": jpeg(self.studio.draw_well(look, shading)), **place}
         self.seen, self.seen_shading = Look("around" if side == "sides" else side, around), shading
         if side == "sides":
-            return {"picture": jpeg(sheet([self.studio.draw(Look(one, around), shading) for one in SHEET]))}
+            return {"picture": jpeg(sheet([self.studio.draw_well(Look(one, around), shading) for one in SHEET]))}
         if not frames:
-            return {"picture": jpeg(self.studio.draw(self.seen, shading))}
+            return {"picture": jpeg(self.studio.draw_well(self.seen, shading))}
         was = scene.frame_current
         drawn = []
         try:
             for frame in frames[:MOST_FRAMES]:
                 scene.frame_set(frame)
-                drawn.append(self.studio.draw(self.seen, shading))
+                drawn.append(self.studio.draw_well(self.seen, shading))
         finally:
             scene.frame_set(was)
         return {"picture": jpeg(sheet(drawn) if len(drawn) > 1 else drawn[0])}
@@ -451,16 +490,15 @@ bpy.app.handlers.render_cancel.append(rendered)
 bpy.app.handlers.load_post.append(loaded)
 bpy.app.handlers.save_post.append(saved)
 server.start("127.0.0.1", int(PORT))
-say(ready=True)
+say(ready=True, card=view.studio.has_card)
 
 while not view.is_over:
-    waits = 0 if view.later or (view.is_watched and view.wants_next and view.is_news) else None
-    select.select([server._state.sock, hears], [], [], waits)
+    ready, _, _ = select.select([server._state.sock, hears], [], [], view.waits())
     if server.poll_blocking(0):
         view.ran()
     view.hear()
     view.answers()
-    view.shows(is_whole=True)
+    view.shows(is_whole=True, is_still=not ready)
     view.tell()
 
 server.stop()

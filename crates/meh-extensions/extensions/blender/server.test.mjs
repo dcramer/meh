@@ -40,6 +40,7 @@ const pretendBlender = (...args) => {
   const watches = {
     watch: () => say({ picture: "what it looks like", width: 1280, height: 800 }),
     point: () => say({ pointed: "Nose\nThey pointed at Nose" }),
+    press: ({ choice }) => tells({ side: choice, slow: true, only_solid: true }),
   };
   createInterface({ input: new Socket({ fd: 3 }) }).on("line", (line) => {
     const { ask, do: what, ...more } = JSON.parse(line);
@@ -187,6 +188,11 @@ const tests = () => {
     assert.match((await until(() => said.find((it) => it.pointed))).pointed, /^Nose\n/);
     const [asks] = onScreen().buttons.find(({ id }) => id === "ask").choices;
     assert.equal(asks.say, "Render rocket.blend from where I'm looking, and show me the picture.");
+    const choices = () => onScreen().buttons.find(({ id }) => id === "view").choices.map(({ id }) => id);
+    assert.deepEqual(choices(), ["agent", "front", "right", "top", "solid", "materials"]);
+    use({ do: "press", button: "view", choice: "top" });
+    await until(() => onScreen().about === "Top · Solid · Drawing");
+    assert.deepEqual(choices(), ["agent", "front", "right", "top"]);
     const [drawn, where] = (await call("blender_look", { side: "person" })).said;
     assert.equal(drawn, "a picture from person");
     assert.match(where, /at \(1\.000, 2\.000, 3\.000\), rotated \(90\.0, 0\.0, 45\.0\)°/);
@@ -195,7 +201,7 @@ const tests = () => {
 
   test("what isn't saved is kept, unless it's dropped", async () => {
     assert.deepEqual((await call("execute_blender_code", { code: "grow" })).said, ["ran", "it changed on disk"]);
-    await until(() => onScreen().about.endsWith("Unsaved"));
+    await until(() => onScreen().about.includes("Unsaved"));
     assert.ok((await call("blender_open", { file: "other.blend" })).isError);
     assert.ok((await call("blender_close")).isError);
     assert.deepEqual(await call("blender_close", { drop: true }), { said: ["It's closed."], isError: false });
