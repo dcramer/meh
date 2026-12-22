@@ -26,6 +26,7 @@ use meh_proto::system::System;
 use starting::starts;
 use std::{
     io,
+    net::TcpListener,
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -638,22 +639,23 @@ pub fn go_back(trial: &Trial, home: &Home, own: &Path, did: &str) -> io::Error {
 }
 
 pub fn start_over(own: &Path) -> io::Error {
-    start_over_with(own, None)
+    start_over_with(own, None, &[])
 }
 
 pub fn start_over_to_go_back(own: &Path, did: &str) -> io::Error {
-    start_over_with(own, Some(did))
+    start_over_with(own, Some(did), &[])
 }
 
-fn start_over_with(own: &Path, goes_back: Option<&str>) -> io::Error {
+pub fn start_over_with(own: &Path, goes_back: Option<&str>, reserved: &[TcpListener]) -> io::Error {
     let mut command = std::process::Command::new(own);
     match goes_back {
         Some(did) => command.env(GOES_BACK, format!("{}:{did}", std::process::id())),
         None => command.env_remove(GOES_BACK),
     };
-    ports::not_handed_on(&mut command);
-    ports::stop_listening();
-    command.exec()
+    match ports::hand_on(&mut command, reserved) {
+        Ok(()) => command.exec(),
+        Err(error) => error,
+    }
 }
 
 pub fn was_told_to_go_back() -> Option<String> {

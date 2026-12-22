@@ -12,7 +12,7 @@ use crate::{
     ports::{self, PORTS},
     private,
     spare::why_not_written,
-    update::trial,
+    update::{self, trial},
     words::say,
 };
 use carrying::Carried;
@@ -29,9 +29,7 @@ use meh_proto::id::DeviceId;
 use std::{
     io,
     net::{SocketAddr, TcpListener},
-    os::unix::process::CommandExt,
     path::Path,
-    process::Command,
     sync::Mutex,
     time::Duration,
 };
@@ -68,12 +66,8 @@ impl Held {
 
 pub fn start_over(own: &Path) -> io::Error {
     let held = HELD.lock().unwrap().take();
-    let mut command = Command::new(own);
     let reserved = held.as_ref().map_or(&[][..], |held| &held.sockets);
-    match ports::hand_on(&mut command, reserved) {
-        Ok(()) => command.exec(),
-        Err(error) => error,
-    }
+    update::start_over_with(own, None, reserved)
 }
 
 pub async fn start_again() {

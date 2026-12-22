@@ -237,6 +237,13 @@ impl Config {
         Ok(self.save(home)?)
     }
 
+    pub fn hold_its_port(&self) -> io::Result<()> {
+        match &self.role {
+            Role::Gateway { listen, port, .. } => ports::hold_what_is_free(listen, *port),
+            _ => Ok(()),
+        }
+    }
+
     pub fn hold_a_port(&mut self, home: &Home) -> io::Result<()> {
         let Role::Gateway { listen, port, .. } = &mut self.role else {
             return Ok(());
@@ -368,6 +375,29 @@ mod tests {
         let finds_them =
             |role: &Role| matches!(role, Role::Gateway { listen, .. } if listen.is_empty());
         assert!(finds_them(&Config::load(&home).unwrap().role));
+    }
+
+    #[test]
+    fn a_gateway_has_its_port_before_anything_else_starts() {
+        let dir = meh_testing::Folder::new();
+        let home = Home(dir.clone());
+        let mut config = Config::load(&home).unwrap();
+        config.hold_its_port().unwrap();
+        let here = std::net::Ipv4Addr::LOCALHOST;
+        config
+            .become_gateway(&home, Some(vec![here.into()]))
+            .unwrap();
+        let Role::Gateway { port, .. } = config.role else {
+            panic!("{:?}", config.role);
+        };
+        let other = std::net::TcpListener::bind((here, port)).unwrap();
+        assert!(config.hold_its_port().is_err());
+        drop(other);
+        config.hold_its_port().unwrap();
+        assert!(std::net::TcpListener::bind((here, port)).is_err());
+        let before = config.clone();
+        config.hold_a_port(&home).unwrap();
+        assert_eq!(config, before, "it keeps what it holds");
     }
 
     #[test]

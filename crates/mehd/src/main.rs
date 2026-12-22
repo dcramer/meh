@@ -88,9 +88,13 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     trial::finish_going_back(&home)?;
     let trial = Trial::resume(&home);
     let started = Config::load(&home);
+    let holds = started.as_ref().map_or(Ok(()), Config::hold_its_port);
     let log = Log::of(&home);
     log.swap_when_full();
     let telemetry = meh_telemetry::start_logging_to("mehd", log);
+    if let Err(error) = holds {
+        tracing::warn!("exception.message" = %error, "couldn't take its port yet");
+    }
     let go_back = |did: &str| {
         let trial = trial.as_ref()?;
         Some(update::go_back(trial, &home, &own, did))

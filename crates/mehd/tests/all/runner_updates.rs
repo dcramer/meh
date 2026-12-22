@@ -878,7 +878,20 @@ async fn a_turn_and_its_background_task_survive_a_mehd_update_without_pausing() 
     );
 
     let runs_it = |said: &Said| said.code == 0 && said.out.contains(", your gateway, runs build ");
+    let its_port = ("127.0.0.1", place.port.number);
+    let is_updated = Arc::new(AtomicBool::new(false));
+    let is_done = is_updated.clone();
+    let takes_it = std::thread::spawn(move || {
+        while !is_done.load(Ordering::Relaxed) {
+            if std::net::TcpListener::bind(its_port).is_ok() {
+                return true;
+            }
+        }
+        false
+    });
     place.until("meh update --from built", runs_it).await;
+    is_updated.store(true, Ordering::Relaxed);
+    assert!(!takes_it.join().unwrap(), "another program took its port");
     assert!(std::fs::read(place.folder.join("bin/mehd")).unwrap() == newer);
 
     assert_eq!(

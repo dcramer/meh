@@ -31,6 +31,10 @@ struct Open {
 }
 
 pub fn bind(listen: &[IpAddr], port: u16) -> io::Result<Vec<TcpListener>> {
+    open_each(listen, port).into_iter().collect()
+}
+
+fn open_each(listen: &[IpAddr], port: u16) -> Vec<io::Result<TcpListener>> {
     let open = OPEN.lock().unwrap();
     let is_ours = |address: &SocketAddr| open.iter().any(|open| open.address == *address);
     let addresses = listen::addresses(listen, port).into_iter();
@@ -72,6 +76,12 @@ pub fn hold(sockets: Vec<TcpListener>) -> io::Result<()> {
         });
     }
     Ok(())
+}
+
+pub fn hold_what_is_free(listen: &[IpAddr], port: u16) -> io::Result<()> {
+    let each = open_each(listen, port).into_iter();
+    each.map(|socket| hold(vec![socket?]))
+        .fold(Ok(()), io::Result::and)
 }
 
 pub fn listen(address: SocketAddr) -> io::Result<tokio::net::TcpListener> {
@@ -170,6 +180,16 @@ mod tests {
 
         hold(sockets).unwrap();
         assert!(bind(&HERE, port).unwrap().is_empty(), "it has them already");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_address_that_is_taken_doesnt_cost_the_others() {
+        let there = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
+        let other = TcpListener::bind((there, 0)).unwrap();
+        let port = other.local_addr().unwrap().port();
+        assert!(hold_what_is_free(&[there, HERE[0]], port).is_err());
+        assert!(TcpListener::bind((HERE[0], port)).is_err(), "it's held");
     }
 
     #[test]
