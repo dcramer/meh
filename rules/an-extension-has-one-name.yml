@@ -1,0 +1,18 @@
+id: an-extension-has-one-name
+language: rust
+severity: error
+message: >-
+  An extension is called the same everywhere. Ask State::extension_name, or Kept::name and Kept::icon if it needs its own
+  answer when there's none, and don't read them from its manifest.
+files:
+  - 'crates/meh-link/src/**'
+  - 'crates/meh-client/src/**'
+  - 'crates/meh-phone/src/**'
+  - 'crates/mehd/src/**'
+ignores:
+  - 'crates/mehd/src/gateway/components/extensions/offers.rs'
+rule:
+  any:
+    - pattern: $ITS.shown_as()
+    - pattern: Ours::shown_as
+    - pattern: $A::Ours::shown_as

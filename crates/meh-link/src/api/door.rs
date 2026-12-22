@@ -38,11 +38,8 @@ pub fn opened_for(
 ) -> Result<String, String> {
     let kept = state.extensions.get(id.as_str());
     let kept = kept.ok_or_else(|| format!("{command} was removed from meh"))?;
-    let ours = ours_in(&kept.manifest)?;
-    let name = match &*ours.shown_as().name {
-        "" => id.as_str(),
-        name => name,
-    };
+    ours_in(&kept.manifest)?;
+    let name = state.extension_name(id.as_str());
     if !state.lends_to(device, id) {
         return Err(format!(
             "{command} isn't for a device in a group, since it reaches past the group's projects"

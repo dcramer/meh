@@ -6,7 +6,6 @@ pub mod tools;
 mod way_in;
 
 use crate::{
-    extensions::name_of,
     limits::capital,
     now_ms,
     servers::{self, LeadsTo},
@@ -129,7 +128,7 @@ pub fn row_of(index: &Index, whose: Whose) -> Option<Row> {
             let kept = index.state.extensions.get(id.as_str())?;
             let server = index.state.signs_in_to(id)?;
             let its = Connector {
-                name: name_of(&index.state, id),
+                name: index.state.extension_name(id.as_str()),
                 server,
                 is_for: For::Every,
             };

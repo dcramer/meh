@@ -21,7 +21,7 @@ const SMALLEST: f32 = 3.;
 
 impl Shell {
     pub(super) fn breakdown(&self, report: &LoadReport, cx: &App) -> Breakdown {
-        disk::breakdown(report, |id| self.extension_name(id, cx))
+        disk::breakdown(&self.hub.read(cx).index, report)
     }
 
     pub(super) fn draw_breakdown(&self, its: &Breakdown, cx: &App) -> AnyElement {
@@ -66,8 +66,7 @@ impl Shell {
     ) -> Option<AnyElement> {
         let hub = self.hub.read(cx);
         let report = hub.load(id).answer?;
-        let name_of = |id: &str| self.extension_name(id, cx);
-        let its = disk::cleaned_up(&hub.index, &report, name_of, meh_client::now_ms())?;
+        let its = disk::cleaned_up(&hub.index, &report, meh_client::now_ms())?;
         let freed = ui::quiet(its.freed, cx);
         let rows = thread_list("cleaned-up", its.newest, cx);
         Some(section_with("Cleaned up", freed, rows))

@@ -15,7 +15,7 @@ use meh_link::{
     shared::{GITHUB, State},
 };
 use meh_proto::{
-    extension::{ExtensionId, Needs, Panel, ours_in},
+    extension::{ExtensionId, Kept, Needs},
     id::{DeviceId, ProjectId, ThreadId},
 };
 use std::{
@@ -115,7 +115,7 @@ pub fn where_its_command_is(index: &Index, id: ExtensionId, name: &str, its: &Ro
     }
     match state.whose_command(name) {
         Some(another) if another != id => {
-            format!("{} brings it", name_of(state, another))
+            format!("{} brings it", state.extension_name(another.as_str()))
         }
         _ if its.wants_sign_in.is_some() => String::new(),
         _ if id.as_str() == GITHUB && is_grouped(state) => "Not in groups".to_owned(),
@@ -128,21 +128,9 @@ fn is_grouped(state: &State) -> bool {
     devices.any(|its| its.group.is_some())
 }
 
-fn shown_as(state: &State, id: ExtensionId) -> Option<Panel> {
-    let kept = state.extensions.get(id.as_str())?;
-    let ours = ours_in(&kept.manifest).ok()?;
-    Some(ours.shown_as().clone())
-}
-
-pub fn name_of(state: &State, id: ExtensionId) -> String {
-    let name = shown_as(state, id).map(|its| its.name);
-    let name = name.filter(|name| !name.is_empty());
-    name.unwrap_or_else(|| id.to_string())
-}
-
 pub fn icon_of(state: &State, id: ExtensionId) -> String {
-    let icon = shown_as(state, id).map(|its| its.icon);
-    let icon = icon.filter(|icon| !icon.is_empty());
+    let kept = state.extensions.get(id.as_str());
+    let icon = kept.and_then(Kept::icon);
     icon.unwrap_or_else(|| "puzzle".to_owned())
 }
 

@@ -38,10 +38,7 @@ use meh_link::{
     servers::AUTHORIZATION,
     shared::{self, McpServer, Whose},
 };
-use meh_proto::{
-    extension::{is_own, ours_in},
-    id::DeviceId,
-};
+use meh_proto::{extension::is_own, id::DeviceId};
 use place::Place;
 use service::{Attempt, Ended, Services, Session};
 use std::{
@@ -206,11 +203,8 @@ pub fn name(settings: &shared::State, whose: Whose) -> Result<String> {
     let name = match whose {
         Whose::Connector(id) => settings.connectors.get(&id).map(|its| its.name.clone()),
         Whose::Extension(id) => {
-            let kept = settings.extensions.get(id.as_str());
-            kept.map(|kept| match ours_in(&kept.manifest) {
-                Ok(ours) if !ours.shown_as().name.is_empty() => ours.shown_as().name.clone(),
-                _ => id.to_string(),
-            })
+            let is_there = settings.extensions.contains_key(id.as_str());
+            is_there.then(|| settings.extension_name(id.as_str()))
         }
     };
     name.ok_or_else(|| was_removed(whose))

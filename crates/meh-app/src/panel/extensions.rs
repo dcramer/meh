@@ -312,16 +312,11 @@ impl Listed {
     fn kept(id: &str, kept: &Kept, package: Option<&Package>, is_broken: bool) -> Self {
         let manifest: Value = serde_json::from_str(&kept.manifest).unwrap_or_default();
         let its = &manifest["extensions"]["tools.meh"];
-        let says = |what: &str| {
-            let parts = ["panel", "page", "screens"].iter().map(|it| &its[*it]);
-            let mut all = [its].into_iter().chain(parts).map(|it| &it[what]);
-            all.find_map(|it| it.as_str().filter(|it| !it.trim().is_empty()))
-        };
         let is_newer = its["api"].as_u64() > Some(API.into());
         Self {
             id: id.to_owned(),
-            name: says("name").unwrap_or(name_of(id)).to_owned(),
-            icon: says("icon").unwrap_or("puzzle").to_owned(),
+            name: kept.name().unwrap_or_else(|| name_of(id).to_owned()),
+            icon: kept.icon().unwrap_or_else(|| "puzzle".to_owned()),
             about: manifest["description"]
                 .as_str()
                 .unwrap_or_default()

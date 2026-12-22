@@ -10,10 +10,7 @@ use crate::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
     connectors,
-    extensions::{
-        devices::{Does, OnceAdded, once_added, works_somewhere},
-        name_of,
-    },
+    extensions::devices::{Does, OnceAdded, once_added, works_somewhere},
 };
 use meh_link::{
     api::{
@@ -325,7 +322,8 @@ impl Shell {
         let title = match &dialog.step {
             Step::Add { offer, .. } => format!("Add {}?", offer.name),
             Step::SetUp { .. } => {
-                let name = name_of(&self.hub.read(cx).index.state, dialog.id);
+                let state = &self.hub.read(cx).index.state;
+                let name = state.extension_name(dialog.id.as_str());
                 format!("Set up {name}")
             }
         };

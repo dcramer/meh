@@ -8,7 +8,7 @@ use meh_link::{
     api::Index,
     load::{Load, LoadReport, Moment, Short, disk_size, memory_size},
 };
-use meh_proto::{extension, id::DeviceId};
+use meh_proto::id::DeviceId;
 use serde_json::{Value, json};
 
 const PARTS: usize = 4;
@@ -19,10 +19,6 @@ fn short_name(what: Short) -> &'static str {
         Short::Memory => "memory",
         Short::Disk => "disk",
     }
-}
-
-fn extension_name(id: &str) -> String {
-    extension::name_of(id).to_owned()
 }
 
 fn wanted(load: &Load) -> String {
@@ -157,7 +153,7 @@ fn day_pane(
 }
 
 fn disk_pane(index: &Index, report: &LoadReport, now_ms: u64) -> Value {
-    let its = disk::breakdown(report, extension_name);
+    let its = disk::breakdown(index, report);
     let used = disk_size(report.load.disk.used_bytes());
     let parts: Vec<Value> = its
         .parts
@@ -214,7 +210,7 @@ pub fn said(
         .map(|load| load::agents_running(index, id, load));
     let (cpu, memory, disk, cleaned, has_threads) = match (report, load) {
         (Some(report), Some(load)) => {
-            let cleaned = disk::cleaned_up(index, report, extension_name, now_ms).map(|it| {
+            let cleaned = disk::cleaned_up(index, report, now_ms).map(|it| {
                 json!({
                     "freed": it.freed,
                     "threads": thread_rows(it.newest),

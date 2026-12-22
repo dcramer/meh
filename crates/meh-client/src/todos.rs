@@ -190,7 +190,7 @@ pub(crate) fn logo_of(index: &Index, connector: Whose) -> Option<(String, Logo)>
 fn of_extensions(index: &Index, whats: &[What]) -> (Logo, String) {
     match whats {
         [What::Extension { extension }] => {
-            let name = extensions::name_of(&index.state, *extension);
+            let name = index.state.extension_name(extension.as_str());
             let logo = Logo::Extension(extensions::icon_of(&index.state, *extension));
             (logo, format!("{name} isn't set up"))
         }

@@ -50,7 +50,7 @@ pub struct CleanedUp {
     pub newest: Vec<ThreadLine>,
 }
 
-pub fn breakdown(report: &LoadReport, name_of: impl Fn(&str) -> String) -> Breakdown {
+pub fn breakdown(index: &Index, report: &LoadReport) -> Breakdown {
     let own = report.own.unwrap_or_default();
     let (mut worktrees, mut files) = (own.worktrees_bytes, 0);
     let mut extensions = BTreeMap::<&str, u64>::new();
@@ -62,7 +62,7 @@ pub fn breakdown(report: &LoadReport, name_of: impl Fn(&str) -> String) -> Break
         }
     }
     let extensions = extensions.into_iter().map(|(id, bytes)| {
-        let name = name_of(id);
+        let name = index.state.extension_name(id);
         Part::new(&name, bytes, &format!("What {name} keeps for threads"))
     });
     let mut parts = vec![
@@ -154,12 +154,7 @@ fn sentence(words: &str) -> String {
     first.into_iter().flatten().chain(letters).collect()
 }
 
-pub fn cleaned_up(
-    index: &Index,
-    report: &LoadReport,
-    name_of: impl Fn(&str) -> String,
-    now_ms: u64,
-) -> Option<CleanedUp> {
+pub fn cleaned_up(index: &Index, report: &LoadReport, now_ms: u64) -> Option<CleanedUp> {
     let today = local(now_ms).date();
     let days_ago = |at_ms| (today - local(at_ms).date()).get_days();
     let recent = report.cleaned.iter();
@@ -168,7 +163,10 @@ pub fn cleaned_up(
     let named = Named::new(index, &report.not_on_the_list);
     let newest = recent.iter().rev().filter_map(|it| {
         let title = named.get(it.thread)?.summary.title.clone();
-        let what = it.extensions.iter().map(|id| name_of(id));
+        let what = it
+            .extensions
+            .iter()
+            .map(|id| index.state.extension_name(id));
         let what: Vec<_> = std::iter::once("Worktree".to_owned()).chain(what).collect();
         let back = if it.came_back {
             ". Brought back since"
@@ -216,8 +214,13 @@ mod tests {
         disk::{CleanUp, Held, Own, Taken},
         load::Short,
     };
-    use meh_proto::{event::Archived, id::ThreadId};
+    use meh_proto::{
+        event::Archived,
+        extension::{Kept, Package},
+        id::ThreadId,
+    };
     use meh_testing::Pretend as _;
+    use serde_json::json;
 
     const GB: u64 = 1_000_000_000;
     const HOUR: u64 = 60 * 60 * 1000;
@@ -234,12 +237,17 @@ mod tests {
         }
     }
 
-    fn name(id: &str) -> String {
-        id.to_uppercase()
+    fn with_extensions(mut index: Index) -> Index {
+        for (id, name) in [("a", "A"), ("b", "B"), ("phone", "Phone")] {
+            let manifest = json!({"extensions": {"tools.meh": {"api": 1, "name": name}}});
+            let kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
+            index.state.extensions.insert(id.to_owned(), kept);
+        }
+        index
     }
 
     fn told(report: &LoadReport) -> Vec<String> {
-        let its = breakdown(report, name);
+        let its = breakdown(&with_extensions(Index::default()), report);
         let parts = its.parts.iter().map(Part::says);
         let all = format!("{} {}", its.title, bytes(its.bytes));
         std::iter::once(all).chain(parts).collect()
@@ -280,7 +288,10 @@ mod tests {
             "Other 3.5 GB",
         ];
         assert_eq!(told(&report), wanted);
-        let other = breakdown(&report, name).parts.pop().unwrap();
+        let other = breakdown(&with_extensions(Index::default()), &report)
+            .parts
+            .pop()
+            .unwrap();
         let holds = "Accounts 2.0 GB, B 1.0 GB and 500 MB of small things";
         assert_eq!(other.holds, holds);
 
@@ -357,7 +368,7 @@ mod tests {
             ],
             ..LoadReport::default()
         };
-        let cleaned = cleaned_up(&bench.index, &report, name, NOW).unwrap();
+        let cleaned = cleaned_up(&with_extensions(bench.index.clone()), &report, NOW).unwrap();
         assert_eq!(cleaned.freed, "32 GB in 14 days");
         let newest: Vec<_> = cleaned
             .newest
@@ -366,16 +377,16 @@ mod tests {
             .collect();
         let wanted = [
             (
-                "Worktree and PHONE, finished and unused",
+                "Worktree and Phone, finished and unused",
                 "Yesterday, 30 GB",
             ),
             (
-                "Worktree and PHONE, archived. Brought back since",
+                "Worktree and Phone, archived. Brought back since",
                 "Yesterday, 2.0 GB",
             ),
         ];
         assert_eq!(newest, wanted);
-        let none = cleaned_up(&bench.index, &LoadReport::default(), name, NOW);
+        let none = cleaned_up(&bench.index, &LoadReport::default(), NOW);
         assert_eq!(none, None);
     }
 }

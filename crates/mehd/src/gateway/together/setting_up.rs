@@ -18,7 +18,7 @@ use meh_link::{
     },
 };
 use meh_proto::{
-    extension::{ours_in, ready_tag},
+    extension::ready_tag,
     id::{DeviceId, ThreadId},
 };
 use std::{collections::BTreeMap, time::Duration};
@@ -80,9 +80,7 @@ fn errand(index: &Index, extension: &str, checked: &Checked) -> Errand {
         Some(Job { device, why, how })
     });
     let jobs: Vec<_> = jobs.collect();
-    let kept = index.state.extensions.get(extension);
-    let ours = kept.and_then(|kept| ours_in(&kept.manifest).ok());
-    let name = ours.map_or_else(|| extension.to_owned(), |ours| ours.shown_as().name.clone());
+    let name = index.state.extension_name(extension);
     let sets_up = SetsUp {
         extension: extension.to_owned(),
         installation: index.state.installation(extension),

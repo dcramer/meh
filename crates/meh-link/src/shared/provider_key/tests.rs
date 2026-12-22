@@ -177,3 +177,30 @@ fn agents_tell_the_profiles_of_one_key_apart_by_name() {
     assert!(bench.state.called_by_agents("acme in codex", codex));
     assert!(!bench.state.called_by_agents("Acme", codex));
 }
+
+#[test]
+fn an_extension_has_one_name_even_if_nothing_here_can_read_the_rest() {
+    let mut state = State::default();
+    extension(&mut state, "acme", json!({"api": 5, "name": "Acme"}));
+    extension(
+        &mut state,
+        "own:toy",
+        json!({"api": 5, "panel": {"name": "Toy", "icon": "box"}}),
+    );
+    extension(&mut state, "own:plain", json!({"api": 5, "name": " "}));
+    let later = json!({"api": 99, "name": "Later", "programs": "all of them"});
+    extension(&mut state, "own:later", later);
+    let names = [
+        ("acme", "Acme"),
+        ("own:toy", "Toy"),
+        ("own:plain", "plain"),
+        ("own:later", "Later"),
+        ("own:gone", "gone"),
+    ];
+    for (id, name) in names {
+        assert_eq!(state.extension_name(id), name);
+    }
+    let icon = |id: &str| state.extensions[id].icon();
+    assert_eq!(icon("own:toy"), Some("box".to_owned()));
+    assert_eq!(icon("acme"), None);
+}

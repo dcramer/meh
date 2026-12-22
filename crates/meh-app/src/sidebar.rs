@@ -19,7 +19,7 @@ use meh_client::{
     words,
 };
 use meh_link::api::threads::{ArchiveThread, DeleteThread, PinThread, RenameThread, RestoreThread};
-use meh_proto::{extension::name_of, id::ThreadId, thread::State};
+use meh_proto::{id::ThreadId, thread::State};
 
 const BETWEEN: Pixels = px(1.);
 const ABOVE_PINS: Pixels = px(16.);
@@ -241,12 +241,6 @@ impl Shell {
                     .on_click(cx.listener(|shell, _, window, cx| shell.show_jump(window, cx))),
             )
             .child(self.render_sidebar_toggle(cx))
-    }
-
-    pub(crate) fn extension_name(&self, id: &str, cx: &App) -> String {
-        let mut all = self.listed_extensions(cx).into_iter();
-        let its = all.find(|it| it.id == id);
-        its.map_or_else(|| name_of(id).to_owned(), |it| it.name)
     }
 
     fn render_trouble_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

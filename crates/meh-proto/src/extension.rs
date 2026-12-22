@@ -877,14 +877,21 @@ impl Kept {
         ours_in(&self.manifest).ok()?.agent?.harness()
     }
 
+    fn says(&self, what: &str) -> Option<String> {
+        let manifest: Value = serde_json::from_str(&self.manifest).ok()?;
+        let its = &manifest["extensions"]["tools.meh"];
+        let parts = ["panel", "page", "screens"].iter().map(|it| &its[*it]);
+        let mut all = [its].into_iter().chain(parts).map(|it| &it[what]);
+        let said = all.find_map(|it| it.as_str().filter(|it| !it.trim().is_empty()));
+        said.map(str::to_owned)
+    }
+
     pub fn name(&self) -> Option<String> {
-        let ours = ours_in(&self.manifest).ok()?;
-        Some(ours.shown_as().name.clone())
+        self.says("name")
     }
 
     pub fn icon(&self) -> Option<String> {
-        let ours = ours_in(&self.manifest).ok()?;
-        Some(ours.shown_as().icon.clone())
+        self.says("icon")
     }
 
     pub fn makers(&self) -> BTreeSet<String> {
