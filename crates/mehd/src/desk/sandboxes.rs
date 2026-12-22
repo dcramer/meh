@@ -94,7 +94,7 @@ impl Desk {
                 .file_name()
                 .to_str()
                 .and_then(|name| name.parse().ok());
-            let is_known = |id: ProfileId| held.state.profiles.contains_key(&id);
+            let is_known = |id: ProfileId| held.state.has_profile(id);
             let path = entry.path();
             let mut all = held.signing_in.iter();
             let is_left = || !all.any(|its| its.is_under_way_in(&path));
@@ -248,6 +248,20 @@ mod tests {
         assert!(!left.exists(), "nobody signs in there any more");
         desk.set_state(State::default());
         assert!(!kept.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn a_profile_from_a_later_meh_keeps_its_sign_in() {
+        let folder = meh_testing::Folder::new();
+        let desk = no_agents::desk(&folder);
+        let id = ProfileId::made_at(1);
+        let profile = with_claude(&desk, id);
+        let own = someone_signs_in(&desk, "ada@example.com");
+        desk.takes_one(id, &profile, &own).unwrap();
+        let mut state = serde_json::to_value(desk.state()).unwrap();
+        state["profiles"][id.to_string()]["harness"] = "from_later".into();
+        desk.set_state(serde_json::from_value(state).unwrap());
+        assert!(desk.kept_for_sandboxes(id, &profile).unwrap().exists());
     }
 
     #[tokio::test]

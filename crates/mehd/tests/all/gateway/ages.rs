@@ -62,7 +62,7 @@ impl Old {
             info: self.info.clone(),
             threads,
             projects: BTreeMap::new(),
-            profiles: BTreeMap::new(),
+            profiles: Default::default(),
             there: Default::default(),
             parts: 0,
         });

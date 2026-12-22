@@ -129,7 +129,7 @@ async fn a_model_a_device_doesnt_have_is_refused_there() {
         info: WorkerInfo::default(),
         threads: BTreeMap::new(),
         projects: BTreeMap::new(),
-        profiles: BTreeMap::new(),
+        profiles: Default::default(),
         there: Default::default(),
         parts: 0,
     };

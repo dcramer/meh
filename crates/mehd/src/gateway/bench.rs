@@ -626,7 +626,7 @@ pub(super) fn with_a_thread(bench: &Bench) -> (DeviceId, u64, ThreadId) {
         info: WorkerInfo::default(),
         threads: [(thread, (ProjectId::made_at(1), summary))].into(),
         projects: BTreeMap::new(),
-        profiles: BTreeMap::new(),
+        profiles: Default::default(),
         there: Default::default(),
         parts: 0,
     };

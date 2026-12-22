@@ -76,7 +76,7 @@ pub(super) async fn get_accounts(
 ) -> Result<Vec<SignedInAccount>> {
     let finds = FindAccounts {};
     let found = asks(&gateway, &caller, asked.device, finds, ANSWERS_WITHIN);
-    let mut found = found.await?;
+    let mut found = found.await?.into_known();
     found.retain(|its| !its.account.is_shared());
     Ok(gateway.with(|core| {
         let mut view = core.view();

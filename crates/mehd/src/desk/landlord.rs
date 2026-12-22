@@ -24,7 +24,7 @@ const NOT_STARTED: &str = "meh is still starting";
 impl Desk {
     pub(super) fn gets_to_its_models(&self, id: ProfileId) -> Result<GetsToItsModels, String> {
         let held = self.0.held.lock().unwrap();
-        let profile = held.state.profiles.get(&id).ok_or("no such profile")?;
+        let profile = held.state.profile(id)?;
         gets_to_its_models(profile.harness, &profile.account).ok_or_else(|| {
             let agent = profile.harness.name();
             format!("{agent} can't work in a sandbox yet with this account")

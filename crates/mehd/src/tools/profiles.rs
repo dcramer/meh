@@ -19,7 +19,7 @@ async fn usable(
     let asked = desk.ask(ask::Profiles { project, only });
     let answer = tokio::time::timeout(LONGEST, asked).await;
     let answer = answer.map_err(|_| Problem::timed_out("the gateway took too long to answer"))?;
-    Ok(answer?)
+    Ok(answer?.into_known())
 }
 
 pub async fn list(desk: &Desk, thread: ThreadId) -> Answer {

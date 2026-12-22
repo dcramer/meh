@@ -69,7 +69,7 @@ pub fn has(machine: &str, threads: &[ThreadId]) -> Report {
             .map(|id| (*id, (*API, is_asked(id))))
             .collect(),
         projects: BTreeMap::new(),
-        profiles: BTreeMap::new(),
+        profiles: Default::default(),
         parts: 0,
     }
 }

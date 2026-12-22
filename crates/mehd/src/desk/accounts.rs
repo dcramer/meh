@@ -657,8 +657,10 @@ mod tests {
     use super::*;
     use crate::{
         adapter::{Catalog, Command, Inspected, Launch, NotStarted, Prepared, Reply},
+        desk::{KNOWN_PROFILES, signing_in},
         no_agents,
     };
+    use serde_json::{Value, json};
     use std::sync::{Arc, Mutex};
 
     #[derive(Default)]
@@ -727,6 +729,39 @@ mod tests {
         let kept = desk.0.home.accounts().join("codex/auth.json");
         std::fs::write(kept, "{}").unwrap();
         assert!(desk.used_agents().contains(&Harness::Codex));
+    }
+
+    #[test]
+    fn what_a_later_meh_saved_here_doesnt_stop_an_older_one_and_stays() {
+        let folder = meh_testing::Folder::new();
+        let desk = no_agents::desk(&folder);
+        let worker = desk.worker().clone();
+        let place = json!({"harness": "from_later", "folder": "/accounts/later", "account": null, "models": []});
+        let profile =
+            json!({"name": "Later", "harness": "from_later", "account": {"type": "api_key"}});
+        let saved = [
+            ("places", json!([place])),
+            ("agents", json!({"from_later": true})),
+            (
+                KNOWN_PROFILES,
+                json!({ProfileId::made_at(1).to_string(): profile}),
+            ),
+            (
+                signing_in::KEPT,
+                json!([{"id": 1, "harness": "from_later"}]),
+            ),
+        ];
+        for (key, its) in &saved {
+            worker.set_setting(key, its).unwrap();
+        }
+        let desk = no_agents::after_a_restart(&desk);
+        desk.use_agent(Harness::Codex, true);
+        let held = desk.0.held.lock().unwrap();
+        worker.set_setting("places", &held.places).unwrap();
+        drop(held);
+        let kept = |key| worker.setting::<Value>(key).unwrap();
+        assert_eq!(kept("agents"), json!({"codex": true, "from_later": true}));
+        assert!(kept("places").as_array().unwrap().contains(&place));
     }
 
     #[test]

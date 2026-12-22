@@ -331,7 +331,13 @@ impl Office {
     }
 
     fn profiles(&self) -> BTreeMap<ProfileId, Profile> {
-        self.bench.gateway.index().state.profiles.clone()
+        self.bench
+            .gateway
+            .index()
+            .state
+            .profiles
+            .clone()
+            .into_known()
     }
 
     fn is_removed(&self, id: ProfileId) {

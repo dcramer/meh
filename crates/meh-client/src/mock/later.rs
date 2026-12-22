@@ -262,7 +262,7 @@ fn a_value_from_a_later_version_costs_an_app_nothing_but_itself() {
 fn whoever_acts_on_the_settings_refuses_them_rather_than_miss_a_part() {
     let state = serde_json::to_value(index_with_everything().state).unwrap();
     let has_its_own_answer = |path: &str| {
-        ["/profiles/", "/export/to/", "/habitat"]
+        ["/export/to/", "/habitat"]
             .iter()
             .any(|its| path.starts_with(its))
             || path.ends_with("/suspended/why")

@@ -397,7 +397,7 @@ async fn a_profile_a_worker_brings_gets_a_name_of_its_own() {
         info: Default::default(),
         threads: Default::default(),
         projects: Default::default(),
-        profiles: brought.collect(),
+        profiles: brought.collect::<BTreeMap<_, _>>().into(),
         there: Default::default(),
         parts: 0,
     };

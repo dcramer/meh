@@ -60,7 +60,7 @@ pub fn take(gateway: &Gateway, core: &mut Core, worker: DeviceId, report: Report
             let brought = Brought {
                 projects,
                 used: used.collect(),
-                profiles,
+                profiles: profiles.into_known(),
             };
             let waits = place::is_chosen_by_what_it_says(core.view().index(), worker);
             threads::are_being_listed(&mut core.view(), true);

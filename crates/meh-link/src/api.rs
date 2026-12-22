@@ -75,7 +75,7 @@ use meh_proto::{
     pr::{PrCard, PrId},
     profile::{Account, Harness, Model},
     quota::Reading,
-    readable::{in_an_app, known, those_known},
+    readable::{WithLater, in_an_app, known, those_known},
     skills::Skill,
     thread::{OnItsDevice, Status, Summary, Trail, WaitsForYou},
 };
@@ -1009,7 +1009,7 @@ pub enum Report {
         #[serde(default)]
         projects: BTreeMap<ProjectId, KnownProject>,
         #[serde(default)]
-        profiles: BTreeMap<ProfileId, Profile>,
+        profiles: WithLater<BTreeMap<ProfileId, Profile>>,
         #[serde(default)]
         there: BTreeMap<ThreadId, There>,
         #[serde(default)]
@@ -1325,9 +1325,8 @@ mod tests {
             ProfileId::made_at(2).to_string(): profile("from_later", &key),
             ProfileId::made_at(3).to_string(): profile("codex", &serde_json::json!({"type": "from_later"})),
         });
-        let read: Index = serde_json::from_value(index).unwrap();
-        let left: Vec<_> = read.state.profiles.into_keys().collect();
-        assert_eq!(left, [known]);
+        let State { profiles, .. } = &serde_json::from_value::<Index>(index).unwrap().state;
+        assert!(profiles.keys().eq([&known]));
     }
 
     #[test]

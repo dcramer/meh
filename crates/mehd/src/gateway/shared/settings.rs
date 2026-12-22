@@ -214,6 +214,11 @@ impl Settings {
             if settings.read(&kind, &id, &json).is_none() {
                 tracing::error!(kind, id, "left a setting alone that can't be read");
                 let may_name = MayName::read(&kind, &json);
+                if kind == PROFILE
+                    && let Ok(id) = id.parse()
+                {
+                    settings.state.profiles.has_one_from_later(&id);
+                }
                 settings.unread.insert((kind, id), may_name);
             }
         }

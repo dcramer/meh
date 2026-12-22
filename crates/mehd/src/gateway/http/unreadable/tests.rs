@@ -114,6 +114,27 @@ fn a_hello_that_cant_be_read_changes_nothing_of_the_device_or_its_threads() {
 }
 
 #[test]
+fn a_profile_only_a_later_device_knows_costs_the_rest_of_its_hello_nothing() {
+    let office = Office::new();
+    let mut hello = serde_json::to_value(Report::Hello {
+        parts: 0,
+        info: WorkerInfo::default(),
+        threads: Default::default(),
+        projects: Default::default(),
+        profiles: Default::default(),
+        there: Default::default(),
+    })
+    .unwrap();
+    hello["profiles"] = json!({
+        ProfileId::made_at(2).to_string(): {"name": "a", "harness": "from_later", "account": {"type": "api_key"}},
+        ProfileId::made_at(3).to_string(): {"name": "b", "harness": "codex", "account": {"type": "from_later"}},
+    });
+    assert!(office.says(office.worker.link, vec![hello]));
+    let threads = office.bench.gateway.index().threads;
+    assert!(threads.is_empty(), "it has none any more: {threads:?}");
+}
+
+#[test]
 fn why_it_cant_be_read_never_says_what_was_said() {
     let why = |said: Value| {
         let error = Report::deserialize(&said).unwrap_err();

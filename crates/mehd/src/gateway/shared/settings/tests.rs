@@ -231,10 +231,11 @@ fn a_row_that_cant_be_read_is_left_alone_with_its_secrets() {
     let mut kept = Kept::new();
     kept.save(some_of_each);
     let (project, connector) = (ProjectId::made_at(2), ConnectorId::made_at(2));
+    let profile = ProfileId::made_at(2);
     let rows = [
         ("project", project.to_string()),
         ("connector", connector.to_string()),
-        ("profile", ProfileId::made_at(2).to_string()),
+        ("profile", profile.to_string()),
         ("something newer", "it".to_owned()),
     ];
     for (kind, id) in &rows {
@@ -242,6 +243,9 @@ fn a_row_that_cant_be_read_is_left_alone_with_its_secrets() {
         kept.db.execute(add, [kind, &**id]).unwrap();
     }
     kept.settings = kept.again();
+    let told = serde_json::to_value(kept.settings.state()).unwrap();
+    let told: State = serde_json::from_value(told).unwrap();
+    assert!(told.has_profile(profile), "it isn't gone");
     let all = kept.count("settings");
     kept.save(|state| {
         state.projects.clear();

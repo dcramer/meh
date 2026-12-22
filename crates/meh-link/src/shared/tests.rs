@@ -17,6 +17,19 @@ fn a_suspension_says_what_was_wrong_but_not_that_the_device_was_new() {
 }
 
 #[test]
+fn a_profile_from_a_later_meh_isnt_taken_for_a_removed_one() {
+    let (later, gone) = (ProfileId::made_at(1), ProfileId::made_at(2));
+    let mut state = json!(State::default());
+    let its = json!({"name": "Pi", "harness": "pi", "account": {"type": "api_key"}});
+    state["profiles"] = json!({later.to_string(): its});
+    let state: State = serde_json::from_value(state).unwrap();
+    assert!(state.has_profile(later) && !state.has_profile(gone));
+    let why = |id| state.profile(id).unwrap_err();
+    assert_eq!(why(later), "Update meh to use that profile");
+    assert_eq!(why(gone), "That profile was removed");
+}
+
+#[test]
 fn a_concern_from_a_newer_gateway_is_still_a_concern() {
     let concerns = json!({"joined": 1, "left_the_country": 2});
     let concerns: BTreeMap<Concern, u64> = serde_json::from_value(concerns).unwrap();

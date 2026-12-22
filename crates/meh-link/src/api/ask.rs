@@ -15,6 +15,7 @@ use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     known::Known,
     pr::{NewPr, PrChange, PrDetail, PrId},
+    readable::WithLater,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,7 +46,7 @@ requests! {
             project: ProjectId,
             #[serde(default)]
             only: Option<ProfileId>,
-        } => Vec<UsableProfile>;
+        } => WithLater<Vec<UsableProfile>>;
         Threads {
             project: ProjectId,
             #[serde(default, skip_serializing_if = "Option::is_none")]

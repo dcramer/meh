@@ -461,7 +461,8 @@ mod tests {
             at_ms: now_ms(),
             is,
             is_told: false,
-        }];
+        }]
+        .into();
         desk.keeps_sign_ins(&held);
     }
 
@@ -506,7 +507,7 @@ mod tests {
         let own = folder.join("claude-1");
         let mut place = Place::new(CLAUDE, Some(own.clone()));
         place.account = Some(person("dana@acme.dev"));
-        desk.0.held.lock().unwrap().places = vec![place];
+        desk.0.held.lock().unwrap().places = vec![place].into();
         signs_in(&desk, Some(own), ProfileId::made_at(1), Is::SignedIn);
         let why = desk.who_signed_in(1).await.unwrap_err();
         assert!(why.contains("couldn't ask"), "{why}");
@@ -577,7 +578,8 @@ mod tests {
             is("claude-3", |its| its.as_it_is = true),
             at("claude-4"),
             at("claude-5"),
-        ];
+        ]
+        .into();
         let id = ProfileId::made_at(1);
         let goes_to = || {
             let held = desk.0.held.lock().unwrap();

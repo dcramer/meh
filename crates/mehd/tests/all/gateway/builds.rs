@@ -152,7 +152,7 @@ impl Fake {
             info: info.lock().unwrap().clone(),
             threads: BTreeMap::new(),
             projects: BTreeMap::new(),
-            profiles: BTreeMap::new(),
+            profiles: Default::default(),
             there: Default::default(),
             parts: 0,
         };

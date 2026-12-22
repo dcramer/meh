@@ -80,7 +80,7 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
             fine(gateway.with(|core| known_computers(core.view().index(), its.project)))
         }),
         Ask::Profiles(profiles) => answer_now(profiles, |its| {
-            let index = |view: &View| usable_profiles(view.index(), device, &its);
+            let index = |view: &View| usable_profiles(view.index(), device, &its).into();
             fine(gateway.with(|core| index(&core.view())))
         }),
         Ask::Threads(threads) => answer_now(threads, |its| {

@@ -207,7 +207,7 @@ impl Office {
     }
 
     fn profiles(&self) -> BTreeMap<ProfileId, Profile> {
-        self.bench.gateway.index().state.profiles
+        self.bench.gateway.index().state.profiles.into_known()
     }
 }
 

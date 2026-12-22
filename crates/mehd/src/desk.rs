@@ -101,6 +101,7 @@ use meh_proto::{
     extension::{Notes, may_note},
     id::{ConnectorId, DeviceId, ParcelId, ProfileId, ProjectId, ThreadId},
     profile::Harness,
+    readable::WithLater,
 };
 use meh_thread::{HadSeen, TooLate};
 use serde::{Deserialize, Serialize};
@@ -205,15 +206,15 @@ struct Held {
     load: Option<Load>,
     checkouts: BTreeMap<ProjectId, PathBuf>,
     known: BTreeMap<ProjectId, KnownProject>,
-    known_profiles: BTreeMap<ProfileId, Profile>,
+    known_profiles: WithLater<BTreeMap<ProfileId, Profile>>,
     listed_profiles: BTreeSet<ProfileId>,
-    places: Vec<Place>,
+    places: WithLater<Vec<Place>>,
     asked: Option<BTreeSet<Harness>>,
     models: Option<models::Models>,
-    chosen: BTreeMap<Harness, bool>,
+    chosen: WithLater<BTreeMap<Harness, bool>>,
     trouble: Vec<String>,
     refused_keys: BTreeSet<String>,
-    signing_in: Vec<signing_in::SigningIn>,
+    signing_in: WithLater<Vec<signing_in::SigningIn>>,
     begun: signing_in::Begun,
     refused_in_sandboxes: BTreeSet<ProfileId>,
 }
@@ -257,7 +258,7 @@ impl Desk {
             std::fs::create_dir_all(folder)?;
         }
         worker.keep_files_in(home.files());
-        let mut places: Vec<Place> = worker.setting("places")?;
+        let mut places: WithLater<Vec<Place>> = worker.setting("places")?;
         places.retain(Place::is_where_it_belongs);
         let can = |of: &Harness| on_device(*of).can_run_as_it_is();
         let as_it_is = Harness::ALL.into_iter().filter(can).map(|of| Place {
@@ -531,14 +532,14 @@ impl Desk {
         let profiles = profiles
             .filter(|(_, profile)| is_signed_in_here(profile))
             .map(|(id, profile)| (*id, profile.clone()))
-            .collect();
+            .collect::<BTreeMap<_, _>>();
         drop(held);
         let (mut reports, last) = parts::of(self.0.worker.all().map_err(say)?, there, at_once);
         reports.push(Report::Hello {
             info,
             threads: last.threads,
             projects,
-            profiles,
+            profiles: profiles.into(),
             there: last.there,
             parts: reports.len(),
         });
@@ -674,9 +675,8 @@ impl Desk {
                 let hello = self.hello(threads_at_once)?;
                 let (load, models, quotas) = {
                     let held = self.0.held.lock().unwrap();
-                    let is_there = |id: &ProfileId| {
-                        !held.has_heard_the_state || held.state.profiles.contains_key(id)
-                    };
+                    let is_there =
+                        |id: &ProfileId| !held.has_heard_the_state || held.state.has_profile(*id);
                     let quotas = self.0.worker.quotas_of(is_there);
                     (held.load.clone(), held.models.clone(), quotas)
                 };
@@ -878,8 +878,7 @@ impl Desk {
         for (by, note) in &start.notes {
             may_note(&Notes::new(), by, note)?;
         }
-        let profile = state.profiles.get(&start.profile);
-        let profile = profile.ok_or("no such profile")?;
+        let profile = state.profile(start.profile)?;
         if let Some(group) = &profile.group
             && !shares(&project.group, &profile.group)
         {
@@ -1066,7 +1065,7 @@ impl Desk {
         let mut known = held.known_profiles.clone();
         known.retain(|id, _| !held.listed_profiles.contains(id));
         held.listed_profiles = state.profiles.keys().copied().collect();
-        known.extend(state.profiles.clone());
+        known.extend(state.profiles.clone().into_known());
         if known != held.known_profiles {
             let saved = self.0.worker.set_setting(KNOWN_PROFILES, &known);
             log_error("couldn't save which profiles there are", saved);
@@ -1382,7 +1381,7 @@ impl Desk {
                 .await
             }
             WorkerCommand::FindAccounts(find) => {
-                answer(find, async |_| fine(self.look_for_accounts().await)).await
+                answer(find, async |_| fine(self.look_for_accounts().await.into())).await
             }
             WorkerCommand::FindServers(find) => {
                 answer(find, async |_| {

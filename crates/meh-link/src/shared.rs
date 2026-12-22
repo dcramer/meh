@@ -19,7 +19,7 @@ use meh_proto::{
     hlc::Stamp,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::{Account, Harness},
-    readable::{in_an_app, known},
+    readable::{WithLater, in_an_app},
     remote::without_a_user,
     skills::Picked,
 };
@@ -427,8 +427,7 @@ pub struct SignedIn {
 pub struct State {
     pub devices: BTreeMap<DeviceId, Device>,
     pub projects: BTreeMap<ProjectId, Project>,
-    #[serde(deserialize_with = "known")]
-    pub profiles: BTreeMap<ProfileId, Profile>,
+    pub profiles: WithLater<BTreeMap<ProfileId, Profile>>,
     #[serde(default, deserialize_with = "in_an_app::known")]
     pub connectors: BTreeMap<ConnectorId, Connector>,
     #[serde(default)]

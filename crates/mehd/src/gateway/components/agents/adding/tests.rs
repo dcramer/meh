@@ -105,7 +105,13 @@ impl Office {
     }
 
     fn profiles(&self) -> std::collections::BTreeMap<ProfileId, Profile> {
-        self.bench.gateway.index().state.profiles.clone()
+        self.bench
+            .gateway
+            .index()
+            .state
+            .profiles
+            .clone()
+            .into_known()
     }
 
     fn is_in(&self, group: &str) {

@@ -1,3 +1,7 @@
+mod with_later;
+
+pub use with_later::{Entries, WithLater};
+
 use crate::{
     event::{Event, EventKind},
     outline::Skipped,

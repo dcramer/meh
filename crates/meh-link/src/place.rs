@@ -542,11 +542,7 @@ fn choose_among(
     on: &Where,
     (may_wait, is_later): (&dyn Fn(DeviceId) -> bool, &dyn Fn(DeviceId) -> bool),
 ) -> Result<DeviceId, NotPlaced> {
-    let shared = index
-        .state
-        .profiles
-        .get(&profile)
-        .ok_or_else(|| "That profile was removed".to_owned())?;
+    let shared = index.state.profile(profile).map_err(str::to_owned)?;
     if let Some(group) = &shared.group
         && !allows(&index.state, project, profile)
     {

@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::{GITHUB, McpServer, State, Whose};
+use super::{GITHUB, McpServer, Profile, State, Whose};
 use crate::{api::extensions::RunsOn, seen};
 use meh_proto::{
     extension::{API, ExtensionId, is_own},
@@ -88,6 +88,19 @@ impl State {
 
     pub fn project_name(&self, id: ProjectId) -> String {
         name_or_id(&self.projects, &id, |it| &it.name)
+    }
+
+    pub fn has_profile(&self, id: ProfileId) -> bool {
+        self.profiles.contains_key(&id) || self.profiles.is_from_later(&id)
+    }
+
+    pub fn profile(&self, id: ProfileId) -> Result<&Profile, &'static str> {
+        self.profiles
+            .get(&id)
+            .ok_or_else(|| match self.profiles.is_from_later(&id) {
+                true => "Update meh to use that profile",
+                false => "That profile was removed",
+            })
     }
 
     pub fn profile_name(&self, id: ProfileId) -> String {

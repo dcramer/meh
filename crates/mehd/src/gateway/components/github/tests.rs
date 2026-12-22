@@ -414,7 +414,7 @@ fn lists(bench: &Bench, worker: &Worker, all: Vec<(ThreadId, Summary)>) {
         info: WorkerInfo::default(),
         threads: threads.collect(),
         projects: BTreeMap::new(),
-        profiles: BTreeMap::new(),
+        profiles: Default::default(),
         there: Default::default(),
         parts: 0,
     };

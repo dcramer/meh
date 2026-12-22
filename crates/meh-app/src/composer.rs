@@ -378,9 +378,9 @@ impl Shell {
             if let Err(why) = habitat::suits_device(&hub.index, kind, worker) {
                 return self.cant(sentence(&why), cx);
             }
-            let Some(shared) = hub.index.state.profiles.get(&profile) else {
-                let words = "This thread's profile was removed, so it can't take new messages.";
-                return self.cant(words, cx);
+            let shared = match hub.index.state.profile(profile) {
+                Ok(shared) => shared,
+                Err(why) => return self.cant(sentence(why), cx),
             };
             let place = if shared.account.is_shared() {
                 "Your gateway".to_owned()

@@ -218,7 +218,7 @@ fn link_on_one_machine(bench: &Bench, worker: DeviceId) -> mpsc::Receiver<Order>
         info,
         threads: BTreeMap::new(),
         projects: BTreeMap::new(),
-        profiles: BTreeMap::new(),
+        profiles: Default::default(),
         there: Default::default(),
         parts: 0,
     };

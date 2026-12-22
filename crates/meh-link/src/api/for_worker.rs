@@ -6,6 +6,7 @@ use crate::{answer::requests, build::Build, habitat::HabitatKind, pairing::Bytes
 use meh_proto::{
     id::{ProfileId, ProjectId, ThreadId},
     profile::{Harness, Model},
+    readable::WithLater,
     skills::Skill,
 };
 
@@ -28,7 +29,7 @@ requests! {
             move_repo: bool,
         } => String;
         Checkout { project: ProjectId, path: String } => ();
-        FindAccounts {} => Vec<FoundAccount>;
+        FindAccounts {} => WithLater<Vec<FoundAccount>>;
         FindServers {} => Vec<FoundServer>;
         UseAgent { harness: Harness, on: bool } => ();
         UpdateAgent { harness: Harness } => ();

@@ -39,7 +39,7 @@ impl Shell {
     ) -> Vec<AnyElement> {
         let add = ui::button("add-profile", "Add profile", Weight::Main, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.add_profile(window, cx)));
-        let profiles = self.hub.read(cx).index.state.profiles.clone();
+        let profiles = self.hub.read(cx).index.state.profiles.clone().into_known();
         let mut profiles: Vec<_> = profiles.into_iter().collect();
         profiles.sort_by_key(|(_, profile)| profile.name.to_lowercase());
         let search = self.search_page(Page::Profiles, profiles.len(), window, cx);

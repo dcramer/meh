@@ -37,7 +37,7 @@ fn hello(info: WorkerInfo, threads: &[ThreadId]) -> Report {
         info,
         threads: threads.iter().map(|id| (*id, its())).collect(),
         projects: BTreeMap::new(),
-        profiles: BTreeMap::new(),
+        profiles: Default::default(),
         there: Default::default(),
         parts: 0,
     }
