@@ -5726,6 +5726,7 @@ dependencies = [
  "meh-proto",
  "meh-screens",
  "meh-telemetry",
+ "meh-testing",
  "meh-version",
  "meh-video",
  "objc2 0.6.5",

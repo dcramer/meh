@@ -43,6 +43,7 @@ qrcode = { version = "0.15", default-features = false }
 
 [dev-dependencies]
 meh-telemetry = { workspace = true, features = ["test"] }
+meh-testing.workspace = true
 
 [build-dependencies]
 embed-resource = "3"

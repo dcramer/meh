@@ -177,3 +177,7 @@ fn read_what_gtk_has() -> Option<ClipboardItem> {
         None => Some(ClipboardItem::new_string(copied.wait_for_text()?.into())),
     }
 }
+
+#[cfg(test)]
+#[path = "linux/tests.rs"]
+mod tests;
