@@ -15,6 +15,7 @@ use meh_proto::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
+    collections::BTreeSet,
     future::Future,
     sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
@@ -418,6 +419,10 @@ impl Extension {
         })
     }
 
+    pub fn has_tab(&self) -> bool {
+        self.is.panel.is_some() || self.is_tried
+    }
+
     pub fn is_only_a_page(&self) -> bool {
         self.is.panel.is_none() && self.is.page_of_a_project().is_some()
     }
@@ -719,6 +724,18 @@ macro_rules! packages {
             package
         }),*]
     };
+}
+
+pub fn those_on(
+    all: impl IntoIterator<Item = Arc<Extension>>,
+    off: &BTreeSet<String>,
+    tried: Option<Arc<Extension>>,
+) -> Vec<Arc<Extension>> {
+    let is_replaced = |id: &str| tried.as_ref().is_some_and(|tried| tried.id == id);
+    let on = |it: &Arc<Extension>| !off.contains(&it.id) && !is_replaced(&it.id);
+    let mut all: Vec<_> = all.into_iter().filter(on).collect();
+    all.extend(tried);
+    all
 }
 
 pub fn ours() -> &'static [Arc<Extension>] {

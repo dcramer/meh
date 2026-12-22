@@ -518,7 +518,6 @@ impl Shell {
     fn shut_those_turned_off(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.follow_screens(window, cx);
         let on = self.extensions(cx);
-        let has_tab = |it: &Extension| it.is.panel.is_some() || it.is_tried;
         let may_still_load = |id: &str| {
             is_own(id) && self.side.trial.is_loading() || self.is_extension_coming(id, cx)
         };
@@ -527,7 +526,7 @@ impl Shell {
             Key::Tool(id) => {
                 is_an_extension(id)
                     && !may_still_load(id)
-                    && on.iter().all(|on| on.id != *id || !has_tab(on))
+                    && on.iter().all(|on| on.id != *id || !on.has_tab())
             }
             _ => false,
         });

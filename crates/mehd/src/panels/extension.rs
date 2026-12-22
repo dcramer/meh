@@ -1,6 +1,6 @@
 use crate::{desk::Desk, words::say};
-use meh_extensions::{Ask, Call, Extension, Thread, ThreadInList, ours};
-use meh_link::api::{Threads, threads_below};
+use meh_extensions::{Ask, Call, Extension, Thread, ThreadInList, ours, those_on};
+use meh_link::api::threads_below;
 use meh_proto::{folder::Found, id::ThreadId, ui::View};
 use serde_json::{Value, json};
 use std::sync::{
@@ -20,17 +20,13 @@ pub async fn all(desk: &Desk, thread: ThreadId) -> Vec<Arc<Extension>> {
         None => None,
     };
     let reads = move || {
-        let is_on = |id: &str| !state.extensions_off.contains(id);
-        let ours = ours().iter().filter(|it| is_on(&it.id));
-        let ours = ours.cloned();
-        let kept = state.extensions.iter().filter(|(id, _)| is_on(id));
-        let kept = kept
-            .filter_map(|(id, kept)| Some(Arc::new(Extension::kept(id, &kept.package()?).ok()?)));
-        let tried = tried.and_then(|package| Some(Arc::new(Extension::tried(&package).ok()?)));
-        let mut all: Vec<_> = ours.chain(kept).collect();
-        all.retain(|it| tried.as_ref().is_none_or(|tried| tried.id != it.id));
-        all.extend(tried);
-        all.retain(|it| it.is.panel.is_some());
+        let load = |it: Result<Extension, String>| it.ok().map(Arc::new);
+        let kept = state.extensions.iter();
+        let kept = kept.filter_map(|(id, kept)| load(Extension::kept(id, &kept.package()?)));
+        let all = ours().iter().cloned().chain(kept);
+        let tried = tried.and_then(|package| load(Extension::tried(&package)));
+        let mut all = those_on(all, &state.extensions_off, tried);
+        all.retain(|it| it.has_tab());
         all
     };
     meh_telemetry::blocking(reads).await.unwrap_or_default()
@@ -48,7 +44,10 @@ pub async fn read(desk: &Desk, thread: ThreadId, it: &Extension) -> Result<Strin
     };
     let listed = threads.get(&thread).ok_or("this thread is gone")?;
     let known = Thread::known(thread, listed, &desk.state());
-    let below = Arc::new(in_list(&threads, thread));
+    let below = Arc::new(ThreadInList::those(
+        threads_below(&threads, thread),
+        &threads,
+    ));
     let call = Call::Panel { at: Value::Null };
     let is_gone = &AtomicBool::new(false);
     let drawn = it.panel(&known, &call, |ask| {
@@ -71,10 +70,4 @@ pub async fn read(desk: &Desk, thread: ThreadId, it: &Extension) -> Result<Strin
         false => drawn?.view,
     };
     Ok(view.in_words())
-}
-
-fn in_list(threads: &Threads, thread: ThreadId) -> Vec<ThreadInList> {
-    let below = threads_below(threads, thread).into_iter();
-    let known = below.filter_map(|id| Some(ThreadInList::known(id, threads.get(&id)?)));
-    known.collect()
 }

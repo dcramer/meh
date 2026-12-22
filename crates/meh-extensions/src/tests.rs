@@ -100,6 +100,28 @@ async fn what_a_new_one_starts_from_works() {
 }
 
 #[test]
+fn the_one_being_tried_takes_the_place_of_its_namesake_and_is_never_off() {
+    let made = |name: &str, about: &str| {
+        let manifest = json!({"name": name, "description": about, "extensions": {"tools.meh": {
+            "api": 1, "panel": {"name": "Toy", "icon": "box"},
+        }}});
+        Package::new(manifest.to_string(), "export default {};")
+    };
+    let kept = ["a", "b", "c"].map(|name| Extension::own(&made(name, "kept")).unwrap());
+    let kept = kept.map(Arc::new);
+    let off = ["own:b", "own:c"].map(str::to_owned).into();
+    let on = |tried| {
+        let all = those_on(kept.clone(), &off, tried).into_iter();
+        all.map(|it| format!("{} {}", it.id, it.about))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(on(None), ["own:a kept"]);
+    let tries = |name| Some(Arc::new(Extension::tried(&made(name, "tried")).unwrap()));
+    assert_eq!(on(tries("a")), ["own:a tried"]);
+    assert_eq!(on(tries("c")), ["own:a kept", "own:c tried"]);
+}
+
+#[test]
 fn a_name_that_cannot_be_a_folder_is_refused() {
     let named = |name: &str| {
         let manifest = json!({"name": name, "description": "", "extensions": {"tools.meh": {

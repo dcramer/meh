@@ -1,5 +1,8 @@
 use crate::{GitHub, Thread, ThreadInList};
-use meh_link::{api::Listed, shared::State};
+use meh_link::{
+    api::{Listed, Threads},
+    shared::State,
+};
 use meh_proto::id::ThreadId;
 
 impl Thread {
@@ -20,12 +23,18 @@ impl Thread {
 }
 
 impl ThreadInList {
-    pub fn known(id: ThreadId, listed: &Listed) -> Self {
+    fn known(id: ThreadId, listed: &Listed) -> Self {
         Self {
             id,
             title: listed.summary.title.clone(),
             parent: listed.summary.parent,
             state: listed.status.is,
         }
+    }
+
+    pub fn those(threads: Vec<ThreadId>, all: &Threads) -> Vec<Self> {
+        let threads = threads.into_iter();
+        let known = threads.filter_map(|id| Some(Self::known(id, all.get(&id)?)));
+        known.collect()
     }
 }

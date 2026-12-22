@@ -2,7 +2,7 @@ use crate::shell::Shell;
 use gpui_kit::App;
 use meh_client::{extensions::threads_in, link::Link};
 pub use meh_extensions::Thread as Known;
-use meh_extensions::{Ask, Call, Extension, Project, Say, ThreadInList, ours};
+use meh_extensions::{Ask, Call, Extension, Project, Say, ThreadInList, ours, those_on};
 use meh_link::api::{threads::LookInFolder, threads_below};
 use meh_proto::{
     extension::{API, Kept, Package, is_experimental, is_own, name_of},
@@ -153,8 +153,7 @@ pub async fn glances(
 ) -> (Vec<Plugin>, Vec<Watched>) {
     let mut plugins = vec![];
     let mut watched = vec![];
-    let has_tab = |it: &Arc<Extension>| it.is.panel.is_some() || it.is_tried;
-    for it in all.into_iter().filter(has_tab) {
+    for it in all.into_iter().filter(|it| it.has_tab()) {
         let host = Host::new(link.clone(), thread.id, vec![]);
         let glance = it.glance(&thread, |ask| host.answer(ask)).await;
         let glance = glance.unwrap_or_else(|why| {
@@ -436,27 +435,21 @@ impl Shell {
         self.all_extensions(cx).into_iter().find(|it| it.id == id)
     }
 
-    pub fn those_on(&self, cx: &App) -> Vec<Arc<Extension>> {
+    fn on_with(&self, tried: Option<Arc<Extension>>, cx: &App) -> Vec<Arc<Extension>> {
         let off = &self.hub.read(cx).index.state.extensions_off;
-        let mut all = self.all_extensions(cx);
-        all.retain(|it| !off.contains(&it.id));
-        all
+        those_on(self.all_extensions(cx), off, tried)
+    }
+
+    pub fn those_on(&self, cx: &App) -> Vec<Arc<Extension>> {
+        self.on_with(None, cx)
     }
 
     pub fn extensions(&self, cx: &App) -> Vec<Arc<Extension>> {
-        let tried = self.side.trial.it.clone();
-        let mut all = self.those_on(cx);
-        all.retain(|it| tried.as_ref().is_none_or(|tried| tried.id != it.id));
-        all.into_iter().chain(tried).collect()
+        self.on_with(self.side.trial.it.clone(), cx)
     }
 
     fn in_list(&self, threads: Vec<ThreadId>, cx: &App) -> Vec<ThreadInList> {
-        let index = &self.hub.read(cx).index;
-        let known = threads.into_iter().filter_map(|id| {
-            let listed = index.threads.get(&id)?;
-            Some(ThreadInList::known(id, listed))
-        });
-        known.collect()
+        ThreadInList::those(threads, &self.hub.read(cx).index.threads)
     }
 
     pub fn threads_for(&self, it: &Extension, project: ProjectId, cx: &App) -> Vec<ThreadInList> {
