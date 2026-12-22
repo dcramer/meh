@@ -45,7 +45,7 @@ impl Default for Zoom {
 impl Zoom {
     pub fn application(&self) -> Application {
         #[cfg(target_os = "linux")]
-        let real = crate::x11::platform();
+        let real = crate::linux::platform();
         #[cfg(not(target_os = "linux"))]
         let real = gpui_kit::platform::current_platform(false);
         Application::with_platform(Rc::new(platform::Zooming {

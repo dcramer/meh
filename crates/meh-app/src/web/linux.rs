@@ -1,0 +1,179 @@
+use super::*;
+use gtk::{
+    gdk::{Atom, SELECTION_CLIPBOARD},
+    glib::object::{CastNone as _, IsA},
+    prelude::{GtkSettingsExt as _, WidgetExt as _},
+};
+use raw_window_handle::XlibWindowHandle;
+use std::time::{Duration, Instant};
+use wry::WebViewExtUnix as _;
+use x11rb::{
+    connection::Connection,
+    protocol::{
+        shape::{ConnectionExt as _, SK, SO},
+        xproto::{ClipOrdering, ConnectionExt as _, InputFocus, Rectangle},
+    },
+    rust_connection::RustConnection,
+};
+
+pub struct Cutter {
+    x: RustConnection,
+    parent: u32,
+    child: u32,
+}
+
+pub fn build(parent: &Parent, builder: WebViewBuilder<'_>) -> anyhow::Result<(WebView, Cutter)> {
+    let parent = match parent.0 {
+        RawWindowHandle::Xcb(handle) => handle.window.get(),
+        RawWindowHandle::Xlib(handle) => u32::try_from(handle.window)?,
+        _ => anyhow::bail!("meh needs X11, or XWayland, to show conversations"),
+    };
+    let (x, _) = x11rb::connect(None)?;
+    let children = |x: &RustConnection| anyhow::Ok(x.query_tree(parent)?.reply()?.children);
+    let before = children(&x)?;
+    let view = builder.build_as_child(&Parent(XlibWindowHandle::new(parent.into()).into()))?;
+    gtk::gdk::Display::default().inspect(gtk::gdk::Display::sync);
+    let child = children(&x)?.into_iter().find(|id| !before.contains(id));
+    let child = child.ok_or_else(|| anyhow::anyhow!("the web view has no window"))?;
+    listen(&view.webview(), false);
+    view.webview().connect_button_press_event(|view, _| {
+        listen(view, true);
+        gtk::glib::Propagation::Proceed
+    });
+    Ok((view, Cutter { x, parent, child }))
+}
+
+pub fn take_down(drop: impl FnOnce()) {
+    gtk::gdk::error_trap_push();
+    drop();
+    for _ in 0..50 {
+        if !gtk::events_pending() {
+            break;
+        }
+        gtk::main_iteration_do(false);
+    }
+    gtk::gdk::Display::default().inspect(gtk::gdk::Display::sync);
+    gtk::gdk::error_trap_pop_ignored();
+}
+
+pub fn zoom(scale: f32, _: f32) -> f64 {
+    scale.into()
+}
+
+fn listen(view: &impl IsA<gtk::Widget>, wanted: bool) {
+    let keys = gtk::gdk::EventMask::KEY_PRESS_MASK | gtk::gdk::EventMask::KEY_RELEASE_MASK;
+    if let Some(window) = view.window() {
+        let mut events = window.events();
+        events.set(keys, wanted);
+        window.set_events(events);
+    }
+}
+
+impl Cutter {
+    pub fn let_go(&self, view: &WebView) {
+        listen(&view.webview(), false);
+        let back = || -> anyhow::Result<()> {
+            let mut has = self.x.get_input_focus()?.reply()?.focus;
+            while has != self.child {
+                if has <= 1 || has == self.parent {
+                    return Ok(());
+                }
+                has = self.x.query_tree(has)?.reply()?.parent;
+            }
+            self.x
+                .set_input_focus(InputFocus::PARENT, self.parent, x11rb::CURRENT_TIME)?;
+            Ok(self.x.flush()?)
+        };
+        if let Err(error) = back() {
+            meh_telemetry::report!(
+                error,
+                "couldn't take the keyboard back from the conversation"
+            );
+        }
+    }
+
+    pub fn show(&self, view: &WebView, visible: bool, holes: &[(i32, i32, u32, u32)]) {
+        let all = Rectangle {
+            x: 0,
+            y: 0,
+            width: 32767,
+            height: 32767,
+        };
+        let whole = if visible { vec![all] } else { vec![] };
+        let holes: Vec<_> = holes
+            .iter()
+            .map(|&(x, y, width, height)| Rectangle {
+                x: x.clamp(-32768, 32767) as i16,
+                y: y.clamp(-32768, 32767) as i16,
+                width: width.min(65535) as u16,
+                height: height.min(65535) as u16,
+            })
+            .collect();
+        let cut = || -> anyhow::Result<()> {
+            for kind in [SK::BOUNDING, SK::INPUT] {
+                let (order, child) = (ClipOrdering::UNSORTED, self.child);
+                self.x
+                    .shape_rectangles(SO::SET, kind, order, child, 0, 0, &whole)?;
+                if !holes.is_empty() {
+                    self.x
+                        .shape_rectangles(SO::SUBTRACT, kind, order, child, 0, 0, &holes)?;
+                }
+            }
+            self.x.get_input_focus()?.reply()?;
+            view.webview().queue_draw();
+            Ok(())
+        };
+        if let Err(error) = cut() {
+            meh_telemetry::report!(error, "couldn't make room over the conversation");
+        }
+    }
+}
+
+pub fn start(cx: &App) -> anyhow::Result<()> {
+    const BUSY: Duration = Duration::from_millis(6);
+    const IDLE: Duration = Duration::from_millis(40);
+    const UNSCALED_DPI: i32 = 96 * 1024;
+    gtk::gdk::set_allowed_backends("x11");
+    gtk::init()?;
+    let display = gtk::gdk::Display::default().and_downcast::<gdkx11::X11Display>();
+    display.inspect(|display| display.set_window_scale(1));
+    let settings = gtk::Settings::default();
+    settings.inspect(|settings| settings.set_gtk_xft_dpi(UNSCALED_DPI));
+    cx.spawn(async move |cx| {
+        let mut last = Instant::now();
+        loop {
+            let wait = if last.elapsed() < Duration::from_secs(1) {
+                BUSY
+            } else {
+                IDLE
+            };
+            cx.background_executor().timer(wait).await;
+            let until = Instant::now() + Duration::from_millis(8);
+            while gtk::events_pending() && Instant::now() < until {
+                gtk::main_iteration_do(false);
+                last = Instant::now();
+            }
+        }
+    })
+    .detach();
+    Ok(())
+}
+
+pub fn copied_in_a_page() -> Option<Option<ClipboardItem>> {
+    let is_ours = gtk::is_initialized_main_thread()
+        && gtk::gdk::selection_owner_get(&SELECTION_CLIPBOARD).is_some();
+    is_ours.then(read_what_gtk_has)
+}
+
+fn read_what_gtk_has() -> Option<ClipboardItem> {
+    let copied = gtk::Clipboard::get(&SELECTION_CLIPBOARD);
+    let picture = copied.wait_for_contents(&Atom::intern(ImageFormat::Png.mime_type()));
+    let picture = picture.map(|it| it.data()).filter(|it| !it.is_empty());
+    match picture {
+        Some(bytes) => Some(ClipboardItem::new_image(&Image::from_bytes(
+            ImageFormat::Png,
+            bytes,
+        ))),
+        None => Some(ClipboardItem::new_string(copied.wait_for_text()?.into())),
+    }
+}

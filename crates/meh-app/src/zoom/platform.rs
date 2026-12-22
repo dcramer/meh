@@ -1,4 +1,5 @@
 use super::{Zoom, passed_on, window::Zoomed};
+use crate::web;
 use futures_channel::oneshot;
 use gpui_kit::*;
 use smallvec::SmallVec;
@@ -27,19 +28,14 @@ impl Platform for Zooming {
     }
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
-        #[cfg(target_os = "linux")]
-        if crate::web::clipboard::is_from_a_page() {
-            return crate::web::clipboard::read();
-        }
-        self.real.read_from_clipboard()
+        web::copied_in_a_page().unwrap_or_else(|| self.real.read_from_clipboard())
     }
 
     fn read_from_clipboard_async(&self) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
-        #[cfg(target_os = "linux")]
-        if crate::web::clipboard::is_from_a_page() {
-            return Task::ready(Ok(crate::web::clipboard::read()));
+        match web::copied_in_a_page() {
+            Some(copied) => Task::ready(Ok(copied)),
+            None => self.real.read_from_clipboard_async(),
         }
-        self.real.read_from_clipboard_async()
     }
 
     passed_on! {

@@ -21,6 +21,8 @@ mod jump;
 mod keys;
 mod large;
 mod launching;
+#[cfg(target_os = "linux")]
+mod linux;
 mod logos;
 mod look;
 mod motion;
@@ -55,8 +57,6 @@ mod unsent;
 mod update_ring;
 mod updates;
 mod web;
-#[cfg(target_os = "linux")]
-mod x11;
 mod zoom;
 
 use gpui_kit::*;
@@ -350,12 +350,12 @@ fn main() {
         return;
     }
     #[cfg(target_os = "linux")]
-    if !x11::is_there() {
-        eprintln!("{}", x11::NO_DISPLAY);
+    if !linux::is_there() {
+        eprintln!("{}", linux::NO_DISPLAY);
         std::process::exit(1);
     }
     #[cfg(target_os = "linux")]
-    x11::let_pages_draw();
+    linux::let_pages_draw();
     #[cfg(windows)]
     fence::folder::tidy();
     #[cfg(windows)]

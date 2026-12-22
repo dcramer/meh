@@ -281,7 +281,7 @@ impl Shell {
             app_id: Some("meh".into()),
             window_decorations: Some(WindowDecorations::Server),
             #[cfg(target_os = "linux")]
-            icon: crate::x11::icon(),
+            icon: crate::linux::icon(),
             ..Default::default()
         };
         let build = move |window: &mut Window, cx: &mut App| {
