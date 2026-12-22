@@ -68,6 +68,10 @@ night. If it failed or lacks a fix, the next one brings it.
 - **Every test runs at every commit,** in one process if it can. Start a real `mehd` once for each flow that needs one.
   Only what needs an account, the network, a real agent or Windows, or gives a number, is `#[ignore = "why"]`. A slow
   test gets faster, not a suite of its own.
+- **Zero tolerance for flaky tests.** One stops releases and everyone's commits. If a test fails and then passes with the
+  same code, fix it before you land anything else, also if it isn't yours: never call it unrelated, or only file it. Find
+  the cause in its trace, and first suspect the product. Then wait for a signal, never for time. No retries, longer limits
+  or `#[ignore]`.
 - When something fails, read its trace before you guess or repeat it. Others share this computer, and a loop breaks
   their tests.
 - To search another repository's code, clone it to a temporary directory and use `rg`:
