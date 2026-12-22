@@ -173,7 +173,7 @@ pub fn checked(
     })
 }
 
-pub fn own_tags(index: &Index, id: DeviceId) -> BTreeSet<String> {
+pub(crate) fn own_tags(index: &Index, id: DeviceId) -> BTreeSet<String> {
     let Some(info) = index.workers.get(&id) else {
         return BTreeSet::new();
     };
@@ -196,7 +196,7 @@ fn lacks(index: &Index, id: DeviceId) -> BTreeMap<String, String> {
     .collect()
 }
 
-pub fn tags(index: &Index, id: DeviceId) -> BTreeSet<String> {
+pub(crate) fn tags(index: &Index, id: DeviceId) -> BTreeSet<String> {
     let own = own_tags(index, id);
     let yours = index
         .state
@@ -372,6 +372,12 @@ pub fn matching(index: &Index, on: &Where) -> Vec<DeviceId> {
             None => false,
         })
         .collect()
+}
+
+pub fn wanted_by(tag: &str, state: &State) -> Option<String> {
+    let name = tags_which(tag)?;
+    let mut ids = state.extensions.keys();
+    ids.find(|id| name_of(id) == name).cloned()
 }
 
 fn why_none_has(index: &Index, tag: &str) -> String {

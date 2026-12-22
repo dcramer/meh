@@ -1,6 +1,8 @@
 mod state;
+mod tags;
 
 pub use state::{DeviceIs, DeviceState};
+pub use tags::TagState;
 
 use super::{
     CloneFolders, Diagnosis, Index, News,

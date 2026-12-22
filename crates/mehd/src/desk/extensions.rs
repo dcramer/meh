@@ -1,7 +1,7 @@
 mod here;
 mod tidying;
 
-pub use here::{Here, fits_here, folder_of, wanted_by};
+pub use here::{Here, fits_here, folder_of};
 pub use tidying::Leftover;
 pub(in crate::desk) use tidying::keep_only;
 

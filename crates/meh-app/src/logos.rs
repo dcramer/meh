@@ -1,4 +1,4 @@
-use crate::hub::Hub;
+use crate::{hub::Hub, ui};
 use gpui_kit::{AssetSource, Result, SharedString, assets::AllAssets};
 use meh_client::system::{System, device_icon, place_icon};
 use meh_link::shared::Where;
@@ -49,7 +49,10 @@ impl AssetSource for Assets {
 }
 
 pub fn place(hub: &Hub, on: &Where) -> &'static str {
-    place_icon(on, |id| device(hub, id))
+    match on {
+        Where::Tag { tag } => ui::known_icon(&hub.index.tag(tag).icon),
+        Where::Anywhere | Where::Computer { .. } => place_icon(on, |id| device(hub, id)),
+    }
 }
 
 pub fn device(hub: &Hub, id: DeviceId) -> &'static str {

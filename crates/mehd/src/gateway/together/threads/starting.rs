@@ -6,7 +6,6 @@ use super::{
     turned_off::may_start,
 };
 use crate::{
-    desk::extensions::wanted_by,
     gateway::{
         Core, Gateway, GatewayError, Keep, Result, Step, View, While,
         base::work::Failed,
@@ -65,7 +64,7 @@ fn places(
     view.still_works()?;
     let index = view.index();
     let extension = match &start.on {
-        Where::Tag { tag } => wanted_by(tag, &index.state),
+        Where::Tag { tag } => place::wanted_by(tag, &index.state),
         Where::Anywhere | Where::Computer { .. } => None,
     };
     let listed = index.threads.get(&start.id);

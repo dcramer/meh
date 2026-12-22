@@ -20,7 +20,6 @@ use meh_link::{
     api::devices::DeviceIs,
     load::{Load, Short},
     pairing::DeviceKind,
-    place,
 };
 use meh_proto::{id::DeviceId, thread::State};
 use std::cmp::Reverse;
@@ -147,7 +146,7 @@ impl Shell {
         let hub = self.hub.read(cx);
         all.retain(|id| {
             let device = &hub.index.state.devices[id];
-            let tags = place::tags(&hub.index, *id);
+            let tags = hub.index.tags_of(*id);
             let tags = tags.iter().map(|tag| Some(tag.as_str()));
             let also: Vec<_> = tags.chain([device.group.as_deref()]).collect();
             search.finds(&device.name, &also)

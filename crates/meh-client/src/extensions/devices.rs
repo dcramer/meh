@@ -1,4 +1,4 @@
-use crate::{compose::all_tags, connectors, words};
+use crate::{connectors, words};
 use meh_link::{
     api::{
         Index,
@@ -7,7 +7,7 @@ use meh_link::{
         },
         settings::Change,
     },
-    place::{self, could_be_picked_by_tag},
+    place::could_be_picked_by_tag,
 };
 use meh_proto::{
     extension::{ExtensionId, Fix, Needs, ours_in},
@@ -119,14 +119,11 @@ fn is_every(runs_on: &RunsOn, needs: Option<Needs>) -> bool {
 }
 
 fn tags_to_pick(index: &Index, needs: Option<Needs>) -> BTreeSet<String> {
-    let Some(needs) = needs else {
-        return all_tags(index);
+    let could_run = |id: &DeviceId| {
+        let info = index.workers.get(id);
+        needs.is_none_or(|needs| info.is_some_and(|info| needs.fits(&info.system)))
     };
-    let could_run = index.workers.iter();
-    let could_run = could_run.filter(|(_, info)| needs.fits(&info.system));
-    could_run
-        .flat_map(|(id, _)| place::tags(index, *id))
-        .collect()
+    index.tags_where(|its| its.on.iter().any(could_run))
 }
 
 fn words_for(runs_on: &RunsOn, needs: Option<Needs>) -> String {

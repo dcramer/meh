@@ -218,7 +218,7 @@ pub fn build(
                 "worker": device.kind == DeviceKind::Computer,
                 "state": devices::in_a_word(its.is),
                 "needs_you": its.needs_you,
-                "tags": meh_link::place::tags(index, *id),
+                "tags": index.tags_of(*id),
                 "agents": agents(&|is| is == Presence::Here),
                 "installing_agents": agents(&Presence::is_on_its_way),
                 "system": worker.map(|it| it.system.clone()).or(app.map(|it| it.system.clone())).unwrap_or_default(),

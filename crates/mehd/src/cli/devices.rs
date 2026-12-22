@@ -16,7 +16,6 @@ use meh_link::{
         members::{RemoveDevice, ResumeDevice, SuspendDevice},
     },
     pairing::DeviceKind,
-    place,
 };
 use meh_proto::id::DeviceId;
 use serde_json::json;
@@ -108,7 +107,7 @@ fn list(reach: &Reach, tag: Option<&str>, out: Out) {
     let (mut rows, mut data) = (vec![], vec![]);
     let tag = tag.map(str::to_lowercase);
     for (&id, info) in &reach.index.workers {
-        let tags = place::tags(&reach.index, id);
+        let tags = reach.index.tags_of(id);
         if tag.as_ref().is_some_and(|tag| !tags.contains(tag)) {
             continue;
         }

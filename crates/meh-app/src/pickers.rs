@@ -144,7 +144,9 @@ impl Shell {
         let on = self.composer.start().on.as_ref();
         let place = match on {
             Some(Where::Computer { id }) => hub.device_name(*id),
-            Some(Where::Tag { tag }) => format!("any {tag} device"),
+            Some(on @ Where::Tag { .. }) => {
+                format!("any {} device", compose::where_name(&hub.index, on))
+            }
             _ => "any device".to_owned(),
         };
         let (candidates, hidden) = compose::candidates(&hub.index, project, on, now);

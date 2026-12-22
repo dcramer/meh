@@ -7,7 +7,6 @@ use meh_link::{
         screen::FollowScreen,
     },
     client::Stream,
-    place,
 };
 use meh_proto::extension::{CODE, Fix, InFolder, Kept, MANIFEST, Package, SERVERS, Tried, Works};
 use mehd::{desk::landlord::Desks, habitat::sandbox::Landlord as _, worker::Cleanup};
@@ -676,7 +675,7 @@ impl Remote {
     async fn is_tagged(&self, is: bool) {
         let tagged = async || {
             let index = self.net.gateway.index();
-            place::tags(&index, self.worker).contains("toy:ready")
+            index.tags_of(self.worker).contains("toy:ready")
         };
         meh_testing::until(tagged, |tagged| *tagged == is).await;
     }

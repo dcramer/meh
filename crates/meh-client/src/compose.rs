@@ -18,7 +18,7 @@ use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     profile::Harness,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub const NEW: &str = "new";
 
@@ -274,7 +274,7 @@ impl Fit {
 pub fn where_name(index: &Index, on: &Where) -> String {
     match on {
         Where::Anywhere => "Anywhere".to_owned(),
-        Where::Tag { tag } => tag.clone(),
+        Where::Tag { tag } => index.tag(tag).name,
         Where::Computer { id } => name(index, *id),
     }
 }
@@ -375,14 +375,8 @@ pub fn places(index: &Index, project: ProjectId, last: Option<&Where>) -> [Vec<P
     let why = refused(&anywhere);
     let anywhere = place(anywhere, "Picks whichever device is free".into(), why);
 
-    let mut names: BTreeSet<_> = index
-        .workers
-        .keys()
-        .filter_map(|id| index.state.devices.get(id))
-        .flat_map(|d| d.tags.clone())
-        .collect();
-    names.extend(all_tags(index).take("gpu"));
-    let tags = names.into_iter().map(|tag| {
+    let offered = index.tags_where(|its| its.is_offered);
+    let tags = offered.into_iter().map(|tag| {
         let on = Where::Tag { tag };
         let could = place::may(index, project, &on);
         let could = could.unwrap_or_else(|_| place::matching(index, &on));
@@ -415,14 +409,6 @@ pub fn places(index: &Index, project: ProjectId, last: Option<&Where>) -> [Vec<P
         return [vec![], vec![], one];
     }
     [vec![anywhere], tags.collect(), one]
-}
-
-pub fn all_tags(index: &Index) -> BTreeSet<String> {
-    index
-        .workers
-        .keys()
-        .flat_map(|id| place::tags(index, *id))
-        .collect()
 }
 
 fn about_its_agent(
@@ -486,7 +472,8 @@ pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String
         Where::Computer { .. } => {
             format!("{project_name} isn't on {computer} yet. meh will clone it there first.")
         }
-        Where::Tag { tag } => {
+        Where::Tag { .. } => {
+            let tag = where_name(index, on);
             format!(
                 "{project_name} isn't on a free {tag} device yet. meh will clone it to {computer} first."
             )
@@ -611,16 +598,24 @@ mod tests {
     };
     use meh_link::{
         api::{
-            AgentFailure, AgentsThere, ProjectsThere, WorkerInfo, devices::DeviceState,
-            extensions::RunsOn, settings::Change,
+            AgentFailure, AgentsThere, ProjectsThere, WorkerInfo,
+            devices::DeviceState,
+            extensions::{ExtensionThere, RunsOn},
+            settings::Change,
         },
         habitat::Sandboxes,
         keys::DeviceKey,
         pairing::DeviceKind,
         shared::{Device, Profile, Project},
     };
-    use meh_proto::{profile::Account, quota::Reading};
+    use meh_proto::{
+        extension::{Kept, Package, Works},
+        profile::Account,
+        quota::Reading,
+    };
     use meh_testing::Pretend as _;
+    use serde_json::json;
+    use std::collections::BTreeSet;
 
     const NOW: u64 = 1_797_300_000_000;
 
@@ -631,6 +626,50 @@ mod tests {
         assert_eq!(without("Yes", "Yes and this"), "and this");
         assert_eq!(without("Yes", "Yesterday"), "Yesterday");
         assert_eq!(without("Yes", "No"), "No");
+    }
+
+    #[test]
+    fn every_tag_that_narrows_it_down_can_be_picked_and_an_extensions_goes_by_its_name() {
+        let mut bench = Bench::new();
+        bench.index.workers.clear();
+        let project = bench.project;
+        let phone = "own:phone".to_owned();
+        let ours = json!({"api": 1, "name": "iPhone", "icon": "smartphone", "checks": true});
+        let manifest = json!({"name": "phone", "extensions": {"tools.meh": ours}});
+        let kept = Kept::without_files(&Package::new(manifest.to_string(), ""));
+        bench.index.state.extensions.insert(phone.clone(), kept);
+        let mut add = |name: &str, tags: &[&str], works| {
+            let there = ExtensionThere {
+                works,
+                ..ExtensionThere::default()
+            };
+            let mut info = WorkerInfo {
+                online: true,
+                tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+                ..WorkerInfo::default()
+            };
+            info.projects.has.insert(project);
+            info.extensions.checked = Some([(phone.clone(), there)].into());
+            add_computer(&mut bench, name, info)
+        };
+        add("atlas", &["linux", "arm64"], Works::Unknown);
+        let studio = add("studio", &["mac", "arm64"], Works::Ready);
+        let offered = |bench: &Bench| {
+            let [_, tags, _] = places(&bench.index, project, None);
+            let tags = tags.into_iter().map(|its| (its.name, its.about));
+            tags.collect::<Vec<_>>()
+        };
+        let line = |name: &str, about: &str| (name.to_owned(), about.to_owned());
+        let expected = [
+            line("linux", "atlas"),
+            line("mac", "studio"),
+            line("iPhone", "studio"),
+        ];
+        assert_eq!(offered(&bench), expected, "both are arm64");
+
+        let its = bench.index.state.devices.get_mut(&studio).unwrap();
+        its.no_threads = true;
+        assert_eq!(offered(&bench), [], "only atlas takes threads");
     }
 
     #[test]

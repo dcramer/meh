@@ -8,7 +8,7 @@ use meh_link::{
     api::extensions::{Check, ExtensionThere},
     shared::State,
 };
-use meh_proto::extension::{Checked, Ours, Package, Works, is_own, name_of, ours_in, tags_which};
+use meh_proto::extension::{Checked, Ours, Package, Works, is_own, name_of, ours_in};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -315,12 +315,6 @@ impl Desk {
             _ => Err(format!("{name} doesn't work there")),
         }
     }
-}
-
-pub fn wanted_by(tag: &str, state: &State) -> Option<String> {
-    let name = tags_which(tag)?;
-    let mut ids = state.extensions.keys();
-    ids.find(|id| name_of(id) == name).cloned()
 }
 
 #[cfg(test)]

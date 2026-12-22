@@ -1,13 +1,16 @@
 use super::{
     Index, News,
-    devices::DeviceState,
+    devices::{DeviceState, TagState},
     extensions::{self, ExtensionState},
     profiles::ProfileState,
 };
 use crate::shared::State;
 use meh_proto::id::{DeviceId, ProfileId};
 use serde::{Deserialize, Serialize};
-use std::{borrow::Cow, collections::BTreeMap};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -15,6 +18,7 @@ pub struct States {
     pub devices: BTreeMap<DeviceId, DeviceState>,
     pub profiles: BTreeMap<ProfileId, ProfileState>,
     pub extensions: BTreeMap<String, ExtensionState>,
+    pub tags: Option<BTreeMap<String, TagState>>,
 }
 
 pub(super) fn keep<K: Ord, V>(all: &mut BTreeMap<K, V>, id: K, state: Option<V>) {
@@ -50,6 +54,7 @@ fn could_change_any(news: &News) -> bool {
         News::DeviceIs { .. }
         | News::ProfileIs { .. }
         | News::ExtensionIs { .. }
+        | News::TagIs { .. }
         | News::Thread { .. }
         | News::ThreadGone { .. }
         | News::HeldMessages { .. }
@@ -92,6 +97,7 @@ impl States {
             devices: devices.collect(),
             profiles: profiles.collect(),
             extensions: extensions.collect(),
+            tags: Some(TagState::all(index)),
         }
     }
 
@@ -109,7 +115,12 @@ impl States {
         let extensions = differing(&self.extensions, now.extensions).into_iter();
         let extensions =
             extensions.map(|(extension, state)| News::ExtensionIs { extension, state });
-        devices.chain(profiles).chain(extensions).collect()
+        let none = BTreeMap::new();
+        let tags = self.tags.as_ref().unwrap_or(&none);
+        let tags = differing(tags, now.tags.unwrap_or_default()).into_iter();
+        let tags = tags.map(|(tag, state)| News::TagIs { tag, state });
+        let states = devices.chain(profiles).chain(extensions);
+        states.chain(tags).collect()
     }
 }
 
@@ -161,6 +172,32 @@ impl Index {
             self.states.as_ref().map(|all| all.extensions.get(id)),
             || Some(ExtensionState::of(self, id)),
         )
+    }
+
+    pub fn tags(&self) -> Cow<'_, BTreeMap<String, TagState>> {
+        match self.states.as_ref().and_then(|all| all.tags.as_ref()) {
+            Some(said) => Cow::Borrowed(said),
+            None => Cow::Owned(TagState::all(self)),
+        }
+    }
+
+    pub fn tags_of(&self, device: DeviceId) -> BTreeSet<String> {
+        self.tags_where(|its| its.on.contains(&device))
+    }
+
+    pub fn tags_by_itself(&self, device: DeviceId) -> BTreeSet<String> {
+        self.tags_where(|its| its.by_itself.contains(&device))
+    }
+
+    pub fn tags_where(&self, is: impl Fn(&TagState) -> bool) -> BTreeSet<String> {
+        let said = self.tags();
+        let those = said.iter().filter(|(_, its)| is(its));
+        those.map(|(tag, _)| tag.clone()).collect()
+    }
+
+    pub fn tag(&self, tag: &str) -> TagState {
+        let its = self.tags().get(tag).cloned();
+        its.unwrap_or_else(|| TagState::named(self, tag))
     }
 }
 

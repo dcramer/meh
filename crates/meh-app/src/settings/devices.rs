@@ -586,7 +586,7 @@ impl Shell {
             },
         ));
         let runs = Row::new("Run threads").detail(words).control(switch);
-        let own = place::own_tags(&self.hub.read(cx).index, id);
+        let own = self.hub.read(cx).index.tags_by_itself(id);
         let tags = self.render_tags(id, &device.name, &own, &device.tags, cx);
         let name = div()
             .text_size(ui::CONTROL)

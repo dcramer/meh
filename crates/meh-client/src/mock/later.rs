@@ -184,7 +184,7 @@ fn index_with_everything() -> Index {
                     "setting_up": {"thread": thread, "is": "working"},
                 }},
                 "runs_on": {"type": "every"}, "needs_setup": true,
-            }}},
+            }}, "tags": {"X": {"name": "X", "icon": "tag", "on": [worker], "by_itself": [worker], "is_offered": true}}},
             "state": {
                 "devices": {&worker: {"suspended": device, "concerns": {"outdated": 1}}},
                 "extensions": {"coverage": {"manifest": "{}", "service": {"name": "X", "url": "X"}}},
@@ -235,7 +235,8 @@ fn index_with_everything() -> Index {
         States {
             devices,
             profiles,
-            extensions
+            extensions,
+            tags
         }
     );
     let there = &threads[&thread.parse::<ThreadId>().unwrap()].there;

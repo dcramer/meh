@@ -482,6 +482,11 @@ impl Index {
             News::ExtensionIs { extension, state } => {
                 states::keep(&mut self.said().extensions, extension, state);
             }
+            News::TagIs { tag, state } => {
+                if let Some(tags) = &mut self.said().tags {
+                    states::keep(tags, tag, state);
+                }
+            }
             News::Icons { icons } => self.icons = icons,
             News::ConnectorTools { connector, sum } => match sum {
                 Some(sum) => drop(self.connector_tools.insert(connector, sum)),
@@ -616,6 +621,10 @@ pub enum News {
     ExtensionIs {
         extension: String,
         state: Option<extensions::ExtensionState>,
+    },
+    TagIs {
+        tag: String,
+        state: Option<devices::TagState>,
     },
     Icons {
         icons: BTreeMap<String, Icon>,
