@@ -172,8 +172,8 @@ impl<G> Slot<G> {
             return Some(0);
         }
         let last = self.last_ms.filter(|last| *last <= now_ms);
-        if let (Some(at), Some(_)) = (self.at_ms, last) {
-            return Some(at);
+        if let Some(at) = self.at_ms {
+            return Some(last.map_or(0, |_| at));
         }
         let Every { open, closed } = wanted.every;
         let every = if is_open { open } else { closed }?;

@@ -290,6 +290,20 @@ fn what_seems_to_be_from_the_future_is_due() {
     assert_eq!(office.begins(), ["a"]);
 }
 
+#[test]
+fn whats_only_done_at_a_set_time_is_due_too_if_the_clock_goes_back() {
+    let mut office = Office::new();
+    let job = Job {
+        every: Every::ONLY_WHEN_ASKED,
+        ..job("a", None)
+    };
+    office.work.want(job, counts);
+    office.work.at(&key("a"), START + 9 * HOUR, START);
+    assert!(office.begins().is_empty());
+    office.now_ms -= HOUR;
+    assert_eq!(office.begins(), ["a"]);
+}
+
 #[tokio::test]
 async fn one_thats_stopped_is_broken_off_and_can_be_wanted_again() {
     let mut office = Office::new();
