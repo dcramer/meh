@@ -21,7 +21,7 @@ use mehd::{
         transport::{Connection, ReqHandler},
         wire::Inventory,
     },
-    store::{SavedToolCall, Store},
+    store::{Change, SavedToolCall, Store, inbox::ItemChange},
     update::trial,
     worker::{Limits, NewThread, Worker},
 };
@@ -1586,6 +1586,18 @@ async fn a_new_mehd_works_with_an_older_release_runner_and_drains_it() {
                 &local,
             )
             .unwrap();
+        let handover = "before".to_owned();
+        let waiting = store.waiting(t_old).unwrap();
+        let ids = waiting.into_iter().map(|item| item.id).collect();
+        let hand = ItemChange::Hand {
+            ids,
+            handover: handover.clone(),
+        };
+        let was_heard = Change {
+            items: vec![hand, ItemChange::Heard(handover)],
+            ..Change::default()
+        };
+        store.commit(t_old, now, &was_heard).unwrap();
     }
 
     let old_sock = home.0.join("run/r-old00001.sock");
