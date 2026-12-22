@@ -5,6 +5,7 @@ pub use preview::{has_room_beside, render_said_in_a_row};
 use crate::{
     NewThread, ShowKeys, keys, logos,
     look::look,
+    middle_click::MiddleClick as _,
     over::{Kind, Line, Over, Sits, next, then},
     shell::{At, Shell},
     ui::{self, sentence},
@@ -255,6 +256,7 @@ pub fn render_field(field: &Entity<InputState>, cx: &App) -> AnyElement {
         .pl(px(5.))
         .child(icon)
         .child(Input::new(field).appearance(false))
+        .pastes_into(field)
         .into_any_element()
 }
 

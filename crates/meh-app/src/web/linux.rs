@@ -1,8 +1,8 @@
 use super::*;
 use gtk::{
-    gdk::{Atom, SELECTION_CLIPBOARD},
-    glib::object::{CastNone as _, IsA},
-    prelude::{GtkSettingsExt as _, WidgetExt as _},
+    gdk::{Atom, Event, EventKey, ModifierType, SELECTION_CLIPBOARD, SELECTION_PRIMARY},
+    glib::object::{CastNone as _, IsA, ObjectExt as _},
+    prelude::{GtkSettingsExt as _, ToValue as _, WidgetExt as _},
 };
 use raw_window_handle::XlibWindowHandle;
 use std::time::{Duration, Instant};
@@ -67,6 +67,38 @@ fn listen(view: &impl IsA<gtk::Widget>, wanted: bool) {
         events.set(keys, wanted);
         window.set_events(events);
     }
+}
+
+pub fn on_unused_key(view: &WebView, takes: impl Fn(&Keystroke) -> bool + 'static) {
+    let Some(window) = view.webview().toplevel() else {
+        return;
+    };
+    window.connect_local("key-press-event", true, move |with| {
+        let event = with.get(1).and_then(|it| it.get::<Event>().ok());
+        let pressed = event.and_then(|it| it.downcast::<EventKey>().ok());
+        let pressed = pressed.and_then(|it| keystroke(&it));
+        Some(pressed.is_some_and(|it| takes(&it)).to_value())
+    });
+}
+
+fn keystroke(event: &EventKey) -> Option<Keystroke> {
+    let held = |key| event.state().contains(key);
+    let typed = event.keyval();
+    let key = match typed.name()?.as_str() {
+        "Tab" | "ISO_Left_Tab" => "tab".to_owned(),
+        _ => typed.to_unicode()?.to_lowercase().to_string(),
+    };
+    Some(Keystroke {
+        modifiers: Modifiers {
+            control: held(ModifierType::CONTROL_MASK),
+            alt: held(ModifierType::MOD1_MASK),
+            shift: held(ModifierType::SHIFT_MASK),
+            platform: held(ModifierType::SUPER_MASK),
+            function: false,
+        },
+        key,
+        key_char: None,
+    })
 }
 
 impl Cutter {
@@ -160,13 +192,27 @@ pub fn start(cx: &App) -> anyhow::Result<()> {
 }
 
 pub fn copied_in_a_page() -> Option<Option<ClipboardItem>> {
-    let is_ours = gtk::is_initialized_main_thread()
-        && gtk::gdk::selection_owner_get(&SELECTION_CLIPBOARD).is_some();
-    is_ours.then(read_what_gtk_has)
+    what_gtk_has(&SELECTION_CLIPBOARD)
 }
 
-fn read_what_gtk_has() -> Option<ClipboardItem> {
-    let copied = gtk::Clipboard::get(&SELECTION_CLIPBOARD);
+pub fn selected_in_a_page() -> Option<Option<ClipboardItem>> {
+    what_gtk_has(&SELECTION_PRIMARY)
+}
+
+pub fn pastes_with_middle_click() -> bool {
+    let settings = gtk::is_initialized_main_thread().then(gtk::Settings::default);
+    let settings = settings.flatten();
+    settings.is_none_or(|settings| settings.is_gtk_enable_primary_paste())
+}
+
+fn what_gtk_has(selection: &Atom) -> Option<Option<ClipboardItem>> {
+    let is_ours =
+        gtk::is_initialized_main_thread() && gtk::gdk::selection_owner_get(selection).is_some();
+    is_ours.then(|| read_what_gtk_has(selection))
+}
+
+fn read_what_gtk_has(selection: &Atom) -> Option<ClipboardItem> {
+    let copied = gtk::Clipboard::get(selection);
     let picture = copied.wait_for_contents(&Atom::intern(ImageFormat::Png.mime_type()));
     let picture = picture.map(|it| it.data()).filter(|it| !it.is_empty());
     match picture {

@@ -1,5 +1,6 @@
 use crate::{
     look::{Look, MONO, look},
+    middle_click::MiddleClick as _,
     ui,
 };
 use alacritty_terminal::{
@@ -183,6 +184,13 @@ impl Terminal {
         }
     }
 
+    fn paste(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) {
+        if let Some(text) = item.text() {
+            let bytes = paste(&text, self.term.mode().contains(TermMode::BRACKETED_PASTE));
+            self.typed(bytes, cx);
+        }
+    }
+
     fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
@@ -200,9 +208,8 @@ impl Terminal {
                 return cx.stop_propagation();
             }
             "v" if copy_paste => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    let bytes = paste(&text, self.term.mode().contains(TermMode::BRACKETED_PASTE));
-                    self.typed(bytes, cx);
+                if let Some(copied) = cx.read_from_clipboard() {
+                    self.paste(&copied, cx);
                 }
                 return cx.stop_propagation();
             }
@@ -540,6 +547,7 @@ impl Render for Terminal {
                 window.paint_quad(fill(block, colour));
             }
         };
+        let pastes = cx.weak_entity();
         div()
             .id("terminal")
             .key_context("Terminal")
@@ -587,9 +595,19 @@ impl Render for Terminal {
                     {
                         terminal.term.selection = None;
                     }
+                    #[cfg(target_os = "linux")]
+                    if let Some(text) = terminal.term.selection_to_string() {
+                        cx.write_to_primary(ClipboardItem::new_string(text));
+                    }
                     cx.notify();
                 }),
             )
+            .on_middle_click_paste(move |selected, _, window, cx| {
+                let _ = pastes.update(cx, |terminal, cx| {
+                    terminal.focus.focus(window, cx);
+                    terminal.paste(&selected, cx);
+                });
+            })
             .child(canvas(measure, paint).size_full())
     }
 }

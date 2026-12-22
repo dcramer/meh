@@ -33,6 +33,22 @@ pub struct Preview {
     pub field: Entity<InputState>,
 }
 
+#[cfg(target_os = "linux")]
+fn take_shortcut(pressed: &Keystroke, shell: &WeakEntity<Shell>, cx: &AsyncWindowContext) -> bool {
+    let Some(action) = crate::keys::pressed_outside(pressed) else {
+        return false;
+    };
+    let shell = shell.clone();
+    cx.spawn(async move |cx| {
+        let _ = shell.update_in(cx, |shell, window, cx| {
+            shell.let_go_of_page(cx);
+            window.dispatch_action(action, cx);
+        });
+    })
+    .detach();
+    true
+}
+
 impl Preview {
     pub fn new(
         link: Link,
@@ -71,6 +87,11 @@ impl Preview {
                 None => builder,
             };
             let made = Web::make(&making, cx, builder);
+            #[cfg(target_os = "linux")]
+            if let Some(web) = making.upgrade() {
+                let (shell, cx) = (shell.clone(), cx.clone());
+                web.on_unused_key(move |pressed| take_shortcut(pressed, &shell, &cx));
+            }
             let _ = shell.update(cx, |shell, cx| match made {
                 Ok(()) => cx.notify(),
                 Err(error) => shell.web_failed(&making, &error.to_string(), cx),

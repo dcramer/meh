@@ -19,6 +19,8 @@ mod around;
 mod native;
 
 pub use native::{copied_in_a_page, start};
+#[cfg(target_os = "linux")]
+pub use native::{pastes_with_middle_click, selected_in_a_page};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Shape {
@@ -112,6 +114,13 @@ impl Web {
     pub fn reload(&self) {
         if let Some(made) = self.made.get() {
             let _ = made.view.reload();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn on_unused_key(&self, takes: impl Fn(&Keystroke) -> bool + 'static) {
+        if let Some(made) = self.made.get() {
+            native::on_unused_key(&made.view, takes);
         }
     }
 

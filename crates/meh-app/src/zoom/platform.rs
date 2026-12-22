@@ -38,6 +38,14 @@ impl Platform for Zooming {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    fn read_from_primary(&self) -> Option<ClipboardItem> {
+        if !web::pastes_with_middle_click() {
+            return None;
+        }
+        web::selected_in_a_page().unwrap_or_else(|| self.real.read_from_primary())
+    }
+
     passed_on! {
         fn platform_info(&self) -> PlatformInfo;
         fn background_executor(&self) -> BackgroundExecutor;
@@ -108,8 +116,6 @@ impl Platform for Zooming {
         fn is_cursor_visible(&self) -> bool;
         fn should_auto_hide_scrollbars(&self) -> bool;
         fn write_to_clipboard(&self, item: ClipboardItem);
-        #[cfg(target_os = "linux")]
-        fn read_from_primary(&self) -> Option<ClipboardItem>;
         #[cfg(target_os = "linux")]
         fn write_to_primary(&self, item: ClipboardItem);
         #[cfg(target_os = "macos")]

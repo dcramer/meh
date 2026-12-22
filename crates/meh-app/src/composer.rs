@@ -3,6 +3,7 @@ mod skills;
 
 use crate::{
     look::{SLAB, look},
+    middle_click::{MiddleClick as _, insert, point_at},
     names::{self, Named as _},
     over::{Kind, then},
     peek,
@@ -954,6 +955,16 @@ impl Shell {
             }
             None => (None, send.into_any_element()),
         };
+        let shell = cx.weak_entity();
+        let pastes = move |selected: ClipboardItem, at, window: &mut Window, cx: &mut App| {
+            let _ = shell.update(cx, |shell, cx| {
+                let field = shell.composer.field.clone();
+                field.update(cx, |field, cx| point_at(field, at, window, cx));
+                if !shell.pasted(&selected, window, cx) {
+                    field.update(cx, |field, cx| insert(field, &selected, window, cx));
+                }
+            });
+        };
         let place = self.chips.clone();
         let column = self.column();
         let bleed = px(column.bleed);
@@ -1013,6 +1024,7 @@ impl Shell {
                     .mx(bleed - px(21.))
                     .text_size(px(15.))
                     .line_height(px(23.))
+                    .on_middle_click_paste(pastes)
                     .child(field)
                     .children(names::spot("Message")),
             )

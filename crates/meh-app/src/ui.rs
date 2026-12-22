@@ -1,6 +1,7 @@
 use crate::{
     logos,
     look::{Look, MONO, button_ground, button_pointed_at, look, mix},
+    middle_click::MiddleClick as _,
     motion::{self, News},
     names::{self, Named as _},
 };
@@ -820,11 +821,13 @@ impl RenderOnce for Field {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let look = look(cx);
         let is_typed_in = self.state.focus_handle(cx).is_focused(window);
-        self.input
+        let input = self
+            .input
             .bg(match self.is_raised || (is_typed_in && look.dark) {
                 true => look.raise_3,
                 false => look.raise_2,
-            })
+            });
+        div().w_full().pastes_into(&self.state).child(input)
     }
 }
 

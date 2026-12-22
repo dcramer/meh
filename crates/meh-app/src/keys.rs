@@ -114,6 +114,16 @@ shortcuts! {
     main "q" => Quit, "Quit";
 }
 
+#[cfg(target_os = "linux")]
+pub fn pressed_outside(pressed: &Keystroke) -> Option<Box<dyn Action>> {
+    let mut keymap = Keymap::default();
+    keymap.add_bindings(bindings());
+    let shell = KeyContext::parse("Shell").ok()?;
+    let (found, _) = keymap.bindings_for_input(std::slice::from_ref(pressed), &[shell]);
+    let found = found.first().filter(|_| pressed.modifiers.control);
+    found.map(|binding| binding.action().boxed_clone())
+}
+
 pub fn shown(keys: &str) -> String {
     let last = keys[..keys.len() - 1].rfind('-').map_or(0, |at| at + 1);
     let (held, key) = keys.split_at(last);
@@ -160,6 +170,20 @@ mod tests {
             .iter()
             .map(|binding| binding.action().name().to_owned())
             .collect()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_page_gives_back_only_shortcuts() {
+        let runs = |key| {
+            let action = pressed_outside(&Keystroke::parse(key).unwrap());
+            action.map(|it| it.name().to_owned())
+        };
+        assert_eq!(runs("ctrl-k").unwrap(), Jump.name());
+        assert_eq!(runs("ctrl-shift-tab").unwrap(), PreviousThread.name());
+        for its_own in ["escape", "ctrl-c", "ctrl-alt-k", "tab", "k"] {
+            assert_eq!(runs(its_own), None, "{its_own}");
+        }
     }
 
     #[test]

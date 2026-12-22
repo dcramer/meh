@@ -1,8 +1,8 @@
-use super::{super::Parent, build, start, zoom};
+use super::{super::Parent, build, on_unused_key, start, zoom};
 use crate::zoom::Zoom;
 use gpui_kit::{App, ClipboardEntry};
 use gtk::{
-    gdk::SELECTION_CLIPBOARD,
+    gdk::{SELECTION_CLIPBOARD, SELECTION_PRIMARY},
     gdk_pixbuf::{Colorspace, Pixbuf},
 };
 use meh_testing::{Folder, blocks_until};
@@ -30,6 +30,12 @@ const TELLS: &str = "MEH_TEST_TELLS";
 const PAGE: &str = "<script>
     const tell = () => window.ipc.postMessage(`the page is ${innerWidth} wide`);
     addEventListener('resize', tell);
+    addEventListener('pointerdown', () => window.ipc.postMessage('the page was clicked'));
+    addEventListener('keydown', (event) => {
+        if (event.key !== 'b') return;
+        event.preventDefault();
+        window.ipc.postMessage('the page took ctrl-b');
+    });
     tell();
 </script>";
 
@@ -71,13 +77,28 @@ fn a_page_fits_in_with_gpui_and_the_desktop() {
         "copied text",
         "copied text, later",
         "copied a picture",
+        "selected text",
         "the page is 400 wide",
         "opened https://meh.tools/ on a-wayland-desktop, GDK_BACKEND=",
     ];
     let told = || fs::read_to_string(&tells).unwrap();
-    blocks_until(told, |told| {
-        all.iter().all(|one| told.lines().any(|line| line == *one))
-    });
+    let hears = |all: &[&str]| {
+        blocks_until(told, |told| {
+            all.iter().all(|one| told.lines().any(|line| line == *one))
+        });
+    };
+    let does = |what: &str| {
+        let mut tool = Command::new("xdotool");
+        let done = tool.args(what.split(' ')).env("DISPLAY", &display.1);
+        let done = done.status();
+        assert!(done.expect("./dev setup installs xdotool").success());
+    };
+    hears(&all);
+    does("mousemove 400 300 click 1");
+    hears(&["the page was clicked"]);
+    does("key ctrl+b ctrl+k");
+    hears(&["the page took ctrl-b", "the page left ctrl-k"]);
+    assert!(!told().contains("the page left ctrl-b"));
 }
 
 fn screen_at_192_dpi() -> (Ends, (RustConnection, String)) {
@@ -139,6 +160,9 @@ fn copies(tells: &Path, cx: &App) {
     if let [ClipboardEntry::Image(_)] = picture.entries() {
         tell(tells, "copied a picture");
     }
+    gtk::Clipboard::get(&SELECTION_PRIMARY).set_text("text");
+    let text = cx.read_from_primary().and_then(|it| it.text());
+    tell(tells, &format!("selected {}", text.unwrap_or_default()));
 }
 
 fn shows_a_page(tells: &Path) {
@@ -169,11 +193,16 @@ fn shows_a_page(tells: &Path) {
     let parent = Parent(RawWindowHandle::Xcb(XcbWindowHandle::new(
         window.try_into().unwrap(),
     )));
-    let tells = tells.to_owned();
+    let (tells, left) = (tells.to_owned(), tells.to_owned());
     let builder = WebViewBuilder::new()
         .with_html(PAGE)
         .with_ipc_handler(move |said| tell(&tells, said.body()));
     let (view, cutter) = build(&parent, builder).unwrap();
+    on_unused_key(&view, move |it| {
+        let held = if it.modifiers.control { "ctrl-" } else { "" };
+        tell(&left, &format!("the page left {held}{}", it.key));
+        true
+    });
     view.zoom(zoom(2., 1.)).unwrap();
     let (position, size) = (PhysicalPosition::new(0, 0), PhysicalSize::new(800, 600));
     view.set_bounds(Rect {

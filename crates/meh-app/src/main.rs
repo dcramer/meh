@@ -25,6 +25,7 @@ mod launching;
 mod linux;
 mod logos;
 mod look;
+mod middle_click;
 mod motion;
 mod names;
 mod notifications;
