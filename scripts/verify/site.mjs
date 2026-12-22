@@ -36,19 +36,24 @@ export async function site({ check, release: { version }, notice, sums }) {
   await check('Every file arrives from meh.tools as it was verified', async () => {
     if (!files.size) throw new Error("the list of files isn't the right one");
     await isThe(`/releases/${version}/release.txt.sig`, sums['release.txt.sig'], 'signature');
-    for (const [name, sum] of files) await isThe(`/releases/${version}/${name}`, sum, name);
+    await Promise.all([...files].map(([name, sum]) => isThe(`/releases/${version}/${name}`, sum, name)));
+  });
+  await check('Every app of the release has a download button', () => {
+    if (!files.size) throw new Error("the list of files isn't the right one");
+    const offered = Object.keys(BUILDS).map((build) => `meh-${build}.${PROGRAMS[build.split('-')[0]] ?? 'tar.gz'}`);
+    const hidden = [...files.keys()].filter((name) => name.startsWith('meh-') && !offered.includes(name));
+    if (hidden.length) throw new Error(`the site doesn't offer ${hidden.join(' and ')}. web/site/src/download.js lists what it does`);
   });
   await check('Every download button leads to its app', async () => {
-    for (const build of Object.keys(BUILDS)) {
+    await Promise.all(Object.keys(BUILDS).map(async (build) => {
       const kind = PROGRAMS[build.split('-')[0]];
       if (kind) {
-        await isThe(`/download/${build}`, files.get(`meh-${build}.${kind}`), 'app');
-        continue;
+        return isThe(`/download/${build}`, files.get(`meh-${build}.${kind}`), 'app');
       }
       if (!files.has(`meh-${build}.tar.gz`)) throw new Error(`the site offers meh for ${build}, and this release has none`);
       const page = await get(`/download/${build}`);
       const says = (await page.text()).replace(/<[^>]*>/g, '');
       if (!page.url.startsWith(`${SITE}/docs/setup/`) || !says.includes(`${SITE}/install`)) throw new Error(`/download/${build} doesn't lead to the install command`);
-    }
+    }));
   });
 }
