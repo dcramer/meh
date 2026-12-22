@@ -187,14 +187,14 @@ private fun StartingAt(name: String, choices: JSONObject?, choosing: Choosing) {
             if (hasChoices) Icon("chevron-down", 13.dp)
         }
         if (under.isNotEmpty()) Row(
-            Modifier.clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(12.dp)
+            Modifier.clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             for (one in under) Row(
                 Modifier.weight(1f, fill = false),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ChoiceMarkView(one.obj("mark"), 14.dp)
+                one.obj("mark")?.let { ChoiceMarkView(it, 12.dp) }
                 Text(
                     one.str("name"), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = Type.besideTitle, color = look.quiet

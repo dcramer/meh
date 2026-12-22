@@ -63,7 +63,7 @@ struct ChoiceList: Codable, Equatable, Identifiable, Sendable {
 }
 
 struct StartUnder: Codable, Equatable, Sendable {
-    let mark: ChoiceMark
+    let mark: ChoiceMark?
     let name: String
 }
 

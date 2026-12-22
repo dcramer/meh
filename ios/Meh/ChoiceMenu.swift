@@ -45,12 +45,22 @@ final class Choosing {
 
     func pick(_ choice: Choice, _ gateway: Gateway, _ acts: Acts) {
         switch source {
-        case .newThread: gateway.tell(["ask": "pick", "pick": choice.pick.said])
-        case .thread(let thread): if let its = choice.pick.choice { acts.choose(its, in: thread) }
-        case nil: return
+        case .newThread:
+            gateway.tell(["ask": "pick", "pick": choice.pick.said])
+            picked += 1
+            showsAll = false
+            if lists(from: gateway).count > 1 {
+                path = []
+            } else {
+                close()
+            }
+        case .thread(let thread):
+            if let its = choice.pick.choice { acts.choose(its, in: thread) }
+            picked += 1
+            close()
+        case nil:
+            return
         }
-        picked += 1
-        close()
     }
 
     func lists(from gateway: Gateway) -> [ChoiceList] {
@@ -91,7 +101,7 @@ private struct ChoiceCard: @MainActor Identifiable {
         var lists = choosing.lists(from: gateway)
         var cards: [ChoiceCard] = []
         if choosing.first == 0, !lists.isEmpty {
-            cards.append(ChoiceCard(name: nil, rows: [], all: nil, lists: lists, isFirst: true))
+            cards.append(ChoiceCard(name: "Start in", rows: [], all: nil, lists: lists, isFirst: true))
         }
         for name in choosing.path {
             guard let its = lists.first(where: { $0.name == name }) else { break }
@@ -105,7 +115,8 @@ private struct ChoiceCard: @MainActor Identifiable {
     private var head: CGFloat { name == nil ? 0 : Self.row }
     private var toLists: CGFloat {
         let rows = CGFloat(rows.count + (all == nil ? 0 : 1)) * Self.row
-        return rows + (all == nil ? 0 : Self.line) + (name == nil || lists.isEmpty ? 0 : Self.line)
+        let hasLine = !self.rows.isEmpty && !lists.isEmpty
+        return rows + (all == nil ? 0 : Self.line) + (hasLine ? Self.line : 0)
     }
 
     var scrolling: CGFloat { toLists + CGFloat(lists.count) * Self.row }
@@ -201,7 +212,7 @@ struct ChoiceMenu: View {
                         line
                         ChoiceLine(icon: "search", name: all.name, says: "\(all.count)", action: choosing.showAll)
                     }
-                    if card.name != nil, !card.lists.isEmpty { line }
+                    if !card.rows.isEmpty, !card.lists.isEmpty { line }
                     ForEach(card.lists) { list in
                         ChoiceLine(mark: list.mark, name: list.name, says: list.says) { choosing.go(into: list.name) }
                     }

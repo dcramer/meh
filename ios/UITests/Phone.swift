@@ -74,9 +74,15 @@ final class Phone {
         return all.firstMatch
     }
 
-    func pick(_ name: String, in lists: String..., file: StaticString = #filePath, line: UInt = #line) {
+    func pick(_ name: String, in lists: String..., closing: Bool = true, file: StaticString = #filePath, line: UInt = #line) {
         for list in lists + [name] { choice(list, file: file, line: line).tap() }
-        gone(named("Close the menu"), "the menu, once \(name) is picked", file: file, line: line)
+        guard closing else { return }
+        let away = NSPredicate(format: "exists == false OR isHittable == false")
+        let closed = XCTNSPredicateExpectation(predicate: away, object: named("Close the menu"))
+        if XCTWaiter.wait(for: [closed], timeout: 1) != .completed {
+            shown(named("Close"), "Close", file: file, line: line).tap()
+            gone(named("Close the menu"), "the menu, once \(name) is picked", file: file, line: line)
+        }
     }
 
     func startThread(in project: String, file: StaticString = #filePath, line: UInt = #line) {

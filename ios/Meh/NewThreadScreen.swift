@@ -202,10 +202,10 @@ private struct StartingAt: View {
                     heading
                 }
                 if !under.isEmpty {
-                    HStack(spacing: 12) {
-                        ForEach(under, id: \.name) { one in
-                            HStack(spacing: 6) {
-                                ChoiceMarkView(mark: one.mark, size: 14)
+                    HStack(spacing: 10) {
+                        ForEach(Array(under.enumerated()), id: \.offset) { _, one in
+                            HStack(spacing: 5) {
+                                if let mark = one.mark { ChoiceMarkView(mark: mark, size: 12) }
                                 Text(one.name)
                             }
                         }

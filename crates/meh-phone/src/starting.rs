@@ -94,9 +94,11 @@ impl Starting {
         let [name, under @ ..] = lists else {
             return Value::Null;
         };
-        let under = under
-            .iter()
-            .map(|its| json!({"mark": its.mark, "name": its.says}));
+        let has_profile = under.iter().any(|its| its.name == PROFILE);
+        let under = under.iter().map(|its| {
+            let mark = (its.name != models::MODEL || !has_profile).then_some(&its.mark);
+            json!({"mark": mark, "name": its.says})
+        });
         let choice = self.start.profile.zip(self.start.choice(index, project));
         let model = choice.map(|(profile, choice)| words::choice(index, profile, &choice));
         let said = lists
@@ -112,8 +114,13 @@ impl Starting {
 
     fn all(&self, index: &Index, project: ProjectId) -> Vec<List> {
         let projects = Some(self.projects(index, project));
-        let (device, model) = (self.device(index, project), self.model(index, project));
-        [projects, device, model].into_iter().flatten().collect()
+        let device = self.device(index, project);
+        let profile = self.profile(index, project);
+        let model = self.model(index, project);
+        [projects, device, profile, model]
+            .into_iter()
+            .flatten()
+            .collect()
     }
 
     fn projects(&self, index: &Index, project: ProjectId) -> List {
@@ -184,16 +191,16 @@ impl Starting {
         list.has_a_choice().then(|| list.shortened(&many))
     }
 
+    fn profile(&self, index: &Index, project: ProjectId) -> Option<List> {
+        let profile = self.start.profile?;
+        Some(self.profiles(index, project, profile))
+    }
+
     fn model(&self, index: &Index, project: ProjectId) -> Option<List> {
         let profile = self.start.profile?;
         let choice = self.start.choice(index, project)?;
         let offered = self.start.offered(index, project);
-        let mut model = models::list(index, profile, &choice, offered);
-        let profiles = self.profiles(index, project, profile);
-        model
-            .lists
-            .extend(Some(profiles).filter(List::has_a_choice));
-        Some(model)
+        Some(models::list(index, profile, &choice, offered))
     }
 
     fn profiles(&self, index: &Index, project: ProjectId, now_on: ProfileId) -> List {
@@ -230,9 +237,11 @@ impl Starting {
         let its = state.profiles.get(&now_on);
         let icon = its.map_or_else(|| "server".to_owned(), |its| agent_icon(its.harness));
         let says = its.map_or_else(String::new, |its| its.name.clone());
-        List::new("Profile", Mark::icon(icon), says, rows).shortened(&many)
+        List::new(PROFILE, Mark::icon(icon), says, rows).shortened(&many)
     }
 }
+
+const PROFILE: &str = "Profile";
 
 fn with_a_choice(lists: Vec<List>) -> Vec<List> {
     lists.into_iter().filter(List::has_a_choice).collect()
@@ -364,10 +373,11 @@ mod tests {
         assert_eq!(said["notice"], Value::Null);
         let title = &said["title"];
         assert_eq!(title["name"], "chop");
-        assert_eq!(title["said"], "chop, workstation, Default model");
+        assert_eq!(title["said"], "chop, workstation, Claude, Default model");
         let under = json!([
             {"mark": {"icon": "server"}, "name": WORKSTATION},
-            {"mark": {"icon": "agent-claude"}, "name": "Default model"},
+            {"mark": {"icon": "agent-claude"}, "name": "Claude"},
+            {"mark": null, "name": "Default model"},
         ]);
         assert_eq!(title["under"], under);
         let devices = rows(&said, "Device");
@@ -399,7 +409,7 @@ mod tests {
         bench.index.workers.remove(&bench.laptop);
         let said = starting.news(&bench.index).expect("it changed");
         assert_eq!(lists(&said), [""; 0]);
-        assert_eq!(said["title"]["said"], "chop, Default model");
+        assert_eq!(said["title"]["said"], "chop, Claude, Default model");
         bench.index.state.settle(1);
         let said = starting.news(&bench.index).expect("it changed");
         assert_eq!(lists(&said), ["Project"], "it can have no project");
@@ -520,13 +530,14 @@ mod tests {
         starting.go_to(&bench.index, bench.project);
         starting.pick(&bench.index, on(bench.laptop));
         let said = starting.news(&bench.index).expect("it's new");
+        assert_eq!(lists(&said), ["Device", "Profile", "Model"]);
         assert_eq!(names(rows(&said, "Model")), ["Both", "Opus"]);
         assert_eq!(names(rows(&said, "Profile")), ["Claude", "Codex"]);
         let high = &rows(&said, "Effort")[1];
         assert_eq!(high["mark"], json!({"full": 2, "of": 2}));
         starting.pick(&bench.index, pick(high));
         let said = starting.news(&bench.index).expect("it changed");
-        assert_eq!(said["title"]["under"][1]["name"], "Both High");
+        assert_eq!(said["title"]["under"][2]["name"], "Both High");
         assert_eq!(rows(&said, "Model")[1]["says"], "No high effort");
 
         starting.pick(&bench.index, pick(&rows(&said, "Profile")[1]));
@@ -537,7 +548,7 @@ mod tests {
         assert_eq!(chosen(&said, "Profile"), ["Codex"]);
         let mark = json!({"icon": "agent-codex"});
         assert_eq!(rows(&said, "Model")[0]["mark"], mark);
-        assert_eq!(said["title"]["said"], "chop, DF7, Both, low effort");
+        assert_eq!(said["title"]["said"], "chop, DF7, Codex, Both, low effort");
         assert_eq!(starting.news(&bench.index), None, "and it's done");
     }
 
