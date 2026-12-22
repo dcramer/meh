@@ -582,8 +582,13 @@ async fn one_for_another_address_is_ended_and_you_can_sign_in_again() {
     let (renamed, moved) = (changes("Issues", ""), changes("Issues", "/v2"));
     office.bench.gateway.set(renamed).unwrap();
     assert!(matches!(office.way_in(), api::WayIn::SignedIn { .. }));
+    let on_trial = office.bench.gateway.holds_what_cant_go_back();
     office.bench.gateway.set(moved).unwrap();
     assert!(matches!(office.way_in(), api::WayIn::NotSignedIn));
+    meh_testing::comes_to_rest().await;
+    assert_eq!(office.service.seen.lock().unwrap().revoked.len(), 0);
+    assert_eq!(office.to_end(), 1, "the update may still go back");
+    drop(on_trial);
     office.service.until_revoked(&["refresh-0"]).await;
     assert_eq!(office.bench.holds(&its()), None);
 }
@@ -653,17 +658,19 @@ async fn none_is_renewed_on_trial_but_you_can_sign_out() {
 }
 
 #[tokio::test]
-async fn the_one_you_had_isnt_ended_on_trial_by_signing_in_again() {
+async fn signing_in_waits_until_an_update_is_known_to_work() {
     let office = Office::new().await;
     office.holds(office.service.session(0, in_an_hour(), true));
     let on_trial = office.bench.gateway.holds_what_cant_go_back();
     let _works = office.works();
-    office.signs_in().await;
+    let back = office.starts().await;
+    let signs_in = office.finishes(&back);
     meh_testing::comes_to_rest().await;
-    assert_eq!(office.lent().as_deref(), Some("access-1"));
-    assert_eq!(office.service.seen.lock().unwrap().revoked.len(), 0);
-    assert_eq!(office.to_end(), 1);
+    assert_eq!(office.lent().as_deref(), Some("access-0"));
+    assert_eq!(office.to_end(), 0);
     drop(on_trial);
+    meh_testing::soon(signs_in).await.unwrap().unwrap();
+    assert_eq!(office.lent().as_deref(), Some("access-1"));
     office.service.until_revoked(&["refresh-0"]).await;
 }
 

@@ -428,6 +428,19 @@ fn one_thats_asked_for_by_hand_goes_on_while_its_kind_is_held() {
 }
 
 #[test]
+fn one_thats_only_done_once_waits_while_its_kind_is_held() {
+    let mut office = Office::new();
+    let still = office.work.hold(&[Kind::Skills]);
+    let does = std::future::ready(Ok::<(), Failure>(()));
+    let _asked = office
+        .work
+        .once(key("a"), Duration::from_secs(1), does, START);
+    assert!(office.begins().is_empty());
+    drop(still);
+    assert_eq!(office.begins(), ["a"]);
+}
+
+#[test]
 fn one_can_be_put_off_to_a_time_before_it_ever_ran() {
     let mut office = Office::new();
     office.wants("a", None);
