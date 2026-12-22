@@ -102,7 +102,7 @@ impl Runner {
                 hears.lock().unwrap().push(body.clone());
                 let reply = match body["op"].as_str() {
                     Some("attach") => RunnerReply::Inventory(Box::new(says.clone())),
-                    Some("ask_room") => RunnerReply::Unsupported {
+                    Some("ask_room" | "look_at_screen") => RunnerReply::Unsupported {
                         message: "unknown".to_owned(),
                     },
                     _ => RunnerReply::Ok,
@@ -360,6 +360,9 @@ async fn a_thread_shows_what_runs_in_its_room_and_beside_it() {
     let used = runtime.use_screen(it.its, "phone", "a", vec![], None).await;
     drop(used);
     assert!(it.host.was_asked("use_screen") && !it.liar.was_asked("use_screen"));
+    let looked = runtime.look_at_screen(it.its, "phone", "a").await;
+    assert!(looked.unwrap_err().contains("older meh"));
+    assert!(it.host.was_asked("look_at_screen") && !it.liar.was_asked("look_at_screen"));
 }
 
 #[tokio::test]

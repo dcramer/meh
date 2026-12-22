@@ -636,6 +636,18 @@ impl Runtime for Arc<Everywhere> {
         })
     }
 
+    fn look_at_screen<'a>(
+        &'a self,
+        thread: ThreadId,
+        by: &'a str,
+        id: &'a str,
+    ) -> Reply<'a, Option<Bytes>> {
+        Box::pin(async move {
+            let its = self.with_screen(thread, by)?;
+            its.look_at_screen(thread, by, id).await
+        })
+    }
+
     fn use_screen<'a>(
         &'a self,
         thread: ThreadId,

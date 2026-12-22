@@ -489,6 +489,15 @@ impl Runtime for Echoes {
             Ok(mehd::runner::Followed::from_lines(lines, sending))
         })
     }
+    fn look_at_screen<'a>(
+        &'a self,
+        thread: ThreadId,
+        by: &'a str,
+        id: &'a str,
+    ) -> Reply<'a, Option<Bytes>> {
+        let services = self.services().services.clone();
+        Box::pin(async move { services.look_at_screen(thread, by, id).await })
+    }
     fn use_screen<'a>(
         &'a self,
         thread: ThreadId,

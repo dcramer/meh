@@ -298,6 +298,16 @@ impl Screens {
         Ok(self.of(thread, by, id)?.follow_lines(takes_video))
     }
 
+    pub async fn looks(
+        &self,
+        thread: ThreadId,
+        by: &str,
+        id: &str,
+    ) -> Result<Option<Bytes>, String> {
+        let shown = self.of(thread, by, id)?.looks_now().await;
+        Ok(shown.map(Arc::unwrap_or_clone))
+    }
+
     pub async fn uses(
         &self,
         thread: ThreadId,

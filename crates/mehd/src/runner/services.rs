@@ -263,6 +263,15 @@ impl LocalServices {
         self.screens.follow(thread, by, id, takes_video)
     }
 
+    pub async fn look_at_screen(
+        &self,
+        thread: ThreadId,
+        by: &str,
+        id: &str,
+    ) -> Result<Option<Bytes>, String> {
+        self.screens.looks(thread, by, id).await
+    }
+
     pub async fn use_screen(
         &self,
         thread: ThreadId,

@@ -680,6 +680,12 @@ impl Engine {
                 }
                 RunnerReply::Ok
             }
+            RunnerRequest::LookAtScreen { thread, by, id } => {
+                match self.services.look_at_screen(thread, &by, &id).await {
+                    Ok(picture) => RunnerReply::Shows { picture },
+                    Err(message) => RunnerReply::Error { message },
+                }
+            }
             RunnerRequest::UseScreen {
                 thread,
                 by,

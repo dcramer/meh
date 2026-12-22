@@ -360,6 +360,14 @@ pub trait Runtime: Send + Sync {
     ) -> Reply<'a, Followed> {
         Box::pin(async { Err("that closed".to_owned()) })
     }
+    fn look_at_screen<'a>(
+        &'a self,
+        _thread: ThreadId,
+        _by: &'a str,
+        _id: &'a str,
+    ) -> Reply<'a, Option<Bytes>> {
+        Box::pin(async { Err("that closed".to_owned()) })
+    }
     fn use_screen<'a>(
         &'a self,
         _thread: ThreadId,

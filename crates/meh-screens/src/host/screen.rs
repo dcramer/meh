@@ -140,7 +140,7 @@ impl Screen {
         });
     }
 
-    async fn looks_now(self: &Arc<Self>) -> Option<Arc<Bytes>> {
+    pub async fn looks_now(self: &Arc<Self>) -> Option<Arc<Bytes>> {
         let mut shows = self.shows.subscribe();
         let last = shows.borrow().at;
         let watching = Watching::start(self.clone(), false);

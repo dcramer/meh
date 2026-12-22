@@ -631,6 +631,11 @@ pub enum RunnerRequest {
     NextScreenFrame {
         watch_id: String,
     },
+    LookAtScreen {
+        thread: ThreadId,
+        by: String,
+        id: String,
+    },
     UseScreen {
         thread: ThreadId,
         by: String,
@@ -706,6 +711,9 @@ pub enum RunnerReply {
     },
     Copied {
         text: Option<String>,
+    },
+    Shows {
+        picture: Option<Bytes>,
     },
     TerminalReplay {
         replay: Option<(Bytes, u64)>,
@@ -1380,6 +1388,14 @@ mod tests {
             },
         );
         assert_wire_json(
+            r#"{"op":"look_at_screen","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","by":"own:gh","id":"main"}"#,
+            &RunnerRequest::LookAtScreen {
+                thread,
+                by: "own:gh".to_owned(),
+                id: "main".to_owned(),
+            },
+        );
+        assert_wire_json(
             r#"{"op":"use_screen","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","by":"own:gh","id":"main","inputs":[{"do":"text","text":"hi"}],"in_turn":{"viewer":7,"number":2}}"#,
             &RunnerRequest::UseScreen {
                 thread,
@@ -1617,6 +1633,12 @@ mod tests {
             r#"{"reply":"copied","text":"abc"}"#,
             &RunnerReply::Copied {
                 text: Some("abc".to_owned()),
+            },
+        );
+        assert_wire_json(
+            r#"{"reply":"shows","picture":"aGk="}"#,
+            &RunnerReply::Shows {
+                picture: Some(Bytes(b"hi".to_vec())),
             },
         );
         assert_wire_json(

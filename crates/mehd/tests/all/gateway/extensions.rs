@@ -432,15 +432,25 @@ async fn each_thing_a_server_has_open_is_a_screen_of_its_own() {
     assert_eq!(titles(&renamed), ["a 2 to-dos", "b Docs"]);
     let (mut screen, first) = remote.sees_a_page(thread).await;
     assert_eq!(first.bytes.0, b"\x89PNGa", "not what b shows");
-    let read = panel_read(&remote, thread, "Docs").await;
+    let watched = async || {
+        let watched = remote.calls(thread, "heard", json!({"what": "watch"}));
+        watched.await.unwrap()
+    };
+    watched().await;
+    let changes = async {
+        watched().await;
+        let newer = json!({"picture": "c", "title": "Docs", "id": "b"});
+        remote.calls(thread, "show", newer).await.unwrap()
+    };
+    let (read, _) = tokio::join!(panel_read(&remote, thread, "Docs"), changes);
     let text = read[0]["text"].as_str().unwrap();
     assert!(text.starts_with("Docs, as it is now."), "{text}");
     assert_eq!(
         (&read[1]["type"], &read[1]["data"]),
-        (&json!("image"), &json!("iVBOR2I="))
+        (&json!("image"), &json!("iVBOR2M="))
     );
 
-    let shut = next(renamed.at, "hide", json!({"id": "a"})).await;
+    let shut = next(remote.opens(thread, 0).await.at, "hide", json!({"id": "a"})).await;
     assert_eq!(titles(&shut), ["b Docs"]);
     assert!(screen.next().await.is_err());
     let ended = next(shut.at, "leave", Value::Null).await;

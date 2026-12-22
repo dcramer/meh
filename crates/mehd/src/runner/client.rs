@@ -197,6 +197,20 @@ pub struct Runners {
 }
 
 impl Runners {
+    fn runner_of_screen(
+        &self,
+        thread: ThreadId,
+        by: &str,
+        id: &str,
+    ) -> Result<(String, Connection), String> {
+        let state = self.state.lock().unwrap();
+        let cache = state.screens.get(&thread);
+        let runner_id = cache.and_then(|cache| cache.runner_for(by, id));
+        let runner = runner_id.and_then(|id| Some((state.runners.get(&id)?.conn.clone(), id)));
+        let (conn, id) = runner.ok_or("that closed")?;
+        Ok((id, conn))
+    }
+
     pub fn new(home: Home, program: PathBuf, host: Arc<dyn HostCall>) -> Arc<Self> {
         Self::with_version(home, program, host, Version::own())
     }
@@ -2036,20 +2050,7 @@ impl Runtime for Arc<Runners> {
         takes_video: bool,
     ) -> Reply<'a, Followed> {
         Box::pin(async move {
-            let (runner_id, conn) = {
-                let state = self.state.lock().unwrap();
-                let runner_id = state
-                    .screens
-                    .get(&thread)
-                    .and_then(|cache| cache.runner_for(by, id))
-                    .ok_or_else(|| "that closed".to_owned())?;
-                let conn = state
-                    .runners
-                    .get(&runner_id)
-                    .map(|r| r.conn.clone())
-                    .ok_or_else(|| "that closed".to_owned())?;
-                (runner_id, conn)
-            };
+            let (runner_id, conn) = self.runner_of_screen(thread, by, id)?;
             let watch_id = format!("{:016x}", rand::random::<u64>());
             let (frame_tx, mut frame_rx) = mpsc::channel::<Raw>(MOST_FRAMES_WAITING);
             self.state
@@ -2127,6 +2128,30 @@ impl Runtime for Arc<Runners> {
         })
     }
 
+    fn look_at_screen<'a>(
+        &'a self,
+        thread: ThreadId,
+        by: &'a str,
+        id: &'a str,
+    ) -> Reply<'a, Option<Bytes>> {
+        Box::pin(async move {
+            let (_, conn) = self.runner_of_screen(thread, by, id)?;
+            let req = RunnerRequest::LookAtScreen {
+                thread,
+                by: by.to_owned(),
+                id: id.to_owned(),
+            };
+            match conn.request::<RunnerRequest, RunnerReply>(&req).await? {
+                RunnerReply::Shows { picture } => Ok(picture),
+                RunnerReply::Error { message } => Err(message),
+                RunnerReply::Unsupported { .. } => {
+                    Err("this thread still runs with an older meh".to_owned())
+                }
+                other => Err(format!("unexpected screen reply: {other:?}")),
+            }
+        })
+    }
+
     fn use_screen<'a>(
         &'a self,
         thread: ThreadId,
@@ -2136,17 +2161,7 @@ impl Runtime for Arc<Runners> {
         in_turn: Option<InTurn>,
     ) -> Reply<'a, Option<String>> {
         Box::pin(async move {
-            let conn = {
-                let state = self.state.lock().unwrap();
-                let runner_id = state
-                    .screens
-                    .get(&thread)
-                    .and_then(|cache| cache.runner_for(by, id));
-                runner_id.and_then(|id| state.runners.get(&id).map(|r| r.conn.clone()))
-            };
-            let Some(conn) = conn else {
-                return Err("that closed".to_owned());
-            };
+            let (_, conn) = self.runner_of_screen(thread, by, id)?;
             let req = RunnerRequest::UseScreen {
                 thread,
                 by: by.to_owned(),
