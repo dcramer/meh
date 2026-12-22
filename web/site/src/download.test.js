@@ -8,7 +8,7 @@ const chip = (architecture) => ({ getHighEntropyValues: async () => ({ architect
 
 const SEEN = [
   ["Chrome on Apple silicon", { userAgent: `${MAC} Chrome/143`, userAgentData: chip("arm") }, "mac-arm64", false],
-  ["Chrome on an Intel Mac", { userAgent: `${MAC} Chrome/143`, userAgentData: chip("x86") }, "mac-x64", false],
+  ["Chrome on an Intel Mac, which has no app that starts", { userAgent: `${MAC} Chrome/143`, userAgentData: chip("x86") }, "mac-arm64", false],
   ["Safari on any Mac", { userAgent: `${MAC} Version/26 Safari/605`, maxTouchPoints: 0 }, "mac-arm64", false],
   ["Windows", { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/143", userAgentData: chip("arm") }, "windows-x64", false],
   ["Firefox on Linux", { userAgent: "Mozilla/5.0 (X11; Linux x86_64; rv:145.0) Firefox/145" }, "linux-x64", false],
