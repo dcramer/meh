@@ -23,6 +23,7 @@ perl -MFcntl=:flock -e 'exit !flock STDIN, LOCK_EX | LOCK_NB' <&9 || fail "anoth
 rm -rf "$kept"/run-*
 [ -f "$from/build" ] || fail "$from has no finished build"
 read -r version commit < "$from/build"
+node scripts/verify/forget.mjs "$report" "$only"
 verify() {
   node scripts/verify/verify.mjs "$@" --version "$version" --commit "$commit" --keys "$MEH_RELEASE_KEYS" --nightly-keys "$MEH_NIGHTLY_KEYS" --report "$report"
 }
@@ -36,11 +37,12 @@ answer=$(gh release view "v$version" --json isDraft --jq .isDraft 2>&1) || {
   only=inspect
 }
 [ "$answer" != false ] || is_mac || [ -n "${2:-}" ] || only=$only,site
-node scripts/verify/forget.mjs "$report" "$only"
 
 if is_asked inspect || uses_vms; then
   docker info > /dev/null 2>&1 || fail "this needs Docker, running and open to $(id -un)"
-  docker build --quiet --tag meh-verify scripts/verify > /dev/null
+  part=''
+  uses_vms || part='--target inspect'
+  docker build --quiet $part --tag meh-verify scripts/verify > /dev/null
   git show "$commit:scripts/install.sh" > "$report/install.sh" || fail "git fetch --tags first, for $commit"
 fi
 if [ "$answer" = unsigned ]; then
@@ -48,7 +50,7 @@ if [ "$answer" = unsigned ]; then
   echo "Only the files were read. Once there's a draft, run this again to install them"
   exit 0
 fi
-[ -f "$from/notice" ] || fail "there's no $from/notice. ./dev release draft puts it in the folder that it signs"
+[ -f "$from/notice" ] || fail "there's no $from/notice. What the Release workflow signed has it, and so does the folder that ./dev release draft signed"
 if [ "$only" = site ]; then
   verify "$from" --only site
   exit

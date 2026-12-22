@@ -14,7 +14,7 @@ find "$from" -type f \( -path '*.dSYM/*/DWARF/*' -o -not -path '*.dSYM/*' \) > "
 [ -s "$list" ] || fail "there's nothing in $from"
 while read -r program; do
   sentry debug-files check --json "$program" < /dev/null |
-    jq -e '.is_usable and (.objects | length > 0 and all(.hasDebugInfo))' > /dev/null ||
+    node -e 'const { is_usable, objects } = JSON.parse(fs.readFileSync(0, "utf8")); process.exit(is_usable && objects.length && objects.every((each) => each.hasDebugInfo) ? 0 : 1)' ||
     fail "$program can't turn a crash into lines of code"
 done < "$list"
 sentry debug-files upload "$from" "$@"

@@ -7,7 +7,7 @@ export const PARTS = {
     file: 'results.json',
     needed: ['inspect', 'command', 'app', 'update', 'windows', 'windows-update'],
     notTried: [
-      "Apple's signature and notarization. ./dev release mac checks them where it builds",
+      "Apple's signature and notarization. scripts/package.sh checks them where it builds",
       'Installing or opening the Mac apps. ./dev release verify does that on a Mac',
       'Installing or opening anything for Linux on ARM',
       "A Windows that's activated, setting up mehd in WSL, and what SmartScreen says to a download",

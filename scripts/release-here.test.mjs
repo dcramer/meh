@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createPublicKey, verify } from 'node:crypto';
 import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -17,11 +18,10 @@ const git = (...args) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.e
 const makeKey = (name) => {
   const at = join(folder, name);
   execFileSync('openssl', ['ecparam', '-name', 'prime256v1', '-genkey', '-noout', '-out', at]);
-  return [at, execFileSync(resolve(import.meta.dirname, 'release.sh'), ['--public', at], { encoding: 'utf8' })];
+  return [readFileSync(at, 'utf8'), execFileSync(resolve(import.meta.dirname, 'release.sh'), ['--public', at], { encoding: 'utf8' })];
 };
 const program = (name, does) => writeFile(join(folder, 'bin', name), `#!/bin/sh\necho "${name} $*" >> '${folder}/calls'\n${does}\n`, { mode: 0o755 });
-const release = (...asked) => releaseTyping('', ...asked);
-const releaseTyping = async (typed, ...asked) => {
+const releaseWith = async (secret, asked, more = {}, typed = '') => {
   await writeFile(join(folder, 'calls'), '');
   const running = spawn(join(repo, 'scripts/release-here.sh'), asked, {
     detached: true,
@@ -33,18 +33,22 @@ const releaseTyping = async (typed, ...asked) => {
       MEH_GITHUB_APP: 'none',
       MEH_SENTRY_APP: 'none',
       MEH_RELEASE_KEYS: keys,
+      MEH_RELEASE_KEY: secret,
+      ...more,
     },
   });
   running.stdin.on('error', () => {}).end(typed);
   const [stdout, stderr, [status]] = await Promise.all([text(running.stdout), text(running.stderr), once(running, 'close')]);
   return { status, stdout, stderr, calls: await readFile(join(folder, 'calls'), 'utf8') };
 };
-const refuses = async (asked, why) => {
-  const { status, stderr, calls } = await release(...asked);
+const release = (...asked) => releaseWith(key, asked);
+const refusesWith = async (secret, asked, why) => {
+  const { status, stderr, calls } = await releaseWith(secret, asked);
   assert.equal(status, 1);
   assert.match(stderr, why);
   assert.doesNotMatch(calls, /release create|docker run/);
 };
+const refuses = (asked, why) => refusesWith(key, asked, why);
 
 before(async () => {
   folder = await mkdtemp(join(tmpdir(), 'meh-release-here-'));
@@ -77,34 +81,54 @@ after(() => rm(folder, { recursive: true }));
 
 test('apps are only built around the mehds that a Mac signed at the same commit', async () => {
   await refuses(['mac', built], /needs a Mac/);
-  await refuses(['apps', built], /no finished Mac build/);
+  await refuses(['apps', built], /no finished build/);
   await writeFile(join(built, 'build'), '0.1.0-dev.1+0000000 another\n');
   await refuses(['apps', built], /is of 0\.1\.0-dev\.1\+0000000 another, but this is 0\.1\.0-dev\.1\+/);
   await writeFile(join(built, 'build'), `0.1.0-dev.1+${git('rev-parse', '--short=7', 'HEAD')} ${git('rev-parse', 'HEAD')}\n`);
+  await refuses(['apps', built], /has the Linux app for x64 already/);
+  await rm(join(built, 'meh-linux-x64.tar.gz'));
   const { status, stderr, calls } = await release('apps', built);
   assert.equal(status, 0, stderr);
   assert.equal((await stat(join(built, 'mehd-linux-x64'))).mode & 0o777, 0o755, 'a copy can lose what makes it a program');
   assert.match(calls, /docker run .*meh-release:22\.04 scripts\/package\.sh \/out\/mehd-linux-x64 \/out\n/);
   assert.match(calls, /docker run .*meh-release:24\.04 scripts\/package\.sh --windows \/out\/mehd-linux-x64 \/out\n/);
+  await writeFile(join(built, 'meh-linux-x64.tar.gz'), 'meh-linux-x64.tar.gz');
+});
+
+test('every part of a release has the settings that GitHub has', async () => {
+  await mkdir(join(repo, 'release-notes'));
+  await writeFile(join(repo, 'release-notes/0.1.0.md'), 'The first one.\n');
+  git('add', '-A');
+  git('commit', '-qm', 'notes');
+  git('tag', 'v0.1.0');
+  const gh = await readFile(join(folder, 'bin/gh'), 'utf8');
+  await program('gh', 'case "$*" in *MEH_GITHUB_APP*) echo another ;; *) echo none ;; esac');
+  await refuses(['apps', built], /MEH_GITHUB_APP is something else here than on GitHub/);
+  await program('gh', 'exit 1');
+  await refuses(['apps', built], /didn't say what MEH_SENTRY_DSN is/);
+  await writeFile(join(folder, 'bin/gh'), gh);
+  git('tag', '-d', 'v0.1.0');
+  git('reset', '-q', '--hard', 'HEAD~1');
 });
 
 test('only a pushed tag with everything people download becomes a draft', async () => {
-  await refuses(['draft', built, key], /a release is the commit with the tag v0\.1\.0/);
+  await refuses(['draft', built], /a release is the commit with the tag v0\.1\.0/);
   git('tag', 'v0.1.0');
-  await refuses(['draft', built, key], /release-notes\/0\.1\.0\.md has to say what's new/);
+  await refuses(['draft', built], /release-notes\/0\.1\.0\.md has to say what's new/);
   git('tag', '-d', 'v0.1.0');
   await mkdir(join(repo, 'release-notes'));
   await writeFile(join(repo, 'release-notes/0.1.0.md'), 'The first one.\n');
   git('add', '-A');
   git('commit', '-qm', 'notes');
   git('tag', 'v0.1.0');
-  await refuses(['draft', built, key], /but this is 0\.1\.0 /);
+  await writeFile(join(built, 'build'), '0.1.0 another\n');
+  await refuses(['draft', built], /is of 0\.1\.0 another, but this is 0\.1\.0 /);
   await writeFile(join(built, 'build'), `0.1.0 ${git('rev-parse', 'HEAD')}\n`);
-  await refuses(['draft', built, key], /git push origin v0\.1\.0/);
+  await refuses(['draft', built], /git push origin v0\.1\.0/);
   git('push', '-q', 'origin', 'v0.1.0');
   for (const name of ['meh-windows-x64.exe', 'meh-linux-arm64.tar.gz']) {
     await rm(join(built, name));
-    await refuses(['draft', built, key], new RegExp(`no .*${name}`));
+    await refuses(['draft', built], new RegExp(`no .*${name}`));
     await writeFile(join(built, name), name);
   }
   const tagAgain = async () => {
@@ -115,11 +139,12 @@ test('only a pushed tag with everything people download becomes a draft', async 
   await writeFile(join(repo, 'scripts/notice.txt'), 'version 0.0.9\n');
   git('commit', '-qam', 'hold');
   await tagAgain();
-  await refuses(['draft', built, key], /holds everybody at another version/);
+  await refuses(['draft', built], /holds everybody at another version/);
   git('reset', '-q', '--hard', 'HEAD~1');
   await tagAgain();
-  await refuses(['draft', built, makeKey('another.pem')[0]], /belongs to none of these/);
-  const { status, stderr, calls } = await release('draft', built, key);
+  await refusesWith(makeKey('another.pem')[0], ['draft', built], /belongs to none of these/);
+  await refusesWith('', ['draft', built], /MEH_RELEASE_KEY isn't set/);
+  const { status, stderr, calls } = await release('draft', built);
   assert.equal(status, 0, stderr);
   const [, files] = calls.match(/gh release create v0\.1\.0 --verify-tag --draft (.*)/);
   for (const name of [...DOWNLOADS, 'release.txt', 'release.txt.sig', 'install']) assert.ok(files.includes(`/${name}`), name);
@@ -129,7 +154,7 @@ test('only a pushed tag with everything people download becomes a draft', async 
   assert.match(files, /--notes-file release-notes\/0\.1\.0\.md /);
   assert.match(calls, /the key is gone/);
   await program('gh', 'exit 0');
-  await refuses(['draft', built, key], /already has a release or a draft of 0\.1\.0/);
+  await refuses(['draft', built], /already has a release or a draft of 0\.1\.0/);
 });
 
 test('only what was verified and published goes on the site, and without the key', async () => {
@@ -151,7 +176,7 @@ test('only what was verified and published goes on the site, and without the key
     *assets*) printf '${Object.entries(files).map(([name, sum]) => `sha256:${sum} ${name}\\n`).join('')}' ;;
     *'release list'*) printf 'v0.1.0\\n${before}\\n' ;;
     *tagName*) echo ${latest} ;;
-    *) echo false ;;
+    *) echo false false ;;
   esac`);
   const verified = (part, { checks, ...more } = {}) => {
     const passed = Object.fromEntries(part.needed.map((scenario) => [scenario, [{ name: 'it works', outcome: 'passed' }]]));
@@ -199,6 +224,10 @@ test('only what was verified and published goes on the site, and without the key
   await isRefused(/verified another meh\.exe than/);
   await onGitHub(published);
 
+  git('push', '-qf', 'origin', `${git('commit-tree', '-m', 'moved', 'HEAD^{tree}')}:refs/tags/v0.1.0`);
+  await isRefused(/the tag v0\.1\.0 on GitHub is another commit/);
+  git('push', '-qf', 'origin', 'v0.1.0');
+
   const { status: isReady, stderr: unready } = await release('ready', built);
   assert.equal(isReady, 0, unready);
   await assert.rejects(readFile(on), { code: 'ENOENT' });
@@ -216,23 +245,40 @@ test('only what was verified and published goes on the site, and without the key
   await rm(on);
 });
 
-test('the notice offers only what is published, and asks for the passphrase of its key once', async () => {
-  const locked = join(folder, 'locked.pem');
-  execFileSync('openssl', ['ec', '-in', key, '-aes256', '-passout', 'pass:only you know', '-out', locked], { stdio: 'ignore' });
+test('the notice offers only what is published, signed with a key every meh trusts', async () => {
   const signed = join(repo, 'web/site/public/releases/notice');
-  await program('gh', `case "$*" in *'download v0.2.0 '*) printf 'mehd 0.2.0\\nbuild 7\\n' > "$7/release.txt" ;; *download*) exit 1 ;; *tagName*) echo v0.2.0 ;; *'view v0.2.0 '*) echo false ;; *) echo true ;; esac`);
-  await refuses(['notice', makeKey('stranger.pem')[0]], /belongs to none of these/);
-  await refuses(['notice', locked], /couldn't read the key/);
+  await program('gh', `case "$*" in *'download v0.2.0 '*) printf 'mehd 0.2.0\\nbuild 7\\n' > "$7/release.txt" ;; *download*) exit 1 ;; *tagName*) echo v0.2.0 ;; *'view v0.2.0 '*) echo false false ;; *'view v0.2.0-dev.9 '*) echo false true ;; *) echo true false ;; esac`);
   await writeFile(join(repo, 'scripts/notice.txt'), 'version 0.3.0\n');
-  await refuses(['notice', key], /couldn't get what's published of 0\.3\.0/);
+  await refuses(['notice'], /couldn't get what's published of 0\.3\.0/);
   await assert.rejects(readFile(signed), { code: 'ENOENT' });
+  await writeFile(join(repo, 'scripts/notice.txt'), 'version latest\nrun this\n');
+  await writeFile(join(repo, 'Cargo.toml'), '[workspace.package]\nversion = "0.2.1"\n');
+  await refuses(['says'], /wouldn't understand: run this/);
   await writeFile(join(repo, 'scripts/notice.txt'), 'version latest\nagent codex 0.200.3\n');
   await writeFile(join(repo, 'Cargo.toml'), '[workspace.package]\nversion = "0.2.0"\n');
-  await refuses(['notice', key], /says 0\.2\.0\. It needs a version after/);
+  await refuses(['notice'], /says 0\.2\.0\. It needs a version after/);
   await writeFile(join(repo, 'Cargo.toml'), '[workspace.package]\nversion = "0.2.1"\n');
-  const { status, stdout, stderr } = await releaseTyping('only you know\n', 'notice', locked);
+  await refusesWith(makeKey('stranger.pem')[0], ['notice'], /belongs to none of these/);
+  await refusesWith('', ['notice'], /MEH_RELEASE_KEY isn't set/);
+  const { status: canSign, stdout: approved } = await releaseWith('', ['says']);
+  assert.equal(canSign, 0);
+  assert.equal(approved, 'version 0.2.0\nagent codex 0.200.3\nbuild 7\n');
+  await assert.rejects(readFile(signed), { code: 'ENOENT' });
+  const changed = await releaseWith(key, ['notice'], { MEH_APPROVED: 'version 0.1.9\nbuild 6' });
+  assert.match(changed.stderr, /something else than what was approved/);
+  await assert.rejects(readFile(signed), { code: 'ENOENT' });
+  const { status, stdout, stderr } = await releaseWith(key, ['notice'], { MEH_APPROVED: approved.trim() });
   assert.equal(status, 0, stderr);
   assert.match(stdout, /offers 0\.2\.0/);
   const [, says, signature] = (await readFile(signed, 'utf8')).match(/^(meh notice \d+\nversion 0\.2\.0\nagent codex 0\.200\.3\nbuild 7\n)signed (.+)\n$/);
-  assert.ok(verify('sha256', Buffer.from(says), createPublicKey(await readFile(key)), Buffer.from(signature, 'base64')));
+  assert.ok(verify('sha256', Buffer.from(says), createPublicKey(key), Buffer.from(signature, 'base64')));
+
+  await rm(signed);
+  const locked = join(folder, 'locked.pem');
+  execFileSync('openssl', ['ec', '-in', join(folder, 'first.pem'), '-aes256', '-passout', 'pass:only you know', '-out', locked], { stdio: 'ignore' });
+  await refusesWith('', ['notice', locked], /couldn't read the key/);
+  await assert.rejects(readFile(signed), { code: 'ENOENT' });
+  const here = await releaseWith('', ['notice', locked], {}, 'only you know\n');
+  assert.equal(here.status, 0, here.stderr);
+  assert.match(await readFile(signed, 'utf8'), /^meh notice \d+\nversion 0\.2\.0\n/);
 });

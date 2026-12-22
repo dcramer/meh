@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, createPublicKey, verify } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -157,12 +157,22 @@ test('the last 14 are kept, in the order they were built, and releases always', 
 
 test('GitHub builds only what is on main, and a tag only if it is the version there', () => {
   const commit = (ref) => spawnSync(join(repo, 'scripts/from-main.sh'), [ref], { encoding: 'utf8', env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1' } });
-  const head = git('rev-parse', 'HEAD');
-  git('update-ref', 'refs/remotes/origin/main', head);
+  const land = () => git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  land();
   git('tag', 'v0.1.2');
+  assert.match(commit('v0.1.2').stderr, /release-notes\/0\.1\.2\.md has to say what's new/);
+  mkdirSync(join(repo, 'release-notes'));
+  writeFileSync(join(repo, 'release-notes/0.1.2.md'), 'Better.\n');
+  writeFileSync(join(repo, 'scripts/notice.txt'), 'version latest\n');
+  git('add', '-A');
+  git('commit', '-qm', 'notes');
+  land();
+  const head = git('rev-parse', 'HEAD');
+  git('tag', '-f', 'v0.1.2');
   git('tag', 'v0.3.0');
   assert.equal(commit(head).stdout, `${head}\n`);
-  assert.equal(commit('v0.1.2').stdout, `${head}\n`);
+  for (const ref of ['v0.1.2', 'refs/tags/v0.1.2']) assert.equal(commit(ref).stdout, `${head}\n`);
+  for (const ref of [`refs/tags/${head}`, 'refs/heads/main']) assert.match(commit(ref).stderr, /a release is a tag such as v0\.2\.0/);
   assert.match(commit('v0.3.0').stderr, /the tag is v0\.3\.0, but Cargo\.toml says 0\.1\.2 there/);
   const elsewhere = git('commit-tree', '-m', 'elsewhere', `${head}^{tree}`);
   git('tag', '-f', 'v0.1.2', elsewhere);

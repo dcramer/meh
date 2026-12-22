@@ -5,8 +5,8 @@ Tags, releases and the Release workflow need the user's yes. What has to stay tr
 
 ## A release
 
-It can be built on your own computers or on GitHub, with the same scripts. Only you sign it: GitHub never gets a release
-key.
+GitHub builds, inspects and signs it, and stops before signing until the person has approved that there. Then two computers
+install it in throwaway VMs, and the person publishes it.
 
 1. `./dev test --clean` runs a release's checks on the last commit, in a fresh clone. `./dev audit` looks for known
    security problems.
@@ -16,9 +16,13 @@ key.
 4. `git tag v0.2.0 && git push origin main v0.2.0`. This starts nothing.
 5. Put the next version in `Cargo.toml` and `Cargo.lock` on `main`, or a clone without the new tag makes builds that count as
    older than the release.
-6. Make the draft, in one of the two ways below.
-7. `./dev release verify ~/meh-0.2.0` installs, uses and updates the draft's files in throwaway VMs. Run it on Linux on x64 and on
-   a Mac, and copy `mac.json` and the pictures from the Mac's `~/meh-0.2.0.verified` into the other: `offer` needs both. What it
+6. `gh workflow run release.yml -f tag=v0.2.0`, always from `main`: it's the only branch that gets the keys. It takes about an
+   hour, and then waits for **Review deployments** on the run's page, which says what gets signed. Approving signs it and makes the
+   draft. Without a tag
+   it only checks what's [set up once](#whats-set-up-once), and with `-f builds=true` it tries the builds of `main`.
+7. Check out the tag, and get what was signed on both computers that verify: `gh run download <run> -n signed -D ~/meh-0.2.0`.
+   Then `./dev release verify ~/meh-0.2.0` installs, uses and updates the draft's files in throwaway VMs. Run it on Linux on x64 and
+   on a Mac, and copy `mac.json` and the pictures from the Mac's `~/meh-0.2.0.verified` into the other: `offer` needs both. What it
    can't try yet, try by hand on a computer where it can replace nothing: Linux on ARM.
    `./dev release ready ~/meh-0.2.0` then says if anything is missing.
 8. Publish the draft on GitHub. New downloads get it at once. Never mark it as a pre-release: the links on meh.tools would skip
@@ -27,46 +31,37 @@ key.
    apps then update.
 10. `./dev release verify ~/meh-0.2.0 site` checks what meh.tools serves by now.
 
-### On your own computers
-
-| Computer | Needs |
+| Verifies | Needs |
 | --- | --- |
-| **A Mac** with Apple silicon | `./dev setup`, and [what signs for Apple](#signing-and-releasing-from-a-mac) |
-| **Linux on x64,** also in WSL | Docker that works without `sudo`, `/dev/kvm`, `rustup target add x86_64-unknown-linux-musl`, 24 GB of memory, 45 GB of free space for the VMs, and the first release key |
-| **Linux on ARM,** for its app | Docker. An Apple silicon Mac with Docker does too |
+| **Linux on x64,** also in WSL | Docker that works without `sudo`, `/dev/kvm`, `rustup target add x86_64-unknown-linux-musl`, 24 GB of memory, 45 GB of free space |
+| **A Mac** with Apple silicon | macOS 14 or newer, `brew install openai/tools/tart`, 80 GB of free space |
 
-All of them need the repository, `gh auth login`, and `npx sentry@4.9.0 auth login`. Check out the tag on each: every step
-refuses files from another commit.
+Both need the repository, `./dev setup` and `gh auth login`.
+
+### When GitHub can't build it
+
+The same scripts run on your own computers, and only replace step 6. The draft, the downloads and what deploys meh.tools are on
+GitHub too, so if all of it is down, wait.
+
+Check out the tag on every computer first: `mac`, `apps` and `draft` refuse files from another commit. If the run got as far as
+**Review deployments,** its files are fine, so don't build them again: `gh run download <run> -n built -D ~/meh-0.2.0`, and go on
+with `draft`. Cancel that run, so nobody approves it later.
+
+Otherwise build them. That takes a Mac with [what signs for Apple](#signing-and-releasing-from-a-mac), Docker on Linux on x64, and
+Docker on ARM, which can be the same Mac. Run `./dev setup` and `npx sentry@4.9.0 auth login` on each.
 
 ```bash
 ./dev release mac ~/meh-0.2.0                       # on the Mac: every mehd, and both Mac apps
-scp -r ~/meh-0.2.0 linux:                           # any way to copy the folder will do
-./dev release apps ~/meh-0.2.0                      # on Linux: the Linux app, and on x64 the Windows app
-./dev release verify ~/meh-0.2.0                    # on Linux on x64: inspect the files before you sign them
-./dev release draft ~/meh-0.2.0 ~/primary-key.pem   # sign it all, and make the draft
-./dev release verify ~/meh-0.2.0                    # now also install, use and update them in VMs
-scp linux:meh-0.2.0/notice ~/meh-0.2.0/             # on the Mac, at the same time
-./dev release verify ~/meh-0.2.0                    # on the Mac: the same for its apps
-scp ~/meh-0.2.0.verified/mac* linux:meh-0.2.0.verified/
+./dev release apps ~/meh-0.2.0                      # with Docker on ARM: the Linux app for ARM
+./dev release apps ~/meh-0.2.0                      # on Linux on x64: its Linux app, and the Windows app
+./dev release verify ~/meh-0.2.0                    # there too: inspect the files before they're signed
+./dev release draft ~/meh-0.2.0 ~/primary-key.pem   # the person, where their key is: it asks for the passphrase
 ```
 
-The Mac goes first because each app carries every `mehd`, and those for a Mac have to be signed before that. For the Linux
-app for ARM, run `apps` there too, and copy its `.tar.gz` into the folder: there's no draft without it.
+**Copy the whole folder** to the next computer after each step, such as with `scp -r`, and compare every sha256. What `draft` signed
+goes to both computers that verify: it now has `notice` in it. Then go on with `./dev release verify` in step 7.
 
-Before there's a tag, `mac` and `apps` make a test build. It has the release keys, so on a device that got it, only signed
-builds can replace it.
-
-### On GitHub
-
-`gh workflow run release.yml -f tag=v0.2.0`, always from `main`: it's the only branch that gets Apple's key. Without a tag it
-only checks what's [set up once](#whats-set-up-once), and with `-f builds=true` it tries the builds of `main`.
-
-Then sign what it built, with the tag checked out:
-
-```bash
-gh run download <run> -n built -D ~/meh-0.2.0
-./dev release draft ~/meh-0.2.0 ~/primary-key.pem
-```
+`./dev release notice ~/primary-key.pem` signs a notice without GitHub. Run that on `main`, not on the tag.
 
 If a GPUI update changed the Windows app's shaders, `scripts/windows.sh` stops and says how to compile them again.
 
@@ -89,7 +84,7 @@ keep the last one. Then the iPhone app goes to TestFlight. If only that fails, c
 don't try a nightly.
 
 **To stop a bad nightly,** add `nightly none` to [`notice.txt`](../scripts/notice.txt), then
-[sign and push it](#changing-something-without-a-release). Gateways read it within 6 hours, and then install none. Who has it
+[have it signed, and push it](#changing-something-without-a-release). Gateways read it within 6 hours, and then install none. Who has it
 keeps it until the next release or nightly. So fix `main`, let the next nightly get out, and only then take the line away again:
 before that, it would offer the bad one again.
 
@@ -102,7 +97,13 @@ code it is, not which is newer. A release has a number too, and phones show it b
 ## Changing something without a release
 
 Every gateway and app reads the signed `meh.tools/releases/notice` every 6 hours. Change
-[`notice.txt`](../scripts/notice.txt), run `./dev release notice ~/primary-key.pem`, commit both files and push `main`.
+[`notice.txt`](../scripts/notice.txt), push that to `main`, then run `gh workflow run notice.yml`. Its page shows what gets signed.
+Once the person has approved that there, put it on the site, commit it and push again:
+
+```bash
+made=$(mktemp -d)
+gh run download <run> -n notice -D "$made" && cp "$made/notice" web/site/public/releases/
+```
 
 | Line | |
 | --- | --- |
@@ -119,7 +120,7 @@ counts, and can't turn reports on.
 
 | What | Where |
 | --- | --- |
-| **Two release keys.** The first signs, and has a passphrase that no agent knows. The spare is kept offline | Both public halves in [`release-keys.txt`](../scripts/release-keys.txt) |
+| **Two release keys.** The first signs on GitHub, for `main` only, each time after the person approved it. Their own copy has a passphrase. The spare is kept offline | Both public halves in [`release-keys.txt`](../scripts/release-keys.txt), secret `MEH_RELEASE_KEY` in the environment `release` |
 | **Two nightly keys.** The first signs on GitHub, for `main` only. The spare is kept offline | Both public halves in [`nightly-keys.txt`](../scripts/nightly-keys.txt), secret `MEH_NIGHTLY_KEY` in the environment `nightly` |
 | **Apple certificate,** a "Developer ID Application" `.p12` | Secrets `MAC_CERTIFICATE` (base64), `MAC_CERTIFICATE_PASSWORD` in the environment `apple`, for `main` only |
 | **App Store Connect API key,** a team key (Admin role) `.p8` | Secrets `APPLE_KEY` (the `.p8` file, or base64), `APPLE_KEY_ID`, `APPLE_ISSUER` in the environment `apple` |
@@ -139,7 +140,12 @@ for name in primary-key spare-key; do
 done
 for name in primary-key spare-key; do scripts/release.sh --public ~/$name.pem; done > scripts/release-keys.txt
 scripts/release.sh --check "$(cat scripts/release-keys.txt)"
+openssl ec -in ~/primary-key.pem | gh secret set MEH_RELEASE_KEY -R dcramer/meh --env release
 ```
+
+The last line gives GitHub a copy without the passphrase. **Set up the environment `release` before that:** the person as its
+required reviewer, only the branch `main`, and no way for admins to go around either. Whoever has this key can send an update to
+every installed meh.
 
 **If the first is lost or stolen,** the spare takes its place, a new one becomes the spare, and a new version goes out
 right away. A device trusts the old key until it has that version, and one that misses two such changes has to be

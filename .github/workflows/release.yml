@@ -1,4 +1,5 @@
 name: Release
+run-name: Release ${{ inputs.tag || 'checks' }}
 
 on:
   workflow_dispatch:
@@ -21,6 +22,71 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       for: production
-      ref: ${{ inputs.tag || github.sha }}
+      ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
       builds: ${{ inputs.builds || inputs.tag != '' }}
     secrets: inherit
+
+  inspect:
+    if: inputs.tag != ''
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.build.outputs.commit }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: built
+          path: ${{ runner.temp }}/built
+      - name: Read every file
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./dev release verify "$RUNNER_TEMP/built" inspect
+      - name: Show what the approval is for
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          {
+            printf '# %s\nMade from %s. Every file passed the inspection.\n' "$TAG" "$(git rev-parse HEAD)"
+            printf '## What the notice will say\n~~~\n%s\n~~~\n' "$(cat scripts/notice.txt)"
+            printf '## Files\n~~~\n%s\n~~~\n' "$(cd "$RUNNER_TEMP/built" && sha256sum mehd-* meh-*)"
+            printf '## Release notes\n%s\n' "$(cat "release-notes/${TAG#v}.md")"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  draft:
+    needs: [build, inspect]
+    runs-on: ubuntu-24.04
+    environment:
+      name: release
+      deployment: false
+    permissions:
+      contents: write
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.build.outputs.commit }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: built
+          path: ${{ runner.temp }}/built
+      - name: Sign it, and make the draft
+        env:
+          MEH_RELEASE_KEY: ${{ secrets.MEH_RELEASE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: ./dev release draft "$RUNNER_TEMP/built"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed
+          path: ${{ runner.temp }}/built
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14

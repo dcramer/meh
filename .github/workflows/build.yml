@@ -15,6 +15,9 @@ on:
         description: Also test and build everything. Without it, only what's set up is checked
         type: boolean
         required: true
+    outputs:
+      commit:
+        value: ${{ jobs.commit.outputs.commit }}
 
 permissions:
   contents: read
@@ -309,4 +312,4 @@ jobs:
           name: built
           path: built/
           if-no-files-found: error
-          retention-days: 3
+          retention-days: ${{ inputs.for == 'production' && 14 || 3 }}

@@ -32,16 +32,21 @@ built_in() {
     { echo "MEH_SENTRY_APP has to be a client ID, or none for a meh that can't sign in to Sentry" >&2; exit 1; }
 }
 
-notice() {
-  says=$(sed "s/^version latest$/version ${4:-}/" "$3")
+notice_says() {
+  says=$(sed "s/^version latest$/version ${2:-}/" "$1")
   printf '%s\n' "$says" | grep -qxE 'version [0-9]+\.[0-9]+\.[0-9]+' ||
-    { echo "$3 has to say which version is on offer" >&2; exit 1; }
+    { echo "$1 has to say which version is on offer" >&2; exit 1; }
   [ -n "${MEH_BUILD:-}" ] || { echo "MEH_BUILD has to say which build that version is" >&2; exit 1; }
   number='[0-9]+\.[0-9]+\.[0-9]+'
   wrong=$(printf '%s\n' "$says" | grep -vxE -e "version $number" \
     -e "agent (claude_code|codex|antigravity) $number" -e "command [a-z0-9-]+ $number" -e "reports (none|$dsn)" -e 'nightly none' || true)
   [ -z "$wrong" ] || { echo "meh wouldn't understand: $wrong" >&2; exit 1; }
-  printf 'meh notice %s\n%s\nbuild %s\n' "$(date +%s)" "$says" "$MEH_BUILD" > "$2"
+  printf '%s\nbuild %s\n' "$says" "$MEH_BUILD"
+}
+
+notice() {
+  text=$(notice_says "$3" "${4:-}")
+  printf 'meh notice %s\n%s\n' "$(date +%s)" "$text" > "$2"
   sign_notice "$1" "$2"
 }
 
@@ -55,6 +60,7 @@ sign_notice() {
 case "${1:-}" in
   --public) public "$2"; exit ;;
   --notice) shift; notice "$@"; exit ;;
+  --notice-says) notice_says "$2" "${3:-}"; exit ;;
   --built-in) built_in "$2" "$3" "$4"; exit ;;
   --check) check "$2" "${3:-}"; exit ;;
 esac

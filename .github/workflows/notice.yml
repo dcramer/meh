@@ -1,0 +1,55 @@
+name: Notice
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: notice
+
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      says: ${{ steps.look.outputs.says }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Show what the approval is for
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          says=$(./dev release says)
+          printf 'says<<END_OF_NOTICE\n%s\nEND_OF_NOTICE\n' "$says" >> "$GITHUB_OUTPUT"
+          printf '# This gets signed\nEvery meh reads it within 6 hours once it is on meh.tools.\n~~~\n%s\n~~~\n' "$says" >> "$GITHUB_STEP_SUMMARY"
+
+  sign:
+    needs: look
+    runs-on: ubuntu-24.04
+    environment:
+      name: release
+      deployment: false
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Sign it
+        env:
+          MEH_RELEASE_KEY: ${{ secrets.MEH_RELEASE_KEY }}
+          MEH_APPROVED: ${{ needs.look.outputs.says }}
+          GH_TOKEN: ${{ github.token }}
+        run: ./dev release notice
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notice
+          path: web/site/public/releases/notice
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
