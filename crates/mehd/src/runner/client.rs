@@ -62,6 +62,7 @@ const REAPS_WITHIN: Duration = Duration::from_secs(10);
 const HELD_BY_THE_STATE: usize = 1;
 const KILL_GRACE: Duration = Duration::from_secs(2);
 const SCREENS_WAIT: Duration = Duration::from_secs(25);
+const MOST_FRAMES_WAITING: usize = 64;
 
 struct ConnectedRunner {
     id: String,
@@ -159,7 +160,7 @@ struct RunnersState {
     scripts: HashMap<ScriptId, ScriptHandle>,
     servers: HashMap<String, LocalServerHandle>,
     screens: HashMap<ThreadId, ScreenCache>,
-    screen_watches: HashMap<String, (String, mpsc::UnboundedSender<Raw>)>,
+    screen_watches: HashMap<String, (String, mpsc::Sender<Raw>)>,
     terminals: HashMap<String, String>,
     succeeded_terminals: HashMap<String, String>,
     early_outputs: HashMap<RunId, Vec<SessionOutput>>,
@@ -1047,7 +1048,7 @@ impl Runners {
                 if line.0.is_empty() {
                     state.screen_watches.remove(&watch_id);
                 } else if let Some((_, tx)) = state.screen_watches.get(&watch_id)
-                    && tx.send(Raw::from(line.0)).is_err()
+                    && tx.try_send(Raw::from(line.0)).is_err()
                 {
                     state.screen_watches.remove(&watch_id);
                 }
@@ -2033,7 +2034,7 @@ impl Runtime for Arc<Runners> {
                 (runner_id, conn)
             };
             let watch_id = format!("{:016x}", rand::random::<u64>());
-            let (frame_tx, mut frame_rx) = mpsc::unbounded_channel::<Raw>();
+            let (frame_tx, mut frame_rx) = mpsc::channel::<Raw>(MOST_FRAMES_WAITING);
             self.state
                 .lock()
                 .unwrap()
@@ -2061,7 +2062,7 @@ impl Runtime for Arc<Runners> {
                     return Err(error);
                 }
             }
-            let (out, lines) = mpsc::channel::<Raw>(4);
+            let (out, lines) = mpsc::channel::<Raw>(1);
             let weak = Arc::downgrade(self);
             let forward = tokio::spawn(async move {
                 struct Unfollow {
@@ -2090,15 +2091,19 @@ impl Runtime for Arc<Runners> {
                         });
                     }
                 }
+                let next = RunnerRequest::NextScreenFrame {
+                    watch_id: watch_id.clone(),
+                };
                 let _unfollow = Unfollow {
                     watch_id,
-                    conn,
+                    conn: conn.clone(),
                     runners: weak,
                 };
                 while let Some(line) = frame_rx.recv().await {
                     if out.send(line).await.is_err() {
                         return;
                     }
+                    let _ = conn.request::<_, RunnerReply>(&next).await;
                 }
             });
             Ok(Followed::from_lines(lines, Sending::new(forward)))

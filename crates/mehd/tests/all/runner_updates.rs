@@ -2,7 +2,8 @@ use crate::{
     asks::{Asks, change, itself},
     place::{Place, Said},
 };
-use meh_link::{release::Version, shared::Setup};
+use futures_core::Stream;
+use meh_link::{api::Frame, release::Version, shared::Setup};
 use meh_proto::{
     content::Block,
     event::{CutOff, Event, EventKind, ModelChoice, TurnEnd},
@@ -27,8 +28,10 @@ use mehd::{
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
+    future::poll_fn,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+    pin::Pin,
     process::{Command, Stdio},
     sync::{
         Arc, Mutex,
@@ -2951,4 +2954,86 @@ async fn a_mehd_that_starts_again_leaves_alone_what_a_sleeping_thread_left_runni
     left.kill().unwrap();
     left.wait().unwrap();
     assert_eq!(ended, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn who_watches_a_screen_slowly_skips_ahead_and_holds_nobody_up() {
+    let folder = meh_testing::Folder::new();
+    let home = Home(folder.join("home"));
+    std::fs::create_dir_all(&home.0).unwrap();
+    let runners = Runners::new(
+        home,
+        PathBuf::from(env!("CARGO_BIN_EXE_mehd")),
+        Arc::new(TrackedHost {
+            inner: RecordingHost::new(),
+        }),
+    );
+    let _guard = RunnersGuard(vec![runners.clone()]);
+    let runtime = runners.runtime();
+    let thread = ThreadId::made_at(1);
+    let toy = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/all/gateway/toy.mjs");
+    let data = folder.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let toy = LocalServerSpec {
+        slot: "toy".to_owned(),
+        thread,
+        config_hash: "h1".to_owned(),
+        name: "toy".to_owned(),
+        command: "node".to_owned(),
+        args: vec![toy.display().to_string()],
+        folder: data.clone(),
+        environment: [("PLUGIN_DATA".to_owned(), data.display().to_string())].into(),
+        secret_values: vec![],
+        era: None,
+        screen_by: Some("toy".to_owned()),
+    };
+    runtime.start_local_server(toy).await.unwrap();
+    let calls = async |name: &str, about: Value| {
+        let asked = json!({"name": name, "arguments": about});
+        let answer = runtime.local_server_request("toy", "tools/call", asked);
+        let answer = answer.await.unwrap();
+        answer["content"][0]["text"].as_str().unwrap().to_owned()
+    };
+    let films = async |picture: &str, is_whole: bool| {
+        calls("film", json!({"frames": [[picture, is_whole]]})).await;
+    };
+    calls("show", json!({"jpeg": "a", "title": "a", "video": true})).await;
+    let is_there = async || runtime.has_screen(thread, "toy", "a");
+    meh_testing::until(is_there, |is_there| *is_there).await;
+    let follows = async || {
+        let followed = runtime.follow_screen(thread, "toy", "a", true).await;
+        let followed = followed.ok().unwrap();
+        (followed.body.into_data_stream(), followed._sending)
+    };
+    let ((mut fast, _sends_fast), (mut slow, _sends_slow)) = (follows().await, follows().await);
+    let says = async |stream: &mut axum::body::BodyDataStream| {
+        let next = poll_fn(|context| Pin::new(&mut *stream).poll_next(context));
+        let line = next.await.unwrap().unwrap();
+        let frame = line.strip_prefix(b"data: ").unwrap();
+        let frame: Frame = serde_json::from_slice(frame).unwrap();
+        String::from_utf8(frame.bytes.0).unwrap()
+    };
+
+    films("first", true).await;
+    assert_eq!(says(&mut fast).await, "first");
+    let filmed = 60;
+    for at in 0..filmed {
+        let picture = at.to_string();
+        films(&picture, false).await;
+        assert_eq!(says(&mut fast).await, picture);
+    }
+    calls("heard", json!({"what": "watch"})).await;
+
+    assert_eq!(says(&mut slow).await, "first");
+    let mut waited = 0;
+    let catches_up = async {
+        calls("heard", json!({"what": "whole"})).await;
+        films("again", true).await;
+    };
+    tokio::join!(catches_up, async {
+        while says(&mut slow).await != "again" {
+            waited += 1;
+        }
+    });
+    assert!(waited < filmed / 2, "{waited} old pictures waited for it");
 }

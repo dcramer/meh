@@ -624,6 +624,9 @@ pub enum RunnerRequest {
     UnfollowScreen {
         watch_id: String,
     },
+    NextScreenFrame {
+        watch_id: String,
+    },
     UseScreen {
         thread: ThreadId,
         by: String,
@@ -1349,6 +1352,12 @@ mod tests {
         assert_wire_json(
             r#"{"op":"unfollow_screen","watch_id":"w1"}"#,
             &RunnerRequest::UnfollowScreen {
+                watch_id: "w1".to_owned(),
+            },
+        );
+        assert_wire_json(
+            r#"{"op":"next_screen_frame","watch_id":"w1"}"#,
+            &RunnerRequest::NextScreenFrame {
                 watch_id: "w1".to_owned(),
             },
         );

@@ -36,7 +36,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{Notify, mpsc, oneshot, watch},
+    sync::{Notify, Semaphore, mpsc, oneshot, watch},
     task::AbortHandle,
     time::timeout,
 };
@@ -45,6 +45,12 @@ const ENDS_WITHIN: Duration = Duration::from_secs(5);
 const DRAINS_WITHIN: Duration = Duration::from_millis(250);
 const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
 const TAKES_A_MESSAGE_WITHIN: Duration = Duration::from_secs(60);
+const FRAMES_ON_THE_WAY: usize = 1;
+
+struct ScreenWatch {
+    sends: AbortHandle,
+    wanted: Arc<Semaphore>,
+}
 
 struct AttachedLink {
     id: u64,
@@ -214,7 +220,7 @@ pub struct Engine {
     pending_doors: Mutex<HashMap<ThreadId, PendingDoor>>,
     scripts: Mutex<HashMap<ScriptId, ScriptEntry>>,
     pending_calls: Mutex<HashMap<CallId, PendingCall>>,
-    screen_watches: Mutex<HashMap<String, AbortHandle>>,
+    screen_watches: Mutex<HashMap<String, ScreenWatch>>,
     starting: AtomicUsize,
     ends_its_room: AtomicBool,
     attached_changed: Notify,
@@ -359,8 +365,8 @@ impl Engine {
         let mut attached = self.attached.lock().unwrap();
         if attached.as_ref().is_some_and(|link| link.id == conn_id) {
             attached.take();
-            for (_, abort) in self.screen_watches.lock().unwrap().drain() {
-                abort.abort();
+            for (_, watch) in self.screen_watches.lock().unwrap().drain() {
+                watch.sends.abort();
             }
             self.attached_changed.notify_waiters();
         }
@@ -631,9 +637,14 @@ impl Engine {
                     let conn = conn.clone();
                     let wid = watch_id.clone();
                     let mut watches = self.screen_watches.lock().unwrap();
+                    let wanted = Arc::new(Semaphore::new(FRAMES_ON_THE_WAY));
+                    let wants = wanted.clone();
                     let task = tokio::spawn(async move {
                         let _sending = sending;
-                        while let Some(line) = rx.recv().await {
+                        while let Ok(one) = wants.acquire().await
+                            && let Some(line) = rx.recv().await
+                        {
+                            one.forget();
                             if !conn.send_push(&RunnerPush::ScreenFrame {
                                 watch_id: wid.clone(),
                                 line: meh_link::pairing::Bytes(line.to_vec()),
@@ -647,16 +658,24 @@ impl Engine {
                             line: meh_link::pairing::Bytes(vec![]),
                         });
                     });
-                    if let Some(previous) = watches.insert(watch_id, task.abort_handle()) {
-                        previous.abort();
+                    let sends = task.abort_handle();
+                    if let Some(previous) = watches.insert(watch_id, ScreenWatch { sends, wanted })
+                    {
+                        previous.sends.abort();
                     }
                     RunnerReply::Ok
                 }
                 Err(message) => RunnerReply::Error { message },
             },
             RunnerRequest::UnfollowScreen { watch_id } => {
-                if let Some(abort) = self.screen_watches.lock().unwrap().remove(&watch_id) {
-                    abort.abort();
+                if let Some(watch) = self.screen_watches.lock().unwrap().remove(&watch_id) {
+                    watch.sends.abort();
+                }
+                RunnerReply::Ok
+            }
+            RunnerRequest::NextScreenFrame { watch_id } => {
+                if let Some(watch) = self.screen_watches.lock().unwrap().get(&watch_id) {
+                    watch.wanted.add_permits(1);
                 }
                 RunnerReply::Ok
             }
@@ -1722,8 +1741,8 @@ impl Engine {
     }
 
     pub async fn stop_all(&self, leaves: Leaves) {
-        for (_, abort) in self.screen_watches.lock().unwrap().drain() {
-            abort.abort();
+        for (_, watch) in self.screen_watches.lock().unwrap().drain() {
+            watch.sends.abort();
         }
         self.end_all_sessions().await;
         self.services.stop_all().await;

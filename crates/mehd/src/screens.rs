@@ -28,7 +28,7 @@ use tokio::{
     net::UnixStream,
     sync::{broadcast, mpsc, watch},
     task::JoinHandle,
-    time::timeout,
+    time::{Instant, timeout},
 };
 
 pub const SCREEN: &str = "MEH_SCREEN";
@@ -47,6 +47,7 @@ const SIGN: &str = ":\n\n";
 const LOOKS_WITHIN: Duration = Duration::from_secs(5);
 const CHANGES_WITHIN: Duration = Duration::from_millis(500);
 const FRAMES_BEHIND: usize = 8;
+const WHOLE_WITHIN: Duration = Duration::from_secs(3);
 const ENDS_WITH: &str = ".s";
 
 static LAST: LazyLock<AtomicU64> = LazyLock::new(|| AtomicU64::new(now_ms()));
@@ -162,6 +163,7 @@ struct Shows {
 pub struct Screen {
     id: Arc<str>,
     gives_video: AtomicBool,
+    whole_comes_by: Mutex<Option<Instant>>,
     used: AtomicU64,
     shows: watch::Sender<Shows>,
     video: broadcast::Sender<Moment>,
@@ -495,6 +497,7 @@ impl Screen {
         Self {
             id: about.id.as_str().into(),
             gives_video: about.video.into(),
+            whole_comes_by: Mutex::default(),
             used: AtomicU64::default(),
             shows: watch::Sender::default(),
             video: broadcast::Sender::new(FRAMES_BEHIND),
@@ -528,6 +531,22 @@ impl Screen {
 
     fn tell(&self, ours: Ours) {
         let _ = self.send(Does::Ours(ours));
+    }
+
+    fn asks_for_whole(&self) {
+        let mut comes_by = self.whole_comes_by.lock().unwrap();
+        let now = Instant::now();
+        if comes_by.is_none_or(|by| by <= now) {
+            *comes_by = Some(now + WHOLE_WITHIN);
+            self.tell(Ours::Whole);
+        }
+    }
+
+    fn films(&self, moment: Moment) {
+        if moment.is_whole {
+            *self.whole_comes_by.lock().unwrap() = None;
+        }
+        let _ = self.video.send(moment);
     }
 
     fn send(&self, does: Does) -> Result<(), String> {
@@ -587,19 +606,22 @@ impl Screen {
         let mut moments = self.video.subscribe();
         let watching = Watching::start(self.clone(), true);
         if watching.joined {
-            self.tell(Ours::Whole);
+            self.asks_for_whole();
         }
         let mut waits_for_whole = true;
         loop {
             let line = match timeout(SIGN_OF_LIFE, moments.recv()).await {
-                Ok(Ok(moment)) if waits_for_whole && !moment.is_whole => continue,
+                Ok(Ok(moment)) if waits_for_whole && !moment.is_whole => {
+                    self.asks_for_whole();
+                    continue;
+                }
                 Ok(Ok(moment)) => {
                     waits_for_whole = false;
                     moment.line
                 }
                 Ok(Err(broadcast::error::RecvError::Lagged(_))) => {
                     waits_for_whole = true;
-                    self.tell(Ours::Whole);
+                    self.asks_for_whole();
                     continue;
                 }
                 Ok(Err(broadcast::error::RecvError::Closed)) => return,
@@ -649,6 +671,9 @@ impl Watching {
         watchers.times += 1;
         let joined = std::mem::replace(&mut watchers.told, true);
         if !joined {
+            if video {
+                *screen.whole_comes_by.lock().unwrap() = Some(Instant::now() + WHOLE_WITHIN);
+            }
             screen.tell(Ours::Watch { video });
         }
         drop(watchers);
@@ -772,7 +797,7 @@ async fn read(
                     height,
                 });
                 if let Some((_, screen)) = all.of(key, &screen) {
-                    let _ = screen.video.send(Moment { is_whole, line });
+                    screen.films(Moment { is_whole, line });
                 }
             }
             Ok(FromProgram::Copied { screen, copied }) => {
@@ -797,5 +822,77 @@ async fn read(
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Filmed {
+        screen: Arc<Screen>,
+        told: mpsc::Receiver<ToProgram>,
+    }
+
+    impl Filmed {
+        fn new() -> Self {
+            let (to, told) = mpsc::channel(MOST_WAITING);
+            let about = json_lines::read(br#"{"id":"a","title":"a","video":true}"#).unwrap();
+            let screen = Arc::new(Screen::new(&about, to));
+            Self { screen, told }
+        }
+
+        fn shows(&self, is_whole: bool, line: &'static str) {
+            let line = Raw::from_static(line.as_bytes());
+            self.screen.films(Moment { is_whole, line });
+        }
+
+        async fn was_told(&mut self) -> Vec<String> {
+            meh_testing::comes_to_rest().await;
+            let told = std::iter::from_fn(|| self.told.try_recv().ok());
+            told.map(|it| {
+                serde_json::to_value(it).unwrap()["do"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect()
+        }
+    }
+
+    #[tokio::test]
+    async fn who_fell_behind_shares_one_whole_picture() {
+        let mut filmed = Filmed::new();
+        let mut all: Vec<_> = (0..3)
+            .map(|_| filmed.screen.clone().follow_lines(true))
+            .collect();
+        assert_eq!(filmed.was_told().await, ["watch"]);
+        filmed.shows(true, "whole");
+        for (lines, _) in &mut all {
+            assert_eq!(lines.recv().await.unwrap(), "whole");
+        }
+
+        for _ in 0..FRAMES_BEHIND * 4 {
+            filmed.shows(false, "part");
+        }
+        assert_eq!(filmed.was_told().await, ["whole"]);
+        filmed.shows(true, "again");
+        for (lines, _) in &mut all {
+            while lines.recv().await.unwrap() != "again" {}
+        }
+        assert!(filmed.was_told().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_whole_picture_that_never_came_is_asked_for_again() {
+        let mut filmed = Filmed::new();
+        let (_lines, _sending) = filmed.screen.clone().follow_lines(true);
+        assert_eq!(filmed.was_told().await, ["watch"]);
+        filmed.shows(false, "part");
+        assert!(filmed.was_told().await.is_empty());
+        meh_testing::lives_through(WHOLE_WITHIN).await;
+        filmed.shows(false, "part");
+        filmed.shows(false, "part");
+        assert_eq!(filmed.was_told().await, ["whole"]);
     }
 }
