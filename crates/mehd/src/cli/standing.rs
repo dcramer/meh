@@ -71,6 +71,12 @@ pub async fn status(out: Out) -> Result<()> {
         out.say(format!("Your devices are on {}.", channel.name()));
     }
     let others = reach.filter(Reach::knows_every_device);
+    if let Some(why) = others
+        .as_ref()
+        .and_then(|reach| why_not(reach, config.device))
+    {
+        out.say(cant_update(&config.name, &why));
+    }
     let others = others.map(|reach| wrong_elsewhere(&reach, config.device, now_ms()));
     if let Some(others) = others.as_ref().filter(|others| !others.is_empty()) {
         let lines: Vec<_> = others.iter().map(Wrong::line).collect();
@@ -224,6 +230,16 @@ impl Wrong {
     }
 }
 
+fn cant_update(name: &str, why: &str) -> String {
+    format!("{name} can't update. {why}.")
+}
+
+fn why_not(reach: &Reach, id: DeviceId) -> Option<String> {
+    let is = reach.index.update_of(id)?.is;
+    let channel = reach.index.state.channel.unwrap_or(Channel::Production);
+    updates::why_not(&is, channel).filter(|_| needs_a_word(&is))
+}
+
 fn wrong_elsewhere(reach: &Reach, own: DeviceId, now: u64) -> Vec<Wrong> {
     let devices = &reach.index.state.devices;
     let is_let_in = |id| devices.get(id).is_none_or(|it| it.suspended.is_none());
@@ -239,6 +255,7 @@ fn wrong_elsewhere(reach: &Reach, own: DeviceId, now: u64) -> Vec<Wrong> {
                 &reach.device_name(id),
                 &reach.index.device(id),
                 update,
+                why_not(reach, id),
                 now,
             )
         })
@@ -250,6 +267,7 @@ fn wrong_with(
     name: &str,
     its: &DeviceState,
     update: Option<String>,
+    why_not: Option<String>,
     now: u64,
 ) -> Vec<Wrong> {
     let typed = shlex::try_quote(name).map_or_else(|_| device.to_string(), Into::into);
@@ -271,21 +289,29 @@ fn wrong_with(
             Some(format!("meh update {typed}")),
         )
     });
-    problems.chain(update).collect()
+    let why_not = why_not.map(|why| wrong(cant_update(name, &why), None));
+    problems.chain(update).chain(why_not).collect()
 }
 
 fn needs_a_word(is: &Updating) -> bool {
     match is {
         Updating::Ready { .. } => true,
         Updating::Failed { how, .. } => *how != Failing::NotSent,
-        _ => false,
+        Updating::Blocked { by } => by.needs_you(),
+        Updating::Installs { .. }
+        | Updating::Arriving { .. }
+        | Updating::Waits { .. }
+        | Updating::Sending { .. }
+        | Updating::Restarting { .. }
+        | Updating::Proving
+        | Updating::Unknown => false,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::api::devices::DeviceIs;
+    use meh_link::api::{devices::DeviceIs, updates::Blocked};
 
     #[test]
     fn an_update_is_only_mentioned_when_somebody_has_to_do_something() {
@@ -305,13 +331,16 @@ mod tests {
         assert!(!needs_a_word(&Updating::Installs { version: version() }));
         assert!(needs_a_word(&failed(Failing::NotInstalled)));
         assert!(!needs_a_word(&failed(Failing::NotSent)), "it's tried again");
+        let blocked = |by| Updating::Blocked { by };
+        assert!(needs_a_word(&blocked(Blocked::NothingForIt)));
+        assert!(!needs_a_word(&blocked(Blocked::WaitsForTheNext)));
     }
 
     #[test]
     fn whats_wrong_elsewhere_says_what_to_type_about_it() {
         let lines = |name: &str, its: &DeviceState, update: Option<&str>| {
             let update = update.map(str::to_owned);
-            let wrong = wrong_with(DeviceId::made_at(1), name, its, update, 0);
+            let wrong = wrong_with(DeviceId::made_at(1), name, its, update, None, 0);
             wrong.iter().map(Wrong::line).collect::<Vec<_>>()
         };
         let away = DeviceState {
@@ -341,5 +370,12 @@ mod tests {
             lines("gpu-01", &there, Some(is_out)),
             ["gpu-01: 0.4.3 is out, waiting for your go-ahead.  meh update gpu-01"]
         );
+        let is = Updating::Blocked {
+            by: Blocked::CantReplaceItself,
+        };
+        let why = updates::why_not(&is, Channel::Production);
+        let wrong = wrong_with(DeviceId::made_at(1), "gpu-01", &there, None, why, 0);
+        let line = "gpu-01 can't update. meh can't replace its own file there. Update it by hand.";
+        assert_eq!(wrong.iter().map(Wrong::line).collect::<Vec<_>>(), [line]);
     }
 }

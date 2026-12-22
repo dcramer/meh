@@ -219,6 +219,11 @@ async fn newest(reach: &Reach) -> Option<UpdateState> {
     })
 }
 
+pub fn why_not(is: &Updating, channel: Channel) -> Option<String> {
+    let why = is.blocked()?.why(channel).trim_end_matches('.');
+    (!why.is_empty()).then(|| why.to_owned())
+}
+
 fn list(reach: &Reach, known: &[Known], out: Out) -> Result<()> {
     let channel = reach.index.state.channel.unwrap_or(Channel::Production);
     let mut data = vec![];
@@ -233,9 +238,8 @@ fn list(reach: &Reach, known: &[Known], out: Out) -> Result<()> {
         let name = reach.device_name(*id);
         let next = update.as_ref();
         let next = next.and_then(|it| say(&it.is, |id| reach.device_name(id), now_ms()));
-        let blocked = update.as_ref().and_then(|it| it.is.blocked());
-        let blocked = blocked.map(|by| by.why(channel).trim_end_matches('.').to_owned());
-        let next = next.or(blocked.filter(|why| !why.is_empty()));
+        let blocked = update.as_ref().and_then(|it| why_not(&it.is, channel));
+        let next = next.or(blocked);
         let next = next.unwrap_or_else(|| "nothing newer that it knows of".to_owned());
         rows.push(vec![name.clone(), version_name(&info.update.release), next]);
         data.push(json!({
