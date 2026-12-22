@@ -15,15 +15,12 @@ use crate::{
 use meh_link::{
     client::{self, ClientError},
     keys::{DeviceKey, replace_private},
-    listen,
+    listen::{self, Through},
     pairing::{Code, DeviceKind, Introduction},
 };
 use meh_proto::id::DeviceId;
 use serde_json::{Value, json};
-use std::{
-    net::{IpAddr, SocketAddr},
-    os::unix::fs::PermissionsExt,
-};
+use std::os::unix::fs::PermissionsExt;
 
 pub async fn run(what: Setup, out: Out) -> Result<()> {
     let home = config::home();
@@ -128,44 +125,33 @@ fn lost(gateway: String) -> Problem {
 }
 
 fn cant_reach(tried: &[String]) -> Problem {
-    let own = listen::addresses(&[], 0);
+    let own = listen::entrances(&[], 0);
+    let is_on_a_vpn = own.iter().any(|it| it.through == Through::Vpn);
     Problem::unreachable(format!("can't reach {}", tried.join(" or "))).detail(why_not(
         tried,
-        &own,
+        is_on_a_vpn,
         cfg!(target_os = "macos"),
     ))
 }
 
-fn why_not(tried: &[String], own: &[SocketAddr], is_mac: bool) -> String {
-    let is_tailnet = |address: &String| client::is_on_a_tailnet(address);
-    let only = |of: &dyn Fn(&IpAddr) -> bool| {
-        let read = |address: &String| address.parse::<SocketAddr>().ok();
-        tried
-            .iter()
-            .all(|it| read(it).is_some_and(|it| of(&it.ip())))
-    };
-    if only(&IpAddr::is_loopback) {
+fn why_not(tried: &[String], is_on_a_vpn: bool, is_mac: bool) -> String {
+    if tried.iter().all(|address| listen::is_itself(address)) {
         return "That gateway only answers on its own device. Put both on one network, or on Tailscale."
             .to_owned();
     }
-    match (
-        tried.iter().any(is_tailnet),
-        own.iter().any(|it| is_tailnet(&it.to_string())),
-    ) {
-        (true, false) => {
-            "Your gateway is on Tailscale and this device isn't. Install Tailscale here, then try again."
+    let vpn = match is_on_a_vpn {
+        true => "Check that your gateway is on, and that both are on one network or one VPN.",
+        false => {
+            "Put both on one network. If your gateway is on a VPN such as Tailscale, this device isn't: connect it, then try again."
         }
-        (true, true) => {
-            "Both are on Tailscale, so check that your gateway is on, and that Tailscale lets this device connect to it."
+    };
+    let wall = match is_mac {
+        true => {
+            "If they are, see if macOS lets mehd use your network: System Settings, Privacy & Security, Local Network."
         }
-        (false, _) if is_mac => {
-            "Put both on one network, or on Tailscale. If they are, see if macOS lets mehd use your network: System Settings, Privacy & Security, Local Network."
-        }
-        (false, _) => {
-            "Put both on one network, or on Tailscale. If they are, a firewall may be in the way."
-        }
-    }
-    .to_owned()
+        false => "If they are, a firewall may be in the way.",
+    };
+    format!("{vpn} {wall}")
 }
 
 async fn the_one_that_answers(mut addresses: Vec<String>) -> Result<String> {
@@ -193,7 +179,7 @@ async fn show_gateway(home: &Home, config: &Config, code: Option<Code>, out: Out
     if addresses.is_empty() {
         return Err("mehd is running, but isn't listening anywhere".into());
     }
-    let is_alone = addresses.iter().all(|a| a.starts_with("127."));
+    let is_alone = addresses.iter().all(|address| listen::is_itself(address));
     let ways: Vec<_> = addresses.iter().map(ToString::to_string).collect();
     let link = match code {
         Some(known_to_the_app) => {
@@ -533,19 +519,22 @@ mod tests {
     #[test]
     fn says_why_a_gateway_cant_be_reached() {
         let at = |all: &[&str]| all.iter().map(|it| (*it).to_owned()).collect::<Vec<_>>();
-        let own = |all: &[&str]| all.iter().map(|it| it.parse().unwrap()).collect::<Vec<_>>();
-        let tailnet = at(&["100.101.2.3:7433", "192.168.1.24:7433"]);
-        let home = own(&["192.168.7.2:0", "127.0.0.1:0"]);
-        let why = why_not(&tailnet, &home, false);
-        assert!(why.contains("Install Tailscale here"), "{why}");
-        let why = why_not(&tailnet, &own(&["100.101.2.9:0"]), false);
-        assert!(why.starts_with("Both are on Tailscale"), "{why}");
-        let lan = at(&["192.168.1.24:7433"]);
-        assert!(why_not(&lan, &home, false).contains("firewall"));
-        assert!(why_not(&lan, &home, true).contains("Local Network"));
+        let afar = at(&["10.8.0.2:7433", "192.168.1.24:7433"]);
+        let without = why_not(&afar, false, false);
+        assert!(
+            without.contains("VPN such as Tailscale, this device isn't"),
+            "{without}"
+        );
+        let with = why_not(&afar, true, false);
+        assert!(
+            with.contains("one VPN") && !with.contains("isn't"),
+            "{with}"
+        );
+        assert!(with.contains("firewall"), "{with}");
+        assert!(why_not(&afar, true, true).contains("Local Network"));
         let named = at(&["maximus:7433"]);
-        assert!(why_not(&named, &home, false).contains("one network"));
+        assert!(why_not(&named, false, false).contains("one network"));
         let itself = at(&["127.0.0.1:7433"]);
-        assert!(why_not(&itself, &home, false).contains("only answers on its own device"));
+        assert!(why_not(&itself, false, false).contains("only answers on its own device"));
     }
 }

@@ -5822,6 +5822,7 @@ dependencies = [
  "flate2",
  "hkdf 0.13.0",
  "hmac 0.13.0",
+ "if-addrs",
  "meh-proto",
  "meh-telemetry",
  "meh-testing",

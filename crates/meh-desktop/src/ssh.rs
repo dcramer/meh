@@ -2,6 +2,7 @@ use crate::{brings::Brings, carried::Carried, said, setup::Joining, without_wind
 use meh_client::link::Following;
 use meh_link::{
     client,
+    listen::is_itself,
     pairing::Code,
     problem::{Exit, Problem, Reason},
     release::Version,
@@ -491,7 +492,7 @@ fn why_it_failed(status: &str, said: &str, goal: &Goal, there: &There) -> SshErr
 }
 
 fn elsewhere(reached_at: Option<&str>) -> Option<&str> {
-    reached_at.filter(|at| !at.starts_with("127.") && *at != "::1")
+    reached_at.filter(|at| !is_itself(at))
 }
 
 fn addresses(link: &str, reached_at: Option<&str>) -> Vec<String> {

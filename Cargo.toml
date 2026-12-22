@@ -64,6 +64,7 @@ serde_json = { version = "1", features = ["raw_value"] }
 serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
 thiserror = "2"
 rand = "0.10"
+if-addrs = "0.15"
 mdns-sd = { version = "0.23", default-features = false, features = ["async"] }
 rustix = { version = "1", features = ["event", "fs", "net", "param", "process", "stdio"] }
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }

@@ -390,6 +390,8 @@ impl Device {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Gateway {
     pub addresses: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on_a_vpn: Vec<String>,
     pub certificate: Bytes,
 }
 

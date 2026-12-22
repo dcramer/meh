@@ -784,13 +784,9 @@ fn key_file(home: &Path) -> PathBuf {
 
 fn nothing_answered(tried: &[String]) -> String {
     let at = tried.join(" or ");
-    if tried.iter().any(|address| client::is_on_a_tailnet(address)) {
-        format!(
-            "Nothing answered at {at}. Open Tailscale on this device, and check that it's signed in and connected."
-        )
-    } else {
-        format!("Nothing answered at {at}. Is this device on the same network?")
-    }
+    format!(
+        "Nothing answered at {at}. Check that this device is on the same network, or that its VPN, such as Tailscale, is connected."
+    )
 }
 
 fn words(error: &ClientError) -> String {
@@ -2895,16 +2891,16 @@ mod tests {
     }
 
     #[test]
-    fn a_gateway_on_tailscale_that_doesnt_answer_sends_you_to_tailscale() {
+    fn a_gateway_that_doesnt_answer_sends_you_to_your_network_and_vpn() {
         let tried = ["100.91.0.2:7433".to_owned(), "192.168.1.40:7433".to_owned()];
         let both = nothing_answered(&tried);
         assert!(
             both.contains("100.91.0.2:7433 or 192.168.1.40:7433"),
             "{both}"
         );
-        assert!(both.contains("Open Tailscale"), "{both}");
-        let network = nothing_answered(&tried[1..]);
-        assert!(!network.contains("Tailscale"), "{network}");
+        for check in ["same network", "VPN", "Tailscale"] {
+            assert!(both.contains(check), "{both}");
+        }
     }
 
     struct Bench {

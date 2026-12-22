@@ -1,5 +1,8 @@
 use mdns_sd::{IfKind, ServiceDaemon, ServiceInfo};
-use meh_link::{api::ANNOUNCED_AS, client, listen};
+use meh_link::{
+    api::ANNOUNCED_AS,
+    listen::{self, Entrance, Through},
+};
 use meh_proto::id::DeviceId;
 use std::net::{IpAddr, SocketAddr};
 
@@ -20,8 +23,8 @@ impl Announcing {
         }
     }
 
-    pub fn keep_at(&mut self, addresses: &[SocketAddr]) {
-        let addresses = on_the_local_network(addresses);
+    pub fn keep_at(&mut self, ways: &[Entrance]) {
+        let addresses = on_the_local_network(ways);
         if self.at == addresses {
             return;
         }
@@ -46,13 +49,12 @@ impl Drop for Announcing {
     }
 }
 
-fn on_the_local_network(addresses: &[SocketAddr]) -> Vec<SocketAddr> {
-    let is_local = |address: &&SocketAddr| {
-        let ip = address.ip();
-        let is_elsewhere = ip.is_loopback() || ip.is_unspecified() || listen::is_public(ip);
-        !is_elsewhere && !client::is_on_a_tailnet(&address.to_string())
+fn on_the_local_network(ways: &[Entrance]) -> Vec<SocketAddr> {
+    let is_local = |way: &&Entrance| {
+        let ip = way.at.ip();
+        way.through == Through::Network && !ip.is_unspecified() && !listen::is_public(ip)
     };
-    addresses.iter().filter(is_local).copied().collect()
+    ways.iter().filter(is_local).map(|way| way.at).collect()
 }
 
 fn announce(
@@ -79,19 +81,20 @@ mod tests {
 
     #[test]
     fn its_announced_only_on_the_network_its_in() {
-        let all = [
-            "127.0.0.1:7433",
-            "192.168.1.24:7433",
-            "100.101.102.103:7433",
-            "0.0.0.0:7433",
-            "203.0.113.9:7433",
-            "8.8.8.8:7433",
-        ]
-        .map(|address| address.parse().unwrap());
-        assert_eq!(on_the_local_network(&all[..1]), []);
-        assert!(on_the_local_network(&all).contains(&all[1]));
-        for other in [0, 2, 3, 5] {
-            assert!(!on_the_local_network(&all).contains(&all[other]));
-        }
+        let way = |through, at: &str| Entrance {
+            through,
+            at: at.parse().unwrap(),
+        };
+        let home = way(Through::Network, "192.168.1.24:7433");
+        let others = [
+            way(Through::Itself, "127.0.0.1:7433"),
+            way(Through::Vpn, "100.101.102.103:7433"),
+            way(Through::Vpn, "10.8.0.2:7433"),
+            way(Through::Network, "0.0.0.0:7433"),
+            way(Through::Network, "8.8.8.8:7433"),
+        ];
+        assert_eq!(on_the_local_network(&others), []);
+        let all = [&others[..], &[home]].concat();
+        assert_eq!(on_the_local_network(&all), [home.at]);
     }
 }

@@ -392,6 +392,7 @@ mod tests {
         laptop.name = "zeus".into();
         laptop.gateway = Some(meh_link::shared::Gateway {
             addresses: vec![],
+            on_a_vpn: vec![],
             certificate: meh_link::pairing::Bytes(vec![0; 32]),
         });
         let all = list(&bench.index, bench.phone, NOW);

@@ -17,12 +17,23 @@ use tokio::{
 
 const ANSWERS_WITHIN: Duration = Duration::from_secs(4);
 
-pub async fn look(found: UnboundedSender<ItsGateway>) {
+pub struct Found {
+    pub its: ItsGateway,
+    pub is_beside: bool,
+}
+
+struct Maybe {
+    address: String,
+    is_beside: bool,
+}
+
+pub async fn look(found: UnboundedSender<Found>) {
     let (say, mut addresses) = mpsc::unbounded_channel();
     let looks = async {
         match pretend::nearby() {
             Some(all) => all.into_iter().for_each(|address| {
-                let _ = say.send(address);
+                let is_beside = true;
+                let _ = say.send(Maybe { address, is_beside });
             }),
             None => {
                 tokio::join!(on_the_network(&say), on_the_tailnet(&say));
@@ -32,9 +43,9 @@ pub async fn look(found: UnboundedSender<ItsGateway>) {
     };
     let asks = async {
         let mut asked = HashSet::new();
-        while let Some(address) = addresses.recv().await {
-            if asked.insert(address.clone()) {
-                tokio::spawn(ask(address, found.clone()));
+        while let Some(maybe) = addresses.recv().await {
+            if asked.insert(maybe.address.clone()) {
+                tokio::spawn(ask(maybe, found.clone()));
             }
         }
     };
@@ -45,7 +56,8 @@ pub async fn look(found: UnboundedSender<ItsGateway>) {
     }
 }
 
-async fn ask(address: String, found: UnboundedSender<ItsGateway>) {
+async fn ask(maybe: Maybe, found: UnboundedSender<Found>) {
+    let Maybe { address, is_beside } = maybe;
     let seen = async {
         if !client::can_reach(std::slice::from_ref(&address)).await {
             return None;
@@ -53,11 +65,12 @@ async fn ask(address: String, found: UnboundedSender<ItsGateway>) {
         client::see_gateway(&address).await.ok()
     };
     if let Ok(Some(seen)) = timeout(ANSWERS_WITHIN, seen).await {
-        let _ = found.send(ItsGateway {
+        let its = ItsGateway {
             id: seen.gateway,
             name: seen.name,
             addresses: vec![address],
-        });
+        };
+        let _ = found.send(Found { its, is_beside });
     }
 }
 
@@ -69,7 +82,7 @@ impl Drop for Looking {
     }
 }
 
-async fn on_the_network(say: &UnboundedSender<String>) {
+async fn on_the_network(say: &UnboundedSender<Maybe>) {
     let Ok(looking) = ServiceDaemon::new().map(Looking) else {
         return;
     };
@@ -79,16 +92,20 @@ async fn on_the_network(say: &UnboundedSender<String>) {
     while let Ok(event) = events.recv_async().await {
         if let ServiceEvent::ServiceResolved(its) = event {
             for ip in its.get_addresses_v4() {
-                let _ = say.send(format!("{ip}:{}", its.get_port()));
+                let address = format!("{ip}:{}", its.get_port());
+                let is_beside = true;
+                let _ = say.send(Maybe { address, is_beside });
             }
         }
     }
 }
 
-async fn on_the_tailnet(say: &UnboundedSender<String>) {
+async fn on_the_tailnet(say: &UnboundedSender<Maybe>) {
     let said = meh_telemetry::blocking(tailscale_says).await;
     for ip in said.ok().flatten().iter().flat_map(|said| own_peers(said)) {
-        let _ = say.send(format!("{ip}:{DEFAULT_PORT}"));
+        let address = format!("{ip}:{DEFAULT_PORT}");
+        let is_beside = false;
+        let _ = say.send(Maybe { address, is_beside });
     }
 }
 
@@ -146,16 +163,16 @@ impl Nearby {
         &self.0
     }
 
-    pub fn has(&mut self, found: ItsGateway) {
-        let Some(known) = self.0.iter_mut().find(|it| it.id == found.id) else {
-            return self.0.push(found);
+    pub fn has(&mut self, found: Found) {
+        let its = found.its;
+        let Some(known) = self.0.iter_mut().find(|it| it.id == its.id) else {
+            return self.0.push(its);
         };
-        let new = found.addresses.into_iter();
-        known.addresses.extend(new);
-        known
-            .addresses
-            .sort_by_key(|address| client::is_on_a_tailnet(address));
-        known.addresses.dedup();
+        let new = its.addresses.into_iter();
+        match found.is_beside {
+            true => known.addresses.splice(..0, new).for_each(drop),
+            false => known.addresses.extend(new),
+        }
     }
 }
 
@@ -187,15 +204,18 @@ mod tests {
     #[test]
     fn a_gateway_found_twice_is_one_and_its_own_network_comes_first() {
         let id = DeviceId::made_at(1);
-        let at = |id, address: &str| ItsGateway {
-            id,
-            name: "atlas".into(),
-            addresses: vec![address.into()],
+        let at = |id, address: &str, is_beside| Found {
+            its: ItsGateway {
+                id,
+                name: "atlas".into(),
+                addresses: vec![address.into()],
+            },
+            is_beside,
         };
         let mut nearby = Nearby::default();
-        nearby.has(at(id, "100.64.0.2:7433"));
-        nearby.has(at(id, "192.168.1.24:7433"));
-        nearby.has(at(DeviceId::made_at(2), "192.168.1.30:7433"));
+        nearby.has(at(id, "100.64.0.2:7433", false));
+        nearby.has(at(id, "192.168.1.24:7433", true));
+        nearby.has(at(DeviceId::made_at(2), "192.168.1.30:7433", true));
         let [first, _] = nearby.all() else {
             panic!("there are two");
         };

@@ -1,9 +1,12 @@
+mod networks;
 mod strangers;
 
+pub use networks::Through;
 pub use strangers::{Guest, Limits, Strangers};
 
 use crate::pretend;
 use axum::serve::Listener;
+use networks::Networks;
 use std::{
     future::Future,
     io,
@@ -160,28 +163,67 @@ pub fn encrypt(
     Ok(Encrypted { ready, address })
 }
 
-pub fn addresses(listen: &[IpAddr], port: u16) -> Vec<SocketAddr> {
+pub const MOST_ADDRESSES: usize = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Entrance {
+    pub through: Through,
+    pub at: SocketAddr,
+}
+
+pub fn entrances(listen: &[IpAddr], port: u16) -> Vec<Entrance> {
     let is_alone = pretend::name().is_some();
-    let mut found: Vec<IpAddr> = if listen.is_empty() && !is_alone {
-        [[1, 1, 1, 1], [100, 100, 100, 100]]
-            .into_iter()
-            .filter_map(|target| own_towards(target.into()))
-            .collect()
-    } else {
-        listen.to_vec()
+    let networks = Networks::here();
+    let mut found = match listen {
+        [] if is_alone => vec![],
+        [] => networks.private(),
+        named => {
+            let named = named.iter();
+            named.map(|ip| (*ip, networks.through(*ip))).collect()
+        }
     };
-    found.push(Ipv4Addr::LOCALHOST.into());
-    found.retain(|address| !listen.is_empty() || is_private(*address));
-    let mut unique = vec![];
-    for address in found {
-        if !unique.contains(&address) {
-            unique.push(address);
+    if listen.is_empty() {
+        found.truncate(MOST_ADDRESSES - 1);
+    }
+    found.push((Ipv4Addr::LOCALHOST.into(), Through::Itself));
+    found.sort_by_key(|(_, through)| *through);
+    let mut unique: Vec<Entrance> = vec![];
+    for (ip, through) in found {
+        if unique.iter().all(|known| known.at.ip() != ip) {
+            let at = SocketAddr::new(ip, port);
+            unique.push(Entrance { through, at });
         }
     }
     unique
-        .into_iter()
-        .map(|address| SocketAddr::new(address, port))
-        .collect()
+}
+
+pub fn from_afar_first(entrances: impl IntoIterator<Item = Entrance>) -> Vec<String> {
+    let mut all: Vec<_> = entrances.into_iter().collect();
+    all.sort_by_key(|entrance| entrance.through != Through::Vpn);
+    all.iter().map(|entrance| entrance.at.to_string()).collect()
+}
+
+pub fn addresses(listen: &[IpAddr], port: u16) -> Vec<SocketAddr> {
+    let ways = entrances(listen, port).into_iter();
+    ways.map(|way| way.at).collect()
+}
+
+pub fn is_itself(address: &str) -> bool {
+    let host = address.rsplit_once(':').map_or(address, |(host, _)| host);
+    let ip = address.parse().or_else(|_| {
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        host.parse::<IpAddr>()
+    });
+    host == "localhost" || ip.is_ok_and(|ip| ip.is_loopback())
+}
+
+pub fn for_others(addresses: &[String]) -> Vec<String> {
+    let others = addresses.iter().filter(|address| !is_itself(address));
+    let others: Vec<_> = others.cloned().collect();
+    if others.is_empty() {
+        return addresses.to_vec();
+    }
+    others
 }
 
 fn own_towards(target: IpAddr) -> Option<IpAddr> {
@@ -223,14 +265,14 @@ pub fn leads_near(url: &str) -> bool {
 
 const AZURES_METADATA: Ipv4Addr = Ipv4Addr::new(168, 63, 129, 16);
 
+fn is_shared(address: IpAddr) -> bool {
+    matches!(address, IpAddr::V4(v4) if v4.octets()[0] == 100 && v4.octets()[1] & 0xC0 == 64)
+}
+
 fn is_private(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(v4) => {
-            let [a, b, ..] = v4.octets();
-            v4.is_private()
-                || v4.is_loopback()
-                || v4.is_link_local()
-                || (a == 100 && b & 0xC0 == 64)
+            v4.is_private() || v4.is_loopback() || v4.is_link_local() || is_shared(address)
         }
         IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
     }
@@ -285,6 +327,63 @@ mod tests {
             "{found:?}"
         );
         assert!(found.contains(&"127.0.0.1:7433".parse().unwrap()));
+    }
+
+    #[test]
+    fn its_network_comes_first_here_and_a_vpn_in_what_others_get() {
+        let named = ["127.0.0.1", "192.0.2.7", "100.101.2.3"].map(|ip| ip.parse().unwrap());
+        let named = entrances(&named, 7433);
+        let here: Vec<_> = named.iter().map(|it| it.at.to_string()).collect();
+        assert_eq!(here[0], "192.0.2.7:7433");
+        assert_eq!(here.last().unwrap(), "127.0.0.1:7433");
+        let entrance = |through, at: &str| Entrance {
+            through,
+            at: at.parse().unwrap(),
+        };
+        let all = [
+            entrance(Through::Network, "192.168.1.24:1"),
+            entrance(Through::Vpn, "10.8.0.2:1"),
+            entrance(Through::WayOut, "10.64.12.7:1"),
+            entrance(Through::Itself, "127.0.0.1:1"),
+        ];
+        assert!(all.is_sorted());
+        assert_eq!(
+            from_afar_first(all),
+            [
+                "10.8.0.2:1",
+                "192.168.1.24:1",
+                "10.64.12.7:1",
+                "127.0.0.1:1"
+            ]
+        );
+        assert!(entrances(&[], 7433).len() <= MOST_ADDRESSES);
+    }
+
+    #[test]
+    fn an_address_only_the_device_itself_can_use() {
+        for itself in [
+            "127.0.0.1:7433",
+            "[::1]:7433",
+            "localhost:7433",
+            "127.0.0.1",
+            "::1",
+        ] {
+            assert!(is_itself(itself), "{itself}");
+        }
+        for other in [
+            "192.168.1.24:7433",
+            "atlas:7433",
+            "[fd7a::1]:7433",
+            "fd7a::1",
+            "",
+            "mock://a",
+        ] {
+            assert!(!is_itself(other), "{other}");
+        }
+        let all = ["100.72.3.4:1", "192.168.1.24:1", "127.0.0.1:1"].map(str::to_owned);
+        assert_eq!(for_others(&all), all[..2]);
+        assert_eq!(for_others(&all[2..]), all[2..]);
+        assert!(for_others(&[]).is_empty());
     }
 
     #[test]

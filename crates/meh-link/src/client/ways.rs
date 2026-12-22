@@ -1,5 +1,8 @@
-use super::{Asks, ClientError, Result, builder, built, put_first, send, way_to};
-use crate::api::{Endpoint, members::MakeChallenge};
+use super::{Asks, ClientError, Result, builder, built, put_first, send};
+use crate::{
+    api::{Endpoint, members::MakeChallenge},
+    listen::is_itself,
+};
 use reqwest::Method;
 use std::{
     sync::{
@@ -32,6 +35,7 @@ pub(super) struct Way {
 pub(super) struct Ways {
     tls: rustls::ClientConfig,
     addresses: std::sync::Mutex<Vec<String>>,
+    on_a_vpn: std::sync::Mutex<Vec<String>>,
     held: Mutex<Option<Arc<Way>>>,
     live: watch::Sender<u64>,
     hints: watch::Sender<u64>,
@@ -55,6 +59,7 @@ impl Ways {
         Self {
             tls,
             addresses: std::sync::Mutex::new(addresses),
+            on_a_vpn: std::sync::Mutex::default(),
             held: Mutex::default(),
             live: watch::channel(0).0,
             hints: watch::channel(0).0,
@@ -69,6 +74,28 @@ impl Ways {
 
     pub fn change_addresses<T>(&self, change: impl FnOnce(&mut Vec<String>) -> T) -> T {
         change(&mut self.addresses.lock().unwrap())
+    }
+
+    pub fn are_on_a_vpn(&self, addresses: &[String]) {
+        let mut known = self.on_a_vpn.lock().unwrap();
+        if *known == addresses {
+            return;
+        }
+        *known = addresses.to_vec();
+        drop(known);
+        let first = self.addresses().into_iter().next();
+        if let Some(used) = first.filter(|_| *self.live.borrow() != 0) {
+            self.say_how(&used);
+        }
+    }
+
+    fn say_how(&self, address: &str) {
+        let on_a_vpn = self.on_a_vpn.lock().unwrap();
+        meh_telemetry::reaches_its_gateway_by(match address {
+            _ if is_itself(address) => "loopback",
+            _ if on_a_vpn.iter().any(|known| known == address) => "vpn",
+            _ => "network",
+        });
     }
 
     pub fn live(&self) -> watch::Receiver<u64> {
@@ -102,7 +129,7 @@ impl Ways {
                 addresses[..=at].rotate_right(1);
             }
         });
-        meh_telemetry::reaches_its_gateway_by(way_to(&way.address));
+        self.say_how(&way.address);
         let way = Arc::new(way);
         *held = Some(way.clone());
         self.live.send_replace(way.number);

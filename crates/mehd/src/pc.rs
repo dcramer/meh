@@ -1,11 +1,10 @@
 use meh_link::{
     api::{DEFAULT_PORT, InWsl},
-    client,
-    listen::addresses,
+    listen::{Entrance, Through, entrances},
     pretend,
 };
 use std::{
-    net::{IpAddr, SocketAddr},
+    net::IpAddr,
     process::{Command, Stdio},
     sync::LazyLock,
 };
@@ -39,11 +38,11 @@ pub fn here() -> Option<InWsl> {
     Some(InWsl {
         system: system()?,
         pc: host_name(),
-        is_shut_in: is_shut_in(&[], &addresses(&[], DEFAULT_PORT)),
+        is_shut_in: is_shut_in(&[], &entrances(&[], DEFAULT_PORT)),
     })
 }
 
-pub fn is_shut_in(listen: &[IpAddr], own: &[SocketAddr]) -> bool {
+pub fn is_shut_in(listen: &[IpAddr], own: &[Entrance]) -> bool {
     static BY_ITS_NETWORK: LazyLock<bool> = LazyLock::new(|| {
         let mode = || said("wslinfo", &["--networking-mode"]).unwrap_or_default();
         is_wsl() && shuts_in(mode().trim())
@@ -51,9 +50,8 @@ pub fn is_shut_in(listen: &[IpAddr], own: &[SocketAddr]) -> bool {
     *BY_ITS_NETWORK && !can_be_reached(listen, own)
 }
 
-fn can_be_reached(listen: &[IpAddr], addresses: &[SocketAddr]) -> bool {
-    let is_tailnet = |address: &SocketAddr| client::is_on_a_tailnet(&address.to_string());
-    !listen.is_empty() || addresses.iter().any(is_tailnet)
+fn can_be_reached(listen: &[IpAddr], own: &[Entrance]) -> bool {
+    !listen.is_empty() || own.iter().any(|way| way.through == Through::Vpn)
 }
 
 pub fn host_name() -> String {
@@ -122,10 +120,17 @@ mod tests {
         assert!(shuts_in("virtioproxy"));
         assert!(shuts_in(""));
         assert!(!shuts_in("mirrored"));
-        let own = ["172.22.16.4:7433", "127.0.0.1:7433"].map(|it| it.parse().unwrap());
+        let way = |through, at: &str| Entrance {
+            through,
+            at: at.parse().unwrap(),
+        };
+        let own = [
+            way(Through::Network, "172.22.16.4:7433"),
+            way(Through::Itself, "127.0.0.1:7433"),
+        ];
         assert!(!can_be_reached(&[], &own));
         assert!(can_be_reached(&["172.22.16.4".parse().unwrap()], &own));
-        let tailnet = ["172.22.16.4:7433", "100.101.2.3:7433"].map(|it| it.parse().unwrap());
-        assert!(can_be_reached(&[], &tailnet));
+        let vpn = way(Through::Vpn, "10.8.0.2:7433");
+        assert!(can_be_reached(&[], &[vpn, own[0], own[1]]));
     }
 }

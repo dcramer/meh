@@ -175,6 +175,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
     let mut macbook = Device::new("macbook".into(), DeviceKind::Computer, gateway_key.public());
     macbook.gateway = Some(Gateway {
         addresses: vec!["mock://macbook".into()],
+        on_a_vpn: vec![],
         certificate: Bytes(vec![0; 32]),
     });
     index.state.devices.insert(gateway_id, macbook);

@@ -17,6 +17,7 @@ use super::{
 use crate::{home::Home, log_error, moving::carrying::Carried, update::trial};
 use meh_link::{
     api::{Moved, News, moving::Expected, order, work::Kind},
+    listen::{Entrance, Through, for_others, from_afar_first},
     pairing::{Bytes, DeviceKind, Introduction},
     release::{BuildNumber, Version},
 };
@@ -151,7 +152,7 @@ impl Gateway {
         Ok((name, database))
     }
 
-    pub fn is_at(&self, addresses: Vec<String>) -> Result<()> {
+    pub fn is_at(&self, ways: &[Entrance]) -> Result<()> {
         let own = self
             .core()
             .settings
@@ -159,15 +160,16 @@ impl Gateway {
             .devices
             .get(&self.0.own)
             .cloned();
-        let known = own.and_then(|own| own.gateway);
-        if known.is_some_and(|known| known.addresses == addresses) {
-            return Ok(());
-        }
         let certificate = Bytes(self.certificate().fingerprint().to_vec());
+        let on_a_vpn = ways.iter().filter(|way| way.through == Through::Vpn);
         let its = meh_link::shared::Gateway {
-            addresses,
+            addresses: for_others(&from_afar_first(ways.iter().copied())),
+            on_a_vpn: from_afar_first(on_a_vpn.copied()),
             certificate,
         };
+        if own.and_then(|own| own.gateway).as_ref() == Some(&its) {
+            return Ok(());
+        }
         self.leads_to(self.0.own, Some(its))
     }
 

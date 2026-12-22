@@ -121,12 +121,8 @@ pub fn could_host(home: &Home, own: DeviceId) -> Result<Moved, String> {
 }
 
 pub fn reachable(addresses: &[SocketAddr]) -> Vec<String> {
-    let outside = addresses.iter().filter(|a| !a.ip().is_loopback());
-    let outside: Vec<_> = outside.map(ToString::to_string).collect();
-    if outside.is_empty() {
-        return addresses.iter().map(ToString::to_string).collect();
-    }
-    outside
+    let all: Vec<_> = addresses.iter().map(ToString::to_string).collect();
+    listen::for_others(&all)
 }
 
 pub async fn take_over(desk: &Desk, take: TakeOver) -> Result<(), String> {

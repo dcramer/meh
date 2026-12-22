@@ -21,6 +21,7 @@ use meh_link::{
     },
     client::{self, Client, ClientError, Paired, Stream},
     keys::DeviceKey,
+    listen,
     load::{Load, Room},
     pairing::{Bytes, DeviceKind, Introduction},
     release::{VERSION, name_and_commit},
@@ -1651,7 +1652,11 @@ async fn a_gateway_that_moves_is_found_again() {
         .await
         .unwrap()[0]
         .to_string();
-    net.gateway.is_at(vec![new.clone()]).unwrap();
+    let entrance = listen::Entrance {
+        through: listen::Through::Vpn,
+        at: new.parse().unwrap(),
+    };
+    net.gateway.is_at(&[entrance]).unwrap();
     let known = soon(told.recv()).await.unwrap();
     assert_eq!(known, [net.address.clone(), new.clone()]);
     first.abort();

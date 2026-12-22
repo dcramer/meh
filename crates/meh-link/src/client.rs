@@ -11,6 +11,7 @@ use crate::{
         proof_of_key,
     },
     keys::{DeviceKey, PublicKey, Purpose},
+    listen::{MOST_ADDRESSES, for_others, is_itself},
     pairing::{Bytes, CODE_LIFETIME_MS, Code, Fingerprint, Introduction, Joining, PairError},
     receipt::Receipts,
     release::{BuildNumber, Version},
@@ -64,8 +65,6 @@ impl Moved {
     }
 }
 
-const MOST_ADDRESSES: usize = 8;
-
 fn put_first(addresses: &mut Vec<String>, address: String) {
     addresses.retain(|known| *known != address);
     addresses.insert(0, address);
@@ -80,23 +79,17 @@ impl Paired {
     pub fn with(&self, moved: &Moved) -> Self {
         let mut new = moved.paired(self.device);
         let carried = self.addresses.iter();
-        let carried = carried.filter(|address| address.starts_with("127."));
+        let carried = carried.filter(|address| is_itself(address));
         new.addresses.extend(carried.cloned());
         new
     }
 
     pub fn moved(&self) -> Moved {
-        let all = self.addresses.iter();
-        let outside: Vec<_> = all.filter(|a| !a.starts_with("127.")).cloned().collect();
         Moved {
             gateway: self.gateway,
             key: self.gateway_key,
             name: self.gateway_name.clone(),
-            addresses: if outside.is_empty() {
-                self.addresses.clone()
-            } else {
-                outside
-            },
+            addresses: for_others(&self.addresses),
             certificate: self.certificate.clone(),
         }
     }
@@ -461,14 +454,9 @@ pub fn read_address(text: &str) -> String {
 }
 
 pub fn invitation(addresses: &[String], code: &str) -> String {
-    let is_only_here = |address: &&String| address.starts_with("127.");
-    let mut ways: Vec<_> = addresses.iter().filter(|it| !is_only_here(it)).collect();
-    if ways.is_empty() {
-        ways.extend(addresses.first());
-    }
-    ways.sort_by_key(|address| !is_on_a_tailnet(address));
+    let ways = for_others(addresses);
     let mut ways = ways.into_iter();
-    let first = ways.next().map_or("", String::as_str);
+    let first = ways.next().unwrap_or_default();
     let others: String = ways.map(|address| format!(",{address}")).collect();
     format!("https://{first}/#{code}{others}")
 }
@@ -477,25 +465,6 @@ pub const PHONE_LINK: &str = "meh://pair/";
 
 pub fn phone_invitation(addresses: &[String], code: &str) -> String {
     invitation(addresses, code).replacen("https://", PHONE_LINK, 1)
-}
-
-pub fn is_on_a_tailnet(address: &str) -> bool {
-    let address = address.parse::<std::net::SocketAddrV4>();
-    address.is_ok_and(|address| {
-        let [a, b, ..] = address.ip().octets();
-        a == 100 && b & 0xC0 == 64
-    })
-}
-
-fn way_to(address: &str) -> &'static str {
-    let host = address.rsplit_once(':').map_or(address, |(host, _)| host);
-    if host.starts_with("127.") || ["localhost", "[::1]"].contains(&host) {
-        "loopback"
-    } else if is_on_a_tailnet(address) || host.ends_with(".ts.net") {
-        "tailnet"
-    } else {
-        "network"
-    }
 }
 
 pub fn read_invitation(text: &str) -> Option<(Vec<String>, Option<Code>)> {
@@ -669,6 +638,7 @@ impl Client {
             .get(&self.0.paired.gateway)?
             .gateway
             .as_ref()?;
+        self.0.ways.are_on_a_vpn(&gateway.on_a_vpn);
         self.0.ways.change_addresses(|held| {
             let all = merge(held, &gateway.addresses)?;
             held.clone_from(&all);
@@ -1151,21 +1121,17 @@ mod tests {
     }
 
     #[test]
-    fn a_link_names_every_way_in_and_the_tailnet_comes_first() {
+    fn a_link_names_every_way_in_as_the_gateway_orders_them() {
         let link = |addresses: &[&str]| {
             let addresses: Vec<_> = addresses.iter().map(ToString::to_string).collect();
             invitation(&addresses, "K7Q4M2")
         };
-        let both = link(&["192.168.1.40:7433", "100.91.0.2:7433", "127.0.0.1:7433"]);
+        let both = link(&["100.91.0.2:7433", "192.168.1.40:7433", "127.0.0.1:7433"]);
         assert_eq!(both, "https://100.91.0.2:7433/#K7Q4M2,192.168.1.40:7433");
         let (addresses, code) = read_invitation(&both).unwrap();
         assert_eq!(addresses, ["100.91.0.2:7433", "192.168.1.40:7433"]);
         assert_eq!(code.unwrap().reveal(), "K7Q4M2");
         assert_eq!(link(&["127.0.0.1:7433"]), "https://127.0.0.1:7433/#K7Q4M2");
-        assert_eq!(
-            link(&["100.128.0.2:7433", "10.0.0.2:7433"])[8..19],
-            *"100.128.0.2"
-        );
     }
 
     #[test]

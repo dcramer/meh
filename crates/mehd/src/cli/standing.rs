@@ -160,7 +160,7 @@ fn is_connected(status: &Value, config: &Config) -> Result<()> {
         });
     }
     Err(Problem::unreachable(format!("not connected to {gateway}"))
-        .detail("Check that it's on, and on the same network or tailnet as this device.")
+        .detail("Check that it's on, and on the same network or VPN as this device.")
         .hint("meh doctor"))
 }
 

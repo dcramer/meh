@@ -42,12 +42,12 @@ use meh_link::{
         settings::{Change, Named},
         updates::{CheckAgents, LookForRelease, Of, UpdateDevices, UpdateState},
     },
-    client::{ClientError, is_on_a_tailnet},
+    client::ClientError,
     concern::{Concern, Suspended},
     pairing::DeviceKind,
     place,
     release::{self, BuildNumber, Channel},
-    shared::Device,
+    shared::{Device, Gateway},
 };
 use meh_proto::id::DeviceId;
 use std::{collections::BTreeSet, time::Instant};
@@ -492,8 +492,7 @@ impl Shell {
         content.extend(self.render_threads(id, cx));
         content.push(group(self.device_settings(id, &device, &info, cx)));
         if gateway == Some(id) {
-            let addresses = device.gateway.map(|its| its.addresses).unwrap_or_default();
-            content.push(self.render_addresses(id, addresses, cx));
+            content.push(self.render_addresses(id, device.gateway.as_ref(), cx));
         }
         if let Some(row) = self.update_row(id, &update, cx) {
             content.push(section("Updates", [row]));
@@ -611,17 +610,18 @@ impl Shell {
     fn render_addresses(
         &self,
         id: DeviceId,
-        addresses: Vec<String>,
+        its: Option<&Gateway>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let hub = self.hub.read(cx);
         let ours = hub.link.as_ref().and_then(|link| link.address());
         let reach = Reach::of(&hub.index, id);
-        let mut rows: Vec<_> = addresses
-            .iter()
-            .map(|address| {
+        let mut rows: Vec<_> = its
+            .into_iter()
+            .flat_map(|its| its.addresses.iter().map(move |address| (its, address)))
+            .map(|(its, address)| {
                 let detail = match reach {
-                    _ if is_on_a_tailnet(address) => "On Tailscale, from anywhere",
+                    _ if its.on_a_vpn.contains(address) => "On a VPN, from anywhere",
                     Reach::OnlyItsPc => "Only from this PC",
                     Reach::OnlyItself => "Only from itself",
                     Reach::ItsNetwork | Reach::Anywhere => "On its local network",

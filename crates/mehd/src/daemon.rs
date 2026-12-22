@@ -31,7 +31,7 @@ use crate::{
 use meh_link::{
     client::{Client, Paired},
     keys::DeviceKey,
-    listen,
+    listen::{self, Entrance},
     notice::Notice,
     pairing::Code,
     release::{VERSION, Version},
@@ -40,7 +40,7 @@ use meh_proto::profile::Harness;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    net::{IpAddr, SocketAddr},
+    net::IpAddr,
     path::Path,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -173,7 +173,7 @@ impl Daemon {
         if let Role::Worker { hosted, .. } = &config.role {
             moving::forget(&home, hosted.is_some());
         }
-        let listening = Arc::<Mutex<BTreeSet<SocketAddr>>>::default();
+        let listening = Arc::<Mutex<BTreeSet<Entrance>>>::default();
         let owner = owner(
             config.clone(),
             desk.clone(),
@@ -225,12 +225,12 @@ impl Daemon {
                 },
                 Some(gateway),
             ) => {
-                listen_on(gateway, &listen::addresses(listen, *port), &listening).await?;
+                listen_on(gateway, &listen::entrances(listen, *port), &listening).await?;
                 let itself = with_itself(&home, own, config.name.clone(), &key, *port)?;
                 let itself = Client::new(itself, key.clone())?;
                 tokio::spawn(updates.clone().can_be_replaced(itself));
                 let telling = desk.clone();
-                let say_who_can_reach_it = move |listen: &[IpAddr], own: &[SocketAddr]| {
+                let say_who_can_reach_it = move |listen: &[IpAddr], own: &[Entrance]| {
                     let is_shut_in = pc::is_shut_in(listen, own);
                     telling.set_info(|info| {
                         info.wsl
@@ -238,7 +238,7 @@ impl Daemon {
                             .for_each(|it| it.is_shut_in = is_shut_in);
                     });
                 };
-                say_who_can_reach_it(listen, &listen::addresses(listen, *port));
+                say_who_can_reach_it(listen, &listen::entrances(listen, *port));
                 let (gateway, listen, port) = (gateway.clone(), listen.clone(), *port);
                 let (here, its_desk) = (gateway.clone(), desk.clone());
                 keep("running the gateway's own threads", move || {
@@ -287,10 +287,10 @@ impl Daemon {
                     let (listening, say) = (listening.clone(), say_who_can_reach_it.clone());
                     async move {
                         let mut announcing = Announcing::new(gateway.id());
-                        announcing.keep_at(&listen::addresses(&listen, port));
+                        announcing.keep_at(&listen::entrances(&listen, port));
                         loop {
                             tokio::time::sleep(NETWORK).await;
-                            let now = listen::addresses(&listen, port);
+                            let now = listen::entrances(&listen, port);
                             announcing.keep_at(&now);
                             say(&listen, &now);
                             let moved = listen_on(&gateway, &now, &listening).await;
@@ -644,19 +644,15 @@ async fn point(gateway: Gateway, home: Home, hosted: Hosted) {
 
 async fn listen_on(
     gateway: &Gateway,
-    addresses: &[SocketAddr],
-    listening: &Mutex<BTreeSet<SocketAddr>>,
+    ways: &[Entrance],
+    listening: &Mutex<BTreeSet<Entrance>>,
 ) -> Result<(), Error> {
-    let known = listening.lock().unwrap().clone();
-    let new: Vec<_> = addresses
-        .iter()
-        .filter(|a| !known.contains(a))
-        .copied()
-        .collect();
-    for address in &new {
-        match http::serve(gateway.clone(), &[*address]).await {
-            Ok(_) => drop(listening.lock().unwrap().insert(*address)),
-            Err(error) if addresses.len() > 1 && !address.ip().is_loopback() => {
+    let known: Vec<_> = listening.lock().unwrap().iter().map(|it| it.at).collect();
+    for way in ways.iter().filter(|way| !known.contains(&way.at)) {
+        let address = way.at;
+        match http::serve(gateway.clone(), &[address]).await {
+            Ok(_) => drop(listening.lock().unwrap().insert(*way)),
+            Err(error) if ways.len() > 1 && !address.ip().is_loopback() => {
                 tracing::warn!("exception.message" = %error, "network.local.address" = %address.ip(), "couldn't listen on a network");
             }
             Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
@@ -665,14 +661,14 @@ async fn listen_on(
             Err(error) => return Err(format!("couldn't listen on {address}: {error}").into()),
         }
     }
-    Ok(gateway.is_at(moving::reachable(addresses))?)
+    Ok(gateway.is_at(ways)?)
 }
 
 fn owner(
     config: Config,
     desk: Desk,
     gateway: Option<Gateway>,
-    listening: Arc<Mutex<BTreeSet<SocketAddr>>>,
+    listening: Arc<Mutex<BTreeSet<Entrance>>>,
 ) -> Owner {
     Arc::new(move |method, params: Value| {
         let (config, desk, gateway) = (config.clone(), desk.clone(), gateway.clone());
@@ -698,7 +694,7 @@ fn owner(
                     "name": config.name,
                     "device": config.device,
                     "release": VERSION,
-                    "gateway": gateway.as_ref().map(|_| listening.lock().unwrap().clone()),
+                    "gateway": gateway.as_ref().map(|_| listen::from_afar_first(listening.lock().unwrap().clone())),
                     "belongs_to": config.belongs_to(),
                     "linked": desk.is_linked(),
                     "refused": desk.refused(),

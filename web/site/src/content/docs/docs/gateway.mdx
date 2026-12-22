@@ -50,16 +50,16 @@ when you delete the thread or remove the device.
 
 ## Away from home
 
-Your gateway isn't on the internet, so from elsewhere you need a VPN. We suggest
-[Tailscale](https://tailscale.com/download):
+Your gateway isn't on the internet, so from elsewhere you need a VPN. Any works, such as WireGuard or NetBird, and meh finds
+it by itself. If you have none, we suggest [Tailscale](https://tailscale.com/download):
 
 1. Install it on the gateway, and on each device that should reach it. If the gateway is in WSL, install it in WSL.
 2. Sign in to the same Tailscale network on all of them.
 
 There's nothing to set in meh. Devices that are connected learn the new address, so do this while you're still at home. If
-your Tailscale network has access rules, allow port 7433.
+your VPN has access rules, allow port 7433.
 
-Without Tailscale, your router may give the gateway another address. If a device can't find it any more, click
+Without a VPN, your router may give the gateway another address. If a device can't find it any more, click
 **Can't reach atlas** in the app, then **Change address**. On a worker, run `meh setup join <address>`.
 
 ## When a side is gone
@@ -82,7 +82,7 @@ gone.
 **Whoever controls the gateway controls every worker,** and has your API keys and your GitHub sign-in. It belongs on the
 device you trust most, with its disk encrypted. [If it's stolen](/docs/moving/#if-it-was-stolen), be quick.
 
-It listens on port 7433, or the next free one, on your local network and Tailscale. It never uses a public address unless you name one.
+It listens on port 7433, or the next free one, on your local network and your VPNs. It never uses a public address unless you name one.
 `meh audit` shows what each client changed.
 
 ## Every computer a gateway

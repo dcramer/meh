@@ -1,0 +1,20 @@
+id: a-vpn-isnt-told-by-its-number
+language: rust
+severity: error
+message: >-
+  Each VPN has other addresses, and 100.64.0.0/10 isn't only Tailscale's. The gateway says which of its addresses are on
+  a VPN, in shared::Gateway::on_a_vpn, and listen::entrances finds this computer's own.
+ignores: ['crates/meh-link/src/listen.rs']
+rule:
+  kind: binary_expression
+  regex: '(?i)&\s*(0xC0|192)(_?u8)?\s*==\s*(64|0x40)'
+---
+id: itself-in-one-place
+language: rust
+severity: error
+message: >-
+  Loopback is also ::1 and localhost. Ask meh_link::listen::is_itself, or for_others for the addresses that others can use.
+rule:
+  kind: call_expression
+  regex: 'starts_with\(\s*"127\.'
+  has: { field: function, kind: field_expression, regex: 'starts_with$' }

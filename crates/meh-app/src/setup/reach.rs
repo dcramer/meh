@@ -17,6 +17,7 @@ use meh_desktop::{
 };
 use meh_link::{
     client,
+    listen::is_itself,
     pairing::{Code, DeviceKind},
 };
 
@@ -83,10 +84,9 @@ impl Shell {
     ) {
         let own = self.own_addresses(cx);
         let gateway = self.hub.read(cx).gateway_name();
-        let is_shared = |address: &String| address.starts_with("127.");
         if addresses
             .iter()
-            .any(|it| own.contains(it) && !is_shared(it))
+            .any(|it| own.contains(it) && !is_itself(it))
         {
             let words = format!("That's {gateway}, the gateway this app uses.");
             return self.setup_failed(words, cx);

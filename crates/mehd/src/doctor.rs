@@ -239,7 +239,7 @@ pub async fn check(home: &Home) -> Vec<Check> {
                         format!("its gateway says {}{back}", refused.message)
                     }
                     None => "not connected to its gateway. Check that the gateway is on, and that \
-                             this device is on the same network or tailnet"
+                             this device is on the same network or VPN"
                         .to_owned(),
                 };
                 checks.push((linked, text));

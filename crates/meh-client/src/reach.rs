@@ -1,4 +1,4 @@
-use meh_link::{api::Index, client::is_on_a_tailnet, pretend};
+use meh_link::{api::Index, listen::is_itself, pretend, shared::Gateway};
 use meh_proto::id::DeviceId;
 
 pub const TAILSCALE: &str = "https://tailscale.com/download";
@@ -20,13 +20,14 @@ impl Reach {
         if wsl.is_some_and(|wsl| wsl.is_shut_in) {
             return Self::OnlyItsPc;
         }
-        Self::through(addresses(index, gateway))
+        its(index, gateway).map_or(Self::ItsNetwork, Self::through)
     }
 
-    pub fn through(addresses: &[String]) -> Self {
-        if addresses.iter().any(|address| is_on_a_tailnet(address)) {
+    fn through(its: &Gateway) -> Self {
+        let all = &its.addresses;
+        if !its.on_a_vpn.is_empty() {
             Self::Anywhere
-        } else if !addresses.is_empty() && addresses.iter().all(|address| is_itself(address)) {
+        } else if !all.is_empty() && all.iter().all(|address| is_itself(address)) {
             Self::OnlyItself
         } else {
             Self::ItsNetwork
@@ -59,42 +60,46 @@ impl Reach {
     }
 }
 
-pub fn addresses(index: &Index, gateway: DeviceId) -> &[String] {
-    let device = index.state.devices.get(&gateway);
-    let its = device.and_then(|device| device.gateway.as_ref());
-    its.map_or(&[], |its| &its.addresses)
+fn its(index: &Index, gateway: DeviceId) -> Option<&Gateway> {
+    index.state.devices.get(&gateway)?.gateway.as_ref()
 }
 
-fn is_itself(address: &str) -> bool {
-    let address = address.parse::<std::net::SocketAddr>();
-    address.is_ok_and(|address| address.ip().is_loopback())
+pub fn addresses(index: &Index, gateway: DeviceId) -> &[String] {
+    its(index, gateway).map_or(&[], |its| &its.addresses)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::pairing::Bytes;
 
-    fn through(addresses: &[&str]) -> Reach {
-        let addresses: Vec<_> = addresses.iter().map(|&it| it.to_owned()).collect();
-        Reach::through(&addresses)
+    fn through(addresses: &[&str], on_a_vpn: &[&str]) -> Reach {
+        let all = |of: &[&str]| of.iter().map(|&it| it.to_owned()).collect();
+        Reach::through(&Gateway {
+            addresses: all(addresses),
+            on_a_vpn: all(on_a_vpn),
+            certificate: Bytes(vec![]),
+        })
     }
 
     #[test]
     fn its_addresses_say_who_can_connect() {
-        assert_eq!(through(&["127.0.0.1:7433"]), Reach::OnlyItself);
+        assert_eq!(through(&["127.0.0.1:7433"], &[]), Reach::OnlyItself);
         assert_eq!(
-            through(&["[::1]:7433", "127.0.0.1:7433"]),
+            through(&["[::1]:7433", "127.0.0.1:7433"], &[]),
             Reach::OnlyItself
         );
-        let home = through(&["192.168.1.24:7433", "127.0.0.1:7433"]);
-        assert_eq!(home, Reach::ItsNetwork);
-        let both = through(&["192.168.1.24:7433", "100.101.2.3:7433", "127.0.0.1:7433"]);
-        assert_eq!(both, Reach::Anywhere);
+        let home = "192.168.1.24:7433";
+        assert_eq!(through(&[home], &[]), Reach::ItsNetwork);
+        for vpn in ["100.72.3.4:7433", "10.8.0.2:7433"] {
+            assert_eq!(through(&[vpn, home], &[vpn]), Reach::Anywhere);
+            assert_eq!(through(&[vpn, home], &[]), Reach::ItsNetwork);
+        }
     }
 
     #[test]
     fn a_gateway_that_hasnt_said_isnt_called_cut_off() {
-        assert_eq!(through(&[]), Reach::ItsNetwork);
+        assert_eq!(through(&[], &[]), Reach::ItsNetwork);
     }
 
     #[test]

@@ -12,7 +12,7 @@ use crate::{
 use gpui_kit::*;
 use meh_client::link::Following;
 use meh_desktop::{
-    nearby::{self, Nearby},
+    nearby::{self, Found, Nearby},
     standing::ItsGateway,
     wsl,
 };
@@ -47,7 +47,7 @@ impl Looking {
         }
     }
 
-    fn has(&mut self, found: ItsGateway) {
+    fn has(&mut self, found: Found) {
         self.nearby.has(found);
         if self.has_looked {
             self.settle(false);
@@ -318,6 +318,13 @@ mod tests {
         }
     }
 
+    fn answers() -> Found {
+        Found {
+            its: atlas(),
+            is_beside: true,
+        }
+    }
+
     fn atlas() -> ItsGateway {
         ItsGateway {
             id: DeviceId::made_at(1),
@@ -329,7 +336,7 @@ mod tests {
     #[test]
     fn it_looks_first_and_asks_about_what_it_found() {
         let mut found = looking();
-        found.has(atlas());
+        found.has(answers());
         assert_eq!(found.asks, Asks::Nothing, "another may answer too");
         found.settle(false);
         assert_eq!(found.asks, Asks::IfItsThis);
@@ -337,7 +344,7 @@ mod tests {
         let mut later = looking();
         later.settle(false);
         assert_eq!(later.asks, Asks::Nothing);
-        later.has(atlas());
+        later.has(answers());
         assert_eq!(later.asks, Asks::IfItsThis);
     }
 
@@ -347,7 +354,7 @@ mod tests {
         looking.settle(false);
         looking.settle(true);
         assert_eq!(looking.asks, Asks::IfThereIsOne);
-        looking.has(atlas());
+        looking.has(answers());
         assert_eq!(looking.asks, Asks::IfThereIsOne);
         assert_eq!(looking.nearby.all().len(), 1);
     }
