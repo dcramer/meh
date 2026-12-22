@@ -152,6 +152,19 @@ fn a_lost_question_is_asked_again_sooner_than_a_refused_one() {
 }
 
 #[test]
+fn a_no_to_one_version_doesnt_hold_up_the_next() {
+    let known = Known::on(&Cache::memory());
+    known.is_back();
+    let (one, two) = (Version::exactly("1"), Version::exactly("2"));
+    let number = known.asks(&one, NOW).unwrap();
+    known.fails(number, &one, refused(), NOW);
+    assert_eq!(known.asks(&two, NOW), None, "once a second at most");
+    let later = NOW + AT_MOST_EVERY_MS;
+    assert_eq!(known.asks(&one, later), None, "it's still a no");
+    assert!(known.asks(&two, later).is_some());
+}
+
+#[test]
 fn what_was_heard_before_a_failure_stays() {
     let known = Known::on(&Cache::memory());
     known.is_back();

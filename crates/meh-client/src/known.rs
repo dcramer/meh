@@ -150,6 +150,8 @@ struct Failed {
     why: String,
     was_refused: bool,
     connection: u64,
+    version: Version,
+    at_ms: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -193,6 +195,14 @@ impl Entry {
             is_from_this_app: true,
         });
         (self.failed, self.tries) = (None, 0);
+    }
+
+    fn rests_until(&self, version: &Version) -> u64 {
+        let failed = self.failed.as_ref();
+        match failed.filter(|failed| failed.was_refused && failed.version != *version) {
+            Some(failed) => self.next_ms.min(failed.at_ms + AT_MOST_EVERY_MS),
+            None => self.next_ms,
+        }
     }
 
     fn is_known_now(&mut self, connection: u64) {
@@ -305,8 +315,9 @@ impl Known {
             entry.is_known_now(connection);
             return Next::Nothing;
         }
-        if entry.next_ms > now_ms {
-            return Next::Later(entry.next_ms - now_ms);
+        let rests_until = entry.rests_until(version);
+        if rests_until > now_ms {
+            return Next::Later(rests_until - now_ms);
         }
         if is_full {
             return Next::Nothing;
@@ -367,6 +378,8 @@ impl Known {
                     why,
                     was_refused,
                     connection,
+                    version: went.version,
+                    at_ms: now_ms,
                 });
             }
         }
