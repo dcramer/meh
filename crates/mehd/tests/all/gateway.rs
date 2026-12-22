@@ -23,6 +23,7 @@ use meh_link::{
     keys::DeviceKey,
     load::{Load, Room},
     pairing::{Bytes, DeviceKind, Introduction},
+    release::{VERSION, name_and_commit},
     shared::{Archiving, For, McpServer, State, Where},
 };
 use meh_proto::{
@@ -2092,8 +2093,10 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     let listed = use_tool("device_list", json!({"tag": "Big"}))
         .await
         .unwrap();
+    let runs = format!("Runs meh {}.", name_and_commit(VERSION));
+    let idle = format!("gpu-01: online, 0 running. {runs} Tags: ");
     assert!(
-        listed.starts_with("gpu-01: online, 0 running. Tags: ") && listed.contains(" big, "),
+        listed.starts_with(&idle) && listed.contains(" big, "),
         "{listed}"
     );
     remote.desk.set_load(nearly_out_of_memory());
@@ -2105,9 +2108,11 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     let listed = use_tool("device_list", json!({"tag": "Big"}))
         .await
         .unwrap();
-    let expected = "gpu-01: online, 0 of 16 turns running. 16 cores, 34% in use. 3 GB of 64 GB of memory left, and 395 GB of disk. Low memory. Tags: ";
+    let room =
+        "16 cores, 34% in use. 3 GB of 64 GB of memory left, and 395 GB of disk. Low memory.";
+    let expected = format!("gpu-01: online, 0 of 16 turns running. {runs} {room} Tags: ");
     assert!(
-        listed.starts_with(expected) && listed.contains(" big, "),
+        listed.starts_with(&expected) && listed.contains(" big, "),
         "{listed}"
     );
     assert!(

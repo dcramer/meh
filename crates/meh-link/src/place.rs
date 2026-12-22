@@ -680,6 +680,8 @@ pub struct Computer {
     pub is_updating: bool,
     #[serde(default)]
     pub lacks: BTreeMap<String, String>,
+    #[serde(default)]
+    pub release: String,
 }
 
 fn is_ready(index: &Index, project: ProjectId, device: DeviceId, profile: ProfileId) -> bool {
@@ -714,6 +716,7 @@ pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
                 short_of: its.short_of.clone(),
                 is_updating: its.is == DeviceIs::Restarting,
                 lacks: lacks(index, id),
+                release: index.workers[&id].update.release.clone(),
             }
         })
         .collect();

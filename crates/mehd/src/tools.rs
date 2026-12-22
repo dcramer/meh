@@ -33,6 +33,7 @@ use meh_link::{
     },
     load::{Load, Short},
     place,
+    release::name_and_commit,
     shared::{State, Where},
 };
 use meh_proto::{
@@ -949,10 +950,14 @@ async fn devices(desk: &Desk, thread: ThreadId, tag: Option<&str>) -> Answer {
         let load = its.load.as_ref().filter(|_| its.online);
         let load = load.map(|load| format!(" {}", said(load, &its.short_of)));
         let (name, tags, load) = (&its.name, tags.join(", "), load.unwrap_or_default());
+        let runs = match its.release.is_empty() {
+            true => String::new(),
+            false => format!(" Runs meh {}.", name_and_commit(&its.release)),
+        };
         let lacks = its.lacks.iter();
         let lacks = lacks.map(|(name, what)| format!(" {name} needs {what} there."));
         let lacks: String = lacks.collect();
-        format!("{name}{own}: {state}.{load} Tags: {tags}.{lacks} {profiles}")
+        format!("{name}{own}: {state}.{runs}{load} Tags: {tags}.{lacks} {profiles}")
     };
     Ok(or_none(all.iter().map(line).collect()))
 }

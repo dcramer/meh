@@ -268,8 +268,8 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "device_list",
         about: "List devices that could run a subthread: tags, such as ios-simulator:ready from an \
-                extension, turns running, and CPU, memory and disk left. Check before starting \
-                subthreads, and avoid one that's low or full.",
+                extension, meh version, turns running, and CPU, memory and disk left. Check before \
+                starting one, and avoid any that's low.",
         arguments: &[text("tag", "Only ones with this tag")],
         before: &[],
     },
