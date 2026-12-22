@@ -23,6 +23,7 @@
         },
         "add_credit": "https://openrouter.ai/credits"
       }
-    }
+    },
+    "tools.meh.display": { "experimental": true }
   }
 }
