@@ -81,7 +81,7 @@ that it's approved.
    `package.json`, a lock file, and what agents read. If the fix doesn't need something there, stop and say so.
 3. **Is it something we take?** `CONTRIBUTING.md` says what. If it's a feature, look no further.
 4. **Is it at the right level?** Find the cause in the code yourself, with the questions above. Only then read what they say:
-   `gh pr view 12 --json title,body,author,comments,reviews`.
+   `gh pr view 12 --json title,body,author,comments,reviews,closingIssuesReferences`.
 5. **Does it need a second reviewer?** For what's in the last row of the table, on another model. Give it the same rules and the
    commit, and have it only read.
 6. **Run it,** if you've read all of it: that commit, in a worktree of its own. See its test fail without the fix, then run
@@ -92,10 +92,14 @@ Then recommend one, with the reason:
 
 | | When |
 | --- | --- |
-| **Merge it** | It would land as it is, had we written it. `gh pr merge 12 --rebase --match-head-commit $theirs` refuses another commit |
+| **Merge it** | It would land as it is, had we written it |
 | **Ask for changes** | What's missing is small, and theirs to do. Or there's a feature beside the fix, to take out. Say all of it at once |
 | **Fix it ourselves** | They found a real bug, but the fix belongs elsewhere. Land ours with a `Co-Authored-By:` line for them, and close theirs with the commit |
 | **Close it** | It's a feature, or nothing's wrong. Say why, and name the issue to go on in, or ask them to open one |
+
+Merge it as one commit with a message of ours, since you read what it changes in all and not each commit on the way:
+`gh pr merge 12 --squash --match-head-commit $theirs --subject … --body …`. Merging also closes every issue in
+`closingIssuesReferences`. Say which, and open one from a user again if no release has the fix yet.
 
 Merging, closing and commenting need a yes from the person, unless they already gave it. A comment thanks them, says what's true
 and what comes next, and that an AI agent wrote it. Never quote or link a thread.

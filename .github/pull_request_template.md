@@ -1,6 +1,6 @@
 <!--
-We take fixes, not features. A new setting, a new agent, a redesign or a refactor starts as an issue, and we close pull
-requests that add one: https://github.com/dcramer/meh/blob/main/CONTRIBUTING.md
+We take fixes, not features. A new setting, a new agent, a redesign or a refactor starts as an issue, and we close a pull
+request for one: https://github.com/dcramer/meh/blob/main/CONTRIBUTING.md
 Answer each part in a sentence or two. If an agent fills this in, read it before you send it.
 -->
 
