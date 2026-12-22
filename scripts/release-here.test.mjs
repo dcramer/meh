@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { after, before, test } from 'node:test';
-import { NEEDED, sumsIn, write } from './verify/record.mjs';
+import { PARTS, sumsIn, write } from './verify/record.mjs';
 
 const SCRIPTS = ['release-here', 'release', 'in-ubuntu', 'built-in', 'version', 'install', 'mac-identity', 'bootstrap'];
 const DOWNLOADS = ['mehd-linux-x64', 'mehd-linux-arm64', 'mehd-darwin-x64', 'mehd-darwin-arm64', 'meh-mac-arm64.dmg', 'meh-mac-x64.dmg', 'meh-windows-x64.exe', 'meh-linux-x64.tar.gz', 'meh-linux-arm64.tar.gz'];
@@ -52,7 +52,8 @@ before(async () => {
   built = join(folder, 'built');
   for (const each of ['bin', 'repo/scripts', 'built']) await mkdir(join(folder, each), { recursive: true });
   for (const name of SCRIPTS) await cp(resolve(import.meta.dirname, `${name}.sh`), join(repo, `scripts/${name}.sh`));
-  await cp(resolve(import.meta.dirname, 'verify/record.mjs'), join(repo, 'scripts/verify/record.mjs'));
+  for (const name of ['record.mjs', 'may-offer.mjs', 'site.mjs', 'previous.sh']) await cp(resolve(import.meta.dirname, 'verify', name), join(repo, 'scripts/verify', name));
+  await cp(resolve(import.meta.dirname, '../web/site/package.json'), join(repo, 'web/site/package.json'));
   await cp(resolve(import.meta.dirname, 'release-image'), join(repo, 'scripts/release-image'), { recursive: true });
   for (const name of ['.node-version', 'agents/node.sums', 'rust-toolchain.toml']) await cp(resolve(import.meta.dirname, '..', name), join(repo, name));
   await writeFile(join(repo, 'scripts/notice.txt'), 'version latest\n');
@@ -134,28 +135,71 @@ test('only what was verified and published goes on the site, and without the key
   const signed = await readFile(join(built, 'notice'), 'utf8');
   const cargo = join(repo, 'Cargo.toml');
   const text = join(repo, 'scripts/notice.txt');
+  const buttons = join(repo, 'web/site/src/download.js');
+  await mkdir(join(repo, 'web/site/src'), { recursive: true });
+  const offers = (...builds) => writeFile(buttons, `export const BUILDS = ${JSON.stringify(Object.fromEntries(builds.map((build) => [build, []])))};\n`);
+  await offers('mac-arm64', 'windows-x64', 'linux-x64', 'linux-arm64');
   await writeFile(text, 'version latest\nagent codex 0.200.3\n');
   await refuses(['offer', built], /says something else by now/);
   await writeFile(text, 'version latest\n');
-  const published = join(folder, 'published');
-  await mkdir(published);
-  await writeFile(join(published, 'release.txt'), 'mehd 0.1.0\n');
-  await cp(join(built, 'notice'), join(published, 'notice'));
-  const says = (latest) => program('gh', `case "$*" in *download*) cp '${published}/release.txt' "$7/" ;; *tagName*) echo ${latest} ;; *) echo false ;; esac`);
-  await says('v0.0.9');
+
+  const sums = { ...sumsIn(built), 'release.txt': 'list', 'release.txt.sig': 'signature', install: 'command' };
+  const { notice: _, ...published } = sums;
+  const onGitHub = (files, { latest = 'v0.1.0', before = 'v0.0.9' } = {}) => program('gh', `case "$*" in
+    *assets*) printf '${Object.entries(files).map(([name, sum]) => `sha256:${sum} ${name}\\n`).join('')}' ;;
+    *'release list'*) printf 'v0.1.0\\n${before}\\n' ;;
+    *tagName*) echo ${latest} ;;
+    *) echo false ;;
+  esac`);
+  const verified = (part, { checks, ...more } = {}) => {
+    const passed = Object.fromEntries(part.needed.map((scenario) => [scenario, [{ name: 'it works', outcome: 'passed' }]]));
+    write(`${built}.verified`, { version: '0.1.0', previous: '0.0.9', sums, ...more, checks: { ...passed, ...checks } }, part);
+  };
+  const { linux, mac } = PARTS;
+  const isRefused = async (why) => {
+    await refuses(['ready', built], why);
+    await refuses(['offer', built], why);
+  };
+
+  await onGitHub(published, { latest: 'v0.0.9' });
   await refuses(['offer', built], /latest release is v0\.0\.9/);
-  await says('v0.1.0');
-  await refuses(['offer', built], /nobody verified it/);
-  const checks = Object.fromEntries(NEEDED.map((scenario) => [scenario, [{ name: 'it works', outcome: 'passed' }]]));
-  const verified = (more, sums = sumsIn(published)) => write(`${built}.verified`, { sums, checks: { ...checks, ...more } });
+  await onGitHub(published);
+  await isRefused(/nobody verified it/);
   await mkdir(`${built}.verified`);
-  verified({}, { ...sumsIn(published), 'release.txt': 'another' });
-  await refuses(['offer', built], /isn't what was verified/);
-  verified({ app: [{ name: 'it opens', outcome: 'blocked' }] });
-  await refuses(['offer', built], /app: it opens \(blocked\)/);
-  verified({ update: undefined });
-  await refuses(['offer', built], /update never ran/);
-  verified({});
+  verified(linux);
+  await isRefused(/nobody verified its Mac apps/);
+  verified(mac, { sums: { ...sums, 'meh-mac-arm64.dmg': 'another' } });
+  await isRefused(/the Mac verified another meh-mac-arm64\.dmg than/);
+  verified(mac, { checks: { 'mac-x64': [{ name: 'it opens', outcome: 'failed' }] } });
+  await isRefused(/mac-x64: it opens \(failed\)/);
+  verified(mac, { previous: null });
+  await isRefused(/the Mac updated from nothing, and the release before this one is 0\.0\.9/);
+  verified(mac, { checks: { 'mac-update': [{ name: 'updates', outcome: 'not applicable' }] } });
+  await isRefused(/mac-update: updates \(not applicable\)/);
+  verified(mac, { version: '0.0.9' });
+  await isRefused(/the Mac verified 0\.0\.9, not 0\.1\.0/);
+  verified(mac);
+  verified(linux, { checks: { app: [{ name: 'it opens', outcome: 'blocked' }] } });
+  await isRefused(/app: it opens \(blocked\)/);
+  verified(linux, { checks: { update: undefined } });
+  await isRefused(/update never ran/);
+  verified(linux);
+  for (const name of ['install', 'release.txt.sig', 'meh-windows-x64.exe']) {
+    await onGitHub({ ...published, [name]: 'another' });
+    await isRefused(new RegExp(`Linux verified another ${name.replaceAll('.', '\\.')} than`));
+  }
+  const { install: __, ...without } = published;
+  await onGitHub(without);
+  await isRefused(/verified another install than/);
+  await onGitHub({ ...published, 'meh.exe': 'extra' });
+  await isRefused(/verified another meh\.exe than/);
+  await onGitHub(published);
+
+  const { status: isReady, stderr: unready } = await release('ready', built);
+  assert.equal(isReady, 0, unready);
+  await assert.rejects(readFile(on), { code: 'ENOENT' });
+  await refuses(['offer', built], /no button for meh-mac-x64\.dmg/);
+  await offers('mac-arm64', 'mac-x64', 'windows-x64', 'linux-x64', 'linux-arm64');
   git('push', '-q', 'origin', `${git('commit-tree', '-p', 'HEAD', '-m', 'theirs', 'HEAD^{tree}')}:refs/heads/main`);
   await refuses(['offer', built], /isn't on top of main/);
   git('push', '-qf', 'origin', 'HEAD:main');

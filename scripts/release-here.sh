@@ -10,14 +10,18 @@ usage() {
 ./dev release draft <folder> <key>  sign what's in the folder and make a draft of it on GitHub
 ./dev release verify <folder>       on Linux on x64: inspect what's in the folder. Once there's a draft of it, also install,
                                     use and update that in throwaway VMs, which can't reach anything. Once it's published,
-                                    also check meh.tools. Add inspect, command, app, update or site to run only that
+                                    also check meh.tools. Add inspect, command, app, update or site to run only that.
+                                    On a Mac: install, use and update the draft's Mac apps. That puts mac.json in
+                                    <folder>.verified, and offer needs it there. Add mac, mac-x64, mac-command or
+                                    mac-update to run only that
+./dev release ready <folder>        before you publish: do both records say that exactly this draft works?
 ./dev release offer <folder>        once it's published: put the notice that was verified on meh.tools
 ./dev release notice <key>          sign what scripts/notice.txt says, for meh.tools"
 }
 
 step=${1:-}
 to=${2:-}
-case "$step-$#" in mac-2 | apps-2 | draft-3 | verify-[23] | offer-2 | notice-2) ;; *) usage ;; esac
+case "$step-$#" in mac-2 | apps-2 | draft-3 | verify-[23] | ready-2 | offer-2 | notice-2) ;; *) usage ;; esac
 
 MEH_RELEASE_KEYS=${MEH_RELEASE_KEYS:-$(gh variable get MEH_RELEASE_KEYS)}
 export MEH_RELEASE_KEYS
@@ -48,11 +52,25 @@ put_on_the_site() {
   echo "web/site/public/releases/notice offers $offered. Commit it and push main, and meh.tools says so"
 }
 
-if [ "$step" = offer ]; then
+is_verified() {
+  gh release view "v$1" --json assets --jq '.assets[] | "\(.digest) \(.name)"' > "$work/on-github" || fail "GitHub didn't say which files $1 has"
+  before=$(scripts/verify/previous.sh "$1") || fail "GitHub didn't say which release comes before $1"
+  node scripts/verify/may-offer.mjs "$(cd "$to" && pwd).verified" "$1" "$to/notice" "$work/on-github" "$before" "$step"
+}
+if [ "$step" = ready ] || [ "$step" = offer ]; then
   [ -f "$to/notice" ] || fail "there's no $to/notice. ./dev release draft puts it in the folder that it signs"
+  version=$(sed -n 's/^version //p' "$to/notice")
+fi
+
+if [ "$step" = ready ]; then
+  is_verified "$version" || fail "so don't publish $version yet"
+  echo "$version is verified. Look at every picture in $to.verified before you publish it"
+  exit 0
+fi
+
+if [ "$step" = offer ]; then
   made() { sed -n '1s/^meh notice //p' "$1"; }
   says() { sed '1d; $d' "$1"; }
-  version=$(sed -n 's/^version //p' "$to/notice")
   [ "$(says "$to/notice")" = "$(sed "s/^version latest$/version $version/" scripts/notice.txt)" ] ||
     fail "scripts/notice.txt says something else by now, so sign a new one: ./dev release notice <key>"
   now=web/site/public/releases/notice
@@ -60,9 +78,7 @@ if [ "$step" = offer ]; then
     fail "meh.tools has a newer notice, which every meh would keep. Sign a new one: ./dev release notice <key>"
   latest=$(gh release view --json tagName --jq .tagName) || fail "GitHub didn't say what the latest release is"
   [ "$latest" = "v$version" ] || fail "GitHub's latest release is $latest, so the links on meh.tools don't lead to $version. Publish it, and not as a pre-release"
-  gh release download "v$version" --pattern release.txt --dir "$work" || fail "couldn't get what's published of $version"
-  node scripts/verify/record.mjs "$(cd "$to" && pwd).verified" "$work/release.txt" "$to/notice" ||
-    fail "so $version isn't offered to anybody. Verify what's published: ./dev release verify $to"
+  is_verified "$version" || fail "so $version isn't offered to anybody"
   git fetch --quiet origin main
   git merge-base --is-ancestor FETCH_HEAD HEAD || fail "this isn't on top of main. Rebase, and run it again"
   put_on_the_site "$to/notice"

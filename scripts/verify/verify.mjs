@@ -3,7 +3,8 @@ import { mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { KEPT } from './guests.mjs';
-import { NOT_TRIED, read, sumOf, sumsIn, whatsWrong, write } from './record.mjs';
+import { macs } from './mac.mjs';
+import { HERE, isAsListed, read, sumOf, sumsIn, whatsWrong, write } from './record.mjs';
 import * as scenarios from './scenarios.mjs';
 import { site } from './site.mjs';
 
@@ -11,12 +12,12 @@ const root = resolve(import.meta.dirname, '../..');
 const text = { type: 'string' };
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { version: text, commit: text, keys: text, report: text, only: text, previous: text, installer: text, notes: text, 'written-notes': text, unsigned: { type: 'boolean' } },
+  options: { version: text, commit: text, keys: text, report: text, only: text, previous: text, last: text, installer: text, notes: text, 'written-notes': text, unsigned: { type: 'boolean' } },
 });
 const release = resolve(positionals[0]);
 const { version, commit = '' } = values;
 const report = resolve(values.report);
-const known = { inspect, ...scenarios, site };
+const known = process.platform === 'darwin' ? macs : { inspect, ...scenarios, site };
 const chosen = Object.keys(known).filter((name) => values.only.split(',').includes(name));
 if (chosen.length !== values.only.split(',').length) throw new Error(`don't know ${values.only}. There's ${Object.keys(known).join(', ')}`);
 
@@ -25,15 +26,19 @@ const before = read(report);
 const onlySite = chosen.length === 1 && chosen[0] === 'site';
 const sums = onlySite ? before?.sums : sumsIn(release);
 if (!sums) throw new Error('only what was verified can be compared with the site. Run ./dev release verify without site first');
-const isSame = before?.commit === commit && JSON.stringify(before.sums) === JSON.stringify(sums);
-const record = { version, commit, sums, checks: isSame ? before.checks : {}, notTried: NOT_TRIED };
+if (!values.unsigned && !onlySite) isAsListed(release, sums);
+const previous = values.last || (values.previous ? basename(resolve(values.previous)) : (onlySite && before.previous) || null);
+const isSame = before?.commit === commit && before.previous === previous && JSON.stringify(before.sums) === JSON.stringify(sums);
+const record = { version, commit, previous, sums, checks: isSame ? before.checks : {}, notTried: HERE.notTried };
+const longestFirst = Object.keys(known).sort((one, other) => other.length - one.length);
 for (const old of readdirSync(report)) {
-  if (old.endsWith('.png') && (!isSame || chosen.some((name) => old.startsWith(`${name}-`)))) rmSync(join(report, old));
+  const its = old.endsWith('.png') && longestFirst.find((name) => old.startsWith(`${name}-`));
+  if (its && (!isSame || chosen.includes(its))) rmSync(join(report, old));
 }
 for (const name of chosen) record.checks[name] = [{ name: `All of ${name}`, outcome: 'unfinished' }];
 write(report, record);
 
-const about = (folder) => ({ version: basename(folder), mehd: sumOf(join(folder, 'mehd-linux-x64')) });
+const about = (folder) => ({ version: basename(folder), folder, mehd: sumOf(join(folder, 'mehd-linux-x64')) });
 const note = (scenario, result) => {
   record.checks[scenario].splice(-1, 0, result);
   write(report, record);
@@ -90,5 +95,6 @@ const run = async (scenario) => {
 
 for (const scenario of chosen) await run(scenario);
 const wrong = whatsWrong(record, chosen);
-console.log(`\n${wrong.length ? `Not fine:\n${wrong.join('\n')}` : 'Everything that ran is fine.'}\n\nNever tried here:\n${NOT_TRIED.join('\n')}\n\n${report} has the pictures. Look at each`);
+const left = values.unsigned ? [] : whatsWrong(record, HERE.needed.filter((name) => !chosen.includes(name)));
+console.log(`\n${wrong.length ? `Not fine:\n${wrong.join('\n')}` : 'Everything that ran is fine.'}\n${left.length ? `\nStill open from before:\n${left.join('\n')}\n` : ''}\n\nNever tried here:\n${HERE.notTried.join('\n')}\n\n${report} has the pictures. Look at each`);
 process.exitCode = wrong.length ? 1 : 0;

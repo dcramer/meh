@@ -6,13 +6,20 @@ cd "$(dirname "$0")/../.."
 fail() { echo "$*" >&2; exit 1; }
 
 from=$(cd "$1" && pwd)
-only=${2:-inspect,command,app,update}
+is_mac() { [ "$(uname -s)" = Darwin ]; }
+everything=inspect,command,app,update
+! is_mac || everything=mac,mac-x64,mac-command,mac-update
+only=${2:-$everything}
 is_asked() { case ",$only," in *",$1,"*) ;; *) return 1 ;; esac; }
+uses_macs() { is_asked mac || is_asked mac-x64 || is_asked mac-command || is_asked mac-update; }
 uses_vms() { is_asked command || is_asked app || is_asked update; }
 
 report=$from.verified
 kept=${XDG_CACHE_HOME:-$HOME/.cache}/meh-dev/verify
 mkdir -p "$report" "$kept"
+exec 9> "$kept/lock"
+perl -MFcntl=:flock -e 'exit !flock STDIN, LOCK_EX | LOCK_NB' <&9 || fail "another ./dev release verify runs on this computer. Wait for it"
+rm -rf "$kept"/run-*
 [ -f "$from/build" ] || fail "$from has no finished build"
 read -r version commit < "$from/build"
 verify() {
@@ -23,10 +30,12 @@ answer=$(gh release view "v$version" --json isDraft --jq .isDraft 2>&1) || {
   [ "$answer" = 'release not found' ] || fail "GitHub didn't say if there's a draft of $version: $answer"
   [ ! -f "$from/notice" ] || fail "$from is signed, but gh finds no draft of $version. Is it signed in as someone who may see it?"
   [ -z "${2:-}" ] || [ "$only" = inspect ] || fail "there's no draft of $version yet, so there's nothing to run $only on"
+  ! is_mac || fail "there's no draft of $version yet. A Mac only installs what's signed, and Linux on x64 inspects the files"
   answer=unsigned
   only=inspect
 }
-[ "$answer" != false ] || [ -n "${2:-}" ] || only=$only,site
+[ "$answer" != false ] || is_mac || [ -n "${2:-}" ] || only=$only,site
+node scripts/verify/forget.mjs "$report" "$only"
 
 if is_asked inspect || uses_vms; then
   docker info > /dev/null 2>&1 || fail "this needs Docker, running and open to $(id -un)"
@@ -48,8 +57,10 @@ if uses_vms; then
   [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] || fail "the VMs need Linux on x64"
   [ -c /dev/kvm ] || fail "the VMs need /dev/kvm"
 fi
-exec 9> "$kept/lock"
-flock -n 9 || fail "another ./dev release verify runs on this computer. Wait for it"
+if uses_macs; then
+  [ "$(uname -s)-$(uname -m)" = Darwin-arm64 ] || fail "the macOS VMs need a Mac with Apple silicon"
+  command -v tart > /dev/null || fail "this needs Tart: brew install openai/tools/tart"
+fi
 run=$(mktemp -d "$kept/run-XXXXXX")
 trap 'rm -rf "$run"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -68,12 +79,9 @@ main=$(git rev-parse FETCH_HEAD)
 gh release view "v$version" --json body --jq .body > "$run/notes"
 git show "$main:release-notes/$version.md" > "$run/notes-on-main" || fail "main has no release-notes/$version.md"
 
+last=$(scripts/verify/previous.sh "$version")
 previous=''
-if is_asked update; then
-  published=$(gh release list --limit 1000 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName')
-  previous=$(printf '%s\nv%s\n' "$published" "$version" | sed 's/^v//' | grep -xE '[0-9]+\.[0-9]+\.[0-9]+' | sort -Vu |
-    awk -v now="$version" '$0 == now { exit } { last = $0 } END { print last }')
-fi
+if is_asked update || is_asked mac-update; then previous=$last; fi
 if [ -n "$previous" ]; then
   download "$previous"
   offers_it() { grep -qx "version $previous" "$run/$previous/notice" 2> /dev/null; }
@@ -92,5 +100,9 @@ if uses_vms; then
   }
   scripts/verify/client.sh
 fi
-verify "$run/$version" --installer "$report/install.sh" --notes "$run/notes" --written-notes "$run/notes-on-main" --only "$only" \
+if uses_macs; then
+  scripts/verify/mac-image.sh
+  scripts/verify/client.sh
+fi
+verify "$run/$version" --installer "$report/install.sh" --notes "$run/notes" --written-notes "$run/notes-on-main" --only "$only" --last "$last" \
   ${previous:+--previous "$run/$previous"}

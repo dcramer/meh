@@ -3,6 +3,9 @@
 set -eu
 cd "$(dirname "$0")/../.."
 
+fail() { echo "$*" >&2; exit 1; }
+is_mac() { [ "$(uname -s)" = Darwin ]; }
+
 kept=${XDG_CACHE_HOME:-$HOME/.cache}/meh-dev/practice
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -16,15 +19,29 @@ MEH_RELEASE_KEYS="$(scripts/release.sh --public "$kept/key.pem") $(scripts/relea
 MEH_SENTRY_DSN=none MEH_GITHUB_APP=none MEH_SENTRY_APP=none
 export MEH_RELEASE_KEYS MEH_SENTRY_DSN MEH_GITHUB_APP MEH_SENTRY_APP
 echo "$MEH_RELEASE_KEYS" > "$kept/keys"
-git clone --quiet "file://$PWD" "$work/meh"
+if is_mac; then
+  [ "$(uname -m)" = arm64 ] || fail "this needs a Mac with Apple silicon"
+  . scripts/mac-identity.sh
+  mac_identity_load "$work"
+  scripts/mac-check.sh
+else
+  git clone --quiet "file://$PWD" "$work/meh"
+fi
 cp scripts/release.sh scripts/install.sh scripts/notice.txt "$kept/scripts/"
 for version in ${*:-0.0.8 0.0.9}; do
   MEH_VERSION=$version
   export MEH_VERSION
   made=$work/$version
-  scripts/mehd.sh --release "$made" linux-x64
-  for other in linux-arm64 darwin-x64 darwin-arm64; do cp "$made/mehd-linux-x64" "$made/mehd-$other"; done
-  scripts/in-ubuntu.sh 22.04 "$work/meh" "$made" scripts/package.sh /out/mehd-linux-x64 /out
+  if is_mac; then built=darwin-arm64; else built=linux-x64; fi
+  scripts/mehd.sh --release "$made" "$built"
+  for other in linux-x64 linux-arm64 darwin-x64 darwin-arm64; do
+    [ "$other" = "$built" ] || cp "$made/mehd-$built" "$made/mehd-$other"
+  done
+  if is_mac; then
+    scripts/package.sh "$made/mehd-$built" "$made"
+  else
+    scripts/in-ubuntu.sh 22.04 "$work/meh" "$made" scripts/package.sh /out/mehd-linux-x64 /out
+  fi
   printf '[workspace.package]\nversion = "%s"\n' "$version" > "$kept/Cargo.toml"
   mkdir -p "$work/signed"
   sh "$kept/scripts/release.sh" "$kept/key.pem" "$work/signed" "$made"/mehd-* "$made"/meh-*

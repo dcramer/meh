@@ -1,6 +1,6 @@
 ---
 name: release
-description: Runs a whole meh release - builds and signs every app and mehd, inspects every file, installs, uses and updates the Linux ones in throwaway VMs that can't touch anybody's computer, drafts it on GitHub and offers it on meh.tools. Also signs and notarizes macOS builds and uploads iOS builds to TestFlight. Use when asked to make, build, test, verify, try or upload a release or its installers, check a draft before publishing, sign or notarize a Mac build, release to TestFlight, load meh_secrets.env, or set up a Mac or GitHub for signing.
+description: Runs a whole meh release - builds and signs every app and mehd, inspects every file, installs, uses and updates the Linux and Mac ones in throwaway VMs that can't touch anybody's computer, drafts it on GitHub and offers it on meh.tools. Also signs and notarizes macOS builds and uploads iOS builds to TestFlight. Use when asked to make, build, test, verify, try or upload a release or its installers, check a draft before publishing, sign or notarize a Mac build, release to TestFlight, load meh_secrets.env, or set up a Mac or GitHub for signing.
 ---
 
 # Release meh
@@ -30,9 +30,10 @@ may not touch. Every computer checks out the tag: a step refuses files from anot
 1. **Days before:** `./dev audit`. A fix for what it finds needs time, and a full round of checks.
 2. **Look before you build.** On each computer: `./dev setup --check`, `docker info` (in WSL it's a setting of Docker Desktop),
    `gh auth status`, `npx sentry@4.8.0 auth status`, free disk, that nothing else is building, and that it won't fall asleep
-   (`caffeinate` on a Mac). The one that verifies is Linux on x64, and needs `/dev/kvm` and
-   `rustup target add x86_64-unknown-linux-musl`. Compare the devices' versions of meh: files don't travel between ones that are
-   too far apart. Never update a device yourself, ask the person to. Ask which computer has the release key.
+   (`caffeinate` on a Mac). Two verify. Linux on x64 needs `/dev/kvm` and `rustup target add x86_64-unknown-linux-musl`. A Mac
+   with Apple silicon needs `brew install openai/tools/tart`, and 80 GB of free space the first time. Compare the devices' versions of
+   meh: files don't travel between ones that are too far apart. Never update a device yourself, ask the person to. Ask which
+   computer has the release key.
 3. **Set the version** in `Cargo.toml` and `Cargo.lock`, if it isn't the one they want.
 4. **Write the release notes:** `release-notes/<version>.md`, like [the first](../../../release-notes/0.1.0.md). The app's
    **Changelog** opens them, so they're for people who use meh, not for who works on it. Read every commit since the last tag,
@@ -45,42 +46,49 @@ may not touch. Every computer checks out the tag: a step refuses files from anot
 7. **Build:** `./dev release mac` on the Mac, about 45 minutes. Send the `mehd`s and `build` to the others, then run
    `./dev release apps` on Linux on x64, about 20, and on ARM, which can be the Mac with Docker. There's no draft without all five
    apps.
-8. **Gather everything** on the computer that verifies. A message to a thread takes 256 MB of files, so send each `.dmg` by
+8. **Gather everything** on the Linux computer that verifies. A message to a thread takes 256 MB of files, so send each `.dmg` by
    itself. Compare every sha256 on arrival.
-9. **Inspect:** `./dev release verify <folder>`. Without a draft it only reads the files, in about a minute. Solve everything
-   it finds before you ask anybody to sign. Then send the folder on to the computer with the key.
+9. **Inspect,** on Linux on x64: `./dev release verify <folder>`. Without a draft it only reads the files, in about a minute.
+   Solve everything it finds before you ask anybody to sign. Then send the folder on to the computer with the key.
 10. **Draft:** the key has a passphrase, so the person runs this in their own terminal on that computer. Give them every line
     to paste: `cd` to the worktree, the checkout of the tag, and `./dev release draft <folder> <key>`. If it stops halfway, look
     at what's on GitHub before anybody runs it again. Then bring `<folder>/notice` back, and compare its sha256 too.
-11. **Verify:** `./dev release verify <folder>` again. Now it downloads the draft, and installs, uses and updates it in VMs, in
-    about 10 minutes. The first time it makes a VM image, which takes 10 more. `<folder>.verified` keeps what it found, and `offer`
-    needs it.
+11. **Verify:** `./dev release verify <folder>` again, and at the same time on the Mac, in the folder it built, with `notice`
+    copied into it. Now each downloads the draft, and installs, uses and updates it in VMs, in about 10 minutes. The first time it
+    makes a VM image: 10 more on Linux, and on a Mac as long as 27 GB take to download. `<folder>.verified` keeps what it found.
+    Copy `mac.json` and the pictures from the Mac's into the one on Linux: `offer` needs both, for the same files.
 12. **Look at every picture** in `<folder>.verified`. The scripts know that a button is there and painted, not that it looks
     right. Compare with [`DESIGN.md`](../../../DESIGN.md) if something seems off.
-13. **Report:** what passed, failed and was blocked, with the pictures that matter, and [what this can't
+13. **Ask if it's ready:** `./dev release ready <folder>` says if both records are complete, and are of exactly the files in the
+    draft. What the VMs [can't try](#what-this-cant-try), such as the Windows app, somebody tries by hand on a computer where it
+    can replace nothing, or you say that nobody did.
+14. **Report:** what passed, failed and was blocked, with the pictures that matter, and [what this can't
     try](#what-this-cant-try). If something failed or was blocked, say not to publish it. If the notes promise too much, correct
     the file on `main` and the draft's text on GitHub: `verify` compares them.
-14. **They publish it** on GitHub, never as a pre-release. From then on `/install` and the downloads for Mac and Windows give
-    people the new version.
-15. **Offer it right after,** or the app looks for a notice that isn't there. On `main`: `./dev release offer <folder>`, commit,
-    push. It uses the notice that was verified, so nobody has to sign again. Installed apps and devices then update.
-16. **Check the site:** once it deployed, `./dev release verify <folder> site`.
+15. **They publish it** on GitHub, never as a pre-release. From then on the downloads for Mac and Windows give people the new
+    version, and its files can't change any more.
+16. **Offer it right after:** `/install` and updates read the version from the notice. On `main`: `./dev release offer <folder>`,
+    commit, push. It uses the notice that was verified, so nobody has to sign again. Installed apps and devices then update.
+17. **Check the site:** once it deployed, `./dev release verify <folder> site`.
 
 ## What this can't try
 
 Say so in the report, and never call these tested:
 
-- **Mac, Windows and Linux on ARM:** their files are inspected, but not installed or opened.
+- **Windows and Linux on ARM:** their files are inspected, but not installed or opened.
+- **A real Intel Mac,** and any macOS but the one in the VM, which has System Integrity Protection off. The Intel app runs with
+  Rosetta. A second device only joins on Linux.
 - Real agent accounts, microphones, a graphics card, and updating from anything older than the last release.
 
 ## When a check fails
 
 Read the report and `*-failed-*.png` before you run it again, and never repeat a check until it passes. Run only that part with
-`./dev release verify <folder> app`, find out if it's meh or the VM, and say which. A fault in meh is an issue, and usually stops
-the release: let the person decide.
+`./dev release verify <folder> app`, or `mac` on a Mac, find out if it's meh or the VM, and say which. A fault in
+meh is an issue, and usually stops the release: let the person decide.
 
-To work on the verifier, `scripts/verify/practice.sh` makes two small releases for Linux, signed with keys of its own, and
-`scripts/verify/client.sh` what it talks to meh with:
+To work on the verifier, `scripts/verify/practice.sh` makes two small releases for the computer it runs on, signed with keys of
+its own, and `scripts/verify/client.sh` what it talks to meh with. On a Mac it also has Apple notarize both, so ask first, and
+use `mac-command,mac-update`:
 
 ```sh
 made=~/.cache/meh-dev/practice

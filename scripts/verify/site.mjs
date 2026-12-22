@@ -19,6 +19,11 @@ const isThe = async (path, expected, what) => {
   if (!expected || (await served(path)) !== expected) throw new Error(`${path} isn't the ${what} that was verified`);
 };
 
+export const notOffered = (names) => {
+  const offered = Object.keys(BUILDS).map((build) => `meh-${build}.${PROGRAMS[build.split('-')[0]] ?? 'tar.gz'}`);
+  return names.filter((name) => name.startsWith('meh-') && !offered.includes(name));
+};
+
 export async function site({ check, release: { version }, notice, sums }) {
   const files = new Map();
   await check(`meh.tools offers ${version}, as it was verified`, async () => {
@@ -40,8 +45,7 @@ export async function site({ check, release: { version }, notice, sums }) {
   });
   await check('Every app of the release has a download button', () => {
     if (!files.size) throw new Error("the list of files isn't the right one");
-    const offered = Object.keys(BUILDS).map((build) => `meh-${build}.${PROGRAMS[build.split('-')[0]] ?? 'tar.gz'}`);
-    const hidden = [...files.keys()].filter((name) => name.startsWith('meh-') && !offered.includes(name));
+    const hidden = notOffered([...files.keys()]);
     if (hidden.length) throw new Error(`the site doesn't offer ${hidden.join(' and ')}. web/site/src/download.js lists what it does`);
   });
   await check('Every download button leads to its app', async () => {

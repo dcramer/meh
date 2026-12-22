@@ -6,23 +6,27 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const IMAGE = 'meh-verify';
 const MOST_SECONDS = 3600;
-const running = new Set();
+export const running = new Set();
 export const KEPT = join(process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), 'meh-dev/verify');
 const here = import.meta.dirname;
 
 const docker = (args, options = {}) => execFileSync('docker', args, { encoding: 'utf8', maxBuffer: 1 << 28, ...options });
-const quoted = (word) => `'${word.replaceAll("'", `'\\''`)}'`;
+export const quoted = (word) => `'${word.replaceAll("'", `'\\''`)}'`;
 
-const CERTIFY = `
+export const CERTIFY = `
 umask 077
-mkdir -p /tmp/state /tmp/run
-cd /tmp/state
+mkdir -p "$2"
+cd "$2"
 openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=verify" -keyout ca.key -out ca.pem 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -subj "/CN=meh.tools" -keyout site.key -out site.csr 2>/dev/null
-printf "subjectAltName=DNS:meh.tools" > names
+printf "subjectAltName=DNS:meh.tools\\nbasicConstraints=critical,CA:FALSE\\nextendedKeyUsage=serverAuth\\n" > names
 openssl x509 -req -in site.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 30 -extfile names -out site.pem 2>/dev/null
 echo "$1" > offered
 : > asked
+`;
+
+const START = `
+mkdir -p /tmp/run
 cp /kept/key /tmp/key
 chmod 600 /tmp/key
 `;
@@ -59,13 +63,18 @@ export class Guests {
       '--ulimit', 'nofile=65536:65536', '--memory', '10g', '--cpus', '8', '--volume', `${KEPT}:/kept:ro`, '--volume', `${releases}:/releases:ro`,
       '--volume', `${here}:/verify:ro`, IMAGE, 'sleep', `${MOST_SECONDS}`]);
     running.add(this);
-    this.inside('sh', '-euc', CERTIFY, 'sh', offered);
+    this.inside('sh', '-euc', CERTIFY, 'sh', offered, '/tmp/state');
+    this.inside('sh', '-euc', START);
     docker(['exec', '--detach', name, 'node', '/verify/internet.mjs', '/releases', '/tmp/state']);
     docker(['exec', '--detach', name, 'node', '/verify/switch.mjs']);
     this.inside('sh', '-c', 'until bash -c ": > /dev/tcp/127.0.0.1/2300" 2> /dev/null; do sleep 0.1; done');
     docker(['exec', '--detach', name, 'qemu-system-x86_64', '-machine', 'none', '-display', 'none', '-monitor', 'none', '-serial', 'none',
       '-netdev', 'user,id=out,net=10.1.1.0/24,hostfwd=tcp:127.0.0.1:2201-10.1.1.15:22,hostfwd=tcp:127.0.0.1:2202-10.1.1.16:22',
       '-netdev', 'socket,id=wire,connect=127.0.0.1:2300', '-netdev', 'hubport,id=to-out,hubid=0,netdev=out', '-netdev', 'hubport,id=to-wire,hubid=0,netdev=wire']);
+  }
+
+  names() {
+    return [...this.ports.keys()];
   }
 
   inside(...command) {
@@ -146,7 +155,13 @@ export class Guests {
 
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.once(signal, () => {
-    for (const guests of running) guests.end();
+    for (const guests of running) {
+      try {
+        guests.end();
+      } catch (error) {
+        console.error(error.message);
+      }
+    }
     process.exit(1);
   });
 }

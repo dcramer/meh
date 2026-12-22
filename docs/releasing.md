@@ -17,8 +17,10 @@ key.
 5. Put the next version in `Cargo.toml` and `Cargo.lock` on `main`, or a clone without the new tag makes builds that count as
    older than the release.
 6. Make the draft, in one of the two ways below.
-7. `./dev release verify ~/meh-0.2.0` installs, uses and updates the draft's files in throwaway VMs. What it can't try yet, try
-   by hand on a computer where it can replace nothing: the Mac and Windows apps, and Linux on ARM.
+7. `./dev release verify ~/meh-0.2.0` installs, uses and updates the draft's files in throwaway VMs. Run it on Linux on x64 and on
+   a Mac, and copy `mac.json` and the pictures from the Mac's `~/meh-0.2.0.verified` into the other: `offer` needs both. What it
+   can't try yet, try by hand on a computer where it can replace nothing: the Windows app, and Linux on ARM.
+   `./dev release ready ~/meh-0.2.0` then says if anything is missing.
 8. Publish the draft on GitHub. New downloads get it at once. Never mark it as a pre-release: the links on meh.tools would skip
    it.
 9. On `main`, `./dev release offer ~/meh-0.2.0` puts the notice that was verified on the site. Commit it and push. Gateways and
@@ -43,6 +45,9 @@ scp -r ~/meh-0.2.0 linux:                           # any way to copy the folder
 ./dev release verify ~/meh-0.2.0                    # on Linux on x64: inspect the files before you sign them
 ./dev release draft ~/meh-0.2.0 ~/primary-key.pem   # sign it all, and make the draft
 ./dev release verify ~/meh-0.2.0                    # now also install, use and update them in VMs
+scp linux:meh-0.2.0/notice ~/meh-0.2.0/             # on the Mac, at the same time
+./dev release verify ~/meh-0.2.0                    # on the Mac: the same for its apps
+scp ~/meh-0.2.0.verified/mac* linux:meh-0.2.0.verified/
 ```
 
 The Mac goes first because each app carries every `mehd`, and those for a Mac have to be signed before that. For the Linux
@@ -265,7 +270,7 @@ Assuming you have `AuthKey_<key ID>.p8`, its key ID and issuer ID:
 
 ## Before anybody uses it
 
-- Try what nobody has seen working: the macOS app, mehd on macOS and on ARM, the Windows installer, mehd as a service, a
+- Try what nobody has seen working: mehd on Linux on ARM, the Windows installer, mehd as a service, a
   profile with an API key, and a thread that pauses at a real limit.
 - Put the licenses of what meh is built from in the downloads.
 - Settle what's [open in the makers' terms](terms.md#open).

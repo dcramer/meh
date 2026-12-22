@@ -46,9 +46,10 @@ const unpack = (name) => {
 };
 const saysItsVersion = (bytes) => {
   const text = bytes.toString('latin1');
-  const other = text.match(/\d+\.\d+\.\d+-dev\.\d+(\+[0-9a-f]{7})?/);
+  const [numbers] = version.split('+');
+  const other = [...text.matchAll(/\d+\.\d+\.\d+-dev\.\d+/g)].find(([its]) => its !== numbers);
   isSo(!other, `it's a build between releases, ${other?.[0]}`);
-  const said = text.match(new RegExp(`(?<![\\d./-])${version.replaceAll('.', '\\.')}(?![\\d.]*\\d)`, 'g')) ?? [];
+  const said = text.match(new RegExp(`(?<![\\d./-])${version.replace(/[.+]/g, '\\$&')}(?![\\d.]*\\d)(?!\\.changed)`, 'g')) ?? [];
   isSo(said.length >= 3, `it doesn't say it's ${version}`);
 };
 
