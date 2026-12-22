@@ -62,7 +62,7 @@ fn shown(there: impl Into<There>, server: McpServer) -> ConnectorState {
     let its = Connector {
         name: "Linear".into(),
         server,
-        is_for: meh_link::shared::For::Every,
+        used_in: meh_link::shared::UsedIn::default(),
     };
     index.state.connectors.insert(connector(), its.clone());
     let mut state = State::default();

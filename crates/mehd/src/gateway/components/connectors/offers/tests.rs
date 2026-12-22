@@ -1,7 +1,7 @@
 use super::{super::servers::read, *};
 use meh_link::{
-    api::WorkerInfo,
-    shared::{Connector, For, Project},
+    api::{WorkerInfo, settings::Change},
+    shared::{Connector, For, Project, UsedIn, Within},
 };
 use meh_proto::{
     extension::{Kept, Package},
@@ -76,7 +76,7 @@ fn with(server: McpServer) -> Index {
     let connector = Connector {
         name: "Mine".into(),
         server,
-        is_for: For::Every,
+        used_in: UsedIn::default(),
     };
     let id = ConnectorId::made_at(1);
     index.state.connectors.insert(id, connector);
@@ -466,7 +466,7 @@ fn a_project_is_offered_what_its_repository_has_until_it_has_its_own() {
         let yours = Connector {
             name: "Board".into(),
             server: typed("https://board.example/mcp"),
-            is_for,
+            used_in: is_for.into(),
         };
         index.state.connectors.insert(id, yours);
         index.state.share_connectors();
@@ -494,7 +494,7 @@ fn a_project_is_offered_what_its_repository_has_until_it_has_its_own() {
     let calcs = see_with(For::Project(calc));
     assert_eq!(calcs, ["sites mine", "sites mine", ""]);
     let sites = see_with(For::Project(site));
-    assert_eq!(sites, ["calcs mine", "calcs mine", "calcs mine"]);
+    assert_eq!(sites, ["calcs mine", "calcs mine", "calcs"]);
 }
 
 #[test]
@@ -504,7 +504,7 @@ fn the_same_service_is_offered_again_until_that_project_has_its_own() {
         let linear = Connector {
             name: "Linear".into(),
             server: typed(LINEAR),
-            is_for,
+            used_in: is_for.into(),
         };
         let connectors = &mut index.state.connectors;
         connectors.insert(ConnectorId::made_at(at), linear);
@@ -519,6 +519,28 @@ fn the_same_service_is_offered_again_until_that_project_has_its_own() {
     assert_eq!(add(1, For::Every), [0, 1, 1]);
     assert_eq!(add(2, For::Group("Work".into())), [0, 0, 1]);
     assert_eq!(add(3, For::Project(calc)), [0, 0, 0]);
+}
+
+#[test]
+fn one_thats_off_in_a_project_isnt_offered_there_as_a_new_one() {
+    let (mut index, calc) = with_a_work_project();
+    index.state.connectors = with(typed(LINEAR)).state.connectors;
+    let whose = (*index.state.connectors.keys().next().unwrap()).into();
+    let theirs = [own("mine", with_a_key(typed(LINEAR)))];
+    let mut offered_when = |on| {
+        let within = Within::Project(calc);
+        index
+            .state
+            .show(&Change::UsedIn { whose, within, on }, 1)
+            .unwrap();
+        let there = [(DeviceId::made_at(1), &theirs[..])];
+        [&[], &there[..]].map(|there| {
+            let all = see_for(&index, there, &For::Project(calc));
+            named(&all, "Linear").len()
+        })
+    };
+    assert_eq!(offered_when(false), [0, 0], "you turn yours on");
+    assert_eq!(offered_when(true), [1, 1], "it can have its own");
 }
 
 #[test]

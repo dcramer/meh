@@ -917,6 +917,10 @@ impl Kept {
         ours_in(&self.manifest).is_ok_and(|ours| ours.agent.is_some())
     }
 
+    pub fn brings_tools(&self) -> bool {
+        self.has_program || self.service.is_some()
+    }
+
     pub fn runs_on_devices(&self) -> bool {
         self.has_program || self.is_an_agent()
     }

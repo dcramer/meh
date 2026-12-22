@@ -8,11 +8,14 @@ use crate::gateway::{
     shared::access::Caller,
 };
 use axum::extract::Request;
-use meh_link::api::{
-    Hidden as Kept, Scope,
-    connectors::{FinishSignIn, SignOut, StartSignIn, WayIn},
-    extensions::KeepExtension,
-    tools::GetConnectorTools,
+use meh_link::{
+    api::{
+        Hidden as Kept, Scope,
+        connectors::{FinishSignIn, SignOut, StartSignIn, WayIn},
+        extensions::KeepExtension,
+        tools::GetConnectorTools,
+    },
+    shared::Within,
 };
 use meh_proto::extension::{ExtensionId, Package};
 
@@ -268,6 +271,27 @@ async fn every_project_has_it_and_its_server_gets_the_accounts_token_with_its_ow
     let page = page.await.unwrap();
     assert_eq!(page.tools, ["find"]);
     assert_eq!(page.described, tools.sum);
+}
+
+#[tokio::test]
+async fn a_project_where_its_off_cant_call_it_and_the_others_still_can() {
+    let shop = Shop::new().await;
+    shop.signs_in().await;
+    let turns = |on| {
+        let (whose, within) = (shop.whose, Within::Project(shop.projects[0]));
+        let turned = Change::UsedIn { whose, within, on };
+        shop.bench.gateway.set(turned).unwrap();
+    };
+    shop.calls("find").await.unwrap();
+    turns(false);
+    assert_eq!(why(shop.calls("find").await), NOT_THERE);
+    let restarted = shop.bench.after_a_restart();
+    assert_eq!(restarted, shop.bench.shown(), "the gateway keeps it");
+    let call = json!({"name": "find", "arguments": {}});
+    let elsewhere = shop.asks(shop.threads[1], "tools/call", call);
+    elsewhere.await.unwrap();
+    turns(true);
+    shop.calls("find").await.unwrap();
 }
 
 #[tokio::test]

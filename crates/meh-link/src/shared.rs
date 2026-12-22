@@ -4,6 +4,7 @@ mod newer_command;
 mod provider_key;
 pub mod setting;
 mod used_by;
+mod used_in;
 mod whose;
 
 use crate::{
@@ -37,6 +38,7 @@ use std::{
 use url::{Host, Url};
 pub use used_by::For;
 pub(crate) use used_by::as_older_ones_read_it;
+pub use used_in::{UsedIn, Within};
 pub use whose::Whose;
 
 const LONG_ENOUGH_TO_DIFFER: usize = 16;
@@ -420,8 +422,8 @@ pub struct Project {
 pub struct Connector {
     pub name: String,
     pub server: McpServer,
-    #[serde(flatten, with = "as_older_ones_read_it")]
-    pub is_for: For,
+    #[serde(flatten)]
+    pub used_in: UsedIn,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -494,6 +496,12 @@ pub struct State {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub runs_on: BTreeMap<String, RunsOn>,
+    #[serde(
+        default,
+        deserialize_with = "in_an_app::known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub extensions_used_in: BTreeMap<String, UsedIn>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extensions_gone: BTreeMap<String, Stamp>,
     #[serde(

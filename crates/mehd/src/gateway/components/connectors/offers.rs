@@ -22,7 +22,7 @@ use meh_link::{
     },
     seen,
     servers::{quoted, readable, runs, secrets},
-    shared::{For, McpServer, State as Settings},
+    shared::{For, McpServer, State as Settings, shares},
 };
 use meh_proto::id::{DeviceId, ProjectId};
 use std::{collections::BTreeMap, time::Duration};
@@ -261,7 +261,20 @@ fn each_once(all: Vec<Found>, is_same: impl Fn(&Found, &Found) -> bool) -> Vec<F
 
 pub(super) fn is_yours(settings: &Settings, server: &McpServer, is_for: &For) -> bool {
     let mut yours = settings.connectors.values();
-    yours.any(|its| its.is_for == *is_for && is_same(&its.server, server))
+    yours.any(|its| its.used_in.was_added_for(is_for) && is_same(&its.server, server))
+}
+
+fn is_off_in(settings: &Settings, is_for: &For, is_it: impl Fn(&McpServer) -> bool) -> bool {
+    let its = is_for
+        .project()
+        .and_then(|id| Some((id, settings.projects.get(&id)?)));
+    its.is_some_and(|(id, project)| {
+        let mut yours = settings.connectors.values();
+        yours.any(|its| {
+            let could_be_on = shares(&project.group, &its.used_in.group);
+            could_be_on && !its.used_in.includes(id, project) && is_it(&its.server)
+        })
+    })
 }
 
 fn offers(index: &Index, there: &FoundThere, picked: &For) -> Vec<Offer> {
@@ -272,6 +285,11 @@ fn offers(index: &Index, there: &FoundThere, picked: &For) -> Vec<Offer> {
         let its = its.servers.iter();
         its.map(|is| found(*worker, is))
     });
+    let is_off = |server: &McpServer| {
+        is_off_in(&index.state, picked, |its| {
+            is_same(its, server) || already_serves(its, server)
+        })
+    };
     let goes_to = |it: &Found| it.offer.is_for.clone().unwrap_or_else(|| picked.clone());
     let is_new = |it: &Found| {
         let to = goes_to(it);
@@ -279,6 +297,7 @@ fn offers(index: &Index, there: &FoundThere, picked: &For) -> Vec<Offer> {
         project.is_none_or(|its| index.state.projects.contains_key(&its))
             && (picked.project().is_none() || to == *picked)
             && !is_yours(&index.state, &it.server, &to)
+            && !(it.is_own && is_off(&it.server))
     };
     let (own, theirs): (Vec<_>, Vec<_>) = all.filter(is_new).partition(|it| it.is_own);
     let own = each_once(own, |one, other| {
@@ -293,9 +312,10 @@ fn offers(index: &Index, there: &FoundThere, picked: &For) -> Vec<Offer> {
     let mut theirs = each_once(theirs, |one, other| one.same_as == other.same_as);
     theirs.retain(|it| it.offer.ask_first.is_some() && !is_in_own(&it.server, &goes_to(it)));
     let is_left = |it: &Popular| {
-        let is_there =
-            |its: &McpServer| is_yours(&index.state, its, picked) || is_in_own(its, picked);
-        !it.servers().iter().any(is_there)
+        let is_known = |its: &McpServer| {
+            is_yours(&index.state, its, picked) || is_off(its) || is_in_own(its, picked)
+        };
+        !it.servers().iter().any(is_known)
     };
     let left: Vec<_> = ALL.iter().map(|it| (it, is_left(it))).collect();
     let all = own.into_iter().chain(theirs);
@@ -314,7 +334,7 @@ fn offers(index: &Index, there: &FoundThere, picked: &For) -> Vec<Offer> {
 
 fn is_served(settings: &Settings, found: &Found, is_for: &For) -> bool {
     let mut yours = settings.connectors.values();
-    yours.any(|its| its.is_for == *is_for && already_serves(&its.server, &found.server))
+    yours.any(|its| its.used_in.was_added_for(is_for) && already_serves(&its.server, &found.server))
         || services(settings).any(|its| is_inside(&its.server, &found.server))
 }
 

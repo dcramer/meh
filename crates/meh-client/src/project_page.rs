@@ -1,6 +1,6 @@
 use crate::{
     board::Board,
-    connectors::{self, Offer, Row},
+    connectors::{self, InAProject, Offer, Row},
     extensions::icon_of,
     known::{Seen, Slot, Version},
     servers, skills,
@@ -104,15 +104,20 @@ pub fn setup_failed(index: &Index, project: ProjectId) -> Option<SetupFailed> {
     })
 }
 
-pub fn own_connectors(index: &Index, project: ProjectId) -> Vec<Row> {
-    let its = index.state.connectors_only_for(project);
-    let its = its.filter_map(|id| connectors::row_of(index, id.into()));
-    let mut its: Vec<_> = its.collect();
-    its.sort_by_key(|row| row.name.to_lowercase());
-    its
+pub fn own_connectors(index: &Index, project: ProjectId) -> Vec<InAProject> {
+    connectors::differing_in(index, project)
 }
 
-pub fn sign_in_problem(row: &Row) -> Option<String> {
+pub fn sign_in_problems(index: &Index, project: ProjectId) -> Vec<(Whose, String)> {
+    let on = own_connectors(index, project)
+        .into_iter()
+        .filter(|it| it.is_on);
+    let rows = on.filter_map(|it| connectors::row_of(index, it.whose));
+    rows.filter_map(|row| Some((row.id, sign_in_problem(&row)?)))
+        .collect()
+}
+
+fn sign_in_problem(row: &Row) -> Option<String> {
     let why = row.wants_sign_in.filter(|_| row.waits_for_a_sign_in())?;
     Some(match why {
         connectors::EXPIRED => format!("{}'s sign-in expired", row.name),
@@ -136,10 +141,9 @@ pub fn shared_connectors(index: &Index, project: ProjectId) -> Shared {
     let ids = its.into_iter().flat_map(|its| &its.connectors);
     let connectors = ids.filter_map(|id| {
         let connector = index.state.connectors.get(id)?;
-        let is_for_every = match connector.is_for {
-            For::Project(_) => return None,
-            ref is_for => *is_for == For::Every,
-        };
+        if connector.used_in.differs_in(project) {
+            return None;
+        }
         let row = connectors::row_of(index, (*id).into())?;
         Some(From {
             leads_to: LeadsTo::Whose(row.id),
@@ -147,10 +151,10 @@ pub fn shared_connectors(index: &Index, project: ProjectId) -> Shared {
             name: row.name,
             about: row.host.unwrap_or_default(),
             kept_in: IN_CONNECTORS,
-            is_for_every,
+            is_for_every: connector.used_in.group.is_none(),
         })
     });
-    let extensions = extensions(index);
+    let extensions = extensions(index, project);
     let extensions = extensions.map(|id| from_extension(index, id, String::new()));
     shared(index, project, connectors.chain(extensions).collect())
 }
@@ -176,8 +180,8 @@ pub fn shared_skills(index: &Index, project: ProjectId) -> Shared {
     let connectors = index.state.projects.get(&project);
     let connectors = connectors.into_iter().flat_map(|its| &its.connectors);
     let connectors = connectors.filter_map(|id| {
-        let is_for = &index.state.connectors.get(id)?.is_for;
-        if matches!(is_for, For::Project(_)) {
+        let used_in = &index.state.connectors.get(id)?.used_in;
+        if used_in.differs_in(project) {
             return None;
         }
         let row = connectors::row_of(index, (*id).into())?;
@@ -188,10 +192,10 @@ pub fn shared_skills(index: &Index, project: ProjectId) -> Shared {
             name: row.name,
             about,
             kept_in: IN_CONNECTORS,
-            is_for_every: *is_for == For::Every,
+            is_for_every: used_in.group.is_none(),
         })
     });
-    let extensions = extensions(index).filter_map(|id| {
+    let extensions = extensions(index, project).filter_map(|id| {
         let about = its_skills(&connectors::row_of(index, id.into())?)?;
         Some(from_extension(index, id, about))
     });
@@ -209,14 +213,17 @@ fn its_skills(row: &Row) -> Option<String> {
     }
 }
 
-fn extensions(index: &Index) -> impl Iterator<Item = ExtensionId> {
+fn extensions(index: &Index, project: ProjectId) -> impl Iterator<Item = ExtensionId> {
     let kept = index.state.extensions.iter();
-    let on = kept.filter(|(id, _)| index.state.has_on(id));
-    on.filter_map(|(id, kept)| {
+    let on =
+        kept.filter(move |(id, _)| index.state.has_on(id) && index.state.has_tools_of(project, id));
+    on.filter_map(move |(id, kept)| {
         let id: ExtensionId = id.parse().ok()?;
         let has_its_account = !kept.needs_its_account() || index.state.is_signed_in(id);
         let brings_tools = kept.has_program || kept.service.is_some() && has_its_account;
-        brings_tools.then_some(id)
+        let used_in = index.state.used_in(id.into());
+        let is_as_usual = used_in.is_none_or(|its| !its.differs_in(project));
+        (brings_tools && is_as_usual).then_some(id)
     })
 }
 
@@ -253,8 +260,8 @@ fn shared(index: &Index, project: ProjectId, mut all: Vec<From>) -> Shared {
 mod tests {
     use super::*;
     use meh_link::{
-        api::{KnownSkill, KnownSkills, projects::FailedSetup},
-        shared::{Connector, McpServer, Project, Skills},
+        api::{KnownSkill, KnownSkills, projects::FailedSetup, settings::Change},
+        shared::{Connector, McpServer, Project, Skills, Within},
     };
     use meh_proto::{
         id::{ConnectorId, DeviceId},
@@ -283,7 +290,7 @@ mod tests {
             let connector = Connector {
                 name: name.into(),
                 server,
-                is_for,
+                used_in: is_for.into(),
             };
             index.state.connectors.insert(id, connector);
             project.connectors.insert(id);
@@ -302,6 +309,37 @@ mod tests {
         assert_eq!(shared.title, "In Work and every project");
         assert_eq!(shared.about, "Figma, Notion");
         assert!(shared.all.iter().all(|it| it.kept_in == IN_CONNECTORS));
+    }
+
+    #[test]
+    fn whats_turned_off_here_is_listed_apart_and_needs_no_sign_in() {
+        let (mut index, here) = index();
+        let connectors = index.state.connectors.iter();
+        let ids: BTreeMap<_, _> = connectors.map(|(id, it)| (it.name.clone(), *id)).collect();
+        let mut turn = |name: &str, on| {
+            let (whose, within) = (ids[name].into(), Within::Project(here));
+            index
+                .state
+                .show(&Change::UsedIn { whose, within, on }, 1)
+                .unwrap();
+            let own = own_connectors(&index, here).into_iter();
+            let own: Vec<_> = own.map(|it| (it.name, it.is_on)).collect();
+            let problems = sign_in_problems(&index, here).len();
+            (own, shared_connectors(&index, here).about, problems)
+        };
+        let listed = |its: &[(&str, bool)]| -> Vec<_> {
+            its.iter()
+                .map(|(name, on)| ((*name).to_owned(), *on))
+                .collect()
+        };
+        let (own, shared, _) = turn("Figma", false);
+        assert_eq!(own, listed(&[("Figma", false), ("Linear", true)]));
+        assert_eq!(shared, "Notion");
+        let (own, shared, _) = turn("Figma", true);
+        assert_eq!(own, listed(&[("Linear", true)]));
+        assert_eq!(shared, "Figma, Notion");
+        let (own, _, problems) = turn("Linear", false);
+        assert_eq!((own, problems), (vec![], 0));
     }
 
     #[test]

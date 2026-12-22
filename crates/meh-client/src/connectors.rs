@@ -16,7 +16,7 @@ use meh_link::{
         Index,
         connectors::{self as api, ConnectorState, Needs, OfferFrom, Trouble},
     },
-    shared::{Connector, For, McpServer, Whose},
+    shared::{Connector, For, McpServer, State, UsedIn, Whose, shares},
 };
 use meh_proto::{
     extension::{Account, ExtensionId, Kept},
@@ -78,6 +78,93 @@ pub fn rows(index: &Index) -> Vec<Row> {
     rows
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct InAProject {
+    pub whose: Whose,
+    pub name: String,
+    pub leads_to: LeadsTo,
+    pub site: Option<String>,
+    pub is_on: bool,
+    pub differs: bool,
+}
+
+pub fn differing_in(index: &Index, project: ProjectId) -> Vec<InAProject> {
+    let mut all = all_for(index, project);
+    all.retain(|it| it.differs);
+    all
+}
+
+pub fn not_in_a_project(index: &Index, project: ProjectId) -> Vec<InAProject> {
+    let mut all = all_for(index, project);
+    all.retain(|it| !is_for(index, it.whose, project));
+    all
+}
+
+fn is_for(index: &Index, whose: Whose, project: ProjectId) -> bool {
+    let its = index.state.used_in(whose);
+    let project = index.state.projects.get(&project).map(|it| (project, it));
+    its.zip(project)
+        .is_some_and(|(its, (id, project))| its.includes(id, project))
+}
+
+fn all_for(index: &Index, project: ProjectId) -> Vec<InAProject> {
+    let state = &index.state;
+    let Some(its) = state.projects.get(&project) else {
+        return vec![];
+    };
+    let connectors = state.connectors.iter();
+    let connectors = connectors.filter(|(_, it)| shares(&its.group, &it.used_in.group));
+    let connectors = connectors.map(|(id, it)| {
+        let row = row(index, *id, it);
+        let is_on = its.connectors.contains(id);
+        (row.id, row.name, row.leads_to, row.site, is_on)
+    });
+    let extensions = state.extensions.iter();
+    let extensions = extensions.filter(|(id, kept)| kept.brings_tools() && state.has_on(id));
+    let extensions = extensions.filter_map(|(id, kept)| {
+        let whose = Whose::Extension(id.parse().ok()?);
+        let leads_to = match &kept.service {
+            Some(service) => LeadsTo::Host(service.host().to_owned()),
+            None => LeadsTo::Command("Extension".to_owned()),
+        };
+        let is_on = state.has_tools_of(project, id);
+        let name = state.extension_name(id);
+        Some((whose, name, leads_to, None, is_on))
+    });
+    let all = connectors.chain(extensions);
+    let all = all.map(|(whose, name, leads_to, site, is_on)| InAProject {
+        differs: state
+            .used_in(whose)
+            .is_some_and(|its| its.differs_in(project)),
+        whose,
+        name,
+        leads_to,
+        site,
+        is_on,
+    });
+    let mut all: Vec<_> = all.collect();
+    all.sort_by_key(|it| it.name.to_lowercase());
+    all
+}
+
+pub fn limited_to(state: &State, used_in: &UsedIn) -> Option<String> {
+    let group = || used_in.group.clone();
+    if let Some(project) = used_in.only_for() {
+        return Some(state.project_name(project));
+    }
+    if used_in.projects {
+        return group();
+    }
+    let has_projects = used_in.differ().next().is_some();
+    Some(match (used_in.chats, has_projects) {
+        (true, false) => {
+            group().map_or_else(|| "Chats".to_owned(), |group| format!("Chats in {group}"))
+        }
+        (_, true) => "Some projects".to_owned(),
+        (false, false) => "Nowhere".to_owned(),
+    })
+}
+
 pub fn used_by(index: &Index, is_for: &For) -> String {
     let name = is_for.name(&index.state);
     name.unwrap_or_else(|| "Every project".to_owned())
@@ -114,7 +201,7 @@ pub fn row_of(index: &Index, whose: Whose) -> Option<Row> {
             let its = Connector {
                 name: index.state.extension_name(id.as_str()),
                 server,
-                is_for: For::Every,
+                used_in: UsedIn::default(),
             };
             Some(drawn(index, whose, &its, kept.account().as_ref()))
         }
@@ -128,8 +215,10 @@ pub fn for_agents(index: &Index, id: ExtensionId, its: &Row) -> &'static str {
         "Off"
     } else if needs_its_account && its.wants_sign_in.is_some() {
         ""
-    } else {
+    } else if index.state.used_in(id.into()) == Some(&UsedIn::default()) {
         "In every project"
+    } else {
+        ""
     }
 }
 
@@ -151,7 +240,7 @@ fn drawn(index: &Index, id: Whose, connector: &Connector, account: Option<&Accou
         name: connector.name.clone(),
         address: servers::runs(&connector.server),
         host: servers::host_alone(&connector.server),
-        only_for: connector.is_for.name(&index.state),
+        only_for: limited_to(&index.state, &connector.used_in),
         in_the_menu: in_the_menu(&state, &way_in),
         wants_sign_in: wants_sign_in(&state, account),
         was_never_signed_in,
@@ -376,10 +465,10 @@ fn with_just_added(index: &Index, just_added: &[JustAdded]) -> Vec<Row> {
 mod tests {
     use super::*;
     use meh_link::{
-        api::WorkerInfo,
+        api::{WorkerInfo, settings::Change},
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
-        shared::{Device, McpServer, Project},
+        shared::{Device, McpServer, Project, Within},
     };
     use meh_proto::extension::Package;
     use serde_json::json;
@@ -400,7 +489,7 @@ mod tests {
         let connector = Connector {
             name,
             server,
-            is_for,
+            used_in: is_for.into(),
         };
         index.state.connectors.insert(id, connector);
         (index, id)
@@ -652,7 +741,7 @@ mod tests {
             let connector = Connector {
                 name: name.into(),
                 server: remote(true),
-                is_for: For::Every,
+                used_in: UsedIn::default(),
             };
             index.state.connectors.insert(id, connector);
             check(&index);
@@ -726,7 +815,7 @@ mod tests {
             let connector = Connector {
                 name: name.into(),
                 server: remote(false),
-                is_for,
+                used_in: is_for.into(),
             };
             let id = ConnectorId::made_at(at);
             index.state.connectors.insert(id, connector);
@@ -737,6 +826,12 @@ mod tests {
         let works = add(4, "board", For::Group("Work".into()));
         add(5, "Notes", For::Group("Home".into()));
         index.state.share_connectors();
+        let seen = |index: &Index| {
+            let all = differing_in(index, project).into_iter();
+            all.map(|it| (it.whose, it.is_on)).collect::<Vec<_>>()
+        };
+        assert_eq!(seen(&index), [(own.into(), true)]);
+        assert_eq!(not_in_a_project(&index, project), []);
         let tag = |id: ConnectorId| {
             rows(&index)
                 .into_iter()
@@ -750,12 +845,49 @@ mod tests {
     }
 
     #[test]
+    fn a_project_lists_whats_turned_off_there_and_offers_what_it_lacks() {
+        let (mut index, linear) = with(remote(false));
+        let [web, api] = [1, 2].map(ProjectId::made_at);
+        for project in [web, api] {
+            index.state.projects.insert(project, Project::default());
+        }
+        let turn = |index: &mut Index, within, on| {
+            let whose = linear.into();
+            let turned = Change::UsedIn { whose, within, on };
+            index.state.show(&turned, 1).unwrap();
+        };
+        let limited_to = |index: &Index| {
+            let its = &index.state.connectors[&linear].used_in;
+            super::limited_to(&index.state, its).unwrap_or_default()
+        };
+        let seen = |index: &Index, project| {
+            let is_on = |all: Vec<InAProject>| all.iter().map(|it| it.is_on).collect::<Vec<_>>();
+            let has = is_on(differing_in(index, project));
+            (has, not_in_a_project(index, project).len())
+        };
+        turn(&mut index, Within::Project(web), false);
+        assert_eq!(seen(&index, web), (vec![false], 1));
+        assert_eq!(seen(&index, api), (vec![], 0), "it has it as usual");
+        assert_eq!(limited_to(&index), "");
+
+        turn(&mut index, Within::Projects, false);
+        assert_eq!(seen(&index, web), (vec![], 1), "it's off as everywhere");
+        assert_eq!(limited_to(&index), "Chats");
+        turn(&mut index, Within::Project(api), true);
+        assert_eq!(seen(&index, api), (vec![true], 0));
+        assert_eq!(limited_to(&index), "Some projects");
+        turn(&mut index, Within::Chats, false);
+        turn(&mut index, Within::Project(api), false);
+        assert_eq!(limited_to(&index), "Nowhere");
+    }
+
+    #[test]
     fn one_that_waits_for_you_comes_first() {
         let (mut index, waiting) = with(remote(true));
         let another = Connector {
             name: "Board".into(),
             server: remote(false),
-            is_for: For::Every,
+            used_in: UsedIn::default(),
         };
         let connectors = &mut index.state.connectors;
         connectors.insert(ConnectorId::made_at(2), another);

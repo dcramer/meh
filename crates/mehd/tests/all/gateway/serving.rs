@@ -15,7 +15,7 @@ use meh_link::{
     },
     client::{Client, Stream},
     pairing::DeviceKind,
-    shared::{Connector, For, McpServer},
+    shared::{Connector, McpServer, Within},
 };
 use meh_proto::{
     event::{Archived, EventKind},
@@ -180,9 +180,11 @@ impl Bench {
         sets_key(&self.remote.app, connector, "KEY", KEY).await;
     }
 
-    async fn is_for(&self, connector: ConnectorId, is_for: For) {
-        self.sets([Change::ConnectorFor { connector, is_for }])
-            .await;
+    async fn uses(&self, connector: ConnectorId, all: &[(Within, bool)]) {
+        let whose = connector.into();
+        let all = all.iter().copied();
+        let all = all.map(|(within, on)| Change::UsedIn { whose, within, on });
+        self.sets(all.collect::<Vec<_>>()).await;
     }
 
     async fn sets(&self, changes: impl Into<Vec<Change>>) {
@@ -199,8 +201,13 @@ impl Bench {
             server: service.server(),
         };
         change(&self.remote.app, [add]).await;
-        self.is_for(connector, For::Project(self.remote.project))
-            .await;
+        let here = Within::Project(self.remote.project);
+        let only_here = [
+            (Within::Chats, false),
+            (Within::Projects, false),
+            (here, true),
+        ];
+        self.uses(connector, &only_here).await;
         let (of, name) = (Named::Connector(connector), name.to_owned());
         self.sets([Change::Name { of, name }]).await;
         (connector, service)
@@ -448,8 +455,10 @@ async fn one_that_moves_to_every_project_and_back_stays_in_a_thread_that_has_it(
     let before = bench.tools(thread).await;
     assert!(before.contains(&"board_find".to_owned()), "{before:?}");
     let project = bench.remote.project;
-    for (is_for, others_have_it) in [(For::Every, true), (For::Project(project), false)] {
-        bench.is_for(own, is_for).await;
+    let here = Within::Project(project);
+    for others_have_it in [true, false] {
+        let turned = [(Within::Projects, others_have_it), (here, true)];
+        bench.uses(own, &turned).await;
         let state = async || bench.remote.desk.state();
         let is_told = |state: &meh_link::shared::State| {
             state.projects[&other].connectors.contains(&own) == others_have_it
@@ -461,7 +470,8 @@ async fn one_that_moves_to_every_project_and_back_stays_in_a_thread_that_has_it(
     }
     assert_eq!(service.times("tools/call"), 2);
 
-    bench.is_for(own, For::Project(other)).await;
+    let turned = [(Within::Project(other), true), (here, false)];
+    bench.uses(own, &turned).await;
     bench.thread_has(thread, own, false).await;
     let refused = bench.ask(thread, "tools/call", call("board_find")).await;
     let refused = refused.unwrap_err();

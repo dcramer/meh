@@ -21,6 +21,7 @@ mod speech;
 pub mod themes;
 mod trail;
 mod usage;
+mod used_in;
 
 use crate::{
     hub::Hub,

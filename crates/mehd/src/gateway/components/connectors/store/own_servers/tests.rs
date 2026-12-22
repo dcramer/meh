@@ -10,7 +10,7 @@ use crate::{
     secrets::connector_secret,
     store::connector_names::Names,
 };
-use meh_link::shared::{For, McpServer, Project, State};
+use meh_link::shared::{McpServer, Project, State};
 use meh_proto::id::ProjectId;
 use rusqlite::Connection;
 use std::collections::BTreeMap;
@@ -138,7 +138,7 @@ fn a_projects_own_server_is_a_connector_only_for_it_with_its_keys() {
     let own: BTreeMap<_, _> = state.connectors.iter().collect();
     let own = own
         .into_iter()
-        .filter(|(_, it)| it.is_for.project() == Some(project(1)));
+        .filter(|(_, it)| it.used_in.only_for() == Some(project(1)));
     let mut names = vec![];
     for (id, its) in own {
         assert_eq!(old.holds(&connector_secret(*id, "KEY")), was(&keys[0]));
@@ -216,7 +216,8 @@ fn no_agent_gets_another_account_under_a_name_it_knew() {
                     }
                     let mut names = BTreeSet::new();
                     let all = state.connectors.values();
-                    let mut all = all.map(|it| (as_agents_know(&it.name), &it.is_for));
+                    let mut all =
+                        all.map(|it| (as_agents_know(&it.name), format!("{:?}", it.used_in)));
                     assert!(all.all(|it| names.insert(it)), "{:?}", state.connectors);
                 }
             }
@@ -250,6 +251,9 @@ fn updating_again_comes_to_the_same() {
         once,
         "after it went back to the last version"
     );
-    let own = once.connectors.values().find(|it| it.is_for != For::Every);
+    let own = once
+        .connectors
+        .values()
+        .find(|it| it.used_in.only_for().is_some());
     assert_eq!(own.unwrap().name, "sentry-2");
 }

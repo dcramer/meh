@@ -5,9 +5,10 @@ use crate::{
     place,
     seen::on_one_line,
     shared::{
-        Diagnostics, For, State,
+        Diagnostics, For, State, Whose, Within,
         advanced::Limit,
         setting::{CantSet, Setting, has_room, named, put_in, there},
+        shares,
     },
 };
 use meh_proto::{
@@ -74,9 +75,10 @@ pub enum Change {
         of: Grouped,
         group: Option<String>,
     },
-    ConnectorFor {
-        connector: ConnectorId,
-        is_for: For,
+    UsedIn {
+        whose: Whose,
+        within: Within,
+        on: bool,
     },
     DeviceTag {
         device: DeviceId,
@@ -169,7 +171,12 @@ pub enum Change {
         models: BTreeSet<String>,
         on: bool,
     },
-    #[serde(rename = "project_setup", alias = "pick_skills", alias = "diagnostics")]
+    #[serde(
+        rename = "project_setup",
+        alias = "pick_skills",
+        alias = "diagnostics",
+        alias = "connector_for"
+    )]
     FromAnOlderApp {},
 }
 
@@ -245,14 +252,22 @@ pub(super) fn found_for(state: &State, asked: &For) -> Result<For, CantSet> {
     Ok(For::in_group(group_in(state, asked.group())?))
 }
 
-fn put_connector(state: &mut State, connector: ConnectorId, asked: &For) -> Result<(), CantSet> {
-    let is_for = found_for(state, asked)?;
-    let name = there(&mut state.connectors, &connector, "connector")?
-        .name
-        .clone();
-    state.may_be_called(connector, &name, &is_for)?;
-    there(&mut state.connectors, &connector, "connector")?.is_for = is_for;
-    Ok(())
+fn turn_in(state: &mut State, whose: Whose, within: Within, on: bool) -> Result<(), CantSet> {
+    let what = match whose {
+        Whose::Connector(_) => "connector",
+        Whose::Extension(_) => "extension with tools",
+    };
+    let mut used_in = state.used_in(whose).ok_or(CantSet::Gone(what))?.clone();
+    if let Within::Project(project) = within {
+        not_for_chats(state, project)?;
+        let its = there(&mut state.projects, &project, "project")?;
+        if on && !shares(&its.group, &used_in.group) {
+            let group = used_in.group.unwrap_or_default();
+            return Err(CantSet::Refused(format!("{} isn't in {group}", its.name)));
+        }
+    }
+    used_in.turn(within, on);
+    state.use_in(whose, used_in)
 }
 
 impl Pick {
@@ -299,7 +314,7 @@ impl Setting for Change {
                 let group = group_in(state, group.as_ref())?;
                 of.put_in(state, group)?;
             }
-            Self::ConnectorFor { connector, is_for } => put_connector(state, *connector, is_for)?,
+            Self::UsedIn { whose, within, on } => turn_in(state, *whose, *within, *on)?,
             Self::DeviceTag { device, tag, on } => {
                 let tags = &mut there(&mut state.devices, device, "device")?.tags;
                 if !on {
@@ -454,16 +469,18 @@ impl Setting for Change {
                 format!("renamed {} to {}", of.named(state), on_one_line(name))
             }
             Self::Group { of, group } => put_in(&of.named(state), group.as_deref()),
-            Self::ConnectorFor { connector, is_for } => {
-                let whose = match is_for {
-                    For::Every => "every project".to_owned(),
-                    For::Group(group) => format!("the group {group}"),
-                    For::Project(project) => {
-                        format!("the project {}", state.project_name(*project))
-                    }
+            Self::UsedIn { whose, within, on } => {
+                let whose = match whose {
+                    Whose::Connector(id) => format!("the connector {}", state.connector_name(*id)),
+                    Whose::Extension(id) => format!("the tools of {id}"),
                 };
-                let name = state.connector_name(*connector);
-                format!("made the connector {name} for {whose}")
+                let within = match within {
+                    Within::Chats => "chats".to_owned(),
+                    Within::Projects => "all projects".to_owned(),
+                    Within::Project(id) => format!("the project {}", state.project_name(*id)),
+                };
+                let did = if *on { "on" } else { "off" };
+                format!("turned {whose} {did} in {within}")
             }
             Self::DeviceTag { device, tag, on } => {
                 let device = state.device_name(*device);
@@ -626,10 +643,10 @@ impl Named {
                 return state.set_on_all_with_its_key(id, |its| its.name.clone_from(&name));
             }
             Self::Connector(id) => {
-                let is_for = there(&mut state.connectors, &id, "connector")?
-                    .is_for
+                let used_in = there(&mut state.connectors, &id, "connector")?
+                    .used_in
                     .clone();
-                state.may_be_called(id, &name, &is_for)?;
+                state.may_be_called(id, &name, &used_in)?;
                 &mut there(&mut state.connectors, &id, "connector")?.name
             }
         };
@@ -659,7 +676,12 @@ impl Grouped {
             Self::Profile(id) => {
                 return state.set_on_all_with_its_key(*id, |its| its.group.clone_from(&group));
             }
-            Self::Connector(id) => return put_connector(state, *id, &For::in_group(group)),
+            Self::Connector(id) => {
+                let its = there(&mut state.connectors, id, "connector")?;
+                let mut used_in = its.used_in.clone();
+                used_in.group = group;
+                return state.use_in((*id).into(), used_in);
+            }
             Self::Skills(repository) => {
                 &mut there(&mut state.skills, repository, "repository of skills")?.group
             }

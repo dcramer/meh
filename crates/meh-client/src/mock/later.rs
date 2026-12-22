@@ -198,6 +198,7 @@ fn index_with_everything() -> Index {
             },
         }),
     );
+    all["state"]["extensions_used_in"] = json!({"coverage": {"chats": false}});
     all["state"]["keys"] = json!({key: {"models": ["X"], "off": [profile]}});
     let read: Index = serde_json::from_value(all).unwrap();
     are_full!(&read, Index {
@@ -222,6 +223,7 @@ fn index_with_everything() -> Index {
             channel,
             advanced,
             runs_on,
+            extensions_used_in,
             extensions_off,
             extensions,
             extensions_gone,

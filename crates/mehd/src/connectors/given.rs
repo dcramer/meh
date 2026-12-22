@@ -130,7 +130,7 @@ pub fn that_are_off(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::shared::{Connector, For, McpServer, Project, Skills};
+    use meh_link::shared::{Connector, McpServer, Project, Skills, UsedIn};
     use meh_proto::{id::ConnectorId, skills::Picked};
 
     fn with(connectors: &[&str]) -> (State, ProjectId) {
@@ -144,7 +144,7 @@ mod tests {
                     secrets: BTreeMap::new(),
                     sign_in: false,
                 },
-                is_for: For::Every,
+                used_in: UsedIn::default(),
             };
             let id = ConnectorId::made_at(n);
             state.connectors.insert(id, connector);

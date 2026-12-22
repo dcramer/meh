@@ -1,6 +1,5 @@
 use crate::{
     over::{Line, below},
-    rows::Row,
     shell::{At, Shell},
     ui::{self, sentence},
 };
@@ -20,6 +19,7 @@ pub enum Grouped {
     Skills(skills::Id),
     Device(DeviceId),
     Project(ProjectId),
+    Connector(ConnectorId),
 }
 
 pub type PickGroup = Rc<dyn Fn(&mut Shell, Option<String>, &mut Context<Shell>)>;
@@ -32,6 +32,7 @@ impl Grouped {
             Self::Skills(id) => state.skills.get(id.find(state)?)?.group.clone(),
             Self::Device(id) => state.devices.get(&id)?.group.clone(),
             Self::Project(id) => state.projects.get(&id)?.group.clone(),
+            Self::Connector(id) => state.connectors.get(&id)?.used_in.group.clone(),
         }
     }
 
@@ -41,6 +42,7 @@ impl Grouped {
             Self::Skills(id) => settings::Grouped::Skills(id.find(state)?.clone()),
             Self::Device(id) => settings::Grouped::Device(id),
             Self::Project(id) => settings::Grouped::Project(id),
+            Self::Connector(id) => settings::Grouped::Connector(id),
         };
         Some(Change::Group { of, group })
     }
@@ -48,6 +50,7 @@ impl Grouped {
     fn what_none_means(self) -> &'static str {
         match self {
             Self::Project(_) => "",
+            Self::Connector(_) => "For every group",
             _ => "For every project",
         }
     }
@@ -135,25 +138,6 @@ impl Shell {
         }));
         let at = self.spots.menu(key);
         self.show_menu_of("projects", at, below(lines, [new]), window, cx);
-    }
-
-    pub fn used_by_row(&self, id: ConnectorId, cx: &mut Context<Self>) -> Stateful<Div> {
-        let index = &self.hub.read(cx).index;
-        let its = index.state.connectors.get(&id);
-        let now = its.map(|its| its.is_for.clone()).unwrap_or_default();
-        let words = connectors::used_by(index, &now);
-        let alone = now.group().and_then(|its| nobody_is_in(its, &index.state));
-        let pick: PickFor = Rc::new(move |shell, is_for, cx| {
-            let connector = id;
-            shell.change(Change::ConnectorFor { connector, is_for }, cx);
-        });
-        let select = ui::select("used-by", None, words.clone(), &self.spots, cx)
-            .aria_label(format!("Used by: {words}"))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.show_who_uses_it("used-by", &now, &pick, window, cx);
-            }));
-        let row = Row::new("Used by").detail(alone.unwrap_or_default());
-        row.control(select).render(cx)
     }
 
     pub fn who_uses_the_new_one(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

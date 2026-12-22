@@ -1,11 +1,9 @@
 #[cfg(test)]
 mod tests;
 
-use super::{Connector, Project, State, setting::CantSet};
-use crate::servers::as_agents_know;
-use meh_proto::id::{ConnectorId, ProjectId};
+use super::State;
+use meh_proto::id::ProjectId;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(from = "Said", into = "Said")]
@@ -91,68 +89,5 @@ impl For {
             Self::Group(group) => Some(group.clone()),
             Self::Project(project) => Some(state.project_name(*project)),
         }
-    }
-
-    fn includes(&self, id: ProjectId, project: &Project) -> bool {
-        match self {
-            Self::Every => true,
-            Self::Group(group) => project.group.as_ref() == Some(group),
-            Self::Project(its) => *its == id,
-        }
-    }
-}
-
-fn those_of(
-    all: &BTreeMap<ConnectorId, Connector>,
-    id: ProjectId,
-    project: &Project,
-) -> BTreeSet<ConnectorId> {
-    let mut narrowest: BTreeMap<String, (&For, ConnectorId)> = BTreeMap::new();
-    for (connector, it) in all.iter().filter(|(_, it)| it.is_for.includes(id, project)) {
-        let name = as_agents_know(&it.name);
-        let known = narrowest.get(&name);
-        if known.is_none_or(|(is_for, _)| it.is_for > **is_for) {
-            narrowest.insert(name, (&it.is_for, *connector));
-        }
-    }
-    narrowest.into_values().map(|(_, id)| id).collect()
-}
-
-impl State {
-    pub fn share_connectors(&mut self) {
-        for (id, project) in &mut self.projects {
-            project.connectors = those_of(&self.connectors, *id, project);
-        }
-    }
-
-    pub fn connectors_only_for(&self, project: ProjectId) -> impl Iterator<Item = ConnectorId> {
-        let all = self.connectors.iter();
-        let its = all.filter(move |(_, it)| it.is_for == For::Project(project));
-        its.map(|(id, _)| *id)
-    }
-
-    pub fn is_called(&self, name: &str, is_for: &For) -> Option<ConnectorId> {
-        let name = as_agents_know(name);
-        let mut all = self.connectors.iter();
-        let its = all.find(|(_, it)| it.is_for == *is_for && as_agents_know(&it.name) == name);
-        its.map(|(id, _)| *id)
-    }
-
-    pub fn may_be_called(
-        &self,
-        connector: ConnectorId,
-        name: &str,
-        is_for: &For,
-    ) -> Result<(), CantSet> {
-        if self
-            .is_called(name, is_for)
-            .is_none_or(|it| it == connector)
-        {
-            return Ok(());
-        }
-        let whose = is_for.name(self);
-        let whose = whose.unwrap_or_else(|| "every project".to_owned());
-        let why = format!("{whose} already has a connector called {name}");
-        Err(CantSet::Refused(why))
     }
 }

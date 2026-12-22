@@ -12,7 +12,7 @@ use meh_link::{
         connectors::{GetOffers, Offer, Offers, RemoveConnector, SetConnectorKey},
         settings::{Change, Grouped},
     },
-    shared::{For, Project},
+    shared::{For, Project, UsedIn},
 };
 use meh_proto::{
     id::{DeviceId, ProjectId},
@@ -295,8 +295,8 @@ async fn what_was_found_in_a_project_is_only_for_it_whatever_was_asked() {
     office.gives_its_keys(&[("BOARD_KEY", "hush")]).await;
     meh_testing::soon(adding).await.unwrap().unwrap();
     let state = office.bench.gateway.index().state;
-    let is_for = &state.connectors[&asked.connector].is_for;
-    assert_eq!(is_for, &For::Project(project));
+    let used_in = &state.connectors[&asked.connector].used_in;
+    assert_eq!(used_in.only_for(), Some(project));
 }
 
 #[tokio::test]
@@ -479,7 +479,7 @@ fn a_name_in_use_gets_a_number_whatever_its_case() {
     let linear = meh_link::shared::Connector {
         name: "linear".into(),
         server: read("board").unwrap().1,
-        is_for: For::Every,
+        used_in: UsedIn::default(),
     };
     settings.connectors.insert(connector(), linear);
     let free = |name, is_for| a_free_name(&settings, name, &is_for);

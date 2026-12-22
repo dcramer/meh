@@ -816,7 +816,7 @@ mod tests {
         },
         keys::DeviceKey,
         pairing::{DeviceKind, Introduction},
-        shared::{Connector, For, McpServer},
+        shared::{Connector, McpServer, UsedIn},
     };
     use meh_proto::{
         id::{ConnectorId, DeviceId, ProfileId},
@@ -992,7 +992,7 @@ mod tests {
                 args: vec![],
                 secrets: vec![secret.into()],
             },
-            is_for: For::Every,
+            used_in: UsedIn::default(),
         }
     }
 

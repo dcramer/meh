@@ -9,7 +9,7 @@ use meh_link::{
     keys::DeviceKey,
     pairing::DeviceKind,
     release::Version,
-    shared::{Connector, Device, For, McpServer, Profile, Project, Skills, State, Where},
+    shared::{Connector, Device, McpServer, Profile, Project, Skills, State, UsedIn, Where},
 };
 use meh_proto::{
     content::Block,
@@ -139,7 +139,7 @@ fn connector(its: &Those) -> Connector {
     Connector {
         name: its.named("docs"),
         server,
-        is_for: For::Every,
+        used_in: UsedIn::default(),
     }
 }
 
@@ -179,6 +179,11 @@ fn settings(db: &Connection, its: &Those) {
         ("connector", its.connector.to_string(), json!(connector)),
         ("skills", its.named("acme/skills"), json!(skills)),
         ("extension", is_on(its), extension),
+        (
+            "extension_used_in",
+            is_on(its),
+            json!({"own": {its.project.to_string(): false}}),
+        ),
         ("account", is_on(its), json!({})),
         ("extension", its.named("own:gone"), gone),
     ] {

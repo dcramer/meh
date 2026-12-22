@@ -17,7 +17,7 @@ use meh_link::{
     keys::DeviceKey,
     load::{Load, LoadReport, MOMENT_MS, Moment, Room, ThreadLoad, moment_of},
     pairing::{Bytes, DeviceKind},
-    shared::{Connector, Device, For, Gateway, McpServer, Profile, Project, Skills},
+    shared::{Connector, Device, Gateway, McpServer, Profile, Project, Skills, UsedIn},
 };
 use meh_proto::{
     content::{Block, Data, Size as ImageSize},
@@ -332,7 +332,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
                 secrets: BTreeMap::new(),
                 sign_in: true,
             },
-            is_for: For::Every,
+            used_in: UsedIn::default(),
         },
     );
     index.sign_ins.insert(

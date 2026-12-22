@@ -1,11 +1,11 @@
 use super::found::is_match;
 use crate::{
-    rows::{Head, group},
+    rows::{Head, group, section, section_of},
     shell::{At, Shell},
     ui,
 };
 use gpui_kit::*;
-use meh_client::connectors::Shown;
+use meh_client::connectors::{self, Shown};
 use meh_link::shared::Project;
 use meh_proto::id::ProjectId;
 
@@ -30,12 +30,14 @@ impl Shell {
             mut offers,
             mut found,
         } = shown;
+        let mut others = connectors::not_in_a_project(&self.hub.read(cx).index, id);
         let has_none = offers.is_empty() && found.is_empty();
-        let count = offers.len() + found.len();
+        let count = others.len() + offers.len() + found.len();
         let search = self.search_for(SEARCH, "Search connectors", count, window, cx);
         offers.retain(|it| is_match(&search, it));
         found.retain(|it| is_match(&search, it));
-        let about = format!("What you add here is only for {name}.");
+        others.retain(|it| search.finds(&it.name, &[Some(it.leads_to.as_str())]));
+        let about = format!("Something new you add here is only for {name}.");
         let shell = cx.weak_entity();
         let head = Head::new(TITLE)
             .below(self.at, &shell, cx)
@@ -50,14 +52,24 @@ impl Shell {
         if !added.is_empty() {
             content.push(group(added));
         }
+        let has_others = !others.is_empty();
+        if has_others {
+            let rows = others.into_iter();
+            let rows = rows.map(|it| self.line_of_one_to_add(it, id, window, cx));
+            content.push(section("Yours", rows.collect::<Vec<_>>()));
+        }
         if has_none {
             content.extend(self.why_no_offers(cx));
-        } else if offers.is_empty() && found.is_empty() {
+        } else if !has_others && offers.is_empty() && found.is_empty() {
             content.push(ui::nothing_found(cx));
         }
         if !offers.is_empty() {
             let columns = self.columns(window);
-            content.push(self.render_cells(offers, columns, window, cx));
+            let offers = self.render_cells(offers, columns, window, cx);
+            content.push(match has_others {
+                true => section_of("Add more", div(), offers),
+                false => offers,
+            });
         }
         if !found.is_empty() {
             content.push(self.render_found_matches(found, window, cx));

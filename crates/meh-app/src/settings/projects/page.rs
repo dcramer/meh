@@ -15,7 +15,7 @@ use meh_client::{
     known::Is,
     project_page::{
         From, Icon, LeadsTo, NO_INSTRUCTIONS, SetupFailed, Shared, WITHOUT_INSTRUCTIONS, not_added,
-        own_connectors, setup_failed, shared_connectors, shared_skills, sign_in_problem,
+        own_connectors, setup_failed, shared_connectors, shared_skills, sign_in_problems,
     },
     prompts::{NEW_SKILL, WRITE_INSTRUCTIONS, fix_setup},
     skills::details::Which,
@@ -25,7 +25,7 @@ use meh_link::{
         guide::ProjectGuide,
         settings::{Change, SetupPart},
     },
-    shared::{Setup, Whose},
+    shared::{Setup, Whose, Within},
 };
 use meh_proto::id::ProjectId;
 use std::sync::Arc;
@@ -94,9 +94,7 @@ impl Shell {
     fn problems_of_project(&self, id: ProjectId, cx: &mut Context<Self>) -> Option<AnyElement> {
         let index = &self.hub.read(cx).index;
         let setup = setup_failed(index, id);
-        let signs_in = own_connectors(index, id).into_iter();
-        let signs_in = signs_in.filter_map(|it| Some((it.id, sign_in_problem(&it)?)));
-        let signs_in: Vec<_> = signs_in.collect();
+        let signs_in = sign_in_problems(index, id);
         let setup = setup.map(|its| self.setup_problem(id, its, cx));
         let signs_in = signs_in.into_iter().map(|(it, words)| {
             let button = self.sign_in_button(it, "Sign in", false, cx);
@@ -248,7 +246,7 @@ impl Shell {
         let mut rows: Vec<_> = rows.collect();
         let shared = shared_skills(&self.hub.read(cx).index, id);
         if !search.is_on() {
-            rows.extend(self.shared_rows("shared-skills", shared, cx));
+            rows.extend(self.shared_rows("shared-skills", shared, None, cx));
         }
         let add = self.in_a_thread(id, "New skill", NEW_SKILL, cx);
         if read.guide.is_none() {
@@ -277,16 +275,16 @@ impl Shell {
         let mut offers = not_added(offers, id);
         let (count, words) = (own.len() + offers.len(), "Search its connectors");
         let search = self.search_for(ITS_CONNECTORS, words, count, window, cx);
-        own.retain(|it| search.finds(&it.name, &[Some(&*it.address)]));
+        own.retain(|it| search.finds(&it.name, &[Some(it.leads_to.as_str())]));
         offers.retain(|(it, _)| search.finds(&it.is.name, &[]));
         let own = own.into_iter();
-        let own = own.map(|it| self.connector_line_of_a_project(it, window, cx));
+        let own = own.map(|it| self.connector_line_of_a_project(it, id, window, cx));
         let mut rows: Vec<_> = own.collect();
         for (offer, file) in offers {
             rows.push(self.offer_line_of_a_project(offer, file, window, cx));
         }
         if !search.is_on() {
-            rows.extend(self.shared_rows("shared-connectors", shared, cx));
+            rows.extend(self.shared_rows("shared-connectors", shared, Some(id), cx));
         }
         let add = ui::button("add-connector", ADD_CONNECTOR, Weight::Plain, cx).on_click(
             cx.listener(move |shell, _, window, cx| shell.go(At::AddConnector(id), window, cx)),
@@ -303,6 +301,7 @@ impl Shell {
         &self,
         key: &'static str,
         shared: Shared,
+        turns_off_in: Option<ProjectId>,
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
         if shared.all.is_empty() {
@@ -319,7 +318,7 @@ impl Shell {
         let row = Row::new(shared.title).icon("layers", cx).in_brief();
         let row = row.detail(shared.about).unfolds(key, is_open, turn);
         let all = shared.all.into_iter().filter(|_| is_open).enumerate();
-        let all = all.map(|(at, from)| self.shared_row((key, at), from, cx));
+        let all = all.map(|(at, from)| self.shared_row((key, at), from, turns_off_in, cx));
         let all: Vec<_> = all.collect();
         [row.render(cx)].into_iter().chain(all).collect()
     }
@@ -328,6 +327,7 @@ impl Shell {
         &self,
         key: (&'static str, usize),
         from: From,
+        turns_off_in: Option<ProjectId>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let icon = match &from.icon {
@@ -349,13 +349,22 @@ impl Shell {
             .child(icon)
             .child(words);
         let kept_in = ui::quiet(from.kept_in, cx).flex_none().into_any_element();
+        let switch = match from.leads_to {
+            LeadsTo::Whose(whose) => turns_off_in.map(|project| {
+                let within = Within::Project(project);
+                self.switch_within(whose, within, from.name.clone(), true, cx)
+            }),
+            LeadsTo::Skills(_) => None,
+        };
+        let ends = [kept_in].into_iter();
+        let ends = ends.chain(switch.map(IntoElement::into_any_element));
         let to = match from.leads_to {
             LeadsTo::Skills(id) => At::Skills(id),
             LeadsTo::Whose(Whose::Connector(id)) => At::Connector(id),
             LeadsTo::Whose(Whose::Extension(id)) => At::ExtensionSettings(id),
         };
         let go = cx.listener(move |shell, _, window, cx| shell.go(to, window, cx));
-        let row = Row::new(from.name).two_lines(who, vec![kept_in], true);
+        let row = Row::new(from.name).two_lines(who, ends.collect(), true);
         row.opens(key, go).render(cx)
     }
 

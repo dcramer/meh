@@ -1720,7 +1720,7 @@ impl Desk {
         let connector = found.ok_or("that connector was removed")?;
         let serving = Serving::connector(id, &connector);
         let (secrets, token) = secrets_for(&serving, lent)?;
-        let folder = match connector.is_for.project() {
+        let folder = match connector.used_in.only_for() {
             Some(project) => {
                 let held = self.0.held.lock().unwrap();
                 let folder = held.checkouts.get(&project).cloned();
@@ -2184,7 +2184,7 @@ fn asked(order: &Order) -> Span {
 mod tests {
     use super::*;
     use crate::{mcp::Listed, no_agents, secrets::connector_secret};
-    use meh_link::shared::{Connector, For, McpServer};
+    use meh_link::shared::{Connector, McpServer, UsedIn};
     use meh_proto::{
         content::Block,
         event::ModelChoice,
@@ -2421,7 +2421,7 @@ mod tests {
                 args: vec![started.display().to_string()],
                 secrets: vec!["NOTES_KEY".into()],
             },
-            is_for: For::Every,
+            used_in: UsedIn::default(),
         };
         let serving = Serving::connector(id, &connector);
         let hello = serde_json::json!({});

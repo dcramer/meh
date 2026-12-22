@@ -254,7 +254,7 @@ impl Desk {
 mod tests {
     use super::*;
     use crate::{adapter::skills::in_packs, packs::about::LONGEST_FOR_AGENTS};
-    use meh_link::shared::{AgreedSkill, Connector, For, McpServer};
+    use meh_link::shared::{AgreedSkill, Connector, McpServer, UsedIn};
     use meh_proto::id::ConnectorId;
 
     fn why() -> String {
@@ -269,7 +269,7 @@ mod tests {
                 secrets: BTreeMap::new(),
                 sign_in: false,
             },
-            is_for: For::Every,
+            used_in: UsedIn::default(),
         };
         Offered::Connector(Box::new(Given {
             label: "sentry".into(),

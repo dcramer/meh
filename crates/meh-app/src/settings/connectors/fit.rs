@@ -136,6 +136,15 @@ pub struct Act {
     pub draw: Box<dyn FnOnce(bool) -> AnyElement>,
 }
 
+impl Act {
+    pub fn just(it: Stateful<Div>) -> Self {
+        Self {
+            words: None,
+            draw: Box::new(|_| it.into_any_element()),
+        }
+    }
+}
+
 pub struct Entry {
     pub icon: Div,
     pub name: SharedString,

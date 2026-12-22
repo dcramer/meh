@@ -9,7 +9,7 @@ use crate::{
     habitat::{self, HabitatKind, Sandboxes, Wanted},
     load::{Load, Short},
     pairing::DeviceKind,
-    shared::{Connector, Device, For, Project, State, Where, shares},
+    shared::{Connector, Device, Project, State, Where, shares},
 };
 use meh_proto::{
     extension::{Works, is_from_an_extension, name_of, ready_tag, tags_which},
@@ -288,17 +288,18 @@ pub fn gets_connector(index: &Index, id: DeviceId, connector: ConnectorId) -> bo
 }
 
 pub fn could_get_connector(device: &Device, connector: &Connector) -> bool {
-    let reaches_it = match &connector.is_for {
-        For::Every => device.group.is_none(),
-        For::Group(group) => device.group.as_ref().is_none_or(|its| its == group),
-        For::Project(_) => false,
+    let used_in = &connector.used_in;
+    let reaches_it = match &used_in.group {
+        _ if !used_in.chats && !used_in.projects => false,
+        None => device.group.is_none(),
+        Some(group) => device.group.as_ref().is_none_or(|its| its == group),
     };
     reaches_it && device.may_have_keys() && !device.is_outdated()
 }
 
 pub fn may_try_connector(index: &Index, id: DeviceId, connector: ConnectorId) -> bool {
     let its = index.state.connectors.get(&connector);
-    let its_project = its.and_then(|its| its.is_for.project());
+    let its_project = its.and_then(|its| its.used_in.only_for());
     let has_it = |project: ProjectId| {
         let info = index.workers.get(&id);
         info.is_some_and(|info| info.projects.has.contains(&project))
@@ -859,7 +860,7 @@ pub fn groups(state: &State) -> BTreeSet<String> {
     let devices = state.devices.values().map(|it| &it.group);
     let all = projects.chain(profiles).chain(devices).flatten();
     let connectors = state.connectors.values();
-    let connectors = connectors.filter_map(|it| it.is_for.group());
+    let connectors = connectors.filter_map(|it| it.used_in.group.as_ref());
     all.chain(connectors).cloned().collect()
 }
 
@@ -908,7 +909,7 @@ mod tests {
         },
         habitat::Sandboxes,
         keys::DeviceKey,
-        shared::{Connector, For, McpServer, Profile},
+        shared::{Connector, For, McpServer, Profile, UsedIn},
     };
     use meh_proto::extension::{Fix, Kept, Package, SINCE_AGENTS};
     use meh_proto::profile::Harness;
@@ -1787,7 +1788,7 @@ mod tests {
         let its = Connector {
             name: "Sentry".into(),
             server: now.clone(),
-            is_for: For::Every,
+            used_in: UsedIn::default(),
         };
         bench.index.state.connectors.insert(connector, its);
         let project = bench.index.state.projects.get_mut(&bench.project);
@@ -1830,7 +1831,7 @@ mod tests {
                     args: vec![],
                     secrets: vec![],
                 },
-                is_for: For::Project(project),
+                used_in: For::Project(project).into(),
             },
         );
         bench.index.state.share_connectors();
@@ -1851,7 +1852,7 @@ mod tests {
         let its = bench.index.state.connectors.get_mut(&connector).unwrap();
         let device = &bench.index.state.devices[&could];
         assert!(!could_get_connector(device, its));
-        its.is_for = For::Every;
+        its.used_in = UsedIn::default();
         assert!(could_get_connector(device, its));
         assert_eq!(tries(&bench), [true, true]);
     }

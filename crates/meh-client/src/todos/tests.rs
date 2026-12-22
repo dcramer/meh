@@ -10,7 +10,7 @@ use meh_link::{
     habitat::{HabitatKind, Sandboxes},
     keys::DeviceKey,
     pairing::DeviceKind,
-    shared::{Connector, Device, For, McpServer, Profile},
+    shared::{Connector, Device, McpServer, Profile, UsedIn},
 };
 use meh_proto::{
     extension::{ExtensionId, Kept, Package},
@@ -109,7 +109,7 @@ impl Home {
                 secrets: [].into(),
                 sign_in: true,
             },
-            is_for: For::Every,
+            used_in: UsedIn::default(),
         };
         self.index.state.connectors.insert(id, linear);
         let skill = |name: &str| connector_skills::ConnectorSkill {

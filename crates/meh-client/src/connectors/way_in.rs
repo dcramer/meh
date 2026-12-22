@@ -267,7 +267,7 @@ mod tests {
         let connector = Connector {
             name: "Linear".into(),
             server,
-            is_for: meh_link::shared::For::Every,
+            used_in: meh_link::shared::UsedIn::default(),
         };
         way_in(&with_forge(), &connector, None, state, NOW)
     }

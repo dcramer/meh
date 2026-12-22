@@ -254,7 +254,7 @@ impl Shell {
         let brings = self.what_it_brings(&it, cx);
         let changed = self.what_changed(&it, cx);
         let skills = self.its_skills(&it, window, cx);
-        let used_by = self.used_by_row(id, cx);
+        let used_in = self.render_used_in(id.into(), cx);
         let head = Head::new(it.name)
             .lead(icon)
             .below(self.at, &cx.weak_entity(), cx)
@@ -265,9 +265,9 @@ impl Shell {
         content.extend(changed);
         content.push(group(way_in));
         content.extend(how_it_goes);
+        content.extend(used_in);
         content.extend(skills);
         content.extend(brings);
-        content.push(group([used_by]));
         content
     }
 
@@ -576,16 +576,12 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let index = &self.hub.read(cx).index;
-        let Some(Known { name, is_for, .. }) = index.state.connectors.get(&id) else {
+        let Some(Known { name, .. }) = index.state.connectors.get(&id) else {
             return;
         };
-        let used_by = connectors::used_by(index, is_for).replace("Every project", "every project");
-        let what = format!(
-            "Agents lose its tools in {used_by}, and your gateway forgets its key or sign-in."
-        );
         self.confirm_removal(
             format!("Remove {name}?"),
-            what,
+            "Agents lose its tools, and your gateway forgets its key or sign-in.",
             vec![],
             "Remove connector",
             then(move |shell, window, cx| {

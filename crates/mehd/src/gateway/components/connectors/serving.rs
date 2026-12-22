@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     connectors::{
-        Learned, Secrets, Serving, Source, Spoke, described::Described, services, serving,
+        Learned, Secrets, Serving, Source, Spoke, described::Described, services_in, serving,
         tried::Tried,
     },
     gateway::{
@@ -571,7 +571,7 @@ fn finds(
     let project = runs_there(view, worker, asked.thread)?;
     let index = view.index();
     let all = serving_in(&index.state, project).into_iter();
-    let mut all = all.chain(services(&index.state));
+    let mut all = all.chain(services_in(&index.state, project));
     let found = all.find(|serving| serving.leads() == asked.connector);
     found.ok_or_else(|| NOT_THERE.to_owned())
 }

@@ -13,7 +13,7 @@ use crate::{
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{
-        Device, For, McpServer, Profile, Project, Setup,
+        Device, For, McpServer, Profile, Project, Setup, Within,
         advanced::{Limit, TemporaryLimit},
     },
 };
@@ -120,6 +120,12 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
         by: extension(),
         choice,
     };
+    let connector = all.connector;
+    let used_in = |within, on| Change::UsedIn {
+        whose: connector.into(),
+        within,
+        on,
+    };
     let own = ReportTo::Own("https://a@example.com/1".into());
     let part = |part| Change::SetUpWorktrees { project, part };
     let skills = |pick| Change::Skills {
@@ -154,6 +160,18 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
                 name: "Board".into(),
             },
             "renamed the connector Linear to Board",
+        ),
+        (
+            used_in(Within::Projects, false),
+            "turned the connector Board off in all projects",
+        ),
+        (
+            used_in(Within::Project(project), true),
+            "turned the connector Board on in the project site",
+        ),
+        (
+            used_in(Within::Chats, true),
+            "turned the connector Board on in chats",
         ),
         (
             Change::Group {
@@ -709,6 +727,7 @@ fn an_older_app_hears_that_it_has_to_update() {
     for old in [
         json!({"type": "project_setup", "project": project, "setup": {"script": "npm ci"}}),
         json!({"type": "pick_skills", "repository": "acme/skills", "picked": "all"}),
+        json!({"type": "connector_for", "connector": "x", "is_for": null}),
         json!({"type": "diagnostics", "diagnostics": {"share": true}}),
     ] {
         let change = serde_json::from_value::<Change>(old).unwrap();

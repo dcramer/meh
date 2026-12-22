@@ -73,6 +73,8 @@ impl Shell {
             let last = self.what_agents_get(id, its, cx);
             content.extend((!last.is_empty()).then(|| group(last)));
         }
+        let is_on = self.hub.read(cx).index.state.has_on(id.as_str());
+        content.extend(is_on.then(|| self.render_used_in(id.into(), cx)).flatten());
         if let Some(it) = self.extension(id.as_str(), cx) {
             let does = Permissions::of(&*it).side_by_side(cx);
             content.push(section_of("What it does", div(), does));
@@ -193,8 +195,8 @@ impl Shell {
         let also: Vec<_> = also
             .filter_map(|id| {
                 let connector = index.state.connectors.get(&id)?;
-                let used_by = connectors::used_by(index, &connector.is_for);
-                Some((id, connector.name.clone(), used_by))
+                let limited_to = connectors::limited_to(&index.state, &connector.used_in);
+                Some((id, connector.name.clone(), limited_to.unwrap_or_default()))
             })
             .collect();
         let tools = server.map(|server| {
@@ -217,7 +219,7 @@ impl Shell {
                 .render(cx)
         });
         let commands: Vec<_> = commands.collect();
-        let also = also.into_iter().map(|(id, name, used_by)| {
+        let also = also.into_iter().map(|(id, name, limited_to)| {
             let remove = ui::button(
                 SharedString::from(format!("remove-{id}")),
                 "Remove",
@@ -230,7 +232,7 @@ impl Shell {
             .named(format!("Remove the connector {name}"));
             Row::new(format!("You also have a {name} connector"))
                 .icon("plug", cx)
-                .detail(used_by)
+                .detail(limited_to)
                 .control(remove)
                 .render(cx)
         });

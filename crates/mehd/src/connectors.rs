@@ -89,9 +89,9 @@ pub fn serving(
         tried.is_some_and(|tried| tried.source.is_a_version_of(&kept.source))
     };
     let mut kept = extensions;
-    kept.retain(|kept| !is_tried(kept));
-    let services =
-        services(state).filter(|service| has_its_account(state, service) && !is_tried(service));
+    kept.retain(|kept| !is_tried(kept) && is_used_in(state, project, kept));
+    let services = services_in(state, project)
+        .filter(|service| has_its_account(state, service) && !is_tried(service));
     let services: Vec<_> = services.collect();
     let mut taken = BTreeSet::new();
     let own_names = connectors.chain(tried).chain(kept);
@@ -106,6 +106,15 @@ pub fn serving(
 pub fn services(state: &State) -> impl Iterator<Item = Serving> {
     let kept = state.extensions.keys().filter(|id| state.has_on(id));
     kept.filter_map(|id| Serving::service(state, id.parse().ok()?))
+}
+
+pub fn services_in(state: &State, project: ProjectId) -> impl Iterator<Item = Serving> {
+    services(state).filter(move |service| is_used_in(state, project, service))
+}
+
+fn is_used_in(state: &State, project: ProjectId, serving: &Serving) -> bool {
+    let its = serving.source.extension();
+    its.is_none_or(|id| state.has_tools_of(project, id))
 }
 
 fn has_its_account(state: &State, service: &Serving) -> bool {

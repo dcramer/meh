@@ -477,7 +477,7 @@ impl Proxy {
 mod tests {
     use super::*;
     use crate::{connectors::Serving, mcp::Listed};
-    use meh_link::shared::{Connector, For, McpServer};
+    use meh_link::shared::{Connector, McpServer, UsedIn};
     use meh_proto::id::ConnectorId;
 
     fn all(names: [&str; 2]) -> Together {
@@ -489,7 +489,7 @@ mod tests {
                     args: vec![],
                     secrets: vec![],
                 },
-                is_for: For::Every,
+                used_in: UsedIn::default(),
             };
             let serving = Serving::connector(ConnectorId::made_at(id), &connector);
             let listed = Listed {

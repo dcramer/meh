@@ -7,7 +7,7 @@ use meh_link::{
     api::extensions::RunsOn,
     keys::DeviceKey,
     pairing::DeviceKind,
-    shared::{Connector, Destination, Device, Export, For, McpServer, Profile, Skills},
+    shared::{Connector, Destination, Device, Export, McpServer, Profile, Skills, UsedIn},
 };
 use meh_proto::{
     extension,
@@ -100,7 +100,7 @@ fn some_of_each(state: &mut State) {
     let connector = Connector {
         name: "docs".into(),
         server: server("KEY"),
-        is_for: For::Every,
+        used_in: UsedIn::default(),
     };
     let profile = Profile {
         name: "Work".into(),

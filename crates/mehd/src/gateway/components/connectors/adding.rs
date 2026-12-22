@@ -156,7 +156,8 @@ fn next(server: &McpServer, mut has: impl FnMut(&str) -> bool) -> Next {
 }
 
 pub(super) fn a_free_name(settings: &Settings, name: &str, is_for: &For) -> String {
-    free_name(name, |name| settings.is_called(name, is_for).is_some())
+    let used_in = is_for.clone().into();
+    free_name(name, |name| settings.is_called(name, &used_in))
 }
 
 fn add(step: &mut Step, asked: &AddConnector, new: New) -> Result<Next> {

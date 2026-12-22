@@ -427,9 +427,9 @@ impl Setting for NewConnector {
         let connector = Connector {
             name: named(&self.name)?,
             server: self.server.clone(),
-            is_for: found_for(state, &self.is_for)?,
+            used_in: found_for(state, &self.is_for)?.into(),
         };
-        state.may_be_called(self.connector, &connector.name, &connector.is_for)?;
+        state.may_be_called(self.connector, &connector.name, &connector.used_in)?;
         state.connectors.insert(self.connector, connector);
         Ok(())
     }

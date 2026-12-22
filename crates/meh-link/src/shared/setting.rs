@@ -130,6 +130,7 @@ impl State {
         for connector in self.connectors_only_for(id).collect::<Vec<_>>() {
             self.remove_connector(connector);
         }
+        self.forget_where_its_used(id);
     }
 
     pub fn remove_connector(&mut self, id: ConnectorId) {
@@ -242,6 +243,7 @@ impl State {
     pub fn remove_extension(&mut self, id: &str, now_ms: u64) {
         let mut was_there = self.extensions.remove(id).is_some();
         self.runs_on.remove(id);
+        self.extensions_used_in.remove(id);
         self.accounts.retain(|its, _| its.as_str() != id);
         self.destinations.retain(|its, _| its.as_str() != id);
         let is_its = |whose: &Whose| whose.extension().is_some_and(|its| its.as_str() == id);

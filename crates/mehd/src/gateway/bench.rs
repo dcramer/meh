@@ -115,11 +115,11 @@ impl Setting for Adds {
             }
             Self::Connector { id, name, server } => {
                 let before = state.connectors.get(id);
-                let is_for = before.map(|it| it.is_for.clone()).unwrap_or_default();
+                let used_in = before.map(|it| it.used_in.clone()).unwrap_or_default();
                 let connector = Connector {
                     name: name.clone(),
                     server: server.clone(),
-                    is_for,
+                    used_in,
                 };
                 state.connectors.insert(*id, connector);
             }

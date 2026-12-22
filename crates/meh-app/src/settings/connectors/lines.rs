@@ -9,9 +9,13 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::connectors::{self, Row as Connector, Shown};
+use meh_client::{
+    connectors::{self, InAProject, Row as Connector, Shown},
+    extensions::icon_of,
+};
 use meh_link::api::connectors::RemoveConnector;
-use meh_link::shared::Whose;
+use meh_link::shared::{Whose, Within};
+use meh_proto::id::ProjectId;
 use std::{cell::Cell, rc::Rc};
 
 const ROOM_AROUND: Pixels = px(12.);
@@ -160,32 +164,82 @@ impl Shell {
 
     pub(in crate::settings) fn connector_line_of_a_project(
         &self,
-        it: Connector,
+        it: InAProject,
+        project: ProjectId,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let id = it.id;
-        let (mark, words) = self.standing(&it, cx).unzip();
+        let whose = it.whose;
+        let row = connectors::row_of(&self.hub.read(cx).index, whose);
+        let standing = row
+            .filter(|_| it.is_on)
+            .and_then(|row| self.standing(&row, cx));
+        let (mark, words) = standing.unzip();
         let described = described(it.leads_to.as_str(), words.clone(), None);
+        let within = Within::Project(project);
+        let switch = self.switch_within(whose, within, it.name.clone(), it.is_on, cx);
         let entry = Entry {
-            icon: self.icon_of(&it, cx),
+            mark,
+            words,
+            act: Some(Act::just(switch)),
+            opens: true,
+            ..self.entry_of(it, cx)
+        };
+        let open = cx.listener(move |shell, _, window, cx| {
+            shell.go(At::of(whose), window, cx);
+        });
+        let row = self.connector_row(entry, window, cx);
+        let key = SharedString::from(format!("connector-{whose}"));
+        row.opens(key, open).render(cx).aria_description(described)
+    }
+
+    pub(super) fn line_of_one_to_add(
+        &self,
+        it: InAProject,
+        project: ProjectId,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let whose = it.whose;
+        let key = SharedString::from(format!("use-{whose}"));
+        let does = format!("Add {}", it.name);
+        let add = ui::icon_button(key, "plus", does, &self.holes, cx).on_click(cx.listener(
+            move |shell, _, window, cx| {
+                shell.use_within(whose, Within::Project(project), true, cx);
+                shell.go(At::Project(project), window, cx);
+            },
+        ));
+        let entry = Entry {
+            act: Some(Act::just(add)),
+            ..self.entry_of(it, cx)
+        };
+        self.connector_row(entry, window, cx).render(cx)
+    }
+
+    fn entry_of(&self, it: InAProject, cx: &App) -> Entry {
+        let icon = match it.whose {
+            Whose::Connector(_) => {
+                let icon = self.hub.read(cx).icon(it.site.as_ref());
+                emblem(icon, emblem::IN_A_ROW, cx)
+            }
+            Whose::Extension(id) => {
+                let glyph = icon_of(&self.hub.read(cx).index.state, id);
+                emblem::tile(&glyph, emblem::IN_A_ROW, cx)
+            }
+        };
+        Entry {
+            icon,
             name: it.name.into(),
             from: None,
             leads_to: it.leads_to,
             only_for: None,
-            mark,
-            words,
+            mark: None,
+            words: None,
             has_failed: false,
             act: None,
             remove: None,
-            opens: true,
-        };
-        let open = cx.listener(move |shell, _, window, cx| {
-            shell.go(At::of(id), window, cx);
-        });
-        let row = self.connector_row(entry, window, cx);
-        let key = SharedString::from(format!("connector-{id}"));
-        row.opens(key, open).render(cx).aria_description(described)
+            opens: false,
+        }
     }
 
     fn icon_of(&self, it: &Connector, cx: &App) -> Div {
@@ -356,7 +410,7 @@ fn stop(id: Whose) -> SharedString {
 }
 
 fn described(host: &str, says: Option<SharedString>, only_for: Option<&str>) -> SharedString {
-    let only_for = only_for.map(|name| format!("For {name}"));
+    let only_for = only_for.map(str::to_owned);
     let says = says.map(|says| says.to_string());
     let all = [says, only_for, Some(host.to_owned())];
     all.into_iter()
