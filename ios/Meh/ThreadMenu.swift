@@ -19,6 +19,10 @@ struct ThreadMenu: View {
             }
             Button(info.pinned ? "Unpin" : "Pin") { acts.pin(thread, !info.pinned) }
                 .named(info.pinned ? "Unpin" : "Pin")
+            if let marks = info.marks {
+                Button(marks.words) { acts.mark(thread, marks) }
+                    .named(marks.words)
+            }
             Button("Rename") { acts.askToRename(thread) }
                 .named("Rename")
             if info.profileName != nil || gateway.models[thread] != nil || !info.modelName.isEmpty {
@@ -130,6 +134,10 @@ final class Acts {
 
     func restore(_ thread: String) {
         tell(thread, ["do": "restore"])
+    }
+
+    func mark(_ thread: String, _ marks: Marks) {
+        tell(thread, ["do": marks.do])
     }
 
     func markUnread(_ thread: String) {

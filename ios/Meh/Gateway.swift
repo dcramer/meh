@@ -89,6 +89,7 @@ struct ThreadInfo: Codable, Sendable {
     let archived: Bool
     let question: Bool
     let stoppable: Bool
+    let marks: Marks?
     let asksToArchive: Question?
     let goesOutAtMs: UInt64?
     let pr: PullRequests?
@@ -99,6 +100,11 @@ struct ThreadInfo: Codable, Sendable {
     var livesAway: String? {
         isThere ? nil : "\(workerName) is \(workerState.lowercased()), and this conversation lives there"
     }
+}
+
+struct Marks: Codable, Sendable {
+    let `do`: String
+    let words: String
 }
 
 struct Question: Codable, Sendable {

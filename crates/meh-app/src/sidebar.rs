@@ -15,7 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     connectors, extensions, questions,
-    sidebar::{self, Group, Page, Row, Section},
+    sidebar::{self, Group, Marks, Page, Row, Section},
     words,
 };
 use meh_link::api::threads::{ArchiveThread, DeleteThread, PinThread, RenameThread, RestoreThread};
@@ -688,18 +688,12 @@ impl Shell {
         let online = sidebar::is_online(&hub.index, listed);
         let worker = hub.device_name(listed.worker);
         let rename = title.clone();
-        let state = listed.status.is;
-        let is_unread = listed.summary.unread.is_some();
-        let reads = match state {
-            _ if is_unread => Some(Line::new("Mark as read", move |shell: &mut Self, _, cx| {
-                shell.read(thread, cx);
-            })),
-            State::Quiet if !archived => Some(Line::new(
-                "Mark as unread",
-                move |shell: &mut Self, _, cx| shell.leave_unread(thread, cx),
-            )),
-            _ => None,
-        };
+        let marks = Marks::of(listed).map(|marks| {
+            Line::new(marks.words(), move |shell: &mut Self, _, cx| match marks {
+                Marks::Read => shell.read(thread, cx),
+                Marks::Unread => shell.leave_unread(thread, cx),
+            })
+        });
         let mut lines = vec![
             Line::new(if pinned { "Unpin" } else { "Pin" }, move |shell, _, cx| {
                 shell.pin(thread, !pinned, cx)
@@ -740,8 +734,8 @@ impl Shell {
             .by_key('o'),
             Line::default(),
         ];
-        if let Some(reads) = reads {
-            lines.insert(1, reads.by_key('u'));
+        if let Some(marks) = marks {
+            lines.insert(1, marks.by_key('u'));
         }
         let away = if archived {
             Line::new("Restore", move |shell, _, cx| {

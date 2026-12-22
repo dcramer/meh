@@ -389,6 +389,30 @@ pub fn need_you(index: &Index, besides: Option<ThreadId>) -> Option<String> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Marks {
+    Read,
+    Unread,
+}
+
+impl Marks {
+    pub fn of(listed: &Listed) -> Option<Self> {
+        let summary = &listed.summary;
+        if summary.unread.is_some() {
+            return Some(Self::Read);
+        }
+        let is_quiet = listed.status.is == State::Quiet && summary.archived.is_none();
+        is_quiet.then_some(Self::Unread)
+    }
+
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Read => "Mark as read",
+            Self::Unread => "Mark as unread",
+        }
+    }
+}
+
 pub fn is_archived(index: &Index, thread: ThreadId) -> bool {
     let listed = index.threads.get(&thread);
     listed.is_some_and(|listed| listed.summary.archived.is_some())
@@ -793,6 +817,19 @@ pub(crate) mod tests {
             row("About to start"),
             (State::Working, true, "about to start")
         );
+    }
+
+    #[test]
+    fn a_thread_can_be_marked_as_what_it_isnt() {
+        let mut bench = Bench::new();
+        let mut marks = |change: fn(&mut Summary)| {
+            let thread = bench.thread("Fix the race", change);
+            Marks::of(&bench.index.threads[&thread])
+        };
+        assert_eq!(marks(|_| {}), Some(Marks::Unread));
+        assert_eq!(marks(|s| s.unread = Some(1)), Some(Marks::Read));
+        assert_eq!(marks(|s| s.pretend("running", true)), None);
+        assert_eq!(marks(|s| s.archived = Some(Archived::ByHand)), None);
     }
 
     #[test]

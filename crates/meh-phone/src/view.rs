@@ -79,6 +79,14 @@ fn one_found(found: search::Found) -> Value {
     }
 }
 
+fn marks(marks: sidebar::Marks) -> Value {
+    let does = match marks {
+        sidebar::Marks::Read => "read",
+        sidebar::Marks::Unread => "unread",
+    };
+    json!({"do": does, "words": marks.words()})
+}
+
 fn lines(all: Vec<Line>) -> Vec<Value> {
     let said = all.into_iter().map(|line| {
         let mut said = json!(line);
@@ -170,6 +178,7 @@ pub fn build(
                     "archived": summary.archived.is_some(),
                     "question": summary.question.is_some(),
                     "stoppable": listed.status.can_stop,
+                    "marks": sidebar::Marks::of(listed).map(marks),
                     "asks_to_archive": asks_to_archive.get(id),
                     "goes_out_at_ms": listed.status.your_message_goes_out_ms,
                     "pr": Together::of(summary),

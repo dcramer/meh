@@ -461,33 +461,10 @@ enum Does {
     Pin { pinned: bool },
     Choose { choice: ModelChoice },
     Rename { title: String },
+    Read,
     Unread,
     Archive,
     Restore,
-}
-
-impl Does {
-    fn to(self, thread: ThreadId) -> ToThread {
-        match self {
-            Self::Stop => StopThread { thread }.into(),
-            Self::Pin { pinned } => PinThread { thread, pinned }.into(),
-            Self::Choose { choice } => ChooseModel {
-                thread,
-                choice,
-                was: None,
-            }
-            .into(),
-            Self::Rename { title } => RenameThread {
-                thread,
-                title,
-                was: None,
-            }
-            .into(),
-            Self::Unread => MarkUnread { thread }.into(),
-            Self::Archive => ArchiveThread { thread }.into(),
-            Self::Restore => RestoreThread { thread }.into(),
-        }
-    }
 }
 
 enum Done {
@@ -570,6 +547,7 @@ impl Phone {
             history: None,
             in_front: false,
             covered: false,
+            left_unread: None,
             look: Look::of(Theme::System, true),
             signs_in_to: None,
             in_browser: None,
@@ -702,6 +680,7 @@ struct Actor {
     history: Option<History>,
     in_front: bool,
     covered: bool,
+    left_unread: Option<ThreadId>,
     look: Look,
     signs_in_to: Option<SignInTo>,
     in_browser: Option<InBrowser>,
@@ -1183,10 +1162,10 @@ impl Actor {
 
     fn read_open(&mut self) {
         let is_seen = self.is_looked_at() && !self.covered && self.standing == Standing::Online;
-        let Some(thread) = self.page.thread().filter(|_| is_seen) else {
-            return;
-        };
-        self.board.read(thread);
+        let open = self.page.thread().filter(|_| is_seen);
+        if let Some(thread) = open.filter(|thread| self.left_unread != Some(*thread)) {
+            self.board.read(thread);
+        }
     }
 
     fn say_its_used(&self) {
@@ -1748,6 +1727,7 @@ impl Actor {
         }
         if let Ask::Covered { on } = ask {
             (self.covered, self.dirty) = (on, true);
+            self.left_unread = None;
             return self.reply(id, Ok(Value::Null));
         }
         if matches!(ask, Ask::InFront) {
@@ -1806,6 +1786,7 @@ impl Actor {
                 });
             }
             Ask::Open { thread } => {
+                self.left_unread = None;
                 self.page.open(&self.board, thread, None);
                 self.waiting = None;
                 self.dirty = true;
@@ -1841,11 +1822,7 @@ impl Actor {
                 attached,
             } => self.start(id, project, &text, &attached),
             Ask::Tell { thread, command } => {
-                let told = command.to(thread);
-                if matches!(told, ToThread::ArchiveThread(_)) {
-                    self.leave(thread);
-                }
-                self.board.tell(told);
+                self.does(thread, command);
                 self.reply(id, Ok(Value::Null));
             }
             Ask::Compose { project } => {
@@ -2477,6 +2454,39 @@ impl Actor {
         self.flush();
     }
 
+    fn does(&mut self, thread: ThreadId, does: Does) {
+        let told: ToThread = match does {
+            Does::Read => {
+                self.board.read(thread);
+                return;
+            }
+            Does::Unread => {
+                self.left_unread = Some(thread);
+                MarkUnread { thread }.into()
+            }
+            Does::Archive => {
+                self.leave(thread);
+                ArchiveThread { thread }.into()
+            }
+            Does::Restore => RestoreThread { thread }.into(),
+            Does::Stop => StopThread { thread }.into(),
+            Does::Pin { pinned } => PinThread { thread, pinned }.into(),
+            Does::Choose { choice } => ChooseModel {
+                thread,
+                choice,
+                was: None,
+            }
+            .into(),
+            Does::Rename { title } => RenameThread {
+                thread,
+                title,
+                was: None,
+            }
+            .into(),
+        };
+        self.board.tell(told);
+    }
+
     fn leave(&self, away: ThreadId) {
         let open = self.page.thread();
         let left = open.and_then(|open| sidebar::project_left(&self.board.index, open, away));
@@ -2840,6 +2850,7 @@ mod tests {
             history: None,
             in_front: false,
             covered: false,
+            left_unread: None,
             look: Look::of(Theme::System, true),
             signs_in_to: None,
             in_browser: None,
@@ -4053,6 +4064,34 @@ mod tests {
         bench.ask(json!({"ask": "tell", "thread": other, "command": {"do": "archive"}}));
         assert!(sidebar::is_archived(&bench.actor.board.index, other));
         assert!(!bench.heard().iter().any(|said| said["heard"] == "left"));
+    }
+
+    #[test]
+    fn an_open_thread_you_mark_as_unread_stays_so_until_you_come_back_to_it() {
+        let mut bench = bench();
+        let thread = showing(&mut bench, &json!([]));
+        bench.actor.standing = Standing::Online;
+        bench.ask(json!({"ask": "in_front"}));
+        let marks = |bench: &mut Bench, what: &str| {
+            bench.ask(json!({"ask": "tell", "thread": thread, "command": {"do": what}}));
+            bench.flush();
+        };
+        marks(&mut bench, "unread");
+        assert!(bench.is_unread(thread));
+        let shown = &viewed(&mut bench)["threads"][thread.to_string()];
+        assert_eq!(
+            shown["marks"],
+            json!({"do": "read", "words": "Mark as read"})
+        );
+        marks(&mut bench, "read");
+        assert!(!bench.is_unread(thread));
+        marks(&mut bench, "unread");
+        bench.ask(json!({"ask": "covered", "on": true}));
+        bench.flush();
+        assert!(bench.is_unread(thread));
+        bench.ask(json!({"ask": "covered", "on": false}));
+        bench.flush();
+        assert!(!bench.is_unread(thread));
     }
 
     #[test]

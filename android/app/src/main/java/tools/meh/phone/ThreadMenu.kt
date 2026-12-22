@@ -57,6 +57,12 @@ fun ThreadMenu(
             dismiss()
             gateway.act(thread, "pin", "pinned" to !pinned)
         }
+        info.obj("marks")?.let { marks ->
+            MenuChoice(marks.str("words")) {
+                dismiss()
+                gateway.act(thread, marks.str("do"))
+            }
+        }
         MenuChoice("Rename") {
             dismiss()
             renaming = true
