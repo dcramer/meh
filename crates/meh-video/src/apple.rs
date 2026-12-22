@@ -19,8 +19,11 @@ use std::{
     ptr::{NonNull, null, null_mut},
 };
 
-pub const IS_HERE: bool = true;
 const LENGTH: i32 = 4;
+
+pub fn is_here() -> bool {
+    true
+}
 
 struct Session {
     sequence: Vec<u8>,

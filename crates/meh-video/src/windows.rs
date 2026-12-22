@@ -23,8 +23,11 @@ use windows::{
     core::Error,
 };
 
-pub const IS_HERE: bool = true;
 const FRAME: i64 = 10_000_000 / 30;
+
+pub fn is_here() -> bool {
+    true
+}
 
 impl From<Error> for CantDecode {
     fn from(error: Error) -> Self {

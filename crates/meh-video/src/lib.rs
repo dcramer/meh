@@ -4,16 +4,16 @@ mod system;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod system;
-#[cfg(not(any(windows, target_vendor = "apple")))]
-#[path = "nowhere.rs"]
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
 mod system;
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 mod colors;
 #[cfg(any(target_vendor = "apple", test))]
 mod parts;
 
-pub use system::{Decoder, IS_HERE};
+pub use system::{Decoder, is_here};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Pixels {

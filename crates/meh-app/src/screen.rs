@@ -169,7 +169,7 @@ impl Screen {
             began: None,
             focus: cx.focus_handle(),
             following: None,
-            takes_video: meh_video::IS_HERE,
+            takes_video: meh_video::is_here(),
             is_slow: false,
             address: String::new(),
             field: None,

@@ -1,5 +1,3 @@
-#![cfg(any(windows, target_vendor = "apple"))]
-
 use base64::{Engine, engine::general_purpose::STANDARD};
 use meh_video::{Decoder, Pixels};
 
@@ -15,6 +13,9 @@ fn color_at(pixels: &Pixels, x: u32, y: u32) -> [u8; 3] {
 
 #[test]
 fn each_frame_comes_at_once_in_its_colors_also_after_it_turned() {
+    if cfg!(target_os = "linux") && !meh_video::is_here() {
+        return;
+    }
     let frames: Vec<String> = serde_json::from_str(include_str!("turned.json")).unwrap();
     let mut decoder = Decoder::new().unwrap();
     assert_eq!(decoder.decode(&[]).ok().flatten(), None);
