@@ -15,7 +15,7 @@ use meh_link::{
     },
     client::{Client, Stream},
     pairing::DeviceKind,
-    shared::{For, McpServer},
+    shared::{Connector, For, McpServer},
 };
 use meh_proto::{
     event::{Archived, EventKind},
@@ -354,7 +354,10 @@ async fn a_thread_keeps_the_connectors_it_began_with_and_one_thats_removed_fails
     })
     .await;
     let has = async || bench.remote.desk.state().connectors;
-    let is_there = |all: &BTreeMap<_, _>| all.contains_key(&other) && !all.contains_key(&id);
+    let is_there = |all: &BTreeMap<ConnectorId, Connector>| {
+        let is_named = all.get(&other).is_some_and(|its| its.name == "Tracker");
+        is_named && !all.contains_key(&id)
+    };
     meh_testing::until(has, is_there).await;
     let called = bench.service.times("tools/call");
     for _ in 0..2 {
