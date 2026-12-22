@@ -28,6 +28,8 @@ use std::{
     process::ExitCode,
 };
 
+const INTERRUPTED: i32 = 130;
+
 pub enum Begin {
     Service(Run),
     Runner(RunnerArgs),
@@ -150,7 +152,10 @@ async fn perform(command: Option<Command>, out: Out) -> Result<()> {
         Some(Command::Device { what }) => devices::run(what, out).await,
         Some(Command::Status) => standing::status(out).await,
         Some(Command::Doctor { device, report }) => {
-            devices::doctor(device.as_deref(), report, out).await
+            tokio::select! {
+                done = devices::doctor(device.as_deref(), report, out) => done,
+                _ = tokio::signal::ctrl_c() => std::process::exit(INTERRUPTED),
+            }
         }
         Some(Command::Logs { follow, lines }) => logs::show(follow, lines, out).await,
         Some(Command::Update {

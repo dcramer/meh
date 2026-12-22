@@ -1,15 +1,8 @@
-use crate::search_path;
+use crate::{patience::answer_within, search_path};
 use meh_link::release::Version;
-use std::{
-    io::ErrorKind,
-    path::Path,
-    process::{Output, Stdio},
-    time::Duration,
-};
-use tokio::process::Command;
+use std::{path::Path, process::Command, time::Duration};
 
 const PATIENCE: Duration = Duration::from_secs(20);
-const A_MOMENT: Duration = Duration::from_millis(20);
 
 pub fn read(said: &str) -> Option<Version> {
     said.split_whitespace().find_map(|word| {
@@ -20,26 +13,10 @@ pub fn read(said: &str) -> Option<Version> {
 
 pub async fn version(program: &Path) -> Option<Version> {
     let mut asked = Command::new(program);
-    asked
-        .arg("--version")
-        .envs(search_path::latest())
-        .stdin(Stdio::null())
-        .kill_on_drop(true);
-    let asked = tokio::time::timeout(PATIENCE, once_written(asked));
-    let said = asked.await.ok()?.ok();
+    asked.arg("--version").envs(search_path::latest());
+    let said = answer_within(PATIENCE, asked).await?.ok();
     let said = said.filter(|said| said.status.success())?;
     read(&String::from_utf8_lossy(&said.stdout))
-}
-
-pub async fn once_written(mut asked: Command) -> std::io::Result<Output> {
-    loop {
-        match asked.output().await {
-            Err(error) if error.kind() == ErrorKind::ExecutableFileBusy => {
-                tokio::time::sleep(A_MOMENT).await;
-            }
-            said => return said,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -77,7 +54,7 @@ pub mod tests {
         let program = folder.join("codex");
         let writing = std::fs::OpenOptions::new().append(true).open(&program);
         let refused = std::process::Command::new(&program).output().unwrap_err();
-        assert_eq!(refused.kind(), ErrorKind::ExecutableFileBusy);
+        assert_eq!(refused.kind(), std::io::ErrorKind::ExecutableFileBusy);
         let written = async { drop(writing.unwrap()) };
         let (found, ()) = tokio::join!(biased; version(&program), written);
         assert_eq!(found.unwrap().to_string(), "0.178.0");

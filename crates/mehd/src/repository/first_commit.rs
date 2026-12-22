@@ -1,5 +1,6 @@
 use crate::{
     git::{self as program, Result, git},
+    patience::answer_within,
     scratch::Scratch,
 };
 use meh_link::{
@@ -109,9 +110,7 @@ pub async fn loose_files(
         "-z",
     ]);
     git.env("LC_ALL", "C").env("GIT_OPTIONAL_LOCKS", "0");
-    let mut git = tokio::process::Command::from(git);
-    let listed = tokio::time::timeout(LOOK_LIMIT, git.kill_on_drop(true).output()).await;
-    let Ok(listed) = listed else {
+    let Some(listed) = answer_within(LOOK_LIMIT, git).await else {
         return Ok(FoundInFolder::Files(too_many(0, 0)));
     };
     let listed = listed.map_err(|error| unreadable(&error))?;

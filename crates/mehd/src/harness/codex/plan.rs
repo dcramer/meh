@@ -1,10 +1,12 @@
+use crate::patience::answer_within;
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
+    process::Command,
     time::Duration,
 };
-use tokio::process::Command;
 
+const ANSWERS_WITHIN: Duration = Duration::from_secs(60);
 const MAKER: &str = "openai";
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -121,12 +123,12 @@ fn lists_some(listed: &Value) -> bool {
 }
 
 async fn its_own(codex: &Path, home: &Path, path: Option<&str>) -> Result<Value, String> {
-    let own = Command::new(codex)
-        .args(["debug", "models", "--bundled"])
+    let mut asks = Command::new(codex);
+    asks.args(["debug", "models", "--bundled"])
         .envs(path.map(|path| ("PATH", path)))
-        .env("CODEX_HOME", home)
-        .output();
-    let own = own.await;
+        .env("CODEX_HOME", home);
+    let own = answer_within(ANSWERS_WITHIN, asks).await;
+    let own = own.ok_or("Codex took too long to say which models it knows")?;
     let own = own.map_err(|e| format!("couldn't start Codex: {e}"))?;
     let listed = serde_json::from_slice(&own.stdout).unwrap_or_default();
     match lists_some(&listed) {
@@ -174,7 +176,10 @@ async fn list(api: &str, token: &[String], version: &str) -> Result<Value, Strin
     let [program, args @ ..] = token else {
         return Err("this device has no ChatGPT sign-in".to_owned());
     };
-    let token = Command::new(program).args(args).output().await;
+    let mut asks = Command::new(program);
+    asks.args(args);
+    let token = answer_within(ANSWERS_WITHIN, asks).await;
+    let token = token.ok_or("your ChatGPT sign-in didn't come in time")?;
     let token = token.map_err(|e| format!("couldn't get your ChatGPT sign-in: {e}"))?;
     if !token.status.success() {
         return Err("this device has no ChatGPT sign-in".to_owned());

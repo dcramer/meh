@@ -239,7 +239,7 @@ mod tests {
             let mut there = tokio::process::Command::new("sh");
             there.args(["-c", &command]);
             there.env("HOME", self.0.join("there"));
-            there.env_remove("MEH_HOME").output().await.unwrap()
+            meh_testing::answer_of(there.env_remove("MEH_HOME")).await
         }
 
         fn read(&self, at: &str) -> String {

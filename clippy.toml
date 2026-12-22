@@ -5,6 +5,8 @@ disallowed-methods = [
     { path = "tokio::fs::File::create", reason = "what it writes may still be on its way after it ends or is given up: use std::fs::File" },
     { path = "tokio::fs::File::create_new", reason = "what it writes may still be on its way after it ends or is given up: use std::fs::File" },
     { path = "tokio::fs::OpenOptions::open", reason = "what it writes may still be on its way after it ends or is given up: use std::fs::OpenOptions" },
+    { path = "tokio::process::Command::output", reason = "it has no limit, and what the program started goes on: use mehd's patience::answer_within" },
+    { path = "tokio::process::Command::status", reason = "it has no limit, and what the program started goes on: use mehd's patience::answer_within" },
     { path = "gpui::App::write_to_clipboard", reason = "nobody sees it was copied: use Shell::copy with a copy_button" },
     { path = "meh_client::link::Link::set", reason = "the screen waits for the gateway: use Board::change" },
     { path = "meh_client::link::Link::set_now", reason = "the screen waits for the gateway: use Board::change" },

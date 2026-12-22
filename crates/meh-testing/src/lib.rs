@@ -7,7 +7,7 @@ mod timeline;
 pub use disk::{Disk, on_a_disk_that_stalls};
 pub use folder::{Folder, Within};
 pub use pretend::Pretend;
-pub use programs::lasting_program;
+pub use programs::{answer_of, lasting_program};
 use std::{fmt::Debug, panic::Location, time::Duration};
 pub use timeline::{Timeline, comes_to_rest, lives_through, quickly};
 use tokio::time::{Instant, advance, pause, resume, sleep, timeout};

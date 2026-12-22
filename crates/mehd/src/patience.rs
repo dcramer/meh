@@ -1,6 +1,6 @@
 use rustix::process::{Pid, Signal, kill_process_group};
 use std::{
-    io,
+    io::{self, ErrorKind},
     os::unix::process::CommandExt as _,
     process::{Command, Output, Stdio},
     sync::mpsc,
@@ -11,6 +11,7 @@ use std::{
 const ANSWERS_WITHIN: Duration = Duration::from_secs(2);
 const TIDIES_UP_WITHIN: Duration = Duration::from_secs(5);
 const IS_GONE_WITHIN: Duration = Duration::from_secs(1);
+const A_MOMENT: Duration = Duration::from_millis(20);
 
 type Ends = [(Signal, Duration); 2];
 
@@ -57,9 +58,50 @@ pub fn says(command: &mut Command) -> Option<String> {
     Some(String::from_utf8_lossy(&said.unwrap_or_default()).into_owned())
 }
 
+struct EndsWithAll(Option<Pid>);
+
+impl Drop for EndsWithAll {
+    fn drop(&mut self) {
+        if let Some(group) = self.0 {
+            let _ = kill_process_group(group, Signal::KILL);
+        }
+    }
+}
+
+pub async fn answer_within(
+    limit: Duration,
+    command: impl Into<tokio::process::Command>,
+) -> Option<io::Result<Output>> {
+    let mut command = command.into();
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .kill_on_drop(true);
+    let answers = async {
+        let running = loop {
+            match command.spawn() {
+                Err(error) if error.kind() == ErrorKind::ExecutableFileBusy => {
+                    tokio::time::sleep(A_MOMENT).await;
+                }
+                running => break running?,
+            }
+        };
+        let group = running.id().and_then(|id| Pid::from_raw(id.cast_signed()));
+        let mut ends = EndsWithAll(group);
+        let output = running.wait_with_output().await;
+        ends.0 = None;
+        output
+    };
+    tokio::time::timeout(limit, answers).await.ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    use crate::processes::is_there_under;
 
     fn sh(script: &str) -> Command {
         let mut command = Command::new("sh");
@@ -100,5 +142,37 @@ mod tests {
             .unwrap();
         let ends = rustix::process::kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL);
         assert_eq!(ends, Ok(()), "it had gone out of its group");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_program_and_what_it_started_end_when_nobody_waits_for_it() {
+        let answer = answer_within(Duration::from_secs(60), sh("echo yes; exit 3")).await;
+        let answer = answer.unwrap().unwrap();
+        assert_eq!(
+            (answer.stdout.as_slice(), answer.status.code()),
+            (&b"yes\n"[..], Some(3))
+        );
+        let is_gone = answer_within(Duration::from_secs(60), Command::new("/opt/gone/program"));
+        assert_eq!(
+            is_gone.await.unwrap().unwrap_err().kind(),
+            ErrorKind::NotFound
+        );
+        let none_is_left = async || {
+            let left = async || is_there_under(std::process::id());
+            meh_testing::until(left, |is_there| !is_there).await;
+        };
+        let within = Duration::from_millis(50);
+        assert!(
+            answer_within(within, sh("sleep 600 & sleep 600"))
+                .await
+                .is_none()
+        );
+        none_is_left().await;
+        let asks = answer_within(Duration::from_secs(60), sh("sleep 600 & sleep 600"));
+        let asks = tokio::spawn(asks);
+        meh_testing::until(async || is_there_under(std::process::id()), |it| *it).await;
+        asks.abort();
+        none_is_left().await;
     }
 }

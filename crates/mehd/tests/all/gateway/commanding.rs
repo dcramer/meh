@@ -102,9 +102,7 @@ impl Commanding {
     }
 
     pub async fn says(&self, args: &[&str], own: &[(&str, &str)]) -> Output {
-        meh_testing::soon(self.command(args, own).output())
-            .await
-            .unwrap()
+        meh_testing::answer_of(&mut self.command(args, own)).await
     }
 
     pub async fn asks_to_run(&self) -> Result<Run, String> {

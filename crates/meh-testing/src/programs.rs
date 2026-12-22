@@ -4,6 +4,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[expect(clippy::disallowed_methods, reason = "soon is its limit")]
+pub async fn answer_of(command: &mut tokio::process::Command) -> std::process::Output {
+    let answers = command.kill_on_drop(true).output();
+    crate::soon(answers).await.unwrap()
+}
+
 fn is_script(path: &Path) -> bool {
     let mut head = [0u8; 2];
     File::open(path)

@@ -1,10 +1,11 @@
+use crate::patience::answer_within;
 use meh_link::release::Version;
 use rustix::io::Errno;
 use std::{
     io,
     os::unix::{fs::PermissionsExt, process::ExitStatusExt},
     path::Path,
-    process::Output,
+    process::{Command, Output},
     time::Duration,
 };
 
@@ -66,21 +67,10 @@ impl Broken {
 }
 
 async fn asks_its_version(program: &Path) -> Result<Output, Broken> {
-    const TRIES: u32 = 20;
-    let mut tries = 1..TRIES;
-    loop {
-        let mut asked = tokio::process::Command::new(program);
-        let said = asked.arg("--version").kill_on_drop(true).output();
-        let said = tokio::time::timeout(ANSWERS_WITHIN, said).await;
-        match said.map_err(|_| Broken::Silent)? {
-            Err(error)
-                if error.kind() == io::ErrorKind::ExecutableFileBusy && tries.next().is_some() =>
-            {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            said => return said.map_err(Broken::unstarted),
-        }
-    }
+    let mut asked = Command::new(program);
+    asked.arg("--version");
+    let said = answer_within(ANSWERS_WITHIN, asked).await;
+    said.ok_or(Broken::Silent)?.map_err(Broken::unstarted)
 }
 
 fn read(output: &Output) -> Result<Version, Broken> {

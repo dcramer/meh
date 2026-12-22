@@ -5,6 +5,7 @@ use crate::{
     door,
     home::Home,
     install, log,
+    patience::answer_within,
     problem::{Exit, Problem},
     search_path::{self, Answer},
     service::{self, Starts},
@@ -15,8 +16,7 @@ use meh_link::{
 };
 use meh_proto::profile::Harness;
 use serde_json::{Value, json};
-use std::{path::Path, process::Stdio, time::Duration};
-use tokio::process::Command;
+use std::{path::Path, process::Command, time::Duration};
 
 pub type Check = (bool, String);
 
@@ -24,13 +24,9 @@ async fn version(program: &Path, path: Option<&str>) -> Option<String> {
     let mut command = Command::new(program);
     command
         .arg("--version")
-        .envs(path.map(|path| ("PATH", path)))
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    let output = tokio::time::timeout(Duration::from_secs(20), command.output())
-        .await
-        .ok()?
+        .envs(path.map(|path| ("PATH", path)));
+    let output = answer_within(Duration::from_secs(20), command)
+        .await?
         .ok()?;
     let said = String::from_utf8_lossy(&output.stdout)
         .trim()

@@ -1,13 +1,14 @@
 use super::guard::PUTS_IT_BEHIND;
+use crate::patience::answer_within;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    process::Stdio,
+    process::Command,
     time::Duration,
 };
-use tokio::{process::Command, sync::OnceCell, time::timeout};
+use tokio::sync::OnceCell;
 
 const WITHIN: Duration = Duration::from_secs(5);
 const ROOTS: &str = "/System/Library/Keychains/SystemRootCertificates.keychain";
@@ -48,14 +49,10 @@ fn say(error: impl ToString) -> String {
 
 async fn said_by(program: &str, with: &[&str]) -> Result<String, String> {
     let mut asks = Command::new(program);
-    asks.args(with)
-        .env_clear()
-        .env("HOME", NOBODYS)
-        .stdin(Stdio::null())
-        .kill_on_drop(true);
-    let said = timeout(WITHIN, asks.output()).await;
+    asks.args(with).env_clear().env("HOME", NOBODYS);
+    let said = answer_within(WITHIN, asks).await;
     let said = said
-        .map_err(|_| format!("{program} doesn't answer"))?
+        .ok_or_else(|| format!("{program} doesn't answer"))?
         .map_err(say)?;
     match said.status.success() {
         true => String::from_utf8(said.stdout).map_err(say),

@@ -9,6 +9,7 @@ use crate::{
     harness::{Source, on_device},
     home::Home,
     log_error,
+    patience::answer_within,
     runner::ProgramMatch,
     search_path,
     update::trial,
@@ -36,6 +37,7 @@ use tokio::{
     sync::{Mutex, MutexGuard, Notify, watch},
 };
 
+const UNPACKS_WITHIN: Duration = Duration::from_mins(10);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 const NODE: &str = include_str!("../../../.node-version").trim_ascii();
@@ -855,8 +857,9 @@ async fn unpack(archive: &Path, folder: &Path, above: u8, doing: &str) -> Result
     Ok(tokio::fs::remove_file(archive).await?)
 }
 
-async fn finish(mut command: Command, doing: &str) -> Result<()> {
-    let output = command.kill_on_drop(true).output().await?;
+async fn finish(command: Command, doing: &str) -> Result<()> {
+    let output = answer_within(UNPACKS_WITHIN, command).await;
+    let output = output.ok_or_else(|| InstallError::Failed(format!("{doing} took too long")))??;
     if output.status.success() {
         return Ok(());
     }

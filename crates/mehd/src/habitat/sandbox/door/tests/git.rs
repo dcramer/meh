@@ -160,7 +160,7 @@ impl Inside {
             .envs(["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"].map(|it| (it, "Dana")))
             .envs(["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"].map(|it| (it, "dana@acme.dev")))
             .envs(self.opened.environment());
-        soon(git.output()).await.unwrap()
+        meh_testing::answer_of(&mut git).await
     }
 
     async fn succeeds(&self, args: &[&str]) {

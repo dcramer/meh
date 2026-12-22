@@ -297,6 +297,32 @@ async fn a_new_gateway_takes_another_port_if_its_own_is_gone_by_then() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_doctor_leaves_no_program_it_asked() {
+    let mut place = Place::with_a_gateway().await;
+    place.done("meh stop");
+    place.running = None;
+    let its_pid = place.folder.join("its-pid");
+    let hangs = format!(
+        "#!/bin/sh\necho $$ > {0}.new\nmv {0}.new {0}\nexec sleep 600\n",
+        its_pid.display()
+    );
+    let git = place.folder.join("bin/git");
+    let _ = std::fs::remove_file(&git);
+    std::fs::write(&git, hangs).unwrap();
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut doctor = place.command("meh doctor", &[]).spawn().unwrap();
+    let asked = async || std::fs::read_to_string(&its_pid).ok();
+    let its_pid = meh_testing::until(asked, Option::is_some).await.unwrap();
+    let kill = |args: [&str; 2]| std::process::Command::new("kill").args(args).status();
+    kill(["-INT", &doctor.id().to_string()]).unwrap();
+    let ended = meh_testing::until(async || doctor.try_wait().unwrap(), Option::is_some).await;
+    assert_eq!(ended.unwrap().code(), Some(130));
+    let is_there = async || kill(["-0", its_pid.trim()]).unwrap().success();
+    meh_testing::until(is_there, |is_there| !is_there).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_gateway_that_others_know_keeps_its_port() {
     let mut place = Place::with_a_gateway().await;
     assert_eq!(place.join_as_script("robot").1.code, 0);

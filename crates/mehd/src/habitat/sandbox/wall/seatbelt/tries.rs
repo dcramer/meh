@@ -4,6 +4,7 @@ use crate::{
         room::Room,
         wall::{Behind, Listens, Wall as _},
     },
+    patience::answer_within,
     processes::Environment,
     scratch::Scratch,
 };
@@ -11,10 +12,9 @@ use meh_proto::id::ThreadId;
 use std::{
     fs,
     net::{Ipv4Addr, TcpListener},
-    process::Stdio,
     time::Duration,
 };
-use tokio::{process::Command, time::timeout};
+use tokio::process::Command;
 
 const WITHIN: Duration = Duration::from_secs(20);
 const LAUNCHD: &str = "/bin/launchctl";
@@ -71,14 +71,12 @@ impl Seatbelt {
             .arg(&self.home)
             .env_clear()
             .envs(environment)
-            .current_dir(&behind.work)
-            .stdin(Stdio::null())
-            .kill_on_drop(true);
-        let said = timeout(WITHIN, tries.output()).await;
+            .current_dir(&behind.work);
+        let said = answer_within(WITHIN, tries).await;
         let left = names::who_knows(&guarded.name)?;
         let ended = started.ends().await;
         ended?;
-        let said = said.map_err(|_| "a sandbox doesn't answer")?.map_err(say)?;
+        let said = said.ok_or("a sandbox doesn't answer")?.map_err(say)?;
         if !said.status.success() {
             take_back(&job).await;
             let [what, why] = [&said.stdout, &said.stderr].map(|it| String::from_utf8_lossy(it));
@@ -97,6 +95,6 @@ impl Seatbelt {
 
 async fn take_back(job: &str) {
     let mut removes = Command::new(LAUNCHD);
-    removes.args(["remove", job]).stderr(Stdio::null());
-    let _ = removes.status().await;
+    removes.args(["remove", job]);
+    let _ = answer_within(WITHIN, removes).await;
 }

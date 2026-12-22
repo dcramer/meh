@@ -467,21 +467,20 @@ async fn somebodys_own_git_settings_never_take_its_key_past_the_door() {
         for place in [&devices, &own] {
             std::fs::write(place, if place == at { &*encrypted } else { "" }).unwrap();
         }
-        let said = tokio::process::Command::new("git")
-            .args([
-                "-c",
-                &helper,
-                "ls-remote",
-                "https://github.com/acme/api.git",
-            ])
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", &*runs.folder)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .envs(&run.environment)
-            .current_dir(&*runs.folder)
-            .output();
-        let said = meh_testing::soon(said).await.unwrap();
+        let mut asks = tokio::process::Command::new("git");
+        asks.args([
+            "-c",
+            &helper,
+            "ls-remote",
+            "https://github.com/acme/api.git",
+        ])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &*runs.folder)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .envs(&run.environment)
+        .current_dir(&*runs.folder);
+        let said = meh_testing::answer_of(&mut asks).await;
         let went = std::mem::take(&mut *went.lock().unwrap());
         let error = String::from_utf8(said.stderr).unwrap();
         (said.status.success(), went, runs.asked(), error)

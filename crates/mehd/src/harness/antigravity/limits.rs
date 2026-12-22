@@ -1,6 +1,4 @@
-use crate::{
-    harness::percent, install::agent_versions::once_written, runner::SignInSpec, search_path,
-};
+use crate::{harness::percent, patience::answer_within, runner::SignInSpec, search_path};
 use meh_proto::{
     quota::{Reading, window_name},
     words::read_time,
@@ -8,10 +6,11 @@ use meh_proto::{
 use serde::Deserialize;
 use std::{
     path::{Path, PathBuf},
-    process::Stdio,
+    process::Command,
+    time::Duration,
 };
-use tokio::process::Command;
 
+const WITHIN: Duration = Duration::from_secs(60);
 const FIVE_HOURS: u64 = 5 * 60;
 const A_WEEK: u64 = 7 * 24 * 60;
 
@@ -61,11 +60,10 @@ pub async fn ask(program: &Path, home: Option<(&str, PathBuf)>) -> Result<Vec<Re
         .envs(search_path::latest())
         .envs(home)
         .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
-        .current_dir(std::env::temp_dir())
-        .stdin(Stdio::null())
-        .kill_on_drop(true);
-    let asked = once_written(asked)
+        .current_dir(std::env::temp_dir());
+    let asked = answer_within(WITHIN, asked)
         .await
+        .ok_or("Antigravity took too long to say its limits")?
         .map_err(|e| format!("couldn't start Antigravity: {e}"))?;
     if !asked.status.success() {
         let why = String::from_utf8_lossy(&asked.stderr);

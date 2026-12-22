@@ -1,11 +1,10 @@
-use crate::{home::home_folder, search_path::found_in};
+use crate::{home::home_folder, patience::answer_within, search_path::found_in};
 use meh_proto::extension::{FoundPrograms, Needed};
 use std::{
     path::{Path, PathBuf},
-    process::Stdio,
+    process::Command,
     time::Duration,
 };
-use tokio::{process::Command, time::timeout};
 
 const SAYS_ITS_VERSION_WITHIN: Duration = Duration::from_secs(20);
 
@@ -42,15 +41,10 @@ async fn is_new_enough(needed: &Needed, program: &Path, path: &str) -> bool {
     if !needed.has_a_version() {
         return true;
     }
-    let asked = Command::new(program)
-        .arg("--version")
-        .env("PATH", path)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .output();
-    let said = timeout(SAYS_ITS_VERSION_WITHIN, asked).await;
-    let said = said.ok().and_then(Result::ok);
+    let mut asked = Command::new(program);
+    asked.arg("--version").env("PATH", path);
+    let said = answer_within(SAYS_ITS_VERSION_WITHIN, asked).await;
+    let said = said.and_then(Result::ok);
     said.is_some_and(|said| needed.is_new_enough(&String::from_utf8_lossy(&said.stdout)))
 }
 
