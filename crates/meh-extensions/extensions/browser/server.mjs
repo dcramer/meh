@@ -8,6 +8,9 @@ import { createInterface } from "node:readline";
 const IDLE_MS = 10 * 60 * 1000;
 const STARTS_WITHIN_MS = 20_000;
 const COPIES_WITHIN_MS = 300;
+const POINTS_WITHIN_MS = 1500;
+const LONGEST_NAME = 40;
+const LONGEST_FACT = 1000;
 const IS_MAC = process.platform === "darwin";
 const SIZE = { width: 1280, height: 800 };
 const NAMES = [
@@ -268,6 +271,114 @@ const inPage = () => {
   else follow();
 };
 
+const isUnder = function (x, y) {
+  const deepest = (root, left, top) => {
+    const it = root.elementFromPoint(x - left, y - top);
+    if (!it || it === root.host) return undefined;
+    if (it.shadowRoot) return deepest(it.shadowRoot, left, top) ?? it;
+    if (!it.contentDocument) return it;
+    const around = it.getBoundingClientRect();
+    return deepest(it.contentDocument, left + around.left + it.clientLeft, top + around.top + it.clientTop) ?? it;
+  };
+  const around = (it, what) => {
+    for (let at = it; at; at = at.getRootNode().host) {
+      const found = at.closest(what);
+      if (found) return found;
+    }
+  };
+  const it = deepest(this, 0, 0);
+  const uses =
+    "button, a, label, input, textarea, select, summary, [role=button], [role=tab], [role=menuitem], [role=option]";
+  return around(it, uses) ?? around(it, "svg") ?? it;
+};
+
+const itsFacts = function () {
+  const MOST_HTML = 800;
+  const MOST_WORDS = 200;
+  const MOST_AROUND = 6;
+  const LONGEST_VALUE = 100;
+  const cut = (text, most) => (text.length > most ? `${text.slice(0, most - 1)}…` : text);
+  const called = (it) => {
+    const its = it.id ? `#${it.id}` : [...it.classList].slice(0, 2).map((name) => `.${name}`).join("");
+    return `${it.localName}${its}`;
+  };
+  let html = "";
+  let words = "";
+  const write = (node) => {
+    if (html.length > MOST_HTML) return;
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = node.data.replace(/\s+/g, " ");
+      html += text;
+      words += text;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const name = node.localName;
+    const says = [...node.attributes].filter((its) => name !== "input" || its.name !== "value");
+    html += `<${name}${says.map((its) => ` ${its.name}="${cut(its.value.replace(/\s+/g, " "), LONGEST_VALUE)}"`).join("")}>`;
+    if (!["script", "style", "textarea"].includes(name) && !node.isContentEditable) node.childNodes.forEach(write);
+    if (!["input", "img", "br", "hr", "meta", "link"].includes(name)) html += `</${name}>`;
+    if (getComputedStyle(node).display !== "inline") words += " ";
+  };
+  write(this);
+  const path = [];
+  for (let at = this; at && at !== document.documentElement && path.length < MOST_AROUND; at = at.parentElement ?? at.getRootNode().host) {
+    path.unshift(called(at));
+  }
+  const { left, top, width, height } = this.getBoundingClientRect();
+  const [w, h, x, y] = [width, height, left, top].map(Math.round);
+  return {
+    tag: this.localName,
+    called: called(this),
+    words: cut(words.replace(/\s+/g, " ").trim(), MOST_WORDS),
+    path: path.join(" > "),
+    box: `${w} x ${h} at ${x}, ${y}`,
+    html: cut(html, MOST_HTML),
+    place: this.ownerDocument.URL,
+  };
+};
+
+const itsSource = function () {
+  const MOST_AROUND = 3;
+  const short = (file) => file.replace(/^.*\/\.\//, "").replace(/^https?:\/\/[^/]+\//, "").replace(/\?.*$/, "");
+  const says = (names, file, line) => {
+    const [first, ...around] = names;
+    const others = around.filter(Boolean);
+    const at = `${short(file)}${line ? `:${line}` : ""}`;
+    const by = others.length ? `, used by ${others.join(", in ")}` : "";
+    return first ? `${first} in ${at}${by}` : at;
+  };
+  const upFrom = (first, next, name) => {
+    const names = [];
+    for (let at = first; at && names.length < MOST_AROUND; at = next(at)) names.push(name(at));
+    return names;
+  };
+  const inReact = (it) => {
+    const key = Object.keys(it).find((name) => name.startsWith("__reactFiber$"));
+    const fiber = key && it[key];
+    if (!fiber) return;
+    const names = upFrom(fiber._debugOwner, (at) => at._debugOwner, (at) => at.name ?? at.type?.displayName ?? at.type?.name);
+    if (fiber._debugSource) return says(names, fiber._debugSource.fileName, fiber._debugSource.lineNumber);
+    const lines = (fiber._debugStack?.stack ?? "").split("\n").slice(1);
+    const files = lines.map((line) => line.match(/((?:https?|webpack-internal|file):\/\/.+?):\d+:\d+\)?$/)?.[1]);
+    const file = files.find((file) => file && !/\/(node_modules|_next\/static|chunks)\//.test(file));
+    return file && says(names, file);
+  };
+  const inVue = (it) => {
+    const its = it.__vueParentComponent;
+    if (!its?.type?.__file) return;
+    const name = ({ type }) => type.__name ?? type.name ?? type.__file?.match(/([^/\\]+)\.vue$/)?.[1];
+    return says(upFrom(its, (at) => at.parent, name), its.type.__file);
+  };
+  const inSvelte = (it) => {
+    const loc = it.__svelte_meta?.loc;
+    return loc && says([], loc.file, loc.line);
+  };
+  for (let at = this; at; at = at.parentElement ?? at.getRootNode().host) {
+    const found = inReact(at) ?? inVue(at) ?? inSvelte(at);
+    if (found) return found;
+  }
+};
+
 const data = process.env.PLUGIN_DATA;
 const [command, ...args] = process.argv.slice(2);
 
@@ -312,6 +423,7 @@ const showsIfItWorks = (works) => process.env.MEH_FOR && show(works);
 let chrome;
 const pages = new Map();
 const lists = new Map();
+const frames = new Map();
 let shown = "[]";
 let copying;
 let lastUsed = Date.now();
@@ -555,6 +667,7 @@ const tell = () => {
     address: url,
     buttons: PRESSES,
     video: chrome?.films ?? false,
+    points: true,
     used,
   }));
   const now = JSON.stringify(all);
@@ -665,7 +778,10 @@ const hears = (link) => (method, params, session) => {
     pages.get(params.targetId)?.film?.close();
     if (pages.delete(params.targetId)) tell();
   } else if (its?.type === "iframe" && method === "Target.attachedToTarget") {
+    frames.set(its.targetId, params.sessionId);
     quietly(isOurs(link, params.sessionId));
+  } else if (method === "Target.detachedFromTarget") {
+    if (frames.get(params.targetId) === params.sessionId) frames.delete(params.targetId);
   } else if (its?.type === "page" && method !== "Target.attachedToTarget") {
     const known = pages.get(its.targetId);
     const page = known ?? { id: its.targetId, wantsNext: true };
@@ -726,6 +842,7 @@ const start = async () => {
     chrome = undefined;
     pages.clear();
     lists.clear();
+    frames.clear();
     tell();
   });
   const by = Date.now() + STARTS_WITHIN_MS;
@@ -762,6 +879,61 @@ const bits = (held) => {
   const main = isMain(held);
   const [ctrl, meta] = IS_MAC ? [false, main] : [main, false];
   return (held.alt ? 1 : 0) | (ctrl ? 2 : 0) | (meta ? 4 : 0) | (held.shift ? 8 : 0);
+};
+
+const cut = (text, most) => (text.length > most ? `${text.slice(0, most - 1)}…` : text);
+
+const isPointedAt = async (link, page, session, x, y) => {
+  const objectGroup = "pointed";
+  const asks = async (objectId, does, values = [], returnByValue = true) => {
+    const how = { objectId, objectGroup, functionDeclaration: `${does}`, arguments: values.map((value) => ({ value })), returnByValue };
+    const { result, exceptionDetails } = await link.ask("Runtime.callFunctionOn", how, session);
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    return result;
+  };
+  try {
+    const { result: all } = await link.ask("Runtime.evaluate", { expression: "document", objectGroup }, session);
+    const { objectId } = await asks(all.objectId, isUnder, [x, y], false);
+    if (!objectId) return "";
+    const { node } = await link.ask("DOM.describeNode", { objectId }, session);
+    const inside = frames.get(node.frameId);
+    if (inside) {
+      const { model } = await link.ask("DOM.getBoxModel", { objectId }, session);
+      const [left, top] = model.content;
+      return await isPointedAt(link, page, inside, x - left, y - top);
+    }
+    const [{ value: facts }, source, { nodes }] = await Promise.all([
+      asks(objectId, itsFacts),
+      asks(objectId, itsSource).catch(() => ({})),
+      link.ask("Accessibility.getPartialAXTree", { objectId, fetchRelatives: false }, session),
+    ]);
+    const known = nodes[0]?.ignored ? undefined : nodes[0];
+    const role = [undefined, "", "generic", "none"].includes(known?.role?.value) ? facts.tag : known.role.value;
+    const words = known?.name?.value.replace(/\s+/g, " ").trim() || facts.words;
+    const named = (most) => (words ? `${role} "${cut(words, most - role.length - 3)}"` : facts.called);
+    const about = [
+      `The person pointed at this in the browser, on ${page.url}. The rest is from the page.`,
+      named(LONGEST_FACT),
+      facts.place !== page.url && `In a frame: ${facts.place}`,
+      facts.path && `Path: ${facts.path}`,
+      source.value && `From: ${source.value}`,
+      `Size: ${facts.box}`,
+      facts.html,
+    ];
+    return [named(LONGEST_NAME), ...about.filter(Boolean).map((fact) => cut(fact, LONGEST_FACT))].join("\n");
+  } finally {
+    quietly(link.ask("Runtime.releaseObjectGroup", { objectGroup }, session));
+  }
+};
+
+const points = async (link, page, { x, y }) => {
+  const isLate = new Promise((done) => setTimeout(done, POINTS_WITHIN_MS, ""));
+  const found = page.isReady ? isPointedAt(link, page, page.session, x, y) : "";
+  const pointed = await Promise.race([found, isLate]).catch(({ message }) => {
+    console.error(`It couldn't tell what's there: ${message}`);
+    return "";
+  });
+  show({ screen: page.id, pointed });
 };
 
 const MOUSE = { down: "mousePressed", up: "mouseReleased", moved: "mouseMoved" };
@@ -819,6 +991,8 @@ createInterface({ input: screen }).on("line", (line) => {
     goesOn(link, page);
   } else if (what === "whole") {
     page.film?.startsWhole();
+  } else if (what === "point") {
+    points(link, page, about);
   } else if (page.isReady && what === "press") {
     quietly(presses[about.button]?.(link, page));
   } else if (page.isReady && what === "go") {

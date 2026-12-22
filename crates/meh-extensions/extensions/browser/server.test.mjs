@@ -17,6 +17,34 @@ const PAGE = `<!doctype html><title>ready</title>
 <button style="${at(380)}" onclick="getSelection().selectAllChildren(document.body); document.execCommand('copy'); document.title = 'pressed'">Copy</button>
 <script>new MutationObserver(() => document.title = list.value + (document.querySelector("[popover]") ? " open" : " closed")).observe(document.documentElement, { childList: true })</script>`;
 
+const isBuiltFromFiles = () => {
+  const at = (file) => `\n    at Its (${location.origin}/${file}:12:3)`;
+  document.querySelector(".primary").__reactFiber$1 = {
+    _debugStack: { stack: `Error${at("node_modules/.vite/deps/react.js")}${at("src/Buy.jsx?t=1")}` },
+    _debugOwner: { type: { name: "BuyButton" }, _debugOwner: { type: { name: "NextFerry" } } },
+  };
+  document.querySelector("label").__vueParentComponent = {
+    type: { __file: "/code/src/Password.vue" },
+    parent: { type: { __name: "SignIn" } },
+  };
+  document.querySelector("p").__svelte_meta = { loc: { file: "src/Words.svelte", line: 2 } };
+};
+const POINTS = `<!doctype html><title>ready</title><body style="height: 5000px">
+<main><p style="${at(0)}">Words about ferries</p>
+<button style="${at(40)}" class="primary big" onclick="document.title = 'pressed'"><svg width="30" height="30"><path d="M0 0h30v30H0z"/></svg>Buy a ticket</button>
+<label style="${at(80)}">Password <input type="password" value="a secret" style="width: 100px"></label>
+<textarea style="${at(120)}" aria-label="Notes">what I typed</textarea>
+<iframe style="${at(160)}" srcdoc="<body style='margin: 0'><button>Inside</button>"></iframe>
+<iframe style="${at(200)}" id="other"></iframe>
+<div style="${at(240)}" id="host"></div></main>
+<a href="#far" style="position: absolute; left: 0; top: 2300px; width: 200px; height: 30px">Far down</a>
+<script>
+other.src = location.href.replace("127.0.0.1", "localhost").replace("points", "other");
+(${isBuiltFromFiles})();
+host.attachShadow({ mode: "open" }).innerHTML = "<button>In the shadows</button>";
+</script>`;
+const OTHER = `<!doctype html><body style="margin: 0"><button>Elsewhere</button>`;
+
 const pretendTools = (endpoint) => {
   const ask = async (path, method) => (await fetch(`${endpoint}/json/${path}`, { method })).text();
   const does = {
@@ -46,7 +74,10 @@ const tests = () => {
   let last = 0;
 
   before(async () => {
-    site = createSite((_, answer) => answer.setHeader("content-type", "text/html").end(PAGE));
+    site = createSite(({ url }, answer) => {
+      const page = { "/points": POINTS, "/other": OTHER }[url] ?? PAGE;
+      answer.setHeader("content-type", "text/html").end(page);
+    });
     await new Promise((done) => site.listen(0, "127.0.0.1", done));
     const listening = createServer();
     await new Promise((done) => listening.listen(join(folder, "screen"), done));
@@ -169,6 +200,54 @@ const tests = () => {
     click(395);
     await titled(page, "pressed");
     assert.deepEqual(said.slice(before).filter((it) => "copied" in it), []);
+  });
+
+  const pointsAt = async (y) => {
+    const before = said.length;
+    use({ do: "point", x: 20, y });
+    const { pointed } = await until(() => said.slice(before).find((it) => "pointed" in it), Boolean);
+    return pointed;
+  };
+
+  test("you can point at something, and the page doesn't notice", async () => {
+    const page = await open("points");
+    assert.equal(onScreen().find(({ id }) => id === page).points, true);
+    const button = (await pointsAt(55)).split("\n");
+    assert.equal(button[0], 'button "Buy a ticket"');
+    assert.match(button[1], /on http:.*\/points\. The rest is from the page/);
+    assert.deepEqual(button.slice(2, -1), ['button "Buy a ticket"', "Path: body > main > button.primary.big", "From: BuyButton in src/Buy.jsx, used by NextFerry", "Size: 200 x 30 at 0, 40"]);
+    assert.match(button.at(-1), /^<button .*<path .*Buy a ticket<\/button>$/);
+    assert.match(await pointsAt(10), /^paragraph "Words about ferries"\n/);
+    await titled(page, "ready");
+  });
+
+  test("what you point at says which file it's from, if the page knows", async () => {
+    await open("points");
+    const from = async (y) => (await pointsAt(y)).match(/^From: (.*)$/m)?.[1];
+    assert.equal(await from(55), "BuyButton in src/Buy.jsx, used by NextFerry");
+    assert.equal(await from(85), "Password in /code/src/Password.vue, used by SignIn");
+    assert.equal(await from(10), "src/Words.svelte:2");
+    assert.equal(await from(170), undefined);
+  });
+
+  test("you can point into a frame, a shadow and a page that's scrolled", async () => {
+    await open("points");
+    assert.match(await pointsAt(170), /^button "Inside"\n/);
+    const elsewhere = await until(() => pointsAt(210), (it) => it.startsWith('button "Elsewhere"'));
+    assert.match(elsewhere, /\nIn a frame: http:\/\/localhost:\d+\/other\n/);
+    assert.match(await pointsAt(250), /^button "In the shadows"\n[^]*Path: body > main > div#host > button\n/);
+    use({ do: "wheel", x: 20, y: 700, dx: 0, dy: 2000, held: {} });
+    await until(() => pointsAt(310), (it) => it.startsWith('link "Far down"'));
+  });
+
+  test("pointing never tells what's typed, and says so when nothing is there", async () => {
+    await open("points");
+    for (const y of [95, 130, 600]) {
+      const pointed = await pointsAt(y);
+      assert.ok(pointed.length > 0);
+      assert.doesNotMatch(pointed, /a secret|what I typed/);
+    }
+    assert.equal(await pointsAt(-5), "");
   });
 
   test("somebody goes places from a page, back, and reloads it", async () => {

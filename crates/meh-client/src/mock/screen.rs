@@ -1,6 +1,9 @@
 use super::ThreadLog;
 use meh_link::{
-    api::{Button, Choice, Frame, OnScreen, Open, Picture, screen::FollowScreen},
+    api::{
+        Button, Choice, Frame, Input, OnScreen, Open, Picture, screen::FollowScreen,
+        threads::UseScreen,
+    },
     pairing::Bytes,
 };
 use meh_proto::event::EventKind;
@@ -35,6 +38,7 @@ pub(super) fn open(log: &ThreadLog) -> Open {
             address: Some("http://localhost:4321/".into()),
             icon: "globe".into(),
             buttons: buttons(),
+            points: true,
             takes_turns: true,
             ..OnScreen::default()
         }),
@@ -85,10 +89,19 @@ pub(super) fn frame(log: &ThreadLog, asked: &FollowScreen) -> Option<Frame> {
     })
 }
 
+pub(super) fn answer(used: &UseScreen) -> Option<String> {
+    let mut inputs = used.inputs.iter();
+    let there = "button \"Buy a ticket\"\nIn the page: main > button.primary";
+    inputs
+        .any(|input| matches!(input, Input::Point { .. }))
+        .then(|| there.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::mock::{Mock, Pacing, Scenario};
+    use meh_proto::id::ThreadId;
     use meh_testing::soon;
     use tokio::runtime::Handle;
 
@@ -113,5 +126,19 @@ mod tests {
         assert_eq!(frame.picture, Picture::Jpeg);
         assert!(frame.is_whole);
         assert!(frame.bytes.0.starts_with(&[0xff, 0xd8]));
+    }
+
+    #[test]
+    fn the_staging_preview_says_what_you_point_at_and_nothing_else() {
+        let uses = |input| UseScreen {
+            thread: ThreadId::made_at(1),
+            by: BY.into(),
+            id: ID.into(),
+            inputs: vec![input],
+            in_turn: None,
+        };
+        let there = answer(&uses(Input::Point { x: 1., y: 2. })).unwrap();
+        assert!(there.starts_with("button \"Buy a ticket\"\n"), "{there}");
+        assert_eq!(answer(&uses(Input::Text { text: "a".into() })), None);
     }
 }

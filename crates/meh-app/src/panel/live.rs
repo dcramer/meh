@@ -39,6 +39,8 @@ impl Shell {
                 }),
             )
         });
+        let points = its.is_some_and(|it| it.points);
+        let points = points.then(|| self.render_points(cx));
         let address = self.side.screen.as_ref();
         let address = address.and_then(|it| it.read(cx).field.clone());
         let address = address.map(|field| {
@@ -56,6 +58,7 @@ impl Shell {
                 Some(address) => bar.children(icons).child(address),
                 None => bar.child(div().flex_1()).children(icons),
             })
+            .children(points)
             .children(takes);
         div()
             .size_full()
@@ -67,6 +70,24 @@ impl Shell {
             .child(bar)
             .child(div().flex_1().min_h_0().children(self.side.screen.clone()))
             .into_any_element()
+    }
+
+    fn render_points(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let screen = self.side.screen.clone();
+        let is_pointing = screen.as_ref().is_some_and(|it| it.read(cx).is_pointing());
+        let look = look(cx);
+        let (label, tone) = match is_pointing {
+            true => ("Stop pointing", look.text),
+            false => ("Point at something", look.quiet),
+        };
+        let icon = ui::icon("square-dashed-mouse-pointer").text_color(tone);
+        ui::icon_button_with(icon, "screen-points", label, &self.holes, cx)
+            .when(is_pointing, |button| button.bg(look.raise_3))
+            .on_click(move |_, window, cx| {
+                if let Some(screen) = &screen {
+                    screen.update(cx, |it, cx| it.points(!is_pointing, window, cx));
+                }
+            })
     }
 
     fn does_on_screen(

@@ -411,14 +411,13 @@ async fn a_server_has_its_own_buttons_and_address_and_hears_when_they_are_used()
     remote.serves(thread, true).await;
     let at = "http://localhost:3000/";
     let button = json!({"id": "more", "name": "More", "icon": "ellipsis", "choices": [{"id": "off", "name": "Turn off"}, {"id": "ask", "name": "Render it", "say": "Render this"}]});
-    let show =
-        json!({"jpeg": "one", "title": "a", "address": at, "looks": true, "buttons": [button]});
+    let show = json!({"jpeg": "one", "title": "a", "address": at, "looks": true, "points": true, "buttons": [button]});
     remote.calls(thread, "show", show).await.unwrap();
     let open = remote.opens(thread, 0).await;
     let button: Button = serde_json::from_value(button).unwrap();
     assert_eq!(open.all[0].address.as_deref(), Some(at));
     assert_eq!(open.all[0].buttons, [button]);
-    assert!(open.all[0].looks);
+    assert!(open.all[0].looks && open.all[0].points);
 
     let press = Input::Press {
         button: "more".into(),

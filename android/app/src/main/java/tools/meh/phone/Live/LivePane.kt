@@ -107,7 +107,12 @@ fun LivePane(
 
     Column(Modifier.fillMaxSize().background(look.ink)) {
         PanelHeader(title, if (closed) "Closed" else current?.str("about").orEmpty(), expanded, expand, close)
-        LiveBar(current, picture, looks, send, press) {
+        val points: (Boolean) -> Unit = { pointing ->
+            if (pointing) picture.keys.show(false)
+            gateway.ask("point", "thread" to thread, "screen" to ref, "is_pointing" to pointing)
+        }
+        val pointing = gateway.pointing?.let { it.str("by") == by && it.str("id") == id } ?: false
+        LiveBar(current, picture, looks, pointing, send, press, points) {
             picture.snapshot()?.let { gateway.attachScreen(thread, it) }
         }
         Box(Modifier.fillMaxWidth().weight(1f).background(look.raise).padding(12.dp), contentAlignment = Alignment.Center) {
@@ -145,14 +150,18 @@ private fun LiveBar(
     screen: JSONObject?,
     picture: LivePicture,
     looks: Boolean,
+    pointing: Boolean,
     send: (JSONObject) -> Unit,
     press: (JSONObject, JSONObject?) -> Unit,
+    points: (Boolean) -> Unit,
     capture: () -> Unit
 ) {
     val buttons = screen?.rows("buttons").orEmpty()
     val address = screen?.takeUnless { it.isNull("address") }?.str("address")
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
-        val beside = maxWidth - Size.row * 2
+        val canPoint = screen?.bool("points") ?: false
+        val ours = listOf(screen != null && !looks, canPoint, true).count { it }
+        val beside = maxWidth - Size.row * ours
         val separate = address != null && beside < Size.row * minOf(buttons.size, 3) + 128.dp
         val space = if (address == null || separate) beside else beside - 128.dp
         val slots = (space / Size.row).toInt().coerceAtLeast(1)
@@ -186,6 +195,10 @@ private fun LiveBar(
                     IconButton("keyboard", if (typing) "Hide the keyboard" else "Type", typing) {
                         picture.keys.show(!typing)
                     }
+                }
+                if (canPoint) {
+                    val name = if (pointing) "Stop pointing" else "Point at something"
+                    IconButton("square-dashed-mouse-pointer", name, pointing) { points(!pointing) }
                 }
                 if (picture.hasPicture) IconButton("camera", "Add a picture to your message", action = capture)
             }

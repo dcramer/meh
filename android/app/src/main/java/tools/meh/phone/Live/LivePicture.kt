@@ -294,10 +294,6 @@ internal class LivePicture(context: Context, private val send: (JSONObject) -> U
         if (!hasPicture || !isEnabled) return false
         val atX = x(lastX)
         val atY = y(lastY)
-        if (looks) {
-            send(json("do" to "point", "x" to atX, "y" to atY))
-            return true
-        }
         mouse("down", atX, atY)
         postDelayed({ mouse("up", atX, atY) }, 50)
         return true

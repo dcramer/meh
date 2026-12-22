@@ -29,6 +29,7 @@ struct OnScreen: Decodable, Equatable, Sendable {
     let address: String?
     let buttons: [Button]?
     let looks: Bool?
+    let points: Bool?
 
     var ref: ScreenRef { ScreenRef(by: by, id: id) }
 }
@@ -36,6 +37,10 @@ struct OnScreen: Decodable, Equatable, Sendable {
 struct OpenScreens: Decodable, Sendable {
     let thread: String
     let open: [OnScreen]
+}
+
+struct Pointing: Decodable, Sendable {
+    let at: ScreenRef?
 }
 
 @MainActor
@@ -101,8 +106,8 @@ struct LivePane<Buttons: View>: View {
                 buttons
             }
             LiveBar(
-                its: its, hasPicture: live.hasPicture, isTyping: live.isTyping, does: does,
-                presses: press, types: live.types, takesPicture: takePicture)
+                its: its, hasPicture: live.hasPicture, isTyping: live.isTyping, isPointing: gateway.pointing == screen,
+                does: does, presses: press, types: live.types, points: point, takesPicture: takePicture)
             Picture(view: live.picture, name: title, isOpen: !isClosed)
                 .overlay {
                     if isSlow, !live.hasPicture, !isClosed { ProgressView("Starting").font(.control) }
@@ -131,6 +136,11 @@ struct LivePane<Buttons: View>: View {
 
     private func does(_ input: Input) {
         gateway.tell(["ask": "use_screen", "thread": thread, "screen": screen.said, "inputs": [input]])
+    }
+
+    private func point(_ isPointing: Bool) {
+        if isPointing { live.types(false) }
+        gateway.tell(["ask": "point", "thread": thread, "screen": screen.said, "is_pointing": isPointing])
     }
 
     private func press(_ button: OnScreen.Button, _ choice: OnScreen.Choice?) {
@@ -166,9 +176,11 @@ private struct LiveBar: View {
     let its: OnScreen?
     let hasPicture: Bool
     let isTyping: Bool
+    let isPointing: Bool
     let does: (Input) -> Void
     let presses: (OnScreen.Button, OnScreen.Choice?) -> Void
     let types: (Bool) -> Void
+    let points: (Bool) -> Void
     let takesPicture: () -> Void
 
     var body: some View {
@@ -206,6 +218,12 @@ private struct LiveBar: View {
     private var ours: some View {
         if let its, its.looks != true {
             IconButton(icon: "keyboard", name: isTyping ? "Hide the keyboard" : "Type", isOn: isTyping) { types(!isTyping) }
+        }
+        if its?.points == true {
+            IconButton(
+                icon: "square-dashed-mouse-pointer", name: isPointing ? "Stop pointing" : "Point at something",
+                isOn: isPointing
+            ) { points(!isPointing) }
         }
         if hasPicture {
             IconButton(icon: "camera", name: "Add a picture to your message", action: takesPicture)

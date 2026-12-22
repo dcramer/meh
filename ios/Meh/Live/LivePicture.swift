@@ -141,10 +141,6 @@ final class LivePicture: UIView, UIGestureRecognizerDelegate {
     @objc private func taps(_ tap: UITapGestureRecognizer) {
         guard !stoppedAFling else { return }
         let at = tap.location(in: self)
-        if looks {
-            let at = inFrame(at)
-            return does(["do": "point", "x": at.x, "y": at.y])
-        }
         mouse("down", at)
         Task {
             try? await Task.sleep(for: Self.clicksFor)

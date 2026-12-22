@@ -19,6 +19,8 @@ pub struct OnScreen {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub looks: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub points: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub takes_turns: bool,
 }
 

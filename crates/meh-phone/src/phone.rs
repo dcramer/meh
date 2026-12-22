@@ -369,6 +369,11 @@ enum Ask {
         screen: ScreenRef,
         inputs: Vec<Input>,
     },
+    Point {
+        thread: ThreadId,
+        screen: ScreenRef,
+        is_pointing: bool,
+    },
 }
 
 enum WhileLocked {
@@ -437,6 +442,7 @@ impl Ask {
             | Self::CopyMessage
             | Self::Watch { .. }
             | Self::UseScreen { .. }
+            | Self::Point { .. }
             | Self::TurnSkillOn { .. }
             | Self::LeaveSkillOff { .. }
             | Self::RenameProfile { .. }
@@ -523,6 +529,7 @@ impl Phone {
             ear: ear.clone(),
             eye,
             screens: Screens::default(),
+            pointing: None,
             runtime: network.handle(),
             board,
             starting: Starting::default(),
@@ -656,6 +663,7 @@ struct Actor {
     ear: Ear,
     eye: Eye,
     screens: Screens,
+    pointing: Option<Which>,
     runtime: Handle,
     board: Board,
     starting: Starting,
@@ -1075,12 +1083,22 @@ impl Actor {
         }
     }
 
+    fn tell_pointing(&mut self) {
+        let pointing = self.screens.pointing();
+        if self.pointing.as_ref() != pointing {
+            self.pointing = pointing.cloned();
+            let at = self.pointing.as_ref();
+            let at = at.map(|(_, by, id)| json!({"by": by, "id": id}));
+            self.tell(json!({"heard": "pointing", "at": at}));
+        }
+    }
+
     fn use_screen(&self, which: Which, inputs: Option<(InTurn, Vec<Input>)>) {
         let (Some((in_turn, inputs)), Some(link)) = (inputs, &self.board.link) else {
             return;
         };
         let (thread, by, id) = which.clone();
-        let points = meh_screens::viewer::points(&inputs);
+        let points = meh_screens::viewer::asks_what_is_there(&inputs);
         let sent = link.ask(UseScreen {
             thread,
             by,
@@ -1099,6 +1117,7 @@ impl Actor {
             .has_open(self.page.thread().into_iter().collect());
         self.dirty |= self.board.has_changed() || self.board.waiting() != self.told_outbox;
         self.follow_screens();
+        self.tell_pointing();
         self.tell_lock();
         let Some(thread) = self.page.thread() else {
             self.waiting = None;
@@ -2209,6 +2228,14 @@ impl Actor {
                 self.use_screen(which, inputs);
                 self.reply(id, Ok(Value::Null));
             }
+            Ask::Point {
+                thread,
+                screen: ScreenRef { by, id: its },
+                is_pointing,
+            } => {
+                self.screens.points((thread, by, its), is_pointing);
+                self.reply(id, Ok(Value::Null));
+            }
         }
     }
 
@@ -2830,6 +2857,7 @@ mod tests {
             ear: ear.clone(),
             eye: Arc::new(|_, _| {}),
             screens: Screens::default(),
+            pointing: None,
             runtime: runtime.handle().clone(),
             board,
             starting: Starting::default(),
@@ -4276,9 +4304,26 @@ mod tests {
             assert!(said["error"].is_null(), "{said}");
         }
 
+        let mut points = |is_pointing| {
+            bench.ask(json!({
+                "ask": "point", "id": 6, "thread": thread, "screen": screen, "is_pointing": is_pointing,
+            }));
+            bench.actor.settle();
+            let heard = bench.heard().into_iter();
+            let told: Vec<_> = heard.filter(|it| it["heard"] == "pointing").collect();
+            told
+        };
+        let lit = json!({"heard": "pointing", "at": screen});
+        let ended = json!({"heard": "pointing", "at": null});
+        assert_eq!(points(true), std::slice::from_ref(&lit));
+        assert_eq!(points(true), [] as [Value; 0], "it's told once");
+        assert_eq!(points(false), std::slice::from_ref(&ended));
+        assert_eq!(points(true), [lit]);
+
         bench.ask(json!({"ask": "in_back"}));
         bench.actor.settle();
         assert_eq!(bench.actor.screens.of(), None);
+        assert!(bench.heard().contains(&ended), "it ends when you look away");
     }
 
     #[test]

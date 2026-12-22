@@ -47,7 +47,7 @@ use meh_link::{
             KeepNote, KeepThread, LeaveEdit, LetTrialRun, ListEvents, ListPanels, ListScreens,
             ListTurns, LookInFolder, MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn,
             RemoveMessage, RenameThread, RestoreThread, SearchThreads, SearchTitles, SendMessage,
-            SendPaused, StartedThread, StopTask, StopThread, StopTrial, ThreadsFound,
+            SendPaused, StartedThread, StopTask, StopThread, StopTrial, ThreadsFound, UseScreen,
         },
         todos::{PutOff, What},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
@@ -642,7 +642,7 @@ impl Mock {
         match name {
             ListPanels::NAME => reply(&Vec::<meh_proto::ui::Tab>::new()),
             ListScreens::NAME => reply(&screen::open(self.lock().log(thread)?)),
-            meh_link::api::threads::UseScreen::NAME => reply(&None::<String>),
+            UseScreen::NAME => reply(&screen::answer(&parse(body)?)),
             LookInFolder::NAME => {
                 let LookInFolder { look, .. } = parse(body)?;
                 reply(&folder::see(self.lock().log(thread)?, &look))

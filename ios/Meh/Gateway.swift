@@ -356,6 +356,7 @@ final class Gateway {
     var agentSignIn: AgentSignInState?
     var panelOpen: OpenPanel?
     private var openScreens: OpenScreens?
+    private(set) var pointing: ScreenRef?
     private(set) var start: StartChoices?
     private(set) var models: [String: ChoiceList] = [:]
     private(set) var news: RowState?
@@ -671,6 +672,7 @@ final class Gateway {
             }
         case "agent_sign_in": agentSignIn = Self.read(AgentSignInState.self, from: data)
         case "screens": openScreens = Self.read(OpenScreens.self, from: data)
+        case "pointing": pointing = Self.read(Pointing.self, from: data)?.at
         case "open_panel":
             if let thread = said["thread"] as? String, let name = said["panel"] as? String {
                 let atJSON: String? = said["at"].flatMap { value -> String? in

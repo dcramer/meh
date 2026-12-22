@@ -54,9 +54,10 @@ impl Screens {
         {
             for its in &all {
                 let which = (*thread, its.by.clone(), its.id.clone());
-                let viewer = self.viewers.entry(which).or_default();
-                viewer.takes_turns(its.takes_turns);
+                self.viewers.entry(which).or_default().now_shows(its);
             }
+            let is_open = |(_, by, id): &Which| all.iter().any(|it| (&it.by, &it.id) == (by, id));
+            self.viewers.retain(|which, _| is_open(which));
             return (*thread, all);
         }
         std::future::pending().await
@@ -88,10 +89,26 @@ impl Screens {
 
     pub fn unwatch(&mut self, watching: u64) {
         self.watched.remove(&watching);
+        self.stop_pointing();
     }
 
     pub fn looks_away(&mut self) {
         self.watched.clear();
+        self.stop_pointing();
+    }
+
+    pub fn points(&mut self, which: Which, is_pointing: bool) {
+        self.stop_pointing();
+        self.viewers.entry(which).or_default().points(is_pointing);
+    }
+
+    pub fn pointing(&self) -> Option<&Which> {
+        let mut all = self.viewers.iter();
+        all.find_map(|(which, viewer)| viewer.is_pointing().then_some(which))
+    }
+
+    fn stop_pointing(&mut self) {
+        self.viewers.values_mut().for_each(|it| it.points(false));
     }
 
     pub fn uses(&mut self, which: &Which, inputs: Vec<Input>) -> Option<(InTurn, Vec<Input>)> {

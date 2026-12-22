@@ -60,6 +60,8 @@ pub struct About {
     #[serde(default)]
     pub looks: bool,
     #[serde(default)]
+    pub points: bool,
+    #[serde(default)]
     pub used: u64,
 }
 
@@ -100,6 +102,7 @@ impl About {
             address: self.address.filter(|at| at.len() <= LONGEST_ADDRESS),
             buttons: buttons.collect(),
             looks: self.looks,
+            points: self.points,
             takes_turns: true,
         }
     }
