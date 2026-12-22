@@ -803,11 +803,13 @@ impl Services {
             at.join(&format!("{path}/.well-known/openid-configuration"))
                 .ok(),
         );
+        let mut goes_by_another_name = false;
         for place in places {
             let Some(found) = self.get::<Issuer>(server, &place).await? else {
                 continue;
             };
-            if !is_same(&found.issuer, issuer) {
+            if found.issuer != issuer {
+                goes_by_another_name = true;
                 continue;
             }
             let methods = &found.code_challenge_methods_supported;
@@ -818,7 +820,11 @@ impl Services {
             }
             return Ok(found);
         }
-        Err(refused("it doesn't say how to sign in. Use a key instead"))
+        Err(refused(if goes_by_another_name {
+            "its sign-in goes by another name than it says, so meh won't use it. Use a key instead"
+        } else {
+            "it doesn't say how to sign in. Use a key instead"
+        }))
     }
 
     async fn client(
@@ -999,10 +1005,6 @@ fn unreachable(at: &Url) -> Error {
 
 fn stays_signed_in(scope: &str) -> bool {
     scope.split(' ').any(|scope| scope == STAYS_SIGNED_IN)
-}
-
-fn is_same(one: &str, other: &str) -> bool {
-    one.trim_end_matches('/') == other.trim_end_matches('/')
 }
 
 fn is_loopback(url: &Url) -> bool {
@@ -1797,6 +1799,10 @@ mod tests {
         let old = serve(|server| server.pkce.clear()).await;
         let refused = begin(format!("{}/mcp", old.at), REDIRECT).await;
         assert!(refused.unwrap_err().contains("too old to be safe"));
+
+        let renamed = serve(|server| server.issuer.push('/')).await;
+        let refused = begin(format!("{}/mcp", renamed.at), REDIRECT).await;
+        assert!(refused.unwrap_err().contains("goes by another name"));
 
         let closed = serve(|server| server.registers = false).await;
         let refused = begin(format!("{}/mcp", closed.at), REDIRECT).await;
