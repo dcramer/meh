@@ -103,6 +103,36 @@ pub fn named(text: &str) -> Vec<(Range<usize>, &str)> {
     read.collect()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sought<'a> {
+    pub source: Option<&'a str>,
+    pub which: Which<'a>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Which<'a> {
+    Name(&'a str),
+    Address(&'a str),
+}
+
+impl<'a> From<&'a str> for Sought<'a> {
+    fn from(text: &'a str) -> Self {
+        let Some((scheme, _)) = text.split_once("://") else {
+            let (source, name) = text
+                .rsplit_once(':')
+                .map_or((None, text), |(source, name)| (Some(source), name));
+            let which = Which::Name(name);
+            return Self { source, which };
+        };
+        let source = scheme.rsplit_once(':').map(|(source, _)| source);
+        let from = source.map_or(0, |source| source.len() + 1);
+        Self {
+            source,
+            which: Which::Address(&text[from..]),
+        }
+    }
+}
+
 pub fn short(name: &str) -> &str {
     name.rsplit(':').next().unwrap_or(name)
 }
@@ -135,6 +165,28 @@ mod tests {
             ..Skill::default()
         };
         names.iter().map(skill).collect()
+    }
+
+    #[test]
+    fn a_skill_is_sought_by_where_its_from_and_its_name_or_address() {
+        let at = "skill://acme/billing/refunds/SKILL.md";
+        for (text, source, which) in [
+            ("changelog", None, Which::Name("changelog")),
+            (
+                "dana-skills:changelog",
+                Some("dana-skills"),
+                Which::Name("changelog"),
+            ),
+            (
+                "dana/skills:changelog",
+                Some("dana/skills"),
+                Which::Name("changelog"),
+            ),
+            (at, None, Which::Address(at)),
+            (&format!("acme:{at}"), Some("acme"), Which::Address(at)),
+        ] {
+            assert_eq!(Sought::from(text), Sought { source, which }, "{text}");
+        }
     }
 
     #[test]

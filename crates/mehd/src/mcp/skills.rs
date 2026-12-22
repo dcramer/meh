@@ -1,10 +1,17 @@
-use super::{LARGEST_ANSWER, Refusal, TOO_LARGE};
-use crate::packs::{NOT_TEXT, is_a_name, is_a_sum, stays_inside, sum_of};
+use super::{Answer, LARGEST_ANSWER, Refusal, TOO_LARGE};
+use crate::{
+    packs::{NOT_TEXT, is_a_name, is_a_sum, stays_inside, sum_of},
+    rpc,
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
+use tokio::time::{Instant, timeout_at};
 
 pub const SKILLS: &str = "io.modelcontextprotocol/skills";
 pub const LIST: &str = "skills/list";
@@ -17,6 +24,8 @@ const MOST_FILES: usize = 512;
 const MOST_BYTES: u64 = 16 * 1024 * 1024;
 const LONGEST_NAME: usize = 64;
 const SUM: usize = 6;
+const MOST_ADDRESSES: usize = 200;
+const LOOKED_UP_WITHIN: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Served {
@@ -91,6 +100,14 @@ impl Served {
         }
         its.check_files()?;
         Ok(its)
+    }
+
+    pub fn at(uri: &str, mut answer: Value) -> Result<Self, Refusal> {
+        let its = Self::read(answer["skill"].take())?;
+        match its.uri == uri {
+            true => Ok(its),
+            false => Err(format!("it sent {} instead", its.uri).into()),
+        }
     }
 
     pub fn of_files<'a>(name: &str, files: impl Iterator<Item = (&'a str, &'a [u8])>) -> Self {
@@ -337,6 +354,60 @@ impl Listing {
     }
 }
 
+pub fn isnt_there(why: &Refusal) -> bool {
+    [rpc::INVALID_PARAMS, rpc::NOT_FOUND].contains(&why.code)
+}
+
+pub struct LookUps<'a> {
+    addresses: &'a BTreeSet<String>,
+    before: &'a [Served],
+    all: Vec<Served>,
+    left: Vec<String>,
+    until: Instant,
+}
+
+impl<'a> LookUps<'a> {
+    pub fn of(
+        addresses: &'a BTreeSet<String>,
+        listed: Option<Vec<Served>>,
+        before: &'a [Served],
+    ) -> Self {
+        let all = listed.unwrap_or_else(|| before.to_vec());
+        let there: BTreeSet<_> = all.iter().map(|its| its.uri.clone()).collect();
+        let left = addresses.difference(&there).take(MOST_ADDRESSES);
+        Self {
+            left: left.cloned().collect(),
+            until: Instant::now() + LOOKED_UP_WITHIN,
+            addresses,
+            before,
+            all,
+        }
+    }
+
+    pub fn asks(&mut self) -> Option<String> {
+        self.left.pop()
+    }
+
+    pub async fn hears(&mut self, uri: &str, answer: impl Future<Output = Answer>) {
+        let answer = timeout_at(self.until, answer).await;
+        let answer = answer.unwrap_or_else(|_| Err(Refusal::took_too_long(String::new())));
+        match answer.and_then(|answer| Served::at(uri, answer)) {
+            Ok(its) => self.all.push(its),
+            Err(why) if isnt_there(&why) => {}
+            Err(_) => {
+                let its = self.before.iter().find(|its| its.uri == uri);
+                self.all.extend(its.cloned());
+            }
+        }
+    }
+
+    pub fn found(mut self) -> Vec<Served> {
+        self.all
+            .sort_by_key(|its| !self.addresses.contains(&its.uri));
+        self.all
+    }
+}
+
 fn those_that_fit(all: Vec<Value>) -> Vec<Served> {
     let mut fit: BTreeMap<String, Served> = BTreeMap::new();
     for entry in all {
@@ -436,6 +507,44 @@ pub mod tests {
         dynamic["resources"] = json!("dynamic");
         let dynamic = Served::read(dynamic).unwrap();
         assert!(dynamic.sum().is_none());
+    }
+
+    #[tokio::test]
+    async fn one_that_isnt_listed_is_looked_up_and_kept_only_while_its_there() {
+        let at = |root: &str| format!("{root}/SKILL.md");
+        let [listed, new, gone, down] = [
+            "skill://a/refunds",
+            "skill://b/refunds",
+            "skill://c/refunds",
+            "skill://d/refunds",
+        ];
+        let addresses: BTreeSet<_> = [listed, new, gone, down].map(at).into();
+        let before = [read(gone), read(down)];
+        let mut its = LookUps::of(
+            &addresses,
+            Some(vec![read("skill://refunds"), read(listed)]),
+            &before,
+        );
+        while let Some(uri) = its.asks() {
+            assert_ne!(uri, at(listed), "the server listed it");
+            let answer = match uri {
+                _ if uri == at(new) => Ok(json!({"skill": refunds(new)})),
+                _ if uri == at(gone) => Err(Refusal {
+                    code: rpc::INVALID_PARAMS,
+                    ..Refusal::from("no such skill")
+                }),
+                _ => Err(Refusal::from("busy")),
+            };
+            its.hears(&uri, async { answer }).await;
+        }
+        let found = its.found();
+        let found: Vec<_> = found.iter().map(|its| &*its.uri).collect();
+        let (last, first) = found.split_last().unwrap();
+        assert_eq!(*last, at("skill://refunds"), "nobody asked for it");
+        let first: BTreeSet<_> = first.iter().map(|uri| (*uri).to_owned()).collect();
+        assert_eq!(first, [listed, new, down].map(at).into());
+        let other = json!({"skill": refunds(new)});
+        assert!(Served::at(&at(listed), other).is_err(), "it's another one");
     }
 
     #[test]

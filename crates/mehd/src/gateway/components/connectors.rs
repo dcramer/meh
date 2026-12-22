@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub use door::carry;
 pub use older::without_services;
 pub use requests::routes;
-pub use serving::{ask, serve};
+pub use serving::{ask, looks_up_a_skill, runs_there, serve, until_its_listed};
 pub use state::{cleaned, show_each};
 pub use store::{
     FROM_SETTINGS, LEARNED, SERVICES, TOOLS, WITHOUT_CALLS,

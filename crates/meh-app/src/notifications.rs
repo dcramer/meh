@@ -24,7 +24,7 @@ use meh_proto::{
 };
 use std::fmt;
 
-const WIDTH: Pixels = px(380.);
+const WIDTH: Pixels = px(440.);
 const TALLEST: Pixels = px(360.);
 const ROW: Pixels = px(34.);
 const TWO_LINES: Pixels = px(48.);

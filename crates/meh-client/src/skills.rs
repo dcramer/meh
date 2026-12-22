@@ -1,9 +1,11 @@
 pub mod details;
 mod menu;
 mod offers;
+mod wanted;
 
 pub use menu::{Choice, Menu};
 pub use offers::Offers;
+pub use wanted::{Wanted, wanted};
 
 use crate::words::{ago, count, sentence};
 use meh_link::{

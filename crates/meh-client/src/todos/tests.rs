@@ -2,7 +2,7 @@ use super::*;
 use crate::notifications::news;
 use meh_link::{
     api::{
-        WorkerInfo, connector_skills,
+        KnownSkill, KnownSkills, WorkerInfo, connector_skills,
         connectors::ConnectorState,
         members::Question,
         updates::{Act, UpdateState},
@@ -10,7 +10,7 @@ use meh_link::{
     habitat::{HabitatKind, Sandboxes},
     keys::DeviceKey,
     pairing::DeviceKind,
-    shared::{Connector, Device, McpServer, Profile, UsedIn},
+    shared::{Connector, Device, McpServer, Profile, Skills, SkillsFrom, UsedIn},
 };
 use meh_proto::{
     extension::{ExtensionId, Kept, Package},
@@ -219,6 +219,52 @@ fn twenty_things_are_a_row_for_each_kind_with_the_most_urgent_first() {
     let stay: Vec<_> = rows.iter().filter(|row| !row.can_wait()).collect();
     assert_eq!(stay.len(), 1, "only a copied key can't be put off");
     assert_eq!(stay[0].words, "forge's key was copied");
+}
+
+#[test]
+fn a_skill_an_agent_wants_says_which_and_opens_the_one_it_asked_for_first() {
+    let mut home = Home::new(&["atlas"]);
+    let linear = home.has_linear();
+    let state = home.index.connectors.values_mut().next().unwrap();
+    for skill in &mut state.skills {
+        skill.standing = connector_skills::Standing::Off;
+    }
+    let repository = "dana/skills".to_owned();
+    let skill = KnownSkill {
+        name: "changelog".into(),
+        ..KnownSkill::default()
+    };
+    let known = KnownSkills {
+        name: "Dana/skills".into(),
+        skills: vec![skill],
+        ..KnownSkills::default()
+    };
+    home.index.skills.insert(repository.clone(), known);
+    let state = &mut home.index.state;
+    state.skills.insert(repository.clone(), Skills::default());
+    let from = [
+        SkillsFrom::Connector(linear),
+        SkillsFrom::Repository(repository),
+    ];
+    state.asks_for_skill(from[0].clone(), "triage", 7);
+    state.asks_for_skill(from[1].clone(), "changelog", 8);
+    let marks = [&from[0], &from[1]].map(SkillsFrom::as_mark);
+    home.wants(marks.map(|wanted_from| What::WantedSkills { wanted_from }));
+    let mut says = home.says();
+    says.sort();
+    let one_each = said(&[
+        ("An agent wants changelog from Dana/skills", "Review"),
+        ("An agent wants triage from Linear", "Review"),
+    ]);
+    assert_eq!(says, one_each);
+
+    let state = &mut home.index.state;
+    state.asks_for_skill(from[0].clone(), "plan", 9);
+    let its = skills::wanted(&home.index, marks[0]).unwrap();
+    assert_eq!(its.words, "Agents want 2 skills from Linear");
+    assert_eq!(its.first.name(), "triage");
+    home.index.state.stops_wanting_skills(marks[0]);
+    assert_eq!(skills::wanted(&home.index, marks[0]), None);
 }
 
 #[test]

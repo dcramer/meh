@@ -1,6 +1,6 @@
 mod skills;
 
-use super::{Asks, Net, Remote, change, remote_in, sets_key, until};
+use super::{Asks, Net, Remote, ages, change, remote_in, sets_key, until};
 use axum::{
     Json, Router,
     http::{HeaderMap, StatusCode},
@@ -72,7 +72,7 @@ impl Service {
         let mut chart = tool("chart");
         chart["_meta"] = draws;
         let address = |uri: &str| json!({"uri": uri, "name": "one"});
-        if self.lacks_the_skill(&asked) {
+        if self.lacks_a_skill(&asked) {
             let error = json!({"code": -32602, "message": "no such skill"});
             return json!({"jsonrpc": "2.0", "id": asked["id"], "error": error});
         }

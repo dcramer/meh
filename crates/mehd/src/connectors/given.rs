@@ -44,7 +44,7 @@ impl Given {
     }
 }
 
-fn without_a_number(label: &str) -> &str {
+pub fn without_a_number(label: &str) -> &str {
     let is_a_number = |rest: &str| {
         let number = rest.strip_prefix('-').unwrap_or_default();
         rest.is_empty() || number.parse::<usize>().is_ok()

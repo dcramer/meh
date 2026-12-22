@@ -110,6 +110,7 @@ impl Rights<'_> {
             Ask::Pr(_)
             | Ask::OpenPr(_)
             | Ask::ChangePr(_)
+            | Ask::WantSkill(_)
             | Ask::GitHubToken(_)
             | Ask::TurnsUsed(_)
             | Ask::Measured(_) => Ok(()),

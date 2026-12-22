@@ -3,7 +3,7 @@ use crate::{
     connectors::{self, Skill},
     extensions,
     provider_keys::provider_icon,
-    sign_ins, words,
+    sign_ins, skills, words,
 };
 use meh_link::{
     api::{
@@ -14,7 +14,7 @@ use meh_link::{
     concern::Concern,
     habitat::HabitatKind,
     place,
-    shared::Whose,
+    shared::{SourceMark, Whose},
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
@@ -55,7 +55,8 @@ impl Row {
             What::SignIn(SignInTo::Profile { on, .. }) => *on,
             What::SignIn(SignInTo::Connector { .. })
             | What::Extension { .. }
-            | What::Skills { .. } => None,
+            | What::Skills { .. }
+            | What::WantedSkills { .. } => None,
         });
         all.collect()
     }
@@ -73,6 +74,7 @@ enum Kind {
     Outdated,
     Extension,
     Skills,
+    WantedSkills(SourceMark),
 }
 
 impl Kind {
@@ -90,6 +92,7 @@ impl Kind {
             What::FailedAgent { agent, .. } => Self::FailedAgent(agent),
             What::Extension { .. } => Self::Extension,
             What::Skills { .. } => Self::Skills,
+            What::WantedSkills { wanted_from } => Self::WantedSkills(wanted_from),
         }
     }
 
@@ -105,6 +108,7 @@ impl Kind {
             Self::Outdated => "outdated".to_owned(),
             Self::Extension => "extension".to_owned(),
             Self::Skills => "skills".to_owned(),
+            Self::WantedSkills(from) => format!("wanted-skills-{}", String::from(from)),
         }
     }
 }
@@ -275,6 +279,10 @@ fn row(index: &Index, own: DeviceId, kind: Kind, whats: Vec<What>) -> Option<Row
         Kind::Extension if is_one => (Some(of_extensions(index, &row.whats)), "Set up"),
         Kind::Extension => (Some(of_extensions(index, &row.whats)), "Review"),
         Kind::Skills => (of_skills(index, &row.whats), "Review"),
+        Kind::WantedSkills(from) => {
+            let its = skills::wanted(index, from);
+            (its.map(|its| (its.logo, its.words)), "Review")
+        }
     };
     ((row.logo, row.words), row.button) = (said?, button);
     Some(row)

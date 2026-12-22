@@ -1,10 +1,10 @@
 use super::{
     Index, SkillsThere,
-    connector_skills::{SkillFile, SkillToReview},
+    connector_skills::{SkillFile, SkillToReview, Standing},
     endpoint::{Means, endpoint},
     work::{Doing, Key, Kind},
 };
-use crate::shared::Where;
+use crate::shared::{AskedSkill, SkillsFrom, Where, Whose};
 use meh_proto::id::{ProfileId, ProjectId, ThreadId};
 use serde::{Deserialize, Serialize};
 
@@ -99,7 +99,66 @@ impl TryFrom<String> for On {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum SkillIs {
+    On,
+    Off {
+        name: String,
+        was_asked: bool,
+    },
+    Changed {
+        name: String,
+    },
+    CantBeUsed {
+        name: String,
+    },
+    OneOf {
+        names: Vec<String>,
+    },
+    WithoutItsSource {
+        sources: Vec<String>,
+    },
+    AskedTooOften {
+        name: String,
+    },
+    LookThere {
+        connector: String,
+        leads: String,
+        uri: String,
+    },
+    OutOfReach {
+        why: String,
+    },
+    #[serde(other)]
+    NotThere,
+}
+
 impl Index {
+    pub fn wanted_skills_that_are_off(
+        &self,
+    ) -> impl Iterator<Item = (&SkillsFrom, &str, &AskedSkill)> {
+        let wanted = self.state.wanted_skills();
+        wanted.filter(|(from, which, _)| self.has_that_skill_off(from, which))
+    }
+
+    fn has_that_skill_off(&self, from: &SkillsFrom, which: &str) -> bool {
+        let connector = match from {
+            SkillsFrom::Repository(repository) => {
+                let its = self.skills.get(repository).into_iter();
+                let mut skills = its.flat_map(|its| &its.skills);
+                return skills.any(|skill| skill.name == which);
+            }
+            SkillsFrom::Connector(Whose::Connector(id)) => self.connectors.get(id),
+            SkillsFrom::Connector(Whose::Extension(id)) => {
+                let its = self.services.get(id.as_str());
+                its.filter(|_| self.state.has_on(id.as_str()))
+            }
+        };
+        let mut skills = connector.into_iter().flat_map(|its| &its.skills);
+        skills.any(|skill| skill.uri == which && skill.standing == Standing::Off)
+    }
+
     pub fn look_at_skills_of(&self, repository: &str) -> Doing {
         let key = Key::new(Kind::Skills, repository);
         self.work.get(&key).cloned().unwrap_or_default()

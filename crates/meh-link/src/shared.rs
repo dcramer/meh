@@ -1,5 +1,6 @@
 pub mod advanced;
 mod agreed_skill;
+mod asked_skill;
 mod newer_command;
 mod provider_key;
 pub mod setting;
@@ -17,6 +18,7 @@ use crate::{
     release::Channel,
 };
 pub use agreed_skill::{AgreedSkill, AgreedSkills};
+pub use asked_skill::{AskedFor, AskedSkill, AskedSkills, SkillsFrom, SourceMark};
 use meh_proto::{
     extension::{ExtensionId, Kept, Notes},
     hlc::Stamp,
@@ -76,6 +78,7 @@ impl State {
         }
         self.make_room_for_chats(now_ms);
         self.share_connectors();
+        self.settle_asked_skills();
     }
 
     fn make_room_for_chats(&mut self, now_ms: u64) {
@@ -528,6 +531,12 @@ pub struct State {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub agreed_skills: AgreedSkills,
+    #[serde(
+        default,
+        deserialize_with = "in_an_app::known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub asked_skills: AskedSkills,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub newer_commands: NewerCommands,
     #[serde(default)]

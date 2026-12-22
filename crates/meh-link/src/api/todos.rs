@@ -1,5 +1,8 @@
 use super::{endpoint::endpoint, sign_ins::SignInTo};
-use crate::{concern::Concern, shared::Whose};
+use crate::{
+    concern::Concern,
+    shared::{SourceMark, Whose},
+};
 use meh_proto::{extension::ExtensionId, id::DeviceId, profile::Harness};
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +15,7 @@ pub enum What {
     FailedAgent { failed_on: DeviceId, agent: Harness },
     Extension { extension: ExtensionId },
     Skills { skills_of: Whose },
+    WantedSkills { wanted_from: SourceMark },
 }
 
 impl What {
@@ -56,7 +60,10 @@ endpoint!(PutOff: POST "/v2/sign-ins/put-off" (), Operate => ());
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{Index, News};
+    use crate::{
+        api::{Index, News},
+        shared::SkillsFrom,
+    };
     use meh_proto::id::ProfileId;
     use serde_json::json;
 
@@ -102,6 +109,9 @@ mod tests {
             What::Extension { extension },
             What::Skills {
                 skills_of: Whose::Extension(extension),
+            },
+            What::WantedSkills {
+                wanted_from: SkillsFrom::Repository("dana/skills".into()).as_mark(),
             },
         ];
         for what in all {

@@ -13,7 +13,7 @@ use meh_client::{
     connectors,
     sidebar::Page,
     sign_ins,
-    skills::details::Which,
+    skills::{self, details::Which},
     todos::{self, Logo, Row},
 };
 use meh_link::{
@@ -130,6 +130,13 @@ impl Shell {
                 self.go_from_the_bell(At::Settings(Page::Extensions), window, cx);
             }
             What::Skills { skills_of } => self.review_skills(skills_of, window, cx),
+            What::WantedSkills { wanted_from } => {
+                let its = skills::wanted(&self.hub.read(cx).index, wanted_from);
+                if let Some(its) = its {
+                    self.over = None;
+                    self.show_skill(its.first, None, window, cx);
+                }
+            }
         }
     }
 

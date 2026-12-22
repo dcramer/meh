@@ -1,6 +1,7 @@
 mod answer;
 mod asked;
 mod repository;
+mod wanted;
 
 use self::{
     answer::{Read, Told},
@@ -19,12 +20,11 @@ use crate::{
     log_error,
     mcp::{
         Answer, Cause, Refusal, is_about_the_gateway,
-        skills::{DIFFERS, GET, Resource, SHEET, SKILLS, Served, is_a_program},
+        skills::{DIFFERS, GET, Resource, SHEET, SKILLS, Served, is_a_program, isnt_there},
     },
-    rpc,
 };
-use meh_link::{api::mcp::AskConnector, shared::State};
-use meh_proto::{id::ThreadId, skills::short};
+use meh_link::api::mcp::AskConnector;
+use meh_proto::id::ThreadId;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, io, sync::Arc, time::Duration};
 use tokio::{
@@ -43,14 +43,16 @@ pub fn tool() -> Value {
     json!({
         "name": TOOL,
         "description": "Get a skill before you follow it. Call it when a skill says so, or when \
-                        the person names one you don't have. Its files are saved in a folder, so \
-                        you can run what's in it.",
+                        a skill, a connector or the person names one you don't have. Its files \
+                        are saved in a folder, so you can run what's in it.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "skill": {
                     "type": "string",
-                    "description": "Its whole name, such as sentry:debug-issue",
+                    "description": "Its whole name, such as sentry:debug-issue, or its \
+                                    connector and address, such as \
+                                    sentry:skill://debug-issue/SKILL.md",
                 },
                 "files": {
                     "type": "array",
@@ -93,31 +95,12 @@ const OTHER_FILES: &str = "its files changed";
 const GONE: &str = "its connector doesn't have it any more";
 const NOT_AS_LISTED: &str = "a file isn't what its connector lists";
 
-fn why_not(state: &State, name: &str) -> String {
-    let short = short(name);
-    let mut agreed = state.agreed_skills.values().flat_map(|its| its.values());
-    match agreed.any(|its| its.name == short && !its.is_on()) {
-        true => format!(
-            "{name} changed, so it's off until the person has looked at it. They can turn it on \
-             in Settings, under Connectors"
-        ),
-        false => format!(
-            "no skill called {name} is on. The person can turn skills on in Settings, under \
-             Skills and Connectors"
-        ),
-    }
-}
-
 fn there_is_a_newer_one(given: &Given) -> String {
     format!(
         "{} changed since you read it, and the person said yes to the new version. Get it again \
          without \"files\", and follow that one",
         given.called()
     )
-}
-
-fn isnt_there(why: &Refusal) -> bool {
-    [rpc::INVALID_PARAMS, rpc::NOT_FOUND].contains(&why.code)
 }
 
 struct Reading<'a> {
@@ -142,12 +125,8 @@ impl Reading<'_> {
     async fn asks(&self) -> Result<Served, Refusal> {
         let asked = self.request(GET, json!({"uri": self.given.uri}));
         let answer = timeout(LOOKS_WITHIN, asked).await;
-        let mut answer = answer.map_err(|_| Refusal::took_too_long(String::new()))??;
-        let its = Served::read(answer["skill"].take())?;
-        match its.uri == self.given.uri {
-            true => Ok(its),
-            false => Err(format!("it sent {} instead", its.uri).into()),
-        }
+        let answer = answer.map_err(|_| Refusal::took_too_long(String::new()))??;
+        Served::at(&self.given.uri, answer)
     }
 
     fn is_out_of_reach(&self, why: &Refusal) -> bool {
@@ -331,7 +310,9 @@ impl Proxy {
         let project = desk.worker().project(thread);
         let project = project.map_err(|error| error.to_string())?;
         let offered = desk.skill_offered_as(project, &asked.skill);
-        let offered = offered.ok_or_else(|| why_not(&desk.state(), &asked.skill))?;
+        let Some(offered) = offered else {
+            return Err(Box::pin(self.asks_for(desk, thread, &asked.skill)).await);
+        };
         let (held, from) = (desk.skill_held_by(thread, &offered), offered.from());
         let given = match offered {
             Offered::Connector(given) => *given,

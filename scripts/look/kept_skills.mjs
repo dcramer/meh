@@ -24,17 +24,18 @@ Ask before you close anything.`,
 const all = (hasChanged) => ({
   triage: triage(hasChanged),
   handover: { about: 'Write what the next one on call has to know. Use at the end of a week.', files: { 'SKILL.md': '# Hand it over\n\nSay what broke, what still does, and what to watch.' } },
+  runbook: { about: 'What to do when payments stop. Use when somebody says they were charged twice or not at all.', files: { 'SKILL.md': '# When payments stop\n\n1. Look at the queue first.\n2. Say so in the channel.' }, isUnlisted: true },
   'live-status': { about: "What's up right now.", files: { 'SKILL.md': '# Right now' }, isDynamic: true },
 });
 
 export function keepsSkills(since) {
-  const kept = () => Object.entries(all(Date.now() - since() > CHANGES_AFTER_MS)).map(([name, { about, files, isDynamic }]) => {
+  const kept = () => Object.entries(all(Date.now() - since() > CHANGES_AFTER_MS)).map(([name, { about, files, isDynamic, isUnlisted }]) => {
     const texts = Object.fromEntries(Object.entries(files).map(([path, text]) => [`skill://${name}/${path}`, path === 'SKILL.md' ? sheet(name, about, text) : text]));
     const resources = Object.entries(texts).map(([uri, text]) => ({ uri, digest: `sha256:${sum(text)}`, size: Buffer.byteLength(text) }));
-    return { texts, entry: { uri: `skill://${name}/SKILL.md`, frontmatter: { name, description: about }, resources: isDynamic ? 'dynamic' : resources } };
+    return { texts, isUnlisted, entry: { uri: `skill://${name}/SKILL.md`, frontmatter: { name, description: about }, resources: isDynamic ? 'dynamic' : resources } };
   });
   return {
-    'skills/list': () => ({ skills: kept().map((it) => it.entry) }),
+    'skills/list': () => ({ skills: kept().filter((it) => !it.isUnlisted).map((it) => it.entry) }),
     'skills/get': ({ uri }) => ({ skill: kept().find((it) => it.entry.uri === uri)?.entry }),
     'resources/read': ({ uri }) => {
       const text = kept().map((it) => it.texts[uri]).find((it) => it !== undefined);

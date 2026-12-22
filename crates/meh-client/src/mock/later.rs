@@ -198,6 +198,7 @@ fn index_with_everything() -> Index {
             },
         }),
     );
+    all["state"]["asked_skills"] = json!({"acme/skills": {"X": {"at_ms": 1}}});
     all["state"]["extensions_used_in"] = json!({"coverage": {"chats": false}});
     all["state"]["keys"] = json!({key: {"models": ["X"], "off": [profile]}});
     let read: Index = serde_json::from_value(all).unwrap();
@@ -231,6 +232,7 @@ fn index_with_everything() -> Index {
             destinations,
             skills,
             agreed_skills,
+            asked_skills,
             newer_commands,
             install;
             but off_only_here

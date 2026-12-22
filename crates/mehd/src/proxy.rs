@@ -3,7 +3,10 @@ use crate::{
     desk::Desk,
     desk::extensions::{FOR, WORKTREE_NAME},
     log_error,
-    mcp::{self, Answer, Cause, Client, Hidden, Place, Refusal, Run, Token, Words},
+    mcp::{
+        self, Answer, Cause, Client, Hidden, Place, Refusal, Run, Token, Words,
+        skills::{GET, LookUps, are_served},
+    },
     processes, rpc,
     runner::{
         LocalServerSpec, Runtime, ServerInventory, StartedLocalServer,
@@ -28,7 +31,7 @@ use reach::Reach;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -1160,6 +1163,15 @@ impl Server {
     }
 
     async fn learn(&self, desk: &Desk, thread: ThreadId) -> Result<Learned, Refusal> {
+        self.learn_with(desk, thread, None).await
+    }
+
+    async fn learn_with(
+        &self,
+        desk: &Desk,
+        thread: ThreadId,
+        also: Option<&str>,
+    ) -> Result<Learned, Refusal> {
         if matches!(self.reach, Reach::Gateways) {
             let (hello, listed) = reach::learn(desk, thread, &At::of(&self.serving)).await?;
             return Ok(Learned::new(&self.serving, &hello, listed, None));
@@ -1167,8 +1179,23 @@ impl Server {
         let listed = timeout(checks::LONGEST, self.reach.list_tools(desk.runtime())).await;
         let too_long = |_| Err(Refusal::took_too_long(self.words.so_far()));
         let listed = listed.unwrap_or_else(too_long);
-        let listed = listed.map_err(|why| self.didnt_work(desk, why))?;
+        let mut listed = listed.map_err(|why| self.didnt_work(desk, why))?;
         let hello = self.reach.hello().expect("local server has hello");
+        let whose = self.serving.whose().filter(|_| are_served(hello));
+        let mut addresses = whose.map_or_else(BTreeSet::new, |its| desk.state().addresses_of(its));
+        addresses.extend(whose.and(also).map(str::to_owned));
+        if !addresses.is_empty() {
+            let before = desk.connectors().learned(&self.serving);
+            let before = before.map(|its| its.skills).unwrap_or_default();
+            let mut its = LookUps::of(&addresses, listed.skills, &before);
+            let at = At::of(&self.serving);
+            while let Some(uri) = its.asks() {
+                let asked = json!({"uri": uri});
+                let answer = self.reach.request(desk, thread, &at, GET, asked);
+                its.hears(&uri, answer).await;
+            }
+            listed.skills = Some(its.found());
+        }
         let learned = desk
             .connectors()
             .learn(&self.serving, hello, listed, self.words.hidden());

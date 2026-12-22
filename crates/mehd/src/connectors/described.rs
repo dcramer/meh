@@ -11,7 +11,7 @@ use meh_link::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const WAY: u32 = 2;
 const MOST_TOOLS: usize = 1000;
@@ -104,8 +104,11 @@ impl<'a> Reader<'a> {
 
     fn skills(&mut self, all: &[Served]) -> Vec<ListedSkill> {
         let mut left = MOST_TEXT_OF_SKILLS;
-        let all = each_with_a_name(&all[..all.len().min(MOST_SKILLS)]);
-        let all = all.into_iter().filter_map(|(name, its)| {
+        let some = &all[..all.len().min(MOST_SKILLS)];
+        let names = each_with_a_name(some).into_iter();
+        let mut names: BTreeMap<_, _> = names.map(|(name, its)| (&*its.uri, name)).collect();
+        let kept = some.iter().filter_map(|its| {
+            let name = names.remove(&*its.uri)?;
             let files = its.files().unwrap_or_default().into_iter();
             let files = files.map(|file| (file.path, part_of(&file.is.digest).to_owned()));
             let skill = ListedSkill {
@@ -119,7 +122,9 @@ impl<'a> Reader<'a> {
             left = left.checked_sub(size)?;
             Some(skill)
         });
-        all.collect()
+        let mut kept: Vec<_> = kept.collect();
+        kept.sort_by(|a, b| a.name.cmp(&b.name));
+        kept
     }
 
     fn tool(&mut self, definition: &Value) -> ConnectorTool {

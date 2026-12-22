@@ -15,9 +15,11 @@ use meh_link::api::{
     skills::{
         CheckSkills, GetProjectSkills, GetSkill, GetSkillFile, GetThreadSkills, On, UpdateSkills,
     },
+    todos::{PutOff, What},
     work::{Key, Kind},
 };
 use meh_link::servers::CONNECTORS;
+use meh_link::shared::SkillsFrom;
 use meh_proto::skills::Picked;
 use mehd::worker::{Cleanup, OnUnsaved};
 use std::{
@@ -375,6 +377,43 @@ async fn a_thread_anywhere_has_the_skills_you_picked_and_others_changes_wait() {
     change(app, skills("acme/skills", None)).await;
     until(&mut news, &mut index, |index| known(index).is_none()).await;
     has_in_time(&remote.desk, thread, "ship", |ship| ship.is_none()).await;
+    watching.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_asks_once_for_a_skill_of_a_repository_that_isnt_on() {
+    let (_repository, at) = Repository::start().await;
+    let remote = remote_in(Net::with_github(&at).await).await;
+    let (mut news, mut index) = remote.ready().await;
+    let watching = tokio::spawn(remote.net.gateway.clone().works());
+    let (app, desk) = (&remote.app, &remote.desk);
+    let thread = remote.start("one").await;
+    change(app, skills("acme/skills", Some(only("ship")))).await;
+    has_in_time(desk, thread, "ship", |ship| ship.is_some()).await;
+
+    let what = What::WantedSkills {
+        wanted_from: SkillsFrom::Repository("acme/skills".into()).as_mark(),
+    };
+    let is_wanted = |index: &Index| index.todos.iter().any(|its| its.what == what);
+    let said = reads(desk, thread, "nope", &[]).await.unwrap_err();
+    assert!(said.contains("there's no skill called"), "{said}");
+    let said = reads(desk, thread, "test", &[]).await.unwrap_err();
+    assert!(
+        said.contains("acme-skills:test isn't on. The person has been asked"),
+        "{said}"
+    );
+    until(&mut news, &mut index, is_wanted).await;
+    app.ask(PutOff { what }).await.unwrap();
+    until(&mut news, &mut index, |index| !is_wanted(index)).await;
+    let said = reads(desk, thread, "test", &[]).await.unwrap_err();
+    assert!(said.contains("was asked before"), "{said}");
+    assert!(!is_wanted(&remote.net.gateway.index()));
+
+    change(app, skills("acme/skills", Some(Picked::All))).await;
+    has_in_time(desk, thread, "test", |test| {
+        test.is_some_and(|test| test.ends_with("Test."))
+    })
+    .await;
     watching.abort();
 }
 

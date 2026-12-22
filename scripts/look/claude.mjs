@@ -437,6 +437,10 @@ async function turn(run, words, handover) {
       else await calls('show_ticket', { number: '12' });
       return end();
     }
+    if (what === 'wants') {
+      for (const skill of words.split(/\bwants\b/i)[1].match(/[\w:./-]+/g) ?? []) await say(`${await server(run, 'connectors', 'skill_read', { skill })}\n\n`);
+      return end();
+    }
     if (what === 'escape') {
       const [tcp, udp] = words.match(/\d+/g) ?? [9, 9];
       await tool('html_show', { title: 'Ways out', html: escape(tcp, udp) });

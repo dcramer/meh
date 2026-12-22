@@ -11,7 +11,7 @@ use meh_link::{
     },
     concern::Concern,
     place,
-    shared::Whose,
+    shared::{SkillsFrom, Whose},
 };
 use meh_proto::{
     extension::ExtensionId,
@@ -138,6 +138,14 @@ fn of_connectors(index: &Index, found: &mut Found) {
     }
 }
 
+fn of_wanted_skills(index: &Index, found: &mut Found) {
+    for (from, _, asked) in index.wanted_skills_that_are_off() {
+        let wanted_from = from.as_mark();
+        let asks = found.entry(What::WantedSkills { wanted_from }).or_default();
+        asks.newest_ms = asks.newest_ms.max(Some(asked.at_ms));
+    }
+}
+
 fn of_the_devices_themselves(index: &Index, found: &mut Found) {
     let updates = index.updates.iter().flatten();
     let gave_up = updates.filter(|(_, its)| its.is.needs_a_look());
@@ -241,6 +249,7 @@ pub(super) fn found(index: &Index) -> Found {
     of_threads(index, &mut found);
     of_profiles(index, &mut found);
     of_connectors(index, &mut found);
+    of_wanted_skills(index, &mut found);
     of_the_devices_themselves(index, &mut found);
     of_agents(index, &mut found);
     of_extensions(index, &mut found);
@@ -276,6 +285,14 @@ pub(super) fn shows_meanwhile(index: &Index, what: What) -> bool {
     }
 }
 
+fn hasnt_looked_at(index: &Index, whose: Whose) -> bool {
+    let is_there = match whose {
+        Whose::Connector(id) => index.state.connectors.contains_key(&id),
+        Whose::Extension(id) => index.state.has_on(id.as_str()),
+    };
+    is_there && !connectors_on(index).any(|(id, _)| id == whose)
+}
+
 pub(super) fn cant_tell_yet(index: &Index, what: What) -> bool {
     let is_a_device = |id| index.state.devices.contains_key(&id);
     match what {
@@ -301,12 +318,16 @@ pub(super) fn cant_tell_yet(index: &Index, what: What) -> bool {
             let mut questions = index.questions.iter();
             questions.any(|its| its.device == device && its.about == about)
         }
-        What::Skills { skills_of } => {
-            let is_there = match skills_of {
-                Whose::Connector(id) => index.state.connectors.contains_key(&id),
-                Whose::Extension(id) => index.state.has_on(id.as_str()),
-            };
-            is_there && !connectors_on(index).any(|(id, _)| id == skills_of)
+        What::Skills { skills_of } => hasnt_looked_at(index, skills_of),
+        What::WantedSkills { wanted_from } => {
+            let mut wanted = index.state.wanted_skills();
+            wanted.any(|(from, ..)| {
+                let is_unknown = match from {
+                    SkillsFrom::Connector(whose) => hasnt_looked_at(index, *whose),
+                    SkillsFrom::Repository(its) => !index.skills.contains_key(its),
+                };
+                is_unknown && from.as_mark() == wanted_from
+            })
         }
         What::SignIn(SignInTo::Connector { .. }) => false,
     }

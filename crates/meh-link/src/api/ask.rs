@@ -2,6 +2,7 @@ use super::{
     Listed, StartThread, ThreadCommand, UsableProfile,
     order::{Commits, Describe, Finished},
     parcels::Parcel,
+    skills::SkillIs,
     usage::TurnUsed,
 };
 use crate::{
@@ -69,6 +70,12 @@ requests! {
         Pr { pr: PrId, at_most_ms: u64 } => Known<PrDetail>;
         OpenPr { new: Box<NewPr> } => Known<PrDetail>;
         ChangePr { pr: PrId, change: PrChange } => Known<PrDetail>;
+        WantSkill {
+            thread: ThreadId,
+            skill: String,
+            #[serde(default)]
+            was_found: bool,
+        } => SkillIs;
         #[serde(rename = "github_token")]
         GitHubToken {} => ();
         TurnsUsed {

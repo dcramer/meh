@@ -10,19 +10,20 @@ use crate::{
 };
 use meh_link::{
     api::{
-        AgentFailure, AgentVersion, NewestAgent, NextAgent, Report, Scope, WorkerInfo,
+        AgentFailure, AgentVersion, KnownSkill, KnownSkills, NewestAgent, NextAgent, Report, Scope,
+        WorkerInfo,
         connector_skills::{ConnectorSkill, Standing},
         connectors::{Act, ConnectorState, WayIn},
         extensions::{ExtensionOn, ExtensionState, RunsOn},
         members::Question,
-        settings::Change,
+        settings::{Change, Pick},
         todos::PutOff,
         updates::{NewVersion, Of, Stage, Underway, Updates},
     },
     concern::Concern,
     keys::DeviceKey,
     pairing::{DeviceKind, Introduction},
-    shared::GITHUB,
+    shared::{AskedFor, GITHUB, SkillsFrom},
 };
 use meh_proto::{
     event::{Event, EventKind},
@@ -645,6 +646,59 @@ fn a_connectors_skills_are_listed_once_they_changed() {
     let another = Standing::Changed { since_ms: later };
     assert_eq!(is(another), [(what, false)], "you haven't seen that one");
     assert_eq!(is(Standing::On), []);
+}
+
+#[test]
+fn a_skill_an_agent_wants_is_listed_until_somebody_answers_and_never_again() {
+    let home = Home::new();
+    let gateway = &home.bench.gateway;
+    let repository = "acme/skills".to_owned();
+    let adds = Change::AddSkills {
+        repository: repository.clone(),
+        group: None,
+    };
+    gateway.set(adds).unwrap();
+    let from = SkillsFrom::Repository(repository.clone());
+    let wanted_from = from.as_mark();
+    let what = What::WantedSkills { wanted_from };
+    let asks = |which: &str| {
+        let mut core = gateway.core();
+        let asked = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            let now_ms = step.now_ms();
+            step.edit(|state| Ok(state.asks_for_skill(from.clone(), which, now_ms)))
+        });
+        asked.unwrap()
+    };
+    let has = |names: &[&str]| {
+        let skill = |name: &&str| KnownSkill {
+            name: (*name).to_owned(),
+            ..KnownSkill::default()
+        };
+        let known = KnownSkills {
+            skills: names.iter().map(skill).collect(),
+            ..KnownSkills::default()
+        };
+        let skills = [(repository.clone(), known)].into();
+        home.shows(News::Skills { skills })
+    };
+    assert_eq!(has(&["ship", "test"]), []);
+    assert_eq!(asks("ship"), AskedFor::TheFirstTime);
+    assert_eq!(has(&["ship", "test"]), [(what, false)]);
+    assert_eq!(has(&["test"]), [], "it's gone");
+    assert_eq!(has(&["ship", "test"]), [(what, false)]);
+
+    home.puts_off_what(home.laptop.id, what).unwrap();
+    assert_eq!(has(&["ship", "test"]), []);
+    assert_eq!(asks("ship"), AskedFor::Before);
+    assert_eq!(has(&["ship", "test"]), []);
+    assert_eq!(asks("test"), AskedFor::TheFirstTime);
+    assert_eq!(has(&["ship", "test"]), [(what, false)], "that's another");
+    let turns_on = Change::Skills {
+        repository: repository.clone(),
+        pick: Pick::Also("test".into()),
+    };
+    gateway.set(turns_on).unwrap();
+    assert_eq!(has(&["ship", "test"]), []);
 }
 
 #[test]

@@ -95,6 +95,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
         destinations,
         skills,
         agreed_skills,
+        asked_skills,
         newer_commands,
         install,
         habitat,
@@ -114,6 +115,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
     assert!(runs_on.is_empty(), "what's from before is on every device");
     assert!(extensions_used_in.is_empty(), "and in every project");
     assert!(accounts.is_empty() && destinations.is_empty() && agreed_skills.is_empty());
+    assert!(asked_skills.is_empty());
 
     let after = include_str!("after.txt");
     assert_eq!(told_apart(&rows), told_apart(after));

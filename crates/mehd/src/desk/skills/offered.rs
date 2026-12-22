@@ -2,7 +2,7 @@ use super::{UNCOMMITTED, make_a_plugin};
 use crate::{
     connectors::{
         Serving,
-        given::{Given, given},
+        given::{Given, given, without_a_number},
     },
     desk::Desk,
     harness::on_device,
@@ -15,7 +15,7 @@ use meh_proto::{
     content::Block,
     id::{ProjectId, ThreadId},
     profile::Harness,
-    skills::{Skill, called, full_name, named, pack_name},
+    skills::{Skill, Sought, Which, called, full_name, named, pack_name},
 };
 use serde_json::json;
 use std::{
@@ -96,6 +96,22 @@ impl Offered {
         }
     }
 
+    fn is_exactly(&self, Sought { source, which }: Sought) -> bool {
+        match (self, which) {
+            (Self::Repository(its), Which::Name(name)) => {
+                let is_from = |source: &str| source.eq_ignore_ascii_case(&its.repository);
+                its.name == name && source.is_some_and(is_from)
+            }
+            (Self::Connector(its), Which::Address(uri)) => {
+                let is_from = |source: &str| {
+                    without_a_number(&pack_name(source)) == without_a_number(&its.label)
+                };
+                its.uri == uri && source.is_none_or(is_from)
+            }
+            _ => false,
+        }
+    }
+
     fn is_called_so_elsewhere(&self, name: &str) -> bool {
         matches!(self, Self::Connector(its) if its.is_called_so_elsewhere(name))
     }
@@ -161,22 +177,29 @@ impl Desk {
         all
     }
 
-    pub fn skills_offered(&self, project: ProjectId) -> Vec<Offered> {
+    fn every_skill_offered(&self, project: ProjectId) -> Vec<Offered> {
         let known = self.0.skills.known.lock().unwrap().of(project);
         let known = known.into_iter().map(Offered::Repository);
-        let given = self.given_by_connectors(project);
+        let given = self.given_by_connectors(project).into_iter();
+        let given = given.map(|its| Offered::Connector(Box::new(its)));
+        known.chain(given).collect()
+    }
+
+    pub fn skills_offered(&self, project: ProjectId) -> Vec<Offered> {
         let mut names = BTreeSet::new();
-        known
-            .chain(
-                given
-                    .into_iter()
-                    .map(|its| Offered::Connector(Box::new(its))),
-            )
-            .filter(|its| names.insert(its.called()))
-            .collect()
+        let mut all = self.every_skill_offered(project);
+        all.retain(|its| names.insert(its.called()));
+        all
     }
 
     pub fn skill_offered_as(&self, project: ProjectId, name: &str) -> Option<Offered> {
+        let sought = Sought::from(name);
+        let of_one_repository = sought.source.is_some_and(|source| source.contains('/'));
+        if of_one_repository || matches!(sought.which, Which::Address(_)) {
+            let all = self.every_skill_offered(project).into_iter();
+            let mut its = all.filter(|its| its.is_exactly(sought));
+            return its.next().filter(|_| its.next().is_none());
+        }
         let mut all = self.skills_offered(project);
         let shown: Vec<_> = all.iter().map(Offered::shown).collect();
         let its = called(name, &shown).map(|its| its.name.clone());

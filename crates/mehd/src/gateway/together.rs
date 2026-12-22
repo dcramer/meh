@@ -16,4 +16,5 @@ pub mod setting_up;
 pub mod start;
 pub mod threads;
 pub mod tidying;
+pub mod wanted_skills;
 pub mod work;

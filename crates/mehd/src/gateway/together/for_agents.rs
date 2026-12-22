@@ -6,6 +6,7 @@ use super::{
         GIVES_UP_AFTER, Sent, passes, searches, sends_or_holds, starts, stays_open_at_the_gateway,
         streams_files, waits_for_a_check,
     },
+    wanted_skills,
 };
 use crate::{
     gateway::{
@@ -160,6 +161,9 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
                 github::change(gateway, device, &its.pr, its.change).await
             })
             .await
+        }
+        Ask::WantSkill(want) => {
+            answer(want, |its| wanted_skills::wants(gateway, device, its)).await
         }
         Ask::GitHubToken(token) => answer_now(token, |_| fine(())),
         Ask::TurnsUsed(used) => answer_now(used, |its| turns_ended(gateway, device, &its)),

@@ -43,6 +43,7 @@ use tracing::Instrument;
 
 const CALLS_AT_ONCE: usize = 32;
 const BYTES_AT_ONCE: usize = 64 * 1024 * 1024;
+const LOOKED_UP_WITHIN: Duration = Duration::from_secs(30);
 const LONGEST_LOOK: Duration = Duration::from_secs(2 * 60);
 const MOST_LOOKS: usize = 2;
 const LOOKING_AGAIN: Duration = Duration::from_secs(5);
@@ -404,7 +405,21 @@ impl<'a> Reached<'a> {
         self.heard(client.request(method, params).await)
     }
 
-    async fn look(&self, is_wanted: impl Fn(Option<&Learned>) -> bool) -> LookedUp {
+    fn addresses(&self, also: Option<&str>) -> BTreeSet<String> {
+        let Some(whose) = self.serving.whose() else {
+            return BTreeSet::new();
+        };
+        let known = self
+            .gateway
+            .with(|core| core.view().index().state.addresses_of(whose));
+        known.into_iter().chain(also.map(str::to_owned)).collect()
+    }
+
+    async fn look(
+        &self,
+        is_wanted: impl Fn(Option<&Learned>) -> bool,
+        also: Option<&str>,
+    ) -> LookedUp {
         let _one_at_a_time = self.service.looking.lock().await;
         let key = self.serving.key();
         let known = self.gateway.with(|core| {
@@ -412,23 +427,34 @@ impl<'a> Reached<'a> {
             let known = &view.mine::<State>().services.known;
             known.get(&key).and_then(|its| its.learned.clone())
         });
-        if let Some(known) = known.filter(|known| !is_wanted(Some(known))) {
-            return Ok(known);
+        if let Some(known) = known.as_ref().filter(|known| !is_wanted(Some(known))) {
+            return Ok(known.clone());
         }
+        let before = known.as_deref();
         let lists = async {
             let client = self.client().await?;
             let listed = client.list_tools().await;
-            Ok((client, self.heard(listed)?))
+            let mut listed = self.heard(listed)?;
+            let addresses = self.addresses(also);
+            if skills::are_served(client.hello()) && !addresses.is_empty() {
+                let had = before.map_or(&[][..], |its| &its.skills);
+                let mut its = skills::LookUps::of(&addresses, listed.skills, had);
+                while let Some(uri) = its.asks() {
+                    let answer = client.request(skills::GET, json!({"uri": uri}));
+                    its.hears(&uri, answer).await;
+                }
+                listed.skills = Some(its.found());
+            }
+            Ok((client, listed))
         };
         let took_too_long = |_| self.heard(Err(Refusal::took_too_long(String::new())));
         let (client, listed) = timeout(LONGEST_LOOK, lists)
             .await
             .unwrap_or_else(took_too_long)?;
-        Ok(self.learns(client.hello(), listed))
+        Ok(self.learns(client.hello(), listed, before))
     }
 
-    fn learns(&self, hello: &Value, listed: Listed) -> Arc<Learned> {
-        let before = self.known.learned.as_deref();
+    fn learns(&self, hello: &Value, listed: Listed, before: Option<&Learned>) -> Arc<Learned> {
         let learned = Arc::new(Learned::new(&self.serving, hello, listed, before));
         let described = Described::new(&learned.tools, &learned.skills, &self.hidden()).is;
         let mark = self.serving.server.mark();
@@ -470,9 +496,9 @@ impl<'a> Reached<'a> {
             return Ok(known);
         }
         let Some(known) = known else {
-            return self.look(is_old).await;
+            return self.look(is_old, None).await;
         };
-        match timeout(LOOKING_AGAIN, self.look(is_old)).await {
+        match timeout(LOOKING_AGAIN, self.look(is_old, None)).await {
             Ok(looked) => Ok(looked.unwrap_or(known)),
             Err(_) => {
                 if let Some(whose) = self.serving.whose() {
@@ -519,7 +545,7 @@ pub(super) async fn file_of_a_skill(
         match its.file_from(path, &answer) {
             Ok(content) => Ok(reached.hidden().out_of(&as_text(content)?)),
             Err(why) => {
-                reached.look(|_| true).await?;
+                reached.look(|_| true, None).await?;
                 Err(format!("{why}. Look at it again").into())
             }
         }
@@ -529,12 +555,36 @@ pub(super) async fn file_of_a_skill(
     read.map_err(|why| GatewayError::Worker(why.message.into()))
 }
 
+pub async fn looks_up_a_skill(
+    gateway: &Gateway,
+    whose: Whose,
+    uri: &str,
+) -> std::result::Result<bool, Refusal> {
+    let finds = |view: &View| finds_for_itself(view, whose);
+    let looks = async {
+        let reached = Reached::with(gateway, &finds).await?;
+        if !skills::are_served(&reached.learned().await?.hello) {
+            return Ok(false);
+        }
+        let answer = reached.request(skills::GET, json!({"uri": uri})).await;
+        match answer.and_then(|answer| skills::Served::at(uri, answer)) {
+            Err(why) if skills::isnt_there(&why) => return Ok(false),
+            its => its?,
+        };
+        let has_it = |its: &Learned| its.skills.iter().any(|its| its.uri == uri);
+        let is_wanted = |its: Option<&Learned>| !its.is_some_and(has_it);
+        Ok(has_it(&*reached.look(is_wanted, Some(uri)).await?))
+    };
+    let looked = timeout(LOOKED_UP_WITHIN, unless_its_over(gateway, &finds, looks)).await;
+    looked.unwrap_or_else(|_| Err(Refusal::took_too_long(String::new())))
+}
+
 pub(super) async fn look_again(gateway: &Gateway, whose: Whose) -> Result<()> {
     let finds = |view: &View| finds_for_itself(view, whose);
     let looks = async {
         for _ in 0..MOST_LOOKS {
             let reached = Reached::with(gateway, &finds).await?;
-            match reached.look(|_| true).await {
+            match reached.look(|_| true, None).await {
                 Err(why) if reached.serving.is_about_its_sign_in(&why) => {}
                 Ok(_) => {
                     reached.is_let_in();
@@ -549,7 +599,7 @@ pub(super) async fn look_again(gateway: &Gateway, whose: Whose) -> Result<()> {
     looked.map_err(|why| GatewayError::Worker(why.message.into()))
 }
 
-pub(super) fn runs_there(
+pub fn runs_there(
     view: &View,
     worker: DeviceId,
     thread: ThreadId,
@@ -576,7 +626,7 @@ fn finds(
     found.ok_or_else(|| NOT_THERE.to_owned())
 }
 
-pub(super) async fn until_its_listed(gateway: &Gateway, thread: ThreadId) {
+pub async fn until_its_listed(gateway: &Gateway, thread: ThreadId) {
     let is_listed = || gateway.with(|core| core.view().index().threads.contains_key(&thread));
     if is_listed() {
         return;

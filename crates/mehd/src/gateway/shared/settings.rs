@@ -56,6 +56,7 @@ const PROVIDER_KEY: &str = "provider_key";
 const CONNECTOR: &str = "connector";
 const SKILLS: &str = "skills";
 const AGREED_SKILLS: &str = "agreed_skills";
+const ASKED_SKILLS: &str = "asked_skills";
 const NEWER_COMMAND: &str = "newer_command";
 const EXTENSION: &str = "extension";
 const RUNS_ON: &str = "extension_runs_on";
@@ -265,6 +266,7 @@ impl Settings {
             CONNECTOR => put(&mut state.connectors, id, json),
             SKILLS => put(&mut state.skills, id, json),
             AGREED_SKILLS => put(&mut state.agreed_skills, id, json),
+            ASKED_SKILLS => put(&mut state.asked_skills, id, json),
             NEWER_COMMAND => put(&mut state.newer_commands, id, json),
             EXTENSION => {
                 let Extension { off, package, gone } = parse(json).ok()?;
@@ -531,6 +533,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         .chain(of(CONNECTOR, &state.connectors, json))
         .chain(of(SKILLS, &state.skills, json))
         .chain(of(AGREED_SKILLS, &state.agreed_skills, json))
+        .chain(of(ASKED_SKILLS, &state.asked_skills, json))
         .chain(of(NEWER_COMMAND, &state.newer_commands, json))
         .chain(of(EXTENSION, &extensions(state), json))
         .chain(of(RUNS_ON, &state.runs_on, json))
