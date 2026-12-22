@@ -6,7 +6,6 @@ import { createServer } from 'node:net';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import * as github from './look/github.mjs';
-import { npmOfThisComputer } from './look/npm.mjs';
 
 const repo = resolve(import.meta.dirname, '..');
 const look = join(repo, 'scripts/look');
@@ -20,7 +19,6 @@ const githubPid = join(base, 'github.pid');
 const itsGitHub = join(base, 'github');
 const invitationsPid = join(base, 'invitations.pid');
 const itsInvitations = join(base, 'invitations');
-const itsNpm = join(base, 'npm.json');
 const EXTENSIONS = { '--browser': 'browser', '--simulator': 'ios-simulator' };
 
 const fail = (words) => {
@@ -43,7 +41,6 @@ const environment = (home) => ({
   MEH_NODE: process.execPath,
   MEH_GITHUB: fs.readFileSync(itsGitHub, 'utf8'),
   MEH_PRETEND_INTERNET: '127.0.0.1:9',
-  ...(fs.existsSync(itsNpm) && JSON.parse(fs.readFileSync(itsNpm, 'utf8'))),
 });
 
 function furnishBoth(mehd) {
@@ -183,7 +180,6 @@ async function start(mehd, director, ...options) {
   const extensions = options.map((option) => EXTENSIONS[option] ?? fail(`${option} is none of ${Object.keys(EXTENSIONS).join(', ')}`));
   await stop();
   fs.mkdirSync(base, { mode: 0o700 });
-  if (extensions.includes('browser')) put(itsNpm, JSON.stringify(npmOfThisComputer()));
   await startGitHub();
   furnishBoth(resolve(mehd));
   const port = await freePort();

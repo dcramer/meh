@@ -34,7 +34,7 @@ usage() {
                                  or an iPhone Duo. Each is the checkout's own
 ./dev ios look start             start a throwaway gateway with pretend agents and threads, for shots.
                                  It never touches your own meh. ./dev ios look stop ends it
-  --browser                      with the browser extension on. It needs Chrome, and @playwright/mcp in npm's cache
+  --browser                      with the browser extension on. It needs Chrome
   --simulator                    with the iOS Simulator extension on. Its phone counts as one of the two that may run
 ./dev ios shot <screen> <look>   build it, render one screen to target/ios-shots and quit. The screen is
                                  pair, lock, locked, sidebar, jump, thread, live, new, usage, settings, profile, devices,
