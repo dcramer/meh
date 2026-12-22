@@ -1395,12 +1395,18 @@ impl Actor {
                     News::Alert {
                         why, text, threads, ..
                     } if threads.len() > 1 => {
+                        if self.dirty || self.board.has_changed() {
+                            self.flush();
+                        }
                         let title = notifications::many_finished(threads.len());
                         self.tell(json!({"heard": "alert", "threads": threads, "why": why, "text": text, "title": title, "question": null, "choices": []}));
                     }
                     News::Alert {
                         thread, why, text, ..
                     } => {
+                        if self.dirty || self.board.has_changed() {
+                            self.flush();
+                        }
                         let index = &self.board.index;
                         let title = meh_client::title_and_where(index, *thread);
                         let listed = index.threads.get(thread);
@@ -1412,6 +1418,9 @@ impl Actor {
                         self.tell(json!({"heard": "alert", "threads": [thread], "why": why, "text": text, "title": title, "question": question, "choices": choices}));
                     }
                     News::SignInAlert { to } => {
+                        if self.dirty || self.board.has_changed() {
+                            self.flush();
+                        }
                         let row = meh_client::sign_ins::row(&self.board.index, *to);
                         if let Some(row) = row {
                             let to = sign_ins::id(*to);
@@ -4553,6 +4562,50 @@ mod tests {
         assert_eq!(alert["threads"], json!(threads));
         assert_eq!(alert["title"], "2 threads finished");
         assert_eq!(alert["text"], "Fix it, Try it");
+    }
+
+    #[test]
+    fn an_alert_flushes_unread_before_ringing() {
+        let mut bench = bench();
+        let question = QuestionId::made_at(1);
+        let thread = bench.thread(Some(question));
+        let note = meh_link::api::notifications::Notification {
+            id: "n1".into(),
+            thread,
+            what: meh_link::api::notifications::Happened::NeedsYou {
+                text: "Which?".into(),
+                sign_in: false,
+            },
+            at_ms: 1,
+            came_ms: 1,
+            read_ms: None,
+        };
+        bench.actor.told(Told::News(News::Notified {
+            thread,
+            notification: Some(Box::new(note)),
+        }));
+        bench.actor.settle();
+        bench.actor.told(Told::News(News::Alert {
+            thread,
+            why: Why::NeedsYou,
+            text: "Which?".into(),
+            threads: vec![],
+        }));
+        let heard = bench.heard();
+        let view_at = heard
+            .iter()
+            .position(|said| {
+                said["heard"] == "view"
+                    && said["unread"]
+                        .as_array()
+                        .is_some_and(|all| all.iter().any(|row| row["thread"] == json!(thread)))
+            })
+            .expect("a view with the unread notification");
+        let alert_at = heard
+            .iter()
+            .position(|said| said["heard"] == "alert")
+            .expect("the alert");
+        assert!(view_at < alert_at, "view must arrive before alert");
     }
 
     #[test]

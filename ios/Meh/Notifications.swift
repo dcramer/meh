@@ -12,6 +12,7 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
     @ObservationIgnored private var asked = false
     @ObservationIgnored private var kinds: [String: [String]] = [:]
     @ObservationIgnored private var opensToAnswer = true
+    @ObservationIgnored private var reconciling: Task<Void, Never>?
 
     private static let own = "own words"
 
@@ -95,21 +96,27 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
     }
 
     private func takeAwayRead() {
-        guard let gateway, gateway.hasView else { return }
-        let unread = Set(gateway.unread.map(\.thread))
-        let signIns = Set(gateway.signIns)
-        UNUserNotificationCenter.current().getDeliveredNotifications { @Sendable delivered in
+        reconciling?.cancel()
+        reconciling = Task { @MainActor [weak self] in
+            guard let self, let gateway = self.gateway, gateway.hasView else { return }
+            let delivered = await UNUserNotificationCenter.current().deliveredNotifications()
+            guard !Task.isCancelled, let gateway = self.gateway, gateway.hasView else { return }
+            let unread = Set(gateway.unread.map(\.thread))
+            let signIns = Set(gateway.signIns)
             let read = delivered.map(\.request).filter { request in
                 if let to = request.content.userInfo["sign_in"] as? String { return !signIns.contains(to) }
                 guard let threads = request.content.userInfo["threads"] as? [String] else { return false }
                 return unread.isDisjoint(with: threads)
             }
-            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: read.map(\.identifier))
+            if !read.isEmpty {
+                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: read.map(\.identifier))
+            }
         }
     }
 
     private func post(signIn to: String, title: String) {
         guard UIApplication.shared.applicationState != .active else { return }
+        reconciling?.cancel()
         let content = UNMutableNotificationContent()
         content.title = title
         content.userInfo = ["sign_in": to]
@@ -122,6 +129,7 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
         guard let thread = alert.threads.first else { return }
         let isOpen = alert.threads.count == 1 && gateway?.open == thread
         guard UIApplication.shared.applicationState != .active || !isOpen else { return }
+        reconciling?.cancel()
         let center = UNUserNotificationCenter.current()
         let content = UNMutableNotificationContent()
         content.title = alert.title ?? "meh"
@@ -163,10 +171,13 @@ final class Notifications: NSObject, @preconcurrency UNUserNotificationCenterDel
             guard let gateway else { return }
             if gateway.lock.mayBeOn { wanted = .thread(thread) }
             guard await gateway.lock.opens() else { return }
+            let inBack = UIApplication.shared.applicationState == .background
+            if inBack { gateway.awake.stays(for: gateway) }
+            let left = UIApplication.shared.backgroundTimeRemaining
+            let limit = inBack && left.isFinite ? min(15, max(5, left - 5)) : 15
             var ask: [String: Any] = ["ask": "answer", "thread": thread, "text": answer]
             ask["question"] = question
-            gateway.tell(ask)
-            if UIApplication.shared.applicationState == .background { gateway.awake.stays(for: gateway) }
+            _ = try? await gateway.ask(ask, within: .seconds(limit))
         } else {
             wanted = threads.count == 1 ? .thread(thread) : .notifications
         }
