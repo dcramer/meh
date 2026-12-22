@@ -379,8 +379,8 @@ export default extension({
 It gets [what a settings view reads](#settings), and nothing else: `account`, `sends_to` and `get`. No project, no threads and no notes.
 A row can still open a [thread](#rows) whose ID the service has, but it can't have a [graph](#graphs).
 
-It's drawn when you open it, when you pick something, and when the sign-in or `sends_to` changes. What was there stays while a pick is
-drawn. For another sign-in or `sends_to` it goes at once, and `main.ts` starts over, with nothing it remembered. While you're trying the
+It's drawn when you open it, when you pick something, and when the sign-in or `sends_to` changes. What it drew last shows until then, and what
+was there stays while a pick is drawn. For another sign-in or `sends_to` it goes at once, and `main.ts` starts over, with nothing it remembered. While you're trying the
 extension it isn't drawn, since it has no account yet.
 
 ### Graphs<a id="boxes" />
@@ -661,7 +661,8 @@ async create(its, { text, about }: Typed<string>) {
 - **`get` and `post` never reach the host of its own server.** Only agents call its tools.
 - **`get` only reads.** If the answer is a list with a `Link` to its next page, on any of the account's `hosts`, the gateway adds that page.
 - **Anything but a 2xx fails,** with its `status`. If you don't catch it, the page keeps what it showed before, and says so with **Try again**.
-- **It's drawn when its page opens,** after a click, and when the sign-in or `sends_to` changes.
+- **It's drawn when its page opens,** after a click, and when the sign-in or `sends_to` changes. What it drew last shows until then, so the first
+  time it's drawn before anybody opens it.
 
 ### Sending threads<a id="where-your-threads-are-sent" />
 

@@ -26,22 +26,38 @@ pub trait Answers: Serialize + DeserializeOwned + Send + Sync + 'static {}
 
 impl<T: Serialize + DeserializeOwned + Send + Sync + 'static> Answers for T {}
 
-pub struct Slot<E> {
-    key: String,
-    its: PhantomData<fn() -> E>,
+pub trait Knowable {
+    type Answer: Answers;
 }
 
-impl<E: Endpoint> Slot<E> {
-    pub fn of(asked: &E) -> Self {
-        let asked = serde_json::to_string(asked).unwrap_or_default();
+impl<E: Endpoint<Answer: Sync>> Knowable for E {
+    type Answer = E::Answer;
+}
+
+pub struct Slot<K> {
+    key: String,
+    its: PhantomData<fn() -> K>,
+}
+
+impl<K: Knowable> Slot<K> {
+    pub(crate) fn named(name: &str, of: impl Serialize) -> Self {
+        let of = serde_json::to_string(&of).unwrap_or_default();
         Self {
-            key: format!("{} {asked}", E::NAME),
+            key: format!("{name} {of}"),
             its: PhantomData,
         }
     }
+}
 
+impl<K> Slot<K> {
     pub(crate) fn key(&self) -> &str {
         &self.key
+    }
+}
+
+impl<E: Endpoint<Answer: Sync>> Slot<E> {
+    pub fn of(asked: &E) -> Self {
+        Self::named(E::NAME, asked)
     }
 
     pub fn only() -> Self {
@@ -164,6 +180,17 @@ impl Entry {
         answered.version == *version && (is_known_whole || answered.connection == Some(connection))
     }
 
+    fn learns(&mut self, learned: Learned, version: Version, connection: u64) {
+        self.answered = Some(Answered {
+            its: learned.its,
+            at_ms: learned.at_ms,
+            version,
+            connection: Some(connection),
+            is_from_this_app: true,
+        });
+        (self.failed, self.tries) = (None, 0);
+    }
+
     fn is_known_now(&mut self, connection: u64) {
         if let Some(answered) = &mut self.answered {
             answered.connection = Some(connection);
@@ -262,9 +289,8 @@ impl Known {
     ) -> Next {
         let mut all = self.all();
         let (connection, number) = (all.connection, all.numbers + 1);
-        let going = all.entries.values().filter(|it| it.is_asking(connection));
-        let is_full = going.count() >= MOST_AT_ONCE;
-        let entry = all.entry::<E>(slot);
+        let is_full = all.is_full();
+        let entry = all.entry(slot);
         if entry.is_asking(connection) {
             return Next::Nothing;
         }
@@ -284,9 +310,32 @@ impl Known {
         Next::Ask(number)
     }
 
+    pub(crate) fn wants_once<K: Knowable>(&self, slot: &Slot<K>) -> Option<u64> {
+        let mut all = self.all();
+        let (connection, number) = (all.connection, all.numbers + 1);
+        let is_full = all.is_full();
+        let entry = all.entry(slot);
+        let failed = entry.failed.as_ref();
+        let has_failed = failed.is_some_and(|failed| failed.connection == connection);
+        if entry.answered.is_some() || has_failed || entry.is_asking(connection) || is_full {
+            return None;
+        }
+        entry.asking = Some(Asking { number, connection });
+        all.numbers = number;
+        Some(number)
+    }
+
+    pub(crate) fn keeps<K: Knowable>(&self, slot: &Slot<K>, answer: K::Answer, now_ms: u64) {
+        let version = Version::newest();
+        let mut learned = Learned::new(answer, version.clone(), now_ms);
+        let mut all = self.all();
+        all.puts(&slot.key, learned.packed.take());
+        let connection = all.connection;
+        all.entry(slot).learns(learned, version, connection);
+    }
+
     pub(crate) fn went(&self, went: Went, why: String, now_ms: u64) {
         let mut all = self.all();
-        let shelf = all.shelf.clone();
         let Some(entry) = all.entries.get_mut(&went.key) else {
             return;
         };
@@ -296,19 +345,11 @@ impl Known {
         };
         entry.asking = None;
         match went.answer {
-            Ok(learned) => {
-                if let (Some(packed), Some(key)) = (learned.packed, file_of(&went.key)) {
-                    shelf.put(key, packed);
-                }
-                entry.answered = Some(Answered {
-                    its: learned.its,
-                    at_ms: learned.at_ms,
-                    version: went.version,
-                    connection: Some(connection),
-                    is_from_this_app: true,
-                });
-                (entry.failed, entry.tries) = (None, 0);
+            Ok(mut learned) => {
+                let packed = learned.packed.take();
+                entry.learns(learned, went.version, connection);
                 entry.next_ms = now_ms + AT_MOST_EVERY_MS;
+                all.puts(&went.key, packed);
             }
             Err(error) => {
                 let (was_refused, last) = (!error.is_no_answer(), TRIES_AFTER_MS.len() - 1);
@@ -324,15 +365,15 @@ impl Known {
         }
     }
 
-    pub(crate) fn seen<E: Endpoint<Answer: Sync>>(
+    pub(crate) fn seen<K: Knowable>(
         &self,
-        slot: &Slot<E>,
+        slot: &Slot<K>,
         is_online: bool,
         is_away: bool,
-    ) -> Seen<E::Answer> {
+    ) -> Seen<K::Answer> {
         let mut all = self.all();
         let connection = all.connection;
-        let entry = all.entry::<E>(slot);
+        let entry = all.entry(slot);
         let failed = entry.failed.as_ref();
         let refused = failed.filter(|failed| failed.was_refused && failed.connection == connection);
         let is = match (&entry.answered, refused) {
@@ -360,13 +401,24 @@ fn file_of(key: &str) -> Option<Key> {
 }
 
 impl All {
-    fn entry<E: Endpoint<Answer: Sync>>(&mut self, slot: &Slot<E>) -> &mut Entry {
+    fn is_full(&self) -> bool {
+        let going = self.entries.values();
+        going.filter(|it| it.is_asking(self.connection)).count() >= MOST_AT_ONCE
+    }
+
+    fn puts(&self, key: &str, packed: Option<Vec<u8>>) {
+        if let (Some(packed), Some(key)) = (packed, file_of(key)) {
+            self.shelf.put(key, packed);
+        }
+    }
+
+    fn entry<K: Knowable>(&mut self, slot: &Slot<K>) -> &mut Entry {
         self.uses += 1;
         let used = self.uses;
         if !self.entries.contains_key(&slot.key) {
             self.makes_room();
             let kept = file_of(&slot.key).and_then(|key| self.shelf.get(key));
-            let kept = kept.and_then(|kept| unpack::<Written<E::Answer>>(&kept));
+            let kept = kept.and_then(|kept| unpack::<Written<K::Answer>>(&kept));
             let answered = kept.map(|kept| Answered {
                 its: Arc::new(kept.answer),
                 at_ms: kept.at_ms,

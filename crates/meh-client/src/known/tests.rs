@@ -191,3 +191,19 @@ fn two_questions_never_share_an_answer() {
     let device = DeviceId::made_at(1);
     assert_ne!(Slot::of(&GetLoad { device }).key, usage(1));
 }
+
+#[test]
+fn what_nobody_looks_at_yet_is_asked_once_for_each_connection() {
+    let known = Known::on(&Cache::memory());
+    known.is_back();
+    let number = known.wants_once(&load()).unwrap();
+    assert_eq!(known.wants_once(&load()), None, "it's on its way");
+    known.fails(number, &Version::newest(), refused(), NOW);
+    assert_eq!(known.wants_once(&load()), None, "nobody waits for it");
+
+    known.is_back();
+    let number = known.wants_once(&load()).unwrap();
+    known.hears(number, &Version::newest(), 8, NOW);
+    known.is_back();
+    assert_eq!(known.wants_once(&load()), None, "there's one to show");
+}

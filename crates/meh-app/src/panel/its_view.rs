@@ -6,12 +6,23 @@ use crate::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use meh_client::{connectors, extensions::Id, link::Link, now_ms, sidebar::Page};
+use meh_client::{
+    connectors,
+    extensions::{
+        Id,
+        drawn::{self, LastDrawn},
+    },
+    known::Slot,
+    link::Link,
+    now_ms,
+    sidebar::Page,
+};
 use meh_extensions::{Account, Ask, Destination, Drawn, Extension, InAccount, OfAccount, SendsTo};
 use meh_link::{
     api::{
+        ErrorCode,
         exports::{EndDestination, RemoveExport, SendThreadsTo},
-        extensions::{GetAccountUser, ReadAccount, WriteToAccount, Written},
+        extensions::{AccountAnswer, GetAccountUser, ReadAccount, WriteToAccount, Written},
     },
     client::ClientError,
     shared,
@@ -20,7 +31,10 @@ use meh_proto::{extension::ExtensionId, id::ClickId, ui::View};
 use serde_json::{Value, json};
 use std::{
     rc::Rc,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -49,6 +63,28 @@ pub struct DrawnBy {
 struct DrawnFor {
     by: DrawnBy,
     its: InAccount,
+}
+
+impl DrawnFor {
+    fn slot(&self, Of { id, part }: Of) -> Slot<LastDrawn> {
+        let to = self.its.sends_to.as_ref();
+        let kept = drawn::DrawnFor {
+            extension: id,
+            part: match part {
+                Part::Settings => "settings",
+                Part::Page => "page",
+            },
+            mark: &self.by.mark,
+            sign_in: &self.by.sign_in,
+            sends_to: to.map(|to| (to.label.as_str(), &to.value)),
+        };
+        kept.slot()
+    }
+}
+
+struct Fresh {
+    drawn: Drawn,
+    is_whole: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -155,6 +191,20 @@ impl ItsView {
     fn up(&self) -> Option<Value> {
         let good = self.good.as_ref()?;
         (good.is_a_step || !good.up.is_null()).then(|| good.up.clone())
+    }
+
+    fn has_nothing_to_show(&self) -> bool {
+        self.good.is_none() && self.looking.is_none()
+    }
+
+    fn shows_the_last(&mut self, LastDrawn { view, up }: LastDrawn, drawn_for: DrawnFor) {
+        self.good = Some(Good {
+            view,
+            up,
+            at: None,
+            is_a_step: false,
+            drawn_for,
+        });
     }
 
     fn has_ended(&mut self) {
@@ -305,6 +355,14 @@ struct Asker {
     click: ClickId,
     off_is_for_all: bool,
     did: Arc<Mutex<Did>>,
+    lacks_something: AtomicBool,
+}
+
+fn may_be_there_later(answer: &Result<AccountAnswer, ClientError>) -> bool {
+    match answer {
+        Ok(answer) => answer.failed.is_some() || matches!(answer.status, 429 | 500..),
+        Err(_) => true,
+    }
 }
 
 impl Asker {
@@ -316,6 +374,7 @@ impl Asker {
             click: ClickId::made_at(now_ms()),
             off_is_for_all,
             did: Arc::default(),
+            lacks_something: AtomicBool::new(false),
         }
     }
 
@@ -341,21 +400,24 @@ impl Asker {
         part: Part,
         its: InAccount,
         at: Option<Value>,
-    ) -> Result<Drawn, String> {
+    ) -> Result<Fresh, String> {
         let known = self.who_it_is(its.clone()).await;
+        let knows_who = known.is_ok();
         let answers = |ask| self.clone().answer(ask);
-        match part {
+        let drawn = match part {
             Part::Settings => {
                 let view = it.settings(&known.unwrap_or(its), at, answers).await?;
                 let up = Value::Null;
-                Ok(Drawn { view, up })
+                Drawn { view, up }
             }
             Part::Page => {
                 let its = known.map_err(|error| error.to_string())?;
                 let at = at.unwrap_or_default();
-                it.page_of_account(&its, at, answers).await
+                it.page_of_account(&its, at, answers).await?
             }
-        }
+        };
+        let is_whole = knows_who && !self.lacks_something.load(Ordering::Relaxed);
+        Ok(Fresh { drawn, is_whole })
     }
 
     async fn posts(&self, url: String, body: Value) -> Result<Value, String> {
@@ -433,6 +495,9 @@ impl Asker {
                     within_ms,
                 };
                 let answer = self.link.ask(asked).await;
+                if may_be_there_later(&answer) {
+                    self.lacks_something.store(true, Ordering::Relaxed);
+                }
                 answer
                     .map(|answer| json!(answer))
                     .map_err(|error| error.to_string())
@@ -466,6 +531,11 @@ impl Shell {
         let signed_in = connectors::is_signed_in(index, id);
         let sends_to = known_to_send_to(&index.state, id);
         let sign_in = index.state.drawn_for(id).unwrap_or_default();
+        let its_view = &self.fields.its_view;
+        let sends_to = match its_view.of.is_some_and(|of| of.id == id) {
+            true => its_view.sends_to(sends_to),
+            false => sends_to,
+        };
         let now = DrawnFor {
             by: DrawnBy {
                 mark: it.mark.clone(),
@@ -477,7 +547,7 @@ impl Shell {
                     signed_in,
                     user_id: None,
                 },
-                sends_to: self.fields.its_view.sends_to(sends_to),
+                sends_to,
             },
         };
         Some((it, now))
@@ -493,7 +563,52 @@ impl Shell {
         Some(Of { id, part })
     }
 
+    fn draws_settings_ahead(&self, cx: &mut Context<Self>) {
+        let is_opening = self.fields.its_view.looking.is_none();
+        let is_here = self.what_is_here_of_an_account(cx);
+        let have_settings = self.those_on(cx).into_iter().filter(|it| it.is.settings);
+        let ids: Vec<ExtensionId> = have_settings.filter_map(|it| it.id.parse().ok()).collect();
+        for id in ids {
+            let part = Part::Settings;
+            let of = Of { id, part };
+            if is_opening && is_here == Some(of) {
+                continue;
+            }
+            let Some((it, now)) = self.that_draws(of, cx) else {
+                continue;
+            };
+            let slot = now.slot(of);
+            self.hub.read(cx).board.wants_once(&slot, |link| {
+                let asker = Arc::new(Asker::new(link, id, now.by, false));
+                link.run(async move {
+                    let drawn = asker.draws(it, part, now.its, None).await;
+                    let whole = drawn.and_then(|Fresh { drawn, is_whole }| {
+                        let Drawn { view, up } = drawn;
+                        let whole = is_whole.then_some(LastDrawn { view, up });
+                        whole.ok_or_else(|| "it couldn't read everything".to_owned())
+                    });
+                    whole.map_err(|message| ClientError::Refused {
+                        code: ErrorCode::Refused,
+                        message,
+                    })
+                })
+            });
+        }
+    }
+
+    fn shows_what_it_last_drew(&mut self, of: Of, now: &DrawnFor, cx: &App) {
+        if !self.fields.its_view.has_nothing_to_show() {
+            return;
+        }
+        let last = self.hub.read(cx).board.seen(&now.slot(of)).answer;
+        if let Some(last) = last {
+            let its = &mut self.fields.its_view;
+            its.shows_the_last(LastDrawn::clone(&last), now.clone());
+        }
+    }
+
     pub fn its_view_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.draws_settings_ahead(cx);
         let its = self.what_is_here_of_an_account(cx);
         let its = its.and_then(|of| Some((of, self.that_draws(of, cx)?.1)));
         if let (At::PageOfAccount(id), None) = (self.at, &its) {
@@ -505,7 +620,8 @@ impl Shell {
                 self.fields.scroll.set_offset(Point::default());
             }
         }
-        let Some((_, now)) = its else { return };
+        let Some((of, now)) = its else { return };
+        self.shows_what_it_last_drew(of, &now, cx);
         let connection = self.hub.read(cx).board.connection();
         if self.fields.its_view.should_draw(&now, connection) {
             self.draw_its_view(window, cx);
@@ -531,7 +647,7 @@ impl Shell {
             let drawn = drawn.await;
             let _ = shell.update_in(cx, |shell, window, cx| {
                 let drawn = drawn.map_err(|error| shell.hub.read(cx).why(&error));
-                shell.its_view_drew(of, drawn.flatten());
+                shell.its_view_drew(of, drawn.flatten(), cx);
                 shell.its_view_changed(window, cx);
                 cx.notify();
             });
@@ -539,8 +655,17 @@ impl Shell {
         cx.notify();
     }
 
-    fn its_view_drew(&mut self, of: Of, drawn: Result<Drawn, String>) {
+    fn its_view_drew(&mut self, of: Of, fresh: Result<Fresh, String>, cx: &App) {
         let its = &mut self.fields.its_view;
+        if let (Ok(Fresh { drawn, is_whole }), Some(now)) = (&fresh, &its.drawn_for)
+            && *is_whole
+            && its.looking.is_none()
+        {
+            let Drawn { view, up } = drawn.clone();
+            let board = &self.hub.read(cx).board;
+            board.keeps(&now.slot(of), LastDrawn { view, up });
+        }
+        let drawn = fresh.map(|fresh| fresh.drawn);
         let was_at = its.good.as_ref().map(|good| good.at.clone());
         let is_there = drawn.is_ok();
         its.drew(drawn);
@@ -626,6 +751,7 @@ impl Shell {
         let mine = Rc::new(());
         let its = &mut self.fields.its_view;
         its.acting = Some(mine.clone());
+        let was_drawing = its.drawing.take().is_some();
         let in_general = self.at == At::Settings(Page::General);
         let went_to = self.where_threads_went(cx);
         let asker = Arc::new(Asker::new(&link, id, now.by, in_general));
@@ -658,7 +784,7 @@ impl Shell {
                 if may_have_changed || did.is_ok() {
                     shell.fields.in_view.clear();
                 }
-                match did.is_ok() || has_posted || may_have_changed {
+                match did.is_ok() || has_posted || may_have_changed || was_drawing {
                     true => {
                         shell.draw_its_view(window, cx);
                         shell.fields.its_view.is_outdated_until_drawn();
@@ -807,6 +933,47 @@ mod tests {
         its.drew(Err("it answered 503".to_owned()));
         assert!(its.good.is_none(), "it's no longer true");
         assert_eq!(its.looking, Some(json!("acme")));
+    }
+
+    #[test]
+    fn what_was_drawn_last_shows_until_its_drawn_again() {
+        let now = drawn_for(true);
+        let last = LastDrawn {
+            view: text("acme"),
+            up: Value::Null,
+        };
+        let mut its = ItsView::default();
+        assert!(its.has_nothing_to_show());
+        its.shows_the_last(last, now.clone());
+        assert!(!its.has_nothing_to_show() && !its.waits());
+        assert!(its.should_draw(&now, 0), "it may have changed since");
+        its.drawn_for = Some(now.clone());
+        its.drew(Err("it answered 503".to_owned()));
+        assert_eq!(its.good.as_ref().unwrap().view, text("acme"));
+        its.drew(Ok(drawn(text("berlin"))));
+        assert_eq!(its.good.as_ref().unwrap().view, text("berlin"));
+    }
+
+    #[test]
+    fn a_view_that_lacks_what_may_come_later_isnt_kept() {
+        let answered = |status, failed: Option<&str>| {
+            Ok(AccountAnswer {
+                status,
+                json: Value::Null,
+                requests: 1,
+                failed: failed.map(str::to_owned),
+            })
+        };
+        for (answer, may_be_there) in [
+            (answered(200, None), false),
+            (answered(403, None), false),
+            (answered(429, None), true),
+            (answered(503, None), true),
+            (answered(0, Some("acme.dev took too long")), true),
+            (Err(ClientError::Lost), true),
+        ] {
+            assert_eq!(may_be_there_later(&answer), may_be_there, "{answer:?}");
+        }
     }
 
     #[test]

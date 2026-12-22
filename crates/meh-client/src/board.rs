@@ -5,9 +5,9 @@ use crate::{
     answers::{self, Answer, Answers, Writing},
     cache::Cache,
     changes::{Change, Shown},
-    known::{self, Is, Known, Learned, Next, Seen, Slot, Version},
+    known::{self, Is, Knowable, Known, Learned, Next, Seen, Slot, Version},
     limits::capital,
-    link::{Link, needs_a_newer_mehd},
+    link::{Asked, Link, needs_a_newer_mehd},
     now_ms,
     outbox::{self, Errand, Gone, Outbox, Outcome, Row, To, Unsent},
     queue::{self, By, Queue, Waiting, Went, is_an_older_gateways},
@@ -571,28 +571,54 @@ impl Board {
                 });
             }
             Next::Later(_) => {}
-            Next::Ask(number) => {
-                let (asked, key) = (link.ask(asked), slot.key().to_owned());
-                link.spawn(async move {
-                    let answer = asked.await;
-                    let answer = answer.map(|it| Learned::new(it, version.clone(), now_ms()));
-                    let went = known::Went {
-                        key,
-                        number,
-                        version,
-                        answer,
-                    };
-                    let _ = happens.send(Happened(What::Learned(Box::new(went))));
-                });
-            }
+            Next::Ask(number) => self.learns(slot, number, version, &link, link.ask(asked)),
         }
+    }
+
+    pub fn wants_once<K: Knowable>(
+        &self,
+        slot: &Slot<K>,
+        asks: impl FnOnce(&Link) -> Asked<K::Answer>,
+    ) {
+        let Some(link) = self.link.as_ref().filter(|_| self.is_online) else {
+            return;
+        };
+        if let Some(number) = self.known.wants_once(slot) {
+            self.learns(slot, number, Version::newest(), link, asks(link));
+        }
+    }
+
+    fn learns<K: Knowable>(
+        &self,
+        slot: &Slot<K>,
+        number: u64,
+        version: Version,
+        link: &Link,
+        asked: Asked<K::Answer>,
+    ) {
+        let (key, happens) = (slot.key().to_owned(), self.happens.clone());
+        link.spawn(async move {
+            let answer = asked.await;
+            let answer = answer.map(|it| Learned::new(it, version.clone(), now_ms()));
+            let went = known::Went {
+                key,
+                number,
+                version,
+                answer,
+            };
+            let _ = happens.send(Happened(What::Learned(Box::new(went))));
+        });
+    }
+
+    pub fn keeps<K: Knowable>(&self, slot: &Slot<K>, answer: K::Answer) {
+        self.known.keeps(slot, answer, now_ms());
     }
 
     pub fn asks_again<E: Endpoint>(&self, slot: &Slot<E>) {
         self.known.asks_again(slot);
     }
 
-    pub fn seen<E: Endpoint<Answer: Sync>>(&self, slot: &Slot<E>) -> Seen<E::Answer> {
+    pub fn seen<K: Knowable>(&self, slot: &Slot<K>) -> Seen<K::Answer> {
         self.known.seen(slot, self.is_online, self.is_away)
     }
 
