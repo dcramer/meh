@@ -26,6 +26,16 @@ impl Models {
 
 pub const MODEL: &str = "Model";
 
+pub fn says(index: &Index, profile: ProfileId, chosen: &ModelChoice) -> String {
+    let name = words::model(index, profile, &chosen.model);
+    let effort = chosen.effort.as_deref().map(words::effort_name);
+    [Some(name), effort]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub fn list(
     index: &Index,
     profile: ProfileId,
@@ -56,16 +66,14 @@ pub fn list(
     if front.is_empty() && more.is_empty() {
         front.push(Row {
             mark: logo.clone(),
-            name: name.clone(),
+            name,
             says: NOT_LISTED_YET.to_owned(),
             is_refused: false,
             is_chosen: true,
             pick: pick(chosen.clone()),
         });
     }
-    let effort = chosen.effort.as_deref().map(words::effort_name);
-    let says = [Some(name), effort].into_iter().flatten();
-    let says = says.collect::<Vec<_>>().join(" ");
+    let says = says(index, profile, chosen);
     let mut model = List::new(MODEL, logo.clone(), says, front);
     if !more.is_empty() {
         let says = more.iter().find(|row| row.is_chosen);

@@ -80,8 +80,11 @@ struct ThreadInfo: Codable, Sendable {
     let isThere: Bool
     let online: Bool
     let agent: String?
+    let profile: String
     let profileName: String?
+    let profileIcon: String?
     let model: String
+    let modelName: String
     let pinned: Bool
     let archived: Bool
     let question: Bool

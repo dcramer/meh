@@ -25,7 +25,14 @@ fun Gateway.act(thread: String, action: String, vararg pairs: Pair<String, Any?>
 }
 
 @Composable
-fun ThreadMenu(gateway: Gateway, choosing: Choosing, thread: String, expanded: Boolean, dismiss: () -> Unit) {
+fun ThreadMenu(
+    gateway: Gateway,
+    choosing: Choosing,
+    thread: String,
+    expanded: Boolean,
+    openProfile: ((String) -> Unit)? = null,
+    dismiss: () -> Unit
+) {
     val info = gateway.info(thread) ?: return
     val scope = rememberCoroutineScope()
     var renaming by remember(thread) { mutableStateOf(false) }
@@ -37,7 +44,7 @@ fun ThreadMenu(gateway: Gateway, choosing: Choosing, thread: String, expanded: B
         archiving = null
     }
 
-    Menu(expanded, dismiss, 174.dp) {
+    Menu(expanded, dismiss, 220.dp) {
         val pulls = info.obj("pr")?.rows("each").orEmpty()
         if (pulls.size > 1) {
             pulls.forEach { pr ->
@@ -63,11 +70,29 @@ fun ThreadMenu(gateway: Gateway, choosing: Choosing, thread: String, expanded: B
             dismiss()
             renaming = true
         }
-        gateway.models.obj(thread)?.let { model ->
-            MenuChoice(model.str("name"), model.str("says")) {
+        val profileId = info.str("profile")
+        val profileName = info.str("profile_name")
+        val profileIcon = info.str("profile_icon")
+        val modelMenu = gateway.models.obj(thread)
+        val modelName = info.str("model_name")
+        if (profileName.isNotEmpty() || modelMenu != null || modelName.isNotEmpty()) {
+            Spacer(Modifier.fillMaxWidth().height(1.dp).background(LocalLook.current.line))
+        }
+        if (profileName.isNotEmpty()) {
+            val canOpen = openProfile != null && gateway.state.rows("profiles").any { it.str("id") == profileId }
+            val icon: (@Composable () -> Unit)? = profileIcon.takeIf { it.isNotEmpty() }?.let { { Icon(it, 16.dp) } }
+            MenuChoice("Profile", profileName, enabled = canOpen, icon = icon) {
+                dismiss()
+                openProfile?.invoke(profileId)
+            }
+        }
+        if (modelMenu != null) {
+            MenuChoice(modelMenu.str("name"), modelMenu.str("says")) {
                 dismiss()
                 choosing.openModel(thread)
             }
+        } else if (modelName.isNotEmpty()) {
+            MenuChoice("Model", modelName, enabled = false) {}
         }
         Spacer(Modifier.fillMaxWidth().height(1.dp).background(LocalLook.current.line))
         if (info.bool("archived")) {

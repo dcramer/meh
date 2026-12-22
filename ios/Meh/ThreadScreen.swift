@@ -23,7 +23,7 @@ struct ThreadScreen: View {
         VStack(spacing: 0) {
             TopBar(
                 title: info?.title ?? "", note: info?.projectName, noteIcon: info?.projectIcon, parent: parent,
-                device: device, pr: info?.pr
+                profile: profile, device: device, pr: info?.pr
             ) { if !hasSideButtons { menu } }
             VStack(spacing: 0) {
                 ZStack {
@@ -100,6 +100,11 @@ struct ThreadScreen: View {
     private var parent: TopBarParent? {
         guard let parent = info?.parent, let title = info?.parentTitle else { return nil }
         return TopBarParent(title: title) { go(parent) }
+    }
+
+    private var profile: TopBarProfile? {
+        guard let info, let name = info.profileName, let icon = info.profileIcon else { return nil }
+        return TopBarProfile(icon: icon, name: name)
     }
 
     private var device: TopBarDevice? {
