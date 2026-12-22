@@ -6,17 +6,20 @@ cd "$(dirname "$0")/.."
 fail() { echo "$*" >&2; exit 1; }
 usage() {
   fail "scripts/nightly.sh look                      is there anything new since the nightly on offer?
+scripts/nightly.sh tag                       name the commit on GitHub, while its workflows are still what main has
 scripts/nightly.sh sign <built> <signed>      sign what GitHub built, with the key in MEH_NIGHTLY_KEY
 scripts/nightly.sh inspect <signed>           read every file in it, as for a release
 scripts/nightly.sh publish <signed>           put it on GitHub, and only then offer it"
 }
 
-case "${1:-}-$#" in look-1 | sign-3 | inspect-2 | publish-2) ;; *) usage ;; esac
+case "${1:-}-$#" in look-1 | tag-1 | sign-3 | inspect-2 | publish-2) ;; *) usage ;; esac
 kept=14
 . scripts/keys.sh
 version=$(scripts/version.sh)
 build=$(scripts/version.sh --build)
 commit=$(git rev-parse HEAD)
+name=${version%%+*}
+tag=v$name
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -33,6 +36,7 @@ offered() {
   echo 0
 }
 is_nightly() { case "$version" in *.changed) return 1 ;; *-dev.*) ;; *) return 1 ;; esac; }
+tags() { gh api --paginate "repos/{owner}/{repo}/git/matching-refs/tags/v" --jq '.[] | "\(.object.sha) \(.ref)"' || fail "GitHub didn't say which tags it has"; }
 is_of_this_commit() { [ "$(cat "$1/build")" = "$version $commit" ] || fail "$1 is of $(cat "$1/build"), but this is $version $commit"; }
 
 case "$1" in
@@ -47,6 +51,14 @@ case "$1" in
       is_new=true
     fi
     printf 'is_new=%s\ncommit=%s\n' "$is_new" "$commit"
+    ;;
+  tag)
+    is_nightly || fail "$version isn't a nightly"
+    tags > "$work/tags"
+    there=$(sed -n "s|^\([0-9a-f]*\) refs/tags/$tag\$|\1|p" "$work/tags")
+    [ "$there" != "$commit" ] || exit 0
+    [ -z "$there" ] || fail "$tag is another commit already: $there"
+    gh api --method POST "repos/{owner}/{repo}/git/refs" --silent -f ref="refs/tags/$tag" -f sha="$commit"
     ;;
   sign)
     is_of_this_commit "$2"
@@ -67,15 +79,15 @@ case "$1" in
     is_nightly || fail "$version isn't a nightly"
     last=$(offered)
     [ "$build" -ge "$last" ] || fail "build $last is on offer already, and nobody goes back to $build"
-    name=${version%%+*}
-    tag=v$name
+    tags > "$work/tags"
+    grep -qxF "$commit refs/tags/$tag" "$work/tags" || fail "$tag isn't this commit on GitHub"
     releases=$(gh release list --limit 1000 --json tagName,isDraft --jq '.[] | "\(.tagName) \(.isDraft)"') || fail "GitHub didn't say what's published"
     is() { printf '%s\n' "$releases" | grep -qxF "$tag $1"; }
     if is false; then
       echo "$tag is published already, so only the offer is missing"
     else
       ! is true || gh release delete "$tag" --yes
-      gh release create "$tag" --draft --prerelease --target "$commit" --title "meh $name" \
+      gh release create "$tag" --verify-tag --draft --prerelease --title "meh $name" \
         --notes "A nightly, made from $commit. It's newer than a release, and it may break." \
         "$2"/mehd-* "$2"/meh-* "$2/release.txt" "$2/release.txt.sig"
       gh release view "$tag" --json assets --jq '.assets[] | "\(.digest) \(.name)"' | sort > "$work/there"
@@ -95,5 +107,10 @@ case "$1" in
     { printf '%s\n' "$releases" | sed -n 's/ false$//p'; echo "$tag"; } | sort -u |
       sed -n 's/^\(v[0-9.]*-dev\.\([0-9]*\)\)$/\2 \1/p' | sort -rn | tail -n +$((kept + 1)) |
       while read -r _ old; do gh release delete "$old" --yes --cleanup-tag; done
+    sed -n 's|^[0-9a-f]* refs/tags/\(v[0-9.]*-dev\.\([0-9]*\)\)$|\2 \1|p' "$work/tags" |
+      while read -r number old; do
+        [ "$number" -lt "$build" ] && ! printf '%s\n' "$releases" | grep -q "^$old " || continue
+        gh api --method DELETE "repos/{owner}/{repo}/git/refs/tags/$old" --silent
+      done
     ;;
 esac

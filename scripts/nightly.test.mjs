@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { appendFile, cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
@@ -35,6 +35,7 @@ const shown = async () => {
   const all = (await readdir(hub)).sort();
   return all.filter((tag) => !existsSync(join(hub, tag, '.draft')));
 };
+const tags = () => readFile(join(folder, 'tags'), 'utf8');
 const calls = () => readFile(join(folder, 'calls'), 'utf8');
 const isSigned = (bytes, signature, open) => verify('sha256', bytes, createPublicKey({ key: Buffer.from(open, 'base64'), format: 'der', type: 'spki' }), signature);
 
@@ -49,9 +50,12 @@ case "$1 $2" in
   'release delete')
     locked && echo "$tag" >> "$HUB/../burned"
     rm -r "$HUB/$tag"
+    case "$*" in *--cleanup-tag*) sed -i "/ refs.tags.$tag\$/d" "$HUB/../tags" ;; esac
     ;;
   'release create')
     ! grep -qxF "$tag" "$HUB/../burned" 2> /dev/null || { echo "$tag was used by an immutable release" >&2; exit 1; }
+    case "$*" in *--target*) echo 'HTTP 403: Resource not accessible by integration' >&2; exit 1 ;; esac
+    grep -q " refs/tags/$tag\$" "$HUB/../tags" || { echo "tag $tag doesn't exist" >&2; exit 1; }
     mkdir "$HUB/$tag"
     touch "$HUB/$tag/.draft"
     for each; do [ ! -f "$each" ] || cp "$each" "$HUB/$tag/"; done
@@ -63,7 +67,12 @@ case "$1 $2" in
     [ -f "$HUB/../notice" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
     printf '{"content":"%s","sha":"%s"}' "$(base64 -w 60 "$HUB/../notice" | sed 's/$/\\\\n/' | tr -d '\\n')" "$(sha1sum < "$HUB/../notice" | cut -c 1-40)"
     ;;
+  'api --paginate') cat "$HUB/../tags" ;;
   'api --method')
+    case "$3 $4" in
+      'POST repos/{owner}/{repo}/git/refs') echo "\${9#sha=} \${7#ref=}" >> "$HUB/../tags"; exit ;;
+      'DELETE repos/{owner}/{repo}/git/refs/tags/'*) sed -i "/ refs.tags.\${4##*/}\$/d" "$HUB/../tags"; exit ;;
+    esac
     [ -z "\${LATE:-}" ] || { echo 'gh: Bad gateway (HTTP 502)' >&2; exit 1; }
     sha=''
     for each; do case "$each" in content=*) content=\${each#content=} ;; sha=*) sha=\${each#sha=} ;; esac; done
@@ -89,6 +98,7 @@ before(async () => {
   git('add', '-A');
   git('commit', '-qm', 'one');
   for (const name of FILES) await writeFile(join(built, name), name);
+  await writeFile(join(folder, 'tags'), '');
 });
 after(() => rm(folder, { recursive: true }));
 
@@ -118,6 +128,12 @@ test('a nightly is signed with its own key, published, and only then offered', a
   assert.match(notice, /^meh nightly \d+\nversion 0\.1\.2-dev\.2\+[0-9a-f]{7}\nbuild 2\n$/);
   assert.ok(isSigned(notice, Buffer.from(signature, 'base64'), key.open));
 
+  refuses(['publish', signed], /v0\.1\.2-dev\.2 isn't this commit on GitHub/);
+  const named = `${git('rev-parse', 'HEAD')} refs/tags/v0.1.2-dev.2\n`;
+  for (const _ of ['first', 'again']) {
+    works(['tag']);
+    assert.equal(await tags(), named);
+  }
   refuses(['publish', signed], /GitHub has other files/, { SPOILS: 'yes' });
   assert.deepEqual(await shown(), [], 'what differs stays a draft');
   refuses(['publish', signed], /HTTP 502/, { LATE: 'yes' });
@@ -149,12 +165,16 @@ test('nothing new, no answer, or a release makes no nightly', async () => {
 
 test('the last 14 are kept, in the order they were built, and releases always', async () => {
   for (const tag of ['v0.1.0', 'v0.1.1', ...Array.from({ length: 15 }, (_, at) => `v0.1.1-dev.${at + 3}`)]) await mkdir(join(hub, tag), { recursive: true });
+  await appendFile(join(folder, 'tags'), ['v0.1.0', 'v0.1.1', ...Array.from({ length: 16 }, (_, at) => `v0.1.1-dev.${at + 3}`), 'v0.1.2-dev.90'].map((tag) => `abc refs/tags/${tag}\n`).join(''));
   for (let more = 0; more < 20; more += 1) git('commit', '-q', '--allow-empty', '-m', 'more');
   await commit();
+  works(['tag']);
   works(['sign', built, signed], { MEH_NIGHTLY_KEY: key.pem });
   works(['publish', signed]);
   const kept = Array.from({ length: 13 }, (_, at) => `v0.1.1-dev.${at + 5}`);
   assert.deepEqual(await shown(), ['v0.1.0', 'v0.1.1', 'v0.1.2-dev.24', ...kept].sort());
+  const named = (await tags()).trim().split('\n').map((line) => line.split('refs/tags/')[1]);
+  assert.deepEqual(named.sort(), ['v0.1.0', 'v0.1.1', 'v0.1.2-dev.24', 'v0.1.2-dev.90', ...kept].sort(), 'one that was never published goes, unless it is still being built');
   git('reset', '-q', '--hard', 'HEAD~1');
   await writeFile(join(signed, 'build'), `${version()} ${git('rev-parse', 'HEAD')}\n`);
   refuses(['publish', signed], /build 24 is on offer already, and nobody goes back to 23/);
