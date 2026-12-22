@@ -1,4 +1,5 @@
 name: Nightly
+run-name: "Nightly by ${{ github.actor }}: people get this one, don't cancel it"
 
 on:
   workflow_dispatch:
