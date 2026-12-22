@@ -1,6 +1,8 @@
 use crate::{
     habitat::{Look, Question, worktree::delete},
+    log_error,
     private::remove,
+    scratch::sweep,
 };
 use meh_proto::id::ThreadId;
 use serde::{Deserialize, Serialize};
@@ -10,7 +12,10 @@ use std::{
     fs, io,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+    time::Duration,
 };
+
+const LEFT_BY_A_CRASH: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -47,6 +52,10 @@ impl Room {
 
     fn outside(&self) -> PathBuf {
         self.0.join("out")
+    }
+
+    pub fn taken(&self) -> PathBuf {
+        self.0.join("taken")
     }
 
     pub fn git(&self) -> PathBuf {
@@ -147,6 +156,14 @@ impl Room {
                 tracing::warn!("exception.message" = %error, "couldn't delete all of a sandbox that rests");
             }
         }
+        self.sweeps_what_was_taken();
+    }
+
+    pub fn sweeps_what_was_taken(&self) {
+        log_error(
+            "couldn't delete what was copied out of a sandbox",
+            sweep(&self.taken(), LEFT_BY_A_CRASH),
+        );
     }
 
     pub fn remove(&self) -> io::Result<()> {

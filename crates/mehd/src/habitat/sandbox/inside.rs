@@ -1,3 +1,5 @@
+pub mod parts;
+
 use super::objects::{Packed, exact, pack, unpack};
 use crate::{
     git::{GitError, Result, git},

@@ -35,6 +35,7 @@ const has = async (what) => {
   return heard.splice(0);
 };
 
+const TAKES = { "tools.meh/takes": { files: ["app"], addresses: ["url"] } };
 const tools = {
   show: ({ jpeg, title, id = "a", ...more }) => {
     open.set(id, { id, title, ...more });
@@ -53,6 +54,7 @@ const tools = {
     return "";
   },
   who: () => String(process.pid),
+  given: (about) => JSON.stringify({ about, in: process.cwd(), worktree: process.env.MEH_WORKTREE_NAME }),
   hide: ({ id = "a" }) => {
     open.delete(id);
     send({ open: [...open.values()] });
@@ -66,7 +68,7 @@ const tools = {
 
 const methods = {
   initialize: () => ({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "toy", version: "1" } }),
-  "tools/list": () => ({ tools: Object.keys(tools).map((name) => ({ name, inputSchema: { type: "object" } })) }),
+  "tools/list": () => ({ tools: Object.keys(tools).map((name) => ({ name, inputSchema: { type: "object" }, ...(name === "given" && { _meta: TAKES }) })) }),
   "tools/call": async ({ name, arguments: about }) => ({ content: [{ type: "text", text: await tools[name](about ?? {}) }] }),
 };
 

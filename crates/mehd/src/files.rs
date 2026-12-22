@@ -104,11 +104,11 @@ impl Files {
         self.of(thread).join(parcel.to_string())
     }
 
-    pub fn keep(&self, thread: ThreadId, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+    pub fn keep(&self, thread: ThreadId, name: &str, from: &Path) -> io::Result<PathBuf> {
         let folder = self.of(thread).join(one_of_many("from-it"));
         make(&folder)?;
         let path = folder.join(name);
-        std::fs::write(&path, bytes)?;
+        std::fs::rename(from, &path)?;
         Ok(path)
     }
 

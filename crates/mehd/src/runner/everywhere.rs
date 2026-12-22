@@ -1,16 +1,18 @@
 use super::{
-    Attached, CallContext, CallId, Followed, HostCall, LOCALHOST, LocalServerSpec, ProgramMatch,
-    Refusal, RunId, RunningScript, Runtime, StartResult, StartScript, StartSession,
-    StartedLocalServer, TerminalSpec, Uses, client::Runners, starting::Starts,
+    Attached, CallContext, CallId, Followed, HostCall, Inventory, LOCALHOST, LocalServerSpec,
+    NO_SANDBOX, NoAnswer, ProgramMatch, Refusal, RunId, RunningScript, Runtime, StartResult,
+    StartScript, StartSession, StartedLocalServer, TerminalSpec, Uses, client::Runners,
+    starting::Starts,
 };
 use crate::{
     adapter::{Reply, Work},
     commands::{AskToRun, Run},
+    connectors::Runs,
     habitat::sandbox::Asked,
     screens::Used,
 };
 use meh_link::{
-    api::{Input, Open},
+    api::{Input, OnScreen, Open},
     habitat::WhyNot,
     pairing::Bytes,
     release::Version,
@@ -20,7 +22,7 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
 };
 use tokio::{
     sync::{broadcast, mpsc},
@@ -106,16 +108,22 @@ impl HostCall for OnlyFor {
     }
 }
 
-impl Attached {
-    fn keep_only(&mut self, thread: ThreadId) {
-        self.sessions.retain(|its, _| *its == thread);
-        self.scripts.retain(|its, _| *its == thread);
-        let its_own = |slot: &str| named_in(slot) == Some(thread);
+impl Inventory {
+    pub(super) fn keep_only(&mut self, thread: ThreadId) {
+        let is_its = |its: ThreadId| its == thread;
+        let its_own = |id: &str| with_its_thread(id) == Some(thread);
+        self.sessions.retain(|its| is_its(its.thread));
+        self.scripts.retain(|its| is_its(its.thread));
         self.servers
-            .retain(|server| server.thread == Some(thread) && its_own(&server.slot));
-        self.pending_calls.retain(|(its, _)| *its == thread);
+            .retain(|its| its.thread == Some(thread) && its_own(&its.slot));
+        self.screens.retain(|its| is_its(its.thread));
+        self.terminals.retain(|its| its_own(&its.id));
+        self.succeeded_terminals.retain(|id| its_own(id));
+        self.pending_calls.retain(|its| is_its(its.thread));
     }
+}
 
+impl Attached {
     fn add(&mut self, more: Self) {
         self.sessions.extend(more.sessions);
         self.scripts.extend(more.scripts);
@@ -132,10 +140,23 @@ pub fn terminal_of(thread: ThreadId) -> String {
     format!("thread-{thread}")
 }
 
-fn named_in(id: &str) -> Option<ThreadId> {
+fn with_its_thread(id: &str) -> Option<ThreadId> {
     let kinds = ["thread-", "c:", "e:"];
     let rest = kinds.iter().find_map(|kind| id.strip_prefix(kind))?;
     rest.split(':').next()?.parse().ok()
+}
+
+fn serves_from_a_room(
+    room: &Arc<Runners>,
+    on_host: &Arc<Runners>,
+    thread: ThreadId,
+    by: &str,
+) -> bool {
+    let is_open = |runners: &Arc<Runners>, runs: Runs| {
+        let slot = runs.slot(thread, by);
+        !runners.runtime().local_server_is_closed(&slot)
+    };
+    is_open(room, Runs::WithItsThread) && !is_open(on_host, Runs::OnTheDevice)
 }
 
 pub struct Everywhere {
@@ -173,7 +194,7 @@ impl Everywhere {
             tokio::spawn(async move {
                 loop {
                     match said.recv().await {
-                        Ok(output) if may(named_in(&output.0)) => {
+                        Ok(output) if may(with_its_thread(&output.0)) => {
                             let _ = on.send(output);
                         }
                         Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
@@ -183,10 +204,18 @@ impl Everywhere {
             });
         }
         let (runners, on) = (Arc::downgrade(runners), self.says_used.clone());
+        let on_host = Arc::downgrade(&self.on_host);
+        let is_its_own = move |its: &Weak<Runners>, used: &Used| {
+            let both = its.upgrade().zip(on_host.upgrade());
+            let both = both.filter(|_| may(Some(used.thread)));
+            both.is_some_and(|(its, on_host)| {
+                only.is_none() || serves_from_a_room(&its, &on_host, used.thread, &used.screen.by)
+            })
+        };
         tokio::spawn(async move {
             while let Some(next) = runners.upgrade().map(|its| its.next_used()) {
                 match next.await {
-                    Some(used) if may(Some(used.thread)) => drop(on.send(used)),
+                    Some(used) if is_its_own(&runners, &used) => drop(on.send(used)),
                     Some(_) => {}
                     None => return,
                 }
@@ -206,7 +235,14 @@ impl Everywhere {
             thread,
             host: self.host.clone(),
         });
-        let runners = Runners::started_by(room.clone(), room.sockets(), host, Version::own());
+        let runners = Runners::in_a_room(
+            room.clone(),
+            room.sockets(),
+            host,
+            Version::own(),
+            self.on_host.screens_news(),
+            thread,
+        );
         self.passes_on(&runners, Some(thread));
         all.insert(thread, runners.clone());
         Ok(runners)
@@ -216,8 +252,36 @@ impl Everywhere {
         Ok(self.runners_of(thread)?.runtime())
     }
 
+    fn all_of(&self, thread: ThreadId) -> Result<Vec<Arc<dyn Runtime>>, String> {
+        let its = self.runners_of(thread)?;
+        let on_host = (!Arc::ptr_eq(&its, &self.on_host)).then(|| self.on_host.clone());
+        let all = on_host.into_iter().chain([its]);
+        Ok(all.map(|runners| runners.runtime()).collect())
+    }
+
+    fn screens_of(&self, thread: ThreadId) -> Result<Vec<OnScreen>, String> {
+        let its = self.runners_of(thread)?;
+        let mut all = self.on_host.screens_of(thread);
+        if !Arc::ptr_eq(&its, &self.on_host) {
+            let mut in_room = its.screens_of(thread);
+            in_room.retain(|screen| serves_from_a_room(&its, &self.on_host, thread, &screen.by));
+            all.extend(in_room);
+        }
+        Ok(all)
+    }
+
+    fn with_screen(&self, thread: ThreadId, by: &str) -> Result<Arc<dyn Runtime>, String> {
+        let its = self.runners_of(thread)?;
+        let is_in_room = !Arc::ptr_eq(&its, &self.on_host)
+            && serves_from_a_room(&its, &self.on_host, thread, by);
+        Ok(match is_in_room {
+            true => its.runtime(),
+            false => self.on_host.runtime(),
+        })
+    }
+
     fn named(&self, id: &str) -> Result<Arc<dyn Runtime>, String> {
-        match named_in(id) {
+        match with_its_thread(id) {
             Some(thread) => self.of(thread),
             None => Ok(self.on_host.runtime()),
         }
@@ -264,7 +328,7 @@ impl Everywhere {
                 continue;
             };
             let runners = self.runners_of(thread)?;
-            let mut its = match runners.attach_all(threads_restored).await {
+            let its = match runners.attach_all(threads_restored).await {
                 Ok(its) => its,
                 Err(error) => {
                     tracing::warn!(%thread, "exception.message" = %error, "couldn't find what runs in a sandbox");
@@ -278,7 +342,6 @@ impl Everywhere {
                 }
                 continue;
             }
-            its.keep_only(thread);
             attached.sessions.remove(&thread);
             attached.scripts.remove(&thread);
             attached.add(its);
@@ -370,6 +433,10 @@ impl Runtime for Arc<Everywhere> {
                         let its = self.of(*thread)?;
                         its.stop_processes(&[*thread], program_match.clone())
                             .await?;
+                        if program_match.is_none() {
+                            let host = self.on_host.runtime();
+                            host.stop_thread_servers(*thread).await?;
+                        }
                     }
                     Err(error) => {
                         tracing::warn!("exception.message" = %error, "couldn't find where a thread runs");
@@ -396,11 +463,11 @@ impl Runtime for Arc<Everywhere> {
         self.rooms.check()
     }
 
-    fn ask_room(&self, thread: ThreadId, asked: Asked) -> Reply<'_, Value> {
+    fn ask_room(&self, thread: ThreadId, asked: Asked) -> Reply<'_, Value, NoAnswer> {
         Box::pin(async move {
             match self.rooms.room_of(thread)? {
                 Some(_) => self.of(thread)?.ask_room(thread, asked).await,
-                None => Err("that thread has no sandbox".to_owned()),
+                None => Err(NO_SANDBOX.to_owned().into()),
             }
         })
     }
@@ -494,9 +561,10 @@ impl Runtime for Arc<Everywhere> {
     fn start_local_server(&self, spec: LocalServerSpec) -> Reply<'_, StartedLocalServer, Refusal> {
         Box::pin(async move {
             let mut spec = spec;
-            self.finds_programs(Some(spec.thread), spec.environment.get_mut(PATH))
+            let with = with_its_thread(&spec.slot);
+            self.finds_programs(with, spec.environment.get_mut(PATH))
                 .map_err(Refusal::from)?;
-            let its = self.of(spec.thread).map_err(Refusal::from)?;
+            let its = self.named(&spec.slot).map_err(Refusal::from)?;
             its.start_local_server(spec).await
         })
     }
@@ -535,15 +603,24 @@ impl Runtime for Arc<Everywhere> {
     }
 
     fn stop_thread_servers(&self, thread: ThreadId) -> Reply<'_, ()> {
-        Box::pin(async move { self.of(thread)?.stop_thread_servers(thread).await })
+        Box::pin(async move {
+            for its in self.all_of(thread)? {
+                its.stop_thread_servers(thread).await?;
+            }
+            Ok(())
+        })
     }
 
     fn see_screens(&self, thread: ThreadId, after: u64) -> Reply<'_, Open> {
-        Box::pin(async move { self.of(thread)?.see_screens(thread, after).await })
+        Box::pin(async move {
+            let at = self.on_host.screens_news().after(thread, after).await;
+            let all = self.screens_of(thread)?;
+            Ok(Open { at, all })
+        })
     }
 
     fn has_screen(&self, thread: ThreadId, by: &str, id: &str) -> bool {
-        self.of(thread)
+        self.with_screen(thread, by)
             .is_ok_and(|its| its.has_screen(thread, by, id))
     }
 
@@ -555,7 +632,7 @@ impl Runtime for Arc<Everywhere> {
         takes_video: bool,
     ) -> Reply<'a, Followed> {
         Box::pin(async move {
-            let its = self.of(thread)?;
+            let its = self.with_screen(thread, by)?;
             its.follow_screen(thread, by, id, takes_video).await
         })
     }
@@ -567,13 +644,16 @@ impl Runtime for Arc<Everywhere> {
         id: &'a str,
         inputs: Vec<Input>,
     ) -> Reply<'a, Option<String>> {
-        Box::pin(async move { self.of(thread)?.use_screen(thread, by, id, inputs).await })
+        Box::pin(async move {
+            let its = self.with_screen(thread, by)?;
+            its.use_screen(thread, by, id, inputs).await
+        })
     }
 
     fn start_terminal(&self, spec: TerminalSpec) -> Reply<'_, ()> {
         Box::pin(async move {
             let mut spec = spec;
-            self.finds_programs(named_in(&spec.id), spec.environment.get_mut(PATH))?;
+            self.finds_programs(with_its_thread(&spec.id), spec.environment.get_mut(PATH))?;
             self.named(&spec.id)?.start_terminal(spec).await
         })
     }

@@ -225,10 +225,10 @@ async fn a_server_only_runs_for_a_thread_that_uses_it() {
         let listed = proxy.agent(&remote.desk, thread, "toy", "tools/list", json!({}));
         listed.await.unwrap()["tools"].as_array().unwrap().len()
     };
-    assert_eq!(tools(asks).await, 7);
+    assert_eq!(tools(asks).await, 8);
     let show = json!({"jpeg": "one", "title": "a"});
     let data = remote.calls(uses, "show", show).await.unwrap();
-    assert_eq!(tools(uses).await, 7);
+    assert_eq!(tools(uses).await, 8);
     let started = |thread: ThreadId| {
         let its = data.replace(&uses.to_string(), &thread.to_string());
         let all = std::fs::read_to_string(std::path::Path::new(&its).join("started"));
@@ -240,8 +240,65 @@ async fn a_server_only_runs_for_a_thread_that_uses_it() {
     assert!(!is_running(&asked[0]) && is_running(&started(uses)[0]));
 
     let later = remote.start("Three").await;
-    assert_eq!(tools(later).await, 7);
+    assert_eq!(tools(later).await, 8);
     assert!(started(later).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_on_the_device_gets_paths_from_the_worktree_and_is_no_part_of_it() {
+    let remote = remote().await;
+    remote.ready().await;
+    let code = include_str!("toy.mjs");
+    change(&remote.app, [Asks::Extension(package(code))]).await;
+    let thread = remote.start("One").await;
+    remote.serves(thread, true).await;
+    let given = async |about: Value| remote.calls(thread, "given", about).await;
+    let read = |said: String| serde_json::from_str::<Value>(&said).unwrap();
+    let habitat = remote.desk.worker().habitat(thread).unwrap();
+    let worktree = habitat.runs_in().canonicalize().unwrap();
+    let name = worktree.file_name().unwrap().to_str().unwrap();
+
+    let said = read(given(json!({"app": "build/Toy.app"})).await.unwrap());
+    let there = json!({"about": {"app": "build/Toy.app"}, "in": worktree, "worktree": name});
+    assert_eq!(said, there, "one with its thread finds its own way");
+
+    let mut state = remote.desk.state();
+    let kept = state.extensions.get_mut(TOY).unwrap();
+    let its = Package {
+        manifest:
+            json!({"name": "toy", "extensions": {"tools.meh": {"api": 4, "on_device": true}}})
+                .to_string()
+                .into(),
+        ..kept.package().unwrap()
+    };
+    let (installation, on_since_ms) = (kept.installation.take(), kept.on_since_ms);
+    *kept = Kept::without_files(&its).with_files_of(&its);
+    (kept.installation, kept.on_since_ms) = (installation, on_since_ms);
+    let (session, _reports) = remote.desk.open(None);
+    let order = json!({"id": 1, "device": null, "what": "state", "state": state});
+    session.take(serde_json::from_value(order).unwrap()).await;
+
+    let app = worktree.join("build/Toy.app");
+    std::fs::create_dir_all(&app).unwrap();
+    let said = given(json!({"app": "build/Toy.app", "note": "build/Toy.app"}));
+    let said = read(said.await.unwrap());
+    let about = json!({"app": app, "note": "build/Toy.app"});
+    assert_eq!((&said["about"], &said["worktree"]), (&about, &json!(name)));
+    let data = std::path::Path::new(said["in"].as_str().unwrap());
+    assert!(data.ends_with(format!("{thread}/toy")), "{data:?}");
+
+    let left_out = json!({"app": "", "url": "https://example.com"});
+    let said = read(given(left_out.clone()).await.unwrap());
+    assert_eq!(said["about"], left_out);
+
+    let why = given(json!({"app": "none"})).await.unwrap_err();
+    assert_eq!(why, "there's no file none");
+    let why = given(json!({"app": 1})).await.unwrap_err();
+    assert_eq!(why, "app has to be text");
+    let listed = remote.desk.proxy();
+    let listed = listed.agent(&remote.desk, thread, "toy", "tools/list", json!({}));
+    let listed = listed.await.unwrap().to_string();
+    assert!(listed.contains("given") && !listed.contains("takes"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -861,7 +918,7 @@ impl Trial {
         let listing = desk
             .proxy()
             .agent(desk, self.thread, "toy", "tools/list", json!({}));
-        assert_eq!(listing.await.unwrap()["tools"].as_array().unwrap().len(), 7);
+        assert_eq!(listing.await.unwrap()["tools"].as_array().unwrap().len(), 8);
     }
 
     async fn stops(&self, pid: &str) {

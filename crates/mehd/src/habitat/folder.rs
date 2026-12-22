@@ -1,6 +1,6 @@
 use super::{
-    Habitat, NotTaken, OnUnsaved, Pushed, Question, Reply, Restored, Taken,
-    taken::find_file,
+    Habitat, NotTaken, OnUnsaved, Pushed, Question, Reply, Restored, Taken, Wants,
+    taken::find,
     worktree::{Leaving, Look},
 };
 use crate::{repository::ForAgents, store::Local, way::Way, worker::WorkerError};
@@ -56,10 +56,10 @@ impl Habitat for Folder {
         self.does(move |path| question.answer_in_folder(path))
     }
 
-    fn take_out(&self, file: String) -> Reply<'_, Result<Taken, NotTaken>> {
+    fn take_out(&self, given: String, wants: Wants) -> Reply<'_, Result<Taken, NotTaken>> {
         self.does(move |path| {
-            let found = find_file(path, &file);
-            Ok::<_, WorkerError>(found.map(Taken::At))
+            let found = find(path, &given, wants.may_be_a_folder);
+            Ok::<_, WorkerError>(found.map(Taken::at))
         })
     }
 

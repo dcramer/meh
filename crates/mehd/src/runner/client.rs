@@ -1,7 +1,7 @@
 use super::{
     Attached, AttachedScript, AttachedSession, CallContext, CloseOutcome, CloseWhen, DurableOutput,
-    HostCall, InterruptOutcome, LocalServerSpec, NotSent, NumberedOutput, ProgramMatch, RunId,
-    RunningScript, Runtime, ScriptId, Session, SessionOutput, StartOutcome, StartResult,
+    HostCall, InterruptOutcome, LocalServerSpec, NoAnswer, NotSent, NumberedOutput, ProgramMatch,
+    RunId, RunningScript, Runtime, ScriptId, Session, SessionOutput, StartOutcome, StartResult,
     StartScript, StartSession, StartedLocalServer, StartedSession, TerminalSpec, scripts,
     server::{agent_socket, cleanup_files, runner_socket},
     starting::{New, OnHost, Starts},
@@ -89,21 +89,56 @@ struct LocalServerHandle {
     is_closed: bool,
 }
 
+pub struct ScreensNews {
+    at: Mutex<HashMap<ThreadId, u64>>,
+    last: AtomicU64,
+    said: watch::Sender<()>,
+}
+
+impl Default for ScreensNews {
+    fn default() -> Self {
+        Self {
+            at: Mutex::default(),
+            last: AtomicU64::new(now_ms()),
+            said: watch::Sender::default(),
+        }
+    }
+}
+
+impl ScreensNews {
+    fn at(&self, thread: ThreadId) -> u64 {
+        let at = self.at.lock().unwrap();
+        at.get(&thread).copied().unwrap_or_default()
+    }
+
+    fn changed(&self, thread: ThreadId) {
+        let next = self.last.fetch_add(1, Ordering::Relaxed) + 1;
+        self.at.lock().unwrap().insert(thread, next);
+        self.said.send_replace(());
+    }
+
+    pub async fn after(&self, thread: ThreadId, after: u64) -> u64 {
+        let mut said = self.said.subscribe();
+        let changes = said.wait_for(|_| self.at(thread) != after);
+        let _ = tokio::time::timeout(SCREENS_WAIT, changes).await;
+        self.at(thread)
+    }
+}
+
 #[derive(Default)]
 struct ScreenCache {
     by_runner: HashMap<String, Open>,
-    at: u64,
 }
 
 impl ScreenCache {
-    fn merged(&self) -> Open {
+    fn merged(&self) -> Vec<OnScreen> {
         let mut all: Vec<OnScreen> = self
             .by_runner
             .values()
             .flat_map(|open| open.all.iter().cloned())
             .collect();
         all.sort_by(|a, b| a.by.cmp(&b.by).then_with(|| a.id.cmp(&b.id)));
-        Open { at: self.at, all }
+        all
     }
 
     fn runner_for(&self, by: &str, id: &str) -> Option<String> {
@@ -146,11 +181,11 @@ pub struct Runners {
     starts: Arc<dyn Starts>,
     host: Arc<dyn HostCall>,
     own_version: Version,
+    only: Option<ThreadId>,
     spawn_lock: tokio::sync::Mutex<()>,
     state: Mutex<RunnersState>,
     host_calls_idle: Notify,
-    screens_news: watch::Sender<()>,
-    next_screen_at: AtomicU64,
+    screens_news: Arc<ScreensNews>,
     terminal_output_tx: broadcast::Sender<(String, u64, Bytes)>,
     extension_works_tx: mpsc::UnboundedSender<(String, Works)>,
     extension_works_rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<(String, Works)>>>,
@@ -181,6 +216,30 @@ impl Runners {
         host: Arc<dyn HostCall>,
         own_version: Version,
     ) -> Arc<Self> {
+        let news = Arc::default();
+        Self::made(starts, run_dir, host, own_version, news, None)
+    }
+
+    pub fn in_a_room(
+        starts: Arc<dyn Starts>,
+        run_dir: PathBuf,
+        host: Arc<dyn HostCall>,
+        own_version: Version,
+        screens_news: Arc<ScreensNews>,
+        thread: ThreadId,
+    ) -> Arc<Self> {
+        let only = Some(thread);
+        Self::made(starts, run_dir, host, own_version, screens_news, only)
+    }
+
+    fn made(
+        starts: Arc<dyn Starts>,
+        run_dir: PathBuf,
+        host: Arc<dyn HostCall>,
+        own_version: Version,
+        screens_news: Arc<ScreensNews>,
+        only: Option<ThreadId>,
+    ) -> Arc<Self> {
         let (terminal_output_tx, _) = broadcast::channel(1024);
         let (extension_works_tx, extension_works_rx) = mpsc::unbounded_channel();
         let (used_tx, used_rx) = mpsc::unbounded_channel();
@@ -189,11 +248,11 @@ impl Runners {
             starts,
             host,
             own_version,
+            only,
             spawn_lock: tokio::sync::Mutex::default(),
             state: Mutex::default(),
             host_calls_idle: Notify::new(),
-            screens_news: watch::Sender::default(),
-            next_screen_at: AtomicU64::new(now_ms()),
+            screens_news,
             terminal_output_tx,
             extension_works_tx,
             extension_works_rx: Arc::new(tokio::sync::Mutex::new(extension_works_rx)),
@@ -201,6 +260,16 @@ impl Runners {
             used_rx: Arc::new(tokio::sync::Mutex::new(used_rx)),
             detaching: Arc::default(),
         })
+    }
+
+    pub fn screens_news(&self) -> Arc<ScreensNews> {
+        self.screens_news.clone()
+    }
+
+    pub fn screens_of(&self, thread: ThreadId) -> Vec<OnScreen> {
+        let state = self.state.lock().unwrap();
+        let its = state.screens.get(&thread);
+        its.map(ScreenCache::merged).unwrap_or_default()
     }
 
     pub async fn attach_all(self: &Arc<Self>, threads_restored: bool) -> Result<Attached, String> {
@@ -360,10 +429,13 @@ impl Runners {
     fn collect_inventory(
         self: &Arc<Self>,
         runner: &Arc<ConnectedRunner>,
-        inv: Inventory,
+        mut inv: Inventory,
         runner_started: &HashMap<String, u64>,
         attached: &mut Attached,
     ) {
+        if let Some(only) = self.only {
+            inv.keep_only(only);
+        }
         let mut stale_runs = vec![];
         {
             let mut state = self.state.lock().unwrap();
@@ -473,7 +545,7 @@ impl Runners {
             for screen in inv.screens {
                 let cache = state.screens.entry(screen.thread).or_default();
                 cache.by_runner.insert(runner.id.clone(), screen.open);
-                cache.at = self.next_screen_at.fetch_add(1, Ordering::Relaxed) + 1;
+                self.screens_news.changed(screen.thread);
             }
             for terminal in inv.terminals {
                 state.terminals.insert(terminal.id, runner.id.clone());
@@ -482,7 +554,6 @@ impl Runners {
                 state.succeeded_terminals.insert(id, runner.id.clone());
             }
         }
-        self.screens_news.send_replace(());
         for stale in stale_runs {
             tokio::spawn(async move {
                 let _ = stale.end(false, false, false, None).await;
@@ -771,7 +842,7 @@ impl Runners {
 
     fn on_runner_closed(&self, runner_id: &str) -> Option<u32> {
         let closed_terminals: Vec<String>;
-        let mut screens_changed = false;
+        let mut screens_changed = vec![];
         let removed_pid;
         {
             let mut state = self.state.lock().unwrap();
@@ -804,10 +875,9 @@ impl Runners {
             for id in &closed_terminals {
                 state.terminals.remove(id);
             }
-            for cache in state.screens.values_mut() {
+            for (thread, cache) in &mut state.screens {
                 if cache.by_runner.remove(runner_id).is_some() {
-                    cache.at = self.next_screen_at.fetch_add(1, Ordering::Relaxed) + 1;
-                    screens_changed = true;
+                    screens_changed.push(*thread);
                 }
             }
             state.screens.retain(|_, cache| !cache.by_runner.is_empty());
@@ -815,8 +885,8 @@ impl Runners {
                 .screen_watches
                 .retain(|_, (owner, _)| owner != runner_id);
         }
-        if screens_changed {
-            self.screens_news.send_replace(());
+        for thread in screens_changed {
+            self.screens_news.changed(thread);
         }
         for id in closed_terminals {
             let _ = self.terminal_output_tx.send((id, 0, Bytes(vec![])));
@@ -948,29 +1018,25 @@ impl Runners {
                 }
             }
             RunnerPush::ScreensChanged { thread, open } => {
-                if runner_id.is_empty() {
+                if runner_id.is_empty() || self.only.is_some_and(|only| only != thread) {
                     return;
                 }
                 let mut state = self.state.lock().unwrap();
                 let cache = state.screens.entry(thread).or_default();
-                let before = cache.merged().all;
+                let before = cache.merged();
                 if open.all.is_empty() {
                     cache.by_runner.remove(runner_id);
                 } else {
                     cache.by_runner.insert(runner_id.to_owned(), open);
                 }
-                let after = cache.merged().all;
-                let changed = before != after || cache.at == 0;
-                if changed {
-                    cache.at = self.next_screen_at.fetch_add(1, Ordering::Relaxed) + 1;
-                }
+                let changed = before != cache.merged() || self.screens_news.at(thread) == 0;
                 let is_empty = cache.by_runner.is_empty();
                 if is_empty {
                     state.screens.remove(&thread);
                 }
                 drop(state);
                 if changed {
-                    self.screens_news.send_replace(());
+                    self.screens_news.changed(thread);
                 }
                 if is_empty {
                     self.spawn_drain_check(runner_id.to_owned());
@@ -1585,14 +1651,15 @@ impl Runtime for Arc<Runners> {
         })
     }
 
-    fn ask_room(&self, _: ThreadId, asked: Asked) -> Reply<'_, Value> {
+    fn ask_room(&self, _: ThreadId, asked: Asked) -> Reply<'_, Value, NoAnswer> {
         Box::pin(async move {
             let runner = self.ensure_own_runner().await?;
             let asked = RunnerRequest::AskRoom { asked };
             match runner.conn.request(&asked).await? {
                 RunnerReply::RoomSaid { said } => Ok(said),
-                RunnerReply::Error { message } => Err(message),
-                other => Err(format!("unexpected answer from a sandbox: {other:?}")),
+                RunnerReply::Error { message } => Err(message.into()),
+                RunnerReply::Unsupported { .. } => Err(NoAnswer::IsOlder),
+                other => Err(format!("unexpected answer from a sandbox: {other:?}").into()),
             }
         })
     }
@@ -1759,15 +1826,19 @@ impl Runtime for Arc<Runners> {
                 .map_err(Refusal::from)?;
             match reply {
                 RunnerReply::LocalServerStarted { era, hello } => {
-                    self.state.lock().unwrap().servers.insert(
-                        slot,
-                        LocalServerHandle {
-                            runner_id: runner.id.clone(),
-                            thread: Some(thread),
-                            tools_changed: false,
-                            is_closed: false,
-                        },
-                    );
+                    let handle = LocalServerHandle {
+                        runner_id: runner.id.clone(),
+                        thread: Some(thread),
+                        tools_changed: false,
+                        is_closed: false,
+                    };
+                    let mut state = self.state.lock().unwrap();
+                    state.servers.insert(slot, handle);
+                    let already_shows = state.screens.contains_key(&thread);
+                    drop(state);
+                    if already_shows {
+                        self.screens_news.changed(thread);
+                    }
                     Ok(StartedLocalServer { era, hello })
                 }
                 RunnerReply::Refusal { refusal } => Err(Refusal::from(refusal)),
@@ -1923,19 +1994,9 @@ impl Runtime for Arc<Runners> {
 
     fn see_screens(&self, thread: ThreadId, after: u64) -> Reply<'_, Open> {
         Box::pin(async move {
-            let current = || {
-                self.state
-                    .lock()
-                    .unwrap()
-                    .screens
-                    .get(&thread)
-                    .map(ScreenCache::merged)
-                    .unwrap_or_default()
-            };
-            let mut news = self.screens_news.subscribe();
-            let _ =
-                tokio::time::timeout(SCREENS_WAIT, news.wait_for(|_| current().at != after)).await;
-            Ok(current())
+            let at = self.screens_news.after(thread, after).await;
+            let all = self.screens_of(thread);
+            Ok(Open { at, all })
         })
     }
 

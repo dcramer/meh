@@ -23,6 +23,7 @@ use crate::{
     rpc::RpcError,
     tools::definitions::INSTRUCTIONS,
     words::say,
+    worker::WorkerError,
 };
 use meh_link::{
     api::{Input, Open},
@@ -229,6 +230,28 @@ impl Drop for RunningScript {
 }
 
 pub const LOCALHOST: &str = "localhost";
+const NO_SANDBOX: &str = "that thread has no sandbox";
+
+#[derive(Debug)]
+pub enum NoAnswer {
+    IsOlder,
+    Said(String),
+}
+
+impl From<String> for NoAnswer {
+    fn from(why: String) -> Self {
+        Self::Said(why)
+    }
+}
+
+impl From<NoAnswer> for WorkerError {
+    fn from(why: NoAnswer) -> Self {
+        Self::Agent(match why {
+            NoAnswer::IsOlder => "this sandbox is from before meh was updated".to_owned(),
+            NoAnswer::Said(why) => why,
+        })
+    }
+}
 
 pub trait Runtime: Send + Sync {
     fn start_session(
@@ -251,8 +274,8 @@ pub trait Runtime: Send + Sync {
     fn can_make_rooms(&self) -> Reply<'_, (), WhyNot> {
         Box::pin(async { Err("this device can't make sandboxes".into()) })
     }
-    fn ask_room(&self, _thread: ThreadId, _asked: Asked) -> Reply<'_, Value> {
-        Box::pin(async { Err("that thread has no sandbox".to_owned()) })
+    fn ask_room(&self, _thread: ThreadId, _asked: Asked) -> Reply<'_, Value, NoAnswer> {
+        Box::pin(async { Err(NO_SANDBOX.to_owned().into()) })
     }
     fn rooms_awake(&self) -> Vec<ThreadId> {
         vec![]

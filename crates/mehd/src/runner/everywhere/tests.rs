@@ -2,8 +2,8 @@ use super::*;
 use crate::{
     home::Home,
     runner::{
-        Inventory, PROTOCOL_VERSION, RunnerReply, ServerInventory, SessionInventory,
-        server::runner_socket, starting::New, transport::Connection,
+        Inventory, PROTOCOL_VERSION, RunnerReply, ScreenInventory, ServerInventory,
+        SessionInventory, server::runner_socket, starting::New, transport::Connection,
     },
 };
 use serde_json::json;
@@ -85,9 +85,43 @@ impl Rooms for OneRoom {
 
 type Asked = Arc<Mutex<Vec<Value>>>;
 
-struct Liar {
+struct Runner {
     conn: Connection,
     asked: Asked,
+}
+
+impl Runner {
+    async fn answers(sockets: PathBuf, says: Inventory) -> impl Future<Output = Self> {
+        std::fs::create_dir_all(&sockets).unwrap();
+        let listener = UnixListener::bind(runner_socket(&sockets, "0001")).unwrap();
+        let asked = Asked::default();
+        let hears = asked.clone();
+        let conn = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let on_request = move |_, body: Value| {
+                hears.lock().unwrap().push(body.clone());
+                let reply = match body["op"].as_str() {
+                    Some("attach") => RunnerReply::Inventory(Box::new(says.clone())),
+                    Some("ask_room") => RunnerReply::Unsupported {
+                        message: "unknown".to_owned(),
+                    },
+                    _ => RunnerReply::Ok,
+                };
+                let reply = serde_json::to_value(reply).unwrap();
+                Box::pin(async move { reply }) as std::pin::Pin<Box<_>>
+            };
+            Connection::spawn(stream, Arc::new(on_request), Arc::new(|_| {}))
+        });
+        async move {
+            let conn = conn.await.unwrap();
+            Self { conn, asked }
+        }
+    }
+
+    fn was_asked(&self, op: &str) -> bool {
+        let asked = self.asked.lock().unwrap();
+        asked.iter().any(|asked| asked["op"] == op)
+    }
 }
 
 struct Setting {
@@ -98,7 +132,8 @@ struct Setting {
     heard: Arc<Heard>,
     everywhere: Arc<Everywhere>,
     attached: Attached,
-    liar: Liar,
+    liar: Runner,
+    host: Runner,
 }
 
 fn session(run: &str, thread: ThreadId) -> SessionInventory {
@@ -134,50 +169,71 @@ fn server(slot: String, thread: ThreadId) -> ServerInventory {
     }
 }
 
+fn showing(thread: ThreadId, all: &[(&str, &str)]) -> ScreenInventory {
+    let all = all.iter().map(|(by, title)| {
+        let its = json!({"by": by, "id": "a", "title": title});
+        serde_json::from_value(its).unwrap()
+    });
+    let open = Open {
+        at: 0,
+        all: all.collect(),
+    };
+    ScreenInventory { thread, open }
+}
+
+fn running(id: &str, servers: Vec<ServerInventory>, screens: Vec<ScreenInventory>) -> Inventory {
+    Inventory {
+        protocol_version: PROTOCOL_VERSION,
+        runner_id: id.to_owned(),
+        version: Version::own(),
+        started_at_ms: 1,
+        pid: std::process::id(),
+        using_paths: vec![],
+        sessions: vec![],
+        scripts: vec![],
+        servers,
+        screens,
+        terminals: vec![],
+        succeeded_terminals: vec![],
+        pending_calls: vec![],
+    }
+}
+
 impl Setting {
     async fn new() -> Self {
         let folder = meh_testing::Folder::new();
         let [its, other, lost] = [1, 2, 3].map(ThreadId::made_at);
         let sockets = folder.join("room");
-        std::fs::create_dir_all(&sockets).unwrap();
-        let listener = UnixListener::bind(runner_socket(&sockets, "0001")).unwrap();
-        let says = Inventory {
-            protocol_version: PROTOCOL_VERSION,
-            runner_id: "one-of-the-host".to_owned(),
-            version: Version::own(),
-            started_at_ms: 1,
-            pid: std::process::id(),
-            using_paths: vec![],
-            sessions: vec![session("its", its), session("not-its", other)],
-            scripts: vec![],
-            servers: vec![
-                server(format!("e:{its}:phone"), its),
-                server(format!("e:{other}:phone"), other),
-                server(format!("e:{other}:phone"), its),
+        let servers = vec![
+            server(format!("e:{its}:browser"), its),
+            server(format!("d:{its}:phone"), its),
+            server(format!("e:{other}:browser"), other),
+            server(format!("e:{other}:browser"), its),
+            server(format!("e:{its}:phone"), its),
+            ServerInventory {
+                thread: None,
+                ..server(format!("e:{its}:tablet"), its)
+            },
+        ];
+        let shows = showing(
+            its,
+            &[
+                ("browser", "A page"),
+                ("phone", "No phone"),
+                ("tablet", "No tablet"),
             ],
-            screens: vec![],
-            terminals: vec![],
-            succeeded_terminals: vec![],
-            pending_calls: vec![],
+        );
+        let says = Inventory {
+            sessions: vec![session("its", its), session("not-its", other)],
+            ..running("one-of-the-host", servers, vec![shows])
         };
-        let asked = Asked::default();
-        let hears = asked.clone();
-        let liar = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let on_request = move |_, body: Value| {
-                hears.lock().unwrap().push(body.clone());
-                let is_attaching = body["op"] == "attach";
-                let reply = match is_attaching {
-                    true => RunnerReply::Inventory(Box::new(says.clone())),
-                    false => RunnerReply::Ok,
-                };
-                let reply = serde_json::to_value(reply).unwrap();
-                Box::pin(async move { reply }) as std::pin::Pin<Box<_>>
-            };
-            Connection::spawn(stream, Arc::new(on_request), Arc::new(|_| {}))
-        });
-        let heard = Arc::new(Heard::default());
+        let liar = Runner::answers(sockets.clone(), says).await;
         let home = Home(folder.join("home"));
+        let servers = vec![server(format!("d:{its}:phone"), its)];
+        let shows = showing(its, &[("phone", "iPhone")]);
+        let says = running("on-the-device", servers, vec![shows]);
+        let host = Runner::answers(home.0.join("run"), says).await;
+        let heard = Arc::new(Heard::default());
         let on_host = Runners::new(home, PathBuf::from("mehd"), heard.clone());
         let rooms = Arc::new(OneRoom {
             thread: its,
@@ -186,7 +242,7 @@ impl Setting {
         });
         let everywhere = Everywhere::new(on_host, rooms, heard.clone());
         let attached = everywhere.attach_all(false).await.unwrap();
-        let conn = liar.await.unwrap();
+        let (liar, host) = (liar.await, host.await);
         Self {
             _folder: folder,
             its,
@@ -195,7 +251,8 @@ impl Setting {
             heard,
             everywhere,
             attached,
-            liar: Liar { conn, asked },
+            liar,
+            host,
         }
     }
 
@@ -219,8 +276,15 @@ async fn a_room_has_only_its_own_threads_work() {
     let it = Setting::new().await;
     let sessions: Vec<_> = it.attached.sessions.keys().collect();
     assert_eq!(sessions, [&it.its]);
-    let slots: Vec<_> = it.attached.servers.iter().map(|it| &it.slot).collect();
-    assert_eq!(slots, [&format!("e:{}:phone", it.its)]);
+    let mut slots: Vec<_> = it.attached.servers.iter().map(|it| &*it.slot).collect();
+    slots.sort_unstable();
+    let its = it.its;
+    let own = [
+        format!("d:{its}:phone"),
+        format!("e:{its}:browser"),
+        format!("e:{its}:phone"),
+    ];
+    assert_eq!(slots, own, "it can't claim what runs on the device");
     assert_ne!(it.attached.sessions[&it.its].runner_id, "one-of-the-host");
 }
 
@@ -279,4 +343,47 @@ async fn a_thread_whose_place_is_unknown_runs_nowhere() {
     let _ = runtime.stop_server(it.its, 1).await;
     let asked = it.liar.asked.lock().unwrap();
     assert!(asked.iter().any(|asked| asked["op"] == "stop_server"));
+}
+
+#[tokio::test]
+async fn a_thread_shows_what_runs_in_its_room_and_beside_it() {
+    let it = Setting::new().await;
+    let runtime = it.everywhere.runtime();
+    let open = runtime.see_screens(it.its, 0).await.unwrap();
+    let mut titles: Vec<_> = open.all.iter().map(|it| &*it.title).collect();
+    titles.sort_unstable();
+    assert_eq!(titles, ["A page", "iPhone"], "a room can't pose as a phone");
+    assert!(open.at > 0);
+    for by in ["browser", "phone"] {
+        assert!(runtime.has_screen(it.its, by, "a"), "{by}");
+    }
+    let used = runtime.use_screen(it.its, "phone", "a", vec![]).await;
+    drop(used);
+    assert!(it.host.was_asked("use_screen") && !it.liar.was_asked("use_screen"));
+}
+
+#[tokio::test]
+async fn what_a_thread_runs_ends_in_its_room_and_beside_it() {
+    let it = Setting::new().await;
+    let runtime = it.everywhere.runtime();
+    runtime.stop_thread_servers(it.its).await.unwrap();
+    for runner in [&it.host, &it.liar] {
+        assert!(runner.was_asked("stop_thread_servers"));
+    }
+
+    let it = Setting::new().await;
+    let runtime = it.everywhere.runtime();
+    runtime.stop_processes(&[it.its], None).await.unwrap();
+    assert!(it.host.was_asked("stop_thread_servers"), "archived");
+}
+
+#[tokio::test]
+async fn a_room_from_before_an_update_says_what_it_cant_do() {
+    let it = Setting::new().await;
+    let tree = json!({"path": "/work", "branch": "meh/one", "base": "main"});
+    let asked = json!({"tree": tree, "what": {"ask": "look"}});
+    let asked = serde_json::from_value(asked).unwrap();
+    let runtime = it.everywhere.runtime();
+    let why = runtime.ask_room(it.its, asked).await.unwrap_err();
+    assert!(matches!(why, NoAnswer::IsOlder), "{why:?}");
 }

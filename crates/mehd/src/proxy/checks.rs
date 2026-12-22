@@ -173,7 +173,7 @@ pub async fn file_of_a_skill(
 mod tests {
     use super::*;
     use crate::{
-        connectors::{Serving, Source},
+        connectors::{Runs, Serving, Source},
         mcp::Cause,
         no_agents, process,
     };
@@ -211,6 +211,7 @@ mod tests {
                     args,
                     secrets: vec![],
                 },
+                runs: Runs::WithItsThread,
             };
             let setup = Setup {
                 serving,

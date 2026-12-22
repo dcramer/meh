@@ -31,6 +31,7 @@ use std::{
 use tokio::{io::AsyncReadExt, process::Command, time::timeout};
 
 pub const FOR: &str = "MEH_FOR";
+pub const WORKTREE_NAME: &str = "MEH_WORKTREE_NAME";
 const DATA: &str = "data";
 const CACHE: &str = "cache";
 const IS_DONE_WITHIN: Duration = Duration::from_secs(60);
@@ -158,12 +159,12 @@ impl Desk {
             .join(here::code_of(id))
             .join(mark);
         let (data, cache) = match self.worker().local(thread).map_err(say)?.lives_in {
-            LivesIn::Host | LivesIn::Folder => {
+            LivesIn::Sandbox(Lodging { room, .. }) if !package.runs_on_the_device() => {
+                (room.data_of(&folder), room.cache_of(&folder))
+            }
+            LivesIn::Host | LivesIn::Folder | LivesIn::Sandbox(_) => {
                 let data = all.join(DATA).join(thread.to_string()).join(&folder);
                 (data, all.join(CACHE).join(folder))
-            }
-            LivesIn::Sandbox(Lodging { room, .. }) => {
-                (room.data_of(&folder), room.cache_of(&folder))
             }
         };
         let ready = Ready {

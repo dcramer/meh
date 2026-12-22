@@ -17,7 +17,7 @@ use meh_link::{
 };
 use meh_proto::{
     extension::{ExtensionId, Package, ours_in},
-    id::{ConnectorId, ProjectId},
+    id::{ConnectorId, ProjectId, ThreadId},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -46,11 +46,28 @@ pub enum Source {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Runs {
+    WithItsThread,
+    OnTheDevice,
+}
+
+impl Runs {
+    pub fn slot(self, thread: ThreadId, extension: &str) -> String {
+        let kind = match self {
+            Self::WithItsThread => "e",
+            Self::OnTheDevice => "d",
+        };
+        format!("{kind}:{thread}:{extension}")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Serving {
     pub name: String,
     pub source: Source,
     pub server: McpServer,
+    pub runs: Runs,
 }
 
 pub type Secrets = (BTreeMap<String, String>, Option<Token>);
@@ -124,6 +141,10 @@ impl Serving {
         if let Some(needs) = needs.filter(|needs| !needs.fits(std::env::consts::OS)) {
             return Err(format!("{}, and this device isn't one", needs.words()));
         }
+        let runs = match package.runs_on_the_device() {
+            true => Runs::OnTheDevice,
+            false => Runs::WithItsThread,
+        };
         Ok(package.program()?.map(|program| Self {
             name: plain_name(&program.name),
             source: Source::Extension {
@@ -135,6 +156,7 @@ impl Serving {
                 args: program.args,
                 secrets: vec![],
             },
+            runs,
         }))
     }
 
@@ -158,6 +180,7 @@ impl Serving {
                 secrets: BTreeMap::new(),
                 sign_in: word.is_some(),
             },
+            runs: Runs::WithItsThread,
         })
     }
 
@@ -166,6 +189,7 @@ impl Serving {
             name: plain_name(&connector.name),
             source: Source::Connector(id),
             server: connector.server.clone(),
+            runs: Runs::WithItsThread,
         }
     }
 
@@ -565,6 +589,7 @@ mod tests {
                 args: vec![],
                 secrets: vec![],
             },
+            runs: Runs::WithItsThread,
         }
     }
 

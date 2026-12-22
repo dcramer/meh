@@ -264,6 +264,7 @@ async fn an_offer_is_added_as_it_was_shown_and_only_once() {
         sends_threads: false,
         settings_writes: false,
         runs: None,
+        on_device: false,
         needs: None,
         experimental: false,
         mark: package.mark(),
@@ -622,7 +623,7 @@ async fn a_device_that_doesnt_know_what_one_is_made_for_hears_that_its_off_but_t
     assert!(gateway.index().state.has_on(TOY), "it's on for the others");
     let from_before: Links = serde_json::from_value(json!({"asks_for_tools": true})).unwrap();
     assert_eq!(from_before, as_one_that);
-    let path = "/link/orders?asks_for_tools=true&knows_extensions=3";
+    let path = "/link/orders?asks_for_tools=true&knows_extensions=4";
     assert_eq!(Links::OURS.path(), path);
 }
 
@@ -925,7 +926,7 @@ fn a_device_that_doesnt_know_commands_never_hears_of_gh() {
         let commands = state.extensions[GITHUB].commands();
         state.has_on(GITHUB) && commands.contains_key("gh")
     };
-    assert!((1..API).all(|knows| !hears(knows)) && hears(API));
+    assert_eq!([1, 2, 3, API].map(hears), [false, false, true, true]);
 }
 
 fn sentry_as(change: impl FnOnce(&mut Value)) -> Vec<Offer> {

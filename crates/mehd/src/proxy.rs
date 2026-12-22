@@ -1,7 +1,7 @@
 use crate::{
-    connectors::{Learned, Serving, Source},
+    connectors::{Learned, Runs, Serving, Source},
     desk::Desk,
-    desk::extensions::FOR,
+    desk::extensions::{FOR, WORKTREE_NAME},
     log_error,
     mcp::{self, Answer, Cause, Client, Hidden, Place, Refusal, Run, Token, Words},
     processes, rpc,
@@ -44,6 +44,7 @@ use tracing::Instrument;
 
 mod agents_side;
 mod as_objects;
+mod beside;
 mod checks;
 mod instructions;
 pub mod names;
@@ -102,27 +103,42 @@ pub struct Setup {
 }
 
 impl Setup {
+    async fn starts(&self, desk: &Desk, thread: ThreadId, run: Run) -> Result<mcp::Start, String> {
+        let McpServer::Command { command, args, .. } = &self.serving.server else {
+            return Err("not a local server".to_owned());
+        };
+        let mut environment = processes::environment(thread, self.port);
+        environment.extend(search_path::to_start(thread).await);
+        environment.extend(self.secrets.clone());
+        let mut start = mcp::Start {
+            name: self.serving.name.clone(),
+            command: command.clone(),
+            args: args.clone(),
+            folder: self.folder.clone(),
+            environment,
+            run,
+        };
+        if let Source::Extension { id, mark } = &self.serving.source {
+            let ready = desk.get_ready(thread, id, mark).await?;
+            ready.fill(&mut start);
+            let worktree = self.folder.file_name().unwrap_or_default();
+            let told = [
+                (FOR, "run".to_owned()),
+                (WORKTREE_NAME, worktree.to_string_lossy().into_owned()),
+            ];
+            let told = told.map(|(name, value)| (name.to_owned(), value));
+            start.environment.extend(told);
+            if self.serving.runs == Runs::OnTheDevice {
+                start.folder = ready.data;
+            }
+        }
+        Ok(start)
+    }
+
     async fn place(&self, desk: &Desk, thread: ThreadId, run: &Run) -> Result<Place, String> {
         Ok(match &self.serving.server {
-            McpServer::Command { command, args, .. } => {
-                let path = search_path::to_start(thread).await;
-                let mut environment = processes::environment(thread, self.port);
-                environment.extend(path);
-                environment.extend(self.secrets.clone());
-                let mut start = mcp::Start {
-                    name: self.serving.name.clone(),
-                    command: command.clone(),
-                    args: args.clone(),
-                    folder: self.folder.clone(),
-                    environment,
-                    run: run.clone(),
-                };
-                if let Source::Extension { id, mark } = &self.serving.source {
-                    let ready = desk.get_ready(thread, id, mark).await?;
-                    ready.fill(&mut start);
-                    start.environment.insert(FOR.to_owned(), "run".to_owned());
-                }
-                Place::Program(start)
+            McpServer::Command { .. } => {
+                Place::Program(self.starts(desk, thread, run.clone()).await?)
             }
             McpServer::Http { url, .. } => {
                 let hears = self
@@ -149,28 +165,9 @@ impl Setup {
         thread: ThreadId,
         slot: String,
     ) -> Result<LocalServerSpec, String> {
-        let McpServer::Command { command, args, .. } = &self.serving.server else {
-            return Err("not a local server".to_owned());
-        };
-        let path = search_path::to_start(thread).await;
-        let mut environment = processes::environment(thread, self.port);
-        environment.extend(path);
-        environment.extend(self.secrets.clone());
-        let mut start = mcp::Start {
-            name: self.serving.name.clone(),
-            command: command.clone(),
-            args: args.clone(),
-            folder: self.folder.clone(),
-            environment,
-            run: Run::default(),
-        };
+        let start = self.starts(desk, thread, Run::default()).await?;
         let screen_by = match &self.serving.source {
-            Source::Extension { id, mark } => {
-                let ready = desk.get_ready(thread, id, mark).await?;
-                ready.fill(&mut start);
-                start.environment.insert(FOR.to_owned(), "run".to_owned());
-                Some(id.to_string())
-            }
+            Source::Extension { id, .. } => Some(id.to_string()),
             _ => None,
         };
         Ok(LocalServerSpec {
@@ -243,14 +240,14 @@ impl SlotKey {
         }
     }
 
-    fn wire_id(&self) -> Option<String> {
+    fn wire_id(&self, runs: Runs) -> Option<String> {
         match self {
             Self::ForAll(..) | Self::ForOne(_, Source::Service { .. }, _) => None,
             Self::ForOne(thread, Source::Connector(connector), name) => {
                 Some(format!("c:{thread}:{connector}:{name}"))
             }
             Self::ForOne(thread, Source::Extension { id, .. }, _) | Self::Extension(thread, id) => {
-                Some(format!("e:{thread}:{id}"))
+                Some(runs.slot(*thread, id))
             }
         }
     }
@@ -355,7 +352,7 @@ impl Proxy {
         mut setup: Setup,
     ) -> Result<Arc<Server>, Refusal> {
         let key = SlotKey::of(&setup.serving, thread);
-        let wire_slot = key.wire_id();
+        let wire_slot = key.wire_id(setup.serving.runs);
         let slot = self.slots.lock().unwrap().entry(key).or_default().clone();
         let mut slot = slot.lock().await;
         let is_an_extension = matches!(setup.serving.source, Source::Extension { .. });
@@ -581,11 +578,14 @@ impl Proxy {
             let mut attached = self.attached.lock().unwrap();
             let gone: Vec<String> = attached
                 .iter()
+                .filter(|(slot, _)| !slot.starts_with("c:"))
                 .filter_map(|(slot, inv)| {
-                    let rest = slot.strip_prefix("e:")?;
-                    let (_, ext_id) = rest.split_once(':')?;
                     let thread = inv.thread?;
-                    let still_on = desk.serves_extension(thread, ext_id);
+                    let is_its = |serving: &Serving| {
+                        let its = SlotKey::of(serving, thread).wire_id(serving.runs);
+                        its.as_ref() == Some(slot)
+                    };
+                    let still_on = desk.servers(thread).iter().any(is_its);
                     (!still_on).then(|| slot.clone())
                 })
                 .collect();
@@ -654,8 +654,21 @@ impl Proxy {
         method: &str,
         params: Value,
     ) -> Answer {
-        let params = agents_side::without_its_protocol(params);
         let server = self.server(desk, thread, at).await?;
+        self.request_of(server, desk, thread, at, method, params)
+            .await
+    }
+
+    async fn request_of(
+        &self,
+        server: Arc<Server>,
+        desk: &Desk,
+        thread: ThreadId,
+        at: &At,
+        method: &str,
+        params: Value,
+    ) -> Answer {
+        let params = agents_side::without_its_protocol(params);
         server.was_used.store(true, Ordering::Relaxed);
         let asked = server
             .reach
@@ -664,7 +677,11 @@ impl Proxy {
         if !first.as_ref().is_err_and(|why| why.wants_a_new_greeting) {
             return server.heard(desk, first);
         }
-        let server = self.server(desk, thread, at).await?;
+        let had = &server.serving.source;
+        let server = match self.server(desk, thread, at).await? {
+            same if same.serving.source == *had => same,
+            _ => return Err("that server was just replaced. Try again".into()),
+        };
         let second = server.reach.request(desk, thread, at, method, params).await;
         server.heard(desk, second)
     }
@@ -758,6 +775,22 @@ impl Proxy {
         answer
     }
 
+    async fn dispatch(
+        &self,
+        server: &Arc<Server>,
+        desk: &Desk,
+        thread: ThreadId,
+        at: &At,
+        tool: &Value,
+        params: Value,
+    ) -> Answer {
+        let its = (&server.serving, tool);
+        let prepared = beside::prepare(desk, thread, its, params).await?;
+        let params = prepared.params.clone();
+        self.request_of(server.clone(), desk, thread, at, "tools/call", params)
+            .await
+    }
+
     async fn calls_tool(
         &self,
         desk: &Desk,
@@ -771,7 +804,7 @@ impl Proxy {
             None => server.tool(desk, thread, &params, "model").await?,
         };
         let result = self
-            .request(desk, thread, call.at, "tools/call", params.clone())
+            .dispatch(&server, desk, thread, call.at, &tool, params.clone())
             .await;
         let mut result = as_objects::result(result?, &tool);
         let page = page_of(&tool).filter(|_| result["isError"] != true);
@@ -876,7 +909,9 @@ impl Proxy {
             "tools/call" => {
                 let server = self.server(desk, thread, at).await?;
                 let tool = server.tool(desk, thread, &params, "app").await?;
-                let result = self.request(desk, thread, at, method, params).await;
+                let result = self
+                    .dispatch(&server, desk, thread, at, &tool, params)
+                    .await;
                 let result = result.map_err(Refusal::for_whoever_called)?;
                 Ok(as_objects::result(result, &tool))
             }

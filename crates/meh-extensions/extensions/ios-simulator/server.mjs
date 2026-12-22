@@ -6,7 +6,7 @@ import { statfs } from "node:fs/promises";
 import { connect as connectHttp } from "node:http2";
 import { connect } from "node:net";
 import { homedir, tmpdir, totalmem } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 
@@ -43,7 +43,7 @@ const IDB = {
   sha256: "0c6712efea15926e163160bce2295c02a01dd26b2e488089536e2f18028c4c3a",
 };
 
-const { PLUGIN_DATA: data, MEH_CACHE: cache, MEH_SCREEN, MEH_FOR, MEH_CHECK, MEH_CLEAN_UP } = process.env;
+const { PLUGIN_DATA: data, MEH_CACHE: cache, MEH_SCREEN, MEH_FOR, MEH_CHECK, MEH_CLEAN_UP, MEH_WORKTREE_NAME: worktree = "" } = process.env;
 const known = join(data, "phones.json");
 const devicesFolder = join(homedir(), "Library/Developer/CoreSimulator/Devices");
 const idb = join(cache, `idb-${IDB.version}`);
@@ -882,7 +882,7 @@ const LOADING = "The page is still loading.";
 const UNCHANGED = "The screen didn't change.";
 const saysNothing = (silent) =>
   silent
-    ? `${silent} doesn't answer what's on its screen. If it's still starting, look again. If not, \`xcrun simctl terminate ${phone.id} ${silent}\` and start it again, or ask for a picture and tap by place.`
+    ? `${silent} doesn't answer what's on its screen. If it's still starting, look again. If not, start it again with run, or ask for a picture and tap by place.`
     : "Nothing on the screen says what it is. Ask for a picture and tap by place.";
 const describes = async () => {
   if (phone.isLocked) return LOCKED;
@@ -989,8 +989,7 @@ const hasRoom = async () => {
   const on = await areOn();
   const most = Math.max(1, Math.floor(totalmem() / MEMORY_FOR_EACH));
   if (on.length >= most) {
-    const names = on.map(({ name }) => name).join(", ");
-    throw new Error(`${on.length} simulators are on, and this Mac has memory for ${most}: ${names}. Wait until one is closed. Never close one that isn't yours.`);
+    throw new Error(`${on.length} simulators are on, and this Mac has memory for ${most}. Wait until one is closed. Never close one that isn't yours.`);
   }
   const { bavail, bsize } = await statfs(homedir());
   if (bavail * bsize < DISK_TO_LEAVE) throw new Error("This Mac has less than 10 GB of disk left, and a phone takes 3.");
@@ -1016,7 +1015,7 @@ const makes = async ({ system, type }) => {
   if (kept && Object.values(devices).flat().some(({ udid }) => udid === kept)) return kept;
   const leaves = (ids) => writeFileSync(join(data, "clean-up"), ids.map((id) => `${join(devicesFolder, id)}\n`).join(""));
   leaves(Object.values(all));
-  const thread = basename(process.cwd()).slice(0, 40);
+  const thread = worktree.slice(0, 40);
   const id = (await simctl("create", `${type.name} (meh, ${thread})`, type.identifier, system.identifier)).trim();
   const now = { ...all, [`${type.name}, ${system.version}`]: id };
   writeFileSync(known, JSON.stringify(now));
@@ -1139,21 +1138,28 @@ const place = (at) => {
 };
 
 const number = { type: "number" };
+const within = (value, least, most, name) => {
+  if (typeof value === "number" && value >= least && value <= most) return value;
+  throw new Error(`${name} goes from ${least} to ${most}.`);
+};
 const its = (description, properties, required = []) => ({
   description,
   inputSchema: { type: "object", properties, required, additionalProperties: false },
 });
+const BUNDLE = /^[a-zA-Z0-9][a-zA-Z0-9.-]*$/;
+const ARCH = process.arch === "arm64" ? "arm64" : "x86_64";
+const takes = (inputs) => ({ _meta: { "tools.meh/takes": inputs } });
 const tools = {
   open: {
     ...its(
-      "Start a simulated iPhone or iPad of your own, which the person can watch and use too. Call this first. It has the ID for xcodebuild and `xcrun simctl`. Takes up to a minute",
+      "Start a simulated iPhone or iPad of your own, which the person can watch and use too. Call this first. It says how to build for it. Takes up to a minute",
       { model: { type: "string", description: "Such as iPhone 17 Pro or iPad Air 11-inch (M3). Defaults to the newest iPhone Pro" } },
     ),
     does: async ({ model }) => {
       starting ??= starts(model).finally(() => (starting = undefined));
       await isReady();
       const { name, system, id, width, height } = phone;
-      return `${name} with ${system} is on. Its screen is ${width} by ${height} points, and places are counted in those.\nIts ID is ${id}. Build for it with xcodebuild -destination 'id=${id}', then use run.`;
+      return `${name} with ${system} is on. Its screen is ${width} by ${height} points, and places are counted in those.\nBuild for any simulator with xcodebuild -destination 'generic/platform=iOS Simulator' ARCHS=${ARCH}, then give run the .app. It never needs this phone's ID, which is ${id}.`;
     },
   },
   run: {
@@ -1161,14 +1167,17 @@ const tools = {
       app: { type: "string", description: "Path of the .app folder" },
       url: { type: "string", description: "Such as https://example.com or myapp://item/1" },
     }),
+    ...takes({ files: ["app"], addresses: ["url"] }),
     does: async ({ app, url }) => {
       if (!app === !url) throw new Error("Give an app or a url.");
       if (url) return opensAddress(url);
       const folder = resolve(app);
-      await simctl("install", phone.id, folder);
       const asked = run("plutil", ["-extract", "CFBundleIdentifier", "raw", join(folder, "Info.plist")]);
       const { stdout } = await asked.catch((error) => Promise.reject(new Error(said(error))));
-      return opens(() => simctl("launch", "--terminate-running-process", phone.id, stdout.trim()));
+      const bundle = stdout.trim();
+      if (!BUNDLE.test(bundle)) throw new Error(`${bundle} isn't a bundle ID.`);
+      await simctl("install", phone.id, folder);
+      return opens(() => simctl("launch", "--terminate-running-process", phone.id, bundle));
     },
   },
   look: {
@@ -1193,10 +1202,11 @@ const tools = {
     does: async ({ name, x, y, times = 1, seconds = 0 }) => {
       const at = name === undefined ? place({ x, y }) : place(await finds(name));
       if (typeof at.x !== "number" || typeof at.y !== "number") throw new Error("Give a name, or x and y.");
+      const [often, held] = [within(times, 1, 3, "times"), within(seconds, 0, 10, "seconds")];
       phone.touched = at;
-      const once = seconds ? holds(at, seconds) : taps(at);
+      const once = held ? holds(at, held) : taps(at);
       const one = [...once, message(3, double(1, 0.05))];
-      return acts(() => inTurn(() => does(...Array(times).fill(one).flat())));
+      return acts(() => inTurn(() => does(...Array(often).fill(one).flat())));
     },
   },
   type: {
@@ -1221,7 +1231,8 @@ const tools = {
     does: async ({ from_x, from_y, to_x, to_y, seconds = 0.3 }) => {
       const from = place({ x: from_x, y: from_y });
       const to = place({ x: to_x, y: to_y });
-      return acts(() => inTurn(() => does(message(2, point(1, from), point(2, to), double(5, 5), double(6, seconds)))));
+      const lasts = within(seconds, 0.05, 5, "seconds");
+      return acts(() => inTurn(() => does(message(2, point(1, from), point(2, to), double(5, 5), double(6, lasts)))));
     },
   },
   press: {
@@ -1252,7 +1263,7 @@ const methods = {
   }),
   ping: () => ({}),
   "tools/list": () => ({
-    tools: Object.entries(tools).map(([name, { description, inputSchema }]) => ({ name, description, inputSchema })),
+    tools: Object.entries(tools).map(([name, { description, inputSchema, _meta }]) => ({ name, description, inputSchema, _meta })),
   }),
   "tools/call": async ({ name, arguments: about = {} }) => {
     calls += 1;

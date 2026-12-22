@@ -55,6 +55,7 @@ impl Offer {
             sends_threads: its["sends_threads"] == true,
             settings_writes: its["settings_writes"] == true,
             runs: program.map(|program| program.words()),
+            on_device: self.package.runs_on_the_device(),
             needs: text(&its["needs"]),
             experimental: is_experimental(&self.package.manifest),
             mark: self.mark.clone(),

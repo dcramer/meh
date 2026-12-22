@@ -90,6 +90,7 @@ const pretendEmulator = (...args) => {
   const iniPath = join(FOLDER, `pid_${process.pid}.ini`);
   writeFileSync(iniPath, `grpc.port=${grpcPort}\ngrpc.token=${token}\nport.serial=${port}\n`);
   writeFileSync(join(FOLDER, "running"), `emulator-${port}`);
+  writeFileSync(join(FOLDER, "avd-path"), join(process.env.ANDROID_AVD_HOME, `${flag("-avd")}.avd`));
 
   let color = [20, 40, 60];
   let rotation = 0;
@@ -215,6 +216,10 @@ const pretendAdb = (...args) => {
     process.stdout.write(`List of devices attached\n${running ? `${running}\tdevice\n` : ""}`);
     return;
   }
+  if (cmd === "emu" && more.join(" ") === "avd path") {
+    process.stdout.write(`${readFileSync(join(FOLDER, "avd-path"), "utf8")}\r\nOK\r\n`);
+    return;
+  }
   if (cmd === "emu" && more[0] === "kill") {
     rmSync(join(FOLDER, "running"), { force: true });
     return;
@@ -264,7 +269,6 @@ const tests = () => {
   const folder = realpathSync(mkdtempSync(join(tmpdir(), "meh-android-test-")));
   const sdk = join(folder, "sdk");
   const cache = join(folder, "cache");
-  const thread = join(folder, "fix-login");
   const kvm = join(folder, "kvm");
   const said = [];
   const answers = new Map();
@@ -282,6 +286,7 @@ const tests = () => {
     PLUGIN_DATA: join(folder, "data"),
     MEH_CACHE: cache,
     MEH_SCREEN: join(folder, "screen"),
+    MEH_WORKTREE_NAME: "fix-login",
   };
   const server = join(import.meta.dirname, "server.mjs");
   let screen;
@@ -289,7 +294,7 @@ const tests = () => {
   let last = 0;
 
   before(async () => {
-    for (const its of ["data", "cache", "fix-login", "sdk/emulator", "sdk/platform-tools", "sdk/build-tools/36.1.0"]) {
+    for (const its of ["data", "cache", "sdk/emulator", "sdk/platform-tools", "sdk/build-tools/36.1.0"]) {
       mkdirSync(join(folder, its), { recursive: true });
     }
     mkdirSync(imageDir, { recursive: true });
@@ -311,7 +316,7 @@ const tests = () => {
     const listening = createServer();
     await new Promise((done) => listening.listen(env.MEH_SCREEN, done));
     const connected = new Promise((done) => listening.once("connection", done));
-    running = spawn(process.execPath, [server], { env, cwd: thread, stdio: ["pipe", "pipe", "inherit"] });
+    running = spawn(process.execPath, [server], { env, cwd: env.PLUGIN_DATA, stdio: ["pipe", "pipe", "inherit"] });
     createInterface({ input: running.stdout }).on("line", (line) => {
       const { id, result } = JSON.parse(line);
       answers.get(id)(result);
@@ -401,7 +406,7 @@ const tests = () => {
   test("open creates a thread-owned AVD and boots it", async () => {
     const text = await works("open");
     assert.match(text, /^Pixel 9 Pro with Android 16 is on\. Its screen is 411 by 923 dp/);
-    assert.match(text, /Its serial is emulator-\d+/);
+    assert.match(text, /then give it to run.*serial, which is emulator-\d+/);
     assert.ok(existsSync(join(folder, "data/avd", `pixel_9_pro_36_${abi}.avd/config.ini`)));
     const opened = said.filter((it) => it.open).map(({ open: [one] }) => ({ title: one.title, about: one.about, video: one.video, buttons: one.buttons.map((b) => b.id).join() }));
     assert.equal(opened[0].buttons, "");
@@ -491,22 +496,37 @@ const tests = () => {
   });
 
   test("run installs APKs, launches packages, and opens URLs", async () => {
-    const apk = join(thread, "app.apk");
+    const apk = join(folder, "app.apk");
     writeFileSync(apk, "fake-apk");
     const already = log().length;
-    await works("run", { app: "app.apk" });
+    await works("run", { app: apk });
     const adbCalls = log().slice(already).map((it) => it.adb?.join(" ")).filter(Boolean);
     assert.ok(adbCalls.some((c) => c.includes(`install -r -g ${apk}`)));
     assert.ok(adbCalls.some((c) => c.includes("am start -W -n com.example.toy/com.example.toy.MainActivity")));
 
     const beforePkg = log().length;
-    await works("run", { app: "com.android.settings" });
+    await works("run", { package: "com.android.settings" });
     assert.ok(log().slice(beforePkg).some((it) => it.adb?.join(" ").includes("monkey -p com.android.settings")));
 
     const beforeUrl = log().length;
     await works("run", { url: "https://example.com" });
     assert.ok(log().slice(beforeUrl).some((it) => it.adb?.join(" ").includes("android.intent.action.VIEW -d 'https://example.com'")));
-    assert.match((await call("run")).text, /Give an app or a url/);
+    assert.ok(!log().some((it) => it.adb?.includes("reverse")));
+    await works("run", { url: "http://localhost:3000/a" });
+    assert.ok(log().some((it) => it.adb?.join(" ").endsWith("reverse tcp:3000 tcp:3000")));
+    for (const wrong of [{}, { app: apk, package: "com.example.toy" }]) {
+      assert.match((await call("run", wrong)).text, /Give an app, a package or a url/);
+    }
+    assert.match((await call("run", { package: "a; reboot" })).text, /isn't a package name/);
+  });
+
+  test("a tool says which input is a file or an address, and how far a number goes", async () => {
+    const { tools } = await ask("tools/list", {});
+    const marked = tools.filter(({ _meta }) => _meta).map(({ name, _meta }) => [name, _meta]);
+    assert.deepEqual(marked, [["run", { "tools.meh/takes": { files: ["app"], addresses: ["url"] } }]]);
+    assert.match((await call("tap", { x: 9, y: 9, times: 1e9 })).text, /times goes from 1 to 3/);
+    assert.match((await call("tap", { x: 9, y: 9, seconds: 1e9 })).text, /seconds goes from 0 to 10/);
+    assert.match((await call("swipe", { from_x: 9, from_y: 9, to_x: 9, to_y: 99, seconds: 1e9 })).text, /seconds goes from 0.05 to 5/);
   });
 
   test("live screen streams pictures, video, mouse, wheel, keys and copy", async () => {
@@ -545,6 +565,16 @@ const tests = () => {
     const beforeCopy = said.length;
     tell({ do: "copy" });
     await until(() => said.slice(beforeCopy).some((it) => it.copied !== undefined));
+  });
+
+  test("a clean-up leaves an emulator alone that took over the port of an old one", () => {
+    const data = join(folder, "ended");
+    mkdirSync(data);
+    const running = readFileSync(join(folder, "running"), "utf8");
+    writeFileSync(join(data, "phones.json"), JSON.stringify({ old: { serial: running, avdId: "old" } }));
+    assert.equal(alone({ MEH_CLEAN_UP: "1", PLUGIN_DATA: data }).status, 0);
+    assert.equal(readFileSync(join(folder, "running"), "utf8"), running);
+    assert.ok(existsSync(join(folder, "data/clean-up")));
   });
 
   test("close shuts down the emulator and MEH_CLEAN_UP removes AVDs", async () => {

@@ -5,7 +5,7 @@ import { statfs } from "node:fs/promises";
 import { connect as connectHttp } from "node:http2";
 import { connect, createServer } from "node:net";
 import { homedir, totalmem } from "node:os";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 
@@ -51,7 +51,7 @@ const API_VERSIONS = {
 
 const TAG_ORDER = ["google_apis", "google_apis_playstore", "default", "google_atd"];
 
-const { PLUGIN_DATA: data = "", MEH_CACHE: cache = "", MEH_SCREEN, MEH_FOR, MEH_CHECK, MEH_CLEAN_UP } = process.env;
+const { PLUGIN_DATA: data = "", MEH_CACHE: cache = "", MEH_SCREEN, MEH_FOR, MEH_CHECK, MEH_CLEAN_UP, MEH_WORKTREE_NAME: worktree = "" } = process.env;
 const known = join(data, "phones.json");
 const avdHome = join(data, "avd");
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -252,12 +252,31 @@ const adbRun = async (adbPath, serial, args, options = {}) => {
   }
 };
 
+const runningEmulators = async (adbPath) => {
+  const out = await adbRun(adbPath, undefined, ["devices"]).catch(() => "");
+  return out
+    .split("\n")
+    .slice(1)
+    .map((line) => line.trim().split(/\s+/))
+    .filter(([serial, state]) => /^emulator-\d+$/.test(serial ?? "") && state !== "offline")
+    .map(([serial]) => serial);
+};
+
+const isOwn = async (adbPath, serial) => {
+  const path = await adbRun(adbPath, serial, ["emu", "avd", "path"], { timeout: 5_000 }).catch(() => "");
+  return path.split("\n").some((line) => line.trim().startsWith(join(avdHome, "/")));
+};
+const turnsOffLeftovers = async (adbPath) => {
+  const known = new Set(Object.values(phones()).map((it) => it?.serial).filter(Boolean));
+  for (const serial of await runningEmulators(adbPath)) {
+    if (known.has(serial) && (await isOwn(adbPath, serial))) await quietly(adbRun(adbPath, serial, ["emu", "kill"], { timeout: 5_000 }));
+  }
+};
+
 if (MEH_CLEAN_UP) {
   const sdk = findSdk();
   const adbPath = (sdk && existsSync(join(sdk, "platform-tools/adb")) && join(sdk, "platform-tools/adb")) || inPath("adb");
-  for (const its of Object.values(phones())) {
-    if (its?.serial && adbPath) await quietly(adbRun(adbPath, its.serial, ["emu", "kill"], { timeout: 5_000 }));
-  }
+  if (adbPath) await turnsOffLeftovers(adbPath);
   if (existsSync(avdHome)) rmSync(avdHome, { recursive: true, force: true });
   process.exit();
 }
@@ -1208,29 +1227,12 @@ const finds = async (label) => {
   throw new Error(`${found.length} fit ${JSON.stringify(label)}. Tap one by its place:\n${found.map(inWords).join("\n")}`);
 };
 
-const runningEmulators = async (adbPath) => {
-  const out = await adbRun(adbPath, undefined, ["devices"]).catch(() => "");
-  return out
-    .split("\n")
-    .slice(1)
-    .map((line) => line.trim().split(/\s+/))
-    .filter(([serial, state]) => /^emulator-\d+$/.test(serial ?? "") && state !== "offline")
-    .map(([serial]) => serial);
-};
-
-const turnsOffLeftovers = async (adbPath) => {
-  const own = new Set(Object.values(phones()).map((it) => it?.serial).filter(Boolean));
-  for (const serial of await runningEmulators(adbPath)) {
-    if (own.has(serial)) await quietly(adbRun(adbPath, serial, ["emu", "kill"], { timeout: 5_000 }));
-  }
-};
-
 const hasRoom = async (adbPath) => {
   await turnsOffLeftovers(adbPath);
   const on = await runningEmulators(adbPath);
   const most = Math.max(1, Math.floor(totalmem() / MEMORY_FOR_EACH));
   if (on.length >= most) {
-    throw new Error(`${on.length} Android emulators are on, and this machine has memory for ${most}: ${on.join(", ")}. Wait until one is closed. Never close one that isn't yours.`);
+    throw new Error(`${on.length} Android emulators are on, and this machine has memory for ${most}. Wait until one is closed. Never close one that isn't yours.`);
   }
   const { bavail, bsize } = await statfs(data || homedir());
   if (bavail * bsize < DISK_TO_LEAVE) throw new Error("This machine has less than 10 GB of disk left, and an Android emulator needs space for its disk image.");
@@ -1279,7 +1281,7 @@ const makesAvd = (model, image) => {
   }
   const config = join(avdDir, "config.ini");
   if (!existsSync(config)) {
-    const thread = basename(process.cwd()).slice(0, 40);
+    const thread = worktree.slice(0, 40);
     const lines = [
       `AvdId=${key}`,
       `abi.type=${image.abi}`,
@@ -1391,6 +1393,7 @@ const starts = async (wanted) => {
   phone = its;
   tell();
   const all = phones();
+  writeFileSync(join(data, "clean-up"), "");
   writeFileSync(known, JSON.stringify({ ...all, [avdId]: { serial, avdId } }));
   const emuEnv = {
     ...process.env,
@@ -1508,24 +1511,21 @@ const apkInfo = async (apkPath) => {
 
 const installAndLaunch = async (app) => {
   const filePath = resolve(app);
-  let pkg;
-  let activity;
-  if (existsSync(filePath)) {
-    const info = await apkInfo(filePath);
-    pkg = info?.pkg;
-    activity = info?.activity;
-    const before = pkg ? undefined : new Set((await shell("pm", "list", "packages", "-3")).split("\n").map((l) => l.replace(/^package:/, "").trim()).filter(Boolean));
-    await adb("install", "-r", "-g", filePath);
-    if (!pkg) {
-      const after = (await shell("pm", "list", "packages", "-3")).split("\n").map((l) => l.replace(/^package:/, "").trim()).filter(Boolean);
-      pkg = after.find((one) => !before.has(one));
-    }
-    if (!pkg) throw new Error("Installed the APK, but couldn't determine its package name. Install Android build-tools (aapt2) or launch it by package name.");
-  } else if (/^[a-zA-Z][\w.]*$/.test(app)) {
-    pkg = app;
-  } else {
-    throw new Error(`Can't find ${app}. Give a path to an .apk file or an installed package name.`);
+  if (!existsSync(filePath)) throw new Error(`Can't find ${app}. Give a path to an .apk file.`);
+  const info = await apkInfo(filePath);
+  let pkg = info?.pkg;
+  const before = pkg ? undefined : new Set((await shell("pm", "list", "packages", "-3")).split("\n").map((l) => l.replace(/^package:/, "").trim()).filter(Boolean));
+  await adb("install", "-r", "-g", filePath);
+  if (!pkg) {
+    const after = (await shell("pm", "list", "packages", "-3")).split("\n").map((l) => l.replace(/^package:/, "").trim()).filter(Boolean);
+    pkg = after.find((one) => !before.has(one));
   }
+  if (!pkg) throw new Error("Installed the APK, but couldn't determine its package name. Install Android build-tools (aapt2) or launch it by package name.");
+  return launches(pkg, info?.activity);
+};
+
+const launches = async (pkg, activity) => {
+  if (!/^[a-zA-Z][\w.]*$/.test(pkg)) throw new Error(`${pkg} isn't a package name.`);
   await quietly(shell("am", "force-stop", pkg));
   if (activity) {
     const component = activity.startsWith(".") ? `${pkg}/${pkg}${activity}` : `${pkg}/${activity}`;
@@ -1534,34 +1534,49 @@ const installAndLaunch = async (app) => {
   return opens(() => shell("monkey", "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1"));
 };
 
+const leadsHere = async (url) => {
+  const { protocol, hostname, port } = URL.canParse(url) ? new URL(url) : {};
+  if (!/^https?:$/.test(protocol) || !["localhost", "127.0.0.1"].includes(hostname)) return;
+  const to = `tcp:${port || (protocol === "https:" ? 443 : 80)}`;
+  await adb("reverse", to, to);
+};
+
 const number = { type: "number" };
+const within = (value, least, most, name) => {
+  if (typeof value === "number" && value >= least && value <= most) return value;
+  throw new Error(`${name} goes from ${least} to ${most}.`);
+};
 const its = (description, properties, required = []) => ({
   description,
   inputSchema: { type: "object", properties, required, additionalProperties: false },
 });
 
+const takes = (inputs) => ({ _meta: { "tools.meh/takes": inputs } });
 const tools = {
   open: {
     ...its(
-      "Start an emulated Android phone or tablet of your own, which the person can watch and use too. Call this first. It has the adb serial for gradle and adb. Takes up to a minute the first time",
+      "Start an emulated Android phone or tablet of your own, which the person can watch and use too. Call this first. Takes up to a minute the first time",
       { model: { type: "string", description: `Such as ${MODELS.map(({ name }) => name).join(", ")}. Defaults to ${MODELS[0].name}` } },
     ),
     does: async ({ model }) => {
       starting ??= starts(model).finally(() => (starting = undefined));
       await isReady();
       const { name, system, serial, width, height } = phone;
-      return `${name} with ${system} is on. Its screen is ${width} by ${height} dp, and places are counted in those.\nIts serial is ${serial}. Use adb -s ${serial}, or call run with an .apk or package name.`;
+      return `${name} with ${system} is on. Its screen is ${width} by ${height} dp, and places are counted in those.\nBuild an .apk, then give it to run. It never needs this phone's serial, which is ${serial}.`;
     },
   },
   run: {
     ...its("Install an .apk and launch it, launch an installed package, or open a URL or deep link", {
-      app: { type: "string", description: "Path to an .apk file, or an installed package name such as com.android.settings" },
+      app: { type: "string", description: "Path to an .apk file" },
+      package: { type: "string", description: "One that's installed, such as com.android.settings" },
       url: { type: "string", description: "Such as https://example.com or myapp://item/1" },
     }),
-    does: async ({ app, url }) => {
-      if (!app === !url) throw new Error("Give an app or a url.");
+    ...takes({ files: ["app"], addresses: ["url"] }),
+    does: async ({ app, package: installed, url }) => {
+      if ([app, installed, url].filter(Boolean).length !== 1) throw new Error("Give an app, a package or a url.");
+      if (url) await leadsHere(url);
       if (url) return opens(() => shell(`am start -W -a android.intent.action.VIEW -d ${shQuote(url)}`));
-      return installAndLaunch(app);
+      return installed ? launches(installed) : installAndLaunch(app);
     },
   },
   look: {
@@ -1586,11 +1601,12 @@ const tools = {
     does: async ({ name, x, y, times = 1, seconds = 0 }) => {
       const at = name === undefined ? place({ x, y }) : place(await finds(name));
       if (typeof at.x !== "number" || typeof at.y !== "number") throw new Error("Give a name, or x and y.");
+      const [often, held] = [within(times, 1, 3, "times"), within(seconds, 0, 10, "seconds")];
       return acts(() =>
         inTurn(async () => {
-          for (let i = 0; i < times; i += 1) {
-            await tapsAt(at, seconds);
-            if (i + 1 < times) await pause(60);
+          for (let i = 0; i < often; i += 1) {
+            await tapsAt(at, held);
+            if (i + 1 < often) await pause(60);
           }
         }),
       );
@@ -1618,7 +1634,8 @@ const tools = {
     does: async ({ from_x, from_y, to_x, to_y, seconds = 0.3 }) => {
       const from = place({ x: from_x, y: from_y });
       const to = place({ x: to_x, y: to_y });
-      return acts(() => inTurn(() => swipes(from, to, seconds)));
+      const lasts = within(seconds, 0.05, 5, "seconds");
+      return acts(() => inTurn(() => swipes(from, to, lasts)));
     },
   },
   press: {
@@ -1649,7 +1666,7 @@ const methods = {
   }),
   ping: () => ({}),
   "tools/list": () => ({
-    tools: Object.entries(tools).map(([name, { description, inputSchema }]) => ({ name, description, inputSchema })),
+    tools: Object.entries(tools).map(([name, { description, inputSchema, _meta }]) => ({ name, description, inputSchema, _meta })),
   }),
   "tools/call": async ({ name, arguments: about = {} }) => {
     calls += 1;

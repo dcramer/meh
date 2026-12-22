@@ -52,6 +52,7 @@ pub struct OfferedExtension {
     pub sends_threads: bool,
     pub settings_writes: bool,
     pub runs: Option<String>,
+    pub on_device: bool,
     pub needs: Option<String>,
     pub experimental: bool,
     pub mark: String,

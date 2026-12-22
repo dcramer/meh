@@ -8,7 +8,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-const LARGEST: u64 = 512 * 1024;
+pub const LARGEST_SHOWN: u64 = 512 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "question", content = "about", rename_all = "snake_case")]
@@ -189,14 +189,14 @@ fn entries(folder: &Path) -> Result<Option<Vec<Entry>>, String> {
 }
 
 pub fn read_file(path: &Path) -> Result<File, String> {
-    if path.metadata().map_err(say)?.len() > LARGEST {
+    if path.metadata().map_err(say)?.len() > LARGEST_SHOWN {
         return Ok(File::TooBig(true));
     }
     Ok(shown(fs::read(path).map_err(say)?))
 }
 
-pub fn shown(bytes: Vec<u8>) -> File {
-    if bytes.len() as u64 > LARGEST {
+fn shown(bytes: Vec<u8>) -> File {
+    if bytes.len() as u64 > LARGEST_SHOWN {
         return File::TooBig(true);
     }
     String::from_utf8(bytes).map_or(File::NotText(true), File::Text)

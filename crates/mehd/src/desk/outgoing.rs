@@ -1,4 +1,4 @@
-use super::{Desk, NO_GATEWAY};
+use super::{Desk, NO_GATEWAY, links::why_not};
 use crate::{habitat::Taken, streamed::of_file, words::say};
 use axum::body::{Body, Bytes};
 use meh_link::{
@@ -7,6 +7,7 @@ use meh_link::{
         files::{About, UNKNOWN_KIND, Wanted},
         order::SendFile,
     },
+    build::sum_of,
 };
 use sha2::{Digest as _, Sha256};
 use std::{
@@ -14,9 +15,10 @@ use std::{
     fs::{File, Metadata},
     io,
     os::unix::fs::MetadataExt as _,
-    path::Path,
     sync::Arc,
 };
+
+const LARGEST_COPIED: u64 = 512 * 1024 * 1024;
 
 enum Is {
     AFile(Arc<File>),
@@ -50,14 +52,18 @@ fn name_of(path: &str) -> String {
 }
 
 impl Outgoing {
-    fn file(path: &Path) -> io::Result<Self> {
+    fn file(taken: &Taken) -> io::Result<Self> {
+        let path = taken.path();
         let file = File::open(path)?;
         let is = file.metadata()?;
         Ok(Self {
             name: name_of(&path.to_string_lossy()),
             mime: UNKNOWN_KIND.to_owned(),
             size: is.len(),
-            mark: mark_of(&is),
+            mark: match taken.is_a_copy() {
+                true => sum_of(path)?,
+                false => mark_of(&is),
+            },
             is: Is::AFile(Arc::new(file)),
         })
     }
@@ -102,16 +108,12 @@ impl Desk {
         match file {
             Wanted::Linked { thread, link } => {
                 let linked = self.linked(thread, &link).await?;
-                match self.take(thread, &linked).await? {
-                    Taken::At(path) => {
-                        let opened = meh_telemetry::blocking(move || Outgoing::file(&path));
-                        Ok(opened.await.map_err(say)?.map_err(say)?)
-                    }
-                    Taken::Copied(bytes) => {
-                        let name = name_of(linked.path());
-                        Ok(Outgoing::in_memory(name, UNKNOWN_KIND.to_owned(), bytes))
-                    }
-                }
+                let taken = self
+                    .take(thread, &linked, LARGEST_COPIED)
+                    .await?
+                    .map_err(why_not)?;
+                let opened = meh_telemetry::blocking(move || Outgoing::file(&taken));
+                Ok(opened.await.map_err(say)?.map_err(say)?)
             }
             Wanted::Attached { thread, blob } => {
                 let gone = || Failure::new(FailureKind::Gone, "that file is gone");

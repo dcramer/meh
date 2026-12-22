@@ -3,7 +3,7 @@ use meh_proto::id::ThreadId;
 use mehd::{
     git::command,
     habitat::{
-        Habitat, LivesIn, NewTree, NotTaken, OnUnsaved, Repo, Repos, Taken, Worktree,
+        Habitat, LivesIn, NewTree, NotTaken, OnUnsaved, Repo, Repos, Wants, Worktree,
         sandbox::{Lodgers, NewSandbox, OnDevice, Sandbox, room::Room},
     },
     home::Home,
@@ -12,8 +12,8 @@ use mehd::{
     worker::WorkerError,
 };
 use std::{
-    fs,
-    os::unix::fs::symlink,
+    fs::{self, Permissions},
+    os::unix::fs::{PermissionsExt as _, symlink},
     path::{Path, PathBuf},
     sync::{Arc, OnceLock, RwLock},
 };
@@ -162,10 +162,11 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
     symlink(&secret, its.at().join("planted")).unwrap();
     fs::create_dir(its.at().join("some")).unwrap();
     let taken = async |file: &str| {
-        let taken = habitat.take_out(file.to_owned()).await.unwrap();
-        taken.map(|taken| match taken {
-            Taken::Copied(bytes) => String::from_utf8(bytes).unwrap(),
-            Taken::At(path) => panic!("{path:?} is in the sandbox"),
+        let wants = Wants::a_file(1024);
+        let taken = habitat.take_out(file.to_owned(), wants).await.unwrap();
+        taken.map(|taken| {
+            assert!(taken.is_a_copy());
+            fs::read_to_string(taken.path()).unwrap()
         })
     };
     assert_eq!(taken("fix").await.unwrap(), "fixed\n");
@@ -174,6 +175,17 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
         assert_eq!(taken(hidden).await, Err(NotTaken::IsMissing), "{hidden}");
     }
     fs::remove_file(its.at().join("planted")).unwrap();
+    let tool = its.at().join("some/tool");
+    fs::write(&tool, "#!/bin/sh\necho runs").unwrap();
+    fs::set_permissions(&tool, Permissions::from_mode(0o755)).unwrap();
+    let app = habitat.take_out("some".to_owned(), Wants::AN_APP).await;
+    let app = app.unwrap().unwrap();
+    let ran = std::process::Command::new(app.path().join("tool")).output();
+    assert_eq!(ran.unwrap().stdout, b"runs\n");
+    let its_copy = app.path().to_owned();
+    drop(app);
+    assert!(!its_copy.exists());
+    fs::remove_dir_all(its.at().join("some")).unwrap();
 
     git(&its.repo, &["branch", "meh/other", &home]);
     habitat.hears_of("meh/other".to_owned()).await.unwrap();

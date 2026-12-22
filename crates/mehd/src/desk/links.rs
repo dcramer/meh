@@ -4,15 +4,11 @@ use super::{
 };
 use crate::{
     habitat::{
-        LARGEST_TAKEN_OUT, NotTaken, Question, Taken, cant_show, in_wsl, read_file, shown,
-        without_line,
+        LARGEST_SHOWN, NotTaken, Question, Taken, Wants, cant_show, in_wsl, read_file, without_line,
     },
     words::say,
 };
-use meh_link::{
-    answer::{Failure, FailureKind},
-    size::words,
-};
+use meh_link::answer::{Failure, FailureKind};
 use meh_proto::{
     folder::{File, Look, Place},
     id::ThreadId,
@@ -36,27 +32,18 @@ pub(super) struct Linked {
     is: Is,
 }
 
-impl Linked {
-    pub fn path(&self) -> &str {
-        &self.place.path
-    }
-}
-
-fn why_not(why: NotTaken) -> Failure {
+pub(super) fn why_not(why: NotTaken) -> Failure {
     match why {
         NotTaken::IsMissing => Failure::new(FailureKind::Gone, GONE),
         NotTaken::IsAFolder => "that's a folder".into(),
         NotTaken::IsNoFile => "that isn't a file".into(),
-        NotTaken::IsTooBig => {
-            let most = words(LARGEST_TAKEN_OUT);
-            format!("at most {most} can come out of a sandbox").into()
-        }
+        why => why.about("that").into(),
     }
 }
 
 fn is_a_file(path: PathBuf) -> Result<Taken, Failure> {
     match path.metadata() {
-        Ok(is) if is.is_file() => Ok(Taken::At(path)),
+        Ok(is) if is.is_file() => Ok(Taken::at(path)),
         Ok(is) if is.is_dir() => Err(why_not(NotTaken::IsAFolder)),
         Ok(_) => Err(why_not(NotTaken::IsNoFile)),
         Err(_) => Err(why_not(NotTaken::IsMissing)),
@@ -125,11 +112,16 @@ impl Desk {
         Ok(self.worker().has_link(thread, uri.as_str()).map_err(say)?)
     }
 
-    pub(super) async fn take(&self, thread: ThreadId, linked: &Linked) -> Result<Taken, Failure> {
+    pub(super) async fn take(
+        &self,
+        thread: ThreadId,
+        linked: &Linked,
+        most_bytes: u64,
+    ) -> Result<Result<Taken, NotTaken>, Failure> {
         let path = &linked.place.path;
         let on_it = in_wsl(path).unwrap_or_else(|| path.clone());
         if linked.is == Is::Given {
-            return is_a_file(on_it.into());
+            return is_a_file(on_it.into()).map(Ok);
         }
         let habitat = self.worker().habitat(thread).map_err(say)?;
         let is_sandboxed = self.worker().is_sandboxed(thread).map_err(say)?;
@@ -140,10 +132,10 @@ impl Desk {
                 None => habitat.runs_in().join(on_it),
             };
             let opened = move || is_a_file(openable(&user, &path)?);
-            return meh_telemetry::blocking(opened).await.map_err(say)?;
+            return meh_telemetry::blocking(opened).await.map_err(say)?.map(Ok);
         }
-        let taken = habitat.take_out(on_it).await.map_err(say)?;
-        taken.map_err(why_not)
+        let wants = Wants::a_file(most_bytes);
+        Ok(habitat.take_out(on_it, wants).await.map_err(say)?)
     }
 
     pub(super) async fn finds(&self, thread: ThreadId, link: &str) -> Result<Place, Failure> {
@@ -151,15 +143,14 @@ impl Desk {
         if linked.is == Is::InTheFolder {
             return Ok(linked.place);
         }
-        let taken = self.take(thread, &linked).await?;
-        let looks = move || match taken {
-            Taken::At(path) => cant_show(&path),
-            Taken::Copied(bytes) => {
-                let size = bytes.len() as u64;
-                (!matches!(shown(bytes), File::Text(_))).then_some(size)
+        let saves = match self.take(thread, &linked, LARGEST_SHOWN).await? {
+            Ok(taken) => {
+                let looks = move || cant_show(taken.path());
+                meh_telemetry::blocking(looks).await.map_err(say)?
             }
+            Err(NotTaken::IsTooBig { bytes, .. }) => Some(bytes),
+            Err(why) => return Err(why_not(why)),
         };
-        let saves = meh_telemetry::blocking(looks).await.map_err(say)?;
         Ok(Place {
             saves,
             ..linked.place
@@ -175,13 +166,15 @@ impl Desk {
         if linked.is == Is::InTheFolder {
             return Ok(None);
         }
-        let read = match self.take(thread, &linked).await? {
-            Taken::At(path) => {
-                let read = meh_telemetry::blocking(move || read_file(&path));
-                read.await.map_err(say)??
-            }
-            Taken::Copied(bytes) => shown(bytes),
-        };
-        Ok(Some(read))
+        Ok(Some(
+            match self.take(thread, &linked, LARGEST_SHOWN).await? {
+                Ok(taken) => {
+                    let read = meh_telemetry::blocking(move || read_file(taken.path()));
+                    read.await.map_err(say)??
+                }
+                Err(NotTaken::IsTooBig { .. }) => File::TooBig(true),
+                Err(why) => return Err(why_not(why)),
+            },
+        ))
     }
 }

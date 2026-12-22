@@ -5,7 +5,7 @@ use super::{
 use crate::{
     arriving::Incoming,
     files::{CanSee, Names, link},
-    habitat::{NotTaken, Taken, read_up_to},
+    habitat::{NotTaken, Taken, Wants, read_up_to},
     spare::{has_room, why_not_written},
     way::NotSent,
     words::say,
@@ -75,13 +75,10 @@ pub struct Contents {
 }
 
 fn why_not(given: &str, why: NotTaken) -> Problem {
+    let problem = Problem::usage(why.about(given));
     match why {
-        NotTaken::IsMissing => Problem::usage(format!("there's no file {given}")),
-        NotTaken::IsNoFile => Problem::usage(format!("{given} isn't a file")),
-        NotTaken::IsTooBig => Problem::usage(format!("{given} is too big")),
-        NotTaken::IsAFolder => {
-            Problem::usage(format!("{given} is a folder")).hint("an archive of it")
-        }
+        NotTaken::IsAFolder => problem.hint("an archive of it"),
+        _ => problem,
     }
 }
 
@@ -141,9 +138,11 @@ impl Desk {
         self.0.offered.lock().unwrap()
     }
 
-    async fn take_out(&self, thread: ThreadId, given: &str) -> Result<Taken, Problem> {
+    async fn take_out(&self, thread: ThreadId, given: &str, most: u64) -> Result<Taken, Problem> {
         let habitat = self.worker().habitat(thread).map_err(say)?;
-        let taken = habitat.take_out(given.to_owned()).await.map_err(say)?;
+        let wants = Wants::a_file(most);
+        let taken = habitat.take_out(given.to_owned(), wants).await;
+        let taken = taken.map_err(say)?;
         taken.map_err(|why| why_not(given, why))
     }
 
@@ -153,17 +152,22 @@ impl Desk {
         paths: &[String],
     ) -> Result<Vec<Found>, Problem> {
         let mut all = vec![];
+        let mut left = self.worker().advanced().parcel_bytes;
         for given in paths {
             let name = name_of(given);
-            let path = match self.take_out(thread, given).await? {
-                Taken::At(path) => path,
-                Taken::Copied(bytes) => {
-                    let (files, name) = (self.home().files(), name.clone());
-                    let keep = move || files.keep(thread, &name, &bytes);
-                    let kept = meh_telemetry::blocking(keep).await.map_err(say)?;
-                    kept.map_err(|error| why_not_written(&error))?
-                }
-            };
+            let taken = self.take_out(thread, given, left).await?;
+            let mut path = taken.path().to_owned();
+            if taken.is_a_copy() {
+                let (files, name) = (self.home().files(), name.clone());
+                let keep = move || {
+                    let size = taken.path().metadata()?.len();
+                    Ok((files.keep(thread, &name, taken.path())?, size))
+                };
+                let kept: io::Result<_> = meh_telemetry::blocking(keep).await.map_err(say)?;
+                let (kept, size) = kept.map_err(|error| why_not_written(&error))?;
+                left = left.saturating_sub(size);
+                path = kept;
+            }
             all.push(Found { name, path });
         }
         Ok(all)
@@ -175,15 +179,9 @@ impl Desk {
         given: &str,
         most: u64,
     ) -> Result<Contents, Problem> {
-        let bytes = match self.take_out(thread, given).await? {
-            Taken::At(path) => {
-                let read = meh_telemetry::blocking(move || read_up_to(most, &path));
-                read.await.map_err(say)?
-            }
-            Taken::Copied(bytes) if bytes.len() as u64 > most => Err(NotTaken::IsTooBig),
-            Taken::Copied(bytes) => Ok(bytes),
-        };
-        let name = name_of(given);
+        let taken = self.take_out(thread, given, most).await?;
+        let read = meh_telemetry::blocking(move || read_up_to(most, taken.path()));
+        let (name, bytes) = (name_of(given), read.await.map_err(say)?);
         let bytes = bytes.map_err(|why| why_not(given, why))?;
         Ok(Contents { name, bytes })
     }

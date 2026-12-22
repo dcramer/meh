@@ -1,9 +1,12 @@
-use super::{inside, objects::Packed};
+use super::{
+    inside::{self, parts},
+    objects::Packed,
+    older,
+};
 use crate::{
     git::git,
     habitat::{
         Question,
-        taken::read_file_in,
         worktree::{self, OnUnsaved, Worktree, uncommitted},
     },
     repository,
@@ -22,17 +25,49 @@ pub struct Asked {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "ask", rename_all = "snake_case")]
 pub enum Inside {
-    Question { question: Question },
+    Question {
+        question: Question,
+    },
     Look,
-    TakeOut { file: String },
-    Pack { known: Vec<String> },
-    BringIn { packed: Packed, name: String },
-    CopyIn { from: PathBuf, files: Vec<String> },
-    Push { commit: String },
-    Rename { from: String, to: String },
-    Save { on_unsaved: OnUnsaved },
-    Restore { git: PathBuf },
-    Forget { git: PathBuf },
+    TakeOut {
+        file: String,
+    },
+    List {
+        path: String,
+        may_be_a_folder: bool,
+    },
+    Read {
+        file: PathBuf,
+        mark: parts::Mark,
+        from: u64,
+    },
+    Pack {
+        known: Vec<String>,
+    },
+    BringIn {
+        packed: Packed,
+        name: String,
+    },
+    CopyIn {
+        from: PathBuf,
+        files: Vec<String>,
+    },
+    Push {
+        commit: String,
+    },
+    Rename {
+        from: String,
+        to: String,
+    },
+    Save {
+        on_unsaved: OnUnsaved,
+    },
+    Restore {
+        git: PathBuf,
+    },
+    Forget {
+        git: PathBuf,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,7 +82,12 @@ impl Asked {
         Ok(match what {
             Inside::Question { question } => question.answer(&tree)?,
             Inside::Look => json!(worktree::look(&tree.path, &tree)?),
-            Inside::TakeOut { file } => json!(read_file_in(&tree.path, &file)),
+            Inside::TakeOut { file } => json!(older::read_file_in(&tree.path, &file)),
+            Inside::List {
+                path,
+                may_be_a_folder,
+            } => json!(parts::list(&tree.path, &path, may_be_a_folder)),
+            Inside::Read { file, mark, from } => json!(parts::read(&file, mark, from)),
             Inside::Pack { known } => {
                 json!(inside::pack_branch(&tree.path, &tree.branch, &known)?)
             }

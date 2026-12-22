@@ -319,14 +319,14 @@ const programs = {
     if (existsSync(join(FOLDER, "no-xcode"))) process.exit(1);
     console.log(existsSync(join(FOLDER, "only-tools")) ? "/Library/Developer/CommandLineTools" : "/Applications/Xcode.app/Contents/Developer");
   },
-  plutil: () => console.log("com.example.toy"),
+  plutil: () => console.log(existsSync(join(FOLDER, "bundle")) ? readFileSync(join(FOLDER, "bundle"), "utf8") : "com.example.toy"),
   idb_companion: pretendIdb,
 };
 
 const tests = () => {
   const folder = realpathSync(mkdtempSync(join(tmpdir(), "meh-ios-test-")));
   const cache = join(folder, "cache");
-  const thread = join(folder, "fix-login");
+  const app = join(folder, "Toy.app");
   const said = [];
   const answers = new Map();
   const env = {
@@ -339,6 +339,7 @@ const tests = () => {
     PLUGIN_DATA: join(folder, "data"),
     MEH_CACHE: cache,
     MEH_SCREEN: join(folder, "screen"),
+    MEH_WORKTREE_NAME: "fix-login",
   };
   const server = join(import.meta.dirname, "server.mjs");
   let screen;
@@ -346,7 +347,7 @@ const tests = () => {
   let last = 0;
 
   before(async () => {
-    for (const its of ["bin", "data", "cache/idb-1.8.0", "fix-login"]) mkdirSync(join(folder, its), { recursive: true });
+    for (const its of ["bin", "data", "cache/idb-1.8.0"]) mkdirSync(join(folder, its), { recursive: true });
     for (const name of Object.keys(programs)) {
       const at = join(folder, name === "idb_companion" ? "cache/idb-1.8.0" : "bin", name);
       writeFileSync(at, `#!/bin/sh\nexec "${process.execPath}" "${import.meta.filename}" ${name} "$@"\n`);
@@ -356,7 +357,7 @@ const tests = () => {
     const listening = createServer();
     await new Promise((done) => listening.listen(env.MEH_SCREEN, done));
     const connected = new Promise((done) => listening.once("connection", done));
-    running = spawn(process.execPath, [server], { env, cwd: thread, stdio: ["pipe", "pipe", "inherit"] });
+    running = spawn(process.execPath, [server], { env, cwd: env.PLUGIN_DATA, stdio: ["pipe", "pipe", "inherit"] });
     createInterface({ input: running.stdout }).on("line", (line) => {
       const { id, result } = JSON.parse(line);
       answers.get(id)(result);
@@ -456,7 +457,7 @@ const tests = () => {
     const text = await works("open");
     assert.equal(await works("look"), 'Button "Safari" at 130,810');
     rmSync(join(folder, "icons-at"));
-    assert.match(text, /^iPhone 17 Pro with iOS 27.3 is on. Its screen is 402 by 874 points.*\nIts ID is ID-0/s);
+    assert.match(text, /^iPhone 17 Pro with iOS 27.3 is on. Its screen is 402 by 874 points.*-destination 'generic\/platform=iOS Simulator' ARCHS=\w+, then give run the \.app/s);
     assert.deepEqual(states(), ["iPhone 17 Pro (meh, fix-login): Booted"]);
     const seen = said.map(({ open: [{ buttons, ...its }] }) => ({ ...its, buttons: buttons.map(({ id }) => id).join() }));
     const its = { id: "ID-0", title: "iPhone 17 Pro", about: "iOS 27.3", video: true };
@@ -563,7 +564,7 @@ const tests = () => {
 
   test("an app that never answers is named, without waiting for it", async () => {
     writeFileSync(join(folder, "silent-until"), `${Date.now() + 9000}`);
-    const stuck = /^com\.example\.toy doesn't answer.*simctl terminate ID-0 com\.example\.toy`/;
+    const stuck = /^com\.example\.toy doesn't answer.*start it again with run/;
     assert.match(await works("run", { url: "toy://1" }), stuck);
     assert.match((await call("tap", { name: "Log in" })).text, stuck);
     rmSync(join(folder, "silent-until"));
@@ -636,15 +637,20 @@ const tests = () => {
 
   test("it runs an app and opens a link", async () => {
     const already = log().length;
-    assert.match(await works("run", { app: "build/Toy.app" }), /^Button "Safari" at 130,810$/);
+    assert.match(await works("run", { app }), /^Button "Safari" at 130,810$/);
     await works("run", { url: "toy://1" });
     const ran = log().slice(already).flatMap(({ install, launch, openurl }) => [install, launch, openurl]).filter(Boolean);
     assert.deepEqual(ran, [
-      ["ID-0", join(thread, "build/Toy.app")],
+      ["ID-0", app],
       ["--terminate-running-process", "ID-0", "com.example.toy"],
       ["ID-0", "toy://1"],
     ]);
     assert.match((await call("run")).text, /Give an app or a url/);
+    writeFileSync(join(folder, "bundle"), "--console");
+    const refused = log().length;
+    assert.match((await call("run", { app })).text, /^--console isn't a bundle ID/);
+    assert.deepEqual(log().slice(refused).filter(({ install, launch }) => install || launch), []);
+    rmSync(join(folder, "bundle"));
     const loaded = await works("run", { url: "https://example.com" });
     assert.match(loaded, /Heading "News"/);
     assert.doesNotMatch(loaded, /still loading/);
@@ -652,6 +658,15 @@ const tests = () => {
     assert.match(await works("look"), /^The page is still loading\.\nTextField/);
     rmSync(join(folder, "loads"));
     rmSync(join(folder, "page-at"));
+  });
+
+  test("a tool says which input is a file or an address, and how far a number goes", async () => {
+    const { tools } = await ask("tools/list", {});
+    const marked = tools.filter(({ _meta }) => _meta).map(({ name, _meta }) => [name, _meta]);
+    assert.deepEqual(marked, [["run", { "tools.meh/takes": { files: ["app"], addresses: ["url"] } }]]);
+    assert.match((await call("tap", { x: 9, y: 9, times: 1e9 })).text, /times goes from 1 to 3/);
+    assert.match((await call("tap", { x: 9, y: 9, seconds: 1e9 })).text, /seconds goes from 0 to 10/);
+    assert.match((await call("swipe", { from_x: 9, from_y: 9, to_x: 9, to_y: 99, seconds: 1e9 })).text, /seconds goes from 0.05 to 5/);
   });
 
   test("pictures are only sent while somebody watches, and only new ones", async () => {
@@ -815,7 +830,7 @@ const tests = () => {
     keepsDevices(folder, [...own, ...others]);
     const { text, isError } = await call("open");
     assert.ok(isError);
-    assert.match(text, /200 simulators are on.*Yours 0/s);
+    assert.match(text, /^200 simulators are on, and this Mac has memory for \d+\. Wait/);
     keepsDevices(folder, own);
     assert.match((await call("open", { model: "iPhone 3" })).text, /no iPhone 3. There is: iPhone 16 Pro/);
   });

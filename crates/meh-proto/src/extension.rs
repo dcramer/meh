@@ -22,13 +22,14 @@ pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
 pub const TYPES: &str = "tools.meh/meh.d.ts";
 pub const SERVERS: &str = "mcp.json";
-pub const API: u32 = 3;
+pub const API: u32 = 4;
 
 const SINCE_ACCOUNTS: u32 = 2;
 const SINCE_WHO: u32 = 3;
 const SINCE_COMMANDS: u32 = 3;
 const SINCE_WRITES: u32 = 3;
 const SINCE_ACCOUNT_PAGES: u32 = 3;
+const SINCE_ON_DEVICE: u32 = 4;
 const OWN: &str = "own:";
 const LONGEST_NAME: usize = 40;
 const LARGEST_NOTE: usize = 1024;
@@ -226,6 +227,7 @@ pub struct Ours {
     pub settings_writes: bool,
     pub sends_threads: bool,
     pub commands: Commands,
+    pub on_device: bool,
     is_named: bool,
     shown_as: Panel,
     others: BTreeMap<String, Value>,
@@ -262,6 +264,8 @@ struct Said {
     sends_threads: bool,
     #[serde(default)]
     commands: Commands,
+    #[serde(default)]
+    on_device: bool,
     #[serde(flatten)]
     others: BTreeMap<String, Value>,
 }
@@ -284,6 +288,7 @@ impl From<Said> for Ours {
             settings_writes,
             sends_threads,
             commands,
+            on_device,
             others,
         } = said;
         let is_named = name.is_some() || icon.is_some();
@@ -329,6 +334,7 @@ impl From<Said> for Ours {
             settings_writes,
             sends_threads,
             commands,
+            on_device,
             is_named,
             others,
         }
@@ -386,6 +392,9 @@ impl Ours {
         }
         if self.api < SINCE_ACCOUNT_PAGES && self.page_of_its_account().is_some() {
             return Err(needs_api("a page of an account", SINCE_ACCOUNT_PAGES));
+        }
+        if self.api < SINCE_ON_DEVICE && self.on_device {
+            return Err(needs_api("on_device", SINCE_ON_DEVICE));
         }
         command::are_named(&self.commands).map_err(|why| format!("{MANIFEST}: {why}"))?;
         if !self.commands.is_empty() && self.account.is_none() {
@@ -609,12 +618,21 @@ impl Package {
 
     pub fn can_be_yours(&self) -> Result<(), String> {
         self.is_all_known()?;
+        if self.runs_on_the_device() {
+            return Err(format!(
+                "{MANIFEST}: on_device is only for extensions that come with meh"
+            ));
+        }
         if !self.uses_its_account()? {
             let why =
                 "nothing uses it, neither settings, a page, a command nor a server at an address";
             return Err(format!("{MANIFEST}: account: {why}"));
         }
         Ok(())
+    }
+
+    pub fn runs_on_the_device(&self) -> bool {
+        ours_in(&self.manifest).is_ok_and(|ours| ours.on_device)
     }
 
     pub fn is_same(&self, other: &Self) -> bool {
@@ -745,11 +763,16 @@ impl Kept {
     #[must_use]
     pub fn as_known_to(&self, api: u32) -> Option<Self> {
         let ours = ours_in(&self.manifest).ok()?;
-        let has_a_newer_page = ours.page_of_its_account().is_some();
+        let has_a_newer_page = api < SINCE_ACCOUNT_PAGES && ours.page_of_its_account().is_some();
         let mut manifest: Value = serde_json::from_str(&self.manifest).ok()?;
         let ours = manifest["extensions"]["tools.meh"].as_object_mut()?;
-        for newer in ["commands", "settings_writes"] {
-            ours.remove(newer);
+        for (field, since) in [
+            ("commands", SINCE_COMMANDS),
+            ("settings_writes", SINCE_WRITES),
+        ] {
+            if api < since {
+                ours.remove(field);
+            }
         }
         if has_a_newer_page {
             ours.remove("page");
@@ -1126,6 +1149,26 @@ mod tests {
         assert!(older.has_settings() && !ours_in(&older.manifest).unwrap().settings_writes);
     }
 
+    #[test]
+    fn only_one_from_meh_runs_on_the_device_and_an_older_meh_doesnt_get_it() {
+        let on_device = |api: u32| {
+            let its = json!({"api": api, "on_device": true});
+            Package::new(
+                json!({"extensions": {"tools.meh": its}}).to_string(),
+                "code",
+            )
+        };
+        let its = on_device(4);
+        assert!(its.is_all_known().is_ok() && its.runs_on_the_device());
+        let why = its.can_be_yours().unwrap_err();
+        assert!(why.contains("come with meh"), "{why}");
+        let why = on_device(3).is_all_known().unwrap_err();
+        assert!(why.contains(r#""api": 4"#), "{why}");
+        let kept = Kept::without_files(&its).with_files_of(&its);
+        assert_eq!(kept.as_known_to(3), None);
+        assert_eq!(kept.as_known_to(4).unwrap().package(), Some(its));
+    }
+
     fn with_a_page_of_its_account(also: Value) -> Package {
         let account = json!({"authorize": "https://acme.dev/a", "token": "https://acme.dev/t",
             "client": "1", "hosts": {"acme.dev": "Bearer"}});
@@ -1190,6 +1233,7 @@ mod tests {
         );
         assert_eq!(older.mark, older.package().unwrap().mark());
         assert_eq!(kept.as_known_to(1), None, "it has an account");
+        assert_eq!(kept.as_known_to(3).unwrap().commands(), kept.commands());
 
         let only_a_command = Package::new(package.manifest.clone(), "");
         let kept = Kept::without_files(&only_a_command).with_files_of(&only_a_command);

@@ -10,17 +10,23 @@ use gpui_kit::*;
 use meh_client::words;
 use meh_extensions::Extension;
 use meh_link::api::extensions::OfferedExtension;
-use meh_proto::extension::{API, Account, Command, Commands, Needs, Program, Reads, Scopes};
+use meh_proto::extension::{API, Account, Command, Commands, Needs, Reads, Scopes};
 use serde::Deserialize as _;
 use serde_json::Value;
 
 const COLUMN: Pixels = px(220.);
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Runs {
+    command: String,
+    is_on_the_device: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wants {
     brings: Vec<Gain>,
     scopes: Scopes,
-    runs: Option<String>,
+    runs: Option<Runs>,
     account: Option<Account>,
     commands: Commands,
     sends_threads: bool,
@@ -32,7 +38,10 @@ impl From<&Extension> for Wants {
         Self {
             brings: Gain::all(it.brings.clone(), it.is.needs),
             scopes: it.is.scopes.clone(),
-            runs: it.program.as_ref().map(Program::words),
+            runs: it.program.as_ref().map(|program| Runs {
+                command: program.words(),
+                is_on_the_device: it.is.on_device,
+            }),
             account: it.is.account.clone(),
             commands: it.is.commands.clone(),
             sends_threads: it.is.sends_threads,
@@ -49,7 +58,10 @@ impl Wants {
         };
         let needs = offer.needs.as_deref().and_then(Needs::named);
         let brings = Gain::all(offer.brings.clone(), needs);
-        let runs = offer.runs.clone();
+        let runs = offer.runs.clone().map(|command| Runs {
+            command,
+            is_on_the_device: offer.on_device,
+        });
         let account = match &offer.account {
             Value::Null => None,
             account => Some(Account::deserialize(account).ok()?),
@@ -79,7 +91,7 @@ enum Permission {
     Command(String, Command),
     SendsThreads(String),
     Writes(String),
-    Program(String),
+    Program(Runs),
     ReadAll,
     ReadSome(Vec<String>),
     Changes,
@@ -157,7 +169,15 @@ impl From<&Permission> for Says {
                 "pencil",
                 format!("Make changes at {host} from its settings"),
             ),
-            Permission::Program(_) => Self::new("square-terminal", "Run a program on your devices"),
+            Permission::Program(Runs {
+                is_on_the_device, ..
+            }) => {
+                let says = Self::new("square-terminal", "Run a program on your devices");
+                match is_on_the_device {
+                    true => says.which("Apps your agents run on it aren't sandboxed".to_owned()),
+                    false => says,
+                }
+            }
             Permission::ReadAll => Self::new("file-text", "Read any file in a thread's worktree"),
             Permission::ReadSome(places) => {
                 Self::new("file-text", "Read some files in a thread's worktree")
@@ -314,8 +334,11 @@ mod tests {
         }
     }
 
-    fn runs(command: &str) -> Option<String> {
-        Some(command.to_owned())
+    fn runs(command: &str) -> Option<Runs> {
+        Some(Runs {
+            command: command.to_owned(),
+            is_on_the_device: false,
+        })
     }
 
     fn acme(hosts: &[&str]) -> Account {
@@ -355,7 +378,7 @@ mod tests {
         assert!(is_new(wants(&["acme.dev", "eu.acme.dev"])));
     }
 
-    fn said(scopes: &Scopes, runs: Option<String>) -> Vec<String> {
+    fn said(scopes: &Scopes, runs: Option<Runs>) -> Vec<String> {
         all_of(&Wants {
             brings: vec![],
             scopes: scopes.clone(),
@@ -475,6 +498,20 @@ mod tests {
             assert!(matches!(Assets.load(&path), Ok(Some(_))), "{path}");
             assert!(!is_new);
         }
+    }
+
+    #[test]
+    fn what_runs_on_the_device_says_that_apps_on_it_arent_sandboxed() {
+        let offer = |on_device| OfferedExtension {
+            runs: Some("node server.mjs".to_owned()),
+            on_device,
+            ..OfferedExtension::default()
+        };
+        let says = |on_device| all_of(&Wants::of_an_offer(&offer(on_device)).unwrap());
+        let row = "Run a program on your devices";
+        assert_eq!(says(false), [row]);
+        let also = "Apps your agents run on it aren't sandboxed";
+        assert_eq!(says(true), [format!("{row}: {also}")]);
     }
 
     #[test]

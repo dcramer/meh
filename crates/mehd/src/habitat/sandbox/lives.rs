@@ -9,18 +9,17 @@ use crate::{
     git::Result as Done,
     habitat::{
         Habitat, Leaving, Look, NewTree, NotTaken, OnUnsaved, Pushed, Question, Reply, Repos,
-        Restored, Taken,
-        taken::LARGEST_TAKEN_OUT,
+        Restored, Taken, Wants,
         worktree::{self, Worktree},
     },
     passage::Passage,
     private::remove,
     repository::{self, ForAgents, Toward, for_agents},
-    runner::Runtime,
+    runner::{NoAnswer, Runtime},
     way::Way,
     worker::WorkerError,
 };
-use meh_link::{api::Commits, pairing::Bytes};
+use meh_link::api::Commits;
 use meh_proto::{folder::Look as InFolder, id::ThreadId, remote::github_repository};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -53,7 +52,7 @@ const ANSWERS_WITHIN: Duration = Duration::from_secs(10 * 60);
 const MOST_TRIES_TO_COME_HOME: usize = 5;
 const ASKED_WHILE_IT_RESTS: [Question; 2] = [Question::LastWorkedIn, Question::IsUntouched];
 
-type Outcome<T> = Result<T, WorkerError>;
+pub(super) type Outcome<T> = Result<T, WorkerError>;
 
 fn agent(error: impl ToString) -> WorkerError {
     WorkerError::Agent(error.to_string())
@@ -103,12 +102,16 @@ impl NewSandbox {
 }
 
 impl Sandbox {
-    async fn inside<T: DeserializeOwned>(&self, what: Inside) -> Outcome<T> {
+    pub(super) async fn inside<T: DeserializeOwned>(&self, what: Inside) -> Outcome<T> {
+        Ok(self.asks(what).await?)
+    }
+
+    pub(super) async fn asks<T: DeserializeOwned>(&self, what: Inside) -> Result<T, NoAnswer> {
         let tree = self.tree.clone();
         let asked = self.runtime.ask_room(self.thread, Asked { tree, what });
         let said = timeout(ANSWERS_WITHIN, asked).await;
-        let said = said.map_err(|_| agent("the sandbox doesn't answer"))?;
-        serde_json::from_value(said.map_err(WorkerError::Agent)?).map_err(agent)
+        let said = said.map_err(|_| "the sandbox doesn't answer".to_owned())?;
+        serde_json::from_value(said?).map_err(|error| error.to_string().into())
     }
 
     fn is_awake(&self) -> bool {
@@ -289,16 +292,8 @@ impl Habitat for Sandbox {
         })
     }
 
-    fn take_out(&self, file: String) -> Reply<'_, Result<Taken, NotTaken>> {
-        Box::pin(async move {
-            let taken: Result<Bytes, NotTaken> = self.inside(Inside::TakeOut { file }).await?;
-            Ok(taken.and_then(
-                |Bytes(bytes)| match bytes.len() as u64 > LARGEST_TAKEN_OUT {
-                    true => Err(NotTaken::IsTooBig),
-                    false => Ok(Taken::Copied(bytes)),
-                },
-            ))
-        })
+    fn take_out(&self, path: String, wants: Wants) -> Reply<'_, Result<Taken, NotTaken>> {
+        Box::pin(self.carries_out(path, wants))
     }
 
     fn look(&self) -> Reply<'_, Look> {

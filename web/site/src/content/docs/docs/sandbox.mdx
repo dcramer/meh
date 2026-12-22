@@ -91,11 +91,14 @@ When a thread is put away, its files go. Its commits, stashes and what it hadn't
 ## What it doesn't stop
 
 - **Sending away what it can read.** That's your code, and files your setup copies in, such as `.env`. Keep real keys out of those.
+- **An app on a simulated phone.** The [iOS Simulator](/docs/extensions/ios-simulator/) runs outside the wall, so an app that an agent
+  builds and tries there can reach what you can. The agent itself can't.
 - **A hole in the system itself.** It shares your system's kernel. A [device](/docs/security/#what-you-can-do) or virtual machine just
   for agents keeps more out.
 
 ## What it can't run
 
-Anything that needs the rest of your device: Docker, the iOS Simulator, and extensions such as the [browser](/docs/extensions/browser/). At first
-also Antigravity, Git LFS, submodules, and projects that aren't on GitHub. Such a thread
+Docker, and the [browser](/docs/extensions/browser/).
+
+At first also Antigravity, Git LFS, submodules, and projects that aren't on GitHub. Such a thread
 [doesn't start, and says why](/docs/habitats/#which-one-a-thread-gets).

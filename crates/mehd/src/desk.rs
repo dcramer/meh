@@ -1596,12 +1596,6 @@ impl Desk {
         self.servers(thread).contains(serving)
     }
 
-    pub fn serves_extension(&self, thread: ThreadId, id: &str) -> bool {
-        self.servers(thread)
-            .iter()
-            .any(|serving| serving.source.extension() == Some(id))
-    }
-
     fn all_on_this_device(&self) -> Vec<Serving> {
         let held = self.0.held.lock().unwrap();
         let connectors = held.state.connectors.iter();

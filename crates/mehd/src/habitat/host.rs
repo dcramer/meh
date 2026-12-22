@@ -1,6 +1,6 @@
 use super::{
-    Habitat, NotTaken, OnUnsaved, Pushed, Question, Reply, Repos, Restored, Taken,
-    taken::find_file,
+    Habitat, NotTaken, OnUnsaved, Pushed, Question, Reply, Repos, Restored, Taken, Wants,
+    taken::find,
     worktree::{self, Leaving, Look, Worktree},
 };
 use crate::{
@@ -85,10 +85,10 @@ impl Habitat for Host {
         self.does(move |host| question.answer(&host.tree))
     }
 
-    fn take_out(&self, file: String) -> Reply<'_, Result<Taken, NotTaken>> {
+    fn take_out(&self, given: String, wants: Wants) -> Reply<'_, Result<Taken, NotTaken>> {
         self.does(move |host| {
-            let found = find_file(&host.tree.path, &file);
-            Ok::<_, WorkerError>(found.map(Taken::At))
+            let found = find(&host.tree.path, &given, wants.may_be_a_folder);
+            Ok::<_, WorkerError>(found.map(Taken::at))
         })
     }
 

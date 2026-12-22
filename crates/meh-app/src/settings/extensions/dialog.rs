@@ -30,7 +30,7 @@ use meh_proto::{extension::ExtensionId, id::DeviceId};
 use std::time::Duration;
 
 const WIDTH: Pixels = px(480.);
-const HEIGHT: Pixels = px(344.);
+const HEIGHT: Pixels = px(364.);
 const TOP: Pixels = px(160.);
 const AROUND: Pixels = px(16.);
 const TALL_ROW: Pixels = px(58.);

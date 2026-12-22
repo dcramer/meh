@@ -5,7 +5,8 @@
   "homepage": "https://meh.tools/docs/extensions/ios-simulator/",
   "extensions": {
     "tools.meh": {
-      "api": 1,
+      "api": 4,
+      "on_device": true,
       "needs": "mac",
       "checks": true,
       "tags": ["ready"],
