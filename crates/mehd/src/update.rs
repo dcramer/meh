@@ -583,8 +583,9 @@ impl Updates {
         if let Some(trial) = trial {
             let mut reached = self.reached.subscribe();
             let reaches = reached.wait_for(|reached| *reached);
-            let in_time = tokio::time::timeout(trial::REACHES_WITHIN, reaches).await;
-            if in_time.is_err() {
+            let within = tokio::time::timeout(trial::REACHES_WITHIN, reaches);
+            let is_in_time = within.await.is_ok();
+            if !is_in_time {
                 return "couldn't reach the gateway".to_owned();
             }
             tokio::time::sleep(trial::STAYS_UP).await;
@@ -1026,5 +1027,28 @@ mod tests {
         let no_trial = tokio::time::timeout(Duration::ZERO, updates.prove(None, &home));
         assert!(no_trial.await.is_err());
         assert!(*updates.proven.borrow(), "nothing is on trial");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_new_version_on_trial_can_go_on_reporting_to_its_gateway() {
+        let home = meh_testing::Folder::new().holds(Home);
+        let own = home.0.join("mehd");
+        std::fs::write(&own, "old").unwrap();
+        trial::begin(&home, &own, Version::own(), "its sum").unwrap();
+        let trial = Trial::resume(&home);
+        let updates = Updates::default();
+        updates.reached_gateway();
+        let mut proves = std::pin::pin!(updates.prove(trial.as_ref(), &home));
+        let on_trial = tokio::time::timeout(Duration::from_secs(1), &mut proves);
+        assert!(on_trial.await.is_err());
+
+        let (reports, answered) = std::sync::mpsc::channel();
+        let its = updates.clone();
+        std::thread::spawn(move || {
+            its.reached_gateway();
+            reports.send(())
+        });
+        let was_answered = answered.recv_timeout(Duration::from_secs(5));
+        assert!(was_answered.is_ok(), "the trial blocks every report");
     }
 }
