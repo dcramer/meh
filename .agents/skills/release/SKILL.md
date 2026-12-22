@@ -1,6 +1,6 @@
 ---
 name: release
-description: Runs a whole meh release - builds and signs every app and mehd, inspects every file, installs, uses and updates the Linux, Windows and Mac ones in throwaway VMs that can't touch anybody's computer, drafts it on GitHub and offers it on meh.tools. Also makes nightlies, signs and notarizes macOS builds and uploads iOS builds to TestFlight. Use when asked to make, build, test, verify, try or upload a release or its installers, make, check or stop a nightly, ask which channel a build goes to, check a draft before publishing, sign or notarize a Mac build, release to TestFlight, load meh_secrets.env, or set up a Mac or GitHub for signing.
+description: Runs a whole meh release - builds and signs every app and mehd, inspects every file, installs, uses and updates the Linux, Windows and Mac ones in throwaway VMs that can't touch anybody's computer, drafts it on GitHub and offers it on meh.tools. Also makes nightlies, signs and notarizes macOS builds and uploads iOS builds to TestFlight. Use when asked to make, build, test, verify, try or upload a release or its installers, check, fix or take back a nightly, ask which channel a build goes to, check a draft before publishing, sign or notarize a Mac build, release to TestFlight, load meh_secrets.env, or set up a Mac or GitHub for signing.
 ---
 
 # Release meh
@@ -10,7 +10,7 @@ counts as proof.
 
 ## Rules
 
-- **Ask before each of these, every time:** pushing a tag, running the Release, Nightly, Notice or TestFlight workflow,
+- **Ask before each of these, every time:** pushing a tag, running the Release, Notice or TestFlight workflow,
   publishing the draft, uploading to TestFlight. A yes to one isn't a yes to the next.
 - **Only the person approves signing.** The Release and Notice workflows wait for them on GitHub before they get the release key.
   You're signed in to GitHub as them, so you could approve it too: never do, not with `gh api` or a browser either, and also not
@@ -96,13 +96,12 @@ verify use the same newer commit of `main`, and you say so in the report.
 
 ## A nightly
 
-1. Ask, then `gh workflow run nightly.yml`. It ends right away if `main` hasn't moved since the last one.
-2. **If a job before `publish` fails, people keep the last nightly.** Read the log, fix `main`, and let the next one bring it. If
-   only `publish` or TestFlight failed, `gh run rerun <run> --failed`: neither makes anything twice. Until TestFlight has worked,
-   computers have the nightly and phones don't.
+1. **Never start, stop or repeat one.** GitHub makes it every night. It ends right away if `main` hasn't moved since the last one.
+2. **If one failed,** read its log and fix `main`: the next one brings it. If a job before `publish` failed, people keep the last
+   nightly. If only TestFlight failed, computers have the nightly and phones don't.
 3. **Check what people get:** `curl -fsSL https://meh.tools/releases/nightly/notice` names the build. `gh run view <run>` says what
    the inspection found, and whether the testers have the iPhone app.
-4. **Never stop a run.** Taking back a nightly that's out takes the release key, so the person approves it:
+4. **Taking back a nightly that's out** takes the release key, so the person approves it:
    [how](../../../docs/releasing.md#a-nightly). Never delete the pre-release instead: whoever is about to install it would only
    see an error.
 
