@@ -137,6 +137,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     writeLine({ id, result: {} });
     sendMsg(params.run, { type: 'system', subtype: 'init', session_id: info.session });
     sendMsg(params.run, { type: 'system', subtype: 'status', status: 'requesting' });
+    sendMsg(params.run, { type: 'user', uuid: handover, isReplay: true });
 
     const bgBin = join(stateDir, 'bg-program');
     const leavesOne = text.includes('LEAVES_ONE');
@@ -159,7 +160,6 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (!tag) {
       sendMsg(params.run, {
         type: 'assistant',
-        user_message_uuid: handover,
         message: { id: 'msg-' + Date.now(), content: [{ type: 'text', text: 'Done: ' + text }] },
       });
       sendMsg(params.run, {
@@ -174,7 +174,6 @@ createInterface({ input: process.stdin }).on('line', (line) => {
 
     sendMsg(params.run, {
       type: 'assistant',
-      user_message_uuid: handover,
       message: { id: 'mid-' + tag, content: [{ type: 'text', text: 'Started ' + tag }] },
     });
     fs.writeFileSync(join(stateDir, 'in-turn-' + tag), String(process.pid));
@@ -183,7 +182,6 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       if (text.includes('DETACHED_MSG')) {
         sendMsg(params.run, {
           type: 'assistant',
-          user_message_uuid: handover,
           message: { id: 'det-' + tag, content: [{ type: 'text', text: 'While detached ' + tag }] },
         });
       }
@@ -192,7 +190,6 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           fs.writeFileSync(join(stateDir, 'tool-reply-' + tag), JSON.stringify(reply));
           sendMsg(params.run, {
             type: 'assistant',
-            user_message_uuid: handover,
             message: { id: 'fin-' + tag, content: [{ type: 'text', text: 'After tool ' + tag }] },
           });
           sendMsg(params.run, {
@@ -207,7 +204,6 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       }
       sendMsg(params.run, {
         type: 'assistant',
-        user_message_uuid: handover,
         message: { id: 'fin-' + tag, content: [{ type: 'text', text: 'Finished ' + tag }] },
       });
       sendMsg(params.run, {

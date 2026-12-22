@@ -48,10 +48,10 @@ while IFS= read -r line; do
   [ -z "$id" ] || printf '{"id":%s,"result":%s}\n' "$id" "$result"
   run=$(printf '%s' "$line" | sed -n 's/.*"run":\([0-9]*\).*/\1/p')
   handover=$(printf '%s' "$line" | sed -n 's/.*"handover":"\([^"]*\)".*/\1/p')
-  says() { printf '{"method":"message","params":{"run":%s,"message":{%s,"user_message_uuid":"%s"}}}\n' "$run" "$1" "$handover"; }
+  says() { printf '{"method":"message","params":{"run":%s,"message":{%s,"%s":"%s"}}}\n' "$run" "$1" "$2" "$handover"; }
   case "$line" in
-    *'"method":"send"'*) says '"type":"stream_event","event":{"type":"message_start"}' ;;
-    *'Wrap it up.'*) says '"type":"result","subtype":"success"' ;;
+    *'"method":"send"'*) says '"type":"user","isReplay":true' uuid ;;
+    *'Wrap it up.'*) says '"type":"result","subtype":"success"' user_message_uuid ;;
   esac
 done
 "#;

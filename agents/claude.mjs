@@ -290,11 +290,12 @@ const MAY_SET = new Set([
   'title',
 ]);
 const ITS_OWN_PROMPT = { type: 'preset', preset: 'claude_code' };
+const SAYS_WHAT_IT_READS = { 'replay-user-messages': null };
 
 function claudeCode({ prompt, options }) {
   const unlisted = Object.keys(options).filter((name) => !MAY_SET.has(name));
   if (unlisted.length) throw new Error(`meh may not set ${unlisted} in Claude Code. docs/terms.md says why`);
-  return query({ prompt, options: { ...options, systemPrompt: ITS_OWN_PROMPT } });
+  return query({ prompt, options: { ...options, systemPrompt: ITS_OWN_PROMPT, extraArgs: SAYS_WHAT_IT_READS } });
 }
 
 function open(params) {
@@ -424,6 +425,8 @@ function choosy() {
   };
 }
 
+const withoutWhatItRead = ({ type, uuid, isReplay }) => ({ type, uuid, isReplay });
+
 function keepsWhatRuns({ runsNow }, { type, parent_tool_use_id: inASubagent, message }) {
   if (type === 'result') runsNow.clear();
   if (inASubagent || !Array.isArray(message?.content)) return;
@@ -441,7 +444,8 @@ async function pump(params, session) {
     for await (const message of session.claude) {
       keepsWhatRuns(session, message);
       if (message.type === 'result') notify('on_disk', { run, wake_ups: plannedOnDisk(params.folder) });
-      if (isWorthSending(message)) notify('message', { run, message });
+      if (message.isReplay) notify('message', { run, message: withoutWhatItRead(message) });
+      else if (isWorthSending(message)) notify('message', { run, message });
     }
   } catch (cause) {
     error = cause.message;

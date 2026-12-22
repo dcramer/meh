@@ -192,40 +192,19 @@ impl Translator {
         self.unread.as_ref().is_some_and(|unread| !unread.is_begun)
     }
 
-    pub fn what_its_session_may_have(&self, message: &Value) -> Option<String> {
-        let is_new_request = message["event"]["type"] == "message_start";
-        let is_said = message["type"] == "assistant";
-        let is_its_own = message["parent_tool_use_id"].is_null();
-        let unread = self.unread.as_ref()?;
-        let may_have_it = is_its_own && (is_new_request || is_said);
-        may_have_it.then(|| unread.handover.clone())
-    }
-
-    pub fn has_in_its_session(&mut self, handover: &str) -> Option<Output> {
-        let unread = self.unread.take_if(|unread| unread.handover == handover)?;
-        Some(Output::Heard {
-            handover: unread.handover,
-            is_saved: true,
-        })
-    }
-
     fn hears(&mut self, message: &Value) -> Option<Output> {
         let begins = message["type"] == "system" && message["subtype"] == "init";
         if let Some(unread) = self.unread.as_mut().filter(|_| begins) {
             unread.is_begun = true;
         }
-        let names_it = matches!(
-            message["type"].as_str(),
-            Some("assistant" | "stream_event" | "result")
-        );
-        let names = message["user_message_uuids"].as_array();
-        let mut names = names
-            .into_iter()
-            .flatten()
-            .chain([&message["user_message_uuid"]]);
-        let unread = self
-            .unread
-            .take_if(|unread| names_it && names.any(|name| *name == unread.handover))?;
+        let is_read = |handover: &str| {
+            let all = message["user_message_uuids"].as_array();
+            let mut all = all.into_iter().flatten();
+            message["user_message_uuid"] == handover
+                || all.any(|name| name == handover)
+                || message["isReplay"] == true && message["uuid"] == handover
+        };
+        let unread = self.unread.take_if(|unread| is_read(&unread.handover))?;
         Some(Output::Heard {
             handover: unread.handover,
             is_saved: message["type"] == "result",
@@ -1007,14 +986,30 @@ mod tests {
     fn a_turn_has_begun_once_its_message_is_heard() {
         let mut claude = Translator::new("/work");
         claude.is_handed("h-1");
-        let begins = json!({"type": "stream_event", "user_message_uuid": "h-1",
-            "event": {"type": "message_start", "message": {"id": "m"}}});
+        let reads = |handover: &str| json!({"type": "user", "uuid": handover, "isReplay": true});
+        assert_eq!(claude.message(&reads("somebody's"), NOW), []);
+        let heard = Output::Heard {
+            handover: "h-1".into(),
+            is_saved: false,
+        };
+        let said = claude.message(&reads("h-1"), NOW);
+        assert_eq!(said, [Output::Event(EventKind::TurnStarted), heard]);
+    }
+
+    #[test]
+    fn a_command_is_heard_before_its_answer() {
+        let mut claude = Translator::new("/work");
+        claude.is_handed("h-1");
+        let begins = json!({"type": "system", "subtype": "init", "session_id": "one",
+            "user_message_uuids": ["h-1"]});
         let heard = Output::Heard {
             handover: "h-1".into(),
             is_saved: false,
         };
         let said = claude.message(&begins, NOW);
-        assert_eq!(said[..2], [Output::Event(EventKind::TurnStarted), heard]);
+        assert!(said.contains(&heard), "{said:?}");
+        let again = json!({"type": "user", "uuid": "h-1", "isReplay": true});
+        assert_eq!(claude.message(&again, NOW), []);
     }
 
     #[test]

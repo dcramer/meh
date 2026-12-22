@@ -24,6 +24,7 @@ use tokio::{
 
 const THE_MESSAGE: &str = "Is it dry?";
 const LAST: &str = "And now?";
+const BEGINS_WITH: [&str; 2] = ["Use Bash {", "Use exec_command {"];
 const MEHD_ENDS_WITHIN: Duration = Duration::from_secs(20);
 const MAY_REPEAT: &str = "You may already have";
 
@@ -118,6 +119,9 @@ impl Case<'_> {
             };
         assert!(times > 0, "{name}: {all}\n{log:#?}");
         assert!(times <= 1 + warnings, "{name}: {all}\n{log:#?}");
+        let has_what_began_it =
+            place != Place::MidTurn || BEGINS_WITH.iter().any(|it| all.contains(it));
+        assert!(has_what_began_it, "{name}: {all}\n{log:#?}");
         assert!(
             warnings == 0 || may_be_in_its_gap,
             "{name}: {all}\n{log:#?}"
@@ -300,4 +304,59 @@ heard_once! {
     codex_hears_a_message_once_wherever_mehd_ends: Codex, NewTurn, MehdToo;
     codex_hears_a_message_once_mid_turn_wherever_it_ends: Codex, MidTurn, TheAgent;
     codex_hears_a_message_once_mid_turn_wherever_mehd_ends: Codex, MidTurn, MehdToo;
+}
+
+fn is_answered_in_order(worker: &Worker, thread: ThreadId, case: &str) {
+    let log = worker.after(thread, 0, 1000).unwrap();
+    let last = |is_it: fn(&EventKind) -> bool| log.iter().rposition(|event| is_it(&event.kind));
+    let read = last(|kind| matches!(kind, EventKind::Delivered { .. }));
+    let answered = last(|kind| matches!(kind, EventKind::AgentMessage { .. }));
+    assert!(read.is_some() && read < answered, "{case}: {log:#?}");
+}
+
+async fn a_message_sent_mid_turn_comes_before_its_answer(harness: Harness) {
+    let case = format!("{harness:?}, in order");
+    let bench = Bench::pretend(harness, false).await;
+    let (agents, worker) = bench.start();
+    looks_at_the_account(&agents, &bench).await;
+    let thread = says_it(&case, &bench, &worker, Place::MidTurn, When::ItsDone).await;
+    is_answered_in_order(&worker, thread, &case);
+}
+
+async fn a_command_sent_mid_turn_comes_before_its_answer() {
+    let case = "a command, in order";
+    let bench = Bench::pretend(Harness::ClaudeCode, false).await;
+    let (_agents, worker) = bench.start();
+    let mut updates = worker.updates();
+    let sleep = format!("Use Bash {}", json!({"command": "sleep 1"}));
+    let thread = bench.thread(&worker, &sleep).await;
+    let runs = |kind: &EventKind| matches!(kind, EventKind::Step(step) if step.status == StepStatus::Running);
+    soon(hears(&mut updates, runs), case).await;
+    bench.say(&worker, thread, "/cost").await;
+    let is_heard = |kind: &EventKind| matches!(kind, EventKind::Delivered { .. });
+    soon(hears(&mut updates, is_heard), case).await;
+    soon(settles(&worker, thread), case).await;
+    is_answered_in_order(&worker, thread, case);
+}
+
+#[test]
+#[ignore = "needs scripts/agents-for-tests.sh"]
+fn claude_reads_a_command_sent_mid_turn_before_it_answers() {
+    without_the_internet(a_command_sent_mid_turn_comes_before_its_answer());
+}
+
+#[test]
+#[ignore = "needs scripts/agents-for-tests.sh"]
+fn claude_reads_a_message_sent_mid_turn_before_it_answers() {
+    without_the_internet(a_message_sent_mid_turn_comes_before_its_answer(
+        Harness::ClaudeCode,
+    ));
+}
+
+#[test]
+#[ignore = "needs scripts/agents-for-tests.sh"]
+fn codex_reads_a_message_sent_mid_turn_before_it_answers() {
+    without_the_internet(a_message_sent_mid_turn_comes_before_its_answer(
+        Harness::Codex,
+    ));
 }

@@ -1,6 +1,6 @@
 use super::*;
 use crate::harness::odd::{Heard, all_is_quiet, dice};
-use rand::{RngExt, rngs::StdRng, seq::IndexedRandom};
+use rand::{RngExt, seq::IndexedRandom};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Does {
@@ -34,7 +34,6 @@ impl Does {
 struct ClaudeCode {
     node: Node,
     run: u64,
-    dice: StdRng,
     in_turn: bool,
     unread: Vec<String>,
     read: Arc<Mutex<Vec<String>>>,
@@ -70,12 +69,6 @@ impl ClaudeCode {
                 self.unread.push(handover.to_owned());
                 json!({})
             }
-            "what_it_heard" => {
-                let read = self.read.lock().unwrap();
-                let wanted = params["handovers"].as_array().unwrap().iter();
-                let has = wanted.filter(|it| read.iter().any(|read| *it == read));
-                json!({"has": has.collect::<Vec<_>>(), "would_show_the_rest": true})
-            }
             "interrupt" => {
                 self.does(Does::Fails).await;
                 json!({})
@@ -95,11 +88,11 @@ impl ClaudeCode {
             .await;
     }
 
-    async fn asks_the_model(&mut self, names: Value) {
+    async fn asks_the_model(&mut self) {
         self.in_turn = true;
         self.says(json!({"type": "system", "subtype": "status", "status": "requesting"}))
             .await;
-        self.says(json!({"type": "stream_event", "user_message_uuid": names,
+        self.says(json!({"type": "stream_event",
             "event": {"type": "message_start", "message": {"id": "m"}}}))
             .await;
     }
@@ -142,13 +135,9 @@ impl ClaudeCode {
                     self.says(json!({"type": "system", "subtype": "init"}))
                         .await;
                 }
-                let names_it = self.dice.random_bool(0.5);
-                let names = if names_it {
-                    json!(handover)
-                } else {
-                    Value::Null
-                };
-                self.asks_the_model(names).await;
+                self.says(json!({"type": "user", "uuid": handover, "isReplay": true}))
+                    .await;
+                self.asks_the_model().await;
             }
             Does::AnswersACommand if !self.in_turn => {
                 let Some(handover) = self.unread.pop() else {
@@ -159,7 +148,7 @@ impl ClaudeCode {
                 result["user_message_uuids"] = json!([handover]);
                 self.ends(result).await;
             }
-            Does::GoesOnByItself if !self.in_turn => self.asks_the_model(Value::Null).await,
+            Does::GoesOnByItself if !self.in_turn => self.asks_the_model().await,
             Does::IsDoneWithThat if self.runs => {
                 self.runs = false;
                 self.runs(json!([])).await;
@@ -199,7 +188,6 @@ async fn whatever_happens_claude_hears_each_message() {
         let claude_code = ClaudeCode {
             node,
             run: claude.run,
-            dice: crate::harness::odd::dice(seed ^ 0xc1),
             in_turn: false,
             unread: vec![],
             read: read.clone(),
