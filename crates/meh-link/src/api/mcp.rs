@@ -1,4 +1,7 @@
-use meh_proto::{extension::API, id::ThreadId};
+use meh_proto::{
+    extension::{API, SINCE_AGENTS},
+    id::ThreadId,
+};
 use serde::{Deserialize, Serialize};
 
 pub const PATH: &str = "/mcp";
@@ -27,6 +30,10 @@ impl Links {
         asks_for_tools: true,
         knows_extensions: API,
     };
+
+    pub fn stops_agents_itself(self) -> bool {
+        self.knows_extensions >= SINCE_AGENTS
+    }
 
     pub fn path(self) -> String {
         let asked = serde_urlencoded::to_string(self).expect("both are only text");

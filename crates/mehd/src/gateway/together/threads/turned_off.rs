@@ -12,10 +12,7 @@ use meh_link::{
     api::{Starting, ThreadCommand, order, work::Kind},
     shared::Where,
 };
-use meh_proto::{
-    extension::API,
-    id::{DeviceId, ThreadId},
-};
+use meh_proto::id::{DeviceId, ThreadId};
 
 pub fn may_start(view: &View, its: &Starting) -> Result<()> {
     let only = match its.start.on {
@@ -60,8 +57,7 @@ fn still_going(view: &View, on: DeviceId) -> Vec<(ThreadId, ())> {
 }
 
 pub fn stops_there(view: &mut View, on: DeviceId) {
-    let stops_them_itself = view.links_as(on).knows_extensions >= API;
-    if !stops_them_itself && !still_going(view, on).is_empty() {
+    if !view.links_as(on).stops_agents_itself() && !still_going(view, on).is_empty() {
         threads::hears_it(view, Kind::TurnedOff, on, stops_all);
     }
 }

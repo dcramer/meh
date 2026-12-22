@@ -11,7 +11,7 @@ use meh_link::{
     place,
 };
 use meh_proto::{
-    extension::API,
+    extension::SINCE_AGENTS,
     id::{SecretRequestId, SuggestionId},
 };
 use meh_testing::Pretend as _;
@@ -19,13 +19,13 @@ use meh_testing::Pretend as _;
 const OFF: &str = "Codex is off";
 
 impl Home {
-    fn turns(&self, on: bool) {
+    pub(super) fn turns(&self, on: bool) {
         let extension = Harness::Codex.slug().to_owned();
         let change = Change::TurnExtension { extension, on };
         self.gateway.set(change).unwrap();
     }
 
-    fn runs_on(&self, devices: &[DeviceId]) {
+    pub(super) fn runs_on(&self, devices: &[DeviceId]) {
         let change = Change::ExtensionRunsOn {
             extension: Harness::Codex.slug().to_owned(),
             runs_on: RunsOn::Only {
@@ -82,7 +82,7 @@ async fn a_message_that_waited_for_its_device_isnt_sent_to_an_agent_thats_off() 
     meh_testing::until(async || queue.why_not(), |all| *all == [why.clone()]).await;
     queue.home.turns(true);
     queue.comes_back_at(5);
-    meh_testing::comes_to_rest().await;
+    queue.nothing_comes().await;
     assert_eq!(queue.why_not(), [why], "sending it again is up to you");
 }
 
@@ -90,13 +90,19 @@ async fn a_message_that_waited_for_its_device_isnt_sent_to_an_agent_thats_off() 
 async fn a_device_from_before_agents_is_told_to_stop_and_a_newer_one_does_it_itself() {
     let mut home = Home::new();
     home.works();
+    let first_to_know = Links {
+        knows_extensions: SINCE_AGENTS,
+        ..Links::OURS
+    };
+    home.near.comes_back_as(&home.gateway, first_to_know);
     home.is_working();
     home.turns(false);
+    meh_testing::comes_to_rest().await;
     assert!(home.near.wasnt_asked(is_told(ThreadCommand::Interrupt)));
 
     home.turns(true);
     let older = Links {
-        knows_extensions: API - 1,
+        knows_extensions: SINCE_AGENTS - 1,
         ..Links::OURS
     };
     home.near.comes_back_as(&home.gateway, older);
@@ -112,7 +118,7 @@ async fn a_device_from_before_agents_doesnt_go_on_once_a_limit_is_over() {
     let mut home = Home::new();
     home.works();
     let older = Links {
-        knows_extensions: API - 1,
+        knows_extensions: SINCE_AGENTS - 1,
         ..Links::OURS
     };
     home.near.comes_back_as(&home.gateway, older);
