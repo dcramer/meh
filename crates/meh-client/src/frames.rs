@@ -81,61 +81,6 @@ fn frame(block: &Block) -> Option<Frame<'_>> {
     })
 }
 
-pub fn name(block: &Block) -> String {
-    let last = |uri: &str| {
-        let path = uri
-            .split(['?', '#'])
-            .next()
-            .unwrap_or_default()
-            .trim_end_matches('/');
-        decode(path.rsplit('/').next().unwrap_or(path))
-    };
-    match block {
-        Block::Image { name, .. } => name.clone().unwrap_or_else(|| "Image".into()),
-        Block::Audio { .. } => "Audio".into(),
-        Block::Resource { uri, .. } => last(uri),
-        Block::ResourceLink { name, uri, .. } => {
-            if name.is_empty() {
-                last(uri)
-            } else {
-                name.clone()
-            }
-        }
-        Block::App { uri, .. } => {
-            let name = last(uri).trim_end_matches(".html").replace(['-', '_'], " ");
-            let mut letters = name.chars();
-            letters
-                .next()
-                .map(|first| first.to_uppercase().chain(letters).collect())
-                .unwrap_or_default()
-        }
-        Block::Structured { .. } => "Data".into(),
-        Block::Text { .. } => "Text".into(),
-    }
-}
-
-fn decode(text: &str) -> String {
-    let mut bytes = vec![];
-    let mut rest = text.as_bytes();
-    while let [first, more @ ..] = rest {
-        let hex = more.get(..2).and_then(|hex| std::str::from_utf8(hex).ok());
-        match hex
-            .filter(|_| *first == b'%')
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-        {
-            Some(byte) => {
-                bytes.push(byte);
-                rest = &more[2..];
-            }
-            None => {
-                bytes.push(*first);
-                rest = more;
-            }
-        }
-    }
-    String::from_utf8(bytes).unwrap_or_else(|_| text.to_owned())
-}
-
 pub fn file_name(block: &Block) -> String {
     let ending = |mime: &str| match mime.split(';').next().unwrap_or_default() {
         "image/png" => "png",
@@ -171,7 +116,7 @@ pub fn file_name(block: &Block) -> String {
         )),
         Block::Audio { mime, .. } => format!("audio.{}", ending(mime)),
         Block::Resource { uri, mime, .. } => {
-            safe(last(uri).unwrap_or_else(|| format!("{}.{}", name(block), ending(mime))))
+            safe(last(uri).unwrap_or_else(|| format!("{}.{}", block.name(), ending(mime))))
         }
         Block::App { server, .. } => safe(format!("{server}.html")),
         Block::Structured { .. } => "data.json".into(),
@@ -309,32 +254,5 @@ mod tests {
             };
             assert_eq!(block(&[event], 1, 0), Some(&content[0]));
         }
-    }
-
-    #[test]
-    fn blocks_are_called_what_their_cards_call_them() {
-        let resource = |uri: &str| Block::Resource {
-            uri: uri.into(),
-            mime: "text/plain".into(),
-            data: Data::Text(String::new()),
-        };
-        assert_eq!(name(&resource("file:///work/sales.csv")), "sales.csv");
-        assert_eq!(
-            name(&resource("chart:///Loaves%20sold%20(made-up)")),
-            "Loaves sold (made-up)"
-        );
-        assert_eq!(name(&resource("file:///100%")), "100%");
-        assert_eq!(name(&resource("file:///%ff")), "%ff");
-        let app = Block::App {
-            server: "board".into(),
-            leads: None,
-            uri: "ui://board/task-list.html".into(),
-            html: Data::Text(String::new()),
-            domains: vec![],
-            input: serde_json::Value::Null,
-            result: serde_json::Value::Null,
-            given: None,
-        };
-        assert_eq!(name(&app), "Task list");
     }
 }

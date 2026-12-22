@@ -1,0 +1,278 @@
+use super::{Failure, Reads, Result, StoreError, exists};
+use meh_link::api::threads::ThingPage;
+use meh_proto::{
+    event::Event,
+    id::ThreadId,
+    thing::{At, Kind, Thing, Used},
+};
+use rusqlite::{Connection, Row, ToSql, Transaction, params};
+
+pub const TABLE: &str = "CREATE TABLE things (
+         thread TEXT NOT NULL REFERENCES threads (id) ON DELETE CASCADE,
+         seq INTEGER NOT NULL,
+         place INTEGER NOT NULL,
+         at_ms INTEGER NOT NULL,
+         kind TEXT NOT NULL,
+         title TEXT,
+         url TEXT,
+         used_by TEXT,
+         used_id TEXT,
+         about TEXT,
+         PRIMARY KEY (thread, seq, place)
+     ) STRICT, WITHOUT ROWID;
+     CREATE INDEX things_by_title ON things (thread, title) WHERE title IS NOT NULL;
+     CREATE INDEX things_by_url ON things (thread, url) WHERE url IS NOT NULL;
+     CREATE INDEX things_by_screen ON things (thread, used_by) WHERE used_by IS NOT NULL;";
+
+const ITS: &str = "SELECT seq, place, at_ms, kind, title, url, used_by, used_id, about FROM things";
+
+pub fn note(db: &Connection, thread: ThreadId, event: &Event) -> Result<()> {
+    for thing in Thing::all_in(event) {
+        put(db, thread, &thing)?;
+    }
+    Ok(())
+}
+
+fn put(db: &Connection, thread: ThreadId, thing: &Thing) -> Result<()> {
+    let id = thread.to_string();
+    let Thing {
+        at,
+        at_ms,
+        kind,
+        title,
+        url,
+        used,
+    } = thing;
+    let used = used.as_ref();
+    let (by, same) = match (used, url) {
+        (Some(used), _) => ("used_by", Some(&used.by)),
+        (None, Some(url)) => ("url", Some(url)),
+        (None, None) => ("title", title.as_ref()),
+    };
+    let mut alike = db.prepare_cached(&format!("{ITS} WHERE thread = ?1 AND {by} = ?2"))?;
+    let alike = alike.query_map(params![id, same], read)?;
+    let mut goes =
+        db.prepare_cached("DELETE FROM things WHERE (thread, seq, place) = (?1, ?2, ?3)")?;
+    for before in alike.collect::<rusqlite::Result<Vec<_>>>()? {
+        if thing.replaces(&before) {
+            goes.execute(params![
+                id,
+                before.at.seq.cast_signed(),
+                before.at.index as i64
+            ])?;
+        }
+    }
+    let kind = serde_json::to_value(kind)?;
+    db.prepare_cached(
+        "INSERT INTO things (thread, seq, place, at_ms, kind, title, url, used_by, used_id, about)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+    )?
+    .execute(params![
+        id,
+        at.seq.cast_signed(),
+        at.index as i64,
+        at_ms.cast_signed(),
+        kind.as_str(),
+        title,
+        url,
+        used.map(|used| &used.by),
+        used.map(|used| &used.id),
+        used.map(|used| &used.about),
+    ])?;
+    Ok(())
+}
+
+fn read(row: &Row) -> rusqlite::Result<Thing> {
+    let used: Option<String> = row.get(6)?;
+    let used = used.map(|by| {
+        Ok::<_, rusqlite::Error>(Used {
+            by,
+            id: row.get(7)?,
+            about: row.get(8)?,
+        })
+    });
+    let kind: String = row.get(3)?;
+    Ok(Thing {
+        at: At {
+            seq: row.get::<_, i64>(0)?.cast_unsigned(),
+            index: row.get::<_, i64>(1)? as usize,
+        },
+        at_ms: row.get::<_, i64>(2)?.cast_unsigned(),
+        kind: serde_json::from_value(kind.into()).unwrap_or(Kind::File),
+        title: row.get(4)?,
+        url: row.get(5)?,
+        used: used.transpose()?,
+    })
+}
+
+pub fn list_whats_there(tx: &Transaction) -> std::result::Result<(), Failure> {
+    let mut all = tx.prepare(
+        "SELECT thread, body FROM events
+         WHERE iif(json_valid(body), body ->> '$.kind' IN ('shown', 'screen_used'), 0)
+         ORDER BY thread, seq",
+    )?;
+    let mut all = all.query([])?;
+    let mut unreadable = 0;
+    while let Some(row) = all.next()? {
+        let (thread, body): (String, String) = (row.get(0)?, row.get(1)?);
+        match (thread.parse(), serde_json::from_str(&body)) {
+            (Ok(thread), Ok(event)) => note(tx, thread, &event)?,
+            _ => unreadable += 1,
+        }
+    }
+    if unreadable > 0 {
+        tracing::warn!(
+            unreadable,
+            "left what can't be read out of the list of what was shown"
+        );
+    }
+    Ok(())
+}
+
+impl Reads<'_> {
+    pub fn things(
+        &self,
+        thread: ThreadId,
+        words: &str,
+        before: Option<At>,
+        limit: usize,
+    ) -> Result<ThingPage> {
+        let _at_one_moment = self.db.unchecked_transaction()?;
+        if !exists(self.db, thread)? {
+            return Err(StoreError::NoThread);
+        }
+        let id = thread.to_string();
+        let mut count = self
+            .db
+            .prepare_cached("SELECT count(*) FROM things WHERE thread = ?1")?;
+        let total: i64 = count.query_row([&id], |row| row.get(0))?;
+        let (seq, place) =
+            before.map_or((i64::MAX, 0), |at| (at.seq.cast_signed(), at.index as i64));
+        let mut query = self.db.prepare_cached(&format!(
+            "{ITS} WHERE thread = ?1 AND (seq, place) < (?2, ?3) ORDER BY seq DESC, place DESC"
+        ))?;
+        let its: [&dyn ToSql; 3] = [&id, &seq, &place];
+        let mut items = vec![];
+        for thing in query.query_map(&its[..], read)? {
+            let thing = thing?;
+            if !thing.has(words) {
+                continue;
+            }
+            items.push(thing);
+            if items.len() > limit {
+                break;
+            }
+        }
+        let has_more = items.len() > limit;
+        items.truncate(limit);
+        Ok(ThingPage {
+            next: items.last().filter(|_| has_more).map(|last| last.at),
+            total: total as usize,
+            items,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        migrate::{Step, migrate},
+        store::{STEPS, Store, tests::with_thread},
+    };
+    use meh_proto::{
+        content::{Block, Data},
+        event::EventKind,
+    };
+
+    fn pictures(names: &[&str]) -> EventKind {
+        let picture = |name: &&str| Block::Image {
+            mime: "image/png".into(),
+            data: Data::Text(String::new()),
+            name: Some((*name).into()),
+            size: None,
+        };
+        EventKind::Shown {
+            content: names.iter().map(picture).collect(),
+            by: "show".into(),
+        }
+    }
+
+    fn titles(page: &ThingPage) -> Vec<&str> {
+        let titles = page.items.iter().map(|it| it.title.as_deref());
+        titles.map(Option::unwrap_or_default).collect()
+    }
+
+    #[test]
+    fn each_page_goes_on_where_the_last_one_ended_also_within_one_event() {
+        let mut store = Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        store.append(thread, 1, pictures(&["a", "b", "c"])).unwrap();
+        store.append(thread, 2, pictures(&["d", "e"])).unwrap();
+        let page = |words, before| store.reads().things(thread, words, before, 2).unwrap();
+        let first = page("", None);
+        let second = page("", first.next);
+        let third = page("", second.next);
+        assert_eq!(
+            [&first, &second, &third].map(titles),
+            [vec!["e", "d"], vec!["c", "b"], vec!["a"]]
+        );
+        assert_eq!((first.total, third.total, third.next), (5, 5, None));
+        let found = page("b", None);
+        assert_eq!(
+            (titles(&found), found.total, found.next),
+            (vec!["b"], 5, None)
+        );
+        let gone = store.reads().things(ThreadId::made_at(9), "", None, 2);
+        assert!(matches!(gone, Err(StoreError::NoThread)));
+    }
+
+    #[test]
+    fn what_is_shown_again_moves_to_the_top_and_counts_once() {
+        let mut store = Store::in_memory().unwrap();
+        let (thread, _) = with_thread(&mut store);
+        for names in [&["a", "b"][..], &["a"]] {
+            store.append(thread, 1, pictures(names)).unwrap();
+        }
+        let page = store.reads().things(thread, "", None, 100).unwrap();
+        assert_eq!((titles(&page), page.total), (vec!["a", "b"], 2));
+        assert_eq!(
+            store.summary(thread).unwrap().unwrap().last_shown,
+            Some(page.items[0].at.seq)
+        );
+    }
+
+    #[test]
+    fn what_was_shown_before_is_listed_and_a_damaged_line_is_left_out() {
+        let mut db = Connection::open_in_memory().unwrap();
+        let is_ours = |step: &Step| matches!(step, Step::Sql(sql) if *sql == TABLE);
+        let before = STEPS.iter().position(is_ours).unwrap();
+        migrate(&mut db, None, &STEPS[..before]).unwrap();
+        let thread = ThreadId::made_at(1);
+        let its = "INSERT INTO threads (id, project, summary, local) VALUES (?1, 'p', '{}', '{}')";
+        db.execute(its, [thread.to_string()]).unwrap();
+        let shown = |seq, names| Event {
+            seq,
+            at_ms: 1,
+            kind: pictures(names),
+        };
+        let line = |event: Event| serde_json::to_string(&event).unwrap();
+        let lines = [
+            line(shown(1, &["a", "b"])),
+            "x".into(),
+            r#"{"kind":"shown"}"#.into(),
+            line(shown(4, &["a"])),
+        ];
+        for (seq, body) in (1..).zip(lines) {
+            let line = "INSERT INTO events (thread, seq, body) VALUES (?1, ?2, ?3)";
+            db.execute(line, params![thread.to_string(), seq, body])
+                .unwrap();
+        }
+        migrate(&mut db, None, &STEPS).unwrap();
+        let all = format!("{ITS} ORDER BY seq DESC, place DESC");
+        let mut all = db.prepare(&all).unwrap();
+        let all = all.query_map([], read).unwrap();
+        let at: Vec<_> = all.map(|it| it.unwrap().at.to_string()).collect();
+        assert_eq!(at, ["4.0", "1.1"]);
+    }
+}

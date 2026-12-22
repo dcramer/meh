@@ -14,7 +14,6 @@ use crate::{
     look::{button_ground, look},
     over::{Answer, Line, Wait, then},
     rows::{Head, group},
-    settings::search::Search,
     setup::Setup,
     shell::Shell,
     ui::{self, Weight, field, mono},
@@ -221,7 +220,10 @@ impl Shell {
             });
         }
         if is_empty {
-            content.extend(self.why_no_offers(cx).or_else(|| Some(Search::nothing(cx))));
+            content.extend(
+                self.why_no_offers(cx)
+                    .or_else(|| Some(ui::nothing_found(cx))),
+            );
         }
         content.extend(cover);
         content

@@ -2,30 +2,49 @@ use crate::{
     page::{Page, PageEvent},
     panel::Region,
     shell::Shell,
+    ui,
     web::Web,
 };
 use gpui_kit::*;
-use meh_client::{copies::Copies, said::BlockRef};
-use std::rc::Rc;
+use meh_client::{copies::Copies, link::Link, said::BlockRef};
+use meh_link::words::sentence;
+use meh_proto::id::ThreadId;
+use std::{rc::Rc, time::Duration};
+
+const SAYS_ITS_LOADING_AFTER: Duration = Duration::from_millis(400);
 
 pub struct Large {
     pub page: Entity<Page>,
     pub bounds: Region,
+    has_waited: bool,
     _watching: [Subscription; 2],
 }
 
 impl Large {
     pub fn new(
         at: BlockRef,
+        (link, thread): (&Link, ThreadId),
         shell: &Shell,
         window: &mut Window,
         cx: &mut Context<Shell>,
-    ) -> Option<Self> {
+    ) -> Self {
         let page = Page::new(shell.hub.clone(), Copies::default(), window, cx);
-        let is_there = page.update(cx, |page, cx| page.open_only(shell.page.read(cx), at));
-        if !is_there {
-            return None;
-        }
+        let known = shell.page.read(cx);
+        let known = known
+            .event_at(at.seq)
+            .filter(|_| known.thread() == Some(thread));
+        page.update(cx, |page, _| page.open_only(link, thread, at, known));
+        let waits = page.downgrade();
+        cx.spawn(async move |shell, cx| {
+            cx.background_executor().timer(SAYS_ITS_LOADING_AFTER).await;
+            let _ = shell.update(cx, |shell, cx| {
+                if let Some(page) = waits.upgrade() {
+                    shell.has_waited_for(&page);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
         let said = cx.subscribe_in(
             &page,
             window,
@@ -40,18 +59,33 @@ impl Large {
             },
         );
         let changed = cx.observe(&page, |_, _, cx| cx.notify());
-        Some(Self {
+        Self {
             page,
             bounds: Rc::default(),
+            has_waited: false,
             _watching: [said, changed],
-        })
+        }
     }
 
     pub fn web(&self, cx: &App) -> Rc<Web> {
         self.page.read(cx).web().clone()
     }
 
-    pub fn render(&self) -> AnyElement {
+    pub fn has_waited(&mut self) {
+        self.has_waited = true;
+    }
+
+    pub fn has_failed(&self, cx: &App) -> bool {
+        self.page.read(cx).cant_show().is_some()
+    }
+
+    pub fn render(&self, cx: &App) -> AnyElement {
+        let page = self.page.read(cx);
+        let is_late = self.has_waited && !page.shows_only_one();
+        let says = page.cant_show().map(sentence);
+        if let Some(says) = says.or_else(|| is_late.then(|| "Loading.".to_owned())) {
+            return ui::quiet(says, cx).px(px(16.)).into_any_element();
+        }
         let bounds = self.bounds.clone();
         canvas(move |at, _, _| bounds.set(Some(at)), |_, (), _, _| {})
             .size_full()

@@ -167,12 +167,11 @@ impl Shell {
                 trial.it = went.it.or(trial.it.take());
             }
             if let Some(it) = &trial.it {
-                let tab = Tab {
-                    key: Key::Tool(it.id.clone()),
-                    name: it.is.tab().name.clone(),
-                    icon: it.is.tab().icon.clone(),
-                    news: true,
-                };
+                let tab = Tab::new(
+                    Key::Tool(it.id.clone()),
+                    &it.is.tab().name,
+                    &it.is.tab().icon,
+                );
                 shell.side.tabs.tries(tab, of.since);
                 shell.keep_tabs(cx);
             }

@@ -151,7 +151,7 @@ impl Shell {
             search.finds(&device.name, &also)
         });
         if all.is_empty() && search.is_on() {
-            return Search::nothing(cx);
+            return ui::nothing_found(cx);
         }
         let columns = Columns::in_a(width);
         let as_of = hub.as_of();

@@ -147,6 +147,8 @@ pub struct Summary {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub background: Vec<BackgroundTask>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_shown: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unread: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unread_because: Option<String>,
@@ -238,6 +240,7 @@ impl Summary {
             said: None,
             step: None,
             background: vec![],
+            last_shown: None,
             trying: None,
             notes: Notes::new(),
             unread: None,
@@ -261,6 +264,9 @@ impl Summary {
         match &event.kind {
             EventKind::Created { .. } => return Err(ApplyError::NotCreated),
             EventKind::Renamed { title } => self.title.clone_from(title),
+            EventKind::Shown { .. } | EventKind::ScreenUsed { .. } => {
+                self.last_shown = Some(event.seq);
+            }
             EventKind::TurnStarted => {
                 self.running = true;
                 self.blocked = false;

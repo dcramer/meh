@@ -16,6 +16,7 @@ use meh_proto::{
     },
     outline::Turn,
     readable::in_an_app,
+    thing::{At, Thing},
     thread::{Summary, Trail},
     ui::{Shown, Tab},
 };
@@ -263,6 +264,40 @@ pub struct ReadTrail {
 }
 
 endpoint!(ReadTrail: GET "/v2/threads/{thread}/trail" (thread), Read => Trail);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListThings {
+    pub thread: ThreadId,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub words: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<At>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+impl ListThings {
+    pub const MOST: usize = 100;
+
+    pub fn newest(thread: ThreadId) -> Self {
+        Self {
+            thread,
+            words: String::new(),
+            before: None,
+            limit: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThingPage {
+    pub items: Vec<Thing>,
+    pub total: usize,
+    #[serde(default)]
+    pub next: Option<At>,
+}
+
+endpoint!(ListThings: GET "/v2/threads/{thread}/things" (thread), Read => ThingPage);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListEvents {

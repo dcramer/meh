@@ -61,6 +61,7 @@ pub mod subthreads;
 pub mod system;
 pub mod tabs;
 pub mod tells;
+pub mod things;
 pub mod to_thread;
 pub mod todos;
 pub mod underway;

@@ -380,10 +380,7 @@ impl Shell {
             });
         }));
         let page = page::Page::new(hub.clone(), hub.read(cx).copies.clone(), window, cx);
-        watching.push(cx.observe_in(&page, window, |shell, _, window, cx| {
-            shell.things_changed(window, cx);
-            cx.notify();
-        }));
+        watching.push(cx.observe(&page, |_, _, cx| cx.notify()));
         watching.push(
             cx.subscribe_in(&page, window, |shell, _, event, window, cx| match event {
                 PageEvent::Wants(thread, wants) => {

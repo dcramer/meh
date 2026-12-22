@@ -14,7 +14,12 @@ use gpui_kit::{
     *,
 };
 pub use meh_client::words::sentence;
-use meh_client::{harness::agent_icon, look::Colours, pull_request::Tone};
+use meh_client::{
+    harness::agent_icon,
+    look::Colours,
+    pleasantries::{Moment, say},
+    pull_request::Tone,
+};
 use meh_proto::{profile::Harness, thread::State};
 use std::{
     cell::{Cell, RefCell},
@@ -640,6 +645,10 @@ pub fn quiet(text: impl Into<SharedString>, cx: &App) -> Div {
         .text_color(look(cx).quiet)
         .text_size(CONTROL)
         .child(text.into())
+}
+
+pub fn nothing_found(cx: &App) -> AnyElement {
+    quiet(say(Moment::NothingFound, meh_client::now_ms()), cx).into_any_element()
 }
 
 pub fn label(text: impl Into<SharedString>, cx: &App) -> Div {

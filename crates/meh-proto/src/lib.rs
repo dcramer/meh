@@ -18,6 +18,7 @@ pub mod skills;
 pub mod speech;
 pub mod system;
 pub mod tally;
+pub mod thing;
 pub mod thread;
 pub mod ui;
 pub mod watched;

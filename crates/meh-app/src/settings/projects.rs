@@ -3,7 +3,7 @@ use crate::{
     look::{button_ground, look},
     over::{Line, then},
     rows::{Head, Row, group, section},
-    settings::{habitat::HabitatOf, search::Search},
+    settings::habitat::HabitatOf,
     shell::{At, Shell},
     ui::{self, Weight, mono},
 };
@@ -52,7 +52,7 @@ impl Shell {
         });
         let rows: Vec<_> = rows.collect();
         let list = if rows.is_empty() && search.is_on() {
-            Search::nothing(cx)
+            ui::nothing_found(cx)
         } else if rows.is_empty() {
             ui::quiet("A project is a git repository that agents work on.", cx)
                 .text_size(ui::CONTROL)

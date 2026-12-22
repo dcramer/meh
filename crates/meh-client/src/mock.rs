@@ -22,6 +22,7 @@ pub fn parse_link(text: &str) -> Option<Scenario> {
 use crate::{
     link::{BoxFuture, Fake, Link, Pretends, Since, Told, unavailable},
     now_ms,
+    things::in_events,
 };
 use fixtures::{Seed, ThreadLog};
 use meh_link::{
@@ -48,10 +49,10 @@ use meh_link::{
             ActOnSuggestion, AnswerQuestion, ArchiveThread, AsksAThread as _, BeginEdit,
             CancelWait, ChooseModel, DeleteThread, DismissQuestion, DontResume, EditMessage,
             EventList, GetBlob, GetThread, GiveSecret, KeepNote, KeepThread, LeaveEdit,
-            LetTrialRun, ListEvents, ListPanels, ListScreens, ListTurns, LookInFolder, MarkUnread,
-            MoveMessage, PinThread, ReadThread, ReadTurn, RemoveMessage, RenameThread,
+            LetTrialRun, ListEvents, ListPanels, ListScreens, ListThings, ListTurns, LookInFolder,
+            MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn, RemoveMessage, RenameThread,
             RestoreThread, SearchThreads, SearchTitles, SendMessage, SendPaused, StartedThread,
-            StopTask, StopThread, StopTrial, ThreadsFound, UseScreen,
+            StopTask, StopThread, StopTrial, ThingPage, ThreadsFound, UseScreen,
         },
         todos::{PutOff, What},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
@@ -72,6 +73,7 @@ use meh_proto::{
     outline::{Turn, outline},
     pr::{PrCard, PrId},
     skills::{Skill, full_name},
+    thing::Thing,
     thread::Summary,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -679,6 +681,20 @@ impl Mock {
             LookInFolder::NAME => {
                 let LookInFolder { look, .. } = parse(body)?;
                 reply(&folder::see(self.lock().log(thread)?, &look))
+            }
+            ListThings::NAME => {
+                let asked: ListThings = parse(body)?;
+                let all = in_events(&self.lock().log(thread)?.events);
+                let total = all.len();
+                let is_wanted = |it: &Thing| {
+                    asked.before.is_none_or(|before| it.at < before) && it.has(&asked.words)
+                };
+                let mut items: Vec<_> = all.into_iter().filter(is_wanted).collect();
+                let limit = asked.limit.unwrap_or(ListThings::MOST);
+                let has_more = items.len() > limit;
+                items.truncate(limit);
+                let next = items.last().filter(|_| has_more).map(|last| last.at);
+                reply(&ThingPage { items, total, next })
             }
             ListTurns::NAME => {
                 let ListTurns { before, limit, .. } = parse(body)?;

@@ -12,17 +12,23 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
+    find::is_many,
+    known::Is,
     now_ms,
-    tabs::{Key, Kind, Tab, Thing, address},
+    tabs::{Tab, address, not_on},
     words,
 };
 use meh_link::api::OnScreen;
 use meh_proto::{
     pr::PULL_REQUEST_PANEL,
+    thing::Thing,
     ui::{Glance, Tab as Plugin},
 };
 use serde_json::Value;
 use std::fmt::Display;
+
+const NEWEST: usize = 5;
+pub(super) const BESIDE_A_ROW: f32 = 8.;
 
 pub fn icon_of(plugin: &Plugin) -> &str {
     if plugin.icon.is_empty() {
@@ -36,14 +42,12 @@ fn about(thing: &Thing) -> String {
     if let Some(used) = &thing.used {
         return used.about.clone();
     }
-    let Kind::Page = thing.kind else {
-        return thing.kind.word().to_owned();
-    };
-    let Key::Page(url) = &thing.tab.key else {
-        return String::new();
-    };
-    let at = address(url);
-    if at == thing.tab.name { "" } else { at }.to_owned()
+    let at = thing.url.as_deref().map(address);
+    match (at, &thing.title) {
+        (Some(at), Some(title)) if at != title => at.to_owned(),
+        (Some(_), _) => String::new(),
+        (None, _) => thing.kind.word().to_owned(),
+    }
 }
 
 impl Shell {
@@ -64,6 +68,7 @@ impl Shell {
         let running = self.render_running(&up, cx);
         let made = self.render_made(&up, cx);
         let is_empty = work.is_none() && running.is_none() && made.is_none() && say.is_empty();
+        let is_empty = is_empty && self.side.has_things.is_some();
         let is_heard = self.side.heard.is_enough();
         let trouble = self.side.trouble.clone();
         let body = div()
@@ -108,22 +113,65 @@ impl Shell {
         let now = now_ms();
         let screens = self.side.on_screen.iter().enumerate();
         let screens = screens.map(|(at, it)| self.render_on_screen(at, it, cx));
-        let is_up = |thing: &&Thing| up.iter().any(|up| up.opens.as_ref() == Some(&thing.tab));
+        let is_up = |thing: &&Thing| {
+            up.iter().any(|up| {
+                up.opens
+                    .as_ref()
+                    .is_some_and(|tab| tab.key == Tab::thing(thing).key)
+            })
+        };
         let mut rows: Vec<_> = screens.collect();
-        let things = self.side.things.not_on(&self.side.on_screen);
-        for (at, thing) in things.filter(|it| !is_up(it)).enumerate() {
-            let (more, when) = (about(thing), words::ago(thing.at_ms, now));
-            let mut tab = thing.tab.clone();
-            if let Some(used) = &thing.used {
-                tab.icon = self.icon_of_screens(&used.by, cx);
-            }
-            let row = self.render_opens(("thing", at), tab, more, when, cx);
-            rows.push(row.into_any_element());
+        let all = &self.side.things;
+        let is_many = is_many(all.total);
+        let most = if is_many { NEWEST } else { all.items.len() };
+        let things = not_on(&all.items, &self.side.on_screen).filter(|it| !is_up(it));
+        let things = things.take(most).enumerate();
+        rows.extend(things.map(|(at, thing)| self.render_thing(("thing", at), thing, now, cx)));
+        if is_many {
+            rows.push(self.render_all(all.total, cx));
+        }
+        if let Some(Is::Refused(_) | Is::Unreachable) = &self.side.has_things
+            && all.items.is_empty()
+            && self.side.trouble.is_none()
+        {
+            let why = self.side.has_things.as_ref();
+            let why = why.and_then(|is| self.hub.read(cx).board.why_not(is));
+            let why = why.map(|why| ui::quiet(why, cx).px(px(BESIDE_A_ROW)));
+            rows.extend(why.map(IntoElement::into_any_element));
         }
         (!rows.is_empty()).then(|| section(ui::label(self.shown_by(cx), cx), rows))
     }
 
-    fn shown_by(&self, cx: &App) -> String {
+    pub(super) fn render_thing(
+        &self,
+        id: impl Into<ElementId>,
+        thing: &Thing,
+        now: u64,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (more, when) = (about(thing), words::ago(thing.at_ms, now));
+        let mut tab = Tab::thing(thing);
+        if let Some(used) = &thing.used {
+            tab.icon = self.icon_of_screens(&used.by, cx);
+        }
+        self.render_opens(id, tab, more, when, cx)
+            .into_any_element()
+    }
+
+    fn render_all(&self, total: usize, cx: &mut Context<Self>) -> AnyElement {
+        let look = look(cx);
+        let says = format!("All {total}");
+        line("all-of-them", says.clone(), cx)
+            .items_center()
+            .h(px(32.))
+            .child(ui::icon("list").text_color(look.quiet))
+            .child(quietly(says, &look))
+            .child(ui::icon("chevron-right").text_color(look.faint))
+            .on_click(cx.listener(|shell, _, window, cx| shell.open_all_things(window, cx)))
+            .into_any_element()
+    }
+
+    pub(super) fn shown_by(&self, cx: &App) -> String {
         let profiles = &self.hub.read(cx).index.state.profiles;
         let profile = self.profile(cx).and_then(|id| profiles.get(&id));
         let agent = profile.map_or("The agent", |profile| profile.harness.short_name());
@@ -237,7 +285,7 @@ fn section(head: impl IntoElement, rows: Vec<AnyElement>) -> AnyElement {
 }
 
 fn list(rows: Vec<AnyElement>) -> Div {
-    div().flex().flex_col().mx(px(-8.)).children(rows)
+    div().flex().flex_col().mx(px(-BESIDE_A_ROW)).children(rows)
 }
 
 fn name(name: String) -> Div {

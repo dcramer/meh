@@ -10,7 +10,7 @@ use meh_client::{
     now_ms,
     printed::Says,
     pull_request::{Drawn, Together},
-    tabs::{Key, Tab, address, local_port},
+    tabs::{Tab, address, local_port},
     words,
 };
 use meh_link::api::threads::StopTask;
@@ -75,10 +75,10 @@ impl Shell {
 
     fn serves(&self, url: &str, name: String) -> Up {
         let port = local_port(url);
-        let is_it = |key: &Key| matches!(key, Key::Page(page) if local_port(page) == port);
-        let mut things = self.side.things.newest_first();
-        let shown = things.find(|thing| is_it(&thing.tab.key));
-        let shown = shown.map(|thing| thing.tab.clone());
+        let is_it = |page: &str| local_port(page) == port;
+        let mut things = self.side.things.items.iter();
+        let shown = things.find(|thing| thing.url.as_deref().is_some_and(is_it));
+        let shown = shown.map(Tab::thing);
         Up {
             name: shown.as_ref().map_or(name, |tab| tab.name.clone()),
             about: address(url).to_owned(),

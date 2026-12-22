@@ -2,15 +2,20 @@ use super::*;
 use crate::{
     board::{Happened, Stores, tests::board},
     look::Theme,
+    mock::{Mock, Pacing, Scenario},
     models::tests::model,
     sidebar::tests::Bench as Threads,
     tells::Platform,
 };
-use meh_link::{api::agents::ModelsOf, keys::DeviceKey};
+use meh_link::{
+    api::{ErrorCode, agents::ModelsOf},
+    keys::DeviceKey,
+};
 use meh_proto::{event::BackgroundTask, id::ProfileId, thread::Summary};
 use meh_testing::Pretend as _;
 use serde_json::json;
 use std::path::{Path, PathBuf};
+use tokio::runtime::Handle;
 
 #[derive(Default)]
 struct Page(Mutex<Vec<String>>);
@@ -722,4 +727,41 @@ async fn a_key_you_type_is_only_in_its_request_and_the_page_hears_how_it_went() 
         let kept = std::fs::read(&file).unwrap();
         assert!(!String::from_utf8_lossy(&kept).contains(value), "{file:?}");
     }
+}
+
+#[tokio::test]
+async fn one_block_shows_from_what_is_known_or_once_it_comes_or_says_why_not() {
+    let thread = ThreadId::made_at(1);
+    let at = |index| BlockRef { seq: 4, index };
+    let mock = Mock::new(Scenario::Typical, Pacing::Instant);
+    let link = mock.link(Handle::current());
+    let opens = |index, known| {
+        let mut bench = bench(Threads::new());
+        bench.page.open_only(&link, thread, at(index), known);
+        bench
+    };
+    let known = opens(0, Some(shows_a_page(4)));
+    assert!(known.page.shows_only_one());
+    assert_eq!(known.page.cant_show(), None);
+
+    let comes = |items| Ok(EventList { items, next: None });
+    let answers = |index, answer| {
+        let mut bench = opens(index, None);
+        assert!(!bench.page.shows_only_one() && bench.page.cant_show().is_none());
+        bench.comes(What::Only(at(index), answer));
+        let why = bench.page.cant_show().map(str::to_owned);
+        assert_eq!(bench.page.shows_only_one(), why.is_none());
+        why
+    };
+    assert_eq!(answers(0, comes(vec![shows_a_page(4)])), None);
+    for (index, items) in [
+        (0, vec![]),
+        (0, vec![shows_a_page(5)]),
+        (3, vec![shows_a_page(4)]),
+    ] {
+        assert_eq!(answers(index, comes(items)).as_deref(), Some(GONE));
+    }
+    let (code, message) = (ErrorCode::Offline, "atlas is offline".to_owned());
+    let refused = Err(ClientError::Refused { code, message });
+    assert_eq!(answers(0, refused).as_deref(), Some("atlas is offline"));
 }

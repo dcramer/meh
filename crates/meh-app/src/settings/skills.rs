@@ -4,7 +4,6 @@ use crate::{
     names,
     over::{Line, then},
     rows::{Head, Row, failed, group, needs_you, section, section_with},
-    settings::search::Search,
     setup::Setup,
     shell::{At, Shell},
     ui::{self, Weight, field, sentence},
@@ -50,7 +49,7 @@ impl Shell {
                     .text_size(ui::CONTROL)
                     .into_any_element()
             }
-            true => Search::nothing(cx),
+            true => ui::nothing_found(cx),
         });
         if !is_empty {
             let row = Row::new("Check for updates")

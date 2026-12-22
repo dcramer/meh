@@ -14,6 +14,7 @@ use meh_proto::{
     outline,
     pr::PrDetail,
     profile::Account,
+    thing::At,
     thread,
     watched::Built,
 };
@@ -129,6 +130,14 @@ requests! {
         } => super::TurnPage;
         Turn { thread: ThreadId, at: u64 } => Option<outline::Turn>;
         Trail { thread: ThreadId } => thread::Trail;
+        Things {
+            thread: ThreadId,
+            #[serde(default, skip_serializing_if = "String::is_empty")]
+            words: String,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            before: Option<At>,
+            limit: usize,
+        } => super::threads::ThingPage;
         SendFile {
             file: Wanted,
             #[serde(default)]

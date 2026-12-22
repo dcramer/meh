@@ -1,7 +1,6 @@
 use crate::{
     look::look,
     rows::{Head, Row, group},
-    settings::search::Search,
     shell::{At, Shell},
     ui,
 };
@@ -72,7 +71,7 @@ impl Shell {
                 .map(|its| self.model_row(key, its, false, cx))
                 .collect();
             return match rows.is_empty() {
-                true => Search::nothing(cx),
+                true => ui::nothing_found(cx),
                 false => group(rows),
             };
         }

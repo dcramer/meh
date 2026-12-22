@@ -10,7 +10,7 @@ use crate::{
     names::Named as _,
     over::{Line, then},
     rows::{Head, Row, chevron, group, needs_you, panel, section},
-    settings::{meters::meters, search::Search},
+    settings::meters::meters,
     shell::{At, Shell},
     ui::{self, Ring as _, Weight},
 };
@@ -66,7 +66,7 @@ impl Shell {
         let is_searched = search.is_on();
         content.extend(search.field);
         content.push(if cards.is_empty() && is_searched {
-            Search::nothing(cx)
+            ui::nothing_found(cx)
         } else if cards.is_empty() {
             let words = "A profile is a plan or a key, and the agents that use it.";
             ui::quiet(words, cx)

@@ -1,13 +1,12 @@
-use crate::{files::name_of, frames};
+use crate::files::name_of;
 use meh_link::api::OnScreen;
 use meh_proto::{
-    content::{Block, MODEL},
-    event::{Event, EventKind},
+    content::Block,
+    thing::{At, Kind, Thing},
 };
 use serde::{Deserialize, Serialize};
 
 const AT_ONCE: usize = 5;
-const UNTITLED: &str = "untitled";
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -17,6 +16,7 @@ pub enum Key {
     Block { seq: u64, index: usize },
     Picture(String),
     Screen { by: String, id: String },
+    Things,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -26,250 +26,93 @@ pub struct Tab {
     pub icon: String,
     #[serde(default)]
     pub news: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shows: Option<Kind>,
 }
 
 impl Tab {
-    pub fn screen(its: &OnScreen) -> Self {
+    pub fn new(key: Key, name: impl Into<String>, icon: impl Into<String>) -> Self {
         Self {
-            key: Key::Screen {
-                by: its.by.clone(),
-                id: its.id.clone(),
-            },
-            name: its.title.clone(),
-            icon: its.icon.clone(),
+            key,
+            name: name.into(),
+            icon: icon.into(),
             news: false,
+            shows: None,
         }
+    }
+
+    pub fn screen(its: &OnScreen) -> Self {
+        let key = Key::Screen {
+            by: its.by.clone(),
+            id: its.id.clone(),
+        };
+        Self::new(key, &its.title, &its.icon)
     }
 
     pub fn page(url: &str) -> Self {
-        Self {
-            key: Key::Page(url.to_owned()),
-            name: address(url).to_owned(),
-            icon: Kind::Page.icon().to_owned(),
-            news: false,
-        }
+        Self::new(Key::Page(url.to_owned()), address(url), icon_of(Kind::Page))
     }
 
     pub fn picture(path: &str) -> Self {
-        Self {
-            key: Key::Picture(path.to_owned()),
-            name: name_of(path),
-            icon: Kind::Picture.icon().to_owned(),
-            news: false,
-        }
+        let key = Key::Picture(path.to_owned());
+        Self::new(key, name_of(path), icon_of(Kind::Picture))
     }
 
     pub fn block(seq: u64, index: usize, block: &Block) -> Self {
+        let its = Thing {
+            url: None,
+            ..Thing::shown(At { seq, index }, 0, block)
+        };
+        Self::thing(&its)
+    }
+
+    pub fn thing(its: &Thing) -> Self {
+        let At { seq, index } = its.at;
+        let (key, unnamed) = match &its.url {
+            Some(url) => (Key::Page(url.clone()), address(url)),
+            None => (Key::Block { seq, index }, its.kind.word()),
+        };
+        let name = its.title.as_deref().unwrap_or(unnamed);
+        let is_the_same_by_its_title = its.url.is_none() && its.used.is_none();
+        let shows = its.title.as_ref().filter(|_| is_the_same_by_its_title);
         Self {
-            key: Key::Block { seq, index },
-            name: frames::name(block),
-            icon: Kind::of(block).icon().to_owned(),
-            news: false,
+            shows: shows.map(|_| its.kind),
+            ..Self::new(key, name, icon_of(its.kind))
         }
+    }
+
+    fn is_an_earlier(&self, tab: &Self) -> bool {
+        let is_block = matches!(self.key, Key::Block { .. });
+        self.key == tab.key
+            || is_block
+                && self.shows.is_some()
+                && (self.shows, &self.name) == (tab.shows, &tab.name)
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Page,
-    Drawing,
-    Table,
-    Chart,
-    Text,
-    Picture,
-    File,
-}
-
-impl Kind {
-    fn of(block: &Block) -> Self {
-        let mime = match block {
-            Block::ResourceLink { .. } => return Self::Page,
-            Block::Image { .. } => return Self::Picture,
-            Block::App { .. } => return Self::Drawing,
-            Block::Structured { .. } => return Self::Table,
-            Block::Text { .. } => return Self::Text,
-            Block::Audio { .. } => return Self::File,
-            Block::Resource { mime, .. } => mime.split(';').next().unwrap_or_default(),
-        };
-        match mime {
-            "text/html" | MODEL => Self::Drawing,
-            "text/csv" => Self::Table,
-            "application/vnd.meh.chart+json" => Self::Chart,
-            mime if mime.starts_with("image/") => Self::Picture,
-            mime if mime.starts_with("text/") => Self::Text,
-            _ => Self::File,
-        }
-    }
-
-    pub fn icon(self) -> &'static str {
-        match self {
-            Self::Page => "globe",
-            Self::Drawing | Self::Picture => "image",
-            Self::Table => "table",
-            Self::Chart => "chart-column",
-            Self::Text => "file-text",
-            Self::File => "file",
-        }
-    }
-
-    pub fn word(self) -> &'static str {
-        match self {
-            Self::Page => "Page",
-            Self::Drawing => "Drawing",
-            Self::Picture => "Picture",
-            Self::Table => "Table",
-            Self::Chart => "Chart",
-            Self::Text => "Text",
-            Self::File => "File",
-        }
-    }
-
-    fn gets_a_tab(self) -> bool {
-        matches!(self, Self::Page | Self::Drawing)
+pub fn icon_of(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Page => "globe",
+        Kind::Drawing | Kind::Picture => "image",
+        Kind::Table => "table",
+        Kind::Chart => "chart-column",
+        Kind::Text => "file-text",
+        Kind::File => "file",
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Thing {
-    pub tab: Tab,
-    pub kind: Kind,
-    pub seq: u64,
-    pub at_ms: u64,
-    pub used: Option<Used>,
-    titled: bool,
-    earlier: Vec<Key>,
+fn gets_a_tab(thing: &Thing) -> bool {
+    thing.used.is_none() && matches!(thing.kind, Kind::Page | Kind::Drawing)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Used {
-    pub by: String,
-    pub id: String,
-    pub about: String,
-}
-
-impl Used {
-    fn is_on(&self, its: &OnScreen) -> bool {
-        (&self.by, &self.id) == (&its.by, &its.id)
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Things {
-    newest_last: Vec<Thing>,
-    first: u64,
-    read: u64,
-}
-
-impl Things {
-    pub fn read(&mut self, events: &[Event]) {
-        let first = events.first().map_or(self.first, |event| event.seq);
-        if first < self.first {
-            *self = Self::default();
-        }
-        self.first = first;
-        let from = events.partition_point(|event| event.seq <= self.read);
-        for event in &events[from..] {
-            self.read = event.seq;
-            match &event.kind {
-                EventKind::Shown { content, .. } => {
-                    for (index, block) in content.iter().enumerate() {
-                        self.add(event, index, block);
-                    }
-                }
-                EventKind::ScreenUsed {
-                    by,
-                    id,
-                    title,
-                    about,
-                    content,
-                } => {
-                    if let Some(block) = content.first() {
-                        let used = Used {
-                            by: by.clone(),
-                            id: id.clone(),
-                            about: about.clone(),
-                        };
-                        self.add_used(event, block, title, used);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    fn add(&mut self, event: &Event, index: usize, block: &Block) {
-        let kind = Kind::of(block);
-        let mut tab = Tab::block(event.seq, index, block);
-        if let Block::ResourceLink { uri, name, .. } = block {
-            tab = Tab::page(uri);
-            if name != uri && !name.is_empty() {
-                tab.name.clone_from(name);
-            }
-        }
-        let titled = tab.name != UNTITLED;
-        if !titled {
-            tab.name = kind.word().to_owned();
-        }
-        let is_same = |thing: &Thing| {
-            thing.tab.key == tab.key
-                || (kind != Kind::Page
-                    && (titled, kind, &tab.name) == (thing.titled, thing.kind, &thing.tab.name)
-                    && titled)
-        };
-        let mut earlier = vec![];
-        if let Some(at) = self.newest_last.iter().position(is_same) {
-            let before = self.newest_last.remove(at);
-            earlier = before.earlier;
-            earlier.push(before.tab.key);
-        }
-        self.newest_last.push(Thing {
-            tab,
-            kind,
-            seq: event.seq,
-            at_ms: event.at_ms,
-            used: None,
-            titled,
-            earlier,
-        });
-    }
-
-    fn add_used(&mut self, event: &Event, block: &Block, title: &str, used: Used) {
-        let mut tab = Tab::block(event.seq, 0, block);
-        title.clone_into(&mut tab.name);
-        self.newest_last.retain(|thing| {
-            let is_same =
-                |its: &Used| its.by == used.by && (its.id == used.id || thing.tab.name == title);
-            !thing.used.as_ref().is_some_and(is_same)
-        });
-        self.newest_last.push(Thing {
-            tab,
-            kind: Kind::of(block),
-            seq: event.seq,
-            at_ms: event.at_ms,
-            used: Some(used),
-            titled: false,
-            earlier: vec![],
-        });
-    }
-
-    pub fn not_on(&self, screens: &[OnScreen]) -> impl Iterator<Item = &Thing> {
-        self.newest_first().filter(move |thing| {
-            let used = thing.used.as_ref();
-            !used.is_some_and(|used| screens.iter().any(|its| used.is_on(its)))
+pub fn not_on<'a>(things: &'a [Thing], screens: &[OnScreen]) -> impl Iterator<Item = &'a Thing> {
+    things.iter().filter(move |thing| {
+        let used = thing.used.as_ref();
+        !used.is_some_and(|used| {
+            let is_it = |its: &OnScreen| (&used.by, &used.id) == (&its.by, &its.id);
+            screens.iter().any(is_it)
         })
-    }
-
-    pub fn newest_first(&self) -> impl Iterator<Item = &Thing> {
-        self.newest_last.iter().rev()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.newest_last.is_empty()
-    }
-
-    pub fn of(&self, key: &Key) -> Option<&Thing> {
-        self.newest_last.iter().find(|thing| thing.tab.key == *key)
-    }
+    })
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -327,28 +170,30 @@ impl Tabs {
         }
     }
 
-    pub fn arrive(&mut self, things: &Things, is_seen: bool) -> Vec<Key> {
+    pub fn arrive(&mut self, newest_first: &[Thing], is_seen: bool) -> Vec<Key> {
         let looked = self.looked;
-        let mut new: Vec<_> = things
-            .newest_first()
-            .take_while(|thing| thing.seq > looked)
-            .filter(|thing| thing.kind.gets_a_tab())
+        let mut new: Vec<_> = newest_first
+            .iter()
+            .take_while(|thing| thing.at.seq > looked)
+            .filter(|thing| gets_a_tab(thing))
             .take(AT_ONCE)
+            .map(Tab::thing)
             .collect();
         new.reverse();
-        self.looked = things.newest_first().next().map_or(looked, |it| it.seq);
+        self.looked = newest_first
+            .first()
+            .map_or(looked, |it| it.at.seq.max(looked));
         let mut again = vec![];
-        for thing in new {
-            let is_it = |key: &Key| *key == thing.tab.key || thing.earlier.contains(key);
-            let is_here = self.at.as_ref().is_some_and(is_it);
+        for tab in new {
+            let is_here = self.current().is_some_and(|at| at.is_an_earlier(&tab));
             let tab = Tab {
                 news: !(is_here && is_seen),
-                ..thing.tab.clone()
+                ..tab
             };
             if is_here {
                 self.at = Some(tab.key.clone());
             }
-            match self.open.iter_mut().find(|open| is_it(&open.key)) {
+            match self.open.iter_mut().find(|open| open.is_an_earlier(&tab)) {
                 Some(open) => {
                     again.push(open.key.clone());
                     *open = tab;
@@ -357,6 +202,13 @@ impl Tabs {
             }
         }
         again
+    }
+
+    pub fn kept(&self) -> Self {
+        let mut kept = self.clone();
+        kept.open.retain(|tab| tab.key != Key::Things);
+        kept.at.take_if(|at| *at == Key::Things);
+        kept
     }
 
     pub fn tries(&mut self, tab: Tab, since: u64) {
@@ -438,7 +290,11 @@ pub fn local_port(url: &str) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::content::Data;
+    use crate::things::in_events;
+    use meh_proto::{
+        content::Data,
+        event::{Event, EventKind},
+    };
 
     #[test]
     fn a_port_or_a_bare_name_is_an_address_and_what_runs_in_a_page_is_not() {
@@ -493,10 +349,12 @@ mod tests {
         )
     }
 
-    fn things(events: &[Event]) -> Things {
-        let mut things = Things::default();
-        things.read(events);
-        things
+    fn things(events: &[Event]) -> Vec<Thing> {
+        in_events(events)
+    }
+
+    fn listed(things: &[Thing]) -> Vec<String> {
+        things.iter().map(|it| Tab::thing(it).name).collect()
     }
 
     fn names(tabs: &Tabs) -> Vec<&str> {
@@ -504,12 +362,7 @@ mod tests {
     }
 
     fn tool(id: &str) -> Tab {
-        Tab {
-            key: Key::Tool(id.into()),
-            name: id.into(),
-            icon: String::new(),
-            news: false,
-        }
+        Tab::new(Key::Tool(id.into()), id, "")
     }
 
     const DOCS: &str = "http://localhost:5173/";
@@ -611,14 +464,15 @@ mod tests {
             ..OnScreen::default()
         };
         let listed = |screens: &[OnScreen]| -> Vec<String> {
-            let all = all.not_on(screens);
-            all.map(|it| it.tab.name.clone()).collect()
+            not_on(&all, screens)
+                .map(|it| Tab::thing(it).name)
+                .collect()
         };
         assert_eq!(listed(&[]), ["2 to-dos", "Docs", "Logo"]);
         assert_eq!(listed(&[on("a")]), ["Docs", "Logo"]);
         assert_eq!(listed(&[on("a"), on("b")]), ["Logo"]);
-        let closed = all.not_on(&[]).next().unwrap();
-        assert_eq!(closed.tab.key, Key::Block { seq: 4, index: 0 });
+        let closed = &all[0];
+        assert_eq!(Tab::thing(closed).key, Key::Block { seq: 4, index: 0 });
         assert_eq!(closed.used.as_ref().unwrap().about, "localhost:3000");
     }
 
@@ -627,22 +481,56 @@ mod tests {
         let mut events = vec![used(1, "a", "To-dos"), used(2, "b", "To-dos")];
         events.push(shown(3, "To-dos", "image/png"));
         let all = things(&events);
-        let listed: Vec<_> = all.newest_first().map(|it| (it.seq, &it.used)).collect();
-        assert_eq!(listed.len(), 2);
-        assert!(listed[0].1.is_none() && listed[1].0 == 2);
+        assert_eq!(all.len(), 2);
+        assert!(all[0].used.is_none() && all[1].at.seq == 2);
         let mut tabs = Tabs::default();
         tabs.arrive(&all, true);
         assert!(tabs.open.is_empty(), "its card says so");
     }
 
     #[test]
-    fn what_was_shown_in_older_turns_is_listed_before_the_rest() {
-        let mut events = vec![drawing(5, "Logo"), page(6, DOCS, "Docs")];
-        let mut all = things(&events);
-        events.insert(0, drawing(2, "Tray icon"));
-        all.read(&events);
-        let listed: Vec<_> = all.newest_first().map(|it| it.tab.name.as_str()).collect();
-        assert_eq!(listed, ["Docs", "Logo", "Tray icon"]);
+    fn an_answer_from_before_opens_nothing_again() {
+        let mut tabs = Tabs::default();
+        let events = [page(3, DOCS, "Docs"), drawing(5, "Logo")];
+        tabs.arrive(&things(&events), true);
+        tabs.shut(&Key::Block { seq: 5, index: 0 });
+        tabs.arrive(&things(&events[..1]), true);
+        tabs.arrive(&things(&events), true);
+        assert_eq!(names(&tabs), ["Docs"]);
+    }
+
+    #[test]
+    fn a_picture_with_a_drawings_name_keeps_its_tab() {
+        let mut tabs = Tabs::default();
+        let mut events = vec![shown(2, "Logo", "image/png")];
+        tabs.open(Tab::thing(&things(&events)[0]));
+        events.push(drawing(4, "Logo"));
+        tabs.arrive(&things(&events), true);
+        assert_eq!(names(&tabs), ["Logo", "Logo"]);
+        assert_eq!(tabs.at, Some(Key::Block { seq: 2, index: 0 }));
+    }
+
+    #[test]
+    fn a_drawing_opened_from_its_card_is_redrawn_in_its_tab() {
+        let mut tabs = Tabs::default();
+        let mut events = vec![drawing(2, "Logo")];
+        let EventKind::Shown { content, .. } = &events[0].kind else {
+            unreachable!()
+        };
+        tabs.open(Tab::block(2, 0, &content[0]));
+        events.push(drawing(4, "Logo"));
+        tabs.arrive(&things(&events), true);
+        assert_eq!(names(&tabs), ["Logo"]);
+        assert_eq!(tabs.at, Some(Key::Block { seq: 4, index: 0 }));
+    }
+
+    #[test]
+    fn the_whole_list_isnt_open_after_a_restart() {
+        let mut tabs = Tabs::default();
+        tabs.open(tool("changes"));
+        tabs.open(Tab::new(Key::Things, "From Claude", "list"));
+        let kept = tabs.kept();
+        assert_eq!((names(&kept), &kept.at), (vec!["changes"], &None));
     }
 
     #[test]
@@ -654,8 +542,7 @@ mod tests {
         ]);
         tabs.arrive(&all, true);
         assert!(tabs.open.is_empty());
-        let listed: Vec<_> = all.newest_first().map(|it| it.tab.name.as_str()).collect();
-        assert_eq!(listed, ["Plan", "Costs"]);
+        assert_eq!(listed(&all), ["Plan", "Costs"]);
     }
 
     #[test]
@@ -691,8 +578,7 @@ mod tests {
     #[test]
     fn drawings_without_a_title_are_not_the_same_one() {
         let all = things(&[drawing(1, "untitled"), drawing(2, "untitled")]);
-        let named: Vec<_> = all.newest_first().map(|it| it.tab.name.as_str()).collect();
-        assert_eq!(named, ["Drawing", "Drawing"]);
+        assert_eq!(listed(&all), ["Drawing", "Drawing"]);
     }
 
     #[test]

@@ -17,7 +17,6 @@ use crate::{
     said::{self, About, BlockRef, Heard, Opens, Place, Said, ScreenRef},
     sending::Sending,
     subthreads,
-    tabs::Things,
     tells::{Answering, AppReply, Host, Tells},
 };
 use base64::{Engine as _, prelude::BASE64_STANDARD as STANDARD};
@@ -65,6 +64,7 @@ fn away_since_ms(index: &Index, listed: &Listed) -> Option<u64> {
 mod tests;
 
 const DRAW: &str = "draw";
+const GONE: &str = "it isn't there anymore";
 
 pub trait View {
     fn run(&self, script: &str);
@@ -144,6 +144,7 @@ enum What {
     Older(Box<TurnPage>),
     Step(u64, Option<Step>),
     Turn(u64, Option<Turn>),
+    Only(BlockRef, Result<EventList, ClientError>),
     AppAnswered(u64, Result<Value, ClientError>),
     SecretTold(SecretRequestId, Result<(), ClientError>),
     Settled(Option<(About, Option<MessageId>)>, Ended),
@@ -346,6 +347,7 @@ pub struct Conversation<V> {
     subthreads: Option<(ThreadId, BTreeMap<ThreadId, subthreads::Now>)>,
     held: Option<(ThreadId, Option<Held>)>,
     only: Option<(BlockRef, Block)>,
+    cant_show: Option<String>,
     answering: Option<Answering>,
     opening: Option<Opening>,
     starting_view: Option<Span>,
@@ -400,6 +402,7 @@ impl<V: View> Conversation<V> {
             subthreads: None,
             held: None,
             only: None,
+            cant_show: None,
             answering: None,
             opening: None,
             starting_view: None,
@@ -781,28 +784,47 @@ impl<V: View> Conversation<V> {
         self.following = Some(link.relay(following, move |news| mail.send(What::News(news))));
     }
 
-    pub fn open_only(&mut self, from: &Self, at: BlockRef) -> bool {
-        let found = (|| {
-            let open = from.lock();
-            let copy = open.copy.as_ref()?;
-            let event = copy.events.iter().find(|event| event.seq == at.seq)?;
-            let block = frames::block(&copy.events, at.seq, at.index)?;
-            Some((
-                open.link.clone()?,
-                open.thread?,
-                event.clone(),
-                block.clone(),
-            ))
-        })();
-        let Some((link, thread, event, block)) = found else {
-            return false;
+    pub fn open_only(&mut self, link: &Link, thread: ThreadId, at: BlockRef, known: Option<Event>) {
+        self.serve(link, thread, None);
+        self.opens(|| Opening::of(Screen::Block));
+        if let Some(event) = known {
+            return self.shows_only(at, event);
+        }
+        let asked = link.ask(ListEvents {
+            thread,
+            after: at.seq.saturating_sub(1),
+            limit: None,
+            whole: true,
+        });
+        self.bring(asked, move |events| What::Only(at, events));
+    }
+
+    fn shows_only(&mut self, at: BlockRef, event: Event) {
+        let block = Some(&event).filter(|event| event.seq == at.seq);
+        let block = block.and_then(|event| frames::blocks(event).get(at.index));
+        let Some(block) = block.cloned() else {
+            self.cant_show = Some(GONE.to_owned());
+            return;
         };
         self.lock().only = Some(event);
-        self.serve(&link, thread, None);
         self.only = Some((at, block));
-        self.opens(|| Opening::of(Screen::Block));
         self.load();
-        true
+    }
+
+    pub fn shows_only_one(&self) -> bool {
+        self.only.is_some()
+    }
+
+    pub fn cant_show(&self) -> Option<&str> {
+        self.cant_show.as_deref()
+    }
+
+    pub fn event_at(&self, seq: u64) -> Option<Event> {
+        self.read(|copy| {
+            let at = copy.events.binary_search_by_key(&seq, |event| event.seq);
+            at.ok().map(|at| copy.events[at].clone())
+        })
+        .flatten()
     }
 
     fn opens(&mut self, opening: impl FnOnce() -> Opening) {
@@ -939,6 +961,13 @@ impl<V: View> Conversation<V> {
                 let events = whole.as_deref();
                 self.tell(&Tells::Turn { seq, events });
             }
+            What::Only(at, events) => match events {
+                Ok(events) => match events.items.into_iter().next() {
+                    Some(event) => self.shows_only(at, event),
+                    None => self.cant_show = Some(GONE.to_owned()),
+                },
+                Err(error) => self.cant_show = Some(board.why(&error)),
+            },
             What::Settled(about, ended) => self.settled(about, ended),
             What::SecretTold(request, told) => {
                 let error = told.err().map(|error| board.why(&error));
@@ -1428,9 +1457,5 @@ impl<V: View> Conversation<V> {
         let (block, link, thread) = (self.block(at)?, self.link()?, self.thread()?);
         let asked = blocks::bytes(block.clone(), &self.copies, &link, thread);
         Some((block, asked))
-    }
-
-    pub fn read_things(&self, things: &mut Things) {
-        self.read(|copy| things.read(&copy.events));
     }
 }

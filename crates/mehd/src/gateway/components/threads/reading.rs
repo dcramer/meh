@@ -9,8 +9,8 @@ use meh_link::{
     api::{
         TurnPage, order,
         threads::{
-            EventList, GetThread, ListEvents, ListThreads, ListTurns, ListedThread, ReadTrail,
-            ReadTurn, SearchTitles, ThreadList, ThreadsFound,
+            EventList, GetThread, ListEvents, ListThings, ListThreads, ListTurns, ListedThread,
+            ReadTrail, ReadTurn, SearchTitles, ThingPage, ThreadList, ThreadsFound,
         },
     },
     find::{titles, with_those_above},
@@ -138,6 +138,22 @@ pub async fn read_trail(gateway: Gateway, caller: Caller, asked: ReadTrail) -> R
         }
         failed => failed,
     }
+}
+
+pub async fn list_things(gateway: Gateway, caller: Caller, asked: ListThings) -> Result<ThingPage> {
+    let ListThings {
+        thread,
+        words,
+        before,
+        limit,
+    } = asked;
+    let things = order::Things {
+        thread,
+        words,
+        before,
+        limit: limit.unwrap_or(ListThings::MOST).clamp(1, ListThings::MOST),
+    };
+    asks_about(&gateway, &caller, thread, things).await
 }
 
 pub async fn list_events(gateway: Gateway, caller: Caller, asked: ListEvents) -> Result<EventList> {

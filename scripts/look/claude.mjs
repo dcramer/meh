@@ -443,15 +443,16 @@ async function turn(run, words, handover) {
       return end();
     }
     if (what === 'pictures') {
-      await say("I'll look at each of them.");
-      const files = Array.from({ length: 7 }, (_, at) => `screen-${at + 1}.png`);
+      await say("I'll look at the first ones.");
+      const count = Number(words.match(/\d+/)?.[0] ?? 7);
+      const files = Array.from({ length: count }, (_, at) => `screen-${at + 1}.png`);
       for (const [at, file] of files.entries()) {
         const data = picture(at + 1);
         writeFileSync(join(folders.get(run), file), Buffer.from(data, 'base64'));
-        await step('Read', { file_path: file }, [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data } }], 50);
+        if (at < 7) await step('Read', { file_path: file }, [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data } }], 50);
       }
-      await tool('image_show', { files });
-      await say('All seven look right.');
+      for (let at = 0; at < count; at += 7) await tool('image_show', { files: files.slice(at, at + 7) });
+      await say('They all look right.');
       return end();
     }
     if (what === 'models') {

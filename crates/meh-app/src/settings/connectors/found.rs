@@ -111,7 +111,7 @@ impl Shell {
             let all = || ui::quiet("That's all of them.", cx).into_any_element();
             content.push(self.why_no_offers(cx).unwrap_or_else(all));
         } else if found.is_empty() {
-            content.push(Search::nothing(cx));
+            content.push(ui::nothing_found(cx));
         }
         let groups = by_source(found).into_iter().map(|(source, offers)| {
             let offers = self.render_cells(offers, 1, window, cx);

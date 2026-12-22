@@ -127,7 +127,7 @@ impl Shell {
         });
         let nothing = rows.is_none().then(|| match tools.all.is_empty() {
             true => group([Row::new("No tools").render(cx)]),
-            false => Search::nothing(cx),
+            false => ui::nothing_found(cx),
         });
         let top = div()
             .pt(px(28.))

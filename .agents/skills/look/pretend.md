@@ -21,7 +21,7 @@ What you type decides what the pretend agents do. Rows with * need Claude.
 | `#checkout` * | A subthread tree of a project in full swing: some ask, some run with helpers, some are done and one failed. `#release`, `#search`, `#coupon` and the others in `scripts/look/storefront.mjs` go with it. |
 | `#december` * | A long thread. Then say `#more`, and then `#rush` in it: plans, 32 finished subthreads with their steps, and three that run or ask. For the graph. |
 | `nest` * | Two subthreads: one that finishes after it starts the three of `split`, and one that keeps running. |
-| `pictures` * | Seven pictures it looks at in its steps, and then shows. |
+| `pictures` * | Seven pictures it looks at in its steps, and then shows. `pictures 250` shows that many, for the side panel's list. |
 | `links` * | Links to files: with a line, with a full path, a picture and a 60 MB build outside the worktree, and some that shouldn't open. |
 | `show` * | A table, a drawing and a page, for the side panel's tabs. |
 | `mocks` * | A small page, a tall one, and a question about it. |

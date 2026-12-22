@@ -1,7 +1,6 @@
 use super::found::is_match;
 use crate::{
     rows::{Head, group, section_of},
-    settings::search::Search,
     shell::{At, Shell},
     ui::{self, Weight},
 };
@@ -41,7 +40,7 @@ impl Shell {
             true if has_none => ui::quiet("Its agents have no connectors.", cx)
                 .text_size(ui::CONTROL)
                 .into_any_element(),
-            true => Search::nothing(cx),
+            true => ui::nothing_found(cx),
             false => group(rows),
         };
         let content = div().flex().flex_col().gap(px(12.));
@@ -92,7 +91,7 @@ impl Shell {
         if has_none {
             content.extend(self.why_no_offers(cx));
         } else if offers.is_empty() && found.is_empty() {
-            content.push(Search::nothing(cx));
+            content.push(ui::nothing_found(cx));
         }
         if !offers.is_empty() {
             let columns = self.columns(window);

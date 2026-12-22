@@ -3,11 +3,7 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
-use meh_client::{
-    find::is_many,
-    pleasantries::{Moment, say},
-    sidebar::Page,
-};
+use meh_client::{find::is_many, sidebar::Page};
 use meh_link::find::score;
 use std::collections::BTreeMap;
 
@@ -27,13 +23,6 @@ impl Search {
     pub fn finds(&self, name: &str, also: &[Option<&str>]) -> bool {
         let also: Vec<_> = also.iter().copied().flatten().collect();
         score(&self.typed, name, &also.join(" ")).is_some()
-    }
-
-    pub fn nothing(cx: &App) -> AnyElement {
-        let words = say(Moment::NothingFound, meh_client::now_ms());
-        ui::quiet(words, cx)
-            .text_size(ui::CONTROL)
-            .into_any_element()
     }
 }
 

@@ -73,6 +73,7 @@ pub fn routes() -> Routes {
         .on(reading::list_turns)
         .on(reading::read_turn)
         .on(reading::read_trail)
+        .on(reading::list_things)
         .on(reading::list_events)
         .sends(files::get_blob)
         .sends(files::get_file)
