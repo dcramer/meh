@@ -3,7 +3,7 @@ use super::{
     Actor,
 };
 use crate::{
-    habitat::{Habitat, LivesIn, OnUnsaved, PutAway, Restored},
+    habitat::{Habitat, LivesIn, OnUnsaved, Restored},
     now_ms,
     runner::{AttachedScript, ScriptId, ScriptKind, StartScript},
     search_path,
@@ -35,7 +35,7 @@ pub(super) type Unpacking = Beside<Result<Restored>>;
 pub(super) struct Cleaning {
     script: Option<String>,
     pub(super) running: CleaningRun,
-    how: PutAway,
+    on_unsaved: OnUnsaved,
     done: Option<oneshot::Sender<Result<Cleanup>>>,
 }
 
@@ -87,10 +87,7 @@ impl Actor {
                 running.disarm();
                 (Some(script_id), done)
             }),
-            how: PutAway {
-                on_unsaved: OnUnsaved::Save,
-                merged_at: None,
-            },
+            on_unsaved: OnUnsaved::Save,
             done: None,
         });
     }
@@ -98,18 +95,18 @@ impl Actor {
     pub(super) async fn clean(
         &mut self,
         cleanup: Option<String>,
-        how: PutAway,
+        on_unsaved: OnUnsaved,
         done: oneshot::Sender<Result<Cleanup>>,
     ) {
         if let Some(cleaning) = self.cleaning.as_mut()
             && cleaning.done.is_none()
         {
             cleaning.script = cleanup.or_else(|| cleaning.script.take());
-            cleaning.how = how;
+            cleaning.on_unsaved = on_unsaved;
             cleaning.done = Some(done);
             return;
         }
-        match self.can_clean(cleanup.as_deref(), &how).await {
+        match self.can_clean(cleanup.as_deref(), on_unsaved).await {
             Ok(None) => {}
             Ok(Some(cleanup)) => return drop(done.send(Ok(cleanup))),
             Err(error) => return drop(done.send(Err(error))),
@@ -118,7 +115,7 @@ impl Actor {
         self.happened(self.what_it_leaves(None));
         let habitat = self.habitat();
         let Some(script) = cleanup.filter(|_| habitat.is_there()) else {
-            return self.remove_folder(how, Some(done)).await;
+            return self.remove_folder(on_unsaved, Some(done)).await;
         };
         let (folder, thread, port) = (habitat.runs_in(), self.thread, self.local.port);
         let runs = script.clone();
@@ -147,12 +144,16 @@ impl Actor {
                 running.disarm();
                 (id, done)
             }),
-            how,
+            on_unsaved,
             done: Some(done),
         });
     }
 
-    async fn can_clean(&mut self, cleanup: Option<&str>, how: &PutAway) -> Result<Option<Cleanup>> {
+    async fn can_clean(
+        &mut self,
+        cleanup: Option<&str>,
+        on_unsaved: OnUnsaved,
+    ) -> Result<Option<Cleanup>> {
         if self.local.lives_in == LivesIn::Folder {
             return Ok(Some(Cleanup::Kept));
         }
@@ -167,10 +168,10 @@ impl Actor {
                 && now_ms().saturating_sub(*at_ms) < CLEAN_AGAIN_MS
                 && archived_at_ms.is_none_or(|since_ms| *at_ms >= since_ms)
         });
-        if just_failed || self.is_used(how) || is_coming_back || self.cleaning.is_some() {
+        if just_failed || self.is_used(on_unsaved) || is_coming_back || self.cleaning.is_some() {
             return Ok(Some(Cleanup::Kept));
         }
-        if how.on_unsaved != OnUnsaved::Save {
+        if on_unsaved != OnUnsaved::Save {
             return Ok(None);
         }
         let look = self.habitat().look().await?;
@@ -193,20 +194,20 @@ impl Actor {
             .stop_processes(&[self.thread], None)
             .await;
         let Err(error) = result else {
-            let is_used = self.is_used(&cleaning.how);
+            let is_used = self.is_used(cleaning.on_unsaved);
             let mut local = self.next_local();
             local.cleanup_failed = None;
             let ran = cleaning.script.filter(|_| !is_used);
             local.cleaned_in_vain = ran.map(|script| (now_ms(), script));
             self.keep(local);
             if !is_used {
-                self.remove_folder(cleaning.how, cleaning.done).await;
+                self.remove_folder(cleaning.on_unsaved, cleaning.done).await;
             } else if let Some(done) = cleaning.done {
                 let _ = done.send(Ok(Cleanup::Kept));
             }
             return;
         };
-        let goes_without_it = self.gives_up() && !self.is_used(&cleaning.how);
+        let goes_without_it = self.gives_up() && !self.is_used(cleaning.on_unsaved);
         let mut local = self.next_local();
         let before = local.cleanup_failed.take();
         let is_archived = self.summary.archived.is_some();
@@ -235,7 +236,7 @@ impl Actor {
         change.local = Some(local);
         self.happened(change);
         if goes_without_it {
-            return self.remove_folder(cleaning.how, cleaning.done).await;
+            return self.remove_folder(cleaning.on_unsaved, cleaning.done).await;
         }
         if let Some(done) = cleaning.done {
             let _ = done.send(Ok(Cleanup::Kept));
@@ -263,9 +264,9 @@ impl Actor {
             && self.would_rest()
     }
 
-    fn is_used(&self, how: &PutAway) -> bool {
+    fn is_used(&self, on_unsaved: OnUnsaved) -> bool {
         let is_archived = self.summary.archived.is_some();
-        let may_be_open = how.on_unsaved == OnUnsaved::Save;
+        let may_be_open = on_unsaved == OnUnsaved::Save;
         self.summary.as_stored().running || !(is_archived || may_be_open && self.is_over())
     }
 
@@ -286,19 +287,15 @@ impl Actor {
 
     async fn remove_folder(
         &mut self,
-        how: PutAway,
+        on_unsaved: OnUnsaved,
         done: Option<oneshot::Sender<Result<Cleanup>>>,
     ) {
-        let mut put_away = self.habitat().put_away(how.clone()).await;
+        let mut put_away = self.habitat().put_away(on_unsaved).await;
         if let Err(error) = &put_away
             && self.gives_up()
         {
             meh_telemetry::report!(error, "gen_ai.conversation.id" = %self.thread, "deletes a worktree that couldn't be saved");
-            let anyway = PutAway {
-                on_unsaved: OnUnsaved::GoAnyway,
-                ..how
-            };
-            put_away = self.habitat().put_away(anyway).await;
+            put_away = self.habitat().put_away(OnUnsaved::GoAnyway).await;
         }
         if matches!(put_away, Ok(Some(_))) {
             let mut local = self.next_local();

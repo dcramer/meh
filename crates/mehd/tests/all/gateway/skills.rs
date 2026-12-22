@@ -378,7 +378,7 @@ async fn the_gateway_says_which_skills_an_agent_has_in_a_thread_or_a_new_one() {
     git(&worktree(cleaned), "commit -q -m Back");
     settled(worker).await;
     worker.archive(cleaned, Archived::ByHand).await.unwrap();
-    let clean = worker.clean(cleaned, None, None, OnUnsaved::Save).await;
+    let clean = worker.clean(cleaned, None, OnUnsaved::Save).await;
     assert_eq!(clean.unwrap(), Cleanup::Removed);
     assert!(!worktree(cleaned).exists());
     for by in [&remote.app, &phone] {

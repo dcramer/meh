@@ -8,8 +8,8 @@ use super::{
 use crate::{
     git::Result as Done,
     habitat::{
-        Habitat, Leaving, Look, NewTree, NotTaken, OnUnsaved, Pushed, PutAway, Question, Reply,
-        Repos, Restored, Taken,
+        Habitat, Leaving, Look, NewTree, NotTaken, OnUnsaved, Pushed, Question, Reply, Repos,
+        Restored, Taken,
         taken::LARGEST_TAKEN_OUT,
         worktree::{self, Worktree},
     },
@@ -431,9 +431,9 @@ impl Habitat for Sandbox {
         })
     }
 
-    fn put_away(&self, how: PutAway) -> Reply<'_, Option<Leaving>> {
+    fn put_away(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<Leaving>> {
         Box::pin(async move {
-            if self.is_there() && !self.save(how.on_unsaved).await? {
+            if self.is_there() && !self.save(on_unsaved).await? {
                 return Ok(None);
             }
             let ended = self.runtime.end_room(self.thread).await;
@@ -441,11 +441,6 @@ impl Habitat for Sandbox {
             self.in_repo(move |repo, its| {
                 let leaving = clone::put_away(repo, &its.tree)?;
                 its.lodging.room.rests();
-                if let Some(commit) = how.merged_at
-                    && let Err(error) = worktree::drop_branch_merged_at(repo, &its.tree, &commit)
-                {
-                    tracing::warn!("exception.message" = %error, "couldn't delete a merged branch");
-                }
                 Ok::<_, WorkerError>(Some(leaving))
             })
             .await

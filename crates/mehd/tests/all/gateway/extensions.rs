@@ -728,7 +728,7 @@ async fn one_that_asks_to_cleans_up_once_its_data_goes() {
     let worker = remote.desk.worker();
     let makes_room = async || {
         worker
-            .clean(finished, None, None, mehd::worker::OnUnsaved::Save)
+            .clean(finished, None, mehd::worker::OnUnsaved::Save)
             .await
             .unwrap()
     };

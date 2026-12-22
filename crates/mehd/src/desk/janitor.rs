@@ -1,4 +1,5 @@
 mod archiving;
+mod branches;
 mod cleaned;
 mod leftovers;
 mod measuring;
@@ -34,6 +35,7 @@ enum Chore {
     MeasureFolders,
     CleanWorktrees,
     DeleteWhatsLeft,
+    DropMergedBranches,
     ForgetSnapshots,
     NoteWhatCameBack,
     CleanChats,
@@ -51,9 +53,10 @@ impl Chore {
         Self::FindStale,
         Self::MeasureFolders,
     ];
-    const SLOW: [Self; 9] = [
+    const SLOW: [Self; 10] = [
         Self::CleanWorktrees,
         Self::DeleteWhatsLeft,
+        Self::DropMergedBranches,
         Self::ForgetSnapshots,
         Self::NoteWhatCameBack,
         Self::CleanChats,
@@ -67,7 +70,7 @@ impl Chore {
         match self {
             Self::MeasureFolders => MEASURES_EVERY,
             Self::DeleteWhatsLeft => DELETES_AGAIN_EVERY,
-            Self::ForgetSnapshots => FORGETS_EVERY,
+            Self::DropMergedBranches | Self::ForgetSnapshots => FORGETS_EVERY,
             _ => EVERY,
         }
     }
@@ -85,6 +88,7 @@ impl Chore {
             Self::MeasureFolders => "couldn't measure the folders",
             Self::CleanWorktrees => "couldn't clean up worktrees",
             Self::DeleteWhatsLeft => "couldn't delete what's left of worktrees",
+            Self::DropMergedBranches => "couldn't delete merged branches",
             Self::ForgetSnapshots => "couldn't delete old snapshots",
             Self::NoteWhatCameBack => "couldn't note what came back",
             Self::CleanChats => "couldn't clean up after chats",
@@ -146,6 +150,7 @@ impl Janitor {
             Chore::MeasureFolders => desk.measure_folders().await,
             Chore::CleanWorktrees => desk.clean_worktrees(&mut self.worktrees, now_ms()).await,
             Chore::DeleteWhatsLeft => desk.delete_whats_left().await,
+            Chore::DropMergedBranches => desk.drop_merged_branches().await,
             Chore::ForgetSnapshots => desk.forget_snapshots(&mut self.due).await,
             Chore::NoteWhatCameBack => desk.note_what_came_back(),
             Chore::CleanChats => desk.clean_chats().await,

@@ -30,6 +30,9 @@ const WITH_A_FOLDER: &str = "SELECT id, project, summary, local
 const TO_FORGET: &str = "SELECT id, summary FROM threads
      WHERE archived_at_ms IS NOT NULL AND removed IS 1 AND forgotten IS NOT 1
      AND archived_at_ms <= ?1 ORDER BY id";
+const PUT_AWAY: &str = "SELECT id, local, summary ->> '$.pr' IS NOT NULL FROM threads
+     WHERE archived_at_ms IS NOT NULL AND removed IS 1 AND forgotten IS NOT 1
+     AND archived_at_ms <= ?1";
 const OF_THESE: &str = "SELECT id, summary, local FROM threads
      WHERE id IN (SELECT value FROM json_each(?1))";
 
@@ -38,6 +41,13 @@ pub struct OpenThread {
     pub project: ProjectId,
     pub summary: Summary,
     pub kept_ms: u64,
+}
+
+pub struct PutAway {
+    pub thread: ThreadId,
+    pub repo: PathBuf,
+    pub tree: Worktree,
+    pub has_pr: bool,
 }
 
 pub struct Below {
@@ -139,6 +149,21 @@ impl Reads<'_> {
     pub fn to_forget(&self, archived_by_ms: u64) -> Result<Vec<(ThreadId, Summary)>> {
         let by = i64::try_from(archived_by_ms).unwrap_or(i64::MAX);
         self.each(TO_FORGET, [by], |row| Ok((id(row)?, json(row, 1)?)))
+    }
+
+    pub fn put_away_by(&self, archived_by_ms: u64) -> Result<Vec<PutAway>> {
+        let by = i64::try_from(archived_by_ms).unwrap_or(i64::MAX);
+        let all = self.each(PUT_AWAY, [by], |row| {
+            Ok((id(row)?, json::<Local>(row, 1)?, row.get(2)?))
+        })?;
+        let all = all.into_iter().filter(|(_, local, _)| !local.is_chat);
+        let all = all.map(|(thread, local, has_pr)| PutAway {
+            thread,
+            repo: local.repo,
+            tree: local.worktree,
+            has_pr,
+        });
+        Ok(all.collect())
     }
 
     pub fn these(&self, threads: &BTreeSet<ThreadId>) -> Result<Vec<(ThreadId, Summary, Local)>> {

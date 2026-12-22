@@ -1,3 +1,4 @@
+mod branches;
 mod changes;
 mod chat;
 mod look;
@@ -28,13 +29,13 @@ const LOOKS_WITHIN: Duration = Duration::from_secs(5);
 #[cfg(test)]
 pub(crate) use submodules::tests::Project;
 
+pub use branches::{PutAwayTree, drop_merged};
 pub use changes::{changes, diff};
 pub use chat::{commit_all, start_chat, start_chat_over};
 pub use look::{Look, OnUnsaved, last_worked_in_ms, look};
 pub use naming::{free_name, is_named_after, name_branch, slug};
 pub use put_away::{
-    Leaving, comes_back_at, delete, delete_whats_left, discard, drop_branch_merged_at, forget,
-    put_away, restore,
+    Leaving, comes_back_at, delete, delete_whats_left, discard, forget, put_away, restore,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -135,6 +136,11 @@ pub(super) fn own_branch(branch: &str) -> String {
 
 pub(super) fn kept(branch: &str) -> String {
     format!("refs/meh/{}", own_name(branch))
+}
+
+pub fn where_it_ended(repo: &Path, branch: &str) -> Option<String> {
+    let mut there = [own_branch(branch), kept(branch)].into_iter();
+    there.find(|its| commit_at(repo, its).is_some())
 }
 
 pub(super) fn uncommitted(branch: &str) -> String {

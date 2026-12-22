@@ -28,4 +28,4 @@ pub use question::{Question, Withdraws};
 pub use waits::{
     MOST_WAITS, News, Other, Others, Over, Seen, Unheard, begins, look_again_at, would_end,
 };
-pub use worktree::{Goes, Worktree, is_finished, when_it_goes};
+pub use worktree::{Goes, STAYS_ARCHIVED_MS, Worktree, is_finished, when_it_goes};

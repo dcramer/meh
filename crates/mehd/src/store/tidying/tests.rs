@@ -99,6 +99,7 @@ fn nothing_looked_for_every_minute_reads_all_threads() {
         (&*WITH_PR.replace("?1", "9"), "threads_by_pr"),
         (OF_CHATS, "threads_of_chats"),
         (WITH_A_FOLDER, "threads_with_a_folder"),
+        (&*PUT_AWAY.replace("?1", "9"), "threads_to_forget"),
         (&*TO_FORGET.replace("?1", "9"), "threads_to_forget"),
     ] {
         let plan = format!("EXPLAIN QUERY PLAN {query}");

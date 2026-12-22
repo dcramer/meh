@@ -3,7 +3,7 @@ use meh_proto::id::ThreadId;
 use mehd::{
     git::command,
     habitat::{
-        Habitat, LivesIn, NewTree, NotTaken, OnUnsaved, PutAway, Repo, Repos, Taken, Worktree,
+        Habitat, LivesIn, NewTree, NotTaken, OnUnsaved, Repo, Repos, Taken, Worktree,
         sandbox::{Lodgers, NewSandbox, OnDevice, Sandbox, room::Room},
     },
     home::Home,
@@ -120,11 +120,7 @@ impl Life {
     }
 
     async fn is_put_away(&self, on_unsaved: OnUnsaved) -> bool {
-        let how = PutAway {
-            on_unsaved,
-            merged_at: None,
-        };
-        let leaving = self.sandbox.put_away(how).await.unwrap();
+        let leaving = self.sandbox.put_away(on_unsaved).await.unwrap();
         leaving.map(|leaving| leaving.delete().unwrap()).is_some()
     }
 }

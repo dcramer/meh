@@ -10,7 +10,6 @@ use meh_link::{
     shared::advanced::TemporaryLimit,
 };
 use meh_proto::{
-    event::PrState,
     id::{ProjectId, ThreadId},
     thread::Summary,
 };
@@ -190,15 +189,11 @@ impl Desk {
         let state = self.state();
         let project = state.projects.get(&folder.project);
         let script = project.and_then(|project| project.setup.cleanup.clone());
-        let merged = self
-            .known_pr(thread)
-            .filter(|pr| folder.is_archived() && pr.state == PrState::Merged);
-        let merged_at = merged.map(|pr| pr.head).filter(|head| !head.is_empty());
         let on_unsaved = match folder.is_archived() {
             true => OnUnsaved::SaveSome,
             false => OnUnsaved::Save,
         };
-        worker.clean(thread, script, merged_at, on_unsaved).await
+        worker.clean(thread, script, on_unsaved).await
     }
 
     async fn is_short(&self, limit: TemporaryLimit, all_bytes: u64) -> Result<bool, WorkerError> {

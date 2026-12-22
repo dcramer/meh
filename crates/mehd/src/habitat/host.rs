@@ -1,7 +1,7 @@
 use super::{
-    Habitat, NotTaken, Pushed, PutAway, Question, Reply, Repos, Restored, Taken,
+    Habitat, NotTaken, OnUnsaved, Pushed, Question, Reply, Repos, Restored, Taken,
     taken::find_file,
-    worktree::{self, Leaving, Look, OnUnsaved, Worktree},
+    worktree::{self, Leaving, Look, Worktree},
 };
 use crate::{
     git,
@@ -159,8 +159,10 @@ impl Habitat for Host {
         Box::pin(async { Ok(false) })
     }
 
-    fn put_away(&self, how: PutAway) -> Reply<'_, Option<Leaving>> {
-        self.in_repo(move |repo, host| put_away(repo, host, how.on_unsaved, how.merged_at))
+    fn put_away(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<Leaving>> {
+        self.in_repo(move |repo, host| {
+            worktree::put_away(repo, &host.tree, on_unsaved, host.is_chat)
+        })
     }
 
     fn restore(&self) -> Reply<'_, Restored> {
@@ -189,20 +191,4 @@ fn push(tree: &Worktree, passage: Option<&Passage>) -> git::Result<Pushed> {
         origin: on_github("origin"),
         upstream: on_github("upstream"),
     })
-}
-
-fn put_away(
-    repo: &Path,
-    host: &Host,
-    on_unsaved: OnUnsaved,
-    merged_at: Option<String>,
-) -> git::Result<Option<Leaving>> {
-    let leaving = worktree::put_away(repo, &host.tree, on_unsaved, host.is_chat)?;
-    if leaving.is_some()
-        && let Some(commit) = merged_at
-        && let Err(error) = worktree::drop_branch_merged_at(repo, &host.tree, &commit)
-    {
-        tracing::warn!("exception.message" = %error, "couldn't delete a merged branch");
-    }
-    Ok(leaving)
 }

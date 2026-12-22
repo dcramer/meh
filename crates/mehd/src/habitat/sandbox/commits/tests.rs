@@ -343,6 +343,23 @@ fn what_was_packed_earlier_never_replaces_what_came_later() {
 }
 
 #[test]
+fn a_room_that_was_put_away_needs_no_branch_for_its_commits() {
+    let project = Project::new();
+    let (repo, room) = (project.repo(), project.room("Work", "main"));
+    commit(&room.tree.path, "work");
+    let packed = project.packs(&room);
+    project.takes(&room, &packed).unwrap();
+    let ended = room.head();
+    put_away(&repo, &room.tree).unwrap().delete().unwrap();
+    git(&repo, ["branch", "-D", &room.tree.branch]).unwrap();
+
+    let theirs = pack_for_a_room(&project.store, &repo, &room.tree.branch).unwrap();
+    assert_eq!(theirs.commit, ended);
+    project.takes(&room, &packed).unwrap();
+    assert_eq!(at_home(&project, &room), Some(ended), "it comes back");
+}
+
+#[test]
 fn nothing_an_agent_planted_runs_outside() {
     let project = Project::new();
     let room = project.room("Planted", "main");

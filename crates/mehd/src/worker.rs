@@ -14,7 +14,7 @@ use crate::{
     files::Files,
     git::GitError,
     habitat::{
-        self, Folder, Habitat, Host, LivesIn, NewSandbox, NewTree, PutAway, Repo, Repos, Worktree,
+        self, Folder, Habitat, Host, LivesIn, NewSandbox, NewTree, Repo, Repos, Worktree,
         sandbox::Sandbox,
     },
     log_error, now_ms,
@@ -301,7 +301,7 @@ enum Command {
     Restore(oneshot::Sender<Result<()>>),
     Clean {
         cleanup: Option<String>,
-        how: PutAway,
+        on_unsaved: OnUnsaved,
         done: oneshot::Sender<Result<Cleanup>>,
     },
     Forget {
@@ -1518,15 +1518,14 @@ impl Worker {
         &self,
         thread: ThreadId,
         cleanup: Option<String>,
-        merged_at: Option<String>,
         on_unsaved: OnUnsaved,
     ) -> Result<Cleanup> {
-        let how = PutAway {
-            on_unsaved,
-            merged_at,
-        };
         let (done, result) = oneshot::channel();
-        let clean = Command::Clean { cleanup, how, done };
+        let clean = Command::Clean {
+            cleanup,
+            on_unsaved,
+            done,
+        };
         self.ask(thread, clean).await?;
         let cleanup = result.await.map_err(|_| WorkerError::Gone)??;
         if let Cleanup::RemovedInPart(why) = &cleanup {

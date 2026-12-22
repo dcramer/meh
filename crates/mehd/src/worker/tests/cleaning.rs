@@ -20,13 +20,10 @@ async fn a_finished_threads_worktree_makes_room_and_comes_back_with_its_work() {
     let mut bench = Bench::new();
     let (thread, folder) = finished_with_work(&mut bench).await;
     let worker = bench.worker.clone();
-    let clean = worker.clean(thread, None, None, OnUnsaved::SaveSome).await;
+    let clean = worker.clean(thread, None, OnUnsaved::SaveSome).await;
     assert_eq!(clean.unwrap(), Cleanup::Kept, "it isn't archived");
     assert_eq!(
-        worker
-            .clean(thread, None, None, OnUnsaved::Save)
-            .await
-            .unwrap(),
+        worker.clean(thread, None, OnUnsaved::Save).await.unwrap(),
         Cleanup::Removed
     );
     assert!(!folder.exists());
@@ -51,7 +48,7 @@ async fn a_worktree_with_nothing_in_it_is_still_known_to_be_empty_once_its_gone(
     bench.finish().await;
     bench
         .worker
-        .clean(thread, None, None, OnUnsaved::Save)
+        .clean(thread, None, OnUnsaved::Save)
         .await
         .unwrap();
     let local = bench.worker.local(thread).unwrap();
@@ -66,12 +63,7 @@ async fn a_thread_that_works_or_is_pinned_keeps_its_worktree() {
     let thread = bench.thread("one").await;
     bench.started().await;
     let worker = bench.worker.clone();
-    let makes_room = || async {
-        worker
-            .clean(thread, None, None, OnUnsaved::Save)
-            .await
-            .unwrap()
-    };
+    let makes_room = || async { worker.clean(thread, None, OnUnsaved::Save).await.unwrap() };
     assert_eq!(makes_room().await, Cleanup::Kept, "it works");
     bench.finish().await;
     worker.pin(thread, true).await.unwrap();
@@ -87,8 +79,7 @@ async fn a_message_stops_making_room_and_the_worktree_stays() {
     let began = bench.dir.join("began");
     let hangs = Some(format!("echo x > {}; sleep 600", began.display()));
     let worker = bench.worker.clone();
-    let cleaning =
-        tokio::spawn(async move { worker.clean(thread, hangs, None, OnUnsaved::Save).await });
+    let cleaning = tokio::spawn(async move { worker.clean(thread, hangs, OnUnsaved::Save).await });
     appears(&began).await;
     bench.tell(thread, "from another thread").await;
     bench.started().await;
@@ -123,7 +114,7 @@ async fn work_that_couldnt_come_back_stays_saved_until_it_does() {
     let (thread, folder) = archived(&mut bench).await;
     std::fs::write(folder.join("notes"), "not committed").unwrap();
     let worker = bench.worker.clone();
-    let clean = worker.clean(thread, None, None, OnUnsaved::Save).await;
+    let clean = worker.clean(thread, None, OnUnsaved::Save).await;
     assert_eq!(clean.unwrap(), Cleanup::Removed);
 
     std::fs::create_dir(&folder).unwrap();
@@ -159,7 +150,7 @@ async fn an_archived_worktree_goes_even_if_its_cleanup_script_keeps_failing() {
     let ran = bench.dir.join("ran");
     let script = format!("echo x >> {}; exit 1", ran.display());
     let worker = bench.worker.clone();
-    let clean = || worker.clean(thread, Some(script.clone()), None, OnUnsaved::SaveSome);
+    let clean = || worker.clean(thread, Some(script.clone()), OnUnsaved::SaveSome);
     let times = || std::fs::read_to_string(&ran).unwrap().lines().count();
     for _ in 0..2 {
         assert_eq!(clean().await.unwrap(), Cleanup::Kept);
@@ -167,7 +158,7 @@ async fn an_archived_worktree_goes_even_if_its_cleanup_script_keeps_failing() {
     }
     a_day_later(&mut bench, thread);
     let worker = bench.worker.clone();
-    let clean = worker.clean(thread, Some(script), None, OnUnsaved::SaveSome);
+    let clean = worker.clean(thread, Some(script), OnUnsaved::SaveSome);
     assert_eq!(clean.await.unwrap(), Cleanup::Removed);
     assert_eq!(times(), 2);
     assert!(!folder.exists());
@@ -187,9 +178,7 @@ async fn an_archived_worktree_that_cant_be_saved_stays_until_its_given_up() {
     let clean = async |bench: &Bench, script: Option<&str>| {
         let script = script.map(str::to_owned);
         let worker = &bench.worker;
-        worker
-            .clean(thread, script, None, OnUnsaved::SaveSome)
-            .await
+        worker.clean(thread, script, OnUnsaved::SaveSome).await
     };
     let mut local = bench.worker.local(thread).unwrap();
     local.stuck_since_ms = Some(1);
@@ -212,7 +201,7 @@ async fn a_worktree_that_was_deleted_by_hand_is_done_with_without_its_cleanup_sc
     let (thread, folder) = archived(&mut bench).await;
     std::fs::remove_dir_all(&folder).unwrap();
     let worker = bench.worker.clone();
-    let clean = worker.clean(thread, Some("true".into()), None, OnUnsaved::Save);
+    let clean = worker.clean(thread, Some("true".into()), OnUnsaved::Save);
     assert_eq!(clean.await.unwrap(), Cleanup::Removed);
     worker.restore(thread).await.unwrap();
     assert!(folder.join(".git").exists());

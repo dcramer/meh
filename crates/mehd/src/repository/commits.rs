@@ -1,6 +1,7 @@
 use super::{fetch, has_commit};
 use crate::{
     git::{GitError, Result, git, git_bytes},
+    habitat::where_it_ended,
     passage::Passage,
     scratch::Scratch,
 };
@@ -10,7 +11,8 @@ use std::{ffi::OsStr, path::Path};
 const MOST_PACKED: usize = 32 * 1024 * 1024;
 
 pub fn pack(repo: &Path, branch: &str) -> Result<Commits> {
-    let own = format!("refs/heads/{branch}");
+    let own = where_it_ended(repo, branch);
+    let own = own.ok_or_else(|| GitError::Git(format!("{branch} is gone")))?;
     let commit = git(
         repo,
         ["rev-parse", "--verify", &format!("{own}^{{commit}}")],
@@ -54,7 +56,7 @@ pub fn receive(
     let known = || has_commit(repo, commit);
     let unpack = || match bundle.0.is_empty() {
         true => Ok(()),
-        false => take_in(repo, branch, &bundle.0),
+        false => take_in(repo, commit, &bundle.0),
     };
     if !known() && (unpack().is_err() || !known()) {
         let _ = fetch(repo, passage);
@@ -77,26 +79,78 @@ pub fn receive(
     Ok(())
 }
 
-fn take_in(repo: &Path, branch: &str, bundle: &[u8]) -> Result<()> {
+fn take_in(repo: &Path, commit: &str, bundle: &[u8]) -> Result<()> {
     let scratch = Scratch::new()?;
     let file = scratch.join("commits.bundle");
     std::fs::write(&file, bundle)?;
-    let from = format!("refs/heads/{branch}");
     let only_that = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head"];
     let args = only_that.iter().map(OsStr::new);
-    git(repo, args.chain([file.as_os_str(), from.as_ref()])).map(drop)
+    git(repo, args.chain([file.as_os_str(), commit.as_ref()])).map(drop)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
-        habitat::create,
+        git::commit_at,
+        habitat::{OnUnsaved, create, restore},
         repository::{
             DEVICES, clone,
             fixture::{Repo, commit, give_identity},
         },
     };
+
+    #[test]
+    fn commits_still_travel_once_their_branch_is_gone() {
+        let here = Repo::new();
+        let there = here.dir.join("there");
+        clone(here.dir.join("remote.git").to_str().unwrap(), &there, None).unwrap();
+        let tree = here.thread("Work");
+        commit(tree.folder(), "work");
+        let ended = git(tree.folder(), ["rev-parse", "HEAD"]).unwrap();
+        assert!(here.puts_away(&tree, OnUnsaved::Save));
+        assert!(here.drops_branch(&tree, &ended));
+
+        let sent = pack(&here.repo(), &tree.branch).unwrap();
+        assert_eq!(sent.commit, ended);
+        assert!(!sent.bundle.0.is_empty());
+        receive(&there, &sent, None, None).unwrap();
+        assert!(has_commit(&there, &ended));
+
+        restore(&here.repo(), &tree).unwrap();
+        git(tree.folder(), ["branch", "-m", "its-own"]).unwrap();
+        commit(tree.folder(), "later");
+        assert!(
+            pack(&here.repo(), &tree.branch).is_err(),
+            "never an old one"
+        );
+    }
+
+    #[test]
+    fn what_another_device_sends_changes_no_branch() {
+        let here = Repo::new();
+        let tree = here.thread("Work");
+        commit(tree.folder(), "work");
+        let mut sent = pack(&here.repo(), &tree.branch).unwrap();
+        let own = format!("refs/heads/{}", tree.branch);
+        let forced = format!("+{}:refs/heads/main", sent.commit);
+        let header = sent
+            .bundle
+            .0
+            .windows(2)
+            .position(|it| it == b"\n\n")
+            .unwrap();
+        let named = String::from_utf8(sent.bundle.0[..header].to_vec()).unwrap();
+        let named = named.replace(&own, &forced);
+        sent.bundle.0.splice(..header, named.into_bytes());
+
+        let there = here.dir.join("there");
+        clone(here.dir.join("remote.git").to_str().unwrap(), &there, None).unwrap();
+        let main = || commit_at(&there, "refs/heads/main").unwrap();
+        let before = main();
+        let _ = receive(&there, &sent, None, None);
+        assert_eq!(main(), before);
+    }
 
     #[test]
     fn commits_travel_to_another_computer_and_back() {

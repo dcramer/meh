@@ -1974,12 +1974,7 @@ async fn cleanup_script_survives_mehd_detach_and_removes_worktree() {
     let clean_script = script.clone();
     let _clean_task = tokio::spawn(async move {
         let _ = clean_worker
-            .clean(
-                thread,
-                Some(clean_script),
-                None,
-                mehd::worker::OnUnsaved::Save,
-            )
+            .clean(thread, Some(clean_script), mehd::worker::OnUnsaved::Save)
             .await;
     });
     meh_testing::until(async || pid_file.exists(), |ok| *ok).await;
@@ -1999,12 +1994,7 @@ async fn cleanup_script_survives_mehd_detach_and_removes_worktree() {
     let clean_script2 = script.clone();
     let adopt_clean = tokio::spawn(async move {
         clean_worker2
-            .clean(
-                thread,
-                Some(clean_script2),
-                None,
-                mehd::worker::OnUnsaved::Save,
-            )
+            .clean(thread, Some(clean_script2), mehd::worker::OnUnsaved::Save)
             .await
     });
     assert!(
@@ -2884,7 +2874,7 @@ async fn what_a_thread_left_running_outlives_the_old_runner_and_ends_with_the_th
     let by_hand = meh_proto::event::Archived::ByHand;
     inst2.worker.archive(thread, by_hand).await.unwrap();
     let kept = mehd::worker::OnUnsaved::Save;
-    let cleaned = inst2.worker.clean(thread, None, None, kept).await.unwrap();
+    let cleaned = inst2.worker.clean(thread, None, kept).await.unwrap();
     assert_eq!(cleaned, mehd::worker::Cleanup::Removed);
     assert!(!runs(left));
     inst2.stop().await;

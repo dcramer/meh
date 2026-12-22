@@ -444,7 +444,6 @@ async fn a_folder_of_repositories_becomes_a_plain_folder_project() {
         .clean(
             thread,
             Some("false".into()),
-            None,
             mehd::worker::OnUnsaved::SaveSome,
         )
         .await

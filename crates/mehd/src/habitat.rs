@@ -23,7 +23,8 @@ use std::{
 };
 pub use taken::{LARGEST_TAKEN_OUT, NotTaken, Taken, read_up_to};
 pub use worktree::{
-    Leaving, Look, OnUnsaved, Worktree, delete, delete_whats_left, has_any_of, slug, start_chat,
+    Leaving, Look, OnUnsaved, PutAwayTree, Worktree, delete, delete_whats_left, drop_merged,
+    has_any_of, slug, start_chat, where_it_ended,
 };
 #[cfg(test)]
 pub(crate) use worktree::{
@@ -54,7 +55,7 @@ pub trait Habitat: Send + Sync {
     fn copy_in(&self, files: Vec<String>) -> Reply<'_, ()>;
 
     fn rests(&self) -> Reply<'_, bool>;
-    fn put_away(&self, how: PutAway) -> Reply<'_, Option<Leaving>>;
+    fn put_away(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<Leaving>>;
     fn restore(&self) -> Reply<'_, Restored>;
     fn forget(&self) -> Reply<'_, ()>;
     fn discard(&self) -> Reply<'_, ()>;
@@ -86,12 +87,6 @@ impl dyn Habitat {
         let said = self.ask(question).await?;
         serde_json::from_value(said).map_err(|error| WorkerError::Agent(error.to_string()))
     }
-}
-
-#[derive(Clone)]
-pub struct PutAway {
-    pub on_unsaved: OnUnsaved,
-    pub merged_at: Option<String>,
 }
 
 pub struct Pushed {

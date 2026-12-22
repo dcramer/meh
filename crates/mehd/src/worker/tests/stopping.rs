@@ -55,7 +55,7 @@ impl Drop for DevServer {
 impl Bench {
     async fn thread_without_its_worktree(&mut self) -> (ThreadId, PathBuf) {
         let (thread, folder) = archived(self).await;
-        let clean = self.worker.clean(thread, None, None, OnUnsaved::Save);
+        let clean = self.worker.clean(thread, None, OnUnsaved::Save);
         assert_eq!(clean.await.unwrap(), Cleanup::Removed);
         (thread, folder)
     }
@@ -119,7 +119,7 @@ async fn a_restored_thread_answers_while_its_worktree_comes_back() {
     meh_testing::soon(bench.worker.pin(thread, true))
         .await
         .unwrap();
-    let clean = bench.worker.clean(thread, None, None, OnUnsaved::Save);
+    let clean = bench.worker.clean(thread, None, OnUnsaved::Save);
     assert_eq!(meh_testing::soon(clean).await.unwrap(), Cleanup::Kept);
     meh_testing::soon(bench.say_as_a_person(thread, "two")).await;
     checkout.goes_on();

@@ -49,7 +49,7 @@ An hour after its thread is archived, its worktree goes. Always, however it was 
   What can't be saved is an unfinished rebase or merge, and work in a submodule or another repository inside the worktree. If new
   files are over 100 MB together, none of them are saved: that's mostly build output.
 - **What git ignores goes with it,** such as `node_modules`, `.env` or a local database. Commit what you want to keep. Its
-  branch goes too, if merged as it is.
+  local branch goes too, once all of it is in the main branch.
 - **If the script fails,** or git can't save something, meh tries again for a day. Then the worktree goes anyway.
 - **A restored worktree** is made ready again as above, and submodules come back empty. You can choose how long saved changes stay, or
   a size limit, under **Settings > Advanced**.

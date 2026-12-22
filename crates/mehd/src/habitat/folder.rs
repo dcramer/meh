@@ -1,5 +1,5 @@
 use super::{
-    Habitat, NotTaken, Pushed, PutAway, Question, Reply, Restored, Taken,
+    Habitat, NotTaken, OnUnsaved, Pushed, Question, Reply, Restored, Taken,
     taken::find_file,
     worktree::{Leaving, Look},
 };
@@ -119,7 +119,7 @@ impl Habitat for Folder {
         Box::pin(async { Ok(false) })
     }
 
-    fn put_away(&self, _how: PutAway) -> Reply<'_, Option<Leaving>> {
+    fn put_away(&self, _on_unsaved: OnUnsaved) -> Reply<'_, Option<Leaving>> {
         Box::pin(async { Ok(None) })
     }
 

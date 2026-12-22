@@ -54,11 +54,7 @@ fn a_thread() -> Lives {
 
 impl Lives {
     async fn is_put_away(&self, on_unsaved: OnUnsaved) -> bool {
-        let how = PutAway {
-            on_unsaved,
-            merged_at: None,
-        };
-        let leaving = self.habitat.put_away(how).await.unwrap();
+        let leaving = self.habitat.put_away(on_unsaved).await.unwrap();
         leaving.map(|leaving| leaving.delete().unwrap()).is_some()
     }
 

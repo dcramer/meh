@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     git::{self, GitError, commit_at, git, git_within, run},
-    habitat::worktree::{came_home, own_branch},
+    habitat::worktree::{came_home, own_branch, where_it_ended},
     passage::Passage,
     repository::{descends, fetch, one_at_a_time},
     scratch::Scratch,
@@ -134,8 +134,11 @@ fn move_branch(repo: &Path, branch: &str, was: &str, commit: &str) -> Result<()>
 }
 
 pub fn pack_for_a_room(store: &Path, repo: &Path, branch: &str) -> Result<Packed> {
-    let own = format!("{}^{{commit}}", own_branch(branch));
-    let commit = git(repo, ["rev-parse", "--verify", &own])?;
+    let own = where_it_ended(repo, branch).unwrap_or_else(|| own_branch(branch));
+    let commit = git(
+        repo,
+        ["rev-parse", "--verify", &format!("{own}^{{commit}}")],
+    )?;
     Ok(pack(repo, commit, &tips(store)?)?)
 }
 

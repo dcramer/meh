@@ -67,7 +67,7 @@ impl Chats {
     }
 
     async fn clean(&self, chat: ThreadId, on_unsaved: OnUnsaved) -> Cleanup {
-        let cleaned = self.worker().clean(chat, None, None, on_unsaved).await;
+        let cleaned = self.worker().clean(chat, None, on_unsaved).await;
         cleaned.unwrap()
     }
 }

@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    habitat::worktree::{OnUnsaved, drop_branch_merged_at, push, restore},
+    habitat::worktree::{OnUnsaved, push, restore},
     repository::fixture::{Repo, commit, words_in},
 };
 
@@ -113,12 +113,16 @@ fn a_branch_from_before_names_had_an_id_keeps_its_name() {
 }
 
 #[test]
-fn a_worktree_that_came_back_keeps_the_name_its_snapshots_have() {
+fn a_worktree_keeps_its_name_until_all_of_it_came_back() {
     let repo = Repo::new();
     let mut tree = repo.thread(SAID);
     assert!(repo.puts_away(&tree, OnUnsaved::Save));
+    assert_eq!(
+        free_name(&repo.repo(), &tree.branch, "Better").unwrap(),
+        None
+    );
     restore(&repo.repo(), &tree).unwrap();
-    assert_eq!(named(&repo, &mut tree, "Better"), None);
+    assert!(named(&repo, &mut tree, "Better").is_some());
 
     let mut half_back = repo.thread("Half back");
     let left = uncommitted(&half_back.branch);
@@ -158,7 +162,7 @@ fn a_thread_that_was_put_away_keeps_its_name_when_its_branch_is_gone() {
     commit(&old.path, "old.txt");
     let merged = git(&old.path, ["rev-parse", "HEAD"]).unwrap();
     assert!(repo.puts_away(&old, OnUnsaved::Save));
-    drop_branch_merged_at(&repo.repo(), &old, &merged).unwrap();
+    assert!(repo.drops_branch(&old, &merged));
 
     let mut new = repo.thread(SAID);
     named(&repo, &mut new, "Fix race");

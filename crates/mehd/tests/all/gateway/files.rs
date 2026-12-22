@@ -283,7 +283,7 @@ async fn received_files_go_with_the_worktree() {
     worker.archive(child, Archived::ByHand).await.unwrap();
     clean().await;
     assert!(its.exists(), "its worktree is still there");
-    let removed = worker.clean(child, None, None, OnUnsaved::Save).await;
+    let removed = worker.clean(child, None, OnUnsaved::Save).await;
     assert_eq!(removed.unwrap(), Cleanup::Removed);
     let folder = fs::File::open(&its).unwrap();
     folder.set_modified(SystemTime::now()).unwrap();
@@ -330,7 +330,7 @@ async fn a_file_passed_on_stays_until_all_who_have_it_are_archived() {
 
     let archive = async |thread: ThreadId| {
         worker.archive(thread, Archived::ByHand).await.unwrap();
-        let removed = worker.clean(thread, None, None, OnUnsaved::Save).await;
+        let removed = worker.clean(thread, None, OnUnsaved::Save).await;
         assert_eq!(removed.unwrap(), Cleanup::Removed);
         was_made_yesterday(&files.join(thread.to_string()));
         office.own.clean_files().await.unwrap();
