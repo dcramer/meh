@@ -558,10 +558,21 @@ impl Hub {
     }
 
     fn told(&mut self, told: Told, cx: &mut Context<Self>) {
-        if !matches!(told, Told::News(_)) {
+        if !matches!(told, Told::Reached | Told::News(_)) {
             self.board.is_cut_off();
         }
         match told {
+            Told::Reached => {
+                self.board.reaches();
+                if let Status::Connecting | Status::Offline(_) = self.status {
+                    self.status = match self.board.knows_a_list() {
+                        true => Status::Online,
+                        false => Status::Connecting,
+                    };
+                }
+                (self.start_failed, self.gone_since) = (None, None);
+                self.tried = true;
+            }
             Told::News(News::Alert {
                 thread,
                 why,
@@ -580,12 +591,7 @@ impl Hub {
                 let settings = matches!(news, News::All { .. } | News::State { .. });
                 let is_back = matches!(news, News::All { .. });
                 let has_icons = is_back || matches!(news, News::Icons { .. });
-                if self.status != Status::Online {
-                    meh_telemetry::happened("reach the gateway").tell();
-                }
                 self.status = Status::Online;
-                (self.start_failed, self.gone_since) = (None, None);
-                self.tried = true;
                 if is_back && self.board.has_an_older_gateway() {
                     self.answered = false;
                 }
@@ -619,9 +625,6 @@ impl Hub {
                 if self.gone_since.is_none() {
                     self.gone_since = Some(Instant::now());
                     Self::draws_once_it_should_be_back(cx);
-                }
-                if self.status == Status::Online {
-                    meh_telemetry::happened("lose the gateway").tell();
                 }
                 self.status = Status::Offline(why);
                 self.start_here(cx);

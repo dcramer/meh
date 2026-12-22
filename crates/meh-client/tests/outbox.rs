@@ -103,14 +103,16 @@ impl<'a> App<'a> {
         let now = self.atlas.now_ms();
         while let Ok(told) = self.news.news.try_recv() {
             self.has_heard = true;
-            if let Told::News(news) = told {
-                self.is_online = true;
-                if matches!(news, News::All { .. }) {
-                    self.outbox.is_back();
+            match told {
+                Told::Reached => {}
+                Told::News(news) => {
+                    self.is_online = true;
+                    if matches!(news, News::All { .. }) {
+                        self.outbox.is_back();
+                    }
+                    self.index.apply(news);
                 }
-                self.index.apply(news);
-            } else {
-                self.is_online = false;
+                _ => self.is_online = false,
             }
         }
         while let Some(went) = self.going.try_join_next() {
@@ -123,7 +125,7 @@ impl<'a> App<'a> {
                 self.outbox
                     .tidy(&self.index, &BTreeSet::new(), gateway, now),
             );
-            for errand in self.outbox.next(&self.index, now, |_, _| false) {
+            for errand in self.outbox.next(&self.index, gateway, now, |_, _| false) {
                 let (id, link) = (errand.id, self.link.clone());
                 let going = async move { (id, errand.run(link).await) };
                 self.going.spawn_on(going, self.atlas.handle());
@@ -682,6 +684,7 @@ impl<'a> Driven<'a> {
             while let Ok(told) = self.news.news.try_recv() {
                 self.is_online = matches!(told, Told::News(_));
                 match told {
+                    Told::Reached => self.board.reaches(),
                     Told::News(news) => self.board.hears(news),
                     _ => self.board.is_cut_off(),
                 }

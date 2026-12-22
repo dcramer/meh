@@ -929,13 +929,6 @@ impl Actor {
 
     fn set_standing(&mut self, standing: Standing) {
         if self.standing != standing {
-            let online = standing == Standing::Online;
-            if online {
-                meh_telemetry::happened("reach the gateway").tell();
-            } else if self.standing == Standing::Online && matches!(standing, Standing::Offline(_))
-            {
-                meh_telemetry::happened("lose the gateway").tell();
-            }
             self.standing = standing;
             self.tell_standing();
         }
@@ -1373,7 +1366,7 @@ impl Actor {
     }
 
     fn told(&mut self, told: Told) {
-        if !matches!(told, Told::News(_)) {
+        if !matches!(told, Told::Reached | Told::News(_)) {
             self.board.is_cut_off();
             self.dirty = true;
             if let Some(its) = &mut self.agent_sign_in {
@@ -1381,6 +1374,17 @@ impl Actor {
             }
         }
         match told {
+            Told::Reached => {
+                self.last_heard_ms = Some(now_ms());
+                self.board.reaches();
+                if let Standing::Connecting | Standing::Offline(_) = self.standing {
+                    self.set_standing(match self.board.knows_a_list() {
+                        true => Standing::Online,
+                        false => Standing::Connecting,
+                    });
+                }
+                self.dirty = true;
+            }
             Told::News(news) => {
                 self.last_heard_ms = Some(now_ms());
                 match &news {
@@ -3774,17 +3778,20 @@ mod tests {
     }
 
     #[test]
-    fn it_says_when_the_gateway_comes_and_goes() {
+    fn its_back_before_the_list_comes_if_it_has_one() {
         let mut bench = bench();
-        let went = meh_telemetry::testing::happenings(|| {
-            let offline = || Standing::Offline("nothing answered".into());
-            bench.actor.set_standing(offline());
-            bench.actor.set_standing(Standing::Connecting);
-            bench.actor.set_standing(offline());
-            bench.actor.set_standing(Standing::Online);
-        });
-        let went: Vec<_> = went.iter().map(|it| it["event.name"].clone()).collect();
-        assert_eq!(went, ["lose the gateway", "reach the gateway"]);
+        let index = Box::default();
+        bench.actor.told(Told::News(News::All { index }));
+        let comes_back = |bench: &mut Bench| {
+            bench.actor.told(Told::Offline("nothing answered".into()));
+            assert!(matches!(bench.actor.standing, Standing::Offline(_)));
+            bench.actor.told(Told::Reached);
+        };
+        comes_back(&mut bench);
+        assert!(bench.actor.standing == Standing::Online);
+        bench.actor.board.starts_over();
+        comes_back(&mut bench);
+        assert!(bench.actor.standing == Standing::Connecting);
     }
 
     #[test]

@@ -96,6 +96,7 @@ pub struct Board {
     keeps_index_soon: bool,
     cache: Cache,
     is_online: bool,
+    has_the_list: bool,
     is_away: bool,
     heard_ms: u64,
     is_looking: bool,
@@ -211,6 +212,7 @@ impl Board {
             keeps_index_soon: false,
             cache,
             is_online: false,
+            has_the_list: false,
             is_away: false,
             heard_ms: 0,
             is_looking: false,
@@ -421,7 +423,9 @@ impl Board {
         }
         let now = now_ms();
         let gateway = link.paired().gateway;
-        self.answers.tidy(&self.index, not_known, gateway, now);
+        if self.has_the_list {
+            self.answers.tidy(&self.index, not_known, gateway, now);
+        }
         for (number, asked) in self.answers.next(gateway, now) {
             let (asked, happens) = (link.set(asked), self.happens.clone());
             let going = async move {
@@ -534,7 +538,7 @@ impl Board {
         if !std::mem::take(&mut self.keeps_index_soon) {
             return;
         }
-        let heard_ms = match self.is_online {
+        let heard_ms = match self.has_the_list {
             true => now_ms(),
             false => self.heard_ms,
         };
@@ -633,7 +637,7 @@ impl Board {
     }
 
     pub fn nothing_new(&self) -> String {
-        match self.is_online {
+        match self.has_the_list {
             true => "Nothing new.".to_owned(),
             false if self.is_away => self.cant_reach(),
             false => format!("Connecting to {}.", self.gateway_name()),
@@ -658,22 +662,44 @@ impl Board {
         self.known.connection()
     }
 
+    pub fn knows_a_list(&self) -> bool {
+        self.heard_ms > 0
+    }
+
     pub fn connects(&mut self, link: Link) {
-        (self.link, self.is_online, self.is_away) = (Some(link), false, false);
+        self.is_not_there();
+        (self.link, self.is_away) = (Some(link), false);
+        self.send_what_waits();
+    }
+
+    fn is_not_there(&mut self) {
+        (self.is_online, self.has_the_list) = (false, false);
+    }
+
+    fn is_there(&mut self) {
+        (self.is_online, self.has_the_list, self.is_away) = (true, false, false);
+        self.known.is_back();
+        self.outbox.is_back();
+        self.queue.is_back();
+        self.answers.is_back();
+    }
+
+    pub fn reaches(&mut self) {
+        self.is_there();
         self.send_what_waits();
     }
 
     pub fn hears(&mut self, news: News) {
-        (self.is_online, self.is_away) = (true, false);
+        let is_whole = matches!(news, News::All { .. });
+        if !self.is_online || (is_whole && self.has_the_list) {
+            self.is_there();
+        }
+        self.has_the_list |= is_whole;
         self.heard_ms = now_ms();
-        if matches!(news, News::All { .. }) {
-            self.known.is_back();
+        if is_whole {
             for number in std::mem::take(&mut self.unread_again) {
                 self.index.forget(number);
             }
-            self.outbox.is_back();
-            self.queue.is_back();
-            self.answers.is_back();
         }
         let now = now_ms();
         match &news {
@@ -689,11 +715,10 @@ impl Board {
             }
             _ => {}
         }
-        let is_back = matches!(news, News::All { .. });
         self.skills_as_of += u64::from(may_change_skills(&news));
         let beside = &mut self.beside;
         self.index.beneath(|index| beside.hears(index, news));
-        if is_back {
+        if is_whole {
             self.queue.shows_again(&mut self.index);
         }
         self.stopping.retain(|thread| {
@@ -744,15 +769,16 @@ impl Board {
     }
 
     pub fn is_cut_off(&mut self) {
-        if self.is_online {
+        if self.has_the_list {
             self.heard_ms = now_ms();
         }
-        (self.is_online, self.is_away) = (false, true);
+        self.is_not_there();
+        self.is_away = true;
         self.keeps_index();
     }
 
     pub fn was_refused(&mut self) {
-        self.is_online = false;
+        self.is_not_there();
         self.forgets_what_it_knew();
         if let Some(link) = &self.link {
             self.outbox.was_refused_by(link.paired().gateway);
@@ -777,14 +803,16 @@ impl Board {
     }
 
     pub fn forgets(&mut self) {
-        (self.link, self.is_online) = (None, false);
+        self.is_not_there();
+        self.link = None;
         self.starts_over();
         self.outbox.forget_all();
         self.answers.forget_all();
     }
 
     pub fn swap_stores(&mut self, stores: Stores) {
-        (self.link, self.is_online) = (None, false);
+        self.is_not_there();
+        self.link = None;
         self.index.start_over();
         self.beside.start_over();
         self.unread_again.clear();
@@ -937,10 +965,13 @@ impl Board {
             let gateway = link.paired().gateway;
             let now = now_ms();
             let outbox = &mut self.outbox;
-            for gone in self
-                .index
-                .beneath(|index| outbox.tidy(index, &not_known, gateway, now))
-            {
+            let gone = match self.has_the_list {
+                true => self
+                    .index
+                    .beneath(|index| outbox.tidy(index, &not_known, gateway, now)),
+                false => vec![],
+            };
+            for gone in gone {
                 let (what, why) = match gone {
                     Gone::Thread => ("Couldn't send your message", "its thread was deleted"),
                     Gone::Project => ("Couldn't start your thread", "its project was removed"),
@@ -950,7 +981,7 @@ impl Board {
             }
             let queue = &self.queue;
             let holds_up = |thread, at_ms| queue.holds_up(thread, at_ms);
-            for errand in self.outbox.next(&self.index, now, holds_up) {
+            for errand in self.outbox.next(&self.index, gateway, now, holds_up) {
                 self.send_one(errand, &link);
             }
         }
@@ -1187,6 +1218,27 @@ pub(crate) mod tests {
             again: Some(Change::Thread(pin(thread).into())),
         };
         assert_eq!(notices, [Notice::Problem(problem)]);
+    }
+
+    #[tokio::test]
+    async fn what_waits_goes_as_soon_as_the_gateway_answers() {
+        let mut bench = Bench::new();
+        let thread = bench.thread("a", |_| {});
+        let (mut board, _happened) = board(bench);
+        its_back(&mut board);
+        board.is_cut_off();
+        let message = board.write(thread, vec![Block::text("Go on")]).unwrap();
+        board.send_what_waits();
+        assert!(!board.outbox().is_going(message), "nobody is there");
+        board.reaches();
+        assert!(board.outbox().is_going(message), "the list isn't here yet");
+        assert_eq!(board.nothing_new(), "Connecting to atlas.");
+        let connection = board.connection();
+        its_back(&mut board);
+        assert_eq!(board.connection(), connection, "nothing is asked twice");
+        assert_eq!(board.nothing_new(), "Nothing new.");
+        its_back(&mut board);
+        assert!(board.connection() > connection, "it had missed something");
     }
 
     #[tokio::test]

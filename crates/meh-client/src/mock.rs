@@ -161,6 +161,7 @@ impl World {
 
     fn tell(&mut self, told: &Told) {
         self.news.retain(|tx| match told {
+            Told::Reached => tx.send(Told::Reached).is_ok(),
             Told::News(news) => tx.send(Told::News(news.clone())).is_ok(),
             Told::Offline(why) => tx.send(Told::Offline(why.clone())).is_ok(),
             Told::Refused(why) => tx.send(Told::Refused(why.clone())).is_ok(),

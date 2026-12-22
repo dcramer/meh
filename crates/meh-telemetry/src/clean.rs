@@ -5,7 +5,7 @@ use std::sync::{LazyLock, RwLock};
 
 const LONGEST: usize = 400;
 
-const FACTS: [&str; 55] = [
+const FACTS: [&str; 57] = [
     "code.file.path",
     "code.function.name",
     "code.line.number",
@@ -30,6 +30,7 @@ const FACTS: [&str; 55] = [
     "http.route",
     "mcp.method.name",
     "meh.asked",
+    "meh.away_ms",
     "meh.bytes",
     "meh.effort",
     "meh.events",
@@ -40,6 +41,7 @@ const FACTS: [&str; 55] = [
     "meh.script_ms",
     "meh.thread",
     "meh.took_ms",
+    "meh.tries",
     "meh.usage.of",
     "meh.was_here",
     "meh.way",

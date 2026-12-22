@@ -542,6 +542,7 @@ impl Outbox {
     pub fn next(
         &mut self,
         index: &Index,
+        gateway: DeviceId,
         now_ms: u64,
         is_held_up: impl Fn(ThreadId, u64) -> bool,
     ) -> Vec<Errand> {
@@ -575,7 +576,8 @@ impl Outbox {
             };
             let is_free = !unsent.now.is_going && unsent.now.next_ms <= now_ms;
             let is_held_up = is_held_up(unsent.thread(), unsent.at_ms);
-            if !(is_its_turn && is_free && can_go) || is_held_up {
+            let is_its_gateway = unsent.gateway == gateway;
+            if !(is_its_turn && is_free && can_go && is_its_gateway) || is_held_up {
                 continue;
             }
             unsent.now.had_gone_before = unsent.may_be_there;

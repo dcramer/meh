@@ -71,6 +71,7 @@ pub async fn forget_this_app(there: Paired, key: DeviceKey) -> Result<()> {
 
 #[derive(Debug)]
 pub enum Told {
+    Reached,
     News(News),
     Offline(String),
     Refused(String),
@@ -782,15 +783,18 @@ async fn listen(
         Ok(stream) => stream,
         Err(error) => return error,
     };
+    absence.is_over();
     loop {
-        let message = match absence.during(stream.next_message()).await {
+        let message = match stream.next_message().await {
             Ok(message) => message,
             Err(error) => return error,
         };
         match stream.read(&message) {
             Ok(news) => {
                 patience.connected();
-                absence.is_over();
+                if matches!(news, News::All { .. }) {
+                    absence.has_the_list(stream.received());
+                }
                 if let News::Moved { to } = &news {
                     return ClientError::Moved(to.clone());
                 }

@@ -134,7 +134,9 @@ impl Trial {
     }
 
     fn next(&mut self, now_ms: u64) -> Vec<Errand> {
-        self.outbox.next(&self.bench.index, now_ms, |_, _| false)
+        let gateway = self.gateway();
+        self.outbox
+            .next(&self.bench.index, gateway, now_ms, |_, _| false)
     }
 
     fn only(&mut self, now_ms: u64) -> Errand {
@@ -1207,12 +1209,17 @@ fn a_removal_isnt_undone_by_a_second_quit_or_a_move() {
     let id = trial.say(thread, "Delete it");
     trial.only(WRITTEN);
     trial.outbox.remove(id, WRITTEN);
+    let new = device(8);
     trial
         .outbox
-        .tidy(&trial.bench.index, &BTreeSet::new(), device(8), WRITTEN);
+        .tidy(&trial.bench.index, &BTreeSet::new(), new, WRITTEN);
     trial.reopen();
     trial.reopen();
-    let errand = trial.only(WRITTEN + MINUTE);
+    let later = WRITTEN + MINUTE;
+    assert!(trial.next(later).is_empty(), "it's for the new gateway");
+    let index = &trial.bench.index;
+    let mut errands = trial.outbox.next(index, new, later, |_, _| false);
+    let errand = errands.pop().unwrap();
     assert_eq!((errand.owed, errand.content), (Some(Owed::Remove), vec![]));
 }
 

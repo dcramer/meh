@@ -270,6 +270,7 @@ enum Network {
     Fine,
     NoAnswers,
     Slow,
+    SlowSince(u32),
     StallsWhatsOpen(u32),
 }
 
@@ -287,7 +288,7 @@ async fn pass_on(mut socket: TcpStream, to: String, number: u32, net: watch::Rec
     }
     let (mut up, mut down) = ([0; 4096], [0; 4096]);
     let stalled = |net: &watch::Receiver<Network>| match *net.borrow() {
-        Network::StallsWhatsOpen(before) => number < before,
+        Network::StallsWhatsOpen(before) | Network::SlowSince(before) => number < before,
         _ => false,
     };
     loop {
@@ -300,7 +301,8 @@ async fn pass_on(mut socket: TcpStream, to: String, number: u32, net: watch::Rec
             read = gateway.read(&mut down) => match read {
                 Ok(read) if read > 0 && (stalled(&net) || *net.borrow() == Network::NoAnswers) => {}
                 Ok(read) if read > 0 => {
-                    if *net.borrow() == Network::Slow {
+                    let is_slow = matches!(*net.borrow(), Network::Slow | Network::SlowSince(_));
+                    if is_slow {
                         pretend_it_takes(Duration::from_secs_f64(read as f64 / SLOW)).await;
                     }
                     drop(socket.write_all(&down[..read]).await);
@@ -339,7 +341,7 @@ async fn index(following: &mut Following<Told>) {
     loop {
         match following.news.recv().await {
             Some(Told::News(News::All { .. })) => return,
-            Some(Told::News(_)) => {}
+            Some(Told::Reached | Told::News(_)) => {}
             Some(Told::Offline(why)) => panic!("it said it was offline: {why}"),
             _ => panic!("it stopped"),
         }
@@ -509,6 +511,31 @@ async fn a_slow_connection_isnt_taken_for_a_dead_one() {
             .await
             .unwrap();
         assert_eq!(gateway.seen.news.load(Ordering::Relaxed), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn its_back_before_the_list_has_come() {
+    quickly(async {
+        let gateway = Gateway::with(Seen {
+            padding: 600_000,
+            ..Seen::default()
+        })
+        .await;
+        let between = Between::open(&gateway).await;
+        let link = gateway.link(&[&between.address]);
+        let mut following = link.follow();
+        index(&mut following).await;
+
+        between.network.send_replace(Network::SlowSince(1));
+        link.look_again();
+        let told = following.news.recv().await;
+        assert!(matches!(told, Some(Told::Reached)), "{told:?}");
+        let reached = Instant::now();
+        index(&mut following).await;
+        let took = reached.elapsed();
+        assert!(took > Duration::from_secs(15), "{took:?}");
     })
     .await;
 }
