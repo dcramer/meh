@@ -228,7 +228,6 @@ mod tests {
                 of: of.clone(),
                 name: String::new(),
                 checks: vec![check],
-                cancelled: vec![],
                 ended: None,
             };
             let told = desk.hears_of_a_build(now_ms(), Box::new(built)).await;

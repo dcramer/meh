@@ -488,7 +488,6 @@ fn nothing_of(of: &Watched) -> Built {
         of: of.clone(),
         name: String::new(),
         checks: vec![],
-        cancelled: vec![],
         ended: None,
     }
 }
@@ -498,11 +497,6 @@ fn not_found(of: &Watched) -> Built {
         ended: Some(Ended::NotFound),
         ..nothing_of(of)
     }
-}
-
-fn is_cancelled(run: &Value) -> bool {
-    let how = run["conclusion"].as_str().unwrap_or_default();
-    how.eq_ignore_ascii_case("cancelled")
 }
 
 async fn checks_of_commits(github: &GitHub, commits: &[&Watched]) -> Result<Each<Built, Watched>> {
@@ -518,12 +512,9 @@ async fn checks_of_commits(github: &GitHub, commits: &[&Watched]) -> Result<Each
 }
 
 fn checked(of: &Watched, contexts: &[Value]) -> Built {
-    let (cancelled, ran): (Vec<_>, Vec<_>) = newest(contexts.iter())
-        .into_iter()
-        .partition(|check| is_cancelled(check));
+    let newest = newest(contexts.iter()).into_iter();
     Built {
-        checks: ran.into_iter().filter_map(check).collect(),
-        cancelled: cancelled.iter().map(|check| text(&check["name"])).collect(),
+        checks: newest.filter_map(check).collect(),
         ..nothing_of(of)
     }
 }

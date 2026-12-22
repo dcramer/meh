@@ -81,8 +81,6 @@ pub struct Built {
     pub name: String,
     #[serde(default)]
     pub checks: Vec<Check>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub cancelled: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended: Option<Ended>,
 }
@@ -119,18 +117,6 @@ impl Built {
     }
 
     pub fn says(&self) -> String {
-        let cancelled = match &self.cancelled[..] {
-            [] => String::new(),
-            all => format!(" Cancelled: {}.", all.join(", ")),
-        };
-        format!("{}{cancelled}", self.says_how())
-    }
-
-    pub fn says_where(&self) -> String {
-        format!("{} {}", self.says(), self.of.url())
-    }
-
-    fn says_how(&self) -> String {
         let of = match (&self.of, &*self.name) {
             (Watched::Run { .. }, name) if !name.is_empty() => name.to_owned(),
             (of, _) => of.to_string(),
@@ -149,10 +135,13 @@ impl Built {
             (Checks::None, _) => match self.ended {
                 Some(Ended::Cancelled) => format!("{of} was cancelled."),
                 Some(Ended::NotFound) => format!("GitHub can't find {of}."),
-                _ if !self.cancelled.is_empty() => format!("{of} has no results."),
                 _ => format!("{of} has no checks."),
             },
         }
+    }
+
+    pub fn says_where(&self) -> String {
+        format!("{} {}", self.says(), self.of.url())
     }
 }
 
@@ -189,7 +178,6 @@ mod tests {
                 of: of.clone(),
                 name: name.into(),
                 checks: checks.collect(),
-                cancelled: vec![],
                 ended,
             };
             (built.state(), built.says())
@@ -229,24 +217,6 @@ mod tests {
             says(&run, Some(Ended::Failed), &[]),
             is(Checks::Failing, "Release failed.")
         );
-    }
-
-    #[test]
-    fn a_cancelled_check_is_named_and_is_no_failure() {
-        let built = Built {
-            of: Watched::commit("acme/api", &"a".repeat(40)).unwrap(),
-            name: String::new(),
-            checks: vec![check("lint", CheckState::Passed)],
-            cancelled: vec!["build".into()],
-            ended: None,
-        };
-        assert_eq!(built.state(), Checks::Passing);
-        assert_eq!(built.says(), "aaaaaaa: The check passed. Cancelled: build.");
-        let none = Built {
-            checks: vec![],
-            ..built
-        };
-        assert_eq!(none.says(), "aaaaaaa has no results. Cancelled: build.");
     }
 
     #[test]

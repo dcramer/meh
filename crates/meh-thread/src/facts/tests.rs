@@ -686,7 +686,6 @@ fn a_wait_for_a_build_ends_with_how_it_went_and_no_other_does() {
             of: said_of.clone(),
             name: "Release".into(),
             checks: vec![],
-            cancelled: vec![],
             ended,
         });
         let fact = Fact::Built { at_ms: now_ms, is };

@@ -108,7 +108,7 @@ async fn a_device_hears_how_the_builds_went_that_its_threads_wait_for() {
     assert_eq!(
         says,
         [
-            "aaaaaaa: The check passed. Cancelled: old.",
+            "aaaaaaa failed: old.",
             "GitHub can't find ccccccc.",
             "Release failed: build.",
         ],
