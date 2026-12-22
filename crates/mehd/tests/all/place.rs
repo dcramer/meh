@@ -510,28 +510,37 @@ impl Place {
     }
 
     pub fn stop_runners(&self) {
+        let ends = || {
+            self.tell_runners_to_end();
+            self.runners()
+        };
+        meh_testing::blocks_until(ends, String::is_empty);
+    }
+
+    fn runners(&self) -> String {
+        let its = format!(
+            "runner .*--home {}",
+            self.folder.join("home/.meh").display()
+        );
+        let found = Command::new("pgrep").args(["-f", "--", &its]).output();
+        String::from_utf8(found.unwrap().stdout).unwrap()
+    }
+
+    fn tell_runners_to_end(&self) {
         let run_dir = self.folder.join("home/.meh/run");
-        let mut sockets = vec![];
         for entry in std::fs::read_dir(&run_dir).into_iter().flatten().flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with("r-") && name.ends_with(".sock") {
-                if let Ok(mut stream) = std::os::unix::net::UnixStream::connect(entry.path()) {
-                    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(1)));
-                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(1)));
-                    let _ = stream.write_all(
-                        b"{\"frame\":\"req\",\"id\":1,\"body\":{\"op\":\"shutdown\"}}\n",
-                    );
-                    let mut line = String::new();
-                    let _ = BufReader::new(stream).read_line(&mut line);
-                }
-                sockets.push(entry.path());
+            if name.starts_with("r-")
+                && name.ends_with(".sock")
+                && let Ok(mut stream) = std::os::unix::net::UnixStream::connect(entry.path())
+            {
+                let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(1)));
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(1)));
+                let _ = stream
+                    .write_all(b"{\"frame\":\"req\",\"id\":1,\"body\":{\"op\":\"shutdown\"}}\n");
+                let mut line = String::new();
+                let _ = BufReader::new(stream).read_line(&mut line);
             }
-        }
-        if !sockets.is_empty() {
-            meh_testing::blocks_until(
-                || sockets.iter().any(|path| path.exists()),
-                |&any_left| !any_left,
-            );
         }
     }
 }
@@ -559,4 +568,16 @@ fn times_heard(place: &Place, text: &str) -> usize {
 pub async fn until_heard(place: &Place, text: &str, times: usize) {
     let heard = async || times_heard(place, text);
     meh_testing::until(heard, |heard| *heard >= times).await;
+}
+
+#[test]
+fn a_runner_that_only_just_starts_ends_with_its_place() {
+    let place = Place::new();
+    let home = place.folder.join("home/.meh");
+    let mehd = env!("CARGO_BIN_EXE_mehd");
+    let mut runner = place.command("mehd runner --id just-now", &[]);
+    let runner = runner.arg("--home").arg(&home).args(["--program", mehd]);
+    let mut runner = runner.spawn().unwrap();
+    drop(place);
+    assert!(runner.try_wait().unwrap().is_some(), "it still runs");
 }
