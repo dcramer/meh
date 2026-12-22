@@ -47,7 +47,9 @@ const NOT_THEIR_NPM_SETTINGS = {
 };
 
 const WORLD = "meh";
-const FRAME_MS = 33;
+const FRAMES_PER_SECOND = 60;
+const FRAME_MS = 1000 / FRAMES_PER_SECOND;
+const FILMS_AT_ONCE = 2;
 const STILL_AFTER_MS = 120;
 const SHARPENS = 2;
 const PLACE = "chrome://version";
@@ -352,14 +354,14 @@ const PRESSES = [
 
 const quietly = (asked) => asked?.catch(() => {});
 
-const inStudio = () => {
+const inStudio = (framerate) => {
   const LEAST = 3_000_000;
   const MOST = 12_000_000;
   const how = (width, height) => ({
     codec: "avc1.640033",
     width,
     height,
-    framerate: 30,
+    framerate,
     bitrate: Math.min(MOST, Math.max(LEAST, Math.round(width * height * 4.5))),
     latencyMode: "realtime",
     avc: { format: "annexb" },
@@ -377,16 +379,17 @@ const inStudio = () => {
   let encoder;
   let size;
   let shown;
+  let line = Promise.resolve();
 
   globalThis.works = async () => {
     if (!globalThis.VideoEncoder) return false;
     return (await VideoEncoder.isConfigSupported(how(2560, 1600))).supported;
   };
 
-  globalThis.films = async (picture, whole) => {
+  const films = async (picture, whole) => {
     if (picture) {
       shown?.close();
-      shown = await createImageBitmap(read(picture));
+      shown = picture;
     }
     const [width, height] = [shown.width & ~1, shown.height & ~1];
     if (encoder?.state !== "configured") {
@@ -405,6 +408,13 @@ const inStudio = () => {
     await encoder.flush();
     return out.splice(0);
   };
+
+  globalThis.films = (picture, whole) => {
+    const decoded = picture && createImageBitmap(read(picture));
+    const filmed = Promise.all([decoded, line.catch(() => {})]).then(([its]) => films(its, whole));
+    line = filmed;
+    return filmed;
+  };
 };
 
 const studio = async (link) => {
@@ -414,7 +424,7 @@ const studio = async (link) => {
     const { targetInfo } = await link.ask("Target.getTargetInfo", { targetId });
     if (targetInfo.type === "page") throw new Error("this browser can't open a hidden page");
     const { sessionId } = await link.ask("Target.attachToTarget", { targetId, flatten: true });
-    const expression = `location.href.startsWith("${PLACE}") && document.readyState === "complete" ? ((${inStudio})(), globalThis) : undefined`;
+    const expression = `location.href.startsWith("${PLACE}") && document.readyState === "complete" ? ((${inStudio})(${FRAMES_PER_SECOND}), globalThis) : undefined`;
     const by = Date.now() + OPENS_WITHIN_MS;
     let page;
     while (!page) {
@@ -456,34 +466,47 @@ const film = (link, { shows, hasRoom, fails }) => {
   let next;
   let size;
   let wantsWhole = true;
-  let isBusy = true;
+  let onTheWay = 0;
+  let soonest = 0;
+  let paced;
   let isOver = false;
   let sharpens = 0;
   let still;
 
   const develops = async () => {
-    if (isBusy || isOver || !(next || size)) return;
+    const most = next || wantsWhole ? FILMS_AT_ONCE : 1;
+    if (!its || isOver || onTheWay >= most || !(next || size)) return;
+    const now = performance.now();
+    if (now < soonest) {
+      paced ??= setTimeout(() => {
+        paced = undefined;
+        goesOn();
+      }, soonest - now);
+      return;
+    }
+    soonest = Math.max(soonest, now - FRAME_MS) + FRAME_MS;
     clearTimeout(still);
-    isBusy = true;
-    const [picture, whole, from] = [next, wantsWhole, Date.now()];
+    onTheWay += 1;
+    const [picture, whole] = [next, wantsWhole];
     [next, wantsWhole] = [undefined, false];
     if (picture) {
       size = { width: picture.width, height: picture.height };
       sharpens = SHARPENS;
       hasRoom();
     } else if (!whole) sharpens -= 1;
+    const filmed = size;
     const made = await its.call("films", picture?.data ?? null, whole);
     if (isOver) return;
-    for (const frame of made) shows({ ...frame, ...size });
-    await new Promise((done) => setTimeout(done, from + FRAME_MS - Date.now()));
-    isBusy = false;
+    for (const frame of made) shows({ ...frame, ...filmed });
+    onTheWay -= 1;
     if (next || wantsWhole) return develops();
-    if (sharpens > 0) still = setTimeout(goesOn, STILL_AFTER_MS);
+    if (sharpens > 0 && !onTheWay) still = setTimeout(goesOn, STILL_AFTER_MS);
   };
 
   const close = () => {
     isOver = true;
     clearTimeout(still);
+    clearTimeout(paced);
     its?.close();
   };
   const goesOn = () =>
@@ -497,7 +520,6 @@ const film = (link, { shows, hasRoom, fails }) => {
     (opened) => {
       its = opened;
       if (isOver) return its.close();
-      isBusy = false;
       goesOn();
     },
     (error) => isOver || fails(error),
@@ -545,6 +567,7 @@ const isWatched = (page) => page.givesPictures || page.givesVideo;
 
 const cast = async (link, page) => {
   page.unanswered = undefined;
+  page.waiting = undefined;
   page.wantsNext = true;
   await quietly(link.ask("Page.stopScreencast", {}, page.session));
   if (!isWatched(page)) return;
@@ -619,8 +642,14 @@ const hears = (link) => (method, params, session) => {
     const { deviceWidth: width, deviceHeight: height } = params.metadata;
     page.unanswered = params.sessionId;
     const size = { width: Math.round(width), height: Math.round(height) };
-    if (page.givesPictures) show({ screen: page.id, picture: params.data, ...size });
-    page.film?.takes({ data: params.data, ...size });
+    const picture = { screen: page.id, picture: params.data, ...size };
+    if (page.film) {
+      page.waiting = picture;
+      givesPicture(page);
+      page.film.takes({ data: params.data, ...size });
+    } else if (page.givesPictures) {
+      show(picture);
+    }
     goesOn(link, page);
   } else if (method === "Runtime.bindingCalled") {
     const told = JSON.parse(params.payload);
@@ -648,9 +677,17 @@ const hears = (link) => (method, params, session) => {
   }
 };
 
-const goesOn = (link, page) => {
-  if (page.unanswered === undefined || page.film?.isFull() || (page.givesPictures && !page.wantsNext)) return;
+const givesPicture = (page) => {
+  if (!page.waiting || !page.givesPictures || !page.wantsNext) return;
+  show(page.waiting);
+  page.waiting = undefined;
   page.wantsNext = false;
+};
+
+const goesOn = (link, page) => {
+  if (page.unanswered === undefined) return;
+  if (page.film?.isFull() || (!page.film && page.givesPictures && !page.wantsNext)) return;
+  if (!page.film) page.wantsNext = false;
   quietly(link.ask("Page.screencastFrameAck", { sessionId: page.unanswered }, page.session));
   page.unanswered = undefined;
 };
@@ -778,6 +815,7 @@ createInterface({ input: screen }).on("line", (line) => {
     if (page.isReady) watches(link, page);
   } else if (what === "next") {
     page.wantsNext = true;
+    givesPicture(page);
     goesOn(link, page);
   } else if (what === "whole") {
     page.film?.startsWhole();

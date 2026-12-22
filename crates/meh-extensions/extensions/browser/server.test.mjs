@@ -68,7 +68,7 @@ const tests = () => {
     listening.close();
     createInterface({ input: screen }).on("line", (line) => {
       const it = JSON.parse(line);
-      if (it.picture) tell({ screen: it.screen, do: "next" });
+      if (it.picture && takesNext) tell({ screen: it.screen, do: "next" });
       said.push(it);
     });
   });
@@ -82,6 +82,7 @@ const tests = () => {
   });
 
   let looksAt;
+  let takesNext = true;
   const tell = (what) => screen.write(`${JSON.stringify(what)}\n`);
   const use = (...inputs) => inputs.forEach((input) => tell({ screen: looksAt, ...input }));
   const call = async (name, its = {}) => {
@@ -228,6 +229,25 @@ const tests = () => {
     assert.deepEqual(film(over), []);
     const kinds = JSON.parse(await call("list")).map(({ url }) => url);
     assert.ok(kinds.every((url) => !url.startsWith("chrome://version")), `${kinds}`);
+  });
+
+  test("who takes pictures slowly doesn't hold up the video of others", async () => {
+    const id = await open("both");
+    takesNext = false;
+    use({ do: "watch", video: true });
+    click(315);
+    const from = said.length;
+    const frames = (kind) => said.slice(from).filter((it) => it[kind] && it.screen === id).length;
+    const types = () => {
+      use({ do: "key", key: "a", text: "a", held: {} });
+      return frames("video");
+    };
+    await until(types, (count) => count > 30);
+    assert.ok(frames("picture") < 3);
+    takesNext = true;
+    use({ do: "next" });
+    await until(() => frames("picture"), (count) => count > 0);
+    use({ do: "unwatch", video: true });
   });
 
   test("it says which page a tool used, but not which is left when it closed one", async () => {
