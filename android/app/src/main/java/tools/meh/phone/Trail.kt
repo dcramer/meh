@@ -66,6 +66,11 @@ class Trail(initial: Place, drawer: Boolean) {
 
     fun open(id: String) = go(Place.Thread(id))
 
+    fun leave() {
+        panel = null
+        place = Place.New
+    }
+
     companion object {
         val saver = listSaver<Trail, Any>(
             save = {

@@ -15,8 +15,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 fun Gateway.act(thread: String, action: String, vararg pairs: Pair<String, Any?>) {
@@ -34,15 +32,8 @@ fun ThreadMenu(
     dismiss: () -> Unit
 ) {
     val info = gateway.info(thread) ?: return
-    val scope = rememberCoroutineScope()
     var renaming by remember(thread) { mutableStateOf(false) }
     var archiving by remember(thread) { mutableStateOf<JSONObject?>(null) }
-
-    fun archive(asked: JSONObject) {
-        gateway.act(thread, "archive")
-        if (!asked.isNull("leaves")) gateway.startOver = asked.str("leaves")
-        archiving = null
-    }
 
     Menu(expanded, dismiss, 220.dp) {
         val pulls = info.obj("pr")?.rows("each").orEmpty()
@@ -101,19 +92,10 @@ fun ThreadMenu(
                 gateway.act(thread, "restore")
             }
         } else {
-            MenuChoice("Archive") {
+            val asks = info.obj("asks_to_archive")
+            MenuChoice(if (asks == null) "Archive" else "Archive…") {
                 dismiss()
-                scope.launch {
-                    try {
-                        val ask = json("ask" to "before_archiving", "thread" to thread)
-                        val said = gateway.request(ask) as? JSONObject ?: return@launch
-                        if (said.obj("asks") == null) archive(said) else archiving = said
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (error: Exception) {
-                        gateway.trouble = error.message
-                    }
-                }
+                if (asks == null) gateway.act(thread, "archive") else archiving = asks
             }
         }
     }
@@ -139,10 +121,12 @@ fun ThreadMenu(
             LaunchedEffect(Unit) { focus.requestFocus() }
         }
     }
-    archiving?.let { said ->
-        val asks = said.obj("asks") ?: return@let
+    archiving?.let { asks ->
         ConfirmAction(
-            asks.str("title"), asks.str("button"), { archiving = null }, { archive(said) }
+            asks.str("title"), asks.str("button"), { archiving = null }, {
+                gateway.act(thread, "archive")
+                archiving = null
+            }
         ) {
             Text(asks.str("text"), style = Type.reading, color = look.quiet)
         }

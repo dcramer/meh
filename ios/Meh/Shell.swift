@@ -178,7 +178,6 @@ struct Shell: View {
             Notifications.shared.wantedSignIn = nil
             gateway.signIn(wanted)
         }
-        .onChange(of: acts.left) { trail.place = .newThread }
         .sheet(item: Binding(get: { gateway.signInSheet }, set: { gateway.signInSheet = $0 })) { sheet in
             Group {
                 switch sheet {

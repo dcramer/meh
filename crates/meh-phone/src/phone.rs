@@ -38,7 +38,6 @@ use meh_client::{
     notifications::{self, History},
     now_ms,
     outbox::{self, Outbox, Unsent, is_starting},
-    questions,
     said::{self, BlockRef, Opens, ScreenRef},
     saving::Went,
     search::{Looking, Typed},
@@ -210,9 +209,6 @@ enum Ask {
         text: String,
         #[serde(default)]
         attached: Vec<File>,
-    },
-    BeforeArchiving {
-        thread: ThreadId,
     },
     Tell {
         thread: ThreadId,
@@ -434,7 +430,6 @@ impl Ask {
             | Self::Start { .. }
             | Self::Answer { .. }
             | Self::Tell { .. }
-            | Self::BeforeArchiving { .. }
             | Self::Pick { .. }
             | Self::SeeNotifications
             | Self::ReadNotifications { .. }
@@ -1846,17 +1841,12 @@ impl Actor {
                 attached,
             } => self.start(id, project, &text, &attached),
             Ask::Tell { thread, command } => {
-                self.board.tell(command.to(thread));
+                let told = command.to(thread);
+                if matches!(told, ToThread::ArchiveThread(_)) {
+                    self.leave(thread);
+                }
+                self.board.tell(told);
                 self.reply(id, Ok(Value::Null));
-            }
-            Ask::BeforeArchiving { thread } => {
-                let index = &self.board.index;
-                let asks = questions::before_archiving(index, thread);
-                let asks =
-                    asks.map(|it| json!({"title": it.title, "text": it.text, "button": it.button}));
-                let open = self.page.thread();
-                let leaves = open.and_then(|open| sidebar::project_left(index, open, thread));
-                self.reply(id, Ok(json!({"asks": asks, "leaves": leaves})));
             }
             Ask::Compose { project } => {
                 self.starting.go_to(&self.board.index, project);
@@ -2485,6 +2475,14 @@ impl Actor {
             }
         }
         self.flush();
+    }
+
+    fn leave(&self, away: ThreadId) {
+        let open = self.page.thread();
+        let left = open.and_then(|open| sidebar::project_left(&self.board.index, open, away));
+        if let Some(project) = left {
+            self.tell(json!({"heard": "left", "project": project}));
+        }
     }
 
     fn start_over(&self, project: ProjectId) {
@@ -4032,18 +4030,29 @@ mod tests {
         let mut bench = bench();
         let thread = showing(&mut bench, &json!([]));
         bench.heard();
-        bench.ask(json!({"ask": "before_archiving", "thread": thread}));
-        let heard = bench.heard();
-        let said = heard.iter().find(|said| said["heard"] == "reply").unwrap();
         let project = bench.actor.board.index.threads[&thread].project;
-        assert_eq!(said["ok"], json!({"asks": null, "leaves": project}));
-
         let is_archived = |bench: &Bench| sidebar::is_archived(&bench.actor.board.index, thread);
         bench.ask(json!({"ask": "tell", "thread": thread, "command": {"do": "archive"}}));
         assert!(is_archived(&bench));
+        assert!(
+            bench
+                .heard()
+                .contains(&json!({"heard": "left", "project": project}))
+        );
         bench.happens();
         assert!(is_archived(&bench));
         assert!(!bench.heard().iter().any(|said| said["heard"] == "trouble"));
+    }
+
+    #[test]
+    fn archiving_another_thread_leaves_the_open_one_where_it_is() {
+        let mut bench = bench();
+        showing(&mut bench, &json!([]));
+        let other = bench.thread(None);
+        bench.heard();
+        bench.ask(json!({"ask": "tell", "thread": other, "command": {"do": "archive"}}));
+        assert!(sidebar::is_archived(&bench.actor.board.index, other));
+        assert!(!bench.heard().iter().any(|said| said["heard"] == "left"));
     }
 
     #[test]

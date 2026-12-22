@@ -89,6 +89,7 @@ struct ThreadInfo: Codable, Sendable {
     let archived: Bool
     let question: Bool
     let stoppable: Bool
+    let asksToArchive: Question?
     let goesOutAtMs: UInt64?
     let pr: PullRequests?
     let parent: String?
@@ -98,6 +99,12 @@ struct ThreadInfo: Codable, Sendable {
     var livesAway: String? {
         isThere ? nil : "\(workerName) is \(workerState.lowercased()), and this conversation lives there"
     }
+}
+
+struct Question: Codable, Sendable {
+    let title: String
+    let text: String
+    let button: String
 }
 
 struct ProjectInfo: Codable, Identifiable, Hashable, Sendable {
@@ -364,6 +371,7 @@ final class Gateway {
     var goTo: String?
     var found: HeardFound?
     var startOver: String?
+    var left: String?
     var usage: Usage?
     var deviceLoad: DeviceLoad?
     private(set) var skillsHeard = 0
@@ -638,6 +646,7 @@ final class Gateway {
             let groups = said["groups"] as? [[String: Any]] ?? []
             found = HeardFound(typed: said["typed"] as? String ?? "", groups: Sidebar.read(groups))
         case "start_over": startOver = said["project"] as? String
+        case "left": left = said["project"] as? String
         case "sign_in":
             if let profile = said["profile"] as? String {
                 signInSheet = .profile(SignInPrompt(profile: profile, device: said["device"] as? String))

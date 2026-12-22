@@ -120,6 +120,13 @@ struct Root: View {
                 gateway.startOver = nil
             }
         }
+        .onChange(of: gateway.left) {
+            if let project = gateway.left {
+                UserDefaults.standard.set(project, forKey: "lastProject")
+                trail.place = .newThread
+                gateway.left = nil
+            }
+        }
         .task {
             tellLook(look)
             host = PageHost(gateway: gateway)

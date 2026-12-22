@@ -41,7 +41,7 @@ fun Shell(gateway: Gateway) {
             }
         }
     }
-    LaunchedEffect(gateway.goTo, gateway.startOver, gateway.panel, gateway.notifications.openList) {
+    LaunchedEffect(gateway.goTo, gateway.startOver, gateway.left, gateway.panel, gateway.notifications.openList) {
         if (gateway.notifications.openList) {
             trail.go(Place.Notifications)
             gateway.notifications.openList = false
@@ -51,6 +51,11 @@ fun Shell(gateway: Gateway) {
             gateway.lastProject = it
             trail.go(Place.New)
             gateway.startOver = null
+        }
+        gateway.left?.let {
+            gateway.lastProject = it
+            trail.leave()
+            gateway.left = null
         }
         gateway.panel?.let {
             trail.open(it.str("thread"))

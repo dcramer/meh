@@ -123,6 +123,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var invited by mutableStateOf(extras?.getString("MehPair"))
     var goTo by mutableStateOf<String?>(null)
     var startOver by mutableStateOf<String?>(null)
+    var left by mutableStateOf<String?>(null)
     var panel by mutableStateOf<JSONObject?>(null)
     val pageWaiting = mutableStateMapOf<String, String>()
     val answered = mutableStateMapOf<String, Boolean>()
@@ -397,6 +398,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "save" -> saves.add(File(event.str("path")))
             "go" -> goTo = thread
             "start_over" -> startOver = event.str("project")
+            "left" -> left = event.str("project")
             "found" -> found = event
             "open_panel" -> panel = event
             "answered" -> answered[thread] = true

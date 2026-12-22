@@ -8,7 +8,7 @@ use meh_client::{
     pleasantries::{Moment, say},
     project_name,
     pull_request::Together,
-    search, sidebar,
+    questions, search, sidebar,
     system::{System, device_icon},
 };
 use meh_link::{
@@ -139,6 +139,7 @@ pub fn build(
             })
         })
         .collect();
+    let asks_to_archive = questions::before_archiving_each(index);
     let threads: serde_json::Map<String, Value> = index
         .threads
         .iter()
@@ -169,6 +170,7 @@ pub fn build(
                     "archived": summary.archived.is_some(),
                     "question": summary.question.is_some(),
                     "stoppable": listed.status.can_stop,
+                    "asks_to_archive": asks_to_archive.get(id),
                     "goes_out_at_ms": listed.status.your_message_goes_out_ms,
                     "pr": Together::of(summary),
                     "parent": summary.parent,
@@ -344,6 +346,9 @@ mod tests {
         assert_eq!(rows[1]["state"], "working");
         assert_eq!(view["threads"][parent.to_string()]["stoppable"], false);
         assert_eq!(view["threads"][child.to_string()]["stoppable"], true);
+        let asks = |thread: ThreadId| &view["threads"][thread.to_string()]["asks_to_archive"];
+        assert_eq!(asks(parent)["text"], "1 subthread is running.");
+        assert_eq!(asks(child)["text"], "It's running.");
         let child_info = &view["threads"][child.to_string()];
         assert_eq!(child_info["profile"], json!(profile_id));
         assert_eq!(child_info["profile_name"], "Work Claude");

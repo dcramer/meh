@@ -57,8 +57,9 @@ struct ThreadMenu: View {
                 Button("Restore") { acts.restore(thread) }
                     .named("Restore")
             } else {
-                Button("Archive") { acts.askToArchive(thread) }
-                    .named("Archive")
+                let archive = info.asksToArchive == nil ? "Archive" : "Archive…"
+                Button(archive) { acts.askToArchive(thread) }
+                    .named(archive)
             }
         }
     }
@@ -103,16 +104,12 @@ struct PullRequestButton<Words: View>: View {
 final class Acts {
     struct Archiving {
         let thread: String
-        let title: String
-        let text: String
-        let button: String
-        let leaves: String?
+        let asks: Question
     }
 
     var archiving: Archiving?
     var renaming: String?
     var title = ""
-    private(set) var left = 0
     @ObservationIgnored private let gateway: Gateway
 
     init(gateway: Gateway) {
@@ -151,21 +148,12 @@ final class Acts {
     }
 
     func askToArchive(_ thread: String) {
-        Task {
-            let said = (try? await gateway.askObject(["ask": "before_archiving", "thread": thread])) ?? [:]
-            let leaves = said["leaves"] as? String
-            guard let asks = said["asks"] as? [String: String] else { return archive(thread, leaves: leaves) }
-            archiving = Archiving(
-                thread: thread, title: asks["title"] ?? "", text: asks["text"] ?? "",
-                button: asks["button"] ?? "Archive", leaves: leaves)
-        }
+        guard let asks = gateway.threads[thread]?.asksToArchive else { return archive(thread) }
+        archiving = Archiving(thread: thread, asks: asks)
     }
 
-    func archive(_ thread: String, leaves project: String?) {
+    func archive(_ thread: String) {
         tell(thread, ["do": "archive"])
-        guard let project else { return }
-        UserDefaults.standard.set(project, forKey: NewThreadScreen.lastProject)
-        left += 1
     }
 
     private func tell(_ thread: String, _ command: [String: Any]) {
@@ -179,11 +167,11 @@ struct Asking: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert(acts.archiving?.title ?? "", isPresented: isThere($acts.archiving), presenting: acts.archiving) { one in
-                Button(one.button, role: .destructive) { acts.archive(one.thread, leaves: one.leaves) }
+            .alert(acts.archiving?.asks.title ?? "", isPresented: isThere($acts.archiving), presenting: acts.archiving) { one in
+                Button(one.asks.button, role: .destructive) { acts.archive(one.thread) }
                 Button("Cancel", role: .cancel) {}
             } message: { one in
-                Text(one.text)
+                Text(one.asks.text)
             }
             .alert("Rename this thread", isPresented: isThere($acts.renaming), presenting: acts.renaming) { thread in
                 TextField("Title", text: $acts.title).named("Title")

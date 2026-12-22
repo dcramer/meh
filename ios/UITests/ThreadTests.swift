@@ -179,7 +179,7 @@ final class ThreadTests: XCTestCase {
         let phone = Phone(paired: true)
         phone.start("long: port calc to Go")
         phone.tap("More")
-        phone.tap("Archive")
+        phone.tap("Archive…")
         let asks = phone.see(phone.app.alerts.firstMatch, "what archiving stops")
         phone.shoot("archiving-asks")
         asks.buttons["Cancel"].tap()
