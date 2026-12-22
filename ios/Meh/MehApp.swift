@@ -167,7 +167,7 @@ struct Root: View {
         case .device:
             let workers = gateway.devices.filter(\.worker)
             let shown = workers.first { !$0.needs.isEmpty } ?? workers.first
-            trail.place = shown.map { .device($0.id) } ?? .devices
+            trail.place = shown.map { .device($0.id) } ?? .nothing
         case .profile: trail.place = gateway.profiles.first.map { .profile($0.id) } ?? .settings
         case .notifications: trail.place = .notifications
         default: trail.place = first.map(Place.thread) ?? .nothing
@@ -205,7 +205,9 @@ struct Root: View {
                     && gateway.deviceLoad?.hasReport == true
             }
             return false
-        case .new, .settings, .devices, .speech, .notifications:
+        case .settings, .devices:
+            return (gateway.standing == .online || gateway.devicesAreOld) && placed
+        case .new, .speech, .notifications:
             return gateway.standing == .online && placed
         }
     }
