@@ -59,6 +59,21 @@ impl Bench {
 }
 
 #[tokio::test]
+async fn a_thread_with_a_message_being_edited_isnt_archived_by_another() {
+    let mut bench = Bench::new();
+    let thread = bench.works_with_one_held().await;
+    bench.finish().await;
+    bench.is_settled().await;
+    let from = Sender {
+        thread: ThreadId::made_at(9),
+        title: "Parent".into(),
+    };
+    let refused = bench.worker.archive_as_thread(thread, from).await;
+    let is_it = |why| matches!(why, WorkerError::StaysOpen(StaysOpen::HasMore));
+    assert!(refused.is_err_and(is_it));
+}
+
+#[tokio::test]
 async fn a_message_being_edited_isnt_heard_until_its_sent_again() {
     let mut bench = Bench::new();
     let thread = bench.works_with_one_held().await;

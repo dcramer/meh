@@ -104,9 +104,7 @@ async fn an_archived_thread_stays_until_its_agent_has_stopped() {
     bench.worker.detach().await;
     let mut store = Store::open(&bench.dir.join("threads.db")).unwrap();
     let archived = Change {
-        events: vec![EventKind::Archived {
-            why: Archived::ByHand,
-        }],
+        events: vec![EventKind::archived(Archived::ByHand)],
         ..Change::default()
     };
     store.commit(thread, now_ms(), &archived).unwrap();

@@ -110,7 +110,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 const WAITS: Duration = Duration::from_secs(5);
 
-pub const STEPS: [Step; 36] = [
+pub const STEPS: [Step; 37] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -178,6 +178,7 @@ pub const STEPS: [Step; 36] = [
     Step::Saves(&["Archived: unused"]),
     Step::Saves(&["Body: secret"]),
     Step::Saves(&["Watched: commit", "Watched: pull_request", "Watched: run"]),
+    Step::Saves(&["Archived: by_thread"]),
 ];
 
 const KEEPS_AN_OLDER_MEHD_FROM_RUNNING_A_SANDBOXED_THREAD_OUTSIDE: &str = "
@@ -237,6 +238,8 @@ pub struct Local {
     pub is_wanted_back: bool,
     #[serde(default)]
     pub titled: bool,
+    #[serde(default)]
+    pub agents_may_rename: bool,
     #[serde(default)]
     pub names_its_branch: bool,
     #[serde(default)]
@@ -619,6 +622,18 @@ impl Store {
 
     pub fn last_of(&self, thread: ThreadId, kind: &str) -> Result<Option<Event>> {
         last_of(&self.db, thread, kind)
+    }
+
+    pub fn a_person_reopened(&self, thread: ThreadId) -> Result<bool> {
+        let mut query = self.db.prepare_cached(
+            "SELECT EXISTS (
+                 SELECT 1 FROM events WHERE thread = ?1
+                 AND (body ->> '$.kind' = 'restored'
+                      OR body ->> '$.kind' = 'user_message' AND body ->> '$.device' IS NOT NULL)
+                 AND seq > (SELECT max(seq) FROM events
+                            WHERE thread = ?1 AND body ->> '$.kind' = 'archived'))",
+        )?;
+        Ok(query.query_row([thread.to_string()], |row| row.get(0))?)
     }
 
     pub fn how_it_ended(&self, thread: ThreadId, id: &str) -> Result<Option<EventKind>> {

@@ -1285,11 +1285,19 @@ impl Desk {
             }
             ThreadCommand::Choose { choice } => worker.choose(thread, choice).await,
             ThreadCommand::Rename { title } => worker.rename(thread, title).await,
+            ThreadCommand::RenameAsThread { title, .. } => {
+                worker.rename_as_thread(thread, title).await
+            }
             ThreadCommand::DontResume { until_ms } => worker.dont_resume(thread, until_ms).await,
             ThreadCommand::Pin { pinned } => worker.pin(thread, pinned).await,
             ThreadCommand::Read { upto } => worker.read(thread, upto).await,
             ThreadCommand::Unread => worker.unread(thread).await,
             ThreadCommand::Archive => self.archive(thread, Archived::ByHand).await,
+            ThreadCommand::ArchiveAsThread { from } => {
+                worker.archive_as_thread(thread, from).await?;
+                self.0.proxy.forget(self, thread);
+                Ok(())
+            }
             ThreadCommand::Restore => worker.restore(thread).await,
             ThreadCommand::Keep => self.keep(thread),
             ThreadCommand::LetRun { mark } => {

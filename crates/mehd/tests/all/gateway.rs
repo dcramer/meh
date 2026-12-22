@@ -2262,8 +2262,8 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     .await
     .unwrap();
     let all = there.worker().all().unwrap();
-    let mut all = all.into_values().map(|(_, summary)| summary);
-    let checks = all.find(|its| its.profile == only_there).unwrap();
+    let mut all = all.into_iter().map(|(id, (_, summary))| (id, summary));
+    let (helper, checks) = all.find(|(_, its)| its.profile == only_there).unwrap();
     assert_eq!(
         checks.choice,
         ModelChoice {
@@ -2272,6 +2272,31 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         },
         "its profile's own, though only the other device can read them"
     );
+    let is_over =
+        |its: &meh_link::api::Listed| its.status.is_over() && its.summary.last_active_ms > 0;
+    let listed = async || gateway.index().threads[&helper].clone();
+    meh_testing::until(listed, is_over).await;
+    let updates = |its: Value| use_tool("thread_update", its);
+    let renamed = updates(json!({"thread": helper, "title": "Checked"})).await;
+    assert_eq!(renamed.unwrap(), "Renamed.");
+    let archives = json!({"thread": helper, "archive": true});
+    for _ in 0..2 {
+        let archived = updates(archives.clone()).await.unwrap();
+        assert_eq!(archived, "Archived.");
+    }
+    let events = there.worker().after(helper, 0, 1000).unwrap();
+    let mut kinds = events.into_iter().map(|event| event.kind);
+    let archived = kinds.rfind(|kind| matches!(kind, EventKind::Archived { .. }));
+    let by = Some(Sender {
+        thread: parent,
+        title: "Parent".into(),
+    });
+    let why = Archived::ByThread;
+    assert_eq!(archived, Some(EventKind::Archived { why, by }));
+    let thread = helper;
+    remote.app.ask(RestoreThread { thread }).await.unwrap();
+    let refused = updates(archives).await.unwrap_err().to_string();
+    assert!(refused.contains("the person restored it"), "{refused}");
 
     remote.link.abort();
     meh_testing::until(
@@ -2279,6 +2304,9 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         |online| !online,
     )
     .await;
+    let archives = json!({"thread": child, "archive": true});
+    let refused = updates(archives).await.unwrap_err().to_string();
+    assert!(refused.contains("gpu-01 is off"), "{refused}");
     let late = json!({"thread": child, "message": "By the way"});
     let sent = use_tool("thread_send", late).await.unwrap();
     assert_eq!(

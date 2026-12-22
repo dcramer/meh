@@ -406,7 +406,7 @@ impl Actor {
                         let deleted = self.delete().await;
                         let is_over = deleted.is_ok();
                         if !is_over {
-                            log_error("couldn't archive a thread that can't be deleted yet", self.archive(Archived::ByHand).await);
+                            log_error("couldn't archive a thread that can't be deleted yet", self.archive(Archived::ByHand, None).await);
                         }
                         let _ = reply.send(deleted);
                         if is_over {
@@ -419,7 +419,7 @@ impl Actor {
                         let _ = reply.send(Ok(()));
                         return;
                     }
-                    if matches!(command, Command::Ask { .. } | Command::AskSecret { .. } | Command::Record { .. } | Command::Ready) {
+                    if matches!(command, Command::Ask { .. } | Command::AskSecret { .. } | Command::Record { .. } | Command::ArchiveAsThread(_) | Command::Ready) {
                         self.catch_up().await;
                     }
                     self.look_soon(matches!(command, Command::ToolDone));
@@ -583,15 +583,17 @@ impl Actor {
             }
             Command::Choose(_) => {}
             Command::Rename(title) => {
-                let title = gist::given(&title).ok_or(WorkerError::Empty)?.to_owned();
-                let mut local = self.next_local();
-                local.names_its_branch |= !local.titled;
-                local.titled = true;
-                self.commit(Change {
-                    events: vec![EventKind::Renamed { title }],
-                    local: Some(local),
-                    ..Change::default()
-                })?;
+                let title = gist::given(&title).ok_or(WorkerError::Empty)?;
+                self.rename(title, false)?;
+            }
+            Command::RenameAsThread(title) => {
+                let title = gist::given(&title).ok_or(WorkerError::Empty)?;
+                if !self.next_local().agents_may_rename {
+                    return Err(WorkerError::NamedByThePerson);
+                }
+                if title != self.summary.title {
+                    self.rename(title, true)?;
+                }
             }
             Command::Suggest(title) => {
                 let named = self.named(title);
@@ -714,7 +716,8 @@ impl Actor {
                     because,
                 })?;
             }
-            Command::Archive(why) => self.archive(why).await?,
+            Command::Archive(why) => self.archive(why, None).await?,
+            Command::ArchiveAsThread(from) => self.archive_as_thread(from).await?,
             Command::Restore(done) => self.restore(done),
             Command::Clean {
                 cleanup,
@@ -1156,12 +1159,24 @@ impl Actor {
         finished.is_ok_and(|finished| finished + usize::from(self.is_running()) <= 1)
     }
 
+    fn rename(&mut self, title: &str, agents_may_rename: bool) -> Result<()> {
+        let mut local = self.next_local();
+        local.names_its_branch |= !local.titled;
+        (local.titled, local.agents_may_rename) = (true, agents_may_rename);
+        let title = title.to_owned();
+        self.commit(Change {
+            events: vec![EventKind::Renamed { title }],
+            local: Some(local),
+            ..Change::default()
+        })
+    }
+
     fn named(&self, title: String) -> Change {
         if self.local.titled {
             return Change::default();
         }
         let mut local = self.next_local();
-        local.titled = true;
+        (local.titled, local.agents_may_rename) = (true, true);
         local.names_its_branch = self.local.lives_in != LivesIn::Folder;
         let is_new = title != self.summary.title;
         let renamed = is_new.then_some(EventKind::Renamed { title });

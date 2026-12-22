@@ -4,7 +4,7 @@ export type Answering = { question: Id, text: string, waits: string | null };
 
 export type AppReply = { "result": unknown } | { "error": string };
 
-export type Archived = "by_hand" | "merged" | "closed" | "empty" | "unused" | "with_parent" | "unknown";
+export type Archived = "by_hand" | "merged" | "closed" | "empty" | "unused" | "with_parent" | "by_thread" | "unknown";
 
 export type Awaited =
   | { "what": "threads", threads: Array<Id> }
@@ -129,7 +129,7 @@ export type EventKind =
   | { "kind": "pr_changed", pr: PullRequest, note: string }
   | { "kind": "pinned", pinned: boolean }
   | { "kind": "unread", unread: boolean, because?: string }
-  | { "kind": "archived", why: Archived }
+  | { "kind": "archived", why: Archived, by?: Sender }
   | { "kind": "trying", folder?: string, agreed?: string }
   | { "kind": "noted", by: string, note?: unknown }
   | { "kind": "restored" }

@@ -93,6 +93,23 @@ async fn agents_reach_meh_through_mcp() {
         title == "Test" && message == "Test the refresh too"
     };
     place.until_event(race, was_told).await;
+
+    let theirs = place.use_tool(&own, "thread_update", json!({"title": "Mine"}));
+    assert_eq!(theirs, "the person named that thread, so its title stays");
+    let renames = json!({"thread": name, "title": "Test refreshes"});
+    let renamed = place.use_tool(&own, "thread_update", renames);
+    assert_eq!(renamed, "Renamed.");
+    assert_eq!(
+        place.index().await.threads[&test].summary.title,
+        "Test refreshes"
+    );
+    let above = json!({"thread": race, "archive": true});
+    let refused = place.use_tool(&its_own, "thread_update", above);
+    assert!(refused.contains("threads below its own"), "{refused}");
+    for unclear in [json!({}), json!({"title": "Both", "archive": true})] {
+        let refused = place.use_tool(&own, "thread_update", unclear);
+        assert!(refused.contains("either a title, or archive"), "{refused}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

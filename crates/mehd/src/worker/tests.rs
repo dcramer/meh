@@ -60,6 +60,7 @@ mod starting;
 mod stopping;
 mod stories;
 mod unread;
+mod updating;
 mod withdrawing;
 
 fn waits_for_you() -> String {
@@ -948,7 +949,7 @@ async fn an_agent_cant_say_what_only_meh_says() {
     bench.started().await;
     bench.fake.say(EventKind::Pinned { pinned: true });
     let why = meh_proto::event::Archived::ByHand;
-    bench.fake.say(EventKind::Archived { why });
+    bench.fake.say(EventKind::archived(why));
     bench.finish().await;
     let forged =
         |kind: &EventKind| matches!(kind, EventKind::Pinned { .. } | EventKind::Archived { .. });

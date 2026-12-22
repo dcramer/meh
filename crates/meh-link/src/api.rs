@@ -385,7 +385,7 @@ impl Listed {
             .status
             .is_in_a_turn()
             .then(|| EventKind::turn_finished(TurnEnd::Interrupted, Usage::default()));
-        let archived = EventKind::Archived { why };
+        let archived = EventKind::archived(why);
         stops.into_iter().chain([archived]).collect()
     }
 

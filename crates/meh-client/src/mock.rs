@@ -757,7 +757,7 @@ impl Mock {
             }
             ArchiveThread::NAME => {
                 let why = Archived::ByHand;
-                self.append_event(thread, EventKind::Archived { why });
+                self.append_event(thread, EventKind::archived(why));
                 reply(&PutAway::default())
             }
             RestoreThread::NAME => {

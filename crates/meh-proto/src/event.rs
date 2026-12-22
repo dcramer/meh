@@ -345,6 +345,10 @@ impl Wait {
 }
 
 impl EventKind {
+    pub fn archived(why: Archived) -> Self {
+        Self::Archived { why, by: None }
+    }
+
     pub fn turn_finished(end: TurnEnd, usage: impl Into<Tally>) -> Self {
         Self::TurnFinished {
             end,
@@ -767,6 +771,8 @@ pub enum EventKind {
     },
     Archived {
         why: Archived,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<Sender>,
     },
     Trying {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -827,6 +833,7 @@ pub enum Archived {
     Empty,
     Unused,
     WithParent,
+    ByThread,
     #[serde(other)]
     Unknown,
 }

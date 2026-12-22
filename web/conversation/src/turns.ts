@@ -459,7 +459,7 @@ export class Turns {
         this.#takeBack();
         this.showBehind([]);
         this.#endPause();
-        this.#say({ key, is: "note", text: `Archived${ARCHIVED[event.why] ?? ""}.`, isDone: event.why === "merged" }, at, this.#between(seq));
+        this.#say({ key, is: "note", text: event.by ? "Archived by" : `Archived${ARCHIVED[event.why] ?? ""}.`, by: event.by, isDone: event.why === "merged" }, at, this.#between(seq));
         break;
       case "restored":
         this.#say({ key, is: "note", text: "Restored from the archive." }, at, this.#between(seq));

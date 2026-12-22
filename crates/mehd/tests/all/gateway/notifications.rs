@@ -194,9 +194,7 @@ async fn a_thread_that_archived_itself_is_read_and_unread_without_its_device() {
     let remote = remote().await;
     remote.ready().await;
     let thread = remote.finished("one").await;
-    let archived = EventKind::Archived {
-        why: Archived::Merged,
-    };
+    let archived = EventKind::archived(Archived::Merged);
     let worker = remote.desk.worker();
     worker.record(thread, archived).await.unwrap();
     let is_archived = |it: &Notification| matches!(it.what, Happened::Archived { .. });

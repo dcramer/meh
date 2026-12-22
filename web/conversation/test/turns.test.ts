@@ -404,6 +404,9 @@ test("once a thread goes on, nothing says that it waited for you", () => {
   assert.deepEqual(turnsOf(...before, you("b"), started, said("n"), finished).all.map((turn) => is(turn.items)), [["message", "said"], ["message", "said"]]);
   assert.deepEqual(is(turnsOf(...before, { kind: "archived", why: "merged" }).last!.items), ["note"]);
   const isDone = (why: Archived) => turnsOf(...before, { kind: "archived", why }).last!.items.some((item) => item.is === "note" && item.isDone);
+  const by = { thread: "p", title: "Parent" };
+  const byAThread = turnsOf(...before, { kind: "archived", why: "by_thread", by }).last!.items;
+  assert.deepEqual(only(byAThread, "note"), { ...only(byAThread, "note"), text: "Archived by", by });
   assert.deepEqual([isDone("merged"), isDone("closed"), isDone("by_hand")], [true, false, false]);
 });
 

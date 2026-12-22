@@ -396,8 +396,13 @@ pub fn every_kind() -> Vec<EventKind> {
             unread: true,
             because: None,
         },
+        EventKind::archived(Archived::Merged),
         EventKind::Archived {
-            why: Archived::Merged,
+            why: Archived::ByThread,
+            by: Some(Sender {
+                thread,
+                title: text(),
+            }),
         },
         EventKind::Restored,
         EventKind::Trying {

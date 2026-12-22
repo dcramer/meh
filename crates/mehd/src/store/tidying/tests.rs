@@ -30,7 +30,7 @@ impl Bench {
         self.store.create(thread, project, 1, first, local).unwrap();
         if let Some(at_ms) = archived_at {
             let why = Archived::ByHand;
-            let archive = EventKind::Archived { why };
+            let archive = EventKind::archived(why);
             self.store.append(thread, at_ms, archive).unwrap();
         }
         thread

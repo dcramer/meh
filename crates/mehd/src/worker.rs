@@ -50,7 +50,9 @@ use meh_proto::{
     quota::Reading,
     thread::{Summary, WaitsForYou},
 };
-use meh_thread::{Fact, HadSeen, ItsPullRequest, MOST_WAITS, Others, TooLate, would_end};
+use meh_thread::{
+    Fact, HadSeen, ItsPullRequest, MOST_WAITS, Others, StaysOpen, TooLate, would_end,
+};
 use slots::{Room, Slots};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -102,6 +104,10 @@ pub enum WorkerError {
     NoMessage,
     #[error("{}", why_too_late(*.0))]
     TooLate(TooLate),
+    #[error("that thread can't be archived: {0}")]
+    StaysOpen(StaysOpen),
+    #[error("the person named that thread, so its title stays")]
+    NamedByThePerson,
     #[error("this thread is already waiting for {MOST_WAITS} things")]
     TooManyWaits,
     #[error("{0}")]
@@ -274,6 +280,7 @@ enum Command {
     },
     Choose(ModelChoice),
     Rename(String),
+    RenameAsThread(String),
     Suggest(String),
     Tell {
         events: Vec<EventKind>,
@@ -322,6 +329,7 @@ enum Command {
     Read(u64),
     Unread(Option<String>),
     Archive(Archived),
+    ArchiveAsThread(Sender),
     Restore(oneshot::Sender<Result<()>>),
     Clean {
         cleanup: Option<String>,
@@ -1138,6 +1146,7 @@ impl Worker {
             lives_in,
             setup,
             titled,
+            agents_may_rename: !titled || new.sender.is_some(),
             ..Local::default()
         };
         let said = EventKind::UserMessage {
@@ -1353,6 +1362,10 @@ impl Worker {
 
     pub async fn rename(&self, thread: ThreadId, title: String) -> Result<()> {
         self.ask(thread, Command::Rename(title)).await
+    }
+
+    pub async fn rename_as_thread(&self, thread: ThreadId, title: String) -> Result<()> {
+        self.ask(thread, Command::RenameAsThread(title)).await
     }
 
     pub async fn suggest_title(&self, thread: ThreadId, title: String) -> Result<()> {
@@ -1641,6 +1654,10 @@ impl Worker {
 
     pub async fn archive(&self, thread: ThreadId, why: Archived) -> Result<()> {
         self.ask(thread, Command::Archive(why)).await
+    }
+
+    pub async fn archive_as_thread(&self, thread: ThreadId, from: Sender) -> Result<()> {
+        self.ask(thread, Command::ArchiveAsThread(from)).await
     }
 
     pub async fn restore(&self, thread: ThreadId) -> Result<()> {

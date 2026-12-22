@@ -394,7 +394,7 @@ impl Summary {
             }
             EventKind::Noted { by, note } if note.is_null() => drop(self.notes.remove(by)),
             EventKind::Noted { by, note } => drop(self.notes.insert(by.clone(), note.clone())),
-            EventKind::Archived { why } => {
+            EventKind::Archived { why, .. } => {
                 self.archived = Some(*why);
                 self.archived_at_ms = Some(event.at_ms);
                 self.sign_in = None;
@@ -680,7 +680,7 @@ mod tests {
         let other = log.0.trying.clone().unwrap();
         assert!(!other.is_the_same_try(&first) && other.agreed.is_none());
         let why = Archived::ByHand;
-        log.push(EventKind::Archived { why });
+        log.push(EventKind::archived(why));
         log.push(trying(Some("b"), Some("0f")));
         assert_eq!(log.0.trying, None);
     }
@@ -945,7 +945,7 @@ mod tests {
         let mut log = asked();
         log.push(finished(TurnEnd::Finished));
         let why = Archived::ByHand;
-        assert_eq!(log.push(EventKind::Archived { why }), Mark::Idle);
+        assert_eq!(log.push(EventKind::archived(why)), Mark::Idle);
     }
 
     #[test]
@@ -964,7 +964,7 @@ mod tests {
         assert_eq!(log.push(EventKind::TurnStarted), Mark::Running);
         log.push(paused);
         let why = Archived::ByHand;
-        assert_eq!(log.push(EventKind::Archived { why }), Mark::Idle);
+        assert_eq!(log.push(EventKind::archived(why)), Mark::Idle);
         assert_eq!(log.0.paused_until_ms, None, "an archived one stays quiet");
     }
 
@@ -1011,7 +1011,7 @@ mod tests {
         assert_eq!(log.0.waiting_since_ms, None);
         log.push(needed);
         let why = Archived::ByHand;
-        assert_eq!(log.push(EventKind::Archived { why }), Mark::Idle);
+        assert_eq!(log.push(EventKind::archived(why)), Mark::Idle);
     }
 
     #[test]
@@ -1053,9 +1053,7 @@ mod tests {
     #[test]
     fn one_you_brought_back_is_kept_until_something_happens_in_it() {
         let mut log = Log::new();
-        log.push(EventKind::Archived {
-            why: Archived::Merged,
-        });
+        log.push(EventKind::archived(Archived::Merged));
         log.push(EventKind::Restored);
         assert!(log.0.restored && log.0.archived.is_none());
         log.push(EventKind::Renamed {
@@ -1179,7 +1177,7 @@ mod tests {
         assert_eq!(log.push(plans(&[])), Mark::Idle);
         log.push(plans(&both));
         let why = Archived::ByHand;
-        log.push(EventKind::Archived { why });
+        log.push(EventKind::archived(why));
         assert_eq!(log.0.wake_ups, []);
     }
 
@@ -1207,7 +1205,7 @@ mod tests {
         assert_eq!(log.push(over(&other)), Mark::Idle);
         log.push(EventKind::Waiting(checks));
         let why = Archived::ByHand;
-        assert_eq!(log.push(EventKind::Archived { why }), Mark::Idle);
+        assert_eq!(log.push(EventKind::archived(why)), Mark::Idle);
     }
 
     #[test]
@@ -1228,7 +1226,7 @@ mod tests {
         log.push(finished(TurnEnd::Interrupted));
         log.0.due = true;
         let why = Archived::ByHand;
-        log.push(EventKind::Archived { why });
+        log.push(EventKind::archived(why));
         assert!(!is_busy(&log), "it was archived already");
     }
 
@@ -1255,7 +1253,7 @@ mod tests {
         assert!(!log.0.now().is_running());
         log.push(tasks(&["Run the tests"]));
         let why = Archived::ByHand;
-        assert_eq!(log.push(EventKind::Archived { why }), Mark::Idle);
+        assert_eq!(log.push(EventKind::archived(why)), Mark::Idle);
         assert!(log.0.background.is_empty());
     }
 
@@ -1302,7 +1300,7 @@ mod tests {
         });
         assert_eq!((log.0.waits.len(), &log.0.wake_ups), (1, &wake_ups));
         let why = Archived::ByHand;
-        log.push(EventKind::Archived { why });
+        log.push(EventKind::archived(why));
         assert!(log.0.waits.is_empty() && log.0.wake_ups.is_empty());
     }
 
@@ -1372,9 +1370,7 @@ mod tests {
         let done = || finished(TurnEnd::Finished);
         let failed = || finished(TurnEnd::Failed { error: "no".into() });
         let stopped = || finished(TurnEnd::Interrupted);
-        let archived = EventKind::Archived {
-            why: Archived::ByHand,
-        };
+        let archived = EventKind::archived(Archived::ByHand);
         let answered = EventKind::Answered {
             id: question,
             answer: "A".into(),

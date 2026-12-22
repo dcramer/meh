@@ -208,9 +208,9 @@ fn a_thread_has_one_unread_notification_and_newer_news_takes_its_place() {
         long_after,
         "it was in the list already"
     );
-    bench.hears(merged()).hears(EventKind::Archived {
-        why: Archived::Merged,
-    });
+    bench
+        .hears(merged())
+        .hears(EventKind::archived(Archived::Merged));
     let archived = Happened::Archived {
         why: Archived::Merged,
         pr: Some(65),
@@ -252,7 +252,7 @@ fn what_you_archived_is_read_and_what_went_along_by_itself_isnt() {
         let mut bench = Bench::new();
         bench.turn(TurnEnd::Finished);
         bench.around.is_put_away_by_you = is_put_away_by_you;
-        bench.hears(EventKind::Archived { why });
+        bench.hears(EventKind::archived(why));
         bench.row.is_some()
     };
     assert!(!archived(Archived::ByHand, true));
@@ -264,9 +264,9 @@ fn what_you_archived_is_read_and_what_went_along_by_itself_isnt() {
 fn a_thread_that_went_with_nothing_in_it_isnt_news() {
     let mut bench = Bench::new();
     bench.at(MINUTE).turn(TurnEnd::Finished).hears(read());
-    bench.at(25 * 60 * MINUTE).hears(EventKind::Archived {
-        why: Archived::Empty,
-    });
+    bench
+        .at(25 * 60 * MINUTE)
+        .hears(EventKind::archived(Archived::Empty));
     assert!(bench.row.is_none(), "you read it a day ago");
 }
 

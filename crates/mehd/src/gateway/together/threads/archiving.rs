@@ -27,7 +27,7 @@ use meh_proto::{
     event::Archived,
     id::{DeviceId, ThreadId},
 };
-use meh_thread::TooLate;
+use meh_thread::{StaysOpen, TooLate, stays_open};
 use std::collections::BTreeSet;
 
 pub async fn archive_thread(
@@ -58,6 +58,37 @@ pub async fn archive_thread(
     let put_away = read::<ThreadCommand>(told?)?.unwrap_or_default();
     gateway.with(|core| has_done(core, thread, wanted))?;
     Ok(put_away)
+}
+
+pub fn stays_open_at_the_gateway(view: &View, thread: ThreadId) -> Option<StaysOpen> {
+    let index = view.index();
+    let summary = &index.threads.get(&thread)?.summary;
+    if summary.archived.is_some() {
+        return None;
+    }
+    let is_open = |id: &ThreadId| {
+        let its = index.threads.get(id);
+        its.is_none_or(|its| its.summary.archived.is_none())
+    };
+    let family = threads::with_all_below(view, thread);
+    let family: BTreeSet<_> = family.into_iter().map(|(id, _)| id).collect();
+    let is_below = |parent: Option<ThreadId>| parent.is_some_and(|id| family.contains(&id));
+    let has_open_below = family.iter().any(|id| *id != thread && is_open(id))
+        || index
+            .starting
+            .values()
+            .any(|its| is_below(its.start.parent));
+    let has_more = index.held_messages.contains_key(&thread)
+        || index.held_answers.contains_key(&thread)
+        || threads::is_starting(view, thread);
+    let is_reopened = threads::is_wanted(view, thread).is_some_and(|its| its.archived.is_none());
+    let whys = [
+        (is_reopened, StaysOpen::Restored),
+        (has_more, StaysOpen::HasMore),
+        (has_open_below, StaysOpen::HasOpenBelow),
+    ];
+    let mut whys = whys.into_iter().filter(|(is_so, _)| *is_so);
+    stays_open(summary).or_else(|| whys.next().map(|(_, why)| why))
 }
 
 fn takes_back_a_start(core: &mut Core, caller: &Caller, thread: ThreadId) -> Result<bool> {
@@ -161,8 +192,9 @@ pub fn archives_along(core: &mut Core, among: &BTreeSet<ThreadId>) {
             archived: Some(Archived::WithParent),
             at_ms: parent.summary.archived_at_ms?,
         };
+        let is_alone = parent.summary.archived == Some(Archived::ByThread);
         let does_it_itself = parent.worker == child.worker && view.is_linked(child.worker);
-        (!does_it_itself && wanted.is_due(&child.summary)).then_some((*id, wanted))
+        (!is_alone && !does_it_itself && wanted.is_due(&child.summary)).then_some((*id, wanted))
     });
     let due: Vec<_> = due.collect();
     if !due.is_empty() {

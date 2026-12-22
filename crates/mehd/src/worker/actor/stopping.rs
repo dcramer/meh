@@ -5,18 +5,18 @@ use super::{
 use crate::{
     runner::{CloseWhen, InterruptOutcome},
     store::{
-        Change, Local, Store,
+        Change, Local, Store, StoreError,
         inbox::{GO_ON, Item, ItemChange},
     },
     worker::{Result, WorkerError},
 };
 use meh_link::api::ThreadCommand;
 use meh_proto::{
-    event::{Archived, EventKind},
+    event::{Archived, EventKind, Sender},
     thread::{Stored, WaitsForYou},
     words,
 };
-use meh_thread::{Hold, now_waits_for_you};
+use meh_thread::{Hold, StaysOpen, now_waits_for_you, stays_open};
 
 impl Actor {
     pub(super) async fn interrupt(&mut self, why: WaitsForYou) -> Result<()> {
@@ -75,7 +75,7 @@ impl Actor {
         }
         let mut change = self.what_it_leaves(Some("Stopped this in the background"));
         if is_about_to {
-            change.and(self.ends_with(&local.hold));
+            change.and(self.ends_with(&local.hold, None));
         }
         change.local = Some(local);
         self.happened(change);
@@ -136,8 +136,8 @@ impl Actor {
         !self.handed.is_empty() || self.next_local().just_heard.is_some()
     }
 
-    pub(super) fn ends_with(&self, hold: &Hold) -> Change {
-        let archives = hold.archives().map(|why| EventKind::Archived { why });
+    pub(super) fn ends_with(&self, hold: &Hold, by: Option<Sender>) -> Change {
+        let archives = hold.archives().map(|why| EventKind::Archived { why, by });
         let Stored {
             running, goes_on, ..
         } = self.summary.as_stored();
@@ -150,7 +150,55 @@ impl Actor {
         }
     }
 
-    pub(super) async fn archive(&mut self, why: Archived) -> Result<()> {
+    pub(super) async fn archive_as_thread(&mut self, from: Sender) -> Result<()> {
+        if self.summary.archived.is_some() {
+            return Ok(());
+        }
+        if let Some(why) = self.stays_open()? {
+            return Err(WorkerError::StaysOpen(why));
+        }
+        if !self.closes_if_idle().await {
+            return Err(WorkerError::StaysOpen(StaysOpen::Works));
+        }
+        if let Some(why) = self.stays_open()? {
+            return Err(WorkerError::StaysOpen(why));
+        }
+        self.archive(Archived::ByThread, Some(from)).await
+    }
+
+    fn stays_open(&self) -> Result<Option<StaysOpen>> {
+        if let Some(why) = stays_open(&self.summary) {
+            return Ok(Some(why));
+        }
+        let local = self.next_local();
+        if self.is_running() || self.process.is_starting() || local.hold.is_stopping() {
+            return Ok(Some(StaysOpen::Works));
+        }
+        let is_held = local.hold.why().is_some_and(WaitsForYou::needs_a_person);
+        if is_held || self.is_asking() {
+            return Ok(Some(StaysOpen::NeedsThePerson));
+        }
+        let waiting = self.waiting()?;
+        let thread = self.thread;
+        let (holds_any, below, is_reopened) = self.shared.store.with(|store| {
+            Ok::<_, StoreError>((
+                store.holds_any(thread)?,
+                store.reads().just_below(&[thread])?,
+                store.a_person_reopened(thread)?,
+            ))
+        })?;
+        let has_more = holds_any || waiting.iter().any(|item| item.starts);
+        let whys = [
+            (is_reopened, StaysOpen::Restored),
+            (has_more, StaysOpen::HasMore),
+            (below.iter().any(|its| its.is_open), StaysOpen::HasOpenBelow),
+            (!self.would_rest(), StaysOpen::Works),
+        ];
+        let mut whys = whys.into_iter().filter(|(is_so, _)| *is_so);
+        Ok(whys.next().map(|(_, why)| why))
+    }
+
+    pub(super) async fn archive(&mut self, why: Archived, by: Option<Sender>) -> Result<()> {
         let restores = self.restores.drain(..);
         restores.for_each(|done| drop(done.send(Ok(()))));
         if self.summary.archived.is_some() {
@@ -167,7 +215,7 @@ impl Actor {
         }
         self.halt().await;
         let mut change = self.what_it_leaves(None);
-        change.and(self.ends_with(&local.hold));
+        change.and(self.ends_with(&local.hold, by));
         change.local = Some(local);
         if !was_running {
             return self.commit(change);

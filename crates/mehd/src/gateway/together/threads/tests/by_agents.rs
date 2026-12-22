@@ -1,5 +1,9 @@
-use super::{super::answer_question, delivering::Queue, *};
-use crate::gateway::together::for_agents;
+use super::{
+    super::answer_question,
+    delivering::{Queue, id},
+    *,
+};
+use crate::gateway::{Core, Keep, While, together::for_agents};
 use meh_link::{
     answer::read,
     api::{Ask, PutAway, ask, threads::AnswerQuestion},
@@ -22,14 +26,29 @@ fn answer(from: ThreadId) -> ThreadCommand {
     ThreadCommand::AnswerAsThread {
         question: asked(),
         answer: "Left".into(),
-        from: Sender {
-            thread: from,
-            title: "Parent".into(),
-        },
+        from: sender(from),
     }
 }
 
 type Telling = JoinHandle<std::result::Result<PutAway, Failure>>;
+
+fn sender(thread: ThreadId) -> Sender {
+    Sender {
+        thread,
+        title: "Parent".into(),
+    }
+}
+
+fn archive(from: ThreadId) -> ThreadCommand {
+    ThreadCommand::ArchiveAsThread { from: sender(from) }
+}
+
+fn rename(from: ThreadId) -> ThreadCommand {
+    ThreadCommand::RenameAsThread {
+        title: "Another".into(),
+        from: sender(from),
+    }
+}
 
 struct Below {
     queue: Queue,
@@ -76,6 +95,26 @@ impl Below {
 
     fn far_tells(&self, command: ThreadCommand) -> Telling {
         self.tells(self.queue.home.far.id, self.queue.home.start.id, command)
+    }
+
+    fn is(&self, changes: impl Fn(&mut Summary)) {
+        let mut its = self.queue.at(5);
+        its.parent = Some(thread(7));
+        changes(&mut its);
+        let near = [(self.queue.home.start.id, its)];
+        self.queue.home.has(&self.queue.home.near, &near);
+    }
+
+    fn has_nothing_below(&self) {
+        let far = [(thread(7), self.queue.at(3)), (thread(9), self.queue.at(3))];
+        self.queue.home.has(&self.queue.home.far, &far);
+        self.is(|_| {});
+    }
+
+    async fn stays_open(&self, why: &str) {
+        let (far, child) = (self.queue.home.far.id, self.queue.home.start.id);
+        let refused = self.is_refused(far, child, archive(thread(7))).await;
+        assert_eq!(refused, format!("that thread can't be archived: {why}"));
     }
 
     async fn is_refused(&self, by: DeviceId, thread: ThreadId, command: ThreadCommand) -> String {
@@ -163,4 +202,122 @@ async fn a_device_that_doesnt_know_a_threads_answer_refuses_it() {
     let refused = soon(telling).await.unwrap().unwrap_err();
     assert_eq!(refused.kind, FailureKind::TooOld);
     its.queue.nothing_comes().await;
+}
+
+#[tokio::test]
+async fn an_agent_renames_and_archives_only_below_the_thread_that_asks() {
+    let mut its = Below::new();
+    its.has_nothing_below();
+    let (near, far) = (its.queue.home.near.id, its.queue.home.far.id);
+    let child = its.queue.home.start.id;
+    for command in [rename(thread(7)), archive(thread(7))] {
+        let telling = its.far_tells(command.clone());
+        let came = its.queue.comes().await;
+        assert_eq!((came.by, came.command), (None, command));
+        its.queue.answers(came.order).await;
+        soon(telling).await.unwrap().unwrap();
+    }
+    let telling = its.tells(near, child, rename(child));
+    let came = its.queue.comes().await;
+    assert_eq!(came.command, rename(child), "its own");
+    its.queue.answers(came.order).await;
+    soon(telling).await.unwrap().unwrap();
+
+    let refused = [
+        (near, child, archive(child)),
+        (far, child, archive(thread(9))),
+        (far, child, rename(thread(9))),
+        (far, child, rename(child)),
+        (near, child, archive(thread(7))),
+        (near, thread(7), rename(child)),
+        (far, thread(7), archive(thread(7))),
+        (far, child, ThreadCommand::Archive),
+    ];
+    for (by, thread, command) in refused {
+        let why = its.is_refused(by, thread, command.clone()).await;
+        let is_the_persons = command == ThreadCommand::Archive;
+        let expected = match is_the_persons {
+            true => "an agent can't do that to another thread",
+            false => NOT_BELOW,
+        };
+        assert_eq!(why, expected, "{command:?}");
+    }
+    its.queue.nothing_comes().await;
+}
+
+#[tokio::test]
+async fn the_gateway_keeps_a_thread_open_for_what_only_it_knows() {
+    let its = Below::new();
+    let child = its.queue.home.start.id;
+    its.is(|_| {});
+    its.stays_open("a thread below it is still open. Archive that one first")
+        .await;
+
+    its.has_nothing_below();
+    let gateway = &its.queue.home.gateway;
+    let started = ThreadId::made_at(12);
+    let goes_there = |core: &mut Core| {
+        let (far, habitat) = (
+            its.queue.home.far.id,
+            meh_link::habitat::HabitatKind::Worktree,
+        );
+        core.save(While::ItsTheGateway, Keep::Soon, |step| {
+            threads::goes_to(step, started, far, (Some(child), habitat))
+        })
+    };
+    gateway.with(goes_there).unwrap();
+    its.stays_open("a thread below it is still open. Archive that one first")
+        .await;
+    let never_went = |core: &mut Core| {
+        core.save(While::ItsTheGateway, Keep::Soon, |step| {
+            threads::didnt_start(step, started)
+        })
+    };
+    gateway.with(never_went).unwrap();
+    its.is(|summary| summary.pinned = true);
+    its.stays_open("the person pinned it").await;
+    its.is(|summary| summary.restored = true);
+    its.stays_open("the person restored it").await;
+    its.is(|summary| summary.question = Some(asked()));
+    its.stays_open("it waits for the person").await;
+
+    let phone = its.queue.phone;
+    its.queue.home.is_off();
+    let theirs = AnswerQuestion {
+        thread: child,
+        question: asked(),
+        answer: "Left".into(),
+    };
+    let answering = answer_question(its.queue.home.gateway.clone(), its.queue.who(phone), theirs);
+    soon(answering).await.unwrap();
+    its.stays_open("something written to it hasn't reached its agent yet")
+        .await;
+
+    let mut its = Below::new();
+    its.has_nothing_below();
+    its.queue.home.is_off();
+    let (far, child) = (its.queue.home.far.id, its.queue.home.start.id);
+    let why = its.is_refused(far, child, archive(thread(7))).await;
+    assert!(why.contains("off"), "{why}");
+    let wanted = |core: &mut Core| threads::is_wanted(&core.view(), child);
+    assert_eq!(its.queue.home.gateway.with(wanted), None, "it isn't held");
+    let laptop = its.queue.laptop();
+    its.queue.writes(laptop, 10, "One more", None).await;
+    assert_eq!(its.queue.held()[0].id, id(10));
+    its.stays_open("something written to it hasn't reached its agent yet")
+        .await;
+    its.queue.nothing_comes().await;
+}
+
+#[tokio::test]
+async fn what_a_thread_archived_takes_nothing_below_it_along() {
+    for (why, along) in [
+        (Archived::ByHand, Some(Archived::WithParent)),
+        (Archived::ByThread, None),
+    ] {
+        let its = Below::new();
+        its.is(|summary| (summary.archived, summary.archived_at_ms) = (Some(why), Some(u64::MAX)));
+        let index = its.queue.home.gateway.index();
+        assert_eq!(index.threads[&thread(8)].summary.archived, along, "{why:?}");
+    }
 }

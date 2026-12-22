@@ -13,7 +13,7 @@ mod tests;
 mod turned_off;
 
 pub use answering::answer_question;
-pub use archiving::{archive_thread, restore_thread};
+pub use archiving::{archive_thread, restore_thread, stays_open_at_the_gateway};
 pub use changing::{
     cancel_wait, choose_model, dont_resume, keep_note, mark_unread, pin_thread, rename_thread,
 };

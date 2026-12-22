@@ -58,11 +58,17 @@ impl Actor {
 
     pub(super) async fn rest(&mut self) {
         self.rests_at = None;
-        if !self.process.is_running() || self.process.has_said_more() {
-            return;
+        if self.process.is_running() && !self.process.has_said_more() {
+            self.closes_if_idle().await;
+        }
+    }
+
+    pub(super) async fn closes_if_idle(&mut self) -> bool {
+        if !self.process.is_running() {
+            return true;
         }
         if self.close_agent(CloseWhen::Idle).await == CloseOutcome::Busy {
-            return;
+            return false;
         }
         self.catch_up().await;
         if self.process.is_running() {
@@ -70,6 +76,7 @@ impl Actor {
             self.look_soon(false);
         }
         tracing::info!("gen_ai.conversation.id" = %self.thread, "stopped an idle agent");
+        true
     }
 
     pub(super) fn agent_is_outdated(&self) -> bool {

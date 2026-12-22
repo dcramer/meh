@@ -105,6 +105,12 @@ fn a_database_that_cant_be_written_is_only_reported_when_it_starts() {
 
 #[test]
 fn archiving_a_thread_drops_what_was_asked_below_it_but_not_what_asks_now() {
+    for (why, drops_it) in [(Archived::ByHand, true), (Archived::ByThread, false)] {
+        archives_above_a_question(why, drops_it);
+    }
+}
+
+fn archives_above_a_question(why: Archived, drops_it: bool) {
     let bench = Bench::new();
     let [parent, known, new] = [1, 2, 3].map(ThreadId::made_at);
     let question = QuestionId::made_at(1);
@@ -137,17 +143,21 @@ fn archiving_a_thread_drops_what_was_asked_below_it_but_not_what_asks_now() {
     let asks = |_: &mut Summary| {};
     let before = [turned(parent, None, &asks), turned(known, None, &asks)];
     assert_eq!(saves(&before), [known]);
-    let by_hand = |its: &mut Summary| {
-        (its.archived, its.archived_at_ms) = (Some(Archived::ByHand), Some(1));
+    let archived = |its: &mut Summary| {
+        (its.archived, its.archived_at_ms) = (Some(why), Some(1));
     };
     let says_more = |its: &mut Summary| its.said = Some("Which one?".into());
     let after = [
         turned(new, None, &asks),
-        turned(parent, Some(&before[0].now), &by_hand),
+        turned(parent, Some(&before[0].now), &archived),
         turned(known, Some(&before[1].now), &says_more),
     ];
-    assert_eq!(saves(&after), [new]);
+    let left = match drops_it {
+        true => vec![new],
+        false => vec![known, new],
+    };
+    assert_eq!(saves(&after), left);
     let mut core = bench.gateway.core();
     let kept = core.save(While::ItsTheGateway, Keep::Soon, |step| load(step.tx()));
-    assert!(kept.unwrap().unread.into_keys().eq([new]));
+    assert!(kept.unwrap().unread.into_keys().eq(left));
 }

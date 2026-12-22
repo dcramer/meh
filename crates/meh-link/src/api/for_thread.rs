@@ -84,6 +84,10 @@ pub enum ThreadCommand {
     Rename {
         title: String,
     },
+    RenameAsThread {
+        title: String,
+        from: Sender,
+    },
     DontResume {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until_ms: Option<u64>,
@@ -96,6 +100,9 @@ pub enum ThreadCommand {
     },
     Unread,
     Archive,
+    ArchiveAsThread {
+        from: Sender,
+    },
     Restore,
     Keep,
     LetRun {
@@ -190,11 +197,11 @@ impl ThreadCommand {
             Self::GiveSecret { value: None, .. } => "didn't give a secret to",
             Self::Suggestion { .. } => "acted on a suggestion in",
             Self::Choose { .. } => "changed the model of",
-            Self::Rename { .. } => "renamed",
+            Self::Rename { .. } | Self::RenameAsThread { .. } => "renamed",
             Self::DontResume { .. } => "told not to resume",
             Self::Pin { pinned: true } => "pinned",
             Self::Pin { pinned: false } => "unpinned",
-            Self::Archive { .. } => "archived",
+            Self::Archive | Self::ArchiveAsThread { .. } => "archived",
             Self::Restore => "restored",
             Self::Keep => "kept",
             Self::LetRun { .. } => "agreed to run what's being tried in",

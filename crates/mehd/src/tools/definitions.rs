@@ -373,6 +373,24 @@ pub const TOOLS: &[Tool] = &[
         before: &[],
     },
     Tool {
+        name: "thread_update",
+        about: "Rename your thread or one below it, or archive one below it that's done and \
+                whose work you've taken in. Archive from the bottom up, one at a time.",
+        arguments: &[
+            text(
+                "thread",
+                "Its name, or the start of its ID. Yours if you leave it out",
+            ),
+            text("title", "A new title, of a few words. Not together with archive"),
+            argument(
+                "archive",
+                Kind::Flag,
+                "Archive it. Its worktree goes an hour later. Its commits and conversation stay",
+            ),
+        ],
+        before: &[],
+    },
+    Tool {
         name: "user_ask",
         about: "Ask the person to decide something only they can. They see it once your turn \
                 ends, and the answer comes as a message. For a password or key, use user_secret.",
@@ -618,7 +636,7 @@ mod tests {
 
     #[test]
     fn every_tool_has_a_short_description() {
-        assert_eq!(TOOLS.len(), 25);
+        assert_eq!(TOOLS.len(), 26);
         for tool in TOOLS {
             assert!(tool.about.len() < 220, "{}", tool.name);
         }

@@ -3,8 +3,8 @@ mod rights;
 use super::{
     reports,
     threads::{
-        GIVES_UP_AFTER, Sent, passes, searches, sends_or_holds, starts, streams_files,
-        waits_for_a_check,
+        GIVES_UP_AFTER, Sent, passes, searches, sends_or_holds, starts, stays_open_at_the_gateway,
+        streams_files, waits_for_a_check,
     },
 };
 use crate::{
@@ -116,6 +116,13 @@ pub async fn answers(gateway: &Gateway, device: DeviceId, what: Ask) -> Answer {
                     };
                     if gateway.with(|core| is_answered(&core.view())) {
                         return Err(Failure::from(WorkerError::NoQuestion).into());
+                    }
+                    passes(gateway, thread, command).await
+                }
+                ThreadCommand::ArchiveAsThread { .. } => {
+                    let why = gateway.with(|core| stays_open_at_the_gateway(&core.view(), thread));
+                    if let Some(why) = why {
+                        return Err(Failure::from(WorkerError::StaysOpen(why)).into());
                     }
                     passes(gateway, thread, command).await
                 }

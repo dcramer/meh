@@ -76,7 +76,7 @@ mod tests {
 
     fn archived() -> Event {
         let why = Archived::Merged;
-        event(EventKind::Archived { why })
+        event(EventKind::archived(why))
     }
 
     #[test]

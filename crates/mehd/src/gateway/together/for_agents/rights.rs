@@ -70,6 +70,15 @@ impl Rights<'_> {
                 let is_its_parent = |id| id == from.thread && Some(id) == parent;
                 only_if(self.is_below(told.thread, is_its_parent), NOT_ITS_PARENT)
             }
+            ThreadCommand::RenameAsThread { from, .. } => {
+                let is_its_own = told.thread == from.thread && self.runs(from.thread);
+                let is_below = self.is_below(told.thread, |id| id == from.thread);
+                only_if(is_its_own || is_below, NOT_BELOW)
+            }
+            ThreadCommand::ArchiveAsThread { from } => only_if(
+                self.is_below(told.thread, |id| id == from.thread),
+                NOT_BELOW,
+            ),
             ThreadCommand::Send { from, .. } => {
                 let from = from.as_ref();
                 let is_its_own = from.is_some_and(|from| self.runs(from.thread));

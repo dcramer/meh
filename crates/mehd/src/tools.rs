@@ -103,6 +103,14 @@ struct Send {
 }
 
 #[derive(Deserialize)]
+struct Update {
+    thread: Option<ThreadId>,
+    title: Option<String>,
+    #[serde(default)]
+    archive: bool,
+}
+
+#[derive(Deserialize)]
 struct GivesAnswer {
     thread: ThreadId,
     question: QuestionId,
@@ -322,6 +330,36 @@ impl Tools {
                     let _ = worker.save_tool_call(thread, saved).await;
                 }
                 Ok(reply)
+            }
+            "thread_update" => {
+                let Update {
+                    thread: which,
+                    title,
+                    archive,
+                } = read(arguments)?;
+                let which = which.unwrap_or(thread);
+                let from = Sender {
+                    thread,
+                    title: worker.summary(thread).map_err(say)?.title,
+                };
+                let (command, reply) = match (title, archive) {
+                    (Some(title), false) => {
+                        if title.trim().is_empty() {
+                            return Err(Problem::usage("a title can't be empty"));
+                        }
+                        (ThreadCommand::RenameAsThread { title, from }, "Renamed.")
+                    }
+                    (None, true) if which == thread => {
+                        return Err(Problem::refused("a thread can't archive itself"));
+                    }
+                    (None, true) => (ThreadCommand::ArchiveAsThread { from }, "Archived."),
+                    _ => return Err(Problem::usage("give either a title, or archive as true")),
+                };
+                tell_as_thread(desk, which, command).await?;
+                if let Some(saved) = saved_call(call_id, reply) {
+                    let _ = worker.save_tool_call(thread, saved).await;
+                }
+                Ok(reply.to_owned())
             }
             "wait" => {
                 let arguments = with_minutes(arguments)?;

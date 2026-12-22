@@ -577,9 +577,7 @@ async fn what_waited_for_an_older_device_goes_unless_it_came_or_the_thread_moved
         queued: false,
         from: None,
     };
-    let archived = EventKind::Archived {
-        why: Archived::ByHand,
-    };
+    let archived = EventKind::archived(Archived::ByHand);
     for (since, goes) in [
         (None, Ok(true)),
         (Some(came), Ok(false)),

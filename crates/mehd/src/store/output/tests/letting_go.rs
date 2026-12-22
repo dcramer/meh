@@ -20,7 +20,7 @@ fn a_long_command() -> EventKind {
 
 fn archive() -> EventKind {
     let why = Archived::ByHand;
-    EventKind::Archived { why }
+    EventKind::archived(why)
 }
 
 fn a_message(content: Vec<Block>) -> EventKind {

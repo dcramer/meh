@@ -343,6 +343,7 @@ export function scenes(now: number): Record<string, Scene> {
       [13, { kind: "turn_started" }],
       [12, { kind: "agent_message", id: "a3", content: text("Generating it now, with a check in CI that it's up to date.") }],
       [12, { kind: "turn_finished", outcome: "finished", usage }],
+      [2, { kind: "archived", why: "by_thread", by: { thread: RELEASE, title: "Release 2.5" } }],
     ], now),
 
     withdrawn: scene("Bump sqlx to 0.9", [

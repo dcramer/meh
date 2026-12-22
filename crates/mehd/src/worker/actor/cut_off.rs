@@ -148,7 +148,7 @@ impl Actor {
 
     fn pause_or_stop(&mut self, local: &mut Local, by: CutOff, wait: Duration) -> Change {
         if local.hold.is_stopping() {
-            return self.ends_with(&local.hold);
+            return self.ends_with(&local.hold, None);
         }
         local.hold.next_turn_is_free |= self.summary.as_stored().running;
         let wait = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);

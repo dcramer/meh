@@ -172,6 +172,7 @@ fn icon(what: &Happened) -> &'static str {
             | Archived::Unused
             | Archived::ByHand
             | Archived::WithParent
+            | Archived::ByThread
             | Archived::Unknown => "archive",
         },
         Happened::Unknown => "bell",

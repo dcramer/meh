@@ -7,6 +7,7 @@ mod letting_go;
 mod next;
 mod pull_request;
 mod question;
+mod stays_open;
 mod waits;
 mod worktree;
 
@@ -25,6 +26,7 @@ pub use pull_request::{
     waits_for_its_pull_request,
 };
 pub use question::{Question, Withdraws};
+pub use stays_open::{StaysOpen, stays_open};
 pub use waits::{
     MOST_WAITS, News, Other, Others, Over, Seen, Unheard, begins, look_again_at, would_end,
 };

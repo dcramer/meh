@@ -101,7 +101,7 @@ mod tests {
 
     fn archived(at_ms: u64) -> (u64, EventKind) {
         let why = Archived::ByHand;
-        (at_ms, EventKind::Archived { why })
+        (at_ms, EventKind::archived(why))
     }
 
     #[test]
