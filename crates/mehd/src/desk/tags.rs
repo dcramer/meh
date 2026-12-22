@@ -1,9 +1,8 @@
-use crate::{patience::output_within, pc::is_wsl, search_path};
-use std::{collections::BTreeSet, path::Path, time::Duration};
+use crate::pc::is_wsl;
+use meh_link::hardware::{self, Hardware};
+use std::collections::BTreeSet;
 
-const LISTS_WITHIN: Duration = Duration::from_secs(60);
-
-pub fn automatic() -> BTreeSet<String> {
+pub fn automatic(hardware: &Hardware) -> BTreeSet<String> {
     let system = meh_link::pretend::system();
     let system = match system.as_str() {
         "macos" => "mac",
@@ -18,34 +17,33 @@ pub fn automatic() -> BTreeSet<String> {
     if is_wsl() {
         tags.push("windows");
     }
-    if has_gpu() {
-        tags.push("gpu");
+    if hardware.threads_can_run_cuda_or_rocm() {
+        tags.push(hardware::TAG);
     }
     tags.into_iter().map(str::to_owned).collect()
-}
-
-fn has_gpu() -> bool {
-    let lists_one = |program: &str| {
-        let output = output_within(LISTS_WITHIN, search_path::command(program).arg("-L"));
-        output
-            .and_then(Result::ok)
-            .is_some_and(|output| output.status.success() && output.stdout.starts_with(b"GPU "))
-    };
-    Path::new("/dev/kfd").exists()
-        || lists_one("nvidia-smi")
-        || lists_one("/usr/lib/wsl/lib/nvidia-smi")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::hardware::{Compute, Gpu, Use};
 
     #[test]
     fn every_automatic_tag_is_one_somebody_could_type() {
-        let tags = automatic();
-        assert!(tags.len() >= 2, "{tags:?}");
+        let gpu = |uses: &[Use]| Hardware {
+            gpus: Some(vec![Gpu {
+                compute: Some(Compute::Rocm),
+                threads_can_use_it_for: Some(uses.to_vec()),
+                ..Gpu::default()
+            }]),
+            ..Hardware::default()
+        };
+        let tags = automatic(&gpu(&[Use::Compute]));
+        assert!(tags.len() >= 3 && tags.contains("gpu"), "{tags:?}");
         for tag in tags {
             assert_eq!(meh_link::place::tag(&tag).as_ref(), Ok(&tag));
         }
+        let tags = automatic(&gpu(&[]));
+        assert!(!tags.contains("gpu"), "threads can't open it: {tags:?}");
     }
 }

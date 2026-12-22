@@ -105,6 +105,13 @@ pub struct Place {
     pub person: Option<Client>,
 }
 
+pub async fn once_its_up(client: &Client) -> Index {
+    let looks = async || client.ask(GetIndex {}).await;
+    let is_up = |index: &Index| index.workers.values().next().is_some_and(|its| its.online);
+    let found = meh_testing::until(looks, |index| index.as_ref().is_ok_and(is_up));
+    found.await.unwrap()
+}
+
 impl Place {
     pub fn new() -> Self {
         let folder = meh_testing::Folder::new();
@@ -245,8 +252,7 @@ impl Place {
     }
 
     pub async fn start_a_thread(&self, prompt: &str, title: &str) -> ThreadId {
-        let is_up = |index: &Index| index.workers.values().next().is_some_and(|its| its.online);
-        let index = self.until_index(is_up).await;
+        let index = once_its_up(self.person()).await;
         let start = StartThread {
             id: ThreadId::made_at(now_ms()),
             on: Where::Computer {
@@ -391,7 +397,7 @@ impl Place {
         let (folder, said) = self.join_as_script(name);
         assert_eq!(said.code, 0, "{}", said.problem);
         let client = client_in(&folder);
-        let index = client.ask(GetIndex {}).await.unwrap();
+        let index = once_its_up(&client).await;
         (client, index)
     }
 

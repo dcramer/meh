@@ -7,6 +7,7 @@ use crate::{
         extensions::{ExtensionThere, RunsOn},
     },
     habitat::{self, HabitatKind, Sandboxes, Wanted},
+    hardware::{self, Hardware},
     load::{Load, Short},
     pairing::DeviceKind,
     shared::{Connector, Device, Project, State, Where, shares},
@@ -355,6 +356,28 @@ fn fits(index: &Index, on: &Where, id: DeviceId) -> bool {
     }
 }
 
+fn may_get_tag(index: &Index, tag: &str, id: DeviceId) -> bool {
+    let info = index.workers.get(&id);
+    let hardware = info.and_then(|info| info.hardware.as_ref());
+    tag == hardware::TAG && hardware.is_some_and(|hardware| hardware.still_looking)
+}
+
+fn may_fit_soon(index: &Index, on: &Where, id: DeviceId) -> bool {
+    matches!(on, Where::Tag { tag } if may_get_tag(index, tag, id))
+}
+
+fn may_run_agent_soon(index: &Index, id: DeviceId, agent: Harness) -> bool {
+    let its = index.state.runs_on(agent.slug());
+    let may_get_it = matches!(its, RunsOn::Tag { tag } if may_get_tag(index, tag, id));
+    may_get_it && !index.state.agent_is_off(agent)
+}
+
+pub fn waits_for_its_gpu(index: &Index, start: &StartThread, id: DeviceId) -> bool {
+    let profile = index.state.profiles.get(&start.profile);
+    may_fit_soon(index, &start.on, id)
+        || profile.is_some_and(|its| may_run_agent_soon(index, id, its.harness))
+}
+
 fn why_none_takes_any(index: &Index, on: &Where) -> Option<String> {
     let mut there = index.workers.keys().filter(|id| fits(index, on, **id));
     there.find_map(|id| {
@@ -364,13 +387,18 @@ fn why_none_takes_any(index: &Index, on: &Where) -> Option<String> {
 }
 
 pub fn matching(index: &Index, on: &Where) -> Vec<DeviceId> {
+    matching_as(index, on, Counts::WhatIs)
+}
+
+fn matching_as(index: &Index, on: &Where, counts: Counts) -> Vec<DeviceId> {
+    let may_come = |id| counts == Counts::WhatMayCome && may_fit_soon(index, on, id);
     index
         .workers
         .keys()
         .copied()
         .filter(|id| match index.state.devices.get(id) {
             Some(device) => {
-                fits(index, on, *id)
+                (fits(index, on, *id) || may_come(*id))
                     && (device.takes_threads() || matches!(on, Where::Computer { .. }))
             }
             None => false,
@@ -385,6 +413,14 @@ pub fn wanted_by(tag: &str, state: &State) -> Option<String> {
 }
 
 fn why_none_has(index: &Index, tag: &str) -> String {
+    let on = Where::Tag {
+        tag: tag.to_owned(),
+    };
+    let mut ids = index.workers.keys();
+    if let Some(id) = ids.find(|id| may_fit_soon(index, &on, **id)) {
+        let device = index.state.device_name(*id);
+        return format!("{device} is still looking for its GPU");
+    }
     let nothing = format!("No device is tagged {tag}");
     let Some(extension) = tags_which(tag) else {
         return nothing;
@@ -408,10 +444,19 @@ fn kind_of(on: &Where, article: &str) -> String {
 }
 
 pub fn may(index: &Index, project: ProjectId, on: &Where) -> Result<Vec<DeviceId>, String> {
+    may_as(index, project, on, Counts::WhatIs)
+}
+
+fn may_as(
+    index: &Index,
+    project: ProjectId,
+    on: &Where,
+    counts: Counts,
+) -> Result<Vec<DeviceId>, String> {
     if !index.state.projects.contains_key(&project) {
         return Err("That project was removed".to_owned());
     }
-    let all = matching(index, on);
+    let all = matching_as(index, on, counts);
     if all.is_empty() {
         let why = why_none_takes_any(index, on);
         return Err(why.unwrap_or_else(|| match on {
@@ -586,6 +631,12 @@ fn lacks_model(index: &Index, profile: ProfileId, model: &str, place: &str) -> N
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Counts {
+    WhatIs,
+    WhatMayCome,
+}
+
 fn choose(
     index: &Index,
     project: (ProjectId, Wanted),
@@ -594,17 +645,12 @@ fn choose(
     on: &Where,
     may_wait: impl Fn(DeviceId) -> bool,
 ) -> Result<DeviceId, NotPlaced> {
-    let among = |is_later: &dyn Fn(DeviceId) -> bool| {
-        choose_among(index, project, profile, model, on, (&may_wait, is_later))
-    };
-    let refused = match among(&|_| false) {
+    let among = |counts| choose_among(index, project, profile, model, on, (&may_wait, counts));
+    let refused = match among(Counts::WhatIs) {
         Err(why) if !why.may_be_later() => why,
         picked => return picked,
     };
-    let could = among(&|id| {
-        project.1.on(&index.state, project.0, id) == HabitatKind::Sandbox
-            && index.workers[&id].is_checking_for_sandboxes()
-    });
+    let could = among(Counts::WhatMayCome);
     Err(NotPlaced {
         why: match could.map_or_else(|why| why.may_be_later(), |_| true) {
             true => Why::Offline,
@@ -620,7 +666,7 @@ fn choose_among(
     profile: ProfileId,
     model: Option<&str>,
     on: &Where,
-    (may_wait, is_later): (&dyn Fn(DeviceId) -> bool, &dyn Fn(DeviceId) -> bool),
+    (may_wait, counts): (&dyn Fn(DeviceId) -> bool, Counts),
 ) -> Result<DeviceId, NotPlaced> {
     let shared = index.state.profile(profile).map_err(str::to_owned)?;
     if let Some(why) = why_off(index, None, profile) {
@@ -635,9 +681,14 @@ fn choose_among(
         its_provider_has(index, profile, model)?;
     }
     let kind = |id| wanted.on(&index.state, project, id);
+    let is_later = |id: DeviceId| {
+        counts == Counts::WhatMayCome
+            && kind(id) == HabitatKind::Sandbox
+            && index.workers[&id].is_checking_for_sandboxes()
+    };
     let one = matches!(on, Where::Computer { .. });
     let name = |id: DeviceId| index.state.devices[&id].name.clone();
-    let mut left = may(index, project, on)?;
+    let mut left = may_as(index, project, on, counts)?;
     let first = left[0];
     left.retain(|id| can_have(index, *id, project).is_ok());
     if left.is_empty() {
@@ -662,7 +713,10 @@ fn choose_among(
         habitat::suits_project(index, kind(id), project)
     };
     let first = left[0];
-    left.retain(|id| runs_agent(index, *id, shared.harness));
+    left.retain(|id| {
+        runs_agent(index, *id, shared.harness)
+            || counts == Counts::WhatMayCome && may_run_agent_soon(index, *id, shared.harness)
+    });
     if left.is_empty() {
         let place = if one {
             name(first)
@@ -783,6 +837,10 @@ pub struct Computer {
     pub lacks: BTreeMap<String, String>,
     #[serde(default)]
     pub release: String,
+    #[serde(default)]
+    pub in_wsl: bool,
+    #[serde(default)]
+    pub hardware: Option<Hardware>,
 }
 
 pub fn is_ready(index: &Index, project: ProjectId, device: DeviceId, profile: ProfileId) -> bool {
@@ -805,6 +863,7 @@ pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
             });
             let ready = allowed(&index.state, project).into_iter();
             let ready = ready.filter(|its| is_ready(index, project, id, *its));
+            let info = &index.workers[&id];
             let running = |l: &&crate::api::Listed| l.worker == id && l.status.is_running;
             Computer {
                 id,
@@ -818,7 +877,9 @@ pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
                 short_of: its.short_of.clone(),
                 is_updating: its.is == DeviceIs::Restarting,
                 lacks: lacks(index, id),
-                release: index.workers[&id].update.release.clone(),
+                release: info.update.release.clone(),
+                in_wsl: info.wsl.is_some(),
+                hardware: info.hardware.clone(),
             }
         })
         .collect();
@@ -1222,6 +1283,46 @@ mod tests {
         assert!(why.starts_with("api isn't on GitHub"), "{why}");
         bench.project().habitat = Some(HabitatKind::Worktree);
         assert_eq!(bench.pick(codex, "near"), Ok(near));
+    }
+
+    #[test]
+    fn a_device_that_still_looks_for_its_gpu_may_get_a_thread_for_one_later() {
+        let mut bench = Bench::new();
+        let [near, far] = ["near", "far"].map(|name| bench.computer(name, &[]));
+        let codex = bench.profile("OpenAI", None, &[near, far]);
+        let looks = |bench: &mut Bench, still_looking| {
+            bench.info(near).hardware = Some(Hardware {
+                still_looking,
+                ..Hardware::default()
+            });
+        };
+        let picks = |bench: &Bench, tag: &str| {
+            let on = Where::Tag { tag: tag.into() };
+            pick(&bench.index, bench.project, codex, None, &on)
+        };
+        looks(&mut bench, true);
+        let later = picks(&bench, "gpu").unwrap_err();
+        assert!(later.may_be_later());
+        assert_eq!(later.words, "near is still looking for its GPU");
+        assert!(!picks(&bench, "big").unwrap_err().may_be_later());
+        bench.device(far).tags.insert("gpu".into());
+        assert_eq!(picks(&bench, "gpu"), Ok(far), "it needn't wait");
+        bench.device(far).tags.clear();
+        bench.info(near).agents.profiles.clear();
+        assert!(!picks(&bench, "gpu").unwrap_err().may_be_later());
+        bench.info(near).agents.profiles.insert(codex);
+        let agent = Harness::Codex.slug().to_owned();
+        let tag = hardware::TAG.to_owned();
+        let runs_on = &mut bench.index.state.runs_on;
+        runs_on.insert(agent.clone(), RunsOn::Tag { tag });
+        assert!(picks(&bench, "gpu").unwrap_err().may_be_later());
+        let anywhere = pick(&bench.index, bench.project, codex, None, &Where::Anywhere);
+        assert!(anywhere.unwrap_err().may_be_later(), "Codex waits for it");
+        bench.index.state.runs_on.remove(&agent);
+        looks(&mut bench, false);
+        let refused = picks(&bench, "gpu").unwrap_err();
+        assert!(!refused.may_be_later());
+        assert_eq!(refused.words, "No device is tagged gpu");
     }
 
     #[test]

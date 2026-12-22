@@ -12,7 +12,10 @@ use meh_link::api::{
     projects::RemoveProject,
     threads::{ArchiveThread, PinThread, StartedThread},
 };
-use meh_link::habitat::{HabitatKind, Sandboxes};
+use meh_link::{
+    habitat::{HabitatKind, Sandboxes},
+    hardware::Hardware,
+};
 use std::collections::BTreeSet;
 
 const HASNT_STARTED: &str = "this thread hasn't started yet";
@@ -673,4 +676,45 @@ async fn a_start_that_waits_isnt_sent_to_an_agent_thats_off() {
     meh_testing::comes_to_rest().await;
     assert!(queue.home.near.wasnt_asked(is_about_it));
     assert_eq!(queue.why_not(), [why], "sending it again is up to you");
+}
+
+#[tokio::test]
+async fn a_thread_for_a_gpu_waits_while_a_device_still_looks_for_its_own() {
+    for finds_one in [true, false] {
+        let mut queue = Queue::while_all_are_off();
+        queue.home.start.on = Where::Tag { tag: "gpu".into() };
+        queue.near_is_back();
+        let near = queue.home.near.id;
+        let says = |queue: &Queue, has_one: bool, still_looking: bool| {
+            let mut info = queue.home.gateway.index().workers[&near].clone();
+            if has_one {
+                info.tags.insert("gpu".into());
+            }
+            info.hardware = Some(Hardware {
+                still_looking,
+                ..Hardware::default()
+            });
+            let report = Report::Info { info };
+            queue.home.near.reports(&queue.home.gateway, report);
+        };
+        says(&queue, false, true);
+        assert_eq!(queue.starts_it().await.unwrap().device, None);
+        queue.home.is_off();
+        queue.near_is_back();
+        says(&queue, false, true);
+        meh_testing::comes_to_rest().await;
+        assert!(queue.home.near.wasnt_asked(is_about_it));
+        assert_eq!(queue.why_not(), [None], "not known yet isn't no");
+        says(&queue, finds_one, false);
+        match finds_one {
+            true => assert_eq!(
+                start_comes(&mut queue.home.near).await.start.on,
+                Where::Computer { id: near }
+            ),
+            false => {
+                let why = Some("No device is tagged gpu.".to_owned());
+                meh_testing::until(async || queue.why_not(), |all| *all == [why.clone()]).await;
+            }
+        }
+    }
 }

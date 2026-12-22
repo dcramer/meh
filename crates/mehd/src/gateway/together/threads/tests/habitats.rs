@@ -1,9 +1,10 @@
-use super::super::start_thread;
+use super::super::{start_thread, waits_for_a_check};
 use super::*;
 use crate::gateway::shared::api::ToThread;
 use meh_link::{
     api::{Ask, SuggestionAct, ask, threads::ActOnSuggestion},
     habitat::{HabitatKind, HabitatsThere, Sandboxes},
+    hardware::Hardware,
 };
 use meh_proto::id::SuggestionId;
 
@@ -193,6 +194,28 @@ async fn a_device_that_knows_no_sandboxes_splits_off_nothing_that_needs_one() {
     let mut near = home.near;
     near.is_asked(|what| matches!(what, What::Thread(_))).await;
     asked.abort();
+}
+
+#[test]
+fn a_subthread_waits_until_its_device_knows_if_it_has_a_gpu() {
+    let home = Home::new();
+    let waits = |tag: &str, still_looking| {
+        let mut info = home.gateway.index().workers[&home.near.id].clone();
+        info.hardware = Some(Hardware {
+            still_looking,
+            ..Hardware::default()
+        });
+        home.near.reports(&home.gateway, Report::Info { info });
+        let start = StartThread {
+            on: Where::Tag { tag: tag.into() },
+            ..home.start.clone()
+        };
+        home.gateway
+            .with(|core| waits_for_a_check(&core.view(), &start))
+    };
+    assert!(waits("gpu", true));
+    assert!(!waits("big", true));
+    assert!(!waits("gpu", false));
 }
 
 #[tokio::test]

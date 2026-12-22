@@ -9,6 +9,7 @@ mod folders;
 mod follow;
 mod found_servers;
 mod guarded;
+mod hardware;
 mod janitor;
 mod known_folders;
 pub mod landlord;
@@ -71,6 +72,7 @@ use extensions::Here;
 use folders::Folders;
 use found_servers::{Found, Places};
 use guarded::Guard;
+use hardware::{Asks, Finder, Heard};
 pub use janitor::Tried;
 use known_folders::KnownFolders;
 use meh_link::{
@@ -128,6 +130,7 @@ const KNOWN_PROFILES: &str = "profiles";
 const TRY_AGAIN: Duration = Duration::from_secs(60);
 const THREADS_AT_ONCE: usize = 8;
 const BETWEEN_HELLOS: Duration = Duration::from_secs(2);
+const HELLO_WAITS: Duration = Duration::from_secs(10);
 const MOST_ANSWERS: usize = 1024;
 const MOST_REPORTS: usize = 1024;
 
@@ -167,6 +170,7 @@ struct Inner {
     skills: skills::Skills,
     trials: Trials,
     here: Here,
+    finder: Mutex<Finder>,
     commands: commands::Commands,
     offered: Mutex<parcels::Offered>,
     receiving: Mutex<OneAtATime<(ThreadId, ParcelId)>>,
@@ -277,15 +281,18 @@ impl Desk {
         }
         let clones_to = repos::clones_folder(&worker, &home)?;
         let here = Here::load(&worker)?;
+        let mut finder = Finder::new();
+        let hardware = finder.look();
         let info = WorkerInfo {
             system: meh_link::pretend::system(),
-            tags: tags::automatic(),
+            tags: tags::automatic(&hardware),
             extensions: ExtensionsThere {
                 checked: Some(here.there()),
                 ..ExtensionsThere::default()
             },
             machine: machine::id(&home),
             wsl: pc::here(),
+            hardware: Some(hardware),
             to_stay_on: service::to_stay_on(),
             habitats: HabitatsThere {
                 sandboxes: Some(Sandboxes::Checking),
@@ -386,6 +393,7 @@ impl Desk {
             skills,
             trials,
             here,
+            finder: Mutex::new(finder),
             commands: commands::Commands::default(),
             offered: Mutex::default(),
             receiving: Mutex::default(),
@@ -602,7 +610,8 @@ impl Desk {
         Ok(())
     }
 
-    pub fn open(&self, threads_at_once: Option<usize>) -> (Session, mpsc::Receiver<Report>) {
+    pub async fn open(&self, threads_at_once: Option<usize>) -> (Session, mpsc::Receiver<Report>) {
+        self.looks_at_its_hardware().await;
         self.0.held.lock().unwrap().listed_profiles.clear();
         let (out, received) = mpsc::channel(256);
         let watched = Arc::<Mutex<HashSet<ThreadId>>>::default();
@@ -1033,6 +1042,37 @@ impl Desk {
             held.info = info.clone();
             self.report(Report::Info { info });
         }
+    }
+
+    async fn looks_at_its_hardware(&self) {
+        if let Some(asks) = self.looks(None).await {
+            let answer = tokio::spawn(self.clone().asks_nvidia(asks));
+            let _ = tokio::time::timeout(HELLO_WAITS, answer).await;
+        }
+    }
+
+    async fn asks_nvidia(self, mut asks: Asks) {
+        while let Some(again) = self.looks(Some(asks.answer().await)).await {
+            asks = again;
+        }
+    }
+
+    async fn looks(&self, heard: Option<Heard>) -> Option<Asks> {
+        let desk = self.clone();
+        let looked = meh_telemetry::blocking(move || {
+            let mut finder = desk.0.finder.lock().unwrap();
+            match heard {
+                Some(heard) => finder.hears(heard),
+                None => finder.doubts_what_it_didnt_find(),
+            }
+            let hardware = finder.look();
+            desk.set_info(|info| {
+                info.tags = tags::automatic(&hardware);
+                info.hardware = Some(hardware);
+            });
+            finder.asks()
+        });
+        log_error("couldn't look at the hardware", looked.await)?
     }
 
     fn set_state(&self, state: State) {
@@ -2254,7 +2294,7 @@ mod tests {
             desk.set_state(with_it.clone());
             assert!(!desk.worker().agent_is_off(its));
 
-            let _another_gateway = desk.open(None);
+            let _another_gateway = desk.open(None).await;
             desk.set_state(State::default());
             assert_eq!(desk.worker().agent_is_off(its), !is_claimed);
 
@@ -2272,7 +2312,7 @@ mod tests {
         let folder = meh_testing::Folder::new();
         let desk = no_agents::desk(&folder);
         let thread = with_a_thread(&desk, &folder).await;
-        let (session, mut reports) = desk.open(None);
+        let (session, mut reports) = desk.open(None).await;
         for id in 1..=50 {
             let title = format!("Title {id}");
             let command = ThreadCommand::Rename {
@@ -2309,7 +2349,7 @@ mod tests {
     async fn a_device_that_falls_behind_pauses_before_it_says_all_it_has_again() {
         let folder = meh_testing::Folder::new();
         let desk = no_agents::desk(&folder);
-        let (_session, mut reports) = desk.open(None);
+        let (_session, mut reports) = desk.open(None).await;
         let mut hellos = vec![];
         while hellos.len() < 3 {
             let report = meh_testing::soon(reports.recv()).await.unwrap();
@@ -2334,7 +2374,7 @@ mod tests {
         let desk = no_agents::desk(&folder);
         let thread = with_a_thread(&desk, &folder).await;
         let (project, was) = desk.0.worker.all().unwrap()[&thread].clone();
-        let (session, mut reports) = desk.open(None);
+        let (session, mut reports) = desk.open(None).await;
         let is_hello = |report: &Report| matches!(report, Report::Hello { .. });
         while !is_hello(&reports.recv().await.unwrap()) {}
         for _ in 0..3000 {
@@ -2363,7 +2403,7 @@ mod tests {
     async fn a_terminal_that_never_stops_holds_up_no_answers() {
         let folder = meh_testing::Folder::new();
         let desk = no_agents::desk(&folder);
-        let (session, mut reports) = desk.open(None);
+        let (session, mut reports) = desk.open(None).await;
         let says = |many: usize| {
             for at in 0..many {
                 let bytes = meh_link::pairing::Bytes(vec![b'a']);

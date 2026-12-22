@@ -1,7 +1,12 @@
-use crate::{cli::devices::say, gateway::components::notifications, tools, words::when};
+use crate::{
+    cli::devices::say,
+    gateway::components::notifications,
+    tools::{self, devices::State},
+    words::when,
+};
 use meh_client::{devices, notifications::unread, sidebar, subthreads};
 use meh_link::{
-    api::{Index, Line, Listed, WorkerInfo, notifications::Notification},
+    api::{Index, Line, Listed, WorkerInfo, ask::KnownComputer, notifications::Notification},
     keys::DeviceKey,
     pairing::DeviceKind,
     place,
@@ -297,18 +302,15 @@ fn the_apps_the_command_and_the_agents_say_the_same_of_a_device() {
     let since = when(1_000, 2_000);
     let gone = format!("offline since {since}");
     let table = [
-        ((true, false), ["Online", "online", "online, 0 running"]),
+        ((true, false), ["Online", "online"], State::Online),
         (
             (false, true),
-            [
-                "Updating",
-                "updating, and back soon",
-                "updating, and back soon",
-            ],
+            ["Updating", "updating, and back soon"],
+            State::Updating,
         ),
-        ((false, false), ["Offline", &gone, &gone]),
+        ((false, false), ["Offline", &gone], State::Offline),
     ];
-    for ((online, is_restarting), expected) in table {
+    for ((online, is_restarting), expected, agents) in table {
         let mut index = Index::default();
         let key = DeviceKey::generate().public();
         let device = Shared::new("gpu-01".into(), DeviceKind::Computer, key);
@@ -327,9 +329,13 @@ fn the_apps_the_command_and_the_agents_say_the_same_of_a_device() {
         info.update.is_restarting = is_restarting;
         index.workers.insert(id, info);
         let its = index.device(id);
-        let computer = place::computers(&index, project).remove(0);
-        let agents = tools::how(&computer, its.seen_ms, 2_000);
-        let said = [devices::in_a_word(its.is), &say(&its, 2_000), &agents];
+        let known = KnownComputer {
+            its: place::computers(&index, project).remove(0),
+            gone_ms: its.seen_ms,
+            streams_files: false,
+        };
+        assert_eq!(tools::devices::Device::of(&known).state, agents);
+        let said = [devices::in_a_word(its.is), &say(&its, 2_000)];
         assert_eq!(said, expected);
         let mut runs = thread(None);
         RUNS(&mut runs);

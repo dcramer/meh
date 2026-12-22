@@ -49,7 +49,7 @@ pub async fn stay_here(gateway: Gateway, desk: Desk) {
     loop {
         let (link, orders) = gateway.link(gateway.id());
         patience.connected();
-        let (session, mut reports) = desk.open(Some(THREADS_AT_ONCE));
+        let (session, mut reports) = desk.open(Some(THREADS_AT_ONCE)).await;
         let mut following = JoinSet::new();
         following.spawn(follow_orders(session, orders));
         let report = async {
@@ -161,7 +161,7 @@ async fn link(
     desk.was_refused(None);
     tracing::info!("linked to the gateway");
     meh_telemetry::happened("reach the gateway").tell();
-    let (session, mut reports) = desk.open(threads_at_once);
+    let (session, mut reports) = desk.open(threads_at_once).await;
     let report = async {
         while let Some(reports) = batch(&mut reports).await {
             if !client

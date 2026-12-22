@@ -341,7 +341,7 @@ async fn one_on_the_device_gets_paths_from_the_worktree_and_is_no_part_of_it() {
     let (installation, on_since_ms) = (kept.installation.take(), kept.on_since_ms);
     *kept = Kept::without_files(&its).with_files_of(&its);
     (kept.installation, kept.on_since_ms) = (installation, on_since_ms);
-    let (session, _reports) = remote.desk.open(None);
+    let (session, _reports) = remote.desk.open(None).await;
     let order = json!({"id": 1, "device": null, "what": "state", "state": state});
     session.take(serde_json::from_value(order).unwrap()).await;
 
@@ -821,7 +821,7 @@ async fn a_device_is_tagged_for_as_long_as_what_one_needs_is_there() {
         Ok(listed) => listed,
         Err(why) => format!("{why:?}"),
     };
-    assert!(listed.contains("needs a wheel"), "{listed}");
+    assert!(listed.contains(r#""toy":"a wheel""#), "{listed}");
 
     let desks = Desks::new();
     desks.connect(remote.desk.clone());

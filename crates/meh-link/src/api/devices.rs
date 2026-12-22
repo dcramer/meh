@@ -14,7 +14,7 @@ use super::{
     threads::{Held, ThreadsThere},
     updates::UpdateThere,
 };
-use crate::{habitat::HabitatsThere, load::LoadReport, release::BuildNumber};
+use crate::{habitat::HabitatsThere, hardware::Hardware, load::LoadReport, release::BuildNumber};
 use meh_proto::{
     id::{DeviceId, ThreadId},
     profile::Harness,
@@ -83,6 +83,7 @@ pub struct WorkerInfo {
     pub tags: BTreeSet<String>,
     pub machine: Option<String>,
     pub wsl: Option<InWsl>,
+    pub hardware: Option<Hardware>,
     pub to_stay_on: Option<String>,
     pub problems: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -109,6 +110,7 @@ impl WorkerInfo {
         for problem in &mut self.problems {
             problem.truncate(problem.floor_char_boundary(LONGEST_PROBLEM));
         }
+        self.hardware = self.hardware.map(Hardware::in_short);
         self
     }
 
@@ -180,6 +182,23 @@ mod tests {
     use meh_proto::id::{ConnectorId, ProfileId, ProjectId};
     use serde_json::{Value, json};
 
+    fn hardware_as_its_sent() -> Value {
+        json!({
+            "system": "Ubuntu 26.04 LTS",
+            "cpu": "AMD Ryzen 9 7950X",
+            "gpus": [{
+                "maker": "nvidia",
+                "name": "GeForce RTX 3080 Ti",
+                "memory_gb": 12,
+                "shares_system_memory": false,
+                "driver": null,
+                "driver_runs_on": "windows",
+                "compute": "cuda",
+                "threads_can_use_it_for": ["compute"]
+            }]
+        })
+    }
+
     fn as_its_sent() -> Value {
         let (thread, project) = (ThreadId::made_at(1), ProjectId::made_at(2));
         let (profile, connector) = (ProfileId::made_at(3), ConnectorId::made_at(4));
@@ -221,6 +240,7 @@ mod tests {
             "build": null,
             "clones_to": "~/src",
             "wsl": { "pc": "DESK", "system": "Windows 11", "is_shut_in": false },
+            "hardware": hardware_as_its_sent(),
             "to_stay_on": "sudo loginctl enable-linger"
         })
     }

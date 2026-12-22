@@ -1,4 +1,5 @@
 pub mod definitions;
+pub mod devices;
 mod html;
 mod images;
 mod plan;
@@ -32,15 +33,13 @@ use meh_link::{
         ask::{self, KnownComputer},
         family, order,
     },
-    load::{Load, Short},
     place,
-    release::name_and_commit,
     shared::{State, Where},
 };
 use meh_proto::{
     content::Block,
     event::{EventKind, FileChange, ModelChoice, SecretRequest, Sender},
-    extension::{Notes, tags_which},
+    extension::Notes,
     gist,
     id::{DeviceId, MessageId, QuestionId, ThreadId},
     profile::Harness,
@@ -244,7 +243,7 @@ impl Tools {
         match name {
             "thread_start" => start(desk, thread, read(arguments)?, call_id).await,
             "profile_list" => profiles::list(desk, thread).await,
-            "device_list" => devices(desk, thread, arguments["tag"].as_str()).await,
+            "device_list" => devices::list(desk, thread, arguments["tag"].as_str()).await,
             "thread_send" => {
                 let Send {
                     thread: to,
@@ -1038,82 +1037,6 @@ fn or_none(lines: Vec<String>) -> String {
     } else {
         lines.join("\n")
     }
-}
-
-pub fn how(its: &place::Computer, gone_ms: Option<u64>, now: u64) -> String {
-    match gone_ms {
-        _ if its.online => match its.load.as_ref().map(|load| load.most_turns) {
-            Some(most @ 1..) => format!("online, {} of {most} turns running", its.running),
-            _ => format!("online, {} running", its.running),
-        },
-        _ if its.is_updating => "updating, and back soon".to_owned(),
-        Some(ms) => format!("offline since {}", words::when(ms, now)),
-        None => "offline".to_owned(),
-    }
-}
-
-async fn devices(desk: &Desk, thread: ThreadId, tag: Option<&str>) -> Answer {
-    let mut all = known_computers(desk, thread).await?;
-    let tag = tag.map(str::to_lowercase);
-    let extension = tag.as_deref().and_then(tags_which);
-    let has = |computer: &KnownComputer, tag: &String| computer.its.tags.contains(tag);
-    let lacks = |computer: &KnownComputer| {
-        extension.is_some_and(|extension| computer.its.lacks.contains_key(extension))
-    };
-    if let Some(tag) = &tag {
-        let has_any = all.iter().any(|computer| has(computer, tag));
-        all.retain(|computer| has(computer, tag) || !has_any && lacks(computer));
-    }
-    let line = |KnownComputer { its, gone_ms, .. }: &KnownComputer| {
-        let own = if its.id == desk.own() {
-            " (this one)"
-        } else {
-            ""
-        };
-        let tags: Vec<_> = its.tags.iter().map(String::as_str).collect();
-        let state = how(its, *gone_ms, now_ms());
-        let mut profiles = if its.profiles.is_empty() {
-            "None of this project's profiles can run there".to_owned()
-        } else {
-            format!("Profiles that can run there: {}", quoted(&its.profiles))
-        };
-        if !its.to_sign_in.is_empty() {
-            let names = quoted(&its.to_sign_in);
-            profiles += &format!(". Once the person signs in, which meh asks for: {names}");
-        }
-        let load = its.load.as_ref().filter(|_| its.online);
-        let load = load.map(|load| format!(" {}", said(load, &its.short_of)));
-        let (name, tags, load) = (&its.name, tags.join(", "), load.unwrap_or_default());
-        let runs = match its.release.is_empty() {
-            true => String::new(),
-            false => format!(" Runs meh {}.", name_and_commit(&its.release)),
-        };
-        let lacks = its.lacks.iter();
-        let lacks = lacks.map(|(name, what)| format!(" {name} needs {what} there."));
-        let lacks: String = lacks.collect();
-        format!("{name}{own}: {state}.{runs}{load} Tags: {tags}.{lacks} {profiles}")
-    };
-    Ok(or_none(all.iter().map(line).collect()))
-}
-
-fn quoted(names: &[String]) -> String {
-    let names: Vec<_> = names.iter().map(|name| format!("\"{name}\"")).collect();
-    names.join(", ")
-}
-
-fn said(load: &Load, short_of: &[Short]) -> String {
-    let room = format!(
-        "{} cores, {}% in use. {} of {} of memory left, and {} of disk.",
-        load.cores,
-        load.cpu_percent,
-        load.memory_left(),
-        load.memory_in_all(),
-        load.disk_left()
-    );
-    let short = short_of.iter();
-    room + &short
-        .map(|it| format!(" {}.", it.words()))
-        .collect::<String>()
 }
 
 async fn nowhere(desk: &Desk, thread: ThreadId, on: &Where, wanted: &str, why: Failure) -> Problem {

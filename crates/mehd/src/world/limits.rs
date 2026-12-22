@@ -35,7 +35,7 @@ async fn a_device_that_comes_back_says_how_much_of_each_limit_is_used() {
         };
         meh_testing::soon(is_read).await;
     }
-    let (_session, mut reports) = desk.open(None);
+    let (_session, mut reports) = desk.open(None).await;
     let said = async {
         loop {
             if let Report::Quota { readings, .. } = reports.recv().await.unwrap() {

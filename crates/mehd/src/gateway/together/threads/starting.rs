@@ -302,7 +302,9 @@ pub fn waits_for_a_check(view: &View, start: &StartThread) -> bool {
     let is_for_one = |id: &DeviceId| wanted.on(state, start.project, *id) == HabitatKind::Sandbox;
     let mut workers = view.index().workers.iter();
     let is_checking = |(id, info): (&DeviceId, &WorkerInfo)| {
-        info.online && info.is_checking_for_sandboxes() && could_be(id) && is_for_one(id)
+        let checks_for_sandboxes = info.is_checking_for_sandboxes() && is_for_one(id);
+        let is_unsure = checks_for_sandboxes || place::waits_for_its_gpu(view.index(), start, *id);
+        info.online && could_be(id) && is_unsure
     };
     workers.any(is_checking) && matches!(picks(view, start), Err(why) if why.why == Why::Offline)
 }

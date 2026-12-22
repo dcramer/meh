@@ -33,7 +33,7 @@ async fn stays_linked(
 ) {
     let mut is_back = Some(is_back);
     let (link, mut orders) = gateway.link(worker);
-    let (session, mut reports) = desk.open(None);
+    let (session, mut reports) = desk.open(None).await;
     let mut lost = vec![];
     loop {
         tokio::select! {

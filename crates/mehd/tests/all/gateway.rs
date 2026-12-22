@@ -2067,14 +2067,24 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         let tools = tools.clone();
         async move { soon(tools.run(parent, name, arguments)).await }
     };
-    let listed = use_tool("device_list", json!({"tag": "Big"}))
-        .await
-        .unwrap();
-    let runs = format!("Runs meh {}.", name_and_commit(VERSION));
-    let idle = format!("gpu-01: online, 0 running. {runs} Tags: ");
-    assert!(
-        listed.starts_with(&idle) && listed.contains(" big, "),
-        "{listed}"
+    let one = async || {
+        let listed = use_tool("device_list", json!({"tag": "Big"})).await;
+        let mut listed: Value = serde_json::from_str(&listed.unwrap()).unwrap();
+        assert_eq!(listed["devices"].as_array().unwrap().len(), 1, "{listed}");
+        listed["devices"][0].take()
+    };
+    let listed = one().await;
+    assert_eq!(listed["name"], "gpu-01");
+    assert_eq!(listed["state"], "online");
+    assert_eq!(listed["turns_running"], 0);
+    assert_eq!(listed["meh"], name_and_commit(VERSION));
+    let has = |tag: &str| listed["tags"].as_array().unwrap().contains(&json!(tag));
+    assert!(has("big") && !has("huge"), "{listed}");
+    let own = remote.desk.info().hardware.unwrap().in_short();
+    assert_eq!(
+        listed["hardware"],
+        json!(own),
+        "what the device said of itself"
     );
     remote.desk.set_load(nearly_out_of_memory());
     meh_testing::until(
@@ -2082,20 +2092,19 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
         |loads| loads.contains_key(&remote.worker),
     )
     .await;
-    let listed = use_tool("device_list", json!({"tag": "Big"}))
-        .await
-        .unwrap();
-    let room =
-        "16 cores, 34% in use. 3 GB of 64 GB of memory left, and 395 GB of disk. Low memory.";
-    let expected = format!("gpu-01: online, 0 of 16 turns running. {runs} {room} Tags: ");
-    assert!(
-        listed.starts_with(&expected) && listed.contains(" big, "),
-        "{listed}"
-    );
-    assert!(
-        listed.ends_with("Profiles that can run there: \"Codex\""),
-        "{listed}"
-    );
+    let listed = one().await;
+    let room = [
+        "most_turns",
+        "cpu_cores",
+        "cpu_percent",
+        "memory_left_gb",
+        "memory_gb",
+        "disk_left_gb",
+    ];
+    let room = room.map(|name| listed[name].as_u64().unwrap());
+    assert_eq!(room, [16, 16, 34, 3, 64, 395]);
+    assert_eq!(listed["low"], json!(["memory"]));
+    assert_eq!(listed["profiles"], json!(["Codex"]));
     let refused = use_tool("thread_start", json!({"prompt": "x", "on": "huge"}))
         .await
         .unwrap_err();

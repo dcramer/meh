@@ -136,6 +136,12 @@ pub fn command(name: &str) -> std::process::Command {
     command
 }
 
+pub fn found(name: &str) -> Option<PathBuf> {
+    let path = latest().map(|(_, path)| path);
+    let path = path.or_else(|| std::env::var(VARIABLE).ok())?;
+    found_in(&path, name)
+}
+
 pub fn found_in(path: &str, name: &str) -> Option<PathBuf> {
     all_in(path, name).next()
 }

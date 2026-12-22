@@ -143,7 +143,7 @@ async fn what_was_said_for_an_earlier_wait_doesnt_end_a_new_one() {
     let (earlier, now) = (WaitId::made_at(1), both.id);
     its.worker().wait(its.parent, both).await.unwrap();
     its.ends().await;
-    let (session, mut answers) = its.world.devices[HERE].open(None);
+    let (session, mut answers) = its.world.devices[HERE].open(None).await;
     let mut says = async |waits, are| {
         let thread = its.parent;
         let order = order::Order {
