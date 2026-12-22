@@ -24,7 +24,9 @@ const MOST_FILES: usize = 512;
 const MOST_BYTES: u64 = 16 * 1024 * 1024;
 const LONGEST_NAME: usize = 64;
 const SUM: usize = 6;
+const MOST_LISTED: usize = 100;
 const MOST_ADDRESSES: usize = 200;
+pub const MOST_SKILLS: usize = MOST_LISTED + MOST_ADDRESSES;
 const LOOKED_UP_WITHIN: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -301,6 +303,7 @@ pub fn are_served(hello: &Value) -> bool {
 }
 
 pub struct Listing {
+    most: usize,
     all: Vec<Value>,
     size: usize,
     pages: usize,
@@ -310,7 +313,16 @@ pub struct Listing {
 
 impl Listing {
     pub fn of(hello: &Value) -> Self {
+        Self::up_to(MOST_LISTED, hello)
+    }
+
+    pub fn of_gateway(hello: &Value) -> Self {
+        Self::up_to(MOST_SKILLS, hello)
+    }
+
+    fn up_to(most: usize, hello: &Value) -> Self {
         Self {
+            most,
             all: vec![],
             size: 0,
             pages: 0,
@@ -343,8 +355,10 @@ impl Listing {
             return Err(TOO_LARGE.into());
         }
         self.pages += 1;
+        let has_room = self.pages < MOST_PAGES && self.all.len() < self.most;
+        self.all.truncate(self.most);
         let next = page["nextCursor"].take();
-        let goes_on = next.is_string() && self.pages < MOST_PAGES;
+        let goes_on = next.is_string() && has_room;
         self.next = goes_on.then(|| json!({"cursor": next}));
         Ok(())
     }
@@ -670,6 +684,30 @@ pub mod tests {
             2,
             "what can't be read is left out"
         );
+
+        let numbered = |some: std::ops::Range<usize>| -> Vec<_> {
+            let some = some
+                .rev()
+                .map(|n| refunds(&format!("skill://{n:03}/refunds")));
+            some.collect()
+        };
+        let mut long = Listing::of(&hello);
+        long.asks();
+        long.hears(Ok(json!({"skills": numbered(60..120), "nextCursor": "2"})));
+        assert!(long.asks().is_some());
+        long.hears(Ok(json!({"skills": numbered(0..60), "nextCursor": "3"})));
+        assert_eq!(long.asks(), None, "there's no room for more");
+        let found = long.found().unwrap();
+        assert_eq!(found.len(), MOST_LISTED);
+        assert_eq!(
+            found[0].uri, "skill://020/refunds/SKILL.md",
+            "its first ones"
+        );
+
+        let mut gateways = Listing::of_gateway(&hello);
+        gateways.asks();
+        gateways.hears(Ok(json!({"skills": numbered(0..MOST_SKILLS)})));
+        assert_eq!(gateways.found().unwrap().len(), MOST_SKILLS);
 
         let mut down = Listing::of(&hello);
         down.asks();

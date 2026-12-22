@@ -142,7 +142,7 @@ pub async fn learn(desk: &Desk, thread: ThreadId, at: &At) -> Result<(Value, Lis
     let Value::Array(tools) = listed["tools"].take() else {
         return Err("the gateway didn't say which tools it has".into());
     };
-    let mut its = skills::Listing::of(&hello);
+    let mut its = skills::Listing::of_gateway(&hello);
     while let Some(params) = its.asks() {
         its.hears(ask(desk, thread, at, skills::LIST, params).await);
     }

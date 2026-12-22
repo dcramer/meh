@@ -1,6 +1,6 @@
 use crate::mcp::{
     Hidden,
-    skills::{Served, each_with_a_name},
+    skills::{MOST_SKILLS, Served, each_with_a_name},
 };
 use meh_link::{
     api::{
@@ -28,7 +28,6 @@ const MOST_STEPS_TO_A_KIND: usize = 4;
 const MOST_TEXT: usize = 1024 * 1024;
 const MOST_WORK: usize = 8 * 1024 * 1024;
 const A_LOOK: usize = 100;
-const MOST_SKILLS: usize = 500;
 const MOST_TEXT_OF_SKILLS: usize = 512 * 1024;
 const LONGEST_ABOUT_A_SKILL: usize = 1024;
 const PART_OF_A_SUM: usize = 12;
