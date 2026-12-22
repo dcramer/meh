@@ -32,7 +32,7 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
-use meh_client::{compose, connectors, now_ms, words};
+use meh_client::{connectors, now_ms, words};
 use meh_desktop::{
     installer::Installer,
     setup::{self, Listing, Offer, Sources},
@@ -52,6 +52,7 @@ use meh_link::{
         },
     },
     client::{self, Client, ClientError, Paired},
+    habitat::{HabitatKind, is_signed_in_on},
     keys::DeviceKey,
     pairing::Code,
     problem::Reason,
@@ -1394,7 +1395,7 @@ impl Shell {
         let lent = index.state.profiles.iter().find(|(id, profile)| {
             profile.harness == harness
                 && profile.account.is_shared()
-                && compose::is_signed_in(index, worker, **id)
+                && is_signed_in_on(index, HabitatKind::Worktree, worker, **id)
         });
         Some(match lent {
             Some((_, profile)) => format!("Uses {}, through your gateway", profile.name),

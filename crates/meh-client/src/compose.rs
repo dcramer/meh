@@ -9,7 +9,7 @@ use meh_link::{
         agents::{self, Presence},
         profiles::Room,
     },
-    habitat::{HabitatKind, is_signed_in_on},
+    habitat::HabitatKind,
     place, recent,
     shared::{State, Where},
 };
@@ -595,19 +595,10 @@ pub fn candidates(
     (candidates, hidden)
 }
 
-pub fn is_signed_in(index: &Index, worker: DeviceId, profile: ProfileId) -> bool {
-    index
-        .workers
-        .get(&worker)
-        .is_some_and(|info| info.agents.profiles.contains(&profile))
-}
-
 pub fn is_signed_in_at(index: &Index, project: ProjectId, profile: ProfileId, on: &Where) -> bool {
     let may = place::may(index, project, on).unwrap_or_default();
-    may.into_iter().any(|worker| {
-        let kind = index.state.habitat_on(project, worker);
-        is_signed_in_on(index, kind, worker, profile)
-    })
+    may.into_iter()
+        .any(|worker| place::is_ready(index, project, worker, profile))
 }
 
 #[cfg(test)]

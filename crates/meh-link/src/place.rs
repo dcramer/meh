@@ -745,7 +745,7 @@ pub struct Computer {
     pub release: String,
 }
 
-fn is_ready(index: &Index, project: ProjectId, device: DeviceId, profile: ProfileId) -> bool {
+pub fn is_ready(index: &Index, project: ProjectId, device: DeviceId, profile: ProfileId) -> bool {
     let kind = index.state.habitat_on(project, device);
     habitat::is_signed_in_on(index, kind, device, profile)
         && why_off(index, device, profile).is_none()

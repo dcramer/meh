@@ -7,6 +7,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{Index, agents::Presence, profiles::SignedInAccount},
+    habitat::{HabitatKind, is_signed_in_on},
     pairing::DeviceKind,
     place,
     shared::{Profile, State},
@@ -228,7 +229,7 @@ fn devices_for(
         .map(|(device_id, device)| {
             let its = index.device(device_id);
             let online = its.is_online();
-            let signed_in = compose::is_signed_in(index, device_id, id);
+            let signed_in = is_signed_in_on(index, HabitatKind::Worktree, device_id, id);
             let agent = its.agent(profile.harness);
             let is = agent.map(|agent| agent.is).unwrap_or_default();
             let installing = is.is_on_its_way();

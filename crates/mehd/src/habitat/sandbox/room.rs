@@ -66,10 +66,6 @@ impl Room {
         self.inside().join("home")
     }
 
-    pub fn runner(&self) -> PathBuf {
-        self.inside()
-    }
-
     pub fn cache(&self) -> PathBuf {
         self.inside().join("cache")
     }

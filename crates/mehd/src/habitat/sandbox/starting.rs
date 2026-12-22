@@ -207,7 +207,7 @@ impl InRoom {
             program.clone().into(),
             "runner".into(),
             "--home".into(),
-            self.room.runner().into(),
+            self.room.inside().into(),
             "--id".into(),
             new.id.into(),
             "--program".into(),

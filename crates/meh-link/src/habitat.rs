@@ -153,9 +153,10 @@ impl Index {
         Wanted::AtLeast(self.lives_in(thread).unwrap_or_default())
     }
 
-    fn is_used_there(&self, kind: HabitatKind, device: DeviceId) -> bool {
+    fn has_sandboxes_on(&self, device: DeviceId) -> bool {
         let mut there = self.threads.values().filter(|its| its.worker == device);
-        self.state.uses_sandboxes_on(device) || there.any(|its| kind_of(its) == kind)
+        self.state.uses_sandboxes_on(device)
+            || there.any(|its| kind_of(its) == HabitatKind::Sandbox)
     }
 
     pub fn sign_in_lacks(&self, device: DeviceId, profile: ProfileId) -> HabitatKind {
@@ -180,7 +181,7 @@ impl Index {
         });
         let waiting = waiting.max_by_key(|its| its.status.needs_since_ms);
         let has_the_usual = has(HabitatKind::Worktree);
-        let is_used = self.is_used_there(HabitatKind::Sandbox, device);
+        let is_used = self.has_sandboxes_on(device);
         waiting
             .map(kind_of)
             .unwrap_or(match (has_the_usual, is_used) {
