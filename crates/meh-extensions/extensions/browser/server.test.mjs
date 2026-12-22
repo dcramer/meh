@@ -101,12 +101,9 @@ const tests = () => {
       await new Promise((done) => setTimeout(done, 50));
     }
   };
-  const titled = (id, title) => {
-    const its = async () => JSON.parse(await call("list")).find((page) => page.id === id)?.title;
-    return until(its, (now) => now === title);
-  };
   const onScreen = () => said.findLast((it) => it.open)?.open ?? [];
   const lists = (is) => until(onScreen, is);
+  const titled = (id, title) => lists((all) => all.find((page) => page.id === id)?.title === title);
   const look = async (id) => {
     if (looksAt) use({ do: "unwatch" });
     looksAt = id;
@@ -116,7 +113,6 @@ const tests = () => {
   };
   const open = async (path) => {
     const { id } = JSON.parse(await call("open", { url: `http://127.0.0.1:${site.address().port}/${path}` }));
-    await titled(id, "ready");
     await lists((all) => all.some((it) => it.id === id && it.title === "ready" && it.about.endsWith(`/${path}`)));
     await look(id);
     return id;
@@ -159,7 +155,6 @@ const tests = () => {
     click(15);
     click(46);
     await titled(first, "one closed");
-    await lists((all) => all.find(({ id }) => id === first).title === "one closed");
     assert.equal(onScreen().find(({ id }) => id === second).title, "ready");
     assert.ok(said.slice(before).every((it) => !it.picture || it.screen === first));
     await call("shut", { id: first });
