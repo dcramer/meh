@@ -3079,7 +3079,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn attach_deletes_refused_socket_waits_for_slow_runner_and_ends_hung_runner() {
+    async fn attach_deletes_a_refused_socket_and_waits_for_a_slow_runner() {
         use tokio::net::UnixListener;
 
         assert!(ATTACH_TIMEOUT >= Duration::from_secs(30));
@@ -3140,6 +3140,39 @@ mod tests {
             conn.closed().await;
         });
 
+        let runners = Runners::with_version(
+            home,
+            PathBuf::from("mehd"),
+            Arc::new(NoHost),
+            Version::new(1, 0, 0),
+        );
+        let attach_runners = runners.clone();
+        let attach = tokio::spawn(async move { attach_runners.attach_all(false).await.unwrap() });
+        meh_testing::soon(slow_seen.notified()).await;
+        slow_release.notify_one();
+        let _attached = meh_testing::soon(attach).await.unwrap();
+
+        assert!(
+            !dead_sock.exists() && !dead_pid.exists(),
+            "refused socket and pid file must be cleaned up"
+        );
+        assert!(
+            runners.state.lock().unwrap().runners.contains_key("slow"),
+            "a runner that answers late must attach"
+        );
+        runners.close_connections();
+        slow_task.abort();
+    }
+
+    #[tokio::test]
+    async fn attach_ends_a_hung_runner_but_not_one_in_this_process() {
+        use tokio::net::UnixListener;
+
+        let dir = meh_testing::Folder::new();
+        let home = Home(dir.to_path_buf());
+        let run_dir = home.0.join("run");
+        fs::create_dir_all(&run_dir).unwrap();
+
         let same_pid_sock = runner_socket(&run_dir, "samepid");
         let same_pid_listener = UnixListener::bind(&same_pid_sock).unwrap();
         let same_pid_task = tokio::spawn(async move {
@@ -3171,25 +3204,9 @@ mod tests {
             Arc::new(NoHost),
             Version::new(1, 0, 0),
         );
-        let attach_runners = runners.clone();
-        let attach = tokio::spawn(async move {
-            attach_runners
-                .attach_all_within(false, Duration::from_millis(300))
-                .await
-                .unwrap()
-        });
-        meh_testing::soon(slow_seen.notified()).await;
-        slow_release.notify_one();
-        let _attached = meh_testing::soon(attach).await.unwrap();
+        let attaching = runners.attach_all_within(false, Duration::from_millis(300));
+        meh_testing::soon(attaching).await.unwrap();
 
-        assert!(
-            !dead_sock.exists() && !dead_pid.exists(),
-            "refused socket and pid file must be cleaned up"
-        );
-        assert!(
-            runners.state.lock().unwrap().runners.contains_key("slow"),
-            "slow runner within attach timeout must attach"
-        );
         assert!(
             !process_alive(hung_pid),
             "hung runner subprocess must be ended on purpose"
@@ -3205,7 +3222,6 @@ mod tests {
 
         let _ = hung_child.try_wait();
         runners.close_connections();
-        slow_task.abort();
         same_pid_task.abort();
     }
 }
