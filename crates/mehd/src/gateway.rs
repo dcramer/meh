@@ -217,6 +217,7 @@ impl Gateway {
                 openai,
                 newest: agents,
                 apps,
+                key: key.clone(),
             };
             let parts = together::start::load(&tx, book, dir, from)?;
             let known = devices::load(&tx, now_ms())?;

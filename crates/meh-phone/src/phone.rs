@@ -56,7 +56,7 @@ use meh_link::{
         Hidden, InTurn, Input, News, OnScreen, SkillsThere, StartThread, WantSkills, Whose,
         agents::InstallAgent,
         devices::GetLoad,
-        notifications::{SayHere, SayWhatRings},
+        notifications::{PushRegistration, RegisterPush, SayHere, SayWhatRings},
         profiles::{
             AddProfile, EndAgentSignIn, FinishChatGptSignIn, GetAccounts, GroupProfile,
             ProfileSource, RemoveProfile, RenameProfile, SendAgentSignInCode, SignInToAgent,
@@ -149,6 +149,10 @@ enum Ask {
     InBack,
     MayNotify {
         on: bool,
+    },
+    RegisterPush {
+        #[serde(default)]
+        push: Option<PushRegistration>,
     },
     FallsAsleep,
     LookAgain,
@@ -426,6 +430,7 @@ impl Ask {
             | Self::InFront
             | Self::InBack
             | Self::MayNotify { .. }
+            | Self::RegisterPush { .. }
             | Self::FallsAsleep
             | Self::LookAgain
             | Self::Leaving
@@ -583,6 +588,7 @@ impl Phone {
             standing: Standing::Unpaired,
             last_heard_ms: None,
             may_notify: None,
+            push: None,
             told_outbox: 0,
             has_synced: false,
             news: None,
@@ -718,6 +724,7 @@ struct Actor {
     standing: Standing,
     last_heard_ms: Option<u64>,
     may_notify: Option<bool>,
+    push: Option<Option<PushRegistration>>,
     told_outbox: usize,
     has_synced: bool,
     news: Option<Following<Told>>,
@@ -881,12 +888,18 @@ impl Actor {
             .link
             .as_ref()
             .map(|link| link.paired().gateway_name.clone());
+        let gateway_key = self
+            .board
+            .link
+            .as_ref()
+            .map(|link| link.paired().gateway_key.to_string());
         let address = self.board.link.as_ref().and_then(Link::address);
         self.tell(json!({
             "heard": "standing",
             "standing": standing,
             "why": why,
             "gateway": gateway,
+            "gateway_key": gateway_key,
             "address": address,
             "last_heard_ms": self.last_heard_ms,
             "outbox_waiting": self.told_outbox,
@@ -1236,6 +1249,12 @@ impl Actor {
         }
     }
 
+    fn send_push_registration(&self) {
+        if let (Some(link), Some(push)) = (&self.board.link, &self.push) {
+            drop(link.ask(RegisterPush { push: push.clone() }));
+        }
+    }
+
     fn looks_again(&mut self) {
         if let Some(usage) = &self.usage {
             usage.asks_again();
@@ -1447,6 +1466,7 @@ impl Actor {
                 }
                 if is_back {
                     self.say_what_rings();
+                    self.send_push_registration();
                     self.copies.is_back(&self.board.index);
                     self.send_answered_early();
                     if let Some(to) = self.signs_in_to.take() {
@@ -1775,6 +1795,13 @@ impl Actor {
             }
             return self.reply(id, Ok(Value::Null));
         }
+        if let Ask::RegisterPush { push } = ask {
+            if self.push.as_ref() != Some(&push) {
+                self.push = Some(push);
+                self.send_push_registration();
+            }
+            return self.reply(id, Ok(Value::Null));
+        }
         if let Ask::FallsAsleep = ask {
             if !self.in_front {
                 self.news = None;
@@ -1834,6 +1861,7 @@ impl Actor {
             | Ask::InFront
             | Ask::InBack
             | Ask::MayNotify { .. }
+            | Ask::RegisterPush { .. }
             | Ask::FallsAsleep
             | Ask::LookAgain
             | Ask::Zone { .. }
@@ -2982,6 +3010,7 @@ mod tests {
             standing: Standing::Online,
             last_heard_ms: None,
             may_notify: None,
+            push: None,
             told_outbox: 0,
             has_synced: true,
             news,

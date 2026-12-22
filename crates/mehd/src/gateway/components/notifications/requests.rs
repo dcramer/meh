@@ -1,4 +1,4 @@
-use super::{State, page, see};
+use super::{State, page, see, set_push};
 use crate::{
     gateway::{
         Gateway, Keep, Result, While,
@@ -7,7 +7,7 @@ use crate::{
     now_ms,
 };
 use meh_link::api::notifications::{
-    ListNotifications, NotificationPage, SayHere, SayWhatRings, SeeNotifications,
+    ListNotifications, NotificationPage, RegisterPush, SayHere, SayWhatRings, SeeNotifications,
 };
 
 const USUAL: usize = 50;
@@ -19,6 +19,7 @@ pub fn routes() -> Routes {
         .on(see_notifications)
         .on(say_here)
         .on(say_what_rings)
+        .on(register_push)
 }
 
 pub async fn list_notifications(
@@ -50,4 +51,13 @@ pub async fn say_what_rings(gateway: Gateway, caller: Caller, rings: SayWhatRing
         state.says_what_rings(caller.device(), rings);
     });
     Ok(())
+}
+
+pub async fn register_push(gateway: Gateway, caller: Caller, asked: RegisterPush) -> Result<()> {
+    let device = caller.device();
+    gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::Soon, |step| {
+            set_push(step, device, asked.push)
+        })
+    })
 }

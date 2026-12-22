@@ -65,6 +65,7 @@ const ACCOUNT: &str = "account";
 const DESTINATION: &str = "destination";
 const DIAGNOSTICS: &str = "diagnostics";
 const UPDATES: &str = "updates";
+const PUSH_RELAY: &str = "push_relay";
 const EXPORT: &str = "export";
 const ADVANCED: &str = "advanced";
 pub const LARGER_PARCELS: &str = "UPDATE settings
@@ -155,6 +156,12 @@ struct Extension {
     package: Option<Kept>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     gone: Option<Stamp>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct PushRelay {
+    #[serde(default)]
+    off: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -298,6 +305,11 @@ impl Settings {
             UPDATES => {
                 let Updates { off, channel } = parse(json).ok()?;
                 (state.no_updates, state.channel) = (off, channel);
+                Some(())
+            }
+            PUSH_RELAY => {
+                let PushRelay { off } = parse(json).ok()?;
+                state.no_push_relay = off;
                 Some(())
             }
             ADVANCED => {
@@ -521,6 +533,9 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         channel: state.channel,
     };
     let updates = (its != Updates::default()).then(|| only(UPDATES, json(&its)));
+    let push_relay = state
+        .no_push_relay
+        .then(|| only(PUSH_RELAY, json(&PushRelay { off: true })));
     let is_set = state.diagnostics != Diagnostics::default();
     let diagnostics = is_set.then(|| only(DIAGNOSTICS, json(&state.diagnostics)));
     let export = state.export.as_ref().map(|it| only(EXPORT, json(it)));
@@ -541,6 +556,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
         .chain(of(ACCOUNT, &state.accounts, json))
         .chain(of(DESTINATION, &state.destinations, json))
         .chain(updates)
+        .chain(push_relay)
         .chain(diagnostics)
         .chain(export)
         .chain(advanced)

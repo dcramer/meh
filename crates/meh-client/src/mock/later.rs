@@ -201,6 +201,7 @@ fn index_with_everything() -> Index {
     all["state"]["asked_skills"] = json!({"acme/skills": {"X": {"at_ms": 1}}});
     all["state"]["extensions_used_in"] = json!({"coverage": {"chats": false}});
     all["state"]["keys"] = json!({key: {"models": ["X"], "off": [profile]}});
+    all["state"]["no_push_relay"] = json!(true);
     let read: Index = serde_json::from_value(all).unwrap();
     are_full!(&read, Index {
         state, threads, workers, quotas, sign_ins, apps,
@@ -221,6 +222,7 @@ fn index_with_everything() -> Index {
             habitat,
             export,
             no_updates,
+            no_push_relay,
             channel,
             advanced,
             runs_on,

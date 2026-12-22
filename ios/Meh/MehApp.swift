@@ -12,6 +12,7 @@ struct MehApp: App {
         let gateway = Gateway(home: Gateway.home)
         _gateway = State(initialValue: gateway)
         Notifications.shared.start(gateway: gateway)
+        PushRegistration.shared.start(gateway: gateway)
         BackgroundDelivery.gateway = gateway
     }
 
@@ -57,6 +58,25 @@ final class Delegate: NSObject, UIApplicationDelegate {
         UNUserNotificationCenter.current().delegate = Notifications.shared
         BackgroundDelivery.register()
         return true
+    }
+
+    func application(
+        _ application: UIApplication,
+        didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+    ) {
+        PushRegistration.shared.received(deviceToken: deviceToken)
+    }
+
+    func application(
+        _ application: UIApplication,
+        didFailToRegisterForRemoteNotificationsWithError error: Error
+    ) {}
+
+    func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any]
+    ) async -> UIBackgroundFetchResult {
+        await PushRegistration.shared.handleSilentClear(userInfo: userInfo)
     }
 }
 

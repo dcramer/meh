@@ -14,6 +14,7 @@ use crate::{
     internet::Internet,
     now_ms,
 };
+use meh_link::keys::DeviceKey;
 use std::path::Path;
 
 pub struct From {
@@ -21,6 +22,7 @@ pub struct From {
     pub openai: OpenAi,
     pub newest: Sources,
     pub apps: extensions::Apps,
+    pub key: DeviceKey,
 }
 
 pub fn load(tx: &Tx, usage: usage::Book, home: &Path, from: From) -> Result<Components> {
@@ -29,6 +31,7 @@ pub fn load(tx: &Tx, usage: usage::Book, home: &Path, from: From) -> Result<Comp
         openai,
         newest,
         apps,
+        key,
     } = from;
     Ok(Components {
         account: account::State::default(),
@@ -38,7 +41,7 @@ pub fn load(tx: &Tx, usage: usage::Book, home: &Path, from: From) -> Result<Comp
         extensions: extensions::load(tx, &apps)?,
         github: github::load(tx)?,
         members: members::load(tx)?,
-        notifications: notifications::load(tx)?,
+        notifications: notifications::load(tx, key)?,
         projects: projects::load(tx)?,
         sign_ins: sign_ins::State::load(tx, internet, apps.with_a_secret())?,
         skills: skills::load(tx, home)?,

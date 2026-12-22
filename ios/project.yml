@@ -42,6 +42,7 @@ targetTemplates:
     sources:
       - path: Meh
       - path: Platform
+      - path: Shared
       - path: ../web/conversation/dist/conversation.html
         buildPhase: resources
         group: Shared
@@ -71,6 +72,8 @@ targetTemplates:
         UIBackgroundModes:
           - fetch
           - processing
+          - remote-notification
+        MehKeychainGroup: $(AppIdentifierPrefix)tools.meh.phone
         BGTaskSchedulerPermittedIdentifiers:
           - tools.meh.phone.deliver
           - tools.meh.phone.refresh
@@ -87,8 +90,12 @@ targetTemplates:
 targets:
   Meh:
     templates: [App]
+    dependencies:
+      - target: MehPush
+        embed: true
     settings:
       base:
+        CODE_SIGN_ENTITLEMENTS: Meh/Meh.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: $(MEH_BUNDLE)
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: >-
@@ -107,6 +114,29 @@ targets:
         SUPPORTS_MACCATALYST: YES
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         MACOSX_DEPLOYMENT_TARGET: "26.0"
+  MehPush:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: MehPush
+      - path: Shared
+    info:
+      path: MehPush/Info.plist
+      properties:
+        CFBundleDisplayName: meh Push
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        MehKeychainGroup: $(AppIdentifierPrefix)tools.meh.phone
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(MEH_BUNDLE).push
+        CODE_SIGN_ENTITLEMENTS: MehPush/MehPush.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+        OTHER_LDFLAGS: ""
+        SWIFT_INCLUDE_PATHS: ""
+        LIBRARY_SEARCH_PATHS: ""
   MehUITests:
     type: bundle.ui-testing
     platform: iOS

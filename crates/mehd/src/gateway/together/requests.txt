@@ -70,6 +70,7 @@ POST   /v2/github/sign-in               admin    StartGitHubSignIn
 POST   /v2/github/sign-in/finish        admin    FinishGitHubSignIn
 POST   /v2/github/sign-out              admin    SignOutOfGitHub
 POST   /v2/here                         read     SayHere
+POST   /v2/here/push                    read     RegisterPush
 POST   /v2/here/rings                   read     SayWhatRings
 POST   /v2/icons/look                   admin    LookForIcons
 GET    /v2/icons/{sum}                  read     GetIcon

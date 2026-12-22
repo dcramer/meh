@@ -88,7 +88,13 @@ export class ApnsClient {
   async send({ token, sealed, thread, until, silent = false, sandbox = false }) {
     const origin = sandbox ? this.sandboxOrigin : this.prodOrigin;
     const payload = silent
-      ? { aps: { "content-available": 1 }, sealed }
+      ? {
+          aps: {
+            "content-available": 1,
+            ...(thread ? { "thread-id": thread } : {}),
+          },
+          sealed,
+        }
       : {
           aps: {
             "mutable-content": 1,

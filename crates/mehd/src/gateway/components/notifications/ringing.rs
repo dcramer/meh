@@ -9,6 +9,7 @@ use meh_link::{
     shared::Device,
 };
 use meh_proto::id::{DeviceId, ThreadId};
+use std::collections::BTreeSet;
 
 const AWAY_AFTER_MS: u64 = 5 * MINUTE_MS;
 const GATHER_MS: u64 = MINUTE_MS / 2;
@@ -17,6 +18,7 @@ const GATHER_MS: u64 = MINUTE_MS / 2;
 pub struct Due {
     pub settled: Vec<ThreadId>,
     pub alerts: Vec<(DeviceId, News)>,
+    pub pushes: Vec<(DeviceId, News)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,12 +64,19 @@ pub enum Ringing {
 
 fn screens(view: &View) -> Vec<(DeviceId, DeviceKind)> {
     let devices = &view.index().state.devices;
-    let open = view.devices().open_apps();
-    open.filter_map(|id| {
-        let device = devices.get(id).filter(|device| has_a_screen(device))?;
-        Some((*id, device.kind))
-    })
-    .collect()
+    let mut found: BTreeSet<DeviceId> = view.devices().open_apps().copied().collect();
+    if !view.index().state.no_push_relay {
+        found.extend(view.mine::<State>().push.keys().copied());
+    }
+    found
+        .into_iter()
+        .filter_map(|id| {
+            let device = devices
+                .get(&id)
+                .filter(|device| has_a_screen(device) && device.suspended.is_none())?;
+            Some((id, device.kind))
+        })
+        .collect()
 }
 
 fn can_ring(view: &View, (id, kind): (DeviceId, DeviceKind), what: Ringing) -> bool {
@@ -143,12 +152,25 @@ pub fn due(view: &View, now_ms: u64) -> Due {
     let (finished, others): (Vec<_>, Vec<_>) =
         came.partition(|row| row.is.what == Happened::Finished);
     let mut due = Due::default();
-    others_due(&mut due, app, &others);
-    finished_due(&mut due, state, index, finishes, (&finished, now_ms));
+    let is_open = |id| view.devices().is_open_app(id);
+    others_due(&mut due, app, &others, is_open);
+    finished_due(
+        &mut due,
+        state,
+        index,
+        finishes,
+        (&finished, now_ms),
+        is_open,
+    );
     due
 }
 
-fn others_due(due: &mut Due, app: Option<DeviceId>, rows: &[&Row]) {
+fn others_due(
+    due: &mut Due,
+    app: Option<DeviceId>,
+    rows: &[&Row],
+    is_open: impl Fn(DeviceId) -> bool,
+) {
     let Some(app) = app else { return };
     for is in rows.iter().map(|row| &row.is) {
         let (why, text) = match &is.what {
@@ -156,9 +178,13 @@ fn others_due(due: &mut Due, app: Option<DeviceId>, rows: &[&Row]) {
             Happened::Failed { text } | Happened::Unread { text, .. } => (Why::Failed, text),
             Happened::Finished | Happened::Archived { .. } | Happened::Unknown => continue,
         };
-        due.alerts
-            .push((app, alert(why, text.clone(), &[is.thread])));
-        due.settled.push(is.thread);
+        let news = alert(why, text.clone(), &[is.thread]);
+        if is_open(app) {
+            due.alerts.push((app, news));
+            due.settled.push(is.thread);
+        } else {
+            due.pushes.push((app, news));
+        }
     }
 }
 
@@ -168,6 +194,7 @@ fn finished_due(
     index: &Index,
     finishes: Finishes,
     (rows, now_ms): (&[&Row], u64),
+    is_open: impl Fn(DeviceId) -> bool,
 ) {
     let last_used_ms = last_used_ms(state, index);
     let heard = |hearing| {
@@ -185,11 +212,21 @@ fn finished_due(
         return;
     }
     let threads: Vec<_> = heard(Hearing::Rings).map(|row| row.is.thread).collect();
-    if let Finishes::Ring(app) = finishes {
-        let text = finished_words(index, &threads);
-        due.alerts.push((app, alert(Why::Finished, text, &threads)));
+    match finishes {
+        Finishes::Ring(app) if is_open(app) => {
+            let text = finished_words(index, &threads);
+            due.alerts.push((app, alert(Why::Finished, text, &threads)));
+            due.settled.extend(threads);
+        }
+        Finishes::Ring(app) => {
+            let text = finished_words(index, &threads);
+            due.pushes.push((app, alert(Why::Finished, text, &threads)));
+        }
+        Finishes::AreQuiet => {
+            due.settled.extend(threads);
+        }
+        Finishes::Wait => {}
     }
-    due.settled.extend(threads);
 }
 
 pub fn settle(step: &mut Step, threads: &[ThreadId]) -> Result<()> {

@@ -1,4 +1,5 @@
 mod news;
+pub mod push;
 mod requests;
 mod ringing;
 mod store;
@@ -6,9 +7,10 @@ mod updated;
 
 #[cfg(test)]
 pub use news::whats_news;
+pub use push::{enqueue as enqueue_push, enqueue_clear as enqueue_push_clear};
 pub use requests::routes;
 #[cfg(test)]
-pub use requests::{list_notifications, say_what_rings};
+pub use requests::{list_notifications, register_push, say_what_rings};
 pub use ringing::{Due, Ringing, due, settle, who_rings};
 pub use updated::have_updated;
 
@@ -20,9 +22,12 @@ use crate::gateway::{
     },
     shared::threads::Turned,
 };
-use meh_link::api::{
-    Listed, News, Threads,
-    notifications::{Happened, Notification, NotificationPage, SayWhatRings},
+use meh_link::{
+    api::{
+        Listed, News, Threads,
+        notifications::{Happened, Notification, NotificationPage, PushRegistration, SayWhatRings},
+    },
+    keys::DeviceKey,
 };
 use meh_proto::{
     event::Archived,
@@ -54,6 +59,10 @@ pub struct State {
     put_back: BTreeSet<ThreadId>,
     used: BTreeMap<DeviceId, u64>,
     rings: BTreeMap<DeviceId, SayWhatRings>,
+    push: BTreeMap<DeviceId, PushRegistration>,
+    pending_pushes: BTreeMap<String, push::PendingPush>,
+    http: push::Http,
+    key: push::Signer,
     is_failing: bool,
 }
 
@@ -82,12 +91,15 @@ impl State {
     }
 }
 
-pub fn load(tx: &Tx) -> Result<State> {
+pub fn load(tx: &Tx, key: DeviceKey) -> Result<State> {
     let is_an_account = |row: &Row| matches!(row.is.what, Happened::NeedsYou { sign_in: true, .. });
     let rows = store::unread(tx)?.into_iter();
     let rows = rows.filter(|row| !is_an_account(row));
+    let push = kept::kept::<DeviceId, PushRegistration>(tx, KeptKind::PushRegistration)?;
     Ok(State {
         unread: rows.map(|row| (row.is.thread, row)).collect(),
+        push,
+        key: push::Signer::from(key),
         ..State::default()
     })
 }
@@ -336,11 +348,46 @@ pub fn forget(step: &mut Step, thread: ThreadId) -> Result<()> {
     Ok(())
 }
 
-pub fn forget_device(step: &mut Step, device: DeviceId) {
+pub fn set_push(
+    step: &mut Step,
+    device: DeviceId,
+    registration: Option<PushRegistration>,
+) -> Result<()> {
+    kept::keep(
+        step.tx(),
+        KeptKind::PushRegistration,
+        &device,
+        registration.as_ref(),
+    )?;
+    step.change(move |state: &mut State| match registration {
+        Some(registration) => {
+            state.push.insert(device, registration);
+        }
+        None => {
+            state.push.remove(&device);
+        }
+    });
+    Ok(())
+}
+
+pub(super) fn clear_push(step: &mut Step, device: DeviceId) -> Result<()> {
+    set_push(step, device, None)
+}
+
+pub fn forget_device(step: &mut Step, device: DeviceId) -> Result<()> {
+    kept::keep(
+        step.tx(),
+        KeptKind::PushRegistration,
+        &device,
+        None::<&PushRegistration>,
+    )?;
     step.change(move |state: &mut State| {
         state.used.remove(&device);
         state.rings.remove(&device);
+        state.push.remove(&device);
+        state.pending_pushes.retain(|_, item| item.device != device);
     });
+    Ok(())
 }
 
 fn see(step: &mut Step) -> Result<()> {

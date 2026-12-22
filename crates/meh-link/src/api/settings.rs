@@ -146,6 +146,9 @@ pub enum Change {
     AutomaticUpdates {
         on: bool,
     },
+    PushRelay {
+        on: bool,
+    },
     Advanced {
         limit: Limit,
     },
@@ -445,6 +448,7 @@ impl Setting for Change {
                 return Err(CantSet::because(why));
             }
             Self::AutomaticUpdates { on } => state.no_updates = !on,
+            Self::PushRelay { on } => state.no_push_relay = !on,
             Self::Advanced { limit } => {
                 state.advanced.set(*limit).map_err(CantSet::Refused)?;
             }
@@ -592,6 +596,10 @@ impl Setting for Change {
             Self::AutomaticUpdates { on } => {
                 let did = if *on { "on" } else { "off" };
                 format!("turned automatic updates {did}")
+            }
+            Self::PushRelay { on } => {
+                let did = if *on { "on" } else { "off" };
+                format!("turned push relay {did}")
             }
             Self::Advanced { limit } => limit.describe(),
             Self::Habitat { habitat } => match habitat {
