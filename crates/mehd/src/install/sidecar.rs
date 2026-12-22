@@ -15,11 +15,11 @@ const SIDECAR: &str = include_str!("../../../../agents/claude.mjs");
 pub const PROGRAM: &str = "claude.mjs";
 
 fn scopes_of_the_others() -> impl Iterator<Item = String> {
-    let all = Harness::ALL.into_iter().map(on_device);
+    let all = Harness::IN_MEH.into_iter().map(on_device);
     let others = all.filter(|its| !its.needs_sidecar());
     others.filter_map(|its| match its.source() {
         Source::Npm(package) => Some(format!("{}/", package.setup.scope)),
-        Source::Google => None,
+        Source::Google | Source::ItsExtension => None,
     })
 }
 

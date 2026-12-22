@@ -156,7 +156,7 @@ fn settings(db: &Connection, its: &Those) {
     };
     let profile = Profile {
         name: its.named("Work"),
-        harness: Harness::ALL[0],
+        harness: Harness::IN_MEH[0],
         account: Account::key("sk-good-4f2a"),
         group: None,
     };
@@ -403,7 +403,7 @@ fn kept(db: &Connection, its: &Those) {
         (
             KeptKind::LeftoverAgents,
             device.to_string(),
-            json!(BTreeMap::from([(Harness::ALL[0], json!({}))])),
+            json!(BTreeMap::from([(Harness::IN_MEH[0], json!({}))])),
         ),
         (KeptKind::MadeOn, project.to_string(), json!(device)),
         (

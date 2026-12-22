@@ -63,6 +63,7 @@ impl Downloads {
             url: manifest.url,
             sum: format!("sha512-{}", STANDARD.encode(sum)),
             signature: None,
+            program: None,
         };
         Ok((version, file))
     }

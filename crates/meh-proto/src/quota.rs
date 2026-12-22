@@ -19,7 +19,7 @@ impl Reading {
 
     pub fn is_general(&self) -> bool {
         let limit = self.limit.as_str();
-        matches!(limit, "" | "all") || Harness::ALL.iter().any(|of| of.main_limit() == limit)
+        matches!(limit, "" | "all") || Harness::IN_MEH.iter().any(|of| of.main_limit() == limit)
     }
 
     pub fn left_percent(&self, now_ms: u64) -> Option<f64> {

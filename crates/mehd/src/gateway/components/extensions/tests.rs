@@ -624,7 +624,7 @@ async fn a_device_that_doesnt_know_what_one_is_made_for_hears_that_its_off_but_t
     assert!(gateway.index().state.has_on(TOY), "it's on for the others");
     let from_before: Links = serde_json::from_value(json!({"asks_for_tools": true})).unwrap();
     assert_eq!(from_before, as_one_that);
-    let path = "/link/orders?asks_for_tools=true&knows_extensions=6";
+    let path = "/link/orders?asks_for_tools=true&knows_extensions=7";
     assert_eq!(Links::OURS.path(), path);
 }
 
@@ -942,7 +942,7 @@ fn a_device_or_app_from_before_agents_and_providers_never_hears_of_theirs() {
         }
         without_newer(&mut state, knows);
         let has = |id: &str| state.extensions.contains_key(id) || state.extensions_off.contains(id);
-        let agents = Harness::ALL.map(|of| has(of.slug()));
+        let agents = Harness::IN_MEH.map(|of| has(of.slug()));
         (agents, has("openrouter"), has(GITHUB))
     };
     assert_eq!(hears(4), ([false; 3], false, true));

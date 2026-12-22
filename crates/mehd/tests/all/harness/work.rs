@@ -180,7 +180,8 @@ pub async fn does_its_work(bench: Bench) {
         Harness::ClaudeCode => worker.summary(thread).unwrap().title,
         _ => {
             let asked = "add() in calc.py subtracts, please fix it";
-            agents.title(bench.profile, asked).await.unwrap()
+            let model = &bench.choice.model;
+            agents.title(bench.profile, model, asked).await.unwrap()
         }
     };
     let is_short = title.lines().count() == 1 && title.split_whitespace().count() <= 8;

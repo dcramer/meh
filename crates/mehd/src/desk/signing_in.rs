@@ -429,7 +429,7 @@ mod tests {
     use meh_link::shared::State;
     use meh_proto::profile::Account;
 
-    const CLAUDE: Harness = Harness::ALL[0];
+    const CLAUDE: Harness = Harness::IN_MEH[0];
 
     fn person(email: &str) -> Account {
         Account::Subscription {

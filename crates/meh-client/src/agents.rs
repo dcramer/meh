@@ -56,7 +56,7 @@ pub fn standing(index: &Index, of: Harness, now: u64) -> Option<Standing> {
     let versions = states.iter();
     let versions = versions.filter_map(|(_, its)| read(its.version.as_ref()?));
     let ours = versions.max()?.to_string();
-    let newest = index.newest_agents.get(of.name());
+    let newest = index.newest_agents.get(of.reported_as());
     let known = newest.and_then(|its| read(&its.version));
     let behind = states.iter();
     let behind = behind.filter_map(|(id, its)| behind_on(index, *id, its, now));

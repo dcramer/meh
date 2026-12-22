@@ -477,7 +477,7 @@ mod tests {
             "circle-check",
         ];
         let pull_requests = PrStatus::ALL.map(meh_client::pull_request::icon);
-        let agents: Vec<String> = Harness::ALL
+        let agents: Vec<String> = Harness::IN_MEH
             .into_iter()
             .map(meh_client::harness::agent_icon)
             .collect();

@@ -161,9 +161,9 @@ impl Heard {
     }
 
     fn closed(&self, harness: Harness) -> Closed {
-        let site = harness.site();
         let since = self.since_the_code.as_ref();
-        let complaint = find_complaint(site, since.unwrap_or(&self.all).shown());
+        let shown = since.unwrap_or(&self.all).shown();
+        let complaint = harness.site().and_then(|site| find_complaint(site, shown));
         Closed {
             refused_the_code: since.is_some()
                 && complaint.as_deref().is_some_and(is_about_the_code),
@@ -284,6 +284,10 @@ pub(super) async fn start(gateway: Gateway, caller: Caller, asked: SignInToAgent
         group,
         habitat,
     } = asked;
+    if harness.site().is_none() {
+        let why = format!("{} has no sign-in of its own", harness.name());
+        return Err(Failure::from(why).into());
+    }
     is_wanted(&gateway, &caller, device, harness)?;
     gateway.with(|core| {
         let mut view = core.view();
@@ -296,7 +300,7 @@ pub(super) async fn start(gateway: Gateway, caller: Caller, asked: SignInToAgent
         let has_it = index
             .workers
             .get(&device)
-            .is_none_or(|info| info.agents.versions.contains_key(harness.name()));
+            .is_none_or(|info| info.agents.versions.contains_key(harness.reported_as()));
         let all = &view.mine::<State>().sign_ins;
         let before = all.runs.get(&profile).filter(|run| !run.is_over);
         let is_joined = |run: &&Run| run.is == is && run.caller.device() != caller.device();
@@ -639,7 +643,9 @@ impl Ours {
     }
 
     fn shows_where_it_is(&mut self, heard: &mut Heard) -> Going<()> {
-        let site = self.is.harness.site();
+        let Some(site) = self.is.harness.site() else {
+            return Ok(());
+        };
         let since = heard.since_the_code.as_ref();
         let asks_again = since.is_some_and(|its| asks_again(site, its.shown()));
         if heard.page.is_some() && !asks_again {

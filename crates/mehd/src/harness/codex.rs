@@ -83,13 +83,11 @@ fn through_the_door(whose: &Whose, api: &str, tells: &ToTell<'_>) -> Told {
 
 const ASKS_A_PROVIDER: [(Method, &str); 1] = [(Method::POST, "/responses")];
 
+pub const EXTENSION: &str = include_str!("../../../meh-extensions/extensions/codex/plugin.json");
+
 pub struct OnDevice;
 
 impl super::OnDevice for OnDevice {
-    fn extension(&self) -> &'static str {
-        include_str!("../../../meh-extensions/extensions/codex/plugin.json")
-    }
-
     fn oldest(&self) -> Version {
         Version::new(0, 150, 0)
     }
@@ -362,14 +360,15 @@ impl ProbesTrait for Probes {
         &'a self,
         shop: &'a OneShotShop,
         sign_in: &'a SignInSpec,
+        model: &'a str,
         asked: &'a str,
     ) -> Reply<'a, String> {
         Box::pin(async move {
             let (_process, peer, incoming) = spare(shop, sign_in, false).await?;
             let asking = async {
                 session::initialize(&peer, sign_in.api_key.as_deref()).await?;
-                let turned_on = sign_in.provider.as_ref().map(|its| &its.models);
-                session::ask_once(&peer, incoming, asked, turned_on).await
+                let model = sign_in.provider.as_ref().map(|_| model);
+                session::ask_once(&peer, incoming, asked, model).await
             };
             asking.await.map_err(|error| error.to_string())
         })
@@ -401,14 +400,14 @@ impl ProbesTrait for Probes {
         adapter::says_its_limits_as_it_works()
     }
 
-    fn key_check(&self, http: &Client, key: &str) -> KeyCheck {
-        KeyCheck {
+    fn key_check(&self, http: &Client, key: &str) -> Option<KeyCheck> {
+        Some(KeyCheck {
             company: "OpenAI",
             asked: http
                 .get("https://api.openai.com/v1/models")
                 .bearer_auth(key),
             refused_with: &[401],
-        }
+        })
     }
 }
 

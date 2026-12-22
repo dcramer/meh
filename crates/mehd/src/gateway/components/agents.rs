@@ -15,6 +15,7 @@ pub use chatgpt::{Error as ChatGptError, OpenAi, keep_unsaved, renew_now, token_
 #[cfg(test)]
 pub use leftover::{have_some_leftover, is_leftover};
 pub use profiles::{brings_profiles, learns_organizations};
+pub use providers::details;
 pub use quotas::quota_read;
 pub use requests::routes;
 

@@ -14,7 +14,8 @@ use crate::{
     adapter::{Output, Work, title},
     commands::{self, AskToRun, Run},
     door::{AgentDoor, Door, Owner},
-    harness::{LiveAgent, LiveEnv, LiveHarnesses, LiveStart},
+    harness::{LiveAgent, LiveEnv, LiveHarnesses, LiveStart, adapted},
+    internet::Internet,
     mcp::Refusal,
     now_ms, processes,
     worker::WorkerError,
@@ -1231,13 +1232,20 @@ impl Engine {
             program: self.door.program.clone(),
             agent_socket: self.door.socket().to_path_buf(),
             host: Arc::new(EngineHost(self.clone())),
+            internet: Internet::usual(),
         };
-        let started = match self
-            .harnesses
-            .of(harness)
-            .start(&env, spec, environment)
-            .await
-        {
+        let mut spec = spec;
+        let starting = match spec.adapter.take() {
+            Some(adapter) => adapted::start(&env, adapter, spec, environment).await,
+            None => {
+                let its = self.harnesses.of(harness);
+                match its {
+                    Some(its) => its.start(&env, spec, environment).await,
+                    None => Err(format!("{} has no adapter", harness.name())),
+                }
+            }
+        };
+        let started = match starting {
             Ok(started) => started,
             Err(error) => return RunnerReply::StartSession(StartOutcome::Failed(error)),
         };

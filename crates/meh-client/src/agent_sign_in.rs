@@ -57,7 +57,10 @@ impl AgentSignIn {
     }
 
     pub fn refused_the_code(&self) -> Option<String> {
-        let who = self.harness.site().name;
+        let who = self
+            .harness
+            .site()
+            .map_or(self.harness.name(), |site| site.name);
         match self.is() {
             AgentSignInIs::Open { codes_refused, .. } if *codes_refused > 0 => {
                 Some(format!("{who} refused that code."))
@@ -109,7 +112,7 @@ mod tests {
         let listed = Listed {
             run,
             device: DeviceId::made_at(1),
-            harness: Harness::ALL[0],
+            harness: Harness::IN_MEH[0],
             terminal: None,
             is,
         };
@@ -122,7 +125,7 @@ mod tests {
         let mut index = Index::default();
         let failed = || AgentSignInIs::Failed { why: "no".into() };
         lists(&mut index, profile, 7, failed());
-        let mut its = AgentSignIn::new(profile, Harness::ALL[0]);
+        let mut its = AgentSignIn::new(profile, Harness::IN_MEH[0]);
         assert!(!its.moves_on(&index));
         its.has_begun(8);
         assert!(!its.moves_on(&index), "its news hasn't come");
@@ -140,7 +143,7 @@ mod tests {
     fn a_sent_code_is_checked_until_something_new_is_said() {
         let profile = ProfileId::made_at(1);
         let mut index = Index::default();
-        let mut its = AgentSignIn::new(profile, Harness::ALL[0]);
+        let mut its = AgentSignIn::new(profile, Harness::IN_MEH[0]);
         its.has_begun(1);
         lists(&mut index, profile, 1, open(0));
         assert!(its.moves_on(&index) && its.takes_a_code());
@@ -161,12 +164,12 @@ mod tests {
         lists(&mut index, profile, 1, open(0));
         let is_over = |its: &AgentSignIn| its.is().is_over();
 
-        let mut its = AgentSignIn::new(profile, Harness::ALL[0]);
+        let mut its = AgentSignIn::new(profile, Harness::IN_MEH[0]);
         its.has_begun(1);
         its.moves_on(&index);
         assert!(its.moves_on(&empty) && is_over(&its));
 
-        let mut its = AgentSignIn::new(profile, Harness::ALL[0]);
+        let mut its = AgentSignIn::new(profile, Harness::IN_MEH[0]);
         its.is_cut_off();
         its.has_begun(1);
         assert!(!its.moves_on(&empty), "it began after that");

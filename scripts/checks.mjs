@@ -52,8 +52,8 @@ const TOUCHES_A_HARNESS = [
   /^scripts\/(agents-for-tests\.sh|commands-for-tests\.mjs)$/,
   /^crates\/mehd\/src\/(adapter|harness|install|mcp|processes|rpc|worker\/actor\/(asking|cut_off|handing|resting|starting_over))(\.rs$|\/)/,
   /^crates\/mehd\/src\/(commands|streamed|cli\/commanded|desk\/commands|gateway\/components\/connectors\/door)(\.rs$|\/)/,
-  /^crates\/mehd\/tests\/all\/(harness|gateway\/(sentry|github|commanding))(\.rs$|\/)/,
-  /^crates\/meh-extensions\/extensions\/(sentry|github)\/plugin\.json$/,
+  /^crates\/mehd\/tests\/all\/(adapted|harness|gateway\/(sentry|github|commanding))(\.rs$|\/)/,
+  /^crates\/meh-extensions\/extensions\/((sentry|github)\/plugin\.json$|pi\/)/,
 ];
 export const touchesAHarness = (changes) => !changes || changes.some((file) => TOUCHES_A_HARNESS.some((files) => files.test(file)));
 
@@ -200,12 +200,13 @@ async function check(changes, isStillThat = () => {}) {
   const { crates, browser } = changedBy(changes, cratesHere());
   const mac = process.platform === 'linux' && linksForAMac(changes);
   const harnesses = process.platform === 'linux' && touchesAHarness(changes);
-  await together([...(crates.size ? [buildTests(crates)] : []), ...(harnesses ? [run('Claude Code and Codex', ['scripts/agents-for-tests.sh'])] : []), ...(mac ? [linkForAMac(changes)] : []), ...quickChecks()]);
+  await together([...(crates.size ? [buildTests(crates)] : []), ...(harnesses ? [run('the real agents', ['scripts/agents-for-tests.sh'])] : []), ...(mac ? [linkForAMac(changes)] : []), ...quickChecks()]);
   isStillThat();
   const which = andWhatUsesThem(crates);
   const chosen = harnesses ? ['--run-ignored', 'all', '-E', `(${which}) - test(${COSTS_OR_MEASURES})`] : ['-E', which];
   const tests = crates.size ? [run('Rust tests', [...NEXTEST, ...chosen])] : [];
   if (crates.has('meh-extensions') && has('google-chrome')) tests.push(run('the browser extension', ['node', '--test', 'crates/meh-extensions/extensions/browser/server.test.mjs']));
+  if (harnesses) tests.push(run("Pi's adapter", ['node', '--test', 'crates/meh-extensions/extensions/pi/adapter.test.mjs']));
   if (crates.has('meh-extensions')) tests.push(run('the Blender extension', ['node', '--test', 'crates/meh-extensions/extensions/blender/server.test.mjs']));
   if (crates.has('meh-extensions') && has('blender')) tests.push(run('Blender itself', ['node', '--test', 'crates/meh-extensions/extensions/blender/view.test.mjs']));
   if (crates.has('meh-extensions')) tests.push(run('the Android emulator extension', ['node', '--test', 'crates/meh-extensions/extensions/android-emulator/server.test.mjs']));
@@ -217,7 +218,7 @@ async function check(changes, isStillThat = () => {}) {
   const left = [];
   if (!crates.size) left.push('Rust');
   if (!browser) left.push('conversation in a browser');
-  if (crates.size && !harnesses) left.push('Claude Code and Codex themselves');
+  if (crates.size && !harnesses) left.push('the real agents');
   if (left.length) console.log(`not tested, since nothing in them changed: ${left.join(', ')}`);
 }
 

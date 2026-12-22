@@ -196,7 +196,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
     );
 
     let mut profiles = vec![];
-    for (at, harness) in Harness::ALL.into_iter().take(2).enumerate() {
+    for (at, harness) in Harness::IN_MEH.into_iter().take(2).enumerate() {
         let id = ProfileId::made_at(now.saturating_sub((6 - at as u64) * DAY));
         let account = Account::Subscription {
             email: Some(format!("dev{}@acme.example", at + 1)),
@@ -1223,7 +1223,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
 
 fn updating(index: &mut Index, devices: [DeviceId; 2], now: u64) -> Vec<FinishedUpdate> {
     let [first, second] = devices;
-    let [.., codex, antigravity] = Harness::ALL;
+    let [.., codex, antigravity] = Harness::IN_MEH;
     let skills = || "acme/skills".to_owned();
     let agent = |agent, on| Of::Agent { agent, on };
     let rows = [
@@ -1329,12 +1329,12 @@ fn worker_info(
     projects: &BTreeSet<ProjectId>,
     now: u64,
 ) -> WorkerInfo {
-    let installed: Vec<String> = Harness::ALL
+    let installed: Vec<String> = Harness::IN_MEH
         .into_iter()
         .take(2)
         .map(|harness| harness.name().to_owned())
         .collect();
-    let versions: BTreeMap<String, AgentVersion> = Harness::ALL
+    let versions: BTreeMap<String, AgentVersion> = Harness::IN_MEH
         .into_iter()
         .take(2)
         .map(|harness| {

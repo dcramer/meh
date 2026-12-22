@@ -90,7 +90,7 @@ pub fn is_of_a_known_kind(name: &str) -> bool {
         }
         None => {
             let its = |agent: &Harness| name.strip_prefix(agent.slug());
-            let its = Harness::ALL.iter().filter_map(its);
+            let its = Harness::IN_MEH.iter().filter_map(its);
             its.into_iter().any(|its| its.starts_with('-'))
         }
     }

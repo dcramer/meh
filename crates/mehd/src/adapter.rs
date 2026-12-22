@@ -188,7 +188,7 @@ pub trait Catalog: Send + Sync {
     fn limits(&self, _: ProfileId) -> Reply<'_, Option<Vec<Reading>>> {
         says_its_limits_as_it_works()
     }
-    fn title<'a>(&'a self, _: ProfileId, _: &'a str) -> Reply<'a, String> {
+    fn title<'a>(&'a self, _: ProfileId, _: &'a str, _: &'a str) -> Reply<'a, String> {
         Box::pin(async { Err("this agent can't write titles".to_owned()) })
     }
     fn environment(&self, thread: ThreadId, port: Option<u16>) -> Environment {
@@ -207,13 +207,16 @@ pub trait Catalog: Send + Sync {
         Box::pin(async { Ok(()) })
     }
     fn hear_newest(&self, _: BTreeMap<String, String>) {}
+    fn adapters_are_made_for(&self, _: BTreeMap<Harness, Version>) {}
     fn update(&self, _: Harness) -> Result<(), String> {
         Ok(())
     }
     fn node(&self) -> Reply<'_, PathBuf> {
         Box::pin(async { Ok("node".into()) })
     }
-    fn forget(&self, _: ProfileId, _session: &str) {}
+    fn forget<'a>(&'a self, _: ProfileId, _session: &'a str) -> Reply<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
     fn sign_in(&self, harness: Harness, home: Option<&Path>) -> Result<Command, String>;
     fn sign_in_words(&self, _: ThreadId, _: ProfileId, _device: &str) -> String {
         "Sign in again".to_owned()

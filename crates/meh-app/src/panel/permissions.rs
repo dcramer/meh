@@ -11,7 +11,7 @@ use meh_client::{harness::about, words};
 use meh_extensions::Extension;
 use meh_link::api::extensions::OfferedExtension;
 use meh_proto::{
-    extension::{API, Account, Agent, Command, Commands, Needs, Provider, Reads, Scopes},
+    extension::{API, Account, Command, Commands, Needs, Provider, Reads, Scopes},
     profile::Harness,
 };
 use serde::Deserialize as _;
@@ -41,10 +41,10 @@ pub struct Wants {
 
 impl From<&Extension> for Wants {
     fn from(it: &Extension) -> Self {
-        let agent = it.is.agent.as_ref().and_then(Agent::harness);
+        let agent = it.is.agent.as_ref().and_then(|agent| agent.harness(&it.id));
         let brings = Gain::all(it.brings.clone(), it.is.needs).into_iter();
         Self {
-            brings: brings.chain(agent.map(Gain::Plan)).collect(),
+            brings: brings.chain(agent.and_then(Gain::plan_of)).collect(),
             agent,
             keys_go_to: it.is.provider.as_ref().map_or_else(Vec::new, hosts_of),
             scopes: it.is.scopes.clone(),
@@ -108,7 +108,7 @@ impl Wants {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Permission {
     RunsOnDevices,
-    SignsIn(Harness),
+    SignsIn(&'static str),
     UsesKeys,
     SendsKeys(String),
     SignIn(Account),
@@ -153,7 +153,10 @@ impl Permission {
             account.map(|its| its.signs_in_at().to_owned())
         };
         if let Some(agent) = agent {
-            all.extend([Self::RunsOnDevices, Self::SignsIn(*agent), Self::UsesKeys]);
+            let own_plan = about(*agent).own_plan.as_ref();
+            all.push(Self::RunsOnDevices);
+            all.extend(own_plan.map(|its| Self::SignsIn(its.signs_in)));
+            all.push(Self::UsesKeys);
         }
         all.extend(keys_go_to.iter().cloned().map(Self::SendsKeys));
         all.extend(account.clone().map(Self::SignIn));
@@ -188,7 +191,7 @@ impl From<&Permission> for Says {
                 }
             }
             Permission::RunsOnDevices => Self::new("square-terminal", RUNS_A_PROGRAM),
-            Permission::SignsIn(agent) => Self::new("log-in", about(*agent).signs_in),
+            Permission::SignsIn(how) => Self::new("log-in", *how),
             Permission::UsesKeys => Self::new("key", "Use the keys you choose for it"),
             Permission::SendsKeys(host) => Self::new("key", format!("Send your key to {host}")),
             Permission::Command(name, _) => {
@@ -546,6 +549,30 @@ mod tests {
             assert!(matches!(Assets.load(&path), Ok(Some(_))), "{path}");
             assert!(!is_new);
         }
+    }
+
+    #[test]
+    fn an_agent_without_a_plan_of_its_own_lists_none() {
+        let rows = |agent: Harness| {
+            let its = Permissions::of(Wants {
+                agent: Some(agent),
+                keys_go_to: vec![],
+                brings: Gain::plan_of(agent).into_iter().collect(),
+                scopes: Scopes::default(),
+                runs: None,
+                account: None,
+                commands: Commands::new(),
+                sends_threads: false,
+                settings_writes: false,
+            });
+            let all = its.brings.iter().chain(&its.may);
+            all.map(|(it, _)| it.words.to_string()).collect::<Vec<_>>()
+        };
+        let program = "Run a program on your devices";
+        let keys = "Use the keys you choose for it";
+        let plan = ["Your ChatGPT plan", program, "Sign in to chatgpt.com", keys];
+        assert_eq!(rows(Harness::Codex), plan);
+        assert_eq!(rows(Harness::added("acme-agent").unwrap()), [program, keys]);
     }
 
     #[test]

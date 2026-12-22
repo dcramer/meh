@@ -111,13 +111,11 @@ fn whose(folder: &Path) -> Value {
     about["oauthAccount"].take()
 }
 
+pub const EXTENSION: &str = include_str!("../../../meh-extensions/extensions/claude/plugin.json");
+
 pub struct OnDevice;
 
 impl super::OnDevice for OnDevice {
-    fn extension(&self) -> &'static str {
-        include_str!("../../../meh-extensions/extensions/claude/plugin.json")
-    }
-
     fn oldest(&self) -> Version {
         KEEPS_TO_ONE_ACCOUNT_AND_SAYS_A_SESSION_IS_GONE
     }
@@ -418,6 +416,7 @@ impl ProbesTrait for Probes {
         _: &'a OneShotShop,
         _: &'a SignInSpec,
         _: &'a str,
+        _: &'a str,
     ) -> Reply<'a, String> {
         Box::pin(async { Err("Claude Code names its own threads".to_owned()) })
     }
@@ -443,15 +442,15 @@ impl ProbesTrait for Probes {
         adapter::says_its_limits_as_it_works()
     }
 
-    fn key_check(&self, http: &Client, key: &str) -> KeyCheck {
+    fn key_check(&self, http: &Client, key: &str) -> Option<KeyCheck> {
         let asked = http.get("https://api.anthropic.com/v1/models");
-        KeyCheck {
+        Some(KeyCheck {
             company: "Anthropic",
             asked: asked
                 .header("x-api-key", key)
                 .header("anthropic-version", "2023-06-01"),
             refused_with: &[401],
-        }
+        })
     }
 }
 

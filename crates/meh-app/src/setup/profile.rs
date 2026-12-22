@@ -190,7 +190,7 @@ impl Shell {
             _ => self.worker(cx),
         };
         let runs_one = |id: &DeviceId| {
-            let mut all = Harness::ALL.into_iter();
+            let mut all = hub.index.state.agents();
             is_online(id, hub) && all.any(|agent| place::runs_agent(&hub.index, *id, agent))
         };
         let all = || hub.index.workers.keys().copied();
@@ -218,10 +218,11 @@ impl Shell {
         .and_then(|project| project.group.clone());
         let its = index.device(worker);
         let used = |harness: &Harness| its.presence(*harness) == Presence::Here;
-        let on = Harness::ALL.into_iter();
-        let mut on = on.filter(|agent| place::runs_agent(index, worker, *agent));
-        let first = on.clone().find(used);
-        let Some(first) = first.or_else(|| on.next()) else {
+        let on = index.state.agents();
+        let on = on.filter(|agent| place::runs_agent(index, worker, *agent));
+        let on: Vec<_> = on.collect();
+        let first = on.iter().copied().find(used);
+        let Some(first) = first.or_else(|| on.first().copied()) else {
             return self.go(At::Settings(Page::Extensions), window, cx);
         };
         let adding = Adding::new(worker, first);
@@ -349,7 +350,8 @@ impl Shell {
         }
         if adding.how == How::Signing(By::Key) {
             adding.stage = Stage::Key;
-            let field = secret_field(about(harness).key.starts, window, cx);
+            let starts = about(harness).key.as_ref().map_or("", |key| key.starts);
+            let field = secret_field(starts, window, cx);
             field.update(cx, |field, cx| field.focus(window, cx));
             if let Some(setup) = &mut self.setup {
                 setup.field = field;
@@ -879,7 +881,7 @@ impl Shell {
         let is_there = |id: &DeviceId| index.device(*id).is_online();
         let others = index.workers.keys().copied().filter(is_there);
         let devices: Vec<_> = std::iter::once(adding.worker).chain(others).collect();
-        let all = Harness::ALL.into_iter().filter_map(|agent| {
+        let all = index.state.agents().filter_map(|agent| {
             let mut devices = devices.iter().copied();
             let on = devices.find(|id| place::runs_agent(index, *id, agent))?;
             Some((agent, on))

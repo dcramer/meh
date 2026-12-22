@@ -149,7 +149,10 @@ async fn try_with(plan: bool) {
         assert!(asked["input"].to_string().contains(SKILL), "{asked}");
         assert!(tools(asked).to_string().contains(&told()));
     }
-    agents.title(bench.profile, "Go").await.unwrap();
+    agents
+        .title(bench.profile, &bench.choice.model, "Go")
+        .await
+        .unwrap();
     for asked in bench.openai.heard() {
         assert_left_alone(&asked.request, &catalogue);
     }

@@ -64,7 +64,7 @@ pub(super) fn agents_folders() -> impl Iterator<Item = &'static str> {
     let folder = |of| on_device(of).folder_in_a_project();
     [SHARED]
         .into_iter()
-        .chain(Harness::ALL.into_iter().filter_map(folder))
+        .chain(Harness::IN_MEH.into_iter().filter_map(folder))
 }
 
 pub(super) fn is_instructions(path: &[u8]) -> bool {
@@ -72,7 +72,7 @@ pub(super) fn is_instructions(path: &[u8]) -> bool {
     let its = |of| on_device(of).instructions_in_a_project();
     let mut all = [SHARED_INSTRUCTIONS]
         .into_iter()
-        .chain(Harness::ALL.into_iter().filter_map(its));
+        .chain(Harness::IN_MEH.into_iter().filter_map(its));
     all.any(|its| name == Some(its.as_bytes()))
 }
 

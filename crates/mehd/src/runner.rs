@@ -107,6 +107,10 @@ pub trait SessionSetup: HostCall {
     fn commands_in(&self, _path: &str) -> Option<PathBuf> {
         None
     }
+    fn adapter(&self, of: Harness, _keeps_in: PathBuf) -> Work<Result<AdapterSpec, String>> {
+        let why = format!("{} comes with no extension", of.name());
+        Box::pin(async { Err(why) })
+    }
     fn skills(&self, _thread: ThreadId) -> Work<Vec<PathBuf>> {
         Box::pin(async { vec![] })
     }

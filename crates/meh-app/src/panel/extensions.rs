@@ -323,7 +323,7 @@ impl Listed {
                 .to_owned(),
             brings_tools: package.is_some_and(|its| its.brings().tools.is_some()),
             is_experimental: is_experimental(&kept.manifest),
-            agent: kept.agent(),
+            agent: kept.agent(id),
             is_a_provider: kept.provider().is_some(),
             stands: match is_broken {
                 _ if kept.mark.is_empty() => Stands::NeedsANewerGateway,

@@ -262,11 +262,11 @@ impl Desk {
         let mut places: WithLater<Vec<Place>> = worker.setting("places")?;
         places.retain(Place::is_where_it_belongs);
         let can = |of: &Harness| on_device(*of).can_run_as_it_is();
-        let as_it_is = Harness::ALL.into_iter().filter(can).map(|of| Place {
+        let as_it_is = Harness::IN_MEH.into_iter().filter(can).map(|of| Place {
             as_it_is: true,
             ..Place::new(of, None)
         });
-        let usual = Harness::ALL.map(|of| Place::usual(of, &home.accounts()));
+        let usual = Harness::IN_MEH.map(|of| Place::usual(of, &home.accounts()));
         for folder in usual.iter().filter_map(|place| place.folder.as_ref()) {
             std::fs::create_dir_all(folder)?;
         }
@@ -441,6 +441,10 @@ impl Desk {
 
     pub fn state(&self) -> State {
         self.0.held.lock().unwrap().state.clone()
+    }
+
+    pub fn knows_whats_used(&self) -> bool {
+        self.0.held.lock().unwrap().has_heard_the_state
     }
 
     fn heard_state(&self) -> Option<State> {
@@ -1064,6 +1068,8 @@ impl Desk {
         if state.uses_sandboxes_on(own) && !held.state.uses_sandboxes_on(own) {
             self.0.began_to_use_sandboxes.notify_one();
         }
+        let made_for = self.what_adapters_are_made_for(&state);
+        self.catalog().adapters_are_made_for(made_for);
         held.state = state;
         held.has_heard_the_state = true;
         let moved = log_error(
@@ -1617,7 +1623,8 @@ impl Desk {
 
     pub fn runs_extensions(&self) -> bool {
         let tried = self.0.trials.all_serving();
-        !tried.is_empty() || !self.extensions(&self.state()).is_empty()
+        let has_an_adapter = || self.used_agents().into_iter().any(Harness::is_added);
+        !tried.is_empty() || !self.extensions(&self.state()).is_empty() || has_an_adapter()
     }
 
     pub fn connectors(&self) -> &Connectors {

@@ -2,13 +2,22 @@ use super::on_device;
 use crate::processes::Environment;
 use axum::http::{HeaderMap, HeaderName, Method, Uri, header::AUTHORIZATION};
 use meh_proto::{
-    extension::{Place, Provider},
+    extension::{Api, Place, Provider},
     profile::{Account, Harness},
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 const THE_KEY: &str = "${KEY}";
+
+pub fn paths_of(api: Api) -> &'static [&'static str] {
+    match api {
+        Api::Messages => &["/v1/messages", "/v1/messages/count_tokens"],
+        Api::Responses => &["/responses"],
+        Api::ChatCompletions => &["/chat/completions"],
+        Api::Gemini => &[],
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub enum KeyIn {
@@ -42,7 +51,7 @@ impl KeyIn {
 pub struct ModelService {
     pub host: String,
     pub under: String,
-    pub asks: &'static [(Method, &'static str)],
+    pub asks: Vec<(Method, String)>,
     pub may_add: &'static [&'static str],
     pub shown_in: KeyIn,
     pub sends: Vec<(HeaderName, String)>,
@@ -51,14 +60,17 @@ pub struct ModelService {
 impl ModelService {
     pub fn of_its_maker(
         host: &str,
-        asks: &'static [(Method, &'static str)],
+        asks: &[(Method, &str)],
         may_add: &'static [&'static str],
         key_in: KeyIn,
     ) -> Self {
         Self {
             host: host.to_owned(),
             under: String::new(),
-            asks,
+            asks: asks
+                .iter()
+                .map(|(method, path)| (method.clone(), (*path).to_owned()))
+                .collect(),
             may_add,
             shown_in: key_in,
             sends: vec![(key_in.header(), key_in.value(THE_KEY))],
@@ -67,13 +79,40 @@ impl ModelService {
 
     pub fn of_a_provider(
         place: &Place,
-        asks: &'static [(Method, &'static str)],
+        asks: &[(Method, &str)],
         may_add: &'static [&'static str],
     ) -> Self {
         Self {
             under: place.path().to_owned(),
             ..Self::of_its_maker(place.host(), asks, may_add, KeyIn::Bearer)
         }
+    }
+
+    pub fn of_all_apis(provider: &Provider) -> Option<Self> {
+        let has_paths = |(api, _): &(&Api, &Place)| !paths_of(**api).is_empty();
+        let apis = provider.apis.iter().filter(has_paths);
+        let host = apis.clone().next()?.1.host();
+        let there = apis.filter(|(_, place)| place.host() == host);
+        let asks = there.flat_map(|(api, place)| {
+            let paths = paths_of(*api).iter();
+            paths.map(|path| (Method::POST, format!("{}{path}", place.path())))
+        });
+        Some(Self {
+            asks: asks.collect(),
+            ..Self::of_its_maker(host, &[], &["beta"], KeyIn::Bearer)
+        })
+    }
+
+    pub fn instead_of(&self, api: Api, over_https: &str) -> Option<String> {
+        let at = format!("http://{}", over_https.strip_prefix("https://")?);
+        let asks = |path: &str| {
+            let asked = format!("{at}{path}").parse::<Uri>();
+            asked.is_ok_and(|asked| {
+                asked.host() == Some(&*self.host) && self.takes(&Method::POST, &asked)
+            })
+        };
+        let paths = paths_of(api);
+        (!paths.is_empty() && paths.iter().all(|path| asks(path))).then_some(at)
     }
 
     pub fn over_http(&self) -> String {
@@ -97,7 +136,7 @@ impl ModelService {
         };
         let path = asked.path().strip_prefix(&*self.under);
         let mut asks = self.asks.iter();
-        asks.any(|(its, one)| its == method && Some(*one) == path)
+        asks.any(|(its, one)| its == method && Some(&**one) == path)
             && asked
                 .query()
                 .is_none_or(|query| query.split('&').all(may_add))
@@ -188,6 +227,46 @@ mod tests {
     }
 
     #[test]
+    fn an_added_agent_reaches_each_api_its_provider_has_on_one_host() {
+        let at = |at: &str| json!({"at": at});
+        let its = json!({
+            "apis": {
+                "messages": at("https://models.acme.dev/api"),
+                "chat_completions": at("https://models.acme.dev/api/v1"),
+                "responses": at("https://other.acme.dev/v1"),
+                "gemini": at("https://models.acme.dev/google"),
+            },
+            "models": at("https://models.acme.dev/api/v1/models"),
+            "check": at("https://models.acme.dev/api/v1/key"),
+        });
+        let provider: Provider = serde_json::from_value(its).unwrap();
+        let account = Account::at_provider("acme", KeyId::made_at(1), "sk-1234");
+        let added = Harness::added("acme-agent").unwrap();
+        let its = gets_to_its_models(added, &account, Some(&provider));
+        let Some(GetsToItsModels::ThroughMeh { service, .. }) = its else {
+            panic!("meh handles it");
+        };
+        let takes = |path: &str| service.takes(&Method::POST, &path.parse().unwrap());
+        assert!(takes("/api/v1/messages?beta=true") && takes("/api/v1/messages/count_tokens"));
+        assert!(takes("/api/v1/chat/completions"));
+        for odd in [
+            "/v1/messages",
+            "/v1/responses",
+            "/api/v1/key",
+            "/api/chat/completions",
+        ] {
+            assert!(!takes(odd), "{odd}");
+        }
+        let leads_to = |api: Api| service.instead_of(api, &provider.apis[&api].over_https());
+        let messages = leads_to(Api::Messages);
+        assert_eq!(messages.as_deref(), Some("http://models.acme.dev/api"));
+        let chat = leads_to(Api::ChatCompletions);
+        assert_eq!(chat.as_deref(), Some("http://models.acme.dev/api/v1"));
+        assert_eq!(leads_to(Api::Responses), None);
+        assert_eq!(leads_to(Api::Gemini), None);
+    }
+
+    #[test]
     fn a_service_under_a_path_takes_nothing_beside_it() {
         let service = ModelService {
             under: "/api".to_owned(),
@@ -273,7 +352,8 @@ mod tests {
             Account::at_provider("acme", KeyId::made_at(1), "sk-1234"),
         ];
         let provider = a_provider();
-        for of in Harness::ALL {
+        let added = Harness::added("acme-agent").unwrap();
+        for of in Harness::IN_MEH.into_iter().chain([added]) {
             for account in &accounts {
                 let says = match gets_to_its_models(of, account, Some(&provider)) {
                     Some(GetsToItsModels::Itself { .. }) => InASandbox::SignsInApart,

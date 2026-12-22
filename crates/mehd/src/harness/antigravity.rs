@@ -34,13 +34,12 @@ const HARNESS: Harness = Harness::Antigravity;
 const FOLDER: &str = ".gemini";
 const ONE_PROCESS_LEAVES_ANOTHERS_THREADS_ALONE: Version = Version::new(1, 5, 28);
 
+pub const EXTENSION: &str =
+    include_str!("../../../meh-extensions/extensions/antigravity/plugin.json");
+
 pub struct OnDevice;
 
 impl OnDeviceTrait for OnDevice {
-    fn extension(&self) -> &'static str {
-        include_str!("../../../meh-extensions/extensions/antigravity/plugin.json")
-    }
-
     fn oldest(&self) -> Version {
         ONE_PROCESS_LEAVES_ANOTHERS_THREADS_ALONE
     }
@@ -206,6 +205,7 @@ impl ProbesTrait for Probes {
         _: &'a OneShotShop,
         _: &'a SignInSpec,
         _: &'a str,
+        _: &'a str,
     ) -> Reply<'a, String> {
         Box::pin(async { Err("Antigravity names its own threads".to_owned()) })
     }
@@ -234,14 +234,14 @@ impl ProbesTrait for Probes {
         })
     }
 
-    fn key_check(&self, http: &Client, key: &str) -> KeyCheck {
-        KeyCheck {
+    fn key_check(&self, http: &Client, key: &str) -> Option<KeyCheck> {
+        Some(KeyCheck {
             company: "Google",
             asked: http
                 .get("https://generativelanguage.googleapis.com/v1beta/models")
                 .header("x-goog-api-key", key),
             refused_with: &[400, 401, 403],
-        }
+        })
     }
 }
 

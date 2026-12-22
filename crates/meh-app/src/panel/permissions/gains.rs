@@ -9,7 +9,7 @@ use meh_proto::{
 pub enum Gain {
     Agent,
     Provider,
-    Plan(Harness),
+    Plan(Harness, &'static str),
     Tools { server: String, runs: Runs },
     Screens,
     Panel,
@@ -35,6 +35,11 @@ impl Runs {
 }
 
 impl Gain {
+    pub fn plan_of(agent: Harness) -> Option<Self> {
+        let its = about(agent).own_plan.as_ref()?;
+        Some(Self::Plan(agent, its.name))
+    }
+
     pub fn all(brings: Brings, needs: Option<Needs>) -> Vec<Self> {
         let Brings {
             agent,
@@ -70,8 +75,9 @@ impl From<&Gain> for Says {
             Gain::Agent => Self::new("bot", "An agent"),
             Gain::Provider => Self::new("key", "A way to pay")
                 .which("One key, in any agent that can use it".to_owned()),
-            Gain::Plan(agent) => Self::new("key", format!("Your {}", about(*agent).plan))
-                .which(format!("Only in {}", agent.name())),
+            Gain::Plan(agent, plan) => {
+                Self::new("key", format!("Your {plan}")).which(format!("Only in {}", agent.name()))
+            }
             Gain::Tools { server, runs } => Self::new("wrench", "Tools for your agents")
                 .which(format!("The MCP server {server}, {}", runs.words())),
             Gain::Screens => Self::new("app-window", "Live screens")

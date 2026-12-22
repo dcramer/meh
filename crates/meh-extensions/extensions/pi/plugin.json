@@ -1,0 +1,42 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "pi",
+  "description": "With a key for models from many makers",
+  "homepage": "https://pi.dev/",
+  "extensions": {
+    "tools.meh": {
+      "api": 7,
+      "name": "Pi",
+      "icon": "agent-pi",
+      "agent": {
+        "speaks": ["messages", "responses", "chat_completions"],
+        "protocol": 1,
+        "command": "node",
+        "args": ["${PLUGIN_ROOT}/adapter.mjs"],
+        "version": "1.10.0",
+        "get": {
+          "darwin-arm64": {
+            "url": "https://github.com/earendil-works/pi/releases/download/v1.10.0/pi-darwin-arm64.tar.gz",
+            "sha256": "f62b267c3f5a47b5cf2c560f883b599f530be1729e5a33b4df4769e9b32b1f8f",
+            "file": "pi/pi"
+          },
+          "darwin-x64": {
+            "url": "https://github.com/earendil-works/pi/releases/download/v1.10.0/pi-darwin-x64.tar.gz",
+            "sha256": "ef00212bb6347f81c9c0ab1fde4d07ba958ffb26078e07e6c6202ab1907fe4e6",
+            "file": "pi/pi"
+          },
+          "linux-arm64": {
+            "url": "https://github.com/earendil-works/pi/releases/download/v1.10.0/pi-linux-arm64.tar.gz",
+            "sha256": "8a481b3a167f8442813e2263b1f6025a99480ac39b1d02f841b4627a8b2aaaba",
+            "file": "pi/pi"
+          },
+          "linux-x64": {
+            "url": "https://github.com/earendil-works/pi/releases/download/v1.10.0/pi-linux-x64.tar.gz",
+            "sha256": "9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82",
+            "file": "pi/pi"
+          }
+        }
+      }
+    }
+  }
+}

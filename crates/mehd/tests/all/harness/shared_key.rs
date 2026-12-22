@@ -45,7 +45,7 @@ async fn works_on_a_shared_key(harness: Harness) {
     let log = worker.after(thread, 0, 100).unwrap();
     assert_eq!(end, TurnEnd::Finished, "{log:#?}");
     if harness == Harness::Codex {
-        agents.title(bench.profile, "Go").await.unwrap();
+        agents.title(bench.profile, on, "Go").await.unwrap();
     }
     let heard: Vec<Asked> = match harness {
         Harness::Codex => bench.openai.heard(),

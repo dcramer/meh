@@ -630,6 +630,7 @@ fn a_session(its: &Sandboxed) -> StartSession {
             version: None,
         },
         sidecar: None,
+        adapter: None,
         sign_in: SignInSpec {
             api_key: Some(REAL.to_owned()),
             ..SignInSpec::default()

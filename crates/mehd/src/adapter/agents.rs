@@ -1,11 +1,12 @@
 use super::{
-    Asks, Catalog, Command, Inspected, Known, Launch, Looks, NotStarted, Prepared, Reply, sessions,
+    Asks, Catalog, Command, Inspected, Known, Launch, Looks, NotStarted, Prepared, Reply,
+    sessions::{self, Search},
     settings_folder, title,
 };
 use crate::{
     commands::stand_in,
     door::Door,
-    harness::{KeyCheck, OneShotShop, Probes, ProbesSet, on_device},
+    harness::{KeyCheck, OneShotShop, Probes, ProbesSet, adapted::protocol::Files, on_device},
     install::{self, Installer, Program},
     log_error,
     processes::Environment,
@@ -54,7 +55,6 @@ const ANSWERS_WITHIN: Duration = Duration::from_secs(120);
 
 pub struct Agents {
     shop: OneShotShop,
-    setup: Arc<dyn SessionSetup>,
     runtime: Arc<dyn Runtime>,
     probes: ProbesSet,
     profiles: Mutex<HashMap<ProfileId, (Harness, SignInSpec)>>,
@@ -69,8 +69,11 @@ impl Agents {
         runtime: Arc<dyn Runtime>,
     ) -> Self {
         Self {
-            shop: OneShotShop { programs, door },
-            setup,
+            shop: OneShotShop {
+                programs,
+                setup,
+                door,
+            },
             runtime,
             probes: ProbesSet::default(),
             profiles: Mutex::default(),
@@ -104,13 +107,16 @@ impl Agents {
         Ok((!its.1.is_lent()).then_some(its))
     }
 
-    async fn write_title(&self, profile: ProfileId, asked: &str) -> Result<String, String> {
+    async fn write_title(
+        &self,
+        profile: ProfileId,
+        model: &str,
+        asked: &str,
+    ) -> Result<String, String> {
         let (harness, sign_in) = self.profile(profile)?;
         let asked = title::ask(asked);
-        let asking = self
-            .probes
-            .of(harness)
-            .answer_once(&self.shop, &sign_in, &asked);
+        let probe = self.probes.of(harness);
+        let asking = probe.answer_once(&self.shop, &sign_in, model, &asked);
         let answer = tokio::time::timeout(title::WAIT, asking).await;
         let said = answer.unwrap_or_else(|_| Err("the model took too long".to_owned()))?;
         title::read(&said).ok_or_else(|| format!("the model answered {said:?}"))
@@ -118,7 +124,8 @@ impl Agents {
 
     async fn read_limits(&self, profile: ProfileId) -> Result<Option<Vec<Reading>>, String> {
         let (harness, sign_in) = self.profile(profile)?;
-        let asking = self.probes.of(harness).limits(&self.shop, &sign_in);
+        let probe = self.probes.of(harness);
+        let asking = probe.limits(&self.shop, &sign_in);
         let answer = tokio::time::timeout(ANSWERS_WITHIN, asking).await;
         answer.unwrap_or_else(|_| Err("it took too long to answer".to_owned()))
     }
@@ -168,9 +175,16 @@ impl Agents {
         session: &str,
     ) -> Result<Option<String>, String> {
         let (harness, sign_in) = self.profile(profile)?;
+        let probe = self.probes.of(harness);
+        let files = match probe.files_of(&self.shop, &sign_in, session).await {
+            Ok(files) => files,
+            Err(why) => return Ok(Some(why)),
+        };
         let (folder, session) = (settings_folder(harness, &sign_in), session.to_owned());
-        let looked =
-            meh_telemetry::blocking(move || sessions::why_unreadable(harness, &folder, &session));
+        let looked = meh_telemetry::blocking(move || match files {
+            Some(its) => sessions::cant_be_read(Search::default(), &its.records),
+            None => sessions::why_unreadable(harness, &folder, &session),
+        });
         looked.await.map_err(|error| error.to_string())
     }
 
@@ -193,10 +207,17 @@ impl Agents {
         if let Some(session) = &launch.resume {
             self.bring(harness, &sign_in, session).await?;
         }
+        let adapter = match harness.is_added() {
+            true => {
+                let keeps_in = settings_folder(harness, &sign_in);
+                Some(self.shop.setup.adapter(harness, keeps_in).await?)
+            }
+            false => None,
+        };
         let (program, path, skills) = tokio::join!(
             self.shop.programs.need(harness),
             search_path::to_start(launch.thread),
-            self.setup.skills(launch.thread),
+            self.shop.setup.skills(launch.thread),
         );
         let program = program?;
         let installer = &self.shop.programs.installer;
@@ -207,14 +228,14 @@ impl Agents {
         let path = path.map(|(_, value)| value);
         let path = path.or_else(|| std::env::var("PATH").ok());
         let commands = path.as_deref();
-        let commands = commands.and_then(|path| self.setup.commands_in(path));
+        let commands = commands.and_then(|path| self.shop.setup.commands_in(path));
         let path = match &commands {
             Some(folder) => path.map(|path| stand_in::before(folder, &path)),
             None => path,
         };
-        let tools = self.setup.tools();
-        let instructions = self.setup.instructions(launch.thread).to_owned();
-        let servers = self.setup.servers(launch.thread);
+        let tools = self.shop.setup.tools();
+        let instructions = self.shop.setup.instructions(launch.thread).to_owned();
+        let servers = self.shop.setup.servers(launch.thread);
         let spec = StartSession {
             thread: launch.thread,
             told: Default::default(),
@@ -224,6 +245,7 @@ impl Agents {
                 version: program.version,
             },
             sidecar,
+            adapter,
             paid_with: sign_in.paid_with(),
             sign_in,
             folder: launch.folder,
@@ -270,11 +292,12 @@ async fn check_key(asks: &dyn Probes, key: &str) -> Result<(), String> {
         .timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())?;
+    let check = asks.key_check(&http, key);
     let KeyCheck {
         company,
         asked,
         refused_with,
-    } = asks.key_check(&http, key);
+    } = check.ok_or("this agent takes no key of its own")?;
     let is_refused = |status: StatusCode| refused_with.contains(&status.as_u16());
     match asked.send().await {
         Ok(reply) if is_refused(reply.status()) => {
@@ -325,7 +348,7 @@ impl Catalog for Agents {
     }
 
     fn about_skills(&self, thread: ThreadId, said: &[Block]) -> Option<String> {
-        self.setup.about_skills(thread, said)
+        self.shop.setup.about_skills(thread, said)
     }
 
     fn skills<'a>(&'a self, looks: &'a Looks) -> Reply<'a, Vec<Skill>> {
@@ -364,8 +387,13 @@ impl Catalog for Agents {
         Box::pin(self.read_limits(profile))
     }
 
-    fn title<'a>(&'a self, profile: ProfileId, asked: &'a str) -> Reply<'a, String> {
-        Box::pin(self.write_title(profile, asked))
+    fn title<'a>(
+        &'a self,
+        profile: ProfileId,
+        model: &'a str,
+        asked: &'a str,
+    ) -> Reply<'a, String> {
+        Box::pin(self.write_title(profile, model, asked))
     }
 
     fn environment(&self, thread: ThreadId, port: Option<u16>) -> Environment {
@@ -404,13 +432,26 @@ impl Catalog for Agents {
         }
     }
 
-    fn forget(&self, profile: ProfileId, session: &str) {
-        if let Ok((harness, sign_in)) = self.profile(profile) {
-            let folder = settings_folder(harness, &sign_in);
-            let brought = sessions::bring(harness, &folder, session);
-            log_error("couldn't bring a session along to delete it", brought);
-            sessions::forget(harness, &folder, session);
-        }
+    fn forget<'a>(&'a self, profile: ProfileId, session: &'a str) -> Reply<'a, ()> {
+        Box::pin(async move {
+            let Ok((harness, sign_in)) = self.profile(profile) else {
+                return Ok(());
+            };
+            let probe = self.probes.of(harness);
+            let files = probe.files_of(&self.shop, &sign_in, session);
+            let files = tokio::time::timeout(ANSWERS_WITHIN, files).await;
+            let files = files.unwrap_or_else(|_| Err("it took too long to answer".to_owned()))?;
+            let (folder, session) = (settings_folder(harness, &sign_in), session.to_owned());
+            let deleted = meh_telemetry::blocking(move || {
+                if let Some(Files { records, leftovers }) = files {
+                    return sessions::delete(records.into_iter().chain(leftovers));
+                }
+                let brought = sessions::bring(harness, &folder, &session);
+                log_error("couldn't bring a session along to delete it", brought);
+                sessions::forget(harness, &folder, &session);
+            });
+            deleted.await.map_err(|error| error.to_string())
+        })
     }
 
     fn plan(&self, name: &str) -> PlanSpec {
@@ -452,9 +493,14 @@ impl Catalog for Agents {
         Box::pin(async move { self.shop.programs.need(harness).await.map(drop) })
     }
 
+    fn adapters_are_made_for(&self, versions: BTreeMap<Harness, Version>) {
+        self.shop.programs.installer.adapters_are_made_for(versions);
+    }
+
     fn hear_newest(&self, newest: BTreeMap<String, String>) {
-        let named = |of: Harness| Some((of, newest.get(of.name())?.parse().ok()?));
-        let newest = Harness::ALL.into_iter().filter_map(named).collect();
+        let all = newest.iter();
+        let all = all.filter_map(|(of, is)| Some((Harness::reported(of)?, is.parse().ok()?)));
+        let newest = all.collect();
         self.shop.programs.installer.hear_newest(&newest);
     }
 
@@ -476,7 +522,7 @@ impl Catalog for Agents {
     }
 
     fn check_key<'a>(&'a self, harness: Harness, key: &'a str) -> Reply<'a, ()> {
-        Box::pin(check_key(self.probes.of(harness), key))
+        Box::pin(async move { check_key(&*self.probes.of(harness), key).await })
     }
 }
 

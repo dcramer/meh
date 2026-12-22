@@ -1,0 +1,772 @@
+use crate::{
+    runner_updates::real_node,
+    sandbox::{leads_to, may_make_one},
+};
+use axum::{
+    Json, Router,
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::post,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use meh_link::{
+    listen::encrypt,
+    release::Version,
+    tls::{self, GatewayCertificate},
+};
+use meh_proto::{
+    content::Block,
+    event::{EventKind, ModelChoice, StepStatus, TurnEnd},
+    extension::Provider,
+    id::{KeyId, ProfileId, ThreadId},
+    profile::{Account, Harness},
+};
+use mehd::{
+    adapter::{Asks, Known, Reply, Work},
+    habitat::{
+        Lodging,
+        sandbox::{
+            Grounds, InRoom, Landlord,
+            door::{Keeper, Lodger, Refused},
+            room::Room,
+            wall::of_this_system,
+        },
+    },
+    harness::{
+        adapted::{Probing, protocol::Choice},
+        model_service::gets_to_its_models,
+    },
+    home::Home,
+    internet::Internet,
+    runner::{
+        AdapterSpec, CallContext, CloseOutcome, CloseWhen, DurableOutput, GivenBack, HostCall,
+        InterruptOutcome, ProviderSpec, Runtime, Session, SessionOutput, StartResult, StartSession,
+        client::Runners, everywhere::ItsRoom,
+    },
+};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    fs::Permissions,
+    net::SocketAddr,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+use tokio::{
+    net::TcpListener,
+    sync::{mpsc, watch},
+};
+
+const REAL: &str = "sk-the-real-one";
+const AT: &str = "https://gateway.meh/v1";
+const MODEL: &str = "acme/one";
+const NOT_ITS_OWN: &str = "ABOVE THE REPOSITORY";
+
+struct Agent {
+    adapter: PathBuf,
+    program: PathBuf,
+}
+
+struct Gate(watch::Sender<bool>);
+
+impl Default for Gate {
+    fn default() -> Self {
+        Self(watch::Sender::new(true))
+    }
+}
+
+impl Gate {
+    fn shuts(&self) {
+        self.0.send_replace(false);
+    }
+
+    fn opens(&self) {
+        self.0.send_replace(true);
+    }
+
+    async fn passes(&self) {
+        let _ = self.0.subscribe().wait_for(|is_open| *is_open).await;
+    }
+}
+
+#[derive(Default)]
+struct Meh {
+    called: Mutex<Vec<(String, Value)>>,
+    gate: Arc<Gate>,
+}
+
+impl HostCall for Meh {
+    fn call(&self, _: ThreadId, _: CallContext, name: String, asked: Value) -> Work<Value> {
+        self.called.lock().unwrap().push((name, asked));
+        let gate = self.gate.clone();
+        Box::pin(async move {
+            gate.passes().await;
+            json!({"content": [{"type": "text", "text": "noted"}]})
+        })
+    }
+}
+
+#[derive(Default)]
+struct Service {
+    heard: Mutex<Vec<(String, Value)>>,
+    gate: Gate,
+    refuses: Mutex<Option<&'static str>>,
+}
+
+impl Service {
+    async fn answers(&self, headers: HeaderMap, asked: Value) -> Response {
+        let key = headers["authorization"].to_str().unwrap().to_owned();
+        let said = answer(&asked);
+        self.heard.lock().unwrap().push((key, asked));
+        let refuses = *self.refuses.lock().unwrap();
+        if let Some(why) = refuses {
+            let error = Json(json!({"error": {"message": why}}));
+            return (StatusCode::UNAUTHORIZED, error).into_response();
+        }
+        self.gate.passes().await;
+        ([("content-type", "text/event-stream")], said).into_response()
+    }
+
+    fn last_from_people(&self) -> Vec<String> {
+        let heard = self.heard.lock().unwrap();
+        let (_, asked) = heard.last().expect("the model was asked");
+        let all = asked["messages"].as_array().unwrap().iter();
+        all.filter(|it| it["role"] == "user").map(words).collect()
+    }
+
+    fn was_asked(&self, text: &str) -> bool {
+        let heard = self.heard.lock().unwrap();
+        heard
+            .iter()
+            .any(|(_, asked)| asked.to_string().contains(text))
+    }
+}
+
+fn words(message: &Value) -> String {
+    match &message["content"] {
+        Value::String(text) => text.clone(),
+        parts => {
+            let parts = parts.as_array().into_iter().flatten();
+            parts.filter_map(|part| part["text"].as_str()).collect()
+        }
+    }
+}
+
+fn answer(asked: &Value) -> String {
+    let messages = asked["messages"].as_array().unwrap();
+    let people = messages.iter().filter(|it| it["role"] == "user");
+    let last = people.clone().next_back().map(words).unwrap_or_default();
+    let is_answered = messages.last().is_some_and(|it| it["role"] == "tool");
+    let tools = asked["tools"].as_array().into_iter().flatten();
+    let mut tools = tools.filter_map(|tool| tool["function"]["name"].as_str());
+    let tells = tools.find(|name| name.ends_with("user_notify"));
+    let (delta, end) = match tells {
+        Some(name) if last.starts_with("tell them") && !is_answered => {
+            let arguments = json!({"message": last}).to_string();
+            let call = json!({"name": name, "arguments": arguments});
+            let id = format!("call_{}", people.count());
+            let call = json!({"index": 0, "id": id, "type": "function", "function": call});
+            let delta = json!({"role": "assistant", "tool_calls": [call]});
+            (delta, "tool_calls")
+        }
+        _ => {
+            let text = format!("heard {}", people.count());
+            (json!({"role": "assistant", "content": text}), "stop")
+        }
+    };
+    let usage = json!({"prompt_tokens": 9, "completion_tokens": 2, "total_tokens": 11});
+    let chunk = |delta: Value, end: Value| {
+        let choice = json!({"index": 0, "delta": delta, "finish_reason": end});
+        let said = json!({"id": "c", "object": "chat.completion.chunk", "model": asked["model"],
+            "choices": [choice], "usage": usage});
+        format!("data: {said}\n\n")
+    };
+    let end = chunk(json!({}), json!(end));
+    format!("{}{end}data: [DONE]\n\n", chunk(delta, Value::Null))
+}
+
+async fn serves(folder: &meh_testing::Folder, service: Arc<Service>) -> (PathBuf, SocketAddr) {
+    let answers = move |headers: HeaderMap, Json(asked): Json<Value>| async move {
+        service.answers(headers, asked).await
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let its = folder.join("provider");
+    std::fs::create_dir_all(&its).unwrap();
+    let config = GatewayCertificate::load_or_create(&its).unwrap();
+    let config = Arc::new(config.server_config().unwrap());
+    let listener = encrypt(listener, config.into(), None).unwrap();
+    let at = listener.address;
+    let pem = STANDARD.encode(std::fs::read(its.join("gateway.crt")).unwrap());
+    let pem = format!("-----BEGIN CERTIFICATE-----\n{pem}\n-----END CERTIFICATE-----\n");
+    let roots = folder.write("roots.pem", &pem);
+    let mehd = [
+        "#!/bin/sh".to_owned(),
+        format!("export SSL_CERT_FILE='{}'", roots.display()),
+        format!("export MEH_PRETEND_INTERNET={at}"),
+        format!("exec '{}' \"$@\"\n", env!("CARGO_BIN_EXE_mehd")),
+    ];
+    let mehd = folder.write("mehd", mehd.join("\n"));
+    std::fs::set_permissions(&mehd, Permissions::from_mode(0o700)).unwrap();
+    let router = Router::new().route("/v1/chat/completions", post(answers));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    (mehd, at)
+}
+
+struct Owner;
+
+impl Keeper for Owner {
+    fn branch(&self, _: ThreadId) -> Option<String> {
+        None
+    }
+
+    fn model_key(&self, _: ThreadId, _: ProfileId) -> Reply<'_, String> {
+        Box::pin(async { Ok(REAL.to_owned()) })
+    }
+
+    fn refused(&self, _: ThreadId, _: Refused) {}
+
+    fn pushed(&self, _: ThreadId) {}
+}
+
+impl Landlord for Owner {
+    fn lodger(&self, thread: ThreadId) -> Result<Lodger, String> {
+        let its = json!({
+            "apis": {"chat_completions": {"at": AT}},
+            "models": {"at": format!("{AT}/models")},
+            "check": {"at": format!("{AT}/key")},
+        });
+        let provider: Provider = serde_json::from_value(its).unwrap();
+        let account = Account::at_provider("acme", KeyId::made_at(1), REAL);
+        let models = gets_to_its_models(small_agent(), &account, Some(&provider));
+        Ok(Lodger {
+            port: None,
+            thread,
+            profile: ProfileId::made_at(1),
+            repository: "acme/api".to_owned(),
+            models: models.unwrap(),
+        })
+    }
+}
+
+fn small_agent() -> Harness {
+    Harness::added("small-agent").unwrap()
+}
+
+fn in_a_sandbox(folder: &Path, agent: &Agent, internet: SocketAddr) -> Arc<InRoom> {
+    let person = PathBuf::from(std::env::var("HOME").unwrap());
+    let node = real_node().canonicalize().unwrap();
+    let grounds = Grounds {
+        home: Home(folder.join("meh")),
+        program: PathBuf::from(env!("CARGO_BIN_EXE_mehd")),
+        agents: [&agent.adapter, &agent.program, &node]
+            .map(|file| file.canonicalize().unwrap().parent().unwrap().to_owned())
+            .into(),
+        wall: of_this_system(person.clone()),
+        person,
+        landlord: Arc::new(Owner),
+        internet: leads_to(internet),
+    };
+    let thread = ThreadId::made_at(1);
+    let lodging = Lodging {
+        room: Room::of(&folder.join("rooms"), thread),
+        store: folder.join("stores/acme/api.git"),
+        repository: "acme/api".to_owned(),
+    };
+    lodging.room.make().unwrap();
+    let work = folder.join("work");
+    Arc::new(InRoom::new(Arc::new(grounds), thread, lodging, work))
+}
+
+struct Place<'a> {
+    agent: &'a Agent,
+    folder: meh_testing::Folder,
+    thread: ThreadId,
+    internet: SocketAddr,
+    service: Arc<Service>,
+    meh: Arc<Meh>,
+    runners: Arc<Runners>,
+    room: Option<Arc<InRoom>>,
+}
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        self.runners.kill_spawned_now();
+    }
+}
+
+impl<'a> Place<'a> {
+    async fn of(agent: &'a Agent) -> Self {
+        Self::made(agent, false).await
+    }
+
+    async fn made(agent: &'a Agent, has_a_sandbox: bool) -> Self {
+        let folder = meh_testing::Folder::new();
+        std::fs::create_dir_all(folder.join("work")).unwrap();
+        for name in ["AGENTS.md", "CLAUDE.md"] {
+            folder.write(name, NOT_ITS_OWN);
+        }
+        let service = Arc::<Service>::default();
+        let (mehd, internet) = serves(&folder, service.clone()).await;
+        let home = Home(folder.join("meh"));
+        std::fs::create_dir_all(&home.0).unwrap();
+        let meh = Arc::<Meh>::default();
+        let room = has_a_sandbox.then(|| in_a_sandbox(&folder, agent, internet));
+        let runners = match &room {
+            Some(room) => {
+                Runners::started_by(room.clone(), room.sockets(), meh.clone(), Version::own())
+            }
+            None => Runners::new(home, mehd, meh.clone()),
+        };
+        runners.attach_all(false).await.unwrap();
+        runners.begin_all(BTreeMap::new(), BTreeMap::new()).await;
+        Self {
+            agent,
+            folder,
+            thread: ThreadId::made_at(1),
+            internet,
+            service,
+            meh,
+            runners,
+            room,
+        }
+    }
+
+    fn provider() -> ProviderSpec {
+        let model = json!({"id": MODEL, "name": "One", "apis": ["chat_completions"]});
+        let spec = json!({
+            "id": "acme", "name": "Acme", "key": REAL, "offers": [model],
+            "apis": {"chat_completions": AT},
+        });
+        serde_json::from_value(spec).unwrap()
+    }
+
+    fn adapter(&self) -> AdapterSpec {
+        let spec = json!({
+            "name": "The agent",
+            "command": real_node(),
+            "args": [self.agent.adapter],
+            "keeps_in": self.folder.join("kept"),
+        });
+        serde_json::from_value(spec).unwrap()
+    }
+
+    async fn starts(&self, resume: Option<&str>) -> Talks {
+        let spec = json!({
+            "thread": self.thread,
+            "harness": small_agent(),
+            "program": {"path": self.agent.program, "version": null},
+            "adapter": self.adapter(),
+            "sign_in": {"provider": Self::provider()},
+            "folder": self.folder.join("work"),
+            "resume": resume,
+            "choice": {"model": MODEL},
+            "path": std::env::var("PATH").ok(),
+            "instructions": "",
+            "tools": [{"name": "user_notify", "description": "Tell them", "inputSchema": {"type": "object"}}],
+        });
+        let mut spec: StartSession = serde_json::from_value(spec).unwrap();
+        if let Some(room) = &self.room {
+            spec = room.clone().fits(spec).await.unwrap();
+            assert!(!format!("{:?}", spec.sign_in).contains(REAL));
+        }
+        match self.runners.start_session(spec, None).await.unwrap() {
+            StartResult::Started(its) => Talks {
+                session: its.session,
+                id: its.id,
+                outputs: its.outputs,
+                said: vec![],
+                between_steps: None,
+            },
+            StartResult::Failed(why) => panic!("{why}"),
+            _ => panic!("it should start"),
+        }
+    }
+
+    async fn probes(&self) -> Probing {
+        let trusting = tls::internet().tls_danger_accept_invalid_certs(true);
+        let internet = Internet::pretend(self.internet, trusting);
+        let path = std::env::var("PATH").unwrap();
+        let environment = BTreeMap::from([("PATH".to_owned(), path)]);
+        let (adapter, provider) = (self.adapter(), Self::provider());
+        let probing = Probing::begin(
+            &adapter,
+            Some(&provider),
+            &self.agent.program,
+            internet,
+            &environment,
+        );
+        probing.await.unwrap()
+    }
+
+    async fn what_was_heard(&self, session: &str) -> Vec<String> {
+        let probing = self.probes().await;
+        let asks = Asks {
+            thread: self.thread,
+            profile: ProfileId::made_at(1),
+            session: session.to_owned(),
+            handovers: vec!["m1".to_owned(), "m2".to_owned()],
+            last_known: None,
+        };
+        let known = probing.probe.what_it_heard(&asks).await.unwrap();
+        probing.end().await;
+        match known {
+            Known::Has {
+                handovers,
+                would_show_the_rest: true,
+            } => handovers,
+            known => panic!("it can't say what it heard: {known:?}"),
+        }
+    }
+
+    async fn the_model_is_asked(&self, text: &str) {
+        meh_testing::until(async || self.service.was_asked(text), |was| *was).await;
+    }
+
+    async fn its_tool_runs(&self, times: usize) {
+        let called = async || self.meh.called.lock().unwrap().len();
+        meh_testing::until(called, |called| *called == times).await;
+    }
+}
+
+struct Talks {
+    session: Box<dyn Session>,
+    id: String,
+    outputs: mpsc::UnboundedReceiver<SessionOutput>,
+    said: Vec<DurableOutput>,
+    between_steps: Option<(&'static str, &'static str)>,
+}
+
+fn ends_a_turn(output: &DurableOutput) -> Option<&TurnEnd> {
+    match output {
+        DurableOutput::Event(EventKind::TurnFinished { end, .. }) => Some(end),
+        _ => None,
+    }
+}
+
+impl Talks {
+    async fn sends(&self, message: &str, text: &str) {
+        let choice = ModelChoice {
+            model: MODEL.into(),
+            effort: None,
+        };
+        let content = [Block::text(text)];
+        let sent = self.session.send(message, &content, &choice);
+        sent.await.unwrap();
+    }
+
+    async fn steers(&self, message: &str, text: &str) {
+        let content = [Block::text(text)];
+        let steered = self.session.steer(message, &content).await;
+        steered.unwrap();
+    }
+
+    async fn hears_until(&mut self, is_it: impl Fn(&DurableOutput) -> bool) {
+        loop {
+            let output = meh_testing::soon(self.outputs.recv()).await;
+            let output = output.unwrap_or_else(|| panic!("it ended after {:?}", self.said));
+            if output.is_a_finished_step() {
+                if let Some((message, text)) = self.between_steps.take() {
+                    self.steers(message, text).await;
+                }
+                self.session.may_go_on();
+            }
+            if let SessionOutput::Durable(numbered) = output {
+                let was_it = is_it(&numbered.output);
+                self.said.push(numbered.output);
+                if was_it {
+                    return;
+                }
+            }
+        }
+    }
+
+    async fn turn_ends(&mut self) -> TurnEnd {
+        self.hears_until(|it| ends_a_turn(it).is_some()).await;
+        ends_a_turn(self.said.last().unwrap()).unwrap().clone()
+    }
+
+    async fn turn(&mut self, message: &str, text: &str) {
+        self.sends(message, text).await;
+        assert_eq!(self.turn_ends().await, TurnEnd::Finished, "{:?}", self.said);
+        assert_eq!(self.times_heard(message), 1, "{:?}", self.said);
+    }
+
+    fn times_heard(&self, message: &str) -> usize {
+        let is_it = |it: &&DurableOutput| matches!(it, DurableOutput::Heard { handover, is_saved: true } if handover == message);
+        self.said.iter().filter(is_it).count()
+    }
+
+    async fn closes(&self) {
+        let closing = async || self.session.close(CloseWhen::Idle).await.unwrap();
+        meh_testing::until(closing, |it| *it == CloseOutcome::Closed).await;
+    }
+}
+
+fn talks_about(folder: &Path, secret: &str) -> Vec<PathBuf> {
+    let found = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let found = found.flat_map(|entry| {
+        let (path, kind) = (entry.path(), entry.file_type().unwrap());
+        let has_it = |path: &Path| {
+            let bytes = std::fs::read(path).unwrap_or_default();
+            let mut parts = bytes.windows(secret.len());
+            parts.any(|its| its == secret.as_bytes())
+        };
+        match kind {
+            kind if kind.is_dir() => talks_about(&path, secret),
+            kind if kind.is_file() && has_it(&path) => vec![path],
+            _ => vec![],
+        }
+    });
+    found.collect()
+}
+
+impl Agent {
+    async fn works_and_goes_on_where_it_was(&self, place: Place<'_>) {
+        let mut talks = place.starts(None).await;
+        talks.turn("m1", "tell them").await;
+        let called = place.meh.called.lock().unwrap().clone();
+        let expected = ("user_notify".to_owned(), json!({"message": "tell them"}));
+        assert_eq!(called, [expected]);
+        let events = talks.said.iter().filter_map(|it| match it {
+            DurableOutput::Event(event) => Some(event),
+            _ => None,
+        });
+        let steps = events.clone().filter_map(|it| match it {
+            EventKind::Step(step) => Some(step.status),
+            _ => None,
+        });
+        assert_eq!(
+            steps.collect::<Vec<_>>(),
+            [StepStatus::Running, StepStatus::Done]
+        );
+        let replies = events.clone().filter_map(|it| match it {
+            EventKind::AgentMessage { content, .. } => Some(content.clone()),
+            _ => None,
+        });
+        assert_eq!(replies.collect::<Vec<_>>(), [[Block::text("heard 1")]]);
+        let mut used = events.filter_map(|it| match it {
+            EventKind::TurnFinished { usage, .. } => Some(usage.all),
+            _ => None,
+        });
+        let used = used.next().unwrap();
+        assert_eq!((used.input, used.output), (18, 4), "two answers of 9 and 2");
+        talks.closes().await;
+        let left = place.runners.stop_left(place.thread, None).await;
+        assert_eq!(left.unwrap(), Vec::<String>::new());
+
+        let mut again = place.starts(Some(&talks.id)).await;
+        assert_eq!(again.id, talks.id);
+        again.turn("m2", "and now").await;
+        assert_eq!(place.service.last_from_people(), ["tell them", "and now"]);
+        let heard = place.service.heard.lock().unwrap().clone();
+        let has_the_key = |(key, _): &(String, Value)| *key == format!("Bearer {REAL}");
+        assert!(heard.iter().all(has_the_key));
+        assert!(!place.service.was_asked(NOT_ITS_OWN));
+        let given = talks_about(&place.folder, REAL);
+        assert!(given.is_empty(), "{given:?}");
+    }
+
+    async fn works_in_a_sandbox(&self) {
+        if may_make_one().await {
+            let place = Place::made(self, true).await;
+            self.works_and_goes_on_where_it_was(place).await;
+        }
+    }
+
+    async fn takes_a_message_while_it_works(&self) {
+        let place = Place::of(self).await;
+        let mut talks = place.starts(None).await;
+        place.meh.gate.shuts();
+        talks.sends("m1", "tell them").await;
+        place.its_tool_runs(1).await;
+        talks.steers("m2", "also this").await;
+        assert_eq!(talks.times_heard("m2"), 0);
+        place.meh.gate.opens();
+        assert_eq!(talks.turn_ends().await, TurnEnd::Finished);
+        assert_eq!(talks.times_heard("m2"), 1, "{:?}", talks.said);
+        assert_eq!(place.service.last_from_people(), ["tell them", "also this"]);
+
+        place.meh.gate.shuts();
+        talks.sends("m3", "tell them more").await;
+        place.its_tool_runs(2).await;
+        talks.steers("m4", "never mind").await;
+        let given = talks.session.give_back("m4").await.unwrap();
+        assert_eq!(given, GivenBack::Back);
+        place.meh.gate.opens();
+        talks.turn_ends().await;
+        talks.turn("m5", "last").await;
+        assert_eq!(talks.times_heard("m4"), 0);
+        assert!(!place.service.was_asked("never mind"));
+    }
+
+    async fn hears_between_two_steps_what_waits(&self) {
+        let place = Place::of(self).await;
+        let mut talks = place.starts(None).await;
+        talks.between_steps = Some(("m2", "and this"));
+        talks.turn("m1", "tell them").await;
+        assert_eq!(talks.times_heard("m2"), 1, "{:?}", talks.said);
+        assert_eq!(place.service.last_from_people(), ["tell them", "and this"]);
+        let questions = place.service.heard.lock().unwrap().len();
+        assert_eq!(questions, 2, "it was in the very next one");
+    }
+
+    async fn stops_and_drops_what_it_hasnt_read(&self) {
+        let place = Place::of(self).await;
+        let mut talks = place.starts(None).await;
+        place.meh.gate.shuts();
+        talks.sends("m1", "tell them").await;
+        place.its_tool_runs(1).await;
+        talks.steers("m2", "unread").await;
+        let stopped = talks.session.interrupt(true).await.unwrap();
+        assert_eq!(stopped, InterruptOutcome::Interrupted);
+        assert_eq!(talks.turn_ends().await, TurnEnd::Interrupted);
+        let dropped = DurableOutput::Dropped("m2".to_owned());
+        assert!(talks.said.contains(&dropped), "{:?}", talks.said);
+        place.meh.gate.opens();
+        talks.turn("m3", "go on").await;
+        assert_eq!(place.service.last_from_people(), ["tell them", "go on"]);
+    }
+
+    async fn says_why_the_service_refused(&self) {
+        let place = Place::of(self).await;
+        let mut talks = place.starts(None).await;
+        *place.service.refuses.lock().unwrap() = Some("no such key");
+        talks.sends("m1", "hello").await;
+        let TurnEnd::Failed { error } = talks.turn_ends().await else {
+            panic!("it should fail: {:?}", talks.said);
+        };
+        assert!(error.contains("no such key"), "{error}");
+        *place.service.refuses.lock().unwrap() = None;
+        talks.turn("m2", "again").await;
+    }
+
+    async fn loses_nothing_when_it_is_killed(&self, stage: Stage) {
+        let place = Place::of(self).await;
+        let mut talks = place.starts(None).await;
+        talks.turn("m1", "first").await;
+        match stage {
+            Stage::AtOnce => talks.sends("m2", "second").await,
+            Stage::WhileTheModelThinks => {
+                place.service.gate.shuts();
+                talks.sends("m2", "second").await;
+                place.the_model_is_asked("second").await;
+            }
+            Stage::WhileAToolRuns => {
+                place.meh.gate.shuts();
+                talks.sends("m2", "tell them, second").await;
+                place.its_tool_runs(1).await;
+            }
+            Stage::OnceItAnswered => talks.turn("m2", "second").await,
+        }
+        let threads = [place.thread];
+        let killed = place.runners.stop_processes(&threads, None);
+        killed.await.unwrap();
+        let has_ended = |it: &DurableOutput| matches!(it, DurableOutput::Ended { .. });
+        talks.hears_until(has_ended).await;
+        place.service.gate.opens();
+        place.meh.gate.opens();
+
+        let heard = place.what_was_heard(&talks.id).await;
+        assert!(heard.contains(&"m1".to_owned()));
+        let was_heard = heard.contains(&"m2".to_owned());
+        assert!(was_heard || stage == Stage::AtOnce, "{stage:?}: {heard:?}");
+        let mut again = place.starts(Some(&talks.id)).await;
+        match was_heard {
+            true => again.turn("m3", "go on").await,
+            false => again.turn("m2", "second").await,
+        }
+        let people = place.service.last_from_people();
+        let times = people.iter().filter(|text| text.contains("second")).count();
+        assert_eq!(times, 1, "{stage:?}: {people:?}");
+    }
+
+    async fn answers_without_a_session(&self) {
+        let place = Place::of(self).await;
+        let skill = place.folder.join("packs/tidy");
+        std::fs::create_dir_all(&skill).unwrap();
+        let about = "---\nname: tidy\ndescription: Tidies up\n---\nTidy.\n";
+        std::fs::write(skill.join("SKILL.md"), about).unwrap();
+        let probing = place.probes().await;
+        let probe = &probing.probe;
+        let models = probe.models().await.unwrap();
+        let models: Vec<_> = models.iter().map(|it| it.id.as_str()).collect();
+        assert_eq!(models, [MODEL]);
+        let skills = probe.skills(&place.folder.join("work"), &[skill]).await;
+        let skills = skills.unwrap();
+        assert_eq!(skills.len(), 1);
+        assert_eq!(skills[0].name, "tidy");
+        let choice = Choice {
+            model: MODEL.to_owned(),
+            effort: None,
+        };
+        let said = probe.answer_once("name this", choice).await.unwrap();
+        assert_eq!(said, "heard 1");
+        let (_, asked) = place.service.heard.lock().unwrap().last().cloned().unwrap();
+        assert!(asked["tools"].as_array().is_none_or(Vec::is_empty));
+
+        let gone = "00000000-0000-4000-8000-000000000000";
+        assert!(probe.files(gone).await.unwrap().records.is_empty());
+        let asks = Asks {
+            thread: place.thread,
+            profile: ProfileId::made_at(1),
+            session: gone.to_owned(),
+            handovers: vec!["m1".to_owned()],
+            last_known: None,
+        };
+        let known = probe.what_it_heard(&asks).await.unwrap();
+        assert_eq!(known, Known::NoSession);
+
+        let mut talks = place.starts(None).await;
+        talks.turn("m1", "hello").await;
+        talks.closes().await;
+        let files = probe.files(&talks.id).await.unwrap();
+        assert!(!files.records.is_empty());
+        assert!(files.records.iter().all(|path| path.exists()));
+        probing.end().await;
+    }
+
+    async fn passes(&self) {
+        tokio::join!(
+            async {
+                let place = Place::of(self).await;
+                self.works_and_goes_on_where_it_was(place).await;
+            },
+            self.works_in_a_sandbox(),
+            self.takes_a_message_while_it_works(),
+            self.hears_between_two_steps_what_waits(),
+            self.stops_and_drops_what_it_hasnt_read(),
+            self.says_why_the_service_refused(),
+            self.answers_without_a_session(),
+            self.loses_nothing_when_it_is_killed(Stage::AtOnce),
+            self.loses_nothing_when_it_is_killed(Stage::WhileTheModelThinks),
+            self.loses_nothing_when_it_is_killed(Stage::WhileAToolRuns),
+            self.loses_nothing_when_it_is_killed(Stage::OnceItAnswered),
+        );
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stage {
+    AtOnce,
+    WhileTheModelThinks,
+    WhileAToolRuns,
+    OnceItAnswered,
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_small_agent_does_all_that_meh_asks_of_one() {
+    let adapter = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/all/adapted/agent.mjs");
+    let program = adapter.clone();
+    Agent { adapter, program }.passes().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs scripts/agents-for-tests.sh"]
+async fn pi_does_all_that_meh_asks_of_an_agent() {
+    let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../meh-extensions/extensions");
+    let adapter = shipped.join("pi/adapter.mjs");
+    let fetched = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../agents/commands/pi");
+    let program = fetched.canonicalize().unwrap();
+    Agent { adapter, program }.passes().await;
+}

@@ -37,7 +37,7 @@ impl Places {
         own: impl IntoIterator<Item = (Harness, PathBuf)>,
         checkouts: &BTreeMap<ProjectId, PathBuf>,
     ) -> Self {
-        let usual = Harness::ALL.map(|of| (of, None));
+        let usual = Harness::IN_MEH.map(|of| (of, None));
         let own = own.into_iter().map(|(of, folder)| (of, Some(folder)));
         let settings = usual.into_iter().chain(own).filter_map(|(of, folder)| {
             Some((of, on_device(of).own_settings(user, folder.as_deref())?))

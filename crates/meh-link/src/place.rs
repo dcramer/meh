@@ -474,7 +474,9 @@ pub(crate) fn sign_in_wanted(index: &Index, id: DeviceId, info: &WorkerInfo) -> 
     let profiles = index.state.profiles.iter();
     let could = profiles.filter(|(profile, _)| could_sign_in(index, id, **profile));
     let first = could.min_by_key(|(profile, its)| {
-        let is_there = installed.iter().any(|agent| agent == its.harness.name());
+        let is_there = installed
+            .iter()
+            .any(|agent| agent == its.harness.reported_as());
         (!is_there, **profile)
     });
     first.map(|(profile, _)| *profile)

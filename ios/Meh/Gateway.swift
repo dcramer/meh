@@ -204,7 +204,7 @@ struct AgentChoice: Codable, Identifiable, Equatable, Sendable {
     let harness: String
     let name: String
     let icon: String
-    let siteName: String
+    let siteName: String?
     var id: String { harness }
 }
 

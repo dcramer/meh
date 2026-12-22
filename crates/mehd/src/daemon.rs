@@ -564,16 +564,14 @@ async fn keep_agents(desk: Desk, installer: Arc<Installer>) {
                 None => ready = false,
             }
         }
-        let mut keep = desk.used_agents();
-        keep.extend(
-            Harness::ALL
-                .into_iter()
-                .filter(|of| desk.is_agent_open(*of)),
-        );
-        installer
-            .keep_only(&keep, desk.runs_extensions(), &desk.runtime().using_paths())
-            .await;
-        for of in Harness::ALL
+        if desk.knows_whats_used() {
+            let mut keep = desk.used_agents();
+            keep.extend(desk.state().agents().filter(|of| desk.is_agent_open(*of)));
+            installer
+                .keep_only(&keep, desk.runs_extensions(), &desk.runtime().using_paths())
+                .await;
+        }
+        for of in Harness::IN_MEH
             .into_iter()
             .filter(|of| !desk.is_agent_open(*of))
         {

@@ -9,6 +9,7 @@ use crate::{
 };
 use meh_proto::{
     event::Event,
+    extension::OfferedModel,
     id::{ConnectorId, DeviceId, ProjectId, ThreadId, WaitId},
     known::Known,
     outline,
@@ -47,6 +48,7 @@ impl Lend {
         Self {
             lent: Lent::default(),
             signed_in_ms: BTreeMap::new(),
+            offers: BTreeMap::new(),
         }
     }
 }
@@ -61,6 +63,8 @@ requests! {
             lent: Lent,
             #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
             signed_in_ms: BTreeMap<ConnectorId, u64>,
+            #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+            offers: BTreeMap<String, Vec<OfferedModel>>,
         } => ();
         TryChatGpt { account: Account, lent: Lent } => FoundAccount;
         LookAtConnector { connector: ConnectorId, lent: Lent } => ConnectorUse;

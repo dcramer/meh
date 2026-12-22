@@ -625,15 +625,17 @@ pub async fn ask_once(
     peer: &Peer,
     mut incoming: mpsc::UnboundedReceiver<Incoming>,
     prompt: &str,
-    turned_on: Option<&BTreeSet<String>>,
+    of_a_provider: Option<&str>,
 ) -> Result<String> {
-    let mut listed = models(peer).await?;
-    listed.retain(|model| turned_on.is_none_or(|on| on.contains(&model.id)));
-    let model = listed.iter().find(|m| m.is_default).or(listed.first());
+    let listed = models(peer).await?;
+    let model = match of_a_provider {
+        Some(id) => listed.iter().find(|model| model.id == id),
+        None => listed.iter().find(|m| m.is_default).or(listed.first()),
+    };
     let folder = std::env::temp_dir();
     let personal = Personal::look(peer, &folder).await?;
     let params = json!({"cwd": folder, "ephemeral": true,
-        "model": model.map(|model| &model.id), "approvalPolicy": "never", "sandbox": "read-only",
+        "model": of_a_provider.or(model.map(|model| &*model.id)), "approvalPolicy": "never", "sandbox": "read-only",
         "config": personal.stays_out_of(json!({}))});
     let reply = peer.request("thread/start", params).await?;
     let thread = reply["thread"]["id"]

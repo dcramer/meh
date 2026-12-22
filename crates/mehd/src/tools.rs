@@ -18,7 +18,7 @@ use crate::{
     new_thread, now_ms,
     panels::reading,
     problem::{self, Exit, Problem},
-    runner::{CallContext, CallId, HostCall, SessionSetup},
+    runner::{AdapterSpec, CallContext, CallId, HostCall, SessionSetup},
     store::SavedToolCall,
     traced,
     words::{self, say},
@@ -43,6 +43,7 @@ use meh_proto::{
     extension::{Notes, tags_which},
     gist,
     id::{DeviceId, MessageId, QuestionId, ThreadId},
+    profile::Harness,
     thread::{Does, Needs, Status, WaitsForYou, Went},
 };
 use search::search;
@@ -754,6 +755,14 @@ impl HostCall for Arc<Tools> {
 }
 
 impl SessionSetup for Arc<Tools> {
+    fn adapter(&self, of: Harness, keeps_in: PathBuf) -> Work<Result<AdapterSpec, String>> {
+        let desk = self.desk().cloned();
+        Box::pin(async move {
+            let desk = desk.map_err(|problem| problem.to_string())?;
+            desk.adapter(of, keeps_in).await
+        })
+    }
+
     fn tools(&self) -> Value {
         definitions()
     }

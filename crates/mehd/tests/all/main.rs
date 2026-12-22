@@ -1,3 +1,4 @@
+mod adapted;
 mod asks;
 mod cli;
 mod connectors;

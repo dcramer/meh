@@ -551,6 +551,7 @@ impl Catalog for Fake {
             harness: Harness::ClaudeCode,
             program: ProgramSpec::default(),
             sidecar: None,
+            adapter: None,
             sign_in: SignInSpec::default(),
             paid_with: self.0.lock().unwrap().key.clone(),
             folder: launch.folder,

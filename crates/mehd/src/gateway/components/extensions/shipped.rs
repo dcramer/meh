@@ -2,12 +2,9 @@ use super::offers::Offer;
 pub use crate::gateway::shared::sign_ins::App;
 use crate::{
     gateway::shared::sign_ins::{BuiltIn, WithASecret},
-    harness::on_device,
+    harness::EXTENSIONS,
 };
-use meh_proto::{
-    extension::{CODE, Kept, Package},
-    profile::Harness,
-};
+use meh_proto::extension::{CODE, Kept, Package};
 
 const SENTRYS: &str = "MEH_SENTRY_APP";
 const GITHUBS: &str = "MEH_GITHUB_APP";
@@ -68,10 +65,10 @@ fn github(apps: &Apps) -> Offer {
 
 pub(super) fn all(apps: &Apps) -> Vec<Offer> {
     let [sentry] = packages!["sentry"["mcp.json", "tools.meh/main.ts"]];
-    let agents = Harness::ALL.iter().map(|agent| {
-        let package = Package::new(on_device(*agent).extension(), "");
-        Offer::shipped(package).expect("a test reads what ships")
-    });
+    let agents = EXTENSIONS.map(|manifest| Package::new(manifest, ""));
+    let [pi] = packages!["pi"["adapter.mjs", "asked.mjs", "inside.mjs", "lines.mjs", "probe.mjs", "session.mjs", "settings.mjs", "steps.mjs"]];
+    let agents = agents.into_iter().chain([pi]);
+    let agents = agents.map(|package| Offer::shipped(package).expect("a test reads what ships"));
     let others = [github(apps), shipped(sentry, SENTRYS, &apps.sentry)];
     let providers = packages!["openrouter"[]]
         .map(|package| Offer::shipped(package).expect("a test reads what ships"));
@@ -82,7 +79,7 @@ pub(super) fn all(apps: &Apps) -> Vec<Offer> {
 mod tests {
     use super::*;
     use meh_link::api::extensions::Yours;
-    use meh_proto::extension::Account;
+    use meh_proto::{extension::Account, profile::Harness};
 
     #[test]
     fn a_client_is_filled_in_and_a_build_without_one_still_has_it() {
@@ -123,18 +120,21 @@ mod tests {
         let all = all(&Apps::default()).into_iter();
         let agents = all.filter_map(|offer| {
             let kept = Kept::without_files(&offer.package);
-            let agent = kept.agent()?;
+            let agent = kept.agent(&offer.id)?;
             offer.package.is_all_known().unwrap();
             assert!(offer.package.fits() && kept.runs_on_devices());
             let shown = offer.shown(Yours::Current);
             assert!(shown.brings.agent && !shown.about.is_empty());
             Some((agent, [shown.extension, shown.name, shown.icon]))
         });
+        let agents: Vec<_> = agents.collect();
         let named = |of: Harness| {
             let (id, name) = (of.slug().to_owned(), of.name().to_owned());
             (of, [id, name, format!("agent-{}", of.slug())])
         };
-        assert_eq!(agents.collect::<Vec<_>>(), Harness::ALL.map(named));
+        let added = Harness::added("pi").unwrap();
+        let expected = Harness::IN_MEH.into_iter().chain([added]).map(named);
+        assert_eq!(agents, expected.collect::<Vec<_>>());
     }
 
     #[test]

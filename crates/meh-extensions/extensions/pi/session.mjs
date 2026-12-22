@@ -1,0 +1,279 @@
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { Refused, SESSION_GONE, later } from './asked.mjs';
+import { eachLine, writeLine } from './lines.mjs';
+import { environmentFor, fileOf, sessionsIn, settingsFor } from './settings.mjs';
+import { stepOf } from './steps.mjs';
+
+const CAN = { steer: true, steers_at_once: false, names_threads: false, runs_in_the_background: false };
+
+const inWords = (error) => {
+  const text = /^\d{3}: (\{.*\})$/s.exec(error ?? '')?.[1];
+  try {
+    const its = JSON.parse(text);
+    return its.error?.message ?? its.message ?? error;
+  } catch {
+    return error ?? 'Pi stopped without saying why';
+  }
+};
+
+export class Session {
+  #say;
+  #asks;
+  #pi;
+  #settings;
+  #answers = new Map();
+  #asked = 0;
+  #taken = null;
+  #takingBack = new Map();
+  #waiting = null;
+  #inTurn = false;
+  #stopping = false;
+  #last = null;
+  #began = 0;
+  #args = new Map();
+  #replies = 0;
+  #choice = {};
+
+  constructor(say, asks) {
+    this.#say = say;
+    this.#asks = asks;
+  }
+
+  async start(asked) {
+    const { program, folder, keeps_in: keepsIn, session, choice, provider, skills } = asked;
+    if (session && !fileOf(keepsIn, session)) throw new Refused(SESSION_GONE, 'Pi has no such session');
+    const id = session ?? randomUUID();
+    this.#settings = settingsFor(id, asked);
+    const own = ['mcp', 'tool-search'].flatMap((name) => ['-e', `builtin:${name}`]);
+    const given = skills.flatMap((path) => ['--skill', path]);
+    const args = ['--mode', 'rpc', '--agent-dir', this.#settings, '--session-dir', sessionsIn(keepsIn), '--session-id', id];
+    const only = ['-ne', ...own, '-e', join(import.meta.dirname, 'inside.mjs'), '-ns', '-np', ...given];
+    this.#pi = spawn(program, [...args, '--model', `meh/${choice.model}`, ...only], {
+      cwd: folder,
+      env: { ...environmentFor(provider), MEH_ROOT: folder },
+      stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    eachLine(this.#pi.stdout, (line) => this.#hears(JSON.parse(line)));
+    const gone = later();
+    this.#pi.on('error', (error) => gone.reject(error));
+    this.#pi.on('exit', () => {
+      rmSync(this.#settings, { recursive: true, force: true });
+      gone.reject(new Error('Pi stopped'));
+      process.exit(1);
+    });
+    await Promise.race([this.#ask('get_state'), gone.promise]);
+    await this.#choose(choice);
+    this.#rests(true);
+    return { session: id, can: CAN };
+  }
+
+  async say({ message, content, choice }) {
+    await this.#choose(choice);
+    this.#stopping = false;
+    this.#begins();
+    try {
+      await this.#give(message, content, true);
+    } catch (error) {
+      this.#ended({ how: 'failed', error: error.message });
+      throw error;
+    }
+    return {};
+  }
+
+  async steer({ message, content }) {
+    if (this.#stopping) throw new Refused(-1, 'Pi is stopping');
+    await this.#give(message, content, false);
+    return {};
+  }
+
+  async give_back({ message }) {
+    if (this.#waiting !== message) return { given_back: false };
+    const given_back = (await this.#takesBack(false)) === message;
+    if (given_back) this.#waiting = null;
+    return { given_back };
+  }
+
+  async stop() {
+    if (!this.#inTurn) throw new Refused(-1, 'nothing is running');
+    this.#stopping = true;
+    await this.#ask('abort');
+    return {};
+  }
+
+  stop_task() {
+    throw new Refused(-1, 'Pi runs nothing in the background');
+  }
+
+  answer() {}
+
+  close() {
+    this.#pi?.stdin.end();
+  }
+
+  #ask(type, more = {}) {
+    const id = `q${++this.#asked}`;
+    const answer = later();
+    this.#answers.set(id, answer);
+    writeLine(this.#pi.stdin, { id, type, ...more });
+    return answer.promise;
+  }
+
+  async #choose({ model, effort }) {
+    if (model !== this.#choice.model) await this.#ask('set_model', { provider: 'meh', modelId: model });
+    if (effort && (effort !== this.#choice.effort || model !== this.#choice.model)) await this.#ask('set_thinking_level', { level: effort });
+    this.#choice = { model, effort };
+  }
+
+  async #give(message, content, begins) {
+    if (this.#waiting) throw new Refused(-1, 'Pi takes one message at a time');
+    const text = content.flatMap((block) => {
+      if (block.type === 'text') return [block.text];
+      if (block.type === 'resource_link') return [`${block.name}: ${block.uri}`];
+      if (block.type === 'resource' && block.data.text) return [`${block.uri}\n${block.data.text}`];
+      return [];
+    });
+    const images = content.filter((block) => block.type === 'image' && block.data.base64).map((block) => ({ type: 'image', mimeType: block.mime, data: block.data.base64 }));
+    const said = { message, begins, text: text.join('\n\n'), images, names_a_skill: text[0]?.startsWith('/skill:') ?? false };
+    this.#waiting = message;
+    this.#taken = later();
+    this.#ask('prompt', { message: `/meh-say ${JSON.stringify(said)}` }).catch((error) => this.#taken?.reject(error));
+    try {
+      await this.#taken.promise;
+    } catch (error) {
+      [this.#waiting, this.#taken] = [null, null];
+      throw new Refused(-1, error.message);
+    }
+  }
+
+  async #takesBack(is_lost) {
+    const [key, left] = [`b${++this.#asked}`, later()];
+    this.#takingBack.set(key, left);
+    await this.#ask('prompt', { message: `/meh-take-back ${JSON.stringify({ key, is_lost })}` });
+    return left.promise;
+  }
+
+  async #dropsWhatIsLost() {
+    await this.#ask('clear_queue');
+    const message = await this.#takesBack(true);
+    if (!message || message !== this.#waiting) return;
+    this.#waiting = null;
+    this.#say('dropped', { message });
+  }
+
+  #rests(can) {
+    this.#say('rests', { can, may_begin: false });
+  }
+
+  #begins() {
+    if (this.#inTurn) return;
+    this.#inTurn = true;
+    this.#last = null;
+    this.#say('turn_began');
+  }
+
+  #ended(how) {
+    if (!this.#inTurn) return;
+    this.#inTurn = false;
+    this.#say('turn_ended', how);
+    this.#rests(true);
+  }
+
+  #minds(work) {
+    work.catch((error) => {
+      this.#ask('abort');
+      this.#ended({ how: 'failed', error: error.message });
+    });
+  }
+
+  async #settles({ aborted }) {
+    const last = this.#last;
+    if (this.#waiting) await this.#dropsWhatIsLost();
+    if (this.#stopping || aborted) return this.#ended({ how: 'stopped' });
+    if (last?.stopReason === 'error') return this.#ended({ how: 'failed', error: inWords(last.errorMessage) });
+    this.#ended({ how: 'finished' });
+  }
+
+  async #isLost(error) {
+    if (this.#waiting) await this.#dropsWhatIsLost();
+    const { isStreaming } = await this.#ask('get_state');
+    if (!isStreaming) this.#ended({ how: 'failed', error: inWords(error) });
+  }
+
+  #hears(it) {
+    const does = {
+      response: () => {
+        const answer = this.#answers.get(it.id);
+        this.#answers.delete(it.id);
+        if (it.success) answer?.resolve(it.data);
+        else answer?.reject(new Error(it.error));
+      },
+      extension_ui_request: () => it.message?.startsWith?.('meh:') && this.#inside(JSON.parse(it.message.slice(4))),
+      extension_error: () => it.event === 'send_user_message' && this.#minds(this.#isLost(it.error)),
+      agent_start: () => {
+        this.#begins();
+        if (this.#stopping) this.#ask('abort');
+      },
+      agent_settled: () => this.#minds(this.#settles(it)),
+      message_start: () => {
+        if (it.message.role !== 'assistant') return;
+        this.#began = Date.now();
+        this.#replies += 1;
+      },
+      message_update: () => this.#writes(it.assistantMessageEvent),
+      message_end: () => it.message.role === 'assistant' && this.#wrote(it.message),
+      tool_execution_start: () => {
+        this.#args.set(it.toolCallId, it.args);
+        this.#say('step', stepOf(it, 'running'));
+      },
+      tool_execution_end: () => {
+        const args = this.#args.get(it.toolCallId);
+        this.#args.delete(it.toolCallId);
+        this.#say('step', stepOf({ ...it, args }, 'done'));
+      },
+      auto_retry_start: () => this.#say('retries', { why: inWords(it.errorMessage) }),
+      compaction_end: () => it.result && this.#say('compacted'),
+    };
+    does[it.type]?.();
+  }
+
+  #inside({ took, refused, saved, answers, left, between_steps: step }) {
+    if (step) this.#minds(this.#goesOn(step));
+    if (took) {
+      this.#taken?.resolve();
+      this.#taken = null;
+    }
+    if (refused) this.#taken?.reject(new Error('Pi takes no message right now'));
+    if (saved && saved === this.#waiting) {
+      this.#waiting = null;
+      this.#say('heard', { message: saved, saved: true });
+    }
+    if (answers) {
+      this.#takingBack.get(answers)?.resolve(left);
+      this.#takingBack.delete(answers);
+    }
+  }
+
+  async #goesOn(step) {
+    await this.#asks('between_steps').catch(() => {});
+    await this.#ask('prompt', { message: `/meh-go-on ${step}` });
+  }
+
+  #writes({ type, delta, contentIndex }) {
+    if (type === 'text_delta') this.#say('writes', { reply: `${this.#replies}.${contentIndex}`, append: delta });
+    if (type === 'thinking_start') this.#say('thinks');
+  }
+
+  #wrote(message) {
+    this.#last = message;
+    message.content.forEach((part, at) => {
+      if (part.type === 'text' && part.text) this.#say('wrote', { reply: `${this.#replies}.${at}`, text: part.text });
+    });
+    const { input, output, cacheRead, cacheWrite } = message.usage;
+    if (input + output + cacheRead + cacheWrite === 0) return;
+    const usage = { input, output, cache_read: cacheRead, cache_write: cacheWrite };
+    this.#say('used', { model: message.model, usage, began_ms: this.#began, ended_ms: Date.now() });
+  }
+}

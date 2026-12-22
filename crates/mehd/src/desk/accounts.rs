@@ -22,7 +22,7 @@ use meh_link::{
     shared::{Profile, State},
 };
 use meh_proto::{
-    extension::Provider,
+    extension::{OfferedModel, Provider},
     id::{ProfileId, ProjectId},
     profile::{Account, Harness, Model, Organization},
 };
@@ -105,13 +105,30 @@ fn is_asked_for(name: &str) -> bool {
 fn at_its_provider(state: &State, profile: &Profile) -> Option<ProviderSpec> {
     let account = &profile.account;
     let provider = provider_of(state, account)?;
+    let id = account.provider()?;
+    let key = state.keys.get(&account.provider_key()?);
+    if profile.harness.is_added() {
+        let agent = state
+            .extensions
+            .get(profile.harness.slug())?
+            .added_agent()?;
+        let its = provider.apis.iter().filter(|(api, _)| agent.speaks(**api));
+        let apis: BTreeMap<_, _> = its.map(|(api, at)| (*api, at.over_https())).collect();
+        return Some(ProviderSpec {
+            id: id.to_owned(),
+            name: state.extension_name(id),
+            api: apis.values().next()?.clone(),
+            models: key.map(|key| key.models.clone()).unwrap_or_default(),
+            apis,
+            ..ProviderSpec::default()
+        });
+    }
     let its = gets_to_its_models(profile.harness, account, Some(&provider))?;
     let GetsToItsModels::ThroughMeh { service, .. } = its else {
         return None;
     };
-    let key = state.keys.get(&account.provider_key()?);
     Some(ProviderSpec {
-        name: state.extension_name(account.provider()?),
+        name: state.extension_name(id),
         api: service.over_https(),
         models: key.map(|key| key.models.clone()).unwrap_or_default(),
         ..ProviderSpec::default()
@@ -167,7 +184,10 @@ impl Desk {
         };
         let used = self.used(held);
         let all = asked.intersection(&used);
-        Some(all.map(|of| (of.name().to_owned(), about(*of))).collect())
+        Some(
+            all.map(|of| (of.reported_as().to_owned(), about(*of)))
+                .collect(),
+        )
     }
 
     pub(super) fn may_ask(&self, held: &Held, of: Harness) -> bool {
@@ -274,6 +294,7 @@ impl Desk {
             let lent = |(id, profile): (&ProfileId, &Profile)| {
                 profile.harness == of
                     && profile.account.is_shared()
+                    && held.state.is_on(*id)
                     && self
                         .sign_in(&held.state, &held.places, *id, profile)
                         .is_some()
@@ -287,14 +308,17 @@ impl Desk {
                 || held.state.profiles.iter().any(lent)
                 || on_device(of).seems_signed_in()
         };
-        let used = |of: &Harness| {
-            held.chosen
-                .get(of)
-                .copied()
-                .unwrap_or_else(|| signed_in(*of))
+        let has_a_profile = |of: Harness| {
+            let mut on = held.state.profiles_on();
+            on.any(|(_, profile)| profile.harness == of)
+        };
+        let used = |of: &Harness| match held.chosen.get(of) {
+            Some(is_chosen) if of.is_added() => *is_chosen && has_a_profile(*of),
+            Some(is_chosen) => *is_chosen,
+            None => !of.is_added() && signed_in(*of),
         };
         let on = |of: &Harness| !held.state.agent_is_off(*of);
-        Harness::ALL.into_iter().filter(on).filter(used).collect()
+        held.state.agents().filter(on).filter(used).collect()
     }
 
     pub fn use_agent(&self, harness: Harness, on: bool) {
@@ -369,6 +393,16 @@ impl Desk {
         lent.get(&name).cloned()
     }
 
+    fn offers_of(&self, key: &str, state: &State, of: Harness) -> Vec<OfferedModel> {
+        let Some(agent) = state.extensions.get(of.slug()) else {
+            return vec![];
+        };
+        let lent = self.0.lent.lock().unwrap();
+        let all = lent.offers.get(key).into_iter().flatten();
+        let its = all.filter(|its| agent.runs(&its.apis, its.maker()));
+        its.cloned().collect()
+    }
+
     pub(super) fn sign_in(
         &self,
         state: &State,
@@ -377,12 +411,19 @@ impl Desk {
         profile: &Profile,
     ) -> Option<SignInSpec> {
         if let Some(key) = profile.account.provider_key() {
+            let its = at_its_provider(state, profile)?;
+            let lent_as = provider_key(key);
+            let offers = match profile.harness.is_added() {
+                true => self.offers_of(&lent_as, state, profile.harness),
+                false => vec![],
+            };
             return Some(SignInSpec {
                 home: Some(self.0.home.accounts().join(account_name(profile)?)),
                 provider: Some(ProviderSpec {
                     key: self.lent_to(id, profile)?,
-                    lent_as: provider_key(key),
-                    ..at_its_provider(state, profile)?
+                    lent_as,
+                    offers,
+                    ..its
                 }),
                 ..SignInSpec::default()
             });
@@ -508,13 +549,13 @@ impl Desk {
             let used = self.used(held);
             let names = |some: &BTreeSet<Harness>| {
                 some.intersection(&used)
-                    .map(|of| of.name().to_owned())
+                    .map(|of| of.reported_as().to_owned())
                     .collect()
             };
             info.agents.installed = names(&agents.installed);
             let versions = agents.versions.iter().filter(|(of, _)| used.contains(of));
             info.agents.versions = versions
-                .map(|(of, version)| (of.name().to_owned(), version.clone()))
+                .map(|(of, version)| (of.reported_as().to_owned(), version.clone()))
                 .collect();
             let coming = used.difference(&agents.installed).copied().collect();
             info.agents.installing = Some(names(&coming));
@@ -525,7 +566,7 @@ impl Desk {
                     is_outdated: agents.outdated.contains(of),
                     is_given: agents.are_given,
                 };
-                (of.name().to_owned(), failure)
+                (of.reported_as().to_owned(), failure)
             });
             info.agents.failed_agents = Some(failed.collect());
             info.problems = held.trouble.clone();
@@ -945,11 +986,58 @@ mod tests {
                 key: "sk-acme-4f2a".to_owned(),
                 lent_as: name.clone(),
                 models: models.clone(),
+                ..ProviderSpec::default()
             };
             assert_eq!(its.provider, Some(expected));
         }
         assert_eq!(has(&state, Harness::Antigravity), None);
         state.extensions.clear();
         assert_eq!(has(&state, Harness::Codex), None, "nobody says where to");
+    }
+
+    #[test]
+    fn an_added_agent_is_only_got_once_someone_uses_it_and_goes_with_its_last_profile() {
+        let folder = meh_testing::Folder::new();
+        let desk = no_agents::desk(&folder);
+        let pi = Harness::added("pi").unwrap();
+        let kept = |id: &str, manifest: &str| {
+            let package = Package::new(manifest.to_owned(), "");
+            (id.to_owned(), Kept::without_files(&package))
+        };
+        let mut state = State::default();
+        state.extensions.extend([
+            kept(
+                "pi",
+                include_str!("../../../meh-extensions/extensions/pi/plugin.json"),
+            ),
+            kept(
+                "openrouter",
+                include_str!("../../../meh-extensions/extensions/openrouter/plugin.json"),
+            ),
+        ]);
+        let (key, ids) = (KeyId::made_at(1), [1, 2].map(ProfileId::made_at));
+        let its = [Harness::Codex, pi].map(|harness| Profile {
+            name: "OpenRouter".into(),
+            harness,
+            account: Account::at_provider("openrouter", key, "sk-or-4f2a"),
+            group: None,
+        });
+        state.profiles.extend(ids.into_iter().zip(its));
+        state.keys.insert(key, ProviderKey::default());
+        let used = || {
+            let its = desk.used_agents();
+            [Harness::Codex, pi].map(|of| its.contains(&of))
+        };
+        assert!(!desk.knows_whats_used());
+        desk.is_lent([(provider_key(key), "sk-or-4f2a".to_owned())].into());
+        desk.set_state(state.clone());
+        assert!(desk.knows_whats_used());
+        assert_eq!(used(), [true, false]);
+        desk.used_agent(pi);
+        assert_eq!(used(), [true, true]);
+        let off = &mut state.keys.get_mut(&key).unwrap().off;
+        off.extend(ids);
+        desk.set_state(state);
+        assert_eq!(used(), [false, false]);
     }
 }

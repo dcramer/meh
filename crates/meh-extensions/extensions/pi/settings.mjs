@@ -1,0 +1,57 @@
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const WORD = 'MEH_WORD';
+const APIS = { messages: 'anthropic-messages', responses: 'openai-responses', gemini: 'google-generative-ai', chat_completions: 'openai-completions' };
+export const EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+export const apiOf = (model, provider) => Object.keys(APIS).find((api) => model.apis.includes(api) && provider.apis[api]);
+
+const asPiWants = (model, api, address) => ({
+  id: model.id,
+  name: model.name,
+  api: APIS[api],
+  baseUrl: address,
+  reasoning: model.efforts.length > 0,
+  thinkingLevelMap: Object.fromEntries(EFFORTS.map((effort) => [effort, model.efforts.includes(effort) ? effort : null])),
+  input: model.sees_images ? ['text', 'image'] : ['text'],
+  ...(model.context ? { contextWindow: model.context } : {}),
+});
+
+export const environmentFor = (provider) => {
+  const { [WORD]: _, ...environment } = process.env;
+  return { ...environment, PI_OFFLINE: '1', ...(provider ? { [WORD]: provider.word } : {}) };
+};
+
+export const settingsFor = (session, { keeps_in: keepsIn, provider, servers = [] }) => {
+  const at = join(keepsIn, 'running', session);
+  rmSync(at, { recursive: true, force: true });
+  mkdirSync(at, { recursive: true, mode: 0o700 });
+  const write = (name, what) => writeFileSync(join(at, name), JSON.stringify(what), { mode: 0o600 });
+  const models = (provider?.models ?? []).flatMap((model) => {
+    const api = apiOf(model, provider);
+    return api ? [asPiWants(model, api, provider.apis[api])] : [];
+  });
+  const providers = provider ? { meh: { name: provider.name, apiKey: `$${WORD}`, authHeader: true, models } } : {};
+  const one = ({ name, command, args, environment }) => [name, { command, args, env: environment, exposure: name === 'meh' ? 'direct' : 'deferred' }];
+  write('models.json', { providers });
+  write('mcp.json', { mcpServers: Object.fromEntries(servers.map(one)) });
+  write('settings.json', { enableInstallTelemetry: false });
+  return at;
+};
+
+const ID = /^[0-9a-f-]{36}$/;
+
+export const sessionsIn = (keepsIn) => {
+  const at = join(keepsIn, 'sessions');
+  mkdirSync(at, { recursive: true, mode: 0o700 });
+  return at;
+};
+
+export const fileOf = (keepsIn, session) => {
+  if (!ID.test(session)) return null;
+  const at = sessionsIn(keepsIn);
+  const all = readdirSync(at, { recursive: true });
+  const its = all.find((name) => name.endsWith(`_${session}.jsonl`));
+  return its ? join(at, its) : null;
+};

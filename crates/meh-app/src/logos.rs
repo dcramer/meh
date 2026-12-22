@@ -14,10 +14,11 @@ macro_rules! logos {
     };
 }
 
-const LOGOS: [(&str, &[u8]); 14] = logos![
+const LOGOS: [(&str, &[u8]); 15] = logos![
     "agent-antigravity",
     "agent-claude",
     "agent-codex",
+    "agent-pi",
     "bent-line",
     "dot",
     "meh-face",
@@ -73,7 +74,7 @@ mod tests {
 
     #[test]
     fn every_agent_and_system_has_a_logo() {
-        let agents = Harness::ALL.map(agent_icon);
+        let agents = Harness::IN_MEH.map(agent_icon);
         let systems = System::ALL.map(|system| system.icon().to_owned());
         for name in agents.into_iter().chain(systems) {
             let path = format!("icons/{name}.svg");

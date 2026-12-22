@@ -43,10 +43,11 @@ pub struct Following {
     clears_ms: Option<u64>,
 }
 
-fn agents(info: &WorkerInfo) -> impl Iterator<Item = (Harness, &str)> {
+fn agents<'a>(index: &'a Index, info: &'a WorkerInfo) -> impl Iterator<Item = (Harness, &'a str)> {
     let versions = &info.agents.versions;
-    Harness::ALL.into_iter().filter_map(|agent| {
-        let its = versions.get(agent.name()).filter(|its| !its.is_given)?;
+    index.state.agents().filter_map(|agent| {
+        let its = versions.get(agent.reported_as());
+        let its = its.filter(|its| !its.is_given)?;
         Some((agent, &*its.version))
     })
 }
@@ -98,7 +99,7 @@ impl Had {
             .retain(|(id, _), _| index.workers.contains_key(id));
         let mut finished = vec![];
         for (id, info) in &index.workers {
-            for (agent, version) in agents(info) {
+            for (agent, version) in agents(index, info) {
                 let before = self.agents.insert((*id, agent), version.to_owned());
                 if before.is_some_and(|before| is_later(version, &before)) {
                     finished.push(Finished {
@@ -269,8 +270,8 @@ fn agents_now(index: &Index) -> Vec<Underway> {
         if !index.device(*id).is_online() {
             continue;
         }
-        for (agent, _) in agents(info) {
-            let next = info.agents.versions[agent.name()].next.as_ref();
+        for (agent, _) in agents(index, info) {
+            let next = info.agents.versions[agent.reported_as()].next.as_ref();
             let Some(next) = next.filter(|next| next.problem.is_none()) else {
                 continue;
             };

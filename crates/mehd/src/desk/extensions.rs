@@ -1,3 +1,4 @@
+mod adapters;
 mod here;
 mod locked;
 mod tidying;
@@ -19,7 +20,7 @@ use crate::{
 };
 use meh_proto::{
     extension::{
-        Checked, Needed, Ours, PROGRAMS, Package, SERVERS, Server, Works, in_root, lacking,
+        Checked, Kept, Needed, Ours, PROGRAMS, Package, SERVERS, Server, Works, in_root, lacking,
         name_of, ours_in,
     },
     hlc::Stamp,
@@ -296,7 +297,10 @@ fn unpack(package: &Package, root: &Path) -> io::Result<()> {
         fs::create_dir_all(&partial)?;
         fs::write(partial.join(SERVERS), &**servers)?;
     }
-    for file in program.iter().flat_map(|program| program.files()) {
+    let is_an_agents = Kept::without_files(package).added_agent().is_some();
+    let named = program.iter().flat_map(|program| program.files());
+    let all = package.files.keys().map(String::as_str);
+    for file in named.chain(all.filter(|_| is_an_agents)) {
         let to = partial.join(file);
         fs::create_dir_all(to.parent().unwrap_or(&partial))?;
         fs::write(to, &*package.files[file])?;

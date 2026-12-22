@@ -16,7 +16,7 @@ use meh_link::{
 };
 use meh_proto::profile::Harness;
 use serde_json::{Value, json};
-use std::{path::Path, process::Command, time::Duration};
+use std::{collections::BTreeSet, path::Path, process::Command, time::Duration};
 
 pub type Check = (bool, String);
 
@@ -71,19 +71,26 @@ async fn tools(programs: &Programs, info: Option<WorkerInfo>, path: Option<&str>
     let info = info.unwrap_or_default();
     let own_sign_ins = info.agents.own_sign_ins.as_ref();
     let mut none = true;
-    for of in Harness::ALL {
+    let reported = info.agents.installed.iter();
+    let reported = reported.chain(info.agents.installing.iter().flatten());
+    let added = reported.filter_map(|name| Harness::reported(name).filter(|of| of.is_added()));
+    let added: BTreeSet<_> = added.collect();
+    for of in Harness::IN_MEH.into_iter().chain(added) {
         let (name, program) = (of.name(), installer.ready(of));
         let is_coming = info
             .agents
             .installing
             .iter()
             .flatten()
-            .any(|its| its == name);
+            .any(|its| its == of.reported_as());
         let check = match program {
             Some(program) => match version(&program.path, path).await {
                 Some(version) => {
-                    let sign_in =
-                        about_its_sign_in(own_sign_ins.and_then(|all| all.get(name)).copied());
+                    let sign_in = about_its_sign_in(
+                        own_sign_ins
+                            .and_then(|all| all.get(of.reported_as()))
+                            .copied(),
+                    );
                     (true, format!("{name}: {version}{sign_in}"))
                 }
                 None => (false, format!("{name} is installed, but it doesn't start")),

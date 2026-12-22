@@ -157,7 +157,7 @@ fn one(index: &Index, id: DeviceId, device: &Device, own: DeviceId, now: u64) ->
     let is_away = is_computer(device) && its.is == DeviceIs::Offline;
     let reason = needs.first.as_ref().filter(|_| !is_away);
     let agents = |are: fn(Presence) -> bool| {
-        let all = Harness::ALL.into_iter();
+        let all = index.state.agents();
         let all = all.filter(|harness| are(its.presence(*harness)));
         all.collect::<Vec<_>>()
     };

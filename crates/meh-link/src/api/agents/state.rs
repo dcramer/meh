@@ -54,7 +54,7 @@ pub struct AgentState {
 
 impl Presence {
     pub fn of(info: &WorkerInfo, harness: Harness) -> Self {
-        let names = |list: &[String]| list.iter().any(|name| name == harness.name());
+        let names = |list: &[String]| list.iter().any(|name| name == harness.reported_as());
         match &info.agents.installing {
             _ if names(&info.agents.installed) => Self::Here,
             Some(coming) if !names(coming) => Self::Absent,
@@ -96,8 +96,8 @@ impl AgentState {
     fn of(index: &Index, info: &WorkerInfo, harness: Harness) -> Self {
         let is = Presence::of(info, harness);
         let failed = info.agents.failed_agents.as_ref();
-        let its = info.agents.versions.get(harness.name());
-        let newest = index.newest_agents.get(harness.name());
+        let its = info.agents.versions.get(harness.reported_as());
+        let newest = index.newest_agents.get(harness.reported_as());
         let read = |version: &str| version.parse::<Version>().ok();
         let is_behind = |its: &AgentVersion| {
             let newest = newest.and_then(|its| read(its.on(info)));
@@ -106,7 +106,7 @@ impl AgentState {
                 .is_some_and(|(has, newest)| has < newest)
         };
         let behind = its.filter(|its| is_behind(its));
-        let failure = failed.and_then(|failed| failed.get(harness.name()));
+        let failure = failed.and_then(|failed| failed.get(harness.reported_as()));
         let is_too_old = failure.is_some_and(|its| its.is_outdated && !its.is_given);
         Self {
             is,
@@ -123,8 +123,8 @@ impl AgentState {
     }
 
     pub fn all(index: &Index, info: &WorkerInfo) -> BTreeMap<String, Self> {
-        let all = Harness::ALL.into_iter();
-        let all = all.map(|of| (of.name().to_owned(), Self::of(index, info, of)));
+        let all = index.state.agents();
+        let all = all.map(|of| (of.reported_as().to_owned(), Self::of(index, info, of)));
         all.collect()
     }
 }

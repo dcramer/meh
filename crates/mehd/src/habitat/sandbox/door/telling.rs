@@ -4,7 +4,8 @@ use crate::{
     harness::model_service::{GetsToItsModels, ToTell, Told},
     processes::Environment,
 };
-use std::path::Path;
+use meh_proto::extension::Api;
+use std::{collections::BTreeMap, path::Path};
 
 const ITSELF: &str = "localhost,127.0.0.1,::1";
 const USED_BY_SOME: [(&str, &str); 4] = [
@@ -43,6 +44,14 @@ impl RoomDoor {
             GetsToItsModels::Itself { .. } => None,
             GetsToItsModels::ThroughMeh { service, .. } => Some(service.over_http()),
         }
+    }
+
+    pub fn instead_of(&self, apis: &BTreeMap<Api, String>) -> BTreeMap<Api, String> {
+        let GetsToItsModels::ThroughMeh { service, .. } = &self.inside.lodger.models else {
+            return BTreeMap::new();
+        };
+        let leads = |(api, at): (&Api, &String)| Some((*api, service.instead_of(*api, at)?));
+        apis.iter().filter_map(leads).collect()
     }
 
     pub fn environment(&self, port: u16) -> Environment {

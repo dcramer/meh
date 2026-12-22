@@ -9,17 +9,18 @@ const [all] = process.argv.slice(2);
 const here = resolve(root, 'agents/commands');
 const system = `${process.platform}-${process.arch}`;
 
-const commandsOf = (extension) => {
+const programsOf = (extension) => {
   const manifest = readFileSync(resolve(root, `crates/meh-extensions/extensions/${extension}/plugin.json`), 'utf8');
-  return Object.entries(JSON.parse(manifest).extensions['tools.meh'].commands);
+  const { commands = {}, agent } = JSON.parse(manifest).extensions['tools.meh'];
+  return [...Object.entries(commands), ...(agent ? [[extension, { ...agent, isWhole: true }]] : [])];
 };
 
 rmSync(here, { recursive: true, force: true });
 mkdirSync(here, { recursive: true });
-for (const [name, { version, get }] of ['sentry', 'github'].flatMap(commandsOf)) {
+for (const [name, { version, get, isWhole }] of ['sentry', 'github', 'pi'].flatMap(programsOf)) {
   const { url, sha256, file } = get[system];
   const folder = resolve(all, `${name}-${version}-${sha256.slice(0, 12)}`);
-  const program = resolve(folder, name);
+  const program = isWhole ? resolve(folder, 'whole', file) : resolve(folder, name);
   if (!existsSync(program)) {
     console.log(`getting ${name} ${version}, once for all worktrees`);
     const answer = await fetch(url);
@@ -32,10 +33,17 @@ for (const [name, { version, get }] of ['sentry', 'github'].flatMap(commandsOf))
     mkdirSync(coming, { recursive: true });
     const got = resolve(coming, 'got');
     writeFileSync(got, bytes);
-    if (file) execFileSync('tar', ['-xf', got, '-C', coming, file]);
-    const its = file ? resolve(coming, file) : got;
-    chmodSync(its, 0o755);
-    renameSync(its, program);
+    if (isWhole) {
+      const whole = resolve(coming, 'whole');
+      mkdirSync(whole);
+      execFileSync('tar', ['-xf', got, '-C', whole]);
+      renameSync(whole, resolve(folder, 'whole'));
+    } else {
+      if (file) execFileSync('tar', ['-xf', got, '-C', coming, file]);
+      const its = file ? resolve(coming, file) : got;
+      chmodSync(its, 0o755);
+      renameSync(its, program);
+    }
     rmSync(coming, { recursive: true });
   }
   const now = new Date();

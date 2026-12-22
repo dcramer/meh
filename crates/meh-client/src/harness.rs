@@ -3,11 +3,15 @@ pub use meh_proto::profile::{Ends, Site};
 
 pub struct About {
     pub ways: &'static [Way],
-    pub key: Key,
-    pub site: &'static Site,
+    pub key: Option<Key>,
+    pub site: Option<&'static Site>,
     pub accounts: Accounts,
     pub limits_elsewhere: &'static str,
-    pub plan: &'static str,
+    pub own_plan: Option<OwnPlan>,
+}
+
+pub struct OwnPlan {
+    pub name: &'static str,
     pub signs_in: &'static str,
 }
 
@@ -78,10 +82,10 @@ const CLAUDE_CODE: About = About {
         name: "Claude",
         detail: "Pro, Max, Team or Enterprise",
     }],
-    key: Key {
+    key: Some(Key {
         from: "Anthropic",
         starts: "sk-ant-…",
-    },
+    }),
     site: Harness::ClaudeCode.site(),
     accounts: Accounts {
         plan_starts: "Claude ",
@@ -90,8 +94,10 @@ const CLAUDE_CODE: About = About {
         signed_in_nameless: None,
     },
     limits_elsewhere: "Claude on the web and on other devices uses the same limits, and shows up here after this profile's next reply.",
-    plan: "Claude plan",
-    signs_in: "Sign in to claude.ai on each device",
+    own_plan: Some(OwnPlan {
+        name: "Claude plan",
+        signs_in: "Sign in to claude.ai on each device",
+    }),
 };
 
 const CODEX: About = About {
@@ -100,10 +106,10 @@ const CODEX: About = About {
         name: "ChatGPT",
         detail: "Plus, Pro, Business or Enterprise",
     }],
-    key: Key {
+    key: Some(Key {
         from: "OpenAI",
         starts: "sk-…",
-    },
+    }),
     site: Harness::Codex.site(),
     accounts: Accounts {
         plan_starts: "",
@@ -112,8 +118,10 @@ const CODEX: About = About {
         signed_in_nameless: None,
     },
     limits_elsewhere: "Codex on the web and on other devices uses the same limits, and shows up here after this profile's next reply.",
-    plan: "ChatGPT plan",
-    signs_in: "Sign in to chatgpt.com",
+    own_plan: Some(OwnPlan {
+        name: "ChatGPT plan",
+        signs_in: "Sign in to chatgpt.com",
+    }),
 };
 
 const ANTIGRAVITY: About = About {
@@ -129,10 +137,10 @@ const ANTIGRAVITY: About = About {
             detail: "Billed to a project",
         },
     ],
-    key: Key {
+    key: Some(Key {
         from: "Gemini",
         starts: "AIza…",
-    },
+    }),
     site: Harness::Antigravity.site(),
     accounts: Accounts {
         plan_starts: "",
@@ -141,8 +149,24 @@ const ANTIGRAVITY: About = About {
         signed_in_nameless: Some("Signed in with Google"),
     },
     limits_elsewhere: "Antigravity on other devices uses the same limits, and shows up here after this profile's next reply.",
-    plan: "Google plan or Google Cloud",
-    signs_in: "Sign in to google.com on each device",
+    own_plan: Some(OwnPlan {
+        name: "Google plan or Google Cloud",
+        signs_in: "Sign in to google.com on each device",
+    }),
+};
+
+const ADDED: About = About {
+    ways: &[],
+    key: None,
+    site: None,
+    accounts: Accounts {
+        plan_starts: "",
+        plan_of: "",
+        nameless: "",
+        signed_in_nameless: None,
+    },
+    limits_elsewhere: "",
+    own_plan: None,
 };
 
 pub fn agent_icon(harness: Harness) -> String {
@@ -163,5 +187,6 @@ pub fn about(of: Harness) -> &'static About {
         Harness::ClaudeCode => &CLAUDE_CODE,
         Harness::Codex => &CODEX,
         Harness::Antigravity => &ANTIGRAVITY,
+        Harness::Added(_) => &ADDED,
     }
 }

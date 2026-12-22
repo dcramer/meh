@@ -54,7 +54,7 @@ impl DeviceState {
     }
 
     pub fn agent(&self, harness: Harness) -> Option<&AgentState> {
-        self.agents.get(harness.name())
+        self.agents.get(harness.reported_as())
     }
 
     pub fn presence(&self, harness: Harness) -> Presence {

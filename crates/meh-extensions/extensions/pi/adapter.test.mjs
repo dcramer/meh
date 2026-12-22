@@ -1,0 +1,348 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { eachLine, writeLine } from './lines.mjs';
+
+const program = join(import.meta.dirname, '../../../../agents/commands/pi');
+const LIMIT = 20_000;
+let folder;
+let service;
+let address;
+let asked = [];
+let down = null;
+const open = new Set();
+
+const wordsOf = ({ content }) => (typeof content === 'string' ? content : (content ?? []).map((part) => part.text ?? `[${part.type}]`).join(''));
+
+const answers = async (request, response) => {
+  let body = '';
+  for await (const part of request) body += part;
+  const said = JSON.parse(body);
+  asked.push({ headers: request.headers, said, path: request.url });
+  if (down) {
+    response.statusCode = down.status;
+    return response.end(JSON.stringify({ error: { message: down.message } }));
+  }
+  response.setHeader('content-type', 'text/event-stream');
+  const send = (delta, finish_reason = null, more = {}) =>
+    response.write(`data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', model: said.model, choices: [{ index: 0, delta, finish_reason }], ...more })}\n\n`);
+  const usage = { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110, prompt_tokens_details: { cached_tokens: 40 } };
+  const people = said.messages.filter((message) => message.role === 'user');
+  const command = /^run (.*)/.exec(wordsOf(people.at(-1)))?.[1];
+  if (command && said.messages.at(-1).role !== 'tool') {
+    const call = { name: 'bash', arguments: JSON.stringify({ command }) };
+    send({ role: 'assistant', tool_calls: [{ index: 0, id: `call_${asked.length}`, type: 'function', function: call }] });
+    send({}, 'tool_calls', { usage });
+  } else {
+    send({ role: 'assistant', content: `heard ${people.length}` });
+    send({}, 'stop', { usage });
+  }
+  response.end('data: [DONE]\n\n');
+};
+
+class Adapter {
+  #program;
+  #asked = 0;
+  #answers = new Map();
+  #waiting = [];
+  said = [];
+  asked = [];
+  goesOn = (go) => go();
+
+  constructor(what = 'session') {
+    this.#program = spawn(process.execPath, [join(import.meta.dirname, 'adapter.mjs')], { stdio: ['pipe', 'pipe', 'inherit'], env: { PATH: process.env.PATH, HOME: folder, MEH_FOR: what } });
+    open.add(this);
+    this.gone = new Promise((done) => this.#program.on('exit', done)).then(() => open.delete(this));
+    eachLine(this.#program.stdout, (line) => this.#hears(JSON.parse(line)));
+  }
+
+  #hears(message) {
+    if (message.id !== undefined && message.method) {
+      this.asked.push(message.method);
+      return this.goesOn(() => writeLine(this.#program.stdin, { jsonrpc: '2.0', id: message.id, result: null }));
+    }
+    if (message.id !== undefined) return this.#answers.get(message.id)(message);
+    this.said.push(message);
+    this.#waiting = this.#waiting.filter(({ is, done }) => !is(message) || done(message));
+  }
+
+  async asks(method, params) {
+    const id = ++this.#asked;
+    const answer = new Promise((done) => this.#answers.set(id, done));
+    writeLine(this.#program.stdin, { jsonrpc: '2.0', id, method, params });
+    const { result, error } = await answer;
+    if (error) throw Object.assign(new Error(error.message), { code: error.code });
+    return result;
+  }
+
+  says(method) {
+    return new Promise((done, fail) => {
+      const waited = setTimeout(() => fail(new Error(`never said ${method}, but ${JSON.stringify(this.said.slice(-5))}`)), LIMIT);
+      this.#waiting.push({ is: (message) => message.method === method, done: (message) => void (clearTimeout(waited), done(message.params)) });
+    });
+  }
+
+  kinds() {
+    return this.said.map(({ method }) => method).filter((method) => !['writes', 'rests'].includes(method));
+  }
+
+  inTurn() {
+    return this.said.findLast(({ method }) => ['turn_began', 'turn_ended'].includes(method))?.method === 'turn_began';
+  }
+
+  close() {
+    this.#program.stdin.end();
+    return this.gone;
+  }
+
+  kill() {
+    this.#program.kill('SIGKILL');
+    return this.gone;
+  }
+}
+
+const choice = { model: 'acme/one' };
+const say = (message, text) => ({ message, content: [{ type: 'text', text }], choice });
+const start = (more = {}) => ({
+  protocol: 1,
+  program,
+  folder: join(folder, 'work/project'),
+  keeps_in: join(folder, 'kept'),
+  choice,
+  provider: { id: 'acme', name: 'Acme', word: 'a-word', apis: { chat_completions: address }, models: [{ id: 'acme/one', name: 'One', apis: ['chat_completions'], efforts: [], context: 200_000, sees_images: true }] },
+  servers: [],
+  skills: [],
+  ...more,
+});
+
+const begins = async (more) => {
+  const adapter = new Adapter();
+  try {
+    return { adapter, ...(await adapter.asks('start', start(more))) };
+  } catch (error) {
+    await adapter.close();
+    throw error;
+  }
+};
+
+const turn = async (adapter, message, text) => {
+  const ended = adapter.says('turn_ended');
+  await adapter.asks('say', say(message, text));
+  return ended;
+};
+
+before(async () => {
+  folder = mkdtempSync(join(tmpdir(), 'meh-pi-test-'));
+  mkdirSync(join(folder, 'work/project'), { recursive: true });
+  writeFileSync(join(folder, 'work/AGENTS.md'), 'ABOVE THE REPOSITORY');
+  writeFileSync(join(folder, 'work/project/AGENTS.md'), 'IN THE REPOSITORY');
+  service = createServer(answers);
+  await new Promise((done) => service.listen(0, '127.0.0.1', done));
+  address = `http://127.0.0.1:${service.address().port}/v1`;
+});
+after(async () => {
+  await Promise.all([...open].map((adapter) => adapter.kill()));
+  service.close();
+  rmSync(folder, { recursive: true, force: true });
+});
+
+test('a turn is said whole, and only what is in the repository is read', { skip: !program }, async () => {
+  const { adapter, can } = await begins();
+  assert.equal(can.steer, true);
+  assert.deepEqual(await turn(adapter, 'm1', 'run echo hi'), { how: 'finished' });
+  assert.deepEqual(adapter.kinds(), ['turn_began', 'heard', 'used', 'step', 'step', 'wrote', 'used', 'turn_ended']);
+  const steps = adapter.said.filter(({ method }) => method === 'step').map(({ params }) => params);
+  assert.deepEqual(steps.map(({ kind, subject, status }) => [kind, subject, status]), [['run', 'echo hi', 'running'], ['run', 'echo hi', 'done']]);
+  assert.match(steps[1].result[0].text, /hi/);
+  assert.deepEqual(adapter.said.findLast(({ method }) => method === 'used').params.usage, { input: 60, output: 10, cache_read: 40, cache_write: 0 });
+  const { headers, said } = asked.at(-1);
+  assert.equal(headers.authorization, 'Bearer a-word');
+  assert.match(JSON.stringify(said), /IN THE REPOSITORY/);
+  assert.doesNotMatch(JSON.stringify(said), /ABOVE THE REPOSITORY/);
+  await adapter.close();
+});
+
+test('a message during a turn is heard in it, and one that is stopped is dropped', { skip: !program }, async () => {
+  const { adapter } = await begins();
+  const ran = adapter.says('step');
+  const ended = adapter.says('turn_ended');
+  await adapter.asks('say', say('m1', 'run sleep 1'));
+  await ran;
+  await adapter.asks('steer', say('m2', 'and this'));
+  assert.deepEqual(await ended, { how: 'finished' });
+  const heard = () => adapter.said.filter(({ method }) => method === 'heard').map(({ params }) => params.message);
+  assert.deepEqual(heard(), ['m1', 'm2']);
+  const runs = adapter.says('step');
+  const stopped = adapter.says('turn_ended');
+  await adapter.asks('say', say('m3', 'run sleep 30'));
+  await runs;
+  await adapter.asks('steer', say('m4', 'never read'));
+  await adapter.asks('stop');
+  assert.deepEqual(await stopped, { how: 'stopped' });
+  assert.deepEqual(adapter.said.filter(({ method }) => method === 'dropped').map(({ params }) => params.message), ['m4']);
+  await turn(adapter, 'm5', 'go on');
+  assert.deepEqual(heard(), ['m1', 'm2', 'm3', 'm5']);
+  assert.doesNotMatch(JSON.stringify(asked.at(-1).said), /never read/);
+  await adapter.close();
+});
+
+test('it waits between two steps, so a message is in its next question', { skip: !program }, async () => {
+  const { adapter } = await begins();
+  adapter.goesOn = async (go) => {
+    await adapter.asks('steer', say('m2', 'and this'));
+    go();
+  };
+  const before = asked.length;
+  assert.deepEqual(await turn(adapter, 'm1', 'run echo hi'), { how: 'finished' });
+  assert.deepEqual(adapter.asked, ['between_steps']);
+  assert.equal(asked.length, before + 2);
+  assert.match(JSON.stringify(asked.at(-1).said), /and this/);
+
+  const held = new Promise((done) => (adapter.goesOn = done));
+  const stopped = adapter.says('turn_ended');
+  await adapter.asks('say', say('m3', 'run echo again'));
+  await held;
+  await adapter.asks('stop');
+  assert.deepEqual(await stopped, { how: 'stopped' });
+  adapter.goesOn = (go) => go();
+  assert.deepEqual(await turn(adapter, 'm4', 'go on'), { how: 'finished' });
+  await adapter.close();
+});
+
+const after_ms = (ms) => new Promise((done) => setTimeout(done, ms));
+
+const meddles = async (first) => {
+  const { adapter, session } = await begins();
+  const back = new Set();
+  const all = [];
+  const of = (method) => adapter.said.filter((it) => it.method === method).map(({ params }) => params.message);
+  for (let at = 0; at < 6; at += 1) {
+    const [one, two] = [`m${first}-${at}-one`, `m${first}-${at}-two`];
+    const wait = first * 2 + at * 7;
+    all.push(one, two);
+    await adapter.asks('say', say(one, `run echo ${one}`));
+    await after_ms(wait);
+    const steered = await adapter.asks('steer', say(two, `also ${two}`)).then(() => true, () => false);
+    if (!steered) back.add(two);
+    if (at % 3 === 0) await adapter.asks('stop').catch(() => {});
+    if (at % 3 === 1 && steered && (await adapter.asks('give_back', { message: two })).given_back) back.add(two);
+    const is_settled = () => [...of('heard'), ...of('dropped'), ...back].includes(two);
+    for (const until = Date.now() + LIMIT; adapter.inTurn() || !is_settled(); await after_ms(2)) assert.ok(Date.now() < until, `${two}: ${JSON.stringify(adapter.said.slice(-5))}`);
+  }
+  await turn(adapter, `m${first}-last`, 'go on');
+  const read = JSON.stringify(asked.findLast(({ said }) => JSON.stringify(said).includes(`echo m${first}-`)).said);
+  const known = [...of('dropped'), ...back];
+  for (const message of all) {
+    const [is_read, is_heard, is_back] = [read.includes(` ${message}"`), of('heard').includes(message), known.includes(message)];
+    assert.deepEqual([is_heard, is_back], [is_read, !is_read], `${message}: read ${is_read}, heard ${is_heard}, back ${is_back}`);
+  }
+  await adapter.close();
+  const probe = new Adapter('probe');
+  await probe.asks('open', { protocol: 1, program, keeps_in: start().keeps_in, provider: null });
+  const { messages, knows_all } = await probe.asks('what_it_heard', { session, messages: all });
+  assert.deepEqual([messages, knows_all], [all.filter((message) => of('heard').includes(message)), true]);
+  await probe.close();
+};
+
+test('whenever a message is taken back or stopped, it is read once or not at all', { skip: !program }, async () => {
+  await Promise.all([0, 1, 2, 3, 4, 5].map(meddles));
+});
+
+test('a wait that is over does not end the next one', { skip: !program }, async () => {
+  const { adapter } = await begins();
+  const held = [];
+  adapter.goesOn = (go) => held.push(go);
+  const stopped = adapter.says('turn_ended');
+  await adapter.asks('say', say('m1', 'run echo one'));
+  while (held.length < 1) await after_ms(5);
+  await adapter.asks('stop');
+  assert.deepEqual(await stopped, { how: 'stopped' });
+  const ended = adapter.says('turn_ended');
+  await adapter.asks('say', say('m2', 'run echo two'));
+  while (held.length < 2) await after_ms(5);
+  const before = asked.length;
+  held[0]();
+  await after_ms(100);
+  assert.equal(asked.length, before, 'the first wait is not the second');
+  held[1]();
+  assert.deepEqual(await ended, { how: 'finished' });
+  await adapter.close();
+});
+
+test('a session goes on after its adapter was killed, and one that is gone says so', { skip: !program }, async () => {
+  const { adapter, session } = await begins();
+  await turn(adapter, 'm1', 'hello');
+  await adapter.kill();
+  const again = await begins({ session });
+  await turn(again.adapter, 'm2', 'hello again');
+  const people = asked.at(-1).said.messages.filter(({ role }) => role === 'user').map(wordsOf);
+  assert.deepEqual(people, ['hello', 'hello again']);
+  assert.deepEqual(readdirSync(join(folder, 'kept/running')), [session]);
+  await again.adapter.close();
+  assert.deepEqual(readdirSync(join(folder, 'kept/running')), []);
+  const gone = begins({ session: '00000000-0000-4000-8000-000000000000' });
+  await assert.rejects(gone, { code: 2 });
+});
+
+test('a refused key ends the turn with what the service said', { skip: !program }, async () => {
+  const { adapter } = await begins();
+  down = { status: 401, message: 'No such key' };
+  const ended = await turn(adapter, 'm1', 'hello');
+  down = null;
+  assert.equal(ended.how, 'failed');
+  assert.match(ended.error, /No such key/);
+  assert.deepEqual(await turn(adapter, 'm2', 'and now'), { how: 'finished' });
+  await adapter.close();
+});
+
+test('it answers without a session, and knows what one has heard', { skip: !program }, async () => {
+  const { adapter, session } = await begins();
+  await turn(adapter, 'm1', 'remember this');
+  await adapter.close();
+  const { program: its, keeps_in, provider } = start();
+  const probe = new Adapter('probe');
+  await probe.asks('open', { protocol: 1, program: its, keeps_in, provider: { ...provider, models: [{ ...provider.models[0], efforts: ['high', 'low', 'odd'] }] } });
+
+  const { models } = await probe.asks('models', {});
+  assert.deepEqual(models.map(({ id, efforts }) => [id, efforts]), [['acme/one', ['low', 'high']]]);
+
+  const skill = join(folder, 'skills/tidy');
+  mkdirSync(skill, { recursive: true });
+  writeFileSync(join(skill, 'SKILL.md'), '---\nname: tidy\ndescription: Tidies up\n---\nTidy.');
+  const { skills } = await probe.asks('skills', { folder: join(folder, 'work/project'), skills: [skill] });
+  assert.deepEqual(skills, [{ name: 'tidy', about: 'Tidies up' }]);
+
+  const keyless = new Adapter('probe');
+  await keyless.asks('open', { protocol: 1, program: its, keeps_in, provider: null });
+  assert.deepEqual(await keyless.asks('skills', { folder: join(folder, 'work/project'), skills: [skill] }), { skills });
+  await keyless.close();
+
+  asked = [];
+  const { text } = await probe.asks('ask', { text: 'name this', choice });
+  assert.equal(text, 'heard 1');
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].said.tools?.length ?? 0, 0);
+  assert.ok(!JSON.stringify(asked[0].said).includes('REPOSITORY'));
+
+  const heard = await probe.asks('what_it_heard', { session, messages: ['m1', 'm2'] });
+  assert.deepEqual(heard, { messages: ['m1'], knows_all: true });
+  const { records } = await probe.asks('files', { session });
+  assert.equal(records.length, 1);
+  appendFileSync(records[0], `${JSON.stringify({ type: 'custom', customType: 'meh-message', id: 'cut', parentId: 'x', data: { message: 'm2' } })}\n`);
+  assert.deepEqual(await probe.asks('what_it_heard', { session, messages: ['m1', 'm2'] }), heard);
+  appendFileSync(records[0], '{"type":"mess');
+  assert.deepEqual(await probe.asks('what_it_heard', { session, messages: ['m1', 'm2'] }), { ...heard, knows_all: false });
+  const none = '00000000-0000-4000-8000-000000000000';
+  await assert.rejects(probe.asks('what_it_heard', { session: none, messages: [] }), { code: 2 });
+  assert.deepEqual(await probe.asks('files', { session: none }), { records: [], leftovers: [] });
+
+  down = { status: 401, message: 'that key is no good' };
+  await assert.rejects(probe.asks('ask', { text: 'name this', choice }), /that key is no good/);
+  down = null;
+  await probe.close();
+  assert.deepEqual(readdirSync(join(keeps_in, 'running')), []);
+});

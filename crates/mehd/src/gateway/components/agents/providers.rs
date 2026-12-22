@@ -36,7 +36,7 @@ use meh_link::{
     shared::{Profile, State as Settings},
 };
 use meh_proto::{
-    extension::{Kept, Place, Provider},
+    extension::{Kept, OfferedModel, Place, Provider},
     id::{KeyId, ProfileId},
     profile::{Account, Harness, Model},
 };
@@ -229,8 +229,8 @@ fn is_there(step: &mut Step, asked: Asked, extension: &str, secret: &Secret) -> 
         let key = before.ok_or_else(|| refused("another profile has that ID"))?;
         return replaced(step, key, extension, secret).map(|()| id);
     }
-    let agents = Harness::ALL.into_iter();
-    let agents: Vec<_> = agents
+    let agents: Vec<_> = settings
+        .agents()
         .filter(|agent| settings.may_use(*agent, extension))
         .filter(|agent| asked.agents.is_empty() || asked.agents.contains(agent))
         .collect();
@@ -382,6 +382,24 @@ pub(super) fn offered(index: &Index, lists: &Lists) -> BTreeMap<ProfileId, Optio
     all.collect()
 }
 
+pub fn details(view: &View, key: KeyId) -> Vec<OfferedModel> {
+    let on = view.index().state.keys.get(&key).map(|its| &its.models);
+    let list = view.mine::<Agents>().lists.get(&key);
+    let Some((on, list)) = on.zip(list) else {
+        return vec![];
+    };
+    let models = list.models.iter().filter(|its| on.contains(&its.id));
+    let models = models.map(|its| OfferedModel {
+        id: its.id.clone(),
+        name: its.name.clone(),
+        apis: its.apis.clone(),
+        efforts: its.efforts.clone(),
+        context: its.context,
+        sees_images: its.sees_images,
+    });
+    models.collect()
+}
+
 fn turned_on(
     settings: &Settings,
     list: Option<&List>,
@@ -420,7 +438,7 @@ fn that_may_use(settings: &Settings, key: KeyId) -> BTreeSet<Harness> {
     let on = its.filter(|(id, _)| settings.is_on(**id));
     let on: BTreeSet<_> = on.map(|(_, its)| its.harness).collect();
     match on.is_empty() {
-        true => Harness::ALL.into(),
+        true => settings.agents().collect(),
         false => on,
     }
 }
@@ -452,19 +470,21 @@ pub(super) async fn get_models(
         let list = view.mine::<Agents>().lists.get(&key);
         let models = list.into_iter().flat_map(|list| &list.models);
         let agents = that_may_use(settings, key);
-        let models = models.map(|its| {
-            let agents = agents.iter().copied().filter(|agent| {
+        let models = models.filter_map(|its| {
+            let run_it = agents.iter().copied().filter(|agent| {
                 let agent = settings.extensions.get(agent.slug());
                 agent.is_some_and(|agent| runs(agent, its))
             });
-            KeysModel {
+            let run_it: BTreeSet<_> = run_it.collect();
+            let known_to_older_apps = run_it.iter().copied().filter(|agent| !agent.is_added());
+            (!run_it.is_empty()).then(|| KeysModel {
                 is: its.clone(),
-                agents: agents.collect(),
+                agents: known_to_older_apps.collect(),
                 is_older: false,
-            }
+            })
         });
         KeysModels {
-            families: families::of(models.filter(|its| !its.agents.is_empty())),
+            families: families::of(models),
             as_of_ms: list.map(|list| list.as_of_ms).unwrap_or_default(),
             trouble,
         }

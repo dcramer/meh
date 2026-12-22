@@ -12,7 +12,7 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     event::{EventKind, Live, ModelChoice},
-    extension::Works,
+    extension::{Api, OfferedModel, Works},
     id::{QuestionId, ThreadId},
     profile::{Account, Harness},
     quota::Reading,
@@ -102,6 +102,16 @@ pub struct SidecarSpec {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdapterSpec {
+    pub name: String,
+    pub command: PathBuf,
+    pub args: Vec<String>,
+    pub keeps_in: PathBuf,
+    #[serde(default)]
+    pub in_a_sandbox: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cloud {
     pub project: String,
     pub location: String,
@@ -129,11 +139,17 @@ pub struct PlanSpec {
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProviderSpec {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub id: String,
     pub name: String,
     pub api: String,
     pub key: String,
     pub lent_as: String,
     pub models: BTreeSet<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub apis: BTreeMap<Api, String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub offers: Vec<OfferedModel>,
 }
 
 impl fmt::Debug for ProviderSpec {
@@ -167,7 +183,9 @@ impl SignInSpec {
         let provider = self.provider.as_ref();
         let provider = provider.map(|its| (its.api.as_str(), its.key.as_str()));
         let (api, key) = provider.or_else(|| Some(("", self.api_key.as_deref()?)))?;
-        let hash = Sha256::digest(format!("{api}\n{key}"));
+        let offers = self.provider.iter().flat_map(|its| &its.offers);
+        let offers = offers.map(|its| format!("\n{}", its.id));
+        let hash = Sha256::digest(format!("{api}\n{key}{}", offers.collect::<String>()));
         Some(hash[..8].iter().map(|byte| format!("{byte:02x}")).collect())
     }
 }
@@ -194,6 +212,8 @@ pub struct StartSession {
     pub program: ProgramSpec,
     #[serde(default)]
     pub sidecar: Option<SidecarSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adapter: Option<AdapterSpec>,
     #[serde(default)]
     pub sign_in: SignInSpec,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -925,7 +945,18 @@ mod tests {
             ..SignInSpec::default()
         };
         let its = provider("https://acme.dev", "sk-one");
+        let mut with_another_model = its.clone();
+        let offers = &mut with_another_model.provider.as_mut().unwrap().offers;
+        offers.push(OfferedModel {
+            id: "acme/two".to_owned(),
+            name: "Two".to_owned(),
+            apis: BTreeSet::new(),
+            efforts: vec![],
+            context: None,
+            sees_images: false,
+        });
         let others = [
+            with_another_model,
             provider("https://acme.dev", "sk-two"),
             provider("https://other.dev", "sk-one"),
             own,
@@ -942,6 +973,7 @@ mod tests {
     #[test]
     fn start_session_and_outcomes_round_trip_with_defaults() {
         let start = StartSession {
+            adapter: None,
             thread: ThreadId::made_at(7),
             told: Default::default(),
             paid_with: None,
@@ -967,6 +999,7 @@ mod tests {
                     key: "k".to_owned(),
                     lent_as: "provider/1".to_owned(),
                     models: ["big".to_owned()].into(),
+                    ..ProviderSpec::default()
                 }),
                 cloud: Some(Cloud {
                     project: "p".to_owned(),
@@ -1248,6 +1281,7 @@ mod tests {
             r#"{"op":"start_session","spec":{"thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","harness":"claude_code","program":{"path":"/opt/claude","version":"2.1.0"},"sidecar":{"node":"/opt/node","script":"/opt/sidecar.mjs"},"sign_in":{"home":"/acc","api_key":"k","plan":{"name":"p","api":"https://a"},"cloud":{"project":"pr","location":"us"},"as_it_is":false,"on_plan":true},"folder":"/work","title":"Fix","resume":"s1","counted":{"input":1,"output":2,"cache_read":0,"cache_write":0},"has_no_plans":false,"choice":{"model":"sonnet"},"port":4100,"path":"/usr/bin","instructions":"Hi","tools":[],"servers":["gh"],"skills":["/sk"]},"program_match":{"Prefix":"/opt/claude-"}}"#,
             &RunnerRequest::StartSession {
                 spec: Box::new(StartSession {
+                    adapter: None,
                     thread,
                     told: Default::default(),
                     paid_with: None,

@@ -68,7 +68,8 @@ impl Bench {
     }
 
     fn turns(&mut self, agent: Harness, on: bool) -> Result<ProfileId, CantSet> {
-        let profile = ProfileId::made_at(10 + agent as u64);
+        let nth = Harness::IN_MEH.iter().position(|of| *of == agent);
+        let profile = ProfileId::made_at(10 + nth.unwrap() as u64);
         let key = self.key;
         let change = Change::KeyAgent {
             key,

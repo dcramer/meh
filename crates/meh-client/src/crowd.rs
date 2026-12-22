@@ -137,7 +137,7 @@ impl Crowd {
             })
         });
         let failed = of(17, 1).map(|id| What::FailedUpdate { failed_update: *id });
-        let agents = of(18, 1).zip(Harness::ALL);
+        let agents = of(18, 1).zip(Harness::IN_MEH);
         let agents = agents.map(|(id, agent)| What::FailedAgent {
             failed_on: *id,
             agent,

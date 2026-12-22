@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn the_phone_has_every_agents_logo() {
-        for agent in Harness::ALL {
+        for agent in Harness::IN_MEH {
             let icon = agent_icon(agent);
             let at = format!("../../ios/Meh/Assets.xcassets/Icons/{icon}.imageset/{icon}.svg");
             let at = Path::new(env!("CARGO_MANIFEST_DIR")).join(at);

@@ -6,8 +6,8 @@ use meh_link::{
 };
 use meh_proto::profile::{Account, Model};
 
-const PASTES: Harness = Harness::ALL[0];
-const SHOWS_ONE: Harness = Harness::ALL[1];
+const PASTES: Harness = Harness::IN_MEH[0];
+const SHOWS_ONE: Harness = Harness::IN_MEH[1];
 const PAGE: &str = "https://claude.ai/oauth/authorize?a=1";
 const ASKS: &str = "Paste code here if prompted > ";
 const REFUSED: &str = "Couldn't log in: That code wasn't accepted.\r\n";

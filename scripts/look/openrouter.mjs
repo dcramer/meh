@@ -72,11 +72,28 @@ const models = LIST.trim().split('\n').map((line) => {
 
 const answer = (status, body) => ({ status, body });
 
-export async function answers({ pathname }, key = '') {
+const says = (model, text) => {
+  const usage = { input_tokens: 900, output_tokens: 40 };
+  const all = [
+    { type: 'message_start', message: { id: 'msg_1', type: 'message', role: 'assistant', model, content: [], usage } },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage },
+    { type: 'message_stop' },
+  ];
+  return all.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('');
+};
+
+export async function answers({ pathname }, key = '', body = '') {
   if (pathname === '/api/v1/models') {
     if (key.includes('slow')) await new Promise((done) => setTimeout(done, 8000));
     return key.includes('empty') ? answer(500, {}) : answer(200, { data: models });
   }
   if (!key.startsWith('Bearer sk-or-')) return answer(401, { error: { message: 'No auth credentials found' } });
+  if (pathname === '/api/v1/messages') {
+    const { model } = JSON.parse(body);
+    return { status: 200, stream: says(model, `Hello from ${model}, or so it says.`) };
+  }
   return pathname === '/api/v1/key' ? answer(200, { data: { limit_remaining: LEFT } }) : answer(404, {});
 }

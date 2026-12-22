@@ -218,8 +218,14 @@ impl State {
         self.is_turned_off(agent.slug())
     }
 
+    pub fn agents(&self) -> impl Iterator<Item = Harness> {
+        let all = self.extensions.iter();
+        let added = all.filter_map(|(id, kept)| kept.agent(id).filter(|of| of.is_added()));
+        Harness::IN_MEH.into_iter().chain(added)
+    }
+
     pub fn agents_on(&self) -> impl Iterator<Item = Harness> {
-        let all = Harness::ALL.into_iter();
+        let all = self.agents();
         all.filter(|agent| !self.agent_is_off(*agent))
     }
 

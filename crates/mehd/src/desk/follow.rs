@@ -78,11 +78,12 @@ impl Desk {
         let Some(asked) = first_asked(&events) else {
             return Ok(());
         };
-        let profile = worker.summary(thread).map_err(say)?.profile;
+        let summary = worker.summary(thread).map_err(say)?;
+        let (profile, model) = (summary.profile, summary.choice.model);
         if worker.agent_is_off(profile) {
             return Ok(());
         }
-        let title = self.catalog().title(profile, &asked).await?;
+        let title = self.catalog().title(profile, &model, &asked).await?;
         worker.suggest_title(thread, title).await.map_err(say)
     }
 }

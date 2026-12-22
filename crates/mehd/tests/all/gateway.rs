@@ -227,6 +227,7 @@ fn prepare_echo(launch: Launch) -> Reply<'static, Prepared, NotStarted> {
         harness: Harness::Codex,
         program: ProgramSpec::default(),
         sidecar: None,
+        adapter: None,
         sign_in: SignInSpec::default(),
         folder: launch.folder,
         title: launch.title,
@@ -327,7 +328,7 @@ impl Catalog for Echoes {
     fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
         prepare_echo(launch)
     }
-    fn title<'a>(&'a self, _: ProfileId, asked: &'a str) -> Reply<'a, String> {
+    fn title<'a>(&'a self, _: ProfileId, _: &'a str, asked: &'a str) -> Reply<'a, String> {
         self.asked_for_names.lock().unwrap().push(asked.to_owned());
         let name = *self.name.lock().unwrap();
         Box::pin(async move { name.map(str::to_owned).ok_or_else(|| "no".to_owned()) })

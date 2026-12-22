@@ -363,7 +363,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
 });
 "#;
 
-fn real_node() -> PathBuf {
+pub fn real_node() -> PathBuf {
     let path = std::env::var_os("PATH").unwrap_or_default();
     for dir in std::env::split_paths(&path) {
         let candidate = dir.join("node");
@@ -516,7 +516,7 @@ impl Catalog for TestCatalog {
                 },
                 None,
             ),
-            Harness::Antigravity => unreachable!(),
+            Harness::Antigravity | Harness::Added(_) => unreachable!(),
         };
         let path = std::env::var("PATH").ok();
         let spec = StartSession {
@@ -526,6 +526,7 @@ impl Catalog for TestCatalog {
             harness,
             program,
             sidecar,
+            adapter: None,
             sign_in: SignInSpec {
                 home: Some(self.state_dir.clone()),
                 ..SignInSpec::default()
@@ -563,7 +564,7 @@ impl Catalog for TestCatalog {
         Box::pin(async { Ok(Inspected::default()) })
     }
 
-    fn title<'a>(&'a self, _: ProfileId, _: &'a str) -> Reply<'a, String> {
+    fn title<'a>(&'a self, _: ProfileId, _: &'a str, _: &'a str) -> Reply<'a, String> {
         Box::pin(async { Ok("Title".to_owned()) })
     }
 

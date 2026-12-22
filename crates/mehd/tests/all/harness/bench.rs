@@ -122,6 +122,7 @@ impl Bench {
                     Harness::ClaudeCode => "sonnet",
                     Harness::Codex => "fake-model",
                     Harness::Antigravity => "",
+                    Harness::Added(_) => panic!("the kit in adapted.rs tests it"),
                 }
                 .into(),
                 effort: None,
@@ -167,6 +168,7 @@ impl Bench {
             key: key.to_owned(),
             lent_as: A_SHARED_KEY.to_owned(),
             models: models.iter().map(|id| (*id).to_owned()).collect(),
+            ..ProviderSpec::default()
         });
         models[0].clone_into(&mut self.choice.model);
         key.clone_into(&mut self.openai.account.lock().unwrap().key);
@@ -183,6 +185,7 @@ impl Bench {
                 agents.canonicalize().unwrap()
             }
             Harness::Antigravity => self.site.path("agents"),
+            Harness::Added(_) => panic!("the kit in adapted.rs tests it"),
         };
         Installer::given(folder, self.node.clone())
     }

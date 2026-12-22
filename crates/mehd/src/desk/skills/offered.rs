@@ -166,7 +166,7 @@ fn put_stand_ins(all: &[&Offered], label: &str, sum: &str, folder: &Path) -> io:
 impl Desk {
     fn plugins(&self, project: ProjectId) -> BTreeSet<String> {
         let checkout = self.0.held.lock().unwrap().checkouts.get(&project).cloned();
-        let in_the_project = Harness::ALL.into_iter().filter_map(|of| {
+        let in_the_project = Harness::IN_MEH.into_iter().filter_map(|of| {
             let folder = on_device(of).folder_in_a_project()?;
             Some(on_device(of).plugins_in(&checkout.as_ref()?.join(folder)))
         });

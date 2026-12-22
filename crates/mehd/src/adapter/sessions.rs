@@ -86,9 +86,13 @@ pub fn forget(harness: Harness, folder: &Path, session: &str) {
     let its = on_device(harness);
     let files = its.records(&search, folder, session);
     let files = files.into_iter();
-    let files = files.chain(its.leftovers(&search, folder, session));
+    delete(files.chain(its.leftovers(&search, folder, session)));
+}
+
+pub fn delete(files: impl IntoIterator<Item = PathBuf>) {
     for path in files {
-        let gone = if path.is_dir() {
+        let is_folder = fs::symlink_metadata(&path).is_ok_and(|its| its.is_dir());
+        let gone = if is_folder {
             fs::remove_dir_all(&path)
         } else {
             fs::remove_file(&path)
@@ -101,12 +105,17 @@ pub fn forget(harness: Harness, folder: &Path, session: &str) {
 
 pub fn why_unreadable(harness: Harness, folder: &Path, session: &str) -> Option<String> {
     let search = Search::default();
-    for path in on_device(harness).records(&search, folder, session) {
+    let records = on_device(harness).records(&search, folder, session);
+    cant_be_read(search, &records)
+}
+
+pub fn cant_be_read(search: Search, records: &[PathBuf]) -> Option<String> {
+    for path in records {
         if path.is_dir() {
-            search.inside(&path);
+            search.inside(path);
         } else {
-            let read = fs::File::open(&path).and_then(|mut file| file.read(&mut [0]));
-            search.note(&path, read);
+            let read = fs::File::open(path).and_then(|mut file| file.read(&mut [0]));
+            search.note(path, read);
         }
     }
     search.trouble().err()

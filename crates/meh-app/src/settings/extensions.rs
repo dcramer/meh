@@ -32,7 +32,6 @@ use meh_link::api::{
 use meh_proto::{
     extension::{ExtensionId, Needs, is_own},
     id::DeviceId,
-    profile::Harness,
 };
 
 const NEEDS_A_NEWER_MEH: &str = "Update meh to use this";
@@ -52,7 +51,7 @@ impl Shell {
         let (mut providers, others): (Vec<_>, Vec<_>) =
             others.into_iter().partition(|it| it.is_a_provider);
         providers.sort_by_key(|it| it.name.to_lowercase());
-        agents.sort_by_key(|it| Harness::ALL.iter().position(|of| Some(*of) == it.agent));
+        agents.sort_by_key(|it| it.agent);
         let mut rows = |those: Vec<Listed>| -> Vec<_> {
             let rows = those.into_iter();
             rows.map(|it| self.render_extension(it, &marks, cx))

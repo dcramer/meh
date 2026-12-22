@@ -196,9 +196,10 @@ impl Catalog for Crowd {
             thread: launch.thread,
             told: Default::default(),
             paid_with: None,
-            harness: Harness::ALL[0],
+            harness: Harness::IN_MEH[0],
             program: ProgramSpec::default(),
             sidecar: None,
+            adapter: None,
             sign_in: SignInSpec::default(),
             folder: launch.folder,
             title: launch.title,
@@ -235,7 +236,7 @@ impl Catalog for Crowd {
         })
     }
     fn harness(&self, _: ProfileId) -> Option<Harness> {
-        Some(Harness::ALL[0])
+        Some(Harness::IN_MEH[0])
     }
     fn set_profile(&self, _: ProfileId, _: Harness, _: SignInSpec) {}
     fn inspect<'a>(&'a self, _: Harness, _: &'a SignInSpec) -> Reply<'a, Inspected> {
@@ -300,7 +301,7 @@ impl Runtime for Crowd {
     }
     fn open_harnesses(&self) -> BTreeSet<Harness> {
         let has_one = !self.0.lock().unwrap().outputs.is_empty();
-        has_one.then_some(Harness::ALL[0]).into_iter().collect()
+        has_one.then_some(Harness::IN_MEH[0]).into_iter().collect()
     }
 
     fn uses(&self) -> Reply<'_, Uses> {

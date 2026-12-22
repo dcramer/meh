@@ -130,13 +130,20 @@ impl WorkerInfo {
     }
 
     pub fn agent_failure(&self, harness: Harness) -> Option<String> {
-        let failure = self.agents.failed_agents.as_ref()?.get(harness.name())?;
+        let failure = self
+            .agents
+            .failed_agents
+            .as_ref()?
+            .get(harness.reported_as())?;
         Some(failure.words(harness.name()))
     }
 
     pub fn agent_failures(&self) -> impl Iterator<Item = String> {
         let failed = self.agents.failed_agents.iter().flatten();
-        failed.map(|(name, failure)| failure.words(name))
+        failed.map(|(name, failure)| {
+            let of = Harness::reported(name).map_or(&**name, |of| of.name());
+            failure.words(of)
+        })
     }
 
     pub fn device_problems(&self) -> impl Iterator<Item = &String> {

@@ -17,8 +17,9 @@ use meh_link::{
         work::{Key, Kind},
     },
     release::Version,
+    shared,
 };
-use meh_proto::{id::DeviceId, profile::Harness};
+use meh_proto::{extension::Agent, id::DeviceId, profile::Harness};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -82,10 +83,9 @@ impl NewestAgents {
     }
 
     fn all(&self) -> BTreeMap<String, NewestAgent> {
-        let looked = |of: &Harness| self.known.contains_key(of) || self.trouble.contains_key(of);
-        let looked = Harness::ALL.into_iter().filter(looked);
-        looked
-            .map(|of| (of.name().to_owned(), self.of(of)))
+        let all: BTreeSet<_> = self.known.keys().chain(self.trouble.keys()).collect();
+        all.into_iter()
+            .map(|of| (of.reported_as().to_owned(), self.of(*of)))
             .collect()
     }
 }
@@ -107,14 +107,51 @@ fn used(view: &View) -> BTreeSet<Harness> {
     let has_a_profile: BTreeSet<_> = profiles.map(|profile| profile.harness).collect();
     let is_installed = |of: &Harness| {
         let mut workers = index.workers.values();
-        workers.any(|info| info.agents.versions.contains_key(of.name()))
+        workers.any(|info| info.agents.versions.contains_key(of.reported_as()))
     };
     let is_used = |of: &Harness| has_a_profile.contains(of) || is_installed(of);
     index.state.agents_on().filter(is_used).collect()
 }
 
+fn added(state: &shared::State, of: Harness) -> Option<(Version, Agent)> {
+    let its = state.extensions.get(of.slug())?.added_agent()?;
+    Some((its.version.parse().ok()?, its))
+}
+
+fn know_the_added(view: &mut View, used: &BTreeSet<Harness>) {
+    let state = &view.index().state;
+    let added = used.iter().filter(|of| of.is_added());
+    let added = added.filter_map(|of| Some((*of, added_version(state, *of)?)));
+    let added: BTreeMap<_, _> = added.collect();
+    let mine = view.mine::<State>().agents.known.iter();
+    let mine = mine.filter(|(of, _)| of.is_added());
+    let mine: BTreeMap<_, _> = mine.map(|(of, its)| (*of, its.is)).collect();
+    if mine == added {
+        return;
+    }
+    let at_ms = now_ms();
+    let known = &mut view.mine_mut::<State>().agents.known;
+    known.retain(|of, _| !of.is_added());
+    known.extend(added.into_iter().map(|(of, is)| {
+        let elsewhere = BTreeMap::new();
+        let its = Looked {
+            is,
+            elsewhere,
+            at_ms,
+        };
+        (of, its)
+    }));
+    show(view);
+}
+
+fn added_version(state: &shared::State, of: Harness) -> Option<Version> {
+    added(state, of).map(|(version, _)| version)
+}
+
 pub fn follow(view: &mut View) {
-    let used = used(view);
+    let mut used = used(view);
+    know_the_added(view, &used);
+    used.retain(|of| !of.is_added());
     let keys = used.iter().map(|of| key(*of)).collect();
     view.work(|work| {
         work.keep_only(Kind::NewestAgents, &keys);
@@ -208,6 +245,9 @@ pub fn tell(view: &mut View, worker: DeviceId) {
 
 pub async fn check(gateway: &Gateway, of: Harness) -> NewestAgent {
     let asked = gateway.with(|core| {
+        if of.is_added() {
+            return None;
+        }
         let (mut view, now) = (core.view(), now_ms());
         let known = view.mine::<State>().agents.known.get(&of);
         let oldest = now.saturating_sub(JUST_NOW.as_millis() as u64);
@@ -232,7 +272,7 @@ pub async fn check_all(gateway: &Gateway) -> BTreeMap<String, NewestAgent> {
     let mut looks = JoinSet::new();
     for of in used {
         let gateway = gateway.clone();
-        looks.spawn(async move { (of.name().to_owned(), check(&gateway, of).await) });
+        looks.spawn(async move { (of.reported_as().to_owned(), check(&gateway, of).await) });
     }
     looks.join_all().await.into_iter().collect()
 }
@@ -240,6 +280,19 @@ pub async fn check_all(gateway: &Gateway) -> BTreeMap<String, NewestAgent> {
 async fn find(gateway: &Gateway, asked: AskForAgent) -> std::result::Result<AgentFile, String> {
     let of = asked.harness;
     knows_system(&asked.system).map_err(|error| error.to_string())?;
+    if of.is_added() {
+        let its = gateway.with(|core| added(&core.view().index().state, of));
+        let (version, agent) = its.ok_or_else(|| NOT_KNOWN.to_owned())?;
+        let its = agent.get.get(&asked.system);
+        let its = its.ok_or_else(|| format!("{} has none for {}", of.name(), asked.system))?;
+        return Ok(AgentFile {
+            version: version.to_string(),
+            url: its.url.clone(),
+            sum: its.sha256.clone(),
+            signature: None,
+            program: its.file.clone(),
+        });
+    }
     let checked = match is_one_for_all(of) {
         true => Some(check(gateway, of).await),
         false => None,
@@ -475,6 +528,31 @@ mod tests {
         assert_eq!(too_old, "the newest one there is, 0.200.0, is too old");
         let odd = file(&bench.gateway, wants(CODEX, "../x", "0.150.0")).await;
         assert_eq!(odd.unwrap_err().to_string(), "meh has no agents for ../x");
+    }
+
+    #[tokio::test]
+    async fn an_agent_from_an_extension_comes_from_where_it_says_and_only_that_version() {
+        let bench = Bench::new().await;
+        let pi = Harness::added("pi").unwrap();
+        let state = bench.gateway.index().state;
+        let its = state.extensions[pi.slug()].added_agent().unwrap();
+        let asks = async |of: Harness, system: &str| {
+            let file = file(&bench.gateway, wants(of, system, "0.0.0")).await;
+            file.map_err(|error| error.to_string())
+        };
+        let found = asks(pi, "darwin-arm64").await.unwrap();
+        let said = &its.get["darwin-arm64"];
+        assert_eq!(
+            (found.version, found.program),
+            (its.version, said.file.clone())
+        );
+        assert_eq!(
+            (found.url, found.sum),
+            (said.url.clone(), said.sha256.clone())
+        );
+        let gone = asks(Harness::added("gone").unwrap(), "linux-x64").await;
+        assert_eq!(gone.unwrap_err(), NOT_KNOWN);
+        assert!(bench.npm.asked().is_empty());
     }
 
     #[tokio::test]

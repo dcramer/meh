@@ -1045,6 +1045,7 @@ mod tests {
             harness: Harness::ClaudeCode,
             program: crate::runner::ProgramSpec::default(),
             sidecar: None,
+            adapter: None,
             sign_in: SignInSpec::default(),
             folder: "/work".into(),
             title: None,

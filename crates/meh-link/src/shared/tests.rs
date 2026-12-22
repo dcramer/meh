@@ -20,7 +20,7 @@ fn a_suspension_says_what_was_wrong_but_not_that_the_device_was_new() {
 fn a_profile_from_a_later_meh_isnt_taken_for_a_removed_one() {
     let (later, gone) = (ProfileId::made_at(1), ProfileId::made_at(2));
     let mut state = json!(State::default());
-    let its = json!({"name": "Pi", "harness": "pi", "account": {"type": "api_key"}});
+    let its = json!({"name": "Pi", "harness": "pi", "account": {"type": "from_later"}});
     state["profiles"] = json!({later.to_string(): its});
     let state: State = serde_json::from_value(state).unwrap();
     assert!(state.has_profile(later) && !state.has_profile(gone));

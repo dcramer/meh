@@ -129,7 +129,7 @@ fn index_with_everything() -> Index {
     });
     let device = json!({"since_ms": 1, "why": "copied_key"});
     let mut all = serde_json::to_value(&index).unwrap();
-    let agent = serde_json::to_value(Harness::ALL[0]).unwrap();
+    let agent = serde_json::to_value(Harness::IN_MEH[0]).unwrap();
     let agent = agent.as_str().unwrap();
     let start = json!({
         "id": starting, "on": {"on": "computer", "id": worker}, "project": project,

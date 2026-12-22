@@ -146,6 +146,7 @@ impl Registry {
             url: listing.dist.tarball,
             sum: listing.dist.integrity,
             signature,
+            program: None,
         })
     }
 }

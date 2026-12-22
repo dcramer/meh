@@ -55,7 +55,7 @@ pub fn of_profile(index: &Index, id: ProfileId) -> Vec<SignInTo> {
 fn whose_key(index: &Index, profile: ProfileId) -> Option<String> {
     let its = index.state.profiles.get(&profile)?;
     match &its.account {
-        Account::ApiKey { .. } => Some(about(its.harness).key.from.to_owned()),
+        Account::ApiKey { .. } => Some(about(its.harness).key.as_ref()?.from.to_owned()),
         account => Some(index.state.extension_name(account.provider()?)),
     }
 }

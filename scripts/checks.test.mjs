@@ -91,8 +91,8 @@ test('mehd is linked for a Mac again only when what it links differs, whichever 
   assert.notEqual(linked({ script: 'two' }), linked());
 });
 
-test('Claude Code and Codex run when what meh does with them changes, or nobody says what did', () => {
-  for (const file of ['agents/claude.mjs', 'crates/mehd/src/adapter.rs', 'crates/mehd/src/adapter/agents.rs', 'crates/mehd/src/harness/codex.rs', 'crates/mehd/src/worker/actor/asking.rs', 'crates/mehd/src/worker/actor/resting.rs', 'crates/mehd/tests/all/harness/mind.rs']) {
+test('the real agents run when what meh does with them changes, or nobody says what did', () => {
+  for (const file of ['agents/claude.mjs', 'crates/mehd/src/adapter.rs', 'crates/mehd/src/adapter/agents.rs', 'crates/mehd/src/harness/codex.rs', 'crates/mehd/src/worker/actor/asking.rs', 'crates/mehd/src/worker/actor/resting.rs', 'crates/mehd/tests/all/harness/mind.rs', 'crates/mehd/tests/all/adapted.rs', 'crates/meh-extensions/extensions/pi/session.mjs']) {
     assert.ok(existsSync(join(root, file)) && touchesAHarness(['README.md', file]), file);
   }
   assert.ok(touchesAHarness(undefined));

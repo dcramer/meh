@@ -310,6 +310,10 @@ impl Desk {
     }
 
     async fn ask_a_new_agent(&self, of: for_worker::Skills) -> Result<Vec<Skill>, String> {
+        let agent = self.0.catalog.harness(of.profile);
+        if let Some(agent) = agent.filter(|agent| agent.is_added()) {
+            self.used_agent(agent);
+        }
         let (folder, packs) = tokio::join!(self.its_folder(&of), self.packs(of.project));
         let looks = Looks {
             profile: of.profile,

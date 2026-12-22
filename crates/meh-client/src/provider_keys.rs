@@ -128,7 +128,7 @@ fn may_use(state: &State, key: KeyId, agent: Harness, id: ProfileId) -> bool {
 }
 
 pub fn that_can_use(state: &State, provider: &str) -> Vec<Harness> {
-    let all = Harness::ALL.into_iter();
+    let all = state.agents();
     all.filter(|agent| state.may_use(*agent, provider))
         .collect()
 }

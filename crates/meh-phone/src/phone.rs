@@ -4782,7 +4782,7 @@ mod tests {
                 is: Some(Listed {
                     run: 7,
                     device,
-                    harness: Harness::ALL[0],
+                    harness: Harness::IN_MEH[0],
                     terminal: None,
                     is,
                 }),
@@ -4801,7 +4801,7 @@ mod tests {
         };
         bench.ask(json!({
             "ask": "start_agent_sign_in", "device": device, "profile": profile,
-            "harness": Harness::ALL[0].slug(),
+            "harness": Harness::IN_MEH[0].slug(),
         }));
         assert_eq!(stages(&mut bench)[0]["stage"], "starting");
         bench.actor.finished(Done::AgentSignInBegan(profile, Ok(7)));

@@ -61,7 +61,7 @@ fn setup(harness: Harness) -> Option<Vec<Setup>> {
             codex(RunsIn::ItsOwn, &[]),
             codex(RunsIn::TheirFolder, &["a-personal-rule"]),
         ]),
-        Harness::Antigravity => None,
+        Harness::Antigravity | Harness::Added(_) => None,
     }
 }
 
@@ -138,7 +138,7 @@ async fn reads_only_what_every_device_has(
 fn a_thread_reads_only_what_every_device_has() {
     with_a_home(|home| {
         without_the_internet(async {
-            for harness in Harness::ALL {
+            for harness in Harness::IN_MEH {
                 for setup in setup(harness).into_iter().flatten() {
                     reads_only_what_every_device_has(harness, setup, false, home).await;
                 }

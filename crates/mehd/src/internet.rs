@@ -157,6 +157,15 @@ async fn addresses_of(name: String) -> io::Result<Vec<IpAddr>> {
     Ok(found.map(|address| address.ip()).collect())
 }
 
+fn as_meh_asks(builder: ClientBuilder) -> ClientBuilder {
+    builder
+        .user_agent("meh")
+        .redirect(Policy::none())
+        .referer(false)
+        .connect_timeout(CONNECTS_WITHIN)
+        .pool_idle_timeout(STAYS_CONNECTED)
+}
+
 impl Internet {
     pub fn usual() -> Self {
         Self::made(|builder| builder)
@@ -184,6 +193,14 @@ impl Internet {
         }
     }
 
+    pub fn through_a_sandboxes_door() -> Self {
+        let client = as_meh_asks(tls::internet()).build();
+        Self {
+            client: client.ok(),
+            names: None,
+        }
+    }
+
     pub fn nowhere() -> Self {
         Self {
             client: None,
@@ -202,13 +219,7 @@ impl Internet {
     }
 
     fn with(builder: ClientBuilder, names: Option<Names>) -> Self {
-        let builder = builder
-            .https_only(true)
-            .user_agent("meh")
-            .redirect(Policy::none())
-            .referer(false)
-            .connect_timeout(CONNECTS_WITHIN)
-            .pool_idle_timeout(STAYS_CONNECTED);
+        let builder = as_meh_asks(builder).https_only(true);
         let builder = match &names {
             Some(names) => builder.dns_resolver(names.clone()).no_proxy(),
             None => builder,

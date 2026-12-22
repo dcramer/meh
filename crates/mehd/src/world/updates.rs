@@ -68,7 +68,7 @@ async fn turns_start_again_when_a_new_version_cant_be_put_in_place() {
 async fn an_agents_update_waits_for_its_turns_but_not_for_one_that_is_only_open() {
     let world = World::new(1);
     let desk = &world.devices[HERE];
-    let agent = Harness::ALL[0];
+    let agent = Harness::IN_MEH[0];
     let now = || (desk.has_a_turn(agent), desk.is_agent_open(agent));
     assert_eq!(now(), (false, false));
 

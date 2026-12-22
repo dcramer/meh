@@ -75,7 +75,7 @@ fn name_by_a_newer_one(tx: &Transaction, profile: &Value) -> Result<Option<Strin
     let mut names = all.collect::<rusqlite::Result<Vec<_>>>()?;
     names.retain(|name| {
         let agent = name.strip_suffix(&ending);
-        agent.is_some_and(|agent| Harness::ALL.iter().all(|known| known.slug() != agent))
+        agent.is_some_and(|agent| Harness::IN_MEH.iter().all(|known| known.slug() != agent))
     });
     Ok(names.pop().filter(|_| names.is_empty()))
 }

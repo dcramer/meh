@@ -35,6 +35,7 @@ async fn stops_while_idle_and_comes_back(harness: Harness) {
             format!("Use run_command {}", json!({"CommandLine": serve})),
             json!({"CommandLine": "sleep 9", "runs_on": true}),
         ),
+        Harness::Added(_) => panic!("the kit in adapted.rs tests it"),
     };
     let thread = bench.thread(&worker, &serve).await;
     assert_eq!(ends(&mut updates).await, TurnEnd::Finished);

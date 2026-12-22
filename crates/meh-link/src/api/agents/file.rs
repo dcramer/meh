@@ -24,4 +24,6 @@ pub struct AgentFile {
     pub sum: String,
     #[serde(default)]
     pub signature: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
 }

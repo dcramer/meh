@@ -54,7 +54,7 @@ fn key((profile, with): &Lookup) -> Key {
 }
 
 pub(super) fn version(info: &WorkerInfo, harness: Harness) -> Option<&str> {
-    let its = info.agents.versions.get(harness.name())?;
+    let its = info.agents.versions.get(harness.reported_as())?;
     Some(its.version.as_str()).filter(|version| !version.is_empty())
 }
 
@@ -125,7 +125,10 @@ fn who_could_look(view: &View) -> BTreeMap<Lookup, BTreeSet<DeviceId>> {
             let agents = &info.agents;
             let can_look = info.online
                 && agents.profiles.contains(profile)
-                && agents.installed.iter().any(|of| of == its.harness.name());
+                && agents
+                    .installed
+                    .iter()
+                    .any(|of| of == its.harness.reported_as());
             if can_look {
                 let version = version(info, its.harness).map(str::to_owned);
                 let with = version.map_or(With::Unknown(*device), With::Version);

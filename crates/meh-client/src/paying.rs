@@ -17,7 +17,7 @@ pub enum KeyFrom {
 impl KeyFrom {
     pub fn name(&self) -> &str {
         match self {
-            Self::Maker(agent) => about(*agent).key.from,
+            Self::Maker(agent) => about(*agent).key.as_ref().map_or("", |key| key.from),
             Self::Provider(its) => &its.name,
         }
     }
@@ -53,7 +53,9 @@ pub fn plans(agents: &[Harness]) -> Vec<(Harness, &'static Way)> {
 }
 
 pub fn keys(state: &State, agents: &[Harness]) -> Vec<KeyFrom> {
-    let makers = agents.iter().copied().map(KeyFrom::Maker);
+    let makers = agents.iter().copied();
+    let makers = makers.filter(|agent| about(*agent).key.is_some());
+    let makers = makers.map(KeyFrom::Maker);
     let providers = providers(state).into_iter().map(KeyFrom::Provider);
     makers.chain(providers).collect()
 }

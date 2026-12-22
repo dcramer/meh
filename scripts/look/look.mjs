@@ -43,6 +43,7 @@ const USAGE = `./dev look start            build meh and open it as someone new 
 ./dev look see              what can be clicked now
 ./dev look stop
 
+LOOK_PI=/path/to/pi ./dev look start --connectors    the real Pi, with an OpenRouter key such as sk-or-1.
 LOOK_BESIDE=macbook ./dev look start    another computer, new to meh, which finds the first one's gateway.
                             Put it before do, see and stop too
 
@@ -154,6 +155,11 @@ function furnish({ agents, theme, wsl, ssh, signedIn, projects, found, connector
   about('@openai/codex', { version: '0.178.0' });
   program('antigravity/antigravity', 'antigravity.mjs');
   put(join(base, 'agents/antigravity/version'), '1.5.32');
+  if (process.env.LOOK_PI) {
+    put(join(base, 'agents/pi/run'), `#!/bin/sh\nexec "${process.env.LOOK_PI}" "$@"\n`, 0o755);
+    put(join(base, 'agents/pi/program'), 'run');
+    put(join(base, 'agents/pi/version'), '1.10.0');
+  }
   put(join(base, 'agents/claude.mjs'), `import ${JSON.stringify(agent('claude.mjs'))};\n`);
   if (agents.includes('claude')) put(join(home, '.claude/.credentials.json'), '{}');
   for (const name of signedIn) put(join(base, 'ssh', name, '.claude/.credentials.json'), '{}');

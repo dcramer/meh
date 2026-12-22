@@ -1,14 +1,37 @@
+mod added;
+
 use crate::id::KeyId;
-use serde::{Deserialize, Serialize};
+use added::Added;
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use std::{fmt, str::FromStr};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS), ts(type = "string"))]
 pub enum Harness {
     ClaudeCode,
     Codex,
     Antigravity,
+    Added(Added),
+}
+
+impl Serialize for Harness {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(match self {
+            Self::ClaudeCode => KEPT_AS_CLAUDE_CODE,
+            its => its.slug(),
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for Harness {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        let kept = String::deserialize(from)?;
+        if kept == KEPT_AS_CLAUDE_CODE {
+            return Ok(Self::ClaudeCode);
+        }
+        let its = kept.parse().ok().filter(|its| *its != Self::ClaudeCode);
+        its.ok_or_else(|| D::Error::custom(UnknownHarness))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -35,6 +58,8 @@ struct Named {
     plan_token: Option<&'static str>,
     site: Site,
 }
+
+const KEPT_AS_CLAUDE_CODE: &str = "claude_code";
 
 const CLAUDE_CODE: Named = Named {
     name: "Claude Code",
@@ -116,58 +141,100 @@ impl FromStr for Harness {
     type Err = UnknownHarness;
 
     fn from_str(slug: &str) -> Result<Self, UnknownHarness> {
-        let mut all = Self::ALL.into_iter();
+        let mut all = Self::IN_MEH.into_iter();
         all.find(|harness| harness.slug() == slug)
+            .or_else(|| Self::added(slug))
             .ok_or(UnknownHarness)
     }
 }
 
 impl Harness {
-    pub const ALL: [Self; 3] = [Self::ClaudeCode, Self::Codex, Self::Antigravity];
+    pub const IN_MEH: [Self; 3] = [Self::ClaudeCode, Self::Codex, Self::Antigravity];
 
-    const fn named(self) -> &'static Named {
+    pub fn added(id: &str) -> Option<Self> {
+        let is_in_meh = Self::IN_MEH.iter().any(|of| of.slug() == id);
+        let added = Added::of(id).filter(|_| !is_in_meh);
+        added.map(Self::Added)
+    }
+
+    pub fn is_called(id: &str, name: &str) {
+        if let Some(Self::Added(added)) = Self::added(id) {
+            added.is_called(name);
+        }
+    }
+
+    pub fn is_added(self) -> bool {
+        matches!(self, Self::Added(_))
+    }
+
+    const fn named(self) -> Option<&'static Named> {
         match self {
-            Self::ClaudeCode => &CLAUDE_CODE,
-            Self::Codex => &CODEX,
-            Self::Antigravity => &ANTIGRAVITY,
+            Self::ClaudeCode => Some(&CLAUDE_CODE),
+            Self::Codex => Some(&CODEX),
+            Self::Antigravity => Some(&ANTIGRAVITY),
+            Self::Added(_) => None,
         }
     }
 
     pub fn in_a_sandbox(self, account: &Account) -> InASandbox {
         match (self, account) {
             (Self::ClaudeCode | Self::Codex, Account::ApiKey { .. } | Account::Provider { .. })
-            | (Self::Codex, Account::ChatGpt { .. }) => InASandbox::ThroughMeh,
+            | (Self::Codex, Account::ChatGpt { .. })
+            | (Self::Added(_), Account::Provider { .. }) => InASandbox::ThroughMeh,
             (Self::ClaudeCode, Account::Subscription { .. }) => InASandbox::SignsInApart,
             _ => InASandbox::CantRun,
         }
     }
 
-    pub const fn site(self) -> &'static Site {
-        &self.named().site
+    pub const fn site(self) -> Option<&'static Site> {
+        match self.named() {
+            Some(named) => Some(&named.site),
+            None => None,
+        }
     }
 
     pub fn name(self) -> &'static str {
-        self.named().name
+        match self {
+            Self::Added(added) => added.name(),
+            its => its.named().map_or("", |named| named.name),
+        }
     }
 
     pub fn short_name(self) -> &'static str {
-        self.named().short
+        self.named()
+            .map_or_else(|| self.name(), |named| named.short)
     }
 
     pub fn slug(self) -> &'static str {
-        self.named().slug
+        match self {
+            Self::Added(added) => added.id(),
+            its => its.named().map_or("", |named| named.slug),
+        }
+    }
+
+    pub fn reported_as(self) -> &'static str {
+        match self {
+            Self::Added(added) => added.id(),
+            its => its.name(),
+        }
+    }
+
+    pub fn reported(name: &str) -> Option<Self> {
+        let mut all = Self::IN_MEH.into_iter();
+        all.find(|of| of.name() == name)
+            .or_else(|| Self::added(name))
     }
 
     pub fn provider(self) -> &'static str {
-        self.named().provider
+        self.named().map_or("", |named| named.provider)
     }
 
     pub fn main_limit(self) -> &'static str {
-        self.named().main_limit
+        self.named().map_or("", |named| named.main_limit)
     }
 
     pub fn plan_token(self) -> Option<&'static str> {
-        self.named().plan_token
+        self.named()?.plan_token
     }
 }
 
@@ -233,7 +300,8 @@ impl Account {
     }
 
     pub fn way_name(way: &str) -> String {
-        let mut named = Harness::ALL.iter().flat_map(|of| of.named().other_ways);
+        let named = Harness::IN_MEH.iter().filter_map(|of| of.named());
+        let mut named = named.flat_map(|named| named.other_ways);
         match named.find(|(id, _)| *id == way) {
             Some((_, name)) => (*name).to_owned(),
             None => format!("{way} on the device"),
@@ -244,7 +312,7 @@ impl Account {
         match self {
             Self::ApiKey { .. } | Self::Provider { .. } | Self::AgentPlatform { .. } => true,
             Self::OnDevice { way } => {
-                let mut tokens = Harness::ALL.iter().filter_map(|of| of.plan_token());
+                let mut tokens = Harness::IN_MEH.iter().filter_map(|of| of.plan_token());
                 tokens.all(|token| token != way)
             }
             Self::Subscription { .. } | Self::ChatGpt { .. } => false,

@@ -27,6 +27,7 @@ async fn goes_on_without_its_session(harness: Harness, as_it_is: bool) {
         Harness::ClaudeCode => "projects",
         Harness::Codex => "sessions",
         Harness::Antigravity => "antigravity-cli/conversations",
+        Harness::Added(_) => panic!("the kit in adapted.rs tests it"),
     });
     let (agents, worker) = bench.start();
     let mut updates = worker.updates();
@@ -48,7 +49,7 @@ async fn goes_on_without_its_session(harness: Harness, as_it_is: bool) {
     }
     worker.stop().await;
     drop((worker, updates));
-    agents.forget(bench.profile, &first);
+    agents.forget(bench.profile, &first).await.unwrap();
     drop(agents);
 
     let (_agents, worker) = bench.start();

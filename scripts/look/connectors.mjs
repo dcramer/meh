@@ -103,14 +103,14 @@ async function answer(request, response) {
   const { pathname, searchParams } = new URL(request.url, here);
   if (icons.sites().includes(host)) return icons.answer(host, pathname, response);
   const say = (it, status = 200) => response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(it));
-  if (openrouter.hosts().includes(host)) {
-    const { status, body: its } = await openrouter.answers(new URL(request.url, here), request.headers.authorization);
-    return say(its, status);
-  }
   const parts = [];
   for await (const part of request) parts.push(part);
   const bytes = Buffer.concat(parts);
   const body = bytes.toString();
+  if (openrouter.hosts().includes(host)) {
+    const { status, body: its, stream } = await openrouter.answers(new URL(request.url, here), request.headers.authorization, body);
+    return stream ? response.writeHead(status, { 'content-type': 'text/event-stream' }).end(stream) : say(its, status);
+  }
   if (github.hosts().includes(host)) {
     const { status, body: its, headers } = github.answers(new URL(request.url, here), request, body);
     return response.writeHead(status, { 'content-type': 'application/json', ...headers }).end(its);

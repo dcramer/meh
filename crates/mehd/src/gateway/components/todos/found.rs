@@ -197,8 +197,8 @@ fn agent_is(index: &Index, device: DeviceId, agent: Harness) -> AgentIs {
         return AgentIs::Unsure;
     };
     let versions = index.workers.get(&device).map(|info| &info.agents.versions);
-    let next = versions.and_then(|all| all.get(agent.name())?.next.as_ref());
-    let newest = index.newest_agents.get(agent.name());
+    let next = versions.and_then(|all| all.get(agent.reported_as())?.next.as_ref());
+    let newest = index.newest_agents.get(agent.reported_as());
     let was_looked_for = newest.is_some_and(|its| its.as_of_ms > 0);
     match (&its.behind, its.is) {
         (Some(AgentUpdate::Failed { tries_again, .. }), _) => AgentIs::Failing {
@@ -235,7 +235,7 @@ pub(super) fn was_just_asked(index: &Index, what: What) -> bool {
 fn of_agents(index: &Index, found: &mut Found) {
     for failed_on in index.workers.keys().copied() {
         let here = |agent: &Harness| place::runs_agent(index, failed_on, *agent);
-        for agent in Harness::ALL.into_iter().filter(here) {
+        for agent in index.state.agents().filter(here) {
             if let AgentIs::Failing { .. } = agent_is(index, failed_on, agent) {
                 found
                     .entry(What::FailedAgent { failed_on, agent })

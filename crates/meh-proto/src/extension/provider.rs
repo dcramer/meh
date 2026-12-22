@@ -98,6 +98,10 @@ impl Place {
         path_of(&self.at)
     }
 
+    pub fn over_https(&self) -> String {
+        format!("https://{}{}", self.host(), self.path())
+    }
+
     pub fn sends<'a>(&'a self, key: &'a str) -> impl Iterator<Item = (&'a str, String)> {
         let all = self.sends.iter();
         all.map(move |(name, value)| (name.as_str(), value.replace(KEY, key)))

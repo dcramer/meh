@@ -9,7 +9,7 @@ reading, not legal advice, of 17 December 2026.
 | --- | --- |
 | **The program is the maker's own.** meh gets it from them, checks it, and never writes to it | `mehd/src/install` |
 | **Its prompt and its tools are its own.** meh adds nothing to the prompt. It adds an MCP server, the [skills people picked](#skills), hooks that tell only meh something, and a folder at the start of its `PATH` with the commands that extensions bring | The lists below |
-| **Only supported ways in:** the Agent SDK, `codex app-server`, `agy acp` and `agy usage`, with options on a list | The lists below |
+| **Only supported ways in:** the Agent SDK, `codex app-server`, `agy acp`, `agy usage` and `pi --mode rpc`, with options on a list | The lists below, and `session.mjs` in Pi's extension |
 | **Signing in is the maker's own flow.** meh never reads Claude's or Google's tokens | `Agents::sign_in` |
 | **One person's account does that person's work.** No sharing, and no switching accounts to get past a limit | A thread's profile can't change |
 | **The agent says it's run by meh** | `initialize` in each session |

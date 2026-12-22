@@ -123,6 +123,7 @@ struct Echoes;
 impl Catalog for Echoes {
     fn prepare(&self, launch: Launch) -> Reply<'_, Prepared, NotStarted> {
         let spec = StartSession {
+            adapter: None,
             thread: launch.thread,
             harness: Harness::Codex,
             program: ProgramSpec::default(),

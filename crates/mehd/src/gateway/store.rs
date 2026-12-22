@@ -382,7 +382,7 @@ mod tests {
         let older = ["codex-key-4f2a", "claude-key-4f2a"];
         let person = r#"{"harness":"codex","account":{"type":"on_device","way":"bedrock"}}"#;
         let later = r#"{"harness":"later","account":{"type":"api_key","ends":"4f2a"}}"#;
-        for (fifth, is_known) in [(person, true), (later, false), ("{}", false)] {
+        for (fifth, is_known) in [(person, true), (later, true), ("{}", false)] {
             let mut db = Connection::open_in_memory().unwrap();
             migrate(&mut db, None, &STEPS[..19]).unwrap();
             let add = "INSERT INTO settings VALUES ('profile', ?1, ?2)";

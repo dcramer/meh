@@ -102,6 +102,7 @@ impl Catalog for Office {
             harness: Harness::ClaudeCode,
             program: ProgramSpec::default(),
             sidecar: None,
+            adapter: None,
             sign_in: SignInSpec::default(),
             folder: launch.folder,
             title: launch.title,

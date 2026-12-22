@@ -53,7 +53,7 @@ pub fn agent_choices(state: &State) -> Vec<Value> {
             "harness": harness.slug(),
             "name": harness.name(),
             "icon": agent_icon(harness),
-            "site_name": about(harness).site.name,
+            "site_name": about(harness).site.map(|site| site.name),
         })
     });
     agents.collect()
@@ -82,7 +82,7 @@ fn key_from(state: &State, from: &KeyFrom) -> Value {
     let (harness, starts, icon, needs_a_name) = match from {
         KeyFrom::Maker(agent) => (
             Some(agent.slug()),
-            about(*agent).key.starts,
+            about(*agent).key.as_ref().map_or("", |key| key.starts),
             agent_icon(*agent),
             false,
         ),
@@ -381,6 +381,7 @@ async fn answer(mut stream: TcpStream) -> io::Result<Option<String>> {
 mod tests {
     use super::*;
     use meh_link::{api::WorkerInfo, keys::DeviceKey, shared::Device};
+    use meh_proto::extension::{Kept, Package};
     use std::collections::BTreeSet;
 
     #[test]
@@ -542,5 +543,24 @@ mod tests {
             all[0]["agent_update"]["behind"].as_array().unwrap().len(),
             0
         );
+    }
+
+    #[test]
+    fn an_added_agent_has_no_page_or_key_of_its_own() {
+        let manifest = include_str!("../../meh-extensions/extensions/pi/plugin.json");
+        let package = Package::new(manifest.to_owned(), "");
+        let mut state = State::default();
+        let kept = Kept::without_files(&package);
+        state.extensions.insert("pi".to_owned(), kept);
+        let agents = agent_choices(&state);
+        let pi = agents.iter().find(|its| its["harness"] == "pi").unwrap();
+        assert_eq!(
+            (&pi["name"], &pi["site_name"]),
+            (&json!("Pi"), &Value::Null)
+        );
+        let keys = ways_to_pay(&state)["keys"].take();
+        let keys = keys.as_array().unwrap().iter();
+        let whose: Vec<_> = keys.map(|key| key["name"].clone()).collect();
+        assert_eq!(whose, ["Anthropic", "OpenAI", "Gemini"]);
     }
 }

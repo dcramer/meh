@@ -26,6 +26,8 @@ struct Said {
     pricing: Option<Pricing>,
     #[serde(default)]
     created: Option<u64>,
+    #[serde(default)]
+    context_length: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -40,6 +42,8 @@ struct Pricing {
 struct Architecture {
     #[serde(default)]
     output_modalities: Option<Vec<String>>,
+    #[serde(default)]
+    input_modalities: Option<Vec<String>>,
 }
 
 #[derive(Default, Deserialize)]
@@ -84,7 +88,9 @@ impl Said {
             all.as_ref()
                 .is_none_or(|all| all.iter().any(|its| its == what))
         };
-        let writes = self.architecture.and_then(|its| its.output_modalities);
+        let (writes, reads) = self.architecture.map_or((None, None), |its| {
+            (its.output_modalities, its.input_modalities)
+        });
         if !has(&self.supported_parameters, "tools") || !has(&writes, "text") {
             return None;
         }
@@ -118,6 +124,8 @@ impl Said {
             efforts,
             apis,
             price: self.pricing.and_then(|its| its.read()),
+            context: self.context_length,
+            sees_images: reads.is_some_and(|all| all.iter().any(|its| its == "image")),
             came_ms: self.created.map(|seconds| seconds.saturating_mul(1000)),
         })
     }

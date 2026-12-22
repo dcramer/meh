@@ -1,6 +1,9 @@
 use crate::{
     gateway::{View, components::agents, shared::sign_ins},
-    secrets::{account_name, connector_secrets, is_chatgpt, is_provider_key, key_of, profile_key},
+    secrets::{
+        account_name, connector_secrets, is_chatgpt, is_provider_key, key_of, profile_key,
+        provider_key,
+    },
 };
 use meh_link::{
     api::{Lent, order::Lend},
@@ -9,7 +12,7 @@ use meh_link::{
 };
 use meh_proto::{
     id::{DeviceId, ProfileId},
-    profile::Account,
+    profile::{Account, Harness},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,13 +25,19 @@ pub fn lend(view: &mut View) {
 
 fn has_a_use_for(view: &View, worker: DeviceId) -> Lend {
     let index = view.index();
+    let links = view.links_as(worker);
+    let knows = |agent: Harness| {
+        let its = index.state.extensions.get(agent.slug());
+        its.is_none_or(|its| its.is_known_to(links.knows_extensions))
+    };
     let profiles = index.state.profiles.iter();
     let profiles: Vec<_> = profiles
         .filter(|(id, _)| place::could_run(index, worker, **id))
+        .filter(|(_, its)| !its.harness.is_added() || knows(its.harness))
         .collect();
     let keys = profiles.iter();
     let keys = keys.filter_map(|(id, profile)| key_of(**id, profile));
-    let knows_providers = view.links_as(worker).knows_providers();
+    let knows_providers = links.knows_providers();
     let keys = keys.filter(|name| knows_providers || !is_provider_key(name));
     let held = |name: String| {
         let kept = match is_chatgpt(&name) {
@@ -48,12 +57,19 @@ fn has_a_use_for(view: &View, worker: DeviceId) -> Lend {
     });
     let theirs = connectors.iter();
     let theirs = theirs.flat_map(|(id, connector)| connector_secrets(**id, connector));
+    let provider_keys = profiles.iter().filter_map(|(_, its)| {
+        let is_for_it = knows_providers && its.harness.is_added();
+        its.account.provider_key().filter(|_| is_for_it)
+    });
+    let offers = provider_keys.map(|key| (provider_key(key), agents::details(view, key)));
+    let offers = offers.collect();
     let all = keys.chain(theirs);
     let mut lent: BTreeMap<_, _> = all.filter_map(held).collect();
     lent.extend(as_older_ones_look_for_them(view, &profiles));
     Lend {
         lent: Lent(lent),
         signed_in_ms: signed_in_ms.collect(),
+        offers,
     }
 }
 
@@ -209,6 +225,51 @@ mod tests {
         };
         assert_eq!(lent_to(SINCE_AGENTS - 1), [""; 0]);
         assert_eq!(lent_to(SINCE_AGENTS), [secret]);
+    }
+
+    #[test]
+    fn an_agent_from_an_extension_is_told_of_its_models_too() {
+        let bench = Bench::new();
+        let gateway = &bench.gateway;
+        let key = KeyId::made_at(1);
+        let secret = "sk-or-one-4f2a";
+        let agents = [Harness::Codex, Harness::added("pi").unwrap()];
+        let its = agents.into_iter().zip(1..).map(|(harness, at)| {
+            let profile = Profile {
+                name: "OpenRouter".to_owned(),
+                harness,
+                account: Account::at_provider("openrouter", key, secret),
+                group: None,
+            };
+            (ProfileId::made_at(at), profile)
+        });
+        let its: Vec<_> = its.collect();
+        let _link = gateway.links_as(gateway.id(), Links::OURS);
+        let offered = || {
+            let lent = gateway.with(|core| has_a_use_for(&core.view(), gateway.id()));
+            assert_eq!(lent.lent.0[&provider_key(key)], secret);
+            lent.offers.into_keys().collect::<Vec<_>>()
+        };
+        bench
+            .edits(|state| state.add_key(key, its[..1].to_vec()).unwrap())
+            .unwrap();
+        bench.is_given(&SecretId::Provider { key }, secret).unwrap();
+        assert_eq!(offered(), [""; 0], "Codex has a list of its own");
+        bench
+            .edits(|state| state.profiles.extend(its.clone()))
+            .unwrap();
+        assert_eq!(offered(), [provider_key(key)]);
+        bench
+            .edits(|state| drop(state.profiles.remove(&its[0].0)))
+            .unwrap();
+        assert_eq!(offered(), [provider_key(key)]);
+        let before_added_agents = Links {
+            knows_extensions: SINCE_AGENTS,
+            ..Links::OURS
+        };
+        let _older = gateway.links_as(gateway.id(), before_added_agents);
+        let lent = gateway.with(|core| has_a_use_for(&core.view(), gateway.id()));
+        assert!(lent.lent.0.is_empty() && lent.offers.is_empty());
     }
 
     #[test]

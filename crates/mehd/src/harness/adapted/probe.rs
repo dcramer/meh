@@ -1,0 +1,247 @@
+use super::protocol as wire;
+use crate::{
+    adapter::{Asks, Known},
+    rpc::{self, Peer, RpcError},
+};
+use meh_proto::{profile::Model, skills::Skill};
+use serde::{Serialize, de::DeserializeOwned};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tokio::io::{AsyncRead, AsyncWrite};
+
+const LARGEST: u64 = 16 * 1024 * 1024;
+const MOST: usize = 5_000;
+const SHORTEST_SESSION: usize = 16;
+const WITHIN: Duration = Duration::from_secs(60);
+
+pub struct Probe {
+    name: String,
+    keeps_in: PathBuf,
+    peer: Peer,
+}
+
+fn is_of(session: &str, keeps_in: &Path, path: &Path) -> bool {
+    let is_there = |keeps_in: PathBuf| {
+        let around = path.parent()?.canonicalize().ok()?;
+        let name = path.file_name()?.to_str()?;
+        Some(around.starts_with(keeps_in) && name.contains(session))
+    };
+    session.len() >= SHORTEST_SESSION
+        && keeps_in.canonicalize().ok().and_then(is_there) == Some(true)
+}
+
+impl Probe {
+    pub async fn open(
+        name: &str,
+        reader: impl AsyncRead + Unpin + Send + 'static,
+        writer: impl AsyncWrite + Unpin + Send + 'static,
+        open: &wire::Open,
+    ) -> Result<Self, String> {
+        let (peer, _) = rpc::connect_within(LARGEST, |_| Ok(()), reader, writer, None);
+        let its = Self {
+            name: name.to_owned(),
+            keeps_in: open.keeps_in.clone(),
+            peer,
+        };
+        its.asks::<serde_json::Value>(wire::OPEN, open).await?;
+        Ok(its)
+    }
+
+    async fn reply<A: DeserializeOwned>(
+        &self,
+        method: &str,
+        asked: &impl Serialize,
+    ) -> Result<Result<A, RpcError>, String> {
+        let name = &self.name;
+        let asked = serde_json::to_value(asked).expect("the protocol is plain JSON");
+        let reply = tokio::time::timeout(WITHIN, self.peer.request(method, asked)).await;
+        match reply.map_err(|_| format!("{name} took too long to answer"))? {
+            Err(error) => Ok(Err(error)),
+            Ok(reply) => serde_json::from_value(reply)
+                .map(Ok)
+                .map_err(|error| format!("{name}'s adapter answered something odd: {error}")),
+        }
+    }
+
+    async fn asks<A: DeserializeOwned>(
+        &self,
+        method: &str,
+        asked: &impl Serialize,
+    ) -> Result<A, String> {
+        let reply = self.reply(method, asked).await?;
+        reply.map_err(|error| error.to_string())
+    }
+
+    pub async fn models(&self) -> Result<Vec<Model>, String> {
+        let its: wire::Models = self.asks(wire::MODELS, &serde_json::json!({})).await?;
+        Ok(its.models.into_iter().take(MOST).collect())
+    }
+
+    pub async fn skills(&self, folder: &Path, skills: &[PathBuf]) -> Result<Vec<Skill>, String> {
+        let asked = wire::LookForSkills {
+            folder: folder.to_owned(),
+            skills: skills.to_owned(),
+        };
+        let its: wire::Skills = self.asks(wire::SKILLS, &asked).await?;
+        Ok(its.skills.into_iter().take(MOST).collect())
+    }
+
+    pub async fn answer_once(&self, text: &str, choice: wire::Choice) -> Result<String, String> {
+        let text = text.to_owned();
+        let said: wire::Replied = self.asks(wire::ASK, &wire::Ask { text, choice }).await?;
+        Ok(said.text)
+    }
+
+    pub async fn what_it_heard(&self, asks: &Asks) -> Result<Known, String> {
+        let asked = wire::WhatItHeard {
+            session: asks.session.clone(),
+            messages: asks.handovers.clone(),
+        };
+        let heard: wire::ItHeard = match self.reply(wire::WHAT_IT_HEARD, &asked).await? {
+            Err(RpcError::Refused(wire::SESSION_GONE, ..)) => return Ok(Known::NoSession),
+            reply => reply.map_err(|error| error.to_string())?,
+        };
+        let was_asked = asks.handovers.iter();
+        let handovers = was_asked.filter(|it| heard.messages.contains(it));
+        Ok(Known::Has {
+            handovers: handovers.cloned().collect(),
+            would_show_the_rest: heard.knows_all,
+        })
+    }
+
+    pub async fn files(&self, session: &str) -> Result<wire::Files, String> {
+        let asked = wire::FilesOf {
+            session: session.to_owned(),
+        };
+        let its: wire::Files = self.asks(wire::FILES, &asked).await?;
+        let mut all = its.records.iter().chain(&its.leftovers);
+        if let Some(odd) = all.find(|path| !is_of(session, &self.keeps_in, path)) {
+            let (name, odd) = (&self.name, odd.display());
+            return Err(format!(
+                "{name} named a file that isn't this session's: {odd}"
+            ));
+        }
+        Ok(its)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::harness::adapted::protocol::VERSION;
+    use meh_proto::id::{ProfileId, ThreadId};
+    use serde_json::{Value, json};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    const ONE: &str = "0b1e6f2c-one-session";
+
+    async fn that_answers(answers: fn(&str) -> Value) -> Probe {
+        that_keeps_in("/kept".into(), answers).await
+    }
+
+    async fn that_keeps_in(
+        keeps_in: PathBuf,
+        answers: impl Fn(&str) -> Value + Send + 'static,
+    ) -> Probe {
+        let (ours, theirs) = tokio::io::duplex(64 * 1024);
+        tokio::spawn(async move {
+            let (reader, mut writer) = tokio::io::split(theirs);
+            let mut lines = BufReader::new(reader).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let asked: Value = serde_json::from_str(&line).unwrap();
+                let mut said = answers(asked["method"].as_str().unwrap());
+                said["jsonrpc"] = json!("2.0");
+                said["id"] = asked["id"].clone();
+                let line = format!("{said}\n");
+                writer.write_all(line.as_bytes()).await.unwrap();
+            }
+        });
+        let (reader, writer) = tokio::io::split(ours);
+        let open = wire::Open {
+            protocol: VERSION,
+            program: "/agent".into(),
+            keeps_in,
+            provider: None,
+        };
+        Probe::open("Odd", reader, writer, &open).await.unwrap()
+    }
+
+    fn asks() -> Asks {
+        Asks {
+            thread: ThreadId::made_at(1),
+            profile: ProfileId::made_at(1),
+            session: "one".to_owned(),
+            handovers: vec!["m1".to_owned(), "m2".to_owned()],
+            last_known: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn only_messages_it_was_asked_about_count_as_heard() {
+        let probe = that_answers(
+            |_| json!({"result": {"messages": ["m2", "m9", "m2"], "knows_all": true}}),
+        );
+        let known = probe.await.what_it_heard(&asks()).await.unwrap();
+        let expected = Known::Has {
+            handovers: vec!["m2".to_owned()],
+            would_show_the_rest: true,
+        };
+        assert_eq!(known, expected);
+    }
+
+    #[tokio::test]
+    async fn a_session_is_only_gone_if_it_says_so() {
+        let gone = that_answers(|method| match method {
+            wire::OPEN => json!({"result": {}}),
+            _ => json!({"error": {"code": wire::SESSION_GONE, "message": "none"}}),
+        });
+        let known = gone.await.what_it_heard(&asks()).await;
+        assert_eq!(known, Ok(Known::NoSession));
+        let broken = that_answers(|method| match method {
+            wire::OPEN => json!({"result": {}}),
+            _ => json!({"error": {"code": -1, "message": "can't read it"}}),
+        });
+        let known = broken.await.what_it_heard(&asks()).await;
+        assert!(known.unwrap_err().contains("can't read it"));
+        let odd = that_answers(|_| json!({"result": {}}));
+        assert!(odd.await.what_it_heard(&asks()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn it_can_only_name_files_of_the_session_it_was_asked_about() {
+        let folder = meh_testing::Folder::new();
+        let (kept, home) = (folder.join("kept"), folder.join("home"));
+        for path in [kept.join("sessions"), home.join(format!("notes-{ONE}"))] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        let named_for = async |session: &str, path: PathBuf, field: &str| {
+            let said = json!({ "records": [], field: [path] });
+            let probe = that_keeps_in(kept.clone(), move |_| json!({ "result": said }));
+            probe.await.files(session).await
+        };
+        let named = async |path, field: &str| named_for(ONE, path, field).await;
+        let own = kept.join(format!("sessions/2026_{ONE}.jsonl"));
+        assert_eq!(named(own, "records").await.unwrap().records.len(), 1);
+        for odd in [
+            kept.clone(),
+            kept.join("sessions"),
+            kept.join("sessions/two.jsonl"),
+            kept.join(format!("../home/notes-{ONE}")),
+            home.join(format!("notes-{ONE}")),
+            format!("sessions/{ONE}").into(),
+        ] {
+            assert!(named(odd.clone(), "records").await.is_err(), "{odd:?}");
+            assert!(named(odd.clone(), "leftovers").await.is_err(), "{odd:?}");
+        }
+        let all = named_for("s", kept.join("sessions"), "records").await;
+        assert!(all.is_err(), "that would be everyone's");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&home, kept.join("elsewhere")).unwrap();
+            let through_a_link = kept.join(format!("elsewhere/notes-{ONE}"));
+            assert!(named(through_a_link, "records").await.is_err());
+        }
+    }
+}

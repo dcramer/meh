@@ -1,3 +1,4 @@
+pub mod adapted;
 mod antigravity;
 mod claude_code;
 mod codex;
@@ -13,9 +14,11 @@ use crate::{
     },
     door::Door,
     install::npm::Package,
+    internet::Internet,
     processes::Environment,
-    runner::{Capabilities, GivenBack, HostCall, NotSent, SignInSpec, StartSession},
+    runner::{Capabilities, GivenBack, HostCall, NotSent, SessionSetup, SignInSpec, StartSession},
 };
+use adapted::protocol::Files;
 use meh_link::{release::Version, servers::CONNECTORS};
 use meh_proto::{
     content::Block,
@@ -42,6 +45,12 @@ pub enum AlsoTakes {
     CloudProject,
 }
 
+pub const EXTENSIONS: [&str; 3] = [
+    claude_code::EXTENSION,
+    codex::EXTENSION,
+    antigravity::EXTENSION,
+];
+
 fn within(folder: &Path, path: &str) -> String {
     match Path::new(path).strip_prefix(folder) {
         Ok(rest) if !rest.as_os_str().is_empty() => rest.display().to_string(),
@@ -62,13 +71,12 @@ fn shown(server: &str, tool: &str) -> String {
 
 pub fn one_that_takes(what: AlsoTakes) -> Harness {
     let takes = |of: &Harness| on_device(*of).also_takes() == Some(what);
-    let one = Harness::ALL.into_iter().find(takes);
+    let one = Harness::IN_MEH.into_iter().find(takes);
     one.expect("each of these is for one harness")
 }
 
-pub trait OnDevice: Sync {
+pub trait OnDevice: Send + Sync {
     fn oldest(&self) -> Version;
-    fn extension(&self) -> &'static str;
     fn source(&self) -> Source;
     fn needs_sidecar(&self) -> bool {
         false
@@ -132,11 +140,12 @@ pub trait OnDevice: Sync {
     }
 }
 
-pub fn on_device(of: Harness) -> &'static dyn OnDevice {
+pub fn on_device(of: Harness) -> Box<dyn OnDevice> {
     match of {
-        Harness::ClaudeCode => &claude_code::OnDevice,
-        Harness::Codex => &codex::OnDevice,
-        Harness::Antigravity => &antigravity::OnDevice,
+        Harness::ClaudeCode => Box::new(claude_code::OnDevice),
+        Harness::Codex => Box::new(codex::OnDevice),
+        Harness::Antigravity => Box::new(antigravity::OnDevice),
+        Harness::Added(_) => Box::new(adapted::OnDevice(of)),
     }
 }
 
@@ -144,6 +153,7 @@ pub fn on_device(of: Harness) -> &'static dyn OnDevice {
 pub enum Source {
     Npm(&'static Package),
     Google,
+    ItsExtension,
 }
 
 impl Source {
@@ -177,6 +187,7 @@ pub trait Probes: Send + Sync {
         &'a self,
         shop: &'a OneShotShop,
         sign_in: &'a SignInSpec,
+        model: &'a str,
         asked: &'a str,
     ) -> Reply<'a, String>;
     fn what_it_heard<'a>(
@@ -190,22 +201,31 @@ pub trait Probes: Send + Sync {
         shop: &'a OneShotShop,
         sign_in: &'a SignInSpec,
     ) -> Reply<'a, Option<Vec<Reading>>>;
-    fn key_check(&self, http: &Client, key: &str) -> KeyCheck;
+    fn files_of<'a>(
+        &'a self,
+        _: &'a OneShotShop,
+        _: &'a SignInSpec,
+        _session: &'a str,
+    ) -> Reply<'a, Option<Files>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn key_check(&self, http: &Client, key: &str) -> Option<KeyCheck>;
 }
 
 #[derive(Default)]
 pub struct ProbesSet {
-    claude_code: claude_code::Probes,
-    codex: codex::Probes,
-    antigravity: antigravity::Probes,
+    claude_code: Arc<claude_code::Probes>,
+    codex: Arc<codex::Probes>,
+    antigravity: Arc<antigravity::Probes>,
 }
 
 impl ProbesSet {
-    pub fn of(&self, harness: Harness) -> &dyn Probes {
+    pub fn of(&self, harness: Harness) -> Arc<dyn Probes> {
         match harness {
-            Harness::ClaudeCode => &self.claude_code,
-            Harness::Codex => &self.codex,
-            Harness::Antigravity => &self.antigravity,
+            Harness::ClaudeCode => self.claude_code.clone(),
+            Harness::Codex => self.codex.clone(),
+            Harness::Antigravity => self.antigravity.clone(),
+            Harness::Added(_) => Arc::new(adapted::Probes(harness)),
         }
     }
 
@@ -216,6 +236,7 @@ impl ProbesSet {
 
 pub struct OneShotShop {
     pub programs: Programs,
+    pub setup: Arc<dyn SessionSetup>,
     pub door: Arc<Door>,
 }
 
@@ -262,6 +283,7 @@ pub(crate) struct LiveEnv {
     pub program: PathBuf,
     pub agent_socket: PathBuf,
     pub host: Arc<dyn HostCall>,
+    pub internet: Internet,
 }
 
 pub(crate) trait LiveHarness: Send + Sync {
@@ -281,11 +303,12 @@ pub(crate) struct LiveHarnesses {
 }
 
 impl LiveHarnesses {
-    pub fn of(&self, harness: Harness) -> &dyn LiveHarness {
+    pub fn of(&self, harness: Harness) -> Option<&dyn LiveHarness> {
         match harness {
-            Harness::ClaudeCode => &self.claude_code,
-            Harness::Codex => &self.codex,
-            Harness::Antigravity => &self.antigravity,
+            Harness::ClaudeCode => Some(&self.claude_code),
+            Harness::Codex => Some(&self.codex),
+            Harness::Antigravity => Some(&self.antigravity),
+            Harness::Added(_) => None,
         }
     }
 }

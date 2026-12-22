@@ -270,10 +270,15 @@ impl InRoom {
             let folder = folder.display().to_string();
             spec.told.environment.insert(name.to_owned(), folder);
         }
+        if let Some(adapter) = &mut spec.adapter {
+            adapter.keeps_in = self.room.agent();
+            adapter.in_a_sandbox = true;
+        }
         let has_a_key = spec.sign_in.api_key.is_some();
         let provider = spec.sign_in.provider.map(|its| ProviderSpec {
             api: opened.door.models_address().unwrap_or_default(),
             key: opened.door.placeholder().to_owned(),
+            apis: opened.door.instead_of(&its.apis),
             ..its
         });
         spec.sign_in = SignInSpec {

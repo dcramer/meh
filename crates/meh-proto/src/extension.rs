@@ -2,7 +2,7 @@ use crate::{
     folder::{Found, Look, Seen, Watched},
     profile::Harness,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 use std::{
@@ -13,20 +13,25 @@ use std::{
 };
 
 mod account;
+mod agent;
 mod brings;
 mod command;
 mod display;
 mod id;
 mod needed;
+mod offered;
 mod program;
 mod provider;
 
 pub use account::{Account, Who, name_in};
+pub(crate) use agent::may_be_an_agents;
+pub use agent::{Agent, PROTOCOL};
 pub use brings::{Brings, Tools};
 pub use command::{Command, Commands, Download, FilledIn, Packed};
 pub use display::is_experimental;
 pub use id::{ExtensionId, NotAnExtension};
 pub use needed::{FoundPrograms, Needed, PROGRAMS, lacking};
+pub use offered::OfferedModel;
 pub use program::{Program, Server, Service, in_root};
 pub use provider::{Api, Credit, Place, Provider};
 
@@ -34,7 +39,7 @@ pub const MANIFEST: &str = "plugin.json";
 pub const CODE: &str = "tools.meh/main.ts";
 pub const TYPES: &str = "tools.meh/meh.d.ts";
 pub const SERVERS: &str = "mcp.json";
-pub const API: u32 = 6;
+pub const API: u32 = 7;
 
 const SINCE_ACCOUNTS: u32 = 2;
 const SINCE_WHO: u32 = 3;
@@ -44,6 +49,7 @@ const SINCE_ACCOUNT_PAGES: u32 = 3;
 const SINCE_ON_DEVICE: u32 = 4;
 pub const SINCE_AGENTS: u32 = 5;
 const SINCE_PROGRAMS: u32 = 6;
+const SINCE_ADDED_AGENTS: u32 = 7;
 const OWN: &str = "own:";
 const LONGEST_NAME: usize = 40;
 const LARGEST_NOTE: usize = 1024;
@@ -223,32 +229,6 @@ pub struct Page {
     pub name: String,
     pub icon: String,
     pub of: PageOf,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Agent {
-    pub in_meh: String,
-    pub speaks: BTreeSet<Api>,
-    #[serde(default)]
-    pub makers: BTreeSet<String>,
-}
-
-impl Agent {
-    pub fn harness(&self) -> Option<Harness> {
-        self.in_meh.parse().ok()
-    }
-
-    pub fn speaks_with(&self, provider: &Provider) -> bool {
-        self.speaks
-            .iter()
-            .any(|api| provider.apis.contains_key(api))
-    }
-
-    pub fn runs(&self, apis: &BTreeSet<Api>, maker: Option<&str>) -> bool {
-        let is_its = |maker| self.makers.contains(maker);
-        !self.speaks.is_disjoint(apis) && (self.makers.is_empty() || maker.is_some_and(is_its))
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -464,10 +444,13 @@ impl Ours {
         if self.api < SINCE_PROGRAMS && !self.programs.is_empty() {
             return Err(needs_api("programs", SINCE_PROGRAMS));
         }
-        needed::are_fine(&self.programs).map_err(|why| format!("{MANIFEST}: {why}"))?;
-        if self.agent.as_ref().is_some_and(|it| it.harness().is_none()) {
-            return Err(format!("{MANIFEST}: agent: this meh has no such agent"));
+        let is_added = self.agent.as_ref().is_some_and(Agent::is_added);
+        if self.api < SINCE_ADDED_AGENTS && is_added {
+            return Err(needs_api("an agent with an adapter", SINCE_ADDED_AGENTS));
         }
+        needed::are_fine(&self.programs).map_err(|why| format!("{MANIFEST}: {why}"))?;
+        let agent = self.agent.as_ref().map_or(Ok(()), Agent::is_all_known);
+        agent.map_err(|why| format!("{MANIFEST}: agent: {why}"))?;
         command::are_named(&self.commands).map_err(|why| format!("{MANIFEST}: {why}"))?;
         if !self.commands.is_empty() && self.account.is_none() {
             return Err(format!("{MANIFEST}: commands need an account"));
@@ -817,6 +800,7 @@ impl Package {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Kept {
+    #[serde(deserialize_with = "with_its_agents_name")]
     pub manifest: Arc<str>,
     #[serde(default)]
     pub mark: String,
@@ -836,12 +820,33 @@ pub struct Kept {
     files: BTreeMap<String, Arc<str>>,
 }
 
+fn with_its_agents_name<'de, D: Deserializer<'de>>(from: D) -> Result<Arc<str>, D::Error> {
+    let manifest = Arc::<str>::deserialize(from)?;
+    names_its_agent(&manifest);
+    Ok(manifest)
+}
+
+fn names_its_agent(manifest: &str) {
+    #[derive(Deserialize)]
+    struct Named {
+        name: String,
+    }
+    let ours = ours_in(manifest).ok();
+    let is_added = |ours: &Ours| ours.agent.as_ref().is_some_and(Agent::is_added);
+    let ours = ours.filter(is_added);
+    let plugin = serde_json::from_str::<Named>(manifest).ok();
+    if let Some((ours, plugin)) = ours.zip(plugin) {
+        Harness::is_called(&plugin.name, &ours.shown_as().name);
+    }
+}
+
 fn is_zero(it: &u64) -> bool {
     *it == 0
 }
 
 impl Kept {
     pub fn without_files(package: &Package) -> Self {
+        names_its_agent(&package.manifest);
         Self {
             manifest: package.manifest.clone(),
             mark: package.mark(),
@@ -873,8 +878,13 @@ impl Kept {
         service.and_then(word).is_some()
     }
 
-    pub fn agent(&self) -> Option<Harness> {
-        ours_in(&self.manifest).ok()?.agent?.harness()
+    pub fn agent(&self, id: &str) -> Option<Harness> {
+        ours_in(&self.manifest).ok()?.agent?.harness(id)
+    }
+
+    pub fn added_agent(&self) -> Option<Agent> {
+        let agent = ours_in(&self.manifest).ok()?.agent?;
+        agent.is_added().then_some(agent)
     }
 
     fn says(&self, what: &str) -> Option<String> {
@@ -942,6 +952,9 @@ impl Kept {
             return None;
         }
         if api < SINCE_PROGRAMS && !ours.programs.is_empty() {
+            return None;
+        }
+        if api < SINCE_ADDED_AGENTS && ours.agent.as_ref().is_some_and(Agent::is_added) {
             return None;
         }
         let has_a_newer_page = api < SINCE_ACCOUNT_PAGES && ours.page_of_its_account().is_some();
@@ -1345,10 +1358,50 @@ mod tests {
         let why = brings(5, "clippy").is_all_known().unwrap_err();
         assert!(why.contains("no such agent"), "{why}");
         let kept = Kept::without_files(&codex).with_files_of(&codex);
-        assert_eq!(kept.agent(), Some(Harness::Codex));
+        assert_eq!(kept.agent("codex"), Some(Harness::Codex));
         assert!(kept.runs_on_devices() && !kept.has_program);
         assert_eq!(kept.as_known_to(4), None);
-        assert_eq!(kept.as_known_to(5).unwrap().agent(), kept.agent());
+        assert_eq!(
+            kept.as_known_to(5).unwrap().agent("codex"),
+            kept.agent("codex")
+        );
+    }
+
+    #[test]
+    fn an_older_meh_doesnt_get_one_that_brings_an_agent_with_an_adapter() {
+        let system = json!({"url": "https://acme.dev/it.tar.gz", "sha256": "0".repeat(64),
+            "file": "acme/acme"});
+        let brings = |api: u32, without: &str| {
+            let mut agent = json!({"speaks": ["messages"], "protocol": 1, "command": "node",
+                "args": ["${PLUGIN_ROOT}/adapter.mjs"], "version": "1.2.0",
+                "get": {"linux-x64": system}});
+            agent.as_object_mut().unwrap().remove(without);
+            let its = json!({"api": api, "name": "Acme", "agent": agent});
+            Package::new(json!({"extensions": {"tools.meh": its}}).to_string(), "")
+        };
+        let acme = brings(7, "");
+        assert_eq!(acme.is_all_known(), Ok(()));
+        assert!(acme.can_be_yours().unwrap_err().contains("come with meh"));
+        assert!(
+            brings(6, "")
+                .is_all_known()
+                .unwrap_err()
+                .contains(r#""api": 7"#)
+        );
+        for needed in ["protocol", "command", "version", "get"] {
+            assert!(
+                brings(7, needed).is_all_known().is_err(),
+                "without {needed}"
+            );
+        }
+        let kept = Kept::without_files(&acme).with_files_of(&acme);
+        assert_eq!(kept.agent("acme"), Harness::added("acme"));
+        assert!(kept.added_agent().is_some() && kept.runs_on_devices());
+        assert_eq!(kept.as_known_to(6), None);
+        assert_eq!(
+            kept.as_known_to(7).unwrap().agent("acme"),
+            kept.agent("acme")
+        );
     }
 
     #[test]

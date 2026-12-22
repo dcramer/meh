@@ -86,6 +86,26 @@ struct Said {
     env: BTreeMap<String, String>,
 }
 
+pub(super) fn are_downloads(get: &BTreeMap<String, Download>) -> Result<(), String> {
+    if get.is_empty() {
+        return Err("get says where it is for each system".to_owned());
+    }
+    for (system, download) in get {
+        let Download { url, sha256, .. } = download;
+        if System::named(system).is_none() {
+            let all = System::ALL.map(System::name).join(", ");
+            return Err(format!("{system} isn't a system. They're {all}"));
+        }
+        host_of(url).map_err(|why| format!("url {why}"))?;
+        if !is_a_hash(sha256) {
+            return Err(format!("{system} needs the sha256 of its file"));
+        }
+        let is_one = download.is_one_program();
+        is_one.map_err(|why| format!("{system}: {why}"))?;
+    }
+    Ok(())
+}
+
 impl TryFrom<Said> for Command {
     type Error = String;
 
@@ -100,25 +120,7 @@ impl TryFrom<Said> for Command {
         if !is_exact_version(&version) {
             return refused("version needs an exact one, such as 1.2.3".to_owned());
         }
-        if get.is_empty() {
-            return refused("get says where it is for each system".to_owned());
-        }
-        for (system, download) in &get {
-            let Download { url, sha256, .. } = download;
-            if System::named(system).is_none() {
-                let all = System::ALL.map(System::name).join(", ");
-                return refused(format!("{system} isn't a system. They're {all}"));
-            }
-            if let Err(why) = host_of(url) {
-                return refused(format!("url {why}"));
-            }
-            if !is_a_hash(sha256) {
-                return refused(format!("{system} needs the sha256 of its file"));
-            }
-            if let Err(why) = download.is_one_program() {
-                return refused(format!("{system}: {why}"));
-            }
-        }
+        are_downloads(&get).map_err(|why| format!("commands: {why}"))?;
         for (name, text) in &files {
             if !is_a_path(name) {
                 return refused(format!("files: {name:?} isn't a path in ${{FILES}}"));

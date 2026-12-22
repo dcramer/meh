@@ -66,7 +66,7 @@ impl Leftover {
 }
 
 fn has_a_copy_of_mehs_own(info: &WorkerInfo, of: Harness) -> bool {
-    let version = info.agents.versions.get(of.name());
+    let version = info.agents.versions.get(of.reported_as());
     Presence::of(info, of) == Presence::Here && version.is_some_and(|its| !its.is_given)
 }
 
@@ -76,7 +76,11 @@ fn is_sure_whose_it_was(info: &WorkerInfo, of: Harness) -> bool {
 }
 
 fn own_sign_in(info: &WorkerInfo, of: Harness) -> Option<OwnSignIn> {
-    info.agents.own_sign_ins.as_ref()?.get(of.name()).copied()
+    info.agents
+        .own_sign_ins
+        .as_ref()?
+        .get(of.reported_as())
+        .copied()
 }
 
 fn had_it(info: &WorkerInfo, id: ProfileId, of: Harness) -> bool {

@@ -1171,7 +1171,8 @@ impl Actor {
             && let Some(session) = self.local.session.clone()
         {
             let (catalog, profile) = (self.shared.catalog.clone(), self.summary.profile);
-            meh_telemetry::blocking(move || catalog.forget(profile, &session)).await?;
+            let deleted = catalog.forget(profile, &session).await;
+            log_error("couldn't delete an agent's session", deleted);
         }
         let delete = |store: &mut Store| store.delete(self.thread, now_ms());
         let told = self.shared.store.with(delete)?;

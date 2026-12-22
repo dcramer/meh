@@ -23,6 +23,10 @@ const PROVIDER: &str = "openrouter";
 const KEY: &str = "sk-or-one-4f2a";
 const CLAUDE: Harness = Harness::ClaudeCode;
 
+fn pi() -> Harness {
+    Harness::added("pi").unwrap()
+}
+
 #[derive(Clone, Default)]
 struct Pretend {
     is_down: Arc<Mutex<bool>>,
@@ -182,7 +186,7 @@ async fn one_key_is_there_for_each_agent_that_can_use_it() {
     let settings = office.settings();
     let its: Vec<_> = settings.profiles.values().collect();
     let agents: BTreeSet<_> = its.iter().map(|its| its.harness).collect();
-    assert_eq!(agents, [CLAUDE, Harness::Codex].into());
+    assert_eq!(agents, [CLAUDE, Harness::Codex, pi()].into());
     let account = Account::at_provider(PROVIDER, office.key(), KEY);
     assert!(
         its.iter()
@@ -206,7 +210,7 @@ async fn one_key_is_there_for_each_agent_that_can_use_it() {
         .set(RemoveProfile { profile: id })
         .unwrap();
     assert_eq!(office.bench.holds(&secret), None);
-    assert_eq!(office.settings().profiles.len(), 2, "the second key stays");
+    assert_eq!(office.settings().profiles.len(), 3, "the second key stays");
 }
 
 #[tokio::test]
@@ -220,10 +224,15 @@ async fn its_models_are_off_until_someone_turns_them_on_and_each_agent_gets_its_
         .flat_map(|family| &family.models)
         .map(|its| (&*its.is.id, &*its.is.name, its.agents.clone()))
         .collect();
-    let of = |agent: Harness| BTreeSet::from([agent]);
+    let of = |agents: &[Harness]| BTreeSet::from_iter(agents.iter().copied());
     let expected = [
-        ("anthropic/claude-opus-5.6", "Claude Opus 5.6", of(CLAUDE)),
-        ("openai/gpt-5.5", "GPT-5.5", of(Harness::Codex)),
+        (
+            "anthropic/claude-opus-5.6",
+            "Claude Opus 5.6",
+            of(&[CLAUDE]),
+        ),
+        ("openai/gpt-5.5", "GPT-5.5", of(&[Harness::Codex])),
+        ("acme/tiny", "Tiny", of(&[])),
     ];
     assert_eq!(named, expected);
     let first = &its.families[0].models[0].is;
@@ -239,6 +248,16 @@ async fn its_models_are_off_until_someone_turns_them_on_and_each_agent_gets_its_
     office.turns_on(&["anthropic/claude-opus-5.6", "openai/gpt-5.5"]);
     assert_eq!(office.offers(CLAUDE), ["anthropic/claude-opus-5.6"]);
     assert_eq!(office.offers(Harness::Codex), ["openai/gpt-5.5"]);
+    let all = ["anthropic/claude-opus-5.6", "openai/gpt-5.5"];
+    assert_eq!(office.offers(pi()), all);
+    let gateway = &office.bench.gateway;
+    let key = office.key();
+    let told = gateway.with(|core| super::details(&core.view(), key));
+    let told: Vec<_> = told
+        .iter()
+        .map(|its| (&*its.id, its.efforts.len()))
+        .collect();
+    assert_eq!(told, [(all[0], 2), (all[1], 0)]);
 }
 
 #[tokio::test]
@@ -279,7 +298,7 @@ async fn an_agent_that_may_not_use_it_keeps_nothing_on() {
     office.bench.gateway.set(turns).unwrap();
     let settings = office.settings();
     let on: Vec<_> = settings.profiles_on().map(|(_, its)| its.harness).collect();
-    assert_eq!(on, [CLAUDE]);
+    assert_eq!(on, [CLAUDE, pi()]);
 }
 
 #[tokio::test]
@@ -311,7 +330,7 @@ async fn a_key_is_replaced_for_all_its_agents_once_the_provider_takes_it() {
     let after = office.settings();
     assert_eq!(after.keys, before.keys, "its models stay on");
     let account = Account::at_provider(PROVIDER, key, "sk-or-new-9c1d");
-    assert_eq!(after.profiles.len(), 2);
+    assert_eq!(after.profiles.len(), 3);
     assert!(after.profiles.values().all(|its| its.account == account));
     let secret = office.bench.holds(&SecretId::Provider { key });
     assert_eq!(secret.as_deref(), Some("sk-or-new-9c1d"));
