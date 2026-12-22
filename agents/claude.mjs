@@ -1,9 +1,9 @@
 import { getSessionInfo, getSessionMessages, query } from '@anthropic-ai/claude-agent-sdk';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
@@ -191,10 +191,9 @@ function settingsIn(file) {
   }
 }
 
-function settingsOfThePerson(config_dir) {
-  const folder = config_dir || process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
-  return settingsIn(join(folder, 'settings.json'));
-}
+const folderOfThePerson = (config_dir) => config_dir || process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude');
+
+const settingsOfThePerson = (config_dir) => settingsIn(join(folderOfThePerson(config_dir), 'settings.json'));
 
 function variablesInSettings(config_dir) {
   const folder = config_dir || process.env.CLAUDE_CONFIG_DIR || homedir();
@@ -205,6 +204,40 @@ function sourcesOfSettings({ config_dir }) {
   const own = settingsOfThePerson(config_dir);
   const needsItsFile = ONLY_COUNT_IN_ITS_OWN_FILE.some((name) => own[name]);
   return [...(needsItsFile ? ['user'] : []), 'project', 'local'];
+}
+
+const INSTRUCTIONS_OF_THE_PERSON = ['CLAUDE.md', 'AGENTS.md', 'rules/**'];
+const INSTRUCTIONS_IN_A_FOLDER = [
+  'CLAUDE.md',
+  'CLAUDE.local.md',
+  'AGENTS.md',
+  'AGENTS.local.md',
+  ...INSTRUCTIONS_OF_THE_PERSON.map((file) => join('.claude', file)),
+];
+const MEANS_MORE_IN_A_PATTERN = /[!"$()*+,?@[\\\]^{|}]/g;
+
+function withoutItsLinks(folder) {
+  try {
+    return realpathSync(folder);
+  } catch {
+    return folder;
+  }
+}
+
+function foldersAbove(folder) {
+  const above = dirname(folder);
+  return above === folder ? [] : [above, ...foldersAbove(above)];
+}
+
+function instructionsOutside({ folder, config_dir }) {
+  const patternsIn = (at, files) => files.map((file) => join(at.replace(MEANS_MORE_IN_A_PATTERN, '?'), file));
+  const above = [folder, withoutItsLinks(folder)].flatMap(foldersAbove);
+  const isRead = sourcesOfSettings({ config_dir }).includes('user');
+  const theirs = isRead ? [folderOfThePerson(config_dir)] : [];
+  return [...new Set([
+    ...above.flatMap((at) => patternsIn(at, INSTRUCTIONS_IN_A_FOLDER)),
+    ...[...theirs, ...theirs.map(withoutItsLinks)].flatMap((at) => patternsIn(at, INSTRUCTIONS_OF_THE_PERSON)),
+  ])];
 }
 
 function keptFromThePerson(params) {
@@ -261,7 +294,8 @@ const RUNS_NOTHING = {
 };
 
 function settingsOver(params) {
-  const own = { ...keptFromThePerson(params), ...(params.runs_nothing && RUNS_NOTHING) };
+  const claudeMdExcludes = instructionsOutside(params);
+  const own = { ...keptFromThePerson(params), claudeMdExcludes, ...(params.runs_nothing && RUNS_NOTHING) };
   if (!keepsToOneAccount(params)) return own;
   return { ...own, apiKeyHelper: '', env: { ...paying(params), ...connectionOfThePerson(params) } };
 }

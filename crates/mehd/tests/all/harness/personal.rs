@@ -7,6 +7,7 @@ use meh_proto::{event::TurnEnd, profile::Harness};
 use mehd::{
     adapter::{Catalog, Looks},
     harness::on_device,
+    worker::NewThread,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -14,6 +15,7 @@ use std::path::{Path, PathBuf};
 const ASKS: &str = "What do you know?";
 const OF_THE_REPOSITORY: [&str; 2] = ["the-repositorys-rule", "the-repositorys-skill"];
 const PERSONAL: [&str; 2] = ["a-personal-rule", "a-personal-skill"];
+const ABOVE_THE_WORKTREE: &str = "above-the-worktree";
 
 #[derive(Clone, Copy, Debug)]
 enum RunsIn {
@@ -24,6 +26,7 @@ enum RunsIn {
 struct Setup {
     runs_in: RunsIn,
     rules: &'static str,
+    also_reads: &'static [&'static str],
     skills: &'static str,
     set_up: fn(&Site),
     still: &'static [&'static str],
@@ -33,6 +36,7 @@ fn setup(harness: Harness) -> Option<Vec<Setup>> {
     let codex = |runs_in, still| Setup {
         runs_in,
         rules: "AGENTS.md",
+        also_reads: &["AGENTS.override.md"],
         skills: ".agents/skills",
         set_up: |site| {
             let at = "account/config.toml";
@@ -42,21 +46,29 @@ fn setup(harness: Harness) -> Option<Vec<Setup>> {
         },
         still,
     };
+    let claude = |rules| Setup {
+        runs_in: RunsIn::TheirFolder,
+        rules,
+        also_reads: &[
+            "CLAUDE.local.md",
+            "AGENTS.md",
+            ".claude/CLAUDE.md",
+            ".claude/AGENTS.md",
+            ".claude/rules/one.md",
+        ],
+        skills: ".claude/skills",
+        set_up: |site| {
+            let at = "account/settings.json";
+            let settings = std::fs::read_to_string(site.path(at)).unwrap();
+            let mut settings: Value = serde_json::from_str(&settings).unwrap();
+            let hook = json!({"type": "command", "command": ran(site)});
+            settings["hooks"] = json!({"UserPromptSubmit": [{"hooks": [hook]}]});
+            site.write(at, settings);
+        },
+        still: &[],
+    };
     match harness {
-        Harness::ClaudeCode => Some(vec![Setup {
-            runs_in: RunsIn::TheirFolder,
-            rules: "CLAUDE.md",
-            skills: ".claude/skills",
-            set_up: |site| {
-                let at = "account/settings.json";
-                let settings = std::fs::read_to_string(site.path(at)).unwrap();
-                let mut settings: Value = serde_json::from_str(&settings).unwrap();
-                let hook = json!({"type": "command", "command": ran(site)});
-                settings["hooks"] = json!({"UserPromptSubmit": [{"hooks": [hook]}]});
-                site.write(at, settings);
-            },
-            still: &[],
-        }]),
+        Harness::ClaudeCode => Some(vec![claude("CLAUDE.md"), claude("AGENTS.md")]),
         Harness::Codex => Some(vec![
             codex(RunsIn::ItsOwn, &[]),
             codex(RunsIn::TheirFolder, &["a-personal-rule"]),
@@ -82,6 +94,7 @@ async fn reads_only_what_every_device_has(
     let Setup {
         runs_in,
         rules,
+        also_reads,
         skills,
         set_up,
         still,
@@ -105,6 +118,12 @@ async fn reads_only_what_every_device_has(
     );
     let repo = site.path("repo");
     has(OF_THE_REPOSITORY, &repo, &[repo.join(skills)]);
+    let trees = site.path("trees/of (ann) [work]");
+    for above in [site.path(""), trees.clone()] {
+        for file in also_reads.iter().chain([&rules]) {
+            write(&above.join(file), format!("{ABOVE_THE_WORKTREE}: {file}"));
+        }
+    }
     set_up(site);
     site.is_a_repository();
 
@@ -119,12 +138,20 @@ async fn reads_only_what_every_device_has(
     let listed: Vec<_> = listed.iter().map(|skill| &*skill.name).collect();
     assert_eq!(listed, [OF_THE_REPOSITORY[1]], "{harness:?}, {runs_in:?}");
 
-    let thread = bench.thread(&worker, ASKS).await;
+    let new = NewThread {
+        root: trees,
+        ..bench.new_thread(ASKS)
+    };
+    let thread = worker.create(new).await.unwrap();
     assert_eq!(ends(&mut updates).await, TurnEnd::Finished);
     let heard = bench.last_heard(ASKS);
     for its in OF_THE_REPOSITORY {
         assert!(heard.contains(its), "{harness:?} has {its}: {heard}");
     }
+    assert!(
+        !heard.contains(ABOVE_THE_WORKTREE),
+        "{harness:?}, {runs_in:?}: {heard}"
+    );
     let personal = PERSONAL.into_iter().filter(|its| heard.contains(its));
     let personal: Vec<_> = personal.collect();
     assert_eq!(personal, still, "{harness:?}, {runs_in:?}: {heard}");

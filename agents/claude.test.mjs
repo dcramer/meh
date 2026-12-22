@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -211,11 +211,12 @@ test('what a person set up for themselves stays out, but not what keeps their fi
   const thread = { PORT: '4100', AWS_REGION: 'of the thread' };
   const there = await given({}, { as_it_is: true, config_dir, env: thread });
   assert.deepEqual(there.settingSources, ['project', 'local']);
-  assert.deepEqual(there.settings, { ...kept, ...setUp, permissions });
+  const { claudeMdExcludes: _, ...settings } = there.settings;
+  assert.deepEqual(settings, { ...kept, ...setUp, permissions });
   assert.partialDeepStrictEqual(there.env, { ...variables, ...thread, CLAUDE_CODE_USE_BEDROCK: '1' });
 
   for (const picked of [{ api_key: 'picked' }, { on_plan: true }]) {
-    const { settingSources, settings: { env: _, ...settings }, env } = await given({}, { ...picked, config_dir });
+    const { settingSources, settings: { env: _, claudeMdExcludes: __, ...settings }, env } = await given({}, { ...picked, config_dir });
     assert.deepEqual(settingSources, ['project', 'local']);
     assert.deepEqual(settings, { ...kept, permissions, apiKeyHelper: '' });
     assert.partialDeepStrictEqual(env, variables);
@@ -227,6 +228,31 @@ test("a person's own file still counts when it has what Claude Code reads nowher
   put('company/settings.json', JSON.stringify({ customHeadersHelper: 'own-headers' }));
   const { settingSources } = await given({}, { as_it_is: true, config_dir: join(folder, 'company') });
   assert.deepEqual(settingSources, ['user', 'project', 'local']);
+});
+
+test("a person's own instructions stay out when their file counts, and nothing else is left out for them", async () => {
+  put('company/settings.json', JSON.stringify({ customHeadersHelper: 'own-headers' }));
+  put('home/settings.json', '{}');
+  const excludedFor = async (account) => (await given({}, { as_it_is: true, folder: '/work/api', config_dir: join(folder, account) })).settings.claudeMdExcludes;
+  const theirs = (excluded) => excluded.filter((pattern) => pattern.startsWith(`${folder}/`)).sort();
+  const files = ['AGENTS.md', 'CLAUDE.md', 'rules/**'].map((file) => join(folder, 'company', file));
+  assert.deepEqual(theirs(await excludedFor('company')), files);
+  assert.deepEqual(theirs(await excludedFor('home')), []);
+});
+
+test('instructions in every folder above the one a thread runs in stay out, also behind a link', async () => {
+  const excludedIn = async (at) => (await given({}, { as_it_is: true, folder: at })).settings.claudeMdExcludes;
+  const files = ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', 'AGENTS.local.md', '.claude/CLAUDE.md', '.claude/AGENTS.md', '.claude/rules/**'];
+  const inEach = (...folders) => folders.flatMap((above) => files.map((file) => join(above, file))).sort();
+  assert.deepEqual((await excludedIn('/home/ann (work)/[a]/api')).sort(), inEach('/home/ann ?work?/?a?', '/home/ann ?work?', '/home', '/'));
+
+  put('linked/real/api/calc.py', '');
+  symlinkSync(join(folder, 'linked/real'), join(folder, 'linked/link'));
+  const excluded = await excludedIn(join(folder, 'linked/link/api'));
+  for (const above of [join(folder, 'linked/link'), realpathSync(join(folder, 'linked/real'))]) {
+    for (const file of inEach(above)) assert(excluded.includes(file), file);
+  }
+  assert(!excluded.some((pattern) => pattern.includes('/api/')), "the repository's own stay");
 });
 
 test('nothing meh passes can be read on the command line', async () => {
@@ -376,7 +402,7 @@ test("a key in the person's own headers never pays for an account picked in meh"
     assert.equal(headersOf(await given(shell, { ...picked, config_dir: none })), 'X-Team: a\r\nx-api-keys: 2');
   }
   const billed_by_use = await given(shell, { as_it_is: true });
-  assert.deepEqual(billed_by_use.settings, {});
+  assert.deepEqual(Object.keys(billed_by_use.settings), ['claudeMdExcludes']);
   assert.equal(billed_by_use.env.ANTHROPIC_CUSTOM_HEADERS, shell.ANTHROPIC_CUSTOM_HEADERS);
 });
 
@@ -390,7 +416,7 @@ test('a plan token on the device keeps paying, whatever else is set up', async (
   const { settings } = await given({}, { as_it_is: true, on_plan: true });
   assert.equal(settings.env.ANTHROPIC_API_KEY, '');
   assert.equal('CLAUDE_CODE_OAUTH_TOKEN' in settings.env, false);
-  assert.deepEqual((await given({}, { as_it_is: true })).settings, {});
+  assert.deepEqual(Object.keys((await given({}, { as_it_is: true })).settings), ['claudeMdExcludes']);
 });
 
 test('a response is heard when it begins, first says something and ends, and of what it read only the name', async () => {
@@ -413,7 +439,7 @@ test('a response is heard when it begins, first says something and ends, and of 
   const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], {
     stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, STREAMS: JSON.stringify([{ ...read, message: { content: 'a big picture' } }, ...all]) },
   });
-  const params = { claude_code, run: 1, thread: 'one', resume: 'streams', as_it_is: true };
+  const params = { claude_code, folder: '/repo', run: 1, thread: 'one', resume: 'streams', as_it_is: true };
   sidecar.stdin.write(JSON.stringify({ id: 1, method: 'start', params }) + '\n');
   const came = [];
   for await (const line of createInterface({ input: sidecar.stdout })) {
@@ -427,7 +453,7 @@ test('a response is heard when it begins, first says something and ends, and of 
 test('only a message Claude Code has not read is given back', async () => {
   const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], { stdio: ['pipe', 'pipe', 'inherit'] });
   const ask = (id, method, params) => sidecar.stdin.write(JSON.stringify({ id, method, params: { run: 1, ...params } }) + '\n');
-  ask(1, 'start', { claude_code, thread: 'one', resume: 'stays', as_it_is: true });
+  ask(1, 'start', { claude_code, folder: '/repo', thread: 'one', resume: 'stays', as_it_is: true });
   const given = [];
   for await (const line of createInterface({ input: sidecar.stdout })) {
     const { id, result } = JSON.parse(line);
@@ -444,7 +470,7 @@ test('what runs moves to the background only if all of it can', async () => {
   const hasMoved = async (resume) => {
     const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], { stdio: ['pipe', 'pipe', 'inherit'] });
     const ask = (id, method, params) => sidecar.stdin.write(JSON.stringify({ id, method, params: { run: 1, ...params } }) + '\n');
-    ask(1, 'start', { claude_code, thread: 'one', resume, as_it_is: true });
+    ask(1, 'start', { claude_code, folder: '/repo', thread: 'one', resume, as_it_is: true });
     for await (const line of createInterface({ input: sidecar.stdout })) {
       const { id, params, result } = JSON.parse(line);
       if (params?.message?.subtype === 'all_said') ask(2, 'move_to_background');
@@ -461,7 +487,7 @@ test('what runs moves to the background only if all of it can', async () => {
 test('a thread that could not start says if its session is gone, and can be started again', async () => {
   const sidecar = spawn(process.execPath, [join(folder, 'claude.mjs')], { stdio: ['pipe', 'pipe', 'inherit'] });
   const start = (id, resume) =>
-    sidecar.stdin.write(JSON.stringify({ id, method: 'start', params: { claude_code, run: id, thread: 'one', resume, as_it_is: true } }) + '\n');
+    sidecar.stdin.write(JSON.stringify({ id, method: 'start', params: { claude_code, folder: '/repo', run: id, thread: 'one', resume, as_it_is: true } }) + '\n');
   const replies = [];
   start(1, 'gone');
   for await (const line of createInterface({ input: sidecar.stdout })) {
@@ -484,7 +510,7 @@ test('a message that did not get through says if Claude Code is still there', as
   let id = 0;
   const ask = (method, params) => sidecar.stdin.write(JSON.stringify({ id: ++id, method, params: { run: 1, thread: 'one', ...params } }) + '\n');
   const send = (model) => ask('send', { content: [], model });
-  ask('start', { claude_code, resume: 'dies', as_it_is: true });
+  ask('start', { claude_code, folder: '/repo', resume: 'dies', as_it_is: true });
   const next = [() => send('refused'), () => send('dies'), () => send(undefined), () => sidecar.stdin.end()];
   const errors = [];
   for await (const line of createInterface({ input: sidecar.stdout })) {
@@ -502,7 +528,7 @@ test('a thread only has one Claude Code: the next one starts once the one before
     env: { PATH: process.env.PATH },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
-  const start = (run, thread) => sidecar.stdin.write(JSON.stringify({ id: run, method: 'start', params: { run, thread, claude_code, resume: 'stays', as_it_is: true } }) + '\n');
+  const start = (run, thread) => sidecar.stdin.write(JSON.stringify({ id: run, method: 'start', params: { run, thread, claude_code, folder: '/repo', resume: 'stays', as_it_is: true } }) + '\n');
   start(1, 'one');
   start(2, 'two');
   const said = [];
@@ -521,7 +547,7 @@ test('trouble in one thread never ends the others', async () => {
     env: { PATH: process.env.PATH },
     stdio: ['pipe', 'pipe', 'ignore'],
   });
-  const start = (run, resume) => sidecar.stdin.write(JSON.stringify({ id: run, method: 'start', params: { run, thread: run, claude_code, resume, as_it_is: true } }) + '\n');
+  const start = (run, resume) => sidecar.stdin.write(JSON.stringify({ id: run, method: 'start', params: { run, thread: run, claude_code, folder: '/repo', resume, as_it_is: true } }) + '\n');
   start(1, 'stays');
   const said = [];
   for await (const line of createInterface({ input: sidecar.stdout })) {
@@ -544,7 +570,7 @@ test('a start that is stopped before Claude Code runs never runs it', async () =
     stdio: ['pipe', 'pipe', 'inherit'],
   });
   const tell = (message) => sidecar.stdin.write(JSON.stringify(message) + '\n');
-  const start = (run) => tell({ id: run, method: 'start', params: { run, thread: 'one', claude_code, resume: 'stays', as_it_is: true } });
+  const start = (run) => tell({ id: run, method: 'start', params: { run, thread: 'one', claude_code, folder: '/repo', resume: 'stays', as_it_is: true } });
   start(1);
   const said = [];
   for await (const line of createInterface({ input: sidecar.stdout })) {
@@ -643,7 +669,7 @@ test('nobody looks for the name of a thread that stopped', async () => {
   sidecar.stderr.setEncoding('utf8').on('data', (text) => (looks += text));
   const ask = (id, method, params) => JSON.stringify({ id, method, params: { run: 'one', ...params } }) + '\n';
   const lines = createInterface({ input: sidecar.stdout });
-  sidecar.stdin.write(ask(1, 'start', { claude_code, thread: 'one', session: 's1', model: 'stays' }));
+  sidecar.stdin.write(ask(1, 'start', { claude_code, folder: '/repo', thread: 'one', session: 's1', model: 'stays' }));
   await once(lines, 'line');
   sidecar.stdin.write(ask(2, 'send', { handover: 'h', content: 'Go', model: 'stays' }) + ask(3, 'stop'));
   await new Promise((resolve) => setTimeout(resolve, 700));
