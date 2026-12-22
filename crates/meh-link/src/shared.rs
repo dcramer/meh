@@ -21,7 +21,7 @@ use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::{Account, Harness},
     readable::{WithLater, in_an_app},
-    remote::without_a_user,
+    remote::{github_repository, without_a_user},
     skills::Picked,
 };
 use meh_telemetry::Uuid;
@@ -95,6 +95,15 @@ impl State {
 
     pub fn real_projects(&self) -> impl Iterator<Item = (&ProjectId, &Project)> + Clone {
         self.projects.iter().filter(|(_, it)| !it.is_for_chats)
+    }
+
+    pub fn repositories_for(&self, device: DeviceId) -> Vec<String> {
+        let Some(device) = self.devices.get(&device) else {
+            return vec![];
+        };
+        let its = self.projects.values();
+        let its = its.filter(|project| shares(&project.group, &device.group));
+        its.filter_map(Project::on_github).collect()
     }
 
     pub fn chats(&self) -> impl Iterator<Item = ProjectId> + '_ {
@@ -229,6 +238,12 @@ pub struct Archiving {
     pub closed_after_ms: Option<u64>,
     pub empty_after_ms: Option<u64>,
     pub unused_after_ms: Option<u64>,
+}
+
+impl Project {
+    pub fn on_github(&self) -> Option<String> {
+        github_repository(self.remote.as_deref()?)
+    }
 }
 
 impl Default for Archiving {

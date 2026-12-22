@@ -9,7 +9,7 @@ use super::{
     Found, State, Wanted, asking, asks, builds,
     clicks::Click,
     follow, found, may_act, note,
-    rules::{is_among, repositories_for, repository_of},
+    rules::{is_among, repository_of},
 };
 use crate::{
     gateway::{
@@ -159,7 +159,7 @@ async fn for_device(
 
 async fn reaches(gateway: &Gateway, worker: DeviceId, names: &[&str], named: &str) -> Result<()> {
     let github = gateway.with(|core| core.view().github().clone());
-    let its = || gateway.with(|core| repositories_for(&core.view().index().state, worker));
+    let its = || gateway.with(|core| core.view().index().state.repositories_for(worker));
     let is_its_own = || is_among(&its(), names, |name| github.now_called(name));
     if !is_its_own() {
         let learned = github.learn_names(&its()).await;

@@ -1,8 +1,5 @@
 use super::{
-    super::{
-        State,
-        rules::{knows_its_pr, repositories_for},
-    },
+    super::{State, rules::knows_its_pr},
     held::{Held, LookedFor},
     pr_of,
 };
@@ -100,7 +97,7 @@ async fn learns_names(gateway: Gateway, _: String) -> Did {
         let settings = &view.index().state;
         let names = workers
             .into_iter()
-            .flat_map(|worker| repositories_for(settings, worker));
+            .flat_map(|worker| settings.repositories_for(worker));
         let names: BTreeSet<_> = names.collect();
         (view.github().clone(), to_tell, names)
     });

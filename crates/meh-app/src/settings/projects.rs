@@ -16,7 +16,7 @@ use meh_link::{
     },
     shared::{Project, Setup},
 };
-use meh_proto::{id::ProjectId, remote::github_repository};
+use meh_proto::id::ProjectId;
 
 impl Shell {
     pub fn render_projects(
@@ -38,10 +38,10 @@ impl Shell {
         let rows = projects.into_iter().enumerate().map(|(at, (id, project))| {
             let from = self.where_from(id, &project, cx);
             let row = Row::new(project.name.clone()).icon("folder", cx);
-            let row = match project.remote.as_deref().map(github_repository) {
-                Some(Some(repository)) => row.detail(repository),
-                Some(None) => row.code(from),
-                None => row.detail(from),
+            let row = match (project.on_github(), &project.remote) {
+                (Some(repository), _) => row.detail(repository),
+                (None, Some(_)) => row.code(from),
+                (None, None) => row.detail(from),
             };
             row.show_some(project.group.map(|group| ui::tag(group, true, cx)))
                 .opens(

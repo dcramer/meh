@@ -119,15 +119,9 @@ impl Desk {
         let commit = repository::pushed(&local.repo, &local.worktree.branch);
         Ok(commit.map(|commit| Pushed { commit, turn }))
     }
-}
 
-impl Desk {
     pub fn last_push(&self, thread: ThreadId) -> Result<Option<Watched>, WorkerError> {
         let worker = self.worker();
-        let is_off = self.uses_github().is_err() || !self.is_on_github(thread);
-        if is_off || worker.summary(thread)?.archived.is_some() {
-            return Ok(None);
-        }
         let local = worker.local(thread)?;
         if local.is_chat {
             return Ok(None);
@@ -164,9 +158,14 @@ mod tests {
         now_ms,
         repository::fixture::{commit, give_identity},
     };
-    use meh_link::shared::Project;
+    use meh_link::{
+        keys::DeviceKey,
+        pairing::DeviceKind,
+        shared::{Device, Project},
+    };
     use meh_proto::{
         event::Archived,
+        id::ProjectId,
         pr::{Check, CheckState},
     };
     use serde_json::json;
@@ -204,8 +203,8 @@ mod tests {
         desk.set_state(state);
         let local = worker.local(thread).unwrap();
         let tree = local.worktree.folder().to_owned();
-        let remote = "https://github.com/acme/api.git";
-        git(&tree, ["remote", "add", "origin", remote]).unwrap();
+        let origin = "https://github.com/acme/api.git";
+        git(&tree, ["remote", "add", "origin", origin]).unwrap();
         give_identity(&tree);
         let pushes = |name: &str| {
             commit(&tree, name);
@@ -263,9 +262,30 @@ mod tests {
         fails(&second).await;
         assert_eq!(notes(&second), 0, "nobody waits for it");
 
-        let elsewhere = "https://github.com/somebody/else/actions/runs/7";
-        let why = waits(elsewhere).await.unwrap_err().to_string();
-        assert!(why.contains("only watches this project's own"), "{why}");
+        for elsewhere in ["somebody/else", "dana/api"] {
+            let run = format!("https://github.com/{elsewhere}/actions/runs/7");
+            let why = waits(&run).await.unwrap_err().to_string();
+            assert!(why.contains("only watches acme/api"), "{why}");
+        }
+        let fork = "https://github.com/dana/api.git";
+        git(&tree, ["remote", "set-url", "origin", fork]).unwrap();
+        pushes("three.txt");
+        let why = waits("checks").await.unwrap_err().to_string();
+        assert!(why.contains("and not dana/api"), "{why}");
+
+        let mut state = desk.state();
+        let project = Project {
+            remote: Some(fork.into()),
+            ..Project::default()
+        };
+        state.projects.insert(ProjectId::made_at(2), project);
+        let key = DeviceKey::generate().public();
+        let device = Device::new("atlas".into(), DeviceKind::Computer, key);
+        state.devices.insert(desk.own(), device);
+        desk.set_state(state);
+        let said = waits("checks").await.unwrap();
+        assert!(said.contains("checks on"), "it's another project's: {said}");
+
         let run = json!({
             "on": ["https://github.com/acme/api/actions/runs/7"], "why": "the release build.",
         });

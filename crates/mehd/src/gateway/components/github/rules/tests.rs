@@ -69,7 +69,10 @@ fn a_device_has_only_the_repositories_of_projects_its_for() {
     office.has("git@github.com:Acme/api.git", None);
     office.has("https://github.com/acme/home", Some("Home"));
     office.has("https://git.example/acme/elsewhere", Some("Home"));
-    let all: BTreeSet<_> = repositories_for(&office.index.state, office.worker)
+    let all: BTreeSet<_> = office
+        .index
+        .state
+        .repositories_for(office.worker)
         .into_iter()
         .collect();
     let both = ["Acme/api", "acme/home"].map(str::to_owned);
@@ -81,17 +84,17 @@ fn a_device_has_only_the_repositories_of_projects_its_for() {
     office.is_in(Some("Work"));
     office.has("https://github.com/acme/work", Some("Work"));
     assert_eq!(
-        repositories_for(&office.index.state, office.worker),
+        office.index.state.repositories_for(office.worker),
         ["acme/work"]
     );
     office.is_in(Some("Home"));
     assert_eq!(
-        repositories_for(&office.index.state, office.worker),
+        office.index.state.repositories_for(office.worker),
         ["acme/home"]
     );
     assert!(office.works_on("acme/home") && !office.works_on("acme/api"));
     let nobody = DeviceId::made_at(2);
-    assert!(repositories_for(&office.index.state, nobody).is_empty());
+    assert!(office.index.state.repositories_for(nobody).is_empty());
     assert!(!works_on(&office.index, nobody, "acme/api"));
 }
 

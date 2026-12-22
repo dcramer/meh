@@ -70,7 +70,7 @@ impl Panel for PullRequest {
         let next = match &pr {
             _ if not_signed_in(&context.desk.state()).is_some() => None,
             Some(pr) => next(pr, is_running),
-            None => (!is_running && context.desk.is_on_github(context.thread))
+            None => (!is_running && context.desk.repository_of(context.thread).is_some())
                 .then(|| Button::new("Open a pull request", json!(Tell::Open))),
         };
         Some(Tab {

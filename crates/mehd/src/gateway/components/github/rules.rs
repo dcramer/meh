@@ -6,28 +6,19 @@ use meh_link::{api::Index, place, shared::State};
 use meh_proto::{
     id::{DeviceId, ProjectId},
     pr::{PrDetail, PrId},
-    remote::github_repository,
 };
 use std::collections::BTreeSet;
 
 const MADE_BY_MEH: &str = "meh/";
-
-fn repositories_of(settings: &State, is_one: impl Fn(ProjectId) -> bool) -> Vec<String> {
-    let some = settings.projects.iter().filter(|(id, _)| is_one(**id));
-    some.filter_map(|(_, project)| github_repository(project.remote.as_deref()?))
-        .collect()
-}
-
-pub(super) fn repositories_for(settings: &State, worker: DeviceId) -> Vec<String> {
-    repositories_of(settings, |id| is_for(settings, worker, id))
-}
 
 pub(super) fn repository_in(
     settings: &State,
     worker: DeviceId,
     project: ProjectId,
 ) -> Option<String> {
-    repositories_of(settings, |id| id == project && is_for(settings, worker, id)).pop()
+    let its = settings.projects.get(&project);
+    its.filter(|_| is_for(settings, worker, project))?
+        .on_github()
 }
 
 pub(super) fn is_among(
@@ -53,13 +44,13 @@ pub(super) fn knows_its_pr(
     pr: &PrDetail,
     now_called: impl Fn(&str) -> String,
 ) -> bool {
-    let its = repositories_for(settings, worker);
+    let its = settings.repositories_for(worker);
     is_among(&its, &[&repository_of(id), &pr.from], now_called)
 }
 
 pub(super) fn works_on(index: &Index, worker: DeviceId, repository: &str) -> bool {
     index.state.projects.iter().any(|(id, project)| {
-        let its = project.remote.as_deref().and_then(github_repository);
+        let its = project.on_github();
         its.is_some_and(|its| its.eq_ignore_ascii_case(repository))
             && place::runs(index, worker, *id).is_ok()
     })

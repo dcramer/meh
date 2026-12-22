@@ -5,10 +5,7 @@ use crate::{
     ui,
 };
 use gpui_kit::*;
-use meh_link::{
-    api::settings::Change,
-    habitat::{HabitatKind, is_on_github},
-};
+use meh_link::{api::settings::Change, habitat::HabitatKind};
 use meh_proto::id::{DeviceId, ProjectId};
 
 const AS_THE_REST: &str = "Same as the rest";
@@ -47,7 +44,7 @@ impl Shell {
         let index = &self.hub.read(cx).index;
         let project = index.state.projects.get(&id);
         let is_in_one = |device| index.state.habitat_on(id, device) == HabitatKind::Sandbox;
-        project.is_some_and(|its| !is_on_github(its))
+        project.is_some_and(|its| its.on_github().is_none())
             && index.workers.keys().copied().any(is_in_one)
     }
 

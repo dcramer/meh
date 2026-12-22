@@ -6,7 +6,6 @@ use meh_proto::{
     id::{DeviceId, ProfileId, ProjectId, ThreadId},
     profile::{Account, Harness, InASandbox},
     readable::in_an_app,
-    remote::github_repository,
     thread::Needs,
 };
 use serde::{Deserialize, Serialize};
@@ -202,11 +201,6 @@ fn kind_of(listed: &Listed) -> HabitatKind {
     }
 }
 
-pub fn is_on_github(project: &Project) -> bool {
-    let remote = project.remote.as_deref();
-    remote.is_some_and(|its| github_repository(its).is_some())
-}
-
 pub fn could_be_in(kind: HabitatKind, project: &Project) -> Result<(), String> {
     let name = &project.name;
     match kind {
@@ -223,7 +217,7 @@ pub fn suits_project(index: &Index, kind: HabitatKind, project: ProjectId) -> Re
     let its = index.state.projects.get(&project);
     let its = its.ok_or("That project was removed")?;
     could_be_in(kind, its)?;
-    if kind == HabitatKind::Sandbox && !is_on_github(its) {
+    if kind == HabitatKind::Sandbox && its.on_github().is_none() {
         let name = &its.name;
         return Err(format!(
             "{name} isn't on GitHub, which a sandbox needs. Its settings can have it in a worktree"

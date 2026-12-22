@@ -1,10 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::{
-    LONGEST_LOOK, Look, State, asking,
-    rules::{is_among, repositories_for},
-};
+use super::{LONGEST_LOOK, Look, State, asking, rules::is_among};
 use crate::{
     gateway::{
         Gateway, View,
@@ -67,7 +64,7 @@ fn wanted(index: &Index, now_called: impl Fn(&str) -> String) -> Wanted {
     for (_, worker, of) in sought(index) {
         let its = its
             .entry(worker)
-            .or_insert_with(|| repositories_for(&index.state, worker));
+            .or_insert_with(|| index.state.repositories_for(worker));
         let is_known = all.contains_key(of);
         if is_among(its, &[of.repository()], &now_called) && (is_known || all.len() < MOST) {
             all.entry(of.clone()).or_default().insert(worker);

@@ -13,7 +13,6 @@ use meh_proto::{
     id::{ProjectId, ThreadId},
     pr::PULL_REQUEST_PANEL,
     profile::Harness,
-    remote::github_repository,
     ui::{Glance, Tab as Plugin, View},
 };
 use serde_json::{Value, json};
@@ -517,8 +516,7 @@ impl Shell {
         let index = &self.hub.read(cx).index;
         let listed = index.threads.get(&thread)?;
         let project = index.state.projects.get(&listed.project);
-        let remote = project.and_then(|project| project.remote.as_deref());
-        let repository = remote.and_then(github_repository);
+        let repository = project.and_then(|project| project.on_github());
         Some(Known {
             id: thread,
             title: listed.summary.title.clone(),

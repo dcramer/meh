@@ -1,6 +1,6 @@
 use crate::{
     desk::Desk,
-    log_error, now_ms, repository,
+    log_error, now_ms,
     store::SavedToolCall,
     tools::{find, find_here, ok_answer, state, work},
     words::say,
@@ -14,7 +14,6 @@ use meh_proto::{
     event::{Awaited, EventKind, PrState, PullRequest, Wait},
     id::{ThreadId, WaitId},
     pr::PrId,
-    remote::github_repository,
     thread::Summary,
     watched::Watched,
     words,
@@ -145,16 +144,16 @@ impl Desk {
             let number = pr.ok_or("this thread has no pull request")?.number;
             return Ok((Awaited::Review, format!("a review of #{number}")));
         }
-        let desk = self.clone();
         if on == "checks" {
             let is_open = |pr: &&PullRequest| matches!(pr.state, PrState::Draft | PrState::Open);
             if let Some(pr) = pr.as_ref().filter(is_open) {
                 return Ok(its_checks(pr.number));
             }
+            let desk = self.clone();
             let push = meh_telemetry::blocking(move || desk.last_push(thread)).await;
             let push = push.map_err(say)?.map_err(say)?;
             return match (push, pr) {
-                (Some(of), _) => Ok((Awaited::Build { of: of.clone() }, named(&of))),
+                (Some(of), _) => self.on_a_build(thread, of),
                 (None, Some(pr)) => Ok(its_checks(pr.number)),
                 (None, None) => {
                     Err("this thread has no pull request, and hasn't pushed a commit".into())
@@ -171,28 +170,23 @@ impl Desk {
         let of = Watched::of_url(on).ok_or_else(|| {
             format!("{on} isn't a link to a run, a whole commit or a pull request on GitHub")
         })?;
-        let its = meh_telemetry::blocking(move || desk.repositories_of(thread)).await;
-        let its = its.map_err(say)?.map_err(say)?;
-        if !its
-            .iter()
-            .any(|it| it.eq_ignore_ascii_case(of.repository()))
-        {
+        self.on_a_build(thread, of)
+    }
+
+    fn on_a_build(&self, thread: ThreadId, of: Watched) -> Result<For, Failure> {
+        let (its, asked) = (self.repository_of(thread), of.repository());
+        let all = self.state().repositories_for(self.own());
+        let mut watched = its.iter().chain(&all);
+        if !watched.any(|one| one.eq_ignore_ascii_case(asked)) {
+            let its = its.ok_or("this project isn't on GitHub")?;
             return Err(format!(
-                "meh only watches this project's own repository, and not {}. Wait for some time \
-                 instead, and look yourself",
-                of.repository()
+                "meh only watches {its} for this project, and not {asked}. Wait for some time \
+                 instead, and look yourself"
             )
             .into());
         }
         let text = named(&of);
         Ok((Awaited::Build { of }, text))
-    }
-
-    fn repositories_of(&self, thread: ThreadId) -> Result<Vec<String>, WorkerError> {
-        let repo = self.worker().local(thread)?.repo;
-        let remotes = ["origin", "upstream"].into_iter();
-        let remotes = remotes.filter_map(|name| repository::remote_called(&repo, name));
-        Ok(remotes.filter_map(|url| github_repository(&url)).collect())
     }
 
     fn awaited(&self, thread: ThreadId, wait: &Wait) -> Option<BTreeMap<ThreadId, Option<Listed>>> {

@@ -12,7 +12,6 @@ use meh_proto::{
     id::{ThreadId, WaitId},
     known::Known,
     pr::{NewPr, PrChange, PrDetail, PrId},
-    remote::github_repository,
     thread::Summary,
 };
 use meh_thread::{Fact, is_known};
@@ -41,16 +40,9 @@ impl Desk {
         its.map(|its| its.known)
     }
 
-    pub fn is_on_github(&self, thread: ThreadId) -> bool {
-        let Ok(project) = self.worker().project(thread) else {
-            return false;
-        };
-        let state = self.state();
-        let remote = state
-            .projects
-            .get(&project)
-            .and_then(|it| it.remote.as_deref());
-        remote.and_then(github_repository).is_some()
+    pub fn repository_of(&self, thread: ThreadId) -> Option<String> {
+        let project = self.worker().project(thread).ok()?;
+        self.state().projects.get(&project)?.on_github()
     }
 
     pub fn uses_github(&self) -> Result<(), Failure> {
