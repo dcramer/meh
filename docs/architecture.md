@@ -38,6 +38,29 @@ Everything else a device knows, it reports, and the gateway keeps it.
 
 Both apps use `Board` for the list of threads and what waits to be sent, and `Conversation` for the open one.
 
+## On a bad connection
+
+**A client works on a connection that's slow, drops or is gone.** Build each view for a round trip of 1 second, 50 KB a second, and
+drops of 30 seconds. Only what has to be live may stop: a terminal, a screen, a web page.
+
+| | Expect | With |
+| --- | --- | --- |
+| **What was here before** | Drawn from this device within 100 ms, also after a restart. The new answer replaces it in place | `Board::wants` and `seen`, or `Copies` for a conversation. Never a field of the view |
+| **What never was** | It says it's loading once 400 ms have passed. It never looks empty | `Is::Coming` |
+| **What couldn't come** | It says why. What was there stays | `Is::Unreachable`, `Is::Refused` |
+| **What may be old** | It says how old, once the gateway is away | `Seen::as_of` |
+| **What someone does** | Shown at once, and on disk until the gateway has it. If it can't wait, it says so and keeps the words | `Board::tell` and `change` |
+| **Coming back** | Each view asks again by itself, also after a drop too short to mention | `Board::connection`, never the status people see |
+| **What goes first** | What someone did, what's on the screen, the list of threads, then what's fetched ahead. None waits for one after it | |
+
+- **"Nothing" is an answer.** Show it only when the gateway said so.
+- **Opening something is one round trip.** If it takes a second answer to ask for the third, the gateway needs a request that does it.
+- **A wait has a way out,** and an answer that comes after someone left changes nothing they see.
+- **A new view is tried with the gateway frozen, slow, and gone after a restart.** `tests/bad_internet.rs` in `meh-client` has such
+  a connection.
+
+What doesn't do this yet is in [#476](https://github.com/dcramer/meh/issues/476).
+
 ## Where code goes in the gateway
 
 Into one of these folders in `mehd/src/gateway`. Each uses only itself and what's below it:
