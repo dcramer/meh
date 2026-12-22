@@ -145,7 +145,11 @@ async fn a_shell_that_fails_leaves_what_it_said_before_and_then_holds_nobody_up(
         assert_eq!(answer.problem.as_deref(), Some("zsh is slow"));
         assert!(answer.is_from_before);
     }
-    folder.runs("sleep 5");
+    let program = folder.program();
+    folder.runs(&format!(
+        "while [ -e '{}' ]; do sleep 0.05; done",
+        program.display()
+    ));
     assert_eq!(found(&path).await, "/good");
     let answer = about(&path);
     assert_eq!(answer.problem.as_deref(), Some("zsh is slow"), "it waited");

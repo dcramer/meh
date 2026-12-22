@@ -1,13 +1,9 @@
-use crate::{passage::Passage, search_path};
-use rustix::process::{Pid, Signal, kill_process_group};
+use crate::{passage::Passage, patience::output_within, search_path};
 use std::{
     ffi::OsStr,
     io,
-    os::unix::process::CommandExt as _,
     path::Path,
     process::{Command, Output, Stdio},
-    sync::mpsc::{self, RecvTimeoutError},
-    thread,
     time::Duration,
 };
 
@@ -21,7 +17,6 @@ pub enum GitError {
 
 pub type Result<T> = std::result::Result<T, GitError>;
 
-const TIDIES_UP_WITHIN: Duration = Duration::from_secs(5);
 const SAYS_ANOTHER_REPOSITORY: [&str; 8] = [
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_COMMON_DIR",
@@ -167,23 +162,7 @@ fn output(git: &mut Command, limit: Option<Duration>) -> io::Result<Output> {
     let Some(limit) = limit else {
         return git.output();
     };
-    let git = git.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let running = git.process_group(0).spawn()?;
-    let group = Pid::from_child(&running);
-    let (ended, ends) = mpsc::channel::<()>();
-    thread::scope(|scope| {
-        scope.spawn(move || {
-            for (within, signal) in [(limit, Signal::TERM), (TIDIES_UP_WITHIN, Signal::KILL)] {
-                if ends.recv_timeout(within) != Err(RecvTimeoutError::Timeout) {
-                    break;
-                }
-                let _ = kill_process_group(group, signal);
-            }
-        });
-        let output = running.wait_with_output();
-        drop(ended);
-        output
-    })
+    output_within(limit, git)
 }
 
 #[cfg(test)]

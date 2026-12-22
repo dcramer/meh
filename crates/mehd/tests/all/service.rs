@@ -52,9 +52,8 @@ fn doctor_asks_systemd_if_mehd_starts_by_itself() {
             &format!("{ANSWERS}\n{asked}\necho {says}"),
         );
     };
-    let user = std::process::Command::new("id").arg("-un").output();
-    let user = String::from_utf8(user.unwrap().stdout).unwrap();
-    let user = user.trim();
+    let user = rustix::process::geteuid();
+    pretend(&place, "id", "sleep 600");
     let lingers = |says: &str| {
         let asked = format!("[ \"$*\" = 'show-user {user} --property=Linger' ] || exit 1");
         pretend(&place, "loginctl", &format!("{asked}\necho Linger={says}"));

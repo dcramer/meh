@@ -2,6 +2,7 @@ use crate::{
     home::{Home, home_folder},
     log, patience, pc,
 };
+use rustix::process::geteuid;
 use std::{
     fs, io,
     os::unix::{net::UnixStream, process::CommandExt},
@@ -41,27 +42,42 @@ enum Manager {
 }
 
 fn manager() -> Manager {
+    manager_if(ok(&mut asks_the_manager()))
+}
+
+fn asks_the_manager() -> Command {
     if cfg!(target_os = "macos") {
-        if ok(Command::new("launchctl").arg("managername")) {
-            return Manager::Launchd;
-        }
-        return Manager::None;
+        let mut command = Command::new("launchctl");
+        command.arg("managername");
+        return command;
     }
-    let running = ok(users_systemctl().arg("show-environment"));
-    if running {
-        Manager::Systemd
-    } else {
-        Manager::None
+    let mut command = users_systemctl();
+    command.arg("show-environment");
+    command
+}
+
+fn manager_if(it_answers: bool) -> Manager {
+    match it_answers {
+        true if cfg!(target_os = "macos") => Manager::Launchd,
+        true => Manager::Systemd,
+        false => Manager::None,
     }
+}
+
+fn manager_soon() -> Option<Manager> {
+    let answer = patience::soon(&mut asks_the_manager())?;
+    Some(manager_if(
+        answer.is_ok_and(|answer| answer.status.success()),
+    ))
 }
 
 fn users_systemctl() -> Command {
     let mut command = Command::new("systemctl");
     command.arg("--user");
-    let its_own = user_id().map(|id| Path::new("/run/user").join(id));
-    if let Some(folder) = its_own.ok().filter(|folder| folder.is_dir()) {
+    let its_own = Path::new("/run/user").join(geteuid().to_string());
+    if its_own.is_dir() {
         command
-            .env("XDG_RUNTIME_DIR", folder)
+            .env("XDG_RUNTIME_DIR", its_own)
             .env_remove("DBUS_SESSION_BUS_ADDRESS");
     }
     command
@@ -207,11 +223,7 @@ pub const PATH_WITHOUT_A_SHELL: &str = if cfg!(target_os = "macos") {
 };
 
 pub fn path_from_systemd() -> Option<String> {
-    let asked = users_systemctl()
-        .arg("show-environment")
-        .stdin(Stdio::null())
-        .output();
-    path_in(&String::from_utf8_lossy(&asked.ok()?.stdout))
+    path_in(&patience::says(users_systemctl().arg("show-environment"))?)
 }
 
 fn path_in(environment: &str) -> Option<String> {
@@ -250,7 +262,7 @@ pub fn start(program: &Path, home: &Home) -> io::Result<Started> {
     }
     match manager {
         Manager::Launchd => {
-            let domain = launchd_domain()?;
+            let domain = launchd_domain();
             let file = file(manager).unwrap_or_default();
             unload(&domain)?;
             let service = format!("{domain}/{LABEL}");
@@ -297,7 +309,7 @@ pub fn remove(home: &Home) -> io::Result<()> {
     let manager = manager();
     match manager {
         Manager::Launchd => {
-            unload(&launchd_domain()?)?;
+            unload(&launchd_domain())?;
         }
         Manager::Systemd => {
             let _ = run(users_systemctl().args(["disable", "--now", "mehd.service"]));
@@ -338,16 +350,17 @@ pub fn how_it_starts() -> Starts {
 }
 
 fn ask_how_it_starts() -> Option<Starts> {
-    let manager = patience::soon(manager)?;
+    let manager = manager_soon()?;
     let has_a_file = file(manager).is_some_and(|file| file.exists());
     Some(match manager {
         Manager::None => Starts::NoManager,
         Manager::Launchd if !has_a_file => Starts::NotSetUp,
         Manager::Launchd => {
-            let domain = launchd_domain().ok()?;
+            let domain = launchd_domain();
             let command = format!("launchctl enable {domain}/{LABEL}");
-            let ask = move || said(Command::new("launchctl").args(["print-disabled", &domain]));
-            let says = patience::soon(ask).filter(|says| !says.is_empty())?;
+            let mut asks = Command::new("launchctl");
+            asks.args(["print-disabled", &domain]);
+            let says = patience::says(&mut asks).filter(|says| !says.is_empty())?;
             if is_disabled_in(&says) {
                 Starts::TurnedOff { command }
             } else {
@@ -355,12 +368,14 @@ fn ask_how_it_starts() -> Option<Starts> {
             }
         }
         Manager::Systemd => {
-            let ask = || said(users_systemctl().args(["is-enabled", "mehd.service"]));
+            let mut asks = users_systemctl();
+            asks.args(["is-enabled", "mehd.service"]);
             let turned_off = |command: &str| Starts::TurnedOff {
                 command: command.to_owned(),
             };
-            match patience::soon(ask)?.trim() {
-                "enabled" if pc::is_wsl() || patience::soon(lingers)? => Starts::ByItself,
+            let goes_on = || Some(lingers_in(&patience::says(&mut asks_if_it_lingers())?));
+            match patience::says(&mut asks)?.trim() {
+                "enabled" if pc::is_wsl() || goes_on()? => Starts::ByItself,
                 "enabled" => Starts::UntilLogout { command: TO_LINGER },
                 "disabled" | "enabled-runtime" | "linked" | "linked-runtime" => {
                     turned_off("systemctl --user enable mehd.service")
@@ -391,12 +406,17 @@ fn said(command: &mut Command) -> String {
 }
 
 fn lingers() -> bool {
-    let asked = ["show-user", &user_name(), "--property=Linger"];
-    said(Command::new("loginctl").args(asked)).trim() == "Linger=yes"
+    lingers_in(&said(&mut asks_if_it_lingers()))
 }
 
-fn user_name() -> String {
-    said(Command::new("id").arg("-un")).trim().to_owned()
+fn asks_if_it_lingers() -> Command {
+    let mut command = Command::new("loginctl");
+    command.args(["show-user", &geteuid().to_string(), "--property=Linger"]);
+    command
+}
+
+fn lingers_in(loginctl_says: &str) -> bool {
+    loginctl_says.trim() == "Linger=yes"
 }
 
 fn unload(domain: &str) -> io::Result<()> {
@@ -416,17 +436,12 @@ fn unload(domain: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn launchd_domain() -> io::Result<String> {
-    Ok(format!("gui/{}", user_id()?))
-}
-
-fn user_id() -> io::Result<String> {
-    let output = Command::new("id").arg("-u").output()?;
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+fn launchd_domain() -> String {
+    format!("gui/{}", geteuid())
 }
 
 pub fn not_as_root() -> io::Result<()> {
-    if user_id()? == "0" {
+    if geteuid().is_root() {
         return Err(io::Error::other(
             "run this as yourself, not root. Agents get the same rights as the user they run as",
         ));

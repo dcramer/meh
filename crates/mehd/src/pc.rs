@@ -1,13 +1,10 @@
+use crate::patience;
 use meh_link::{
     api::{DEFAULT_PORT, InWsl},
     listen::{Entrance, Through, entrances},
     pretend,
 };
-use std::{
-    net::IpAddr,
-    process::{Command, Stdio},
-    sync::LazyLock,
-};
+use std::{net::IpAddr, process::Command, sync::LazyLock};
 
 pub fn is_wsl() -> bool {
     if pretend::name().is_some() {
@@ -23,13 +20,15 @@ pub fn system() -> Option<String> {
     }
     let named = std::env::var("WSL_DISTRO_NAME").ok();
     let named = named.filter(|name| !name.is_empty());
-    named.or_else(|| system_in(&said("wslpath", &["-w", "/"])?))
+    named.or_else(|| system_in(&said(Command::new("wslpath").args(["-w", "/"]))?))
 }
 
 pub fn path_of_a_new_session() -> Option<String> {
-    let wsl = said("wslpath", &["-u", r"C:\Windows\System32\wsl.exe"])?;
+    let mut finds = Command::new("wslpath");
+    let wsl = said(finds.args(["-u", r"C:\Windows\System32\wsl.exe"]))?;
+    let mut asks = Command::new(wsl.trim());
     let line = ["-d", &system()?, "-e", "printenv", "PATH"];
-    let path = said(wsl.trim(), &line)?.trim().to_owned();
+    let path = said(asks.args(line))?.trim().to_owned();
     let is_a_path = path.starts_with('/') && !path.contains(char::is_control);
     is_a_path.then_some(path)
 }
@@ -44,7 +43,7 @@ pub fn here() -> Option<InWsl> {
 
 pub fn is_shut_in(listen: &[IpAddr], own: &[Entrance]) -> bool {
     static BY_ITS_NETWORK: LazyLock<bool> = LazyLock::new(|| {
-        let mode = || said("wslinfo", &["--networking-mode"]).unwrap_or_default();
+        let mode = || said(Command::new("wslinfo").arg("--networking-mode")).unwrap_or_default();
         is_wsl() && shuts_in(mode().trim())
     });
     *BY_ITS_NETWORK && !can_be_reached(listen, own)
@@ -55,7 +54,7 @@ fn can_be_reached(listen: &[IpAddr], own: &[Entrance]) -> bool {
 }
 
 pub fn host_name() -> String {
-    let name = pretend::name().or_else(|| said("hostname", &[]));
+    let name = pretend::name().or_else(|| said(&mut Command::new("hostname")));
     let name = name.unwrap_or_default();
     let name = name.trim();
     match name.split('.').next().filter(|name| !name.is_empty()) {
@@ -89,12 +88,8 @@ fn system_in(root: &str) -> Option<String> {
         .then(|| system.to_owned())
 }
 
-fn said(program: &str, arguments: &[&str]) -> Option<String> {
-    let output = Command::new(program)
-        .args(arguments)
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
+fn said(command: &mut Command) -> Option<String> {
+    let output = patience::soon(command)?.ok()?;
     let is_fine = output.status.success();
     is_fine.then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
