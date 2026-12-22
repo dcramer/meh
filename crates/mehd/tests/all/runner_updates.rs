@@ -3023,7 +3023,8 @@ async fn who_watches_a_screen_slowly_skips_ahead_and_holds_nobody_up() {
         calls("film", json!({"frames": [[picture, is_whole]]})).await;
     };
     calls("show", json!({"picture": "a", "title": "a", "video": true})).await;
-    let is_there = async || runtime.has_screen(thread, "toy", "a");
+    calls("show", json!({"id": "later", "picture": "c", "title": "c"})).await;
+    let is_there = async || runtime.has_screen(thread, "toy", "later");
     meh_testing::until(is_there, |is_there| *is_there).await;
     let changes = async {
         calls("heard", json!({"what": "watch"})).await;
