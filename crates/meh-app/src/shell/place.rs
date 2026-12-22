@@ -15,6 +15,7 @@ use meh_link::habitat::HabitatKind;
 use meh_proto::id::ThreadId;
 
 const AROUND: f32 = 4.;
+const ICON: f32 = 12.;
 const PULL_REQUESTS: &str = "pull-request-of";
 
 impl Shell {
@@ -68,7 +69,7 @@ impl Shell {
         let index = &hub.index;
         let listed = index.threads.get(&thread)?;
         let project = listed.project;
-        let small = |name| ui::icon(name).size(px(12.)).text_color(look.faint);
+        let small = |name| ui::icon(name).size(px(ICON)).text_color(look.faint);
         let (within, opens) = match meh_client::parent(index, thread) {
             Some((parent, title)) => {
                 let aloud = format!("Back to {title}");
@@ -103,7 +104,7 @@ impl Shell {
             (part.flex_none().max_w(relative(0.35)), At::Device(device))
         });
         let pr = self.pull_requests(thread, cx).map(|pr| {
-            let icon = ui::pr(pr.icon, pr.tone, &look).size(px(12.));
+            let icon = ui::pr(pr.icon, pr.tone, &look).size(px(ICON));
             let has_several = pr.has_several();
             let part = part(PULL_REQUESTS, icon, pr.words, pr.says)
                 .flex_none()
@@ -163,7 +164,7 @@ impl Shell {
             }
             _ => return None,
         };
-        let small = |name| ui::icon(name).size(px(12.)).text_color(look.faint);
+        let small = |name| ui::icon(name).size(px(ICON)).text_color(look.faint);
         let name = meh_client::project_name(&self.hub.read(cx).index, project);
         let aloud = format!("Project: {name}");
         let whose = part("project", small("folder"), name, aloud)
@@ -193,10 +194,11 @@ fn part(id: &'static str, icon: Svg, name: String, aloud: String) -> Stateful<Di
         .named(aloud)
         .flex()
         .items_center()
-        .min_w_0()
+        .min_w(px(ICON + 2. * AROUND))
+        .overflow_hidden()
         .gap(px(5.))
         .px(px(AROUND))
         .rounded(px(5.))
-        .child(icon)
+        .child(icon.flex_none())
         .child(div().min_w_0().truncate().child(name))
 }
