@@ -69,7 +69,9 @@ struct How {
 
 impl How {
     fn is_live(&self, token: &str) -> bool {
-        let number = token.strip_prefix("gho-").and_then(|it| it.parse().ok());
+        let number = token
+            .strip_prefix("gho-pretend-")
+            .and_then(|it| it.parse().ok());
         number.is_some_and(|number| self.live.contains(&number))
     }
 }
@@ -211,7 +213,7 @@ impl GitHub {
         let mut how = self.how.lock().unwrap();
         let mut scope = "";
         if sent.get("grant_type").map(String::as_str) == Some("refresh_token") {
-            if sent["refresh_token"] != format!("ghr-{}", how.issued)
+            if sent["refresh_token"] != format!("ghr-pretend-{}", how.issued)
                 || !how.live.contains(&how.issued)
             {
                 return says_no("bad_refresh_token");
@@ -232,7 +234,7 @@ impl GitHub {
         let number = how.issued;
         how.live.insert(number);
         Json(json!({
-            "access_token": format!("gho-{number}"), "refresh_token": format!("ghr-{number}"),
+            "access_token": format!("gho-pretend-{number}"), "refresh_token": format!("ghr-pretend-{number}"),
             "expires_in": how.lasts_s.unwrap_or(28_800), "refresh_token_expires_in": 15_897_600,
             "token_type": "bearer", "scope": scope,
         }))
@@ -248,7 +250,7 @@ impl GitHub {
             return StatusCode::UNPROCESSABLE_ENTITY;
         }
         how.live
-            .retain(|number| what == "token" && format!("gho-{number}") != token);
+            .retain(|number| what == "token" && format!("gho-pretend-{number}") != token);
         StatusCode::NO_CONTENT
     }
 }
@@ -275,7 +277,10 @@ async fn serve_git(
     headers: HeaderMap,
     body: Sent,
 ) -> Response {
-    let token = format!("x-access-token:gho-{}", github.how.lock().unwrap().issued);
+    let token = format!(
+        "x-access-token:gho-pretend-{}",
+        github.how.lock().unwrap().issued
+    );
     let expected = format!("Basic {}", STANDARD.encode(token));
     if headers.get("authorization").map(|it| it.to_str().unwrap()) != Some(&*expected) {
         return wants_a_sign_in();
@@ -686,20 +691,20 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
     sign_in(&github, app, &mut news, &mut index).await;
     assert_eq!(index.github.who.as_deref(), Some("dana"));
     let shown = serde_json::to_string(&index).unwrap();
-    assert!(!shown.contains("gho-") && !shown.contains("ghr-"));
+    assert!(!shown.contains("gho-pretend-") && !shown.contains("ghr-pretend-"));
 
     gateway.renew_sign_ins().await;
     assert_eq!(github.how.lock().unwrap().issued, 1, "it's still good");
     github.set(|how| how.lasts_s = Some(600));
     sign_in(&github, app, &mut news, &mut index).await;
     gateway.renew_sign_ins().await;
-    assert_eq!(gateway.github_token().unwrap().0, "gho-3");
+    assert_eq!(gateway.github_token().unwrap().0, "gho-pretend-3");
     let (own, key) = (gateway.id(), gateway.key().clone());
     let folder = remote.net.dir.join("atlas");
     let again = Gateway::open_with(&folder, own, key, "atlas", github.elsewhere());
     let again = again.unwrap();
     assert!(again.index().github.is_signed_in());
-    assert_eq!(again.github_token().unwrap().0, "gho-3");
+    assert_eq!(again.github_token().unwrap().0, "gho-pretend-3");
     drop(again);
     let (own, key) = (gateway.id(), gateway.key().clone());
     let without = Elsewhere {
@@ -712,14 +717,14 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
     without.renew_sign_ins().await;
     let account = without.index().github.clone();
     assert!(account.cannot_sign_in && account.is_signed_in());
-    assert_eq!(without.github_token().unwrap().0, "gho-3");
+    assert_eq!(without.github_token().unwrap().0, "gho-pretend-3");
     without.refuse_github_token();
     without.renew_sign_ins().await;
     let account = without.index().github.clone();
     assert!(!account.is_over, "another build can get another");
     let its = &without.index().services["github"];
     assert!(matches!(its.way_in, connectors::WayIn::SignedIn { .. }));
-    assert_eq!(without.github_token().unwrap().0, "gho-3");
+    assert_eq!(without.github_token().unwrap().0, "gho-pretend-3");
     drop(without);
 
     github.set(|how| how.live.clear());
@@ -732,7 +737,7 @@ async fn you_sign_in_to_github_once_at_the_gateway() {
     assert!(!leave().await.may_still_be_live);
     assert!(github.how.lock().unwrap().live.is_empty());
     until(&mut news, &mut index, |index| index.github.who.is_none()).await;
-    for token in ["gho-", "ghr-"] {
+    for token in ["gho-pretend-", "ghr-pretend-"] {
         assert!(files_with(&folder, token).is_empty(), "{token}");
     }
     sign_in(&github, app, &mut news, &mut index).await;
@@ -778,7 +783,10 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
     assert!(to_main.contains("403"), "{to_main}");
     let seen = std::fs::read_to_string(&seen).unwrap();
     assert!(seen.contains("MEH_PASSAGE_KEY"), "the hook ran");
-    for token in ["gho-", &STANDARD.encode("x-access-token:gho-1")] {
+    for token in [
+        "gho-pretend-",
+        &STANDARD.encode("x-access-token:gho-pretend-1"),
+    ] {
         assert!(!seen.contains(token), "a hook sees no token");
     }
     assert_eq!(git(&there, "rev-parse main"), before);
@@ -829,7 +837,7 @@ async fn a_pull_request_goes_through_the_gateway_from_start_to_end() {
     );
 
     let found = Command::new("grep")
-        .args(["-rlaE", "gho-[0-9]|ghr-[0-9]"])
+        .args(["-rlaE", "gho-pretend-[0-9]|ghr-pretend-[0-9]"])
         .arg(remote.net.dir.join("gpu-01"))
         .output()
         .unwrap();

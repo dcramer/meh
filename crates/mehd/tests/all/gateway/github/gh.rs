@@ -143,7 +143,7 @@ impl Runs {
         sign_in(&github, &remote.app, &mut news, &mut index).await;
         let is_signed_in = async || remote.desk.state().drawn_for(GITHUB.parse().unwrap());
         meh_testing::until(is_signed_in, Option::is_some).await;
-        let its = Commanding::begins(remote, GH, program, "gho-").await;
+        let its = Commanding::begins(remote, GH, program, "gho-pretend-").await;
         Self {
             github,
             its,
@@ -240,7 +240,7 @@ fn the_real_one_reads_and_changes_what_you_can_and_never_has_the_token() {
         runs.fine(&upload).await;
         runs.github
             .set(|how| assert_eq!(how.gh.uploaded, [Sent::from(large)]));
-        assert_eq!(runs.finds("gho-"), [""; 0].map(PathBuf::from));
+        assert_eq!(runs.finds("gho-pretend-"), [""; 0].map(PathBuf::from));
         assert_eq!(runs.finds(key.trim()), [""; 0].map(PathBuf::from));
         assert!(!runs.folder.join(".cache").exists(), "it has its own");
         assert!(!runs.folder.join(".config/gh").exists(), "it has its own");
@@ -290,7 +290,7 @@ fn the_real_ones_git_clones_fetches_and_pushes_by_the_same_way() {
             let there = git(&there, &format!("log -1 --format=%s {branch}"));
             assert_eq!(there.trim(), branch);
         }
-        assert_eq!(runs.finds("gho-"), [""; 0].map(PathBuf::from));
+        assert_eq!(runs.finds("gho-pretend-"), [""; 0].map(PathBuf::from));
         assert!(!runs.folder.join(".git-credentials").exists());
     });
 }
