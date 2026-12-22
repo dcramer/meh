@@ -33,6 +33,7 @@ use meh_client::{
     fence::Fence,
     files::{self, Linked, Opened},
     frames,
+    known::{MOST_BYTES_ON_DISK, Showing},
     link::{Following, Link, Network, Told, forget_this_app},
     look::{Look, Theme},
     mock::{Mock, Pacing, Scenario},
@@ -47,12 +48,14 @@ use meh_client::{
     skills::Offers,
     tells::{Host, Platform},
     to_thread::ToThread,
+    usage::EachDayKept,
     words::sentence,
 };
 use meh_link::{
     api::{
         Hidden, InTurn, Input, News, OnScreen, SkillsThere, StartThread, WantSkills, Whose,
         agents::InstallAgent,
+        devices::GetLoad,
         notifications::{SayHere, SayWhatRings},
         profiles::{
             AddProfile, EndAgentSignIn, FinishChatGptSignIn, GetAccounts, GroupProfile,
@@ -102,6 +105,7 @@ const COPIES: Limits = Limits {
     early: 50,
     bytes: 8 << 20,
     pictures: 0,
+    answers: MOST_BYTES_ON_DISK,
 };
 
 const A_MINUTE: Duration = Duration::from_secs(60);
@@ -572,8 +576,8 @@ impl Phone {
             starting: Starting::default(),
             models: Models::default(),
             looking: Looking::default(),
-            shows_usage: false,
-            shows_load: None,
+            usage: None,
+            load: None,
             keys: Keys::default(),
             offers: Offers::default(),
             standing: Standing::Unpaired,
@@ -707,8 +711,8 @@ struct Actor {
     starting: Starting,
     models: Models,
     looking: Looking,
-    shows_usage: bool,
-    shows_load: Option<DeviceId>,
+    usage: Option<Showing<EachDayKept>>,
+    load: Option<Showing<GetLoad>>,
     keys: Keys,
     offers: Offers,
     standing: Standing,
@@ -1161,7 +1165,10 @@ impl Actor {
         self.read_open();
         self.board.has_changed();
         if let Some(history) = &mut self.history {
-            history.follow(&mut self.board, now_ms());
+            history.follow(&self.board, now_ms());
+            if self.in_front && !self.lock.is_locked(Moment::now()) {
+                history.is_drawn();
+            }
         }
         let showing = sidebar::Showing {
             open: self.page.thread(),
@@ -1183,21 +1190,18 @@ impl Actor {
         for said in starting.into_iter().chain(models) {
             self.tell(said);
         }
-        if self.shows_usage {
-            self.board.wants_usage();
-            let seen = self.board.usage();
-            let why_not = self.board.why_not(&seen.is);
-            self.tell(usage::said(&self.board.index, &seen, why_not, now_ms()));
+        let is_looked_at = self.is_looked_at();
+        if let Some(usage) = &self.usage {
+            let said = usage::said(&self.board.index, &usage.seen(is_looked_at), now_ms());
+            self.tell(said);
         }
-        if let Some(device) = self.shows_load {
-            self.board.wants_load(device);
-            let seen = self.board.load(device);
-            let why_not = self.board.why_not(&seen.is);
-            let as_of = self.board.as_of();
+        if let Some(load) = &self.load {
+            let (device, as_of) = (load.of().device, self.board.as_of());
             let index = &self.board.index;
-            self.tell(load::said(index, device, &seen, as_of, why_not, now_ms()));
+            let said = load::said(index, device, &load.seen(is_looked_at), as_of, now_ms());
+            self.tell(said);
         }
-        if let Some(said) = self.keys.news(&mut self.board, now_ms()) {
+        if let Some(said) = self.keys.news(&self.board, is_looked_at, now_ms()) {
             self.tell(said);
         }
         self.page.set_up(&self.board, around(self.look));
@@ -1233,13 +1237,13 @@ impl Actor {
     }
 
     fn looks_again(&mut self) {
-        if self.shows_usage {
-            self.board.looks_at_usage();
+        if let Some(usage) = &self.usage {
+            usage.asks_again();
         }
-        if let Some(device) = self.shows_load {
-            self.board.looks_at_load(device);
+        if let Some(load) = &self.load {
+            load.asks_again();
         }
-        self.keys.looks_again(&mut self.board);
+        self.keys.looks_again();
         self.dirty = true;
     }
 
@@ -1958,17 +1962,17 @@ impl Actor {
             Ask::TurnSkillOn { skill, sum } => self.asking(id, link.ask(skill.turns_on(sum))),
             Ask::LeaveSkillOff { skill } => self.asking(id, link.ask(skill.turns_off())),
             Ask::Usage { on } => {
-                self.shows_usage = on;
-                self.looks_again();
+                self.usage = on.then(|| self.board.shows(EachDayKept));
+                self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
             Ask::DeviceLoad { device } => {
-                self.shows_load = device;
-                self.looks_again();
+                self.load = device.map(|device| self.board.shows(GetLoad { device }));
+                self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
             Ask::LookAtKey { key } => {
-                self.keys.looks_at(&mut self.board, key);
+                self.keys.looks_at(&self.board, key);
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
@@ -2024,7 +2028,6 @@ impl Actor {
             }
             Ask::History { on } => {
                 self.history = on.then(History::default);
-                self.board.looks_at_notifications();
                 self.dirty = true;
                 self.reply(id, Ok(Value::Null));
             }
@@ -2972,8 +2975,8 @@ mod tests {
             starting: Starting::default(),
             models: Models::default(),
             looking: Looking::default(),
-            shows_usage: false,
-            shows_load: None,
+            usage: None,
+            load: None,
             keys: Keys::default(),
             offers: Offers::default(),
             standing: Standing::Online,

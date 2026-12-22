@@ -55,12 +55,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let offers = self.offers_to_start_with(cx);
         let face = self.setup.take().and_then(Setup::into_face);
         match added {
             Some(project) => self.go(At::New(Some(project)), window, cx),
             None => self.leave_settings(window, cx),
         }
-        let offers = self.offers_to_start_with(cx);
         if let Some(face) = face
             && !offers.is_empty()
         {
@@ -76,10 +76,11 @@ impl Shell {
 
     fn offers_to_start_with(&self, cx: &App) -> Vec<OfferedExtension> {
         let hub = self.hub.read(cx);
-        let Some(known) = hub.offered_extensions().answer else {
+        let offered = self.offered_extensions();
+        let Some(known) = offered.here() else {
             return vec![];
         };
-        let mut offers = to_recommend(&hub.index, &known);
+        let mut offers = to_recommend(&hub.index, known);
         offers.retain(|offer| {
             let wants = Wants::of_an_offer(offer);
             wants.is_some_and(|wants| wants.is_only_a_program())

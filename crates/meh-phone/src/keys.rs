@@ -4,14 +4,19 @@ use meh_client::{
     board::Board,
     find::is_many,
     harness::agent_icon,
+    known::Showing,
     now_ms,
     provider_keys::{
-        self, FamilyRow, ModelRow, Ticked, WHAT_MODELS_ARE_FOR, agents, how_many_on, models,
-        turning_agent,
+        self, FamilyRow, ModelRow, Ticked, WHAT_MODELS_ARE_FOR, agents, credit_says, how_many_on,
+        models, turning_agent, waits_for_models,
     },
 };
 use meh_link::{
-    api::{Index, provider_keys::KeysModels, settings::Change},
+    api::{
+        Index,
+        provider_keys::{GetKeysCredit, GetKeysModels, KeysModels},
+        settings::Change,
+    },
     shared::State,
 };
 use meh_proto::id::KeyId;
@@ -19,27 +24,35 @@ use serde_json::{Value, json};
 
 #[derive(Default)]
 pub struct Keys {
-    shown: Option<KeyId>,
+    shown: Option<Shown>,
     told: Value,
 }
 
+struct Shown {
+    key: KeyId,
+    models: Showing<GetKeysModels>,
+    credit: Showing<GetKeysCredit>,
+}
+
 impl Keys {
-    pub fn looks_at(&mut self, board: &mut Board, key: Option<KeyId>) {
-        self.shown = key;
+    pub fn looks_at(&mut self, board: &Board, key: Option<KeyId>) {
+        self.shown = key.map(|key| Shown {
+            key,
+            models: board.shows(GetKeysModels { key }),
+            credit: board.shows(GetKeysCredit { key }),
+        });
         self.told = Value::Null;
-        self.looks_again(board);
     }
 
-    pub fn looks_again(&self, board: &mut Board) {
-        if let Some(key) = self.shown {
-            board.looks_at_key(key);
+    pub fn looks_again(&self) {
+        if let Some(shown) = &self.shown {
+            shown.models.asks_again();
+            shown.credit.asks_again();
         }
     }
 
-    pub fn news(&mut self, board: &mut Board, now_ms: u64) -> Option<Value> {
-        let key = self.shown?;
-        board.wants_key(key);
-        let said = said(board, key, now_ms);
+    pub fn news(&mut self, board: &Board, is_looked_at: bool, now_ms: u64) -> Option<Value> {
+        let said = said(board, self.shown.as_ref()?, is_looked_at, now_ms);
         if self.told == said {
             return None;
         }
@@ -63,12 +76,12 @@ pub fn turning(index: &Index, key: KeyId, agent: &str, on: bool) -> (Vec<Change>
     (changes, asks)
 }
 
-fn said(board: &Board, key: KeyId, now_ms: u64) -> Value {
-    let state = &board.index.state;
-    let seen = board.models_of_key(key);
-    let listed = seen.answer.as_deref();
+fn said(board: &Board, shown: &Shown, is_looked_at: bool, now_ms: u64) -> Value {
+    let (state, key) = (&board.index.state, shown.key);
+    let models = shown.models.seen(is_looked_at);
+    let listed = models.here().map(|its| &**its);
     let on = how_many_on(state, key, listed);
-    let waits = board.waits_for_models(key);
+    let waits = waits_for_models(&models);
     let agents = agents(state, key).into_iter().map(|its| {
         json!({
             "harness": its.agent.slug(),
@@ -85,7 +98,7 @@ fn said(board: &Board, key: KeyId, now_ms: u64) -> Value {
     json!({
         "heard": "key",
         "key": key,
-        "credit": board.credit_says(key),
+        "credit": credit_says(state, key, &shown.credit.seen(is_looked_at)),
         "add_credit": provider_keys::add_credit(state, key),
         "agents": agents.collect::<Vec<_>>(),
         "on": format!("{on} on"),
@@ -179,14 +192,14 @@ mod tests {
         let mut board = board().await;
         let key = the_key(&board.index.state);
         let mut keys = Keys::default();
-        assert_eq!(keys.news(&mut board, 0), None);
-        keys.looks_at(&mut board, Some(key));
-        let said = keys.news(&mut board, 0).expect("its page");
+        assert_eq!(keys.news(&board, true, 0), None);
+        keys.looks_at(&board, Some(key));
+        let said = keys.news(&board, true, 0).expect("its page");
         assert_eq!(said["on"], "2 on");
         assert_eq!(said["credit"], "Asking");
         assert_eq!(said["waits"], "Getting its models");
         assert_eq!(said["agents"][1]["is_on"], true);
-        assert_eq!(keys.news(&mut board, 0), None, "nothing new");
+        assert_eq!(keys.news(&board, true, 0), None, "nothing new");
 
         let codex = agents(&board.index.state, key).swap_remove(1);
         for change in turning_agent(&board.index.state, key, &codex, false) {
@@ -194,7 +207,7 @@ mod tests {
                 .index
                 .beneath(|its| its.state.show(&change, 1).unwrap());
         }
-        let said = keys.news(&mut board, 0).expect("the news");
+        let said = keys.news(&board, true, 0).expect("the news");
         assert_eq!(said["agents"][1]["is_on"], false);
     }
 
@@ -208,8 +221,8 @@ mod tests {
         };
         board.index.beneath(|its| its.state.show(&off, 1).unwrap());
         let mut keys = Keys::default();
-        keys.looks_at(&mut board, Some(key));
-        let said = keys.news(&mut board, 0).expect("its page");
+        keys.looks_at(&board, Some(key));
+        let said = keys.news(&board, true, 0).expect("its page");
         let codex = &said["agents"][1];
         assert_eq!(codex["is_turned_off"], true);
         assert_eq!(codex["detail"], "Turned off");

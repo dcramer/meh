@@ -18,10 +18,7 @@ use meh_client::{
     find::is_many,
     words,
 };
-use meh_link::{
-    api::{connectors::ConnectorPage, tools::ConnectorTools},
-    shared::Whose,
-};
+use meh_link::api::{connectors::ConnectorPage, tools::ConnectorTools};
 use std::{rc::Rc, sync::Arc};
 
 const LINE: f32 = 1.45;
@@ -42,7 +39,7 @@ impl Seen {
         }
     }
 
-    fn follow(&mut self, its: Option<Arc<ConnectorTools>>) {
+    pub(super) fn follow(&mut self, its: Option<Arc<ConnectorTools>>) {
         let before = self.known.as_ref().map(|(its, _)| its);
         let is_same = match (before, &its) {
             (Some(before), Some(now)) => Arc::ptr_eq(before, now),
@@ -75,20 +72,12 @@ impl Seen {
 }
 
 impl Shell {
-    pub(in crate::settings) fn follow_tools(&mut self, id: Whose, cx: &mut Context<Self>) {
-        let its = self.hub.update(cx, |hub, _| {
-            hub.board.wants_connector_tools(id);
-            hub.board.connector_tools(id)
-        });
-        self.fields.connectors.tools.follow(its);
-    }
-
     pub(in crate::settings) fn what_it_brings(
         &self,
         it: &Connector,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let page = self.hub.read(cx).connector(it.id);
+        let page = self.page_of_connector(it.id);
         let page = page.filter(|_| it.has_answered)?;
         let tools = self.fields.connectors.tools.of(&page);
         Some(match tools.count() {

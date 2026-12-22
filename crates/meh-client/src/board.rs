@@ -5,9 +5,9 @@ use crate::{
     answers::{self, Answer, Answers, Writing},
     cache::Cache,
     changes::{Change, Shown},
-    known::{self, Is, Knowable, Known, Learned, Next, Seen, Slot, Version},
-    limits::capital,
-    link::{Asked, Link, needs_a_newer_mehd},
+    copies::Limits,
+    known::{self, Knowable, Showing, Store, Told},
+    link::{Link, needs_a_newer_mehd},
     now_ms,
     outbox::{self, Errand, Gone, Outbox, Outcome, Row, To, Unsent},
     queue::{self, By, Queue, Waiting, Went, is_an_older_gateways},
@@ -20,7 +20,7 @@ use beside::Beside;
 pub use kept_index::KeptIndex;
 use meh_link::{
     api::{
-        Endpoint, ErrorCode, News, StartThread,
+        ErrorCode, News, StartThread,
         notifications::{ClearNotifications, ReadNotifications, SeeNotifications},
         read_with,
         threads::{AnswerQuestion, GetThread, InterruptThread, ReadThread, ThreadsFound},
@@ -30,6 +30,7 @@ use meh_link::{
     client::ClientError,
     place::shown_to_live_in,
     shared::State,
+    words::sentence,
 };
 use meh_proto::{
     content::Block,
@@ -54,7 +55,6 @@ pub struct Stores {
     pub outbox: Outbox,
     pub answers: Answers,
     pub queue: Queue,
-    pub known: Known,
     pub index: KeptIndex,
     pub cache: Cache,
 }
@@ -66,7 +66,6 @@ impl Stores {
             outbox: Outbox::open(outbox::folder(home)),
             answers: Answers::open(answers::file(home)),
             queue: Queue::open(queue::file(home)),
-            known: Known::on(&cache),
             index: KeptIndex::on(&cache),
             cache,
         })
@@ -78,7 +77,6 @@ impl Stores {
             outbox: Outbox::memory(),
             answers: Answers::memory(),
             queue: Queue::memory(),
-            known: Known::on(&cache),
             index: KeptIndex::on(&cache),
             cache,
         }
@@ -90,8 +88,8 @@ pub struct Board {
     pub link: Option<Link>,
     outbox: Outbox,
     queue: Queue,
-    known: Known,
-    may_ask: bool,
+    known: Store,
+    looks_again_ms: Option<u64>,
     kept_index: KeptIndex,
     keeps_index_soon: bool,
     cache: Cache,
@@ -128,8 +126,9 @@ enum What {
     Went(MessageId, Outcome),
     AnswerWent(u64, Result<(), ClientError>),
     Looks,
-    Learned(Box<known::Went>),
-    MayAsk,
+    Known(Told),
+    LooksAgain,
+    Draws,
     KeepsIndex,
     Came(ThreadId, Result<ThreadsFound, ClientError>),
     AsksAgain(ThreadId),
@@ -190,6 +189,12 @@ pub enum Changed {
     GoesBack(Box<Unsent>),
 }
 
+impl Happened {
+    pub fn changes_nothing_shown(&self) -> bool {
+        matches!(self.0, What::Known(Told::Asks))
+    }
+}
+
 impl Board {
     pub fn new(stores: Stores) -> (Self, UnboundedReceiver<Happened>) {
         let (happens, happened) = unbounded_channel();
@@ -197,17 +202,20 @@ impl Board {
             outbox,
             answers,
             queue,
-            known,
             index,
             cache,
         } = stores;
+        let tells = happens.clone();
+        let known = Store::on(&cache, move |told| {
+            let _ = tells.send(Happened(What::Known(told)));
+        });
         let board = Self {
             index: Shown::default(),
             link: None,
             outbox,
             queue,
             known,
-            may_ask: false,
+            looks_again_ms: None,
             kept_index: index,
             keeps_index_soon: false,
             cache,
@@ -556,80 +564,56 @@ impl Board {
         is_old.then(|| known::as_of(self.heard_ms))
     }
 
-    pub fn wants<E>(&mut self, asked: E, version: Version)
-    where
-        E: Endpoint<Answer: Sync>,
-    {
-        self.wants_in(&Slot::of(&asked), asked, version);
+    pub fn shows<K: Knowable>(&self, its: K) -> Showing<K> {
+        self.known.shows(its)
     }
 
-    pub fn wants_in<E>(&mut self, slot: &Slot<E>, asked: E, version: Version)
-    where
-        E: Endpoint<Answer: Sync>,
-    {
-        let Some(link) = self.link.clone().filter(|_| self.is_online) else {
+    pub fn brings<K: Knowable>(&self, its: &K) {
+        self.known.brings(its);
+    }
+
+    fn asks_for_whats_shown(&mut self) {
+        let link = self.link.clone().filter(|_| self.is_online);
+        let (known, has_the_list) = (&self.known, self.has_the_list);
+        let next = self
+            .index
+            .beneath(|index| known.asks(index, has_the_list, link.as_ref(), now_ms()));
+        if next.shows_more {
+            self.draws();
+        }
+        if let Some(link) = link {
+            next.asks.into_iter().for_each(|asked| link.spawn(asked));
+        }
+        if let Some(at) = next.again_ms {
+            self.looks_again_at(at);
+        }
+    }
+
+    fn looks_again_at(&mut self, at_ms: u64) {
+        if self.looks_again_ms.is_some_and(|had| had <= at_ms) {
+            return;
+        }
+        let Some(link) = &self.link else {
             return;
         };
+        self.looks_again_ms = Some(at_ms);
         let happens = self.happens.clone();
-        match self.known.wants(slot, &version, now_ms()) {
-            Next::Nothing => {}
-            Next::Later(after_ms) if !self.may_ask => {
-                self.may_ask = true;
-                link.spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(after_ms)).await;
-                    let _ = happens.send(Happened(What::MayAsk));
-                });
-            }
-            Next::Later(_) => {}
-            Next::Ask(number) => self.learns(slot, number, version, &link, link.ask(asked)),
-        }
-    }
-
-    pub fn wants_once<K: Knowable>(
-        &self,
-        slot: &Slot<K>,
-        asks: impl FnOnce(&Link) -> Asked<K::Answer>,
-    ) {
-        let Some(link) = self.link.as_ref().filter(|_| self.is_online) else {
-            return;
-        };
-        if let Some(number) = self.known.wants_once(slot) {
-            self.learns(slot, number, Version::newest(), link, asks(link));
-        }
-    }
-
-    fn learns<K: Knowable>(
-        &self,
-        slot: &Slot<K>,
-        number: u64,
-        version: Version,
-        link: &Link,
-        asked: Asked<K::Answer>,
-    ) {
-        let (key, happens) = (slot.key().to_owned(), self.happens.clone());
         link.spawn(async move {
-            let answer = asked.await;
-            let answer = answer.map(|it| Learned::new(it, version.clone(), now_ms()));
-            let went = known::Went {
-                key,
-                number,
-                version,
-                answer,
-            };
-            let _ = happens.send(Happened(What::Learned(Box::new(went))));
+            let after = at_ms.saturating_sub(now_ms());
+            tokio::time::sleep(Duration::from_millis(after)).await;
+            let _ = happens.send(Happened(What::LooksAgain));
         });
     }
 
-    pub fn keeps<K: Knowable>(&self, slot: &Slot<K>, answer: K::Answer) {
-        self.known.keeps(slot, answer, now_ms());
+    fn draws(&self) {
+        let _ = self.happens.send(Happened(What::Draws));
     }
 
-    pub fn asks_again<E: Endpoint>(&self, slot: &Slot<E>) {
-        self.known.asks_again(slot);
-    }
-
-    pub fn seen<K: Knowable>(&self, slot: &Slot<K>) -> Seen<K::Answer> {
-        self.known.seen(slot, self.is_online, self.is_away)
+    fn why_no_answer(&self, error: &ClientError) -> String {
+        match error.is_no_answer() {
+            true => self.cant_reach(),
+            false => sentence(&self.why(error)),
+        }
     }
 
     pub fn cache(&self) -> &Cache {
@@ -649,22 +633,14 @@ impl Board {
         }
     }
 
-    pub fn why_not(&self, is: &Is) -> Option<String> {
-        match is {
-            Is::Refused(why) => Some(format!("{}.", capital(why))),
-            Is::Unreachable => Some(self.cant_reach()),
-            Is::Coming | Is::Current => None,
-        }
-    }
-
     pub fn forgets_what_it_knew(&mut self) {
-        self.known.forget();
         self.keeps_index_soon = false;
         self.cache.clear();
+        self.known.moves_to(&self.cache);
     }
 
-    pub fn connection(&self) -> u64 {
-        self.known.connection()
+    pub fn set_limits(&self, limits: &Limits) {
+        self.known.set_most(limits.answers);
     }
 
     pub fn knows_a_list(&self) -> bool {
@@ -679,6 +655,7 @@ impl Board {
 
     fn is_not_there(&mut self) {
         (self.is_online, self.has_the_list) = (false, false);
+        self.known.is_cut_off(None);
     }
 
     fn is_there(&mut self) {
@@ -696,6 +673,7 @@ impl Board {
 
     pub fn hears(&mut self, news: News) {
         let is_whole = matches!(news, News::All { .. });
+        let is_deleted = matches!(news, News::ThreadGone { .. });
         if !self.is_online || (is_whole && self.has_the_list) {
             self.is_there();
         }
@@ -732,8 +710,13 @@ impl Board {
                 .get(thread)
                 .is_some_and(|listed| listed.status.is_in_a_turn())
         });
+        if is_whole || is_deleted {
+            let threads = self.index.threads.keys().copied().collect();
+            self.known.only(&threads);
+        }
         self.keeps_index_soon();
         self.send_what_waits();
+        self.asks_for_whats_shown();
     }
 
     pub fn has_open(&mut self, threads: BTreeSet<ThreadId>) {
@@ -779,6 +762,7 @@ impl Board {
         }
         self.is_not_there();
         self.is_away = true;
+        self.known.is_cut_off(Some(self.cant_reach()));
         self.keeps_index();
     }
 
@@ -823,9 +807,10 @@ impl Board {
         self.unread_again.clear();
         self.stopping.clear();
         (self.outbox, self.answers, self.queue) = (stores.outbox, stores.answers, stores.queue);
-        (self.known, self.kept_index) = (stores.known, stores.index);
+        self.kept_index = stores.index;
         (self.cache, self.keeps_index_soon) = (stores.cache, false);
         (self.is_away, self.heard_ms) = (false, 0);
+        self.known.moves_to(&self.cache);
     }
 
     pub fn finish_keeping(&mut self) {
@@ -1086,14 +1071,22 @@ impl Board {
                 self.asks_again_for(thread);
                 vec![]
             }
-            What::Learned(went) => {
-                let why = went.answer.as_ref().err().map(|error| self.why(error));
-                self.known.went(*went, why.unwrap_or_default(), now_ms());
-                self.has_changed = true;
+            What::Known(told) => {
+                if let Told::Came(came) = told {
+                    let why = came.error().map(|error| self.why_no_answer(error));
+                    self.known.came(*came, why, now_ms());
+                    self.has_changed = true;
+                }
+                self.asks_for_whats_shown();
                 vec![]
             }
-            What::MayAsk => {
-                (self.may_ask, self.has_changed) = (false, true);
+            What::LooksAgain => {
+                (self.looks_again_ms, self.has_changed) = (None, true);
+                self.asks_for_whats_shown();
+                vec![]
+            }
+            What::Draws => {
+                self.has_changed = true;
                 vec![]
             }
             What::KeepsIndex => {
@@ -1238,12 +1231,8 @@ pub(crate) mod tests {
         board.reaches();
         assert!(board.outbox().is_going(message), "the list isn't here yet");
         assert_eq!(board.nothing_new(), "Connecting to atlas.");
-        let connection = board.connection();
         its_back(&mut board);
-        assert_eq!(board.connection(), connection, "nothing is asked twice");
         assert_eq!(board.nothing_new(), "Nothing new.");
-        its_back(&mut board);
-        assert!(board.connection() > connection, "it had missed something");
     }
 
     #[tokio::test]

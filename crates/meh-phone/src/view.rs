@@ -220,7 +220,7 @@ pub fn build(
         "history": history.map(|all| {
             let days = all.days(index, now);
             let can_clear = days.iter().any(|day| notifications::can_be_cleared(&day.lines));
-            let ends_with = all.ends_with(board, days.is_empty());
+            let ends_with = all.ends_with(days.is_empty());
             let days = days.into_iter();
             let days = days.map(|day| json!({"name": day.name, "lines": lines(day.lines)}));
             let days: Vec<_> = days.collect();

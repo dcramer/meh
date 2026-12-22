@@ -19,14 +19,21 @@ const FLUSHES_WITHIN: Duration = Duration::from_secs(1);
 const SWEEPS_PER_LIMIT: u64 = 16;
 
 pub fn pack(what: &impl Serialize) -> Option<Vec<u8>> {
+    pack_json(&serde_json::to_vec(what).ok()?)
+}
+
+pub fn pack_json(json: &[u8]) -> Option<Vec<u8>> {
     let mut packing = DeflateEncoder::new(vec![], Compression::new(3));
-    packing.write_all(&serde_json::to_vec(what).ok()?).ok()?;
+    packing.write_all(json).ok()?;
     packing.finish().ok()
 }
 
 pub fn unpack<T: DeserializeOwned>(bytes: &[u8]) -> Option<T> {
-    let json = io::read_to_string(DeflateDecoder::new(bytes)).ok()?;
-    serde_json::from_str(&json).ok()
+    serde_json::from_str(&unpack_json(bytes)?).ok()
+}
+
+pub fn unpack_json(bytes: &[u8]) -> Option<String> {
+    io::read_to_string(DeflateDecoder::new(bytes)).ok()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -60,6 +67,10 @@ impl Key {
     pub fn of_sum(sum: &str) -> Option<Self> {
         let is_one = sum.len() == 64 && sum.bytes().all(|byte| byte.is_ascii_hexdigit());
         is_one.then(|| Self(sum.into()))
+    }
+
+    pub fn within(self, thread: ThreadId) -> Self {
+        Self(Path::new(&thread.to_string()).join(self.0))
     }
 }
 

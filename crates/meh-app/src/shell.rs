@@ -822,6 +822,7 @@ impl Shell {
         self.setup
             .take_if(|setup| matches!(setup.step, Step::Extensions { .. }));
         self.at = at;
+        self.graphs.are_left();
         self.coming = None;
         self.tell_whats_open(window, cx);
         self.was_there = self.is_there(at, cx);

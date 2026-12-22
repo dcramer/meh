@@ -1,0 +1,112 @@
+use super::{Gets, Knowable, Reads, Result, Version};
+use crate::{
+    connectors::state,
+    link::BoxFuture,
+    provider_keys::{ends_of, what_models_depend_on},
+};
+use meh_link::{
+    api::{
+        Index,
+        connectors::{GetConnector, GetOffers},
+        devices::GetLoad,
+        extensions::{GetAccountUser, GetOfferedExtensions, ReadAccount},
+        family,
+        guide::GetProjectGuide,
+        notifications::ListNotifications,
+        provider_keys::{GetKeysCredit, GetKeysModels},
+        threads::{ListThings, ReadTrail},
+        tools::GetConnectorTools,
+        usage::{GetThreadUsage, GetUsage},
+    },
+    shared::Whose,
+};
+use meh_proto::id::ThreadId;
+
+const USED_AT_MOST_EVERY_MS: u64 = 3_000;
+
+macro_rules! known {
+    ($($request:ident: |$it:ident, $index:ident| $version:expr
+        $(, with $thread:expr)? $(, at most every $ms:expr)?;)*) => {
+        $(
+            impl Reads for $request {}
+
+            impl Knowable for $request {
+                type Answer = <Self as meh_link::api::Endpoint>::Answer;
+
+                const NAME: &'static str = <Self as meh_link::api::Endpoint>::NAME;
+
+                fn key(&self) -> String {
+                    serde_json::to_string(self).unwrap_or_default()
+                }
+
+                fn version(&self, $index: &Index) -> Version {
+                    let $it = self;
+                    $version
+                }
+
+                $(fn goes_with(&self) -> Option<ThreadId> {
+                    let $it = self;
+                    Some($thread)
+                })?
+
+                $(fn at_most_every_ms(&self, _: &Index) -> u64 {
+                    $ms
+                })?
+
+                fn ask(
+                    &self,
+                    _: &Index,
+                    gets: Gets<Self::Answer>,
+                ) -> BoxFuture<Result<Self::Answer>> {
+                    let asked = self.clone();
+                    Box::pin(async move { gets.ask(asked).await })
+                }
+            }
+        )*
+    };
+}
+
+fn seq(index: &Index, thread: ThreadId) -> Option<u64> {
+    index.threads.get(&thread).map(|its| its.summary.seq)
+}
+
+fn with_those_below(index: &Index, thread: ThreadId) -> Vec<(ThreadId, Option<u64>)> {
+    let below = family(&index.threads, thread);
+    let all = std::iter::once(thread).chain(below);
+    all.map(|it| (it, seq(index, it))).collect()
+}
+
+fn is_away(index: &Index, thread: ThreadId) -> bool {
+    let its = index.threads.get(&thread);
+    its.is_some_and(|its| its.status.is_away)
+}
+
+known! {
+    GetConnector: |it, index| match state(index, it.connector) {
+        Some(its) if !its.page.is_empty() => Version::of_sum(&its.page),
+        _ => Version::newest(),
+    };
+    GetConnectorTools: |it, index| match it.connector {
+        Whose::Connector(id) => match index.connector_tools.get(&id) {
+            Some(sum) if !sum.is_empty() => Version::of_sum(sum),
+            _ => Version::newest(),
+        },
+        Whose::Extension(id) => Version::newest_of(index.services.get(id.as_str())),
+    };
+    GetKeysCredit: |it, index| Version::newest_of(ends_of(&index.state, it.key));
+    GetKeysModels: |it, index| Version::newest_of(what_models_depend_on(&index.state, it.key));
+    GetLoad: |_it, _index| Version::newest();
+    GetOfferedExtensions: |_it, index| Version::newest_of(&index.state.extensions);
+    GetProjectGuide: |_it, _index| Version::newest();
+    GetThreadUsage: |it, index| Version::newest_of(with_those_below(index, it.thread)),
+        with it.thread, at most every USED_AT_MOST_EVERY_MS;
+    ListNotifications: |_it, _index| Version::newest();
+    ReadTrail: |it, index| Version::newest_of((seq(index, it.thread), is_away(index, it.thread))),
+        with it.thread;
+}
+
+impl Reads for GetAccountUser {}
+impl Reads for GetOffers {}
+impl Reads for GetUsage {}
+impl Reads for ListThings {}
+impl Reads for ReadAccount {}

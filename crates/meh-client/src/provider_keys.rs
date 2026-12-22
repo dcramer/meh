@@ -2,17 +2,14 @@
 mod tests;
 
 use crate::{
-    board::Board,
     harness::models_by,
-    known::{Is, Seen, Slot, Version},
+    known::{Fresh, Shows},
     now_ms, sign_ins, words,
 };
 use meh_link::{
     api::{
         Index,
-        provider_keys::{
-            CreditLeft, Family, GetKeysCredit, GetKeysModels, KeysModel, KeysModels, Price,
-        },
+        provider_keys::{CreditLeft, Family, KeysModel, KeysModels, Price},
         settings::Change,
     },
     find::score,
@@ -21,7 +18,7 @@ use meh_link::{
 use meh_proto::{
     extension::Kept,
     id::{KeyId, ProfileId},
-    profile::Harness,
+    profile::{Account, Harness},
 };
 use std::{cmp::Reverse, collections::BTreeSet};
 
@@ -33,69 +30,47 @@ const NEW_FOR_MS: u64 = 30 * words::DAY_MS;
 const OPEN_AT_ONCE: usize = 2;
 const MICROS: u64 = 1_000_000;
 
-impl Board {
-    pub fn looks_at_key(&mut self, key: KeyId) {
-        self.asks_again(&Slot::of(&GetKeysModels { key }));
-        self.asks_again(&Slot::of(&GetKeysCredit { key }));
-        self.wants_key(key);
-    }
+pub(crate) fn ends_of(state: &State, key: KeyId) -> Option<Account> {
+    let its = state.paid_with(key).next();
+    its.map(|(_, its)| its.account.clone())
+}
 
-    pub fn wants_key(&mut self, key: KeyId) {
-        let state = self.index.saved();
-        let agents: Vec<_> = agents(state, key)
-            .into_iter()
-            .map(|its| its.is_on)
-            .collect();
-        let ends = state
-            .paid_with(key)
-            .next()
-            .map(|(_, its)| its.account.clone());
-        let is_on = turning_provider_on(state, key).is_none();
-        let version = Version::newest_of((&agents, &ends, is_on));
-        self.wants(GetKeysModels { key }, version);
-        self.wants(GetKeysCredit { key }, Version::newest_of(&ends));
-    }
+pub(crate) fn what_models_depend_on(
+    state: &State,
+    key: KeyId,
+) -> (Vec<bool>, Option<Account>, bool) {
+    let agents = agents(state, key).into_iter();
+    let agents = agents.map(|its| its.is_on).collect();
+    let is_on = turning_provider_on(state, key).is_none();
+    (agents, ends_of(state, key), is_on)
+}
 
-    pub fn models_of_key(&self, key: KeyId) -> Seen<KeysModels> {
-        self.seen(&Slot::of(&GetKeysModels { key }))
+pub fn credit_says(state: &State, key: KeyId, left: &Shows<Option<CreditLeft>>) -> Option<String> {
+    if !tells_credit(state, key) {
+        return None;
     }
+    let (_, its) = state.paid_with(key).next()?;
+    let provider = state.extension_name(its.account.provider()?);
+    let known = left.here().map(|its| **its);
+    Some(match (known, left.is()) {
+        (Some(Some(left)), _) => credit(left),
+        (_, Fresh::Failed(why)) => why,
+        (None, _) | (_, Fresh::Coming) => "Asking".to_owned(),
+        (Some(None), _) => format!("{provider} doesn't tell meh what's left"),
+    })
+}
 
-    pub fn credit_says(&self, key: KeyId) -> Option<String> {
-        let state = &self.index.state;
-        if !tells_credit(state, key) {
-            return None;
-        }
-        let (_, its) = state.paid_with(key).next()?;
-        let provider = state.extension_name(its.account.provider()?);
-        let seen = self.credit_of_key(key);
-        Some(match (seen.answer.as_deref(), &seen.is) {
-            (Some(Some(left)), _) => credit(*left),
-            (_, Is::Coming) => "Asking".to_owned(),
-            (_, Is::Current) => format!("{provider} doesn't tell meh what's left"),
-            (_, is) => self
-                .why_not(is)
-                .unwrap_or_else(|| format!("Couldn't ask {provider}")),
-        })
+pub fn waits_for_models(listed: &Shows<KeysModels>) -> Option<(String, bool)> {
+    let its = listed.here();
+    if its.is_some_and(|its| !its.families.is_empty()) {
+        return None;
     }
-
-    pub fn waits_for_models(&self, key: KeyId) -> Option<(String, bool)> {
-        let seen = self.models_of_key(key);
-        let listed = seen.answer.as_deref();
-        if listed.is_some_and(|its| !its.families.is_empty()) {
-            return None;
-        }
-        let trouble = listed.and_then(|its| its.trouble.clone());
-        let why = trouble.or_else(|| self.why_not(&seen.is));
-        Some(match (why, &seen.is) {
-            (Some(why), _) => (why, false),
-            (None, Is::Current) => ("Its agents can't run any".to_owned(), false),
-            (None, _) => ("Getting its models".to_owned(), true),
-        })
-    }
-
-    pub fn credit_of_key(&self, key: KeyId) -> Seen<Option<CreditLeft>> {
-        self.seen(&Slot::of(&GetKeysCredit { key }))
-    }
+    let trouble = its.and_then(|its| its.trouble.clone());
+    Some(match (trouble, listed.is()) {
+        (Some(why), _) | (None, Fresh::Failed(why)) => (why, false),
+        (None, Fresh::Coming) => ("Getting its models".to_owned(), true),
+        (None, _) => ("Its agents can't run any".to_owned(), false),
+    })
 }
 
 pub fn listed(state: &State) -> Vec<(ProfileId, &Profile)> {

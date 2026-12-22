@@ -657,7 +657,9 @@ impl Hub {
 
     fn limit_copies(&self) {
         let most = self.board.index.state.advanced.app_cache_bytes;
-        self.copies.set_limits(Limits::within(most));
+        let limits = Limits::within(most);
+        self.copies.set_limits(limits);
+        self.board.set_limits(&limits);
     }
 
     fn keep_copies(&self, is_back: bool) {
@@ -949,6 +951,7 @@ impl Hub {
     }
 
     fn happened(&mut self, happened: Happened, cx: &mut Context<Self>) {
+        let changes_nothing_shown = happened.changes_nothing_shown();
         for notice in self.board.happened(happened) {
             match notice {
                 Notice::Problem(problem) => cx.emit(HubEvent::Problem(problem)),
@@ -968,7 +971,9 @@ impl Hub {
                 }
             }
         }
-        cx.notify();
+        if !changes_nothing_shown {
+            cx.notify();
+        }
     }
 
     pub fn report<T: Send + 'static>(

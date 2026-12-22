@@ -7,12 +7,7 @@ pub use layout::{Arranged, Line, Placed, Size, arrange};
 pub use moments::{Bar, Moments, moments};
 pub use nodes::{Seen, nodes, wants};
 
-use crate::{
-    board::Board,
-    known::{Slot, Version},
-    pull_request::Together,
-};
-use meh_link::api::threads::ReadTrail;
+use crate::pull_request::Together;
 use meh_proto::{
     event::{FileChange, PlanItem},
     id::{QuestionId, ThreadId},
@@ -22,20 +17,6 @@ use serde_json::Value;
 use std::{collections::BTreeMap, sync::Arc};
 
 pub type Trails = BTreeMap<ThreadId, Arc<Trail>>;
-
-impl Board {
-    pub fn wants_trail(&mut self, thread: ThreadId) {
-        let listed = self.index.threads.get(&thread);
-        let now = listed.map(|it| (it.summary.seq, it.status.is_away));
-        if let Some(version) = now.map(Version::exactly) {
-            self.wants(ReadTrail { thread }, version);
-        }
-    }
-
-    pub fn trail(&self, thread: ThreadId) -> Option<Arc<Trail>> {
-        self.seen(&Slot::of(&ReadTrail { thread })).answer
-    }
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Kind {

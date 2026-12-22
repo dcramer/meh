@@ -1,18 +1,12 @@
 use crate::{
-    board::Board,
     connectors::{self, InAProject, Offer, Row},
     extensions::icon_of,
-    known::{Seen, Slot, Version},
     servers, skills,
     words::{all, count},
 };
 use meh_link::{
-    api::{
-        Index,
-        connectors::OfferFrom,
-        guide::{GetProjectGuide, ProjectGuide},
-    },
-    shared::{For, Whose},
+    api::{Index, connectors::OfferFrom},
+    shared::Whose,
 };
 use meh_proto::{
     extension::ExtensionId,
@@ -26,23 +20,6 @@ const MOST_NAMED: usize = 3;
 const IN_SKILLS: &str = "Skills";
 const IN_CONNECTORS: &str = "Connectors";
 const IN_EXTENSIONS: &str = "Extensions";
-
-impl Board {
-    pub fn looks_at_project(&mut self, project: ProjectId) {
-        self.asks_again(&Slot::of(&GetProjectGuide { project }));
-        self.looks_for_offers(&For::Project(project));
-        self.wants_project(project);
-    }
-
-    pub fn wants_project(&mut self, project: ProjectId) {
-        self.wants(GetProjectGuide { project }, Version::newest());
-        self.wants_offers(&For::Project(project));
-    }
-
-    pub fn project_guide(&self, project: ProjectId) -> Seen<ProjectGuide> {
-        self.seen(&Slot::of(&GetProjectGuide { project }))
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SetupFailed {
@@ -261,7 +238,7 @@ mod tests {
     use super::*;
     use meh_link::{
         api::{KnownSkill, KnownSkills, projects::FailedSetup, settings::Change},
-        shared::{Connector, McpServer, Project, Skills, Within},
+        shared::{Connector, For, McpServer, Project, Skills, Within},
     };
     use meh_proto::{
         id::{ConnectorId, DeviceId},

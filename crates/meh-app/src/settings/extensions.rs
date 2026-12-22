@@ -21,7 +21,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    agents::what_turning_off_stops, devices::Shows, extensions::devices::in_the_list, known::Is,
+    agents::what_turning_off_stops, devices::Shows, extensions::devices::in_the_list,
     link::needs_a_newer_mehd, underway::has_updated,
 };
 use meh_link::api::{
@@ -61,18 +61,16 @@ impl Shell {
         let (agents, providers, others) = (rows(agents), rows(providers), rows(others));
         let kept = &self.hub.read(cx).index.state.extensions;
         let has_own = kept.keys().any(|id| is_own(id));
-        let offered = self.hub.read(cx).offered_extensions();
-        let new = offered.answer.as_deref().map(|known| to_add(known, kept));
+        let offered = self.offered_extensions();
+        let new = offered.here().map(|known| to_add(known, kept));
         let new = new.unwrap_or_default().into_iter();
         let more = new.map(|offer| self.render_offered_extension(offer, &marks, cx));
         let others: Vec<_> = others.into_iter().chain(more).collect();
         let agents = (!agents.is_empty()).then(|| section("Agents", agents));
         let providers = (!providers.is_empty()).then(|| section("Providers", providers));
-        let trouble = match (&offered.answer, &offered.is) {
-            (Some(_), Is::Unreachable) => None,
-            (_, is) => self.hub.read(cx).why_not(is),
-        };
-        let trouble = trouble.map(|why| ui::quiet(why, cx).into_any_element());
+        let trouble = offered
+            .why_not()
+            .map(|why| ui::quiet(why, cx).into_any_element());
         let how = "Ask an agent for a panel, and keep it if you like it.";
         let how = (!has_own).then(|| ui::quiet(how, cx).into_any_element());
         let once = marks.are_in_the_title().then(|| ui::experimental(cx));
@@ -98,10 +96,10 @@ impl Shell {
     }
 
     fn marks_experimental_ones(&self, cx: &App) -> Marks {
-        let offered = self.hub.read(cx).offered_extensions().answer;
+        let offered = self.offered_extensions();
         let listed = self.listed_extensions(cx);
         let listed = listed.iter().map(|it| (it.id.as_str(), it.is_experimental));
-        Marks::new(listed, offered.as_deref())
+        Marks::new(listed, offered.here().map(|its| &**its))
     }
 
     fn render_extension(&self, it: Listed, marks: &Marks, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -270,9 +268,11 @@ impl Shell {
 
     fn extension_updates(&self, cx: &App) -> Vec<OfferedExtension> {
         let hub = self.hub.read(cx);
-        let known = hub.offered_extensions().answer;
+        let known = self.offered_extensions();
         let kept = &hub.index.state.extensions;
-        known.map_or_else(Vec::new, |known| updates(&known, kept))
+        known
+            .here()
+            .map_or_else(Vec::new, |known| updates(known, kept))
     }
 
     fn offered_update(&self, id: &str, cx: &App) -> Option<OfferedExtension> {

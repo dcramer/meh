@@ -13,7 +13,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
     find::is_many,
-    known::Is,
     now_ms,
     tabs::{Tab, address, not_on},
     words,
@@ -68,7 +67,7 @@ impl Shell {
         let running = self.render_running(&up, cx);
         let made = self.render_made(&up, cx);
         let is_empty = work.is_none() && running.is_none() && made.is_none() && say.is_empty();
-        let is_empty = is_empty && self.side.has_things.is_some();
+        let is_empty = is_empty && self.newest_things().here().is_some();
         let is_heard = self.side.heard.is_enough();
         let trouble = self.side.trouble.clone();
         let body = div()
@@ -130,12 +129,8 @@ impl Shell {
         if is_many {
             rows.push(self.render_all(all.total, cx));
         }
-        if let Some(Is::Refused(_) | Is::Unreachable) = &self.side.has_things
-            && all.items.is_empty()
-            && self.side.trouble.is_none()
-        {
-            let why = self.side.has_things.as_ref();
-            let why = why.and_then(|is| self.hub.read(cx).board.why_not(is));
+        if all.items.is_empty() && self.side.trouble.is_none() {
+            let why = self.newest_things().why_not();
             let why = why.map(|why| ui::quiet(why, cx).px(px(BESIDE_A_ROW)));
             rows.extend(why.map(IntoElement::into_any_element));
         }

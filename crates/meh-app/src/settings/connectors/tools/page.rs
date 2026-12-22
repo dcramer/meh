@@ -77,7 +77,7 @@ impl Shell {
         let Some(it) = connectors::row_of(index, id) else {
             return Empty.into_any_element();
         };
-        let page = self.hub.read(cx).connector(id).unwrap_or_default();
+        let page = self.page_of_connector(id).unwrap_or_default();
         let tools = self.fields.connectors.tools.of(&page);
         let kinds = tools.kinds();
         let only = Some(self.fields.connectors.tools.only);

@@ -3,13 +3,16 @@ mod time;
 pub use time::{Slice, Time, Waited};
 
 use crate::{
-    board::Board,
-    known::{Seen, Slot, Version},
+    known::{Gets, Knowable, Version},
+    link::BoxFuture,
     now_ms, project_name, words,
 };
-use meh_link::api::{
-    Index,
-    usage::{self, GetThreadUsage, GetUsage, Periods, ThreadUsed, UsageKept},
+use meh_link::{
+    api::{
+        Endpoint as _, Index,
+        usage::{self, GetUsage, Periods, UsageKept},
+    },
+    client::ClientError,
 };
 use meh_proto::{
     event::Usage,
@@ -21,38 +24,25 @@ pub const DAYS_SHOWN: u64 = 14;
 const DAYS_KEPT: u64 = 31;
 const MOST_NAMED: usize = 3;
 
-impl Board {
-    pub fn looks_at_usage(&mut self) {
-        self.asks_again(&kept());
-        self.wants_usage();
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EachDayKept;
+
+impl Knowable for EachDayKept {
+    type Answer = UsageKept;
+
+    const NAME: &'static str = GetUsage::NAME;
+
+    fn key(&self) -> String {
+        String::new()
     }
 
-    pub fn wants_usage(&mut self) {
-        let now = now_ms();
-        let today = Version::newest_of(words::start_of_day(now));
-        self.wants_in(&kept(), each_day_kept(now), today);
+    fn version(&self, _: &Index) -> Version {
+        Version::newest_of(words::start_of_day(now_ms()))
     }
 
-    pub fn usage(&self) -> Seen<UsageKept> {
-        self.seen(&kept())
+    fn ask(&self, _: &Index, gets: Gets<UsageKept>) -> BoxFuture<Result<UsageKept, ClientError>> {
+        Box::pin(async move { gets.ask(each_day_kept(now_ms())).await })
     }
-
-    pub fn looks_at_thread_usage(&mut self, thread: ThreadId) {
-        self.asks_again(&Slot::of(&GetThreadUsage { thread }));
-        self.wants_thread_usage(thread);
-    }
-
-    pub fn wants_thread_usage(&mut self, thread: ThreadId) {
-        self.wants(GetThreadUsage { thread }, Version::newest());
-    }
-
-    pub fn thread_usage(&self, thread: ThreadId) -> Seen<ThreadUsed> {
-        self.seen(&Slot::of(&GetThreadUsage { thread }))
-    }
-}
-
-fn kept() -> Slot<GetUsage> {
-    Slot::only()
 }
 
 pub fn each_day_kept(now: u64) -> GetUsage {

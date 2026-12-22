@@ -11,6 +11,7 @@ use crate::{
     servers::{self, LeadsTo},
     words,
 };
+pub use known::{OffersFor, page_of, tools_of};
 use meh_link::{
     api::{
         Index,

@@ -62,10 +62,7 @@ impl Shell {
         let words = format!("For {}", self.who_gets_it(&now, cx)?);
         let pick: PickFor = Rc::new(|shell, is_for, cx| {
             shell.fields.connectors.adds_to = is_for;
-            let is_for = shell.fields.connectors.adds_to.clone();
-            shell
-                .hub
-                .update(cx, |hub, _| hub.board.looks_for_offers(&is_for));
+            shell.follow_whats_shown(cx);
             cx.notify();
         });
         let select = ui::select("adds-to", None, words, &self.spots, cx).on_click(cx.listener(

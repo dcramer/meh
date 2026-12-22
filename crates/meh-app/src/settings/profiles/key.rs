@@ -49,11 +49,6 @@ impl Shell {
         row.children(logos)
     }
 
-    pub(super) fn credit_of(&self, key: KeyId, cx: &App) -> Option<String> {
-        let left = self.hub.read(cx).board.credit_of_key(key).answer?;
-        Some(provider_keys::credit((*left)?))
-    }
-
     pub(super) fn render_key(
         &self,
         (id, key): (ProfileId, KeyId),
@@ -108,7 +103,7 @@ impl Shell {
             ui::button("add-credit", "Add credit", Weight::Plain, cx)
                 .on_click(move |_, _, cx| cx.open_url(&page))
         });
-        let row = Row::new(hub.board.credit_says(key)?);
+        let row = Row::new(self.credit_says(key, cx)?);
         let row = match add {
             Some(add) => row.control(add),
             None => row,
@@ -148,8 +143,9 @@ impl Shell {
 
     fn models_row(&self, key: KeyId, cx: &mut Context<Self>) -> Stateful<Div> {
         let hub = self.hub.read(cx);
-        let listed = hub.board.models_of_key(key).answer;
-        let on = how_many_on(&hub.index.state, key, listed.as_deref());
+        let listed = self.models_of(key);
+        let listed = listed.here().map(|its| &**its);
+        let on = how_many_on(&hub.index.state, key, listed);
         let row = Row::new("Models").state(format!("{on} on"), cx);
         let row = match on {
             0 => row.show(needs_you(cx)),

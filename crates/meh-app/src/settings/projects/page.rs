@@ -12,7 +12,7 @@ use crate::{
 };
 use gpui_kit::*;
 use meh_client::{
-    known::Is,
+    known::Shows,
     project_page::{
         From, Icon, LeadsTo, NO_INSTRUCTIONS, SetupFailed, Shared, WITHOUT_INSTRUCTIONS, not_added,
         own_connectors, setup_failed, shared_connectors, shared_skills, sign_in_problems,
@@ -28,7 +28,6 @@ use meh_link::{
     shared::{Setup, Whose, Within},
 };
 use meh_proto::id::ProjectId;
-use std::sync::Arc;
 
 pub const ITS_SKILLS: &str = "a project's skills";
 pub const ITS_CONNECTORS: &str = "a project's connectors";
@@ -36,12 +35,6 @@ const IN_A_THREAD: &str = "in-a-thread";
 const LEAST_NAME: f32 = 118.;
 const MOST_NAME: f32 = 220.;
 const UNDER: Pixels = px(32.);
-
-struct Read {
-    guide: Option<Arc<ProjectGuide>>,
-    is: Is,
-    as_of: Option<String>,
-}
 
 impl Shell {
     pub fn render_project(
@@ -73,12 +66,7 @@ impl Shell {
             .about(from)
             .action(group)
             .action(more);
-        let seen = self.hub.read(cx).board.project_guide(id);
-        let read = Read {
-            as_of: seen.as_of(),
-            guide: seen.answer,
-            is: seen.is,
-        };
+        let read = self.guide_of(id);
         let mut page = vec![head.render()];
         page.extend(self.problems_of_project(id, cx));
         page.push(self.instructions_of(id, &read, window, cx));
@@ -148,13 +136,13 @@ impl Shell {
     fn instructions_of(
         &self,
         id: ProjectId,
-        read: &Read,
+        read: &Shows<ProjectGuide>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let title = "Instructions";
-        let Some(guide) = &read.guide else {
-            return section_of(title, div(), self.not_read(&read.is, cx));
+        let Some(guide) = read.here() else {
+            return section_of(title, div(), self.not_read(read, cx));
         };
         if guide.instructions.is_empty() {
             let write = self.in_a_thread(id, "Write in a thread", WRITE_INSTRUCTIONS, cx);
@@ -173,12 +161,12 @@ impl Shell {
             self.line_of_guide(of, it.headings.join(", "), width, cx)
         });
         let rows = group(rows.collect::<Vec<_>>());
-        let as_of = read.as_of.clone().map(|as_of| ui::quiet(as_of, cx));
+        let as_of = read.as_of().map(|as_of| ui::quiet(as_of, cx));
         section_of(title, div().children(as_of), rows)
     }
 
-    fn not_read(&self, is: &Is, cx: &App) -> AnyElement {
-        match self.hub.read(cx).why_not(is) {
+    fn not_read(&self, read: &Shows<ProjectGuide>, cx: &App) -> AnyElement {
+        match read.why_not() {
             None => ui::busy("Reading", cx),
             Some(why) => ui::quiet(why, cx).text_size(ui::CONTROL).into_any_element(),
         }
@@ -222,18 +210,18 @@ impl Shell {
     fn skills_of(
         &mut self,
         id: ProjectId,
-        read: &Read,
+        read: &Shows<ProjectGuide>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let own = read.guide.as_ref().map_or(&[][..], |guide| &guide.skills);
+        let own = read.here().map_or(&[][..], |guide| &guide.skills);
         let words = "Search its skills";
         let search = self.search_for(ITS_SKILLS, words, own.len(), window, cx);
         let found = own.iter();
         let found = found.filter(|it| search.finds(&it.name, &[Some(&*it.about)]));
         let found: Vec<_> = found.collect();
         let width = width_of_names(found.iter().map(|it| &*it.name), window);
-        let sum = read.guide.as_ref().map_or("", |guide| &guide.sum);
+        let sum = read.here().map_or("", |guide| &guide.sum);
         let rows = found.into_iter().map(|it| {
             let of = Which::Project {
                 project: id,
@@ -249,9 +237,9 @@ impl Shell {
             rows.extend(self.shared_rows("shared-skills", shared, None, cx));
         }
         let add = self.in_a_thread(id, "New skill", NEW_SKILL, cx);
-        if read.guide.is_none() {
+        if read.here().is_none() {
             let content = div().flex().flex_col().gap(px(12.));
-            let content = content.child(self.not_read(&read.is, cx));
+            let content = content.child(self.not_read(read, cx));
             let shared = (!rows.is_empty()).then(|| group(rows));
             return section_of("Skills", add, content.children(shared));
         }

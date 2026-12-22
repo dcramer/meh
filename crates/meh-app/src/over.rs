@@ -16,8 +16,10 @@ use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{component::input::InputState, *};
 use meh_client::find::is_many;
+use meh_client::known::Showing;
 use meh_client::look::Theme;
 use meh_client::pleasantries::{Moment, say};
+use meh_client::usage::EachDayKept;
 use meh_client::{pull_request::Tone, search::Quoted, sidebar::Place};
 use meh_link::{client::ClientError, find::score};
 use meh_proto::{id::ThreadId, profile::Harness, thread::State};
@@ -272,6 +274,7 @@ pub struct List {
     pointed: Option<(usize, Task<()>)>,
     thread: Option<ThreadId>,
     models: Vec<Line>,
+    pub usage: Option<Showing<EachDayKept>>,
 }
 
 struct Inside {
@@ -338,7 +341,7 @@ enum Other {
 }
 
 pub enum Over {
-    List(List),
+    List(Box<List>),
     Dialog(Dialog),
     Skill(SkillDialog),
     Notifications(notifications::Popover),
@@ -362,7 +365,7 @@ impl Shell {
     }
 
     pub fn put_over(&mut self, kind: Kind, field: Option<Entity<InputState>>) {
-        self.over = Some(Over::List(List {
+        self.over = Some(Over::List(Box::new(List {
             opened: self.next_opened(),
             kind,
             field,
@@ -374,7 +377,8 @@ impl Shell {
             pointed: None,
             thread: None,
             models: vec![],
-        }));
+            usage: None,
+        })));
     }
 
     pub fn show_menu(

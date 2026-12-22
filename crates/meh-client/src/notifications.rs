@@ -1,7 +1,7 @@
 use crate::{
     NONE, Named,
     board::Board,
-    known::{Slot, Version},
+    known::Showings,
     pull_request::{self, Tone},
     todos, words,
 };
@@ -25,12 +25,6 @@ fn newest() -> ListNotifications {
     ListNotifications {
         after: None,
         limit: Some(PAGE),
-    }
-}
-
-impl Board {
-    pub fn looks_at_notifications(&mut self) {
-        self.asks_again(&Slot::of(&newest()));
     }
 }
 
@@ -226,8 +220,9 @@ fn short(at_ms: u64, now: u64) -> String {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Default)]
 pub struct History {
+    pages: Showings<ListNotifications>,
     all: Vec<Notification>,
     besides: Threads,
     newest: Option<Arc<NotificationPage>>,
@@ -239,15 +234,14 @@ pub struct History {
 }
 
 impl History {
-    pub fn follow(&mut self, board: &mut Board, now_ms: u64) {
-        board.wants(newest(), Version::newest());
-        if let Some(page) = board.seen(&Slot::of(&newest())).answer {
-            self.starts_with(page);
+    pub fn follow(&mut self, board: &Board, now_ms: u64) {
+        self.asks(board);
+        if let Some(page) = self.pages.without_drawing(&newest()).here() {
+            self.starts_with(page.clone());
         }
-        while let Some(older) = self.older().filter(|_| self.is_reaching_back) {
-            let slot = Slot::of(&older);
-            board.wants(older, Version::newest());
-            let Some(page) = board.seen(&slot).answer else {
+        self.asks(board);
+        while let Some(older) = self.reaches() {
+            let Some(page) = self.pages.without_drawing(&older).here().cloned() else {
                 break;
             };
             self.is_reaching_back = false;
@@ -256,16 +250,31 @@ impl History {
         self.learn(&board.index.notifications, now_ms);
     }
 
+    fn asks(&mut self, board: &Board) {
+        let all = [newest()].into_iter().chain(self.reaches());
+        self.pages.are(board, all);
+    }
+
+    fn reaches(&self) -> Option<ListNotifications> {
+        self.older().filter(|_| self.is_reaching_back)
+    }
+
+    pub fn is_drawn(&self) {
+        self.pages.are_drawn();
+    }
+
     pub fn reach_back(&mut self) {
         self.is_reaching_back = !self.is_complete();
     }
 
-    pub fn ends_with(&self, board: &Board, is_empty: bool) -> Option<String> {
+    pub fn ends_with(&self, is_empty: bool) -> Option<String> {
         if self.is_complete() {
             return is_empty.then(|| "No notifications.".to_owned());
         }
-        let asked = self.older().unwrap_or_else(newest);
-        board.why_not(&board.seen(&Slot::of(&asked)).is)
+        match self.older() {
+            Some(older) => self.pages.without_drawing(&older).why_not(),
+            None => self.pages.without_drawing(&newest()).why_not(),
+        }
     }
 
     fn starts_with(&mut self, newest: Arc<NotificationPage>) {

@@ -24,7 +24,7 @@ use gpui_kit::*;
 use lines::Pointed;
 use meh_client::{
     connectors::{self, Act, JustAdded, Offer, Row as Connector, Shown},
-    known::Is,
+    known::Fresh,
     link::Link,
     servers,
     sidebar::Page,
@@ -40,13 +40,17 @@ use meh_link::{
         },
         settings::{Change, Named},
         sign_ins::SignInTo,
+        tools::ConnectorTools,
     },
     client::ClientError,
     shared::{Connector as Known, For, McpServer, Whose},
 };
 use meh_proto::id::{ConnectorId, ProjectId};
 pub use skills::SEARCH as SKILLS;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 use still::Still;
 
 struct Adding {
@@ -85,6 +89,10 @@ impl State {
             still: Still::default(),
             ..self
         }
+    }
+
+    pub fn follow_tools(&mut self, its: Option<Arc<ConnectorTools>>) {
+        self.tools.follow(its);
     }
 
     pub fn adds_only_for(&mut self, project: ProjectId) {
@@ -150,18 +158,17 @@ impl Shell {
         just_added.retain(|it| {
             index.state.connectors.contains_key(&it.id) || its.is_busy_with(it.id.into())
         });
-        let offers = self.hub.read(cx).offers(&its.adds_to).answer;
-        let offers = offers.as_ref().map_or(&[][..], |its| &its.offers);
+        let offers = self.offers();
+        let offers = offers.here().map_or(&[][..], |its| &its.offers);
         connectors::shown(index, offers, &its.adds_to, &just_added)
     }
 
     fn why_no_offers(&self, cx: &App) -> Option<AnyElement> {
-        let hub = self.hub.read(cx);
-        let offers = hub.offers(&self.fields.connectors.adds_to);
-        let why = match (offers.answer, offers.is) {
+        let offers = self.offers();
+        let why = match (offers.here(), offers.is()) {
             (Some(_), _) => return None,
-            (None, Is::Coming) => return Some(ui::busy("Loading", cx).into_any_element()),
-            (None, is) => hub.why_not(&is)?,
+            (None, Fresh::Failed(why)) => why,
+            (None, _) => return Some(ui::busy("Loading", cx).into_any_element()),
         };
         let why = ui::quiet(why, cx).text_size(ui::CONTROL);
         Some(why.into_any_element())
@@ -272,8 +279,7 @@ impl Shell {
     }
 
     pub(in crate::settings) fn check_again(&mut self, id: Whose, cx: &mut Context<Self>) {
-        self.hub.update(cx, |hub, _| hub.board.checks_connector(id));
-        self.follow_whats_shown(cx);
+        self.asks_for_connector_again();
         if !self.fields.connectors.is_busy_with(id) {
             self.try_connector(id, cx);
         }
@@ -409,10 +415,7 @@ impl Shell {
                             its.unsure = Some((from, is_for, id));
                         }
                         shell.failed(NOT_SET_UP, &error.to_string(), cx);
-                        let is_for = &shell.fields.connectors.adds_to;
-                        shell
-                            .hub
-                            .update(cx, |hub, _| hub.board.looks_for_offers(is_for));
+                        shell.asks_for_offers_again();
                     }
                 }
                 cx.notify();

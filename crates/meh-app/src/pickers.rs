@@ -153,7 +153,7 @@ impl Shell {
         };
         let (candidates, hidden) = compose::candidates(&hub.index, project, on, now);
         let now_on = self.composer.start().profile;
-        let past = hub.usage().answer;
+        let past = self.usage_to_pick_by();
         let past = past.as_deref();
         let spent = |id| past.and_then(|past| usage::spent(&hub.index, &past.used, id, now));
         let mut lines = vec![];

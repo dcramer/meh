@@ -11,7 +11,7 @@ use crate::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use meh_client::{
-    known::Seen,
+    known::Shows,
     load::{self, ThreadLine},
     words::bytes,
 };
@@ -121,17 +121,11 @@ impl Shell {
         }
         self.fields.asks_load = Some(cx.spawn(async move |shell, cx| {
             loop {
-                let asked = shell.update(cx, |shell, cx| {
-                    let is_there = shell.at == At::Device(id);
-                    if is_there {
-                        shell.hub.update(cx, |hub, _| hub.board.looks_at_load(id));
-                    }
-                    is_there
-                });
-                if !asked.unwrap_or(false) {
+                cx.background_executor().timer(AGAIN).await;
+                let asked = shell.update(cx, |shell, _| shell.asks_for_load_again());
+                if asked.is_err() {
                     return;
                 }
-                cx.background_executor().timer(AGAIN).await;
             }
         }));
     }
@@ -143,8 +137,8 @@ impl Shell {
 
     pub(super) fn render_load(&self, id: DeviceId, cx: &mut Context<Self>) -> Option<AnyElement> {
         let hub = self.hub.read(cx);
-        let report = hub.load(id);
-        let load = load::last_load(&hub.index, id, report.answer.as_deref())?.clone();
+        let report = self.load_of(id);
+        let load = load::last_load(&hub.index, id, report.here().map(|its| &**its))?.clone();
         let as_of = hub.as_of();
         let numbers = match hub.index.loads.contains_key(&id) {
             false => Numbers::Unknown,
@@ -260,15 +254,15 @@ impl Shell {
 
     fn render_pane(
         &self,
-        its: &Seen<LoadReport>,
+        its: &Shows<LoadReport>,
         what: Short,
         load: &Load,
         numbers: Numbers,
         cx: &App,
     ) -> Div {
-        let (title, beside, drawn) = match its.answer.as_deref() {
+        let (title, beside, drawn) = match its.here() {
             None => {
-                let why = self.hub.read(cx).why_not(&its.is).unwrap_or_default();
+                let why = its.why_not().unwrap_or_default();
                 ("", div(), ui::quiet(why, cx).into_any_element())
             }
             Some(report) if what == Short::Disk => self.pane_of_the_disk(report, cx),
@@ -352,8 +346,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let hub = self.hub.read(cx);
-        let (report, now_ms) = (hub.load(id).answer?, meh_client::now_ms());
-        let report = &*report;
+        let (report, now_ms) = (self.load_of(id), meh_client::now_ms());
+        let report = &**report.here()?;
         let what = self.meter_of(id);
         let most = load::most_lines(&hub.index, report, now_ms);
         let lines = load::lines(&hub.index, report, what, now_ms);

@@ -1,222 +1,686 @@
 use super::*;
-use meh_link::api::{ErrorCode, devices::GetLoad, usage::GetThreadUsage};
-use meh_link::load::LoadReport;
-use meh_proto::id::{DeviceId, ThreadId};
+use crate::{
+    connectors::OffersFor,
+    link::{self, Fake, Since},
+    sidebar::tests::summary,
+    things::ThingsIn,
+};
+use meh_link::{
+    api::{
+        ErrorCode, Frame, Listed, ThreadNews,
+        connectors::Offers,
+        endpoint::File,
+        guide::{GetProjectGuide, ProjectGuide},
+        screen::FollowScreen,
+        terminals::TerminalNews,
+        threads::SearchThreads,
+        threads::{LookInFolder, ThingPage},
+        tools::GetConnectorTools,
+    },
+    client::Paired,
+    keys::DeviceKey,
+    pairing::Bytes,
+    search::Results,
+    shared::{For, Whose},
+};
+use meh_proto::{
+    folder::{Found, Look},
+    id::{ConnectorId, DeviceId, ProjectId},
+    thing::{At, Kind, Thing},
+};
+use serde_json::{Value, json};
+use std::collections::VecDeque;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+
+impl Reads for LookInFolder {}
 
 const NOW: u64 = 1_797_300_000_000;
 
-fn load() -> Slot<GetLoad> {
-    let device = "00000000000000000000000001".parse().unwrap();
-    Slot::of(&GetLoad { device })
+fn thread() -> ThreadId {
+    "00000000000000000000000001".parse().unwrap()
 }
 
-fn report(not_measured: usize) -> LoadReport {
-    let mut report = LoadReport::default();
-    report.load.cores = not_measured as u32;
-    report
+#[derive(Default)]
+struct Says(Mutex<VecDeque<Result<Value>>>, Mutex<Vec<&'static str>>);
+
+struct Gateway {
+    paired: Paired,
+    says: Arc<Says>,
 }
 
-fn lost() -> ClientError {
-    ClientError::Lost
+impl Fake for Gateway {
+    fn paired(&self) -> &Paired {
+        &self.paired
+    }
+
+    fn ask(&self, name: &'static str, _: Value) -> BoxFuture<Result<Value>> {
+        self.says.1.lock().unwrap().push(name);
+        let next = self.says.0.lock().unwrap().pop_front();
+        Box::pin(async move { next.unwrap_or(Err(ClientError::Lost)) })
+    }
+
+    fn file(&self, _: &'static str, _: Value) -> BoxFuture<Result<File>> {
+        unreachable!()
+    }
+
+    fn follow(&self) -> UnboundedReceiver<link::Told> {
+        unreachable!()
+    }
+
+    fn follow_thread(&self, _: ThreadId, _: Since) -> UnboundedReceiver<ThreadNews> {
+        unreachable!()
+    }
+
+    fn frame(&self, _: &FollowScreen) -> Option<Frame> {
+        unreachable!()
+    }
+
+    fn search(&self, _: &SearchThreads) -> UnboundedReceiver<Result<Results>> {
+        unreachable!()
+    }
+
+    fn follow_terminal(&self, _: DeviceId, _: &str) -> UnboundedReceiver<TerminalNews> {
+        unreachable!()
+    }
 }
 
-fn refused() -> ClientError {
-    let (code, message) = (ErrorCode::Refused, "no".into());
-    ClientError::Refused { code, message }
+struct Bench {
+    store: Store,
+    link: Link,
+    says: Arc<Says>,
+    index: Index,
+    has_the_list: bool,
+    told: UnboundedReceiver<Told>,
+    now: u64,
 }
 
-impl Known {
-    fn asks(&self, version: &Version, now_ms: u64) -> Option<u64> {
-        match self.wants(&load(), version, now_ms) {
-            Next::Ask(number) => Some(number),
-            _ => None,
+impl Bench {
+    fn on(cache: &Cache) -> Self {
+        let says = Arc::<Says>::default();
+        let paired = Paired {
+            device: DeviceId::made_at(1),
+            gateway: DeviceId::made_at(2),
+            gateway_key: DeviceKey::generate().public(),
+            gateway_name: "atlas".into(),
+            addresses: vec![],
+            certificate: Bytes(vec![]),
+        };
+        let gateway = Gateway {
+            paired,
+            says: says.clone(),
+        };
+        let link = Link::fake(Arc::new(gateway), tokio::runtime::Handle::current());
+        let (tells, told) = unbounded_channel();
+        Self {
+            store: Store::on(cache, move |it| drop(tells.send(it))),
+            link,
+            says,
+            index: Index::default(),
+            has_the_list: true,
+            told,
+            now: NOW,
         }
     }
 
-    fn hears(&self, number: u64, version: &Version, cores: usize, now_ms: u64) {
-        self.went(
-            Went {
-                key: load().key,
-                number,
-                version: version.clone(),
-                answer: Ok(Learned::new(report(cores), version.clone(), now_ms)),
-            },
-            String::new(),
-            now_ms,
-        );
+    fn changes(&mut self, title: &str) {
+        let (worker, project) = (DeviceId::made_at(1), ProjectId::made_at(1));
+        let listed = Listed::new(worker, project, summary(title));
+        self.index.threads.insert(thread(), listed);
     }
 
-    fn fails(&self, number: u64, version: &Version, error: ClientError, now_ms: u64) {
-        let why = error.to_string();
-        let answer = Err(error);
-        let (key, version) = (load().key, version.clone());
-        let went = Went {
-            key,
-            number,
-            version,
-            answer,
+    fn will_say(&self, answer: Value) {
+        self.says.0.lock().unwrap().push_back(Ok(answer));
+    }
+
+    fn asked(&self) -> Vec<&'static str> {
+        std::mem::take(&mut self.says.1.lock().unwrap())
+    }
+
+    async fn goes_on(&mut self) -> Vec<&'static str> {
+        self.now += 120_000;
+        for asked in self.next().asks {
+            asked.await;
+        }
+        self.hears();
+        self.asked()
+    }
+
+    fn next(&self) -> Next {
+        self.store
+            .asks(&self.index, self.has_the_list, Some(&self.link), self.now)
+    }
+
+    fn hears(&mut self) {
+        while let Ok(told) = self.told.try_recv() {
+            if let Told::Came(came) = told {
+                self.store.came(*came, None, self.now);
+            }
+        }
+    }
+
+    fn will_refuse(&self) {
+        let refused = ClientError::Refused {
+            code: ErrorCode::Refused,
+            message: "no".into(),
         };
-        self.went(went, why, now_ms);
-    }
-
-    fn cores(&self) -> Option<u32> {
-        let seen = self.seen(&load(), true, false);
-        seen.answer.map(|report| report.load.cores)
-    }
-
-    fn is(&self) -> Is {
-        self.seen(&load(), true, false).is
+        self.says.0.lock().unwrap().push_back(Err(refused));
     }
 }
 
-#[test]
-fn it_shows_what_it_has_and_asks_again_after_every_reconnect() {
-    let known = Known::on(&Cache::memory());
-    known.is_back();
-    let newest = Version::newest();
-    assert_eq!((known.cores(), known.is()), (None, Is::Coming));
-    let number = known.asks(&newest, NOW).unwrap();
-    assert_eq!(known.asks(&newest, NOW), None, "it's on its way");
-    known.hears(number, &newest, 8, NOW);
-    assert_eq!((known.cores(), known.is()), (Some(8), Is::Current));
-    assert_eq!(known.asks(&newest, NOW + 60_000), None, "nothing changed");
-
-    known.is_back();
-    assert_eq!((known.cores(), known.is()), (Some(8), Is::Coming));
-    let number = known.asks(&newest, NOW + 60_000).unwrap();
-    known.hears(number, &newest, 16, NOW + 60_000);
-    assert_eq!((known.cores(), known.is()), (Some(16), Is::Current));
+fn here<T: Clone>(shows: Shows<T>) -> (T, Fresh) {
+    match shows {
+        Shows::Here { answer, is } => ((*answer).clone(), is),
+        _ => panic!("it isn't here"),
+    }
 }
 
-#[test]
-fn whats_known_for_a_version_is_asked_again_only_for_another() {
+#[derive(Clone)]
+struct PanelOf {
+    thread: ThreadId,
+    at: &'static str,
+}
+
+impl Knowable for PanelOf {
+    type Answer = String;
+
+    const NAME: &'static str = "Panel";
+
+    fn key(&self) -> String {
+        format!("{} {}", self.thread, self.at)
+    }
+
+    fn version(&self, index: &Index) -> Version {
+        Version::newest_of(
+            index
+                .threads
+                .get(&self.thread)
+                .map(|its| &its.summary.title),
+        )
+    }
+
+    fn goes_with(&self) -> Option<ThreadId> {
+        Some(self.thread)
+    }
+
+    fn ask(&self, _: &Index, gets: Gets<String>) -> BoxFuture<Result<String>> {
+        let (thread, look) = (
+            self.thread,
+            Look::Read {
+                path: self.at.into(),
+            },
+        );
+        Box::pin(async move {
+            let asked = LookInFolder { thread, look };
+            let seen = gets.ask(asked).await?;
+            match seen.found {
+                Found::Answer(text) => Ok(text.as_str().unwrap_or_default().to_owned()),
+                Found::Gone | Found::Failed(_) => Err(ClientError::GaveUp("it's gone".into())),
+            }
+        })
+    }
+}
+
+fn file(at: &'static str) -> PanelOf {
+    PanelOf {
+        thread: thread(),
+        at,
+    }
+}
+
+fn found(text: &str) -> Value {
+    json!({"stamp": text, "found": {"answer": text}})
+}
+
+#[tokio::test]
+async fn a_panel_is_there_after_a_restart_without_a_gateway_and_says_how_old_it_is() {
     let cache = Cache::memory();
-    let known = Known::on(&cache);
-    known.is_back();
-    let (one, two) = (Version::exactly("1"), Version::exactly("2"));
-    let number = known.asks(&one, NOW).unwrap();
-    known.hears(number, &one, 8, NOW);
-    let known = Known::on(&cache);
-    known.is_back();
-    assert_eq!(
-        known.asks(&one, NOW),
-        None,
-        "it's the same one after a restart"
-    );
-    assert_eq!((known.cores(), known.is()), (Some(8), Is::Current));
-    assert!(known.asks(&two, NOW).is_some());
-    assert_eq!(known.cores(), Some(8), "until the new one is there");
-}
+    let mut before = Bench::on(&cache);
+    before.store.is_back();
+    let shown = before.store.shows(file("a.rs"));
+    assert_eq!(shown.now(), Shows::NotYet { is_slow: false });
+    before.will_say(found("one"));
+    before.goes_on().await;
+    assert_eq!(here(shown.now()), ("one".into(), Fresh::Now));
 
-#[test]
-fn what_changes_all_the_time_is_asked_once_a_second_at_most() {
-    let known = Known::on(&Cache::memory());
-    known.is_back();
-    let number = known.asks(&Version::exactly("1"), NOW).unwrap();
-    known.hears(number, &Version::exactly("1"), 8, NOW);
-    let two = Version::exactly("2");
-    let next = known.wants(&load(), &two, NOW + 400);
-    assert_eq!(next, Next::Later(600));
-    assert!(known.asks(&two, NOW + AT_MOST_EVERY_MS).is_some());
-}
-
-#[test]
-fn a_lost_question_is_asked_again_sooner_than_a_refused_one() {
-    let known = Known::on(&Cache::memory());
-    known.is_back();
-    let newest = Version::newest();
-    let number = known.asks(&newest, NOW).unwrap();
-    known.fails(number, &newest, lost(), NOW);
-    assert_eq!(known.is(), Is::Unreachable);
-    assert_eq!(known.asks(&newest, NOW), None, "it rests");
-    let later = NOW + TRIES_AFTER_MS[0];
-    let number = known.asks(&newest, later).unwrap();
-    known.fails(number, &newest, refused(), later);
-    assert_eq!(known.is(), Is::Refused("no".into()));
-    assert_eq!(known.asks(&newest, later + TRIES_AFTER_MS[2]), None);
-    let number = known.asks(&newest, later + TRIES_AFTER_MS[3]).unwrap();
-    assert_eq!(
-        known.is(),
-        Is::Refused("no".into()),
-        "until it says otherwise"
-    );
-    known.fails(number, &newest, refused(), later);
-    known.asks_again(&load());
+    let mut after = Bench::on(&cache);
+    let shown = after.store.shows(file("a.rs"));
+    assert_eq!(here(shown.now()), ("one".into(), Fresh::Coming));
+    after.store.is_cut_off(Some("Can't reach atlas.".into()));
+    assert!(matches!(here(shown.now()).1, Fresh::AsOf(_)));
+    let never = after.store.shows(file("b.rs"));
     assert!(
-        known.asks(&newest, later).is_some(),
-        "someone wants to know"
+        matches!(never.now(), Shows::Not { .. }),
+        "it never says it's empty"
     );
+    assert!(after.goes_on().await.is_empty());
 
-    known.is_back();
-    assert_eq!(known.is(), Is::Coming, "it may know now");
+    after.store.is_back();
+    after.will_say(found("b"));
+    after.will_say(found("two"));
+    after.goes_on().await;
+    assert_eq!(here(shown.now()), ("two".into(), Fresh::Now));
+    assert_eq!(here(never.now()), ("b".into(), Fresh::Now));
 }
 
-#[test]
-fn a_no_to_one_version_doesnt_hold_up_the_next() {
-    let known = Known::on(&Cache::memory());
-    known.is_back();
-    let (one, two) = (Version::exactly("1"), Version::exactly("2"));
-    let number = known.asks(&one, NOW).unwrap();
-    known.fails(number, &one, refused(), NOW);
-    assert_eq!(known.asks(&two, NOW), None, "once a second at most");
-    let later = NOW + AT_MOST_EVERY_MS;
-    assert_eq!(known.asks(&one, later), None, "it's still a no");
-    assert!(known.asks(&two, later).is_some());
+#[tokio::test]
+async fn what_the_list_says_didnt_change_isnt_asked_again_after_a_drop() {
+    let mut bench = Bench::on(&Cache::memory());
+    bench.store.is_back();
+    let id = ConnectorId::made_at(1);
+    let connector = Whose::Connector(id);
+    bench.index.connector_tools.insert(id, "1".into());
+    let shown = bench.store.shows(GetConnectorTools { connector });
+    bench.will_say(json!({"tools": []}));
+    assert_eq!(bench.goes_on().await, ["GetConnectorTools"]);
+    let has_come = matches!(shown.now(), Shows::Here { is: Fresh::Now, .. });
+    assert!(has_come);
+    bench.store.is_cut_off(None);
+    bench.store.is_back();
+    assert!(bench.goes_on().await.is_empty());
+    bench.index.connector_tools.insert(id, "2".into());
+    assert_eq!(bench.goes_on().await, ["GetConnectorTools"]);
 }
 
-#[test]
-fn what_was_heard_before_a_failure_stays() {
-    let known = Known::on(&Cache::memory());
-    known.is_back();
-    let newest = Version::newest();
-    let number = known.asks(&newest, NOW).unwrap();
-    known.hears(number, &newest, 8, NOW);
-    known.is_back();
-    let number = known.asks(&newest, NOW + 5_000).unwrap();
-    known.fails(number, &newest, lost(), NOW + 5_000);
-    let seen = known.seen(&load(), false, true);
-    assert_eq!((seen.at_ms, seen.is), (NOW, Is::Unreachable));
-    assert_eq!(known.cores(), Some(8));
+#[tokio::test]
+async fn whats_missing_is_asked_for_at_once_and_whats_old_waits_for_the_list() {
+    let mut bench = Bench::on(&Cache::memory());
+    bench.store.is_back();
+    let old = bench.store.shows(file("a.rs"));
+    bench.will_say(found("a"));
+    bench.goes_on().await;
+    bench.store.is_cut_off(None);
+    bench.store.is_back();
+    bench.has_the_list = false;
+    let missing = bench.store.shows(file("b.rs"));
+    bench.will_say(found("b"));
+    assert_eq!(bench.goes_on().await.len(), 1);
+    assert_eq!(here(missing.now()).0, "b");
+    assert_eq!(here(old.now()).1, Fresh::Coming);
+    bench.has_the_list = true;
+    bench.will_say(found("a"));
+    assert_eq!(bench.goes_on().await.len(), 1);
+    assert_eq!(here(old.now()).1, Fresh::Now);
 }
 
-#[test]
-fn an_answer_from_before_it_forgot_is_another_gateways() {
-    let cache = Cache::memory();
-    let known = Known::on(&cache);
-    known.is_back();
-    let newest = Version::newest();
-    let before = known.asks(&newest, NOW).unwrap();
-    known.forget();
-    cache.clear();
-    assert!(known.asks(&newest, NOW).is_some());
-    known.hears(before, &newest, 8, NOW);
-    assert_eq!(known.cores(), None);
-    assert_eq!(Known::on(&cache).cores(), None);
-}
-
-#[test]
-fn two_questions_never_share_an_answer() {
-    let usage = |number| {
-        let thread = ThreadId::made_at(number);
-        Slot::of(&GetThreadUsage { thread }).key
+#[tokio::test]
+async fn going_from_one_place_to_another_keeps_the_last_until_the_next_is_there() {
+    let mut bench = Bench::on(&Cache::memory());
+    bench.store.is_back();
+    let mut shown = bench.store.shows(file("a.rs"));
+    bench.will_say(found("a"));
+    bench.goes_on().await;
+    shown.turns_to(file("b.rs"));
+    let before = Shows::Before {
+        answer: Arc::new("a".to_owned()),
+        is_slow: false,
     };
-    assert_ne!(usage(1), usage(2));
-    let device = DeviceId::made_at(1);
-    assert_ne!(Slot::of(&GetLoad { device }).key, usage(1));
+    assert_eq!(shown.now(), before);
+    bench.will_say(found("b"));
+    bench.goes_on().await;
+    assert_eq!(here(shown.now()).0, "b");
+    shown.turns_to(file("a.rs"));
+    assert_eq!(
+        here(shown.now()),
+        ("a".into(), Fresh::Coming),
+        "it's here still"
+    );
 }
 
-#[test]
-fn what_nobody_looks_at_yet_is_asked_once_for_each_connection() {
-    let known = Known::on(&Cache::memory());
-    known.is_back();
-    let number = known.wants_once(&load()).unwrap();
-    assert_eq!(known.wants_once(&load()), None, "it's on its way");
-    known.fails(number, &Version::newest(), refused(), NOW);
-    assert_eq!(known.wants_once(&load()), None, "nobody waits for it");
+fn guide() -> GetProjectGuide {
+    let project = ProjectId::made_at(1);
+    GetProjectGuide { project }
+}
 
-    known.is_back();
-    let number = known.wants_once(&load()).unwrap();
-    known.hears(number, &Version::newest(), 8, NOW);
-    known.is_back();
-    assert_eq!(known.wants_once(&load()), None, "there's one to show");
+fn read(sum: &str) -> Value {
+    json!(ProjectGuide {
+        sum: sum.to_owned(),
+        ..ProjectGuide::default()
+    })
+}
+
+#[tokio::test]
+async fn a_refusal_keeps_what_was_there_and_says_why() {
+    let mut bench = Bench::on(&Cache::memory());
+    bench.store.is_back();
+    let shown = bench.store.shows(guide());
+    bench.will_say(read("1"));
+    bench.goes_on().await;
+    shown.asks_again();
+    bench.will_refuse();
+    bench.goes_on().await;
+    let (answer, is) = here(shown.now());
+    assert_eq!(answer.sum, "1");
+    assert!(matches!(is, Fresh::Failed(why) if why.contains("no")));
+}
+
+fn offers(ids: &[&str]) -> Value {
+    let offer = |id: &&str| json!({"id": id});
+    json!({"offers": ids.iter().map(offer).collect::<Vec<_>>()})
+}
+
+#[tokio::test]
+async fn a_part_shows_until_the_rest_is_there() {
+    let mut bench = Bench::on(&Cache::memory());
+    bench.store.is_back();
+    let shown = bench.store.shows(OffersFor(For::Every));
+    let many = |all: Offers| all.offers.len();
+    bench.will_say(offers(&["linear"]));
+    assert_eq!(bench.goes_on().await, ["GetOffers", "GetOffers"]);
+    assert_eq!(many(here(shown.now()).0), 1, "what came stays");
+    bench.will_say(offers(&["linear"]));
+    bench.will_say(offers(&["linear", "sentry"]));
+    bench.goes_on().await;
+    let (all, is) = here(shown.now());
+    assert_eq!((many(all), is), (2, Fresh::Now));
+
+    shown.asks_again();
+    bench.will_say(offers(&["linear"]));
+    bench.goes_on().await;
+    let all = here(shown.now()).0;
+    assert_eq!(many(all), 2, "a part never takes the place of all of it");
+}
+
+#[tokio::test]
+async fn a_list_grows_without_shrinking_first_and_asks_again_once_more_was_shown() {
+    let mut bench = Bench::on(&Cache::memory());
+    bench.store.is_back();
+    let page = |titles: &[&str], next: Option<At>| {
+        let thing = |title: &&str| Thing {
+            at: At { seq: 1, index: 0 },
+            at_ms: 1,
+            kind: Kind::Page,
+            title: Some((*title).to_owned()),
+            url: None,
+            used: None,
+        };
+        json!(ThingPage {
+            items: titles.iter().map(thing).collect(),
+            total: 2,
+            next,
+        })
+    };
+    let more = Some(At { seq: 1, index: 0 });
+    let things = |at_least| ThingsIn {
+        thread: thread(),
+        words: String::new(),
+        at_least,
+    };
+    let mut shown = bench.store.shows(things(1));
+    bench.will_say(page(&["b"], more));
+    assert_eq!(bench.goes_on().await, ["ListThings"]);
+    shown.turns_to(things(2));
+    assert_eq!(here(shown.now()).0.items.len(), 1, "what's here stays");
+    bench.will_say(page(&["a"], None));
+    assert_eq!(bench.goes_on().await, ["ListThings"], "only what's missing");
+    assert_eq!(here(shown.now()).0.items.len(), 2);
+    assert!(bench.goes_on().await.is_empty());
+}
+
+#[tokio::test]
+async fn an_answer_to_the_connection_before_changes_nothing() {
+    let mut bench = Bench::on(&Cache::memory());
+    bench.store.is_back();
+    let shown = bench.store.shows(file("a.rs"));
+    bench.will_say(found("old"));
+    let first = bench.next();
+    for asked in first.asks {
+        asked.await;
+    }
+    bench.store.is_cut_off(None);
+    bench.store.is_back();
+    bench.hears();
+    assert!(matches!(shown.now(), Shows::NotYet { .. }));
+    bench.will_say(found("new"));
+    bench.goes_on().await;
+    assert_eq!(here(shown.now()).0, "new");
+}
+
+#[tokio::test]
+async fn what_nobody_wants_anymore_stops_at_once() {
+    let mut bench = Bench::on(&Cache::memory());
+    bench.store.is_back();
+    let shown = bench.store.shows(file("a.rs"));
+    let next = bench.next();
+    drop(shown);
+    for asked in next.asks {
+        meh_testing::soon(asked).await;
+    }
+    let came = std::iter::from_fn(|| bench.told.try_recv().ok());
+    let came = came.filter(|told| matches!(told, Told::Came(_)));
+    assert_eq!(came.count(), 0, "it leaves room for what's shown");
+}
+
+#[tokio::test]
+async fn it_says_why_once_two_tries_failed_and_a_refusal_at_once() {
+    let mut bench = Bench::on(&Cache::memory());
+    bench.store.is_back();
+    let shown = bench.store.shows(file("a.rs"));
+    bench.goes_on().await;
+    assert!(matches!(shown.now(), Shows::NotYet { .. }));
+    bench.goes_on().await;
+    assert!(matches!(shown.now(), Shows::Not { .. }));
+    bench.will_say(found("a"));
+    bench.goes_on().await;
+    assert_eq!(here(shown.now()), ("a".into(), Fresh::Now));
+}
+
+#[tokio::test]
+async fn whats_shown_survives_moving_to_another_gateway() {
+    let mut bench = Bench::on(&Cache::memory());
+    bench.store.is_back();
+    let shown = bench.store.shows(file("a.rs"));
+    bench.will_say(found("here"));
+    bench.goes_on().await;
+    bench.store.moves_to(&Cache::memory());
+    assert!(matches!(shown.now(), Shows::NotYet { .. }));
+    bench.store.is_back();
+    bench.will_say(found("there"));
+    bench.goes_on().await;
+    assert_eq!(here(shown.now()).0, "there");
+}
+
+#[tokio::test]
+async fn an_answer_goes_from_the_disk_with_its_thread_also_after_a_restart() {
+    let cache = Cache::memory();
+    let mut before = Bench::on(&cache);
+    before.store.is_back();
+    let shown = before.store.shows(file("a.rs"));
+    before.will_say(found("secret plans"));
+    before.goes_on().await;
+    drop(shown);
+
+    let after = Bench::on(&cache);
+    after.store.only(&BTreeSet::new());
+    let shown = after.store.shows(file("a.rs"));
+    assert!(matches!(shown.now(), Shows::NotYet { .. }));
+}
+
+#[tokio::test]
+async fn a_window_nobody_sees_asks_once_and_then_waits_until_its_drawn() {
+    let mut bench = Bench::on(&Cache::memory());
+    bench.store.is_back();
+    let shown = bench.store.shows(file("a.rs"));
+    bench.will_say(found("one"));
+    bench.goes_on().await;
+    bench.changes("another title");
+    assert!(bench.goes_on().await.is_empty(), "nothing drew it since");
+    assert_eq!(here(shown.now()).0, "one");
+    bench.will_say(found("two"));
+    assert_eq!(bench.goes_on().await.len(), 1);
+    assert_eq!(here(shown.now()).0, "two");
+}
+
+#[tokio::test]
+async fn it_says_when_to_look_again_so_nothing_polls() {
+    let bench = Bench::on(&Cache::memory());
+    let now = now_ms();
+    let next = |bench: &Bench| {
+        bench
+            .store
+            .asks(&bench.index, true, Some(&bench.link), now)
+            .again_ms
+    };
+    assert_eq!(next(&bench), None);
+    let shown = bench.store.shows(guide());
+    assert!(next(&bench).is_some_and(|at| at >= now + SAYS_LOADING_AFTER_MS));
+    drop(shown);
+    assert_eq!(next(&bench), None);
+}
+
+#[tokio::test]
+async fn whats_brought_ahead_waits_for_whats_on_the_screen() {
+    let mut bench = Bench::on(&Cache::memory());
+    bench.store.is_back();
+    bench.store.brings(&file("a.rs"));
+    let shown = bench.store.shows(file("b.rs"));
+    bench.will_say(found("b"));
+    assert_eq!(bench.goes_on().await.len(), 1);
+    assert_eq!(here(shown.now()).0, "b");
+    bench.will_say(found("a"));
+    assert_eq!(bench.goes_on().await.len(), 1);
+    assert_eq!(here(bench.store.shows(file("a.rs")).now()).0, "a");
+}
+
+#[tokio::test]
+async fn one_more_goes_as_soon_as_somebody_leaves_another() {
+    let mut bench = Bench::on(&Cache::memory());
+    bench.store.is_back();
+    let at = ["a", "b", "c", "d", "e", "f", "g"];
+    let mut shown: Vec<_> = at.map(|at| bench.store.shows(file(at))).into();
+    assert_eq!(bench.next().asks.len(), MOST_AT_ONCE);
+    assert_eq!(bench.next().asks.len(), 0);
+    bench.hears();
+    let is_asked = |it: &Showing<PanelOf>| {
+        let all = bench.store.all();
+        all.entries[&it.held.name].asking.is_some()
+    };
+    let one = shown.iter().position(is_asked).unwrap();
+    drop(shown.remove(one));
+    let told = bench.told.try_recv();
+    assert!(matches!(told, Ok(Told::Asks)), "it says that there's room");
+    assert_eq!(bench.next().asks.len(), 1);
+}
+
+#[tokio::test]
+async fn a_window_nobody_sees_doesnt_try_again_either() {
+    let mut bench = Bench::on(&Cache::memory());
+    bench.store.is_back();
+    let shown = bench.store.shows(file("a.rs"));
+    bench.will_say(found("one"));
+    bench.goes_on().await;
+    let _ = shown.now();
+    bench.changes("another title");
+    assert_eq!(bench.goes_on().await.len(), 1, "that one fails");
+    assert!(bench.goes_on().await.is_empty());
+    assert_eq!(here(shown.now()), ("one".into(), Fresh::Coming));
+    assert_eq!(bench.goes_on().await.len(), 1, "what failed is still old");
+}
+
+#[tokio::test]
+async fn what_a_button_answered_shows_at_once_and_is_asked_for_again() {
+    let mut bench = Bench::on(&Cache::memory());
+    bench.store.is_back();
+    let shown = bench.store.shows(file("a.rs"));
+    bench.goes_on().await;
+    drop(shown.now());
+    bench.goes_on().await;
+    assert!(matches!(shown.now(), Shows::Not { .. }));
+    bench.store.keeps(&file("a.rs"), "merged".into());
+    assert_eq!(here(shown.now()), ("merged".into(), Fresh::Coming));
+    bench.store.keeps(&file("b.rs"), "nobody looks".into());
+    bench.will_say(found("merged, and more"));
+    assert_eq!(bench.goes_on().await.len(), 1);
+    assert_eq!(here(shown.now()), ("merged, and more".into(), Fresh::Now));
+}
+
+#[tokio::test]
+async fn nothing_of_another_gateway_shows_while_the_next_is_awaited() {
+    let mut bench = Bench::on(&Cache::memory());
+    bench.store.is_back();
+    let mut shown = bench.store.shows(file("a.rs"));
+    bench.will_say(found("a"));
+    bench.goes_on().await;
+    shown.turns_to(file("b.rs"));
+    assert!(matches!(shown.now(), Shows::Before { .. }));
+    bench.store.moves_to(&Cache::memory());
+    assert!(matches!(shown.now(), Shows::NotYet { .. }));
+}
+
+#[tokio::test]
+async fn a_file_that_changes_right_after_it_came_is_asked_for_without_a_wait_of_its_own() {
+    let mut bench = Bench::on(&Cache::memory());
+    bench.store.is_back();
+    let shown = bench.store.shows(file("a.rs"));
+    bench.will_say(found("one"));
+    bench.goes_on().await;
+    let _ = shown.now();
+    bench.store.is_cut_off(None);
+    bench.store.is_back();
+    let next = bench.next();
+    assert_eq!(next.asks.len(), 1, "at once after a drop");
+}
+
+#[tokio::test]
+async fn whats_missing_waits_for_somebody_to_see_it_too() {
+    let mut bench = Bench::on(&Cache::memory());
+    bench.store.is_back();
+    let shown = bench.store.shows(file("a.rs"));
+    assert_eq!(bench.goes_on().await.len(), 1, "that one fails");
+    assert!(bench.goes_on().await.is_empty(), "nothing drew it since");
+    drop(shown.now());
+    assert_eq!(bench.goes_on().await.len(), 1);
+}
+
+#[tokio::test]
+async fn whats_asked_for_when_it_drops_is_asked_for_again() {
+    let bench = Bench::on(&Cache::memory());
+    bench.store.is_back();
+    let _shown = bench.store.shows(file("a.rs"));
+    assert_eq!(bench.next().asks.len(), 1);
+    bench.store.is_cut_off(None);
+    bench.store.is_back();
+    assert_eq!(bench.next().asks.len(), 1, "nobody drew it meanwhile");
+}
+
+#[tokio::test]
+async fn a_change_ends_the_wait_after_any_failure() {
+    let mut bench = Bench::on(&Cache::memory());
+    bench.store.is_back();
+    let shown = bench.store.shows(file("a.rs"));
+    for _ in 0..3 {
+        bench.goes_on().await;
+        drop(shown.now());
+    }
+    bench.now += AT_MOST_EVERY_MS;
+    assert!(bench.next().asks.is_empty(), "it was lost three times");
+    bench.changes("another title");
+    assert_eq!(bench.next().asks.len(), 1);
+}
+
+#[tokio::test]
+async fn whats_only_partly_there_shows_and_isnt_kept() {
+    #[derive(Clone)]
+    struct Partly;
+    impl Knowable for Partly {
+        type Answer = String;
+        const NAME: &'static str = "Partly";
+        fn key(&self) -> String {
+            String::new()
+        }
+        fn version(&self, _: &Index) -> Version {
+            Version::newest()
+        }
+        fn ask(&self, _: &Index, gets: Gets<String>) -> BoxFuture<Result<String>> {
+            gets.lacks_something();
+            Box::pin(async { Ok("some of it".to_owned()) })
+        }
+    }
+    let cache = Cache::memory();
+    let mut bench = Bench::on(&cache);
+    bench.store.is_back();
+    let shown = bench.store.shows(Partly);
+    bench.goes_on().await;
+    assert_eq!(here(shown.now()), ("some of it".into(), Fresh::Now));
+    let after = Bench::on(&cache);
+    assert_eq!(after.store.shows(Partly).now().here(), None);
 }

@@ -6,17 +6,19 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use meh_client::{
     answers,
     board::{self, Board, Changed, Happened, Stores},
-    known::Is,
+    known::{Fresh, Shows},
     link::{Following, Link, Told},
     now_ms,
     outbox::{self, Before, Gone, Notice, Outbox, Outcome, To, is_starting},
     queue,
     said::Said,
     to_thread::ToThread,
+    usage::EachDayKept,
 };
 use meh_link::{
     api::{
         Index, News, NotSent, StartThread,
+        extensions::GetOfferedExtensions,
         members::{ResumeDevice, SuspendDevice},
         settings::{Change, Named, SetupPart},
         threads::{
@@ -1140,37 +1142,28 @@ fn what_a_screen_knew_is_there_after_a_quit_and_asked_again_when_its_back() {
     let App { link, home, .. } = App::new(&atlas);
     let mut driven = Driven::open(&atlas, link, &home);
     driven.until("it's online", |it| !it.board.index.workers.is_empty());
-    driven.board.wants_usage();
-    assert_eq!(driven.board.usage().is, Is::Coming);
-    assert!(driven.board.usage().answer.is_none());
-    driven.until("it's known", |it| it.board.usage().is == Is::Current);
-    let known_ms = driven.board.usage().at_ms;
+    let usage = driven.board.shows(EachDayKept);
+    assert_eq!(usage.now(), Shows::NotYet { is_slow: false });
+    driven.until("it's known", |_| usage.now().is() == Fresh::Now);
+    let known = usage.now().here().cloned();
 
     driven.is_cut_off();
     driven.board.finish_keeping();
     let mut driven = driven.quits_and_opens(&home);
     driven.board.recalls();
-    driven.board.wants_usage();
-    let usage = driven.board.usage();
-    assert!(usage.answer.is_some());
-    assert_eq!(usage.at_ms, known_ms);
+    let usage = driven.board.shows(EachDayKept);
+    assert_eq!(usage.now().here().cloned(), known);
     let says_nothing_new = |it: &Driven| it.board.nothing_new() == "Nothing new.";
     assert!(!says_nothing_new(&driven), "it hasn't asked yet");
-    driven.until("it says how old it is", |it| {
-        it.board.usage().as_of().is_some()
-    });
+    driven.until("it says how old it is", |_| usage.now().as_of().is_some());
     assert!(!says_nothing_new(&driven));
-    let missing = driven.board.offered_extensions();
-    assert!(missing.answer.is_none());
-    assert_eq!(missing.is, Is::Unreachable);
-    assert!(driven.board.why_not(&missing.is).is_some());
+    let missing = driven.board.shows(GetOfferedExtensions {});
+    assert!(matches!(missing.now(), Shows::Not { .. }));
 
     atlas.is_back();
     driven.until("it's online", |it| it.is_online);
     assert!(says_nothing_new(&driven));
-    driven.board.wants_usage();
-    driven.until("it's asked again", |it| it.board.usage().is == Is::Current);
-    assert!(driven.board.usage().at_ms > known_ms);
+    driven.until("it's asked again", |_| usage.now().is() == Fresh::Now);
 }
 
 #[test]

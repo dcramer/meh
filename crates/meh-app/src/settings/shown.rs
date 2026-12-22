@@ -1,0 +1,161 @@
+use crate::shell::{At, Shell};
+use gpui_kit::{App, Context};
+use meh_client::{
+    connectors::{OffersFor, page_of, tools_of},
+    known::{Showings, Shows},
+    provider_keys,
+    sidebar::Page,
+    usage::EachDayKept,
+};
+use meh_link::{
+    api::{
+        connectors::{ConnectorPage, GetConnector, Offers},
+        devices::GetLoad,
+        extensions::{GetOfferedExtensions, OfferedExtensions},
+        guide::{GetProjectGuide, ProjectGuide},
+        provider_keys::{GetKeysCredit, GetKeysModels, KeysModels},
+        tools::GetConnectorTools,
+        usage::UsageKept,
+    },
+    load::LoadReport,
+    shared::Whose,
+};
+use meh_proto::id::{DeviceId, KeyId, ProjectId};
+use std::sync::Arc;
+
+#[derive(Default)]
+pub struct Shown {
+    usage: Showings<EachDayKept>,
+    loads: Showings<GetLoad>,
+    guides: Showings<GetProjectGuide>,
+    models: Showings<GetKeysModels>,
+    credit: Showings<GetKeysCredit>,
+    offers: Showings<OffersFor>,
+    pages: Showings<GetConnector>,
+    tools: Showings<GetConnectorTools>,
+    extensions: Showings<GetOfferedExtensions>,
+}
+
+impl Shell {
+    fn keys_shown(&self, cx: &App) -> Vec<KeyId> {
+        let state = &self.hub.read(cx).index.state;
+        let shown: Vec<_> = match self.at {
+            At::Settings(Page::Profiles) => state.once_for_each_key().collect(),
+            At::Profile(id) => state.profiles.get_key_value(&id).into_iter().collect(),
+            At::KeyModels(key) => state.paid_with(key).take(1).collect(),
+            _ => vec![],
+        };
+        let shown = shown.into_iter();
+        let shown = shown.filter_map(|(_, its)| its.account.provider_key());
+        shown.chain(self.key_being_added(cx)).collect()
+    }
+
+    pub fn follow_whats_shown(&mut self, cx: &mut Context<Self>) {
+        let at = self.at;
+        let keys = self.keys_shown(cx);
+        let shows_usage = matches!(at, At::Settings(Page::Profiles) | At::Profile(_));
+        let device = match at {
+            At::Device(id) => Some(id),
+            _ => None,
+        };
+        let project = match at {
+            At::Project(id) => Some(id),
+            _ => None,
+        };
+        let shows_extensions = at.page() == Some(Page::Extensions) || self.is_at_projects_first();
+        let shows_offers = at.offers_connectors() || project.is_some();
+        let offers = OffersFor(self.fields.connectors.adds_to.clone());
+        let board = &self.hub.read(cx).board;
+        let index = &board.index;
+        let shown = &mut self.fields.shown;
+        shown.usage.are(board, shows_usage.then_some(EachDayKept));
+        shown
+            .loads
+            .are(board, device.map(|device| GetLoad { device }));
+        let guide = project.map(|project| GetProjectGuide { project });
+        shown.guides.are(board, guide);
+        let models = keys.iter().map(|key| GetKeysModels { key: *key });
+        shown.models.are(board, models);
+        let credit = keys.iter().map(|key| GetKeysCredit { key: *key });
+        shown.credit.are(board, credit);
+        let extensions = shows_extensions.then_some(GetOfferedExtensions {});
+        shown.extensions.are(board, extensions);
+        if matches!(at, At::Settings(_)) {
+            board.brings(&GetOfferedExtensions {});
+            board.brings(&offers);
+        }
+        shown.offers.are(board, shows_offers.then_some(offers));
+        let whose = at.whose();
+        let page = whose.and_then(|id| page_of(index, id));
+        shown.pages.are(board, page);
+        let page = page.map(|its| shown.pages.without_drawing(&its));
+        let page = page.as_ref().and_then(Shows::here);
+        let tools = whose.and_then(|id| tools_of(index, id, page.map(|its| &**its)));
+        shown.tools.are(board, tools);
+        let its = tools.and_then(|its| shown.tools.without_drawing(&its).here().cloned());
+        if whose.is_some() {
+            self.fields.connectors.follow_tools(its);
+        }
+        let offered = shown.extensions.without_drawing(&GetOfferedExtensions {});
+        self.fields.extensions.follow(&offered.is());
+        self.follow_notifications(cx);
+    }
+
+    pub(super) fn usage_kept(&self) -> Shows<UsageKept> {
+        self.fields.shown.usage.now(&EachDayKept)
+    }
+
+    pub(super) fn load_of(&self, device: DeviceId) -> Shows<LoadReport> {
+        self.fields.shown.loads.now(&GetLoad { device })
+    }
+
+    pub(super) fn asks_for_load_again(&self) {
+        self.fields.shown.loads.asks_again();
+    }
+
+    pub(super) fn guide_of(&self, project: ProjectId) -> Shows<ProjectGuide> {
+        self.fields.shown.guides.now(&GetProjectGuide { project })
+    }
+
+    pub fn models_of(&self, key: KeyId) -> Shows<KeysModels> {
+        self.fields.shown.models.now(&GetKeysModels { key })
+    }
+
+    pub(super) fn credit_says(&self, key: KeyId, cx: &App) -> Option<String> {
+        let left = self.fields.shown.credit.now(&GetKeysCredit { key });
+        provider_keys::credit_says(&self.hub.read(cx).index.state, key, &left)
+    }
+
+    pub(super) fn credit_of(&self, key: KeyId) -> Option<String> {
+        let left = self.fields.shown.credit.now(&GetKeysCredit { key });
+        Some(provider_keys::credit((**left.here()?)?))
+    }
+
+    pub(super) fn offers(&self) -> Shows<Offers> {
+        let is_for = self.fields.connectors.adds_to.clone();
+        self.fields.shown.offers.now(&OffersFor(is_for))
+    }
+
+    pub(super) fn asks_for_offers_again(&self) {
+        self.fields.shown.offers.asks_again();
+    }
+
+    pub(super) fn page_of_connector(&self, connector: Whose) -> Option<Arc<ConnectorPage>> {
+        let shown = &self.fields.shown;
+        let _ = shown.tools.now(&GetConnectorTools { connector });
+        shown.pages.now(&GetConnector { connector }).here().cloned()
+    }
+
+    pub(super) fn asks_for_connector_again(&self) {
+        self.fields.shown.pages.asks_again();
+        self.fields.shown.tools.asks_again();
+    }
+
+    pub fn offered_extensions(&self) -> Shows<OfferedExtensions> {
+        self.fields.shown.extensions.now(&GetOfferedExtensions {})
+    }
+
+    pub(super) fn asks_for_extensions_again(&self) {
+        self.fields.shown.extensions.asks_again();
+    }
+}

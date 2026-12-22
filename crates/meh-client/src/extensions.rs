@@ -1,16 +1,11 @@
 pub mod devices;
 pub mod drawn;
 
-use crate::{
-    board::Board,
-    connectors::Row,
-    known::{Seen, Slot, Version},
-    words,
-};
+use crate::{connectors::Row, words};
 use meh_link::{
     api::{
         Index,
-        extensions::{GetOfferedExtensions, OfferedExtension, OfferedExtensions},
+        extensions::{OfferedExtension, OfferedExtensions},
     },
     shared::{GITHUB, State},
 };
@@ -25,22 +20,6 @@ use std::{
 };
 
 const MOST_NAMED: usize = 3;
-
-impl Board {
-    pub fn looks_for_extensions(&mut self) {
-        self.asks_again(&Slot::<GetOfferedExtensions>::only());
-        self.wants_offered_extensions();
-    }
-
-    pub fn wants_offered_extensions(&mut self) {
-        let kept = Version::newest_of(&self.index.saved().extensions);
-        self.wants_in(&Slot::only(), GetOfferedExtensions {}, kept);
-    }
-
-    pub fn offered_extensions(&self) -> Seen<OfferedExtensions> {
-        self.seen(&Slot::<GetOfferedExtensions>::only())
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Id(u64);

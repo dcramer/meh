@@ -1,6 +1,7 @@
 use super::dialog::Dialog;
 use crate::{panel::Wants, shell::Shell};
 use gpui_kit::*;
+use meh_client::known::Fresh;
 use meh_link::api::extensions::{
     AddExtension, ExtensionFrom, OfferedExtension, OfferedExtensions, Yours,
 };
@@ -15,7 +16,7 @@ pub enum Take {
 
 struct Going {
     take: Take,
-    ended: Option<u64>,
+    has_ended: bool,
 }
 
 #[derive(Default)]
@@ -38,21 +39,30 @@ impl State {
     }
 
     fn begins(&mut self, ids: &[String], take: Take) {
-        let going = |id: &String| (id.clone(), Going { take, ended: None });
+        let going = |id: &String| {
+            (
+                id.clone(),
+                Going {
+                    take,
+                    has_ended: false,
+                },
+            )
+        };
         self.going.extend(ids.iter().map(going));
     }
 
-    fn ends(&mut self, ids: &[String], now_ms: u64) {
+    fn ends(&mut self, ids: &[String]) {
         for id in ids {
             if let Some(its) = self.going.get_mut(id) {
-                its.ended = Some(now_ms);
+                its.has_ended = true;
             }
         }
     }
 
-    pub fn follow(&mut self, offers_of_ms: u64) {
-        let is_shown = |ended: Option<u64>| ended.is_some_and(|at| at <= offers_of_ms);
-        self.going.retain(|_, its| !is_shown(its.ended));
+    pub fn follow(&mut self, offers: &Fresh) {
+        if matches!(offers, Fresh::Now | Fresh::Failed(_)) {
+            self.going.retain(|_, its| !its.has_ended);
+        }
     }
 }
 
@@ -100,10 +110,8 @@ impl Shell {
                 }
             }
             let _ = shell.update(cx, |shell, cx| {
-                shell.fields.extensions.ends(&ids, meh_client::now_ms());
-                shell
-                    .hub
-                    .update(cx, |hub, _| hub.board.looks_for_extensions());
+                shell.fields.extensions.ends(&ids);
+                shell.asks_for_extensions_again();
                 cx.notify();
             });
         })
@@ -134,13 +142,15 @@ mod tests {
     fn its_going_until_the_offers_are_newer() {
         let (mut taking, its) = (State::default(), ["own:toy".to_owned()]);
         taking.begins(&its, Take::Update);
-        taking.follow(100);
+        taking.follow(&Fresh::Now);
         assert!(taking.is_going("own:toy", Take::Update));
         assert!(!taking.is_going("own:toy", Take::Add));
-        taking.ends(&its, 200);
-        taking.follow(100);
-        assert!(taking.is_going("own:toy", Take::Update));
-        taking.follow(200);
+        taking.ends(&its);
+        for old in [Fresh::Coming, Fresh::AsOf("As of now".to_owned())] {
+            taking.follow(&old);
+            assert!(taking.is_going("own:toy", Take::Update));
+        }
+        taking.follow(&Fresh::Now);
         assert!(!taking.is_going("own:toy", Take::Update));
     }
 

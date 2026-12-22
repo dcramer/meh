@@ -504,20 +504,16 @@ impl Shell {
 
     pub fn arrive_at_notifications(&mut self, cx: &mut Context<Self>) {
         self.fields.notifications = Some(AllNotifications::new());
-        self.hub.update(cx, |hub, cx| {
-            hub.see_notifications(cx);
-            hub.board.looks_at_notifications();
-        });
+        self.hub.update(cx, |hub, cx| hub.see_notifications(cx));
     }
 
     pub fn follow_notifications(&mut self, cx: &mut Context<Self>) {
         let now = meh_client::now_ms();
         if let Some(all) = &mut self.fields.notifications {
-            self.hub
-                .update(cx, |hub, _| all.history.follow(&mut hub.board, now));
             let hub = self.hub.read(cx);
+            all.history.follow(&hub.board, now);
             let days = all.history.days(&hub.index, now);
-            let ends_with = all.history.ends_with(hub, days.is_empty());
+            let ends_with = all.history.ends_with(days.is_empty());
             all.show(days, ends_with);
         }
     }
@@ -556,6 +552,7 @@ impl Shell {
         let Some(all) = &self.fields.notifications else {
             return Empty.into_any_element();
         };
+        all.history.is_drawn();
         let lines = all.rows.iter().filter_map(|row| match row {
             Row::Line(line) => Some(line.clone()),
             Row::Day(_) | Row::Words(_) => None,

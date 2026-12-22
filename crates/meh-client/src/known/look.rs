@@ -12,8 +12,18 @@ pub(super) enum Has {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Waited {
-    pub took: Duration,
-    pub why: Option<&'static str>,
+    took: Duration,
+    why: Option<&'static str>,
+}
+
+impl Waited {
+    pub fn tell(self, what: &str) {
+        let about = [
+            ("rpc.method", what),
+            ("error.type", self.why.unwrap_or_default()),
+        ];
+        meh_telemetry::timed("meh.ui.ready.duration", self.took, &about);
+    }
 }
 
 #[derive(Default)]
@@ -26,31 +36,47 @@ pub(super) struct Look {
 
 impl Look {
     pub fn sees(&mut self, has: Has, back_ms: u64, now_ms: u64) -> Option<Waited> {
-        if now_ms.saturating_sub(self.last_ms.max(back_ms)) > STILL_LOOKS_FOR_MS
-            || self.last_ms == 0
-        {
-            *self = Self {
-                began_ms: now_ms,
-                ..Self::default()
-            };
-        }
-        self.last_ms = now_ms;
         if self.is_over {
             return None;
         }
+        if self.last_ms == 0 || self.was_absent(back_ms, now_ms) {
+            (self.began_ms, self.was_away) = (now_ms, false);
+        }
+        self.last_ms = now_ms;
         if let Has::Nothing { is_away } = has {
             self.was_away |= is_away;
             return None;
         }
         self.is_over = true;
-        let took_ms = now_ms.saturating_sub(self.began_ms);
-        let why = match has {
-            Has::ARefusal => Some("refused"),
-            _ if self.was_away => Some("away"),
-            _ => (took_ms > SLOW_MS).then_some("slow"),
-        };
-        let took = Duration::from_millis(took_ms);
-        Some(Waited { took, why })
+        Some(match has {
+            Has::ARefusal => self.waited(now_ms, Some("refused")),
+            _ => self.waited(now_ms, self.why_it_took_long(now_ms)),
+        })
+    }
+
+    pub fn gives_up(&mut self, back_ms: u64, now_ms: u64) -> Option<Waited> {
+        if self.is_over || self.last_ms == 0 || self.was_absent(back_ms, now_ms) {
+            return None;
+        }
+        self.is_over = true;
+        let why = self.why_it_took_long(now_ms)?;
+        Some(self.waited(now_ms, Some(why)))
+    }
+
+    fn was_absent(&self, back_ms: u64, now_ms: u64) -> bool {
+        now_ms.saturating_sub(self.last_ms.max(back_ms)) > STILL_LOOKS_FOR_MS
+    }
+
+    fn why_it_took_long(&self, now_ms: u64) -> Option<&'static str> {
+        match self.was_away {
+            true => Some("away"),
+            false => (now_ms.saturating_sub(self.began_ms) > SLOW_MS).then_some("slow"),
+        }
+    }
+
+    fn waited(&self, now_ms: u64, why: Option<&'static str>) -> Waited {
+        let took = Duration::from_millis(now_ms.saturating_sub(self.began_ms));
+        Waited { took, why }
     }
 }
 
@@ -72,8 +98,21 @@ mod tests {
         let mut look = Look::default();
         assert_eq!(look.sees(Has::AnAnswer, 0, NOW), waited(0, None));
         assert_eq!(look.sees(Has::AnAnswer, 0, NOW + 60_000), None);
-        let later = NOW + 60_000 + STILL_LOOKS_FOR_MS + 1;
-        assert_eq!(look.sees(Has::AnAnswer, 0, later), waited(0, None));
+        assert_eq!(look.gives_up(0, NOW + 60_000), None);
+    }
+
+    #[test]
+    fn who_leaves_before_anything_came_is_told_of_too() {
+        for (nothing, took_ms, gave_up) in [
+            (COMING, 400, None),
+            (COMING, 3_000, waited(3_000, Some("slow"))),
+            (AWAY, 400, waited(400, Some("away"))),
+            (AWAY, STILL_LOOKS_FOR_MS + 1, None),
+        ] {
+            let mut look = Look::default();
+            assert_eq!(look.sees(nothing, 0, NOW), None);
+            assert_eq!(look.gives_up(0, NOW + took_ms), gave_up);
+        }
     }
 
     #[test]

@@ -1,16 +1,6 @@
-use crate::{
-    Named,
-    board::Board,
-    disk,
-    known::{Seen, Slot, Version},
-    project_name,
-    words::bytes,
-};
+use crate::{Named, disk, project_name, words::bytes};
 use meh_link::{
-    api::{
-        Index,
-        devices::{DeviceState, GetLoad},
-    },
+    api::{Index, devices::DeviceState},
     load::{Load, LoadReport, MOMENT_MS, MOMENTS, Moment, Short, ThreadLoad, memory_size},
 };
 use meh_proto::id::{DeviceId, ThreadId};
@@ -18,21 +8,6 @@ use std::cmp::Reverse;
 
 const MEMORY_WORTH_SAYING: u64 = 100_000_000;
 const MOST_LISTED: usize = 5;
-
-impl Board {
-    pub fn looks_at_load(&mut self, device: DeviceId) {
-        self.asks_again(&Slot::of(&GetLoad { device }));
-        self.wants_load(device);
-    }
-
-    pub fn wants_load(&mut self, device: DeviceId) {
-        self.wants(GetLoad { device }, Version::newest());
-    }
-
-    pub fn load(&self, device: DeviceId) -> Seen<LoadReport> {
-        self.seen(&Slot::of(&GetLoad { device }))
-    }
-}
 
 pub fn last_load<'a>(
     index: &'a Index,

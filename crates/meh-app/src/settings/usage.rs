@@ -16,18 +16,16 @@ const TALLEST: f32 = 56.;
 
 impl Shell {
     pub fn used(&self, id: ProfileId, cx: &App) -> Option<Used> {
-        let hub = self.hub.read(cx);
-        let kept = hub.usage().answer?;
-        let now = meh_client::now_ms();
-        Some(usage::used(&hub.index, &kept, id, DAYS_SHOWN, now))
+        let kept = self.usage_kept();
+        let (index, now) = (&self.hub.read(cx).index, meh_client::now_ms());
+        Some(usage::used(index, kept.here()?, id, DAYS_SHOWN, now))
     }
 
     pub fn render_used(&self, id: ProfileId, cx: &mut Context<Self>) -> AnyElement {
         let title = format!("Last {DAYS_SHOWN} days");
         let Some(used) = self.used(id, cx) else {
             let row = panel(cx).min_h(px(52.)).id("used");
-            let hub = self.hub.read(cx);
-            let row = match hub.why_not(&hub.usage().is) {
+            let row = match self.usage_kept().why_not() {
                 Some(why) => row.child(ui::quiet(why, cx)),
                 None => row.child(busy("Asking your gateway", cx)),
             };
@@ -50,10 +48,9 @@ impl Shell {
             None => tokens,
         };
         let hub = self.hub.read(cx);
-        let its = hub.usage();
+        let its = self.usage_kept();
         let uncounted = its
-            .answer
-            .as_deref()
+            .here()
             .map_or_else(Vec::new, |kept| usage::uncounted(&hub.index, kept, id));
         let uncounted: Vec<_> = uncounted.iter().map(|it| hub.device_name(*it)).collect();
         if let Some(without) = usage::without(&uncounted) {

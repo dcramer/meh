@@ -11,6 +11,7 @@ use crate::{
 use gpui_kit::{component::input::InputState, *};
 use meh_client::{
     harness::{By, CHATGPT, about},
+    known::Shows,
     now_ms,
     paying::{self, KeyFrom},
     provider_keys::{KEPT_BY_THE_GATEWAY, Provider, WHAT_MODELS_ARE_FOR, how_many_on},
@@ -1023,9 +1024,10 @@ impl Shell {
         };
         let hub = self.hub.read(cx);
         let key = self.key_being_added(cx);
-        let listed = key.and_then(|key| hub.board.models_of_key(key).answer);
+        let listed = key.map(|key| self.models_of(key));
+        let listed = listed.as_ref().and_then(Shows::here);
         let on = key.map_or(0, |key| {
-            how_many_on(&hub.index.state, key, listed.as_deref())
+            how_many_on(&hub.index.state, key, listed.map(|its| &**its))
         });
         let name = key.map(|key| hub.index.state.key_name(key));
         let typed = setup.field.read(cx).value().trim().to_owned();

@@ -97,9 +97,7 @@ impl Shell {
             ui::quiet(format!("{much} in {DAYS_SHOWN} days"), cx).flex_none()
         });
         let key = profile.account.provider_key();
-        let left = key
-            .filter(|_| !waits)
-            .and_then(|key| self.credit_of(key, cx));
+        let left = key.filter(|_| !waits).and_then(|key| self.credit_of(key));
         let left = left.map(|left| ui::quiet(left, cx).flex_none());
         let used = used.filter(|_| left.is_none());
         let who = words::pays_with(&self.hub.read(cx).index.state, &profile);
@@ -259,7 +257,7 @@ impl Shell {
                     Some(key) if provider_keys::why_its_refused(index, key).is_some() => {
                         "Needs another key".to_owned()
                     }
-                    Some(key) => self.credit_of(key, cx).unwrap_or_default(),
+                    Some(key) => self.credit_of(key).unwrap_or_default(),
                     None if seen.needs_sign_in => "Not signed in".to_owned(),
                     None => words::room(seen.room_with(""), now),
                 },

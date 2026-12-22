@@ -7,7 +7,7 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{
     now_ms,
-    provider_keys::{self, FamilyRow, ModelRow, Ticked, WHAT_MODELS_ARE_FOR},
+    provider_keys::{self, FamilyRow, ModelRow, Ticked, WHAT_MODELS_ARE_FOR, waits_for_models},
 };
 use meh_link::api::settings::Change;
 use meh_proto::id::KeyId;
@@ -41,8 +41,10 @@ impl Shell {
             return vec![];
         };
         let (id, name) = (*id, profile.name.clone());
-        let listed = hub.board.models_of_key(key).answer;
-        let count = listed.map_or(0, |its| its.families.iter().map(|f| f.models.len()).sum());
+        let listed = self.models_of(key);
+        let count = listed
+            .here()
+            .map_or(0, |its| its.families.iter().map(|f| f.models.len()).sum());
         let search = self.search_for(SEARCH, format!("Search {count} models"), count, window, cx);
         let shell = cx.weak_entity();
         let head = Head::new("Models")
@@ -56,14 +58,14 @@ impl Shell {
     }
 
     pub fn render_models_of(&self, key: KeyId, typed: &str, cx: &mut Context<Self>) -> AnyElement {
-        let hub = self.hub.read(cx);
-        if let Some((why, is_coming)) = hub.board.waits_for_models(key) {
+        let (hub, listed) = (self.hub.read(cx), self.models_of(key));
+        if let Some((why, is_coming)) = waits_for_models(&listed) {
             return match is_coming {
                 true => ui::busy(why, cx),
                 false => ui::quiet(why, cx).into_any_element(),
             };
         }
-        let listed = hub.board.models_of_key(key).answer.unwrap_or_default();
+        let listed = listed.here().cloned().unwrap_or_default();
         let models = provider_keys::models(&hub.index.state, key, &listed, now_ms());
         if !typed.is_empty() {
             let found = models.found(typed).into_iter();

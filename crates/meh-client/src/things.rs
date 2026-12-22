@@ -1,46 +1,89 @@
 use crate::{
-    board::Board,
-    known::{Seen, Slot, Version},
-    link::Link,
-    outbox::is_starting,
+    known::{Gets, Knowable, Version},
+    link::BoxFuture,
 };
 use meh_link::{
-    api::threads::{ListThings, ThingPage},
+    api::{
+        Index,
+        threads::{ListThings, ThingPage},
+    },
     client::ClientError,
 };
 use meh_proto::{event::Event, id::ThreadId, thing::Thing};
+use std::time::Duration;
 
-impl Board {
-    pub fn wants_things(&mut self, thread: ThreadId) {
-        let listed = self.index.threads.get(&thread);
-        let listed = listed.filter(|it| !is_starting(it));
-        let now = listed.map(|it| (it.summary.last_shown, it.status.is_away));
-        if let Some(version) = now.map(Version::exactly) {
-            self.wants(ListThings::newest(thread), version);
+const TYPING_RESTS: Duration = Duration::from_millis(120);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThingsIn {
+    pub thread: ThreadId,
+    pub words: String,
+    pub at_least: usize,
+}
+
+impl ThingsIn {
+    pub fn newest(thread: ThreadId) -> Self {
+        Self {
+            thread,
+            words: String::new(),
+            at_least: 0,
         }
     }
 
-    pub fn things(&self, thread: ThreadId) -> Seen<ThingPage> {
-        self.seen(&Slot::of(&ListThings::newest(thread)))
+    fn asks(&self) -> ListThings {
+        ListThings {
+            words: self.words.clone(),
+            ..ListThings::newest(self.thread)
+        }
     }
 }
 
-pub async fn list(
-    link: Link,
-    asked: ListThings,
-    at_least: usize,
-) -> Result<ThingPage, ClientError> {
-    let mut all = link.ask(asked.clone()).await?;
-    while let Some(before) = all.next.filter(|_| all.items.len() < at_least) {
-        let more = ListThings {
-            before: Some(before),
-            ..asked.clone()
-        };
-        let more = link.ask(more).await?;
-        all.items.extend(more.items);
-        all.next = more.next;
+impl Knowable for ThingsIn {
+    type Answer = ThingPage;
+
+    const NAME: &'static str = "ThingsIn";
+
+    fn key(&self) -> String {
+        let part = if self.at_least == 0 { "newest" } else { "all" };
+        format!("{} {part} {}", self.thread, self.words)
     }
-    Ok(all)
+
+    fn version(&self, index: &Index) -> Version {
+        let its = index.threads.get(&self.thread);
+        Version::newest_of(its.map(|it| (it.summary.last_shown, it.status.is_away)))
+    }
+
+    fn goes_with(&self) -> Option<ThreadId> {
+        Some(self.thread)
+    }
+
+    fn has_enough(&self, page: &ThingPage) -> bool {
+        page.next.is_none() || page.items.len() >= self.at_least
+    }
+
+    fn ask(&self, _: &Index, gets: Gets<ThingPage>) -> BoxFuture<Result<ThingPage, ClientError>> {
+        let its = self.clone();
+        Box::pin(async move {
+            let had = gets.had();
+            if had.is_none() && !its.words.is_empty() {
+                tokio::time::sleep(TYPING_RESTS).await;
+            }
+            let mut all = match had.filter(|had| had.is_right) {
+                Some(had) => ThingPage::clone(&had.answer),
+                None => gets.ask(its.asks()).await?,
+            };
+            while !its.has_enough(&all) {
+                let more = ListThings {
+                    before: all.next,
+                    ..its.asks()
+                };
+                let more = gets.ask(more).await?;
+                all.items.extend(more.items);
+                all.next = more.next;
+            }
+            Ok(all)
+        })
+    }
 }
 
 pub(crate) fn in_events(events: &[Event]) -> Vec<Thing> {
@@ -51,52 +94,4 @@ pub(crate) fn in_events(events: &[Event]) -> Vec<Thing> {
     }
     all.reverse();
     all
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::mock::{Mock, Pacing, Scenario};
-    use meh_proto::{
-        content::{Block, Data},
-        event::EventKind,
-    };
-    use tokio::runtime::Handle;
-
-    #[tokio::test]
-    async fn as_much_is_listed_as_was_there_and_the_rest_waits() {
-        let mock = Mock::new(Scenario::Typical, Pacing::Instant);
-        let link = mock.link(Handle::current());
-        let index = link.index().await.unwrap();
-        let (&thread, _) = index.threads.iter().next().unwrap();
-        let picture = |at: usize| Block::Image {
-            mime: "image/png".into(),
-            data: Data::Text(String::new()),
-            name: Some(format!("{at}.png")),
-            size: None,
-        };
-        let shown = EventKind::Shown {
-            content: (0..7).map(picture).collect(),
-            by: "show".into(),
-        };
-        mock.append_event(thread, shown);
-        let asked = ListThings {
-            words: ".png".into(),
-            limit: Some(2),
-            ..ListThings::newest(thread)
-        };
-        let page = list(link.clone(), asked.clone(), 3).await.unwrap();
-        let titles: Vec<_> = page
-            .items
-            .iter()
-            .map(|it| it.title.clone().unwrap())
-            .collect();
-        assert_eq!(titles, ["6.png", "5.png", "4.png", "3.png"]);
-        let rest = ListThings {
-            before: page.next,
-            ..asked
-        };
-        let rest = list(link, rest, usize::MAX).await.unwrap();
-        assert_eq!((rest.items.len(), rest.next), (3, None));
-    }
 }

@@ -60,12 +60,13 @@ use gpui_kit::{
 };
 use meh_client::{
     files::{self, Linked, Opened},
-    known::Is,
+    known::{Showing, Showings, Shows},
     link::Link,
     opening::Opening,
     outbox::is_starting,
     said::{BlockRef, Opens, ScreenRef},
     tabs::{Key, Tab, Tabs, local_port, read_url},
+    things::ThingsIn,
     words,
 };
 use meh_extensions::{Call, Extension, Say, ThreadInList, ours};
@@ -74,6 +75,7 @@ use meh_link::{
         OnScreen,
         settings::Change,
         threads::{KeepNote, ListPanels, ThingPage, UsePanel, WatchFolder},
+        usage::GetThreadUsage,
     },
     habitat::HabitatKind,
 };
@@ -127,7 +129,8 @@ pub struct Side {
     plugins: Vec<Plugin>,
     tabs: Tabs,
     things: Arc<ThingPage>,
-    has_things: Option<Is>,
+    newest: Showings<ThingsIn>,
+    used: Showings<GetThreadUsage>,
     all: AllThings,
     view: Option<View>,
     left: BTreeMap<String, (Value, View)>,
@@ -382,8 +385,7 @@ impl Shell {
         let (Some(thread), Some(link)) = (self.side.thread, self.link(cx)) else {
             return;
         };
-        self.hub
-            .update(cx, |hub, _| hub.board.looks_at_thread_usage(thread));
+        self.follow_usage(cx);
         self.wait_to_hear(thread, window, cx);
         let asked = link.ask(ListPanels { thread });
         self.ask_either(asked, window, cx, move |shell, plugins, window, cx| {
@@ -606,10 +608,7 @@ impl Shell {
         };
         self.follow_trial(window, cx);
         self.things_changed(window, cx);
-        if self.is_side_open() {
-            self.hub
-                .update(cx, |hub, _| hub.board.wants_thread_usage(thread));
-        }
+        self.follow_usage(cx);
         let hub = self.hub.read(cx);
         let worker = hub.index.threads.get(&thread).map(|listed| listed.worker);
         let is_online = worker.is_some_and(|id| hub.index.device(id).is_online());
@@ -684,15 +683,14 @@ impl Shell {
         let Some(thread) = self.side.thread else {
             return;
         };
-        self.hub.update(cx, |hub, _| hub.board.wants_things(thread));
-        self.looks_for_things_again(window, cx);
-        let seen = self.hub.read(cx).board.things(thread);
-        self.side.has_things = match seen.is {
-            Is::Coming if seen.answer.is_none() => None,
-            is => Some(is),
-        };
-        let is_new = |page: &Arc<ThingPage>| !Arc::ptr_eq(page, &self.side.things);
-        let Some(things) = seen.answer.filter(is_new) else {
+        let newest = ThingsIn::newest(thread);
+        let board = &self.hub.read(cx).board;
+        let has_started = self.has_started(cx);
+        let its = has_started.then(|| newest.clone());
+        self.side.newest.are(board, its);
+        let is_new = |page: &&Arc<ThingPage>| !Arc::ptr_eq(page, &self.side.things);
+        let seen = self.side.newest.without_drawing(&newest);
+        let Some(things) = seen.here().filter(is_new).cloned() else {
             return;
         };
         self.side.things = things;
@@ -708,6 +706,18 @@ impl Shell {
         self.keep_tabs(cx);
         self.fill_tab(window, cx);
         cx.notify();
+    }
+
+    fn newest_things(&self) -> Shows<ThingPage> {
+        let mut all = self.side.newest.all();
+        all.next()
+            .map_or(Shows::NotYet { is_slow: false }, Showing::now)
+    }
+
+    fn follow_usage(&mut self, cx: &App) {
+        let thread = self.side.thread.filter(|_| self.is_side_open());
+        let its = thread.map(|thread| GetThreadUsage { thread });
+        self.side.used.are(&self.hub.read(cx).board, its);
     }
 
     fn keep_tabs(&self, cx: &mut Context<Self>) {
@@ -1151,6 +1161,7 @@ impl Shell {
         if self.side.thread.is_none() || self.kept.panel_open {
             return vec![];
         }
+        self.side.newest.are_drawn();
         let look = look(cx);
         let news = self.side.tabs.news().map(|tab| {
             let key = tab.key.clone();
@@ -1438,6 +1449,7 @@ impl Shell {
     }
 
     fn render_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.side.newest.are_drawn();
         let look = look(cx);
         let width = self.widths(window).panel();
         let wide = self.is_side_alone(window);

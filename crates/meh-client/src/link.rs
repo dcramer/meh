@@ -199,6 +199,21 @@ pub enum Since {
     Newest(u64),
 }
 
+struct Ends(AbortHandle);
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+impl<T: Send + 'static> Asked<T> {
+    pub async fn while_its_wanted(self) -> Result<T> {
+        let _ends = Ends(self.0.abort_handle());
+        self.await
+    }
+}
+
 pub struct Frames {
     frames: mpsc::Receiver<Frame>,
     task: AbortHandle,

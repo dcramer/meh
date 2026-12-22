@@ -1,6 +1,6 @@
 use meh_client::{
     disk,
-    known::Seen,
+    known::Shows,
     load::{self, ThreadLine},
     words::{bytes, clock, count},
 };
@@ -181,12 +181,11 @@ fn disk_pane(index: &Index, report: &LoadReport, now_ms: u64) -> Value {
 pub fn said(
     index: &Index,
     id: DeviceId,
-    seen: &Seen<LoadReport>,
+    shown: &Shows<LoadReport>,
     as_of: Option<String>,
-    why_not: Option<String>,
     now_ms: u64,
 ) -> Value {
-    let report = seen.answer.as_deref();
+    let report = shown.here().map(|its| &**its);
     let load = load::last_load(index, id, report);
     let is_now = index.loads.contains_key(&id);
     let as_of = as_of.filter(|_| is_now);
@@ -233,7 +232,7 @@ pub fn said(
         "opens_on": short_name(load::opens_on(&device)),
         "beside": running.filter(|_| as_of.is_none()),
         "is_old": as_of.is_some(),
-        "why_none": why_not.filter(|_| report.is_none()),
+        "why_none": shown.why_not().filter(|_| report.is_none()),
         "meters": meters,
         "cpu": cpu,
         "memory": memory,
@@ -246,7 +245,7 @@ pub fn said(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_client::known::Is;
+    use meh_client::known::Fresh;
     use meh_link::{
         disk::{Own, Taken},
         load::{Moment, Room, ThreadLoad},
@@ -255,14 +254,6 @@ mod tests {
 
     const GIB: u64 = 1 << 30;
     const NOW: u64 = 1_797_300_000_000;
-
-    fn seen(report: Option<LoadReport>) -> Seen<LoadReport> {
-        Seen {
-            answer: report.map(Into::into),
-            at_ms: NOW,
-            is: Is::Current,
-        }
-    }
 
     #[test]
     fn live_meters_show_even_without_a_full_report() {
@@ -285,7 +276,7 @@ mod tests {
                 most_turns: 8,
             },
         );
-        let value = said(&index, id, &seen(None), None, None, NOW);
+        let value = said(&index, id, &Shows::NotYet { is_slow: false }, None, NOW);
         assert_eq!(value["heard"], "device_load");
         assert_eq!(value["beside"], "0 of 8 agents running");
         assert_eq!(value["meters"].as_array().unwrap().len(), 3);
@@ -293,8 +284,8 @@ mod tests {
         assert_eq!(value["meters"][1]["value"], "18 GB left");
         assert_eq!(value["cpu"], Value::Null);
 
-        let [as_of, why] = ["As of 5 minutes ago", "Can't reach atlas."].map(|it| Some(it.into()));
-        let value = said(&index, id, &seen(None), as_of, why, NOW);
+        let [as_of, why] = ["As of 5 minutes ago", "Can't reach atlas."].map(String::from);
+        let value = said(&index, id, &Shows::Not { why }, Some(as_of), NOW);
         assert_eq!(value["beside"], Value::Null);
         assert_eq!(value["is_old"], true);
         assert_eq!(value["meters"][0]["value"], "42%");
@@ -343,7 +334,11 @@ mod tests {
             }),
             ..LoadReport::default()
         };
-        let value = said(&index, id, &seen(Some(report)), None, None, NOW);
+        let shown = Shows::Here {
+            answer: report.into(),
+            is: Fresh::Now,
+        };
+        let value = said(&index, id, &shown, None, NOW);
         assert_eq!(value["cpu"]["has_data"], true);
         assert_eq!(value["memory"]["has_data"], true);
         assert_eq!(value["disk"]["title"], "Used by meh");

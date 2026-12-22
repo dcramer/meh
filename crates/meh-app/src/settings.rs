@@ -15,6 +15,7 @@ mod profiles;
 
 mod projects;
 mod search;
+mod shown;
 mod size_row;
 mod skills;
 mod speech;
@@ -35,13 +36,11 @@ use gpui_kit::{
     component::input::{InputEvent, InputState},
     *,
 };
-use meh_client::{connectors::row_of, settings::Wanted, sidebar::Page};
-use meh_link::{load::Short, shared::Whose};
-use meh_proto::{
-    id::{DeviceId, KeyId},
-    profile::Harness,
-};
+use meh_client::{settings::Wanted, sidebar::Page};
+use meh_link::load::Short;
+use meh_proto::{id::DeviceId, profile::Harness};
 use page::page;
+use shown::Shown;
 use size_row::Saves;
 use std::{
     cell::{Cell, RefCell},
@@ -73,6 +72,7 @@ pub struct Fields {
     pub models: profiles::Unfolded,
     pub unfolded: BTreeSet<&'static str>,
     pub scroll: ScrollHandle,
+    shown: Shown,
 }
 
 struct Held {
@@ -128,39 +128,12 @@ impl Fields {
 type Save = Rc<dyn Fn(&mut Shell, String, &mut Context<Shell>)>;
 
 impl Shell {
-    pub fn arrive_at_models(&mut self, key: KeyId, cx: &mut Context<Self>) {
-        self.fields.searches.remove(profiles::SEARCH);
-        self.fields.models = profiles::Unfolded::default();
-        self.hub.update(cx, |hub, _| hub.board.looks_at_key(key));
-    }
-
-    fn keys_shown(&self, cx: &App) -> Vec<KeyId> {
-        let state = &self.hub.read(cx).index.state;
-        let shown: Vec<_> = match self.at {
-            At::Settings(Page::Profiles) => state.once_for_each_key().collect(),
-            At::Profile(id) => state.profiles.get_key_value(&id).into_iter().collect(),
-            _ => vec![],
-        };
-        let shown = shown.into_iter();
-        let shown = shown.filter_map(|(_, its)| its.account.provider_key());
-        shown.chain(self.key_being_added(cx)).collect()
-    }
-
     pub fn arrive_at_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.at {
-            At::Settings(Page::Profiles) => {
-                self.hub.update(cx, |hub, _| hub.board.looks_at_usage());
+            At::KeyModels(_) => {
+                self.fields.searches.remove(profiles::SEARCH);
+                self.fields.models = profiles::Unfolded::default();
             }
-            At::Profile(id) => {
-                let state = &self.hub.read(cx).index.state;
-                let its = state.profiles.get(&id);
-                let key = its.and_then(|its| its.account.provider_key());
-                self.hub.update(cx, |hub, _| {
-                    hub.board.looks_at_usage();
-                    key.into_iter().for_each(|key| hub.board.looks_at_key(key));
-                });
-            }
-            At::KeyModels(key) => self.arrive_at_models(key, cx),
             At::Device(id) => self.follow_load(id, cx),
             At::Settings(Page::Connectors) | At::FoundConnectors | At::AddConnector(_) => {
                 match self.at {
@@ -171,19 +144,13 @@ impl Shell {
                 self.fields.searches.remove(connectors::FOUND);
                 self.fields.searches.remove(connectors::ADDING);
                 self.hub.update(cx, Hub::look_for_icons);
-                let is_for = &self.fields.connectors.adds_to;
-                self.hub
-                    .update(cx, |hub, _| hub.board.looks_for_offers(is_for));
             }
             At::Project(project) => {
                 self.fields.unfolded.clear();
                 self.fields.searches.remove(projects::ITS_SKILLS);
                 self.fields.searches.remove(projects::ITS_CONNECTORS);
                 self.fields.connectors.adds_only_for(project);
-                self.hub.update(cx, |hub, cx| {
-                    hub.look_for_icons(cx);
-                    hub.board.looks_at_project(project);
-                });
+                self.hub.update(cx, Hub::look_for_icons);
             }
             At::Skills(_) => drop(self.fields.searches.remove(skills::SEARCH)),
             At::Connector(_) => drop(self.fields.searches.remove(connectors::SKILLS)),
@@ -196,49 +163,10 @@ impl Shell {
             }
             At::Settings(Page::Extensions) | At::ExtensionSettings(_) => {
                 self.fields.searches.remove(connectors::SKILLS);
-                self.hub
-                    .update(cx, |hub, _| hub.board.looks_for_extensions());
             }
             _ => {}
         }
         self.follow_whats_shown(cx);
-    }
-
-    pub fn follow_whats_shown(&mut self, cx: &mut Context<Self>) {
-        let (at, is_for) = (self.at, &self.fields.connectors.adds_to);
-        let has_a_service = |id: &Whose| row_of(&self.hub.read(cx).index, *id).is_some();
-        let whose = at.whose().filter(has_a_service);
-        let is_at_projects_first = self.is_at_projects_first();
-        let keys = self.keys_shown(cx);
-        let extensions_of_ms = self.hub.update(cx, |hub, _| {
-            let board = &mut hub.board;
-            match at {
-                At::Settings(Page::Profiles) | At::Profile(_) => board.wants_usage(),
-                At::KeyModels(key) => board.wants_key(key),
-                At::Device(id) => board.wants_load(id),
-                At::Project(project) => board.wants_project(project),
-                _ => {}
-            }
-            keys.into_iter().for_each(|key| board.wants_key(key));
-            let is_in_settings = matches!(at, At::Settings(_));
-            if at.offers_connectors() || is_in_settings && board.offers(is_for).answer.is_none() {
-                board.wants_offers(is_for);
-            }
-            let has_extensions = board.offered_extensions().answer.is_some();
-            let lists_extensions = at.page() == Some(Page::Extensions);
-            if lists_extensions || (is_in_settings || is_at_projects_first) && !has_extensions {
-                board.wants_offered_extensions();
-            }
-            if let Some(id) = whose {
-                board.wants_connector(id);
-            }
-            board.offered_extensions().at_ms
-        });
-        self.fields.extensions.follow(extensions_of_ms);
-        if let Some(id) = whose {
-            self.follow_tools(id, cx);
-        }
-        self.follow_notifications(cx);
     }
 
     pub fn change(&self, wanted: impl Into<Wanted>, cx: &mut Context<Self>) {

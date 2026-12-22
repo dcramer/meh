@@ -4,7 +4,7 @@ use crate::{
     logos,
     look::look,
     names::Named as _,
-    over::{Kind, Line},
+    over::{Kind, Line, Over},
     shell::{At, Shell},
     ui::{self, Ring as _},
 };
@@ -13,10 +13,12 @@ use gpui_kit::*;
 use meh_client::{
     compose::{self, Fit},
     provider_keys::needs_a_model,
+    usage::EachDayKept,
     words,
 };
-use meh_link::api::profiles::Room;
+use meh_link::api::{profiles::Room, usage::UsageKept};
 use meh_proto::{event::ModelChoice, id::ProfileId, profile::Harness};
+use std::sync::Arc;
 
 const GAP: f32 = 4.;
 const SQUARE: f32 = 28.;
@@ -345,10 +347,19 @@ impl Shell {
     }
 
     pub fn open_picker(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(kind, Kind::Profiles) {
-            self.hub.update(cx, |hub, _| hub.board.looks_at_usage());
-        }
+        let picks_a_profile = matches!(kind, Kind::Profiles);
+        let usage = picks_a_profile.then(|| self.hub.read(cx).board.shows(EachDayKept));
         self.show_list(kind, window, cx);
+        if let Some(Over::List(list)) = &mut self.over {
+            list.usage = usage;
+        }
+    }
+
+    pub fn usage_to_pick_by(&self) -> Option<Arc<UsageKept>> {
+        let Some(Over::List(list)) = &self.over else {
+            return None;
+        };
+        list.usage.as_ref()?.now().here().cloned()
     }
 
     pub fn choice_lines(&self, cx: &App) -> Vec<Line> {

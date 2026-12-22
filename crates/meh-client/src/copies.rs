@@ -38,6 +38,7 @@ const ICON_BYTES: u64 = 1024 * 1024;
 const PACKAGE_BYTES: u64 = 16 * 1024 * 1024;
 const MOST_IN_MEMORY: u64 = 64 * 1024 * 1024;
 const THREADS_SHARE: u64 = 12;
+const ANSWERS_SHARE: u64 = 6;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Copy {
@@ -177,16 +178,19 @@ pub struct Limits {
     pub early: usize,
     pub bytes: usize,
     pub pictures: u64,
+    pub answers: u64,
 }
 
 impl Limits {
     pub fn within(all_bytes: u64) -> Self {
-        let fixed = ICON_BYTES + PACKAGE_BYTES + kept_index::KEPT_BYTES + known::KEPT_BYTES;
+        let fixed = ICON_BYTES + PACKAGE_BYTES + kept_index::KEPT_BYTES;
+        let answers = (all_bytes / ANSWERS_SHARE).min(known::MOST_BYTES_ON_DISK);
         let threads = (all_bytes / THREADS_SHARE).min(MOST_IN_MEMORY);
         Self {
             early: EARLY,
             bytes: threads as usize,
-            pictures: all_bytes.saturating_sub(fixed + threads),
+            pictures: all_bytes.saturating_sub(fixed + answers + threads),
+            answers,
         }
     }
 }
@@ -641,6 +645,7 @@ mod tests {
         early: 5,
         bytes: 1000,
         pictures: 1000,
+        answers: 1000,
     };
 
     fn note(seq: u64) -> Event {
@@ -693,7 +698,9 @@ mod tests {
         let threads = all.map(|limits| limits.bytes as u64 / mb);
         assert_eq!(threads, [8, 16, 41, 67], "these are also in memory");
         let pictures = all.map(|limits| limits.pictures / mb);
-        assert_eq!(pictures, [57, 148, 423, 1898]);
+        assert_eq!(pictures, [48, 123, 398, 1873]);
+        let answers = all.map(|limits| limits.answers / mb);
+        assert_eq!(answers, [16, 33, 33, 33]);
     }
 
     #[test]
