@@ -111,7 +111,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 const WAITS: Duration = Duration::from_secs(5);
 
-pub const STEPS: [Step; 41] = [
+pub const STEPS: [Step; 42] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -184,7 +184,13 @@ pub const STEPS: [Step; 41] = [
     Step::Sql(things::TABLE),
     code!(things::list_whats_there),
     Step::Saves(&["Harness: string"]),
+    Step::Sql(LISTS_ALL_IT_JUST_HEARD),
 ];
+
+const LISTS_ALL_IT_JUST_HEARD: &str = "
+    UPDATE threads SET local = json_set(local, '$.just_heard',
+        iif(local ->> '$.just_heard' IS NULL, json_array(), json_array(local ->> '$.just_heard')))
+    WHERE json_valid(local);";
 
 const KEEPS_AN_OLDER_MEHD_FROM_RUNNING_A_SANDBOXED_THREAD_OUTSIDE: &str = "
     ALTER TABLE threads ADD COLUMN lives_in ANY
@@ -216,7 +222,7 @@ pub struct Local {
     #[serde(default)]
     pub is_new_session: bool,
     #[serde(default)]
-    pub just_heard: Option<String>,
+    pub just_heard: Vec<String>,
     #[serde(default)]
     pub began_with: Option<String>,
     #[serde(default)]
@@ -278,7 +284,7 @@ pub struct Local {
 impl Local {
     pub fn leave_session(&mut self) {
         (self.session, self.is_new_session) = (None, false);
-        self.just_heard = None;
+        self.just_heard.clear();
         self.counted = Tally::default();
     }
 }
@@ -1325,6 +1331,30 @@ pub mod tests {
 
         let mut db = Connection::open(&path).unwrap();
         assert!(migrate(&mut db, None, &STEPS[..23]).is_err());
+    }
+
+    #[test]
+    fn what_an_agent_just_heard_before_an_update_is_still_in_doubt_after_it() {
+        let folder = meh_testing::Folder::new();
+        for (at, (before, after)) in [(r#""h-1""#, vec!["h-1".to_owned()]), ("null", vec![])]
+            .into_iter()
+            .enumerate()
+        {
+            let path = folder.join(format!("threads-{at}.db"));
+            let mut store = Store::of(made_by_an_older_mehd(&path, 41), None);
+            let (thread, _) = with_thread(&mut store);
+            let had = "UPDATE threads SET local = json_set(local, '$.just_heard', json(?1))";
+            assert_eq!(store.db.execute(had, [before]).unwrap(), 1);
+            drop(store);
+            let store = Store::open(&path).unwrap();
+            assert_eq!(store.local(thread).unwrap().just_heard, after);
+        }
+        let mut store = Store::of(made_by_an_older_mehd(&folder.join("none.db"), 41), None);
+        let (thread, _) = with_thread(&mut store);
+        let forgets = "UPDATE threads SET local = json_remove(local, '$.just_heard')";
+        assert_eq!(store.db.execute(forgets, []).unwrap(), 1);
+        let store = Store::prepare(store.db, None).unwrap();
+        assert!(store.local(thread).unwrap().just_heard.is_empty());
     }
 
     #[test]

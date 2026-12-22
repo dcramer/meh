@@ -88,7 +88,7 @@ impl Actor {
         let interrupt = local.interrupt.take();
         let read = interrupt.map(|mut it| it.takes_read_since());
         let read = read.unwrap_or_default().into_iter();
-        let is_known = |handover: &String| local.just_heard.as_ref() != Some(handover);
+        let is_known = |handover: &String| !local.just_heard.contains(handover);
         read.filter(is_known).map(ItemChange::Sure).collect()
     }
 

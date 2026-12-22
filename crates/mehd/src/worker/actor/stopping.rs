@@ -162,7 +162,7 @@ impl Actor {
     }
 
     pub(super) fn was_told(&self) -> bool {
-        !self.handed.is_empty() || self.next_local().just_heard.is_some()
+        !self.handed.is_empty() || !self.next_local().just_heard.is_empty()
     }
 
     pub(super) fn ends_with(&self, hold: &Hold, by: Option<Sender>) -> Change {

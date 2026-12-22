@@ -5,7 +5,7 @@ use tokio::{sync::Notify, time::timeout};
 const AT_COMMIT: u64 = 30;
 const LENGTH: usize = 12;
 const STEPS: &str = "send, send, send, send, finish, finish, step, stop, refuse, recover, die, \
-                     crash, late send stop, interrupt, late send interrupt, \
+                     crash, slip, send send crash, late send stop, interrupt, late send interrupt, \
                      eager send interrupt, finish vanish send, finish doubt send, quit, queue, \
                      hang";
 const ENDING: [&str; 4] = ["recover", "finish", "send", "finish"];
@@ -137,6 +137,10 @@ impl History {
             "die" => self.agent_is_gone(),
             "crash" => {
                 self.fake.never_saved_what_it_just_read();
+                self.agent_is_gone();
+            }
+            "slip" => {
+                self.fake.saved_all_but_the_last();
                 self.agent_is_gone();
             }
             "deaf" => script().is_deaf = true,

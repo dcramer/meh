@@ -112,7 +112,7 @@ struct Script {
     old_runners: Vec<String>,
     session: String,
     sessions: BTreeMap<String, Session>,
-    just_read: Option<Read>,
+    just_read: Vec<Read>,
     unread: Vec<Read>,
     unnamed: Vec<String>,
     asked: Vec<Vec<String>>,
@@ -254,7 +254,7 @@ impl Fake {
         }
         self.durable(DurableOutput::Event(kind));
         if ends {
-            self.0.lock().unwrap().just_read = None;
+            self.0.lock().unwrap().just_read.clear();
         }
         if begins {
             let unnamed = std::mem::take(&mut self.0.lock().unwrap().unnamed);
@@ -279,7 +279,7 @@ impl Fake {
         let is_saved = !script.saves_nothing;
         let session = script.sessions.entry(read.session.clone()).or_default();
         session.saved.extend(is_saved.then(|| read.clone()));
-        script.just_read = Some(read);
+        script.just_read.push(read);
     }
 
     fn reads_whats_unread(&self) {
@@ -292,12 +292,20 @@ impl Fake {
     }
 
     fn never_saved_what_it_just_read(&self) {
+        self.saved_only_the_first(0);
+    }
+
+    fn saved_all_but_the_last(&self) {
+        let read = self.0.lock().unwrap().just_read.len();
+        self.saved_only_the_first(read.saturating_sub(1));
+    }
+
+    fn saved_only_the_first(&self, saved: usize) {
         let mut script = self.0.lock().unwrap();
-        let Some(read) = script.just_read.take() else {
-            return;
-        };
-        let session = script.sessions.get_mut(&read.session).unwrap();
-        session.keeps_all_but(&read);
+        for read in script.just_read.split_off(saved) {
+            let session = script.sessions.get_mut(&read.session).unwrap();
+            session.keeps_all_but(&read);
+        }
     }
 
     fn its_session_says(&self, says: Says) {
@@ -338,7 +346,7 @@ impl Fake {
             session.shown_from = session.saved.len();
         }
         self.say(EventKind::Compacted);
-        self.0.lock().unwrap().just_read = None;
+        self.0.lock().unwrap().just_read.clear();
     }
 
     fn heard(&self) -> Vec<String> {
@@ -611,8 +619,9 @@ impl Catalog for Fake {
                 .last_known
                 .as_ref()
                 .is_some_and(|it| others.contains(it));
-            let has_just_read = |read: &mut Read| wanted.contains(&read.handover);
-            script.just_read.take_if(has_just_read);
+            script
+                .just_read
+                .retain(|read| !wanted.contains(&read.handover));
             let would_show_the_rest = session.shown_from == 0 || shows_the_last;
             script.couldnt_say |= !would_show_the_rest && wanted.len() < asks.handovers.len();
             Ok(Known::Has {
@@ -677,7 +686,7 @@ impl Runtime for Fake {
                 let new = format!("session-{}", script.sessions_made);
                 script.session = spec.resume.unwrap_or(new);
                 script.say = Some(say);
-                (script.just_read, script.unread) = (None, vec![]);
+                (script.just_read, script.unread) = (vec![], vec![]);
                 if std::mem::take(&mut script.dies_at_once) {
                     script.say = None;
                 }

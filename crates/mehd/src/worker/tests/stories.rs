@@ -65,7 +65,7 @@ struct Agents {
     sessions: BTreeMap<String, Session>,
     session: String,
     sessions_made: usize,
-    just_read: Option<Read>,
+    just_read: Vec<Read>,
     gone: Vec<String>,
     couldnt_say: bool,
 }
@@ -93,10 +93,10 @@ impl Agents {
 
     fn may_have(&self) -> Vec<ItsSession> {
         let mut may = vec![ItsSession::HasIt, ItsSession::CantSay];
-        if let Some(read) = &self.just_read {
+        if let Some(read) = self.just_read.first() {
             may.push(ItsSession::NeverSavedIt);
-            let is_its_first = self.sessions[&read.session].saved.len() == 1;
-            may.extend(is_its_first.then_some(ItsSession::WasNeverMade));
+            let has_no_more = self.sessions[&read.session].saved.len() == self.just_read.len();
+            may.extend(has_no_more.then_some(ItsSession::WasNeverMade));
         }
         may
     }

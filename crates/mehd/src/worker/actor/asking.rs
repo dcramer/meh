@@ -171,7 +171,7 @@ impl Actor {
                 }
             }
         }
-        local.just_heard = None;
+        local.just_heard.clear();
         let begins_again = self.leaves_or_begins_again(&mut local, &doubts, &mut change);
         if local.hold.is_stopping() {
             change.items.push(ItemChange::WithdrawAll(GO_ON));
@@ -223,7 +223,7 @@ impl Actor {
         }
         let told = self.told_in(&handover);
         let mut local = self.next_local();
-        let mut change = self.is_sure(&mut local);
+        let mut change = self.its_answers_are_heard();
         let withdrawn = self.withdrawn(&mut local, &handover, &told);
         change.events.extend(withdrawn);
         change.events.extend(delivered(&told));
@@ -240,7 +240,7 @@ impl Actor {
                 .extend(is_sure.then_some(ItemChange::Sure(handover)));
             local.is_new_session = false;
         } else {
-            local.just_heard = Some(handover);
+            local.just_heard.push(handover);
         }
         change.local = Some(local);
         self.happened(change);
@@ -273,26 +273,27 @@ impl Actor {
     }
 
     pub(super) fn is_sure(&self, local: &mut Local) -> Change {
-        let heard = local.just_heard.take();
-        local.is_new_session &= heard.is_none();
+        let heard = std::mem::take(&mut local.just_heard);
+        local.is_new_session &= heard.is_empty();
         let interrupt = local.interrupt.as_ref();
         let may_be_cut_off = |it: &String| interrupt.is_some_and(|its| its.may_have_cut_off(it));
-        let heard = heard.filter(|handover| !may_be_cut_off(handover));
+        let heard = heard.into_iter().filter(|it| !may_be_cut_off(it));
+        let mut change = self.its_answers_are_heard();
+        change.items.extend(heard.map(ItemChange::Sure));
+        change
+    }
+
+    fn its_answers_are_heard(&self) -> Change {
         let handed = self.handed.iter();
         let answers = handed.filter(|handover| !may_be_in_a_session(handover));
-        let answers = answers.map(|handover| ItemChange::Heard(handover.clone()));
         Change {
-            items: heard
-                .map(ItemChange::Sure)
-                .into_iter()
-                .chain(answers)
-                .collect(),
+            items: answers.cloned().map(ItemChange::Heard).collect(),
             ..Change::default()
         }
     }
 
     pub(super) fn leaves_a_session_that_heard_nothing(&mut self, local: &mut Local) -> Change {
-        if !local.is_new_session || local.just_heard.is_some() || self.unread().is_some() {
+        if !local.is_new_session || !local.just_heard.is_empty() || self.unread().is_some() {
             return Change::default();
         }
         local.leave_session();
