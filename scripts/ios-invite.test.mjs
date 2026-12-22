@@ -24,6 +24,7 @@ test('ios-invite creates new testers and adds existing testers to the named Test
       return ok({ data: [{ id: 'grp-beta', attributes: { name: 'Beta' } }] });
     }
     if (parsed.pathname === '/v1/betaTesters' && init.method === 'GET') {
+      assert.equal(parsed.searchParams.get('filter[apps]'), 'app-1');
       const email = parsed.searchParams.get('filter[email]');
       if (email === 'existing@example.com') {
         return ok({ data: [{ id: 'tester-9', attributes: { email } }] });
