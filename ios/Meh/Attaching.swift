@@ -1,3 +1,4 @@
+import AVFoundation
 import ImageIO
 import PhotosUI
 import SwiftUI
@@ -10,6 +11,21 @@ struct Attached: Identifiable {
     let picture: UIImage?
 
     var said: [String: String] { ["name": name, "data": data.base64EncodedString()] }
+}
+
+private struct PickedVideo: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .movie) { received in
+            let ext = received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension
+            let copy = FileManager.default.temporaryDirectory
+                .appendingPathComponent(UUID().uuidString)
+                .appendingPathExtension(ext)
+            try FileManager.default.copyItem(at: received.file, to: copy)
+            return Self(url: copy)
+        }
+    }
 }
 
 extension Attached {
@@ -34,14 +50,34 @@ extension Attached {
             name: name, data: data, picture: source.flatMap { small($0, preview) }.map { UIImage(cgImage: $0) })
     }
 
-    static func file(at url: URL) throws -> Attached {
+    static func video(at url: URL, name: String) async throws -> Attached {
+        let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        if bytes <= mostBytes {
+            let data = try Data(contentsOf: url)
+            return Attached(name: name, data: data, picture: await videoPreview(at: url))
+        }
+        guard let smaller = try await compressVideo(at: url) else { throw TooBig(name: name) }
+        defer { try? FileManager.default.removeItem(at: smaller) }
+        let compressedBytes = try smaller.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard compressedBytes <= mostBytes else { throw TooBig(name: name) }
+        let data = try Data(contentsOf: smaller)
+        let stem = URL(fileURLWithPath: name).deletingPathExtension().lastPathComponent
+        let mp4 = (stem.isEmpty ? "video" : stem) + ".mp4"
+        return Attached(name: mp4, data: data, picture: await videoPreview(at: smaller))
+    }
+
+    static func file(at url: URL) async throws -> Attached {
         let isOurs = url.startAccessingSecurityScopedResource()
         defer { if isOurs { url.stopAccessingSecurityScopedResource() } }
         let name = url.lastPathComponent
+        let type = UTType(filenameExtension: url.pathExtension)
+        if type?.conforms(to: .movie) == true || type?.conforms(to: .video) == true {
+            return try await video(at: url, name: name)
+        }
         let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         guard bytes <= mostBytes else { throw TooBig(name: name) }
         let data = try Data(contentsOf: url)
-        if UTType(filenameExtension: url.pathExtension)?.conforms(to: .heic) == true,
+        if type?.conforms(to: .heic) == true,
             let picture = picture(data, name: url.deletingPathExtension().lastPathComponent + ".jpg")
         {
             return picture
@@ -54,6 +90,30 @@ extension Attached {
     struct TooBig: LocalizedError {
         let name: String
         var errorDescription: String? { "Couldn't attach \(name): the limit is 20 MB." }
+    }
+
+    private static func videoPreview(at url: URL) async -> UIImage? {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: preview, height: preview)
+        guard let frame = try? await generator.image(at: .zero).image else { return nil }
+        return UIImage(cgImage: frame)
+    }
+
+    private static func compressVideo(at url: URL) async throws -> URL? {
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension("mp4")
+        guard let session = AVAssetExportSession(asset: AVURLAsset(url: url), presetName: AVAssetExportPresetMediumQuality)
+        else { return nil }
+        session.shouldOptimizeForNetworkUse = true
+        do {
+            try await session.export(to: destination, as: .mp4)
+            return destination
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            return nil
+        }
     }
 
     private static func small(_ source: CGImageSource, _ side: Int) -> CGImage? {
@@ -90,7 +150,7 @@ struct AttachButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Attach files")
         .named("Attach files")
-        .photosPicker(isPresented: $picksPhotos, selection: $photos, matching: .images)
+        .photosPicker(isPresented: $picksPhotos, selection: $photos, matching: .any(of: [.images, .videos]))
         .fileImporter(isPresented: $picksFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { picked in
             do { take(try picked.get()) } catch { gateway.trouble = error.localizedDescription }
         }
@@ -109,16 +169,31 @@ struct AttachButton: View {
     private func take(_ picked: [PhotosPickerItem]) {
         gateway.attach(to: draft) {
             var all: [Attached?] = []
-            for photo in picked {
-                let data = try await photo.loadTransferable(type: Data.self)
-                all.append(data.flatMap { Attached.picture($0) })
+            for item in picked {
+                let types = item.supportedContentTypes
+                let isVideo = !types.contains { $0.conforms(to: .image) }
+                    && types.contains { $0.conforms(to: .movie) || $0.conforms(to: .video) }
+                if isVideo, let video = try await item.loadTransferable(type: PickedVideo.self) {
+                    defer { try? FileManager.default.removeItem(at: video.url) }
+                    let ext = video.url.pathExtension.isEmpty ? "mov" : video.url.pathExtension
+                    all.append(try await Attached.video(at: video.url, name: "video.\(ext)"))
+                } else {
+                    let data = try await item.loadTransferable(type: Data.self)
+                    all.append(data.flatMap { Attached.picture($0) })
+                }
             }
             return all
         }
     }
 
     private func take(_ urls: [URL]) {
-        gateway.attach(to: draft) { try urls.map { try Attached.file(at: $0) } }
+        gateway.attach(to: draft) {
+            var all: [Attached?] = []
+            for url in urls {
+                all.append(try await Attached.file(at: url))
+            }
+            return all
+        }
     }
 }
 
@@ -128,7 +203,7 @@ extension Gateway {
             do {
                 let all = try await Task.detached(operation: read).value
                 attached[draft, default: []] += all.compactMap(\.self)
-                if all.contains(where: { $0 == nil }) { trouble = "Couldn't read that picture." }
+                if all.contains(where: { $0 == nil }) { trouble = "Couldn't read that attachment." }
             } catch {
                 trouble = error.localizedDescription
             }

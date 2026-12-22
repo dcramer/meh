@@ -51,14 +51,22 @@ private fun small(source: ImageDecoder.Source, side: Int): Bitmap {
     }
 }
 
-private fun ContentResolver.attachment(uri: Uri, picture: Boolean): JSONObject {
+private fun ContentResolver.attachment(uri: Uri, media: Boolean): JSONObject {
     require(uri.scheme == ContentResolver.SCHEME_CONTENT)
+    val mime = getType(uri).orEmpty()
+    val isVideo = mime.startsWith("video/")
+    val fallback = when {
+        isVideo && mime == "video/quicktime" -> "video.mov"
+        isVideo -> "video.mp4"
+        media -> "photo.jpg"
+        else -> "attachment"
+    }
     val name = query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
         if (it.moveToFirst()) it.getString(0) else null
-    } ?: "attachment"
-    val jpeg = picture || name.endsWith(".heic", ignoreCase = true)
+    } ?: fallback
+    val jpeg = (media && !isVideo) || name.endsWith(".heic", ignoreCase = true)
     val title = when {
-        picture -> "photo.jpg"
+        media && !isVideo -> "photo.jpg"
         jpeg -> name.substringBeforeLast('.') + ".jpg"
         else -> name
     }
@@ -94,8 +102,7 @@ private fun Gateway.attach(draft: String, uris: List<Uri>, pictures: Boolean) {
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            trouble = error.message?.takeIf { it.startsWith("Couldn't attach") } ?:
-                if (pictures) "Couldn't read that picture." else "Couldn't read that file."
+            trouble = error.message?.takeIf { it.startsWith("Couldn't attach") } ?: "Couldn't read that file."
         }
     }
 }
@@ -110,7 +117,7 @@ fun AttachButton(gateway: Gateway, draft: String) {
         Menu(expanded, { expanded = false }, 180.dp) {
             MenuChoice("Photos") {
                 expanded = false
-                photos.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+                photos.launch(PickVisualMediaRequest(PickVisualMedia.ImageAndVideo))
             }
             MenuChoice("Files") {
                 expanded = false
