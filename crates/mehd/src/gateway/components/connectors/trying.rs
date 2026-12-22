@@ -53,14 +53,14 @@ fn wanted(view: &mut View, by: DeviceId, whose: Whose) -> Key {
 }
 
 pub(super) fn again(view: &mut View, caller: &Caller, whose: Whose) {
-    let by = caller.device();
     let settings = &view.index().state;
     if serving::of(settings, whose).is_some() {
-        if serving::is_on(settings, whose) && !is_under_way(view, whose) {
-            looks_soon(view, by, whose);
+        if serving::is_on(settings, whose) {
+            looks_later(view, whose);
         }
         return;
     }
+    let by = caller.device();
     let Some(connector) = whose.connector() else {
         return;
     };
@@ -69,16 +69,11 @@ pub(super) fn again(view: &mut View, caller: &Caller, whose: Whose) {
     let _ = begins(view, connector, by);
 }
 
-fn looks_soon(view: &mut View, by: DeviceId, whose: Whose) {
-    let key = wanted(view, by, whose);
-    view.work(|work| work.again(&key));
-    let own = view.own();
-    is_tried(view, whose, by, &[own]);
-}
-
 pub(super) fn looks_later(view: &mut View, whose: Whose) {
     let own = view.own();
-    looks_soon(view, own, whose);
+    let key = wanted(view, own, whose);
+    view.work(|work| work.again(&key));
+    is_tried(view, whose, own, &[own]);
 }
 
 pub(super) fn whats_unknown(view: &mut View) {
@@ -104,7 +99,11 @@ fn is_under_way(view: &View, whose: Whose) -> bool {
 }
 
 pub(super) fn now(view: &mut View, caller: &Caller, whose: Whose) -> Asking {
-    let key = wanted(view, caller.device(), whose);
+    let by = match serving::of(&view.index().state, whose) {
+        Some(_) => view.own(),
+        None => caller.device(),
+    };
+    let key = wanted(view, by, whose);
     view.work(|work| work.now(&key, now_ms()))
 }
 

@@ -25,6 +25,7 @@ struct Acme {
     asked: Arc<Mutex<Vec<(String, String, String)>>>,
     sends_on: Arc<Mutex<bool>>,
     repeats: Arc<Mutex<bool>>,
+    answers_wait: Arc<tokio::sync::RwLock<()>>,
 }
 
 impl Acme {
@@ -40,6 +41,7 @@ impl Acme {
             let granted = json!({"access_token": "access-1", "expires_in": 9999});
             return Json(granted).into_response();
         }
+        drop(self.answers_wait.read().await);
         if *self.sends_on.lock().unwrap() {
             let to = [("location", "https://acme.dev/mcp")];
             return (StatusCode::TEMPORARY_REDIRECT, to).into_response();
@@ -111,6 +113,7 @@ impl Shop {
             asked: Arc::default(),
             sends_on: Arc::default(),
             repeats: Arc::default(),
+            answers_wait: Arc::default(),
         };
         let answers = acme.clone();
         let internet = on_the_internet(move |to, request| answers.clone().answers(to, request));
@@ -337,6 +340,22 @@ async fn a_running_call_ends_when_its_off_signed_out_or_removed() {
     assert_eq!(shop.ends(slow).await, NOT_THERE);
     let index = shop.bench.gateway.index();
     assert!(!index.services.contains_key(ID));
+}
+
+#[tokio::test]
+async fn a_sign_in_during_a_look_is_looked_at_too() {
+    let shop = Shop::new().await;
+    let greetings = async || {
+        let asked = shop.acme.asked.lock().unwrap();
+        let greets = asked.iter().filter(|(_, method, _)| method == "initialize");
+        greets.count()
+    };
+    let is_held = shop.acme.answers_wait.write().await;
+    shop.signs_in().await;
+    meh_testing::until(greetings, |count| *count == 1).await;
+    shop.signs_in().await;
+    drop(is_held);
+    meh_testing::until(greetings, |count| *count == 2).await;
 }
 
 #[tokio::test]
