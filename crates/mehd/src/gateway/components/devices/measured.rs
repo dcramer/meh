@@ -9,7 +9,7 @@ use meh_link::{
     pairing::DeviceKind,
 };
 use meh_proto::id::{DeviceId, ThreadId};
-use meh_thread::{Worktree, when_it_goes};
+use meh_thread::when_it_goes;
 use rusqlite::{Connection, params};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -71,11 +71,7 @@ pub fn load_of(view: &View, worker: DeviceId, now_ms: u64) -> Result<LoadReport>
         if taken.goes_bytes() == 0 || (is_used && !is_archived) {
             return None;
         }
-        let its = Worktree {
-            is_for_a_chat: view.index().state.is_for_chats(listed.project),
-            worked_in_ms: taken.worked_in_ms,
-        };
-        when_it_goes(&listed.summary, its, stays_ms).at_ms
+        when_it_goes(&listed.summary, taken.worked_in_ms, stays_ms).at_ms
     };
     let runs_there = |thread: &ThreadId| {
         let listed = view.index().threads.get(thread);

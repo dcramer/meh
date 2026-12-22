@@ -356,6 +356,7 @@ async fn a_thread_stays_until_a_subthread_on_another_device_is_known_to_be_over(
         merged_after_ms: Some(0),
         closed_after_ms: Some(0),
         empty_after_ms: Some(0),
+        ..Archiving::default()
     };
     let there = apart.there.clone();
     let tidied = async || {

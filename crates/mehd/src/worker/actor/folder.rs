@@ -175,7 +175,7 @@ impl Actor {
             return Ok(None);
         }
         let look = self.habitat().look().await?;
-        Ok((!look.can_all_be_saved(self.local.is_chat)).then_some(Cleanup::Kept))
+        Ok((!look.can_all_be_saved()).then_some(Cleanup::Kept))
     }
 
     pub(super) async fn cleaned_up(

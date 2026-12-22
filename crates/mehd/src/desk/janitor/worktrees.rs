@@ -13,7 +13,7 @@ use meh_proto::{
     id::{ProjectId, ThreadId},
     thread::Summary,
 };
-use meh_thread::{Goes, Worktree, when_it_goes};
+use meh_thread::{Goes, when_it_goes};
 use std::time::Instant;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -26,7 +26,7 @@ struct Folder {
     thread: ThreadId,
     project: ProjectId,
     summary: Summary,
-    its: Worktree,
+    worked_in_ms: Option<u64>,
     bytes: u64,
 }
 
@@ -36,7 +36,7 @@ impl Folder {
     }
 
     fn goes(&self, stays_ms: Option<u64>) -> Goes {
-        when_it_goes(&self.summary, self.its, stays_ms)
+        when_it_goes(&self.summary, self.worked_in_ms, stays_ms)
     }
 }
 
@@ -147,19 +147,15 @@ impl Desk {
             .into_iter()
             .filter(|(_, _, _, local)| local.lives_in != LivesIn::Folder)
             .collect();
-        let folders = there.into_iter().map(|(thread, project, summary, local)| {
-            let its = Worktree {
-                is_for_a_chat: local.is_chat,
-                worked_in_ms: None,
-            };
-            Folder {
+        let folders = there
+            .into_iter()
+            .map(|(thread, project, summary, _)| Folder {
                 thread,
                 project,
                 summary,
-                its,
+                worked_in_ms: None,
                 bytes: size(thread),
-            }
-        });
+            });
         Ok(folders.collect())
     }
 
@@ -180,7 +176,7 @@ impl Desk {
             return Ok(false);
         };
         self.is_worked_in_since(folder.thread, last_ms);
-        folder.its.worked_in_ms = Some(last_ms);
+        folder.worked_in_ms = Some(last_ms);
         Ok(folder.goes(stays_ms).is_due(now_ms))
     }
 
@@ -230,7 +226,7 @@ mod tests {
                 thread: ThreadId::made_at(1),
                 project: ProjectId::made_at(1),
                 summary,
-                its: Worktree::default(),
+                worked_in_ms: None,
                 bytes: 1,
             }
         };

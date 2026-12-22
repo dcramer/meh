@@ -223,6 +223,7 @@ pub struct Archiving {
     pub merged_after_ms: Option<u64>,
     pub closed_after_ms: Option<u64>,
     pub empty_after_ms: Option<u64>,
+    pub unused_after_ms: Option<u64>,
 }
 
 impl Default for Archiving {
@@ -232,6 +233,7 @@ impl Default for Archiving {
             merged_after_ms: Some(HOUR),
             closed_after_ms: Some(3 * 24 * HOUR),
             empty_after_ms: Some(24 * HOUR),
+            unused_after_ms: advanced::Advanced::USUAL.unused_stays_ms(),
         }
     }
 }

@@ -16,7 +16,7 @@ fn stays(repo: &Repo, tree: &Worktree) {
         "{title}"
     );
     assert!(
-        !look(&repo.repo(), tree).unwrap().can_all_be_saved(false),
+        !look(&repo.repo(), tree).unwrap().can_all_be_saved(),
         "{title}"
     );
     assert!(!repo.puts_away(tree, OnUnsaved::Save), "{title}");
@@ -30,7 +30,7 @@ fn goes(repo: &Repo, tree: &Worktree) {
         "{title}"
     );
     assert!(
-        look(&repo.repo(), tree).unwrap().can_all_be_saved(false),
+        look(&repo.repo(), tree).unwrap().can_all_be_saved(),
         "{title}"
     );
     assert!(repo.puts_away(tree, OnUnsaved::Save));
@@ -48,7 +48,7 @@ fn what_an_unfinished_rebase_or_patch_put_aside_keeps_the_worktree() {
     assert!(run(&tree, "rebase --continue"));
     let changed = fs::read_to_string(tree.path.join("one")).unwrap();
     assert_eq!(changed, "changed");
-    assert!(look(&repo.repo(), &tree).unwrap().can_all_be_saved(false));
+    assert!(look(&repo.repo(), &tree).unwrap().can_all_be_saved());
 
     let tree = repo.thread("Patch");
     let patch = repo.dir.join("a.patch");

@@ -1516,6 +1516,7 @@ async fn a_pinned_thread_stays_while_its_finished_subthreads_go() {
         merged_after_ms: Some(0),
         closed_after_ms: Some(0),
         empty_after_ms: Some(0),
+        ..Archiving::default()
     };
     let archived = || all.map(|id| remote.desk.worker().summary(id).unwrap().archived);
     let work = remote

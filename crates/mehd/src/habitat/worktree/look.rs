@@ -90,8 +90,8 @@ impl Look {
         !self.unsaved.uncommitted
     }
 
-    pub fn can_all_be_saved(&self, is_chat: bool) -> bool {
-        self.can_be_saved && (is_chat || !self.has_too_much_new)
+    pub fn can_all_be_saved(&self) -> bool {
+        self.can_be_saved && !self.has_too_much_new
     }
 }
 
@@ -205,7 +205,7 @@ mod tests {
         assert!(!look(&repo.repo(), &tree).unwrap().unsaved.uncommitted);
         fs::write(tree.path.join("User Story.md"), "x").unwrap();
         git(&tree.path, ["mv", "README.md", "Read Some.md"]).unwrap();
-        assert!(look(&repo.repo(), &tree).unwrap().can_all_be_saved(false));
+        assert!(look(&repo.repo(), &tree).unwrap().can_all_be_saved());
     }
 
     #[test]
@@ -217,13 +217,13 @@ mod tests {
         git(&inside, ["init", "--quiet"]).unwrap();
         give_identity(&inside);
         commit(&inside, "file");
-        assert!(!look(&repo.repo(), &nested).unwrap().can_all_be_saved(false));
+        assert!(!look(&repo.repo(), &nested).unwrap().can_all_be_saved());
 
         let loose = repo.thread("Loose");
         git(&loose.path, ["checkout", "--quiet", "--detach"]).unwrap();
-        assert!(look(&repo.repo(), &loose).unwrap().can_all_be_saved(false));
+        assert!(look(&repo.repo(), &loose).unwrap().can_all_be_saved());
         commit(&loose.path, "on-no-branch");
-        assert!(!look(&repo.repo(), &loose).unwrap().can_all_be_saved(false));
+        assert!(!look(&repo.repo(), &loose).unwrap().can_all_be_saved());
     }
 
     #[test]

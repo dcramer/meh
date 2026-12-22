@@ -168,9 +168,11 @@ fn icon(what: &Happened) -> &'static str {
         Happened::Archived { why, .. } => match why {
             Archived::Merged => pull_request::icon(PrStatus::Merged),
             Archived::Closed => pull_request::icon(PrStatus::Closed),
-            Archived::Empty | Archived::ByHand | Archived::WithParent | Archived::Unknown => {
-                "archive"
-            }
+            Archived::Empty
+            | Archived::Unused
+            | Archived::ByHand
+            | Archived::WithParent
+            | Archived::Unknown => "archive",
         },
         Happened::Unknown => "bell",
     }

@@ -8,6 +8,7 @@ const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const TEMPORARY: RangeInclusive<u64> = GB..=100_000 * GB;
 const ARCHIVED: RangeInclusive<u64> = 100 * MB..=100_000 * GB;
 const FINISHED_DAYS: RangeInclusive<u32> = 1..=365;
+const UNUSED_DAYS: RangeInclusive<u32> = 1..=3650;
 const ARCHIVED_DAYS: RangeInclusive<u32> = 1..=3650;
 const APP_CACHE: RangeInclusive<u64> = 100 * MB..=20 * GB;
 const TURNS_ALONE: RangeInclusive<u32> = 1..=100;
@@ -29,6 +30,7 @@ pub struct Advanced {
     pub finished_days: Option<u32>,
     #[serde(rename = "worktrees", deserialize_with = "in_an_app::or_usual")]
     pub temporary: TemporaryLimit,
+    pub unused_days: Option<u32>,
     pub archived_days: Option<u32>,
     pub archived_bytes: Option<u64>,
     pub app_cache_bytes: u64,
@@ -49,6 +51,7 @@ pub enum Limit {
     FinishedDays(Option<u32>),
     #[serde(rename = "worktrees")]
     Temporary(TemporaryLimit),
+    UnusedDays(Option<u32>),
     ArchivedDays(Option<u32>),
     ArchivedBytes(Option<u64>),
     AppCacheBytes(u64),
@@ -61,6 +64,7 @@ impl Advanced {
     pub const USUAL: Self = Self {
         finished_days: Some(1),
         temporary: TemporaryLimit::Automatic,
+        unused_days: Some(30),
         archived_days: Some(30),
         archived_bytes: None,
         app_cache_bytes: 200 * MB,
@@ -71,6 +75,10 @@ impl Advanced {
 
     pub fn finished_stays_ms(&self) -> Option<u64> {
         self.finished_days.map(|days| u64::from(days) * DAY_MS)
+    }
+
+    pub fn unused_stays_ms(&self) -> Option<u64> {
+        self.unused_days.map(|days| u64::from(days) * DAY_MS)
     }
 
     pub fn archived_stays_ms(&self) -> Option<u64> {
@@ -103,6 +111,12 @@ impl Advanced {
                     within(&TEMPORARY, bytes, size)?;
                 }
                 self.temporary = most;
+            }
+            Limit::UnusedDays(days) => {
+                if let Some(days) = &days {
+                    within(&UNUSED_DAYS, days, number)?;
+                }
+                self.unused_days = days;
             }
             Limit::ArchivedDays(days) => {
                 if let Some(days) = &days {
@@ -158,6 +172,13 @@ impl Limit {
             Self::Temporary(TemporaryLimit::Unlimited) => {
                 "took the limit off temporary work".to_owned()
             }
+            Self::UnusedDays(Some(1)) => {
+                "let threads be archived after 1 day without use".to_owned()
+            }
+            Self::UnusedDays(Some(days)) => {
+                format!("let threads be archived after {days} days without use")
+            }
+            Self::UnusedDays(None) => "kept unused threads until someone archives them".to_owned(),
             Self::ArchivedDays(Some(1)) => "kept archived work for 1 day".to_owned(),
             Self::ArchivedDays(Some(days)) => format!("kept archived work for {days} days"),
             Self::ArchivedDays(None) => "kept archived work forever".to_owned(),
@@ -200,6 +221,7 @@ mod tests {
         let nothing = [
             Limit::FinishedDays(Some(0)),
             Limit::Temporary(TemporaryLimit::Bytes(0)),
+            Limit::UnusedDays(Some(0)),
             Limit::ArchivedDays(Some(0)),
             Limit::ArchivedBytes(Some(MB)),
             Limit::AppCacheBytes(0),

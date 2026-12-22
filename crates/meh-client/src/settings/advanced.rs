@@ -9,6 +9,7 @@ use meh_link::{
 };
 
 const FINISHED_DAYS: [u32; 3] = [1, 3, 7];
+const UNUSED_DAYS: [u32; 3] = [7, 30, 90];
 const ARCHIVED_DAYS: [u32; 4] = [7, 30, 90, 365];
 const TURNS_ALONE: [u32; 4] = [3, 8, 16, 32];
 const SUBTHREADS: [u32; 5] = [2, 4, 6, 12, 24];
@@ -80,11 +81,12 @@ fn said(limit: Limit) -> String {
         Limit::ArchivedBytes(most) => most.map_or(Size::NoLimit, Size::Bytes).words(),
         Limit::AppCacheBytes(bytes) | Limit::ParcelBytes(bytes) => Size::Bytes(bytes).words(),
         Limit::FinishedDays(None) => "Until archived".to_owned(),
+        Limit::UnusedDays(None) => "Never".to_owned(),
         Limit::ArchivedDays(None) => "Forever".to_owned(),
         Limit::ArchivedDays(Some(365)) => "1 year".to_owned(),
-        Limit::FinishedDays(Some(days)) | Limit::ArchivedDays(Some(days)) => {
-            words::count(u64::from(days), "day")
-        }
+        Limit::FinishedDays(Some(days))
+        | Limit::UnusedDays(Some(days))
+        | Limit::ArchivedDays(Some(days)) => words::count(u64::from(days), "day"),
         Limit::TurnsAlone(most) | Limit::Subthreads(most) => most.to_string(),
     }
 }
@@ -160,7 +162,7 @@ fn among<T: Ord + Copy>(usual: &[T], now: Option<T>) -> Vec<T> {
     all
 }
 
-pub fn storage(now: &Advanced) -> [Row; 5] {
+pub fn storage(now: &Advanced) -> [Row; 6] {
     let about_finished = match now.finished_days {
         Some(_) => {
             "After this long without use, a finished thread's worktree goes, and what extensions made for it, such as a simulator. Your next message brings the worktree back, without files git ignores."
@@ -190,6 +192,8 @@ pub fn storage(now: &Advanced) -> [Row; 5] {
     };
     let days = among(&ARCHIVED_DAYS, now.archived_days).into_iter();
     let days = days.map(Some).chain([None]);
+    let unused = among(&UNUSED_DAYS, now.unused_days).into_iter();
+    let unused = unused.map(Some).chain([None]);
     let finished = among(&FINISHED_DAYS, now.finished_days).into_iter();
     let finished = finished.map(Some).chain([None]);
     [
@@ -202,6 +206,15 @@ pub fn storage(now: &Advanced) -> [Row; 5] {
             ["temporary-limit", "Temporary work limit", about_limit],
             Limit::Temporary(now.temporary),
             Sized::Temporary,
+        ),
+        Row::among(
+            [
+                "unused-threads",
+                "Archive unused threads",
+                "After this long without use. Pinned and unread ones stay, and those with an open pull request.",
+            ],
+            Limit::UnusedDays(now.unused_days),
+            unused.map(Limit::UnusedDays),
         ),
         Row::among(
             [
@@ -308,6 +321,7 @@ mod tests {
             "1 day",
             "Automatic",
             "30 days",
+            "30 days",
             "No limit",
             "200 MB",
             "8",
@@ -316,7 +330,7 @@ mod tests {
         ];
         assert_eq!(now, wanted);
         let days = ["7 days", "30 days", "90 days", "1 year", "Forever"];
-        assert_eq!(choices(&storage(&Advanced::USUAL)[2]), days);
+        assert_eq!(choices(&storage(&Advanced::USUAL)[3]), days);
         let own = Advanced {
             subthreads: 9,
             ..Advanced::USUAL

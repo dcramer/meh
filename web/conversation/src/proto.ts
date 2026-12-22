@@ -4,7 +4,7 @@ export type Answering = { question: Id, text: string, waits: string | null };
 
 export type AppReply = { "result": unknown } | { "error": string };
 
-export type Archived = "by_hand" | "merged" | "closed" | "empty" | "with_parent" | "unknown";
+export type Archived = "by_hand" | "merged" | "closed" | "empty" | "unused" | "with_parent" | "unknown";
 
 export type Awaited =
   | { "what": "threads", threads: Array<Id> }

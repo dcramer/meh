@@ -755,6 +755,7 @@ pub enum Archived {
     Merged,
     Closed,
     Empty,
+    Unused,
     WithParent,
     #[serde(other)]
     Unknown,

@@ -4,12 +4,6 @@ pub const STAYS_ARCHIVED_MS: u64 = 60 * 60 * 1000;
 const MAY_STILL_BE_USED_MS: u64 = 60 * 60 * 1000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Worktree {
-    pub is_for_a_chat: bool,
-    pub worked_in_ms: Option<u64>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Goes {
     pub at_ms: Option<u64>,
     pub for_room_at_ms: Option<u64>,
@@ -33,7 +27,11 @@ impl Goes {
 }
 
 #[must_use]
-pub fn when_it_goes(summary: &Summary, its: Worktree, finished_stays_ms: Option<u64>) -> Goes {
+pub fn when_it_goes(
+    summary: &Summary,
+    worked_in_ms: Option<u64>,
+    finished_stays_ms: Option<u64>,
+) -> Goes {
     if let Some(archived_at_ms) = summary.archived.and(summary.archived_at_ms) {
         let at_ms = Some(archived_at_ms.saturating_add(STAYS_ARCHIVED_MS));
         return Goes {
@@ -41,10 +39,10 @@ pub fn when_it_goes(summary: &Summary, its: Worktree, finished_stays_ms: Option<
             for_room_at_ms: at_ms,
         };
     }
-    if its.is_for_a_chat || !is_finished(summary) {
+    if !is_finished(summary) {
         return Goes::NEVER;
     }
-    let used_ms = summary.last_active_ms.max(its.worked_in_ms.unwrap_or(0));
+    let used_ms = summary.last_active_ms.max(worked_in_ms.unwrap_or(0));
     let stays_ms = finished_stays_ms.filter(|_| !summary.restored);
     Goes {
         at_ms: stays_ms.map(|stays_ms| used_ms.saturating_add(stays_ms)),
@@ -98,15 +96,10 @@ mod tests {
         summary
     }
 
-    fn goes(summary: &Summary, its: Worktree) -> (Option<u64>, Option<u64>) {
-        let goes = when_it_goes(summary, its, Some(DAY));
+    fn goes(summary: &Summary, worked_in_ms: Option<u64>) -> (Option<u64>, Option<u64>) {
+        let goes = when_it_goes(summary, worked_in_ms, Some(DAY));
         (goes.at_ms, goes.for_room_at_ms)
     }
-
-    const CLEAN: Worktree = Worktree {
-        is_for_a_chat: false,
-        worked_in_ms: None,
-    };
 
     #[test]
     fn every_archived_one_goes_in_an_hour_also_when_room_is_short() {
@@ -114,9 +107,9 @@ mod tests {
         for why in [Archived::ByHand, Archived::WithParent, Archived::Merged] {
             let mut archived = archived_at(DAY);
             archived.archived = Some(why);
-            assert_eq!(goes(&archived, CLEAN), its_time);
+            assert_eq!(goes(&archived, None), its_time);
             archived.pinned = true;
-            assert_eq!(goes(&archived, CLEAN), its_time, "a pin changes nothing");
+            assert_eq!(goes(&archived, None), its_time, "a pin changes nothing");
         }
     }
 
@@ -124,38 +117,21 @@ mod tests {
     fn a_finished_one_goes_a_day_after_anyone_used_it() {
         let finished = finished_at(DAY);
         let for_room = Some(DAY + HOUR);
-        assert_eq!(goes(&finished, CLEAN), (Some(2 * DAY), for_room));
-        let worked_in = Worktree {
-            worked_in_ms: Some(3 * DAY),
-            ..CLEAN
-        };
-        assert_eq!(goes(&finished, worked_in), (Some(4 * DAY), for_room));
-        let until_archived = when_it_goes(&finished, CLEAN, None);
+        assert_eq!(goes(&finished, None), (Some(2 * DAY), for_room));
+        assert_eq!(goes(&finished, Some(3 * DAY)), (Some(4 * DAY), for_room));
+        let until_archived = when_it_goes(&finished, None, None);
         assert_eq!(until_archived.at_ms, None);
         assert_eq!(until_archived.for_room_at_ms, for_room);
         let mut restored = finished;
         restored.restored = true;
-        assert_eq!(goes(&restored, CLEAN), (None, for_room));
+        assert_eq!(goes(&restored, None), (None, for_room));
     }
 
     #[test]
     fn a_pinned_one_stays_until_its_archived() {
         let mut pinned = finished_at(DAY);
         pinned.pinned = true;
-        assert_eq!(goes(&pinned, CLEAN), (None, None));
-    }
-
-    #[test]
-    fn a_chats_folder_goes_only_once_its_archived() {
-        let chat = Worktree {
-            is_for_a_chat: true,
-            ..CLEAN
-        };
-        assert_eq!(goes(&finished_at(DAY), chat), (None, None));
-        assert_eq!(
-            goes(&archived_at(DAY), chat),
-            (Some(DAY + HOUR), Some(DAY + HOUR))
-        );
+        assert_eq!(goes(&pinned, None), (None, None));
     }
 
     #[test]
@@ -175,16 +151,16 @@ mod tests {
         for (at, change) in not_done.iter().enumerate() {
             let mut summary = finished_at(0);
             change(&mut summary);
-            assert_eq!(goes(&summary, CLEAN), (None, None), "{at}");
+            assert_eq!(goes(&summary, None), (None, None), "{at}");
         }
         let mut waits = finished_at(0);
         waits.waits = vec![wait];
-        assert_eq!(goes(&waits, CLEAN), (None, None));
+        assert_eq!(goes(&waits, None), (None, None));
     }
 
     #[test]
     fn it_is_due_from_that_moment_on() {
-        let goes = when_it_goes(&archived_at(0), CLEAN, None);
+        let goes = when_it_goes(&archived_at(0), None, None);
         assert!(!goes.is_due(HOUR - 1) && goes.is_due(HOUR));
         assert!(!goes.may_make_room(HOUR - 1) && goes.may_make_room(HOUR));
         assert!(!Goes::NEVER.is_due(u64::MAX) && !Goes::NEVER.may_make_room(u64::MAX));

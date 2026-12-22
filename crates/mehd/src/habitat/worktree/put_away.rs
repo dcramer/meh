@@ -66,7 +66,7 @@ pub fn is_saved(
     if look.loses_nothing() {
         return Ok(true);
     }
-    let is_all_saved = match look.can_all_be_saved(is_chat) {
+    let is_all_saved = match look.can_all_be_saved() {
         true => snapshot::save(repo, tree),
         false => Ok(false),
     };

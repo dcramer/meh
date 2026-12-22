@@ -45,6 +45,7 @@ const ARCHIVED: Record<string, string> = {
   merged: ", because its pull request was merged",
   closed: ", because its pull request was closed",
   empty: ", because there was nothing to keep in it",
+  unused: ", because it hadn't been used for a while",
   with_parent: ", along with the thread that started it",
 };
 

@@ -137,7 +137,13 @@ impl Janitor {
     async fn does(&mut self, chore: Chore) -> Result<(), WorkerError> {
         let desk = &self.desk;
         match chore {
-            Chore::ArchiveFinished => desk.archive_finished(&Archiving::default()).await,
+            Chore::ArchiveFinished => {
+                let times = Archiving {
+                    unused_after_ms: desk.worker().advanced().unused_stays_ms(),
+                    ..Archiving::default()
+                };
+                desk.archive_finished(&times).await
+            }
             Chore::KeepDiskSpare => {
                 let spare = desk.home().spare();
                 Ok(meh_telemetry::blocking(move || spare.keep()).await??)

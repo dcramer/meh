@@ -17,18 +17,21 @@ use std::collections::BTreeMap;
 
 const STALE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
-fn due(summary: &Summary, rules: &Archiving, now_ms: u64) -> Option<Archived> {
+fn due(summary: &Summary, kept_ms: u64, rules: &Archiving, now_ms: u64) -> Option<Archived> {
     let wanted = summary.pinned || summary.restored;
     if wanted || summary.now().doing != Doing::Over {
         return None;
     }
     let idle = now_ms.saturating_sub(summary.last_active_ms);
     let waited = |rule: Option<u64>| rule.is_some_and(|after| idle >= after);
+    let since_kept = now_ms.saturating_sub(kept_ms);
+    let is_unused = |after| idle.min(since_kept) >= after;
     match summary.pr.as_ref().map(|pr| pr.state) {
         Some(PrState::Merged) => waited(rules.merged_after_ms).then_some(Archived::Merged),
         Some(PrState::Closed) => waited(rules.closed_after_ms).then_some(Archived::Closed),
         Some(PrState::Open | PrState::Draft) => None,
         None if summary.unread.is_some() => None,
+        None if rules.unused_after_ms.is_some_and(is_unused) => Some(Archived::Unused),
         None => waited(rules.empty_after_ms).then_some(Archived::Empty),
     }
 }
@@ -65,17 +68,20 @@ impl Desk {
     pub async fn archive_finished(&self, times: &Archiving) -> Result<(), WorkerError> {
         let (state, mut due_in) = (self.state(), BTreeMap::<_, Vec<_>>::new());
         for its in self.worker().look_up(|reads| reads.open_threads())? {
-            let is_due = due(&its.summary, times, now_ms()).is_some();
+            let is_due = due(&its.summary, its.kept_ms, times, now_ms()).is_some();
             let is_shared = state.projects.contains_key(&its.project);
             if is_due && is_shared && !self.stays_with_its_root(&its.summary) {
-                due_in.entry(its.project).or_default().push(its.id);
+                due_in
+                    .entry(its.project)
+                    .or_default()
+                    .push((its.id, its.kept_ms));
             }
         }
         for (project, due) in due_in {
             let mut leave = vec![];
-            for thread in due {
-                if self.why_it_leaves(thread, times).await?.is_some() {
-                    leave.push(thread);
+            for (thread, kept_ms) in due {
+                if self.why_it_leaves(thread, kept_ms, times).await?.is_some() {
+                    leave.push((thread, kept_ms));
                 }
             }
             if leave.is_empty() {
@@ -84,10 +90,10 @@ impl Desk {
             let Ok(all) = self.project_threads(project).await?.all() else {
                 continue;
             };
-            for thread in leave {
+            for (thread, kept_ms) in leave {
                 if goes_by_itself(&all, thread)
                     && !has_family_to_stay_for(&all, thread)
-                    && let Some(why) = self.why_it_leaves(thread, times).await?
+                    && let Some(why) = self.why_it_leaves(thread, kept_ms, times).await?
                 {
                     self.archive(thread, why).await?;
                 }
@@ -99,12 +105,13 @@ impl Desk {
     async fn why_it_leaves(
         &self,
         thread: ThreadId,
+        kept_ms: u64,
         times: &Archiving,
     ) -> Result<Option<Archived>, WorkerError> {
         let Ok(summary) = self.worker().summary(thread) else {
             return Ok(None);
         };
-        let why = due(&summary, times, now_ms());
+        let why = due(&summary, kept_ms, times, now_ms());
         let is_kept = match why {
             Some(Archived::Empty) => !self.nothing_to_keep(thread).await.unwrap_or(false),
             _ => why.is_none(),
@@ -237,7 +244,7 @@ pub mod tests {
     #[test]
     fn each_kind_of_finished_has_its_own_wait() {
         let rules = Archiving::default();
-        let at = |pr, now| due(&thread(pr), &rules, now);
+        let at = |pr, now| due(&thread(pr), 0, &rules, now);
         assert_eq!(at(Some(PrState::Merged), HOUR - 1), None);
         assert_eq!(at(Some(PrState::Merged), HOUR), Some(Archived::Merged));
         assert_eq!(at(Some(PrState::Closed), 71 * HOUR), None);
@@ -248,7 +255,26 @@ pub mod tests {
             merged_after_ms: None,
             ..rules
         };
-        assert_eq!(due(&thread(Some(PrState::Merged)), &off, 1000 * HOUR), None);
+        assert_eq!(
+            due(&thread(Some(PrState::Merged)), 0, &off, 1000 * HOUR),
+            None
+        );
+    }
+
+    #[test]
+    fn whatever_nobody_used_for_a_month_goes() {
+        let month = 30 * 24 * HOUR;
+        let at = |thread: &Summary, kept_ms, now| {
+            let why = due(thread, kept_ms, &Archiving::default(), now);
+            why == Some(Archived::Unused)
+        };
+        let mut old = thread(None);
+        assert!(!at(&old, 0, month - 1) && at(&old, 0, month));
+        assert!(!at(&old, 1, month), "you said to keep it");
+        assert!(at(&old, 1, month + 1));
+        assert!(!at(&thread(Some(PrState::Open)), 0, month));
+        old.unread = Some(1);
+        assert!(!at(&old, 0, month), "its answer is all there is");
     }
 
     #[test]
@@ -273,7 +299,7 @@ pub mod tests {
             },
         ];
         let long = 1000 * HOUR;
-        let goes = |summary: &Summary| due(summary, &Archiving::default(), long);
+        let goes = |summary: &Summary| due(summary, 0, &Archiving::default(), long);
         for pr in [Some(PrState::Merged), Some(PrState::Closed), None] {
             for (at, change) in goes_on.iter().enumerate() {
                 let mut summary = thread(pr);
@@ -326,7 +352,7 @@ pub mod tests {
         let unread = |pr| {
             let mut unread = thread(pr);
             unread.unread = Some(1);
-            due(&unread, &Archiving::default(), 1000 * HOUR)
+            due(&unread, 0, &Archiving::default(), 1000 * HOUR)
         };
         assert_eq!(unread(None), None, "its answer is all there is");
         assert_eq!(unread(Some(PrState::Merged)), Some(Archived::Merged));
@@ -420,7 +446,7 @@ pub mod tests {
         for make_busy in busy {
             let mut summary = thread(None);
             make_busy(&mut summary);
-            assert_eq!(due(&summary, &Archiving::default(), 1000 * HOUR), None);
+            assert_eq!(due(&summary, 0, &Archiving::default(), 1000 * HOUR), None);
         }
     }
 
@@ -435,6 +461,7 @@ pub mod tests {
             merged_after_ms: Some(0),
             closed_after_ms: Some(0),
             empty_after_ms: Some(0),
+            unused_after_ms: Some(0),
         };
         desk.worker().interrupt(thread).await.unwrap();
         for (as_of_ms, state, why) in [
@@ -451,7 +478,7 @@ pub mod tests {
                 trouble: None,
             };
             desk.take_pr(thread, &looked).await.unwrap();
-            let leaves = desk.why_it_leaves(thread, &at_once).await.unwrap();
+            let leaves = desk.why_it_leaves(thread, 0, &at_once).await.unwrap();
             assert_eq!(leaves, why);
         }
     }

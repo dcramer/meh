@@ -169,7 +169,7 @@ mod tests {
         fs::remove_file(tree.path.join("old")).unwrap();
         fs::write(tree.path.join("changed"), "again").unwrap();
         fs::write(tree.path.join("new"), "x").unwrap();
-        assert!(look(&repo.repo(), &tree).unwrap().can_all_be_saved(false));
+        assert!(look(&repo.repo(), &tree).unwrap().can_all_be_saved());
         assert!(repo.puts_away(&tree, OnUnsaved::Save));
         assert!(!tree.path.exists());
 
@@ -208,7 +208,7 @@ mod tests {
         let before = status(&tree);
         assert_eq!(before.lines().count(), 6, "{before}");
 
-        assert!(look(&repo.repo(), &tree).unwrap().can_all_be_saved(false));
+        assert!(look(&repo.repo(), &tree).unwrap().can_all_be_saved());
         assert!(repo.puts_away(&tree, OnUnsaved::Save));
         restore(&repo.repo(), &tree).unwrap();
         assert_eq!(status(&tree), before);
@@ -447,9 +447,7 @@ mod tests {
             let built = fs::File::create(tree.path.join("built")).unwrap();
             built.set_len(MOST_NEW_BYTES + 1).unwrap();
             fs::write(tree.path.join("README.md"), "changed").unwrap();
-            if !is_chat {
-                assert!(!goes(&tree, OnUnsaved::Save, is_chat), "it's still open");
-            }
+            assert!(!goes(&tree, OnUnsaved::Save, is_chat), "it's still open");
             assert!(goes(&tree, OnUnsaved::SaveSome, is_chat));
             restore(&repo.repo(), &tree).unwrap();
             let changed = fs::read_to_string(tree.path.join("README.md")).unwrap();
