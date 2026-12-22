@@ -157,6 +157,25 @@ final class LayoutTests: XCTestCase {
         phone.shoot("ipad-landscape")
     }
 
+    func testAnIPadFillsTheHeightAfterTypingAndExpandingThePanel() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "only an iPad expands a panel beside columns")
+        let phone = Phone(paired: true)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        phone.openThread("Explain what calc does")
+        phone.send("quick: say hello")
+        phone.see(phone.page(saying: "say hello"), "the message")
+        phone.tap("Changes and files")
+        phone.shown(phone.named("Expand"), "the panel")
+        phone.shoot("ipad-panel-after-typing")
+        phone.tap("Expand")
+        phone.shown(phone.named("Split"), "the expanded panel")
+        phone.shoot("ipad-expanded-after-typing")
+        phone.tap("Close panel")
+        phone.shown(phone.named("Message box"), "the thread after closing the expanded panel")
+        phone.shoot("ipad-after-close")
+        sharesTheBottomLine(phone, "after closing expanded panel")
+    }
+
     func testFoldingADuoKeepsYourPlaceAndWhatYouTyped() throws {
         guard let hinge = XCUIDevice.shared.hinge else { throw XCTSkip("only an iPhone Duo folds") }
         hinge.angle = 0
