@@ -121,7 +121,7 @@ pub fn tools_described(
     let sum = Some(its.sum.clone());
     step.show(News::ConnectorTools { connector, sum });
     step.change(move |state: &mut State| drop(state.tools.insert(connector, its)));
-    skills::learn(step, connector.into(), &tools.skills)
+    skills::learn(step, connector.into(), tools)
 }
 
 pub fn forget(step: &mut Step) -> Result<()> {

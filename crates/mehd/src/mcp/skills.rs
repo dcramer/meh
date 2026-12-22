@@ -302,9 +302,34 @@ pub fn are_served(hello: &Value) -> bool {
     hello["capabilities"]["extensions"][SKILLS].is_object()
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Found {
+    pub all: Vec<Served>,
+    cut: BTreeSet<String>,
+    lacks_others: bool,
+}
+
+impl Found {
+    pub fn before(all: Vec<Served>, has_more: bool) -> Self {
+        Self {
+            all,
+            cut: BTreeSet::new(),
+            lacks_others: has_more,
+        }
+    }
+
+    pub fn has_more(&self) -> bool {
+        let is_there = |uri: &String| self.all.iter().any(|its| its.uri == *uri);
+        self.lacks_others || !self.cut.iter().all(is_there)
+    }
+}
+
 pub struct Listing {
     most: usize,
-    all: Vec<Value>,
+    seen: usize,
+    all: BTreeMap<String, Served>,
+    cut: BTreeSet<String>,
+    lacks_others: bool,
     size: usize,
     pages: usize,
     next: Option<Value>,
@@ -323,7 +348,10 @@ impl Listing {
     fn up_to(most: usize, hello: &Value) -> Self {
         Self {
             most,
-            all: vec![],
+            seen: 0,
+            all: BTreeMap::new(),
+            cut: BTreeSet::new(),
+            lacks_others: false,
             size: 0,
             pages: 0,
             next: are_served(hello).then(|| json!({})),
@@ -349,22 +377,47 @@ impl Listing {
                 .iter()
                 .map(|entry| entry.to_string().len())
                 .sum::<usize>();
-            self.all.extend(more);
-        }
-        if self.size > LARGEST_ANSWER {
-            return Err(TOO_LARGE.into());
+            if self.size > LARGEST_ANSWER {
+                return Err(TOO_LARGE.into());
+            }
+            more.into_iter().for_each(|entry| self.takes(entry));
         }
         self.pages += 1;
-        let has_room = self.pages < MOST_PAGES && self.all.len() < self.most;
-        self.all.truncate(self.most);
         let next = page["nextCursor"].take();
+        let has_room = self.pages < MOST_PAGES && self.seen < self.most;
+        self.lacks_others |= next.is_string() && !has_room;
         let goes_on = next.is_string() && has_room;
         self.next = goes_on.then(|| json!({"cursor": next}));
         Ok(())
     }
 
-    pub fn found(self) -> Option<Vec<Served>> {
-        (!self.has_failed).then(|| those_that_fit(self.all))
+    fn takes(&mut self, entry: Value) {
+        if self.seen == self.most {
+            match entry["uri"].as_str() {
+                Some(uri) => drop(self.cut.insert(uri.to_owned())),
+                None => self.lacks_others = true,
+            }
+            return;
+        }
+        self.seen += 1;
+        match Served::read(entry) {
+            Ok(its) => drop(self.all.insert(its.uri.clone(), its)),
+            Err(why) => {
+                self.lacks_others = true;
+                tracing::warn!(
+                    target: meh_telemetry::OTHERS,
+                    "a connector's skill is left out: {why}"
+                );
+            }
+        }
+    }
+
+    pub fn found(self) -> Option<Found> {
+        (!self.has_failed).then(|| Found {
+            all: self.all.into_values().collect(),
+            cut: self.cut,
+            lacks_others: self.lacks_others,
+        })
     }
 }
 
@@ -374,27 +427,23 @@ pub fn isnt_there(why: &Refusal) -> bool {
 
 pub struct LookUps<'a> {
     addresses: &'a BTreeSet<String>,
-    before: &'a [Served],
-    all: Vec<Served>,
+    before: Vec<Served>,
+    found: Found,
     left: Vec<String>,
     until: Instant,
 }
 
 impl<'a> LookUps<'a> {
-    pub fn of(
-        addresses: &'a BTreeSet<String>,
-        listed: Option<Vec<Served>>,
-        before: &'a [Served],
-    ) -> Self {
-        let all = listed.unwrap_or_else(|| before.to_vec());
-        let there: BTreeSet<_> = all.iter().map(|its| its.uri.clone()).collect();
+    pub fn of(addresses: &'a BTreeSet<String>, listed: Option<Found>, before: Found) -> Self {
+        let found = listed.unwrap_or_else(|| before.clone());
+        let there: BTreeSet<_> = found.all.iter().map(|its| its.uri.clone()).collect();
         let left = addresses.difference(&there).take(MOST_ADDRESSES);
         Self {
             left: left.cloned().collect(),
             until: Instant::now() + LOOKED_UP_WITHIN,
             addresses,
-            before,
-            all,
+            before: before.all,
+            found,
         }
     }
 
@@ -406,34 +455,20 @@ impl<'a> LookUps<'a> {
         let answer = timeout_at(self.until, answer).await;
         let answer = answer.unwrap_or_else(|_| Err(Refusal::took_too_long(String::new())));
         match answer.and_then(|answer| Served::at(uri, answer)) {
-            Ok(its) => self.all.push(its),
+            Ok(its) => self.found.all.push(its),
             Err(why) if isnt_there(&why) => {}
             Err(_) => {
                 let its = self.before.iter().find(|its| its.uri == uri);
-                self.all.extend(its.cloned());
+                self.found.all.extend(its.cloned());
             }
         }
     }
 
-    pub fn found(mut self) -> Vec<Served> {
-        self.all
-            .sort_by_key(|its| !self.addresses.contains(&its.uri));
-        self.all
+    pub fn found(mut self) -> Found {
+        let all = &mut self.found.all;
+        all.sort_by_key(|its| !self.addresses.contains(&its.uri));
+        self.found
     }
-}
-
-fn those_that_fit(all: Vec<Value>) -> Vec<Served> {
-    let mut fit: BTreeMap<String, Served> = BTreeMap::new();
-    for entry in all {
-        match Served::read(entry) {
-            Ok(its) => drop(fit.insert(its.uri.clone(), its)),
-            Err(why) => tracing::warn!(
-                target: meh_telemetry::OTHERS,
-                "a connector's skill is left out: {why}"
-            ),
-        }
-    }
-    fit.into_values().collect()
 }
 
 #[cfg(test)]
@@ -523,6 +558,10 @@ pub mod tests {
         assert!(dynamic.sum().is_none());
     }
 
+    fn hello() -> Value {
+        json!({"capabilities": {"extensions": {SKILLS: {}}}})
+    }
+
     #[tokio::test]
     async fn one_that_isnt_listed_is_looked_up_and_kept_only_while_its_there() {
         let at = |root: &str| format!("{root}/SKILL.md");
@@ -533,12 +572,14 @@ pub mod tests {
             "skill://d/refunds",
         ];
         let addresses: BTreeSet<_> = [listed, new, gone, down].map(at).into();
-        let before = [read(gone), read(down)];
-        let mut its = LookUps::of(
-            &addresses,
-            Some(vec![read("skill://refunds"), read(listed)]),
-            &before,
-        );
+        let before = Found::before(vec![read(gone), read(down)], true);
+        let mut listed_now = Listing::up_to(2, &hello());
+        listed_now.asks();
+        let all = ["skill://refunds", listed, new].map(refunds);
+        listed_now.hears(Ok(json!({"skills": all})));
+        let listed_now = listed_now.found().unwrap();
+        assert!(listed_now.has_more(), "there was no room for the last");
+        let mut its = LookUps::of(&addresses, Some(listed_now), before.clone());
         while let Some(uri) = its.asks() {
             assert_ne!(uri, at(listed), "the server listed it");
             let answer = match uri {
@@ -552,11 +593,15 @@ pub mod tests {
             its.hears(&uri, async { answer }).await;
         }
         let found = its.found();
-        let found: Vec<_> = found.iter().map(|its| &*its.uri).collect();
+        assert!(!found.has_more(), "the last was asked for by its address");
+        let found: Vec<_> = found.all.iter().map(|its| &*its.uri).collect();
         let (last, first) = found.split_last().unwrap();
         assert_eq!(*last, at("skill://refunds"), "nobody asked for it");
         let first: BTreeSet<_> = first.iter().map(|uri| (*uri).to_owned()).collect();
         assert_eq!(first, [listed, new, down].map(at).into());
+        let none = BTreeSet::new();
+        let not_listed = LookUps::of(&none, None, before).found();
+        assert!(not_listed.has_more(), "it stays as it was");
         let other = json!({"skill": refunds(new)});
         assert!(Served::at(&at(listed), other).is_err(), "it's another one");
     }
@@ -668,9 +713,9 @@ pub mod tests {
     #[test]
     fn a_server_is_only_asked_if_it_says_it_has_skills() {
         let mut none = Listing::of(&json!({"capabilities": {"resources": {}}}));
-        assert_eq!((none.asks(), none.found()), (None, Some(vec![])));
+        assert_eq!((none.asks(), none.found()), (None, Some(Found::default())));
 
-        let hello = json!({"capabilities": {"extensions": {SKILLS: {}}}});
+        let hello = hello();
         let mut its = Listing::of(&hello);
         assert_eq!(its.asks(), Some(json!({})));
         its.hears(Ok(
@@ -679,11 +724,9 @@ pub mod tests {
         assert_eq!(its.asks(), Some(json!({"cursor": "2"})));
         its.hears(Ok(json!({"skills": [refunds("skill://more/refunds")]})));
         assert_eq!(its.asks(), None);
-        assert_eq!(
-            its.found().unwrap().len(),
-            2,
-            "what can't be read is left out"
-        );
+        let found = its.found().unwrap();
+        assert!(found.has_more(), "one can't be read");
+        assert_eq!(found.all.len(), 2);
 
         let numbered = |some: std::ops::Range<usize>| -> Vec<_> {
             let some = some
@@ -698,6 +741,8 @@ pub mod tests {
         long.hears(Ok(json!({"skills": numbered(0..60), "nextCursor": "3"})));
         assert_eq!(long.asks(), None, "there's no room for more");
         let found = long.found().unwrap();
+        assert!(found.has_more());
+        let found = found.all;
         assert_eq!(found.len(), MOST_LISTED);
         assert_eq!(
             found[0].uri, "skill://020/refunds/SKILL.md",
@@ -707,7 +752,15 @@ pub mod tests {
         let mut gateways = Listing::of_gateway(&hello);
         gateways.asks();
         gateways.hears(Ok(json!({"skills": numbered(0..MOST_SKILLS)})));
-        assert_eq!(gateways.found().unwrap().len(), MOST_SKILLS);
+        let found = gateways.found().unwrap();
+        assert_eq!((found.all.len(), found.has_more()), (MOST_SKILLS, false));
+
+        let mut full = Listing::of(&hello);
+        full.asks();
+        let mut page = numbered(1..MOST_LISTED);
+        page.push(json!({}));
+        full.hears(Ok(json!({"skills": page, "nextCursor": "2"})));
+        assert_eq!(full.asks(), None, "what can't be read takes up room too");
 
         let mut down = Listing::of(&hello);
         down.asks();

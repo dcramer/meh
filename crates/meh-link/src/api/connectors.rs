@@ -68,6 +68,7 @@ pub struct ConnectorState {
     pub page: String,
     pub also: Vec<ConnectorId>,
     pub skills: Vec<ConnectorSkill>,
+    pub has_more_skills: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

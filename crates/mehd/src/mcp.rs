@@ -237,7 +237,7 @@ impl Link {
 pub struct Listed {
     pub tools: Vec<Value>,
     pub fresh_for_ms: Option<u64>,
-    pub skills: Option<Vec<skills::Served>>,
+    pub skills: Option<skills::Found>,
 }
 
 pub struct Client {

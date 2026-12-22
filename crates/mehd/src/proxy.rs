@@ -1186,8 +1186,8 @@ impl Server {
         addresses.extend(whose.and(also).map(str::to_owned));
         if !addresses.is_empty() {
             let before = desk.connectors().learned(&self.serving);
-            let before = before.map(|its| its.skills).unwrap_or_default();
-            let mut its = LookUps::of(&addresses, listed.skills, &before);
+            let before = before.map(|its| its.found_skills()).unwrap_or_default();
+            let mut its = LookUps::of(&addresses, listed.skills, before);
             let at = At::of(&self.serving);
             while let Some(uri) = its.asks() {
                 let asked = json!({"uri": uri});

@@ -1,3 +1,4 @@
+use super::Learned;
 use crate::mcp::{
     Hidden,
     skills::{MOST_SKILLS, Served, each_with_a_name},
@@ -13,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-const WAY: u32 = 2;
+const WAY: u32 = 3;
 const MOST_TOOLS: usize = 1000;
 const MOST_TAKEN: usize = 50;
 const MOST_REQUIRED: usize = 200;
@@ -40,8 +41,11 @@ pub struct Described {
 }
 
 impl Described {
-    pub fn new(definitions: &[Value], skills: &[Served], hidden: &Hidden) -> Self {
-        Reader::new(hidden).describe(definitions, skills)
+    pub fn of(learned: &Learned, hidden: &Hidden) -> Self {
+        let mut its = Reader::new(hidden);
+        let (skills, are_cut) = its.skills(&learned.skills);
+        let has_more = learned.has_more_skills || are_cut;
+        its.describe(&learned.tools, skills, has_more)
     }
 
     pub fn is_current(&self) -> bool {
@@ -68,7 +72,12 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn describe(&mut self, definitions: &[Value], skills: &[Served]) -> Described {
+    fn describe(
+        &mut self,
+        definitions: &[Value],
+        skills: Vec<ListedSkill>,
+        has_more_skills: bool,
+    ) -> Described {
         let named = definitions.iter().filter(|it| it["name"].is_string());
         let named: Vec<_> = named.collect();
         let mut left = MOST_TEXT;
@@ -90,18 +99,19 @@ impl<'a> Reader<'a> {
         });
         let tools: Vec<_> = tools.collect();
         let left_out = named.len() - tools.len();
-        let skills = self.skills(skills);
-        let sum = sum_of(&serde_json::to_vec(&(&tools, left_out, &skills)).unwrap_or_default());
+        let whole = (&tools, left_out, &skills, has_more_skills);
+        let sum = sum_of(&serde_json::to_vec(&whole).unwrap_or_default());
         let is = ConnectorTools {
             sum,
             tools,
             left_out,
             skills,
+            has_more_skills,
         };
         Described { way: WAY, is }
     }
 
-    fn skills(&mut self, all: &[Served]) -> Vec<ListedSkill> {
+    fn skills(&mut self, all: &[Served]) -> (Vec<ListedSkill>, bool) {
         let mut left = MOST_TEXT_OF_SKILLS;
         let some = &all[..all.len().min(MOST_SKILLS)];
         let names = each_with_a_name(some).into_iter();
@@ -123,7 +133,8 @@ impl<'a> Reader<'a> {
         });
         let mut kept: Vec<_> = kept.collect();
         kept.sort_by(|a, b| a.name.cmp(&b.name));
-        kept
+        let are_cut = kept.len() < all.len();
+        (kept, are_cut)
     }
 
     fn tool(&mut self, definition: &Value) -> ConnectorTool {
@@ -295,7 +306,9 @@ mod tests {
     use serde_json::json;
 
     fn described(definitions: &[Value]) -> ConnectorTools {
-        Described::new(definitions, &[], &Hidden::default()).is
+        Reader::new(&Hidden::default())
+            .describe(definitions, vec![], false)
+            .is
     }
 
     fn one(definition: &Value) -> ConnectorTool {
@@ -453,7 +466,7 @@ mod tests {
                 [schema, branches].map(|schema| json!({"name": "a", "inputSchema": schema}));
             let hidden = Hidden::new([&"sk-12345678".to_owned()], None);
             let mut reader = Reader::new(&hidden);
-            assert!(reader.describe(&tools, &[]).is.tools[0].is_shortened);
+            assert!(reader.describe(&tools, vec![], false).is.tools[0].is_shortened);
             reader.work
         };
         assert_eq!(work(1_000), work(20_000));
@@ -466,7 +479,10 @@ mod tests {
         let hidden = Hidden::new([&key], None);
         let tool = json!({"name": "find", "description": key.repeat(4)});
         let mut reader = Reader::new(&hidden);
-        let tools = reader.describe(&vec![tool; MOST_TOOLS], &[]).is.tools;
+        let tools = reader
+            .describe(&vec![tool; MOST_TOOLS], vec![], false)
+            .is
+            .tools;
         assert_eq!(tools.len(), MOST_TOOLS);
         assert!(!tools[0].about.is_empty());
         let last = tools.last().unwrap();
@@ -478,7 +494,7 @@ mod tests {
     fn no_part_of_a_key_is_told_wherever_it_is() {
         let key = "sk-abcdefghijklmnop".to_owned();
         let across = |longest: usize| format!("{}{key} and more", "x".repeat(longest - 9));
-        let its = Described::new(
+        let its = Reader::new(&Hidden::new([&key], None)).describe(
             &[json!({
                 "name": format!("find_{key}"),
                 "description": across(LONGEST_ABOUT_A_TOOL),
@@ -490,8 +506,8 @@ mod tests {
                     across(LONGEST_NAME): {"default": key},
                 }},
             })],
-            &[],
-            &Hidden::new([&key], None),
+            vec![],
+            false,
         );
         let told = serde_json::to_string(&its).unwrap();
         assert!(!told.contains("sk-") && !told.contains("abc"), "{told}");
@@ -531,17 +547,17 @@ mod tests {
 
     #[test]
     fn what_is_saved_is_only_right_for_the_way_it_was_made() {
-        let its = Described::new(
+        let its = Reader::new(&Hidden::default()).describe(
             &[json!({
                 "name": "find",
                 "description": "Finds",
                 "annotations": {"readOnlyHint": true},
                 "inputSchema": {"properties": {"a": {"type": "string", "enum": ["b"]}}},
             })],
-            &[],
-            &Hidden::default(),
+            vec![],
+            false,
         );
         assert!(its.is_current());
-        assert_eq!((WAY, &its.is.sum[..16]), (2, "57da87cdf9a2c31e"));
+        assert_eq!((WAY, &its.is.sum[..16]), (3, "4a10d2937837d71b"));
     }
 }

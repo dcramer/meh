@@ -207,6 +207,10 @@ impl<'a> Known<'a> {
                 Whose::Extension(id) => self.connectors_beside(id, server),
             },
             skills: skills::shown(&self.index.state, &self.state.skills, whose),
+            has_more_skills: {
+                let its = self.state.skills.get(&whose);
+                its.is_some_and(|its| its.has_more)
+            },
             way_in,
         }
     }

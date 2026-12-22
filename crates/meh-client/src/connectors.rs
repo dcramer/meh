@@ -254,7 +254,10 @@ fn drawn(index: &Index, id: Whose, connector: &Connector, account: Option<&Accou
         site: state.site,
         known_as: state.known_as,
         page: state.page,
-        skills: Skills::of(id, &connector.name, state.skills),
+        skills: Skills {
+            has_more: state.has_more_skills,
+            ..Skills::of(id, &connector.name, state.skills)
+        },
         way_in,
     }
 }

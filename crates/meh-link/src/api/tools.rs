@@ -11,6 +11,8 @@ pub struct ConnectorTools {
     pub left_out: usize,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<ListedSkill>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub has_more_skills: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

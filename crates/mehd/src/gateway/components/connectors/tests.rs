@@ -58,6 +58,7 @@ fn finds(about: &str) -> ConnectorTools {
         tools: vec![tool],
         left_out: 3,
         skills: vec![],
+        has_more_skills: true,
     }
 }
 
@@ -87,6 +88,7 @@ fn what_tools_do_is_kept_as_it_was_said_or_not_at_all() {
     allow_writes(&database);
     assert_eq!(bench.everything(), before);
     let again = bench.opened_again();
+    assert!(again.index().connectors[&connector()].has_more_skills);
     assert_eq!(again.index().connector_tools[&connector()], "sum of Finds");
     assert_eq!(again.tools_of(connector()).unwrap(), finds("Finds"));
 }

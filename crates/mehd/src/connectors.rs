@@ -4,7 +4,10 @@ pub mod tried;
 
 use crate::{
     log_error,
-    mcp::{BEARER, Cause, Era, Hidden, Listed, Refusal, Token, skills::Served},
+    mcp::{
+        BEARER, Cause, Era, Hidden, Listed, Refusal, Token,
+        skills::{Found, Served},
+    },
     now_ms,
     secrets::{connector_secret, server_secrets, sign_in},
     worker::Worker,
@@ -301,6 +304,8 @@ pub struct Learned {
     pub tools: Vec<Value>,
     #[serde(default)]
     pub skills: Vec<Served>,
+    #[serde(default)]
+    pub has_more_skills: bool,
     looked_ms: u64,
     #[serde(default)]
     fresh_for_ms: Option<u64>,
@@ -329,15 +334,21 @@ impl Spoke {
 
 impl Learned {
     pub fn new(serving: &Serving, hello: &Value, listed: Listed, before: Option<&Self>) -> Self {
-        let as_before = || before.map(|before| before.skills.clone());
+        let before = || before.map(Self::found_skills);
+        let found = listed.skills.or_else(before).unwrap_or_default();
         Self {
             hello: hello.clone(),
             tools: listed.tools,
-            skills: listed.skills.or_else(as_before).unwrap_or_default(),
+            has_more_skills: found.has_more(),
+            skills: found.all,
             looked_ms: now_ms(),
             fresh_for_ms: listed.fresh_for_ms.filter(|_| serving.is_remote()),
             tokens: OnceLock::new(),
         }
+    }
+
+    pub fn found_skills(&self) -> Found {
+        Found::before(self.skills.clone(), self.has_more_skills)
     }
 
     pub fn tell(&self, serving: &Serving, used: &mut ConnectorUse) {
@@ -427,7 +438,7 @@ impl Connectors {
         let Some(learned) = learned else {
             return false;
         };
-        let described = Described::new(&learned.tools, &learned.skills, hidden);
+        let described = Described::of(&learned, hidden);
         let mut kept = self.kept.lock().unwrap();
         let key = serving.key();
         let looked_since =
@@ -479,8 +490,7 @@ impl Connectors {
         self.tried.listed_its_tools(serving);
         let is_a_connector = matches!(serving.source, Source::Connector(_));
         let learned = Learned::new(serving, hello, listed, self.learned(serving).as_ref());
-        let described =
-            is_a_connector.then(|| Described::new(&learned.tools, &learned.skills, hidden));
+        let described = is_a_connector.then(|| Described::of(&learned, hidden));
         let mut kept = self.kept.lock().unwrap();
         kept.learned.insert(serving.key(), learned.clone());
         if let Some(described) = described {
@@ -775,13 +785,13 @@ mod tests {
             worker.set_setting(KEPT, &kept).unwrap();
             Connectors::new(worker.clone())
         };
-        let again = set(2);
+        let again = set(3);
         assert_eq!(
             again.described(&serving).unwrap().tools[0].about,
             "as saved"
         );
         assert!(!again.has_to_describe(&serving));
-        let newer = set(1);
+        let newer = set(2);
         assert_eq!(newer.described(&serving), None);
         assert!(newer.has_saved_what_to_describe(&serving));
         let looked_ms = newer.use_of(&serving).looked_ms;

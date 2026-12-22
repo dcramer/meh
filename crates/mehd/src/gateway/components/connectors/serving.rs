@@ -164,7 +164,7 @@ pub(super) fn described(view: &View, whose: Whose) -> Result<ConnectorTools> {
     let learned = learned.ok_or_else(|| GatewayError::Worker(NOBODY_LOOKED.into()))?;
     let (secrets, token) = secrets_of(view, &its).unwrap_or_default();
     let hidden = Hidden::new(secrets.values(), token.as_ref());
-    let is = Described::new(&learned.tools, &learned.skills, &hidden).is;
+    let is = Described::of(&learned, &hidden).is;
     Ok(match whose {
         Whose::Connector(_) => is,
         Whose::Extension(_) => ConnectorTools {
@@ -437,7 +437,7 @@ impl<'a> Reached<'a> {
             let mut listed = self.heard(listed)?;
             let addresses = self.addresses(also);
             if skills::are_served(client.hello()) && !addresses.is_empty() {
-                let had = before.map_or(&[][..], |its| &its.skills);
+                let had = before.map(Learned::found_skills).unwrap_or_default();
                 let mut its = skills::LookUps::of(&addresses, listed.skills, had);
                 while let Some(uri) = its.asks() {
                     let answer = client.request(skills::GET, json!({"uri": uri}));
@@ -456,15 +456,13 @@ impl<'a> Reached<'a> {
 
     fn learns(&self, hello: &Value, listed: Listed, before: Option<&Learned>) -> Arc<Learned> {
         let learned = Arc::new(Learned::new(&self.serving, hello, listed, before));
-        let described = Described::new(&learned.tools, &learned.skills, &self.hidden()).is;
+        let described = Described::of(&learned, &self.hidden()).is;
         let mark = self.serving.server.mark();
         let saved = self.gateway.with(|core| {
             core.save(While::ItsTheGateway, Keep::Soon, |step| {
                 match self.serving.source {
                     Source::Connector(id) => tools_described(step, id, mark, &described),
-                    Source::Service { id, .. } => {
-                        super::skills::learn(step, id.into(), &described.skills)
-                    }
+                    Source::Service { id, .. } => super::skills::learn(step, id.into(), &described),
                     Source::Extension { .. } => Ok(()),
                 }
             })

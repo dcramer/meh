@@ -207,6 +207,7 @@ mod tests {
             tools,
             left_out,
             skills: vec![],
+            has_more_skills: false,
         })
             .into()
     }

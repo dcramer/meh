@@ -42,6 +42,7 @@ pub struct ToReview {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Skills {
     pub all: Vec<Skill>,
+    pub has_more: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -138,6 +139,7 @@ impl Skills {
         };
         Self {
             all: all.into_iter().map(read).collect(),
+            has_more: false,
         }
     }
 

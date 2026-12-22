@@ -62,9 +62,10 @@ const skills = keepsSkills(started);
 
 export const answers = {
   ...skills,
+  ...(mode === '--long' && { 'skills/list': () => ({ skills: [...skills['skills/list']().skills, {}] }) }),
   initialize: ({ protocolVersion }) => ({
     protocolVersion,
-    capabilities: { tools: {}, resources: {}, ...(!mode && { extensions: { [EXTENSION]: {} } }) },
+    capabilities: { tools: {}, resources: {}, ...((!mode || mode === '--long') && { extensions: { [EXTENSION]: {} } }) },
     serverInfo: { name: 'tickets', version: '1.0.0' },
   }),
   'tools/list': () => ({ tools }),

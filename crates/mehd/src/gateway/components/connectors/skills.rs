@@ -19,6 +19,7 @@ use meh_link::{
         },
         mcp::AskConnector,
         order::FileOfSkill,
+        tools::ConnectorTools,
     },
     place, seen,
     shared::{AgreedSkill, State as Settings, Whose},
@@ -37,21 +38,36 @@ const NOT_LISTED: &str = "its connector doesn't have that skill any more";
 const CHANGED_SINCE: &str = "it changed just now. Look at it again";
 const HAS_NO_SUM: &str = "its files can change at any time, so nobody can say yes to them";
 
-pub(super) type Listed = BTreeMap<Whose, Arc<Vec<ListedSkill>>>;
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct OfOne {
+    all: Vec<ListedSkill>,
+    pub has_more: bool,
+}
+
+pub(super) type Listed = BTreeMap<Whose, Arc<OfOne>>;
+
+impl From<&ConnectorTools> for OfOne {
+    fn from(its: &ConnectorTools) -> Self {
+        Self {
+            all: its.skills.clone(),
+            has_more: its.has_more_skills,
+        }
+    }
+}
 
 pub(super) fn learned_before(view: &mut View) {
     let settings = &view.index().state;
     let all = serving::everyone(settings).filter_map(|whose| {
         let its = super::requests::tools_there(view, whose).ok()?;
-        Some((whose, Arc::new(its.skills)))
+        Some((whose, Arc::new(OfOne::from(&its))))
     });
     let all: Listed = all.collect();
     view.mine_mut::<State>().skills = all;
 }
 
-pub(super) fn learn(step: &mut Step, whose: Whose, listed: &[ListedSkill]) -> Result<()> {
+pub(super) fn learn(step: &mut Step, whose: Whose, tools: &ConnectorTools) -> Result<()> {
     let is_new = |uri: &str, agreed: &AgreedSkill| {
-        let its = listed.iter().find(|its| its.uri == uri);
+        let its = tools.skills.iter().find(|its| its.uri == uri);
         agreed.is_on() && its.is_some_and(|its| !agreed.covers(its.sum.as_deref()))
     };
     let agreed = step.settings().agreed_skills_of(whose);
@@ -60,7 +76,7 @@ pub(super) fn learn(step: &mut Step, whose: Whose, listed: &[ListedSkill]) -> Re
     for uri in changed {
         turns_off_since(step, whose, &uri, "it changed")?;
     }
-    let listed = Arc::new(listed.to_vec());
+    let listed = Arc::new(OfOne::from(tools));
     step.change(move |state: &mut State| drop(state.skills.insert(whose, listed)));
     Ok(())
 }
@@ -135,7 +151,7 @@ pub(super) fn forget(step: &mut Step) {
 
 pub(super) fn shown(settings: &Settings, listed: &Listed, whose: Whose) -> Vec<ConnectorSkill> {
     let agreed: BTreeMap<_, _> = settings.agreed_skills_of(whose).collect();
-    let listed = listed.get(&whose).map_or(&[][..], |its| &its[..]);
+    let listed = listed.get(&whose).map_or(&[][..], |its| &its.all);
     let names: BTreeSet<_> = listed.iter().map(|its| &*its.uri).collect();
     let there = listed.iter().map(|its| {
         let agreed = agreed.get(&*its.uri);
@@ -171,7 +187,7 @@ fn standing(agreed: Option<&AgreedSkill>, is_fixed: bool) -> Standing {
 
 fn listed(view: &View, whose: Whose, uri: &str) -> Result<ListedSkill> {
     let its = view.mine::<State>().skills.get(&whose);
-    let its = its.and_then(|all| all.iter().find(|its| its.uri == uri));
+    let its = its.and_then(|its| its.all.iter().find(|its| its.uri == uri));
     its.cloned()
         .ok_or_else(|| GatewayError::Worker(NOT_LISTED.into()))
 }
@@ -308,7 +324,7 @@ pub(super) async fn turn_connector_skill(
 fn turns_on(step: &mut Step, whose: Whose, uri: String, sum: String) -> Result<()> {
     let connector = sign_ins::name(step.settings(), whose)?;
     let listed = step.mine::<State>().skills.get(&whose);
-    let its = listed.and_then(|all| all.iter().find(|its| its.uri == uri));
+    let its = listed.and_then(|its| its.all.iter().find(|its| its.uri == uri));
     let its = its.ok_or_else(|| GatewayError::Worker(NOT_LISTED.into()))?;
     if its.sum.as_ref() != Some(&sum) {
         return Err(GatewayError::Worker(CHANGED_SINCE.into()));

@@ -2,7 +2,7 @@ use super::fit::Act;
 use crate::{
     look::{button_ground, look},
     names::Named as _,
-    rows::{Row, group, needs_you, section_with},
+    rows::{Row, group, needs_you, section_of},
     shell::Shell,
     ui::{self, Weight},
 };
@@ -65,7 +65,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let all = &it.skills.all;
-        if all.is_empty() {
+        if all.is_empty() && !it.skills.has_more {
             return None;
         }
         let search = self.search_for(SEARCH, "Search skills", all.len(), window, cx);
@@ -73,19 +73,26 @@ impl Shell {
         let found = found.filter(|skill| search.finds(&skill.is.name, &[Some(&skill.about)]));
         let rows: Vec<_> = found.map(|skill| Self::skill_row(skill, cx)).collect();
         let rows = match rows.is_empty() {
+            true if all.is_empty() => vec![Row::new("None that agents could use").render(cx)],
             true => vec![Row::new("No skill is called that").render(cx)],
             false => rows,
         };
-        let count = ui::quiet(it.skills.how_many(), cx).text_size(ui::CONTROL);
+        let count = (!all.is_empty()).then(|| it.skills.how_many());
+        let count = count.map(|count| ui::quiet(count, cx).text_size(ui::CONTROL));
         let field = search.field.map(|field| div().w(px(220.)).child(field));
         let beside = div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap(px(12.))
-            .child(count)
+            .children(count)
             .children(field);
-        Some(section_with("Skills", beside, rows))
+        let more = it.skills.has_more.then(|| {
+            let more = ui::quiet("And more, which meh left out", cx);
+            more.px(px(16.)).pt(px(10.))
+        });
+        let rows = div().child(group(rows)).children(more);
+        Some(section_of("Skills", beside, rows))
     }
 
     fn skill_row(skill: &Skill, cx: &mut Context<Self>) -> Stateful<Div> {

@@ -416,7 +416,7 @@ fn how_a_connector_is_reads_the_same_and_what_a_newer_gateway_adds_is_skipped() 
         "leads_to": {"type": "host", "is": "linear.app"},
         "site": "linear.app", "known_as": "Linear", "trouble": [trouble],
         "may_still_be_live": false, "has_answered": true, "is_being_tried": false, "page": "a",
-        "also": [T], "skills": []});
+        "also": [T], "skills": [], "has_more_skills": false});
     same::<ConnectorState>(&state);
     same::<News>(&json!({"news": "connector", "connector": T, "state": state}));
     same::<News>(&json!({"news": "connector", "connector": T, "state": null}));
