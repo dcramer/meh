@@ -7,12 +7,14 @@ a later decision settled them, or another issue covers them. It proves each one,
 
 ## Scope
 
-- In: judging the open issues of this repository, closing them after a yes, and a comment where only a part is left.
-- Out: fixing issues, filing new ones, labels, what to work on next, pull requests. Nothing runs on a timer.
+- In: judging the open issues of this repository, closing them after a yes, a comment where only a part is left, and
+  labels.
+- Out: fixing issues, filing new ones, priorities, what to work on next, pull requests. Nothing runs on a timer.
 
 ## Triggers
 
-- Should: "garden the issues", "which issues can we close?", "are there duplicates in GitHub?", "is #123 still valid?"
+- Should: "garden the issues", "which issues can we close?", "are there duplicates in GitHub?", "is #123 still valid?",
+  "label the issues".
 - Should not: "fix #143", "file an issue for this", "what should we build next?", "review this pull request".
 
 ## Runtime contract
@@ -41,6 +43,10 @@ and wasn't told to read the commits, which is how it found most fixes. Both are 
 tokens. They found six to close and three finished specs, and the person agreed to all nine. With the nine from the
 first try that's 18 closed. Two closings failed after their comment was posted. Someone else was closing
 and narrowing issues at the same time.
+
+**Labels, on 21 December.** 46 of 120 open issues had none, and about 20 of those marked as bugs or without a label were
+about our own tests and builds. Agents file nearly all issues, so the one that files it labels it, as `AGENTS.md` says,
+and this finds what was missed. There are no priorities: agents would guess them.
 
 ## Maintenance
 

@@ -44,6 +44,8 @@ Use `--workspace`, and choose tests with `-E`.
 - Then push `main` without asking. It publishes `web/site`, so check that it deployed. If commits you didn't make go
   along, say which.
 - `Fixes #12` closes an issue. File a bug you find but won't fix, without private details: issues will be public.
+  Label it: one of `bug`, `enhancement`, `spec` or `dev`, its platform if it's only there, and its part. `gh label list`
+  says what each is for.
 - End AI commits with `Co-Authored-By: ` and the agent's name and attribution byline.
 
 ## Conventions

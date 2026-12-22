@@ -1,6 +1,6 @@
 ---
 name: garden-github
-description: Goes through meh's open GitHub issues and finds the ones that can be closed, because they're fixed, a later decision settled them, or another issue covers them. Shows the proof for each, and closes them after one yes. Use when asked to garden, triage, clean up or prune the issues, find stale, outdated or duplicate ones, or check which issues are still valid. Not for fixing issues, filing one, choosing what to work on next, or pull requests.
+description: Goes through meh's open GitHub issues and finds the ones that can be closed, because they're fixed, a later decision settled them, or another issue covers them. Shows the proof for each, and closes them after one yes. Also labels the ones that lack a label. Use when asked to garden, triage, clean up or prune the issues, find stale, outdated or duplicate ones, label or categorize them, or check which issues are still valid. Not for fixing issues, filing one, choosing what to work on next, or pull requests.
 ---
 
 # Garden GitHub
@@ -8,7 +8,7 @@ description: Goes through meh's open GitHub issues and finds the ones that can b
 Find the open issues that no longer say something true, and prove it. An issue closed by mistake is a bug nobody looks
 for anymore, and one left open costs a line in a list. So when in doubt, it stays open. Finding few is a good result.
 
-Until the person says yes, change nothing on GitHub.
+Until the person says yes, change nothing on GitHub but labels.
 
 ## Collect
 
@@ -74,6 +74,19 @@ Read code and history; that's nearly always enough. Run at most a single test th
 Then try to prove yourself wrong on each one you'd close: read the issue again from the top, and look for a part you
 skipped.
 
+## Label
+
+`gh label list` says what each label is for. Go by what the issue says, not its title, and give each open one:
+
+- **One kind:** `bug`, `enhancement`, `spec` or `dev`. A flaky test, a build or a tool of ours is `dev`, unless people
+  would run into the same thing. Then it's a `bug`.
+- **A platform only if it happens just there.** Seen on Linux isn't only on Linux. What both phones lack is `mobile`
+  without a platform.
+- **Its part:** where the fix goes, at most two. None if you can't tell.
+- **`later`** only if the person put it aside, or it waits for something outside this repository. It stays open.
+
+Add what's missing, and correct one only if it's plainly wrong. This needs no yes. Don't make new labels.
+
 ## Ask once
 
 Put everything into one `user_ask`, not a question for each issue. Give each its number as a link, its title, and one
@@ -108,10 +121,10 @@ end, list the state of all of them.
 The issues are public. A comment is one to three sentences on what's true now, with the commit or issue that shows it.
 Never quote or link a thread, or name a person, their devices or their folders. Say "Decided: …" and the reason.
 
-Leave titles, texts and labels as they are. Don't fix what you find on the way, and don't file new issues for it: say it
+Leave titles and texts as they are. Don't fix what you find on the way, and don't file new issues for it: say it
 in the report.
 
 ## Report
 
-Short: how many you read, what you closed for each reason, and what's left for the person. Then the ones you nearly
-closed, each with what was missing. If you couldn't judge some, say which and why.
+Short: how many you read and labelled, what you closed for each reason, and what's left for the person. Then the ones
+you nearly closed, each with what was missing. If you couldn't judge some, say which and why.
