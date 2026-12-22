@@ -3,7 +3,7 @@ use crate::{
     look::{button_ground, look},
     over::{Line, then},
     rows::{Head, Row, group, section},
-    settings::search::Search,
+    settings::{habitat::HabitatOf, search::Search},
     shell::{At, Shell},
     ui::{self, Weight, mono},
 };
@@ -118,7 +118,7 @@ impl Shell {
             .action(more);
         let mut settings = vec![self.group_row(Grouped::Project(id), cx)];
         if !project.is_folder {
-            settings.push(self.habitat_row(Some(id), cx));
+            settings.push(self.habitat_row(HabitatOf::Project(id), cx));
         }
         let mut page = vec![head.render(), group(settings)];
         if !project.is_folder {

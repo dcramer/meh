@@ -272,7 +272,7 @@ impl Shell {
             warnings.add(Tone::Note, "No autostart");
         }
         let refused = info.is_some_and(|info| info.why_no_sandboxes().is_some());
-        if refused && index.state.uses_sandboxes() {
+        if refused && index.state.uses_sandboxes_on(id) {
             warnings.add(Tone::Note, "Can't run sandboxes");
         }
         warnings

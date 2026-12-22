@@ -28,6 +28,7 @@ use meh_link::{
         todos::PutOff,
     },
     client::ClientError,
+    place::shown_to_live_in,
     shared::State,
 };
 use meh_proto::{
@@ -813,7 +814,7 @@ impl Board {
 
     pub fn start(&mut self, mut start: StartThread) -> Option<MessageId> {
         let gateway = self.link.as_ref()?.paired().gateway;
-        let shown = self.index.state.habitat_of(start.project);
+        let shown = shown_to_live_in(&self.index, &start);
         start.habitat = Some(start.habitat.unwrap_or_default().max(shown));
         self.has_changed = true;
         Some(self.outbox.start(gateway, start, now_ms()))

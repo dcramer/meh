@@ -901,7 +901,7 @@ impl Desk {
         };
         let habitat = start
             .habitat
-            .unwrap_or_else(|| state.habitat_of(start.project));
+            .unwrap_or_else(|| state.habitat_on(start.project, self.own()));
         if is_folder && habitat == HabitatKind::Sandbox {
             return Err(format!(
                 "{} is a folder, not a repository, so it can't run in a sandbox",
@@ -1068,7 +1068,8 @@ impl Desk {
         self.follow_skills(&state);
         self.0.here.forget_whats_off(&state);
         let github_is_off = state.github_is_off();
-        if state.uses_sandboxes() && !held.state.uses_sandboxes() {
+        let own = self.own();
+        if state.uses_sandboxes_on(own) && !held.state.uses_sandboxes_on(own) {
             self.0.began_to_use_sandboxes.notify_one();
         }
         held.state = state;

@@ -5,6 +5,7 @@ use crate::{
     over::Line,
     panel::{Listed, Stands},
     rows::{Row, section},
+    settings::habitat::HabitatOf,
     shell::Shell,
     ui::{self, Weight, sentence},
 };
@@ -306,7 +307,7 @@ impl Shell {
             .detail(says(needs, chosen, now.as_ref(), trouble))
             .refused(trouble.is_some())
             .control(self.pick_of_your_threads(chosen, cx));
-        let mut rows = vec![self.habitat_row(None, cx), to.render(cx)];
+        let mut rows = vec![self.habitat_row(HabitatOf::Everything, cx), to.render(cx)];
         match needs {
             Needs::Nothing => {}
             Needs::SignIn(id) => rows.extend(self.sign_in_of_your_threads(id, cx)),

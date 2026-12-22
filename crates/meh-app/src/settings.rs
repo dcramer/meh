@@ -5,7 +5,7 @@ mod devices;
 mod extensions;
 pub use extensions::Take;
 mod general;
-mod habitat;
+pub mod habitat;
 mod licenses;
 mod long_list;
 pub mod meters;

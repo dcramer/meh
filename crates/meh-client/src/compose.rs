@@ -479,7 +479,7 @@ pub fn notice(index: &Index, project: ProjectId, start: &Start) -> Option<String
         }
     }
     if info?.projects.has.contains(&project) {
-        let is_in_one = index.state.habitat_of(project) == HabitatKind::Sandbox;
+        let is_in_one = index.state.habitat_on(project, worker?) == HabitatKind::Sandbox;
         return is_in_one.then(|| "Runs in a sandbox.".to_owned());
     }
     Some(match on {
@@ -598,9 +598,10 @@ pub fn is_signed_in(index: &Index, worker: DeviceId, profile: ProfileId) -> bool
 
 pub fn is_signed_in_at(index: &Index, project: ProjectId, profile: ProfileId, on: &Where) -> bool {
     let may = place::may(index, project, on).unwrap_or_default();
-    let kind = index.state.habitat_of(project);
-    may.into_iter()
-        .any(|worker| is_signed_in_on(index, kind, worker, profile))
+    may.into_iter().any(|worker| {
+        let kind = index.state.habitat_on(project, worker);
+        is_signed_in_on(index, kind, worker, profile)
+    })
 }
 
 #[cfg(test)]
@@ -612,6 +613,7 @@ mod tests {
     };
     use meh_link::{
         api::{AgentFailure, AgentsThere, ProjectsThere, WorkerInfo, devices::DeviceState},
+        habitat::Sandboxes,
         keys::DeviceKey,
         pairing::DeviceKind,
         shared::{Device, Profile, Project},
@@ -660,6 +662,7 @@ mod tests {
             group: None,
             no_threads: false,
             most_turns: None,
+            habitat: None,
             concerns: Default::default(),
             suspended: None,
         };
@@ -1155,6 +1158,46 @@ mod tests {
             notice(&bench.index, project, &start(Where::Anywhere, home)),
             None
         );
+    }
+
+    #[test]
+    fn a_new_thread_says_it_runs_in_a_sandbox_only_where_it_does() {
+        let mut bench = Bench::new();
+        bench.index.workers.clear();
+        let project = bench.project;
+        let shared = Project {
+            remote: Some("https://github.com/acme/api.git".into()),
+            ..Project::default()
+        };
+        bench.index.state.projects.insert(project, shared);
+        bench.index.state.habitat = HabitatKind::Sandbox;
+        let claude = add_profile(&mut bench, 1, "Claude");
+        let mut info = WorkerInfo {
+            online: true,
+            ..WorkerInfo::default()
+        };
+        info.projects.has.insert(project);
+        info.agents.profiles.insert(claude);
+        info.agents.installed = vec![Harness::ClaudeCode.name().into()];
+        let mac = add_computer(&mut bench, "mac", info.clone());
+        info.habitats.sandboxes = Some(Sandboxes::Ready);
+        info.habitats.signed_in_for_sandboxes.insert(claude);
+        info.tags.insert("gpu".into());
+        let linux = add_computer(&mut bench, "linux", info);
+        let device = bench.index.state.devices.get_mut(&mac).unwrap();
+        device.habitat = Some(HabitatKind::Worktree);
+        let said = |on| {
+            let start = Start {
+                on: Some(on),
+                profile: Some(claude),
+                ..Start::default()
+            };
+            notice(&bench.index, project, &start)
+        };
+        let in_one = Some("Runs in a sandbox.".to_owned());
+        assert_eq!(said(Where::Computer { id: mac }), None);
+        assert_eq!(said(Where::Computer { id: linux }), in_one);
+        assert_eq!(said(Where::Tag { tag: "gpu".into() }), in_one);
     }
 
     #[test]

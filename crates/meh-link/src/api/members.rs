@@ -345,6 +345,7 @@ impl Setting for ReplaceDevice {
             tags: old.tags,
             no_threads: old.no_threads,
             most_turns: old.most_turns,
+            habitat: old.habitat,
         };
         for runs_on in state.runs_on.values_mut() {
             runs_on.hand_on(self.old, self.device);

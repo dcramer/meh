@@ -89,16 +89,45 @@ pub struct HabitatsThere {
     pub signed_in_for_sandboxes: BTreeSet<ProfileId>,
 }
 
-impl State {
-    pub fn habitat_of(&self, project: ProjectId) -> HabitatKind {
-        match self.projects.get(&project) {
-            Some(its) if its.is_for_chats || its.is_folder => HabitatKind::Worktree,
-            Some(its) => its.habitat.unwrap_or(self.habitat),
-            None => self.habitat,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wanted {
+    Exactly(HabitatKind),
+    AtLeast(HabitatKind),
+}
+
+impl Wanted {
+    pub const AS_PICKED: Self = Self::AtLeast(HabitatKind::Worktree);
+
+    pub fn on(self, state: &State, project: ProjectId, device: DeviceId) -> HabitatKind {
+        match self {
+            Self::Exactly(kind) => kind,
+            Self::AtLeast(kind) => kind.max(state.habitat_on(project, device)),
         }
     }
+}
 
-    pub fn uses_sandboxes(&self) -> bool {
+impl State {
+    fn habitat_picked_for(&self, device: DeviceId) -> Option<HabitatKind> {
+        self.devices.get(&device)?.habitat
+    }
+
+    pub fn habitat_on(&self, project: ProjectId, device: DeviceId) -> HabitatKind {
+        let its = self.projects.get(&project);
+        if its.is_some_and(|its| its.is_for_chats || its.is_folder) {
+            return HabitatKind::Worktree;
+        }
+        let picked = [
+            its.and_then(|its| its.habitat),
+            self.habitat_picked_for(device),
+        ];
+        let least = picked.into_iter().flatten().min();
+        least.unwrap_or(self.habitat)
+    }
+
+    pub fn uses_sandboxes_on(&self, device: DeviceId) -> bool {
+        if let Some(picked) = self.habitat_picked_for(device) {
+            return picked == HabitatKind::Sandbox;
+        }
         let mut all = self.real_projects();
         self.habitat == HabitatKind::Sandbox
             || all.any(|(_, its)| its.habitat == Some(HabitatKind::Sandbox))
@@ -114,7 +143,7 @@ impl Index {
 impl Index {
     fn is_used_there(&self, kind: HabitatKind, device: DeviceId) -> bool {
         let mut there = self.threads.values().filter(|its| its.worker == device);
-        self.state.uses_sandboxes() || there.any(|its| kind_of(its) == kind)
+        self.state.uses_sandboxes_on(device) || there.any(|its| kind_of(its) == kind)
     }
 
     pub fn sign_in_lacks(&self, device: DeviceId, profile: ProfileId) -> HabitatKind {
@@ -145,7 +174,10 @@ impl Index {
             .unwrap_or(match (has_the_usual, is_used) {
                 (true, true) => HabitatKind::Sandbox,
                 (true, false) => HabitatKind::Worktree,
-                (false, _) => self.state.habitat,
+                (false, _) => {
+                    let picked = self.state.habitat_picked_for(device);
+                    picked.unwrap_or(self.state.habitat)
+                }
             })
     }
 }
@@ -259,7 +291,11 @@ pub fn is_signed_in(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shared::Profile;
+    use crate::{
+        keys::DeviceKey,
+        pairing::DeviceKind,
+        shared::{Device, Profile},
+    };
 
     #[test]
     fn a_sign_in_is_for_what_lacks_one() {
@@ -311,6 +347,43 @@ mod tests {
     }
 
     #[test]
+    fn a_worktree_picked_for_the_project_or_the_device_wins() {
+        let (project, device) = (ProjectId::made_at(1), DeviceId::made_at(1));
+        let (worktree, sandbox) = (HabitatKind::Worktree, HabitatKind::Sandbox);
+        for (everywhere, of_project, of_device, lives_in, uses_them) in [
+            (worktree, None, None, worktree, false),
+            (sandbox, None, None, sandbox, true),
+            (sandbox, None, Some(worktree), worktree, false),
+            (worktree, None, Some(sandbox), sandbox, true),
+            (worktree, Some(sandbox), None, sandbox, true),
+            (worktree, Some(sandbox), Some(worktree), worktree, false),
+            (worktree, Some(worktree), Some(sandbox), worktree, true),
+            (worktree, Some(sandbox), Some(sandbox), sandbox, true),
+        ] {
+            let mut state = State {
+                habitat: everywhere,
+                ..State::default()
+            };
+            let its = Project {
+                habitat: of_project,
+                ..Project::default()
+            };
+            state.projects.insert(project, its);
+            let key = DeviceKey::generate().public();
+            let its = Device {
+                habitat: of_device,
+                ..Device::new("mac".into(), DeviceKind::Computer, key)
+            };
+            state.devices.insert(device, its);
+            let case = (everywhere, of_project, of_device);
+            assert_eq!(state.habitat_on(project, device), lives_in, "{case:?}");
+            assert_eq!(state.uses_sandboxes_on(device), uses_them, "{case:?}");
+            let shown = Wanted::AtLeast(sandbox);
+            assert_eq!(shown.on(&state, project, device), sandbox, "{case:?}");
+        }
+    }
+
+    #[test]
     fn a_folder_project_stays_out_of_sandboxes() {
         let project = ProjectId::made_at(1);
         let mut index = Index::default();
@@ -323,7 +396,11 @@ mod tests {
                 ..Project::default()
             },
         );
-        assert_eq!(index.state.habitat_of(project), HabitatKind::Worktree);
+        let device = DeviceId::made_at(1);
+        assert_eq!(
+            index.state.habitat_on(project, device),
+            HabitatKind::Worktree
+        );
         assert!(suits_project(&index, HabitatKind::Worktree, project).is_ok());
         assert!(
             suits_project(&index, HabitatKind::Sandbox, project)

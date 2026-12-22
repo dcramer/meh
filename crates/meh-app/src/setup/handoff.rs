@@ -59,7 +59,7 @@ impl Shell {
         let index = &self.hub.read(cx).index;
         let kind = match self.at {
             At::Thread(thread) => index.lives_in(thread)?,
-            At::New(Some(project)) => index.state.habitat_of(project),
+            At::New(Some(project)) => index.state.habitat_on(project, device),
             _ => return None,
         };
         suits_device(index, kind, device).ok()?;

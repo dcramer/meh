@@ -13,6 +13,7 @@ use crate::{
     names::Named as _,
     over::{Line, then},
     rows::{Head, Row, failed, group, panel, section},
+    settings::habitat::HabitatOf,
     shell::Shell,
     ui::{self, Ring as _, Weight, sentence},
     update_ring,
@@ -538,7 +539,7 @@ impl Shell {
         if let Some(words) = info.to_stay_on.clone().filter(|_| its.is_there()) {
             rows.push(Row::new("Keep it on").detail(words).render(cx));
         }
-        let uses_sandboxes = self.hub.read(cx).index.state.uses_sandboxes();
+        let uses_sandboxes = self.hub.read(cx).index.state.uses_sandboxes_on(id);
         let why = info.why_no_sandboxes();
         if let Some(why) = why.filter(|_| uses_sandboxes && its.is_there()) {
             let copy = why.command.clone().map(|command| {
@@ -591,7 +592,10 @@ impl Shell {
             .child(name)
             .child(tags);
         let mut rows = vec![runs.render(cx)];
-        rows.extend(on.then(|| self.agent_limit_row(id, device, cx)));
+        if on {
+            rows.push(self.agent_limit_row(id, device, cx));
+            rows.push(self.habitat_row(HabitatOf::Device(id), cx));
+        }
         rows.extend([self.group_row(Grouped::Device(id), cx), tags]);
         rows.extend(self.clones_row(id, info, cx));
         rows

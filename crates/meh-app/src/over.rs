@@ -6,7 +6,7 @@ use crate::{
     notifications,
     panel::Permissions,
     rows::needs_you,
-    settings::themes,
+    settings::{habitat::HabitatOf, themes},
     setup::Setup,
     shell::{At, Shell},
     skill_dialog::SkillDialog,
@@ -21,11 +21,7 @@ use meh_client::look::Theme;
 use meh_client::pleasantries::{Moment, say};
 use meh_client::{pull_request::Tone, search::Quoted, sidebar::Place};
 use meh_link::find::score;
-use meh_proto::{
-    id::{ProjectId, ThreadId},
-    profile::Harness,
-    thread::State,
-};
+use meh_proto::{id::ThreadId, profile::Harness, thread::State};
 use std::{
     cmp::Reverse,
     rc::Rc,
@@ -256,7 +252,7 @@ pub enum Kind {
     Models,
     Choices,
     Listeners,
-    Habitats(Option<ProjectId>),
+    Habitats(HabitatOf),
     Channels,
     Themes,
     Skills,

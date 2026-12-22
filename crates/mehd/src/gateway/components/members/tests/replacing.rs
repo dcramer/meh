@@ -41,6 +41,7 @@ async fn the_new_one_is_what_the_old_one_was() {
     assert_eq!((&its.name, &its.group), (&old.name, &old.group));
     assert_eq!((&its.tags, its.no_threads), (&old.tags, old.no_threads));
     assert_eq!((its.most_turns, &its.key), (old.most_turns, &new.key));
+    assert_eq!((its.habitat, old.habitat.is_some()), (old.habitat, true));
     assert!(its.concerns.is_empty(), "its question is settled");
     assert_eq!(home.bench.audited(), ["put tower 2 in the place of tower"]);
 }

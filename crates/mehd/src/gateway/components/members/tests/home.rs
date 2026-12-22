@@ -10,6 +10,7 @@ use crate::gateway::{
 use meh_link::{
     api::{Listed, Report, Scope, WorkerInfo, members::ReplaceDevice, threads::DeleteThread},
     concern::Concern,
+    habitat::HabitatKind,
     shared::Project,
 };
 use meh_proto::{
@@ -105,6 +106,7 @@ impl Home {
             its.tags = ["gpu".to_owned()].into();
             its.no_threads = true;
             its.most_turns = Some(2);
+            its.habitat = Some(HabitatKind::Worktree);
         });
         named.unwrap();
         let new = Worker::joins(gateway, 3);

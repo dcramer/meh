@@ -21,7 +21,7 @@ use meh_link::{
         Commits, HeldMessage, StartThread, Starting, What, WorkerInfo, agents, extensions::SetsUp,
         order, parcels::Parcel, threads::StartedThread,
     },
-    habitat::HabitatKind,
+    habitat::{HabitatKind, Wanted},
     place::{self, NotPlaced, Why},
     shared::Where,
 };
@@ -39,18 +39,18 @@ struct Goes {
     within: Duration,
 }
 
-fn lives_in(view: &View, start: &StartThread) -> Result<HabitatKind> {
+fn wanted(view: &View, start: &StartThread) -> Result<Wanted> {
     let (index, starts) = (view.index(), &view.mine::<threads::State>().starts);
     let its = |thread| index.lives_in(thread).or_else(|| starts.lives_in(thread));
     if let Some(known) = its(start.id) {
-        return Ok(known);
+        return Ok(Wanted::Exactly(known));
     }
     match start.parent {
-        Some(above) => its(above).ok_or_else(|| Failure::from(NOT_THERE_YET).into()),
-        None => {
-            let usual = index.state.habitat_of(start.project);
-            Ok(start.habitat.unwrap_or(usual))
+        Some(above) => {
+            let its = its(above).map(Wanted::Exactly);
+            its.ok_or_else(|| Failure::from(NOT_THERE_YET).into())
         }
+        None => Ok(Wanted::AtLeast(start.habitat.unwrap_or_default())),
     }
 }
 
@@ -77,11 +77,12 @@ fn places(
             starts.placed_on(start.id)?
         }
     };
-    let habitat = lives_in(&view, &start)?;
-    let device = match known {
+    let wanted = wanted(&view, &start)?;
+    let habitat_on = |device| wanted.on(&index.state, start.project, device);
+    let (device, habitat) = match known {
         Some(device) => {
             may_get(index, device, parcel.as_ref())?;
-            device
+            (device, habitat_on(device))
         }
         None => {
             if let Some(its) = SetsUp::noted(&start.notes) {
@@ -90,18 +91,19 @@ fn places(
             }
             let picked = place::pick_to_live_in(
                 index,
-                (start.project, habitat),
+                (start.project, wanted),
                 start.profile,
                 Some(&start.choice.model),
                 &start.on,
             );
             let device = picked.map_err(Failure::from)?;
+            let habitat = habitat_on(device);
             may_get(index, device, parcel.as_ref())?;
             core.save(While::ItsTheGateway, Keep::ForSure, |step| {
                 threads::goes_to(step, start.id, device, (start.parent, habitat))?;
                 threads::start_goes(step, start.id, device, start.message)
             })?;
-            device
+            (device, habitat)
         }
     };
     let mut view = core.view();
@@ -216,13 +218,11 @@ async fn starts_or_waits(
         if threads::is_starting(&view, thread) {
             return Ok(None);
         }
-        let usual = view.index().state.habitat_of(start.project);
-        let wanted = start.habitat.unwrap_or_default().max(usual);
-        let start = StartThread {
-            habitat: Some(wanted),
-            ..start.clone()
-        };
-        lives_in(&view, &start).map(Some)
+        let least = place::surely_lives_in(view.index(), start.project, &start.on);
+        Ok::<_, GatewayError>(Some(match wanted(&view, &start)? {
+            Wanted::Exactly(kind) => kind,
+            Wanted::AtLeast(kind) => kind.max(least),
+        }))
     })?;
     let Some(habitat) = habitat else {
         return Ok(None);
@@ -287,23 +287,26 @@ fn waits(core: &mut Core, start: StartThread, message: MessageId, written: Writt
 fn picks(view: &View, start: &StartThread) -> std::result::Result<DeviceId, NotPlaced> {
     let (project, profile) = (start.project, start.profile);
     let model = Some(&*start.choice.model);
-    let lives_in = lives_in(view, start).map_err(|error| error.to_string())?;
-    let project = (project, lives_in);
+    let wanted = wanted(view, start).map_err(|error| error.to_string())?;
+    let project = (project, wanted);
     place::pick_to_live_in(view.index(), project, profile, model, &start.on)
 }
 
 pub fn waits_for_a_check(view: &View, start: &StartThread) -> bool {
+    let Ok(wanted) = wanted(view, start) else {
+        return false;
+    };
     let could_be = |id: &DeviceId| match start.on {
         Where::Computer { id: only } => *id == only,
         Where::Tag { .. } | Where::Anywhere => true,
     };
+    let state = &view.index().state;
+    let is_for_one = |id: &DeviceId| wanted.on(state, start.project, *id) == HabitatKind::Sandbox;
     let mut workers = view.index().workers.iter();
     let is_checking = |(id, info): (&DeviceId, &WorkerInfo)| {
-        info.online && info.is_checking_for_sandboxes() && could_be(id)
+        info.online && info.is_checking_for_sandboxes() && could_be(id) && is_for_one(id)
     };
-    workers.any(is_checking)
-        && lives_in(view, start).is_ok_and(|kind| kind == HabitatKind::Sandbox)
-        && matches!(picks(view, start), Err(why) if why.why == Why::Offline)
+    workers.any(is_checking) && matches!(picks(view, start), Err(why) if why.why == Why::Offline)
 }
 
 pub fn can_start(view: &View, thread: ThreadId) -> bool {

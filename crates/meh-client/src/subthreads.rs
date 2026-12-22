@@ -82,6 +82,7 @@ mod tests {
                 group: None,
                 no_threads: false,
                 most_turns: None,
+                habitat: None,
                 concerns: Default::default(),
                 suspended: None,
             };

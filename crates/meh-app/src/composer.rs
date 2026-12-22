@@ -27,7 +27,8 @@ use meh_client::{
 };
 use meh_link::{
     api::{StartThread, profiles::Room, threads::StopThread},
-    habitat, place,
+    habitat::{self, Wanted},
+    place,
     shared::Where,
 };
 use meh_proto::{
@@ -513,9 +514,9 @@ impl Shell {
         let on = Where::Computer { id: listed.worker };
         let (project, profile) = (listed.project, listed.summary.profile);
         let model = Some(&*listed.summary.choice.model);
-        let usual = index.state.habitat_of(project);
-        let kind = usual.max(index.lives_in(thread).unwrap_or_default());
-        let refused = place::pick_signed_in(index, (project, kind), profile, model, &on).err();
+        let wanted = Wanted::AtLeast(index.lives_in(thread).unwrap_or_default());
+        let kind = wanted.on(&index.state, project, listed.worker);
+        let refused = place::pick_signed_in(index, (project, wanted), profile, model, &on).err();
         if let Some(why) = refused.filter(|why| !why.may_be_later()) {
             return self.cant(sentence(&why.words), cx);
         }

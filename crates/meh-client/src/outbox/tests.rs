@@ -89,6 +89,7 @@ impl Trial {
             group: None,
             no_threads: false,
             most_turns: None,
+            habitat: None,
             suspended: None,
             concerns: Default::default(),
         };

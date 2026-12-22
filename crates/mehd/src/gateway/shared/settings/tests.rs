@@ -78,6 +78,7 @@ fn device() -> Device {
         group: None,
         no_threads: false,
         most_turns: Some(3),
+        habitat: None,
         concerns: BTreeMap::new(),
         suspended: None,
     }

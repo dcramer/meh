@@ -303,6 +303,20 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
             },
             "had site run threads as other projects do",
         ),
+        (
+            Change::DeviceHabitat {
+                device,
+                habitat: Some(HabitatKind::Worktree),
+            },
+            "had new threads on big one run in a worktree",
+        ),
+        (
+            Change::DeviceHabitat {
+                device,
+                habitat: None,
+            },
+            "had big one run threads as other devices do",
+        ),
     ] {
         assert_eq!(all.does(&change), words);
         let sent = serde_json::to_string(&change).unwrap();

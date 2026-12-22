@@ -9,45 +9,58 @@ use meh_link::{
     api::settings::Change,
     habitat::{HabitatKind, is_on_github},
 };
-use meh_proto::id::ProjectId;
+use meh_proto::id::{DeviceId, ProjectId};
 
 const AS_THE_REST: &str = "Same as the rest";
 
-fn change(of: Option<ProjectId>, to: Option<HabitatKind>) -> Change {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HabitatOf {
+    Everything,
+    Project(ProjectId),
+    Device(DeviceId),
+}
+
+fn change(of: HabitatOf, habitat: Option<HabitatKind>) -> Change {
     match of {
-        Some(project) => Change::ProjectHabitat {
-            project,
-            habitat: to,
+        HabitatOf::Everything => Change::Habitat {
+            habitat: habitat.unwrap_or_default(),
         },
-        None => Change::Habitat {
-            habitat: to.unwrap_or_default(),
-        },
+        HabitatOf::Project(project) => Change::ProjectHabitat { project, habitat },
+        HabitatOf::Device(device) => Change::DeviceHabitat { device, habitat },
     }
 }
 
 impl Shell {
-    fn picked_habitat(&self, of: Option<ProjectId>, cx: &App) -> Option<HabitatKind> {
+    fn picked_habitat(&self, of: HabitatOf, cx: &App) -> Option<HabitatKind> {
         let state = &self.hub.read(cx).index.state;
         match of {
-            Some(project) => state.projects.get(&project)?.habitat,
-            None => Some(state.habitat),
+            HabitatOf::Everything => Some(state.habitat),
+            HabitatOf::Project(project) => state.projects.get(&project)?.habitat,
+            HabitatOf::Device(device) => state.devices.get(&device)?.habitat,
         }
     }
 
-    pub fn habitat_row(&self, of: Option<ProjectId>, cx: &mut Context<Self>) -> Stateful<Div> {
-        let state = &self.hub.read(cx).index.state;
+    fn lacks_what_a_sandbox_needs(&self, of: HabitatOf, cx: &App) -> bool {
+        let HabitatOf::Project(id) = of else {
+            return false;
+        };
+        let index = &self.hub.read(cx).index;
+        let project = index.state.projects.get(&id);
+        let is_in_one = |device| index.state.habitat_on(id, device) == HabitatKind::Sandbox;
+        project.is_some_and(|its| !is_on_github(its))
+            && index.workers.keys().copied().any(is_in_one)
+    }
+
+    pub fn habitat_row(&self, of: HabitatOf, cx: &mut Context<Self>) -> Stateful<Div> {
         let picked = self.picked_habitat(of, cx);
-        let its =
-            of.and_then(|project| Some((state.habitat_of(project), state.projects.get(&project)?)));
-        let cant = its
-            .is_some_and(|(kind, project)| kind == HabitatKind::Sandbox && !is_on_github(project));
+        let cant = self.lacks_what_a_sandbox_needs(of, cx);
         let detail = match (of, picked) {
-            (Some(_), _) if cant => "It isn't on GitHub, which a sandbox needs.",
-            (Some(_), _) => "",
-            (None, Some(HabitatKind::Sandbox)) => {
+            _ if cant => "It isn't on GitHub, which a sandbox needs.",
+            (HabitatOf::Everything, Some(HabitatKind::Sandbox)) => {
                 "Where new threads run. Chats stay in a worktree."
             }
-            (None, _) => "Where new threads run.",
+            (HabitatOf::Everything, _) => "Where new threads run.",
+            (HabitatOf::Project(_) | HabitatOf::Device(_), _) => "",
         };
         let words = picked.map_or(AS_THE_REST, HabitatKind::name);
         let is_experimental = picked.is_some_and(HabitatKind::is_experimental);
@@ -64,7 +77,7 @@ impl Shell {
             .render(cx)
     }
 
-    pub fn habitat_lines(&self, of: Option<ProjectId>, cx: &App) -> Vec<Line> {
+    pub fn habitat_lines(&self, of: HabitatOf, cx: &App) -> Vec<Line> {
         let picked = self.picked_habitat(of, cx);
         let everywhere = self.hub.read(cx).index.state.habitat;
         let line = |to: Option<HabitatKind>, name: &str, detail: &str| Line {
@@ -73,7 +86,8 @@ impl Shell {
             is_experimental: to.is_some_and(HabitatKind::is_experimental),
             ..Line::new(name, move |shell, _, cx| shell.change(change(of, to), cx))
         };
-        let as_the_rest = of.map(|_| line(None, AS_THE_REST, everywhere.name()));
+        let has_a_rest = of != HabitatOf::Everything;
+        let as_the_rest = has_a_rest.then(|| line(None, AS_THE_REST, everywhere.name()));
         let kinds = HabitatKind::ALL.map(|kind| line(Some(kind), kind.name(), kind.about()));
         as_the_rest.into_iter().chain(kinds).collect()
     }

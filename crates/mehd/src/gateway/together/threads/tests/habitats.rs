@@ -80,6 +80,58 @@ async fn a_subthread_lives_as_the_thread_above_it_whatever_was_picked_since() {
     home.near.is_asked(starts_in(HabitatKind::Sandbox)).await;
 }
 
+fn keeps_to_worktrees(home: &Home, on: &Worker) {
+    let picked = home.bench.edits(|state| {
+        let device = state.devices.get_mut(&on.id).unwrap();
+        device.habitat = Some(HabitatKind::Worktree);
+    });
+    picked.unwrap();
+}
+
+#[tokio::test]
+async fn a_device_can_keep_to_worktrees_while_the_others_have_sandboxes() {
+    let mut home = Home::new();
+    uses_sandboxes(&home);
+    keeps_to_worktrees(&home, &home.near);
+    says(&home, &home.far, Sandboxes::Ready);
+    home.start.on = Where::Computer { id: home.near.id };
+    let _started = home.starts();
+    home.near.is_asked(starts_in(HabitatKind::Worktree)).await;
+    home.start.id = ThreadId::made_at(2);
+    home.start.on = Where::Computer { id: home.far.id };
+    let _started = home.starts();
+    home.far.is_asked(starts_in(HabitatKind::Sandbox)).await;
+
+    says(&home, &home.near, Sandboxes::Ready);
+    home.start.id = ThreadId::made_at(3);
+    home.start.on = Where::Computer { id: home.near.id };
+    home.start.habitat = Some(HabitatKind::Sandbox);
+    let asked = start_thread(home.gateway.clone(), home.someone(), home.start.clone());
+    let _starting = tokio::spawn(asked);
+    home.near.is_asked(starts_in(HabitatKind::Sandbox)).await;
+}
+
+#[tokio::test]
+async fn a_device_that_keeps_to_worktrees_is_no_way_out_of_a_sandbox() {
+    let mut home = Home::new();
+    uses_sandboxes(&home);
+    keeps_to_worktrees(&home, &home.near);
+    says(&home, &home.far, Sandboxes::Ready);
+    let above = home.start.id;
+    let mut sandboxed = home.its();
+    sandboxed.is_sandboxed = true;
+    home.has(&home.far, &[(above, sandboxed)]);
+    home.start.parent = Some(above);
+    home.start.id = ThreadId::made_at(2);
+    home.start.on = Where::Computer { id: home.near.id };
+    home.start.habitat = Some(HabitatKind::Worktree);
+    let refused = home.starts().await.unwrap().unwrap_err();
+    assert_eq!(refused.to_string(), "gpu-2 has to update to run sandboxes");
+    says(&home, &home.near, Sandboxes::Ready);
+    let _started = home.starts();
+    home.near.is_asked(starts_in(HabitatKind::Sandbox)).await;
+}
+
 #[tokio::test]
 async fn a_thread_goes_on_starting_in_the_habitat_it_was_sent_with() {
     let mut home = Home::new();

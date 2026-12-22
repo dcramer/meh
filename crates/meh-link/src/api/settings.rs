@@ -152,6 +152,10 @@ pub enum Change {
         project: ProjectId,
         habitat: Option<HabitatKind>,
     },
+    DeviceHabitat {
+        device: DeviceId,
+        habitat: Option<HabitatKind>,
+    },
     #[serde(rename = "project_setup", alias = "pick_skills", alias = "diagnostics")]
     FromAnOlderApp {},
 }
@@ -418,6 +422,10 @@ impl Setting for Change {
                 let habitat = habitat.map(known_one).transpose()?;
                 there(&mut state.projects, project, "project")?.habitat = habitat;
             }
+            Self::DeviceHabitat { device, habitat } => {
+                let habitat = habitat.map(known_one).transpose()?;
+                there(&mut state.devices, device, "device")?.habitat = habitat;
+            }
         }
         Ok(())
     }
@@ -554,6 +562,16 @@ impl Setting for Change {
                         format!("had new threads of {project} run in a sandbox")
                     }
                     Some(_) => format!("had new threads of {project} run in a worktree"),
+                }
+            }
+            Self::DeviceHabitat { device, habitat } => {
+                let device = state.device_name(*device);
+                match habitat {
+                    None => format!("had {device} run threads as other devices do"),
+                    Some(HabitatKind::Sandbox) => {
+                        format!("had new threads on {device} run in a sandbox")
+                    }
+                    Some(_) => format!("had new threads on {device} run in a worktree"),
                 }
             }
         }

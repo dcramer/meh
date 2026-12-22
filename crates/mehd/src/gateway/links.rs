@@ -16,7 +16,8 @@ use meh_link::{
         ForThread, Index, Order, Report, SuggestionAct, There, ThreadCommand, What, WorkerCommand,
         mcp, order,
     },
-    habitat, place,
+    habitat::{self, Wanted},
+    place,
 };
 use meh_proto::{
     event::Offer,
@@ -267,8 +268,8 @@ fn starts_one_in_the_wrong_place(index: &Index, on: DeviceId, what: &What) -> Op
         _ => false,
     };
     let its = index.threads.get(thread).filter(|_| splits_off)?;
-    let usual = index.state.habitat_of(its.project);
-    let kind = usual.max(index.lives_in(*thread).unwrap_or_default());
+    let wanted = Wanted::AtLeast(index.lives_in(*thread).unwrap_or_default());
+    let kind = wanted.on(&index.state, its.project, on);
     let its = index.workers.get(&on);
     let says_nothing = its.is_none_or(|its| its.habitats.sandboxes.is_none());
     let why = habitat::suits_device(index, kind, on).err();

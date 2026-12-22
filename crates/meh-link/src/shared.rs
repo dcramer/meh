@@ -318,6 +318,8 @@ pub struct Device {
     pub no_threads: bool,
     #[serde(default)]
     pub most_turns: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub habitat: Option<HabitatKind>,
     #[serde(default)]
     pub concerns: BTreeMap<Concern, u64>,
     #[serde(default)]
@@ -335,6 +337,7 @@ impl Device {
             group: None,
             no_threads: false,
             most_turns: None,
+            habitat: None,
             concerns: BTreeMap::new(),
             suspended: None,
         }

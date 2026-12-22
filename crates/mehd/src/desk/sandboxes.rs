@@ -132,7 +132,7 @@ impl Desk {
     pub async fn keeps_seeing_if_it_can_run_sandboxes(self) {
         while !self.sees_if_it_can_run_sandboxes().await {
             let begins = self.0.began_to_use_sandboxes.notified();
-            if self.state().uses_sandboxes() {
+            if self.state().uses_sandboxes_on(self.own()) {
                 let _ = tokio::time::timeout(LOOKS_AGAIN, begins).await;
             } else {
                 begins.await;
