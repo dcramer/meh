@@ -119,6 +119,8 @@ fn the_right_code_lets_it_in_and_a_wrong_one_says_so_and_can_be_typed_again() {
     its.comes_in(mac, &code()).unwrap();
     assert_eq!(its.waiting(), [("ThinkPad".into(), 0)]);
     assert!(its.is_there(mac));
+    assert_eq!(its.knocks(mac, "MacBook"), Knocked::Heard);
+    assert_eq!(its.waiting().len(), 1, "it knocked just before it heard");
 }
 
 #[test]

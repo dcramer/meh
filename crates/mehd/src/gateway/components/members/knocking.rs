@@ -63,6 +63,9 @@ pub fn knock(view: &mut View, asked: Knock, now_ms: u64) -> Result<Knocked> {
     if now_ms < view.mine::<State>().knocks.quiet_until_ms {
         return Ok(Knocked::TurnedAway);
     }
+    if view.index().state.devices.contains_key(&device) {
+        return Ok(Knocked::Heard);
+    }
     change(view, |knocks| {
         knocks.forgets(now_ms);
         if let Some(known) = knocks.at(device) {
