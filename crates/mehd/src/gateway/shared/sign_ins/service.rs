@@ -767,11 +767,11 @@ impl Services {
             .header(ACCEPT, "application/json, text/event-stream")
             .body(hello.to_string());
         let reply = asking.send().await.map_err(|_| unreachable(server))?;
-        let header = reply.headers().get(WWW_AUTHENTICATE);
-        let header = header.and_then(|header| header.to_str().ok());
+        let challenges = reply.headers().get_all(WWW_AUTHENTICATE).iter();
+        let challenges: Vec<_> = challenges.filter_map(|it| it.to_str().ok()).collect();
         Ok(Greeting {
             lets_everybody_in: reply.status().is_success(),
-            challenge: header.unwrap_or_default().to_owned(),
+            challenge: that_signs_in(&challenges).to_owned(),
         })
     }
 
@@ -1047,6 +1047,22 @@ fn well_known(at: &Url, name: &str) -> Vec<Url> {
     all.iter().filter_map(|path| at.join(path).ok()).collect()
 }
 
+fn that_signs_in<'a>(challenges: &[&'a str]) -> &'a str {
+    let is_bearer = |its: &&&str| {
+        let scheme = its.split(' ').next();
+        scheme.is_some_and(|scheme| scheme.eq_ignore_ascii_case("bearer"))
+    };
+    let names_it = |its: &&&str| part(its, "resource_metadata").is_some();
+    let from_bearer = |its: &'a str| {
+        let at = its.to_ascii_lowercase().find("bearer ").unwrap_or(0);
+        &its[at..]
+    };
+    let challenges: Vec<_> = challenges.iter().map(|its| from_bearer(its)).collect();
+    let its = challenges.iter().filter(is_bearer).find(names_it);
+    let its = its.or_else(|| challenges.iter().find(is_bearer));
+    its.or(challenges.first()).copied().unwrap_or_default()
+}
+
 fn part(challenge: &str, name: &str) -> Option<String> {
     let start = challenge.find(&format!("{name}=\""))? + name.len() + 2;
     let value = challenge[start..].split('"').next()?;
@@ -1077,7 +1093,7 @@ mod tests {
         extract::{Request, State},
         http::{HeaderMap, StatusCode},
         middleware::{Next, from_fn_with_state},
-        response::{IntoResponse, Response},
+        response::{AppendHeaders, IntoResponse, Response},
         routing::{get, post},
     };
     use meh_link::{
@@ -1131,6 +1147,18 @@ mod tests {
             server.metadata, server.scope
         );
         (StatusCode::UNAUTHORIZED, [(WWW_AUTHENTICATE, challenge)])
+    }
+
+    async fn two_ways(State(server): State<Server>) -> impl IntoResponse {
+        let bearer = format!(
+            "Bearer resource_metadata=\"{}\", scope=\"read\"",
+            server.metadata
+        );
+        let both = [
+            (WWW_AUTHENTICATE, "Basic realm=\"its\"".to_owned()),
+            (WWW_AUTHENTICATE, bearer),
+        ];
+        (StatusCode::UNAUTHORIZED, AppendHeaders(both))
     }
 
     async fn metadata(State(server): State<Server>) -> Json<Value> {
@@ -1255,6 +1283,7 @@ mod tests {
         let router = Router::new()
             .route("/mcp", post(mcp))
             .route("/its-metadata", get(metadata))
+            .route("/two-ways", post(two_ways))
             .route("/.well-known/oauth-protected-resource/mcp", get(metadata))
             .route("/open", post(|| async { "hello" }))
             .route("/.well-known/oauth-protected-resource/open", get(metadata))
@@ -1690,6 +1719,36 @@ mod tests {
         let mut said = about_meh(&redirects);
         said["client_id"] = PUBLISHED_AT.into();
         assert_eq!(published, said);
+    }
+
+    #[tokio::test]
+    async fn a_server_can_name_its_sign_in_after_another_way_in() {
+        let server = serve(|_| {}).await;
+        let address = format!("{}/two-ways", server.at);
+        let sign_ins = Services::default();
+        let (url, _) = sign_ins.begin_at(&address, REDIRECT.into()).await.unwrap();
+        let url = Url::parse(&url).unwrap();
+        assert!(url.path().ends_with("/authorize"));
+        let mut asks = url.query_pairs();
+        assert!(asks.any(|(name, value)| name == "scope" && value == "read"));
+    }
+
+    #[test]
+    fn what_other_ways_in_say_isnt_mixed_with_the_sign_in() {
+        let named = "Bearer resource_metadata=\"https://a.example/its\"";
+        let other = "DPoP scope=\"another\"";
+        for all in [[named, other], [other, named]] {
+            assert_eq!(that_signs_in(&all), named);
+        }
+        let plain = "bearer scope=\"read\"";
+        assert_eq!(that_signs_in(&[other, plain]), plain);
+        let anothers = "DPoP resource_metadata=\"https://a.example/another\"";
+        assert_eq!(that_signs_in(&[plain, anothers]), plain);
+        assert_eq!(that_signs_in(&[plain, named]), named);
+        let in_one = format!("{other}, {named}");
+        assert_eq!(that_signs_in(&[other, &in_one]), named);
+        assert_eq!(that_signs_in(&[other]), other);
+        assert_eq!(that_signs_in(&[]), "");
     }
 
     #[tokio::test]
