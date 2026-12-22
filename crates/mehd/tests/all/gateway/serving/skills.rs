@@ -63,11 +63,11 @@ impl Service {
 impl Bench {
     async fn looks_again(&self, connector: ConnectorId) {
         let connector = connector.into();
-        self.remote
-            .app
-            .ask(TryConnector { connector })
-            .await
-            .unwrap();
+        let joins_one_under_way = TryConnector { connector };
+        let begins_after_it = TryConnector { connector };
+        for asked in [joins_one_under_way, begins_after_it] {
+            self.remote.app.ask(asked).await.unwrap();
+        }
     }
 
     async fn listed(&mut self, connector: ConnectorId, wanted: Standing) -> ConnectorSkill {

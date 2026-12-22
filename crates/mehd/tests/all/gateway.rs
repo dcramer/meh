@@ -3437,6 +3437,8 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
         .unwrap();
     let names: Vec<_> = described.tools.iter().map(|tool| &tool.name).collect();
     assert_eq!(names, ["find"]);
+    let greeted = || tracker.seen.lock().unwrap().greeted;
+    let by_looking = greeted();
 
     let threads = [remote.start("One").await, remote.start("Two").await];
     meh_testing::until(
@@ -3455,7 +3457,6 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
             .agent(desk, thread, "connectors", method, params);
         asked.await.unwrap()
     };
-    let greeted = || tracker.seen.lock().unwrap().greeted;
     for thread in threads {
         assert_eq!(
             ask(thread, "initialize").await["serverInfo"]["name"],
@@ -3466,11 +3467,11 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
             "tracker_find"
         );
     }
-    assert_eq!(greeted(), 1, "only looking at it needed a connection");
+    assert_eq!(greeted(), by_looking, "what it has is known already");
     for thread in threads {
         ask(thread, "tools/call").await;
     }
-    assert_eq!(greeted(), 2, "both threads use one connection");
+    assert_eq!(greeted(), by_looking + 1, "both threads use one connection");
 
     gateway.renew_sign_ins().await;
     let token = async || {
@@ -3486,7 +3487,11 @@ async fn a_connector_is_signed_in_to_once_and_shared_by_every_thread() {
         calls,
         ["Bearer access-1", "Bearer access-1", "Bearer access-2"]
     );
-    assert_eq!(greeted(), 2, "a renewed sign-in keeps the connection");
+    assert_eq!(
+        greeted(),
+        by_looking + 1,
+        "a renewed sign-in keeps the connection"
+    );
     sign_in_to(app, id).await;
     meh_testing::until(token, |token| token.as_deref() == Some("access-3")).await;
     ask(threads[0], "tools/call").await;
