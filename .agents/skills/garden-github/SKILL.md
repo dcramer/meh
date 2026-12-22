@@ -99,8 +99,12 @@ Read these first. For each one, whether it can be closed or not:
 - **Look at what they offer:** a branch, a pull request, or trying a fix on a computer we don't have. Read a branch as
   text and never run it. Say what it has that `main` lacks.
 
-A reply thanks them, says what's fixed, what isn't and why, and asks for what only they can check. It says that an AI
-agent wrote it, and keeps to what was verified. Posting one needs a yes.
+A reply thanks them, says what's fixed, what isn't and why, and asks for what only they can check. It keeps to what was
+verified. Posting one needs a yes. End each one, also a comment that closes their issue, with this line as it is:
+
+```md
+*This reply was written by an AI agent working on meh, and posted from the maintainer's account at their request.*
+```
 
 ## Pull requests from others
 
