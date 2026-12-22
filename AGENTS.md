@@ -44,9 +44,12 @@ Use `--workspace`, and choose tests with `-E`.
 - Then push `main` without asking. We don't leave PRs open for review — if GitHub's ruleset blocks a direct push, push
   a short-lived branch, open a PR and merge it immediately (`gh pr merge --rebase --delete-branch`). Pushing `main`
   publishes `web/site`, so check that it deployed. If commits you didn't make go along, say which.
-- `Fixes #12` closes an issue. File a bug you find but won't fix, without private details: issues will be public.
-  Label it: one of `bug`, `enhancement`, `spec` or `dev`, its platform if it's only there, and its part. `gh label list`
-  says what each is for.
+- Fix a bug you find in the code you're changing, if you know its cause: in the same piece of work, in a commit of its
+  own, with a line in your report. Don't look for more, tidy what works, or ask about it.
+- File a bug only if it's separate work: it's in other code, its cause isn't clear, or the fix needs the person's
+  decision, another device or account, a change of design, or is a much larger job. Leave out private details: issues will
+  be public. Label it: one of `bug`, `enhancement`, `spec` or `dev`, its platform if it's only there, and its part.
+  `gh label list` says what each is for. `Fixes #12` closes an issue.
 - End AI commits with `Co-Authored-By: ` and the agent's name and attribution byline.
 
 ## Conventions

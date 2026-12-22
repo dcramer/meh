@@ -65,8 +65,6 @@ Take the first that fits:
    Bring it into the one rule as it works today, ask, and carry on with the rest.
 4. **Nobody would notice.** Take the simpler one, and say so in the commit.
 
-A bug that consolidating doesn't fix gets a commit of its own, or an issue.
-
 ## Don't lose anything
 
 Most consolidations here broke something, and nearly always one of these. Compare with the code before, for every
