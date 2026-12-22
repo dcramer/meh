@@ -204,6 +204,7 @@ async fn serves(folder: &meh_testing::Folder, service: Arc<Service>) -> (PathBuf
         "#!/bin/sh".to_owned(),
         format!("export SSL_CERT_FILE='{}'", roots.display()),
         format!("export MEH_PRETEND_INTERNET={at}"),
+        "export MEH_PRETEND_ALWAYS_SAYS_GO_ON=1".to_owned(),
         format!("exec '{}' \"$@\"\n", env!("CARGO_BIN_EXE_mehd")),
     ];
     let mehd = folder.write("mehd", mehd.join("\n"));

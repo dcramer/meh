@@ -54,3 +54,7 @@ pub fn nearby() -> Option<Vec<String>> {
     let all = addresses.split(',').filter(|address| !address.is_empty());
     name().map(|_| all.map(str::to_owned).collect())
 }
+
+pub fn mehd_always_says_go_on() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("MEH_PRETEND_ALWAYS_SAYS_GO_ON").is_some()
+}
