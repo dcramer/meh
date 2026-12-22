@@ -211,16 +211,21 @@ impl Config {
         Ok(())
     }
 
-    pub fn become_gateway(&mut self, home: &Home, listen: Vec<IpAddr>) -> Result<(), JoinError> {
+    pub fn become_gateway(
+        &mut self,
+        home: &Home,
+        named: Option<Vec<IpAddr>>,
+    ) -> Result<(), JoinError> {
         match &mut self.role {
             Role::Worker { paired, .. } => {
                 return Err(JoinError::Taken(paired.gateway_name.clone()));
             }
-            Role::Gateway { listen: held, .. } if listen.is_empty() || *held == listen => {
-                return Ok(());
-            }
-            Role::Gateway { listen: held, .. } => *held = listen,
+            Role::Gateway { listen: held, .. } => match named {
+                Some(listen) if listen != *held => *held = listen,
+                _ => return Ok(()),
+            },
             role => {
+                let listen = named.unwrap_or_default();
                 *role = Role::Gateway {
                     port: free_port(&listen),
                     listen,
@@ -349,7 +354,7 @@ mod tests {
             to: Some(paired.clone()),
         };
         let listen: Vec<IpAddr> = vec!["127.0.0.1".parse().unwrap()];
-        config.become_gateway(&home, listen.clone()).unwrap();
+        config.become_gateway(&home, Some(listen.clone())).unwrap();
         let stays = Role::Gateway {
             listen,
             port: PORTS.start,
@@ -357,6 +362,12 @@ mod tests {
             to: Some(paired),
         };
         assert_eq!(Config::load(&home).unwrap().role, stays);
+        config.become_gateway(&home, None).unwrap();
+        assert_eq!(config.role, stays, "nobody named another");
+        config.become_gateway(&home, Some(vec![])).unwrap();
+        let finds_them =
+            |role: &Role| matches!(role, Role::Gateway { listen, .. } if listen.is_empty());
+        assert!(finds_them(&Config::load(&home).unwrap().role));
     }
 
     #[test]
@@ -364,7 +375,7 @@ mod tests {
         let dir = meh_testing::Folder::new();
         let home = Home(dir.clone());
         let mut config = Config::load(&home).unwrap();
-        config.become_gateway(&home, vec![]).unwrap();
+        config.become_gateway(&home, None).unwrap();
         assert!(matches!(&config.role, Role::Gateway { port, .. } if PORTS.contains(port)));
         assert_eq!(Config::load(&home).unwrap(), config);
         assert_eq!(

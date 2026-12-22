@@ -466,7 +466,7 @@ async fn a_gateway_is_only_lost_once_it_doesnt_answer() {
     net.gpu.stop();
     config.leave(&home).unwrap();
     assert_eq!(net.gpu.config().role, Role::Undecided);
-    config.become_gateway(&home, vec![]).unwrap();
+    config.become_gateway(&home, None).unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -113,7 +113,7 @@ async fn run(run: Run) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
     };
     if run.gateway {
-        config.become_gateway(&home, run.listen)?;
+        config.become_gateway(&home, cli::Listen::named(&run.listen)?)?;
     }
     if let Some(address) = &run.join {
         cli::join(&home, &mut config, address, run.code.as_ref()).await?;

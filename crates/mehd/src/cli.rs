@@ -12,7 +12,7 @@ mod setup;
 mod standing;
 mod updates;
 
-pub use commands::{Cli, Command, Run, Service};
+pub use commands::{Cli, Command, Listen, Run, Service};
 pub use reach::with_itself;
 pub use setup::join;
 

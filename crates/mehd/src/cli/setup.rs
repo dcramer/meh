@@ -1,5 +1,5 @@
 use super::{
-    commands::Setup,
+    commands::{Listen, Setup},
     confirm,
     out::Out,
     reach::{app_folder, not_set_up, way},
@@ -34,6 +34,7 @@ pub async fn run(what: Setup, out: Out) -> Result<()> {
             let mut config = Config::load(&home)?;
             leave_if_lost(&home, &mut config, leave).await?;
             let was = config.role.clone();
+            let listen = Listen::named(&listen).map_err(Problem::usage)?;
             config.become_gateway(&home, listen).map_err(taken)?;
             if config.role != was || !is_already_up(&home).await {
                 start_service(&home, out)?;

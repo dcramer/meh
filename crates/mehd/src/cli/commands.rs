@@ -1,7 +1,44 @@
 use super::manual;
 use clap::{Args, Parser, Subcommand};
 use meh_link::{pairing::Code, release::VERSION};
-use std::net::IpAddr;
+use std::{net::IpAddr, str::FromStr};
+
+const LISTEN: &str = "Listen on this address only, not on the local network and VPNs it finds. auto finds them again";
+const FINDS_THEM: &str = "auto";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Listen {
+    WhereItCan,
+    At(IpAddr),
+}
+
+impl FromStr for Listen {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        if text == FINDS_THEM {
+            return Ok(Self::WhereItCan);
+        }
+        let ip = text.parse().map(Self::At);
+        ip.map_err(|_| format!("it's an IP address, or {FINDS_THEM}"))
+    }
+}
+
+impl Listen {
+    pub fn named(all: &[Self]) -> Result<Option<Vec<IpAddr>>, String> {
+        let ips = all.iter().filter_map(|it| match it {
+            Self::At(ip) => Some(*ip),
+            Self::WhereItCan => None,
+        });
+        let ips: Vec<_> = ips.collect();
+        if !ips.is_empty() && ips.len() < all.len() {
+            return Err(format!(
+                "--listen takes {FINDS_THEM} or addresses, not both"
+            ));
+        }
+        Ok((!all.is_empty()).then_some(ips))
+    }
+}
 
 #[derive(Parser)]
 #[command(
@@ -38,11 +75,12 @@ pub struct Run {
     #[arg(help = "The one-time code from the app", long)]
     pub code: Option<Code>,
     #[arg(
-        help = "Listen on this address instead of the local network and Tailscale",
+        help = LISTEN,
         long,
+        value_name = "ADDRESS",
         requires = "gateway"
     )]
-    pub listen: Vec<IpAddr>,
+    pub listen: Vec<Listen>,
 }
 
 #[derive(Subcommand)]
@@ -131,10 +169,11 @@ pub enum Setup {
         #[arg(help = "The one-time code from the app", long)]
         code: Option<Code>,
         #[arg(
-            help = "Listen on this address instead of the local network and Tailscale",
-            long
+            help = LISTEN,
+            long,
+            value_name = "ADDRESS"
         )]
-        listen: Vec<IpAddr>,
+        listen: Vec<Listen>,
         #[arg(
             help = "First leave the gateway this device belongs to, if that doesn't answer",
             long
@@ -177,4 +216,24 @@ pub enum Setup {
         #[arg(help = "Also delete every thread, worktree and sign-in here", long)]
         delete_threads: bool,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn where_to_listen_is_kept_named_or_found_again() {
+        let named = |all: &[&str]| {
+            let all: Result<Vec<Listen>, _> = all.iter().map(|it| it.parse()).collect();
+            Listen::named(&all?)
+        };
+        assert_eq!(named(&[]), Ok(None));
+        assert_eq!(named(&["auto"]), Ok(Some(vec![])));
+        let both = ["10.8.0.2", "192.168.1.24"];
+        let ips = both.map(|ip| ip.parse().unwrap()).to_vec();
+        assert_eq!(named(&both), Ok(Some(ips)));
+        assert!(named(&["auto", "10.8.0.2"]).is_err());
+        assert!(named(&["wg0"]).is_err());
+    }
 }
