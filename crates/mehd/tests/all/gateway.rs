@@ -5,7 +5,7 @@ use crate::{
 use meh_link::{
     answer::FailureKind,
     api::{
-        AgentVersion, ErrorCode, FoundAccount, Hidden, Index, Input, Moved, News, Open,
+        AgentVersion, ErrorCode, FoundAccount, Hidden, InTurn, Index, Input, Moved, News, Open,
         StartThread, SuggestionAct, ThreadCommand, ThreadNews, Why, WorkerCommand, WorkerInfo,
         connectors,
         connectors::{TryConnector, WayIn},
@@ -495,9 +495,10 @@ impl Runtime for Echoes {
         by: &'a str,
         id: &'a str,
         inputs: Vec<Input>,
+        in_turn: Option<InTurn>,
     ) -> Reply<'a, Option<String>> {
         let services = self.services().services.clone();
-        Box::pin(async move { services.use_screen(thread, by, id, inputs).await })
+        Box::pin(async move { services.use_screen(thread, by, id, inputs, in_turn).await })
     }
     fn start_terminal(&self, spec: TerminalSpec) -> Reply<'_, ()> {
         let services = self.services().services.clone();

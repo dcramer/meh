@@ -1,7 +1,5 @@
-use crate::{
-    adapter::terms::{self, Rules},
-    json_lines,
-};
+use crate::adapter::terms::{self, Rules};
+use meh_proto::json_lines;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},

@@ -357,7 +357,7 @@ async fn a_thread_shows_what_runs_in_its_room_and_beside_it() {
     for by in ["browser", "phone"] {
         assert!(runtime.has_screen(it.its, by, "a"), "{by}");
     }
-    let used = runtime.use_screen(it.its, "phone", "a", vec![]).await;
+    let used = runtime.use_screen(it.its, "phone", "a", vec![], None).await;
     drop(used);
     assert!(it.host.was_asked("use_screen") && !it.liar.was_asked("use_screen"));
 }

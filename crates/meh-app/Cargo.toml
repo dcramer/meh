@@ -21,6 +21,7 @@ meh-link.workspace = true
 meh-pages.workspace = true
 meh-proto.workspace = true
 meh-telemetry.workspace = true
+meh-screens.workspace = true
 meh-video.workspace = true
 alacritty_terminal = "0.26"
 accesskit = "0.24"

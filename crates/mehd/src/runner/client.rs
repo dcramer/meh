@@ -1,8 +1,9 @@
 use super::{
     Attached, AttachedScript, AttachedSession, CallContext, CloseOutcome, CloseWhen, DurableOutput,
-    HostCall, InterruptOutcome, LocalServerSpec, NoAnswer, NotSent, NumberedOutput, ProgramMatch,
-    RunId, RunningScript, Runtime, ScriptId, Session, SessionOutput, StartOutcome, StartResult,
-    StartScript, StartSession, StartedLocalServer, StartedSession, TerminalSpec, scripts,
+    Followed, HostCall, InterruptOutcome, LocalServerSpec, NoAnswer, NotSent, NumberedOutput,
+    ProgramMatch, RunId, RunningScript, Runtime, ScriptId, Session, SessionOutput, StartOutcome,
+    StartResult, StartScript, StartSession, StartedLocalServer, StartedSession, TerminalSpec,
+    scripts,
     server::{agent_socket, cleanup_files, runner_socket},
     starting::{New, OnHost, Starts},
     transport::Connection,
@@ -19,11 +20,10 @@ use crate::{
     mcp::Refusal,
     now_ms,
     processes::Uses,
-    screens::{Followed, Sending, Used},
 };
 use axum::body::Bytes as Raw;
 use meh_link::{
-    api::{Input, OnScreen, Open},
+    api::{InTurn, Input, OnScreen, Open},
     pairing::Bytes,
     release::Version,
 };
@@ -34,6 +34,7 @@ use meh_proto::{
     id::{QuestionId, ThreadId},
     profile::Harness,
 };
+use meh_screens::host::{Sending, Used};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -2132,6 +2133,7 @@ impl Runtime for Arc<Runners> {
         by: &'a str,
         id: &'a str,
         inputs: Vec<Input>,
+        in_turn: Option<InTurn>,
     ) -> Reply<'a, Option<String>> {
         Box::pin(async move {
             let conn = {
@@ -2150,6 +2152,7 @@ impl Runtime for Arc<Runners> {
                 by: by.to_owned(),
                 id: id.to_owned(),
                 inputs,
+                in_turn,
             };
             match conn.request::<RunnerRequest, RunnerReply>(&req).await? {
                 RunnerReply::Copied { text } => Ok(text),

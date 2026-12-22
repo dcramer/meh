@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/*"]
 exclude = ["crates/meh-extensions/engine"]
-default-members = ["crates/meh-client", "crates/meh-desktop", "crates/meh-extensions", "crates/meh-link", "crates/meh-proto", "crates/meh-telemetry", "crates/meh-testing", "crates/meh-thread", "crates/meh-version", "crates/meh-video", "crates/mehd"]
+default-members = ["crates/meh-client", "crates/meh-desktop", "crates/meh-extensions", "crates/meh-link", "crates/meh-proto", "crates/meh-screens", "crates/meh-telemetry", "crates/meh-testing", "crates/meh-thread", "crates/meh-version", "crates/meh-video", "crates/mehd"]
 
 [workspace.package]
 version = "0.1.1"
@@ -50,6 +50,7 @@ meh-link = { path = "crates/meh-link" }
 meh-mac-room = { path = "crates/meh-mac-room" }
 meh-pages = { path = "crates/meh-pages" }
 meh-proto = { path = "crates/meh-proto" }
+meh-screens = { path = "crates/meh-screens" }
 meh-speech = { path = "crates/meh-speech", default-features = false }
 meh-client = { path = "crates/meh-client" }
 meh-desktop = { path = "crates/meh-desktop" }
@@ -70,6 +71,7 @@ rusqlite = { version = "0.44", features = ["bundled", "hooks"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 base64 = "0.23"
+bytes = "1"
 ed25519-dalek = "3"
 hkdf = "0.13"
 hmac = "0.13"

@@ -58,8 +58,11 @@ looking. It ends when `mcp.json` or a file it names changes.
 | **The door's other end,** which checks each request and adds the sign-in | `gateway/components/connectors/door.rs` |
 | **Sending threads** | `gateway/components/exports.rs` and its folder |
 | **Its server, and trying one** | `mehd/src/desk/extensions.rs`, `desk/trying.rs` |
-| **Live screens** | `mehd/src/screens.rs`, `meh-app/src/screen.rs` |
+| **Live screens** | `crates/meh-screens`: `host` speaks to the program, `viewer` is what every app uses |
 | **Drawing it, and the permissions** | `meh-app/src/panel/extensions.rs`, `panel/permissions.rs`, `panel/its_view.rs` |
+
+**Something meh can do for extensions is a crate of its own,** as `meh-screens` is. It has the rules and what's said to the
+program, so an extension brings only what's particular to it, and no app or runner decides any of it again.
 
 A thread's servers are worked out from the settings at each call, so nothing is registered and turning one off works at
 once. An agent gets new tools only when it starts again, which [costs its cache](terms.md#the-cache).

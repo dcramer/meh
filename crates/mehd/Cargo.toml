@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 meh-link.workspace = true
 meh-proto.workspace = true
+meh-screens.workspace = true
 meh-thread.workspace = true
 meh-telemetry.workspace = true
 axum.workspace = true

@@ -2,16 +2,19 @@ use super::wire::{
     LocalServerSpec, ScreenInventory, ServerInventory, TerminalInventory, TerminalSpec,
 };
 use crate::{
+    door::bind_unix,
     mcp::{self, Era, Hidden, Place, Refusal, Run, Words},
-    screens::{Listening, SCREEN, ScreenChange, Screens, Sending, UsedReport, WorksReport},
     terminal::{Start as TerminalStart, Terminals},
 };
 use axum::body::Bytes as Raw;
 use meh_link::{
-    api::{Input, Open},
+    api::{InTurn, Input, Open},
     pairing::Bytes,
 };
 use meh_proto::id::ThreadId;
+use meh_screens::host::{
+    Listening, SCREEN, ScreenChange, Screens, Sending, UsedReport, WorksReport,
+};
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -76,9 +79,10 @@ impl LocalServices {
             on_tools_changed,
             on_server_closed,
         } = callbacks;
-        let screens = Arc::new(Screens::new_with_prefix(
+        let screens = Arc::new(Screens::new(
             run_dir,
             screen_prefix,
+            bind_unix,
             on_screen_change,
             on_works,
             on_used,
@@ -246,7 +250,7 @@ impl LocalServices {
     }
 
     pub fn has_screen(&self, thread: ThreadId, by: &str, id: &str) -> bool {
-        self.screens.of(thread, by, id).is_some()
+        self.screens.has(thread, by, id)
     }
 
     pub fn follow_screen(
@@ -256,8 +260,7 @@ impl LocalServices {
         id: &str,
         takes_video: bool,
     ) -> Result<(mpsc::Receiver<Raw>, Sending), String> {
-        let screen = self.screens.of(thread, by, id).ok_or("that closed")?;
-        Ok(screen.follow_lines(takes_video))
+        self.screens.follow(thread, by, id, takes_video)
     }
 
     pub async fn use_screen(
@@ -266,9 +269,9 @@ impl LocalServices {
         by: &str,
         id: &str,
         inputs: Vec<Input>,
+        in_turn: Option<InTurn>,
     ) -> Result<Option<String>, String> {
-        let screen = self.screens.of(thread, by, id).ok_or("that closed")?;
-        screen.use_it(inputs).await
+        self.screens.uses(thread, by, id, inputs, in_turn).await
     }
 
     pub fn start_terminal(&self, spec: &TerminalSpec) -> Result<(), String> {

@@ -79,6 +79,11 @@ final class LivePicture: UIView, UIGestureRecognizerDelegate {
         return min(bounds.width / size.width, bounds.height / size.height, 1) * zoom
     }
 
+    private var shownSize: [Int] {
+        guard let size = still?.size else { return [0, 0] }
+        return [Int(size.width), Int(size.height)]
+    }
+
     private func place() {
         guard let size = still?.size, !bounds.isEmpty else { return }
         let shown = CGSize(width: size.width * scale, height: size.height * scale)
@@ -105,7 +110,7 @@ final class LivePicture: UIView, UIGestureRecognizerDelegate {
 
     private func mouse(_ what: String, _ at: CGPoint) {
         let at = inFrame(at)
-        does(["do": "mouse", "is": what, "x": at.x, "y": at.y, "button": "left", "clicks": 1])
+        does(["do": "mouse", "is": what, "x": at.x, "y": at.y, "button": "left", "clicks": 1, "on": shownSize])
     }
 
     private func moves(by far: CGPoint) {
@@ -114,7 +119,7 @@ final class LivePicture: UIView, UIGestureRecognizerDelegate {
         place()
         let left = CGPoint(x: far.x - corner.x + before.x, y: far.y - corner.y + before.y)
         guard left != .zero else { return }
-        does(["do": "wheel", "x": dragged.x, "y": dragged.y, "dx": -left.x / scale, "dy": -left.y / scale])
+        does(["do": "wheel", "x": dragged.x, "y": dragged.y, "dx": -left.x / scale, "dy": -left.y / scale, "on": shownSize])
     }
 
     override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {

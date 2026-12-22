@@ -1,10 +1,11 @@
 use meh_client::{
-    inputs::Inputs,
     link::{Following, Link},
     tabs::read_url,
 };
-use meh_link::api::{Frame, Input, OnScreen, Picture, screen::FollowScreen};
+use meh_link::api::{Frame, InTurn, Input, OnScreen, Picture, screen::FollowScreen};
 use meh_proto::id::ThreadId;
+use meh_screens::viewer::Viewer;
+use meh_telemetry::blocking;
 use std::{
     collections::{BTreeMap, HashMap},
     sync::Arc,
@@ -34,7 +35,7 @@ impl Drop for Watched {
 pub struct Screens {
     open: Option<(ThreadId, Following<Vec<OnScreen>>)>,
     watched: BTreeMap<u64, Watched>,
-    inputs: HashMap<Which, Inputs>,
+    viewers: HashMap<Which, Viewer>,
 }
 
 impl Screens {
@@ -44,13 +45,18 @@ impl Screens {
 
     pub fn follow(&mut self, of: Option<(ThreadId, &Link)>) {
         self.open = of.map(|(thread, link)| (thread, link.follow_screens(thread)));
-        self.inputs.clear();
+        self.viewers.clear();
     }
 
     pub async fn news(&mut self) -> (ThreadId, Vec<OnScreen>) {
         if let Some((thread, following)) = &mut self.open
             && let Some(all) = following.news.recv().await
         {
+            for its in &all {
+                let which = (*thread, its.by.clone(), its.id.clone());
+                let viewer = self.viewers.entry(which).or_default();
+                viewer.takes_turns(its.takes_turns);
+            }
             return (*thread, all);
         }
         std::future::pending().await
@@ -68,8 +74,12 @@ impl Screens {
         let sees = runtime.spawn(async move {
             while let Some(frame) = frames.next().await {
                 let is_late = frame.picture == Picture::Jpeg && frames.has_more();
-                if !is_late {
-                    eye(watching, &frame);
+                if is_late {
+                    continue;
+                }
+                let eye = eye.clone();
+                if blocking(move || eye(watching, &frame)).await.is_err() {
+                    return;
                 }
             }
         });
@@ -84,17 +94,22 @@ impl Screens {
         self.watched.clear();
     }
 
-    pub fn uses(&mut self, which: &Which, inputs: Vec<Input>) -> Option<Vec<Input>> {
-        let waiting = self.inputs.entry(which.clone()).or_default();
+    pub fn uses(&mut self, which: &Which, inputs: Vec<Input>) -> Option<(InTurn, Vec<Input>)> {
+        let viewer = self.viewers.entry(which.clone()).or_default();
         let inputs = inputs.into_iter().filter_map(as_meant);
-        inputs.for_each(|input| waiting.add(input));
-        waiting.next_to_send()
+        inputs.for_each(|input| viewer.does(input));
+        viewer.next_to_send()
     }
 
-    pub fn arrived(&mut self, which: &Which, is_there: bool) -> Option<Vec<Input>> {
-        let waiting = self.inputs.get_mut(which)?;
-        waiting.arrived(is_there);
-        waiting.next_to_send()
+    pub fn arrived(
+        &mut self,
+        which: &Which,
+        in_turn: InTurn,
+        is_there: bool,
+    ) -> Option<(InTurn, Vec<Input>)> {
+        let viewer = self.viewers.get_mut(which)?;
+        viewer.arrived(in_turn, is_there);
+        is_there.then(|| viewer.next_to_send())?
     }
 }
 
@@ -109,6 +124,6 @@ mod tests {
         let go = |to: &str| Input::Go { to: to.into() };
         assert_eq!(screens.uses(&which, vec![go("javascript:alert(1)")]), None);
         let sent = screens.uses(&which, vec![go("5173")]);
-        assert_eq!(sent, Some(vec![go("http://localhost:5173/")]));
+        assert_eq!(sent.unwrap().1, [go("http://localhost:5173/")]);
     }
 }

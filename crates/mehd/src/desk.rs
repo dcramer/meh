@@ -54,8 +54,7 @@ use crate::{
     processes::Environment,
     proxy::{self, Proxy},
     repository::{self, Toward},
-    runner::{Cloud, Runtime, ServerInventory},
-    screens::Followed,
+    runner::{Cloud, Followed, Runtime, ServerInventory},
     search_path,
     secrets::Hears,
     service,
@@ -1195,7 +1194,7 @@ impl Desk {
                 answer(used, async |used| {
                     self.0
                         .runtime
-                        .use_screen(thread, &used.by, &used.id, used.inputs)
+                        .use_screen(thread, &used.by, &used.id, used.inputs, used.in_turn)
                         .await
                 })
                 .await

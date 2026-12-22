@@ -5,16 +5,12 @@ use gpui_kit::{
     *,
 };
 use image::{ExtendedColorType, ImageEncoder as _, RgbaImage, codecs::png::PngEncoder};
-use meh_client::{
-    attached,
-    inputs::{Inputs, points},
-    link::Link,
-    tabs::read_url,
-};
+use meh_client::{attached, link::Link, tabs::read_url};
 use meh_link::api::{
     self, Frame, Held, Input, MouseIs, OnScreen, Picture, screen::FollowScreen, threads::UseScreen,
 };
 use meh_proto::{content::Block, id::ThreadId};
+use meh_screens::viewer::{Viewer, points};
 use meh_video::{CantDecode, Decoder};
 use std::{
     sync::{Arc, Mutex},
@@ -49,7 +45,7 @@ pub struct Screen {
     name: SharedString,
     shown: Option<Shown>,
     bounds: Bounds<Pixels>,
-    inputs: Inputs,
+    viewer: Viewer,
     was_drawn: bool,
     pressed: Option<MouseButton>,
     looks: bool,
@@ -166,7 +162,7 @@ impl Screen {
             name: name.into(),
             shown: None,
             bounds: Bounds::default(),
-            inputs: Inputs::default(),
+            viewer: Viewer::default(),
             was_drawn: true,
             pressed: None,
             looks: false,
@@ -204,6 +200,7 @@ impl Screen {
     pub fn is_now(&mut self, its: &OnScreen, window: &mut Window, cx: &mut Context<Self>) {
         self.name = its.title.clone().into();
         self.looks = its.looks;
+        self.viewer.takes_turns(its.takes_turns);
         self.is_at(its.address.as_deref(), window, cx);
         cx.notify();
     }
@@ -309,12 +306,12 @@ impl Screen {
     }
 
     fn does(&mut self, input: Input, cx: &mut Context<Self>) {
-        self.inputs.add(input);
+        self.viewer.does(input);
         self.send(cx);
     }
 
     fn send(&mut self, cx: &mut Context<Self>) {
-        let Some(inputs) = self.inputs.next_to_send() else {
+        let Some((in_turn, inputs)) = self.viewer.next_to_send() else {
             return;
         };
         let (by, id) = (self.by.clone(), self.id.clone());
@@ -324,11 +321,12 @@ impl Screen {
             by,
             id,
             inputs,
+            in_turn: Some(in_turn),
         });
         cx.spawn(async move |screen, cx| {
             let sent = sent.await;
             let _ = screen.update(cx, |screen, cx| {
-                screen.inputs.arrived(sent.is_ok());
+                screen.viewer.arrived(in_turn, sent.is_ok());
                 match sent {
                     Ok(said) => {
                         if points {
@@ -348,6 +346,11 @@ impl Screen {
             });
         })
         .detach();
+    }
+
+    fn shows_size(&self) -> Option<(u32, u32)> {
+        let size = self.shown.as_ref()?.size;
+        Some((size.width.as_f32() as u32, size.height.as_f32() as u32))
     }
 
     fn mouse(
@@ -382,6 +385,7 @@ impl Screen {
             button: which.and_then(button),
             clicks,
             held: held(modifiers),
+            on: self.shows_size(),
         };
         self.does(input, cx);
     }
@@ -438,6 +442,7 @@ impl Screen {
             dx: -by.x.as_f32(),
             dy: -by.y.as_f32(),
             held: held(event.modifiers),
+            on: self.shows_size(),
         };
         cx.stop_propagation();
         self.does(input, cx);

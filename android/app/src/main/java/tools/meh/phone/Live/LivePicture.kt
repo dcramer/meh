@@ -137,7 +137,7 @@ internal class LivePicture(context: Context, private val send: (JSONObject) -> U
     private fun y(at: Float) = ((at - bounds.top) / scale).coerceIn(0f, high - 1f)
 
     private fun mouse(kind: String, x: Float, y: Float) {
-        send(json("do" to "mouse", "is" to kind, "x" to x, "y" to y, "button" to "left", "clicks" to 1))
+        send(json("do" to "mouse", "is" to kind, "x" to x, "y" to y, "button" to "left", "clicks" to 1, "on" to listOf(wide, high)))
     }
 
     private fun move(dx: Float, dy: Float) {
@@ -146,7 +146,7 @@ internal class LivePicture(context: Context, private val send: (JSONObject) -> U
         place(left, top)
         if (left != bounds.left || top != bounds.top) {
             send(json("do" to "wheel", "x" to draggedX, "y" to draggedY,
-                "dx" to (bounds.left - left) / scale, "dy" to (bounds.top - top) / scale))
+                "dx" to (bounds.left - left) / scale, "dy" to (bounds.top - top) / scale, "on" to listOf(wide, high)))
         }
     }
 

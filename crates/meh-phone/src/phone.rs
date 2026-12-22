@@ -31,7 +31,6 @@ use meh_client::{
     fence::Fence,
     files::{self, Linked, Opened},
     frames,
-    inputs::points,
     link::{Following, Link, Network, Told, forget_this_app},
     look::{Look, Theme},
     mock::{Mock, Pacing, Scenario},
@@ -49,7 +48,7 @@ use meh_client::{
 };
 use meh_link::{
     api::{
-        Hidden, Input, News, OnScreen, SkillsThere, StartThread, WantSkills, Whose,
+        Hidden, InTurn, Input, News, OnScreen, SkillsThere, StartThread, WantSkills, Whose,
         agents::InstallAgent,
         notifications::{SayHere, SayWhatRings},
         profiles::{
@@ -471,7 +470,7 @@ enum Done {
     Paired(Result<Box<(Paired, DeviceKey)>, String>, Option<u64>),
     Forgot(Option<u64>),
     Skills(WantSkills, Result<SkillsThere, String>),
-    UsedScreen(Which, bool, Result<Option<String>, ClientError>),
+    UsedScreen(Which, InTurn, bool, Result<Option<String>, ClientError>),
     Titles(String, Result<ThreadsFound, ClientError>),
     SignedIn(shared::Whose, Result<(), ClientError>),
     AgentSignInBegan(ProfileId, Result<u64, ClientError>),
@@ -1076,21 +1075,22 @@ impl Actor {
         }
     }
 
-    fn use_screen(&self, which: Which, inputs: Option<Vec<Input>>) {
-        let (Some(inputs), Some(link)) = (inputs, &self.board.link) else {
+    fn use_screen(&self, which: Which, inputs: Option<(InTurn, Vec<Input>)>) {
+        let (Some((in_turn, inputs)), Some(link)) = (inputs, &self.board.link) else {
             return;
         };
         let (thread, by, id) = which.clone();
-        let points = points(&inputs);
+        let points = meh_screens::viewer::points(&inputs);
         let sent = link.ask(UseScreen {
             thread,
             by,
             id,
             inputs,
+            in_turn: Some(in_turn),
         });
         let done = self.done.clone();
         self.runtime.spawn(async move {
-            let _ = done.send(Done::UsedScreen(which, points, sent.await));
+            let _ = done.send(Done::UsedScreen(which, in_turn, points, sent.await));
         });
     }
 
@@ -1406,12 +1406,12 @@ impl Actor {
 
     fn finished(&mut self, done: Done) {
         match done {
-            Done::UsedScreen(which, points, answer) => {
+            Done::UsedScreen(which, in_turn, points, answer) => {
                 if let Err(error) = &answer {
                     tracing::warn!("couldn't use a screen: {error}");
                 }
                 let thread = which.0;
-                let more = self.screens.arrived(&which, answer.is_ok());
+                let more = self.screens.arrived(&which, in_turn, answer.is_ok());
                 self.use_screen(which, more);
                 match answer {
                     Ok(Some(said)) if points => {
@@ -4288,7 +4288,11 @@ mod tests {
         bench.heard();
         let which = (thread, "blender".to_owned(), "a".to_owned());
         for said in [None, Some("Nose\nA cone".to_owned())] {
-            let answered = Done::UsedScreen(which.clone(), true, Ok(said));
+            let in_turn = InTurn {
+                viewer: 1,
+                number: 1,
+            };
+            let answered = Done::UsedScreen(which.clone(), in_turn, true, Ok(said));
             bench.actor.finished(answered);
         }
         let file = json!({"name": "Nose", "data": "QSBjb25l"});

@@ -2,13 +2,13 @@ use super::{commanded, reach, runtime};
 #[cfg(target_os = "macos")]
 use crate::habitat::sandbox::wall::seatbelt;
 use crate::{
-    door, json_lines,
+    door,
     problem::{Problem, Result},
     search_path::shell,
     steps,
     tools::definitions::INSTRUCTIONS,
 };
-use meh_proto::system::System;
+use meh_proto::{json_lines, system::System};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,

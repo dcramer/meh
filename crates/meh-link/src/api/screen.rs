@@ -18,6 +18,8 @@ pub struct OnScreen {
     pub buttons: Vec<Button>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub looks: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub takes_turns: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,6 +107,12 @@ pub enum MouseButton {
     Right,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InTurn {
+    pub viewer: u64,
+    pub number: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum Input {
@@ -118,6 +126,8 @@ pub enum Input {
         clicks: usize,
         #[serde(default)]
         held: Held,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<(u32, u32)>,
     },
     Wheel {
         x: f32,
@@ -126,6 +136,8 @@ pub enum Input {
         dy: f32,
         #[serde(default)]
         held: Held,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<(u32, u32)>,
     },
     Point {
         x: f32,

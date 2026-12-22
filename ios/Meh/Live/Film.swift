@@ -54,7 +54,7 @@ final class Film: @unchecked Sendable {
     init(_ shows: Stills.Continuation) { self.shows = shows }
 
     func take(_ frame: Frame) {
-        queue.async { [self] in
+        queue.sync {
             do {
                 let pixels = try frame.isVideo ? video.decode(frame.bytes).map(Still.Pixels.video) : Self.picture(frame.bytes)
                 if let pixels { shows.yield(Still(pixels: pixels, size: frame.size)) }

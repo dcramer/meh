@@ -1,7 +1,7 @@
 use super::{
     Attached, CallContext, CallId, Followed, HostCall, Inventory, LOCALHOST, LocalServerSpec,
     NO_SANDBOX, NoAnswer, ProgramMatch, Refusal, RunId, RunningScript, Runtime, StartResult,
-    StartScript, StartSession, StartedLocalServer, TerminalSpec, Uses, client::Runners,
+    StartScript, StartSession, StartedLocalServer, TerminalSpec, Used, Uses, client::Runners,
     starting::Starts,
 };
 use crate::{
@@ -9,10 +9,9 @@ use crate::{
     commands::{AskToRun, Run},
     connectors::Runs,
     habitat::sandbox::Asked,
-    screens::Used,
 };
 use meh_link::{
-    api::{Input, OnScreen, Open},
+    api::{InTurn, Input, OnScreen, Open},
     habitat::WhyNot,
     pairing::Bytes,
     release::Version,
@@ -643,10 +642,11 @@ impl Runtime for Arc<Everywhere> {
         by: &'a str,
         id: &'a str,
         inputs: Vec<Input>,
+        in_turn: Option<InTurn>,
     ) -> Reply<'a, Option<String>> {
         Box::pin(async move {
             let its = self.with_screen(thread, by)?;
-            its.use_screen(thread, by, id, inputs).await
+            its.use_screen(thread, by, id, inputs, in_turn).await
         })
     }
 

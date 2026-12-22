@@ -1,5 +1,5 @@
 use super::{
-    Endpoint, Fetch, Fetched, ForThread, Hidden, Input, Listed, Open, PutAway, StartThread,
+    Endpoint, Fetch, Fetched, ForThread, Hidden, InTurn, Input, Listed, Open, PutAway, StartThread,
     SuggestionAct, ThreadCommand, ThreadNews, Threads, TurnPage,
     endpoint::{File, Live, Means, endpoint},
     for_thread,
@@ -865,13 +865,15 @@ pub struct UseScreen {
     pub by: String,
     pub id: String,
     pub inputs: Vec<Input>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_turn: Option<InTurn>,
 }
 
 asks_a_thread!(
     UseScreen: POST "/v2/threads/{thread}/screens/{by}/{id}/input" (thread, by, id), Operate => Option<String>,
     for_thread::UseScreen: |it| {
-        let (by, id, inputs) = (it.by, it.id, it.inputs);
-        for_thread::UseScreen { by, id, inputs }
+        let (by, id, inputs, in_turn) = (it.by, it.id, it.inputs, it.in_turn);
+        for_thread::UseScreen { by, id, inputs, in_turn }
     },
     at most LONG
 );

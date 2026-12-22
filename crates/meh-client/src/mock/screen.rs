@@ -35,6 +35,7 @@ pub(super) fn open(log: &ThreadLog) -> Open {
             address: Some("http://localhost:4321/".into()),
             icon: "globe".into(),
             buttons: buttons(),
+            takes_turns: true,
             ..OnScreen::default()
         }),
         _ => None,

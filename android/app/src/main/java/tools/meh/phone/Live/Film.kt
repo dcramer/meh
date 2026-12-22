@@ -13,7 +13,8 @@ import android.os.Looper
 import android.view.Surface
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 private class AccessUnit(val bytes: ByteArray, val whole: Boolean) {
@@ -66,6 +67,9 @@ private class AccessUnit(val bytes: ByteArray, val whole: Boolean) {
 
 private data class Format(val width: Int, val height: Int, val sequence: ByteBuffer, val picture: ByteBuffer)
 
+private const val WAITING = 3
+private const val DECODES_WITHIN = 2500L
+
 internal class Film(
     texture: SurfaceTexture,
     private val show: (Bitmap?, Int, Int) -> Unit,
@@ -81,7 +85,7 @@ internal class Film(
     private var picture: ByteBuffer? = null
     private val available = ArrayDeque<Int>()
     private val waiting = ArrayDeque<AccessUnit>()
-    private val count = AtomicInteger()
+    private val room = Semaphore(WAITING)
     private val latest = AtomicReference<Runnable?>()
     private val stalled = Runnable { failed() }
     @Volatile private var stopped = false
@@ -89,7 +93,8 @@ internal class Film(
     fun take(bytes: ByteArray, video: Boolean, whole: Boolean, width: Int, height: Int) {
         if (stopped || width <= 0 || height <= 0) return
         if (video) {
-            if (count.incrementAndGet() > 30) return failed()
+            if (!room.tryAcquire(DECODES_WITHIN, TimeUnit.MILLISECONDS)) return failed()
+            if (stopped) return
             queue.post {
                 decoding {
                     val unit = AccessUnit(bytes, whole)
@@ -101,7 +106,7 @@ internal class Film(
                         waiting.addLast(unit)
                         feed()
                     } else {
-                        count.decrementAndGet()
+                        room.release()
                     }
                 }
             }
@@ -130,7 +135,7 @@ internal class Film(
         decoder.setCallback(this, queue)
         decoder.configure(media, surface, null, 0)
         decoder.start()
-        queue.postDelayed(stalled, 2500)
+        queue.postDelayed(stalled, DECODES_WITHIN)
     }
 
     private fun feed() {
@@ -138,7 +143,7 @@ internal class Film(
         while (available.isNotEmpty() && waiting.isNotEmpty()) {
             val index = available.removeFirst()
             val unit = waiting.removeFirst()
-            count.decrementAndGet()
+            room.release()
             val input = checkNotNull(decoder.getInputBuffer(index))
             unit.writeTo(input)
             val flags = if (unit.whole) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
@@ -182,6 +187,7 @@ internal class Film(
     private fun failed() {
         if (stopped) return
         stopped = true
+        room.release(WAITING)
         ui.post(fallback)
     }
 
@@ -190,13 +196,14 @@ internal class Film(
         codec?.release()
         codec = null
         format = null
-        count.addAndGet(-waiting.size)
+        room.release(waiting.size)
         waiting.clear()
         available.clear()
     }
 
     fun close() {
         stopped = true
+        room.release(WAITING)
         queue.post {
             try {
                 reset()

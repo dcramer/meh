@@ -3,10 +3,9 @@ use crate::{
     habitat::sandbox::Asked,
     harness::model_service::Told,
     processes::Uses,
-    screens::Used,
 };
 use meh_link::{
-    api::{Input, Open},
+    api::{InTurn, Input, Open},
     pairing::Bytes,
     release::Version,
 };
@@ -20,6 +19,7 @@ use meh_proto::{
     skills::Skill,
     tally::Tally,
 };
+use meh_screens::host::Used;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -636,6 +636,8 @@ pub enum RunnerRequest {
         by: String,
         id: String,
         inputs: Vec<Input>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        in_turn: Option<InTurn>,
     },
     StartTerminal {
         spec: TerminalSpec,
@@ -1376,7 +1378,7 @@ mod tests {
             },
         );
         assert_wire_json(
-            r#"{"op":"use_screen","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","by":"own:gh","id":"main","inputs":[{"do":"text","text":"hi"}]}"#,
+            r#"{"op":"use_screen","thread":"01ARZ3NDEKTSV4RRFFQ69G5FAV","by":"own:gh","id":"main","inputs":[{"do":"text","text":"hi"}],"in_turn":{"viewer":7,"number":2}}"#,
             &RunnerRequest::UseScreen {
                 thread,
                 by: "own:gh".to_owned(),
@@ -1384,6 +1386,10 @@ mod tests {
                 inputs: vec![Input::Text {
                     text: "hi".to_owned(),
                 }],
+                in_turn: Some(InTurn {
+                    viewer: 7,
+                    number: 2,
+                }),
             },
         );
         assert_wire_json(

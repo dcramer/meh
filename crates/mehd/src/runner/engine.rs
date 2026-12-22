@@ -685,7 +685,12 @@ impl Engine {
                 by,
                 id,
                 inputs,
-            } => match self.services.use_screen(thread, &by, &id, inputs).await {
+                in_turn,
+            } => match self
+                .services
+                .use_screen(thread, &by, &id, inputs, in_turn)
+                .await
+            {
                 Ok(text) => RunnerReply::Copied { text },
                 Err(message) => RunnerReply::Error { message },
             },

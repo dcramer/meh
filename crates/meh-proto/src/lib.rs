@@ -6,6 +6,7 @@ pub mod folder;
 pub mod gist;
 pub mod hlc;
 pub mod id;
+pub mod json_lines;
 pub mod known;
 pub mod outline;
 pub mod pr;

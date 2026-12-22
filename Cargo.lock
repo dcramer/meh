@@ -5724,6 +5724,7 @@ dependencies = [
  "meh-link",
  "meh-pages",
  "meh-proto",
+ "meh-screens",
  "meh-telemetry",
  "meh-version",
  "meh-video",
@@ -5866,6 +5867,7 @@ dependencies = [
  "meh-link",
  "meh-pages",
  "meh-proto",
+ "meh-screens",
  "meh-speech",
  "meh-telemetry",
  "meh-testing",
@@ -5886,6 +5888,21 @@ dependencies = [
  "sha2 0.11.3",
  "thiserror 2.0.21",
  "ts-rs",
+]
+
+[[package]]
+name = "meh-screens"
+version = "0.1.1"
+dependencies = [
+ "bytes",
+ "meh-link",
+ "meh-proto",
+ "meh-testing",
+ "rand 0.10.5",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -5979,6 +5996,7 @@ dependencies = [
  "meh-link",
  "meh-mac-room",
  "meh-proto",
+ "meh-screens",
  "meh-telemetry",
  "meh-testing",
  "meh-thread",
