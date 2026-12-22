@@ -164,7 +164,9 @@ private class Conversation(context: Context, val gateway: Gateway, val touched: 
 private class PageClient(val gateway: Gateway) : WebViewClient() {
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val url = request.url
-        return request.isForMainFrame || url.scheme != "meh-app" || url.authority != "frame"
+        val isWritten = url.toString() == "about:srcdoc"
+        val isOurs = url.scheme == "meh-app" && url.authority == "frame"
+        return request.isForMainFrame || !(isWritten || isOurs)
     }
 
     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {

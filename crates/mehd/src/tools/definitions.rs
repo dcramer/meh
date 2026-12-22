@@ -481,8 +481,8 @@ pub const TOOLS: &[Tool] = &[
         arguments: &[
             text(
                 "html",
-                "One file with its CSS and scripts inline, since nothing loads from the web. It's \
-                 about 700px wide and as tall as its content, so don't use vh. It already has the \
+                "One file with its CSS and scripts inline, since nothing loads from the web. A \
+                 frame needs srcdoc. It's about 700px wide and as tall as its content, so don't use vh. It already has the \
                  app's background, font and margin. For colours that follow the theme, use \
                  var(--text), --quiet, --line, --raise-2 (a box), --news, --needs-you, --failed, \
                  --open (good), and --series-1 to --series-8",

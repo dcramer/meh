@@ -202,7 +202,7 @@ fn is_own(url: &str) -> bool {
     [origin("meh", "page"), origin("meh-app", "frame")]
         .iter()
         .any(|own| url.starts_with(&format!("{own}/")))
-        || url == "about:blank"
+        || ["about:blank", "about:srcdoc"].contains(&url)
 }
 
 fn listen(post: UnboundedSender<Value>, names: InPage) -> impl Fn(wry::http::Request<String>) {
@@ -292,8 +292,11 @@ mod tests {
 
     #[test]
     fn it_never_leaves_its_own_page() {
-        assert!(is_own(&format!("{}/", origin("meh", "page"))));
+        for url in [&*format!("{}/", origin("meh", "page")), "about:srcdoc"] {
+            assert!(is_own(url), "{url}");
+        }
         for url in [
+            "about:srcdoc/x",
             "https://example.com/",
             "file:///etc/passwd",
             "meh://pages/",

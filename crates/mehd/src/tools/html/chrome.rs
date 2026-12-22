@@ -403,6 +403,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_frame_shows_what_is_written_in_it_and_one_with_an_address_is_told() {
+        let written = "<style>body { margin: 0 } iframe { border: 0; display: block }</style>\
+                       <iframe srcdoc=\"<body style='background: rgb(7, 8, 9)'>\"></iframe>";
+        let Some(drawn) = drawn(written).await else {
+            return;
+        };
+        let picture = STANDARD.decode(&drawn.pictures[0]).unwrap();
+        let picture = image::load_from_memory(&picture).unwrap().to_rgb8();
+        assert_eq!(picture.get_pixel(20, 20).0, [7, 8, 9]);
+        assert_eq!(drawn.said, Vec::<String>::new());
+        for address in ["https://example.com/", "data:text/html,Hi"] {
+            let page = format!("<iframe src='{address}'></iframe>");
+            let said = self::drawn(&page).await.unwrap().said.join("\n");
+            assert!(said.contains("frame-src"), "{address}: {said}");
+        }
+    }
+
+    #[tokio::test]
     async fn it_wears_the_colours_and_is_as_tall_as_its_content() {
         let html = "<style>body { margin: 0 } p { margin: 0; width: 50%; height: 90px; background: var(--news) }\
                     </style><p></p>";
