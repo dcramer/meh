@@ -26,6 +26,16 @@ pub enum Found {
     Answer(Value),
 }
 
+impl Found {
+    pub fn answer(self) -> Result<Value, String> {
+        match self {
+            Self::Answer(answer) => Ok(answer),
+            Self::Failed(why) => Err(why),
+            Self::Gone => Err("its folder is gone".to_owned()),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Watched {
     pub look: Look,

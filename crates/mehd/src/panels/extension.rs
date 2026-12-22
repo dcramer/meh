@@ -1,9 +1,12 @@
 use crate::{desk::Desk, words::say};
 use meh_extensions::{Ask, Call, Extension, Thread, ThreadInList, ours};
 use meh_link::api::{Threads, threads_below};
-use meh_proto::{folder::Found, id::ThreadId};
+use meh_proto::{folder::Found, id::ThreadId, ui::View};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 pub async fn all(desk: &Desk, thread: ThreadId) -> Vec<Arc<Extension>> {
     let state = desk.state();
@@ -47,21 +50,27 @@ pub async fn read(desk: &Desk, thread: ThreadId, it: &Extension) -> Result<Strin
     let known = Thread::known(thread, listed, &desk.state());
     let below = Arc::new(in_list(&threads, thread));
     let call = Call::Panel { at: Value::Null };
+    let is_gone = &AtomicBool::new(false);
     let drawn = it.panel(&known, &call, |ask| {
         let below = below.clone();
         async move {
             match ask {
-                Ask::Look(look) => match desk.look_in_folder(thread, look).await?.found {
-                    Found::Answer(answer) => Ok(answer),
-                    Found::Failed(why) => Err(why),
-                    Found::Gone => Err("its folder is gone".to_owned()),
-                },
+                Ask::Look(look) => {
+                    let found = desk.look_in_folder(thread, look).await?.found;
+                    is_gone.fetch_or(matches!(found, Found::Gone), Ordering::Relaxed);
+                    found.answer()
+                }
                 Ask::List(_) => Ok(json!(below)),
                 Ask::Account(_) | Ask::Say(_) => Err("a panel can't do that by itself".to_owned()),
             }
         }
     });
-    Ok(drawn.await?.view.in_words())
+    let drawn = drawn.await;
+    let view = match is_gone.load(Ordering::Relaxed) {
+        true => View::no_folder(),
+        false => drawn?.view,
+    };
+    Ok(view.in_words())
 }
 
 fn in_list(threads: &Threads, thread: ThreadId) -> Vec<ThreadInList> {

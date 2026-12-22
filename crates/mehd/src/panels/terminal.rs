@@ -30,11 +30,7 @@ impl Panel for Terminal {
             let Context { desk, thread, .. } = context;
             let local = desk.worker().local(thread).map_err(say)?;
             if local.removed {
-                let (title, text) = (
-                    "No folder",
-                    "It's been cleaned up. Send a message to bring it back.",
-                );
-                return Ok(show(View::nothing(title, text)));
+                return Ok(show(View::no_folder()));
             }
             let id = terminal_of(thread);
             let environment = desk.environment(thread, local.port);
@@ -53,6 +49,10 @@ impl Panel for Terminal {
 
     fn read<'a>(&'a self, context: Context<'a>) -> Reply<'a, String, Failure> {
         Box::pin(async move {
+            let local = context.desk.worker().local(context.thread);
+            if local.map_err(say)?.removed {
+                return Ok(View::no_folder().in_words());
+            }
             let id = terminal_of(context.thread);
             let replay = context.desk.runtime().replay_terminal(&id).await?;
             let Some(replay) = replay else {

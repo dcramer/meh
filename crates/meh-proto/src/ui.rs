@@ -349,6 +349,13 @@ impl View {
             button: None,
         }
     }
+
+    pub fn no_folder() -> Self {
+        Self::nothing(
+            "No folder",
+            "It's been cleaned up. Send a message to bring it back.",
+        )
+    }
 }
 
 impl Button {

@@ -8,12 +8,15 @@ use meh_link::{
     },
     client::Stream,
 };
-use meh_proto::extension::{CODE, Fix, InFolder, Kept, MANIFEST, Package, SERVERS, Tried, Works};
+use meh_proto::{
+    extension::{CODE, Fix, InFolder, Kept, MANIFEST, Package, SERVERS, Tried, Works},
+    ui::View,
+};
 use mehd::{
     desk::landlord::Desks,
     habitat::sandbox::Landlord as _,
     runner::{CallContext, HostCall as _},
-    worker::Cleanup,
+    worker::{Cleanup, OnUnsaved},
 };
 
 const TOY: &str = "own:toy";
@@ -370,6 +373,32 @@ async fn one_on_the_device_gets_paths_from_the_worktree_and_is_no_part_of_it() {
     assert!(listed.contains("given") && !listed.contains("takes"));
 }
 
+async fn panel_read(remote: &Remote, thread: ThreadId, panel: &str) -> Value {
+    let tools = Arc::new(Tools::new());
+    tools.connect(remote.desk.clone());
+    let (context, asked) = (CallContext::default(), json!({"panel": panel}));
+    let read = tools.call(thread, context, "panel_read".to_owned(), asked);
+    read.await["content"].take()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_reads_that_a_folder_is_gone_as_the_person_sees_it() {
+    let remote = remote().await;
+    remote.ready().await;
+    let thread = remote.start("One").await;
+    let worker = remote.desk.worker();
+    settled(worker).await;
+    worker.archive(thread, Archived::ByHand).await.unwrap();
+    let removed = worker.clean(thread, None, OnUnsaved::Save).await;
+    assert_eq!(removed.unwrap(), Cleanup::Removed);
+    let gone = View::no_folder().in_words();
+    for panel in ["Terminal", "Files", "Changes"] {
+        let read = panel_read(&remote, thread, panel).await;
+        let text = read[0]["text"].as_str().unwrap();
+        assert!(text.contains(&gone), "{panel}: {text}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn each_thing_a_server_has_open_is_a_screen_of_its_own() {
     let remote = remote().await;
@@ -403,11 +432,7 @@ async fn each_thing_a_server_has_open_is_a_screen_of_its_own() {
     assert_eq!(titles(&renamed), ["a 2 to-dos", "b Docs"]);
     let (mut screen, first) = remote.sees_a_page(thread).await;
     assert_eq!(first.bytes.0, b"\x89PNGa", "not what b shows");
-    let tools = Arc::new(Tools::new());
-    tools.connect(remote.desk.clone());
-    let (context, docs) = (CallContext::default(), json!({"panel": "Docs"}));
-    let read = tools.call(thread, context, "panel_read".to_owned(), docs);
-    let read = &read.await["content"];
+    let read = panel_read(&remote, thread, "Docs").await;
     let text = read[0]["text"].as_str().unwrap();
     assert!(text.starts_with("Docs, as it is now."), "{text}");
     assert_eq!(
@@ -869,12 +894,7 @@ async fn one_that_asks_to_cleans_up_once_its_data_goes() {
     let asks = fourth.join("clean-up");
     std::fs::write(&asks, "").unwrap();
     let worker = remote.desk.worker();
-    let makes_room = async || {
-        worker
-            .clean(finished, None, mehd::worker::OnUnsaved::Save)
-            .await
-            .unwrap()
-    };
+    let makes_room = async || worker.clean(finished, None, OnUnsaved::Save).await.unwrap();
     meh_testing::until(makes_room, |it| *it == Cleanup::Removed).await;
     remote.tidies().await;
     remote.tidies().await;

@@ -65,14 +65,8 @@ impl Host {
                         look,
                         stamp: seen.stamp,
                     });
-                    match seen.found {
-                        Found::Answer(answer) => Ok(answer),
-                        Found::Failed(why) => Err(why),
-                        Found::Gone => {
-                            trail.gone = true;
-                            Err("its folder is gone".to_owned())
-                        }
-                    }
+                    trail.gone |= matches!(seen.found, Found::Gone);
+                    seen.found.answer()
                 }
                 Ask::List(_) => Ok(json!(host.listed)),
                 Ask::Account(_) => {
@@ -140,7 +134,7 @@ fn settle(drawn: Result<meh_extensions::Drawn, String>, trail: Trail) -> Drawn {
         gone,
     } = trail;
     let (view, up) = match drawn {
-        _ if gone => (Ok(no_folder()), Value::Null),
+        _ if gone => (Ok(View::no_folder()), Value::Null),
         Ok(drawn) => (Ok(drawn.view), drawn.up),
         Err(why) => (Err(why), Value::Null),
     };
@@ -150,13 +144,6 @@ fn settle(drawn: Result<meh_extensions::Drawn, String>, trail: Trail) -> Drawn {
         watched,
         said,
     }
-}
-
-fn no_folder() -> View {
-    View::nothing(
-        "No folder",
-        "It's been cleaned up. Send a message to bring it back.",
-    )
 }
 
 pub async fn glances(
