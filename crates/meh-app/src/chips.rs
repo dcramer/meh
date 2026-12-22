@@ -142,7 +142,7 @@ impl Shell {
                 return vec![ask.opens(Kind::Projects)];
             }
             At::New(Some(project)) if hub.index.state.is_for_chats(project) => {
-                Some(("message-circle", "No project".to_owned()))
+                Some(("message-circle", "Chat".to_owned()))
             }
             At::New(Some(project)) => {
                 Some(("folder", meh_client::project_name(&hub.index, project)))
