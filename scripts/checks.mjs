@@ -138,7 +138,7 @@ const quickChecks = () => [
   run('conversation', ['npm', '--prefix', 'web/conversation', 'test']),
   run('site', ['npm', '--prefix', 'web/site', 'test']),
   run('the Sentry extension', ['node', '--test', 'crates/meh-extensions/extensions/sentry/main.test.mjs']),
-  run('scripts', ['node', '--test', ...['licenses/licenses', 'install', 'install-built', 'mac-sign', 'mac-release', 'symbols', 'release-here', 'package', 'send', 'checks', 'gateway-folders', 'packages', 'dev', 'hook', 'docs', 'traces', 'room-for-tests', 'one-test', 'staged', 'node', 'pretend-agent', 'look/look'].map((name) => `scripts/${name}.test.mjs`), 'agents/claude.test.mjs']),
+  run('scripts', ['node', '--test', 'scripts/**/*.test.mjs', 'agents/claude.test.mjs']),
   run('licenses', ['node', 'scripts/licenses/licenses.mjs', '--check']),
 ];
 
