@@ -28,7 +28,7 @@ mod pushes;
 mod repos;
 mod sandboxes;
 mod signing_in;
-mod skills;
+pub mod skills;
 mod tags;
 mod trying;
 mod usage;

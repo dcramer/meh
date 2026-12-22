@@ -4,10 +4,10 @@ mod tests;
 use super::{State, serving, trying, was_removed};
 use crate::{
     gateway::{
-        Gateway, GatewayError, Keep, Result, Step, View,
+        Gateway, GatewayError, Keep, Result, Step, View, While,
         shared::{access::Caller, sign_ins},
     },
-    mcp::skills::SHEET,
+    mcp::{Answer, skills::SHEET},
     packs::as_shown,
 };
 use meh_link::{
@@ -17,12 +17,15 @@ use meh_link::{
             ConnectorSkill, Difference, FileToReview, GetConnectorSkill, GetConnectorSkillFile,
             ListedSkill, SkillFile, SkillToReview, Standing, TurnConnectorSkill,
         },
+        mcp::AskConnector,
         order::FileOfSkill,
     },
-    place,
+    place, seen,
     shared::{AgreedSkill, State as Settings, Whose},
 };
-use meh_proto::id::ConnectorId;
+use meh_proto::id::{ConnectorId, DeviceId};
+use serde::Deserialize;
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -53,26 +56,74 @@ pub(super) fn learn(step: &mut Step, whose: Whose, listed: &[ListedSkill]) -> Re
     };
     let agreed = step.settings().agreed_skills_of(whose);
     let changed = agreed.filter(|(uri, agreed)| is_new(uri, agreed));
-    let changed: BTreeMap<_, _> = changed
-        .map(|(uri, agreed)| (uri.to_owned(), agreed.name.clone()))
-        .collect();
-    if !changed.is_empty() {
-        let now_ms = step.now_ms();
-        let connector = sign_ins::name(step.settings(), whose)?;
-        for skill in changed.values() {
-            step.log(format!("turned {skill} from {connector} off: it changed"));
-        }
-        step.edit(|state| {
-            let its = state.agreed_skills.entry(whose).or_default().iter_mut();
-            for (_, agreed) in its.filter(|(uri, _)| changed.contains_key(*uri)) {
-                agreed.changed_ms = Some(now_ms);
-            }
-            Ok(())
-        })?;
+    let changed: Vec<_> = changed.map(|(uri, _)| uri.to_owned()).collect();
+    for uri in changed {
+        turns_off_since(step, whose, &uri, "it changed")?;
     }
     let listed = Arc::new(listed.to_vec());
     step.change(move |state: &mut State| drop(state.skills.insert(whose, listed)));
     Ok(())
+}
+
+fn turns_off_since(step: &mut Step, whose: Whose, uri: &str, why: &str) -> Result<()> {
+    let now_ms = step.now_ms();
+    let connector = sign_ins::name(step.settings(), whose)?;
+    let agreed = step.settings().agreed_skills.get(&whose);
+    let Some(agreed) = agreed.and_then(|its| its.get(uri)) else {
+        return Ok(());
+    };
+    step.log(format!(
+        "turned {} from {connector} off: {why}",
+        agreed.name
+    ));
+    step.edit(|state| {
+        let its = state.agreed_skills.entry(whose).or_default().get_mut(uri);
+        if let Some(agreed) = its {
+            agreed.changed_ms = Some(now_ms);
+        }
+        Ok(())
+    })
+}
+
+#[derive(Deserialize)]
+struct Differs {
+    uri: String,
+    sums: BTreeSet<String>,
+    why: String,
+}
+
+pub(super) fn differs(
+    gateway: &Gateway,
+    worker: DeviceId,
+    asked: &AskConnector,
+    params: Value,
+) -> Answer {
+    let its: Differs = serde_json::from_value(params).map_err(|error| error.to_string())?;
+    gateway.with(|core| {
+        let whose = {
+            let view = core.view();
+            let project = serving::runs_there(&view, worker, asked.thread)?;
+            let all = crate::connectors::serving(&view.index().state, project, vec![], None);
+            let its = all.into_iter().find(|its| its.leads() == asked.connector);
+            its.and_then(|its| its.whose())
+                .ok_or_else(|| was_removed().to_string())?
+        };
+        let is_what_it_had = |state: &Settings| {
+            let mut all = state.agreed_skills_of(whose);
+            all.any(|(uri, agreed)| uri == its.uri && agreed.is_on() && agreed.sums == its.sums)
+        };
+        if is_what_it_had(&core.view().index().state) {
+            let why = seen::on_one_line(&its.why);
+            let turned = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                turns_off_since(step, whose, &its.uri, &why)
+            });
+            turned.map_err(|error| error.to_string())?;
+        }
+        if serving::of(&core.view().index().state, whose).is_some() {
+            trying::looks_later(&mut core.view(), whose);
+        }
+        Ok(json!({}))
+    })
 }
 
 pub(super) fn forget(step: &mut Step) {

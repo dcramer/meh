@@ -595,6 +595,9 @@ pub async fn ask(
 ) -> Answer {
     mcp::check(&params)?;
     until_its_listed(gateway, asked.thread).await;
+    if method == skills::DIFFERS {
+        return super::skills::differs(gateway, worker, &asked, params);
+    }
     let finds = |view: &View| finds(view, worker, &asked);
     unless_its_over(gateway, &finds, answers(gateway, &finds, method, params)).await
 }

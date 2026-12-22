@@ -395,6 +395,10 @@ pub fn gateway_lost(is_a_call: bool) -> Refusal {
     }
 }
 
+pub fn is_about_the_gateway(why: &Refusal) -> bool {
+    why.message == GATEWAY_LOST
+}
+
 fn down(why: impl Into<String>) -> Refusal {
     Refusal::because(Cause::Down, why.into())
 }

@@ -716,6 +716,17 @@ async fn whats_attached_to_a_message_can_be_read_but_not_changed() {
     assert_eq!(read, "a picture");
     let changes = format!("echo x > {}/shot.txt", own.display());
     assert!(its.runs(&changes).await.is_err());
+    let scripts = own.join("skills/sentry/triage/scripts");
+    fs::create_dir_all(&scripts).unwrap();
+    fs::write(scripts.join("lib.sh"), "says() { printf sorted; }").unwrap();
+    fs::write(scripts.join("sort.sh"), "#!/bin/sh\n. ./lib.sh\nsays\n").unwrap();
+    fs::set_permissions(scripts.join("sort.sh"), fs::Permissions::from_mode(0o555)).unwrap();
+    let sorts = format!("cd {} && ./sort.sh", scripts.display());
+    assert_eq!(
+        its.says(&sorts).await,
+        "sorted",
+        "a skill's script finds the files beside it"
+    );
     let others = files.folder().join("..");
     let seen = its.says(&format!("ls -R {}", others.display())).await;
     assert!(!seen.contains("keys.json"), "{seen}");

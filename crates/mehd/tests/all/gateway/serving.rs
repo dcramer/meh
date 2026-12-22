@@ -25,7 +25,10 @@ use mehd::desk::Desk;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
 };
 
 const PRETEND: &str = include_str!("../../data/mcp.sh");
@@ -37,6 +40,8 @@ struct Service {
     port: u16,
     heard: Arc<Mutex<Vec<Value>>>,
     skill: Arc<Mutex<BTreeMap<String, String>>>,
+    sends_instead: Arc<Mutex<BTreeMap<String, String>>>,
+    is_down: Arc<AtomicBool>,
 }
 
 impl Service {
@@ -51,6 +56,7 @@ impl Service {
             .get("authorization")
             .is_some_and(|it| it == KEY)
         {
+            _ if its.is_down.load(Relaxed) => Err(StatusCode::SERVICE_UNAVAILABLE),
             true => Ok(Json(its.answers(asked).await)),
             false => Err(StatusCode::UNAUTHORIZED),
         };
@@ -66,6 +72,10 @@ impl Service {
         let mut chart = tool("chart");
         chart["_meta"] = draws;
         let address = |uri: &str| json!({"uri": uri, "name": "one"});
+        if self.lacks_the_skill(&asked) {
+            let error = json!({"code": -32602, "message": "no such skill"});
+            return json!({"jsonrpc": "2.0", "id": asked["id"], "error": error});
+        }
         if let Some(result) = self.has_skills(&asked) {
             return json!({"jsonrpc": "2.0", "id": asked["id"], "result": result});
         }

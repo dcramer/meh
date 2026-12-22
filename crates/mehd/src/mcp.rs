@@ -21,7 +21,8 @@ mod values;
 pub use era::Era;
 pub use hidden::Hidden;
 pub use http::{
-    Address, BEARER, Room, Token, answer_of_the_gateway, gateway_lost, same_place_only,
+    Address, BEARER, Room, Token, answer_of_the_gateway, gateway_lost, is_about_the_gateway,
+    same_place_only,
 };
 pub use last_words::{Words, shortened};
 pub use stdio::{Program, Run, Start};

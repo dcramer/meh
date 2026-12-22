@@ -1,10 +1,10 @@
 use super::*;
 use crate::{
     gateway::{
-        bench::{Adds, Bench, Laptop, connector},
+        bench::{Adds, Bench, Laptop, connector, project, with_a_thread},
         components::connectors::requests::get_connector_tools,
     },
-    mcp::skills::tests::Files,
+    mcp::skills::{DIFFERS, tests::Files},
 };
 use axum::{
     Json, Router,
@@ -186,6 +186,34 @@ async fn one_that_changed_is_off_until_somebody_says_yes_again() {
     );
     shop.turns(Some(&now.sum)).await.unwrap();
     assert_eq!(shop.stands(), Standing::On);
+}
+
+#[tokio::test]
+async fn a_device_that_finds_another_one_turns_off_only_what_it_had() {
+    let shop = Shop::new().await;
+    let gateway = &shop.bench.gateway;
+    let (worker, _, thread) = with_a_thread(&shop.bench);
+    let its_project = gateway.index().threads[&thread].project;
+    gateway.set(project(its_project, "api")).unwrap();
+    let its = shop.reads().await.unwrap();
+    shop.turns(Some(&its.sum)).await.unwrap();
+    let leads = serving::of(&gateway.index().state, shop.whose)
+        .unwrap()
+        .leads();
+    let tells = async |worker, connector: &str, sum: &str| {
+        let connector = connector.to_owned();
+        let asked = AskConnector { thread, connector };
+        let what = json!({"uri": URI, "sums": [sum], "why": "a file\ndiffers"});
+        serving::ask(gateway, worker, asked, DIFFERS, what).await
+    };
+    tells(worker, &leads, "what it was before").await.unwrap();
+    assert!(shop.agreed());
+    assert!(tells(shop.laptop.id, &leads, &its.sum).await.is_err());
+    assert!(tells(worker, "another", &its.sum).await.is_err());
+    assert!(shop.agreed());
+    tells(worker, &leads, &its.sum).await.unwrap();
+    assert!(matches!(shop.stands(), Standing::Changed { .. }));
+    assert!(!shop.agreed());
 }
 
 #[tokio::test]

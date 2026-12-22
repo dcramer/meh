@@ -1,4 +1,9 @@
-use super::{KEEP_UNUSED, last_used, make_a_plugin, uncommitted::UNCOMMITTED};
+use super::{
+    KEEP_UNUSED,
+    kept::{Held, Kept, forget_unused},
+    make_a_plugin,
+    uncommitted::UNCOMMITTED,
+};
 use crate::{
     connectors::{
         Serving,
@@ -27,6 +32,8 @@ use std::{
 const LONGEST_ABOUT: usize = 1000;
 const SUM: usize = 16;
 const FROM: &str = "From the connector ";
+const MOST_KEPT: u64 = 1024 * 1024 * 1024;
+const IN_ITS_FILES: &str = "skills";
 
 pub(super) fn is_a_connectors(skill: &Skill) -> bool {
     skill.name.contains(':') && skill.about.starts_with(FROM)
@@ -42,8 +49,9 @@ fn stub(its: &Given) -> String {
     let from = &its.serving.name;
     format!(
         "---\nname: {name}\ndescription: {about}\n---\n\n\
-         This skill is kept by the connector {from}, over MCP. Before you do anything else, get \
-         it with the tool `{TOOL}` of the MCP server `{CONNECTORS}`:\n\n\
+         This skill is kept by the connector {from}, over MCP, and only this stand-in is on disk. \
+         Before you do anything else, get it with the tool `{TOOL}` of the MCP server \
+         `{CONNECTORS}`:\n\n\
          {}\n\n\
          Then do what it says. If that fails, say why, and don't guess what the skill would say.\n",
         json!({"skill": called})
@@ -161,34 +169,44 @@ impl Desk {
         (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
-    pub fn place_of_served(&self, serving: &Serving) -> io::Result<PathBuf> {
-        let folder = self.0.home.0.join("skills/served").join(folder_of(serving));
-        fs::create_dir_all(&folder)?;
-        last_used::is_now(&folder)?;
-        Ok(folder)
+    fn kept_from_connectors(&self) -> PathBuf {
+        self.0.home.0.join("skills/served")
+    }
+
+    pub fn keeps_skills_of(&self, serving: &Serving) -> io::Result<Kept> {
+        Kept::in_folder(self.kept_from_connectors().join(folder_of(serving)))
+    }
+
+    pub fn skill_held_by(&self, thread: ThreadId, its: &Given) -> Held {
+        let own = self.home().files().of(thread).join(IN_ITS_FILES);
+        Held::in_folder(own.join(folder_of(&its.serving)), &its.is.name)
     }
 
     pub(super) fn forget_served(&self) -> io::Result<()> {
-        let state = self.state();
+        let Some(state) = self.heard_state() else {
+            return Ok(());
+        };
         let connectors = state.connectors.iter();
         let connectors = connectors.map(|(id, its)| Serving::connector(*id, its));
         let there = connectors.chain(crate::connectors::services(&state));
         let there: BTreeSet<_> = there.map(|its| folder_of(&its)).collect();
-        let folders = match fs::read_dir(self.0.home.0.join("skills/served")) {
+        let folders = match fs::read_dir(self.kept_from_connectors()) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             folders => folders?,
         };
+        let mut stay = vec![];
         for folder in folders {
             let folder = folder?;
             let is_there = folder
                 .file_name()
                 .to_str()
                 .is_some_and(|it| there.contains(it));
-            if !is_there || !last_used::is_within(&folder.path(), KEEP_UNUSED) {
-                fs::remove_dir_all(folder.path())?;
+            match is_there {
+                true => stay.push(folder.path()),
+                false => fs::remove_dir_all(folder.path())?,
             }
         }
-        Ok(())
+        forget_unused(&stay, KEEP_UNUSED, MOST_KEPT)
     }
 }
 

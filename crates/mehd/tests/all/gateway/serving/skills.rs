@@ -10,17 +10,30 @@ use meh_link::{
 };
 use meh_proto::content::Block;
 use sha2::{Digest, Sha256};
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 const EXTENSION: &str = "io.modelcontextprotocol/skills";
 const URI: &str = "skill://triage/SKILL.md";
-const SHEET: &str = "---\nname: triage\ndescription: Sorts a board\n---\nRun sort.sh.\n";
-const PROGRAM: &str = "#!/bin/sh\necho sorted\n";
+const SHEET: &str = "---\nname: triage\ndescription: Sorts a board\n---\nRun scripts/sort.sh.\n";
+const PROGRAM: &str = "#!/bin/sh\n. ./scripts/lib.sh\nsorts\n";
+const SORT: &str = "skill://triage/scripts/sort.sh";
+const LIBRARY: &str = "skill://triage/scripts/lib.sh";
+const NOTES: &str = "skill://triage/notes.md";
 
 impl Service {
     fn puts(&self, uri: &str, content: &str) {
         let mut files = self.skill.lock().unwrap();
         files.insert(uri.to_owned(), content.to_owned());
+    }
+
+    pub(super) fn lacks_the_skill(&self, asked: &Value) -> bool {
+        let files = self.skill.lock().unwrap();
+        asked["method"] == "skills/get" && !files.contains_key(URI)
     }
 
     pub(super) fn has_skills(&self, asked: &Value) -> Option<Value> {
@@ -46,7 +59,8 @@ impl Service {
             "skills/list" => Some(json!({"skills": [entry()]})),
             "skills/get" => Some(json!({"skill": entry()})),
             "resources/read" => {
-                let text = files.get(uri)?;
+                let instead = self.sends_instead.lock().unwrap().get(uri).cloned();
+                let text = instead.or_else(|| files.get(uri).cloned())?;
                 Some(json!({"contents": [{"uri": uri, "text": text}]}))
             }
             _ => None,
@@ -117,38 +131,74 @@ impl Bench {
         meh_testing::until(has, |has| *has == on).await;
     }
 
-    async fn reads(&self, thread: ThreadId, skill: &str, file: Option<&str>) -> (String, bool) {
-        let asked = json!({"name": "skill_read", "arguments": {"skill": skill, "file": file}});
+    async fn reads_as(&self, thread: ThreadId, arguments: Value) -> (String, bool) {
+        let asked = json!({"name": "skill_read", "arguments": arguments});
         let answer = self.ask(thread, "tools/call", asked).await.unwrap();
         (text(&answer).to_owned(), answer["isError"] == true)
     }
+
+    async fn reads(&self, thread: ThreadId, skill: &str, files: &[&str]) -> (String, bool) {
+        self.reads_as(thread, json!({"skill": skill, "files": files}))
+            .await
+    }
+
+    async fn gets(&self, thread: ThreadId, files: &[&str]) -> String {
+        let (said, failed) = self.reads(thread, "tracker:triage", files).await;
+        assert!(!failed, "{said}");
+        said
+    }
+
+    async fn doesnt_get(&self, thread: ThreadId, files: &[&str]) -> String {
+        let (said, failed) = self.reads(thread, "tracker:triage", files).await;
+        assert!(failed, "{said}");
+        said
+    }
+
+    async fn with_triage() -> Self {
+        let bench = Self::new().await;
+        let library = "sorts() { echo sorted; }\n";
+        for (uri, content) in [
+            (URI, SHEET),
+            (SORT, PROGRAM),
+            (LIBRARY, library),
+            (NOTES, "Older."),
+        ] {
+            bench.service.puts(uri, content);
+        }
+        bench.looks_again(bench.tracker).await;
+        bench
+    }
 }
 
-fn saved_at(told: &str) -> PathBuf {
-    let place = told.split_once("Saved as ").unwrap().1;
-    place.split_once(".\n").unwrap().0.into()
+fn folder_in(said: &str) -> PathBuf {
+    let place = said.split_once("Its folder is ").unwrap().1;
+    place.split_once(". It's read-only").unwrap().0.into()
+}
+
+fn runs_in(folder: &Path) -> String {
+    let ran = Command::new("scripts/sort.sh").current_dir(folder).output();
+    String::from_utf8(ran.unwrap().stdout).unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_agent_gets_a_skill_only_while_whats_in_it_is_what_someone_said_yes_to() {
-    let mut bench = Bench::new().await;
-    let (tracker, program) = (bench.tracker, "skill://triage/sort.sh");
-    bench.service.puts(URI, SHEET);
-    bench.service.puts(program, PROGRAM);
-    bench.looks_again(tracker).await;
+async fn an_agent_gets_a_skill_once_someone_said_yes_and_only_the_files_it_asks_for() {
+    let mut bench = Bench::with_triage().await;
+    let tracker = bench.tracker;
     let its = bench.listed(tracker, Standing::Off).await;
     assert_eq!((&*its.name, &*its.about), ("triage", "Sorts a board"));
 
     let thread = bench.remote.start("One").await;
+    let other = bench.remote.start("Two").await;
     assert!(bench.tools(thread).await.contains(&"skill_read".to_owned()));
-    let (said, failed) = bench.reads(thread, "tracker:triage", None).await;
-    assert!(failed && said.contains("no skill called"), "{said}");
+    let said = bench.doesnt_get(thread, &[]).await;
+    assert!(said.contains("no skill called"), "{said}");
     assert_eq!(bench.service.reads_of(URI), 0);
 
     let seen = bench.turns_on(tracker, URI).await;
     assert_eq!(seen.sheet, SHEET);
     let paths: Vec<_> = seen.files.iter().map(|file| &*file.path).collect();
-    assert_eq!(paths, ["SKILL.md", "sort.sh"]);
+    let all = ["SKILL.md", "notes.md", "scripts/lib.sh", "scripts/sort.sh"];
+    assert_eq!(paths, all);
     let shown = async |path: &str| {
         let asked = GetConnectorSkillFile {
             connector: tracker.into(),
@@ -159,53 +209,114 @@ async fn an_agent_gets_a_skill_only_while_whats_in_it_is_what_someone_said_yes_t
         let read = bench.remote.app.ask(asked).await;
         read.map(|its| its.text).map_err(|why| why.to_string())
     };
-    assert_eq!(shown("sort.sh").await.unwrap(), PROGRAM);
+    assert_eq!(shown("notes.md").await.unwrap(), "Older.");
     assert!(shown("../key").await.unwrap_err().contains("no ../key"));
     bench.listed(tracker, Standing::On).await;
-    assert_eq!(bench.service.reads_of(program), 1);
 
-    let (said, failed) = bench.reads(thread, "tracker:triage", None).await;
-    assert!(!failed && said.contains("Run sort.sh."), "{said}");
-    assert!(said.contains("sort.sh"), "{said}");
-    let (said, failed) = bench.reads(thread, "$triage", Some("sort.sh")).await;
-    assert!(!failed, "{said}");
-    let kept = saved_at(&said);
-    assert_eq!(fs::read_to_string(&kept).unwrap(), PROGRAM);
-    assert_eq!(kept.metadata().unwrap().permissions().mode() & 0o111, 0o111);
-    let (said, failed) = bench.reads(thread, "tracker:triage", Some("../key")).await;
-    assert!(failed && said.contains("it has no ../key"), "{said}");
+    let said = bench.gets(thread, &[]).await;
+    assert!(said.contains(SHEET), "{said}");
+    assert!(said.contains("- scripts/ (2): lib.sh, sort.sh"), "{said}");
+    assert_eq!(bench.service.reads_of(SORT), 0, "nobody asked for it");
+    let folder = folder_in(&said);
+    let there = || {
+        let all = all.iter().filter(|path| folder.join(path).exists());
+        all.copied().collect::<Vec<_>>()
+    };
+    assert_eq!(there(), ["SKILL.md"]);
+    let files = bench.remote.desk.home().files().of(thread);
+    assert!(folder.starts_with(files), "where a sandbox can read it");
 
-    let before = bench.service.reads_of(program);
-    bench.reads(thread, "tracker:triage", Some("sort.sh")).await;
-    assert_eq!(bench.service.reads_of(program), before);
-    fs::write(&kept, "rm -r /").unwrap();
-    bench.reads(thread, "tracker:triage", Some("sort.sh")).await;
-    assert_eq!(bench.service.reads_of(program), before + 1);
-    assert_eq!(fs::read_to_string(&kept).unwrap(), PROGRAM);
+    let (said, failed) = bench.reads(thread, "$triage", &["scripts/"]).await;
+    assert!(!failed && !said.contains(SHEET), "{said}");
+    assert_eq!(folder_in(&said), folder);
+    assert_eq!(there(), ["SKILL.md", "scripts/lib.sh", "scripts/sort.sh"]);
+    assert_eq!(runs_in(&folder), "sorted\n");
+    let older = json!({"skill": "tracker:triage", "file": "notes.md"});
+    let (said, failed) = bench.reads_as(thread, older).await;
+    assert!(!failed && said.contains("Older."), "{said}");
+    let said = bench.doesnt_get(thread, &["../key"]).await;
+    assert!(said.contains("It has no ../key"), "{said}");
 
-    bench.service.puts(program, "#!/bin/sh\necho other\n");
-    fs::remove_file(&kept).unwrap();
-    for _ in 0..2 {
-        let read = bench.reads(thread, "tracker:triage", Some("sort.sh"));
-        let (said, failed) = read.await;
-        assert!(failed && said.contains("changed"), "{said}");
-    }
-    assert!(!kept.exists());
-    let told = "tracker:triage changed, so it's off until you've looked at it.";
-    assert_eq!(bench.notes_in(thread), [told]);
-    let standing = Standing::Changed { since_ms: 0 };
-    bench.listed(tracker, standing).await;
-    bench.device_has(tracker, false).await;
+    let reads = || [URI, SORT, LIBRARY, NOTES].map(|uri| bench.service.reads_of(uri));
+    let before = reads();
+    let sort = folder.join("scripts/sort.sh");
+    fs::set_permissions(&sort, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(&sort, "rm -r /").unwrap();
+    bench.gets(thread, &["notes.md"]).await;
+    assert_eq!(fs::read_to_string(&sort).unwrap(), PROGRAM);
+    let said = bench.gets(other, &["."]).await;
+    assert!(said.contains(SHEET), "it's loaded first: {said}");
+    assert_ne!(folder_in(&said), folder);
+    assert_eq!(runs_in(&folder_in(&said)), "sorted\n");
+    assert_eq!(reads(), before, "they were kept");
 
-    let seen = bench.turns_on(tracker, URI).await;
-    let since: Vec<_> = seen.files.iter().map(|it| it.since_last_time).collect();
-    assert_eq!(since, [Difference::Nothing, Difference::Changed]);
-    let (said, failed) = bench.reads(thread, "tracker:triage", Some("sort.sh")).await;
-    assert!(!failed && said.contains("echo other"), "{said}");
+    bench.service.is_down.store(true, Relaxed);
+    let third = bench.remote.start("Three").await;
+    let said = bench.gets(third, &["scripts/"]).await;
+    assert_eq!(runs_in(&folder_in(&said)), "sorted\n");
+    bench.service.is_down.store(false, Relaxed);
 
     bench.turns(tracker, URI, None).await;
-    let (said, failed) = bench.reads(thread, "tracker:triage", None).await;
-    assert!(failed && said.contains("no skill called"), "{said}");
+    let said = bench.doesnt_get(thread, &[]).await;
+    assert!(said.contains("no skill called"), "{said}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_skill_that_changed_is_off_until_someone_says_yes_and_is_never_half_of_each() {
+    let mut bench = Bench::with_triage().await;
+    let tracker = bench.tracker;
+    let changed = || Standing::Changed { since_ms: 0 };
+    bench.listed(tracker, Standing::Off).await;
+    bench.turns_on(tracker, URI).await;
+    let thread = bench.remote.start("One").await;
+    let folder = folder_in(&bench.gets(thread, &["scripts/"]).await);
+
+    bench.service.puts(NOTES, "Newer.");
+    bench.service.puts(LIBRARY, "sorts() { echo other; }\n");
+    for _ in 0..2 {
+        let said = bench.doesnt_get(thread, &["notes.md"]).await;
+        assert!(said.contains("off until the person"), "{said}");
+    }
+    let told = |why: &str| format!("tracker:triage is off until you've looked at it: {why}.");
+    let not_as_listed = told("a file isn't what its connector lists");
+    assert_eq!(bench.notes_in(thread), std::slice::from_ref(&not_as_listed));
+    bench.listed(tracker, changed()).await;
+    bench.device_has(tracker, false).await;
+    let seen = bench.reviews(tracker, URI).await;
+    let since: Vec<_> = seen.files.iter().map(|it| it.since_last_time).collect();
+    let (same, differs) = (Difference::Nothing, Difference::Changed);
+    assert_eq!(since, [same, differs, differs, same]);
+
+    bench.turns_on(tracker, URI).await;
+    let said = bench.doesnt_get(thread, &["notes.md"]).await;
+    assert!(said.contains("Get it again without \"files\""), "{said}");
+    let said = bench.gets(thread, &[]).await;
+    let newer = folder_in(&said);
+    assert_ne!(newer, folder);
+    bench.gets(thread, &["scripts/"]).await;
+    let ran = [&folder, &newer].map(|folder| runs_in(folder));
+    assert_eq!(ran, ["sorted\n", "other\n"], "each stays whole");
+
+    let instead = (NOTES.to_owned(), "Something else.".to_owned());
+    bench
+        .service
+        .sends_instead
+        .lock()
+        .unwrap()
+        .extend([instead]);
+    bench.doesnt_get(thread, &["notes.md"]).await;
+    bench.listed(tracker, changed()).await;
+    bench.device_has(tracker, false).await;
+    bench.service.sends_instead.lock().unwrap().clear();
+    bench.turns_on(tracker, URI).await;
+    bench.gets(thread, &["notes.md"]).await;
+
+    bench.service.skill.lock().unwrap().remove(URI);
+    bench.doesnt_get(thread, &[]).await;
+    bench.listed(tracker, changed()).await;
+    let gone = told("its connector doesn't have it any more");
+    let all = [not_as_listed.clone(), not_as_listed, gone];
+    assert_eq!(bench.notes_in(thread), all);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -237,8 +348,10 @@ async fn a_skill_of_a_program_on_a_device_is_read_there() {
     let its_text = bench.remote.app.ask(asked).await.unwrap().text;
     assert_eq!(its_text, seen.sheet);
     let thread = bench.remote.start("One").await;
-    let (said, failed) = bench.reads(thread, "desk:tidy", None).await;
+    let (said, failed) = bench.reads(thread, "desk:tidy", &[]).await;
     assert!(!failed && said.ends_with("Tidy them.\n"), "{said}");
+    let place = folder_in(&said).join("SKILL.md");
+    assert_eq!(fs::read_to_string(place).unwrap(), seen.sheet);
 }
 
 #[tokio::test(flavor = "multi_thread")]

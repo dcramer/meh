@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 pub const SKILLS: &str = "io.modelcontextprotocol/skills";
 pub const LIST: &str = "skills/list";
 pub const GET: &str = "skills/get";
+pub const DIFFERS: &str = "meh/skill_differs";
 pub const SHEET: &str = "SKILL.md";
 
 const MOST_PAGES: usize = 100;
@@ -54,7 +55,6 @@ impl Resource {
     pub fn read_from(&self, answer: &Value) -> Result<Vec<u8>, String> {
         let all = answer["contents"].as_array().map_or(&[][..], Vec::as_slice);
         let its = all.iter().find(|content| content["uri"] == *self.uri);
-        let its = its.or(all.first().filter(|_| all.len() == 1));
         let its = its.ok_or("the server sent no such file")?;
         let content = match (its["text"].as_str(), its["blob"].as_str()) {
             (Some(text), _) => text.as_bytes().to_vec(),

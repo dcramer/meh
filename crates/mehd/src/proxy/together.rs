@@ -42,6 +42,7 @@ pub struct Together {
     parts: Vec<Part>,
     tools: Vec<Named>,
     prompts: Prompts,
+    reads_skills: bool,
 }
 
 #[derive(Default)]
@@ -75,7 +76,7 @@ struct Called<'a> {
 }
 
 impl Together {
-    fn of(all: Vec<(At, Learned)>, began_with: &mut Names) -> Self {
+    fn of(all: Vec<(At, Learned)>, began_with: &mut Names, has_skills: bool) -> Self {
         let all: Vec<_> = all
             .into_iter()
             .map(|(at, its)| (names::kept(&at.name, at.leads(), began_with), at, its))
@@ -116,11 +117,13 @@ impl Together {
             });
         }
         let hello = json!({"capabilities": capabilities, "instructions": instructions});
+        let reads_skills = has_skills || parts.iter().any(|part| skills::are_in(&part.can));
         Self {
             hello,
             parts,
             tools,
             prompts: Prompts::default(),
+            reads_skills,
         }
     }
 
@@ -131,8 +134,7 @@ impl Together {
             is["name"] = json!(tool.name);
             is
         });
-        let have_skills = self.parts.iter().any(|part| skills::are_in(&part.can));
-        let own = have_skills.then(skills::tool);
+        let own = self.reads_skills.then(skills::tool);
         json!({"tools": tools.chain(own).collect::<Vec<_>>()})
     }
 
@@ -237,7 +239,9 @@ impl Proxy {
             let kept = desk.worker().connector_names(thread);
             let kept = log_error("couldn't read a thread's connectors", kept).unwrap_or_default();
             let mut began_with = kept.clone();
-            let new = Together::of(all, &mut began_with);
+            let project = desk.worker().project(thread);
+            let has_skills = project.is_ok_and(|project| !desk.given(project).is_empty());
+            let new = Together::of(all, &mut began_with, has_skills);
             if began_with != kept {
                 let added = desk.worker().add_connector_names(thread, &began_with);
                 log_error("couldn't save a thread's connectors", added);
@@ -295,7 +299,7 @@ impl Proxy {
             "initialize" => Ok(agents_side::greeting(&params, &its.hello, CONNECTORS)),
             "tools/list" => Ok(its.tools()),
             "tools/call" if params["name"] == skills::TOOL => {
-                self.read_skill(desk, thread, &params).await
+                Box::pin(self.read_skill(desk, thread, &params)).await
             }
             "tools/call" => {
                 let Called { part, name, tool } = its.called(&params["name"])?;
@@ -499,7 +503,7 @@ mod tests {
                 Learned::new(&serving, &hello, listed, None),
             )
         });
-        Together::of(began.collect(), &mut Names::new())
+        Together::of(began.collect(), &mut Names::new(), false)
     }
 
     #[test]
