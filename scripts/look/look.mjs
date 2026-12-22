@@ -501,6 +501,11 @@ export function carrying(mark) {
   });
 }
 
+export function removeAll(folder) {
+  spawnSync('find', [folder, '-type', 'd', '!', '-perm', '-u+w', '-exec', 'chmod', 'u+w', '{}', '+'], { stdio: 'ignore' });
+  fs.rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+}
+
 async function stop() {
   const left = () => carrying(`MEH_LOOK=${names}`);
   for (const [signal, ms] of [['SIGTERM', 10_000], ['SIGKILL', 2000]]) {
@@ -511,7 +516,7 @@ async function stop() {
     }
     for (const end = Date.now() + ms; left().length && Date.now() < end; ) await sleep(50);
   }
-  fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  removeAll(base);
 }
 
 const add = (name) => ['click:Jump to anything', 'type:Add a project', 'key:enter', `click:${name}`, 'wait:Message'];

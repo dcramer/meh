@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import * as fs from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { hosts } from './connectors.mjs';
 import { sites } from './icons.mjs';
-import { carrying, furtherOn, pick } from './look.mjs';
+import { carrying, furtherOn, pick, removeAll } from './look.mjs';
 
 test('stopping one copy finds only what that copy started', { skip: process.platform !== 'linux' }, async () => {
   const marks = ['one', 'one-more'].map((name) => `MEH_LOOK=/nowhere/${process.pid}/${name}`);
@@ -17,6 +20,16 @@ test('stopping one copy finds only what that copy started', { skip: process.plat
   }
   await Promise.all(running.map((child) => child.exitCode ?? child.signalCode ?? once(child, 'exit')));
   assert.deepEqual(marks.flatMap(carrying), []);
+});
+
+test("a copy goes also if an agent read a skill in it, whose folder can't be written to", () => {
+  const copy = fs.mkdtempSync(join(tmpdir(), 'meh-look-test-'));
+  const skill = join(copy, 'skills', 'runbook');
+  fs.mkdirSync(skill, { recursive: true });
+  fs.writeFileSync(join(skill, 'SKILL.md'), '');
+  for (const folder of [skill, join(copy, 'skills')]) fs.chmodSync(folder, 0o555);
+  removeAll(copy);
+  assert.ok(!fs.existsSync(copy));
 });
 
 test('every popular address has a pretend server', () => {
