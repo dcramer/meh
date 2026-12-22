@@ -98,7 +98,7 @@ fn card(
     json!({
         "id": id,
         "name": profile.name,
-        "account": words::account(profile.harness, &profile.account),
+        "account": words::pays_with(&index.state, profile),
         "icon": logo(profile.harness.slug()),
         "windows": windows,
         "note": note,

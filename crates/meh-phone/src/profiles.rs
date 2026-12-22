@@ -121,7 +121,7 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
         "agent": profile.harness.short_name(),
         "harness": profile.harness.slug(),
         "icon": agent_icon(profile.harness),
-        "account": words::account(profile.harness, &profile.account),
+        "account": words::pays_with(&index.state, profile),
         "group": profile.group,
         "needs": needs_sign_in.then_some(needs),
         "sign_in_on": sign_in_on.map(|device| device.id),
@@ -258,7 +258,9 @@ fn devices_for(
 fn remove_summary(index: &Index, id: ProfileId, profile: &Profile) -> String {
     let kept = match profile.account {
         Account::ChatGpt { .. } => "Your gateway signs out of ChatGPT.",
-        Account::ApiKey { .. } => "Your gateway deletes its copy of the key.",
+        Account::ApiKey { .. } | Account::Provider { .. } => {
+            "Your gateway deletes its copy of the key."
+        }
         Account::AgentPlatform { .. } => "Google Cloud stays signed in on your devices.",
         Account::OnDevice { .. } => "Nothing changes on your devices.",
         Account::Subscription { .. } => "The account stays signed in on your devices.",

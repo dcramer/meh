@@ -2,6 +2,7 @@ mod adding;
 mod chatgpt;
 mod leftover;
 mod profiles;
+mod providers;
 mod quotas;
 mod requests;
 mod shared_models;
@@ -52,6 +53,7 @@ const LONGEST_DESCRIPTION: usize = 300;
 pub struct State {
     leftover: Leftover,
     said: BTreeMap<ProfileId, SaidBy>,
+    lists: providers::Lists,
     couldnt_say: BTreeSet<(ProfileId, DeviceId)>,
     found: Vec<FoundModels>,
     chatgpt: ChatGpt,
@@ -84,6 +86,7 @@ pub fn load(tx: &Tx, openai: OpenAi) -> Result<State> {
     Ok(State {
         leftover: Leftover::load(tx)?,
         said: store::models(tx)?,
+        lists: providers::load(tx)?,
         couldnt_say: BTreeSet::new(),
         found: vec![],
         chatgpt: ChatGpt::at(openai),
@@ -98,9 +101,11 @@ pub fn show(view: &mut View) {
 
 pub fn models_follow(view: &mut View) -> bool {
     let index = view.index();
-    let said = view.mine::<State>().said.iter();
+    let mine = view.mine::<State>();
+    let said = mine.said.iter();
     let now = said.map(|(id, by)| (*id, offered(index, &index.state, *id, by)));
     let changed: Vec<_> = now
+        .chain(providers::offered(index, &mine.lists))
         .filter(|(id, models)| index.models.get(id) != models.as_ref())
         .collect();
     let have_changed = !changed.is_empty();
@@ -108,6 +113,7 @@ pub fn models_follow(view: &mut View) -> bool {
         view.show(News::Models { profile, models });
     }
     shared_models::follow(view);
+    providers::follow(view);
     have_changed
 }
 
@@ -149,6 +155,7 @@ pub fn forget(step: &mut Step, devices: &[DeviceId], profiles: &[ProfileId]) -> 
     leftover::forget(step, devices, profiles)?;
     quotas::forget(step, profiles)?;
     forget_found(step, devices);
+    providers::forget(step)?;
     chatgpt::forget(step, devices);
     signing_in::forget(step, devices, profiles);
     models_forgotten(step, devices, profiles)
@@ -231,7 +238,11 @@ pub fn models_said(
     now_ms: u64,
 ) -> Result<()> {
     let settings = step.settings();
-    let is_its = |id: &ProfileId| place::could_use(settings, device, *id);
+    let is_its = |id: &ProfileId| {
+        let its = settings.profiles.get(id);
+        its.is_some_and(|its| its.account.provider().is_none())
+            && place::could_use(settings, device, *id)
+    };
     let is_shared = |id: &ProfileId| {
         let its = settings.profiles.get(id);
         its.is_some_and(|its| its.account.is_shared())

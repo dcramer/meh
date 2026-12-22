@@ -1,6 +1,9 @@
-use super::{adding, chatgpt, signing_in};
+use super::{adding, chatgpt, providers, signing_in};
 use crate::gateway::shared::{api::Routes, settings::set};
-use meh_link::api::profiles::{GroupProfile, RemoveProfile, RenameProfile};
+use meh_link::api::{
+    profiles::{GroupProfile, RemoveProfile, RenameProfile},
+    provider_keys::{TurnKeysAgent, TurnKeysModels},
+};
 
 pub fn routes() -> Routes {
     Routes::default()
@@ -15,4 +18,7 @@ pub fn routes() -> Routes {
         .on(set::<RenameProfile>)
         .on(set::<GroupProfile>)
         .on(set::<RemoveProfile>)
+        .on(providers::get_models)
+        .on(set::<TurnKeysAgent>)
+        .on(set::<TurnKeysModels>)
 }

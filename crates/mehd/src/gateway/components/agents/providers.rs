@@ -1,0 +1,417 @@
+mod listed;
+#[cfg(test)]
+mod tests;
+
+use super::{
+    State as Agents, cleaned,
+    profiles::{name_for, was_removed},
+};
+use crate::{
+    gateway::{
+        Gateway, Keep, Result, Step, View, While,
+        base::{
+            Tx,
+            db::Stored,
+            kept::{self, KeptKind},
+            secrets::{Given, Secret, SecretId},
+            work::{Did, Every, Job, Next},
+        },
+        shared::{
+            access::Caller,
+            account::{refused, whole},
+            sign_ins,
+        },
+    },
+    now_ms,
+};
+use meh_link::{
+    api::{
+        Hidden, Index, News, Scope,
+        agents::{ModelsOf, ModelsSaid, Offered},
+        provider_keys::{GetKeysModels, KeysModel, KeysModels, ListedModel},
+        work::{Key, Kind},
+    },
+    shared::{Profile, State as Settings},
+};
+use meh_proto::{
+    extension::{Kept, Place, Provider},
+    id::{KeyId, ProfileId},
+    profile::{Account, Harness, Model},
+};
+use reqwest::{
+    Client, StatusCode,
+    header::{ACCEPT, HeaderMap, HeaderName, HeaderValue},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
+use tokio::time::timeout;
+
+const DAILY: Duration = Duration::from_secs(24 * 60 * 60);
+const EVERY: Every = Every {
+    open: Some(DAILY),
+    closed: Some(DAILY),
+};
+const FRESH_MS: u64 = 10 * 60 * 1000;
+const LONGEST: Duration = Duration::from_secs(30);
+const LARGEST: usize = 8 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct List {
+    models: Vec<ListedModel>,
+    as_of_ms: u64,
+}
+
+pub(super) type Lists = BTreeMap<KeyId, List>;
+
+pub(super) fn load(tx: &Tx) -> Stored<Lists> {
+    kept::kept(tx, KeptKind::ProviderModels)
+}
+
+struct Asking {
+    http: Client,
+    provider: Provider,
+    name: String,
+    secret: String,
+}
+
+fn job(key: KeyId) -> Key {
+    Key::new(Kind::ProviderModels, key.to_string())
+}
+
+fn provider_of(settings: &Settings, id: &str) -> Result<(Provider, String)> {
+    let name = settings.extension_name(id);
+    let kept = settings.extensions.get(id);
+    let provider = kept.and_then(Kept::provider);
+    let provider = provider.ok_or_else(|| refused(format!("{name} has no models")))?;
+    match settings.has_on(id) {
+        true => Ok((provider, name)),
+        false => Err(refused(format!("{name} is off"))),
+    }
+}
+
+fn guarded(view: &View) -> Result<Client> {
+    let http = sign_ins::guarded(view);
+    http.ok_or_else(|| refused("meh can't reach the internet from here"))
+}
+
+fn asking(view: &View, key: KeyId) -> Result<Asking> {
+    let settings = &view.index().state;
+    let its = settings.paid_with(key).next();
+    let id = its.and_then(|(_, its)| its.account.provider());
+    let id = id.ok_or_else(|| refused("that key was removed"))?;
+    let (provider, name) = provider_of(settings, id)?;
+    let secret = view.secrets().get(&SecretId::Provider { key });
+    let secret = secret.ok_or_else(|| refused(format!("{name} has no key")))?;
+    Ok(Asking {
+        http: guarded(view)?,
+        provider,
+        name,
+        secret: secret.reveal().to_owned(),
+    })
+}
+
+fn headers(place: &Place, secret: &str) -> Option<HeaderMap> {
+    let mut all = HeaderMap::from_iter([(ACCEPT, HeaderValue::from_static("application/json"))]);
+    for (name, value) in place.sends(secret) {
+        let mut value = HeaderValue::from_str(&value).ok()?;
+        value.set_sensitive(true);
+        all.insert(name.parse::<HeaderName>().ok()?, value);
+    }
+    Some(all)
+}
+
+async fn ask(http: &Client, place: &Place, secret: &str) -> Result<(StatusCode, Value)> {
+    let host = place.host();
+    let headers = headers(place, secret).ok_or_else(|| refused("that isn't a key"))?;
+    let asked = async {
+        let answer = http.get(place.at()).headers(headers).send().await;
+        let answer = answer.map_err(|error| {
+            tracing::warn!("exception.message" = %error.without_url(), "couldn't ask a provider");
+            refused(format!("couldn't reach {host}"))
+        })?;
+        let status = answer.status();
+        if !status.is_success() {
+            return Ok((status, Value::Null));
+        }
+        let mut room = LARGEST;
+        let bytes = whole(answer, host, &mut room, LARGEST).await?;
+        let json = serde_json::from_slice(&bytes);
+        let json = json.map_err(|_| refused(format!("{host} answered with something else")))?;
+        Ok((status, json))
+    };
+    let answer = timeout(LONGEST, asked).await;
+    answer.unwrap_or_else(|_| Err(refused(format!("{host} took too long"))))
+}
+
+async fn takes(http: &Client, provider: &Provider, name: &str, secret: &str) -> Result<()> {
+    let (status, _) = ask(http, &provider.check, secret).await?;
+    match status {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            Err(refused(format!("{name} doesn't take that key")))
+        }
+        status if status.is_success() => Ok(()),
+        status => Err(refused(format!("{name} answered {}", status.as_u16()))),
+    }
+}
+
+pub(super) struct NewKey {
+    pub provider: String,
+    pub secret: Hidden,
+}
+
+pub(super) async fn add(
+    gateway: Gateway,
+    caller: Caller,
+    (id, group): (ProfileId, Option<String>),
+    NewKey {
+        provider: extension,
+        secret: Hidden(secret),
+    }: NewKey,
+) -> Result<ProfileId> {
+    let secret = secret.trim().to_owned();
+    let (http, provider, name) = gateway.with(|core| {
+        let view = core.view();
+        let (provider, name) = provider_of(&view.index().state, &extension)?;
+        Result::Ok((guarded(&view)?, provider, name))
+    })?;
+    takes(&http, &provider, &name, &secret).await?;
+    let caller = gateway.lets_in(caller.device(), &[Scope::Profiles])?;
+    gateway.with(|core| {
+        core.act(&caller, Keep::ForSure, |step| {
+            is_there(step, id, group, &extension, &Secret::new(secret))
+        })
+    })
+}
+
+fn is_there(
+    step: &mut Step,
+    id: ProfileId,
+    group: Option<String>,
+    extension: &str,
+    secret: &Secret,
+) -> Result<ProfileId> {
+    if step.is_gone(id) {
+        return Err(was_removed());
+    }
+    if let Some(key) = with_that_secret(step, extension, secret) {
+        let settings = step.settings();
+        let all: BTreeSet<_> = settings.paid_with(key).map(|(id, _)| *id).collect();
+        let same = all.get(&id).or_else(|| all.first());
+        return same.copied().ok_or_else(was_removed);
+    }
+    let settings = step.settings();
+    if settings.has_profile(id) {
+        return Err(refused("another profile has that ID"));
+    }
+    let agents = Harness::ALL.into_iter();
+    let agents: Vec<_> = agents
+        .filter(|agent| settings.may_use(*agent, extension))
+        .collect();
+    let Some(first) = agents.first() else {
+        let name = settings.extension_name(extension);
+        return Err(refused(format!("no agent can use {name} yet")));
+    };
+    let key = KeyId::made_at(step.now_ms());
+    let account = Account::at_provider(extension, key, secret.reveal());
+    let name = name_for(settings, *first, &account);
+    let ids = std::iter::once(id).chain(std::iter::repeat_with(|| ProfileId::made_at(now_ms())));
+    let profile = |harness| Profile {
+        name: name.clone(),
+        harness,
+        account: account.clone(),
+        group: group.clone(),
+    };
+    let all = ids.zip(agents.into_iter().map(profile)).collect();
+    step.edit(|state| Ok(state.add_key(key, all)?))?;
+    let value = secret.reveal().to_owned();
+    let its = SecretId::Provider { key };
+    step.secrets().set(&its, value, Some(Given::ByYou))?;
+    step.log(format!("added profile {name}"));
+    Ok(id)
+}
+
+fn with_that_secret(step: &mut Step, extension: &str, secret: &Secret) -> Option<KeyId> {
+    let profiles = step.settings().profiles.values();
+    let its = profiles.filter(|its| its.account.provider() == Some(extension));
+    let mut keys: BTreeSet<_> = its.filter_map(|its| its.account.provider_key()).collect();
+    let secrets = step.secrets();
+    keys.retain(|key| secrets.get(&SecretId::Provider { key: *key }) == Some(secret));
+    keys.pop_first()
+}
+
+pub(super) fn follow(view: &mut View) {
+    let settings = &view.index().state;
+    let is_on = |key: &KeyId| {
+        let its = settings.paid_with(*key).next();
+        let provider = its.and_then(|(_, its)| its.account.provider());
+        provider.is_some_and(|provider| settings.has_on(provider))
+    };
+    let lists = &view.mine::<Agents>().lists;
+    let keys = settings.keys.keys().copied().filter(is_on);
+    let last_ms = |key| lists.get(&key).map(|list| list.as_of_ms);
+    let wanted: Vec<_> = keys.map(|key| (key, last_ms(key))).collect();
+    let jobs = wanted.iter().map(|(key, _)| job(*key)).collect();
+    view.work(|work| {
+        work.keep_only(Kind::ProviderModels, &jobs);
+        for (key, last_ms) in wanted {
+            let wants = Job {
+                key: job(key),
+                every: EVERY,
+                last_ms,
+                limit: LONGEST,
+                is_shown: false,
+            };
+            work.want(wants, move |gateway, _| look(gateway, key));
+        }
+    });
+}
+
+async fn look(gateway: Gateway, key: KeyId) -> Did {
+    let Asking {
+        http,
+        provider,
+        name,
+        secret,
+    } = gateway.with(|core| asking(&core.view(), key))?;
+    let (status, json) = ask(&http, &provider.models, &secret).await?;
+    if !status.is_success() {
+        let why = format!("{name} answered {}", status.as_u16());
+        return Err(refused(why).into());
+    }
+    let models = listed::read(&provider, &json);
+    if models.is_empty() {
+        return Err(refused(format!("{name} listed no models")).into());
+    }
+    let as_of_ms = now_ms();
+    let list = List { models, as_of_ms };
+    gateway.with(|core| {
+        core.save(While::ItsTheGateway, Keep::Soon, |step| {
+            is_listed(step, key, list)
+        })
+    })?;
+    Ok(Next::Usual)
+}
+
+fn is_listed(step: &mut Step, key: KeyId, list: List) -> Result<()> {
+    if !step.settings().keys.contains_key(&key) {
+        return Ok(());
+    }
+    kept::keep(step.tx(), KeptKind::ProviderModels, &key, Some(&list))?;
+    let settings = step.settings();
+    let its = settings.paid_with(key);
+    let its = its.map(|(id, its)| (*id, turned_on(settings, Some(&list), key, its)));
+    let its: Vec<_> = its.collect();
+    for (profile, models) in its {
+        if step.index().models.get(&profile) != models.as_ref() {
+            step.show(News::Models { profile, models });
+        }
+    }
+    step.change(move |state: &mut Agents| drop(state.lists.insert(key, list)));
+    Ok(())
+}
+
+pub(super) fn forget(step: &mut Step) -> Result<()> {
+    let settings = step.settings();
+    let lists = step.mine::<Agents>().lists.keys().copied();
+    let gone = lists.filter(|key| !settings.keys.contains_key(key));
+    let gone: Vec<_> = gone.collect();
+    for key in &gone {
+        kept::keep(step.tx(), KeptKind::ProviderModels, key, None::<&List>)?;
+    }
+    if !gone.is_empty() {
+        step.change(move |state: &mut Agents| {
+            state.lists.retain(|key, _| !gone.contains(key));
+        });
+    }
+    Ok(())
+}
+
+pub(super) fn offered(index: &Index, lists: &Lists) -> BTreeMap<ProfileId, Option<ModelsOf>> {
+    let settings = &index.state;
+    let all = settings.profiles.iter().filter_map(|(id, its)| {
+        let key = its.account.provider_key()?;
+        Some((*id, turned_on(settings, lists.get(&key), key, its)))
+    });
+    all.collect()
+}
+
+fn turned_on(
+    settings: &Settings,
+    list: Option<&List>,
+    key: KeyId,
+    its: &Profile,
+) -> Option<ModelsOf> {
+    let on = &settings.keys.get(&key)?.models;
+    let agent = settings.extensions.get(its.harness.slug())?;
+    let models = list?.models.iter();
+    let models = models.filter(|its| on.contains(&its.id) && runs(agent, its));
+    let models = models.map(|its| Model {
+        id: its.id.clone(),
+        name: its.name.clone(),
+        description: its.description.clone(),
+        efforts: its.efforts.clone(),
+        default_effort: its.default_effort.clone(),
+        is_default: false,
+        is_older: false,
+    });
+    let said = ModelsSaid {
+        agent: String::new(),
+        models: models.collect(),
+    };
+    let all = cleaned(said)?.models.into_iter().map(|model| Offered {
+        model,
+        only_on: None,
+    });
+    Some(ModelsOf {
+        said_by: BTreeSet::new(),
+        all: all.collect(),
+    })
+}
+
+fn runs(agent: &Kept, model: &ListedModel) -> bool {
+    agent.runs(&model.apis, model.maker.as_deref())
+}
+
+pub(super) async fn get_models(
+    gateway: Gateway,
+    _: Caller,
+    GetKeysModels { key }: GetKeysModels,
+) -> Result<KeysModels> {
+    let looks = gateway.with(|core| {
+        let (mut view, now) = (core.view(), now_ms());
+        asking(&view, key)?;
+        let list = view.mine::<Agents>().lists.get(&key);
+        let is_fresh = list.is_some_and(|list| now.abs_diff(list.as_of_ms) < FRESH_MS);
+        let looks = (!is_fresh).then(|| view.work(|work| work.now(&job(key), now)));
+        Result::Ok(looks)
+    })?;
+    let trouble = match looks {
+        Some(looks) => looks.ends().await.err().map(|why| why.words),
+        None => None,
+    };
+    Ok(gateway.with(|core| {
+        let view = core.view();
+        let settings = &view.index().state;
+        let list = view.mine::<Agents>().lists.get(&key);
+        let models = list.into_iter().flat_map(|list| &list.models);
+        let models = models.map(|its| {
+            let agents = Harness::ALL.into_iter().filter(|agent| {
+                let agent = settings.extensions.get(agent.slug());
+                agent.is_some_and(|agent| runs(agent, its))
+            });
+            KeysModel {
+                is: its.clone(),
+                agents: agents.collect(),
+            }
+        });
+        KeysModels {
+            models: models.filter(|its| !its.agents.is_empty()).collect(),
+            as_of_ms: list.map(|list| list.as_of_ms).unwrap_or_default(),
+            trouble,
+        }
+    }))
+}

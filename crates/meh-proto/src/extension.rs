@@ -237,6 +237,12 @@ impl Agent {
         self.in_meh.parse().ok()
     }
 
+    pub fn speaks_with(&self, provider: &Provider) -> bool {
+        self.speaks
+            .iter()
+            .any(|api| provider.apis.contains_key(api))
+    }
+
     pub fn runs(&self, apis: &BTreeSet<Api>, maker: Option<&str>) -> bool {
         let is_its = |maker| self.makers.contains(maker);
         !self.speaks.is_disjoint(apis) && (self.makers.is_empty() || maker.is_some_and(is_its))
@@ -824,6 +830,21 @@ impl Kept {
 
     pub fn agent(&self) -> Option<Harness> {
         ours_in(&self.manifest).ok()?.agent?.harness()
+    }
+
+    pub fn name(&self) -> Option<String> {
+        let ours = ours_in(&self.manifest).ok()?;
+        Some(ours.shown_as().name.clone())
+    }
+
+    pub fn runs(&self, apis: &BTreeSet<Api>, maker: Option<&str>) -> bool {
+        let agent = ours_in(&self.manifest).ok().and_then(|ours| ours.agent);
+        agent.is_some_and(|agent| agent.runs(apis, maker))
+    }
+
+    pub fn may_use(&self, provider: &Provider) -> bool {
+        let agent = ours_in(&self.manifest).ok().and_then(|ours| ours.agent);
+        agent.is_some_and(|agent| agent.speaks_with(provider))
     }
 
     pub fn provider(&self) -> Option<Provider> {

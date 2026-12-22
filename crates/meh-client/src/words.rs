@@ -1,6 +1,9 @@
 use crate::harness;
-use meh_link::api::{Index, agents::EVERY_DEVICE_TAKES};
 pub use meh_link::words::{room, sentence};
+use meh_link::{
+    api::{Index, agents::EVERY_DEVICE_TAKES},
+    shared::{Profile, State},
+};
 pub use meh_proto::words::{ago, all, clock, count, local, tokens, when};
 use meh_proto::{
     event::ModelChoice,
@@ -79,6 +82,15 @@ pub fn dollars(micros: u64) -> String {
     format!("${:.2}", micros as f64 / 1e6)
 }
 
+pub fn pays_with(state: &State, profile: &Profile) -> String {
+    match &profile.account {
+        Account::Provider { provider, ends, .. } => {
+            format!("{}, key ending in {ends}", state.extension_name(provider))
+        }
+        its => account(profile.harness, its),
+    }
+}
+
 pub fn account(of: Harness, account: &Account) -> String {
     match account {
         Account::Subscription { email, plan, .. } => {
@@ -103,6 +115,7 @@ pub fn account(of: Harness, account: &Account) -> String {
             format!("Agent Platform, {project} in {location}")
         }
         Account::OnDevice { way } => Account::way_name(way),
+        Account::Provider { ends, .. } => format!("Key ending in {ends}"),
         Account::ApiKey { organization, ends } => {
             let key = if ends.is_empty() {
                 "API key".into()

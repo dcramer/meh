@@ -34,6 +34,17 @@ pub enum Api {
     Gemini,
 }
 
+impl Api {
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::Messages => "/v1/messages",
+            Self::Responses => "/responses",
+            Self::ChatCompletions => "/chat/completions",
+            Self::Gemini => "/v1beta/models",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "SaidPlace")]
 pub struct Place {

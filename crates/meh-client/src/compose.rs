@@ -553,7 +553,7 @@ pub fn candidates(
     let there = on.and_then(|on| place::may(index, project, on).ok());
     let is_off_there = |id: ProfileId| {
         let mut there = there.iter().flatten().peekable();
-        there.peek().is_some() && there.all(|on| place::why_off(index, *on, id).is_some())
+        there.peek().is_some() && there.all(|on| place::why_off(index, Some(*on), id).is_some())
     };
     let hidden = state.profiles_on().count() - allowed.len();
     let last = recent::profile(index, project);
@@ -566,7 +566,7 @@ pub fn candidates(
                 profile: id,
                 name: profile.name.clone(),
                 harness: profile.harness,
-                account: crate::words::account(profile.harness, &profile.account),
+                account: crate::words::pays_with(state, profile),
                 room: index.profile(id, now).room.clone(),
                 signed_in: on.is_none_or(|on| is_signed_in_at(index, project, id, on)),
                 used_last: last == Some(id),

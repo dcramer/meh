@@ -377,7 +377,7 @@ impl Shell {
         }
         let (worker, summary) = (listed.worker, listed.summary.clone());
         let profile = summary.profile;
-        if let Some(why) = place::why_off(&hub.index, worker, profile) {
+        if let Some(why) = place::why_off(&hub.index, Some(worker), profile) {
             let Some(change) = turning_on(&hub.index, profile) else {
                 return self.cant(why, cx);
             };

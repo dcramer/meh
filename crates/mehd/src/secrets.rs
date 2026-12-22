@@ -9,12 +9,13 @@ use meh_link::{
     shared::{Connector, McpServer, Profile, Whose},
 };
 use meh_proto::{
-    id::{ConnectorId, ProfileId},
+    id::{ConnectorId, KeyId, ProfileId},
     profile::{Account, Harness},
 };
 use std::{collections::BTreeMap, sync::Arc};
 
 pub const EXPORT_KEY: &str = "export/";
+const PROVIDER_KEYS: &str = "provider/";
 
 fn chatgpt() -> String {
     format!("{}-chatgpt-", one_that_takes(AlsoTakes::ChatGptPlan).slug())
@@ -22,6 +23,10 @@ fn chatgpt() -> String {
 
 pub fn profile_key(id: ProfileId) -> String {
     format!("key/{id}")
+}
+
+pub fn provider_key(key: KeyId) -> String {
+    format!("{PROVIDER_KEYS}{key}")
 }
 
 pub fn is_profile_key(name: &str) -> bool {
@@ -69,7 +74,15 @@ pub fn is_of_a_known_kind(name: &str) -> bool {
     match name.split_once('/') {
         Some((kind, _)) => {
             name == EXPORT_KEY
-                || ["key", "connector", "sign-in", "account", "project"].contains(&kind)
+                || [
+                    "key",
+                    "provider",
+                    "connector",
+                    "sign-in",
+                    "account",
+                    "project",
+                ]
+                .contains(&kind)
         }
         None => {
             let its = |agent: &Harness| name.strip_prefix(agent.slug());
@@ -80,12 +93,13 @@ pub fn is_of_a_known_kind(name: &str) -> bool {
 }
 
 pub fn may_be_a_profiles(name: &str) -> bool {
-    !name.contains('/')
+    !name.contains('/') || name.starts_with(PROVIDER_KEYS)
 }
 
 pub fn key_of(id: ProfileId, profile: &Profile) -> Option<String> {
     match &profile.account {
         Account::ApiKey { .. } => Some(profile_key(id)),
+        Account::Provider { key, .. } => Some(provider_key(*key)),
         _ => account_name(profile),
     }
 }
@@ -93,6 +107,7 @@ pub fn key_of(id: ProfileId, profile: &Profile) -> Option<String> {
 pub fn account_name(profile: &Profile) -> Option<String> {
     match &profile.account {
         Account::ApiKey { ends, .. } => Some(key_name(profile.harness, ends)),
+        Account::Provider { key, .. } => Some(format!("{}-with-{key}", profile.harness.slug())),
         Account::ChatGpt { id, .. } => Some(chatgpt_name(id)),
         Account::Subscription { .. } | Account::AgentPlatform { .. } | Account::OnDevice { .. } => {
             None

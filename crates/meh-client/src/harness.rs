@@ -26,7 +26,7 @@ impl By {
             Account::ChatGpt { .. } => Some(Self::Plan),
             Account::Subscription { .. } => Some(Self::Subscription),
             Account::AgentPlatform { .. } => Some(Self::AgentPlatform),
-            Account::OnDevice { .. } => None,
+            Account::Provider { .. } | Account::OnDevice { .. } => None,
         }
     }
 }
@@ -48,6 +48,7 @@ pub fn limits_seen_elsewhere(account: &Account) -> Option<&'static SeenElsewhere
         Account::ChatGpt { .. } => Some(&CHATGPT),
         Account::Subscription { .. }
         | Account::ApiKey { .. }
+        | Account::Provider { .. }
         | Account::AgentPlatform { .. }
         | Account::OnDevice { .. } => None,
     }

@@ -3,11 +3,11 @@ use super::{
     db::{Stored, Tx, text},
 };
 use crate::secrets::{
-    EXPORT_KEY, chatgpt_account, chatgpt_name, connector_secret, is_chatgpt, profile_key, sign_in,
-    whose_sign_in,
+    EXPORT_KEY, chatgpt_account, chatgpt_name, connector_secret, is_chatgpt, profile_key,
+    provider_key, sign_in, whose_sign_in,
 };
 use meh_link::shared::Whose;
-use meh_proto::id::{ConnectorId, DeviceId, ProfileId};
+use meh_proto::id::{ConnectorId, DeviceId, KeyId, ProfileId};
 use rusqlite::{Connection, params};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -59,6 +59,9 @@ pub enum SecretId {
     Key {
         profile: ProfileId,
     },
+    Provider {
+        key: KeyId,
+    },
     ChatGpt {
         account: String,
     },
@@ -76,6 +79,7 @@ impl fmt::Display for SecretId {
         f.write_str(&match self {
             Self::Export => EXPORT_KEY.to_owned(),
             Self::Key { profile } => profile_key(*profile),
+            Self::Provider { key } => provider_key(*key),
             Self::ChatGpt { account } => chatgpt_name(account),
             Self::Connector { connector, name } => connector_secret(*connector, name),
             Self::SignIn { whose } => sign_in(*whose),

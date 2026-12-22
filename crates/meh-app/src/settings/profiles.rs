@@ -46,7 +46,7 @@ impl Shell {
         profiles.sort_by_key(|(_, profile)| profile.name.to_lowercase());
         let search = self.search_page(Page::Profiles, profiles.len(), window, cx);
         profiles.retain(|(_, profile)| {
-            let account = words::account(profile.harness, &profile.account);
+            let account = words::pays_with(&self.hub.read(cx).index.state, profile);
             search.finds(&profile.name, &[Some(&account), profile.group.as_deref()])
         });
         let cards: Vec<_> = profiles
@@ -87,7 +87,7 @@ impl Shell {
             let much = much.unwrap_or_else(|| format!("{} tokens", words::tokens(used.tokens)));
             ui::quiet(format!("{much} in {DAYS_SHOWN} days"), cx).flex_none()
         });
-        let who = words::account(profile.harness, &profile.account);
+        let who = words::pays_with(&self.hub.read(cx).index.state, &profile);
         let sign_in = (waits || wanted.is_some()).then(|| {
             let button = ui::button(
                 SharedString::from(format!("sign-in-{id}")),
@@ -192,7 +192,7 @@ impl Shell {
                 let at = shell.spots.menu("profile");
                 shell.show_profile_menu(id, at, window, cx)
             }));
-        let who = words::account(profile.harness, &profile.account);
+        let who = words::pays_with(&self.hub.read(cx).index.state, &profile);
         let head = Head::new(profile.name.clone())
             .below(self.at, &cx.weak_entity(), cx)
             .lead(big_logo(profile.harness, cx))
@@ -210,8 +210,7 @@ impl Shell {
     fn why_its_off(&self, id: ProfileId, cx: &mut Context<Self>) -> Option<AnyElement> {
         let index = &self.hub.read(cx).index;
         let change = turning_on(index, id)?;
-        let agent = index.state.profiles.get(&id)?.harness;
-        let why = place::why_agent_is_off(index, None, agent)?;
+        let why = place::why_off(index, None, id)?;
         let turn_on = ui::button("turn-on", "Turn on", Weight::Plain, cx)
             .on_click(cx.listener(move |shell, _, _, cx| shell.change(change.clone(), cx)));
         let row = Row::new(why).lead(needs_you(cx));
@@ -234,7 +233,7 @@ impl Shell {
             };
             Row::new(its.name.clone())
                 .lead(big_logo(agent, cx))
-                .detail(words::account(agent, &its.account))
+                .detail(words::pays_with(&index.state, its))
                 .show_some(its.group.clone().map(|group| ui::tag(group, true, cx)))
                 .state(says, cx)
                 .opens(
@@ -338,7 +337,9 @@ impl Shell {
             .collect();
         let kept = match profile.account {
             Account::ChatGpt { .. } => "Your gateway signs out of ChatGPT.",
-            Account::ApiKey { .. } => "Your gateway deletes its copy of the key.",
+            Account::ApiKey { .. } | Account::Provider { .. } => {
+                "Your gateway deletes its copy of the key."
+            }
             Account::AgentPlatform { .. } => "Google Cloud stays signed in on your devices.",
             Account::OnDevice { .. } => "Nothing changes on your devices.",
             Account::Subscription { .. } if sign_outs.is_empty() => {

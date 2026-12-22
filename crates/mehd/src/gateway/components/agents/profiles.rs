@@ -93,7 +93,9 @@ pub(super) fn is_another(its: &Profile, found: &Account) -> GatewayError {
         account if account.has_the_email_of(found) => {
             format!("that's another organization, not the one {name} uses")
         }
-        Account::ApiKey { .. } => format!("that's another key, not the one {name} uses"),
+        Account::ApiKey { .. } | Account::Provider { .. } => {
+            format!("that's another key, not the one {name} uses")
+        }
         Account::AgentPlatform { .. } => {
             format!("that's another project, not the one {name} uses")
         }
@@ -111,6 +113,7 @@ pub(super) fn is_another(its: &Profile, found: &Account) -> GatewayError {
 pub(super) fn secret_of(profile: ProfileId, account: &Account) -> Option<SecretId> {
     match account {
         Account::ApiKey { .. } => Some(SecretId::Key { profile }),
+        Account::Provider { key, .. } => Some(SecretId::Provider { key: *key }),
         Account::ChatGpt { id, .. } => Some(SecretId::ChatGpt {
             account: id.clone(),
         }),
@@ -177,10 +180,13 @@ fn is_taken(state: &State, name: &str) -> bool {
     state.profiles.values().any(|profile| profile.name == name)
 }
 
-fn name_for(state: &State, harness: Harness, account: &Account) -> String {
-    let agent = harness.short_name();
-    if !is_taken(state, agent) {
-        return agent.to_owned();
+pub(super) fn name_for(state: &State, harness: Harness, account: &Account) -> String {
+    let agent = match account.provider() {
+        Some(provider) => state.extension_name(provider),
+        None => harness.short_name().to_owned(),
+    };
+    if !is_taken(state, &agent) {
+        return agent;
     }
     let mut others = state.profiles.values();
     let shares_its_email = others.any(|its| its.account.has_the_email_of(account));
@@ -206,7 +212,7 @@ fn name_for(state: &State, harness: Harness, account: &Account) -> String {
             organization: Some(name),
             ..
         } => format!("{name} API"),
-        Account::ApiKey { ends, .. } => format!("key {ends}"),
+        Account::ApiKey { ends, .. } | Account::Provider { ends, .. } => format!("key {ends}"),
         Account::AgentPlatform { project, .. } => project.clone(),
         Account::ChatGpt { .. } => "ChatGPT plan".into(),
         Account::OnDevice { way } => Account::way_name(way),

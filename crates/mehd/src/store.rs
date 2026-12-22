@@ -110,7 +110,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 const WAITS: Duration = Duration::from_secs(5);
 
-pub const STEPS: [Step; 37] = [
+pub const STEPS: [Step; 38] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -179,6 +179,7 @@ pub const STEPS: [Step; 37] = [
     Step::Saves(&["Body: secret"]),
     Step::Saves(&["Watched: commit", "Watched: pull_request", "Watched: run"]),
     Step::Saves(&["Archived: by_thread"]),
+    Step::Saves(&["Account: provider"]),
 ];
 
 const KEEPS_AN_OLDER_MEHD_FROM_RUNNING_A_SANDBOXED_THREAD_OUTSIDE: &str = "

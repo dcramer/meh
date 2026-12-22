@@ -106,7 +106,8 @@ impl super::OnDevice for OnDevice {
                     tells.models_file,
                 ),
             },
-            Account::Subscription { .. }
+            Account::Provider { .. }
+            | Account::Subscription { .. }
             | Account::AgentPlatform { .. }
             | Account::OnDevice { .. } => return None,
         };

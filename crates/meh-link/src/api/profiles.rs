@@ -65,6 +65,10 @@ pub enum ProfileSource {
         project: String,
         location: String,
     },
+    Provider {
+        provider: String,
+        key: Hidden,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

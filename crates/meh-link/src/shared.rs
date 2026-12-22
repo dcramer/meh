@@ -1,6 +1,7 @@
 pub mod advanced;
 mod agreed_skill;
 mod newer_command;
+mod provider_key;
 pub mod setting;
 mod used_by;
 mod whose;
@@ -18,7 +19,7 @@ pub use agreed_skill::{AgreedSkill, AgreedSkills};
 use meh_proto::{
     extension::{ExtensionId, Kept, Notes},
     hlc::Stamp,
-    id::{ConnectorId, DeviceId, ProfileId, ProjectId},
+    id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId},
     profile::{Account, Harness},
     readable::{WithLater, in_an_app},
     remote::{github_repository, without_a_user},
@@ -26,6 +27,7 @@ use meh_proto::{
 };
 use meh_telemetry::Uuid;
 pub use newer_command::{NewerCommand, NewerCommands, is_newer_than};
+pub use provider_key::{Off, ProviderKey};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -451,6 +453,12 @@ pub struct State {
     pub devices: BTreeMap<DeviceId, Device>,
     pub projects: BTreeMap<ProjectId, Project>,
     pub profiles: WithLater<BTreeMap<ProfileId, Profile>>,
+    #[serde(
+        default,
+        deserialize_with = "in_an_app::known",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub keys: BTreeMap<KeyId, ProviderKey>,
     #[serde(default, deserialize_with = "in_an_app::known")]
     pub connectors: BTreeMap<ConnectorId, Connector>,
     #[serde(default)]

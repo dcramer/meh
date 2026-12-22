@@ -21,6 +21,7 @@ pub mod order;
 pub mod parcels;
 pub mod profiles;
 pub mod projects;
+pub mod provider_keys;
 pub mod scope;
 pub mod screen;
 pub mod settings;

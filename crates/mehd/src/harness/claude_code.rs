@@ -149,9 +149,10 @@ impl super::OnDevice for OnDevice {
                     settings: vec![],
                 },
             }),
-            Account::ChatGpt { .. } | Account::AgentPlatform { .. } | Account::OnDevice { .. } => {
-                None
-            }
+            Account::Provider { .. }
+            | Account::ChatGpt { .. }
+            | Account::AgentPlatform { .. }
+            | Account::OnDevice { .. } => None,
         }
     }
 

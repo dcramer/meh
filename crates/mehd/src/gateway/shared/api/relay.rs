@@ -219,9 +219,7 @@ pub fn where_it_runs(view: &View, thread: ThreadId) -> Result<DeviceId> {
 }
 
 pub fn agent_is_on(view: &View, on: Option<DeviceId>, profile: ProfileId) -> Result<()> {
-    let index = view.index();
-    let its = index.state.profiles.get(&profile);
-    let why = its.and_then(|its| place::why_agent_is_off(index, on, its.harness));
+    let why = place::why_off(view.index(), on, profile);
     why.map_or(Ok(()), |why| Err(Failure::from(why).into()))
 }
 

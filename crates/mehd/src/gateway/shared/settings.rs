@@ -14,7 +14,7 @@ use crate::{
     },
     secrets::{
         EXPORT_KEY, chatgpt_name, connector_secrets, is_of_a_known_kind, key_ending, key_of,
-        may_be_a_profiles, sign_in,
+        may_be_a_profiles, provider_key, sign_in,
     },
 };
 use meh_link::{
@@ -24,7 +24,7 @@ use meh_link::{
 use meh_proto::{
     extension::{ExtensionId, Kept},
     hlc::Stamp,
-    id::{ConnectorId, DeviceId, ProfileId, ProjectId},
+    id::{ConnectorId, DeviceId, KeyId, ProfileId, ProjectId},
     profile, readable,
 };
 use meh_telemetry::Uuid;
@@ -52,6 +52,7 @@ CREATE TABLE gone (
 const DEVICE: &str = "device";
 const PROJECT: &str = "project";
 const PROFILE: &str = "profile";
+const PROVIDER_KEY: &str = "provider_key";
 const CONNECTOR: &str = "connector";
 const SKILLS: &str = "skills";
 const AGREED_SKILLS: &str = "agreed_skills";
@@ -193,6 +194,7 @@ impl MayName {
         };
         match profile::Account::deserialize(account.take()) {
             Ok(profile::Account::ApiKey { ends, .. }) => Self::WhatEndsWith(key_ending(&ends)),
+            Ok(profile::Account::Provider { key, .. }) => Self::WhatEndsWith(provider_key(key)),
             Ok(profile::Account::ChatGpt { id, .. }) => Self::WhatEndsWith(chatgpt_name(&id)),
             Ok(
                 profile::Account::Subscription { .. }
@@ -258,6 +260,7 @@ impl Settings {
             DEVICE => put(&mut state.devices, id, json),
             PROJECT => put(&mut state.projects, id, json),
             PROFILE => put(&mut state.profiles, id, json),
+            PROVIDER_KEY => put(&mut state.keys, id, json),
             CONNECTOR => put(&mut state.connectors, id, json),
             SKILLS => put(&mut state.skills, id, json),
             AGREED_SKILLS => put(&mut state.agreed_skills, id, json),
@@ -380,6 +383,10 @@ impl<'a> StagedSettings<'a> {
 
     pub fn unread_profiles(&self) -> BTreeSet<ProfileId> {
         self.unread(PROFILE)
+    }
+
+    pub fn unread_keys(&self) -> BTreeSet<KeyId> {
+        self.unread(PROVIDER_KEY)
     }
 
     pub fn unread_connectors_and_extensions(&self) -> BTreeSet<Whose> {
@@ -518,6 +525,7 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
     of(DEVICE, &state.devices, json)
         .chain(of(PROJECT, &state.projects, project))
         .chain(of(PROFILE, &state.profiles, json))
+        .chain(of(PROVIDER_KEY, &state.keys, json))
         .chain(of(CONNECTOR, &state.connectors, json))
         .chain(of(SKILLS, &state.skills, json))
         .chain(of(AGREED_SKILLS, &state.agreed_skills, json))

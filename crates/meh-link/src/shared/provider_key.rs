@@ -1,0 +1,209 @@
+#[cfg(test)]
+mod tests;
+
+use super::{
+    Profile, State,
+    setting::{CantSet, has_room, there},
+};
+use meh_proto::{
+    id::{KeyId, ProfileId},
+    profile::Harness,
+};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeSet, fmt};
+
+const MOST_MODELS: usize = 100;
+const LONGEST_MODEL: usize = 200;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProviderKey {
+    pub models: BTreeSet<String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub off: BTreeSet<ProfileId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Off {
+    Extension {
+        id: String,
+        name: String,
+    },
+    WithThatKey {
+        key: KeyId,
+        agent: Harness,
+        name: String,
+    },
+}
+
+impl fmt::Display for Off {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Extension { name, .. } => write!(f, "{name} is off"),
+            Self::WithThatKey { agent, name, .. } => {
+                write!(f, "{} is off for {name}", agent.name())
+            }
+        }
+    }
+}
+
+impl State {
+    pub fn whats_off(&self, id: ProfileId) -> Option<Off> {
+        let its = self.profiles.get(&id)?;
+        if self.agent_is_off(its.harness) {
+            return Some(Off::Extension {
+                id: its.harness.slug().to_owned(),
+                name: its.harness.name().to_owned(),
+            });
+        }
+        let (provider, key) = its.account.provider().zip(its.account.provider_key())?;
+        if self.is_turned_off(provider) {
+            return Some(Off::Extension {
+                id: provider.to_owned(),
+                name: self.extension_name(provider),
+            });
+        }
+        let is_off = self.keys.get(&key).is_some_and(|key| key.off.contains(&id));
+        is_off.then(|| Off::WithThatKey {
+            key,
+            agent: its.harness,
+            name: its.name.clone(),
+        })
+    }
+
+    pub fn is_on(&self, id: ProfileId) -> bool {
+        self.whats_off(id).is_none()
+    }
+
+    pub fn profiles_on(&self) -> impl Iterator<Item = (&ProfileId, &Profile)> {
+        self.profiles.iter().filter(|(id, _)| self.is_on(**id))
+    }
+
+    pub fn extension_name(&self, id: &str) -> String {
+        let its = self.extensions.get(id).and_then(|kept| kept.name());
+        its.unwrap_or_else(|| meh_proto::extension::name_of(id).to_owned())
+    }
+
+    pub fn paid_with(&self, key: KeyId) -> impl Iterator<Item = (&ProfileId, &Profile)> {
+        let all = self.profiles.iter();
+        all.filter(move |(_, its)| its.account.provider_key() == Some(key))
+    }
+
+    pub fn key_name(&self, key: KeyId) -> String {
+        let mut all = self.paid_with(key);
+        let its = all.next().map(|(_, its)| its.name.clone());
+        its.unwrap_or_else(|| key.to_string())
+    }
+
+    fn with_the_same_key(&self, id: ProfileId) -> BTreeSet<ProfileId> {
+        let its = self.profiles.get(&id);
+        let key = its.and_then(|its| its.account.provider_key());
+        let all = key.into_iter().flat_map(|key| self.paid_with(key));
+        all.map(|(id, _)| *id).chain([id]).collect()
+    }
+
+    pub(crate) fn set_on_all_with_its_key(
+        &mut self,
+        id: ProfileId,
+        set: impl Fn(&mut Profile),
+    ) -> Result<(), CantSet> {
+        there(&mut self.profiles, &id, "profile")?;
+        for id in self.with_the_same_key(id) {
+            set(there(&mut self.profiles, &id, "profile")?);
+        }
+        Ok(())
+    }
+
+    pub fn remove_profile(&mut self, id: ProfileId) {
+        let its = self.profiles.get(&id);
+        let key = its.and_then(|its| its.account.provider_key());
+        for id in self.with_the_same_key(id) {
+            self.profiles.remove(&id);
+        }
+        if let Some(key) = key {
+            self.keys.remove(&key);
+        }
+    }
+
+    pub fn may_use(&self, agent: Harness, provider: &str) -> bool {
+        let provider = self.extensions.get(provider);
+        let provider = provider.and_then(|kept| kept.provider());
+        let agent = self.extensions.get(agent.slug());
+        provider
+            .zip(agent)
+            .is_some_and(|(provider, agent)| agent.may_use(&provider))
+    }
+
+    pub fn add_key(&mut self, key: KeyId, all: Vec<(ProfileId, Profile)>) -> Result<(), CantSet> {
+        has_room(self.keys.len(), "keys")?;
+        self.keys.insert(key, ProviderKey::default());
+        self.profiles.extend(all);
+        Ok(())
+    }
+
+    pub(crate) fn turn_agent(
+        &mut self,
+        key: KeyId,
+        agent: Harness,
+        new: ProfileId,
+        on: bool,
+    ) -> Result<(), CantSet> {
+        there(&mut self.keys, &key, "key")?;
+        let its = self.paid_with(key).find(|(_, its)| its.harness == agent);
+        if let Some(id) = its.map(|(id, _)| *id) {
+            let off = &mut there(&mut self.keys, &key, "key")?.off;
+            match on {
+                true => off.remove(&id),
+                false => off.insert(id),
+            };
+            return Ok(());
+        }
+        if !on {
+            return Ok(());
+        }
+        let any = self.paid_with(key).next().map(|(_, its)| its.clone());
+        let like = any.ok_or(CantSet::Gone("key"))?;
+        let provider = like.account.provider().unwrap_or_default();
+        if !self.may_use(agent, provider) {
+            let provider = self.extension_name(provider);
+            let why = format!("{} can't use {provider}", agent.name());
+            return Err(CantSet::because(why));
+        }
+        if self.has_profile(new) {
+            return Err(CantSet::because("another profile has that ID"));
+        }
+        let profile = Profile {
+            harness: agent,
+            ..like
+        };
+        self.profiles.insert(new, profile);
+        Ok(())
+    }
+
+    pub(crate) fn turn_models(
+        &mut self,
+        key: KeyId,
+        models: &BTreeSet<String>,
+        on: bool,
+    ) -> Result<(), CantSet> {
+        let now = &mut there(&mut self.keys, &key, "key")?.models;
+        if !on {
+            now.retain(|model| !models.contains(model));
+            return Ok(());
+        }
+        let is_one = |model: &String| {
+            let is_plain = |c: char| c.is_ascii_graphic();
+            (1..=LONGEST_MODEL).contains(&model.len()) && model.chars().all(is_plain)
+        };
+        if !models.iter().all(is_one) {
+            return Err(CantSet::because("that isn't the ID of a model"));
+        }
+        let all: BTreeSet<_> = now.union(models).cloned().collect();
+        if all.len() > MOST_MODELS {
+            let why = format!("You can turn {MOST_MODELS} models on at most.");
+            return Err(CantSet::Refused(why));
+        }
+        *now = all;
+        Ok(())
+    }
+}

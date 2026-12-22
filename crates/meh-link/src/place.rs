@@ -2,7 +2,7 @@ use crate::{
     answer::{Failure, FailureKind},
     api::{
         ConnectorUse, Index, StartThread, WorkerInfo,
-        agents::{self, Has, Presence, has},
+        agents::{self, EVERY_DEVICE_TAKES, Has, Presence, has},
         devices::DeviceIs,
         extensions::{ExtensionThere, RunsOn},
     },
@@ -109,8 +109,11 @@ fn is_chosen_as(state: &State, own: Option<&WorkerInfo>, extension: &str, id: De
     }
 }
 
-pub fn why_off(index: &Index, id: DeviceId, profile: ProfileId) -> Option<String> {
-    why_agent_is_off(index, Some(id), index.state.profiles.get(&profile)?.harness)
+pub fn why_off(index: &Index, on: Option<DeviceId>, profile: ProfileId) -> Option<String> {
+    if let Some(off) = index.state.whats_off(profile) {
+        return Some(off.to_string());
+    }
+    why_agent_is_off(index, on, index.state.profiles.get(&profile)?.harness)
 }
 
 pub fn why_agent_is_off(index: &Index, on: Option<DeviceId>, agent: Harness) -> Option<String> {
@@ -231,7 +234,7 @@ pub fn could_use(state: &State, id: DeviceId, profile: ProfileId) -> bool {
 }
 
 pub fn could_run(index: &Index, id: DeviceId, profile: ProfileId) -> bool {
-    could_use(&index.state, id, profile) && why_off(index, id, profile).is_none()
+    could_use(&index.state, id, profile) && why_off(index, Some(id), profile).is_none()
 }
 
 pub fn could_use_one_in(state: &State, id: DeviceId, group: &Option<String>) -> bool {
@@ -541,6 +544,7 @@ pub fn takes_model(
     profile: ProfileId,
     model: &str,
 ) -> Result<(), NotPlaced> {
+    its_provider_has(index, profile, model)?;
     match has(index, id, profile, model) {
         Has::Yes | Has::Unknown => Ok(()),
         Has::No => {
@@ -548,6 +552,26 @@ pub fn takes_model(
             let device = device.map_or("that device", |device| &device.name);
             Err(lacks_model(index, profile, model, device))
         }
+    }
+}
+
+fn its_provider_has(index: &Index, profile: ProfileId, model: &str) -> Result<(), NotPlaced> {
+    let its = index.state.profiles.get(&profile);
+    let Some(its) = its.filter(|its| its.account.provider().is_some()) else {
+        return Ok(());
+    };
+    let name = &its.name;
+    let refused = |words| {
+        let why = Why::NoModel;
+        Err(NotPlaced { why, words })
+    };
+    let Some(on) = index.models.get(&profile) else {
+        return refused(format!("Turn on a model for {name} first"));
+    };
+    let is_any = model.is_empty() || model == EVERY_DEVICE_TAKES;
+    match is_any || on.all.iter().any(|its| its.model.id == model) {
+        true => Ok(()),
+        false => refused(format!("{model} isn't on for {name}")),
     }
 }
 
@@ -596,13 +620,16 @@ fn choose_among(
     (may_wait, is_later): (&dyn Fn(DeviceId) -> bool, &dyn Fn(DeviceId) -> bool),
 ) -> Result<DeviceId, NotPlaced> {
     let shared = index.state.profile(profile).map_err(str::to_owned)?;
-    if let Some(why) = why_agent_is_off(index, None, shared.harness) {
+    if let Some(why) = why_off(index, None, profile) {
         return Err(why.into());
     }
     if let Some(group) = &shared.group
         && !allows(&index.state, project, profile)
     {
         return Err(format!("{} is only for {group} projects", shared.name).into());
+    }
+    if let Some(model) = model {
+        its_provider_has(index, profile, model)?;
     }
     let kind = |id| wanted.on(&index.state, project, id);
     let one = matches!(on, Where::Computer { .. });
@@ -758,7 +785,7 @@ pub struct Computer {
 pub fn is_ready(index: &Index, project: ProjectId, device: DeviceId, profile: ProfileId) -> bool {
     let kind = index.state.habitat_on(project, device);
     habitat::is_signed_in_on(index, kind, device, profile)
-        && why_off(index, device, profile).is_none()
+        && why_off(index, Some(device), profile).is_none()
 }
 
 pub fn computers(index: &Index, project: ProjectId) -> Vec<Computer> {
@@ -808,7 +835,7 @@ pub fn profiles(index: &Index, project: ProjectId) -> BTreeMap<ProfileId, Vec<De
 }
 
 pub fn allows(state: &State, project: ProjectId, profile: ProfileId) -> bool {
-    is_for(state, project, profile) && state.has_its_agent_on(profile)
+    is_for(state, project, profile) && state.is_on(profile)
 }
 
 pub fn is_for(state: &State, project: ProjectId, profile: ProfileId) -> bool {
@@ -821,7 +848,7 @@ pub fn is_for(state: &State, project: ProjectId, profile: ProfileId) -> bool {
 
 pub fn suits(state: &State, project: ProjectId, profile: ProfileId) -> bool {
     match state.is_for_chats(project) {
-        true => state.chats_of(profile) == Some(project) && state.has_its_agent_on(profile),
+        true => state.chats_of(profile) == Some(project) && state.is_on(profile),
         false => allows(state, project, profile),
     }
 }
