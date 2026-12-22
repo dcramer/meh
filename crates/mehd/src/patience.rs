@@ -2,7 +2,7 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use std::{
     io::{self, ErrorKind},
     os::unix::process::CommandExt as _,
-    process::{Command, Output, Stdio},
+    process::{Child, Command, Output, Stdio},
     sync::mpsc,
     thread,
     time::Duration,
@@ -21,15 +21,18 @@ const ENDS: Ends = [
 ];
 
 pub fn output_within(limit: Duration, command: &mut Command) -> Option<io::Result<Output>> {
-    heard_within(limit, ENDS, command)
+    match begun(command) {
+        Ok(running) => heard_within(limit, ENDS, running),
+        Err(error) => Some(Err(error)),
+    }
 }
 
-fn heard_within(limit: Duration, ends: Ends, command: &mut Command) -> Option<io::Result<Output>> {
+fn begun(command: &mut Command) -> io::Result<Child> {
     let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let running = match command.process_group(0).spawn() {
-        Ok(running) => running,
-        Err(error) => return Some(Err(error)),
-    };
+    command.process_group(0).spawn()
+}
+
+fn heard_within(limit: Duration, ends: Ends, running: Child) -> Option<io::Result<Output>> {
     let group = Pid::from_child(&running);
     let (tells, hears) = mpsc::channel();
     thread::spawn(move || tells.send(running.wait_with_output()));
@@ -119,28 +122,34 @@ mod tests {
         let within = Duration::from_millis(50);
         let hangs = output_within(within, &mut sh("sleep 600 & sleep 600"));
         assert!(hangs.is_none());
-        let tidies_up = output_within(within, &mut sh("trap 'exit 4' TERM; sleep 600 & wait"));
+    }
+
+    async fn once_it_says_its_pid(script: &str) -> (Child, Pid) {
+        let folder = meh_testing::Folder::new();
+        let says = folder.join("pid");
+        let running = begun(sh(script).env("SAYS", &says)).unwrap();
+        let pid = async || std::fs::read_to_string(&says).ok()?.trim().parse().ok();
+        let pid = meh_testing::until(pid, Option::is_some).await;
+        (running, pid.and_then(Pid::from_raw).unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_program_may_tidy_up_before_it_ends() {
+        let script = "trap 'exit 4' TERM; echo $$ > $SAYS; sleep 600 & wait";
+        let (running, _) = once_it_says_its_pid(script).await;
+        let tidies_up = heard_within(Duration::from_millis(50), ENDS, running);
         assert_eq!(tidies_up.unwrap().unwrap().status.code(), Some(4));
     }
 
     #[cfg(target_os = "linux")]
-    #[test]
-    fn nobody_waits_for_what_cant_be_ended() {
-        let folder = meh_testing::Folder::new();
-        let pid = folder.join("pid");
-        let holds_on = format!(
-            "setsid sh -c 'echo $$ > {}; exec sleep 60' &",
-            pid.display()
-        );
+    #[tokio::test]
+    async fn nobody_waits_for_what_cant_be_ended() {
+        let holds_on = "setsid sh -c 'echo $$ > $SAYS; exec sleep 60' &";
+        let (running, pid) = once_it_says_its_pid(holds_on).await;
         let within = Duration::from_millis(50);
         let ends = ENDS.map(|(signal, _)| (signal, within));
-        assert!(heard_within(within, ends, &mut sh(&holds_on)).is_none());
-        let pid = std::fs::read_to_string(pid)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
-        let ends = rustix::process::kill_process(Pid::from_raw(pid).unwrap(), Signal::KILL);
+        assert!(heard_within(within, ends, running).is_none());
+        let ends = rustix::process::kill_process(pid, Signal::KILL);
         assert_eq!(ends, Ok(()), "it had gone out of its group");
     }
 
