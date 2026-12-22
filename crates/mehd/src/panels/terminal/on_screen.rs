@@ -1,4 +1,4 @@
-use crate::runner::Replay;
+use crate::{runner::Replay, terminal::FIRST_SIZE};
 use alacritty_terminal::{
     event::VoidListener,
     grid::Dimensions,
@@ -9,7 +9,6 @@ use alacritty_terminal::{
 
 const LINES_BEFORE: usize = 200;
 const MOST: usize = 16_000;
-const USUAL: (u16, u16) = (24, 80);
 
 struct Size {
     rows: usize,
@@ -31,7 +30,7 @@ impl Dimensions for Size {
 }
 
 pub fn read(replay: &Replay) -> String {
-    let (rows, columns) = replay.size.unwrap_or(USUAL);
+    let (rows, columns) = replay.size.unwrap_or(FIRST_SIZE);
     let size = Size {
         rows: usize::from(rows.max(1)),
         columns: usize::from(columns.max(2)),
@@ -102,7 +101,7 @@ mod tests {
     #[test]
     fn it_reads_what_is_on_the_screen_and_not_how_it_got_there() {
         let progress = "\x1b[31mbuilding\x1b[0m 10%\r\x1b[2Kbuilding 100%\r\ndone 日本\r\n$ ";
-        assert_eq!(shows(progress, (24, 80)), "building 100%\ndone 日本\n$");
+        assert_eq!(shows(progress, FIRST_SIZE), "building 100%\ndone 日本\n$");
         let editor = "$ vim\r\n\x1b[?1049h\x1b[2J\x1b[Hfn main() {}";
         assert_eq!(shows(editor, (5, 40)), "fn main() {}");
         let secret = "key: \x1b[8mhunter2\x1b[0m!";

@@ -23,6 +23,8 @@ struct Kept {
     end: u64,
 }
 
+pub const FIRST_SIZE: (u16, u16) = (24, 80);
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Replay {
     pub bytes: Vec<u8>,
@@ -71,9 +73,8 @@ impl Terminals {
         if open.contains_key(id) {
             return Ok(());
         }
-        let first = (24, 80);
         let say = |error: anyhow::Error| format!("couldn't open a terminal: {error}");
-        let pair = native_pty_system().openpty(size(first)).map_err(say)?;
+        let pair = native_pty_system().openpty(size(FIRST_SIZE)).map_err(say)?;
         let mut command = match start.command {
             [] => CommandBuilder::new_default_prog(),
             [program, args @ ..] => {
@@ -146,7 +147,7 @@ impl Terminals {
                 typing,
                 killer,
                 kept,
-                size: first,
+                size: FIRST_SIZE,
             },
         );
         Ok(())
