@@ -87,6 +87,9 @@ pub fn block(name: &str, bytes: Vec<u8>) -> Block {
         Err(bytes) => {
             let mime = match &*ending {
                 "pdf" => "application/pdf",
+                "mp4" | "m4v" => "video/mp4",
+                "mov" => "video/quicktime",
+                "webm" => "video/webm",
                 _ => "application/octet-stream",
             };
             (mime, Data::Base64(BASE64_STANDARD.encode(bytes.as_bytes())))
@@ -110,10 +113,11 @@ mod tests {
 
     #[test]
     fn a_file_is_the_same_after_it_went_back_to_the_composer() {
-        let files: [(&str, &[u8]); 3] = [
+        let files: [(&str, &[u8]); 4] = [
             ("Photo.JPG", b"\xff\xd8\xff"),
             ("notes.md", b"# Notes"),
             ("report.pdf", b"%PDF\xff"),
+            ("clip.mp4", b"\x00\x00\x00\x18ftyp\xff"),
         ];
         for (name, bytes) in files {
             let block = block(name, bytes.to_vec());
@@ -121,6 +125,8 @@ mod tests {
             assert_eq!(file.name, name);
             assert_eq!(file.block(), Ok(block));
         }
+        let video = block("clip.mov", b"\x00\x00\x00\x14ftyp\xff".to_vec());
+        assert!(matches!(video, Block::Resource { mime, .. } if mime == "video/quicktime"));
     }
 
     #[test]
