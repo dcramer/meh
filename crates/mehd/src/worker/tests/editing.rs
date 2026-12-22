@@ -393,3 +393,34 @@ async fn one_taken_back_before_it_came_has_nothing_to_reword() {
     let edited = bench.worker.edit(thread, id(), words("two"), None).await;
     assert!(matches!(edited, Err(WorkerError::NoMessage)));
 }
+
+#[tokio::test]
+async fn what_an_agent_heard_before_it_died_is_told_again_in_the_order_it_was_heard() {
+    let mut bench = Bench::new();
+    let thread = bench.works_with_one_held().await;
+    {
+        let mut script = bench.fake.0.lock().unwrap();
+        (script.steerable, script.steers_at_once) = (true, true);
+    }
+    bench.fake.sync_capabilities();
+    bench.is_settled().await;
+    bench.say_as_a_person(thread, "three").await;
+    bench.until(is_delivered).await;
+    bench.sends(thread, "no, four", 1).await;
+    bench.until(is_delivered).await;
+    let heard = bench.fake.heard();
+    assert_eq!(heard, ["send one", "steer three", "steer no, four"]);
+    bench.fake.its_session_says(Says::ItHasnt);
+    bench.fake.0.lock().unwrap().say = None;
+    bench.started().await;
+    let heard = bench.fake.heard()[3..].concat();
+    let at = |words: &str| {
+        heard
+            .find(words)
+            .unwrap_or_else(|| panic!("{words}: {heard}"))
+    };
+    assert!(
+        at("one") < at("three") && at("three") < at("four"),
+        "{heard}"
+    );
+}

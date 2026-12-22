@@ -463,7 +463,7 @@ pub fn change(db: &Connection, thread: ThreadId, change: &ItemChange, lines: &[u
             is_doubtful,
         } => {
             db.execute(
-                "UPDATE inbox SET state = 'waiting', handover = NULL, heard_as = NULL,
+                "UPDATE inbox SET state = 'waiting', handover = NULL,
                      doubtful = doubtful OR ?3
                  WHERE thread = ?1 AND body IS NOT NULL AND (
                      state = 'handed' AND coalesce(handover, '') = ?2
@@ -497,7 +497,8 @@ fn hear(db: &Connection, thread: &str, handover: &str) -> Result<()> {
     let handed = {
         let mut query = db.prepare_cached(
             "SELECT id FROM inbox
-             WHERE thread = ?1 AND handover = ?2 AND state = 'handed' ORDER BY place",
+             WHERE thread = ?1 AND handover = ?2 AND state = 'handed'
+             ORDER BY heard_as IS NULL, heard_as, place",
         )?;
         let rows = query.query_map([thread, handover], |row| row.get(0))?;
         rows.collect::<rusqlite::Result<Vec<String>>>()?
@@ -530,7 +531,8 @@ impl Store {
     pub fn waiting(&self, thread: ThreadId) -> Result<Vec<Item>> {
         let mut query = self.db.prepare_cached(
             "SELECT id, place, body, starts, doubtful, event FROM inbox
-             WHERE thread = ?1 AND state = 'waiting' ORDER BY place",
+             WHERE thread = ?1 AND state = 'waiting'
+             ORDER BY heard_as IS NULL, heard_as, place",
         )?;
         let rows = query.query_map([thread.to_string()], raw)?;
         self.read_items(thread, rows.collect::<rusqlite::Result<_>>()?)
@@ -542,7 +544,7 @@ impl Store {
              WHERE thread = ?1 AND body IS NOT NULL AND (
                  state = 'handed' AND coalesce(handover, '') = ?2
                  OR state = 'heard' AND handover = ?2
-             ) ORDER BY place",
+             ) ORDER BY heard_as IS NULL, heard_as, place",
         )?;
         let rows = query.query_map([&thread.to_string(), handover], raw)?;
         self.read_items(thread, rows.collect::<rusqlite::Result<_>>()?)
