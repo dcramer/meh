@@ -59,6 +59,10 @@ fn takes_own(home: &Path) -> PathBuf {
     home.join("takes-own-builds")
 }
 
+fn keep_taking_own(home: &Home) -> io::Result<()> {
+    std::fs::write(takes_own(&home.0), "")
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Wanted {
     version: Version,
@@ -109,6 +113,9 @@ impl Default for Updates {
 
 impl Updates {
     pub fn new(home: &Home) -> Self {
+        if TAKES_ANY && let Err(error) = keep_taking_own(home) {
+            tracing::warn!("exception.message" = %error, "couldn't note that this device takes own builds");
+        }
         let updates = Self {
             notices: Notices::new(&home.0),
             takes_any: watch::Sender::new(TAKES_ANY || takes_own(&home.0).exists()),
@@ -135,7 +142,7 @@ impl Updates {
     }
 
     pub fn takes_own_builds(&self, home: &Home) -> io::Result<()> {
-        std::fs::write(takes_own(&home.0), "")?;
+        keep_taking_own(home)?;
         self.takes_any.send_replace(true);
         self.running.send_if_modified(|running| {
             running.as_mut().is_some_and(|running| {
@@ -565,6 +572,15 @@ mod tests {
         assert_eq!(updates.take_build(&home, build), Ok(()));
         let after_a_restart = Updates::checked_with("", &home);
         assert!(*after_a_restart.takes_any.borrow());
+    }
+
+    #[test]
+    fn a_release_that_replaces_an_own_build_still_takes_the_next_one() {
+        let home = new_home();
+        let release = || Updates::checked_with("", &home);
+        assert!(!*release().takes_any.borrow());
+        Updates::new(&home);
+        assert!(*release().takes_any.borrow());
     }
 
     fn running(takes_any: bool) -> Running {
