@@ -105,9 +105,11 @@ pub fn only_the_chosen(state: &mut shared::State, index: &Index, worker: DeviceI
         if let Some(kept) = state.extensions.get_mut(&id)
             && !(has_threads && (had_it(&id, kept) || !checks(kept)))
         {
-            *kept = kept.clone().emptied();
+            *kept = kept.clone().without_program();
         }
-        state.extensions_off.insert(id);
+        if state.extensions_off.insert(id.clone()) {
+            state.off_only_here.insert(id);
+        }
     }
 }
 

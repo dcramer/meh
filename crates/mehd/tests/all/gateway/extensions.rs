@@ -400,6 +400,37 @@ async fn an_agent_reads_that_a_folder_is_gone_as_the_person_sees_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_agent_reads_a_panel_also_where_its_program_may_not_run() {
+    let remote = remote().await;
+    remote.ready().await;
+    let panel = json!({"api": 1, "panel": {"name": "Toys", "icon": "box"}});
+    let manifest = json!({"name": "toy", "description": "", "extensions": {"tools.meh": panel}});
+    let code = r#"import { extension, ui } from "meh";
+export default extension({ panel: () => ui.text("3 toys") });"#;
+    let its = Package {
+        files: package(include_str!("toy.mjs")).files,
+        ..Package::new(manifest.to_string(), code)
+    };
+    change(&remote.app, [Asks::Extension(its)]).await;
+    let thread = remote.start("One").await;
+    remote.serves(thread, true).await;
+    let nowhere = Change::ExtensionRunsOn {
+        extension: TOY.to_owned(),
+        runs_on: RunsOn::Only { devices: [].into() },
+    };
+    change(&remote.app, [Asks::Set(nowhere)]).await;
+    remote.serves(thread, false).await;
+    let read = panel_read(&remote, thread, "Toys").await;
+    let text = read[0]["text"].as_str().unwrap();
+    assert!(text.contains("3 toys"), "{text}");
+
+    change(&remote.app, [turned(false)]).await;
+    let read = panel_read(&remote, thread, "Toys").await;
+    let text = read[0]["text"].as_str().unwrap();
+    assert!(!text.contains("3 toys"), "{text}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn each_thing_a_server_has_open_is_a_screen_of_its_own() {
     let remote = remote().await;
     remote.ready().await;

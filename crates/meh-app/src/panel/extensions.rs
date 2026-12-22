@@ -439,8 +439,8 @@ impl Shell {
     }
 
     fn on_with(&self, tried: Option<Arc<Extension>>, cx: &App) -> Vec<Arc<Extension>> {
-        let off = &self.hub.read(cx).index.state.extensions_off;
-        those_on(self.all_extensions(cx), off, tried)
+        let state = &self.hub.read(cx).index.state;
+        those_on(self.all_extensions(cx), state, tried)
     }
 
     pub fn those_on(&self, cx: &App) -> Vec<Arc<Extension>> {

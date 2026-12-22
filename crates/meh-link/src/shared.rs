@@ -477,6 +477,8 @@ pub struct State {
     pub advanced: advanced::Advanced,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub extensions_off: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub off_only_here: BTreeSet<String>,
     #[serde(
         default,
         deserialize_with = "in_an_app::known",

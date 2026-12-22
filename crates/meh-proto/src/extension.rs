@@ -923,9 +923,8 @@ impl Kept {
     }
 
     #[must_use]
-    pub fn emptied(self) -> Self {
+    pub fn without_program(self) -> Self {
         Self {
-            code: Some("".into()),
             files: BTreeMap::new(),
             ..self
         }

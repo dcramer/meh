@@ -109,16 +109,21 @@ fn the_one_being_tried_takes_the_place_of_its_namesake_and_is_never_off() {
     };
     let kept = ["a", "b", "c"].map(|name| Extension::own(&made(name, "kept")).unwrap());
     let kept = kept.map(Arc::new);
-    let off = ["own:b", "own:c"].map(str::to_owned).into();
-    let on = |tried| {
-        let all = those_on(kept.clone(), &off, tried).into_iter();
+    let mut state = shared::State {
+        extensions_off: ["own:b", "own:c"].map(str::to_owned).into(),
+        ..shared::State::default()
+    };
+    let on = |state: &shared::State, tried| {
+        let all = those_on(kept.clone(), state, tried).into_iter();
         all.map(|it| format!("{} {}", it.id, it.about))
             .collect::<Vec<_>>()
     };
-    assert_eq!(on(None), ["own:a kept"]);
+    assert_eq!(on(&state, None), ["own:a kept"]);
     let tries = |name| Some(Arc::new(Extension::tried(&made(name, "tried")).unwrap()));
-    assert_eq!(on(tries("a")), ["own:a tried"]);
-    assert_eq!(on(tries("c")), ["own:a kept", "own:c tried"]);
+    assert_eq!(on(&state, tries("a")), ["own:a tried"]);
+    assert_eq!(on(&state, tries("c")), ["own:a kept", "own:c tried"]);
+    state.off_only_here = ["own:b".to_owned()].into();
+    assert_eq!(on(&state, None), ["own:a kept", "own:b kept"]);
 }
 
 #[test]

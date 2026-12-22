@@ -231,6 +231,10 @@ impl State {
         self.extensions.contains_key(id) && !self.extensions_off.contains(id)
     }
 
+    pub fn shows(&self, id: &str) -> bool {
+        !self.extensions_off.contains(id) || self.off_only_here.contains(id)
+    }
+
     pub fn runs_on(&self, id: &str) -> &RunsOn {
         self.runs_on.get(id).unwrap_or(&RunsOn::Every)
     }

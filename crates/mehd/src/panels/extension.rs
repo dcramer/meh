@@ -26,7 +26,7 @@ pub async fn all(desk: &Desk, thread: ThreadId) -> Vec<Arc<Extension>> {
         let kept = kept.filter_map(|(id, kept)| load(Extension::kept(id, &kept.package()?)));
         let all = ours().iter().cloned().chain(kept);
         let tried = tried.and_then(|package| load(Extension::tried(&package)));
-        let mut all = those_on(all, &state.extensions_off, tried);
+        let mut all = those_on(all, &state, tried);
         all.retain(|it| it.has_tab());
         all
     };

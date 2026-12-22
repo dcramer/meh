@@ -230,7 +230,8 @@ fn index_with_everything() -> Index {
             skills,
             agreed_skills,
             newer_commands,
-            install
+            install;
+            but off_only_here
         }
     );
     are_full!(

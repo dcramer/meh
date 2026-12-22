@@ -27,8 +27,9 @@ A **view** runs behind a wall, in the desktop app and, when an agent reads the p
   adds it trusts it with that.
 - **Scopes are all or nothing, in meh's words.** One that this meh doesn't know stops it from loading.
 - **Adding one is the only decision it needs.** It's then on every device where it works. Someone can choose devices or a tag
-  instead, and the gateway alone knows the choice: a device that isn't chosen only hears that it's off. What only works on a
-  Mac says `needs`, and a tag such as `ios-simulator:ready` leads agents there.
+  for its program instead, and the gateway alone knows the choice: any other device gets only the view, for agents to
+  read, and hears that the rest is off. What only works on a Mac says `needs`, and a tag such as `ios-simulator:ready`
+  leads agents there.
 - **No store and no review.** So the wall and what you agreed to are all there is.
 - **Agents can write one and never install one.**
 

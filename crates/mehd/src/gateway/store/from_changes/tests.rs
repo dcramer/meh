@@ -86,6 +86,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
         channel,
         advanced,
         extensions_off,
+        off_only_here,
         extensions,
         extensions_gone,
         runs_on,
@@ -105,6 +106,7 @@ fn whats_read_afterwards_is_what_the_changes_came_to() {
     assert_eq!(*advanced, Advanced::USUAL);
     assert!(newer_commands.is_empty() && keys.is_empty());
     assert_eq!(extensions_off.iter().collect::<Vec<_>>(), ["own:quiet"]);
+    assert!(off_only_here.is_empty());
     assert_eq!(extensions.keys().collect::<Vec<_>>(), ["own:notes"]);
     let gone: Vec<_> = extensions_gone.keys().collect();
     assert_eq!(gone, ["own:gone", "own:notes"]);

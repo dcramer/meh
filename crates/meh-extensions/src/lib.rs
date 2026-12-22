@@ -4,6 +4,7 @@ mod strip;
 mod together;
 mod wall;
 
+use meh_link::shared;
 use meh_proto::{
     event::PullRequest,
     extension::{self, API, Brings, CODE, Notes, Ours, Package, Program, Service, is_experimental},
@@ -15,7 +16,6 @@ use meh_proto::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
-    collections::BTreeSet,
     future::Future,
     sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
@@ -728,11 +728,11 @@ macro_rules! packages {
 
 pub fn those_on(
     all: impl IntoIterator<Item = Arc<Extension>>,
-    off: &BTreeSet<String>,
+    state: &shared::State,
     tried: Option<Arc<Extension>>,
 ) -> Vec<Arc<Extension>> {
     let is_replaced = |id: &str| tried.as_ref().is_some_and(|tried| tried.id == id);
-    let on = |it: &Arc<Extension>| !off.contains(&it.id) && !is_replaced(&it.id);
+    let on = |it: &Arc<Extension>| state.shows(&it.id) && !is_replaced(&it.id);
     let mut all: Vec<_> = all.into_iter().filter(on).collect();
     all.extend(tried);
     all

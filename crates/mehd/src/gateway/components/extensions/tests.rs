@@ -629,7 +629,7 @@ async fn a_device_that_doesnt_know_what_one_is_made_for_hears_that_its_off_but_t
 }
 
 #[tokio::test]
-async fn a_device_that_isnt_chosen_hears_that_its_off_and_never_gets_the_program() {
+async fn a_device_that_isnt_chosen_gets_the_view_and_never_the_program() {
     let its = Office::offering(toy(&json!({}), "1"));
     let gateway = &its.bench.gateway;
     let mut worker = Worker::joins(gateway, 2);
@@ -645,9 +645,10 @@ async fn a_device_that_isnt_chosen_hears_that_its_off_and_never_gets_the_program
             };
             let its = order.state.extensions.get(TOY);
             order.state.has_on(TOY) == is_on
+                && order.state.shows(TOY)
                 && its
                     .and_then(Kept::package)
-                    .is_some_and(|its| its.files.is_empty() != has_files)
+                    .is_some_and(|its| !its.code.is_empty() && its.files.is_empty() != has_files)
         }
     };
     worker.is_asked(hears(true, true)).await;
