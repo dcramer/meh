@@ -375,193 +375,6 @@ const ask = (method, ...parts) => {
   return asked.answer;
 };
 
-const b64 = (s) => Buffer.from(s, "base64");
-const ZIGZAG = b64("AAEIEAkCAwoRGCAZEgsEBQwTGiEoMCkiGxQNBgcOFRwjKjE4OTIrJB0WDxceJSwzOjs0LSYfJy41PD02Lzc+Pw==");
-const Q_Y = b64("EAsKEBgoMz0MDA4TGjo8Nw4NEBgoOUU4DhEWHTNXUD4SFiU4RG1nTRgjN0BRaHFcMUBOV2d5eGVIXF9icGRnYw==");
-const Q_C = b64("ERIYL2NjY2MSFRpCY2NjYxgaOGNjY2NjL0JjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjYw==");
-const HUFF_RAW = {
-  ydc: b64("AAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKCw=="),
-  cdc: b64("AAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKCw=="),
-  yac: b64("AAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+g=="),
-  cac: b64("AAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+g=="),
-};
-
-const makeHuff = (raw) => {
-  const codes = new Uint32Array(256);
-  const lens = new Uint8Array(256);
-  let code = 0;
-  let at = 16;
-  for (let len = 1; len <= 16; len += 1) {
-    for (let i = 0; i < raw[len - 1]; i += 1) {
-      const sym = raw[at++];
-      codes[sym] = code;
-      lens[sym] = len;
-      code += 1;
-    }
-    code <<= 1;
-  }
-  return { codes, lens };
-};
-const HUFF = Object.fromEntries(Object.entries(HUFF_RAW).map(([k, v]) => [k, makeHuff(v)]));
-
-const COS = new Float64Array(64);
-for (let u = 0; u < 8; u += 1) {
-  const alpha = u === 0 ? Math.SQRT1_2 / 2 : 0.5;
-  for (let x = 0; x < 8; x += 1) COS[u * 8 + x] = alpha * Math.cos(((2 * x + 1) * u * Math.PI) / 16);
-}
-const TMP = new Float64Array(64);
-
-const fdct = (block, invQ, out) => {
-  for (let y = 0; y < 8; y += 1) {
-    const row = y * 8;
-    for (let u = 0; u < 8; u += 1) {
-      const c = u * 8;
-      let sum = 0;
-      for (let x = 0; x < 8; x += 1) sum += block[row + x] * COS[c + x];
-      TMP[row + u] = sum;
-    }
-  }
-  for (let u = 0; u < 8; u += 1) {
-    for (let v = 0; v < 8; v += 1) {
-      const c = v * 8;
-      let sum = 0;
-      for (let y = 0; y < 8; y += 1) sum += TMP[y * 8 + u] * COS[c + y];
-      const idx = v * 8 + u;
-      out[idx] = Math.round(sum * invQ[idx]);
-    }
-  }
-};
-
-const encodeJpeg = (rgb, width, height, quality = 75) => {
-  const scale = quality < 50 ? 5000 / quality : 200 - quality * 2;
-  const quant = (base) => Uint8Array.from(base, (v) => Math.max(1, Math.min(255, Math.floor((v * scale + 50) / 100))));
-  const qy = quant(Q_Y);
-  const qc = quant(Q_C);
-  const invQy = Float64Array.from(qy, (v) => 1 / v);
-  const invQc = Float64Array.from(qc, (v) => 1 / v);
-
-  const chunks = [];
-  const push = (...bytesList) => chunks.push(Buffer.from(bytesList));
-  const seg = (marker, payload) => push(0xff, marker, (payload.length + 2) >> 8, (payload.length + 2) & 0xff, ...payload);
-  push(0xff, 0xd8);
-  seg(0xe0, [0x4a, 0x46, 0x49, 0x46, 0x00, 1, 1, 0, 0, 1, 0, 1, 0, 0]);
-  seg(0xdb, [0, ...ZIGZAG.map((i) => qy[i])]);
-  seg(0xdb, [1, ...ZIGZAG.map((i) => qc[i])]);
-  seg(0xc0, [8, height >> 8, height & 0xff, width >> 8, width & 0xff, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
-  seg(0xc4, [0x00, ...HUFF_RAW.ydc]);
-  seg(0xc4, [0x10, ...HUFF_RAW.yac]);
-  seg(0xc4, [0x01, ...HUFF_RAW.cdc]);
-  seg(0xc4, [0x11, ...HUFF_RAW.cac]);
-  seg(0xda, [3, 1, 0x00, 2, 0x11, 3, 0x11, 0, 63, 0]);
-
-  let out = Buffer.allocUnsafe(Math.max(4096, Math.floor((width * height) / 2)));
-  let pos = 0;
-  let bitBuf = 0;
-  let bitCount = 0;
-  const grow = () => {
-    const next = Buffer.allocUnsafe(out.length * 2);
-    out.copy(next, 0, 0, pos);
-    out = next;
-  };
-  const emitByte = (b) => {
-    if (pos + 2 >= out.length) grow();
-    out[pos++] = b;
-    if (b === 0xff) out[pos++] = 0x00;
-  };
-  const writeBits = (val, n) => {
-    bitBuf = (bitBuf << n) | (val & ((1 << n) - 1));
-    bitCount += n;
-    while (bitCount >= 8) {
-      bitCount -= 8;
-      emitByte((bitBuf >> bitCount) & 0xff);
-    }
-  };
-  const catOf = (v) => {
-    let a = v < 0 ? -v : v;
-    let c = 0;
-    while (a > 0) {
-      c += 1;
-      a >>= 1;
-    }
-    return c;
-  };
-  const encodeBlock = (block, invQ, prevDc, dcHuff, acHuff) => {
-    fdct(block, invQ, coeffs);
-    const dc = coeffs[0];
-    const diff = dc - prevDc;
-    const cat = catOf(diff);
-    writeBits(dcHuff.codes[cat], dcHuff.lens[cat]);
-    if (cat) writeBits(diff < 0 ? diff + (1 << cat) - 1 : diff, cat);
-    let zeros = 0;
-    for (let i = 1; i < 64; i += 1) {
-      const val = coeffs[ZIGZAG[i]];
-      if (val === 0) {
-        zeros += 1;
-        continue;
-      }
-      while (zeros >= 16) {
-        writeBits(acHuff.codes[0xf0], acHuff.lens[0xf0]);
-        zeros -= 16;
-      }
-      const c = catOf(val);
-      const sym = (zeros << 4) | c;
-      writeBits(acHuff.codes[sym], acHuff.lens[sym]);
-      writeBits(val < 0 ? val + (1 << c) - 1 : val, c);
-      zeros = 0;
-    }
-    if (zeros > 0) writeBits(acHuff.codes[0x00], acHuff.lens[0x00]);
-    return dc;
-  };
-
-  const yBlock = new Float64Array(64);
-  const cbBlock = new Float64Array(64);
-  const crBlock = new Float64Array(64);
-  const coeffs = new Int32Array(64);
-  let dcY = 0;
-  let dcCb = 0;
-  let dcCr = 0;
-
-  for (let my = 0; my < height; my += 16) {
-    for (let mx = 0; mx < width; mx += 16) {
-      for (let by = 0; by < 2; by += 1) {
-        for (let bx = 0; bx < 2; bx += 1) {
-          for (let j = 0; j < 8; j += 1) {
-            const py = Math.min(height - 1, my + by * 8 + j);
-            const row = py * width;
-            for (let i = 0; i < 8; i += 1) {
-              const px = Math.min(width - 1, mx + bx * 8 + i);
-              const off = (row + px) * 3;
-              const r = rgb[off];
-              const g = rgb[off + 1];
-              const b = rgb[off + 2];
-              yBlock[j * 8 + i] = 0.299 * r + 0.587 * g + 0.114 * b - 128;
-            }
-          }
-          dcY = encodeBlock(yBlock, invQy, dcY, HUFF.ydc, HUFF.yac);
-        }
-      }
-      for (let j = 0; j < 8; j += 1) {
-        const py = Math.min(height - 1, my + j * 2);
-        const row = py * width;
-        for (let i = 0; i < 8; i += 1) {
-          const px = Math.min(width - 1, mx + i * 2);
-          const off = (row + px) * 3;
-          const r = rgb[off];
-          const g = rgb[off + 1];
-          const b = rgb[off + 2];
-          cbBlock[j * 8 + i] = -0.168736 * r - 0.331264 * g + 0.5 * b;
-          crBlock[j * 8 + i] = 0.5 * r - 0.418688 * g - 0.081312 * b;
-        }
-      }
-      dcCb = encodeBlock(cbBlock, invQc, dcCb, HUFF.cdc, HUFF.cac);
-      dcCr = encodeBlock(crBlock, invQc, dcCr, HUFF.cdc, HUFF.cac);
-    }
-  }
-  if (bitCount > 0) writeBits((1 << (8 - bitCount)) - 1, 8 - bitCount);
-  chunks.push(out.subarray(0, pos), Buffer.from([0xff, 0xd9]));
-  return Buffer.concat(chunks);
-};
-
 let phone;
 let calls = 0;
 let lastUsed = Date.now();
@@ -885,27 +698,22 @@ const keyed = ({ key: name, text: its, held = {} }) => {
   return SPECIAL_KEYS.has(name) ? { name, held: more } : its;
 };
 
-const takesFrame = async (width, height) => {
-  const req = Buffer.concat([whole(1, 2), whole(3, width), whole(4, height)]);
-  const { 1: fmtBuf, 4: image } = fieldsOf(await ask("getScreenshot", req));
-  const fmt = fmtBuf ? fieldsOf(fmtBuf) : {};
-  const rot = fmt[2] ? fieldsOf(fmt[2])[1] ?? 0 : 0;
-  const imgW = fmt[3] ?? width;
-  const imgH = fmt[4] ?? height;
-  if (phone.isReady && fmt[2] !== undefined) setRotation(rot);
-  return { rgb: image ?? Buffer.alloc(0), width: imgW, height: imgH, rotation: rot };
+const PNG = 0;
+const RGB = 2;
+const asksFor = (format, width, height) => Buffer.concat([whole(1, format), whole(3, width), whole(4, height)]);
+const pictured = (told) => {
+  const { 1: about, 4: picture } = fieldsOf(told);
+  const { 2: turned } = about ? fieldsOf(about) : {};
+  if (turned && phone.isReady) setRotation(fieldsOf(turned)[1] ?? 0);
+  return picture ?? Buffer.alloc(0);
+};
+const takesPicture = async (format, scale = 1) => {
+  const [width, height] = [phone.width, phone.height].map((side) => Math.max(16, Math.round(side * scale)));
+  return pictured(await ask("getScreenshot", asksFor(format, width, height)));
 };
 
-const takesPicture = async ({ quality = 75, scale = 1 } = {}) => {
-  const w = Math.max(16, Math.round(phone.width * scale));
-  const h = Math.max(16, Math.round(phone.height * scale));
-  const frame = await takesFrame(w, h);
-  const jpeg = frame.rgb.length >= frame.width * frame.height * 3 ? encodeJpeg(frame.rgb, frame.width, frame.height, quality) : Buffer.alloc(0);
-  return { jpeg, rgb: frame.rgb, width: frame.width, height: frame.height };
-};
-
-const glimpses = async () => (await takesFrame(Math.max(16, Math.round(phone.width * 0.25)), Math.max(16, Math.round(phone.height * 0.25)))).rgb;
-const looksClosely = async () => (await takesFrame(phone.width, phone.height)).rgb;
+const glimpses = () => takesPicture(RGB, 0.25);
+const looksClosely = () => takesPicture(RGB);
 
 const settles = async (before, startsWithin = STARTS_WITHIN_MS) => {
   const from = Date.now();
@@ -925,32 +733,24 @@ const settles = async (before, startsWithin = STARTS_WITHIN_MS) => {
 
 const sends = () => {
   const { frame, sent } = phone;
-  if (!phone.wantsNext || !frame?.rgb.length || (sent && frame.rgb.equals(sent))) return;
-  const jpeg = encodeJpeg(frame.rgb, frame.width, frame.height, 70);
-  phone.sent = frame.rgb;
+  if (!phone.wantsNext || !frame?.length || sent?.equals(frame)) return;
+  phone.sent = frame;
   phone.wantsNext = false;
-  show({ screen: phone.id, picture: jpeg.toString("base64"), width: phone.width, height: phone.height });
+  show({ screen: phone.id, picture: frame.toString("base64"), width: phone.width, height: phone.height });
 };
 
 const watchesPictures = (its) => {
   its.wantsNext = true;
   its.frame = undefined;
   its.sent = undefined;
-  const req = Buffer.concat([whole(1, 2), whole(3, its.width), whole(4, its.height)]);
   const stream = asks(its, "streamScreenshot", (told) => {
     if (phone !== its || its.streams.pictures !== stream) return;
-    const { 1: fmtBuf, 4: rgb } = fieldsOf(told);
-    const fmt = fmtBuf ? fieldsOf(fmtBuf) : {};
-    const imgW = fmt[3] ?? 0;
-    const imgH = fmt[4] ?? 0;
-    if (!rgb?.length || !imgW || !imgH) return;
-    if (fmt[2] !== undefined) setRotation(fieldsOf(fmt[2])[1] ?? 0);
-    its.frame = { rgb, width: imgW, height: imgH };
+    its.frame = pictured(told);
     sends();
   });
   const before = its.streams.pictures;
   its.streams.pictures = stream;
-  stream.send(req);
+  stream.send(asksFor(PNG, its.width, its.height));
   stream.end();
   before?.stop();
   const again = async () => {
@@ -1597,8 +1397,9 @@ const tools = {
     does: async ({ picture }) => {
       await settles();
       if (!picture) return describes();
-      const { jpeg } = await takesPicture({ quality: 80, scale: 1 });
-      return { type: "image", data: jpeg.toString("base64"), mimeType: "image/jpeg" };
+      const seen = await takesPicture(PNG);
+      if (!seen.length) throw new Error("The emulator gave no picture. Look again in a moment.");
+      return { type: "image", data: seen.toString("base64"), mimeType: "image/png" };
     },
   },
   tap: {

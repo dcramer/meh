@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
+import { crc32, deflateSync } from "node:zlib";
 
 const PATIENCE_MS = 20_000;
 const FOLDER = process.env.PRETEND_FOLDER;
@@ -58,6 +59,25 @@ const solidRgb = (w, h, r, g, b) => {
   return buf;
 };
 
+const PNG_START = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const word = (it) => {
+  const buf = Buffer.alloc(4);
+  buf.writeUInt32BE(it);
+  return buf;
+};
+const solidPng = (w, h, ...color) => {
+  const chunk = (name, its) => {
+    const named = Buffer.concat([Buffer.from(name), its]);
+    return Buffer.concat([word(its.length), named, word(crc32(named))]);
+  };
+  const row = Buffer.concat([Buffer.alloc(1), solidRgb(w, 1, ...color)]);
+  const rows = deflateSync(Buffer.concat(Array(h).fill(row)));
+  const about = Buffer.concat([word(w), word(h), Buffer.from([8, 2, 0, 0, 0])]);
+  return Buffer.concat([PNG_START, chunk("IHDR", about), chunk("IDAT", rows), chunk("IEND", Buffer.alloc(0))]);
+};
+
+const isPng = (picture) => Buffer.from(picture, "base64").subarray(0, 8).equals(PNG_START);
+
 const H264_SPS = Buffer.from("000000016742c0298d68088099eee4", "hex");
 const H264_PPS = Buffer.from("0000000168ce01a835c8", "hex");
 const H264_IDR = Buffer.from("0000000165b80004059fff", "hex");
@@ -104,9 +124,9 @@ const pretendEmulator = (...args) => {
     const req = fields(reqBuf);
     const w = Math.min(32, req[3] || 16);
     const h = Math.min(32, req[4] || 16);
-    const rgb = solidRgb(w, h, ...color);
-    const fmt = msg(1, whole(1, 2), msg(2, whole(1, rotation)), whole(3, w), whole(4, h));
-    return Buffer.concat([fmt, bytes(4, rgb)]);
+    const draws = req[1] === 2 ? solidRgb : solidPng;
+    const fmt = msg(1, whole(1, req[1] ?? 0), msg(2, whole(1, rotation)), whole(3, w), whole(4, h));
+    return Buffer.concat([fmt, bytes(4, draws(w, h, ...color))]);
   };
 
   const server = createHttp();
@@ -415,7 +435,7 @@ const tests = () => {
     assert.match((await call("open", { model: "Nokia 3310" })).text, /There's no Nokia 3310/);
   });
 
-  test("look reads Android accessibility XML and returns valid JPEGs", async () => {
+  test("look reads Android accessibility XML and returns a PNG", async () => {
     const text = await works("look");
     assert.equal(
       text,
@@ -430,10 +450,8 @@ const tests = () => {
       ].join("\n"),
     );
     const { content } = await call("look", { picture: true });
-    assert.deepEqual([content.type, content.mimeType], ["image", "image/jpeg"]);
-    const jpg = Buffer.from(content.data, "base64");
-    assert.deepEqual([...jpg.subarray(0, 2)], [0xff, 0xd8]);
-    assert.deepEqual([...jpg.subarray(-2)], [0xff, 0xd9]);
+    assert.deepEqual([content.type, content.mimeType], ["image", "image/png"]);
+    assert.ok(isPng(content.data));
   });
 
   test("tap, swipe and unchanged detection work by name and place", async () => {
@@ -539,6 +557,7 @@ const tests = () => {
     await until(() => pics().length === 1);
     tell({ do: "next" });
     await until(() => pics().length === 2);
+    assert.ok(pics().every((it) => isPng(it.picture)));
     tell({ do: "unwatch" });
 
     tell({ do: "watch", video: true });
