@@ -14,7 +14,7 @@ for option in "$@"; do
 done
 
 mbx=2.5.1
-sentry=4.8.0
+sentry=4.9.0
 missing=''
 ok() { printf '  ok       %s\n' "$*"; }
 lacks() { printf '  missing  %s\n' "$*"; missing=yes; }

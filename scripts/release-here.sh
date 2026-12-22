@@ -121,7 +121,7 @@ is_of_this_commit() {
 send_symbols() {
   is_release && [ "$MEH_SENTRY_DSN" != none ] || return 0
   SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh "$1" ||
-    fail "Sentry didn't get the debug files, but what was built is fine. Sign in with: npx sentry@4.8.0 auth login. Then run:
+    fail "Sentry didn't get the debug files, but what was built is fine. Sign in with: npx sentry@4.9.0 auth login. Then run:
 SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh $1"
 }
 

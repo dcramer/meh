@@ -62,7 +62,7 @@ One address for everything, which the gateway keeps: meh's Sentry, or the one in
 
 **Lines of code in a crash:** [`symbols.sh`](../scripts/symbols.sh) takes them out of each program, and the release uploads
 them with [`upload-symbols.sh`](../scripts/upload-symbols.sh). `./dev ios testflight` uploads its own, from a Mac that ran
-`npx sentry@4.8.0 auth login`.
+`npx sentry@4.9.0 auth login`.
 
 ## What's private
 

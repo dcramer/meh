@@ -29,7 +29,7 @@ may not touch. Every computer checks out the tag: a step refuses files from anot
 
 1. **Days before:** `./dev audit`. A fix for what it finds needs time, and a full round of checks.
 2. **Look before you build.** On each computer: `./dev setup --check`, `docker info` (in WSL it's a setting of Docker Desktop),
-   `gh auth status`, `npx sentry@4.8.0 auth status`, free disk, that nothing else is building, and that it won't fall asleep
+   `gh auth status`, `npx sentry@4.9.0 auth status`, free disk, that nothing else is building, and that it won't fall asleep
    (`caffeinate` on a Mac). Two verify. Linux on x64 needs `/dev/kvm`, `rustup target add x86_64-unknown-linux-musl`, 24 GB of
    memory, and 45 GB of free space the first time. A Mac with Apple silicon needs `brew install openai/tools/tart`, and 80 GB of
    free space the first time. Compare the devices' versions of meh: files don't travel between ones that are too far apart.
@@ -114,4 +114,4 @@ For the first time on a Mac, follow [Signing and releasing from a Mac](../../../
 | Keychain prompt or error on a locked Mac | Put `MAC_CERTIFICATE` and `MAC_CERTIFICATE_PASSWORD` from `~/meh_secrets.env` in the environment, and it uses a keychain of its own |
 | `MAC_CERTIFICATE has no valid Developer ID Application certificate` | Wrong password, expired, another kind of certificate, or a `.p12` exported by OpenSSL 3 without `-legacy` |
 | `Apple didn't accept ...` | Read the `notarytool log` it printed, and fix the program, entitlement or library it names |
-| `Sentry didn't get the debug files` | `npx sentry@4.8.0 auth login`, or set `SENTRY_AUTH_TOKEN` |
+| `Sentry didn't get the debug files` | `npx sentry@4.9.0 auth login`, or set `SENTRY_AUTH_TOKEN` |

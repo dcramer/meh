@@ -448,7 +448,7 @@ PLIST
     if [ "$MEH_SENTRY_DSN" != none ]; then
       SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh "$release/Meh.xcarchive/dSYMs" \
         || fail "Sentry didn't get the debug files, so crashes in build $MEH_BUILD won't have lines of code. Sign in with
-npx sentry@4.8.0 auth login, then run:
+npx sentry@4.9.0 auth login, then run:
 SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh $release/Meh.xcarchive/dSYMs"
     fi
     ;;

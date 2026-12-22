@@ -35,7 +35,7 @@ key.
 | **Linux on x64,** also in WSL | Docker that works without `sudo`, `/dev/kvm`, `rustup target add x86_64-unknown-linux-musl`, 24 GB of memory, 45 GB of free space for the VMs, and the first release key |
 | **Linux on ARM,** for its app | Docker. An Apple silicon Mac with Docker does too |
 
-All of them need the repository, `gh auth login`, and `npx sentry@4.8.0 auth login`. Check out the tag on each: every step
+All of them need the repository, `gh auth login`, and `npx sentry@4.9.0 auth login`. Check out the tag on each: every step
 refuses files from another commit.
 
 ```bash
@@ -218,7 +218,7 @@ Assuming you have `AuthKey_<key ID>.p8`, its key ID and issuer ID:
    `meh.githubApp` and `meh.sentryApp`):
 
    ```sh
-   npx sentry@4.8.0 auth login
+   npx sentry@4.9.0 auth login
    ```
 
    Or set `SENTRY_AUTH_TOKEN` in the environment.
