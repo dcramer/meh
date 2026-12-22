@@ -448,8 +448,7 @@ fn a_merged_pull_request_says_nothing_about_a_submodules_commits() {
     let thread = project.with_submodules("Merged");
     commit(&thread.at("libs/sub"), "work");
     run(&thread.tree.path, "commit --quiet --all -m bump");
-    let left = thread.look().unsaved;
-    assert_eq!((left.uncommitted, left.unpushed), (true, 1));
+    assert!(!thread.look().loses_nothing());
 }
 
 #[test]

@@ -91,7 +91,7 @@ fn take_in(repo: &Path, branch: &str, bundle: &[u8]) -> Result<()> {
 mod tests {
     use super::*;
     use crate::{
-        habitat::{create, look},
+        habitat::create,
         repository::{
             DEVICES, clone,
             fixture::{Repo, commit, give_identity},
@@ -127,11 +127,6 @@ mod tests {
         .unwrap();
         git(parent.folder(), ["merge", "--quiet", &name]).unwrap();
         assert!(parent.folder().join("from-child").exists());
-        assert_eq!(
-            look(&here.repo(), &parent).unwrap().unsaved.unpushed,
-            2,
-            "on another device isn't pushed"
-        );
 
         let lost = Commits {
             bundle: Bytes(vec![]),

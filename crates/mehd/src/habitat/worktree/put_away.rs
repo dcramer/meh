@@ -64,7 +64,7 @@ pub fn is_saved(
     is_chat: bool,
 ) -> Result<bool> {
     let look = look(repo, tree)?;
-    if look.loses_nothing(is_chat) {
+    if look.loses_nothing() {
         return Ok(true);
     }
     let is_all_saved = match look.can_all_be_saved(is_chat) {

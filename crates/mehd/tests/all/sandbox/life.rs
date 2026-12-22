@@ -198,7 +198,7 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
 
     assert!(habitat.rests().await.unwrap());
     let look = habitat.look().await.unwrap();
-    assert!(look.unsaved.unpushed > 0 && !look.unsaved.uncommitted);
+    assert!(look.loses_nothing());
     assert!(runtime.rooms_awake().is_empty(), "looking didn't wake it");
     let run = its
         ._folder

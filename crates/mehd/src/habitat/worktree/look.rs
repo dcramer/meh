@@ -3,10 +3,7 @@ use super::{
     record::{Record, is_leaving},
     submodules,
 };
-use crate::{
-    git::{GitError, Result, git},
-    repository::DEVICES,
-};
+use crate::git::{GitError, Result, git};
 use meh_telemetry::beside;
 use serde::{Deserialize, Serialize};
 use std::{io, panic::resume_unwind, path::Path, thread, time::UNIX_EPOCH};
@@ -16,7 +13,6 @@ pub(super) const MOST_NEW_BYTES: u64 = 100 * 1024 * 1024;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unsaved {
     pub uncommitted: bool,
-    pub unpushed: u32,
 }
 
 pub(super) fn status(folder: &Path) -> Result<Vec<String>> {
@@ -80,25 +76,18 @@ pub struct Look {
 
 impl Look {
     pub const NOTHING_IS_THERE: Self = Self {
-        unsaved: Unsaved {
-            uncommitted: false,
-            unpushed: 0,
-        },
+        unsaved: Unsaved { uncommitted: false },
         can_be_saved: true,
         has_too_much_new: false,
     };
     const CANT_TELL: Self = Self {
-        unsaved: Unsaved {
-            uncommitted: true,
-            unpushed: 0,
-        },
+        unsaved: Unsaved { uncommitted: true },
         can_be_saved: false,
         has_too_much_new: false,
     };
 
-    pub fn loses_nothing(&self, is_chat: bool) -> bool {
-        let stays_on_its_branch = !is_chat;
-        !self.unsaved.uncommitted && (self.unsaved.unpushed == 0 || stays_on_its_branch)
+    pub fn loses_nothing(&self) -> bool {
+        !self.unsaved.uncommitted
     }
 
     pub fn can_all_be_saved(&self, is_chat: bool) -> bool {
@@ -156,7 +145,6 @@ fn look_inside(tree: &Worktree) -> Result<Look> {
             off_branch::has_commits(&tree.base, |ask| git(&tree.path, ask))
         });
         let in_submodules = beside(scope, || submodules::have_work(tree, &own));
-        let unpushed = unpushed(tree);
         let (entries, off_branch, in_submodules) = (
             answer(entries)?,
             answer(off_branch)?,
@@ -166,7 +154,6 @@ fn look_inside(tree: &Worktree) -> Result<Look> {
         Ok(Look {
             unsaved: Unsaved {
                 uncommitted: only_here || !entries.is_empty(),
-                unpushed: unpushed?,
             },
             can_be_saved: !only_here && !entries.iter().any(|entry| a_snapshot_misses(entry)),
             has_too_much_new: has_too_much_new(tree, &entries),
@@ -176,18 +163,6 @@ fn look_inside(tree: &Worktree) -> Result<Look> {
 
 fn answer<T>(asked: thread::ScopedJoinHandle<'_, Result<T>>) -> Result<T> {
     asked.join().unwrap_or_else(|panic| resume_unwind(panic))
-}
-
-const NOR_THREADS: &str = "--exclude=meh/*";
-
-fn unpushed(tree: &Worktree) -> Result<u32> {
-    let range = format!("{}..HEAD", tree.base);
-    let but = format!("--exclude={DEVICES}/*");
-    let ask = ["rev-list", "--count", &range, "--not", &but];
-    let ask = ask.into_iter().chain([NOR_THREADS, "--remotes"]);
-    let count = git(&tree.path, ask)?;
-    let odd = |_| GitError::Git(format!("odd count: {count}"));
-    count.parse().map_err(odd)
 }
 
 pub(super) fn a_snapshot_misses(entry: &str) -> bool {
@@ -212,31 +187,12 @@ mod tests {
     fn knows_what_would_be_lost() {
         let repo = Repo::new();
         let tree = repo.thread("Work");
-        assert_eq!(
-            look(&repo.repo(), &tree).unwrap().unsaved,
-            Unsaved::default()
-        );
+        let loses_nothing = || look(&repo.repo(), &tree).unwrap().loses_nothing();
+        assert!(loses_nothing());
         fs::write(tree.path.join("new"), "x").unwrap();
-        assert_eq!(
-            look(&repo.repo(), &tree).unwrap().unsaved,
-            Unsaved {
-                uncommitted: true,
-                unpushed: 0
-            }
-        );
+        assert!(!loses_nothing());
         commit(&tree.path, "new");
-        assert_eq!(
-            look(&repo.repo(), &tree).unwrap().unsaved,
-            Unsaved {
-                uncommitted: false,
-                unpushed: 1
-            }
-        );
-        git(&tree.path, ["push", "--quiet", "origin", "HEAD"]).unwrap();
-        assert_eq!(
-            look(&repo.repo(), &tree).unwrap().unsaved,
-            Unsaved::default()
-        );
+        assert!(loses_nothing(), "its branch stays");
     }
 
     #[test]
@@ -284,7 +240,6 @@ mod tests {
         let expected = [
             "git log",
             "git ls-files",
-            "git rev-list",
             "git rev-list",
             "git rev-parse",
             "git status",

@@ -155,10 +155,7 @@ fn put_back(tree: &Worktree, started: &str, saved: &str, to: &str) -> Result<()>
 mod tests {
     use super::*;
     use crate::{
-        habitat::worktree::{
-            look::{MOST_NEW_BYTES, Unsaved},
-            *,
-        },
+        habitat::worktree::{look::MOST_NEW_BYTES, *},
         repository::fixture::{Repo, commit, give_identity},
     };
     use std::{ffi::OsStr, fs};
@@ -181,13 +178,7 @@ mod tests {
         assert_eq!(read("old"), None);
         assert_eq!(read("changed").unwrap(), "again");
         assert_eq!(read("new").unwrap(), "x");
-        assert_eq!(
-            look(&repo.repo(), &tree).unwrap().unsaved,
-            Unsaved {
-                uncommitted: true,
-                unpushed: 2
-            }
-        );
+        assert!(!look(&repo.repo(), &tree).unwrap().loses_nothing());
 
         assert!(repo.puts_away(&tree, OnUnsaved::Save));
         forget(&repo.repo(), &tree).unwrap();
