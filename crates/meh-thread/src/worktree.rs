@@ -42,7 +42,7 @@ pub fn when_it_goes(summary: &Summary, its: Worktree, finished_stays_ms: Option<
             for_room_at_ms: may_make_room(archived_at_ms.saturating_add(STAYS_WHEN_SHORT_MS)),
         };
     }
-    if its.is_for_a_chat || summary.pinned || !is_finished(summary) {
+    if its.is_for_a_chat || !is_finished(summary) {
         return Goes::NEVER;
     }
     let used_ms = summary.last_active_ms.max(its.worked_in_ms.unwrap_or(0));
@@ -53,9 +53,10 @@ pub fn when_it_goes(summary: &Summary, its: Worktree, finished_stays_ms: Option<
     }
 }
 
-fn is_finished(summary: &Summary) -> bool {
+#[must_use]
+pub fn is_finished(summary: &Summary) -> bool {
     let needs = Status::of(summary, OnItsDevice::default()).needs;
-    summary.now().doing == Doing::Over && needs.is_none()
+    summary.now().doing == Doing::Over && needs.is_none() && !summary.pinned
 }
 
 #[cfg(test)]

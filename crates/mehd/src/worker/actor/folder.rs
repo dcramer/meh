@@ -16,8 +16,8 @@ use crate::{
 use meh_proto::{
     content::Block,
     event::{EventKind, SETUP_STEP, Step, StepKind, StepStatus},
-    thread::{Doing, OnItsDevice, Status},
 };
+use meh_thread::is_finished;
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 use tokio::sync::oneshot;
 use tracing::Instrument as _;
@@ -257,10 +257,7 @@ impl Actor {
     }
 
     pub(super) fn is_over(&self) -> bool {
-        let status = Status::of(&self.summary, OnItsDevice::default());
-        self.summary.now().doing == Doing::Over
-            && !self.summary.pinned
-            && status.needs.is_none()
+        is_finished(&self.summary)
             && self.setup.is_none()
             && !self.process.is_starting()
             && self.would_rest()
