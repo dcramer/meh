@@ -165,6 +165,8 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
         "harness": profile.harness.slug(),
         "icon": icon,
         "key": key,
+        "provider": profile.account.provider(),
+        "same": state.with_the_same_key(id),
         "account": words::pays_with(&index.state, profile),
         "group": profile.group,
         "needs": needs_sign_in.then_some(needs),

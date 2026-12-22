@@ -79,6 +79,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var panelReady by mutableStateOf(false)
     var usage by mutableStateOf<JSONObject?>(null)
     var deviceLoad by mutableStateOf<JSONObject?>(null)
+    var keyPage by mutableStateOf<JSONObject?>(null)
     var signIn by mutableStateOf<JSONObject?>(null)
     var callback by mutableStateOf<String?>(null)
     var agentSignIn by mutableStateOf<JSONObject?>(null)
@@ -335,6 +336,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                     speech.cancel()
                     usage = null
                     deviceLoad = null
+                    keyPage = null
                     signIn = null
                     callback = null
                     agentSignIn = null
@@ -363,6 +365,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "speech" -> speech.hear(event)
             "usage" -> usage = event
             "device_load" -> deviceLoad = event
+            "key" -> keyPage = event
             "screens" -> screens = event
             "pointing" -> pointing = event.optJSONObject("at")
             "sign_in" -> signIn = event
