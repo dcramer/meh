@@ -204,13 +204,45 @@ fn whats_held(
     thread: ThreadId,
     summary: &mut Summary,
 ) -> Result<Option<WaitsForYou>> {
-    let is_put_off = summary.pause().is_some() || summary.sign_in.is_some();
-    if is_put_off || summary.archived.is_some() {
-        summary.store_due(false);
+    if !is_put_off(summary) && summary.as_stored().running {
         return Ok(None);
     }
-    if summary.as_stored().running {
-        return Ok(None);
+    let coming = whats_coming(db, thread, summary, None)?;
+    summary.store_due(coming == Coming::Starts);
+    Ok(match coming {
+        Coming::Held(why) => Some(why),
+        _ => None,
+    })
+}
+
+fn is_put_off(summary: &Summary) -> bool {
+    summary.pause().is_some() || summary.sign_in.is_some() || summary.archived.is_some()
+}
+
+pub fn goes_on(
+    db: &Connection,
+    thread: ThreadId,
+    summary: &Summary,
+    local: Option<&Local>,
+) -> Result<bool> {
+    let is_in_a_turn = summary.as_stored().running;
+    Ok(is_in_a_turn && whats_coming(db, thread, summary, local)? == Coming::Starts)
+}
+
+pub fn wont_go_on(summary: &Summary) -> bool {
+    let its = summary.as_stored();
+    let waits = summary.pause().is_some() || summary.sign_in.is_some();
+    its.goes_on && !its.due && !waits
+}
+
+fn whats_coming(
+    db: &Connection,
+    thread: ThreadId,
+    summary: &Summary,
+    local: Option<&Local>,
+) -> Result<Coming> {
+    if is_put_off(summary) {
+        return Ok(Coming::Nothing);
     }
     let mut query = db.prepare_cached(
         "SELECT id, place, body, starts, doubtful, event FROM inbox
@@ -222,16 +254,11 @@ fn whats_held(
         items.extend(item.ok());
     }
     if items.is_empty() {
-        summary.store_due(false);
-        return Ok(None);
+        return Ok(Coming::Nothing);
     }
-    let hold = hold_after_the_stop(db, thread, read_local(db, thread)?, &items)?;
-    let coming = coming(&items, hold.why(), hold.next_turn_is_free);
-    summary.store_due(coming == Coming::Starts);
-    Ok(match coming {
-        Coming::Held(why) => Some(why),
-        _ => None,
-    })
+    let local = local.map_or_else(|| read_local(db, thread), |local| Ok(local.clone()))?;
+    let hold = hold_after_the_stop(db, thread, local, &items)?;
+    Ok(coming(&items, hold.why(), hold.next_turn_is_free))
 }
 
 fn hold_after_the_stop(

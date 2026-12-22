@@ -458,7 +458,7 @@ test("messages the agent hasn't taken wait in the tray, and can be changed there
   await tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Escape", windowsVirtualKeyCode: 27 });
   await tab.run(`${button("Edit")}.click(); document.activeElement.value = "Make it work on a phone, too."`);
   await tab.key("Enter");
-  await tab.run(`[...document.querySelectorAll("button")].filter((b) => b.title === "Delete")[1].click(); ${button("Stop and send all")}.click()`);
+  await tab.run(`[...document.querySelectorAll("button")].filter((b) => b.title === "Delete")[1].click(); ${button("Send all now")}.click()`);
   const made = (await calls(tab)).filter((call) => call.call !== "closable" && call.call !== "queues").map(({ token: _t, thread: _h, ...call }) => call);
   assert.deepEqual(made, [
     { call: "beginEdit", message: "q1" },
@@ -466,7 +466,7 @@ test("messages the agent hasn't taken wait in the tray, and can be changed there
     { call: "beginEdit", message: "q1" },
     { call: "editMessage", message: "q1", text: "Make it work on a phone, too." },
     { call: "removeMessage", message: "q2" },
-    { call: "stopAndSend" },
+    { call: "interrupt" },
   ]);
   assert.match(await tray(), /Make it work on a phone, too\./);
 
@@ -508,24 +508,33 @@ test("a stopped turn goes on when you ask it to, and asks once", async () => {
   assert.equal(await tab.run(`return ${resume} === undefined`), true);
 });
 
-test("nothing moves between stop and send and the message, and it never offers to resume", async () => {
+test("sending now looks like a message the agent took while it worked", async () => {
   const { tab, scene } = await host.open("queue");
   const tell = teller(tab, scene);
-  const seen = () => tab.run<[string[], [boolean, boolean][]]>(`return [
-    [...document.querySelectorAll(".log button")].map((b) => b.textContent).filter((said) => said === "Resume"),
-    [...document.querySelectorAll('.tray button[title="Stop and send all"]')].map((b) => [b.hidden, b.disabled]),
-  ]`);
-  const shown = (disabled: boolean) => Array(3).fill([false, disabled]);
-  assert.deepEqual(await seen(), [[], shown(false)]);
-  await tell({ kind: "turn_finished", outcome: "interrupted", usage }, { is_about_to_start: true });
-  assert.deepEqual(await seen(), [[], shown(true)]);
+  const log = () => tab.run<string>("return document.querySelector('main').innerText");
+  const top = () => tab.run<number>("return document.querySelector('.now-line').getBoundingClientRect().top");
+  const before = await top();
+  await tab.run(`${button("Send all now")}.click()`);
+  await tell({ kind: "turn_finished", outcome: "interrupted", usage, goes_on: true }, { is_about_to_start: false });
+  const sendNow = "const now = document.querySelector('.tray-actions button'); return [now.title, now.hidden, now.disabled]";
+  assert.deepEqual([await tab.run(sendNow), await top()], [["Send all now", false, true], before]);
+  await tell({ kind: "turn_started" });
+  assert.equal(await top(), before);
+  await tell({ kind: "delivered", messages: ["q1", "q2", "q3"] });
+  assert.match(await log(), /Also make it work on a phone\.[^]*Thinking\.$/);
+  assert.doesNotMatch(await log(), /Stopped|Resume|Starting/);
+});
+
+test("a turn after one that's done starts where it says so, and its message lands there", async () => {
+  const { tab, scene } = await host.open("queue");
+  const tell = teller(tab, scene);
   const lines = () => tab.run<[string, number][]>("return [...document.querySelectorAll('.entry.line')].filter((line) => !line.hidden).map((line) => [line.innerText.trim(), line.getBoundingClientRect().top])");
+  await tell({ kind: "turn_finished", outcome: "finished", usage }, { is_about_to_start: true });
   const before = await lines();
   assert.equal(before.at(-1)![0], "Starting.");
   await tell({ kind: "turn_started" });
-  assert.deepEqual([await seen(), await lines()], [[[], shown(true)], before]);
+  assert.deepEqual(await lines(), before);
   await tell({ kind: "delivered", messages: ["q1", "q2", "q3"] });
-  assert.deepEqual(await seen(), [[], []]);
   assert.equal((await lines()).at(-1)![0], "Thinking.");
 });
 
@@ -641,7 +650,7 @@ test("the page says when an edit begins and how it ends, and leaves the pausing 
   assert.equal(await row(tab), "Save,Delete");
   await tab.key("Escape");
   await tell({ kind: "message_held", id: "q1", held: false });
-  assert.equal(await row(tab), "Stop and send all,Edit,Delete");
+  assert.equal(await row(tab), "Send all now,Edit,Delete");
   await edit();
   await tell({ kind: "message_held", id: "q1", held: true });
   await tell({ kind: "message_held", id: "q1", held: false });
@@ -1602,7 +1611,7 @@ test("an answer waits above the composer while the agent finishes what it's sayi
   await tell({ kind: "answered", id: "q1", answer: "Keep the macros on 0.8 for now", device: "phone", queued: true });
   const tray = () => tab.run<string>("const t = document.querySelector('.tray'); return t.hidden ? '' : t.innerText.replace(/\\s+/g, ' ').trim()");
   assert.equal(await tray(), "Keep the macros on 0.8 for now How should I handle it?");
-  assert.deepEqual(await tab.run("return [...document.querySelectorAll('.tray button')].map((b) => b.title)"), ["Stop and send"]);
+  assert.deepEqual(await tab.run("return [...document.querySelectorAll('.tray button')].map((b) => b.title)"), ["Send now"]);
   assert.equal(await tab.run("return document.querySelectorAll('.log .asked').length"), 0);
   assert.equal(await tab.run("return document.querySelector('.now-line').innerText"), "Thinking.");
   await tell(said("m9", "I'd keep 0.8."));

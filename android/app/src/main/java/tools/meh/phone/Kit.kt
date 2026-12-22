@@ -189,7 +189,7 @@ fun SendButton(isOff: Boolean, size: Dp = Size.talk, action: () -> Unit) {
 
 @Composable
 fun StopButton(hasQueue: Boolean, isOff: Boolean, size: Dp = Size.talk, isMain: Boolean = false, action: () -> Unit) {
-    val name = if (hasQueue) "Stop and send what's waiting" else "Stop"
+    val name = if (hasQueue) "Send what's waiting now" else "Stop"
     Round(name, size, isMain, isOff, action) {
         Spacer(Modifier.size(13.dp).background(it, RoundedCornerShape(2.dp)))
     }

@@ -346,7 +346,7 @@ struct StopButton: View {
         }
         .buttonStyle(RoundStyle(size: size, isMain: isMain))
         .disabled(isOff)
-        .accessibilityLabel(hasQueue ? "Stop and send what's waiting" : "Stop")
+        .accessibilityLabel(hasQueue ? "Send what's waiting now" : "Stop")
         .named("Stop")
     }
 }

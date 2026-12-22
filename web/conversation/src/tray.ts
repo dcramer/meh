@@ -119,14 +119,14 @@ export class Tray {
   }
 
   #stop() {
-    this.#send({ call: "stopAndSend" });
+    this.#send({ call: "interrupt" });
     this.#isStopping = true;
     this.#offerToSend();
   }
 
   #offerToSend() {
     const taken = this.#queue.filter(({ unsent, held }) => !unsent && !held);
-    const label = taken.length > 1 ? "Stop and send all" : "Stop and send";
+    const label = taken.length > 1 ? "Send all now" : "Send now";
     const isOffered = this.#does === "running" || this.#does === "starting";
     const isReady = this.#does === "running" && !this.#isStopping;
     for (const row of this.#rows.values()) row.offerToSend(isOffered && label, isReady);
@@ -214,7 +214,7 @@ class TrayRow {
     this.#changed = changed;
     this.#plain = message.from === "you";
     this.#sender = message.sender;
-    this.#now = iconButton("send", "Stop and send", stop);
+    this.#now = iconButton("send", "Send now", stop);
     this.#again = iconButton("send", "Send", () => {
       this.#ask({ call: "sendNow", message: this.id });
     });

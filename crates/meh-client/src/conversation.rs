@@ -1142,7 +1142,7 @@ impl<V: View> Conversation<V> {
                 }
             }
             Said::DontResume
-            | Said::StopAndSend
+            | Said::Interrupt
             | Said::EditMessage { .. }
             | Said::RemoveMessage { .. }
             | Said::BeginEdit { .. }

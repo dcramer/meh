@@ -1,6 +1,6 @@
 use super::*;
 use WaitsForYou::YouStoppedIt;
-use meh_proto::thread::Work;
+use meh_proto::thread::{Does, OnItsDevice, Status};
 use std::os::unix::{fs::PermissionsExt, process::CommandExt};
 
 struct Checkout {
@@ -68,6 +68,15 @@ impl Bench {
         let server = server.spawn().unwrap();
         crate::processes::started(Some(server.id()), &environment);
         DevServer(server)
+    }
+
+    fn how_turns_ended(&self, thread: ThreadId) -> Vec<bool> {
+        let log = self.worker.after(thread, 0, 1000).unwrap();
+        let ends = log.iter().filter_map(|event| match event.kind {
+            EventKind::TurnFinished { goes_on, .. } => Some(goes_on),
+            _ => None,
+        });
+        ends.collect()
     }
 
     async fn has_an_unread_message(&mut self) -> ThreadId {
@@ -291,7 +300,7 @@ async fn an_archive_that_wasnt_saved_says_so() {
 }
 
 #[tokio::test]
-async fn a_thread_never_says_it_waits_for_you_while_what_you_wrote_goes_next() {
+async fn a_thread_stays_in_its_turn_when_you_interrupt_it_with_a_message() {
     for (steers, reads_late, begins_by_itself) in [
         (false, false, false),
         (true, true, false),
@@ -311,14 +320,22 @@ async fn a_thread_never_says_it_waits_for_you_while_what_you_wrote_goes_next() {
         bench.worker.interrupt(thread).await.unwrap();
         bench.is_settled().await;
         let mut said = vec![];
+        let mut ends = vec![];
         while let Ok(update) = bench.updates.try_recv() {
+            if let Update::Event { event, .. } = &update
+                && let EventKind::TurnFinished { goes_on, .. } = event.kind
+            {
+                ends.push(goes_on);
+            }
             if let Update::Event { summary, .. } | Update::Summary { summary, .. } = update {
-                said.push((summary.now().doing, summary.waits_for_you));
+                let status = Status::of(&summary, OnItsDevice::default());
+                said.push((status.does, status.is_running, status.held));
             }
         }
         said.dedup();
-        let expected = [(Doing::Starting, None), (Doing::Working(Work::Turn), None)];
-        assert_eq!(said, expected, "{steers} {reads_late} {begins_by_itself}");
+        let its = format!("{steers} {reads_late} {begins_by_itself}");
+        assert_eq!(said, [(Does::Turn, true, None)], "{its}");
+        assert_eq!(ends, [true], "{its}");
         assert_eq!(bench.how_often_it_heard("two"), 1);
     }
 }
@@ -360,4 +377,47 @@ async fn a_second_stop_while_the_session_is_asked_still_sends_what_you_wrote_onc
     let ends = |kind: &EventKind| matches!(kind, EventKind::TurnFinished { .. });
     assert_eq!(bench.times(thread, ends), 1);
     assert_eq!(bench.how_often_it_heard("two"), 1);
+}
+
+#[tokio::test]
+async fn an_interrupted_turn_is_stopped_once_what_you_wrote_wont_go() {
+    let mut bench = Bench::new();
+    let thread = bench.thread("one").await;
+    bench.started().await;
+    bench.say_as_a_person(thread, "two").await;
+    let log = bench.worker.after(thread, 0, 100).unwrap();
+    let sent = log.iter().rev().find_map(|event| match event.kind {
+        EventKind::UserMessage { id, .. } => Some(id),
+        _ => None,
+    });
+    let slots = bench.worker.shared.slots.clone();
+    let _another = slots.count();
+    slots.set_most(1);
+    bench.worker.interrupt(thread).await.unwrap();
+    bench.line(|room| in_line(room, thread)).await;
+    let does = || {
+        let summary = bench.worker.summary(thread).unwrap();
+        Status::of(&summary, OnItsDevice::default()).does
+    };
+    assert_eq!(bench.how_turns_ended(thread), [true]);
+    assert_eq!(does(), Does::Turn);
+    bench.worker.remove(thread, sent.unwrap()).await.unwrap();
+    assert_eq!(bench.how_turns_ended(thread), [true, false]);
+    assert_eq!(does(), Does::Nothing);
+}
+
+#[tokio::test]
+async fn an_interrupted_turn_ends_before_its_thread_is_archived() {
+    let mut bench = Bench::new();
+    let thread = bench.has_an_unread_message().await;
+    bench.fake.0.lock().unwrap().answers_after = Some(Arc::default());
+    bench.worker.interrupt(thread).await.unwrap();
+    let why = Archived::ByHand;
+    bench.worker.archive(thread, why).await.unwrap();
+    assert_eq!(bench.how_turns_ended(thread), [true, false]);
+    let log = bench.worker.after(thread, 0, 1000).unwrap();
+    assert!(matches!(
+        log.last().unwrap().kind,
+        EventKind::Archived { .. }
+    ));
 }

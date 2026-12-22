@@ -99,7 +99,7 @@ pub enum Said {
         message: MessageId,
         before: Option<MessageId>,
     },
-    StopAndSend,
+    Interrupt,
     CancelWait {
         wait: WaitId,
     },
@@ -228,7 +228,7 @@ impl Said {
             | Self::SendNow { .. }
             | Self::TakeBack { .. }
             | Self::MoveMessage { .. }
-            | Self::StopAndSend
+            | Self::Interrupt
             | Self::CancelWait { .. }
             | Self::Suggestion { .. }
             | Self::StopTask { .. }
@@ -273,7 +273,7 @@ impl Said {
                 until_ms: None,
             }
             .into(),
-            Self::StopAndSend => StopThread { thread }.into(),
+            Self::Interrupt => StopThread { thread }.into(),
             Self::EditMessage { message, text } => {
                 let existing = queued(events, *message).or_else(|| {
                     held.iter()
@@ -356,7 +356,7 @@ impl Said {
             | Self::SendNow { message }
             | Self::TakeBack { message } => (About::Message, Some(*message)),
             Self::MoveMessage { message, .. } => (About::Place, Some(*message)),
-            Self::StopAndSend => (About::Stop, None),
+            Self::Interrupt => (About::Stop, None),
             _ => return None,
         })
     }

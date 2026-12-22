@@ -93,7 +93,6 @@ export class Turns {
   #worked: Turn | null = null;
   #finishedAt: number | null = null;
   #awaitsTask = false;
-  #isAboutToStart = false;
   #unread: { at: number; seq: number } | null = null;
 
   get last(): Turn | undefined {
@@ -153,11 +152,6 @@ export class Turns {
     this.#behind = new Set(tasks.flatMap(({ helper }) => helper ?? []));
     if (![...before].some((helper) => !this.#behind.has(helper))) return;
     for (const turn of this.all) if (turn.state !== "running") this.#cutOff(turn);
-  }
-
-  showAboutToStart(on: boolean) {
-    this.#isAboutToStart = on;
-    this.#offerToResume(!on);
   }
 
   changes(): Set<Turn> {
@@ -616,28 +610,34 @@ export class Turns {
     if (outcome !== "finished") this.#dropQuestions();
     let turn = this.last;
     if (!turn || turn.state === "done") {
-      if (outcome === "finished") return;
+      if (outcome === "finished" || event.goes_on) return;
       turn = this.#open(String(event.seq));
     }
     if (turn.state === "paused" && outcome === "interrupted") return this.#touch(turn);
+    if (event.goes_on) return this.#cutShort(turn);
     this.#stopClock(turn, at);
     const key = String(event.seq);
     if (outcome === "failed") turn.end = this.#push(turn, { key, is: "failed", error: event.error ?? "" }, at).item;
     if (outcome === "interrupted") {
-      this.#stopped = this.#push(turn, { key, is: "stopped", canResume: !this.#isAboutToStart }, at);
+      this.#stopped = this.#push(turn, { key, is: "stopped", canResume: true }, at);
       turn.end = this.#stopped.item;
     }
     this.#close(turn, event.nothing_for_you);
     if (!isUnseen(turn)) this.#finishedAt = at;
   }
 
-  #close(turn: Turn, nothingForYou = false) {
+  #cutShort(turn: Turn) {
     this.#cutOffSteps(turn);
-    turn.state = "done";
     for (const item of turn.items.filter((item) => item.is === "said" && item.live)) {
       this.#leaveOut({ turn, item });
       if (turn.answer === item) turn.answer = turn.items.findLast((item) => item.is === "said") ?? null;
     }
+    this.#touch(turn);
+  }
+
+  #close(turn: Turn, nothingForYou = false) {
+    this.#cutShort(turn);
+    turn.state = "done";
     if (turn.files.size && this.#pr && !turn.pr) this.#givePr(turn, this.#pr);
     turn.quiet = nothingForYou;
     if (turn.answer?.is === "said" && turn.answer === lastWords(turn.items) && !turn.quiet) {
@@ -871,13 +871,8 @@ export class Turns {
 
   #goesOn() {
     this.#takeBack();
-    this.#offerToResume(false);
-    this.#stopped = null;
-  }
-
-  #offerToResume(canResume: boolean) {
-    if (!this.#stopped || this.#stopped.item.canResume === canResume) return;
-    this.#stopped.item.canResume = canResume;
+    if (!this.#stopped?.item.canResume) return;
+    this.#stopped.item.canResume = false;
     this.#touch(this.#stopped.turn, this.#stopped.item);
   }
 

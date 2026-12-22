@@ -12,7 +12,7 @@ use crate::{
 };
 use meh_proto::{
     event::{Archived, EventKind},
-    thread::WaitsForYou,
+    thread::{Stored, WaitsForYou},
     words,
 };
 use meh_thread::{Hold, now_waits_for_you};
@@ -113,7 +113,10 @@ impl Actor {
 
     pub(super) fn ends_with(&self, hold: &Hold) -> Change {
         let archives = hold.archives().map(|why| EventKind::Archived { why });
-        let ends_a_turn = archives.is_none() || self.summary.as_stored().running;
+        let Stored {
+            running, goes_on, ..
+        } = self.summary.as_stored();
+        let ends_a_turn = archives.is_none() || running || goes_on;
         let ends = ends_a_turn.then(stopped).into_iter();
         Change {
             events: ends.chain(archives).collect(),

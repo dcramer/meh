@@ -29,7 +29,7 @@ use inbox::{ItemChange, Told};
 use meh_link::shared::{Setup, advanced::Advanced};
 use meh_proto::{
     content::{Block, Data, INLINE_LIMIT, Size},
-    event::{self, Event, EventKind, StepStatus, Suggestion},
+    event::{self, Event, EventKind, StepStatus, Suggestion, TurnEnd, Usage},
     id::{BlobId, DeviceId, ProjectId, QuestionId, ThreadId},
     tally::Tally,
     thread::{ApplyError, Summary},
@@ -869,7 +869,16 @@ fn write(
     summary.note_what_shows();
     let mut events = vec![];
     for kind in &change.events {
-        events.push(add(db, output, thread, &mut summary, at_ms, kind.clone())?);
+        let mut kind = kind.clone();
+        if let EventKind::TurnFinished {
+            end: TurnEnd::Interrupted,
+            goes_on,
+            ..
+        } = &mut kind
+        {
+            *goes_on = inbox::goes_on(db, thread, &summary, change.local.as_ref())?;
+        }
+        events.push(add(db, output, thread, &mut summary, at_ms, kind)?);
     }
     let local = change.local.as_ref();
     let local = local.map(|local| write_local(db, thread, local));
@@ -890,6 +899,10 @@ fn write(
         )?;
     }
     inbox::note_whats_coming(db, thread, &mut summary, at_ms)?;
+    if inbox::wont_go_on(&summary) {
+        let stopped = EventKind::turn_finished(TurnEnd::Interrupted, Usage::default());
+        events.push(add(db, output, thread, &mut summary, at_ms, stopped)?);
+    }
     let told = inbox::tell_the_parent(db, thread, &summary, &change.events)?;
     if matches!(told, Some(Told::Here { is_for_you, .. }) if is_for_you) {
         let unread = EventKind::Unread {
@@ -924,13 +937,14 @@ fn add(
         kind,
     };
     let under_way = summary.pace.turn.clone();
+    let is_counted = !summary.as_stored().goes_on;
     summary.apply(&event)?;
     measure(&mut event);
     let files = lift_from(&mut event);
     put(db, output, thread, &event, &files)?;
     search::note(db, thread, &event)?;
     turns::note(db, thread, &event)?;
-    if matches!(event.kind, EventKind::TurnFinished { .. }) {
+    if is_counted && matches!(event.kind, EventKind::TurnFinished { .. }) {
         ledger::note(db, thread, summary, under_way, &event)?;
     }
     inbox::follow(db, thread, &event)?;
@@ -1170,7 +1184,7 @@ pub mod tests {
     use super::*;
     use crate::habitat::{Lodging, sandbox::room::Room};
     use meh_proto::{
-        event::{ModelChoice, TurnEnd, Usage},
+        event::ModelChoice,
         id::{MessageId, ProfileId},
         thread::Mark,
     };

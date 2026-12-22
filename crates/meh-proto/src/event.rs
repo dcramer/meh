@@ -327,6 +327,7 @@ impl EventKind {
             end,
             usage: usage.into(),
             nothing_for_you: false,
+            goes_on: false,
         }
     }
 }
@@ -703,6 +704,8 @@ pub enum EventKind {
         usage: Tally,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         nothing_for_you: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        goes_on: bool,
     },
     PrChanged {
         pr: PullRequest,

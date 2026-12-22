@@ -297,8 +297,8 @@ impl Trail {
             {
                 self.now.question = None;
             }
-            EventKind::TurnFinished { end, .. } => {
-                self.now.is_running = false;
+            EventKind::TurnFinished { end, goes_on, .. } => {
+                self.now.is_running = *goes_on;
                 (self.now.was_asked, self.now.turn) = (false, None);
                 if *end != TurnEnd::Finished {
                     self.now.question = None;

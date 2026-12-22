@@ -366,7 +366,6 @@ function askForMissing() {
 
 function add(events: Event[], next: Summary, news: boolean) {
   if (!summary || next.seq >= summary.seq) summary = next;
-  turns.showAboutToStart(summary.is_about_to_start);
   for (const event of log.add(events, next)) {
     apply(event);
     if (news) aloud.hear(event, turns, agentName(names, summary.profile));
@@ -386,7 +385,6 @@ function replay() {
   turns.showScreens(screens?.of === thread ? screens.open : null);
   turns.showSubthreads(subthreads?.of === thread ? subthreads.now : {});
   turns.showBehind(summary!.background);
-  turns.showAboutToStart(summary!.is_about_to_start);
   log.events.forEach(apply);
   turns.goOnFrom(before);
   pointedOut = null;
@@ -567,7 +565,6 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   summary({ summary: next }) {
     if (!summary) return;
     summary = next;
-    turns.showAboutToStart(next.is_about_to_start);
     setAway();
     tick();
     draw();

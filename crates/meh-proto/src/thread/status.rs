@@ -136,6 +136,7 @@ impl Status {
             Doing::Working(Work::Turn) => Does::Turn,
             Doing::Working(Work::HeldUp) => Does::HeldUp,
             Doing::Working(Work::Background) => Does::Background,
+            Doing::Starting if summary.goes_on => Does::Turn,
             Doing::Starting => Does::Starting,
             Doing::Later(Later::Paused(pause)) if pause.why == PausedBy::CutOff => Does::CutOff,
             Doing::Later(Later::Paused(_)) => Does::Paused,
@@ -152,10 +153,11 @@ impl Status {
             _ => Went::Fine,
         };
         let is_about_to = matches!(does, Does::Starting | Does::InLine);
-        let is_busy = now.is_running() || is_about_to;
+        let is_running = now.is_running() || does == Does::Turn;
+        let is_busy = is_running || is_about_to;
         let is_known = summary.seq > 0;
         let is_away = there.is_away && is_busy;
-        let runs = now.is_running() || (is_known && is_about_to);
+        let runs = is_running || (is_known && is_about_to);
         let has_left_something = there.has_left_something || !summary.background.is_empty();
         Self {
             is: match does {
@@ -174,7 +176,7 @@ impl Status {
                 .map(|_| summary.waiting_since_ms.unwrap_or(summary.last_active_ms)),
             held,
             is_unread,
-            is_running: now.is_running(),
+            is_running,
             is_away,
             can_stop: !there.is_away && (runs || (is_open && has_left_something)),
             goes_on_ms: match now.doing {

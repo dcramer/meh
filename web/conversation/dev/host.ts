@@ -114,10 +114,10 @@ function received(message: Posted) {
     case "moveMessage":
       push({ kind: "message_moved", id: message.message, before: message.before });
       break;
-    case "stopAndSend":
-      push({ kind: "turn_finished", outcome: "interrupted", usage });
-      push({ kind: "delivered", messages: waiting() });
+    case "interrupt":
+      push({ kind: "turn_finished", outcome: "interrupted", usage, goes_on: true });
       push({ kind: "turn_started" });
+      push({ kind: "delivered", messages: waiting() });
       break;
     case "cancelWait":
       push({ kind: "wait_over", id: message.wait, end: "cancelled", note: "You stopped it waiting." });
@@ -131,7 +131,7 @@ function received(message: Posted) {
 function settles(message: Posted) {
   if (message.call === "beginEdit") return page.meh.hear({ tell: "settled", about: "edit", message: message.message, ended: "done" });
   if (message.call === "moveMessage") return page.meh.hear({ tell: "settled", about: "place", message: message.message, ended: "done" });
-  if (message.call === "stopAndSend") return page.meh.hear({ tell: "settled", about: "stop", message: null, ended: "done" });
+  if (message.call === "interrupt") return page.meh.hear({ tell: "settled", about: "stop", message: null, ended: "done" });
   if (message.call === "editMessage" || message.call === "removeMessage" || message.call === "sendNow") page.meh.hear({ tell: "settled", about: "message", message: message.message, ended: "done" });
 }
 

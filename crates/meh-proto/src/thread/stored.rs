@@ -5,6 +5,7 @@ use crate::event::{CutOff, Event};
 pub struct Stored {
     pub running: bool,
     pub due: bool,
+    pub goes_on: bool,
     pub tries_again: bool,
     pub cut_off: Option<CutOff>,
 }
@@ -14,6 +15,7 @@ impl Summary {
         Stored {
             running: self.running,
             due: self.due,
+            goes_on: self.goes_on,
             tries_again: self.tries_again,
             cut_off: self.cut_off,
         }

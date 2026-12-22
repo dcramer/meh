@@ -114,6 +114,8 @@ pub struct Summary {
     pub restored: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     due: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    goes_on: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waits_for_you: Option<WaitsForYou>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -211,6 +213,7 @@ impl Summary {
             archived_at_ms: None,
             restored: false,
             due: false,
+            goes_on: false,
             waits_for_you: None,
             waits: vec![],
             wake_ups: vec![],
@@ -244,7 +247,7 @@ impl Summary {
             EventKind::TurnStarted => {
                 self.running = true;
                 self.blocked = false;
-                self.due = false;
+                (self.due, self.goes_on) = (false, false);
                 self.failed = false;
                 self.go_on();
                 self.restored = false;
@@ -312,8 +315,10 @@ impl Summary {
                 end,
                 usage,
                 nothing_for_you,
+                goes_on,
             } => {
                 self.running = false;
+                self.goes_on = *goes_on;
                 self.failed = matches!(end, TurnEnd::Failed { .. });
                 self.due &= *end == TurnEnd::Finished;
                 if *end != TurnEnd::Finished {

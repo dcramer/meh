@@ -738,7 +738,7 @@ impl Shell {
     fn render_stop(&self, thread: ThreadId, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let tip = if self.has_a_queue(cx) {
-            "Stop and send what's waiting. Or press Esc twice"
+            "Send what's waiting now. Or press Esc twice"
         } else {
             "Stop. Or press Esc twice"
         };

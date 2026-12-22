@@ -43,7 +43,7 @@ export type Call =
   | { "call": "sendNow", message: Id }
   | { "call": "takeBack", message: Id }
   | { "call": "moveMessage", message: Id, before: Id | null }
-  | { "call": "stopAndSend" }
+  | { "call": "interrupt" }
   | { "call": "cancelWait", wait: Id }
   | { "call": "suggestion", suggestion: Id, act: SuggestionAct }
   | { "call": "changeLimit" }
@@ -118,7 +118,7 @@ export type EventKind =
   | { "kind": "paused", window: string, until_ms: number, auto_resume: boolean, tries_again: boolean, cut_off?: CutOff }
   | { "kind": "resumed" }
   | { "kind": "sign_in_needed", text: string, told: boolean }
-  | { "kind": "turn_finished", usage: Usage, nothing_for_you?: boolean } & ({ "outcome": "finished" } | { "outcome": "interrupted" } | { "outcome": "failed", error: string })
+  | { "kind": "turn_finished", usage: Usage, nothing_for_you?: boolean, goes_on?: boolean } & ({ "outcome": "finished" } | { "outcome": "interrupted" } | { "outcome": "failed", error: string })
   | { "kind": "pr_changed", pr: PullRequest, note: string }
   | { "kind": "pinned", pinned: boolean }
   | { "kind": "unread", unread: boolean, because?: string }

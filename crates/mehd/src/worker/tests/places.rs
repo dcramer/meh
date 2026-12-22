@@ -48,7 +48,7 @@ async fn a_thread_goes_on_with_what_waits_before_the_threads_in_line() {
 }
 
 #[tokio::test]
-async fn stop_and_send_keeps_the_place_and_stop_alone_gives_it_up() {
+async fn an_interrupt_with_something_waiting_keeps_the_place_and_stop_alone_gives_it_up() {
     for sends in [true, false] {
         let mut bench = Bench::with_room_for(1).await;
         let (one, _) = bench.one_works_and_two_is_in_line().await;

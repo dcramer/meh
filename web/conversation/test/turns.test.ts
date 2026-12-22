@@ -421,23 +421,24 @@ test("a stopped turn can be resumed until the thread goes on", () => {
   assert.deepEqual(canResume(you("b"), started, interrupted), [false, true]);
 });
 
-test("a stopped turn can't be resumed while what you wrote goes next", () => {
-  const turns = turnsOf(you("a"), started);
-  const canResume = () => turns.all.map((turn) => turn.end?.is === "stopped" && turn.end.canResume);
-  turns.showAboutToStart(true);
-  turns.apply({ ...interrupted, seq: 10, at_ms: 10 } as Event);
-  assert.deepEqual(canResume(), [false]);
-  turns.showAboutToStart(false);
-  assert.deepEqual(canResume(), [true], "it was taken back");
-  turns.apply({ ...started, seq: 11, at_ms: 11 } as Event);
-  turns.showAboutToStart(false);
-  assert.deepEqual(canResume(), [false, false]);
+test("a turn you interrupt with a message goes on as the same turn, and stops only if the message doesn't go", () => {
+  const goesOn: EventKind = { ...interrupted, goes_on: true };
+  const running = step("1", "run", "make", { status: "running" });
+  const before = [you("a"), started, said("m"), running, queued("b"), goesOn];
+  const waits = turnsOf(...before);
+  assert.deepEqual([waits.all.length, waits.last!.state, waits.isReading], [1, "running", false]);
+  assert.equal(only(waits.last!.items, "steps").steps[0]!.cutOff, true);
+  const read = turnsOf(...before, started, delivered("b"), said("n"), finished);
+  assert.deepEqual(read.all.map((turn) => is(turn.items)), [["message", "said", "steps", "message", "said"]]);
+  const removed = turnsOf(...before, { kind: "message_removed", id: "b" }, interrupted);
+  assert.deepEqual(removed.all.map((turn) => is(turn.items)), [["message", "said", "steps", "stopped"]]);
+  assert.equal(only(removed.last!.items, "stopped").canResume, true);
 });
 
 test("a turn that starts with a message it hasn't read is there once it has, or once it does something", () => {
-  const before = [you("a"), started, queued("b"), interrupted, started];
+  const before = [you("a"), started, queued("b"), said("m"), finished, started];
   const keys = (...events: EventKind[]) => turnsOf(...before, ...events).all.map((turn) => turn.items.map(({ is }) => is));
-  const old = ["message", "stopped"];
+  const old = ["message", "said"];
   assert.equal(turnsOf(...before).isReading, true);
   assert.deepEqual(keys(), [old]);
   assert.deepEqual(keys({ kind: "renamed", title: "B" }, { kind: "message_edited", id: "b", content: [] }), [old]);
@@ -445,7 +446,7 @@ test("a turn that starts with a message it hasn't read is there once it has, or 
   assert.deepEqual(keys(step("1", "read", "a")), [old, ["steps"]]);
   assert.deepEqual(keys({ kind: "message_removed", id: "b" }), [old, []]);
   const read = turnsOf(...before, delivered("b")).last!;
-  assert.deepEqual([read.state, read.begun, read.leadCount, read.workingSince], ["running", true, 1, 4 * MINUTE]);
+  assert.deepEqual([read.state, read.begun, read.leadCount, read.workingSince], ["running", true, 1, 5 * MINUTE]);
 });
 
 test("what the agent said before it was stopped is its answer only if it did nothing after", () => {
