@@ -92,8 +92,7 @@ extension View {
     }
 
     func nativePushDestination() -> some View {
-        toolbar(.hidden, for: .navigationBar)
-            .ignoresSafeArea(.keyboard, edges: .bottom)
+        modifier(NativePushDestination())
     }
 }
 
@@ -107,14 +106,25 @@ private struct Follows<Value: Equatable>: ViewModifier {
     }
 }
 
-private struct NativeStackRoot: ViewModifier {
-    let depth: Int
-    @Environment(\.look) private var look
+private struct NativePushDestination: ViewModifier {
+    @Environment(\.hasKeyboard) private var hasKeyboard
 
     func body(content: Content) -> some View {
         content
             .toolbar(.hidden, for: .navigationBar)
-            .ignoresSafeArea(.keyboard, edges: .bottom)
+            .ignoresSafeArea(hasKeyboard ? [] : .keyboard, edges: .bottom)
+    }
+}
+
+private struct NativeStackRoot: ViewModifier {
+    let depth: Int
+    @Environment(\.look) private var look
+    @Environment(\.hasKeyboard) private var hasKeyboard
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar(.hidden, for: .navigationBar)
+            .ignoresSafeArea(hasKeyboard ? [] : .keyboard, edges: .bottom)
             .background(InteractivePop(ground: look.ink, depth: depth))
     }
 }
