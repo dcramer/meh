@@ -562,14 +562,30 @@ final class Gateway {
     }
 
     @discardableResult
-    func ask(_ what: [String: Any]) async throws -> Data {
+    func ask(_ what: [String: Any], within limit: Duration? = nil) async throws -> Data {
         asked += 1
         let id = asked
         var what = what
         what["id"] = id
-        return try await withCheckedThrowingContinuation { answer in
-            replies[id] = answer
-            send(what)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { answer in
+                if Task.isCancelled {
+                    answer.resume(throwing: CancellationError())
+                    return
+                }
+                replies[id] = answer
+                send(what)
+                if let limit {
+                    Task { [weak self] in
+                        try? await Task.sleep(for: limit)
+                        self?.replies.removeValue(forKey: id)?.resume(throwing: CancellationError())
+                    }
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.replies.removeValue(forKey: id)?.resume(throwing: CancellationError())
+            }
         }
     }
 
