@@ -25,9 +25,10 @@ beforeEach(async () => {
 
 afterEach(() => rm(folder, { recursive: true }));
 
-const gives = (...asked) => {
+const gives = (...asked) => speaks(...asked, join(folder, "set"));
+const speaks = (...asked) => {
   const env = { PATH: `${join(folder, "programs")}:${process.env.PATH}`, HOME: join(folder, "home"), TMPDIR: folder };
-  const { status, stdout, stderr } = spawnSync("sh", [GIVE, ...asked, join(folder, "set")], { env, encoding: "utf8" });
+  const { status, stdout, stderr } = spawnSync("sh", [GIVE, ...asked], { env, encoding: "utf8" });
   assert.equal(status, 0, stderr);
   return stdout.replaceAll(folder, "").trim();
 };
@@ -39,9 +40,11 @@ const isInWsl = async ({ role, isPaired }) => {
   await writes("windows/.meh/app/app.json", JSON.stringify(isPaired ? { paired: { device: 1 } } : {}, null, 2));
 };
 
-test("the new mehd gives its set by itself, or only asks for the gateway's kind", () => {
+test("the new mehd gives its set by itself, or only asks what the gateway runs", async () => {
   assert.equal(gives(), "meh update --from /set through its own");
-  assert.equal(gives("--kind"), "mehd gateway-kind through its own");
+  assert.equal(gives("--runs"), "mehd gateway-runs through its own");
+  await program("home/.local/bin/mehd", 'echo "the installed one: $*"');
+  assert.equal(speaks("--runs"), "the installed one: gateway-runs");
 });
 
 test("in WSL it goes through the Windows app only if that one's paired, and WSL isn't the gateway", async () => {

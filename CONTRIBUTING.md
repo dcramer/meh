@@ -9,7 +9,7 @@ To run and change meh yourself, install what the [README](README.md#build-it-you
 
 | | |
 | --- | --- |
-| `./dev run` | Build the app and open it. If you use meh already, it connects to that. With `--mehd` it puts this mehd on your gateway too |
+| `./dev run` | Build the app and open it. If you use meh already, it connects to that. On Dev, your devices follow what you run from `main`. With `--mehd` it puts any mehd on your gateway |
 | `./dev install` | Build and install the app here, and put this mehd on all your devices |
 | `./dev look start` | Open a throwaway meh with pretend agents, on a hidden display. `./dev look` says how to use it. Linux and WSL only |
 | `./dev test` | Run all checks and tests. They need no accounts |

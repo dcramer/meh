@@ -5,10 +5,11 @@ cd "$(dirname "$0")/.."
 
 fail() { echo "$*" >&2; exit 1; }
 
-only_kind=''
-if [ "${1:-}" = --kind ]; then only_kind=yes; shift; fi
+only_asks=''
+if [ "${1:-}" = --runs ]; then only_asks=yes; shift; fi
 from=${1:-}
 program=$from/mehd-$(scripts/kind-here.sh)
+[ -z "$only_asks" ] || [ -n "$from" ] || program=$HOME/.local/bin/mehd
 [ -f "$program" ] || fail 'say which folder has the mehds, with the one for this computer'
 
 speaks=$(mktemp -d)
@@ -29,8 +30,8 @@ if [ -z "${MEH_APP_HOME:-}" ] && [ -d "$system32" ]; then
   fi
 fi
 
-if [ -n "$only_kind" ]; then
-  "$speaks/mehd" gateway-kind
+if [ -n "$only_asks" ]; then
+  "$speaks/mehd" gateway-runs
 else
   "$speaks/meh" update --from "$from"
 fi

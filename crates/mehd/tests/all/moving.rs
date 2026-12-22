@@ -19,11 +19,14 @@ use meh_link::{
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
     pairing::{Bytes, DeviceKind, Introduction},
-    release::{BuildNumber, Version},
+    release::{BuildNumber, Channel, Version},
     shared::McpServer,
     tls::GatewayCertificate,
 };
-use meh_proto::id::{ConnectorId, DeviceId, ProjectId};
+use meh_proto::{
+    id::{ConnectorId, DeviceId, ProjectId},
+    system::System,
+};
 use mehd::{
     config::{Before, Config, Role, Taken},
     home::Home,
@@ -164,6 +167,13 @@ impl Computer {
 
     fn files_with(&self, secret: &str) -> Vec<PathBuf> {
         kept::files_with(&self.home, secret)
+    }
+
+    async fn says_what_it_runs(&self) -> Vec<String> {
+        let asks = async || self.command().arg("gateway-runs").output().unwrap();
+        let said = meh_testing::until(asks, |said| said.status.success()).await;
+        let said = String::from_utf8(said.stdout).unwrap();
+        said.split_whitespace().map(str::to_owned).collect()
     }
 
     fn was_updated_with(&self, secret: &str) {
@@ -353,6 +363,12 @@ async fn another_computer_becomes_the_gateway() {
     let gpu = net.gpu.device();
     let there: CouldBeAt = old.ask(CheckGateway { device: gpu }).await.unwrap();
     assert!(client::can_reach(&there.addresses).await);
+    let own = [
+        System::OF_THE_MEHD_HERE.name().to_owned(),
+        Channel::built_for().to_string(),
+        BuildNumber::own().to_string(),
+    ];
+    assert_eq!(net.atlas.says_what_it_runs().await, own);
     let install = old.ask(GetIndex {}).await.unwrap().state.install;
     assert!(install.is_some());
     let ports = [&there.addresses[0], &old.paired().addresses[0]];

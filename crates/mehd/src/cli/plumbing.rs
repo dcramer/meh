@@ -8,6 +8,7 @@ use crate::{
     steps,
     tools::definitions::INSTRUCTIONS,
 };
+use meh_link::release::Channel;
 use meh_proto::{json_lines, system::System};
 use serde_json::{Value, json};
 use std::{
@@ -59,7 +60,7 @@ pub enum Plumbing {
         word: String,
     },
     Steps,
-    KindOfGateway,
+    WhatGatewayRuns,
 }
 
 pub fn read(args: &[OsString]) -> Option<Plumbing> {
@@ -82,7 +83,7 @@ pub fn read(args: &[OsString]) -> Option<Plumbing> {
         },
         ("path", 2) => Plumbing::AskForPath,
         ("steps", 2) => Plumbing::Steps,
-        ("gateway-kind", 2) => Plumbing::KindOfGateway,
+        ("gateway-runs", 2) => Plumbing::WhatGatewayRuns,
         ("path", 3) => Plumbing::SayPath { word: text(2)? },
         _ => return None,
     })
@@ -102,20 +103,24 @@ pub fn run(command: Plumbing) -> Result<()> {
             print!("{}", steps::list().map_err(|error| error.to_string())?);
             Ok(())
         }
-        Plumbing::KindOfGateway => {
-            println!("{}", runtime()?.block_on(kind_of_gateway())?);
+        Plumbing::WhatGatewayRuns => {
+            println!("{}", runtime()?.block_on(what_gateway_runs())?);
             Ok(())
         }
     }
 }
 
-async fn kind_of_gateway() -> Result<String> {
+async fn what_gateway_runs() -> Result<String> {
     let reach = reach::connect().await?;
     let info = reach.index.workers.get(&reach.gateway());
-    let running = info.and_then(|info| info.update.build.as_ref());
-    let kind = running.and_then(|its| System::that_runs(&its.file));
-    let kind = kind.ok_or("your gateway doesn't say what it runs yet. Try again in a minute")?;
-    Ok(kind.name().to_owned())
+    let runs = info.and_then(|info| {
+        let kind = System::that_runs(&info.update.build.as_ref()?.file)?;
+        Some((kind.name(), info.update.number()?))
+    });
+    let (kind, number) =
+        runs.ok_or("your gateway doesn't say what it runs yet. Try again in a minute")?;
+    let channel = reach.index.state.channel.unwrap_or(Channel::Production);
+    Ok(format!("{kind} {channel} {number}"))
 }
 
 pub(super) fn outside() -> Problem {

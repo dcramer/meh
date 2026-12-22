@@ -6,8 +6,9 @@ cd "$(dirname "$0")"
 usage() {
   cat << 'USAGE'
 ./dev setup             install what working on meh takes, or --check what's missing
-./dev run [app]         build the app and open it. Your devices keep the mehd they have
-./dev run --mehd        the same, but your gateway gets this mehd, to try a change to it with your own threads.
+./dev run [app]         build the app and open it. On Dev, your devices get its mehd too if this is main without
+                        changes and newer than theirs. Otherwise they keep the one they have
+./dev run --mehd        the same, but your gateway gets this mehd whatever it is, to try a change with your own threads.
                         So do devices of its kind. They keep it until you install another
 ./dev build [app]       only build it
 ./dev test              check format, lints and types, and run the tests that need no accounts
@@ -178,7 +179,10 @@ if [ -n "$sign" ]; then
   [ "$system" = mac ] && [ "$app" = mac ] || fail "--sign is for macOS builds on a Mac"
 fi
 
-if [ "$command" = install ] || [ "$command" = package ] || [ -n "$with_mehd" ]; then
+newer=''
+[ "$command" != run ] || [ -n "$with_mehd" ] || newer=$(scripts/follow.sh)
+
+if [ "$command" = install ] || [ "$command" = package ] || [ -n "$with_mehd$newer" ]; then
   MEH_VERSION=${MEH_VERSION:-$(scripts/version.sh)}
   MEH_BUILD=${MEH_BUILD:-$(scripts/version.sh --build)}
   export MEH_VERSION MEH_BUILD
@@ -222,13 +226,22 @@ if [ "$command" = install ] || [ "$command" = package ]; then
   exit
 fi
 
-if [ -n "$with_mehd" ]; then
-  scripts/mehd.sh $release "$made" "$here"
-  "$made/mehd-$here" steps | scripts/steps.sh
-  kind=$(scripts/give.sh --kind "$made")
-  [ "$kind" = "$here" ] || scripts/mehd.sh $release "$made" "$kind"
-  scripts/set.sh "$made" "$made/mehd-$kind"
-  scripts/give.sh "$made"
+if [ -n "$with_mehd$newer" ]; then
+  if [ -n "$newer" ]; then
+    echo "your devices get build $newer of mehd too"
+    scripts/mehd.sh $release "$made"
+    "$made/mehd-$here" steps | scripts/steps.sh
+    scripts/set.sh "$made" "$made"/mehd-*
+    scripts/give.sh "$made" || echo "so not every device has the new mehd" >&2
+  else
+    scripts/mehd.sh $release "$made" "$here"
+    "$made/mehd-$here" steps | scripts/steps.sh
+    runs=$(scripts/give.sh --runs "$made")
+    kind=${runs%% *}
+    [ "$kind" = "$here" ] || scripts/mehd.sh $release "$made" "$kind"
+    scripts/set.sh "$made" "$made/mehd-$kind"
+    scripts/give.sh "$made"
+  fi
   rm -rf "$made"
   trap - EXIT INT TERM HUP
   unset MEH_VERSION MEH_BUILD

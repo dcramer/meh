@@ -162,7 +162,8 @@ for kind in \${*:-linux-x64 linux-arm64 darwin-x64 darwin-arm64}; do
 done`,
       'scripts/steps.sh': `${says('steps')}\nread -r step\n[ "$step" = 'a step' ]`,
       'scripts/set.sh': says('set'),
-      'scripts/give.sh': `${says('give')}\n[ "$1" != --kind ] || echo ${gateway}`,
+      'scripts/give.sh': `${says('give')}\n[ "$1" != --runs ] || echo ${gateway} dev 7`,
+      'scripts/follow.sh': '',
       'scripts/package.sh': says('package'),
       'scripts/install-built.sh': says('install'),
       'scripts/windows.sh': `${says('windows')}\necho "\${MEH_CARRIES-carries nothing}"`,
@@ -199,14 +200,28 @@ test('opening the app builds only that, and gives nobody a mehd', async () => {
   assert.match(windows.said, /^carries nothing$/m);
 });
 
+test('one that devices follow goes to all of them, and the app opens also if it can\'t', async () => {
+  const follows = { 'scripts/follow.sh': 'echo 8' };
+  const app = ['cargo build --locked -p meh-app', 'cargo build --locked -p meh-speech'];
+  const all = await didWith(['run', 'linux'], follows);
+  assert.equal(all.status, 0, all.said);
+  assert.deepEqual(all.did, ['mehd MADE', 'steps', `set MADE ${EVERY}`, 'give MADE', ...app]);
+  assert.match(all.said, /^your devices get build 8 of mehd too$/m);
+  assert.deepEqual(all.left, []);
+  const refused = await didWith(['run', 'linux'], { ...follows, 'scripts/give.sh': 'exit 4' });
+  assert.equal(refused.status, 0, refused.said);
+  assert.match(refused.said, /^so not every device has the new mehd$/m);
+  assert.match(refused.said, /^opened$/m);
+});
+
 test('a change to the gateway is tried with a mehd of its kind only', async () => {
   const app = ['cargo build --locked -p meh-app', 'cargo build --locked -p meh-speech'];
   const same = await didWith(['run', 'linux', '--mehd']);
   assert.equal(same.status, 0, same.said);
-  assert.deepEqual(same.did, ['mehd MADE linux-x64', 'steps', 'give --kind MADE', 'set MADE MADE/mehd-linux-x64', 'give MADE', ...app]);
+  assert.deepEqual(same.did, ['mehd MADE linux-x64', 'steps', 'give --runs MADE', 'set MADE MADE/mehd-linux-x64', 'give MADE', ...app]);
   assert.deepEqual(same.left, []);
   const mac = await didWith(['run', 'linux', '--mehd'], { gateway: 'darwin-arm64' });
-  assert.deepEqual(mac.did, ['mehd MADE linux-x64', 'steps', 'give --kind MADE', 'mehd MADE darwin-arm64', 'set MADE MADE/mehd-darwin-arm64', 'give MADE', ...app]);
+  assert.deepEqual(mac.did, ['mehd MADE linux-x64', 'steps', 'give --runs MADE', 'mehd MADE darwin-arm64', 'set MADE MADE/mehd-darwin-arm64', 'give MADE', ...app]);
   const refused = await didWith(['run', 'linux', '--mehd'], { 'scripts/give.sh': 'exit 4' });
   assert.equal(refused.status, 4);
   assert.deepEqual(refused.did, ['mehd MADE linux-x64', 'steps']);
