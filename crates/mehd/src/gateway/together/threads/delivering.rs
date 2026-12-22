@@ -2,7 +2,6 @@ use super::{
     reported::asks_again,
     sending::{GIVES_UP_AFTER, hears_once, is_restarting, knows_edits},
     starting::{can_start, starts_it},
-    turned_off::is_off,
 };
 use crate::{
     gateway::{
@@ -63,7 +62,7 @@ pub fn delivers(view: &mut View, thread: ThreadId) {
         return;
     };
     let is_paused = threads::next_to_pause(view, thread).is_some() && knows_edits(view, on);
-    let is_off = is_off(view, thread);
+    let is_off = may_go_on(view, thread).is_err();
     let first = match is_off {
         true => threads::first_in_line(view, thread),
         false => threads::next_to_go(view, thread),

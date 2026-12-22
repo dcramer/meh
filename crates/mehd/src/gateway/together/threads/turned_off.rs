@@ -3,36 +3,20 @@ use super::{
     sending::GIVES_UP_AFTER,
 };
 use crate::gateway::{
-    Gateway, Result, View,
+    Gateway, View,
     base::work::Did,
     components::threads::{self, tells_each},
-    shared::api::{agent_is_on, may_go_on},
+    shared::api::may_go_on,
 };
-use meh_link::{
-    api::{Starting, ThreadCommand, order, work::Kind},
-    shared::Where,
-};
+use meh_link::api::{ThreadCommand, order, work::Kind};
 use meh_proto::id::{DeviceId, ThreadId};
-
-pub fn may_start(view: &View, its: &Starting) -> Result<()> {
-    let only = match its.start.on {
-        Where::Computer { id } => Some(id),
-        Where::Anywhere | Where::Tag { .. } => None,
-    };
-    agent_is_on(view, its.on.or(only), its.start.profile)
-}
-
-pub fn is_off(view: &View, thread: ThreadId) -> bool {
-    match threads::starting(view, thread) {
-        Some(its) => may_start(view, &its).is_err(),
-        None => may_go_on(view, thread).is_err(),
-    }
-}
 
 pub fn refuses_what_waits(view: &mut View) {
     starts_what_waits(view);
     let all = threads::with_held(view).into_iter();
-    let off: Vec<_> = all.filter(|thread| is_off(view, *thread)).collect();
+    let off: Vec<_> = all
+        .filter(|thread| may_go_on(view, *thread).is_err())
+        .collect();
     for thread in off {
         delivers(view, thread);
     }

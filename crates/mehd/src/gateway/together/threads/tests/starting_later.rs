@@ -650,3 +650,27 @@ async fn new_threads_past_the_limit_are_refused_and_leave_nothing_behind() {
     assert_eq!(queue.home.gateway.index().starting.len(), 500);
     assert_eq!(queue.rows(), 500);
 }
+
+#[tokio::test]
+async fn a_start_that_waits_isnt_sent_to_an_agent_thats_off() {
+    let mut queue = Queue::while_all_are_off();
+    let (near, far, laptop) = (queue.home.near.id, queue.home.far.id, queue.laptop());
+    queue.home.start.on = Where::Computer { id: near };
+    assert_eq!(queue.starts_it().await.unwrap().device, None);
+    queue.begins(10, 1).await.unwrap();
+    queue.home.runs_on(&[far]);
+    let refused = queue.sends_again(laptop, 10).await;
+    assert_eq!(refused.unwrap_err().to_string(), "Codex is off on gpu-2");
+    queue.home.runs_on(&[near, far]);
+    queue.home.turns(false);
+    let refused = queue.sends_again(laptop, 10).await;
+    assert_eq!(refused.unwrap_err().to_string(), "Codex is off");
+    queue.leaves(10, 1).await.unwrap();
+    let why = Some("Codex is off.".to_owned());
+    meh_testing::until(async || queue.why_not(), |all| *all == [why.clone()]).await;
+    queue.home.turns(true);
+    queue.near_is_back();
+    meh_testing::comes_to_rest().await;
+    assert!(queue.home.near.wasnt_asked(is_about_it));
+    assert_eq!(queue.why_not(), [why], "sending it again is up to you");
+}

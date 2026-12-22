@@ -1,6 +1,4 @@
-use super::{
-    archiving::comes_back_for, changing::changes_there, delivering, turned_off::may_start,
-};
+use super::{archiving::comes_back_for, changing::changes_there, delivering};
 use crate::{
     gateway::{
         Core, Gateway, GatewayError, Keep, Result, Step, View, While,
@@ -296,7 +294,7 @@ struct Goes {
 fn goes(core: &mut Core, thread: ThreadId, sent: &Sent, parcel: Option<&Parcel>) -> Result<Goes> {
     let view = core.view();
     if let Some(its) = threads::starting(&view, thread) {
-        may_start(&view, &its)?;
+        may_go_on(&view, thread)?;
         return match parcel {
             Some(_) => Err(where_it_runs(&view, thread)
                 .err()

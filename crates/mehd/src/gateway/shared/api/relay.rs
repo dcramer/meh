@@ -2,10 +2,11 @@ use crate::gateway::{Gateway, GatewayError, Result, View, shared::access::Caller
 use meh_link::{
     answer::{Failure, Request as Asks, read},
     api::{
-        Endpoint, ForThread, Index, PutAway, TerminalChunk, What, for_worker::WorkerCommand, order,
-        threads::AsksAThread,
+        Endpoint, ForThread, Index, PutAway, Starting, TerminalChunk, What,
+        for_worker::WorkerCommand, order, threads::AsksAThread,
     },
     place,
+    shared::Where,
 };
 use meh_proto::id::{DeviceId, ProfileId, ThreadId};
 use serde_json::Value;
@@ -225,7 +226,15 @@ pub fn agent_is_on(view: &View, on: Option<DeviceId>, profile: ProfileId) -> Res
 }
 
 pub fn may_go_on(view: &View, thread: ThreadId) -> Result<()> {
-    let its = view.index().threads.get(&thread);
+    let index = view.index();
+    if let Some(Starting { start, on, .. }) = index.starting.get(&thread) {
+        let only = match start.on {
+            Where::Computer { id } => Some(id),
+            Where::Anywhere | Where::Tag { .. } => None,
+        };
+        return agent_is_on(view, on.or(only), start.profile);
+    }
+    let its = index.threads.get(&thread);
     its.map_or(Ok(()), |its| {
         agent_is_on(view, Some(its.worker), its.summary.profile)
     })

@@ -3,14 +3,16 @@ use super::{
     sending::{
         Passed, hears_once, long_enough_for, may_get, passes_if_its_there, passes_once_its_back,
     },
-    turned_off::may_start,
 };
 use crate::{
     gateway::{
         Core, Gateway, GatewayError, Keep, Result, Step, View, While,
         base::work::Failed,
         components::threads::{self, Written},
-        shared::{access::Caller, api::agent_is_on},
+        shared::{
+            access::Caller,
+            api::{agent_is_on, may_go_on},
+        },
     },
     lifted::lift,
     log_error, now_ms,
@@ -313,7 +315,7 @@ pub fn can_start(view: &View, thread: ThreadId) -> bool {
     let its = threads::starting(view, thread);
     let its = its.filter(|_| threads::next_to_start(view, thread).is_some());
     its.is_some_and(|its| match its.on {
-        _ if may_start(view, &its).is_err() => true,
+        _ if may_go_on(view, thread).is_err() => true,
         Some(on) => view.has_said_hello(on),
         None => !matches!(picks(view, &its.start), Err(why) if why.why == Why::Offline),
     })
