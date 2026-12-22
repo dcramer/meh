@@ -111,21 +111,25 @@ class Choosing(private val gateway: Gateway) {
             Source.NewThread -> {
                 gateway.trouble = null
                 gateway.ask("pick", "pick" to pick)
+                showsAll = false
+                if (lists.size > 1) path = emptyList() else close()
             }
-            is Source.Thread -> pick.obj("choice")?.let { gateway.act(from.id, "choose", "choice" to it) }
+            is Source.Thread -> {
+                pick.obj("choice")?.let { gateway.act(from.id, "choose", "choice" to it) }
+                close()
+            }
             null -> return
         }
-        close()
     }
 }
 
 private class ChoiceCard(val list: JSONObject?, val lists: List<JSONObject>, val isFirst: Boolean, row: Dp) {
-    val name = list?.str("name").orEmpty()
+    val name = list?.str("name").orEmpty().ifEmpty { "Start in" }
     val rows = list?.rows("rows").orEmpty()
     val all = list?.obj("all")
-    val hasLine = list != null && lists.isNotEmpty()
+    val hasLine = rows.isNotEmpty() && lists.isNotEmpty()
     private val rowHeight = row
-    private val toLists = row * (rows.size + (if (list == null) 0 else 1) + (if (all == null) 0 else 1)) +
+    private val toLists = row * (rows.size + 1 + (if (all == null) 0 else 1)) +
         lineHeight * ((if (all == null) 0 else 1) + (if (hasLine) 1 else 0))
     val height = toLists + row * lists.size + aroundRows * 2
 
@@ -226,7 +230,7 @@ private fun Card(choosing: Choosing, card: ChoiceCard, height: Dp, behind: Int) 
         isBehind.scale(smaller).size(cardWidth, height).clip(RoundedCornerShape(Rounded.popup)).background(look.pop)
     ) {
         Column(Modifier.padding(aroundRows)) {
-            if (card.list != null) ChoiceHead(card.name, card.isFirst, choosing::back)
+            ChoiceHead(card.name, card.isFirst, if (card.isFirst) choosing::close else choosing::back)
             Column(Modifier.verticalScroll(key(card.name) { rememberScrollState() })) {
                 for (choice in card.rows) ChoiceRow(choice, look.raise3) { choosing.pick(choice) }
                 card.all?.let { all ->
