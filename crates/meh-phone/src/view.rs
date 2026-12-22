@@ -11,12 +11,8 @@ use meh_client::{
     questions, search, sidebar,
     system::{System, device_icon},
 };
-use meh_link::{
-    api::{Index, agents::Presence},
-    pairing::DeviceKind,
-    shared::Whose,
-};
-use meh_proto::{id::DeviceId, profile::Harness, thread::State};
+use meh_link::{api::Index, shared::Whose};
+use meh_proto::{id::DeviceId, thread::State};
 use serde_json::{Value, json};
 
 pub fn state(state: State) -> &'static str {
@@ -195,37 +191,6 @@ pub fn build(
         .iter()
         .map(|(id, project)| json!({"id": id, "name": project.name}))
         .collect();
-    let devices: Vec<Value> = index
-        .state
-        .devices
-        .iter()
-        .map(|(id, device)| {
-            let worker = index.workers.get(id);
-            let app = index.apps.get(id);
-            let its = index.device(*id);
-            let agents = |are: &dyn Fn(Presence) -> bool| {
-                let all = Harness::ALL.into_iter();
-                let all = all.filter(|harness| are(its.presence(*harness)));
-                all.map(Harness::slug).collect::<Vec<_>>()
-            };
-            json!({
-                "id": id,
-                "name": device.name,
-                "icon": icon(index, *id),
-                "gateway": device.gateway.is_some(),
-                "you": *id == own,
-                "online": its.is_online() || *id == own,
-                "worker": device.kind == DeviceKind::Computer,
-                "state": devices::in_a_word(its.is),
-                "needs_you": its.needs_you,
-                "tags": index.tags_of(*id),
-                "agents": agents(&|is| is == Presence::Here),
-                "installing_agents": agents(&Presence::is_on_its_way),
-                "system": worker.map(|it| it.system.clone()).or(app.map(|it| it.system.clone())).unwrap_or_default(),
-                "release": worker.map(|it| it.update.release.clone()).or(app.map(|it| it.release.clone())).unwrap_or_default(),
-            })
-        })
-        .collect();
     let profiles = profiles::list(index);
     let groups = profiles::groups(index);
     let agent_choices = profiles::agent_choices(&index.state);
@@ -239,7 +204,8 @@ pub fn build(
         "waiting": sidebar::waiting(index),
         "threads": threads,
         "projects": projects,
-        "devices": devices,
+        "devices": crate::devices::list(index, own, now),
+        "devices_online": crate::devices::online(index),
         "profiles": profiles,
         "todos": todos::view(index, own, in_browser),
         "sign_ins": meh_client::sign_ins::wanted(index).map(sign_ins::id).collect::<Vec<_>>(),
@@ -268,6 +234,7 @@ mod tests {
     use meh_proto::{
         event::PrStatus,
         id::{ProjectId, ThreadId},
+        profile::Harness,
     };
     use meh_testing::Pretend as _;
     use std::path::Path;

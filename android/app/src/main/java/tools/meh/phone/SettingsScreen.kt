@@ -188,13 +188,6 @@ private fun HubRow(icon: String, title: String, value: String = "", open: () -> 
 private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)?, open: (String) -> Unit) {
     val look = LocalLook.current
     val profiles = gateway.state.rows("profiles")
-    val devices = gateway.state.rows("devices")
-    val online = devices.count { it.bool("online") }
-    val summary = when {
-        devices.isEmpty() -> ""
-        online == devices.size -> "$online online"
-        else -> "$online of ${devices.size} online"
-    }
     var unpairing by remember { mutableStateOf(false) }
     SettingsPage("Settings", null, showSidebar = showSidebar) {
         RowGroup("Gateway") {
@@ -202,7 +195,7 @@ private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)
                 open("profiles")
             }
             HubRow("gauge", "Usage") { open("usage") }
-            HubRow("laptop", "Devices", summary) { open("devices") }
+            HubRow("laptop", "Devices", gateway.state.str("devices_online")) { open("devices") }
         }
         RowGroup("This $device") {
             Setting("Theme", leading = { ThemeMark(gateway.theme) }, trailing = {
@@ -299,21 +292,12 @@ private fun DeviceScreen(
         RowGroup("Details") {
             Fact("Status", status)
             Fact("Role", role)
-            val system = when (val name = one.str("system")) {
-                "android" -> "Android"
-                "ios" -> "iOS"
-                else -> name
-            }
-            if (system.isNotEmpty()) Fact("System", system)
+            if (one.str("system").isNotEmpty()) Fact("System", one.str("system"))
             if (one.str("release").isNotEmpty()) Fact("Version", one.str("release"))
         }
-        val agents = one.strings("agents")
-        val installing = one.strings("installing_agents")
-        if (agents.isNotEmpty() || installing.isNotEmpty()) {
-            RowGroup("Agents") {
-                for (agent in agents) Fact(agent, "Installed")
-                for (agent in installing) Fact(agent, "Installing")
-            }
+        val agents = one.rows("agent_facts")
+        if (agents.isNotEmpty()) RowGroup("Agents") {
+            for (agent in agents) Fact(agent.str("name"), agent.str("says"))
         }
         val tags = one.strings("tags")
         if (tags.isNotEmpty()) RowGroup("Tags") {

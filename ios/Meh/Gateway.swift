@@ -129,10 +129,15 @@ struct DeviceInfo: Codable, Identifiable, Sendable {
     let online: Bool
     let worker: Bool
     let agents: [String]
-    let installingAgents: [String]
+    let agentFacts: [AgentFact]
     let tags: [String]?
     let system: String
     let release: String
+}
+
+struct AgentFact: Codable, Hashable, Sendable {
+    let name: String
+    let says: String
 }
 
 struct ProfileDevice: Codable, Identifiable, Equatable, Sendable {
@@ -248,6 +253,7 @@ private struct ViewHeard: Codable {
     let threads: [String: ThreadInfo]
     let projects: [ProjectInfo]
     let devices: [DeviceInfo]
+    let devicesOnline: String
     let profiles: [ProfileInfo]
     let todos: [Todo]
     let signIns: [String]
@@ -346,6 +352,7 @@ final class Gateway {
     var threads: [String: ThreadInfo] = [:]
     var projects: [ProjectInfo] = []
     var devices: [DeviceInfo] = []
+    var devicesOnline = ""
     var profiles: [ProfileInfo] = []
     var groups: [String] = []
     var agentChoices: [AgentChoice] = []
@@ -800,6 +807,7 @@ final class Gateway {
         threads = view.threads
         projects = view.projects
         devices = view.devices
+        devicesOnline = view.devicesOnline
         profiles = view.profiles
         todos = view.todos
         signIns = view.signIns

@@ -21,14 +21,6 @@ struct SettingsScreen: View {
         gateway.profiles.isEmpty ? "" : "\(gateway.profiles.count)"
     }
 
-    private var deviceSummary: String {
-        let total = gateway.devices.count
-        guard total > 0 else { return "" }
-        let online = gateway.devices.filter(\.online).count
-        if online == total { return "\(total) online" }
-        return "\(online) of \(total) online"
-    }
-
     private var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
     }
@@ -41,7 +33,7 @@ struct SettingsScreen: View {
                     RowGroup(title: "Gateway") {
                         HubRow(icon: "plug", title: "Profiles", value: profileSummary) { open(.profiles) }
                         HubRow(icon: "gauge", title: "Usage") { open(.usage) }
-                        HubRow(icon: "laptop", title: "Devices", value: deviceSummary) {
+                        HubRow(icon: "laptop", title: "Devices", value: gateway.devicesOnline) {
                             open(.devices)
                         }
                     }
@@ -230,13 +222,10 @@ struct DeviceScreen: View {
                                 FactRow(label: "Version", value: device.release)
                             }
                         }
-                        if !device.agents.isEmpty || !device.installingAgents.isEmpty {
+                        if !device.agentFacts.isEmpty {
                             RowGroup(title: "Agents") {
-                                ForEach(device.agents, id: \.self) { agent in
-                                    FactRow(label: agent, value: "Installed")
-                                }
-                                ForEach(device.installingAgents, id: \.self) { agent in
-                                    FactRow(label: agent, value: "Installing")
+                                ForEach(device.agentFacts, id: \.self) { agent in
+                                    FactRow(label: agent.name, value: agent.says)
                                 }
                             }
                         }
