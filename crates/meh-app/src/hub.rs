@@ -354,6 +354,13 @@ impl Hub {
         self.network.handle()
     }
 
+    pub fn fails_as(&self) -> &'static str {
+        match self.status {
+            Status::Online => "refused",
+            _ => "away",
+        }
+    }
+
     pub fn is_gateway_updating(&self) -> bool {
         let gateway = self.board.link.as_ref().map(|link| link.paired().gateway);
         gateway.zip(self.gone_since).is_some_and(|(id, since)| {

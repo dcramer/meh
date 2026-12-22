@@ -1210,7 +1210,7 @@ impl Shell {
                     shown_once_drawn(opening, window, cx);
                 }
                 Err(error) => {
-                    opening.failed("refused");
+                    opening.failed(shell.hub.read(cx).fails_as());
                     if shell.side.view.is_some() {
                         shell.failed("Couldn't do that", &error, cx);
                     } else {
@@ -1289,7 +1289,7 @@ impl Shell {
                     shown_once_drawn(opening, window, cx);
                 }
                 Err(why) => {
-                    opening.failed("refused");
+                    opening.failed(shell.hub.read(cx).fails_as());
                     shell.side.trouble = Some(sentence(&why));
                 }
             }

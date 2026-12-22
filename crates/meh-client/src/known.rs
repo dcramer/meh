@@ -12,8 +12,11 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
+mod look;
 #[cfg(test)]
 mod tests;
+
+use look::{Has, Look, Waited};
 
 pub(crate) const KEPT_BYTES: u64 = 8 << 20;
 const MOST_IN_MEMORY: usize = 256;
@@ -164,6 +167,7 @@ struct Entry {
     tries: usize,
     next_ms: u64,
     used: u64,
+    look: Look,
 }
 
 impl Entry {
@@ -239,6 +243,7 @@ struct All {
     shelf: Shelf,
     entries: BTreeMap<String, Entry>,
     connection: u64,
+    back_ms: u64,
     numbers: u64,
     uses: u64,
 }
@@ -251,6 +256,7 @@ impl Known {
             shelf: cache.shelf("known", KEPT_BYTES),
             entries: BTreeMap::new(),
             connection: 0,
+            back_ms: 0,
             numbers: 0,
             uses: 0,
         }))
@@ -267,6 +273,7 @@ impl Known {
     pub(crate) fn is_back(&self) {
         let mut all = self.all();
         all.connection += 1;
+        all.back_ms = now_ms();
         for entry in all.entries.values_mut() {
             (entry.tries, entry.next_ms) = (0, 0);
         }
@@ -372,7 +379,7 @@ impl Known {
         is_away: bool,
     ) -> Seen<K::Answer> {
         let mut all = self.all();
-        let connection = all.connection;
+        let (connection, back_ms) = (all.connection, all.back_ms);
         let entry = all.entry(slot);
         let failed = entry.failed.as_ref();
         let refused = failed.filter(|failed| failed.was_refused && failed.connection == connection);
@@ -383,6 +390,21 @@ impl Known {
             (Some(its), _) if is_online && its.connection == Some(connection) => Is::Current,
             _ => Is::Coming,
         };
+        let has = match (&entry.answered, &is) {
+            (Some(_), _) => Has::AnAnswer,
+            (None, Is::Refused(_)) => Has::ARefusal,
+            (None, is) => Has::Nothing {
+                is_away: *is == Is::Unreachable,
+            },
+        };
+        if let Some(Waited { took, why }) = entry.look.sees(has, back_ms, now_ms()) {
+            let what = slot.key.split(' ').next().unwrap_or_default();
+            let about = [
+                ("rpc.method", what),
+                ("error.type", why.unwrap_or_default()),
+            ];
+            meh_telemetry::timed("meh.ui.ready.duration", took, &about);
+        }
         let answered = entry.answered.as_ref();
         Seen {
             answer: answered.and_then(|answered| answered.its.clone().downcast().ok()),

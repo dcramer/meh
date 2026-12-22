@@ -107,9 +107,11 @@ impl Shell {
                     return;
                 }
             }
-            match failed {
-                true => opening.failed("refused"),
-                false => opening.shown(),
+            let fails_as = shell.read_with(cx, |shell, cx| shell.hub.read(cx).fails_as());
+            match (failed, fails_as) {
+                (true, Ok(why)) => opening.failed(why),
+                (true, Err(_)) => drop(opening),
+                (false, _) => opening.shown(),
             }
         })
     }
