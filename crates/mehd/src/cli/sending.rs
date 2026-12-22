@@ -124,10 +124,6 @@ struct Following<'a> {
     done: BTreeSet<DeviceId>,
 }
 
-fn why_not(index: &Index, id: DeviceId) -> Option<String> {
-    updates::why_not(&index.update_of(id)?.is, Channel::Dev)
-}
-
 fn failed_ms(info: &WorkerInfo) -> Option<u64> {
     info.update.next.as_ref().and_then(|new| new.failed_ms)
 }
@@ -185,7 +181,7 @@ impl Following<'_> {
                 continue;
             } else if info.update.has_settled_on(self.set) {
                 format!("{name} runs {shown}.")
-            } else if let Some(why) = why_not(index, *id) {
+            } else if let Some(why) = updates::why_not(index, *id) {
                 format!("{name} keeps what it has. {why}.")
             } else if let Some(why) = self.why_it_failed(index, *id) {
                 format!("{name} doesn't have it. {why}")
@@ -363,11 +359,12 @@ mod tests {
         };
         let updates = ids.iter().copied().zip(blocked);
         let updates = updates.filter_map(|(id, by)| Some((id, state(by?))));
-        let index = Index {
+        let mut index = Index {
             updates: Some(updates.collect()),
             workers: ids.iter().copied().zip(workers).collect(),
             ..Index::default()
         };
+        index.state.channel = Some(Channel::Dev);
         let mut following = Following {
             set: &set,
             gateway,

@@ -8,7 +8,6 @@ use crate::{
     steps,
     tools::definitions::INSTRUCTIONS,
 };
-use meh_link::release::Channel;
 use meh_proto::{json_lines, system::System};
 use serde_json::{Value, json};
 use std::{
@@ -119,7 +118,7 @@ async fn what_gateway_runs() -> Result<String> {
     });
     let (kind, number) =
         runs.ok_or("your gateway doesn't say what it runs yet. Try again in a minute")?;
-    let channel = reach.index.state.channel.unwrap_or(Channel::Production);
+    let channel = reach.index.state.followed_channel();
     Ok(format!("{kind} {channel} {number}"))
 }
 

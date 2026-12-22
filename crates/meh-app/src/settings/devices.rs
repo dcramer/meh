@@ -322,7 +322,7 @@ impl Shell {
         let on = !hub.index.state.no_updates;
         let agents = agents::overall(&hub.index);
         let is_own_build = hub.updates.standing == Standing::BuiltFromSource;
-        let on_own_builds = hub.index.state.channel == Some(Channel::Dev);
+        let on_own_builds = hub.index.state.followed_channel() == Channel::Dev;
         let is_looking = matches!(self.fields.check, Some(Check::Looking));
         let said = match &self.fields.check {
             None => format!(

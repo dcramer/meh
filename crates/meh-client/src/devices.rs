@@ -7,7 +7,7 @@ use meh_link::{
         updates::{Again, Blocked, Failing, UpdateState, Updating},
     },
     load::Load,
-    release::{Channel, name as version_name},
+    release::name as version_name,
 };
 use meh_proto::id::DeviceId;
 use std::time::Duration;
@@ -66,16 +66,12 @@ pub fn what_it_waits_for(index: &Index, update: &UpdateState, now: u64) -> Strin
             format!("{version} couldn't be sent. {why}.{again}")
         }
         failed @ Updating::Failed { .. } => capital(&failed.failure().unwrap_or_default()),
-        Updating::Blocked { by } => by.why(channel_of(index)).to_owned(),
+        Updating::Blocked { by } => by.why(index.state.followed_channel()).to_owned(),
         Updating::Sending { .. }
         | Updating::Restarting { .. }
         | Updating::Proving
         | Updating::Unknown => String::new(),
     }
-}
-
-fn channel_of(index: &Index) -> Channel {
-    index.state.channel.unwrap_or(Channel::Production)
 }
 
 pub fn cant_update(update: &UpdateState) -> bool {

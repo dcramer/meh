@@ -10,7 +10,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        AskedUpdate, NewVersion, WorkerInfo,
+        AskedUpdate, Index, NewVersion, WorkerInfo,
         devices::DeviceState,
         updates::{
             Again, Failing, LookForRelease, UpdateDevices, UpdateItself, UpdateState, Updating,
@@ -219,13 +219,15 @@ async fn newest(reach: &Reach) -> Option<UpdateState> {
     })
 }
 
-pub fn why_not(is: &Updating, channel: Channel) -> Option<String> {
-    let why = is.blocked()?.why(channel).trim_end_matches('.');
+pub fn why_not(index: &Index, id: DeviceId) -> Option<String> {
+    let by = index.update_of(id)?.is.blocked()?;
+    let why = by.why(index.state.followed_channel());
+    let why = why.trim_end_matches('.');
     (!why.is_empty()).then(|| why.to_owned())
 }
 
 fn list(reach: &Reach, known: &[Known], out: Out) -> Result<()> {
-    let channel = reach.index.state.channel.unwrap_or(Channel::Production);
+    let channel = reach.index.state.followed_channel();
     let mut data = vec![];
     let mut rows = vec![];
     for Known {
@@ -238,8 +240,7 @@ fn list(reach: &Reach, known: &[Known], out: Out) -> Result<()> {
         let name = reach.device_name(*id);
         let next = update.as_ref();
         let next = next.and_then(|it| say(&it.is, |id| reach.device_name(id), now_ms()));
-        let blocked = update.as_ref().and_then(|it| why_not(&it.is, channel));
-        let next = next.or(blocked);
+        let next = next.or_else(|| why_not(&reach.index, *id));
         let next = next.unwrap_or_else(|| "nothing newer that it knows of".to_owned());
         rows.push(vec![name.clone(), version_name(&info.update.release), next]);
         data.push(json!({

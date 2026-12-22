@@ -14,7 +14,7 @@ use crate::{
 };
 use meh_link::{
     api::{
-        WorkerInfo,
+        Index, WorkerInfo,
         devices::DeviceState,
         updates::{Failing, Updating},
     },
@@ -73,7 +73,7 @@ pub async fn status(out: Out) -> Result<()> {
     let others = reach.filter(Reach::knows_every_device);
     if let Some(why) = others
         .as_ref()
-        .and_then(|reach| why_not(reach, config.device))
+        .and_then(|reach| why_not(&reach.index, config.device))
     {
         out.say(cant_update(&config.name, &why));
     }
@@ -234,10 +234,9 @@ fn cant_update(name: &str, why: &str) -> String {
     format!("{name} can't update. {why}.")
 }
 
-fn why_not(reach: &Reach, id: DeviceId) -> Option<String> {
-    let is = reach.index.update_of(id)?.is;
-    let channel = reach.index.state.channel.unwrap_or(Channel::Production);
-    updates::why_not(&is, channel).filter(|_| needs_a_word(&is))
+fn why_not(index: &Index, id: DeviceId) -> Option<String> {
+    let needs_someone = needs_a_word(&index.update_of(id)?.is);
+    updates::why_not(index, id).filter(|_| needs_someone)
 }
 
 fn wrong_elsewhere(reach: &Reach, own: DeviceId, now: u64) -> Vec<Wrong> {
@@ -255,7 +254,7 @@ fn wrong_elsewhere(reach: &Reach, own: DeviceId, now: u64) -> Vec<Wrong> {
                 &reach.device_name(id),
                 &reach.index.device(id),
                 update,
-                why_not(reach, id),
+                why_not(&reach.index, id),
                 now,
             )
         })
@@ -311,7 +310,10 @@ fn needs_a_word(is: &Updating) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_link::api::{devices::DeviceIs, updates::Blocked};
+    use meh_link::api::{
+        devices::DeviceIs,
+        updates::{Blocked, UpdateState},
+    };
 
     #[test]
     fn an_update_is_only_mentioned_when_somebody_has_to_do_something() {
@@ -370,12 +372,21 @@ mod tests {
             lines("gpu-01", &there, Some(is_out)),
             ["gpu-01: 0.4.3 is out, waiting for your go-ahead.  meh update gpu-01"]
         );
-        let is = Updating::Blocked {
-            by: Blocked::CantReplaceItself,
+        let blocked = |by| {
+            let id = DeviceId::made_at(1);
+            let state = UpdateState {
+                is: Updating::Blocked { by },
+                ..UpdateState::default()
+            };
+            let index = Index {
+                updates: Some([(id, state)].into()),
+                ..Index::default()
+            };
+            let wrong = wrong_with(id, "gpu-01", &there, None, why_not(&index, id), 0);
+            wrong.iter().map(Wrong::line).collect::<Vec<_>>()
         };
-        let why = updates::why_not(&is, Channel::Production);
-        let wrong = wrong_with(DeviceId::made_at(1), "gpu-01", &there, None, why, 0);
         let line = "gpu-01 can't update. meh can't replace its own file there. Update it by hand.";
-        assert_eq!(wrong.iter().map(Wrong::line).collect::<Vec<_>>(), [line]);
+        assert_eq!(blocked(Blocked::CantReplaceItself), [line]);
+        assert!(blocked(Blocked::WaitsForTheNext).is_empty());
     }
 }
