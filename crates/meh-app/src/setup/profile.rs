@@ -915,7 +915,7 @@ impl Shell {
                 .cursor_pointer()
                 .hover(|style| style.bg(look.raise_2))
                 .ring(look.focus)
-                .child(ui::steady(name, true))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
                 .child(runs)
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.asks_for_a_key(from.clone(), device, window, cx);

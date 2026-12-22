@@ -12,7 +12,7 @@ import { MINUTE, finished, log, said, started, step, turnsOf, words, you } from 
 
 const names: Names = {
   devices: { phone: "your phone" },
-  profiles: { p: { agent: "Claude", name: "Work Claude" } },
+  profiles: { p: { agent: "Claude", name: "Work Claude", has_key: false } },
   models: { p: { "claude-sonnet-5-5": "Sonnet" } },
 };
 const at = (hours: number, minutes: number) => new Date(2026, 2, 4, hours, minutes).getTime();

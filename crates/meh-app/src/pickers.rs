@@ -14,6 +14,7 @@ use meh_client::{
     models::{Effort, Menu, NOT_LISTED_YET, Offer},
     provider_keys::needs_a_model,
     sidebar::Page,
+    sign_ins::{self, key_refused},
     usage, words,
 };
 use meh_link::{
@@ -174,8 +175,9 @@ impl Shell {
             };
             lines.push(if !candidate.signed_in {
                 Line {
-                    detail: format!("Not signed in on {place}"),
-                    right: "Sign in".into(),
+                    detail: key_refused(&hub.index, id)
+                        .unwrap_or_else(|| format!("Not signed in on {place}")),
+                    right: sign_ins::button(&hub.index.state.profiles[&id].account).into(),
                     title: candidate.name,
                     then: Some(then(move |shell, window, cx| {
                         shell.sign_in_to(id, window, cx)

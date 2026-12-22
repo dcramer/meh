@@ -66,6 +66,8 @@ fn a_key_is_listed_once_and_can_always_be_turned_on_again() {
     gone.extensions_off.insert(PROVIDER.to_owned());
     assert_eq!(ids(&gone), []);
     assert_eq!(providers(&gone), []);
+    let still = agents_on(&gone, key);
+    assert_eq!(still, [Harness::ClaudeCode, Harness::Codex]);
     let (why, change) = turning_provider_on(&gone, key).unwrap();
     assert_eq!(why, "Acme is off");
     change.apply(&mut gone, 0).unwrap();

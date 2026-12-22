@@ -1,4 +1,4 @@
-use crate::connectors;
+use crate::{connectors, harness::about};
 use meh_link::{
     api::{Index, sign_ins::SignInTo},
     habitat::HabitatKind,
@@ -52,23 +52,33 @@ pub fn of_profile(index: &Index, id: ProfileId) -> Vec<SignInTo> {
     its.collect()
 }
 
-fn its_provider(index: &Index, profile: ProfileId) -> Option<String> {
+fn whose_key(index: &Index, profile: ProfileId) -> Option<String> {
     let its = index.state.profiles.get(&profile)?;
-    Some(index.state.extension_name(its.account.provider()?))
+    match &its.account {
+        Account::ApiKey { .. } => Some(about(its.harness).key.from.to_owned()),
+        account => Some(index.state.extension_name(account.provider()?)),
+    }
+}
+
+pub fn key_refused(index: &Index, profile: ProfileId) -> Option<String> {
+    let whose = whose_key(index, profile)?;
+    Some(format!("{whose} didn't accept its key"))
+}
+
+pub fn has_key(account: &Account) -> bool {
+    matches!(account, Account::ApiKey { .. } | Account::Provider { .. })
 }
 
 pub fn button(account: &Account) -> &'static str {
-    match account {
-        Account::Provider { .. } => "Replace key",
-        _ => "Sign in",
+    match has_key(account) {
+        true => "Replace key",
+        false => "Sign in",
     }
 }
 
 pub fn not_signed_in(index: &Index, to: SignInTo) -> String {
     match to {
-        SignInTo::Profile { profile, .. } if let Some(name) = its_provider(index, profile) => {
-            format!("{name} didn't accept its key")
-        }
+        SignInTo::Profile { profile, .. } if let Some(why) = key_refused(index, profile) => why,
         SignInTo::Profile { profile, on } => {
             let what = match on.map(|on| index.sign_in_lacks(on, profile)) {
                 Some(HabitatKind::Sandbox) => " for sandboxes",

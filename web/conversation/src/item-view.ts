@@ -106,8 +106,9 @@ export class LineView implements ItemView {
       case "question":
         return ["note", ...drawParts((item.state === "withdrawn" ? words.withdrawn : words.unanswered)(item.question, agent), send)];
       case "pause": {
-        const said = words.paused(item, words.profileName(names, profile), now);
-        const signIn = el("button", { class: "button", onclick: () => send({ call: "signIn" }) }, "Sign in");
+        const hasKey = names.profiles[profile]?.has_key;
+        const said = words.paused(item, words.profileName(names, profile), now, hasKey);
+        const signIn = el("button", { class: "button", onclick: () => send({ call: "signIn" }) }, hasKey ? "Replace key" : "Sign in");
         const stop = el("button", { class: "link", onclick: () => send({ call: "dontResume" }) }, "Don't resume");
         const usage = el("button", { class: "link", title: CHATGPT_USAGE, onclick: () => send({ call: "openLink", url: CHATGPT_USAGE }) }, "See your usage");
         const acts = item.over ? [] : item.signIn ? [signIn] : [...(item.tries ? [usage] : []), ...(item.auto ? [stop] : [])];

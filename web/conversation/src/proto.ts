@@ -209,7 +209,7 @@ export type PrStatus =
 
 export type Printed = { line: string | null, last_ms: number | null, silent_from_ms: number | null, whole: string };
 
-export type ProfileName = { agent: string, name: string };
+export type ProfileName = { agent: string, name: string, has_key: boolean };
 
 export type PullRequest = {
   number: number;

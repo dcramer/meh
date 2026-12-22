@@ -1,7 +1,7 @@
 use crate::{
     asks,
     connectors::{self, Skill},
-    extensions, words,
+    extensions, sign_ins, words,
 };
 use meh_link::{
     api::{
@@ -145,6 +145,10 @@ pub fn can_update_agent(index: &Index, agent: Harness, devices: &[DeviceId]) -> 
 
 fn of_profile(index: &Index, profile: ProfileId, on: &[DeviceId]) -> Option<(Logo, String)> {
     let its = index.state.profiles.get(&profile)?;
+    if sign_ins::has_key(&its.account) {
+        let words = format!("{}'s key stopped working", its.name);
+        return Some((Logo::Agent(its.harness), words));
+    }
     let mut could = index.workers.keys();
     let has_others = could.any(|id| !on.contains(id) && place::could_run(index, *id, profile));
     let place = match on {
@@ -231,7 +235,13 @@ fn row(index: &Index, own: DeviceId, kind: Kind, whats: Vec<What>) -> Option<Row
         Kind::CopiedKey => (of(Concern::CopiedKey), "Review"),
         Kind::Strange => (of(Concern::Unknown), "Review"),
         Kind::Joined => (of(Concern::Joined), "Review"),
-        Kind::Profile(profile) => (of_profile(index, profile, &devices), "Sign in"),
+        Kind::Profile(profile) => {
+            let its = index.state.profiles.get(&profile)?;
+            (
+                of_profile(index, profile, &devices),
+                sign_ins::button(&its.account),
+            )
+        }
         Kind::Connector(connector) => {
             let its = logo_of(index, connector);
             let said = its.map(|(name, logo)| (logo, format!("{name} is signed out")));

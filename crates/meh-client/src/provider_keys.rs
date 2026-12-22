@@ -49,7 +49,9 @@ impl Board {
             .paid_with(key)
             .next()
             .map(|(_, its)| its.account.clone());
-        self.wants(GetKeysModels { key }, Version::newest_of((&agents, &ends)));
+        let is_on = turning_provider_on(state, key).is_none();
+        let version = Version::newest_of((&agents, &ends, is_on));
+        self.wants(GetKeysModels { key }, version);
         self.wants(GetKeysCredit { key }, Version::newest_of(&ends));
     }
 
@@ -102,11 +104,16 @@ pub fn agents(state: &State, key: KeyId) -> Vec<KeysAgent> {
         KeysAgent {
             agent,
             only: only(state, agent),
-            is_on: profile.is_some_and(|id| state.is_on(id)),
+            is_on: profile.is_some_and(|id| may_use(state, key, agent, id)),
             profile,
         }
     });
     all.collect()
+}
+
+fn may_use(state: &State, key: KeyId, agent: Harness, id: ProfileId) -> bool {
+    let its = state.keys.get(&key);
+    !state.agent_is_off(agent) && its.is_none_or(|its| !its.off.contains(&id))
 }
 
 pub fn that_can_use(state: &State, provider: &str) -> Vec<Harness> {
@@ -338,6 +345,11 @@ pub fn needs_a_model(index: &Index, profile: ProfileId) -> Option<KeyId> {
     let key = index.state.profiles.get(&profile)?.account.provider_key()?;
     let its = index.models.get(&profile);
     its.is_none_or(|its| its.all.is_empty()).then_some(key)
+}
+
+pub fn could_start_with(index: &Index, id: ProfileId) -> Option<ProfileId> {
+    let mut all = index.state.with_the_same_key(id).into_iter();
+    all.find(|id| index.state.is_on(*id) && needs_a_model(index, *id).is_none())
 }
 
 pub fn turning_provider_on(state: &State, key: KeyId) -> Option<(String, Change)> {

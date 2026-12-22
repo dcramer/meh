@@ -321,14 +321,14 @@ export function whereaboutsOf({ state, device, toldAt, until, gone }: ItemOf<"se
 
 type Paused = Omit<ItemOf<"pause">, "is" | "key" | "rev" | "workedMs">;
 
-export function paused(pause: Paused, profile: string, now: number): string {
+export function paused(pause: Paused, profile: string, now: number, hasKey = false): string {
   if (pause.signIn && !pause.over) return `${pause.signIn}, and it carries on.`;
   const next = pause.resumed !== null ? `It picked up again at ${clockOn(pause.resumed, now)}.` : pause.over ? "" : picksUp(pause, now);
-  return [whyPaused(pause, profile, now), next].filter(Boolean).join(" ");
+  return [whyPaused(pause, profile, now, hasKey), next].filter(Boolean).join(" ");
 }
 
-function whyPaused({ signIn, cutOff, window, at }: Paused, profile: string, now: number): string {
-  if (signIn) return `${profile}'s sign-in stopped working.`;
+function whyPaused({ signIn, cutOff, window, at }: Paused, profile: string, now: number, hasKey: boolean): string {
+  if (signIn) return `${profile}'s ${hasKey ? "key" : "sign-in"} stopped working.`;
   if (cutOff) return `${cutOff === "agent" ? "The agent stopped unexpectedly at" : "meh restarted while this was running, at"} ${clockOn(at, now)}.`;
   return `${profile} hit ${window ? `its ${window} limit` : "its limit"}, so the thread paused at ${clockOn(at, now)}.`;
 }

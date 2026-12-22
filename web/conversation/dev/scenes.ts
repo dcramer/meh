@@ -25,7 +25,7 @@ const LONG_COMMAND = `python3 - <<'PY'\n${"print(json.dumps({'rows': 12}))\n".re
 
 export const names: Names = {
   devices: { [PHONE]: "your phone", [DESK]: "this computer" },
-  profiles: { [PROFILE]: { agent: "Claude", name: "Work Claude" } },
+  profiles: { [PROFILE]: { agent: "Claude", name: "Work Claude", has_key: false } },
   models: { [PROFILE]: { "claude-opus-5-5": "Opus", "claude-sonnet-5-5": "Sonnet" } },
 };
 
