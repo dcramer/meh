@@ -197,7 +197,8 @@ pub fn row_of(index: &Index, whose: Whose) -> Option<Row> {
     match whose {
         Whose::Connector(id) => Some(row(index, id, index.state.connectors.get(&id)?)),
         Whose::Extension(id) => {
-            let kept = index.state.extensions.get(id.as_str())?;
+            let kept = index.state.extensions.get(id.as_str());
+            let kept = kept.filter(|_| index.state.has_on(id.as_str()))?;
             let server = index.state.signs_in_to(id)?;
             let its = Connector {
                 name: index.state.extension_name(id.as_str()),
@@ -212,9 +213,7 @@ pub fn row_of(index: &Index, whose: Whose) -> Option<Row> {
 pub fn for_agents(index: &Index, id: ExtensionId, its: &Row) -> &'static str {
     let kept = index.state.extensions.get(id.as_str());
     let needs_its_account = kept.is_some_and(Kept::needs_its_account);
-    if !index.state.has_on(id.as_str()) {
-        "Off"
-    } else if needs_its_account && its.wants_sign_in.is_some() {
+    if needs_its_account && its.wants_sign_in.is_some() {
         ""
     } else if index.state.used_in(id.into()) == Some(&UsedIn::default()) {
         "In every project"
@@ -1045,8 +1044,6 @@ mod tests {
         seen(&mut index, whose, is(api::WayIn::Expired { who: None }));
         assert_eq!(says(&index), "");
         assert!(!is_signed_in(&index, id));
-        index.state.extensions_off.insert(whose.to_string());
-        assert_eq!(says(&index), "Off");
         let (elsewhere, _) = acme("c1", "https://mcp.other.dev/mcp");
         assert_eq!(says(&elsewhere), "In every project", "it needs no sign-in");
     }
@@ -1076,6 +1073,9 @@ mod tests {
         let signed_in = meh_link::shared::SignedIn::default();
         index.state.accounts.insert(id, signed_in);
         assert_eq!(says(&index, id), "In every project");
+        let mut removed = index.clone();
+        removed.state.extensions_off.insert(id.to_string());
+        assert_eq!(row_of(&removed, id.into()), None);
         for (group, where_it_is) in [(None, "In every project"), (Some("Work"), "Not in groups")] {
             let mut index = index.clone();
             let github = brings_acme(&mut index, meh_link::shared::GITHUB, 1);
@@ -1093,7 +1093,6 @@ mod tests {
         let later = brings_acme(&mut index, "own:a", 2);
         assert_eq!(says(&index, later), "OWN:B brings it");
         index.state.extensions_off.insert("own:b".to_owned());
-        assert_eq!(says(&index, id), "Off");
         assert_eq!(says(&index, later), "", "it's its own now");
     }
 }

@@ -341,8 +341,9 @@ async fn a_running_call_ends_when_its_off_signed_out_or_removed() {
     shop.turned(false);
     assert_eq!(shop.ends(slow).await, NOT_THERE);
     assert_eq!(why(shop.calls("find").await), NOT_THERE);
-    assert!(matches!(shop.shown().way_in, WayIn::SignedIn { .. }));
+    assert_eq!(shop.shown().way_in, WayIn::NotSignedIn);
     shop.turned(true);
+    shop.signs_in().await;
     shop.calls("find").await.unwrap();
 
     let slow = shop.calls_slowly().await;
@@ -383,21 +384,25 @@ async fn a_sign_in_during_a_look_is_looked_at_too() {
 }
 
 #[tokio::test]
-async fn nobody_asks_its_server_anything_while_its_off() {
+async fn nobody_signs_in_to_it_or_asks_its_server_anything_while_its_off() {
     let shop = Shop::new().await;
     shop.turned(false);
-    shop.signs_in().await;
+    let asks = StartSignIn {
+        connector: shop.whose,
+        redirect: REDIRECT.into(),
+    };
+    let started = sign_ins::start(shop.gateway(), shop.caller(), asks).await;
+    let why = started.map(|_| ()).unwrap_err().to_string();
+    assert!(why.contains("removed"), "{why}");
     let caller = shop.caller();
     trying::again(&mut shop.gateway().core().view(), &caller, shop.whose);
     let its = shop.shown();
-    assert!(matches!(its.way_in, WayIn::SignedIn { .. }));
+    assert_eq!(its.way_in, WayIn::NotSignedIn);
     assert!(!its.is_being_tried && its.trouble.is_empty(), "{its:?}");
     let asked = shop.acme.asked();
-    assert!(
-        asked.iter().all(|(to, ..)| to == "acme.dev/token"),
-        "{asked:?}"
-    );
+    assert!(asked.is_empty(), "{asked:?}");
     shop.turned(true);
+    shop.signs_in().await;
     let looked = async || shop.shown();
     let its = meh_testing::until(looked, |its| its.has_answered).await;
     assert!(its.trouble.is_empty(), "{its:?}");

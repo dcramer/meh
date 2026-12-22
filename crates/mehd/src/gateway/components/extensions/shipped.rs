@@ -75,6 +75,12 @@ pub(super) fn all(apps: &Apps) -> Vec<Offer> {
     agents.chain(others).chain(providers).collect()
 }
 
+pub(super) fn in_the_app() -> Vec<Offer> {
+    let all = packages!["changes"["tools.meh/main.ts"], "files"["tools.meh/main.ts"],];
+    all.map(|package| Offer::shipped(package).expect("a test reads what ships"))
+        .into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +141,13 @@ mod tests {
         let added = Harness::added("pi").unwrap();
         let expected = Harness::IN_MEH.into_iter().chain([added]).map(named);
         assert_eq!(agents, expected.collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn whats_built_into_the_app_can_be_offered_again() {
+        let built_in = meh_extensions::ours().iter().map(|it| it.id.clone());
+        let offered = in_the_app().into_iter().map(|offer| offer.id);
+        assert_eq!(offered.collect::<Vec<_>>(), built_in.collect::<Vec<_>>());
     }
 
     #[test]

@@ -51,17 +51,9 @@ impl Shell {
         }
         let is_leaving = its.signing_out.contains(&id) && way.acts.contains(&Act::SignOut);
         let row = Row::new(way.words.clone()).detail(way.about.clone());
-        let settings = &self.hub.read(cx).index.state;
-        let is_on = id.extension().is_none_or(|id| settings.has_on(id.as_str()));
-        let row = match way.needs_you && is_on {
+        let row = match way.needs_you {
             true => row.lead(needs_you(cx)),
             false => row,
-        };
-        let says_so_elsewhere = settings.extensions.get(&id.to_string());
-        let says_so_elsewhere = says_so_elsewhere.is_none_or(|kept| kept.service.is_some());
-        let row = match is_on || says_so_elsewhere {
-            true => row,
-            false => row.state("Off", cx),
         };
         let row = if is_leaving {
             row.show(ui::busy("Signing out", cx))

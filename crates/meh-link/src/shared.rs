@@ -172,7 +172,7 @@ impl State {
 }
 
 pub const GITHUB: &str = "github";
-pub const GITHUB_IS_OFF: &str = "GitHub is turned off. Turn it on under Settings > Extensions";
+pub const GITHUB_IS_OFF: &str = "GitHub was removed from meh. Add it under Settings > Extensions";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

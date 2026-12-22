@@ -125,28 +125,21 @@ fn drawn(its: &Says) -> String {
 }
 
 #[test]
-fn the_list_says_one_thing_and_names_those_that_can_run_it() {
+fn the_list_says_only_what_keeps_it_from_working() {
     let lacks = || missing("KVM", an_agent_can());
     let mut bench = Bench::new(&[
         ("atlas", "linux", Works::READY),
         ("forge", "linux", Works::READY),
-        ("mini", "macos", Works::READY),
     ]);
-    assert_eq!(bench.list(), "Every device");
-    bench.runs_on(RunsOn::Tag { tag: "gpu".into() });
-    assert_eq!(bench.list(), "Tagged gpu");
-    bench.only(&["atlas", "forge"]);
-    assert_eq!(bench.list(), "atlas and forge");
-    bench.only(&["atlas", "forge", "mini"]);
-    assert_eq!(bench.list(), "3 devices");
+    assert_eq!(bench.list(), "");
+    bench.only(&["atlas"]);
+    assert_eq!(bench.list(), "");
     bench.only(&[]);
-    assert_eq!(bench.list(), "No device");
-    bench.index.state.extensions_off.insert(PHONE.to_owned());
-    assert_eq!(bench.list(), "", "its switch says so");
+    assert_eq!(bench.list(), "Runs on no device");
 
     let ready = Works::READY;
     let some = Bench::new(&[("atlas", "linux", ready), ("forge", "linux", lacks())]);
-    assert_eq!(some.list(), "atlas");
+    assert_eq!(some.list(), "", "one is enough");
     let mut none = Bench::new(&[("atlas", "linux", lacks()), ("forge", "linux", lacks())]);
     assert_eq!(none.list(), "! Needs setup");
     none.index.state.extensions.clear();
@@ -161,7 +154,6 @@ fn one_for_a_mac_has_a_box_only_where_it_could_run() {
         ("mini", "macos", Works::READY),
     ];
     let bench = Bench::of(ours.clone(), &devices);
-    assert_eq!(bench.list(), "Every Mac");
     assert_eq!(bench.rows(), ["[x] mini Ready", "atlas Needs a Mac"]);
     assert_eq!(once_added(&bench.index, Bench::id()), OnceAdded::IsDone);
     assert_eq!(Bench::of(ours, &devices[..1]).list(), "Needs a Mac");
@@ -189,7 +181,6 @@ fn every_mac_and_those_tagged_mac_are_one_choice() {
     assert_eq!(offered(&bench), every);
     bench.runs_on(RunsOn::Tag { tag: "mac".into() });
     assert_eq!(offered(&bench), every, "picked before it was one");
-    assert_eq!(bench.list(), "Every Mac");
 }
 
 #[test]
@@ -258,7 +249,7 @@ fn a_device_says_what_it_lacks_and_is_only_loud_if_you_picked_it() {
     assert_eq!((&*its.words, its.only.is_on), ("Only these", true));
     let change = its.ticks(Bench::id(), forge, false);
     change.apply(&mut bench.index.state, 1).unwrap();
-    assert_eq!(bench.list(), "atlas");
+    assert_eq!(bench.list(), "");
 }
 
 #[test]
@@ -273,7 +264,7 @@ fn one_that_works_but_could_be_better_says_so_quietly() {
         "[x] forge Slow without its card",
     ];
     assert_eq!(bench.rows(), rows);
-    assert_eq!(bench.list(), "atlas and forge");
+    assert_eq!(bench.list(), "");
     assert!(works_somewhere(&bench.index, Bench::id()));
 
     let alone = Bench::new(&[("atlas", "linux", slow(an_agent_can()))]);
@@ -298,7 +289,7 @@ fn a_check_that_failed_says_so_and_one_thats_away_is_quiet() {
         "[x] forge Needs KVM",
     ];
     assert_eq!(bench.rows(), rows);
-    assert_eq!(bench.list(), "atlas");
+    assert_eq!(bench.list(), "");
     let its = Where::of(&bench.index, Bench::id()).unwrap();
     assert!(!its.could_set_up(), "nobody is there to do it");
 }

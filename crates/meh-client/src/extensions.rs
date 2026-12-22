@@ -1,16 +1,17 @@
 pub mod devices;
 pub mod drawn;
 
-use crate::{connectors::Row, words};
+use crate::{agents::what_turning_off_stops, connectors::Row, words};
 use meh_link::{
     api::{
         Index,
         extensions::{OfferedExtension, OfferedExtensions},
+        settings::Change,
     },
     shared::{GITHUB, State},
 };
 use meh_proto::{
-    extension::{ExtensionId, Kept, Needs},
+    extension::{ExtensionId, Kept, Needs, Ours, is_own, ours_in},
     id::{DeviceId, ProjectId, ThreadId},
 };
 use std::{
@@ -29,6 +30,49 @@ impl Id {
         let mut hasher = DefaultHasher::new();
         extension.hash(&mut hasher);
         Self(hasher.finish())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    Agent,
+    Provider,
+    Service,
+    Tool,
+    Panel,
+}
+
+impl Kind {
+    pub const ALL: [Self; 5] = [
+        Self::Agent,
+        Self::Provider,
+        Self::Service,
+        Self::Tool,
+        Self::Panel,
+    ];
+
+    pub fn of(ours: &Ours) -> Self {
+        if ours.agent.is_some() {
+            Self::Agent
+        } else if ours.provider.is_some() {
+            Self::Provider
+        } else if ours.account.is_some() {
+            Self::Service
+        } else if ours.panel.is_some() || ours.page.is_some() {
+            Self::Panel
+        } else {
+            Self::Tool
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Agent => "Agents",
+            Self::Provider => "Providers",
+            Self::Service => "Services",
+            Self::Tool => "Tools",
+            Self::Panel => "Panels",
+        }
     }
 }
 
@@ -89,9 +133,6 @@ pub fn about_command(index: &Index, id: ExtensionId, name: &str) -> String {
 
 pub fn where_its_command_is(index: &Index, id: ExtensionId, name: &str, its: &Row) -> String {
     let state = &index.state;
-    if !state.has_on(id.as_str()) {
-        return "Off".to_owned();
-    }
     match state.whose_command(name) {
         Some(another) if another != id => {
             format!("{} brings it", state.extension_name(another.as_str()))
@@ -141,6 +182,27 @@ pub fn to_recommend(index: &Index, known: &OfferedExtensions) -> Vec<OfferedExte
     let ids = known.recommended.iter().filter(is_new);
     let offers = ids.filter_map(|id| known.offers.iter().find(|offer| offer.extension == *id));
     offers.filter(could_run).cloned().collect()
+}
+
+pub fn what_removing_does(index: &Index, id: ExtensionId, now_ms: u64) -> String {
+    let kept = index.state.extensions.get(id.as_str());
+    let kind = kept.and_then(|kept| ours_in(&kept.manifest).ok());
+    let kind = kind.map(|ours| Kind::of(&ours));
+    let is_offered = !is_own(id.as_str()) || kept.is_some_and(|kept| kept.release.is_some());
+    let extension = id.to_string();
+    let stops = what_turning_off_stops(index, &Change::RemoveExtension { extension }, now_ms);
+    let what = match kind {
+        _ if !is_offered => "It goes for good, with its notes, from all your devices.",
+        Some(Kind::Agent) if stops.is_some() => "Your profiles stay.",
+        Some(Kind::Agent) => "Your profiles stay, and you can add it back.",
+        Some(Kind::Provider) => "Your keys stay, and you can add it back.",
+        _ if index.state.accounts.contains_key(&id) => {
+            "This signs you out and forgets its settings. You can add it back."
+        }
+        _ => "This forgets its settings. You can add it back.",
+    };
+    let all = stops.as_deref().into_iter().chain([what]);
+    all.collect::<Vec<_>>().join(" ")
 }
 
 pub fn one_needs_setup(index: &Index) -> bool {
@@ -201,6 +263,52 @@ mod tests {
             index.workers.insert(id, info);
         }
         index
+    }
+
+    fn ours_of(name: &str) -> Ours {
+        let all = "../meh-extensions/extensions";
+        let manifest = std::fs::read_to_string(format!("{all}/{name}/plugin.json"));
+        ours_in(&manifest.unwrap()).unwrap()
+    }
+
+    #[test]
+    fn each_one_from_meh_is_listed_with_its_like() {
+        for (kind, all) in [
+            (Kind::Agent, &["antigravity", "claude", "codex", "pi"][..]),
+            (Kind::Provider, &["openrouter"]),
+            (Kind::Service, &["github", "sentry"]),
+            (
+                Kind::Tool,
+                &["android-emulator", "blender", "browser", "ios-simulator"],
+            ),
+            (Kind::Panel, &["changes", "files", "graph"]),
+        ] {
+            for name in all {
+                assert_eq!(Kind::of(&ours_of(name)), kind, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn removing_one_says_what_goes_and_if_it_can_come_back() {
+        let mut index = Index::default();
+        let says = |index: &Index, id: &str| what_removing_does(index, id.parse().unwrap(), 1);
+        let mut keeps = |id: &str, manifest: &str, release: Option<&str>| {
+            let mut kept = Kept::without_files(&Package::new(manifest.to_owned(), ""));
+            kept.release = release.map(str::to_owned);
+            index.state.extensions.insert(id.to_owned(), kept);
+        };
+        let codex = std::fs::read_to_string("../meh-extensions/extensions/codex/plugin.json");
+        keeps("codex", &codex.unwrap(), Some("1.0.0"));
+        keeps("own:mine", "{}", None);
+        keeps("own:web", "{}", Some("1.0.0"));
+        assert!(says(&index, "own:mine").contains("for good"));
+        assert!(says(&index, "codex").starts_with("Your profiles stay"));
+        let back = "This forgets its settings. You can add it back.";
+        assert_eq!(says(&index, "own:web"), back);
+        let web = "own:web".parse().unwrap();
+        index.state.accounts.insert(web, Default::default());
+        assert!(says(&index, "own:web").contains("signs you out"));
     }
 
     #[test]

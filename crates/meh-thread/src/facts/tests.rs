@@ -452,7 +452,7 @@ fn a_wait_for_its_pull_request_ends_when_github_is_turned_off() {
     let waits = all.map(wait).to_vec();
     let decided = decided_with(waits, &[], &running(), Some(Fact::GitHubIsOff), SOON);
     let over: Vec<_> = decided.over.iter().map(|it| (it.end, &*it.note)).collect();
-    let stopped = |what: &str| format!("GitHub was turned off, so it stopped waiting for {what}.");
+    let stopped = |what: &str| format!("GitHub was removed, so it stopped waiting for {what}.");
     let notes = [stopped("checks"), stopped("a review")];
     assert_eq!(over, notes.each_ref().map(|it| (WaitEnd::Cancelled, &**it)));
     assert_eq!(decided.news, None);

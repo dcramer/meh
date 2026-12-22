@@ -232,10 +232,10 @@ impl Shell {
 
     fn why_its_off(&self, id: ProfileId, cx: &mut Context<Self>) -> Option<AnyElement> {
         let index = &self.hub.read(cx).index;
-        let change = turning_on(index, id)?;
+        let undo = turning_on(index, id)?;
         let why = place::why_off(index, None, id)?;
-        let turn_on = ui::button("turn-on", "Turn on", Weight::Plain, cx)
-            .on_click(cx.listener(move |shell, _, _, cx| shell.change(change.clone(), cx)));
+        let turn_on = ui::button("turn-on", undo.words, Weight::Plain, cx)
+            .on_click(cx.listener(move |shell, _, _, cx| shell.change(undo.change.clone(), cx)));
         let row = Row::new(why).lead(needs_you(cx));
         Some(group([row.control(turn_on).render(cx)]))
     }

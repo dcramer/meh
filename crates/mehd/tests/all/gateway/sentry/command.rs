@@ -233,9 +233,9 @@ async fn a_stream_goes_through_as_it_comes_and_ends_when_its_turned_off() {
     let refused = meh_testing::soon(asks).await.unwrap();
     assert_eq!(refused.status(), 403);
     let why = refused.text().await.unwrap();
-    assert!(why.contains("Sentry is turned off in meh"), "{why}");
+    assert!(why.contains("Sentry was removed from meh"), "{why}");
     let why = runs.asks_to_run().await.unwrap_err();
-    assert_eq!(why, "Sentry is turned off in meh");
+    assert_eq!(why, "Sentry was removed from meh");
     drop(held);
 }
 

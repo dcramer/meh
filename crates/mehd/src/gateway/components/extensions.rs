@@ -35,7 +35,7 @@ pub use newer_commands::hold_back as hold_commands_back;
 pub use requests::routes;
 pub use shipped::{App, Apps};
 pub use store::packages_of_their_own;
-pub use updating::{look_now, put_in};
+pub use updating::{forget_what_acts_while_off, look_now, put_in};
 
 use crate::gateway::{Result, View, base::Tx};
 use meh_link::{api::Index, place, release::Version, shared};
@@ -51,6 +51,7 @@ pub struct State {
     packages: BTreeMap<String, Package>,
     offered: Vec<Offer>,
     shipped: Vec<Offer>,
+    in_the_app: Vec<Offer>,
     newest_commands: BTreeMap<String, Version>,
 }
 
@@ -59,6 +60,7 @@ pub fn load(tx: &Tx, apps: &Apps) -> Result<State> {
         packages: store::packages(tx)?,
         offered: offers::all(),
         shipped: shipped::all(apps),
+        in_the_app: shipped::in_the_app(),
         newest_commands: BTreeMap::new(),
     })
 }

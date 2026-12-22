@@ -50,6 +50,8 @@ pub struct OfferedExtension {
     pub scopes: Value,
     pub account: Value,
     pub commands: Value,
+    pub agent: Value,
+    pub provider: Value,
     pub sends_threads: bool,
     pub settings_writes: bool,
     pub runs: Option<String>,

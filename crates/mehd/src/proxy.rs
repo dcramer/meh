@@ -359,7 +359,7 @@ impl Proxy {
         let mut slot = slot.lock().await;
         let is_an_extension = matches!(setup.serving.source, Source::Extension { .. });
         if is_an_extension && !desk.serves(thread, &setup.serving) {
-            return Err("it was turned off or replaced".into());
+            return Err("it was removed or replaced".into());
         }
         if setup.serving.signs_in() {
             (setup.secrets, setup.token, setup.signed_in_ms) = desk.lent_for(&setup.serving)?;

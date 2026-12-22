@@ -52,6 +52,14 @@ pub fn put_in(step: &mut Step) -> Result<()> {
     to_put_in.try_for_each(|offer| keep_offered(step, offer))
 }
 
+pub fn forget_what_acts_while_off(step: &mut Step) -> Result<()> {
+    let now_ms = step.now_ms();
+    step.edit(|state| {
+        state.forget_what_acts_while_off(now_ms);
+        Ok(())
+    })
+}
+
 fn to_put_in(state: &State, settings: &shared::State, own: Version) -> Vec<Offer> {
     let is_due = |offer: &&Offer| {
         let kept = settings.extensions.get(&offer.id);

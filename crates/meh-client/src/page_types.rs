@@ -504,8 +504,8 @@ fn held() -> Vec<Held> {
             ahead: 1,
         },
         Held::AgentOff {
-            words: "Codex is off".to_owned(),
-            can_turn_on: true,
+            words: "Codex was removed".to_owned(),
+            undone_with: Some("Add back"),
         },
     ]
 }

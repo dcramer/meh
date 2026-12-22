@@ -13,12 +13,12 @@ use crate::{
     keys::DeviceKey,
     pairing::DeviceKind,
     shared::{
-        Device, For, McpServer, Profile, Project, Setup, Within,
+        Destination, Device, For, McpServer, Profile, Project, Setup, SignedIn, Within,
         advanced::{Limit, TemporaryLimit},
     },
 };
 use meh_proto::{
-    extension::Package,
+    extension::{ExtensionId, Kept, Package},
     profile::{Account, Harness},
     skills::Picked,
 };
@@ -225,7 +225,14 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
                 extension: extension(),
                 on: false,
             },
-            "turned the extension errors off",
+            "removed the extension errors",
+        ),
+        (
+            Change::TurnExtension {
+                extension: extension(),
+                on: true,
+            },
+            "added the extension errors",
         ),
         (
             Change::AddSkills {
@@ -535,6 +542,56 @@ fn an_extension_goes_with_what_was_chosen_for_it_each_time_later_than_before() {
     all.does(&kept("a"));
     all.does(&removed());
     assert!(all.state.extensions_gone["own:errors"] > first);
+}
+
+#[test]
+fn one_that_ships_with_meh_leaves_only_its_files_when_its_removed() {
+    let mut all = All::new();
+    let project = all.project;
+    let id: ExtensionId = "sentry".parse().unwrap();
+    let extension = || "sentry".to_owned();
+    let mut kept = Kept::without_files(&Package::new("{}", "a"));
+    kept.installation = Some("0-0".to_owned());
+    all.state.extensions.insert(extension(), kept.clone());
+    let to_shop = json!({"label": "shop", "dsn": "https://a@acme.dev/1", "since_ms": 1});
+    let to_shop: Destination = serde_json::from_value(to_shop).unwrap();
+    let signed_in = |state: &mut State| {
+        state.accounts.insert(id, SignedIn::default());
+        state.destinations.insert(id, to_shop.clone());
+    };
+    signed_in(&mut all.state);
+    all.does(&Change::ProjectChoice {
+        project,
+        by: extension(),
+        choice: Some(json!(1)),
+    });
+    let removed = Change::RemoveExtension {
+        extension: extension(),
+    };
+    all.does(&removed);
+    assert!(!all.state.has_on("sentry"));
+    assert!(all.state.accounts.is_empty() && all.state.destinations.is_empty());
+    assert!(all.state.projects[&project].choices.is_empty());
+    let mut left = all.state.extensions["sentry"].clone();
+    assert_ne!(left.installation, kept.installation);
+    left.installation = kept.installation.clone();
+    assert_eq!(left, kept);
+
+    signed_in(&mut all.state);
+    all.state.forget_what_acts_while_off(NOW + 5);
+    assert!(all.state.accounts.is_empty() && all.state.destinations.is_empty());
+    let cleared = all.state.clone();
+    all.state.forget_what_acts_while_off(NOW + 9);
+    assert_eq!(all.state, cleared, "there's nothing left to forget");
+
+    all.does(&Change::TurnExtension {
+        extension: extension(),
+        on: true,
+    });
+    signed_in(&mut all.state);
+    let on = all.state.clone();
+    all.state.forget_what_acts_while_off(NOW + 9);
+    assert_eq!(all.state, on, "one that's on keeps them");
 }
 
 #[test]

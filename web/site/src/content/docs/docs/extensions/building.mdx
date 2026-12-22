@@ -314,7 +314,7 @@ What `panel`, `glance` and an action can do with the `thread` they get. All that
 
 - **Paths start at the thread's worktree.** Anything outside it is refused, also through a link, and so is `.git`.
 - **What an action does happens after it,** once the panel is drawn again. If the action or the drawing fails, nothing was sent, started or kept.
-- **What it kept and chose goes when it's removed,** everywhere. Replacing it or turning it off keeps that.
+- **What it kept and chose goes when it's removed,** everywhere. Replacing it keeps that.
 
 ### Sending text safely<a id="what-an-agent-is-sent" />
 
@@ -427,7 +427,7 @@ An `mcp.json` beside `plugin.json` brings one MCP server. Agents have its tools 
     { name: "The thread is archived", text: "So the program stops" },
   ]}
   turns={[{ from: 2, name: "It ends by itself", text: "It starts again with the next tool" }]}
-  caption="It also stops when the extension is turned off, replaced or removed. It runs on the thread's device, in its worktree."
+  caption="It also stops when the extension is replaced or removed. It runs on the thread's device, in its worktree."
 />
 
 | | |
@@ -726,7 +726,7 @@ it's done, [all of it](/docs/logs/#your-threads-in-your-own-tools).
   the sign-in.
 - **That doesn't stop an extension that lies.** It could point at a project of somebody else. Whoever adds it trusts it with that.
 - **There's one place for threads in all,** so choosing another here or in **Settings > General** replaces it.
-- **`undefined` ends it.** So does signing out or removing the extension. Turning it off only pauses it.
+- **`undefined` ends it.** So does signing out or removing the extension.
 - **If the sign-in expires, sending goes on.** Signing in again as the same person keeps it.
 
 ## Commands<a id="a-command" />
@@ -791,7 +791,7 @@ meh fills in these in `env` and `files`, for this run only:
 - **A device's own command wins.** If it has an `acme` in its `PATH`, agents there get that one, with its own sign-in.
 - **The first extension that brings a name keeps it.** The page of another one with the same command says whose it is.
 - **It's fetched when an agent first runs it,** and deleted once nobody used it for a month.
-- **Turned off, signed out or removed,** a command that's running is refused from then on. meh doesn't end it, or repeat anything.
+- **Signed out or removed,** a command that's running is refused from then on. meh doesn't end it, or repeat anything.
 
 ## plugin.json
 

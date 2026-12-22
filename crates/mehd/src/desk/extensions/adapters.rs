@@ -27,7 +27,7 @@ impl Desk {
         let id = of.slug();
         let package = self.0.here.in_use(&state).remove(id);
         let package = package.filter(|_| state.has_on(id));
-        let package = package.ok_or_else(|| format!("{} is turned off", of.name()))?;
+        let package = package.ok_or_else(|| format!("{} was removed", of.name()))?;
         let agent = ours_in(&package.manifest)?.agent.filter(Agent::is_added);
         let agent = agent.ok_or_else(|| format!("{} has no adapter", of.name()))?;
         let code = self.home().code_of_extensions().join(here::code_of(id));

@@ -1,7 +1,7 @@
 use super::{
     State,
     keeping::add,
-    offers::{recommended, yours},
+    offers::{self, recommended},
 };
 use crate::gateway::{
     Gateway, Keep, Result,
@@ -60,8 +60,8 @@ pub async fn get_offers(
     gateway.with(|core| {
         let view = core.view();
         let (state, settings) = (view.mine::<State>(), &view.index().state);
-        let offers = state.offered.iter();
-        let offers = offers.map(|offer| offer.shown(yours(state, settings, offer, Version::own())));
+        let offers = offers::now(state, settings, Version::own()).into_iter();
+        let offers = offers.map(|(offer, yours)| offer.shown(yours));
         Ok(OfferedExtensions {
             offers: offers.collect(),
             recommended: recommended(&state.offered),

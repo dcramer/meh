@@ -23,7 +23,7 @@ use std::sync::Arc;
 const GAP: f32 = 4.;
 const SQUARE: f32 = 28.;
 const PADDING: f32 = 8.;
-pub const NO_AGENT_IS_ON: &str = "No agent is on";
+pub const NO_AGENTS: &str = "No agents";
 const GETTING_READY: &str = "Getting your agents ready";
 
 #[derive(Clone, Copy)]
@@ -219,7 +219,7 @@ impl Shell {
                 chips.push(Chip::new("profile", Lead::None, GETTING_READY.into()));
             }
             None if hub.index.state.agents_on().next().is_none() => {
-                let words = NO_AGENT_IS_ON.to_owned();
+                let words = NO_AGENTS.to_owned();
                 chips.push(Chip::new("profile", Lead::None, words).opens(Kind::Profiles));
             }
             None => {

@@ -1039,15 +1039,15 @@ test("a thread in line says how many start before it, and leads to the limit", a
   assert.equal(await tab.run(`return ${line}.hidden`), true);
 });
 
-test("a thread whose agent is off says so, and turns it on where that can be turned on", async () => {
+test("a thread whose agent was removed says so, and adds it back unless that is only on its device", async () => {
   const { tab, scene } = await host.open("agentOff");
   const said = () => tab.run<string>(`return document.querySelector(".held").innerText.replace(/\\s+/g, " ").trim()`);
-  assert.equal(await said(), "Antigravity is off Turn on");
+  assert.equal(await said(), "Antigravity was removed Add back");
   const canResume = () => tab.run<boolean>(`return document.querySelector(".resume").checkVisibility()`);
   assert.equal(await canResume(), false, "it can't go on yet");
-  await tab.run(`${button("Turn on")}.click()`);
+  await tab.run(`${button("Add back")}.click()`);
   assert.deepEqual((await calls(tab)).map((call) => call.call), ["turnOn"]);
-  const there = { by: "agent_off", words: "Antigravity is off on atlas", can_turn_on: false };
+  const there = { by: "agent_off", words: "Antigravity is off on atlas", undone_with: null };
   await tab.run(`meh.hear({ tell: "held", thread: ${JSON.stringify(scene.thread)}, held: ${JSON.stringify(there)} }); ${frame}`);
   assert.equal(await said(), "Antigravity is off on atlas");
   await tab.run(`meh.hear({ tell: "held", thread: ${JSON.stringify(scene.thread)}, held: null }); ${frame}`);

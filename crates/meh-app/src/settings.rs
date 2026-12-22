@@ -23,6 +23,7 @@ pub mod themes;
 mod trail;
 mod usage;
 mod used_in;
+mod warnings;
 
 use crate::{
     hub::Hub,

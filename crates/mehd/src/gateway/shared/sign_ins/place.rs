@@ -23,7 +23,9 @@ impl Place {
                 }
             }
             Whose::Extension(id) => {
-                let kept = settings.extensions.get(id.as_str()).ok_or_else(removed)?;
+                let kept = settings.extensions.get(id.as_str());
+                let kept = kept.filter(|_| settings.has_on(id.as_str()));
+                let kept = kept.ok_or_else(removed)?;
                 let ours =
                     ours_in(&kept.manifest).map_err(|why| GatewayError::Worker(why.into()))?;
                 let account = ours.account.map(Box::new);

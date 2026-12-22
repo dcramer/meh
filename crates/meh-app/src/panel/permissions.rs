@@ -11,7 +11,7 @@ use meh_client::{harness::about, words};
 use meh_extensions::Extension;
 use meh_link::api::extensions::OfferedExtension;
 use meh_proto::{
-    extension::{API, Account, Command, Commands, Needs, Provider, Reads, Scopes},
+    extension::{API, Account, Agent, Command, Commands, Needs, Provider, Reads, Scopes},
     profile::Harness,
 };
 use serde::Deserialize as _;
@@ -71,7 +71,16 @@ impl Wants {
             scopes => Scopes::deserialize(scopes).ok(),
         };
         let needs = offer.needs.as_deref().and_then(Needs::named);
-        let brings = Gain::all(offer.brings.clone(), needs);
+        let agent = match &offer.agent {
+            Value::Null => None,
+            agent => Some(Agent::deserialize(agent).ok()?.harness(&offer.extension)?),
+        };
+        let keys_go_to = match &offer.provider {
+            Value::Null => vec![],
+            provider => hosts_of(&Provider::deserialize(provider).ok()?),
+        };
+        let brings = Gain::all(offer.brings.clone(), needs).into_iter();
+        let brings = brings.chain(agent.and_then(Gain::plan_of)).collect();
         let runs = offer.runs.clone().map(|command| Runs {
             command,
             is_on_the_device: offer.on_device,
@@ -89,8 +98,8 @@ impl Wants {
         let scopes = scopes.filter(|_| is_known);
         scopes.map(|scopes| Self {
             brings,
-            agent: None,
-            keys_go_to: vec![],
+            agent,
+            keys_go_to,
             scopes,
             runs,
             account,
@@ -573,6 +582,42 @@ mod tests {
         let plan = ["Your ChatGPT plan", program, "Sign in to chatgpt.com", keys];
         assert_eq!(rows(Harness::Codex), plan);
         assert_eq!(rows(Harness::added("acme-agent").unwrap()), [program, keys]);
+    }
+
+    #[test]
+    fn an_offered_agent_or_provider_says_the_same_as_once_you_have_it() {
+        let read = |name: &str| {
+            let all = "../meh-extensions/extensions";
+            let manifest = std::fs::read_to_string(format!("{all}/{name}/plugin.json"));
+            let manifest: Value = serde_json::from_str(&manifest.unwrap()).unwrap();
+            let its = &manifest["extensions"]["tools.meh"];
+            let offer = OfferedExtension {
+                extension: name.to_owned(),
+                agent: its["agent"].clone(),
+                provider: its["provider"].clone(),
+                ..OfferedExtension::default()
+            };
+            Permissions::of(Wants::of_an_offer(&offer).unwrap())
+        };
+        let rows = |all: &Marked| {
+            let all = all.iter().map(|(it, _)| it.words.to_string());
+            all.collect::<Vec<_>>()
+        };
+        let codex = read("codex");
+        assert_eq!(rows(&codex.brings), ["Your ChatGPT plan"]);
+        let program = "Run a program on your devices";
+        let keys = "Use the keys you choose for it";
+        assert_eq!(rows(&codex.may), [program, "Sign in to chatgpt.com", keys]);
+        assert_eq!(rows(&read("pi").may), [program, keys]);
+        let sends = "Send your key to openrouter.ai";
+        assert_eq!(rows(&read("openrouter").may), [sends]);
+
+        let later = OfferedExtension {
+            extension: "codex".to_owned(),
+            agent: json!({"thinks": true}),
+            ..OfferedExtension::default()
+        };
+        assert_eq!(Wants::of_an_offer(&later), None);
     }
 
     #[test]

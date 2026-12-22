@@ -29,12 +29,7 @@ pub fn mark(mark: Mark, cx: &App) -> Option<AnyElement> {
     }
 }
 
-pub fn said(
-    says: &Says,
-    id: impl Into<SharedString>,
-    holes: &ui::Holes,
-    cx: &App,
-) -> Stateful<Div> {
+fn said(says: &Says, id: impl Into<SharedString>, holes: &ui::Holes, cx: &App) -> Stateful<Div> {
     let id = id.into();
     let words = says.words.clone();
     div()

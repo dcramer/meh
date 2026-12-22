@@ -714,7 +714,7 @@ export function scenes(now: number): Record<string, Scene> {
         [30, { kind: "agent_message", id: "m2", content: text("It counts refreshes before the last one is in. I'll wait for all of them.") }],
         [30, { kind: "turn_finished", outcome: "interrupted", usage }],
       ] as Line[], now),
-      held: { by: "agent_off", words: "Antigravity is off", can_turn_on: true },
+      held: { by: "agent_off", words: "Antigravity was removed", undone_with: "Add back" },
     },
     limited: {
       ...scene("Rename the plan", [

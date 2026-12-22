@@ -1,11 +1,14 @@
 use super::{
     State,
-    offers::{Offer, yours},
+    offers::{self, Offer},
     store,
 };
 use crate::gateway::{GatewayError, Result, Step, StoreError, shared::devices};
 use meh_link::{
-    api::extensions::{ExtensionFrom, KeepExtension, Yours},
+    api::{
+        extensions::{ExtensionFrom, KeepExtension, Yours},
+        settings::Change,
+    },
     place,
     release::Version,
     shared::setting::CantSet,
@@ -75,7 +78,7 @@ pub(super) fn add(step: &mut Step, from: ExtensionFrom) -> Result<()> {
     match from {
         ExtensionFrom::Offer { extension, mark } => add_offered(step, &extension, &mark),
         ExtensionFrom::Update { extension, mark } => {
-            if !step.settings().extensions.contains_key(&extension) {
+            if !step.settings().has_on(&extension) {
                 return Err(CantSet::Gone("extension").into());
             }
             add_offered(step, &extension, &mark)
@@ -86,18 +89,26 @@ pub(super) fn add(step: &mut Step, from: ExtensionFrom) -> Result<()> {
 
 fn add_offered(step: &mut Step, extension: &str, mark: &str) -> Result<()> {
     let state = step.mine::<State>();
-    let mut offered = state.offered.iter();
-    let offer = offered.find(|offer| offer.id == extension);
-    let offer = offer.ok_or_else(|| refused("that isn't offered any more. Look again"))?;
+    let mut offered = offers::now(state, step.settings(), Version::own()).into_iter();
+    let offer = offered.find(|(offer, _)| offer.id == extension);
+    let (offer, yours) = offer.ok_or_else(|| refused("that isn't offered any more. Look again"))?;
     if offer.mark != mark {
         return Err(refused("that changed since it was shown. Look again"));
     }
-    match yours(state, step.settings(), offer, Version::own()) {
+    let is_there = !state.offered.contains(&offer) || {
+        let kept = step.settings().extensions.get(extension);
+        kept.is_some_and(|kept| kept.mark == offer.mark)
+    };
+    match yours {
+        Yours::Nothing if is_there => step.set(&Change::TurnExtension {
+            extension: extension.to_owned(),
+            on: true,
+        }),
         Yours::Nothing => {
             turn_on(step, extension)?;
-            keep_offered(step, offer)
+            keep_offered(step, &offer)
         }
-        Yours::Older { .. } => keep_offered(step, offer),
+        Yours::Older { .. } => keep_offered(step, &offer),
         Yours::Current => Ok(()),
         Yours::Own | Yours::Unknown => Err(refused(
             "you have one of your own with that name. Remove it first",

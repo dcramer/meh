@@ -1,11 +1,14 @@
 use crate::shell::Shell;
 use gpui_kit::App;
-use meh_client::{extensions::threads_in, link::Link};
+use meh_client::{
+    extensions::{Kind, threads_in},
+    link::Link,
+};
 pub use meh_extensions::Thread as Known;
 use meh_extensions::{Ask, Call, Extension, Project, Say, ThreadInList, ours, those_on};
 use meh_link::api::{threads::LookInFolder, threads_below};
 use meh_proto::{
-    extension::{API, Kept, Package, is_experimental, is_own, name_of},
+    extension::{API, Kept, Package, is_experimental, is_own, name_of, ours_in},
     folder::{Found, Watched},
     id::{ProjectId, ThreadId},
     pr::PULL_REQUEST_PANEL,
@@ -287,10 +290,9 @@ pub struct Listed {
     pub name: String,
     pub icon: String,
     pub about: String,
-    pub brings_tools: bool,
     pub is_experimental: bool,
     pub agent: Option<Harness>,
-    pub is_a_provider: bool,
+    pub kind: Kind,
     pub stands: Stands,
 }
 
@@ -301,15 +303,14 @@ impl Listed {
             name: it.is.shown_as().name.clone(),
             icon: it.is.shown_as().icon.clone(),
             about: it.about.clone(),
-            brings_tools: it.brings.tools.is_some(),
             is_experimental: it.is_experimental,
             agent: None,
-            is_a_provider: it.is.provider.is_some(),
+            kind: Kind::of(&it.is),
             stands: Stands::Works,
         }
     }
 
-    fn kept(id: &str, kept: &Kept, package: Option<&Package>, is_broken: bool) -> Self {
+    fn kept(id: &str, kept: &Kept, is_broken: bool) -> Self {
         let manifest: Value = serde_json::from_str(&kept.manifest).unwrap_or_default();
         let its = &manifest["extensions"]["tools.meh"];
         let is_newer = its["api"].as_u64() > Some(API.into());
@@ -321,10 +322,9 @@ impl Listed {
                 .as_str()
                 .unwrap_or_default()
                 .to_owned(),
-            brings_tools: package.is_some_and(|its| its.brings().tools.is_some()),
             is_experimental: is_experimental(&kept.manifest),
             agent: kept.agent(id),
-            is_a_provider: kept.provider().is_some(),
+            kind: ours_in(&kept.manifest).map_or(Kind::Tool, |ours| Kind::of(&ours)),
             stands: match is_broken {
                 _ if kept.mark.is_empty() => Stands::NeedsANewerGateway,
                 _ if is_newer => Stands::NeedsANewerMeh,
@@ -360,7 +360,7 @@ impl Loaded {
         let loaded = self.0.borrow();
         let is_broken = |id: &str| loaded.get(id).is_some_and(|(_, it)| it.is_none());
         let all = kept.iter();
-        all.map(|(id, kept)| Listed::kept(id, kept, here.get(&kept.mark), is_broken(id)))
+        all.map(|(id, kept)| Listed::kept(id, kept, is_broken(id)))
             .collect()
     }
 
@@ -416,17 +416,15 @@ impl Shell {
         let kept = &hub.index.state.extensions;
         let kept = self.loaded.listed(kept, hub.packages.here());
         let ours = ours().iter().map(|it| Listed::ours(it));
-        let mut all: Vec<_> = ours.chain(kept).collect();
-        all.sort_by_key(|it| it.stands != Stands::Works);
-        all
+        let is_shown = |it: &Listed| hub.index.state.shows(&it.id);
+        ours.chain(kept).filter(is_shown).collect()
     }
 
     pub fn is_extension_coming(&self, id: &str, cx: &App) -> bool {
         let hub = self.hub.read(cx);
         let state = &hub.index.state;
         let kept = state.extensions.get(id);
-        kept.is_some_and(|kept| !hub.packages.here().contains_key(&kept.mark))
-            && !state.extensions_off.contains(id)
+        kept.is_some_and(|kept| !hub.packages.here().contains_key(&kept.mark)) && state.shows(id)
     }
 
     pub fn extension(&self, id: &str, cx: &App) -> Option<Arc<Extension>> {

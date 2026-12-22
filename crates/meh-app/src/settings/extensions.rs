@@ -7,7 +7,6 @@ mod runs_on;
 use marks::Marks;
 pub use offers::{State, Take};
 use offers::{to_add, updates};
-use runs_on::said;
 
 use crate::{
     look::look,
@@ -15,14 +14,21 @@ use crate::{
     over::then,
     panel::{Listed, Permissions, Stands, Wants, in_words},
     rows::{Head, Row, section},
+    settings::warnings::{Tone, Warnings},
     shell::{At, Shell},
     ui::{self, Weight},
     update_ring,
 };
 use gpui_kit::*;
 use meh_client::{
-    agents::what_turning_off_stops, devices::Shows, extensions::devices::in_the_list,
-    link::needs_a_newer_mehd, underway::has_updated,
+    agents::what_turning_off_stops,
+    devices::Shows,
+    extensions::{
+        Kind,
+        devices::{Mark, in_the_list},
+    },
+    link::needs_a_newer_mehd,
+    underway::has_updated,
 };
 use meh_link::api::{
     extensions::{CheckExtension, OfferedExtension, Yours},
@@ -30,43 +36,36 @@ use meh_link::api::{
     updates::Of,
 };
 use meh_proto::{
-    extension::{ExtensionId, Needs, is_own},
+    extension::{ExtensionId, is_own},
     id::DeviceId,
+    profile::Harness,
 };
 
 const NEEDS_A_NEWER_MEH: &str = "Update meh to use this";
 
 impl Shell {
-    fn lacks(&self, needs: Option<Needs>, cx: &App) -> Option<Div> {
-        let needs = needs?;
-        let mut devices = self.hub.read(cx).index.workers.values();
-        let has_one = devices.any(|it| needs.fits(&it.system));
-        (!has_one).then(|| ui::quiet(needs.words(), cx).flex_none())
-    }
-
     pub fn render_extensions(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let marks = self.marks_experimental_ones(cx);
-        let listed = self.listed_extensions(cx).into_iter();
-        let (mut agents, others): (Vec<_>, Vec<_>) = listed.partition(|it| it.agent.is_some());
-        let (mut providers, others): (Vec<_>, Vec<_>) =
-            others.into_iter().partition(|it| it.is_a_provider);
-        providers.sort_by_key(|it| it.name.to_lowercase());
-        agents.sort_by_key(|it| it.agent);
-        let mut rows = |those: Vec<Listed>| -> Vec<_> {
-            let rows = those.into_iter();
-            rows.map(|it| self.render_extension(it, &marks, cx))
-                .collect()
-        };
-        let (agents, providers, others) = (rows(agents), rows(providers), rows(others));
-        let kept = &self.hub.read(cx).index.state.extensions;
-        let has_own = kept.keys().any(|id| is_own(id));
+        let mut listed = self.listed_extensions(cx);
+        listed.sort_by_key(|it| {
+            let agent = Harness::IN_MEH.iter().position(|of| Some(*of) == it.agent);
+            let agent = agent.unwrap_or(Harness::IN_MEH.len());
+            (it.kind, agent, it.name.to_lowercase())
+        });
         let offered = self.offered_extensions();
-        let new = offered.here().map(|known| to_add(known, kept));
-        let new = new.unwrap_or_default().into_iter();
-        let more = new.map(|offer| self.render_offered_extension(offer, &marks, cx));
-        let others: Vec<_> = others.into_iter().chain(more).collect();
-        let agents = (!agents.is_empty()).then(|| section("Agents", agents));
-        let providers = (!providers.is_empty()).then(|| section("Providers", providers));
+        let more = offered.here().map(|known| to_add(known, &listed));
+        let more = more.unwrap_or_default().into_iter();
+        let more = more.map(|offer| self.render_offered_extension(offer, &marks, cx));
+        let more: Vec<_> = more.collect();
+        let more = (!more.is_empty()).then(|| section("More to add", more));
+        let has_own = listed.iter().any(|it| is_own(&it.id));
+        let sections = Kind::ALL.into_iter().filter_map(|kind| {
+            let its = listed.iter().filter(|it| it.kind == kind);
+            let rows = its.map(|it| self.render_extension(it.clone(), &marks, cx));
+            let rows: Vec<_> = rows.collect();
+            (!rows.is_empty()).then(|| section(kind.title(), rows))
+        });
+        let sections: Vec<_> = sections.collect();
         let trouble = offered
             .why_not()
             .map(|why| ui::quiet(why, cx).into_any_element());
@@ -78,9 +77,8 @@ impl Shell {
             Some(all) => head.action(all),
             None => head,
         };
-        let all = [head.render()].into_iter().chain(agents).chain(providers);
-        let all = all.chain([section("Panels and tools", others)]);
-        all.chain(trouble).chain(how).collect()
+        let all = [head.render()].into_iter().chain(sections);
+        all.chain(more).chain(trouble).chain(how).collect()
     }
 
     fn why_it_stands_idle(&self, stands: &Stands, cx: &App) -> Option<String> {
@@ -103,30 +101,15 @@ impl Shell {
 
     fn render_extension(&self, it: Listed, marks: &Marks, cx: &mut Context<Self>) -> Stateful<Div> {
         let id: Option<ExtensionId> = it.id.parse().ok();
-        let index = &self.hub.read(cx).index;
-        let is_off = index.state.extensions_off.contains(&it.id);
-        let why = self.why_it_stands_idle(&it.stands, cx);
-        let says = id.filter(|_| why.is_none());
-        let says = says.and_then(|id| in_the_list(index, id));
+        let is_marked = marks.marks(&it.id, it.is_experimental);
         let row = Row::new(it.name.clone())
             .in_brief()
             .a_thing()
-            .dimmed(is_off);
-        let row = match why {
-            Some(why) => row.icon("puzzle", cx).detail(why).refused(true),
-            None => row
-                .lead(ui::icon(&it.icon).text_color(look(cx).quiet))
-                .detail(it.about)
-                .beside(self.signs_of(
-                    &it.id,
-                    it.brings_tools,
-                    marks.marks(&it.id, it.is_experimental),
-                    cx,
-                )),
-        };
-        let row = row
+            .lead(ui::icon(&it.icon).text_color(look(cx).quiet))
+            .detail(it.about.clone())
+            .beside(is_marked.then(|| self.experimental_sign(&it.id, cx)))
             .show_some(self.update_sign(&it.id, cx))
-            .show_some(says.map(|says| said(&says, format!("is-{}", it.id), &self.holes, cx)));
+            .show_some(self.how_it_stands(&it, id, cx));
         let row = match id {
             Some(id) => row.opens(
                 SharedString::from(format!("extension-{}", it.id)),
@@ -136,30 +119,42 @@ impl Shell {
             ),
             None => row,
         };
-        let works = it.stands == Stands::Works;
-        let switch = works.then(|| self.switch_of(it.id, it.name, cx));
-        row.show_some(switch).render(cx)
+        row.render(cx)
     }
 
-    fn switch_of(&self, id: String, name: String, cx: &mut Context<Self>) -> Stateful<Div> {
-        let on = !self.hub.read(cx).index.state.extensions_off.contains(&id);
-        let key = SharedString::from(format!("turn-{id}"));
-        ui::switch(key, name.clone(), on, cx).on_click(cx.listener(move |shell, _, window, cx| {
-            cx.stop_propagation();
-            shell.turn_extension(id.clone(), &name, !on, window, cx);
-        }))
+    fn how_it_stands(
+        &self,
+        it: &Listed,
+        id: Option<ExtensionId>,
+        cx: &App,
+    ) -> Option<Stateful<Div>> {
+        let mut warnings = Warnings::default();
+        if let Some(why) = self.why_it_stands_idle(&it.stands, cx) {
+            let tone = match it.stands {
+                Stands::Broken => Tone::Failed,
+                _ => Tone::NeedsYou,
+            };
+            warnings.add(tone, why);
+            return self.warning(&it.id, warnings, cx);
+        }
+        let says = in_the_list(&self.hub.read(cx).index, id?)?;
+        let tone = match says.mark {
+            Mark::Nothing => Tone::Note,
+            Mark::NeedsYou => Tone::NeedsYou,
+            Mark::Working => return Some(self.works_on_it(&it.id, says.words, cx)),
+        };
+        warnings.add(tone, says.words);
+        self.warning(&it.id, warnings, cx)
     }
 
-    fn turn_extension(
-        &mut self,
-        extension: String,
-        name: &str,
-        on: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let asks = format!("Turn off {name}?");
-        self.change_agents(Change::TurnExtension { extension, on }, asks, window, cx);
+    fn works_on_it(&self, id: &str, words: String, cx: &App) -> Stateful<Div> {
+        div()
+            .id(SharedString::from(format!("works-on-{id}")))
+            .role(Role::Image)
+            .named(words.clone())
+            .flex_none()
+            .tooltip(ui::tip(words, &self.holes))
+            .child(ui::spinner(&look(cx)))
     }
 
     pub fn change_agents(
@@ -183,30 +178,15 @@ impl Shell {
         );
     }
 
-    fn signs_of(
-        &self,
-        id: &str,
-        brings_tools: bool,
-        is_experimental: bool,
-        cx: &App,
-    ) -> Option<Div> {
-        let tools =
-            brings_tools.then(|| self.small_sign(id, "wrench", "Tools for your agents", cx));
-        let flask =
-            is_experimental.then(|| self.small_sign(id, "flask-conical", "Experimental", cx));
-        let has_one = tools.is_some() || flask.is_some();
-        let both = div().flex().flex_none().items_center().gap(px(6.));
-        has_one.then(|| both.children(tools).children(flask))
-    }
-
-    fn small_sign(&self, id: &str, icon: &str, words: &'static str, cx: &App) -> Stateful<Div> {
-        let icon = ui::icon(icon).size(px(13.));
+    fn experimental_sign(&self, id: &str, cx: &App) -> Stateful<Div> {
+        const WORDS: &str = "Experimental";
+        let icon = ui::icon("flask-conical").size(px(13.));
         div()
-            .id(SharedString::from(format!("{words}-{id}")))
+            .id(SharedString::from(format!("{WORDS}-{id}")))
             .role(Role::Image)
-            .named(words)
+            .named(WORDS)
             .flex_none()
-            .tooltip(ui::tip(words, &self.holes))
+            .tooltip(ui::tip(WORDS, &self.holes))
             .child(icon.text_color(look(cx).quiet))
     }
 
@@ -238,23 +218,22 @@ impl Shell {
         marks: &Marks,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let brings_tools = offer.brings.tools.is_some();
         let is_marked = marks.marks(&offer.extension, offer.experimental);
         let row = Row::new(offer.name.clone())
-            .in_brief()
+            .slim()
             .a_thing()
             .lead(ui::icon(&offer.icon).text_color(look(cx).quiet))
             .detail(offer.about.clone())
-            .beside(self.signs_of(&offer.extension, brings_tools, is_marked, cx));
+            .beside(is_marked.then(|| self.experimental_sign(&offer.extension, cx)));
         if self.fields.extensions.is_going(&offer.extension, Take::Add) {
             return row.show(ui::busy("Adding", cx)).render(cx);
         }
         let Some(wants) = Wants::of_an_offer(&offer) else {
-            return row.detail(NEEDS_A_NEWER_MEH).render(cx);
+            let mut warnings = Warnings::default();
+            warnings.add(Tone::NeedsYou, NEEDS_A_NEWER_MEH);
+            let warning = self.warning(&offer.extension, warnings, cx);
+            return row.show_some(warning).render(cx);
         };
-        if let Some(lacks) = self.lacks(offer.needs.as_deref().and_then(Needs::named), cx) {
-            return row.show(lacks).render(cx);
-        }
         let id = SharedString::from(format!("add-{}", offer.extension));
         let label = format!("Add {}", offer.name);
         let add = ui::button_named(id, label, "Add", Weight::Plain, cx).on_click(cx.listener(

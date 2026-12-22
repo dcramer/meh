@@ -558,12 +558,12 @@ impl Shell {
 
     fn open_with(&mut self, what: &str, at: Value, window: &mut Window, cx: &mut Context<Self>) {
         let Some(it) = self.that_opens(what, cx) else {
-            let how = "Turn it on in Settings, under Extensions.";
-            let off = ours()
+            let how = "Add it in Settings, under Extensions.";
+            let removed = ours()
                 .iter()
                 .filter(|it| it.is.opens.as_deref() == Some(what));
-            for it in off {
-                self.failed(format!("{} is off", it.is.shown_as().name), how, cx);
+            for it in removed {
+                self.failed(format!("{} was removed", it.is.shown_as().name), how, cx);
             }
             return;
         };

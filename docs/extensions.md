@@ -68,7 +68,7 @@ looking. It ends when `mcp.json` or a file it names changes.
 **Something meh can do for extensions is a crate of its own,** as `meh-screens` is. It has the rules and what's said to the
 program, so an extension brings only what's particular to it, and no app or runner decides any of it again.
 
-A thread's servers are worked out from the settings at each call, so nothing is registered and turning one off works at
+A thread's servers are worked out from the settings at each call, so nothing is registered and removing one works at
 once. An agent gets new tools only when it starts again, which [costs its cache](terms.md#the-cache).
 
 ## Live screens

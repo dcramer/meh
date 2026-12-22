@@ -381,14 +381,14 @@ impl Shell {
         let (worker, summary) = (listed.worker, listed.summary.clone());
         let profile = summary.profile;
         if let Some(why) = place::why_off(&hub.index, Some(worker), profile) {
-            let Some(change) = turning_on(&hub.index, profile) else {
+            let Some(undo) = turning_on(&hub.index, profile) else {
                 return self.cant(why, cx);
             };
             return self.confirm(
                 why,
                 "Your message is still here.",
-                "Turn on",
-                then(move |shell, _, cx| shell.change(change.clone(), cx)),
+                undo.words,
+                then(move |shell, _, cx| shell.change(undo.change.clone(), cx)),
                 window,
                 cx,
             );

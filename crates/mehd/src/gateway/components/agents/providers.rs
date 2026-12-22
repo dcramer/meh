@@ -93,7 +93,7 @@ fn provider_of(settings: &Settings, id: &str) -> Result<(Provider, String)> {
     let provider = provider.ok_or_else(|| refused(format!("{name} has no models")))?;
     match settings.has_on(id) {
         true => Ok((provider, name)),
-        false => Err(refused(format!("{name} is off"))),
+        false => Err(refused(format!("{name} was removed"))),
     }
 }
 

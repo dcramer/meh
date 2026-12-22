@@ -43,7 +43,7 @@ pub fn that_is_on(settings: &Settings, id: ExtensionId) -> Result<Ours> {
     let kept = settings.extensions.get(id.as_str());
     let kept = kept.ok_or(CantSet::Gone("extension"))?;
     if !settings.has_on(id.as_str()) {
-        return Err(refused("it's turned off"));
+        return Err(refused("it was removed"));
     }
     ours_in(&kept.manifest).map_err(refused)
 }

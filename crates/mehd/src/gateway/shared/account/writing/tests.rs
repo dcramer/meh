@@ -190,9 +190,10 @@ async fn a_click_belongs_to_the_view_it_was_made_in() {
     assert_eq!(shop.why_not(old).await, CHANGED);
     let old = shop.asks();
     shop.acme.turned(false);
-    assert_eq!(shop.why_not(old.clone()).await, "it's turned off");
+    assert_eq!(shop.why_not(old.clone()).await, "it was removed");
     shop.acme.turned(true);
-    assert_eq!(shop.why_not(old).await, CHANGED);
+    assert_eq!(shop.why_not(old).await, "sign in again");
+    shop.acme.signs_in().await;
     let old = shop.asks();
     let mut newer = that_writes();
     newer.code = "export default { newer: true };".into();

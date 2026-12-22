@@ -16,6 +16,10 @@ pub const TWO_LINES: Pixels = px(48.);
 pub const BETWEEN_ROWS: f32 = 2.;
 const IN_BRIEF: Pixels = px(62.);
 const LOW: Pixels = px(40.);
+const SLIM: Pixels = px(44.);
+const SLIM_LINE: Pixels = px(24.);
+const SLIM_NAME: Pixels = px(176.);
+const SLIMMEST_DETAIL: Pixels = px(160.);
 const SIDES: Pixels = px(16.);
 const ABOVE: Pixels = px(10.);
 const RING: Pixels = px(1.);
@@ -40,7 +44,7 @@ pub struct Row {
     others_open: bool,
     is_a_thing: bool,
     is_refused: bool,
-    is_dimmed: bool,
+    is_slim: bool,
     is_code: bool,
     stays_on_one_line: bool,
     is_brief: bool,
@@ -158,9 +162,11 @@ impl Row {
         self
     }
 
-    pub fn dimmed(mut self, is_dimmed: bool) -> Self {
-        self.is_dimmed = is_dimmed;
-        self
+    pub fn slim(self) -> Self {
+        Self {
+            is_slim: true,
+            ..self.on_one_line()
+        }
     }
 
     pub fn plain(mut self) -> Self {
@@ -218,25 +224,30 @@ impl Row {
         } else {
             FontWeight::MEDIUM
         };
+        let name = div()
+            .text_size(ui::CONTROL)
+            .font_weight(weight)
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(div().min_w_0().child(self.name.clone()))
+            .children(self.beside);
         let words = div()
             .flex_grow(1.)
             .flex_shrink(1.)
             .flex_basis(px(if self.stays_on_one_line { 0. } else { 200. }))
             .min_w_0()
             .flex()
-            .flex_col()
-            .gap(px(1.))
-            .child(
-                div()
-                    .text_size(ui::CONTROL)
-                    .font_weight(weight)
-                    .when(self.is_dimmed, |name| name.text_color(look.quiet))
-                    .flex()
+            .map(|words| match self.is_slim {
+                true => words
+                    .h(SLIM_LINE)
+                    .flex_wrap()
+                    .overflow_hidden()
                     .items_center()
-                    .gap(px(6.))
-                    .child(div().min_w_0().child(self.name.clone()))
-                    .children(self.beside),
-            )
+                    .gap_x(px(16.))
+                    .child(name.w(SLIM_NAME).flex_none()),
+                false => words.flex_col().gap(px(1.)).child(name),
+            })
             .when(!self.detail.is_empty(), |words| {
                 let mark = self.is_refused.then(|| {
                     let mark = ui::icon("x").size(px(13.)).mt(px(3.));
@@ -247,9 +258,14 @@ impl Row {
                     false => ui::quiet(self.detail, cx),
                 };
                 let detail = detail.line_height(relative(1.45));
-                let detail = detail.when(self.is_brief, |detail| detail.flex_1().truncate());
+                let detail = detail.when(self.is_brief || self.is_slim, |detail| {
+                    detail.flex_1().truncate()
+                });
                 words.child(
                     div()
+                        .when(self.is_slim, |detail| {
+                            detail.flex_1().min_w(SLIMMEST_DETAIL)
+                        })
                         .flex()
                         .gap(px(6.))
                         .children(mark)
@@ -318,6 +334,7 @@ impl Row {
             .map(|row| match (has_two_lines, self.is_a_thing) {
                 (true, _) if self.is_low => row.h(LOW).py(px(0.)).gap_x(px(8.)),
                 (true, _) => row.h(TWO_LINES).py(px(0.)).gap_x(px(8.)),
+                (false, true) if self.is_slim => row.h(SLIM).py(px(0.)),
                 (false, true) if self.is_brief => row.h(IN_BRIEF).py(px(0.)),
                 (false, true) => row.min_h(px(60.)),
                 (false, false) => row.min_h(px(52.)),

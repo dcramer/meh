@@ -19,7 +19,6 @@ use meh_link::{
     api::{
         Hidden,
         exports::{GoesTo, RemoveExport, SetExport, TryExport},
-        settings::Change,
         work::{Key, Kind},
     },
     shared::ExportTo,
@@ -129,13 +128,12 @@ fn says(needs: Needs, chosen: To, now: Option<&GoesTo>, trouble: Option<&str>) -
     }
 }
 
-fn note(sign_in: Option<&SignIn>, is_on: bool) -> &'static str {
+fn note(sign_in: Option<&SignIn>) -> &'static str {
     let wants = sign_in.and_then(|it| Some((it.wants_sign_in?, it.way_in.acts.is_empty())));
     match wants {
         Some((_, true)) => "Can't sign in",
         Some((words, false)) => words,
-        None if is_on => "",
-        None => "Turned off",
+        None => "",
     }
 }
 
@@ -251,9 +249,8 @@ impl Shell {
         let its = self.that_send_threads(chosen, cx).into_iter();
         let its = its.map(|(id, it)| {
             let sign_in = connectors::row_of(index, id.into());
-            let is_on = index.state.has_on(id.as_str());
             Line {
-                right: note(sign_in.as_ref(), is_on).to_owned(),
+                right: note(sign_in.as_ref()).to_owned(),
                 is_experimental: it.is_experimental,
                 ..line(To::Extension(id), &it.icon, &it.name)
             }
@@ -412,29 +409,12 @@ impl Shell {
 
     fn sends(&mut self, to: To, window: &mut Window, cx: &mut Context<Self>) {
         let now = To::now(self.your_threads_go_to(cx).as_ref());
-        let state = &self.hub.read(cx).index.state;
-        let is_off = |id: ExtensionId| !state.has_on(id.as_str());
-        let turns_on = match to {
-            To::Extension(id) if is_off(id) => Some(id),
-            _ => None,
-        };
-        let has_picked = turns_on.is_some_and(|id| state.destinations.contains_key(&id));
         self.fields.your_threads = Unsent {
             chose: (to != now && to != To::Off).then_some(to),
             ..Unsent::default()
         };
-        if to == To::Off || has_picked {
+        if to == To::Off {
             self.change(RemoveExport::default(), cx);
-        }
-        if let Some(id) = turns_on {
-            let extension = id.to_string();
-            self.change(
-                Change::TurnExtension {
-                    extension,
-                    on: true,
-                },
-                cx,
-            );
         }
         self.its_view_changed(window, cx);
         cx.notify();
@@ -600,7 +580,7 @@ mod tests {
     }
 
     #[test]
-    fn a_choice_is_over_once_it_came_true_or_its_extension_is_off() {
+    fn a_choice_is_over_once_it_came_true_or_its_extension_was_removed() {
         let left = |now: Option<&GoesTo>, is_on: bool| {
             let mut unsent = Unsent {
                 chose: Some(To::Extension(acme())),
@@ -717,12 +697,11 @@ mod tests {
         let since_ms = None;
         let who = None;
         let signed_in = sign_in(api::WayIn::SignedIn { who, since_ms }, "c1");
-        assert_eq!(note(Some(&signed_in), true), "");
-        assert_eq!(note(Some(&signed_in), false), "Turned off");
+        assert_eq!(note(Some(&signed_in)), "");
         let not_yet = sign_in(api::WayIn::NotSignedIn, "c1");
-        assert_eq!(note(Some(&not_yet), false), "Not signed in");
+        assert_eq!(note(Some(&not_yet)), "Not signed in");
         let cant = sign_in(api::WayIn::NotSignedIn, "");
-        assert_eq!(note(Some(&cant), true), "Can't sign in");
+        assert_eq!(note(Some(&cant)), "Can't sign in");
     }
 
     #[test]

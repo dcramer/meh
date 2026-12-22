@@ -218,8 +218,10 @@ async fn it_takes_only_a_public_dsn_at_one_of_the_accounts_hosts() {
 
     desk.acme.asked();
     desk.acme.turned(false);
-    assert_eq!(desk.why_not(SHOP).await, "it's turned off");
+    assert_eq!(desk.why_not(SHOP).await, "it was removed");
     desk.acme.turned(true);
+    desk.acme.signs_in().await;
+    desk.acme.asked();
     desk.acme
         .keeps(package(|its| its["sends_threads"] = json!(false)));
     assert!(desk.why_not(SHOP).await.contains("didn't say"));
@@ -296,10 +298,9 @@ async fn it_ends_when_somebody_signs_out_or_removes_it() {
 }
 
 #[tokio::test]
-async fn off_keeps_the_choice_and_sends_only_what_began_after_its_on_again() {
+async fn off_forgets_the_choice_and_only_what_begins_after_the_next_one_is_sent() {
     let desk = Desk::opens().await;
     desk.picks(SHOP).await;
-    let picked = desk.destination();
     desk.has_one_waiting(4);
     let before = now_ms();
     desk.acme.turned(false);
@@ -309,8 +310,9 @@ async fn off_keeps_the_choice_and_sends_only_what_began_after_its_on_again() {
     assert_eq!(desk.office.waiting(), 0);
 
     desk.acme.turned(true);
-    let is = desk.destination().unwrap();
-    assert_eq!(Some(&is.dsn), picked.as_ref().map(|its| &its.dsn));
+    desk.acme.signs_in().await;
+    assert_eq!(desk.destination(), None, "somebody picks again");
+    desk.picks(SHOP).await;
     desk.ends(6, before - 1);
     assert_eq!(desk.office.waiting(), 0, "it began before it was on again");
     desk.ends(7, now_ms());
@@ -333,7 +335,7 @@ async fn turning_it_off_ends_a_choice_thats_under_way() {
     desk.acme.turned(true);
     desk.acme.answers_again();
     let why = meh_testing::soon(late).await.unwrap().unwrap_err();
-    assert!(why.to_string().contains("changed meanwhile"), "{why}");
+    assert_eq!(why.to_string(), "sign in again");
     assert_eq!(desk.destination(), None);
 }
 

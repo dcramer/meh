@@ -1,5 +1,5 @@
 use crate::{
-    chips::NO_AGENT_IS_ON,
+    chips::NO_AGENTS,
     logos,
     look::look,
     over::{Line, Sits, below, then},
@@ -134,13 +134,13 @@ impl Shell {
         };
         let hub = self.hub.read(cx);
         if hub.index.state.agents_on().next().is_none() {
-            let turn_on = Line {
+            let add = Line {
                 icon: Some("puzzle"),
-                ..Line::new("Turn one on…", |shell, window, cx| {
+                ..Line::new("Add one…", |shell, window, cx| {
                     shell.go(At::Settings(Page::Extensions), window, cx);
                 })
             };
-            return below(vec![Line::note(NO_AGENT_IS_ON)], vec![turn_on]);
+            return below(vec![Line::note(NO_AGENTS)], vec![add]);
         }
         let now = meh_client::now_ms();
         let on = self.composer.start().on.as_ref();

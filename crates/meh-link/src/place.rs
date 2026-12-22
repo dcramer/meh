@@ -119,22 +119,18 @@ pub fn why_off(index: &Index, on: Option<DeviceId>, profile: ProfileId) -> Optio
 
 pub fn why_agent_is_off(index: &Index, on: Option<DeviceId>, agent: Harness) -> Option<String> {
     if index.state.agent_is_off(agent) {
-        return Some(is_off(agent));
+        return Some(format!("{} was removed", agent.name()));
     }
     let id = on.filter(|id| !is_chosen(index, agent.slug(), *id))?;
-    Some(format!(
-        "{} on {}",
-        is_off(agent),
-        index.state.device_name(id)
-    ))
+    Some(is_off_on(agent, &index.state.device_name(id)))
 }
 
 pub fn runs_agent(index: &Index, id: DeviceId, agent: Harness) -> bool {
     why_agent_is_off(index, Some(id), agent).is_none()
 }
 
-fn is_off(agent: Harness) -> String {
-    format!("{} is off", agent.name())
+fn is_off_on(agent: Harness, place: &str) -> String {
+    format!("{} is off on {place}", agent.name())
 }
 
 pub fn is_chosen_by_what_it_says(index: &Index, id: DeviceId) -> bool {
@@ -723,7 +719,7 @@ fn choose_among(
         } else {
             kind_of(on, "every")
         };
-        return Err(format!("{} on {place}", is_off(shared.harness)).into());
+        return Err(is_off_on(shared.harness, &place).into());
     }
     let first = left[0];
     left.retain(|id| could_be_in_one(*id).is_ok());
@@ -1503,7 +1499,7 @@ mod tests {
         state
             .extensions_off
             .insert(Harness::Codex.slug().to_owned());
-        assert_eq!(bench.pick(codex, "a"), refused("Codex is off"));
+        assert_eq!(bench.pick(codex, "a"), refused("Codex was removed"));
     }
 
     fn has_codex(info: &mut WorkerInfo) {

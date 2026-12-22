@@ -186,7 +186,7 @@ fn has_a_sign_in(settings: &shared::State, whose: Whose) -> bool {
         Whose::Connector(id) => settings.connectors.get(&id).is_some_and(signs_in),
         Whose::Extension(id) => {
             let kept = settings.extensions.get(id.as_str());
-            kept.is_some_and(|kept| kept.account().is_some())
+            settings.has_on(id.as_str()) && kept.is_some_and(|kept| kept.account().is_some())
         }
     }
 }

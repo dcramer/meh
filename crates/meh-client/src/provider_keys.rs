@@ -151,8 +151,8 @@ pub fn asks_to_turn_off(state: &State, key: KeyId, agent: Harness) -> String {
 
 pub fn asks_to_turn_on(agent: Harness) -> (String, String) {
     let name = agent.name();
-    let what = format!("{name} is off. This turns it on for your other profiles too.");
-    (format!("Turn on {name}?"), what)
+    let what = format!("{name} was removed. This adds it for your other profiles too.");
+    (format!("Add {name} back?"), what)
 }
 
 pub fn turning_agent(state: &State, key: KeyId, its: &KeysAgent, on: bool) -> Vec<Change> {
@@ -379,7 +379,7 @@ pub fn turning_provider_on(state: &State, key: KeyId) -> Option<(String, Change)
     let (_, its) = state.paid_with(key).next()?;
     let extension = its.account.provider()?.to_owned();
     let is_off = state.extensions.contains_key(&extension) && !state.has_on(&extension);
-    let why = format!("{} is off", state.extension_name(&extension));
+    let why = format!("{} was removed", state.extension_name(&extension));
     is_off.then_some((
         why,
         Change::TurnExtension {

@@ -1540,7 +1540,7 @@ async fn turned_off_nothing_waits_for_github_and_an_agent_hears_that_its_off() {
     let worker = desk.worker();
     assert_eq!(worker.summary(thread).unwrap().waits, []);
     let heard = worker.last_message(thread).unwrap().unwrap();
-    assert!(heard.contains("GitHub is turned off"), "{heard}");
+    assert!(heard.contains("GitHub was removed"), "{heard}");
     for (name, about) in [
         ("pr_open", json!({"title": "Fix it", "body": "Why"})),
         ("pr_status", json!({})),
@@ -1548,7 +1548,7 @@ async fn turned_off_nothing_waits_for_github_and_an_agent_hears_that_its_off() {
         ("wait", json!({"on": ["review"]})),
     ] {
         let why = uses(name, about).await.unwrap_err().to_string();
-        assert!(why.contains("GitHub is turned off"), "{name}: {why}");
+        assert!(why.contains("GitHub was removed"), "{name}: {why}");
     }
     uses("wait", json!({"deadline": "5m"})).await.unwrap();
     assert!(!has_a_panel().await);
@@ -1557,10 +1557,11 @@ async fn turned_off_nothing_waits_for_github_and_an_agent_hears_that_its_off() {
     assert_eq!(github.told(), [""; 0]);
 
     turned(true).await;
+    assert!(!github::carries(gateway, remote.worker, "acme/api"));
+    sign_in(&github, &remote.app, &mut news, &mut index).await;
     assert!(has_a_panel().await);
     assert!(github::carries(gateway, remote.worker, "acme/api"));
     uses("pr_status", json!({})).await.unwrap();
-    assert_eq!(github.how.lock().unwrap().issued, 1, "still signed in");
 
     let says = async |title: &str| {
         let link = json!({"label": "Sign in", "link": "meh://extension/github", "primary": false});
@@ -1580,5 +1581,5 @@ async fn turned_off_nothing_waits_for_github_and_an_agent_hears_that_its_off() {
     says("GitHub isn't signed in").await;
     turned(false).await;
     let why = remote.clicks(thread, Value::Null).await.unwrap_err();
-    assert!(why.to_string().contains("GitHub is turned off"), "{why}");
+    assert!(why.to_string().contains("GitHub was removed"), "{why}");
 }

@@ -262,6 +262,8 @@ async fn an_offer_is_added_as_it_was_shown_and_only_once() {
         scopes: json!({"say": true}),
         account: Value::Null,
         commands: Value::Null,
+        agent: Value::Null,
+        provider: Value::Null,
         sends_threads: false,
         settings_writes: false,
         runs: None,
@@ -325,7 +327,6 @@ async fn an_update_that_wants_nothing_more_comes_by_itself_and_changes_no_choice
     let id = ProjectId::made_at(1);
     its.bench.gateway.set(project(id, "api")).unwrap();
     its.has(from(OLD, toy(&scopes, "1")));
-    its.turned(false);
     let (by, choice) = (TOY.to_owned(), Some(json!("this")));
     let chosen = Change::ProjectChoice {
         project: id,
@@ -344,7 +345,6 @@ async fn an_update_that_wants_nothing_more_comes_by_itself_and_changes_no_choice
     its.is_updated_to(&newer.mark()).await;
     let kept = its.kept().unwrap();
     assert_eq!(kept.release, Some(Version::own().to_string()));
-    assert!(!its.is_on());
     let state = its.bench.gateway.index().state;
     assert_eq!(state.projects[&id].choices[TOY], json!("this"));
     assert_eq!(its.packages(), [newer.mark()]);
@@ -365,7 +365,6 @@ async fn an_update_from_meh_that_wants_more_installs_itself_unless_updates_are_o
         for updates_itself in [true, false] {
             let its = Office::offering(old.clone());
             its.has(from(OLD, old.clone()));
-            its.turned(false);
             let works = its.works();
             its.is_updated_to(&old.mark()).await;
             let updates = Change::AutomaticUpdates { on: updates_itself };
@@ -378,10 +377,43 @@ async fn an_update_from_meh_that_wants_more_installs_itself_unless_updates_are_o
                 its.updates(&offer.mark).await.unwrap();
             }
             its.is_updated_to(&newer.mark()).await;
-            assert!(!its.is_on(), "updating doesn't turn it on");
             works.abort();
         }
     }
+}
+
+#[tokio::test]
+async fn one_that_was_only_turned_off_is_offered_and_added_as_it_is_now() {
+    let its = Office::offering(toy(&json!({}), "1"));
+    let old = its.offered().await.mark;
+    its.adds(&old).await.unwrap();
+    its.turned(false);
+    let offer = its.offered().await;
+    assert_eq!((&offer.mark, offer.yours), (&old, Yours::Nothing));
+
+    let newer = toy(&json!({}), "2");
+    its.offers(newer.clone());
+    let refused = its.updates(&newer.mark()).await.unwrap_err();
+    assert!(!its.is_on(), "{refused}");
+    its.adds(&newer.mark()).await.unwrap();
+    assert!(its.is_on());
+    assert_eq!(its.mark(), newer.mark());
+}
+
+#[tokio::test]
+async fn one_of_your_own_that_was_turned_off_comes_back_as_yours() {
+    let its = Office::offering(toy(&json!({}), "1"));
+    let mine = toy(&json!({"say": true}), "mine");
+    its.keeps(mine.clone()).await.unwrap();
+    its.turned(false);
+    let offer = its.offered().await;
+    assert_eq!((&offer.mark, offer.yours), (&mine.mark(), Yours::Nothing));
+    its.adds(&offer.mark).await.unwrap();
+    assert!(its.is_on());
+    assert_eq!(
+        (its.mark(), its.kept().unwrap().release),
+        (mine.mark(), None)
+    );
 }
 
 #[tokio::test]
@@ -436,6 +468,7 @@ fn whats_newer_and_wants_more_is_judged_by_release_and_contents() {
             packages: [(mark, had)].into(),
             offered: vec![],
             shipped: vec![],
+            in_the_app: vec![],
             newest_commands: BTreeMap::new(),
         };
         let settings = shared::State {
@@ -850,7 +883,7 @@ impl Shipping {
 const SENTRY: &str = "sentry";
 
 #[tokio::test]
-async fn what_ships_with_meh_is_on_from_the_start_and_can_be_turned_off_but_not_removed() {
+async fn what_ships_with_meh_is_on_from_the_start_and_comes_back_after_its_removed() {
     let its = Shipping::started().await;
     let gateway = &its.bench.gateway;
     let state = gateway.index().state;
@@ -863,21 +896,43 @@ async fn what_ships_with_meh_is_on_from_the_start_and_can_be_turned_off_but_not_
 
     let laptop = Laptop::joins(gateway);
     let caller = gateway.lets_in(laptop.id, &[Scope::Admin]).unwrap();
-    let offers = get_offers(gateway.clone(), caller, GetOfferedExtensions {}).await;
-    let mut offers = offers.unwrap().offers.into_iter();
-    assert!(offers.all(|offer| offer.extension != SENTRY));
-
-    let extension = SENTRY.to_owned();
-    let refused = gateway.set(Change::RemoveExtension { extension });
-    assert!(refused.unwrap_err().to_string().contains("comes with meh"));
-    let turned = |on| {
-        let extension = SENTRY.to_owned();
-        gateway.set(Change::TurnExtension { extension, on })
+    let offered = async |id: &str| {
+        let offers = get_offers(gateway.clone(), caller.clone(), GetOfferedExtensions {}).await;
+        let mut offers = offers.unwrap().offers.into_iter();
+        offers.find(|offer| offer.extension == id)
     };
-    turned(false).unwrap();
+    let removes = |id: &str| {
+        let extension = id.to_owned();
+        gateway.set(Change::RemoveExtension { extension }).unwrap();
+    };
+    let adds = async |offer: OfferedExtension| {
+        let (extension, mark) = (offer.extension, offer.mark);
+        let from = ExtensionFrom::Offer { extension, mark };
+        add_extension(gateway.clone(), caller.clone(), AddExtension { from }).await
+    };
+    let ours = ours_in(&gateway.index().state.extensions["codex"].manifest).unwrap();
+    assert!(ours.agent.is_some());
+    for id in [SENTRY, GITHUB, "codex", "openrouter", "files", "changes"] {
+        assert_eq!(offered(id).await, None, "{id}");
+        removes(id);
+        assert!(!gateway.index().state.has_on(id), "{id}");
+        let offer = offered(id).await.unwrap();
+        assert_eq!(offer.yours, Yours::Nothing, "{id}");
+        assert_eq!(offer.agent.is_null(), id != "codex", "{id}");
+        assert_eq!(offer.provider.is_null(), id != "openrouter", "{id}");
+        adds(offer).await.unwrap();
+        assert!(!gateway.index().state.extensions_off.contains(id), "{id}");
+        assert_eq!(offered(id).await, None, "{id}");
+    }
+
+    removes(SENTRY);
     let mark = its.ships_for("c2");
     its.is_kept_as(|kept| kept.mark == mark).await;
     assert!(!gateway.index().state.has_on(SENTRY));
+    let offer = offered(SENTRY).await.unwrap();
+    assert_eq!(offer.mark, mark);
+    adds(offer).await.unwrap();
+    assert!(gateway.index().state.has_on(SENTRY));
 }
 
 #[tokio::test]

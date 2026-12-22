@@ -142,7 +142,7 @@ export type FileChange = { path: string, added: number, removed: number };
 export type Held =
   | { "by": "away", device: string }
   | { "by": "limit", device: string, most: number, ahead: number }
-  | { "by": "agent_off", words: string, can_turn_on: boolean };
+  | { "by": "agent_off", words: string, undone_with: string | null };
 
 export type Host = { platform: Platform, hasPanel: boolean, hasSettings: boolean, isRounded: boolean, frames: string };
 

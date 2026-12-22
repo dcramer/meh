@@ -36,10 +36,19 @@ pub enum Off {
     },
 }
 
+impl Off {
+    pub fn undone_with(&self) -> &'static str {
+        match self {
+            Self::Extension { .. } => "Add back",
+            Self::WithThatKey { .. } => "Turn on",
+        }
+    }
+}
+
 impl fmt::Display for Off {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Extension { name, .. } => write!(f, "{name} is off"),
+            Self::Extension { name, .. } => write!(f, "{name} was removed"),
             Self::WithThatKey { agent, name, .. } => {
                 write!(f, "{} is off for {name}", agent.name())
             }

@@ -570,7 +570,7 @@ async fn asks(bench: &Bench) -> String {
 }
 
 #[tokio::test]
-async fn off_is_like_signed_out_but_says_so_and_the_sign_in_is_kept() {
+async fn off_signs_out_and_says_that_it_was_removed() {
     let github = Pretend::starts().await;
     let bench = github.bench();
     assert_eq!(
@@ -578,7 +578,6 @@ async fn off_is_like_signed_out_but_says_so_and_the_sign_in_is_kept() {
         "GitHub isn't signed in. Sign in under Settings > Extensions"
     );
     is_signed_in(&bench, now_ms() + 8 * HOUR);
-    let signed_in = bench.gateway.index().github.clone();
     is_turned(&bench, false);
     let off = Account {
         cannot_sign_in: true,
@@ -587,13 +586,15 @@ async fn off_is_like_signed_out_but_says_so_and_the_sign_in_is_kept() {
     assert_eq!(bench.gateway.index().github, off, "no app asks for it");
     assert_eq!(token(&bench), None);
     assert_eq!(asks(&bench).await, GITHUB_IS_OFF);
-    assert_eq!(kept_token(&bench), has("gho-1"));
+    assert_eq!(kept_token(&bench), None);
     assert_eq!(bench.opened_again().github_token(), None);
 
     is_turned(&bench, true);
-    assert_eq!(bench.gateway.index().github, signed_in);
-    assert_eq!(token(&bench), has("gho-1"));
-    assert!(github.seen.lock().unwrap().revoked.is_empty());
+    assert_eq!(token(&bench), None);
+    assert_eq!(
+        asks(&bench).await,
+        "GitHub isn't signed in. Sign in under Settings > Extensions"
+    );
 }
 
 #[tokio::test]

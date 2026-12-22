@@ -140,11 +140,11 @@ fn an_agent_thats_switched_off_keeps_its_profile_and_says_what_is_off() {
     assert_eq!(bench.state.paid_with(bench.key).count(), 2);
 
     bench.state.extensions_off.insert(PROVIDER.to_owned());
-    assert_eq!(bench.says(codex).unwrap(), "Acme is off");
+    assert_eq!(bench.says(codex).unwrap(), "Acme was removed");
     assert_eq!(bench.says(bench.other), None);
     let claude = Harness::ClaudeCode.slug().to_owned();
     bench.state.extensions_off.insert(claude);
-    assert_eq!(bench.says(bench.claude).unwrap(), "Claude Code is off");
+    assert_eq!(bench.says(bench.claude).unwrap(), "Claude Code was removed");
 }
 
 #[test]

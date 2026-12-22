@@ -1,5 +1,8 @@
 use super::dialog::Dialog;
-use crate::{panel::Wants, shell::Shell};
+use crate::{
+    panel::{Listed, Wants},
+    shell::Shell,
+};
 use gpui_kit::*;
 use meh_client::known::Fresh;
 use meh_link::api::extensions::{
@@ -66,9 +69,13 @@ impl State {
     }
 }
 
-pub fn to_add(known: &OfferedExtensions, kept: &BTreeMap<String, Kept>) -> Vec<OfferedExtension> {
-    let is_new = |offer: &&OfferedExtension| !kept.contains_key(&offer.extension);
-    known.offers.iter().filter(is_new).cloned().collect()
+pub fn to_add(known: &OfferedExtensions, listed: &[Listed]) -> Vec<OfferedExtension> {
+    let is_listed = |id: &str| listed.iter().any(|it| it.id == id);
+    let is_new =
+        |offer: &&OfferedExtension| offer.yours == Yours::Nothing && !is_listed(&offer.extension);
+    let mut all: Vec<_> = known.offers.iter().filter(is_new).cloned().collect();
+    all.sort_by_key(|offer| offer.name.to_lowercase());
+    all
 }
 
 pub fn updates(known: &OfferedExtensions, kept: &BTreeMap<String, Kept>) -> Vec<OfferedExtension> {
@@ -123,7 +130,9 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::extension::Package;
+    use crate::panel::Stands;
+    use meh_client::extensions::Kind;
+    use meh_proto::{extension::Package, profile::Harness};
     use serde_json::{Value, json};
     use std::prelude::v1::test;
 
@@ -155,6 +164,40 @@ mod tests {
     }
 
     #[test]
+    fn whats_to_add_is_what_you_dont_have_by_name() {
+        let named = |id: &str, name: &str, yours| OfferedExtension {
+            extension: id.into(),
+            name: name.into(),
+            ..offer(yours, 1, Value::Null)
+        };
+        let known = OfferedExtensions {
+            offers: vec![
+                named("own:web", "web", Yours::Nothing),
+                named("files", "Files", Yours::Nothing),
+                named("own:toy", "Toy", Yours::Current),
+                named("codex", "Codex", Yours::Nothing),
+            ],
+            ..OfferedExtensions::default()
+        };
+        let names = |listed: &[Listed]| {
+            let all = to_add(&known, listed).into_iter();
+            all.map(|offer| offer.name).collect::<Vec<_>>()
+        };
+        assert_eq!(names(&[]), ["Codex", "Files", "web"]);
+        let codex = Listed {
+            id: "codex".into(),
+            name: "Codex".into(),
+            icon: "puzzle".into(),
+            about: String::new(),
+            is_experimental: false,
+            agent: Some(Harness::Codex),
+            kind: Kind::Agent,
+            stands: Stands::Works,
+        };
+        assert_eq!(names(&[codex]), ["Files", "web"], "it was just added");
+    }
+
+    #[test]
     fn an_update_is_shown_until_you_have_it_and_if_this_app_can_say_what_it_wants() {
         let older = Yours::Older { wants_more: true };
         let shows = |offer: OfferedExtension, mark: &str| {
@@ -165,8 +208,7 @@ mod tests {
                 ..OfferedExtensions::default()
             };
             let kept = [("own:toy".to_owned(), kept)].into();
-            assert!(to_add(&known, &kept).is_empty());
-            assert_eq!(to_add(&known, &BTreeMap::new()).len(), 1);
+            assert!(to_add(&known, &[]).is_empty());
             assert!(updates(&known, &BTreeMap::new()).is_empty());
             !updates(&known, &kept).is_empty()
         };

@@ -157,12 +157,13 @@ impl At {
             Self::Profile(id) => state.profiles.contains_key(&id),
             Self::KeyModels(key) => state.paid_with(key).next().is_some(),
             Self::ExtensionSettings(id) => {
-                state.extensions.contains_key(id.as_str()) || is_ours(id.as_str())
+                let is_there = state.extensions.contains_key(id.as_str()) || is_ours(id.as_str());
+                is_there && state.shows(id.as_str())
             }
             Self::Connector(_) | Self::ConnectorTools(_) => self
                 .whose()
                 .is_some_and(|its| connectors::row_of(index, its).is_some()),
-            Self::PageOfAccount(id) => state.extensions.contains_key(id.as_str()),
+            Self::PageOfAccount(id) => state.has_on(id.as_str()),
             Self::Skills(id) => id.find(state).is_some(),
             Self::Device(id) => state.devices.contains_key(&id),
             _ => true,
@@ -774,7 +775,7 @@ impl Shell {
         }
     }
 
-    fn is_there(&self, at: At, cx: &App) -> bool {
+    pub fn is_there(&self, at: At, cx: &App) -> bool {
         at.is_in(&self.hub.read(cx).index)
     }
 
@@ -1032,8 +1033,8 @@ impl Shell {
                 let index = &self.hub.read(cx).index;
                 let listed = index.threads.get(&thread);
                 let turns_on = listed.and_then(|it| turning_on(index, it.summary.profile));
-                if let Some(change) = turns_on {
-                    self.change(change, cx);
+                if let Some(undo) = turns_on {
+                    self.change(undo.change, cx);
                 }
             }
             Wants::ChangeLimit => {
@@ -1140,7 +1141,14 @@ impl Shell {
             return self.go(At::Thread(thread), window, cx);
         }
         if let Some(id) = meh_client::read_extension_page(url) {
-            return self.go(At::ExtensionSettings(id), window, cx);
+            let page = At::ExtensionSettings(id);
+            let is_there = self.is_there(page, cx);
+            let to = if is_there {
+                page
+            } else {
+                At::Settings(Page::Extensions)
+            };
+            return self.go(to, window, cx);
         }
         if local_port(url).is_some() && self.side.has_a_thread() {
             return self.open_page(url, window, cx);
@@ -1939,5 +1947,34 @@ impl Shell {
         if self.setup.is_none() {
             self.show_list(Kind::Keys, window, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meh_proto::extension::{Kept, Package};
+    use std::prelude::v1::test;
+
+    #[test]
+    fn the_pages_of_an_extension_are_there_until_its_removed_also_of_one_in_the_app() {
+        let mut index = Index::default();
+        let sentry = std::fs::read_to_string("../meh-extensions/extensions/sentry/plugin.json");
+        let sentry = Kept::without_files(&Package::new(sentry.unwrap(), ""));
+        index.state.extensions.insert("sentry".to_owned(), sentry);
+        let id = |id: &str| id.parse::<ExtensionId>().unwrap();
+        let sentry_tools = At::ConnectorTools(id("sentry").into());
+        for (at, name) in [
+            (At::ExtensionSettings(id("files")), "files"),
+            (At::ExtensionSettings(id("sentry")), "sentry"),
+            (sentry_tools, "sentry"),
+        ] {
+            assert!(at.is_in(&index), "{at:?}");
+            index.state.extensions_off.insert(name.to_owned());
+            assert!(!at.is_in(&index), "{at:?}");
+            index.state.extensions_off.remove(name);
+            assert!(at.is_in(&index), "it was added back: {at:?}");
+        }
+        assert!(!At::ExtensionSettings(id("own:toy")).is_in(&index));
     }
 }

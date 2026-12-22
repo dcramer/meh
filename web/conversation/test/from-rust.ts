@@ -212,7 +212,7 @@ export const hosts: Host[] = [
 export const held: Held[] = [
   {"by":"away","device":"desk"},
   {"by":"limit","device":"desk","most":1,"ahead":1},
-  {"by":"agent_off","words":"Codex is off","can_turn_on":true},
+  {"by":"agent_off","words":"Codex was removed","undone_with":"Add back"},
 ];
 
 export const tells: Tell[] = [

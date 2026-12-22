@@ -147,14 +147,24 @@ pub fn would_stop(index: &Index, change: &Change, now: u64) -> usize {
 pub fn what_turning_off_stops(index: &Index, change: &Change, now: u64) -> Option<String> {
     let stops = would_stop(index, change, now);
     let threads = words::count(stops as u64, "working thread");
-    (stops > 0).then(|| {
-        format!("{threads} will stop. Nothing is lost, and you can go on once it's on again.")
-    })
+    let once = match change {
+        Change::RemoveExtension { .. } => "you add it back",
+        _ => "it's on again",
+    };
+    (stops > 0)
+        .then(|| format!("{threads} will stop. Nothing is lost, and you can go on once {once}."))
 }
 
-pub fn turning_on(index: &Index, profile: ProfileId) -> Option<Change> {
+pub struct Undo {
+    pub words: &'static str,
+    pub change: Change,
+}
+
+pub fn turning_on(index: &Index, profile: ProfileId) -> Option<Undo> {
     let on = true;
-    Some(match index.state.whats_off(profile)? {
+    let off = index.state.whats_off(profile)?;
+    let words = off.undone_with();
+    let change = match off {
         Off::Extension { id, .. } => Change::TurnExtension { extension: id, on },
         Off::WithThatKey { key, agent, .. } => Change::KeyAgent {
             key,
@@ -162,7 +172,8 @@ pub fn turning_on(index: &Index, profile: ProfileId) -> Option<Change> {
             profile,
             on,
         },
-    })
+    };
+    Some(Undo { words, change })
 }
 
 pub(crate) fn found(index: &Index, now: &NewestAgents) -> Vec<String> {

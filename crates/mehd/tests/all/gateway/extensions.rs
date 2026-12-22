@@ -691,17 +691,16 @@ async fn what_an_extension_kept_goes_when_its_removed_and_only_then() {
     let archive = ArchiveThread { thread: two };
     remote.app.ask(archive).await.unwrap();
 
-    for op in [Asks::Extension(package("2")), turned(false), turned(true)] {
-        change(&remote.app, [op]).await;
-        remote.has_heard_all().await;
-    }
+    change(&remote.app, [Asks::Extension(package("2"))]).await;
+    remote.has_heard_all().await;
     assert_eq!(remote.noted(one), Some(json!(1)));
     assert_eq!(remote.noted(two), Some(json!(2)));
     assert_eq!(remote.chosen(), Some(json!("acme/calc")));
 
-    change(&remote.app, [is_removed()]).await;
+    change(&remote.app, [turned(false)]).await;
     remote.has_forgotten(&[one, two]).await;
     assert_eq!(remote.chosen(), None);
+    change(&remote.app, [turned(true), is_removed()]).await;
     let summary = remote.desk.worker().summary(two).unwrap();
     assert!(summary.archived.is_some());
 
@@ -855,7 +854,7 @@ async fn a_device_is_tagged_for_as_long_as_what_one_needs_is_there() {
     change(&remote.app, [Asks::Extension(checking(code))]).await;
     remote.is_tagged(true).await;
     let again = remote.there().installation;
-    assert_eq!((first, again.is_some()), (None, true));
+    assert!(first.is_some() && again.is_some() && first != again);
     remote.serves(thread, true).await;
     let show = json!({"picture": "one", "title": "To-dos"});
     let data = remote.calls(thread, "show", show).await.unwrap();

@@ -294,7 +294,19 @@ async fn it_goes_when_you_sign_out_or_remove_the_extension() {
         on: false,
     };
     gateway.set(off).unwrap();
-    assert!(shop.token().is_some(), "one that's off keeps it");
+    assert!(!shop.holds() && shop.rows().is_empty());
+    let asked = StartSignIn {
+        connector: shop.whose,
+        redirect: REDIRECT.into(),
+    };
+    let caller = shop.office.caller();
+    let started = start(gateway.clone(), caller, asked).await;
+    assert!(started.is_err(), "nobody signs in to one that's off");
+    let on = Change::TurnExtension {
+        extension: ID.to_owned(),
+        on: true,
+    };
+    gateway.set(on).unwrap();
     let url = shop.starts().await;
     shop.removes();
     assert!(!shop.holds() && shop.rows().is_empty());

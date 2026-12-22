@@ -84,10 +84,10 @@ impl Shell {
     ) -> Option<AnyElement> {
         let index = &self.hub.read(cx).index;
         if let Some((why, change)) = turning_provider_on(&index.state, key) {
-            let turn_on = ui::button("turn-on", "Turn on", Weight::Plain, cx)
+            let add_back = ui::button("add-back", "Add back", Weight::Plain, cx)
                 .on_click(cx.listener(move |shell, _, _, cx| shell.change(change.clone(), cx)));
             let row = Row::new(why).lead(needs_you(cx));
-            return Some(group([row.control(turn_on).render(cx)]));
+            return Some(group([row.control(add_back).render(cx)]));
         }
         let row = Row::new(provider_keys::why_its_refused(index, key)?).lead(needs_you(cx));
         let replace = ui::button("replace-key", "Replace key", Weight::Plain, cx).on_click(
@@ -126,7 +126,7 @@ impl Shell {
                             shell.change(change, cx);
                         }
                     });
-                    return shell.confirm(asks, what, "Turn on", turns, window, cx);
+                    return shell.confirm(asks, what, "Add back", turns, window, cx);
                 }
                 let asks = provider_keys::asks_to_turn_off(state, key, agent);
                 for change in changes {

@@ -296,7 +296,7 @@ fn an_extensions_tools_follow_the_same_rule_and_the_extension_stays_on() {
     all.state.remove_project(project(WEB));
     assert!(all.state.extensions_used_in.is_empty());
     all.turns(id, Within::Projects, false).unwrap();
-    all.state.remove_extension("own:acme", 1);
+    all.state.remove_extension("own:acme", 1).unwrap();
     assert!(all.state.extensions_used_in.is_empty());
 
     let panel = extension(&mut all, "own:panel", json!({}));

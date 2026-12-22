@@ -19,7 +19,7 @@ pub enum Held {
     },
     AgentOff {
         words: String,
-        can_turn_on: bool,
+        undone_with: Option<&'static str>,
     },
 }
 
@@ -30,8 +30,9 @@ pub fn of(index: &Index, thread: ThreadId) -> Option<Held> {
     if let Some(words) =
         place::why_off(index, Some(listed.worker), profile).filter(|_| !is_archived)
     {
-        let can_turn_on = !index.state.is_on(profile);
-        return Some(Held::AgentOff { words, can_turn_on });
+        let off = index.state.whats_off(profile);
+        let undone_with = off.map(|off| off.undone_with());
+        return Some(Held::AgentOff { words, undone_with });
     }
     let held = listed.there.held?;
     let device = index.state.devices.get(&listed.worker)?.name.clone();
@@ -106,8 +107,8 @@ mod tests {
         bench.index.state.profiles.insert(its, profile);
         bench.turn_off(Harness::Codex);
         let off = Held::AgentOff {
-            words: "Codex is off".to_owned(),
-            can_turn_on: true,
+            words: "Codex was removed".to_owned(),
+            undone_with: Some("Add back"),
         };
         assert_eq!(of(&bench.index, thread), Some(off), "that's what to change");
     }

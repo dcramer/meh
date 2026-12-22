@@ -96,7 +96,9 @@ known! {
     GetKeysCredit: |it, index| Version::newest_of(ends_of(&index.state, it.key));
     GetKeysModels: |it, index| Version::newest_of(what_models_depend_on(&index.state, it.key));
     GetLoad: |_it, _index| Version::newest();
-    GetOfferedExtensions: |_it, index| Version::newest_of(&index.state.extensions);
+    GetOfferedExtensions: |_it, index| {
+        Version::newest_of((&index.state.extensions, &index.state.extensions_off))
+    };
     GetProjectGuide: |_it, _index| Version::newest();
     GetThreadUsage: |it, index| Version::newest_of(with_those_below(index, it.thread)),
         with it.thread, at most every USED_AT_MOST_EVERY_MS;

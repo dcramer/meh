@@ -59,6 +59,8 @@ impl Offer {
             scopes: its["scopes"].clone(),
             account: its["account"].clone(),
             commands: its["commands"].clone(),
+            agent: its["agent"].clone(),
+            provider: its["provider"].clone(),
             sends_threads: its["sends_threads"] == true,
             settings_writes: its["settings_writes"] == true,
             runs: program.map(|program| program.words()),
@@ -109,6 +111,34 @@ pub(super) fn yours(state: &State, settings: &shared::State, offer: &Offer, own:
             }
         }
     }
+}
+
+pub(super) fn now(state: &State, settings: &shared::State, own: Version) -> Vec<(Offer, Yours)> {
+    let is_removed = |id: &str| settings.extensions_off.contains(id);
+    let offered = state.offered.iter().filter_map(|offer| {
+        let yours = match yours(state, settings, offer, own) {
+            Yours::Own | Yours::Unknown if is_removed(&offer.id) => return None,
+            _ if is_removed(&offer.id) => Yours::Nothing,
+            yours => yours,
+        };
+        Some((offer.clone(), yours))
+    });
+    let mut all: Vec<_> = offered.collect();
+    let kept = settings.extensions.iter().filter_map(|(id, kept)| {
+        Some(Offer {
+            id: id.clone(),
+            mark: kept.mark.clone(),
+            package: state.packages.get(&kept.mark)?.clone(),
+        })
+    });
+    let removed = kept.chain(state.in_the_app.iter().cloned());
+    let removed = removed.filter(|offer| is_removed(&offer.id));
+    for offer in removed {
+        if !all.iter().any(|(its, _)| its.id == offer.id) {
+            all.push((offer, Yours::Nothing));
+        }
+    }
+    all
 }
 
 pub(super) fn is_within(offered: &Package, had: &Package) -> bool {

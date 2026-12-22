@@ -88,7 +88,7 @@ fn said(board: &Board, shown: &Shown, is_looked_at: bool, now_ms: u64) -> Value 
             "name": its.agent.name(),
             "icon": agent_icon(its.agent),
             "detail": match its.is_turned_off {
-                true => Some("Turned off".to_owned()),
+                true => Some("Removed".to_owned()),
                 false => its.only,
             },
             "is_on": its.is_on,
@@ -225,7 +225,7 @@ mod tests {
         let said = keys.news(&board, true, 0).expect("its page");
         let codex = &said["agents"][1];
         assert_eq!(codex["is_turned_off"], true);
-        assert_eq!(codex["detail"], "Turned off");
+        assert_eq!(codex["detail"], "Removed");
         assert_eq!(turning(&board.index, key, "codex", true), (vec![], None));
     }
 

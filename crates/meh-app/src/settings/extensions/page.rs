@@ -3,8 +3,8 @@ use crate::{
     emblem,
     look::look,
     names::Named as _,
-    over::{Line, then},
-    panel::{Permissions, Stands},
+    over::then,
+    panel::Permissions,
     rows::{Head, Row, group, section_of},
     shell::{At, Shell},
     ui::{self, Weight, sentence},
@@ -12,17 +12,18 @@ use crate::{
 use gpui_kit::*;
 use meh_client::{
     connectors::{self, Row as Service},
-    extensions, servers, words,
+    extensions::{self, Kind},
+    servers, words,
 };
 use meh_link::{
     api::{
         exports::GoesTo,
         settings::Change,
-        work::{Key, Kind},
+        work::{self, Key},
     },
     shared::Whose,
 };
-use meh_proto::extension::{Account, ExtensionId, is_own};
+use meh_proto::extension::{Account, ExtensionId};
 
 impl Shell {
     pub fn render_extension_page(
@@ -48,12 +49,12 @@ impl Shell {
             .below(self.at, &cx.weak_entity(), cx);
         let head = match site {
             Some(site) => head.about(ui::quiet(site, cx)),
-            None if listed.agent.is_some() || listed.is_a_provider => {
+            None if matches!(listed.kind, Kind::Agent | Kind::Provider) => {
                 head.about(ui::quiet(listed.about.clone(), cx))
             }
             None => head,
         };
-        let head = head.action(self.what_you_can_do(id, &listed.name, &listed.stands, cx));
+        let head = head.action(self.what_you_can_do(id, &listed.name, cx));
         let mut content = vec![head.render()];
         if let Some(why) = self.why_it_stands_idle(&listed.stands, cx) {
             content.push(group([Row::new(why).refused(true).render(cx)]));
@@ -73,8 +74,7 @@ impl Shell {
             let last = self.what_agents_get(id, its, cx);
             content.extend((!last.is_empty()).then(|| group(last)));
         }
-        let is_on = self.hub.read(cx).index.state.has_on(id.as_str());
-        content.extend(is_on.then(|| self.render_used_in(id.into(), cx)).flatten());
+        content.extend(self.render_used_in(id.into(), cx));
         if let Some(it) = self.extension(id.as_str(), cx) {
             let does = Permissions::of(&*it).side_by_side(cx);
             content.push(section_of("What it does", div(), does));
@@ -86,70 +86,27 @@ impl Shell {
         content
     }
 
-    fn what_you_can_do(
-        &self,
-        id: ExtensionId,
-        name: &str,
-        stands: &Stands,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let update = self.take_update_button(id.as_str(), cx);
-        let more = is_own(id.as_str()).then(|| self.more_of_extension(id, name.to_owned(), cx));
-        let switch =
-            (*stands == Stands::Works).then(|| self.switch_of(id.to_string(), name.to_owned(), cx));
+    fn what_you_can_do(&self, id: ExtensionId, name: &str, cx: &mut Context<Self>) -> Div {
+        let title = format!("Remove {name}?");
+        let remove = ui::button("remove", "Remove", Weight::Plain, cx).on_click(cx.listener(
+            move |shell, _, window, cx| {
+                let index = &shell.hub.read(cx).index;
+                let does = extensions::what_removing_does(index, id, meh_client::now_ms());
+                let remove = then(move |shell: &mut Self, _, cx| {
+                    let extension = id.to_string();
+                    shell.change(Change::RemoveExtension { extension }, cx);
+                });
+                shell.confirm_removal(title.clone(), does, vec![], "Remove", remove, window, cx);
+            },
+        ));
         div()
             .flex()
             .flex_none()
             .items_center()
             .gap(px(12.))
             .h(px(32.))
-            .children(update)
-            .children(more)
-            .children(switch)
-    }
-
-    fn more_of_extension(
-        &self,
-        id: ExtensionId,
-        name: String,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        const MORE: &str = "more-of-extension";
-        ui::more(MORE, &self.spots, &self.holes, cx).on_click(cx.listener(
-            move |shell, _, window, cx| {
-                let at = shell.spots.menu(MORE);
-                shell.show_extension_menu(id, name.clone(), at, window, cx);
-            },
-        ))
-    }
-
-    fn show_extension_menu(
-        &mut self,
-        id: ExtensionId,
-        name: String,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let remove = Line::new("Remove…", move |shell, window, cx| {
-            shell.confirm_removal(
-                format!("Remove {name}?"),
-                "It goes from every thread, on all your computers, and so do its notes.",
-                vec![],
-                "Remove extension",
-                then(move |shell, _, cx| {
-                    let extension = id.to_string();
-                    shell.change(Change::RemoveExtension { extension }, cx);
-                }),
-                window,
-                cx,
-            );
-        });
-        let remove = Line {
-            danger: true,
-            ..remove
-        };
-        self.show_menu(at, vec![remove], window, cx);
+            .children(self.take_update_button(id.as_str(), cx))
+            .child(remove)
     }
 
     fn render_runs_on(&self, id: ExtensionId, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -256,24 +213,13 @@ impl Shell {
 
     fn where_threads_go(&self, id: ExtensionId, cx: &App) -> Option<AnyElement> {
         let index = &self.hub.read(cx).index;
-        let row = match index.state.has_on(id.as_str()) {
-            false => {
-                let kept = index.state.destinations.get(&id)?;
-                Row::new("Send your threads to")
-                    .icon("send", cx)
-                    .detail(kept.label.clone())
-                    .state("Off", cx)
-            }
-            true => {
-                let goes_to = index.state.threads_go_to()?;
-                let is_its = matches!(goes_to, GoesTo::Extension { id: its, .. } if its == id);
-                let doing = index.work.get(&Key::new(Kind::Exports, ""));
-                let why = doing.filter(|_| is_its)?.trouble.as_deref()?;
-                Row::new("Couldn't send your threads")
-                    .detail(sentence(why))
-                    .refused(true)
-            }
-        };
+        let goes_to = index.state.threads_go_to()?;
+        let is_its = matches!(goes_to, GoesTo::Extension { id: its, .. } if its == id);
+        let doing = index.work.get(&Key::new(work::Kind::Exports, ""));
+        let why = doing.filter(|_| is_its)?.trouble.as_deref()?;
+        let row = Row::new("Couldn't send your threads")
+            .detail(sentence(why))
+            .refused(true);
         Some(group([row.render(cx)]))
     }
 }

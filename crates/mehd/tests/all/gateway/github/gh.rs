@@ -527,7 +527,7 @@ async fn a_run_is_cut_off_once_it_may_not_any_more() {
         })
     };
     for (what, why) in [
-        ("off", "GitHub is turned off in meh"),
+        ("off", "GitHub was removed from meh"),
         ("group", "gh isn't for a device in a group"),
         ("out", "GitHub is signed out in meh"),
         ("gone", ""),
@@ -578,7 +578,10 @@ async fn a_run_is_cut_off_once_it_may_not_any_more() {
         let refused = meh_testing::until(may_not, Option::is_some).await;
         assert!(refused.unwrap().contains(why), "{what}");
         match what {
-            "off" => change(&app, [turned(true)]).await,
+            "off" => {
+                change(&app, [turned(true)]).await;
+                sign_in(&runs.github, &app, &mut runs.news, &mut runs.index).await;
+            }
             "group" => change(&app, put_in(None).into_iter().rev()).await,
             _ => sign_in(&runs.github, &app, &mut runs.news, &mut runs.index).await,
         }

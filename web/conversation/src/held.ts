@@ -17,7 +17,7 @@ export class HeldLine {
 
   constructor(send: Send) {
     this.#limit = el("button", { class: "button", onclick: () => send({ call: "changeLimit" }) }, "Change limit");
-    this.#turnOn = el("button", { class: "button", onclick: () => send({ call: "turnOn" }) }, "Turn on");
+    this.#turnOn = el("button", { class: "button", onclick: () => send({ call: "turnOn" }) });
     this.#acts = el("div", { class: "acts" }, this.#limit);
     this.el = el("div", { class: "entry line held", hidden: true }, this.#mark, el("div", {}, el("p", { class: "held-by" }, this.#what, " ", this.#turnOn), this.#next, this.#acts));
   }
@@ -33,7 +33,9 @@ export class HeldLine {
     this.#by = held.by;
     this.el.classList.toggle("agent-off", held.by === "agent_off");
     this.#limit.hidden = !hasSettings || held.by !== "limit";
-    this.#turnOn.hidden = !hasSettings || held.by !== "agent_off" || !held.can_turn_on;
+    const undoneWith = held.by === "agent_off" ? held.undone_with : null;
+    this.#turnOn.hidden = !hasSettings || !undoneWith;
+    this.#turnOn.textContent = undoneWith;
     this.#acts.hidden = this.#limit.hidden;
     if (isNew && news) arrive(this.el);
     return `${what}. ${next}`.trim();

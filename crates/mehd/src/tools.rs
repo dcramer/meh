@@ -152,7 +152,7 @@ pub fn state(status: &Status) -> &'static str {
         Some(WaitsForYou::YouStoppedIt) => return "stopped by the person, and waits for them",
         Some(WaitsForYou::OutOfTurns) => return "used up its turns, and waits for the person",
         Some(WaitsForYou::AgentOff) => {
-            return "its agent is off or removed, and it waits for the person";
+            return "its agent was removed, and it waits for the person";
         }
         Some(
             WaitsForYou::AThreadStoppedIt
@@ -914,7 +914,7 @@ fn got_its(what: &str, waits_for_you: Option<WaitsForYou>) -> String {
     let why = match why {
         WaitsForYou::OutOfTurns => "The thread used up its turns without them",
         WaitsForYou::YouStoppedIt => "They stopped the thread",
-        WaitsForYou::AgentOff => "They turned the thread's agent off",
+        WaitsForYou::AgentOff => "They removed the thread's agent",
         WaitsForYou::AThreadStoppedIt
         | WaitsForYou::Failed
         | WaitsForYou::CutOff

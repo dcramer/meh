@@ -142,7 +142,7 @@ fn what_holds(why: Option<WaitsForYou>) -> String {
         None | Some(WaitsForYou::OutOfTurns) => "It used up its turns without the person",
         Some(WaitsForYou::YouStoppedIt) => "The person stopped it",
         Some(WaitsForYou::AThreadStoppedIt) => "It was stopped",
-        Some(WaitsForYou::AgentOff) => "The person turned its agent off",
+        Some(WaitsForYou::AgentOff) => "The person removed its agent",
         Some(WaitsForYou::CutOff) => "It kept being cut off",
         Some(WaitsForYou::NoRoom) => "The disk was full",
         Some(WaitsForYou::Failed | WaitsForYou::Archived | WaitsForYou::Unknown) => {

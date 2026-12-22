@@ -1,4 +1,4 @@
-use crate::{connectors, words};
+use crate::connectors;
 use meh_link::{
     api::{
         Index,
@@ -12,8 +12,6 @@ use meh_proto::{
     id::{DeviceId, ThreadId},
 };
 use std::collections::BTreeSet;
-
-const MOST_NAMED: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
@@ -42,9 +40,6 @@ impl Says {
 }
 
 pub fn in_the_list(index: &Index, id: ExtensionId) -> Option<Says> {
-    if index.state.extensions_off.contains(id.as_str()) {
-        return None;
-    }
     if let Some(says) = its_account(index, id) {
         return Some(says);
     }
@@ -58,7 +53,7 @@ pub fn in_the_list(index: &Index, id: ExtensionId) -> Option<Says> {
     if state.needs_setup {
         return Some(Says::new(Mark::NeedsYou, "Needs setup"));
     }
-    Some(Says::quietly(where_it_runs(index, id, &state)?))
+    Some(Says::quietly(why_it_runs_nowhere(index, id, &state)?))
 }
 
 fn its_account(index: &Index, id: ExtensionId) -> Option<Says> {
@@ -71,35 +66,13 @@ fn its_account(index: &Index, id: ExtensionId) -> Option<Says> {
     }
 }
 
-fn where_it_runs(index: &Index, id: ExtensionId, state: &ExtensionState) -> Option<String> {
-    let runs_on = state.runs_on.as_ref()?;
-    let kept = index.state.extensions.get(id.as_str())?;
-    if kept.is_an_agent() && *runs_on == RunsOn::Every {
+fn why_it_runs_nowhere(index: &Index, id: ExtensionId, state: &ExtensionState) -> Option<String> {
+    state.runs_on.as_ref()?;
+    if state.chosen().next().is_some() {
         return None;
     }
-    let needs = needs(index, id);
-    if let Some(needs) = needs.filter(|_| could_run(state).next().is_none()) {
-        return Some(needs.words().to_owned());
-    }
-    let named = |devices: Vec<DeviceId>| match devices.len() {
-        0 => "No device".to_owned(),
-        n if n > MOST_NAMED => words::count(n as u64, "device"),
-        _ => {
-            let names = devices.iter().map(|id| index.state.device_name(*id));
-            words::all(&names.collect::<Vec<_>>())
-        }
-    };
-    let that = |is: fn(&ExtensionOn) -> bool| {
-        let its = state.chosen().filter(|(_, its)| is(&its.is));
-        its.map(|(id, _)| id).collect::<Vec<_>>()
-    };
-    let ready = that(ExtensionOn::is_ready);
-    let some_lack_it = !that(|is| is.lacks().is_some()).is_empty();
-    Some(match runs_on {
-        _ if some_lack_it && !ready.is_empty() => named(ready),
-        RunsOn::Only { .. } => named(that(ExtensionOn::is_chosen)),
-        runs_on => words_for(runs_on, needs),
-    })
+    let needs = needs(index, id).filter(|_| could_run(state).next().is_none());
+    Some(needs.map_or("Runs on no device", Needs::words).to_owned())
 }
 
 fn needs(index: &Index, id: ExtensionId) -> Option<Needs> {

@@ -212,8 +212,9 @@ async fn it_reads_nothing_for_one_thats_off_has_no_settings_or_went_meanwhile() 
     acme.signs_in().await;
     acme.says(THINGS, 200, None, json!([]));
     acme.turned(false);
-    assert_eq!(why(&acme, THINGS).await, "it's turned off");
+    assert_eq!(why(&acme, THINGS).await, "it was removed");
     acme.turned(true);
+    acme.signs_in().await;
     reads(&acme, THINGS).await.unwrap();
 
     acme.keeps(package(|its| its["settings"] = json!(false)));

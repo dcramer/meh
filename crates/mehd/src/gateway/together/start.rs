@@ -57,6 +57,7 @@ pub fn settle(core: &mut Core) {
     let settled = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
         updates::picks_a_channel(step)?;
         extensions::put_in(step)?;
+        extensions::forget_what_acts_while_off(step)?;
         sign_ins::forget(step)?;
         exports::forget(step)
     });

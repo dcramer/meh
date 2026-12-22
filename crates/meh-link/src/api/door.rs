@@ -47,7 +47,7 @@ pub fn opened_for(
     }
     match state.drawn_for(id) {
         Some(opened_for) => Ok(opened_for),
-        None if !state.has_on(id.as_str()) => Err(format!("{name} is turned off in meh")),
+        None if !state.has_on(id.as_str()) => Err(format!("{name} was removed from meh")),
         None => Err(format!(
             "{name} is signed out in meh. Sign in under Settings > Extensions"
         )),

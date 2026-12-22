@@ -181,10 +181,10 @@ fn cant_be_seen(wait: &Wait, fact: &Fact) -> Option<Over> {
     let what = &wait.text;
     Some(Over {
         end: WaitEnd::Cancelled,
-        note: format!("GitHub was turned off, so it stopped waiting for {what}."),
+        note: format!("GitHub was removed, so it stopped waiting for {what}."),
         detail: format!(
-            "You were waiting for {what}. The wait is over, since GitHub is turned off in meh's \
-             settings. meh can't see or open pull requests until it's on again."
+            "You were waiting for {what}. The wait is over, since GitHub was removed from meh. \
+             It can't see or open pull requests until the person adds it again."
         ),
         ..Over::happened(vec![wait.clone()], String::new(), "")
     })

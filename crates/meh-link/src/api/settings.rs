@@ -366,11 +366,7 @@ impl Setting for Change {
                 choices.insert(by.clone(), choice.clone());
             }
             Self::RemoveExtension { extension } => {
-                if !extension::is_own(extension) {
-                    let why = "that one comes with meh. Turn it off instead";
-                    return Err(CantSet::because(why));
-                }
-                state.remove_extension(extension, now_ms);
+                state.remove_extension(extension, now_ms)?;
             }
             Self::TurnExtension {
                 extension,
@@ -382,10 +378,7 @@ impl Setting for Change {
                 extension,
                 on: false,
             } => {
-                if !state.extensions_off.contains(extension) {
-                    has_room(state.extensions_off.len(), "extensions")?;
-                    state.extensions_off.insert(extension.clone());
-                }
+                state.turn_extension_off(extension, now_ms)?;
             }
             Self::ExtensionRunsOn { extension, runs_on } => {
                 runs_on.clone().choose(state, extension)?;
@@ -525,11 +518,8 @@ impl Setting for Change {
                 format!("removed the extension {}", extension::name_of(extension))
             }
             Self::TurnExtension { extension, on } => {
-                let did = if *on { "on" } else { "off" };
-                format!(
-                    "turned the extension {} {did}",
-                    extension::name_of(extension)
-                )
+                let did = if *on { "added" } else { "removed" };
+                format!("{did} the extension {}", extension::name_of(extension))
             }
             Self::ExtensionRunsOn { extension, runs_on } => {
                 let extension = extension::name_of(extension);

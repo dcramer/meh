@@ -9,7 +9,7 @@ use meh_proto::{
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
     profile::Harness,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const LONGEST_NAME: usize = 80;
 const MOST_OF_A_KIND: usize = 500;
@@ -52,6 +52,10 @@ pub(crate) fn has_room(there_are: usize, what: &str) -> Result<(), CantSet> {
     }
     let why = format!("You can have {MOST_OF_A_KIND} {what} at most.");
     Err(CantSet::Refused(why))
+}
+
+fn installed_after(gone: Stamp) -> String {
+    format!("{}-{}", gone.ms, gone.count)
 }
 
 pub(crate) fn named(typed: &str) -> Result<String, CantSet> {
@@ -142,8 +146,7 @@ impl State {
         if let Some(kept) = self.extensions.get(id) {
             return kept.installation.clone();
         }
-        let gone = self.extensions_gone.get(id)?;
-        Some(format!("{}-{}", gone.ms, gone.count))
+        self.extensions_gone.get(id).copied().map(installed_after)
     }
 
     pub fn is_signed_in(&self, id: ExtensionId) -> bool {
@@ -246,18 +249,45 @@ impl State {
         self.runs_on.get(id).unwrap_or(&RunsOn::Every)
     }
 
-    pub fn remove_extension(&mut self, id: &str, now_ms: u64) {
-        let mut was_there = self.extensions.remove(id).is_some();
+    pub fn remove_extension(&mut self, id: &str, now_ms: u64) -> Result<(), CantSet> {
+        if !is_own(id) {
+            return self.turn_extension_off(id, now_ms);
+        }
+        let was_there = self.extensions.remove(id).is_some();
+        self.forget_extension(id, was_there, now_ms);
+        Ok(())
+    }
+
+    pub fn turn_extension_off(&mut self, id: &str, now_ms: u64) -> Result<(), CantSet> {
+        if !self.extensions_off.contains(id) {
+            has_room(self.extensions_off.len(), "extensions")?;
+        }
+        let was_on = self.extensions_off.insert(id.to_owned());
+        self.forget_extension(id, was_on, now_ms);
+        Ok(())
+    }
+
+    pub fn forget_what_acts_while_off(&mut self, now_ms: u64) {
+        let act = self.accounts.keys().chain(self.destinations.keys());
+        let act: BTreeSet<_> = act.map(ToString::to_string).collect();
+        let off: Vec<_> = act.intersection(&self.extensions_off).cloned().collect();
+        for id in off {
+            self.forget_extension(&id, true, now_ms);
+        }
+    }
+
+    fn forget_extension(&mut self, id: &str, was_there: bool, now_ms: u64) {
         self.runs_on.remove(id);
         self.extensions_used_in.remove(id);
         self.accounts.retain(|its, _| its.as_str() != id);
         self.destinations.retain(|its, _| its.as_str() != id);
         let is_its = |whose: &Whose| whose.extension().is_some_and(|its| its.as_str() == id);
         self.agreed_skills.retain(|whose, _| !is_its(whose));
+        let mut had_choices = false;
         for project in self.projects.values_mut() {
-            was_there |= project.choices.remove(id).is_some();
+            had_choices |= project.choices.remove(id).is_some();
         }
-        if !was_there {
+        if !was_there && !had_choices {
             return;
         }
         let last = self.extensions_gone.values().max();
@@ -266,5 +296,8 @@ impl State {
         let device = DeviceId::made_at(now_ms);
         let gone = Stamp { ms, count, device };
         self.extensions_gone.insert(id.to_owned(), gone);
+        if let Some(kept) = self.extensions.get_mut(id) {
+            kept.installation = Some(installed_after(gone));
+        }
     }
 }

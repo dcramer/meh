@@ -16,7 +16,7 @@ use meh_proto::{
 };
 use meh_testing::Pretend as _;
 
-const OFF: &str = "Codex is off";
+const OFF: &str = "Codex was removed";
 
 impl Home {
     pub(super) fn turns(&self, on: bool) {

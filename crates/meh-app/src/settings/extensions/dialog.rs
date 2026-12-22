@@ -214,12 +214,14 @@ impl Shell {
     }
 
     pub fn follow_extension_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.fields.extensions.dialog.as_ref().map(|it| it.id) else {
+            return;
+        };
+        let is_there = self.is_there(At::ExtensionSettings(id), cx);
         let index = &self.hub.read(cx).index;
         let Some(dialog) = &mut self.fields.extensions.dialog else {
             return;
         };
-        let id = dialog.id;
-        let is_there = index.state.extensions.contains_key(id.as_str());
         match dialog.step {
             Step::Add {
                 is_adding: false, ..

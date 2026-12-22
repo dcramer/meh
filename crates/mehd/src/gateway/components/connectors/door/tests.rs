@@ -242,9 +242,10 @@ async fn a_run_ends_with_what_it_was_opened_for() {
     runs.acme.turned(false);
     assert_eq!(
         runs.gets(THINGS).await,
-        refused("Acme is turned off in meh")
+        refused("Acme was removed from meh")
     );
     runs.acme.turned(true);
+    runs.acme.signs_in().await;
     assert_eq!(runs.gets(THINGS).await, refused(CHANGED));
 
     let runs = Runs::begins().await;

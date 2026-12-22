@@ -667,9 +667,9 @@ async fn a_start_that_waits_isnt_sent_to_an_agent_thats_off() {
     queue.home.runs_on(&[near, far]);
     queue.home.turns(false);
     let refused = queue.sends_again(laptop, 10).await;
-    assert_eq!(refused.unwrap_err().to_string(), "Codex is off");
+    assert_eq!(refused.unwrap_err().to_string(), "Codex was removed");
     queue.leaves(10, 1).await.unwrap();
-    let why = Some("Codex is off.".to_owned());
+    let why = Some("Codex was removed.".to_owned());
     meh_testing::until(async || queue.why_not(), |all| *all == [why.clone()]).await;
     queue.home.turns(true);
     queue.near_is_back();
