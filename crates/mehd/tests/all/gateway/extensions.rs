@@ -210,6 +210,50 @@ async fn who_takes_video_gets_it_from_a_whole_picture_on() {
     assert!(heard.unwrap().contains(unwatch));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn who_looks_away_from_a_screen_finds_little_that_is_old() {
+    const FRAME: usize = 64 * 1024;
+    const MOST_OLD: usize = 1024 * 1024;
+    let remote = remote().await;
+    remote.ready().await;
+    change(
+        &remote.app,
+        [Asks::Extension(package(include_str!("toy.mjs")))],
+    )
+    .await;
+    let thread = remote.start("One").await;
+    remote.serves(thread, true).await;
+    let film = async |frames: Value| {
+        let sent = remote.calls(thread, "film", json!({"frames": frames}));
+        sent.await.unwrap();
+    };
+    let show = json!({"jpeg": "still", "title": "a", "video": true});
+    remote.calls(thread, "show", show).await.unwrap();
+    let is_there = async || remote.opens(thread, 0).await;
+    meh_testing::until(is_there, |open| !open.all.is_empty()).await;
+    let mut looks_away = remote.follows(thread, true).await.unwrap();
+
+    let old = "o".repeat(FRAME);
+    film(json!([[old, true]])).await;
+    looks_away.next().await.unwrap();
+    for _ in 0..100 {
+        film(json!([[old, false]])).await;
+    }
+    let mut late = 0;
+    let looks = async {
+        while looks_away.next().await.unwrap().bytes.0 != b"now" {
+            late += 1;
+        }
+    };
+    let catches_up = async {
+        let asked = json!({"what": "whole"});
+        remote.calls(thread, "heard", asked).await.unwrap();
+        film(json!([["now", true]])).await;
+    };
+    tokio::join!(looks, catches_up);
+    assert!(late * FRAME < MOST_OLD, "{late} old frames");
+}
+
 fn is_running(process: &str) -> bool {
     let asked = std::process::Command::new("kill")
         .args(["-0", process])

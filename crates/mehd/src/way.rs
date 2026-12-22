@@ -49,6 +49,12 @@ pub enum Way {
     There(Client),
 }
 
+fn broke_off(sent: Result<reqwest::Response, ClientError>) {
+    if let Err(error) = sent {
+        tracing::warn!("exception.message" = %error, "a stream broke off");
+    }
+}
+
 impl Way {
     pub async fn carries(&self, repository: &str) -> bool {
         match self {
@@ -130,9 +136,21 @@ impl Way {
                 let body = reqwest::Body::wrap_stream(body.into_data_stream());
                 let path = format!("/link/streams/{to}");
                 let sent = client.carry(Method::POST, &path, HeaderMap::new(), body);
-                if let Err(error) = sent.await {
-                    tracing::warn!("exception.message" = %error, "a stream broke off");
-                }
+                broke_off(sent.await);
+            }
+        }
+    }
+
+    pub async fn hand_on_live(&self, to: &str, body: Body) {
+        match self {
+            Self::Here(gateway) => hand_on_stream(gateway, gateway.id(), to, body).await,
+            Self::There(client) => {
+                let body = reqwest::Body::wrap_stream(body.into_data_stream());
+                broke_off(
+                    client
+                        .carry_live(&format!("/link/streams/{to}"), body)
+                        .await,
+                );
             }
         }
     }

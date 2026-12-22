@@ -39,6 +39,7 @@ mod patience;
 mod ways;
 
 pub use patience::Patience;
+pub use ways::IN_FLIGHT_PER_STREAM;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Paired {
@@ -736,10 +737,31 @@ impl Client {
         body: reqwest::Body,
     ) -> Result<Response> {
         let way = self.0.ways.get().await?;
+        let http = &self.0.patient;
+        self.carry_through(http, &way, method, path, headers, body)
+            .await
+    }
+
+    pub async fn carry_live(&self, path: &str, body: reqwest::Body) -> Result<Response> {
+        let way = self.0.ways.get().await?;
+        let (method, headers) = (Method::POST, HeaderMap::new());
+        self.carry_through(&way.http, &way, method, path, headers, body)
+            .await
+    }
+
+    async fn carry_through(
+        &self,
+        http: &reqwest::Client,
+        way: &Way,
+        method: Method,
+        path: &str,
+        headers: HeaderMap,
+        body: reqwest::Body,
+    ) -> Result<Response> {
         let address = &way.address;
-        let token = self.token(&way, false).await?;
+        let token = self.token(way, false).await?;
         let url = format!("https://{address}{path}");
-        let request = self.0.patient.request(method.clone(), url);
+        let request = http.request(method.clone(), url);
         let request = request.headers(headers).bearer_auth(token).body(body);
         let answer = send(request, &Asks::new(method, path), address).await?;
         Ok(answer.response)

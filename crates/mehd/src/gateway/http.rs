@@ -39,6 +39,7 @@ use meh_link::{
         mcp,
         moving::DATABASE,
     },
+    client::IN_FLIGHT_PER_STREAM,
     listen::{Encrypted, Limits, Strangers, encrypt},
     pairing::PairError,
     shared::setting::CantSet,
@@ -437,7 +438,8 @@ async fn answers(mut encrypted: Encrypted, router: Router, room: Arc<Semaphore>)
         .enable_connect_protocol()
         .timer(TokioTimer::new())
         .keep_alive_interval(QUIET)
-        .keep_alive_timeout(PONG);
+        .keep_alive_timeout(PONG)
+        .initial_stream_window_size(IN_FLIGHT_PER_STREAM);
     loop {
         let Ok(place) = room.clone().acquire_owned().await else {
             return;

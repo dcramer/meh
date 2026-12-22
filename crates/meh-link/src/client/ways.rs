@@ -20,7 +20,7 @@ const QUIET: Duration = Duration::from_secs(10);
 const PONG: Duration = Duration::from_secs(15);
 const PROMPT: Duration = Duration::from_secs(3);
 const BETWEEN_LOOKS: Duration = Duration::from_secs(1);
-const IN_FLIGHT_PER_STREAM: u32 = 128 * 1024;
+pub const IN_FLIGHT_PER_STREAM: u32 = 128 * 1024;
 const IN_FLIGHT: u32 = 256 * 1024;
 
 pub(super) struct Way {

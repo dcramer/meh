@@ -1572,7 +1572,7 @@ impl Desk {
             else {
                 return;
             };
-            way.hand_on(&to, body).await;
+            way.hand_on_live(&to, body).await;
         });
         Ok(())
     }
