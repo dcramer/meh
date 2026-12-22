@@ -30,8 +30,8 @@ T3 Code signs people in as meh does, but also adds to Claude Code's prompt and r
 
 A maker keeps the start of each request ready: the tools, then the prompt, then the conversation. A change to one throws
 away all after it, which is slower and uses up a plan faster. So a thread starts with exactly what the program sends
-without meh, and that never changes on the way. Only a person's choice starts it over: another model, or a yes to a
-program they're trying.
+without meh, but for [skills](#skills), and that never changes on the way. Only a person's choice starts it over: another
+model, or a yes to a program they're trying.
 
 **Every agent has to look tools up when it needs them,** by itself, since one connector can have 80. An agent that can't
 isn't added. The exception is GPT-5.5 on a ChatGPT plan, which gets every definition. meh's own tools are always in view in
@@ -48,6 +48,8 @@ about 250 characters of it, and gives the rest with each tool it looks up. Claud
 
 Each agent gets them the way its maker documents: Claude Code as a plugin with nothing but skills, Codex with
 `skills/extraRoots/set`, Antigravity in ACP's `additionalDirectories`.
+
+Codex only lists their names unless `features.omit_skill_descriptions` is off, so meh turns it off.
 
 [A person's own stay out](architecture.md#what-a-thread-reads), also with what the makers have for it: `settingSources` in Claude
 Code, `CODEX_HOME`, `skills.config`, `hooks.state`, `notify` and `features.plugins` in Codex, and `--gemini-dir` in Antigravity.
@@ -96,7 +98,8 @@ Only the makers, or the person who publishes meh, can settle these. Most importa
    one colour. Plain names need no permission.
 2. **Anthropic's Commercial Terms,** for whoever runs Claude Code in a product.
 3. **Codex's hook.** meh says its own is fine with `hooks.state`, which isn't documented. The documented
-   `--dangerously-bypass-hook-trust` would let all hooks run. `features.plugins` is only in Codex's published schema.
+   `--dangerously-bypass-hook-trust` would let all hooks run. `features.plugins` and
+   `features.omit_skill_descriptions` are only in Codex's published schema.
 4. **A Gemini API key.** Its terms forbid bypassing requests for confirmation, and meh runs `agy` with
    `--dangerously-skip-permissions`.
 5. **Names of threads on a ChatGPT plan** use a little of it, and meh doesn't say so.

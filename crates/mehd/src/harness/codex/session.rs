@@ -327,6 +327,7 @@ pub fn keeps_the_path(path: &str) -> [String; 2] {
 }
 
 const NO_PLUGINS: [&str; 2] = ["-c", "features.plugins=false"];
+const SAYS_WHAT_SKILLS_ARE_FOR: [&str; 2] = ["-c", "features.omit_skill_descriptions=false"];
 
 pub fn spawn(
     program: &Path,
@@ -338,6 +339,7 @@ pub fn spawn(
 ) -> std::io::Result<Child> {
     let mut settings = meh.map(Meh::hooks).unwrap_or_default();
     settings.extend(NO_PLUGINS.map(str::to_owned));
+    settings.extend(SAYS_WHAT_SKILLS_ARE_FOR.map(str::to_owned));
     settings.extend_from_slice(more);
     if sign_in.api_key.is_some() {
         let forgets_the_key = ["-c", "cli_auth_credentials_store=\"ephemeral\""];

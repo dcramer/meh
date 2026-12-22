@@ -63,7 +63,8 @@ pub const RULES: Rules = &[
     ),
 ];
 
-pub const SETTINGS: [&str; 10] = [
+pub const SETTINGS: [&str; 11] = [
+    "features.omit_skill_descriptions",
     "features.plugins",
     "hooks.PostToolUse",
     "hooks.state",

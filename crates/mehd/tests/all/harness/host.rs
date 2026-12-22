@@ -18,6 +18,7 @@ use std::{
 };
 
 pub const SKILL: &str = "acme-skills:ship";
+pub const WHAT_THE_SKILL_IS_FOR: &str = "Ships it";
 pub const IN_A_BIG_CONNECTOR: &str = "Lends out a book from the library";
 pub const COMMAND: &str = "acme-notes";
 const STAND_INS: &str = "stand-ins";
@@ -49,11 +50,11 @@ pub struct Meh(
 impl Meh {
     pub fn with_a_skill(folder: &Path) -> Self {
         let plugin = json!({"name": "acme-skills", "version": "1"}).to_string();
-        let skill = "---\nname: ship\ndescription: Ships it\n---\nShip.";
+        let skill = format!("---\nname: ship\ndescription: {WHAT_THE_SKILL_IS_FOR}\n---\nShip.");
         for (path, content) in [
             ("plugin.json", &*plugin),
             (".claude-plugin/plugin.json", &plugin),
-            ("skills/ship/SKILL.md", skill),
+            ("skills/ship/SKILL.md", &skill),
         ] {
             let path = folder.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();

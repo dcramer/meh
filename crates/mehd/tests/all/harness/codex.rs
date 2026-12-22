@@ -1,6 +1,6 @@
 use super::{
     bench::{Bench, ends, ends_with},
-    host::{IN_A_BIG_CONNECTOR, Meh, SKILL, what_codex_lists_of_it},
+    host::{IN_A_BIG_CONNECTOR, Meh, SKILL, WHAT_THE_SKILL_IS_FOR, what_codex_lists_of_it},
     mind::Does,
     network::{Certificate, PretendAnthropic},
     site::Site,
@@ -174,6 +174,9 @@ async fn try_with(plan: bool) {
         assert!(first.contains("Leave a note"), "{name} has meh's tools");
         assert!(first.contains(&told()), "{name} knows all of what meh says");
         assert!(first.contains(&what_codex_lists_of_it()), "{name}: {first}");
+        for skill in [SKILL, WHAT_THE_SKILL_IS_FOR] {
+            assert!(first.contains(skill), "{name} lists {skill}: {first}");
+        }
         assert_eq!(
             first.contains(IN_A_BIG_CONNECTOR),
             name == GETS_EVERY_TOOL_ON_A_PLAN,
