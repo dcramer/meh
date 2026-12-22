@@ -50,21 +50,36 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' INT TERM
 
+seconds_to_send=900
+minutes_to_decide=30
+notary() {
+  seconds=$1 does=$2 what=$3
+  shift 3
+  perl -e 'alarm shift; exec @ARGV or die "no $ARGV[0]: $!\n"' "$seconds" xcrun notarytool "$does" "$what" "$@" \
+    --key "$apple_key_path" --key-id "$apple_key_id" --issuer "$apple_issuer"
+}
+its() { printf '%s' "$2" | sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'; }
 notarize() {
-  code=0
-  result=$(xcrun notarytool submit "$1" --wait --output-format json \
-    --key "$apple_key_path" --key-id "$apple_key_id" --issuer "$apple_issuer") || code=$?
-  status=$(printf '%s' "$result" | sed -n 's/.*"status"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
-  submission=$(printf '%s' "$result" | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
-  if [ "$code" != 0 ] || [ "$status" != Accepted ]; then
-    if [ -n "$submission" ]; then
-      xcrun notarytool log "$submission" \
-        --key "$apple_key_path" --key-id "$apple_key_id" --issuer "$apple_issuer" >&2 || true
-    else
-      printf '%s\n' "$result" >&2
-    fi
-    fail "Apple didn't accept $1 (${status:-exit $code})"
-  fi
+  submission=''
+  for try in first second; do
+    echo "sending $1 to Apple, for the $try time"
+    result=$(notary "$seconds_to_send" submit "$1" --output-format json) || echo "that ended with $?" >&2
+    submission=$(its id "$result")
+    [ -z "$submission" ] || break
+    printf '%s\n' "$result" >&2
+  done
+  [ -n "$submission" ] || fail "couldn't send $1 to Apple"
+  echo "Apple has it, as $submission"
+  result=$(notary $((minutes_to_decide * 60 + 60)) wait "$submission" --timeout "${minutes_to_decide}m" --output-format json) || true
+  status=$(its status "$result")
+  case "$status" in
+    Accepted) ;;
+    Invalid | Rejected)
+      notary 60 log "$submission" >&2 || true
+      fail "Apple didn't accept $1 ($status)"
+      ;;
+    *) fail "Apple hasn't decided about $1 yet. Ask again with: xcrun notarytool info $submission" ;;
+  esac
 }
 
 case "$name" in

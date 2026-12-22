@@ -171,7 +171,7 @@ jobs:
           - { name: meh-mac-x64, mehd: mehd-darwin-x64, runner: macos-15 }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

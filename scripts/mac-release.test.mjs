@@ -463,7 +463,13 @@ fi`,
       join(bin, 'xcrun'),
       `printf 'xcrun %s\\n' "$*" >> "${logFile}"
 if [ "$1" = notarytool ] && [ "$2" = submit ]; then
-  printf '{"id":"sub-123","status":"%s"}\\n' "\${MOCK_NOTARY_STATUS:-Accepted}"
+  if [ -n "\${MOCK_STUCK:-}" ] && [ ! -e "${folder}/was-stuck" ]; then
+    [ "$MOCK_STUCK" = always ] || : > "${folder}/was-stuck"
+    kill -ALRM $$
+  fi
+  printf '{"id":"sub-123","message":"Successfully uploaded file"}\\n'
+elif [ "$1" = notarytool ] && [ "$2" = wait ]; then
+  printf '{"id":"%s","status":"%s"}\\n' "$3" "\${MOCK_NOTARY_STATUS:-Accepted}"
 elif [ "$1" = notarytool ] && [ "$2" = log ]; then
   echo 'APPLE_REJECTION_DETAIL: invalid signature'
 fi`,
@@ -521,7 +527,8 @@ esac`,
     const ok = run('sh', [script('package.sh'), join(mehds, 'mehd-darwin-arm64'), out], env);
     assert.equal(ok.status, 0, ok.stderr + ok.stdout);
     const calls = await readFile(logFile, 'utf8');
-    assert.match(calls, /xcrun notarytool submit .* --wait --output-format json --key .*AuthKey_KEY9999999\.p8 --key-id KEY9999999 --issuer aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/);
+    assert.match(calls, /xcrun notarytool submit .*\/meh-mac-arm64\.dmg --output-format json --key .*AuthKey_KEY9999999\.p8 --key-id KEY9999999 --issuer aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/);
+    assert.match(calls, /xcrun notarytool wait sub-123 --timeout 30m /);
     assert.match(calls, /xcrun stapler staple /);
     assert.match(calls, /xcrun stapler validate /);
     assert.match(calls, /spctl --assess --type execute .*\/meh\.app/);
@@ -533,6 +540,18 @@ esac`,
     assert.notEqual(rejected.status, 0);
     assert.match(rejected.stderr, /APPLE_REJECTION_DETAIL/);
     assert.match(rejected.stderr, /Invalid/);
+
+    const packed = (more) => run('sh', [script('package.sh'), join(mehds, 'mehd-darwin-arm64'), out], { ...env, ...more });
+    const undecided = packed({ MOCK_NOTARY_STATUS: 'In Progress' });
+    assert.notEqual(undecided.status, 0);
+    assert.match(undecided.stderr, /Apple hasn't decided about .*meh-mac-arm64\.dmg yet.* sub-123/);
+    const sentAgain = packed({ MOCK_STUCK: 'once' });
+    assert.equal(sentAgain.status, 0, sentAgain.stderr);
+    assert.match(sentAgain.stdout, /for the second time/);
+    await rm(join(folder, 'was-stuck'));
+    const neverSent = packed({ MOCK_STUCK: 'always' });
+    assert.notEqual(neverSent.status, 0);
+    assert.match(neverSent.stderr, /couldn't send .*meh-mac-arm64\.dmg to Apple/);
 
     const built = join(folder, 'target/aarch64-apple-darwin/release/meh-app');
     await writeFile(built, '#!/bin/sh\necho "dyld: Library not loaded" >&2\nexit 134\n');
