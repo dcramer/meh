@@ -274,11 +274,20 @@ own_simulator() {
   [ -n "$udid" ] || udid=$(new_simulator)
   if ! xcrun simctl list devices booted | grep -q "$udid"; then
     [ "$(booted_simulators)" -lt 2 ] || fail "two meh simulators are running already. ./dev ios sim stop, in another checkout, ends one"
+    show_keyboard
     xcrun simctl boot "$udid"
   fi
   xcrun simctl bootstatus "$udid" > /dev/null
   for setting in ApplicationAccessibilityEnabled AccessibilityEnabled AutomationEnabled; do
     xcrun simctl spawn "$udid" defaults write com.apple.Accessibility "$setting" -bool true
+  done
+}
+
+show_keyboard() {
+  keyboard=$HOME/Library/Developer/CoreSimulator/Devices/$udid/data/Library/Preferences/com.apple.keyboard.preferences.plist
+  [ -f "$keyboard" ] || return 0
+  for setting in HardwareKeyboardLastSeen AutomaticMinimizationEnabled; do
+    plutil -replace "$setting" -bool false "$keyboard"
   done
 }
 
