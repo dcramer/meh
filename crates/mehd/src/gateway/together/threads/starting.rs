@@ -51,7 +51,7 @@ fn wanted(view: &View, start: &StartThread) -> Result<Wanted> {
             let its = its(above).map(Wanted::Exactly);
             its.ok_or_else(|| Failure::from(NOT_THERE_YET).into())
         }
-        None => Ok(Wanted::AtLeast(start.habitat.unwrap_or_default())),
+        None => Ok(start.wants()),
     }
 }
 
@@ -223,10 +223,7 @@ async fn starts_or_waits(
             return Ok(None);
         }
         let least = place::surely_lives_in(view.index(), start.project, &start.on);
-        Ok::<_, GatewayError>(Some(match wanted(&view, &start)? {
-            Wanted::Exactly(kind) => kind,
-            Wanted::AtLeast(kind) => kind.max(least),
-        }))
+        Ok::<_, GatewayError>(Some(wanted(&view, &start)?.given(least)))
     })?;
     let Some(habitat) = habitat else {
         return Ok(None);

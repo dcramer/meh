@@ -6,7 +6,7 @@ use crate::{
 use meh_link::{
     answer::Failure,
     api::{StartThread, SuggestionAct},
-    habitat::HabitatKind,
+    habitat::{HabitatKind, Wanted},
     shared::Where,
 };
 use meh_proto::{
@@ -90,11 +90,16 @@ impl Desk {
         person: DeviceId,
     ) -> Result<(), String> {
         let own = self.worker().summary(thread).map_err(say)?;
-        let is_sandboxed = self.worker().is_sandboxed(thread).map_err(say)?;
+        let project = self.worker().project(thread).map_err(say)?;
+        let least = match self.worker().is_sandboxed(thread).map_err(say)? {
+            true => HabitatKind::Sandbox,
+            false => HabitatKind::Worktree,
+        };
+        let habitat = Wanted::AtLeast(least).on(&self.state(), project, self.own());
         let new = StartThread {
             id,
             on: Where::Computer { id: self.own() },
-            project: self.worker().project(thread).map_err(say)?,
+            project,
             profile: own.profile,
             choice: own.choice,
             content: vec![Block::text(prompt)],
@@ -104,7 +109,7 @@ impl Desk {
             notes: Notes::new(),
             message: None,
             may_wait: false,
-            habitat: is_sandboxed.then_some(HabitatKind::Sandbox),
+            habitat: Some(habitat),
         };
         let started = self.start(new, None, None, Some(person)).await;
         started.map(drop).map_err(say)

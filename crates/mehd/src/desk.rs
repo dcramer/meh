@@ -88,7 +88,7 @@ use meh_link::{
         tools::ConnectorTools,
     },
     build::unpack,
-    habitat::{HabitatKind, HabitatsThere, Sandboxes},
+    habitat::{HabitatKind, HabitatsThere, Sandboxes, could_be_in},
     load::Load,
     pairing::Bytes,
     place,
@@ -122,6 +122,7 @@ use tracing::{Instrument, Span, field::Empty};
 use trying::Trials;
 
 pub const NO_GATEWAY: &str = "this device has no gateway";
+const NOBODY_SAID_WHERE: &str = "the gateway has to update before it can start that";
 const KNOWN_PROFILES: &str = "profiles";
 const TRY_AGAIN: Duration = Duration::from_secs(60);
 const THREADS_AT_ONCE: usize = 8;
@@ -878,6 +879,8 @@ impl Desk {
             return Err(format!("{} is only for {group} projects", profile.name).into());
         }
         self.may_run(project)?;
+        let habitat = start.habitat.ok_or(NOBODY_SAID_WHERE)?;
+        could_be_in(habitat, project)?;
         if let Some(harness) = self.0.catalog.harness(start.profile)
             && self.0.catalog.agents().is_some()
         {
@@ -898,24 +901,9 @@ impl Desk {
             _ if is_chat => self.start_chat(start.id).await?,
             _ => self.repo_for(start.project, start.parent).await?,
         };
-        let habitat = start
-            .habitat
-            .unwrap_or_else(|| state.habitat_on(start.project, self.own()));
-        if is_folder && habitat == HabitatKind::Sandbox {
-            return Err(format!(
-                "{} is a folder, not a repository, so it can't run in a sandbox",
-                project.name
-            )
-            .into());
-        }
-        let is_sandboxed = match (&parent, habitat) {
-            _ if is_folder => false,
-            (Some(Ok((parent, _))), _) => matches!(parent.lives_in, LivesIn::Sandbox(_)),
-            (_, HabitatKind::Worktree) => false,
-            (_, HabitatKind::Sandbox) => true,
-            (_, HabitatKind::Unknown) => {
-                return Err("this device has to update to start that".to_owned().into());
-            }
+        let is_sandboxed = match &parent {
+            Some(Ok((parent, _))) => matches!(parent.lives_in, LivesIn::Sandbox(_)),
+            _ => habitat == HabitatKind::Sandbox,
         };
         let at = repo.clone();
         let from = if is_folder {

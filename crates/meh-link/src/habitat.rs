@@ -1,5 +1,5 @@
 use crate::{
-    api::{Index, Listed, WorkerInfo},
+    api::{Index, Listed, StartThread, WorkerInfo},
     shared::{Project, State},
 };
 use meh_proto::{
@@ -98,11 +98,21 @@ pub enum Wanted {
 impl Wanted {
     pub const AS_PICKED: Self = Self::AtLeast(HabitatKind::Worktree);
 
-    pub fn on(self, state: &State, project: ProjectId, device: DeviceId) -> HabitatKind {
+    pub fn given(self, picked: HabitatKind) -> HabitatKind {
         match self {
             Self::Exactly(kind) => kind,
-            Self::AtLeast(kind) => kind.max(state.habitat_on(project, device)),
+            Self::AtLeast(kind) => kind.max(picked),
         }
+    }
+
+    pub fn on(self, state: &State, project: ProjectId, device: DeviceId) -> HabitatKind {
+        self.given(state.habitat_on(project, device))
+    }
+}
+
+impl StartThread {
+    pub fn wants(&self) -> Wanted {
+        Wanted::AtLeast(self.habitat.unwrap_or_default())
     }
 }
 
@@ -138,9 +148,11 @@ impl Index {
     pub fn lives_in(&self, thread: ThreadId) -> Option<HabitatKind> {
         self.threads.get(&thread).map(kind_of)
     }
-}
 
-impl Index {
+    pub fn split_off_from(&self, thread: ThreadId) -> Wanted {
+        Wanted::AtLeast(self.lives_in(thread).unwrap_or_default())
+    }
+
     fn is_used_there(&self, kind: HabitatKind, device: DeviceId) -> bool {
         let mut there = self.threads.values().filter(|its| its.worker == device);
         self.state.uses_sandboxes_on(device) || there.any(|its| kind_of(its) == kind)
@@ -194,25 +206,29 @@ pub fn is_on_github(project: &Project) -> bool {
     remote.is_some_and(|its| github_repository(its).is_some())
 }
 
+pub fn could_be_in(kind: HabitatKind, project: &Project) -> Result<(), String> {
+    let name = &project.name;
+    match kind {
+        HabitatKind::Worktree => Ok(()),
+        HabitatKind::Unknown => Err(format!("{name} needs a newer meh to start here")),
+        HabitatKind::Sandbox if project.is_folder => Err(format!(
+            "{name} is a folder, not a repository, so it can't run in a sandbox"
+        )),
+        HabitatKind::Sandbox => Ok(()),
+    }
+}
+
 pub fn suits_project(index: &Index, kind: HabitatKind, project: ProjectId) -> Result<(), String> {
     let its = index.state.projects.get(&project);
     let its = its.ok_or("That project was removed")?;
-    match kind {
-        HabitatKind::Worktree => Ok(()),
-        HabitatKind::Unknown => Err(format!("{} needs a newer meh to start here", its.name)),
-        HabitatKind::Sandbox => {
-            if its.is_folder {
-                let name = &its.name;
-                return Err(format!(
-                    "{name} is a folder, not a repository, so it can't run in a sandbox"
-                ));
-            }
-            is_on_github(its).then_some(()).ok_or_else(|| {
-                let name = &its.name;
-                format!("{name} isn't on GitHub, which a sandbox needs. Its settings can have it in a worktree")
-            })
-        }
+    could_be_in(kind, its)?;
+    if kind == HabitatKind::Sandbox && !is_on_github(its) {
+        let name = &its.name;
+        return Err(format!(
+            "{name} isn't on GitHub, which a sandbox needs. Its settings can have it in a worktree"
+        ));
     }
+    Ok(())
 }
 
 pub fn suits_device(index: &Index, kind: HabitatKind, id: DeviceId) -> Result<(), String> {
@@ -407,5 +423,10 @@ mod tests {
                 .unwrap_err()
                 .contains("is a folder")
         );
+        let its = index.state.projects.get_mut(&project).unwrap();
+        its.is_folder = false;
+        assert!(suits_project(&index, HabitatKind::Sandbox, project).is_err());
+        let could = could_be_in(HabitatKind::Sandbox, &index.state.projects[&project]);
+        assert!(could.is_ok(), "only its checkout knows for sure");
     }
 }

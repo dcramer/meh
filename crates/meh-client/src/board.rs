@@ -815,7 +815,7 @@ impl Board {
     pub fn start(&mut self, mut start: StartThread) -> Option<MessageId> {
         let gateway = self.link.as_ref()?.paired().gateway;
         let shown = shown_to_live_in(&self.index, &start);
-        start.habitat = Some(start.habitat.unwrap_or_default().max(shown));
+        start.habitat = Some(start.wants().given(shown));
         self.has_changed = true;
         Some(self.outbox.start(gateway, start, now_ms()))
     }
