@@ -13,6 +13,8 @@ use wry::{
 #[cfg(any(target_os = "macos", test))]
 #[path = "web/around.rs"]
 mod around;
+#[cfg(target_os = "linux")]
+pub mod clipboard;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Shape {

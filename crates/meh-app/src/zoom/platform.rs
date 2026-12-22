@@ -26,6 +26,22 @@ impl Platform for Zooming {
         Ok(Box::new(Zoomed { real, zoom }))
     }
 
+    fn read_from_clipboard(&self) -> Option<ClipboardItem> {
+        #[cfg(target_os = "linux")]
+        if crate::web::clipboard::is_from_a_page() {
+            return crate::web::clipboard::read();
+        }
+        self.real.read_from_clipboard()
+    }
+
+    fn read_from_clipboard_async(&self) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
+        #[cfg(target_os = "linux")]
+        if crate::web::clipboard::is_from_a_page() {
+            return Task::ready(Ok(crate::web::clipboard::read()));
+        }
+        self.real.read_from_clipboard_async()
+    }
+
     passed_on! {
         fn platform_info(&self) -> PlatformInfo;
         fn background_executor(&self) -> BackgroundExecutor;
@@ -95,9 +111,7 @@ impl Platform for Zooming {
         fn hide_cursor_until_mouse_moves(&self);
         fn is_cursor_visible(&self) -> bool;
         fn should_auto_hide_scrollbars(&self) -> bool;
-        fn read_from_clipboard(&self) -> Option<ClipboardItem>;
         fn write_to_clipboard(&self, item: ClipboardItem);
-        fn read_from_clipboard_async(&self) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>>;
         #[cfg(target_os = "linux")]
         fn read_from_primary(&self) -> Option<ClipboardItem>;
         #[cfg(target_os = "linux")]
