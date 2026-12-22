@@ -1105,8 +1105,19 @@ async fn a_trail_left_while_the_gateway_was_away_is_asked_for_once_its_back() {
     let kept = async || {
         let reads = ReadTrail { thread };
         let read = threads::read_trail(home.gateway.clone(), home.someone(), reads);
-        read.await.unwrap()
+        read.await.ok()
     };
     home.gateway.unlink(home.near.id, home.near.link);
-    meh_testing::until(kept, |kept| *kept == trail).await;
+    meh_testing::until(kept, |kept| *kept == Some(trail.clone())).await;
+}
+
+#[tokio::test]
+async fn a_trail_nobody_ever_saw_isnt_said_to_be_empty_while_its_device_is_off() {
+    let home = Home::new();
+    home.lists();
+    let thread = home.start.id;
+    home.gateway.unlink(home.near.id, home.near.link);
+    let read = threads::read_trail(home.gateway.clone(), home.someone(), ReadTrail { thread });
+    let refused = soon(read).await.unwrap_err();
+    assert!(refused.is_off(), "{refused}");
 }

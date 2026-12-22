@@ -122,8 +122,9 @@ pub async fn read_trail(gateway: Gateway, caller: Caller, asked: ReadTrail) -> R
         return Ok(kept.clone());
     }
     match asks_about(&gateway, &caller, thread, order::Trail { thread }).await {
-        Err(GatewayError::Worker(_)) => Ok(kept.unwrap_or_default()),
-        Err(error) if error.is_off() => Ok(kept.unwrap_or_default()),
+        Err(error) if matches!(error, GatewayError::Worker(_)) || error.is_off() => {
+            kept.ok_or(error)
+        }
         Ok(now) => {
             if kept.is_none() {
                 let kept = gateway.with(|core| match core.view().is_listed(thread) {
