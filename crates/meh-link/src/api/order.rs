@@ -15,6 +15,7 @@ use meh_proto::{
     pr::PrDetail,
     profile::Account,
     thread,
+    watched::Built,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -87,6 +88,7 @@ requests! {
             #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
             looked_for: BTreeMap<ThreadId, Vec<WaitId>>,
         } => ();
+        Checked { at_ms: u64, is: Box<Built> } => ();
         Others {
             thread: ThreadId,
             waits: Vec<WaitId>,

@@ -1,5 +1,6 @@
 mod account;
 mod asking;
+mod builds;
 mod clicks;
 mod git;
 mod pulls;
@@ -48,6 +49,7 @@ const LONGEST_LOOK: Duration = Duration::from_secs(10 * 60);
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     pulls: pulls::Pulls,
+    builds: builds::Builds,
     repositories: Option<repositories::Listed>,
     clicks: clicks::Clicks,
     in_use: Option<Asked<Hidden>>,

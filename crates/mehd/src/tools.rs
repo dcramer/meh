@@ -716,6 +716,11 @@ fn from_the_number_people_see(pick: usize) -> usize {
     pick.saturating_sub(1)
 }
 
+fn is_on_github(on: &Value) -> bool {
+    let on = on.as_str().unwrap_or_default();
+    matches!(on, "checks" | "review") || on.contains("://")
+}
+
 async fn name_threads(desk: &Desk, own: ThreadId, arguments: &mut Value) -> problem::Result<()> {
     let Some(arguments) = arguments.as_object_mut() else {
         return Ok(());
@@ -724,7 +729,9 @@ async fn name_threads(desk: &Desk, own: ThreadId, arguments: &mut Value) -> prob
     for (argument, value) in arguments {
         match (argument.as_str(), value) {
             ("thread", one) => names.push(one),
-            ("threads", Value::Array(many)) => names.extend(many),
+            ("on", Value::Array(many)) => {
+                names.extend(many.iter_mut().filter(|on| !is_on_github(on)));
+            }
             _ => {}
         }
     }
@@ -796,9 +803,6 @@ async fn everyone(desk: &Desk, own: ThreadId) -> problem::Result<Everyone> {
 }
 
 fn with_minutes(mut arguments: Value) -> problem::Result<Value> {
-    if arguments["for"].is_null() {
-        arguments["for"] = json!("threads");
-    }
     let deadline = match &arguments["deadline"] {
         Value::Null => return Ok(arguments),
         Value::String(text) => words::minutes(text).map_err(Problem::usage)?,
@@ -1390,13 +1394,10 @@ mod tests {
     #[test]
     fn a_deadline_is_a_length_of_time_and_minutes_still_work() {
         let waits = |arguments| with_minutes(arguments).unwrap();
-        let given = waits(json!({"threads": [], "deadline": "2h"}));
-        assert_eq!(
-            (&given["for"], &given["minutes"]),
-            (&json!("threads"), &json!(120.0))
-        );
-        assert_eq!(waits(json!({"for": "time", "minutes": 5}))["minutes"], 5);
-        assert_eq!(waits(json!({"for": "time", "deadline": 5}))["minutes"], 5.0);
+        assert_eq!(waits(json!({"deadline": "2h"}))["minutes"], 120.0);
+        assert_eq!(waits(json!({"minutes": 5}))["minutes"], 5);
+        assert_eq!(waits(json!({"deadline": 5}))["minutes"], 5.0);
+        assert_eq!(waits(json!({"on": ["a"]})), json!({"on": ["a"]}));
         let wrong = with_minutes(json!({"deadline": "soon"})).unwrap_err();
         assert_eq!(wrong.exit, Exit::Usage);
     }

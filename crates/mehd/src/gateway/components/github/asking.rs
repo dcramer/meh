@@ -9,7 +9,9 @@ use meh_proto::{
         Check, CheckState, Comment, Dropped, MergeMethod, Mergeable, Merging, NewPr, PrChange,
         PrDetail, PrId, Queued, Review, Size, Verdict,
     },
+    watched::{Built, Ended, Watched},
 };
+use reqwest::Method;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fmt::Write};
@@ -335,6 +337,179 @@ fn checks(after: Option<&str>) -> String {
         "commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{
             contexts(first: 100{after}) {{ {CHECKS} }} }} }} }} }}"
     )
+}
+
+pub async fn built(github: &GitHub, all: impl Iterator<Item = &Watched>) -> Result<Vec<Built>> {
+    let (runs, commits): (Vec<_>, Vec<_>) = all.partition(|of| matches!(of, Watched::Run { .. }));
+    let mut found = vec![];
+    for of in runs {
+        found.push(how_a_run_is(github, of).await?);
+    }
+    for some in commits.chunks(FOUND_AT_ONCE) {
+        found.extend(checks_of_commits(github, some).await?);
+    }
+    Ok(found)
+}
+
+fn commit_of(of: &Watched, its: &str) -> String {
+    match of {
+        Watched::PullRequest { number, .. } => format!(
+            "pullRequest(number: {number}) {{ commits(last: 1) {{ nodes {{ commit {{ {its} }} }} }} }}"
+        ),
+        Watched::Commit { commit, .. } => {
+            format!(
+                "object(oid: {}) {{ ... on Commit {{ {its} }} }}",
+                json!(commit)
+            )
+        }
+        Watched::Run { .. } => String::new(),
+    }
+}
+
+fn nothing_of(of: &Watched) -> Built {
+    Built {
+        of: of.clone(),
+        name: String::new(),
+        checks: vec![],
+        cancelled: vec![],
+        ended: None,
+    }
+}
+
+fn not_found(of: &Watched) -> Built {
+    Built {
+        ended: Some(Ended::NotFound),
+        ..nothing_of(of)
+    }
+}
+
+fn is_cancelled(run: &Value) -> bool {
+    let how = run["conclusion"].as_str().unwrap_or_default();
+    how.eq_ignore_ascii_case("cancelled")
+}
+
+async fn checks_of_commits(github: &GitHub, commits: &[&Watched]) -> Result<Vec<Built>> {
+    let mut read: Vec<Vec<Value>> = vec![vec![]; commits.len()];
+    let mut gone = vec![];
+    let mut left: Vec<_> = (0..commits.len()).map(|at| (at, None::<String>)).collect();
+    for _ in 0..PAGES {
+        let mut query = "query {".to_owned();
+        for (at, after) in &left {
+            let of = commits[*at];
+            let (owner, name) = of.repository().split_once('/').unwrap_or_default();
+            let (owner, name) = (json!(owner), json!(name));
+            let after = after.as_ref();
+            let after =
+                after.map_or_else(String::new, |after| format!(", after: {}", json!(after)));
+            let commit = commit_of(
+                of,
+                &format!("oid statusCheckRollup {{ contexts(first: 100{after}) {{ {CHECKS} }} }}"),
+            );
+            let _ = write!(
+                query,
+                " c{at}: repository(owner: {owner}, name: {name}) {{ {commit} }}"
+            );
+        }
+        query.push('}');
+        let (said, errors) = github.ask(&query, json!({})).await?;
+        let mut more = vec![];
+        for (at, _) in left {
+            let path = format!("c{at}");
+            let its = match commits[at] {
+                Watched::PullRequest { .. } => {
+                    &said[&path]["pullRequest"]["commits"]["nodes"][0]["commit"]
+                }
+                _ => &said[&path]["object"],
+            };
+            if !its["oid"].is_string() {
+                let failed = errors.iter().any(|error| {
+                    let is_known = CANT_BE_SEEN.contains(&&*text(&error["type"]));
+                    error["path"][0] == path.as_str() && !is_known
+                });
+                if failed {
+                    return Err(Trouble::Unreachable("GitHub"));
+                }
+                gone.push(at);
+                continue;
+            }
+            let contexts = &its["statusCheckRollup"]["contexts"];
+            read[at].extend(nodes(contexts).cloned());
+            let info = &contexts["pageInfo"];
+            let after = info["endCursor"].as_str().map(str::to_owned);
+            if info["hasNextPage"] == true && after.is_some() {
+                more.push((at, after));
+            }
+        }
+        left = more;
+        if left.is_empty() {
+            break;
+        }
+    }
+    let built = commits.iter().zip(read).enumerate();
+    let built = built.map(|(at, (of, read))| match gone.contains(&at) {
+        true => not_found(of),
+        false => checked(of, &read),
+    });
+    Ok(built.collect())
+}
+
+fn checked(of: &Watched, contexts: &[Value]) -> Built {
+    let (cancelled, ran): (Vec<_>, Vec<_>) = newest(contexts.iter())
+        .into_iter()
+        .partition(|check| is_cancelled(check));
+    Built {
+        checks: ran.into_iter().filter_map(check).collect(),
+        cancelled: cancelled.iter().map(|check| text(&check["name"])).collect(),
+        ..nothing_of(of)
+    }
+}
+
+async fn how_a_run_is(github: &GitHub, of: &Watched) -> Result<Built> {
+    let Watched::Run { repository, run } = of else {
+        return Ok(not_found(of));
+    };
+    let path = format!("/repos/{repository}/actions/runs/{run}");
+    let its = match read_json(github, &path).await {
+        Err(Trouble::Refused(_)) => return Ok(not_found(of)),
+        its => its?,
+    };
+    let ended = match (its["status"].as_str(), its["conclusion"].as_str()) {
+        (Some("completed"), Some("success" | "neutral" | "skipped")) => Some(Ended::Passed),
+        (Some("completed"), Some("cancelled")) => Some(Ended::Cancelled),
+        (Some("completed"), _) => Some(Ended::Failed),
+        _ => None,
+    };
+    let checks = match ended {
+        Some(Ended::Failed) => {
+            let jobs = read_json(github, &format!("{path}/jobs?per_page=100")).await?;
+            let jobs = jobs["jobs"].as_array().into_iter().flatten();
+            let failed = jobs.filter(|job| job["conclusion"] == "failure");
+            failed.map(failed_job).collect()
+        }
+        _ => vec![],
+    };
+    Ok(Built {
+        name: text(&its["name"]),
+        checks,
+        ended,
+        ..nothing_of(of)
+    })
+}
+
+fn failed_job(job: &Value) -> Check {
+    Check {
+        name: text(&job["name"]),
+        state: CheckState::Failed,
+        url: job["html_url"].as_str().map(str::to_owned),
+        took_ms: None,
+    }
+}
+
+async fn read_json(github: &GitHub, path: &str) -> Result<Value> {
+    let reply = github.answered(github.rest(Method::GET, path)).await?;
+    let bytes = reply.bytes().await;
+    let bytes = bytes.map_err(|_| Trouble::Unreachable("GitHub"))?;
+    serde_json::from_slice(&bytes).map_err(|_| Trouble::Unreachable("GitHub"))
 }
 
 fn contexts(pr: &Value) -> &Value {

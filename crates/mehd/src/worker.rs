@@ -278,7 +278,7 @@ enum Command {
     },
     Know(Fact),
     Wait {
-        wait: Wait,
+        waits: Vec<Wait>,
         tool_call: Option<SavedToolCall>,
     },
     CancelWait(WaitId),
@@ -1395,16 +1395,16 @@ impl Worker {
     }
 
     pub async fn wait(&self, thread: ThreadId, wait: Wait) -> Result<()> {
-        self.wait_tool(thread, wait, None).await
+        self.wait_tool(thread, vec![wait], None).await
     }
 
     pub async fn wait_tool(
         &self,
         thread: ThreadId,
-        wait: Wait,
+        waits: Vec<Wait>,
         tool_call: Option<SavedToolCall>,
     ) -> Result<()> {
-        self.ask(thread, Command::Wait { wait, tool_call }).await
+        self.ask(thread, Command::Wait { waits, tool_call }).await
     }
 
     pub async fn cancel_wait(&self, thread: ThreadId, wait: WaitId) -> Result<()> {

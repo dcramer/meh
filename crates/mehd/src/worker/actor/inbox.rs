@@ -147,11 +147,16 @@ impl Actor {
 
     pub(super) async fn wait_for(
         &mut self,
-        wait: Wait,
+        new: Vec<Wait>,
         tool_call: Option<SavedToolCall>,
     ) -> Result<()> {
-        let is_for_checks = wait.what == Awaited::Checks;
-        let (waits, events) = begins(&self.summary.waits, wait).ok_or(WorkerError::TooManyWaits)?;
+        let is_for_checks = new.iter().any(|wait| wait.what == Awaited::Checks);
+        let (mut waits, mut events) = (self.summary.waits.clone(), vec![]);
+        for wait in new {
+            let (now, began) = begins(&waits, wait).ok_or(WorkerError::TooManyWaits)?;
+            waits = now;
+            events.extend(began);
+        }
         let its = self
             .shared
             .store

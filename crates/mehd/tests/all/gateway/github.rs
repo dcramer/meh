@@ -413,6 +413,15 @@ async fn graphql(Shared(github): Shared<GitHub>, headers: HeaderMap, body: Strin
     if query.contains(" b0: ") {
         return say(StatusCode::OK, how.open_from(query));
     }
+    if query.contains(" c0: ") {
+        let runs = json!({"__typename": "CheckRun", "name": "build", "status": "IN_PROGRESS"});
+        let rollup = json!({"contexts": {"nodes": [runs]}});
+        let commit = json!({"object": {"oid": "a".repeat(40), "statusCheckRollup": rollup}});
+        let each = query.split(": repository(").skip(1).enumerate();
+        let each = each.map(|(at, _)| (format!("c{at}"), commit.clone()));
+        let data: serde_json::Map<_, _> = each.collect();
+        return say(StatusCode::OK, json!({"data": data}));
+    }
     match query.contains("headRefName") {
         true => how.reads += 1,
         false => how.peeks += 1,
@@ -1077,7 +1086,7 @@ async fn waiting_for_a_review_again_misses_none_that_came_before() {
     sign_in(&github, &remote.app, &mut news, &mut index).await;
     let thread = remote.idle_with_a_pull_request().await;
     let wait = async || {
-        let review = serde_json::from_value(json!({"for": "review"})).unwrap();
+        let review = serde_json::from_value(json!({"on": ["review"]})).unwrap();
         remote.desk.begin_wait(thread, review, None).await.unwrap();
     };
     wait().await;
@@ -1512,7 +1521,7 @@ async fn turned_off_nothing_waits_for_github_and_an_agent_hears_that_its_off() {
 
     tokio::spawn(desk.clone().bring_facts_to_threads());
     let asked = github.asked();
-    uses("wait", json!({"for": "checks"})).await.unwrap();
+    uses("wait", json!({"on": ["checks"]})).await.unwrap();
     meh_testing::until(async || github.asked(), |now| *now != asked).await;
     assert!(has_a_panel().await);
     assert!(github::carries(gateway, remote.worker, "acme/api"));
@@ -1527,15 +1536,13 @@ async fn turned_off_nothing_waits_for_github_and_an_agent_hears_that_its_off() {
     for (name, about) in [
         ("pr_open", json!({"title": "Fix it", "body": "Why"})),
         ("pr_status", json!({})),
-        ("wait", json!({"for": "checks"})),
-        ("wait", json!({"for": "review"})),
+        ("wait", json!({"on": ["checks"]})),
+        ("wait", json!({"on": ["review"]})),
     ] {
         let why = uses(name, about).await.unwrap_err().to_string();
         assert!(why.contains("GitHub is turned off"), "{name}: {why}");
     }
-    uses("wait", json!({"for": "time", "minutes": 5}))
-        .await
-        .unwrap();
+    uses("wait", json!({"deadline": "5m"})).await.unwrap();
     assert!(!has_a_panel().await);
     assert!(!github::carries(gateway, remote.worker, "acme/api"));
     assert_eq!(github.how.lock().unwrap().git, [""; 0], "nothing is pushed");

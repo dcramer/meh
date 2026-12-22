@@ -6,10 +6,13 @@ use crate::{
 };
 use meh_link::api::Pushed;
 use meh_proto::{
-    event::{EventKind, StepStatus},
+    event::{Awaited, EventKind, StepStatus},
     id::ThreadId,
     pr::PrDetail,
+    remote::github_repository,
+    watched::{Built, Watched},
 };
+use meh_thread::Fact;
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -118,10 +121,55 @@ impl Desk {
     }
 }
 
+impl Desk {
+    pub fn last_push(&self, thread: ThreadId) -> Result<Option<Watched>, WorkerError> {
+        let worker = self.worker();
+        let is_off = self.uses_github().is_err() || !self.is_on_github(thread);
+        if is_off || worker.summary(thread)?.archived.is_some() {
+            return Ok(None);
+        }
+        let local = worker.local(thread)?;
+        if local.is_chat {
+            return Ok(None);
+        }
+        let pr = self.known_pr(thread);
+        let (tree, branch) = (worker.habitat(thread)?.runs_in(), &local.worktree.branch);
+        let push = repository::last_push(&local.repo, &tree, branch);
+        let push = push.filter(|push| pr.is_none_or(|pr| pr.head != *push));
+        let origin = repository::remote_called(&local.repo, "origin");
+        let origin = origin.as_deref().and_then(github_repository);
+        let push = push.zip(origin);
+        Ok(push.and_then(|(push, origin)| Watched::commit(&origin, &push)))
+    }
+
+    pub async fn hears_of_a_build(&self, at_ms: u64, is: Box<Built>) -> Result<(), WorkerError> {
+        let what = Awaited::Build { of: is.of.clone() };
+        let mut told = Ok(());
+        for open in self.worker().look_up(|reads| reads.open_threads())? {
+            if open.summary.waits.iter().any(|wait| wait.what == what) {
+                let is = is.clone();
+                let fact = Fact::Built { at_ms, is };
+                told = told.and(self.worker().know(open.id, fact).await);
+            }
+        }
+        told
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::event::Archived;
+    use crate::{
+        git::git,
+        now_ms,
+        repository::fixture::{commit, give_identity},
+    };
+    use meh_link::shared::Project;
+    use meh_proto::{
+        event::Archived,
+        pr::{Check, CheckState},
+    };
+    use serde_json::json;
 
     #[tokio::test]
     async fn looking_everywhere_also_clears_what_an_archived_thread_pushed() {
@@ -138,5 +186,93 @@ mod tests {
         });
         desk.look_everywhere_for_pushes().await;
         assert_eq!(desk.folder_of(thread).pushed, None);
+    }
+
+    #[tokio::test]
+    async fn a_wait_for_checks_without_a_pull_request_is_for_the_last_push() {
+        let folder = meh_testing::Folder::new();
+        let desk = crate::no_agents::desk(&folder);
+        let thread = crate::desk::tests::with_a_thread(&desk, &folder).await;
+        let worker = desk.worker();
+        let mut state = desk.state();
+        let project = Project {
+            remote: Some("https://github.com/acme/api.git".into()),
+            ..Project::default()
+        };
+        let id = worker.project(thread).unwrap();
+        state.projects.insert(id, project);
+        desk.set_state(state);
+        let local = worker.local(thread).unwrap();
+        let tree = local.worktree.folder().to_owned();
+        let remote = "https://github.com/acme/api.git";
+        git(&tree, ["remote", "add", "origin", remote]).unwrap();
+        give_identity(&tree);
+        let pushes = |name: &str| {
+            commit(&tree, name);
+            let main = "refs/remotes/origin/main";
+            git(
+                &tree,
+                ["update-ref", "-m", repository::PUSHED, main, "HEAD"],
+            )
+            .unwrap();
+            let commit = git(&tree, ["rev-parse", "HEAD"]).unwrap();
+            Watched::commit("acme/api", &commit).unwrap()
+        };
+        let fails = async |of: &Watched| {
+            let check = Check {
+                name: "build".into(),
+                state: CheckState::Failed,
+                url: None,
+                took_ms: None,
+            };
+            let built = Built {
+                of: of.clone(),
+                name: String::new(),
+                checks: vec![check],
+                cancelled: vec![],
+                ended: None,
+            };
+            let told = desk.hears_of_a_build(now_ms(), Box::new(built)).await;
+            told.unwrap();
+        };
+        let notes = |of: &Watched| {
+            let log = worker.after(thread, 0, 1000).unwrap().into_iter();
+            let is_it = |text: &str| text == format!("{of} failed: build.");
+            log.filter(|event| match &event.kind {
+                EventKind::Note { text, .. } | EventKind::WaitOver { note: text, .. } => {
+                    is_it(text)
+                }
+                _ => false,
+            })
+            .count()
+        };
+        let tools = crate::tools::Tools::new();
+        tools.connect(desk.clone());
+        let waits = async |on: &str| tools.run(thread, "wait", json!({"on": [on]})).await;
+
+        let why = waits("checks").await.unwrap_err().to_string();
+        assert!(why.contains("hasn't pushed"), "{why}");
+        let first = pushes("one.txt");
+        let said = waits("checks").await.unwrap();
+        assert!(said.contains(&format!("checks on {first}")), "{said}");
+        fails(&first).await;
+        assert_eq!(worker.summary(thread).unwrap().waits, []);
+        assert_eq!(notes(&first), 1);
+
+        let second = pushes("two.txt");
+        fails(&second).await;
+        assert_eq!(notes(&second), 0, "nobody waits for it");
+
+        let elsewhere = "https://github.com/somebody/else/actions/runs/7";
+        let why = waits(elsewhere).await.unwrap_err().to_string();
+        assert!(why.contains("only watches this project's own"), "{why}");
+        let run = json!({
+            "on": ["https://github.com/acme/api/actions/runs/7"], "why": "the release build.",
+        });
+        let said = tools.run(thread, "wait", run).await.unwrap();
+        assert!(
+            said.starts_with("Waiting for the release build. "),
+            "{said}"
+        );
     }
 }

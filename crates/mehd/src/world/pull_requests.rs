@@ -106,7 +106,7 @@ impl Watched {
     async fn asks_to_wait_for(&self, what: &str) {
         let tools = Tools::new();
         tools.connect(self.world.devices[HERE].clone());
-        let answer = tools.run(self.thread, "wait", json!({ "for": what }));
+        let answer = tools.run(self.thread, "wait", json!({"on": [what]}));
         let answer = [Block::text(answer.await.unwrap())];
         self.world.crowd.hears(self.thread, "a-tool", &answer);
     }

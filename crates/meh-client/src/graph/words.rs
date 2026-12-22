@@ -106,7 +106,8 @@ pub fn waits_for(index: &Index, listed: &Listed) -> Option<String> {
             }
             Awaited::Checks => Some("its checks".to_owned()),
             Awaited::Review => Some("a review".to_owned()),
-            Awaited::Time | Awaited::Unknown => None,
+            Awaited::Build { .. } | Awaited::Time => wait.reason().map(str::to_owned),
+            Awaited::Unknown => None,
         });
     what.map(|what| format!("Waits for {what}"))
 }

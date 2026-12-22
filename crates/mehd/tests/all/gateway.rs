@@ -2106,7 +2106,7 @@ async fn an_agent_works_with_a_subthread_on_another_computer() {
     );
 
     tokio::spawn(here.clone().bring_facts_to_threads());
-    let wait = json!({"for": "threads", "threads": [child]});
+    let wait = json!({"on": [child]});
     let waits = use_tool("wait", wait.clone()).await.unwrap();
     assert!(waits.contains("End your turn now"), "{waits}");
     let said = async || here.worker().last_message(parent).unwrap().unwrap();

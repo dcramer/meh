@@ -79,6 +79,8 @@ pub(super) struct Seen {
     pub(super) why: Option<&'static str>,
     is_open_already: bool,
     most_at_once: Option<usize>,
+    pub(super) rest: BTreeMap<String, Value>,
+    pub(super) commits: BTreeMap<String, Value>,
 }
 
 impl Pretend {
@@ -237,9 +239,14 @@ impl Pretend {
     }
 }
 
-async fn git(Shared(github): Shared<Pretend>, uri: Uri) -> &'static str {
+async fn git(Shared(github): Shared<Pretend>, uri: Uri) -> Response {
     github.set(|seen| seen.queries.push(format!("git {uri}")));
-    "refs"
+    let said = github.seen.lock().unwrap().rest.get(uri.path()).cloned();
+    match said {
+        Some(said) => Json(said).into_response(),
+        None if uri.path().contains("/actions/") => StatusCode::NOT_FOUND.into_response(),
+        None => "refs".into_response(),
+    }
 }
 
 fn about_opening(query: &str, is_open_already: bool) -> Option<Value> {
@@ -323,6 +330,27 @@ async fn answers(Shared(github): Shared<Pretend>, Json(asked): Json<Value>) -> R
     if query.contains(" b0: ") {
         let said = about_branches(query, &github.seen.lock().unwrap());
         return Json(said).into_response();
+    }
+    if query.contains(" c0: ") {
+        let seen = github.seen.lock().unwrap();
+        let each = query.split(": repository(").skip(1).enumerate();
+        let each = each.map(|(at, asked)| {
+            let its = seen
+                .commits
+                .iter()
+                .find(|(commit, _)| asked.contains(*commit));
+            let its = its.map_or(Value::Null, |(commit, contexts)| {
+                let rollup = json!({"contexts": {"nodes": contexts}});
+                json!({"oid": commit, "statusCheckRollup": rollup})
+            });
+            let its = match asked.contains("pullRequest(number") {
+                true => json!({"pullRequest": {"commits": {"nodes": [{"commit": its}]}}}),
+                false => json!({"object": its}),
+            };
+            (format!("c{at}"), its)
+        });
+        let data: serde_json::Map<_, _> = each.collect();
+        return Json(json!({"data": data})).into_response();
     }
     if query.contains(" r0: ") {
         let now = json!({"r0": {"nameWithOwner": "acme/api"}});

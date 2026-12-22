@@ -61,7 +61,7 @@ async fn a_woken_subthread_in_line_isnt_over() {
     woken.await.unwrap();
     let tools = Tools::new();
     tools.connect(its.world.devices[HERE].clone());
-    let threads = json!({"for": "threads", "threads": [its.child]});
+    let threads = json!({"on": [its.child]});
     let answer = tools.run(its.parent, "wait", threads).await.unwrap();
     let summary = its.worker().summary(its.child).unwrap();
     assert!(summary.goes_on_by_itself(), "it's in line: {answer:?}");
@@ -73,7 +73,7 @@ async fn a_wait_for_two_ends_when_one_needs_someone_to_resume_it() {
     let slow = its.world.thread(HERE, "Slow", Some(its.parent)).await;
     let tools = Tools::new();
     tools.connect(its.world.devices[HERE].clone());
-    let both = json!({"for": "threads", "threads": [its.child, slow]});
+    let both = json!({"on": [its.child, slow]});
     tools.run(its.parent, "wait", both).await.unwrap();
     its.says(EventKind::Paused {
         window: String::new(),
@@ -101,7 +101,7 @@ async fn a_wait_for_two_ends_when_one_has_no_turns_left() {
     }
     let tools = Tools::new();
     tools.connect(its.world.devices[HERE].clone());
-    let both = json!({"for": "threads", "threads": [its.child, slow]});
+    let both = json!({"on": [its.child, slow]});
     tools.run(its.parent, "wait", both).await.unwrap();
     let is_waiting = || !its.worker().summary(its.parent).unwrap().waits.is_empty();
     assert!(is_waiting(), "nothing needs anyone yet");
@@ -127,7 +127,7 @@ async fn a_wait_for_two_goes_on_when_what_one_needed_was_answered_since() {
     its.hears(2).await;
     let tools = Tools::new();
     tools.connect(its.world.devices[HERE].clone());
-    let both = json!({"for": "threads", "threads": [its.child, slow]});
+    let both = json!({"on": [its.child, slow]});
     let answer = tools.run(its.parent, "wait", both).await.unwrap();
     let summary = its.worker().summary(its.parent).unwrap();
     assert_eq!(summary.waits.len(), 1, "nothing needs anyone: {answer:?}");

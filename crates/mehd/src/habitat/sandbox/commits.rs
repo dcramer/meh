@@ -6,7 +6,7 @@ use crate::{
     git::{self, GitError, commit_at, git, git_within, run},
     habitat::worktree::{came_home, own_branch, where_it_ended},
     passage::Passage,
-    repository::{descends, fetch, one_at_a_time},
+    repository::{PUSHED, descends, fetch, one_at_a_time},
     scratch::Scratch,
 };
 use std::{
@@ -154,7 +154,7 @@ pub fn was_pushed(repo: &Path, branch: &str, passage: Option<&Passage>) -> Resul
     if !is_here() {
         fetch(repo, passage)?;
     }
-    git(repo, ["update-ref", &known, commit])?;
+    git(repo, ["update-ref", "-m", PUSHED, &known, commit])?;
     Ok(pushed)
 }
 

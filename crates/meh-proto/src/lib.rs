@@ -20,4 +20,5 @@ pub mod system;
 pub mod tally;
 pub mod thread;
 pub mod ui;
+pub mod watched;
 pub mod words;

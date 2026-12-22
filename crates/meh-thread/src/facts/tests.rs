@@ -430,7 +430,7 @@ fn checks_still_fail_only_when_nothing_more_can_come() {
                 known,
                 failure_told: told.map(str::to_owned),
             }),
-            unheard: vec![],
+                unheard: vec![],
             now_ms: SOON,
         };
         let fact = Fact::Looked {
@@ -469,7 +469,7 @@ fn time_ends_a_wait_that_nothing_else_ended() {
             Awaited::Time,
             LIMIT,
             Some(WaitEnd::Happened),
-            "5 minutes passed.",
+            "60 minutes passed.",
         ),
         (
             Awaited::Checks,
@@ -666,4 +666,56 @@ fn a_newer_fact_takes_the_place_of_what_it_covers() {
     ] {
         assert_eq!(newer.replaces(&older), replaces, "{newer:?}, {older:?}");
     }
+}
+
+#[test]
+fn a_wait_for_a_build_ends_with_how_it_went_and_no_other_does() {
+    use meh_proto::watched::{
+        Built,
+        Ended::{Failed, NotFound, Passed},
+        Watched,
+    };
+    let run = |at: u64| Watched::Run {
+        repository: "acme/api".into(),
+        run: at,
+    };
+    let commit = Watched::commit("acme/api", &"a".repeat(40)).unwrap();
+    let ends = |of: &Watched, said_of: &Watched, ended, now_ms| {
+        let waits = vec![wait(Awaited::Build { of: of.clone() })];
+        let is = Box::new(Built {
+            of: said_of.clone(),
+            name: "Release".into(),
+            checks: vec![],
+            cancelled: vec![],
+            ended,
+        });
+        let fact = Fact::Built { at_ms: now_ms, is };
+        let decided = decided_with(waits, &[], &running(), Some(fact), now_ms);
+        assert_eq!(decided.news, None);
+        let over = decided.over.first().cloned();
+        over.map(|over| (over.end, over.note))
+    };
+    let happened = |note: &str| Some((WaitEnd::Happened, note.to_owned()));
+    let one = run(1);
+    assert_eq!(
+        ends(&one, &one, Some(Failed), SOON),
+        happened("Release failed.")
+    );
+    assert_eq!(
+        ends(&one, &one, Some(Passed), SOON),
+        happened("Release passed.")
+    );
+    assert_eq!(
+        ends(&one, &one, Some(NotFound), SOON),
+        happened("GitHub can't find Release.")
+    );
+    assert_eq!(ends(&one, &one, None, BEGAN + 90_000), None, "it's queued");
+    assert_eq!(ends(&one, &run(2), Some(Failed), SOON), None);
+    assert_eq!(
+        ends(&commit, &commit, None, BEGAN + 1),
+        None,
+        "they may still come"
+    );
+    let none = happened("aaaaaaa has no checks.");
+    assert_eq!(ends(&commit, &commit, None, BEGAN + 90_000), none);
 }

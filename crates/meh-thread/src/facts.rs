@@ -8,6 +8,7 @@ use meh_proto::{
     id::WaitId,
     pr::PrDetail,
     thread::Summary,
+    watched::Built,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +26,10 @@ pub enum Fact {
         waits: Vec<WaitId>,
         are: Others,
     },
+    Built {
+        at_ms: u64,
+        is: Box<Built>,
+    },
     GitHubIsOff,
 }
 
@@ -34,6 +39,7 @@ impl Fact {
             (Self::PullRequest { .. }, Self::PullRequest { .. })
             | (Self::Others { .. }, Self::Others { .. })
             | (Self::GitHubIsOff, Self::GitHubIsOff) => true,
+            (Self::Built { is, .. }, Self::Built { is: older, .. }) => is.of == older.of,
             (Self::Looked { waits, .. }, Self::Looked { waits: older, .. }) => {
                 older.iter().all(|wait| waits.contains(wait))
             }
@@ -45,7 +51,7 @@ impl Fact {
         let (outdated, pr) = match self {
             Self::PullRequest { pr, outdated } => (outdated, Some(&**pr)),
             Self::Looked { outdated, .. } => (outdated, known),
-            Self::Others { .. } | Self::GitHubIsOff => return false,
+            Self::Others { .. } | Self::Built { .. } | Self::GitHubIsOff => return false,
         };
         pr.is_some_and(|pr| outdated.as_ref() != Some(&pr.head))
     }
@@ -83,9 +89,10 @@ pub fn decides(thread: Known<'_>, fact: Option<&Fact>) -> Decided {
     let mut decided = match fact {
         Some(Fact::PullRequest { pr, .. }) => hears(pr, is_current, its, summary),
         Some(Fact::Looked { .. }) if is_current && waits.is_empty() => gives_up(its, summary, hold),
-        Some(Fact::Looked { .. } | Fact::Others { .. } | Fact::GitHubIsOff) | None => {
-            Decided::default()
-        }
+        Some(
+            Fact::Looked { .. } | Fact::Others { .. } | Fact::Built { .. } | Fact::GitHubIsOff,
+        )
+        | None => Decided::default(),
     };
     unheard.extend(decided.news.clone().map(Unheard::just_now));
     let known = decided

@@ -6,6 +6,8 @@ use crate::{
     },
     outline::Skipped,
     tally::Tally,
+    watched::Watched,
+    words,
 };
 use serde::{Deserialize, Serialize};
 
@@ -312,12 +314,24 @@ pub enum Awaited {
     },
     Checks,
     Review,
+    Build {
+        of: Watched,
+    },
     Time,
     #[serde(other)]
     Unknown,
 }
 
 impl Wait {
+    pub fn lasts(&self) -> String {
+        words::minutes(self.until_ms.saturating_sub(self.id.created_ms()))
+    }
+
+    pub fn reason(&self) -> Option<&str> {
+        let says_only_how_long = self.text.is_empty() || self.text == self.lasts();
+        (!says_only_how_long).then_some(self.text.as_str())
+    }
+
     pub fn is_for(&self, thread: ThreadId) -> bool {
         matches!(&self.what, Awaited::Threads { threads } if threads.contains(&thread))
     }
@@ -335,6 +349,10 @@ impl EventKind {
 }
 
 impl Awaited {
+    pub fn is_on_github(&self) -> bool {
+        matches!(self, Self::Checks | Self::Review | Self::Build { .. })
+    }
+
     pub fn is_same_as(&self, other: &Self) -> bool {
         match self {
             Self::Threads { threads } => {
@@ -344,7 +362,7 @@ impl Awaited {
                 threads.iter().all(|thread| others.contains(thread))
                     && others.iter().all(|thread| threads.contains(thread))
             }
-            Self::Checks | Self::Review | Self::Time => self == other,
+            Self::Checks | Self::Review | Self::Build { .. } | Self::Time => self == other,
             Self::Unknown => false,
         }
     }

@@ -10,6 +10,7 @@ export type Awaited =
   | { "what": "threads", threads: Array<Id> }
   | { "what": "checks" }
   | { "what": "review" }
+  | { "what": "build", of: Watched }
   | { "what": "time" }
   | { "what": "unknown" };
 
@@ -347,3 +348,8 @@ export type Wait = { id: Id, for: Awaited, text: string, until_ms: number };
 export type WaitEnd = "happened" | "too_late" | "cancelled";
 
 export type WakeUp = { id: string, text?: string, at_ms?: number };
+
+export type Watched =
+  | { "is": "commit", repository: string, commit: string }
+  | { "is": "run", repository: string, run: number }
+  | { "is": "pull_request", repository: string, number: number };

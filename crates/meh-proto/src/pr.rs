@@ -289,7 +289,7 @@ pub struct PrDetail {
     pub merging: Merging,
 }
 
-fn all_passed(checks: usize) -> String {
+pub(crate) fn all_passed(checks: usize) -> String {
     match checks {
         1 => "The check passed.".to_owned(),
         2 => "Both checks passed.".to_owned(),
@@ -297,18 +297,29 @@ fn all_passed(checks: usize) -> String {
     }
 }
 
+pub fn failed_of(checks: &[Check]) -> Vec<&str> {
+    let failed = checks
+        .iter()
+        .filter(|check| check.state == CheckState::Failed);
+    failed.map(|check| check.name.as_str()).collect()
+}
+
+pub fn state_of(checks: &[Check]) -> Checks {
+    let any = |state| checks.iter().any(|check| check.state == state);
+    if any(CheckState::Failed) {
+        Checks::Failing
+    } else if any(CheckState::Running) {
+        Checks::Pending
+    } else if any(CheckState::Passed) {
+        Checks::Passing
+    } else {
+        Checks::None
+    }
+}
+
 impl PrDetail {
     pub fn checks_state(&self) -> Checks {
-        let any = |state| self.checks.iter().any(|check| check.state == state);
-        if any(CheckState::Failed) {
-            Checks::Failing
-        } else if any(CheckState::Running) {
-            Checks::Pending
-        } else if any(CheckState::Passed) {
-            Checks::Passing
-        } else {
-            Checks::None
-        }
+        state_of(&self.checks)
     }
 
     pub fn status(&self) -> PrStatus {
@@ -393,9 +404,7 @@ impl PrDetail {
     }
 
     pub fn failed_checks(&self) -> Vec<&str> {
-        let failed = |check: &&Check| check.state == CheckState::Failed;
-        let failed = self.checks.iter().filter(failed);
-        failed.map(|check| check.name.as_str()).collect()
+        failed_of(&self.checks)
     }
 
     pub fn has_new_results_since(&self, old: &Self) -> bool {

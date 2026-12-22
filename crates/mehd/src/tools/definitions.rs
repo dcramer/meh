@@ -136,8 +136,8 @@ say, don't push to the default branch: once it should land, open a pull request 
 Only when a decision is genuinely the person's to make, ask with `user_ask`. To wait for anything, \
 use `wait`.\n\n\
 If they say to push to the default branch, rebase onto it and push from this worktree. The answer \
-to `user_ask` comes as a message. `wait` is for checks, a review, other threads or some time: call \
-it and end your turn, and never poll or sleep.\n\n\
+to `user_ask` comes as a message. `wait` is for checks, GitHub runs, a review, other threads or \
+some time: call it and end your turn, and never poll or sleep.\n\n\
 Whenever you'll edit files or run more than one command, send `plan_update` with your first tool \
 call. If the person asks for something unrelated to this thread, call `thread_offer` first and \
 nothing else.";
@@ -289,20 +289,26 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "wait",
-        about: "Wait for threads, your pull request's checks or review, or some time. Returns at \
-                once: end your turn, and what happens comes as your next message. Never poll, \
-                sleep or watch.",
+        about: "Wait for threads, checks, a review, a GitHub run or some time. Returns at once: \
+                end your turn, and what happens comes as your next message. Never poll, sleep or \
+                watch.",
         arguments: &[
             argument(
-                "for",
-                Kind::OneOf(&["threads", "checks", "review", "time"]),
-                "Defaults to threads. A new time replaces the one before",
+                "on",
+                Kind::List,
+                "Names of threads, checks, review, or a link to a GitHub run, commit or pull \
+                 request. checks are your pull request's, or else your last push's. You hear of \
+                 each when it's over, and of threads once all are. Leave it out to wait for some \
+                 time",
             ),
-            argument("threads", Kind::List, "All of these, by name"),
+            text(
+                "why",
+                "What you expect by then, in a few words, such as Apple to notarize the app",
+            ),
             text(
                 "deadline",
-                "How long at most, or for time, how long. Such as 30m or 2h. Default 1h, at most \
-                 a day",
+                "How long at most, such as 30m or 2h. Default 1h, at most a day. A new wait for \
+                 some time replaces the one before",
             ),
         ],
         before: &[],
@@ -523,8 +529,29 @@ pub fn as_now(name: &str, arguments: Value) -> Result<(&str, Value), &'static st
     };
     match TOOLS.iter().find_map(before) {
         Some((name, now)) => Ok((name, now(arguments)?)),
+        None if name == "wait" => Ok((name, waits_as_now(arguments))),
         None => Ok((name, arguments)),
     }
+}
+
+fn waits_as_now(mut arguments: Value) -> Value {
+    let Some(all) = arguments.as_object_mut() else {
+        return arguments;
+    };
+    let (what, threads) = (all.remove("for"), all.remove("threads"));
+    let on = match what.as_ref().and_then(Value::as_str) {
+        Some(one @ ("checks" | "review")) => Some(json!([one])),
+        Some("time") => None,
+        _ => threads,
+    };
+    match (all.get_mut("on"), on) {
+        (Some(one), _) if one.is_string() => *one = json!([one.take()]),
+        (None, Some(on)) => {
+            all.insert("on".to_owned(), on);
+        }
+        _ => {}
+    }
+    arguments
 }
 
 #[cfg(test)]
@@ -543,6 +570,28 @@ mod tests {
         let asks = json!({"question": "Which?"});
         assert_eq!(as_now("ask_user", asks.clone()), Ok(("user_ask", asks)));
         assert_eq!(as_now("wait", json!({})), Ok(("wait", json!({}))));
+    }
+
+    #[test]
+    fn a_wait_asked_for_the_way_it_was_before_still_works() {
+        let is = |before: Value, now: Value| {
+            assert_eq!(
+                as_now("wait", before.clone()),
+                Ok(("wait", now)),
+                "{before}"
+            );
+        };
+        is(
+            json!({"for": "threads", "threads": ["a", "b"], "deadline": "2h"}),
+            json!({"on": ["a", "b"], "deadline": "2h"}),
+        );
+        is(json!({"threads": ["a"]}), json!({"on": ["a"]}));
+        is(json!({"for": "checks"}), json!({"on": ["checks"]}));
+        is(json!({"for": "review"}), json!({"on": ["review"]}));
+        is(json!({"for": "time", "minutes": 5}), json!({"minutes": 5}));
+        is(json!({"on": "checks"}), json!({"on": ["checks"]}));
+        let now = json!({"on": ["a"], "why": "it", "deadline": "5m"});
+        is(now.clone(), now);
     }
 
     #[test]
@@ -586,6 +635,7 @@ mod tests {
         assert_eq!(choices["type"], "array");
         assert_eq!(choices["items"], json!({"type": "string"}));
         let wait = &named("wait")["inputSchema"]["properties"];
-        assert_eq!(wait["for"]["enum"][1], "checks");
+        assert_eq!(wait["on"]["type"], "array");
+        assert_eq!(wait.as_object().unwrap().len(), 3);
     }
 }

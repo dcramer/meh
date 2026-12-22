@@ -38,7 +38,7 @@ async fn a_wait_ends_once_wherever_mehd_stops() {
     let slow = world.thread(HERE, "Slow", Some(parent)).await;
     let tools = Tools::new();
     tools.connect(world.devices[HERE].clone());
-    let both = json!({"for": "threads", "threads": [quick, slow]});
+    let both = json!({"on": [quick, slow]});
     tools.run(parent, "wait", both).await.unwrap();
     world.crowd.finish(quick, "Quick");
     world.until_over(HERE, quick).await;
@@ -100,7 +100,7 @@ async fn a_wait_that_ends_without_turns_left_settles_wherever_mehd_stops() {
     world.tell(HERE, child, "go on").await;
     let tools = Tools::new();
     tools.connect(world.devices[HERE].clone());
-    let one = json!({"for": "threads", "threads": [child]});
+    let one = json!({"on": [child]});
     tools.run(parent, "wait", one).await.unwrap();
     world.crowd.finish(child, "Child");
     world.until_over(HERE, child).await;

@@ -29,7 +29,7 @@ async fn agents_reach_meh_through_mcp() {
         children.starts_with(&format!("{name} \"Test\": ")),
         "{children}"
     );
-    let waiting = json!({"for": "threads", "threads": [name], "minutes": 60});
+    let waiting = json!({"on": [name], "minutes": 60});
     place.use_tool(&own, "wait", waiting);
     let elsewhere = place.use_tool(&own, "thread_read", json!({"thread": "nobody"}));
     assert_eq!(
@@ -238,7 +238,7 @@ async fn a_thread_in_a_sandbox_only_reaches_others_in_one() {
     for (tool, arguments) in [
         ("thread_send", message),
         ("thread_read", json!({"thread": race_id})),
-        ("wait", json!({"threads": [race_id]})),
+        ("wait", json!({"on": [race_id]})),
     ] {
         let said = place.use_tool(&own, tool, arguments);
         assert_eq!(said, "no such thread in this project", "{tool}");

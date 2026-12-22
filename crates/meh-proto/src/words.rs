@@ -71,6 +71,13 @@ pub fn all(names: &[String]) -> String {
     }
 }
 
+pub fn minutes(ms: u64) -> String {
+    match (ms + 30_000) / 60_000 {
+        0 | 1 => "a minute".to_owned(),
+        many => format!("{many} minutes"),
+    }
+}
+
 pub fn tokens(n: u64) -> String {
     match n {
         0..1_000 => n.to_string(),

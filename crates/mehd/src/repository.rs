@@ -5,6 +5,7 @@ mod first_commit;
 pub mod fixture;
 mod for_agents;
 mod moved;
+mod pushes;
 mod uncommitted;
 
 use crate::{
@@ -24,6 +25,7 @@ pub use fetching::fetch;
 pub use first_commit::{FoundInFolder, has_no_commits, init, loose_files, make_the_first_commit};
 pub use for_agents::{ForAgents, for_agents};
 pub use moved::{can_move, is_free, move_to, was_moved};
+pub use pushes::{PUSHED, last_push};
 pub use uncommitted::uncommitted_skills;
 
 const LINK: &str = "120000";

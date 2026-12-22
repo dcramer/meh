@@ -6,7 +6,7 @@ mod telling;
 mod tests;
 
 use super::{
-    Found, State, Wanted, asking, asks,
+    Found, State, Wanted, asking, asks, builds,
     clicks::Click,
     follow, found, may_act, note,
     rules::{is_among, repositories_for, repository_of},
@@ -42,6 +42,7 @@ const BEFORE_A_CHANGE: Duration = Duration::from_secs(60);
 pub fn plan(view: &mut View) {
     looking::plan(view);
     finding::plan(view);
+    builds::plan(view);
 }
 
 pub(super) fn load(tx: &Tx) -> Result<Pulls> {
@@ -109,7 +110,10 @@ fn has_to_plan_for(
     let was_quiet = looking::was_quiet(active_ms(before), active_ms(now));
     let has_to_look = looks_soon.is_some();
     soon.extend(looks_soon);
-    has_to_look || was_quiet || before.and_then(matters) != now.and_then(matters)
+    has_to_look
+        || was_quiet
+        || before.and_then(matters) != now.and_then(matters)
+        || builds::has_changed(before, now)
 }
 
 pub async fn get(gateway: &Gateway, id: &PrId, at_most: Duration) -> Result<Known<PrDetail>> {

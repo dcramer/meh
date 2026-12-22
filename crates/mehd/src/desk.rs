@@ -1990,6 +1990,12 @@ impl Session {
                 })
                 .await
             }
+            What::Checked(checked) => {
+                answer(checked, async |its| {
+                    desk.hears_of_a_build(its.at_ms, its.is).await.map_err(say)
+                })
+                .await
+            }
             What::Others(others) => answer_now(others, |its| {
                 desk.0.others.send_modify(|all| {
                     all.insert(its.thread, its);

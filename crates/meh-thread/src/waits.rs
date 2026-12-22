@@ -153,6 +153,7 @@ pub(crate) fn over(
     let rest = rest.filter_map(|wait| {
         others(wait)
             .and_then(|others| about(wait, others, &all, &mut unheard))
+            .or_else(|| has_been_built(wait, fact?))
             .or_else(|| cant_be_seen(wait, fact?))
             .or_else(|| its_time_is_up(wait, now_ms))
     });
@@ -160,9 +161,21 @@ pub(crate) fn over(
     its.into_iter().chain(rest).collect()
 }
 
+fn has_waited(since_ms: u64, looked_ms: u64) -> bool {
+    looked_ms >= since_ms + NO_CHECKS_MS
+}
+
+fn has_been_built(wait: &Wait, fact: &Fact) -> Option<Over> {
+    let (Awaited::Build { of }, Fact::Built { at_ms, is, .. }) = (&wait.what, fact) else {
+        return None;
+    };
+    let is_over = is.is_over(has_waited(wait.id.created_ms(), *at_ms));
+    (is_over && is.of == *of)
+        .then(|| Over::happened(vec![wait.clone()], is.says(), &is.says_where()))
+}
+
 fn cant_be_seen(wait: &Wait, fact: &Fact) -> Option<Over> {
-    let is_on_github = matches!(wait.what, Awaited::Checks | Awaited::Review);
-    if *fact != Fact::GitHubIsOff || !is_on_github {
+    if *fact != Fact::GitHubIsOff || !wait.what.is_on_github() {
         return None;
     }
     let what = &wait.text;
@@ -183,11 +196,16 @@ fn its_time_is_up(wait: &Wait, now_ms: u64) -> Option<Over> {
     }
     let what = &wait.text;
     if wait.what == Awaited::Time {
-        let mut letters = what.chars();
+        let lasted = wait.lasts();
+        let mut letters = lasted.chars();
         let first = letters.next().map(|first| first.to_ascii_uppercase());
-        let what: String = first.into_iter().chain(letters).collect();
-        let passed = format!("{what} passed.");
-        return Some(Over::happened(vec![wait.clone()], passed.clone(), &passed));
+        let passed: String = first.into_iter().chain(letters).collect();
+        let passed = format!("{passed} passed.");
+        let detail = match wait.reason() {
+            None => passed.clone(),
+            Some(_) => format!("{passed} Look whether it has happened."),
+        };
+        return Some(Over::happened(vec![wait.clone()], passed, &detail));
     }
     Some(Over {
         end: WaitEnd::TooLate,
@@ -226,13 +244,15 @@ fn its_pull_request(
         let was_looked_for = looked_for.contains(&wait.id);
         let is_new = was_looked_for || has_a_result;
         let has_ended = is_new && !pr.is_open();
-        let never_come = was_looked_for && looked_ms >= wait.id.created_ms() + NO_CHECKS_MS;
+        let never_come = was_looked_for && has_waited(wait.id.created_ms(), looked_ms);
         match wait.what {
             Awaited::Checks => {
                 has_ended || (is_new && (has_results || cannot_run)) || (has_none && never_come)
             }
             Awaited::Review => has_ended || is_reviewed,
-            Awaited::Threads { .. } | Awaited::Time | Awaited::Unknown => false,
+            Awaited::Threads { .. } | Awaited::Build { .. } | Awaited::Time | Awaited::Unknown => {
+                false
+            }
         }
     };
     let ended: Vec<_> = waits.iter().filter(is_over).cloned().collect();
