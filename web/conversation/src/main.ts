@@ -622,9 +622,6 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
       root.style.setProperty("--inset", `${inset}px`);
     });
   },
-  covered({ covered }) {
-    document.body.inert = covered;
-  },
   computer({ name, isOffline }) {
     setComputer(name, isOffline);
     if (!isOffline) triesAgain();

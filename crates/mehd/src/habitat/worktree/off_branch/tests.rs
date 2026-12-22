@@ -21,7 +21,6 @@ fn stays(repo: &Repo, tree: &Worktree) {
             .may_go(OnUnsaved::Save, false),
         "{title}"
     );
-    assert!(!repo.puts_away(tree, OnUnsaved::Keep), "{title}");
     assert!(!repo.puts_away(tree, OnUnsaved::Save), "{title}");
     assert!(tree.path.exists(), "{title}");
 }
@@ -38,7 +37,7 @@ fn goes(repo: &Repo, tree: &Worktree) {
             .may_go(OnUnsaved::Save, false),
         "{title}"
     );
-    assert!(repo.puts_away(tree, OnUnsaved::Keep));
+    assert!(repo.puts_away(tree, OnUnsaved::Save));
 }
 
 #[test]
@@ -93,6 +92,32 @@ fn a_commit_made_on_no_branch_keeps_the_worktree_until_it_has_one() {
         assert!(run(&tree, &format!("branch kept-{title} {made}")));
         goes(&repo, &tree);
     }
+}
+
+#[test]
+fn once_archived_commits_on_no_branch_get_one_and_the_worktree_goes() {
+    let repo = Repo::new();
+    let tree = repo.thread("Archived");
+    let head = || git(&tree.path, ["rev-parse", "HEAD"]).unwrap();
+    assert!(run(&tree, "switch --quiet --detach"));
+    commit(&tree.path, "left");
+    commit(&tree.path, "also left");
+    let left = head();
+    assert!(run(
+        &tree,
+        &format!("switch --quiet --detach {}", tree.branch)
+    ));
+    commit(&tree.path, "last");
+    let last = head();
+    stays(&repo, &tree);
+    assert!(repo.puts_away(&tree, OnUnsaved::SaveSome));
+    let on = |at: u32| {
+        let name = format!("refs/heads/{}-detached-{at}", tree.branch);
+        git(&repo.repo(), ["rev-parse", "--verify", "--quiet", &name]).ok()
+    };
+    assert_eq!([on(1), on(2), on(3)], [Some(last), Some(left), None]);
+    restore(&repo.repo(), &tree).unwrap();
+    goes(&repo, &tree);
 }
 
 #[test]

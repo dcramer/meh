@@ -88,7 +88,7 @@ impl Actor {
             }),
             how: Cleaned {
                 merged_at: None,
-                on_unsaved: OnUnsaved::Keep,
+                on_unsaved: OnUnsaved::Save,
                 also_if_open: true,
             },
             done: None,
@@ -161,13 +161,16 @@ impl Actor {
             return Ok(Some(Cleanup::Removed));
         }
         let ran = [&self.local.cleanup_failed, &self.local.cleaned_in_vain];
+        let archived_at_ms = self.summary.archived.and(self.summary.archived_at_ms);
         let just_failed = ran.into_iter().flatten().any(|(at_ms, script)| {
-            cleanup == Some(script) && now_ms().saturating_sub(*at_ms) < CLEAN_AGAIN_MS
+            cleanup == Some(script)
+                && now_ms().saturating_sub(*at_ms) < CLEAN_AGAIN_MS
+                && archived_at_ms.is_none_or(|since_ms| *at_ms >= since_ms)
         });
         if just_failed || self.is_used(how) || is_coming_back || self.cleaning.is_some() {
             return Ok(Some(Cleanup::Kept));
         }
-        if self.is_dropped() {
+        if how.on_unsaved != OnUnsaved::Save {
             return Ok(None);
         }
         let look = self.habitat().look().await?;
@@ -205,6 +208,10 @@ impl Actor {
         };
         let mut local = self.next_local();
         let before = local.cleanup_failed.take();
+        let is_archived = self.summary.archived.is_some();
+        let has_failed_twice = cleaning.script.is_some()
+            && before.as_ref().map(|(_, script)| script) == cleaning.script.as_ref();
+        let goes_without_it = is_archived && has_failed_twice && !self.is_used(&cleaning.how);
         let mut change = Change::default();
         let should_note = match &cleaning.script {
             Some(script) => {
@@ -218,13 +225,20 @@ impl Actor {
             }
         };
         if should_note {
+            let then = match is_archived {
+                true => "meh tries again in a day, and then deletes it anyway.",
+                false => "meh tries again once a day.",
+            };
             change.events.push(EventKind::note(format!(
                 "The project's cleanup script failed, so this thread's worktree is still here. \
-                     meh tries again once a day.\n{error}"
+                     {then}\n{error}"
             )));
         }
         change.local = Some(local);
         self.happened(change);
+        if goes_without_it {
+            return self.remove_folder(cleaning.how, cleaning.done).await;
+        }
         if let Some(done) = cleaning.done {
             let _ = done.send(Ok(Cleanup::Kept));
         }
@@ -242,19 +256,6 @@ impl Actor {
                 let _ = done.send(Ok(Cleanup::Kept));
             }
         }
-    }
-
-    pub(super) fn drop_folder(&mut self) {
-        if let Some(at_ms) = self.summary.archived_at_ms {
-            let mut local = self.next_local();
-            local.dropped_when_archived_at = Some(at_ms);
-            (local.cleanup_failed, local.cleaned_in_vain) = (None, None);
-            self.keep(local);
-        }
-    }
-
-    fn is_dropped(&self) -> bool {
-        self.local.is_dropped(&self.summary)
     }
 
     pub(super) fn is_over(&self) -> bool {
@@ -304,12 +305,8 @@ impl Actor {
     }
 
     async fn put_away(&mut self, how: Cleaned) -> Result<Option<Leaving>> {
-        let on_unsaved = match self.is_dropped() {
-            true => OnUnsaved::Lose,
-            false => how.on_unsaved,
-        };
         let how = PutAway {
-            on_unsaved,
+            on_unsaved: how.on_unsaved,
             merged_at: how.merged_at,
         };
         self.habitat().put_away(how).await

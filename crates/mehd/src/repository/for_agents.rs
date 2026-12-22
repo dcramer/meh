@@ -299,7 +299,7 @@ mod tests {
         let tree = repo.thread("Ship");
         create_dir_all(tree.folder().join(".agents/skills/own")).unwrap();
         commit(tree.folder(), ".agents/skills/own/SKILL.md");
-        assert!(repo.puts_away(&tree, OnUnsaved::Keep));
+        assert!(repo.puts_away(&tree, OnUnsaved::Save));
         let has_its_own = || {
             let at = comes_back_at(&repo.repo(), &tree).unwrap();
             let its = for_agents(repo.repo(), &at, &[]).unwrap();

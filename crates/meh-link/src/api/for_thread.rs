@@ -1,4 +1,4 @@
-use super::{Fetched, Input, Open, PutAway, SuggestionAct, UnsavedFolder};
+use super::{Fetched, Input, Open, PutAway, SuggestionAct};
 use crate::answer::{Request, requests};
 use meh_proto::{
     content::Block,
@@ -86,11 +86,7 @@ pub enum ThreadCommand {
         upto: u64,
     },
     Unread,
-    Archive {
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        drop_folders: Vec<UnsavedFolder>,
-    },
-    DropFolder,
+    Archive,
     Restore,
     Keep,
     LetRun {
@@ -188,7 +184,6 @@ impl ThreadCommand {
             Self::Pin { pinned: true } => "pinned",
             Self::Pin { pinned: false } => "unpinned",
             Self::Archive { .. } => "archived",
-            Self::DropFolder => "let go of the worktree of",
             Self::Restore => "restored",
             Self::Keep => "kept",
             Self::LetRun { .. } => "agreed to run what's being tried in",
@@ -215,7 +210,6 @@ requests! {
         WatchFolder { watched: Vec<Watched> } => bool;
         SeeScreens { after: u64 } => Open;
         UseScreen { by: String, #[serde(default)] id: String, inputs: Vec<Input> } => Option<String>;
-        UnsavedFolders {} => Vec<UnsavedFolder>;
         SayTried { tried: Tried } => ();
         #[serde(untagged)]
         ThreadCommand;
@@ -248,7 +242,6 @@ impl ForThread {
             | Self::WatchFolder(_)
             | Self::SeeScreens(_)
             | Self::UseScreen(_)
-            | Self::UnsavedFolders(_)
             | Self::SayTried(_) => None,
         }
     }

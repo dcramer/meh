@@ -42,13 +42,12 @@ use meh_link::{
         skills::{GetProjectSkills, GetThreadSkills},
         terminals::TerminalNews,
         threads::{
-            ActOnSuggestion, AnswerQuestion, ArchiveAndDrop, ArchiveThread, BeginEdit, CancelWait,
-            ChooseModel, DeleteThread, DontResume, DropFolder, EditMessage, EventList, GetBlob,
-            GetThread, KeepNote, KeepThread, LeaveEdit, LetTrialRun, ListEvents, ListPanels,
-            ListScreens, ListTurns, ListUnsaved, LookInFolder, MarkUnread, MoveMessage, PinThread,
-            ReadThread, ReadTurn, RemoveMessage, RenameThread, RestoreThread, SearchThreads,
-            SearchTitles, SendMessage, SendPaused, StartedThread, StopTask, StopThread, StopTrial,
-            ThreadsFound,
+            ActOnSuggestion, AnswerQuestion, ArchiveThread, BeginEdit, CancelWait, ChooseModel,
+            DeleteThread, DontResume, EditMessage, EventList, GetBlob, GetThread, KeepNote,
+            KeepThread, LeaveEdit, LetTrialRun, ListEvents, ListPanels, ListScreens, ListTurns,
+            LookInFolder, MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn, RemoveMessage,
+            RenameThread, RestoreThread, SearchThreads, SearchTitles, SendMessage, SendPaused,
+            StartedThread, StopTask, StopThread, StopTrial, ThreadsFound,
         },
         todos::{PutOff, What},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
@@ -642,7 +641,6 @@ impl Mock {
         }
         match name {
             ListPanels::NAME => reply(&Vec::<meh_proto::ui::Tab>::new()),
-            ListUnsaved::NAME => reply(&Vec::<meh_link::api::UnsavedFolder>::new()),
             ListScreens::NAME => reply(&screen::open(self.lock().log(thread)?)),
             meh_link::api::threads::UseScreen::NAME => reply(&None::<String>),
             LookInFolder::NAME => {
@@ -722,7 +720,7 @@ impl Mock {
                 }
                 reply(&())
             }
-            ArchiveThread::NAME | ArchiveAndDrop::NAME => {
+            ArchiveThread::NAME => {
                 let why = Archived::ByHand;
                 self.append_event(thread, EventKind::Archived { why });
                 reply(&PutAway::default())
@@ -743,7 +741,6 @@ impl Mock {
             ActOnSuggestion::NAME
             | CancelWait::NAME
             | DontResume::NAME
-            | DropFolder::NAME
             | EditMessage::NAME
             | BeginEdit::NAME
             | LeaveEdit::NAME

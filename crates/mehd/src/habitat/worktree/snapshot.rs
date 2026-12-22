@@ -1,49 +1,106 @@
-use super::{Worktree, submodules, uncommitted};
+use super::{
+    Worktree,
+    look::{a_snapshot_misses, has_too_much_new, path_in, status},
+    submodules, uncommitted,
+};
 use crate::git::{self, GitError, Result, commit_at, git, git_bytes, run};
-use std::{collections::HashSet, ffi::OsString, path::Path};
+use std::{
+    collections::HashSet,
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
+
+const WHY: &str = "Not committed when its folder was deleted";
 
 pub fn save(repo: &Path, tree: &Worktree) -> Result<bool> {
-    let why = "Not committed when its folder was deleted";
-    let committed = git(&tree.path, ["rev-parse", "HEAD^{tree}"])?;
     let staged = git(&tree.path, ["write-tree"])?;
-    let Some(files) = all_files(tree)? else {
+    let copy = IndexCopy::of(tree)?;
+    if let Err(error) = copy.git(&["add", "--all"]) {
+        tracing::warn!("exception.message" = %error, "couldn't take all of a worktree into a snapshot");
         return Ok(false);
+    }
+    match copy.git(&["diff", "--quiet", "--no-ext-diff"]) {
+        Err(GitError::Git(why)) if why.is_empty() => return Ok(false),
+        has_the_same => has_the_same?,
     };
-    let commit = if staged != committed {
-        let staged = commit_of(tree, &staged, &["HEAD"], why)?;
-        commit_of(tree, &files, &["HEAD", &staged], why)?
-    } else if files != committed {
-        commit_of(tree, &files, &["HEAD"], why)?
-    } else {
-        return Ok(true);
-    };
-    git(repo, ["update-ref", &uncommitted(&tree.branch), &commit])?;
+    keep(repo, tree, Some(&staged), &copy.files()?)?;
     Ok(true)
 }
 
-fn all_files(tree: &Worktree) -> Result<Option<String>> {
-    let own = submodules::folder_of(&tree.path)?;
-    let (index, copy) = (own.join("index"), own.join("meh-index"));
-    let _ = std::fs::remove_file(own.join("meh-index.lock"));
-    std::fs::copy(&index, &copy)?;
-    let written = std::fs::metadata(&index)?.modified()?;
-    let opened = std::fs::File::options().write(true).open(&copy)?;
-    opened.set_modified(written)?;
-    let with_the_copy = |args: &[&str]| {
-        let mut git = git::command();
-        git.env("GIT_INDEX_FILE", &copy);
-        run(git, &tree.path, args)
+pub fn save_some(repo: &Path, tree: &Worktree, is_chat: bool) -> Result<()> {
+    let staged = git(&tree.path, ["write-tree"]).ok();
+    let copy = IndexCopy::of(tree)?;
+    let entries = status(&tree.path)?;
+    let is_missed = |entry: &&String| !entry.starts_with("u ") && a_snapshot_misses(entry);
+    let missed = entries
+        .iter()
+        .filter(is_missed)
+        .filter_map(|it| path_in(it));
+    let but = missed.map(|path| format!(":(top,exclude,literal){path}"));
+    let which: Vec<_> = [":/".to_owned()].into_iter().chain(but).collect();
+    let list = copy.index.with_file_name("meh-paths");
+    std::fs::write(&list, which.join("\0"))?;
+    let from = format!("--pathspec-from-file={}", list.display());
+    let what = match is_chat || !has_too_much_new(tree, &entries) {
+        true => "--all",
+        false => "--update",
     };
-    if let Err(error) = with_the_copy(&["add", "--all"]) {
-        tracing::warn!("exception.message" = %error, "couldn't take all of a worktree into a snapshot");
-        return Ok(None);
+    let before = copy.files().ok();
+    let is_sparse = ["config", "--type=bool", "core.sparseCheckout"];
+    let is_sparse = git(&tree.path, is_sparse).is_ok_and(|is| is == "true");
+    let also_outside: &[&str] = if is_sparse { &["--sparse"] } else { &[] };
+    let add = ["add", what, "--ignore-errors", &from, "--pathspec-file-nul"];
+    let added = copy.git(&[&add, also_outside].concat());
+    let files = copy.files()?;
+    if let Err(error) = added {
+        if before.as_ref() == Some(&files) {
+            return Err(error);
+        }
+        tracing::warn!("exception.message" = %error, "a snapshot misses some of a worktree");
     }
-    match with_the_copy(&["diff", "--quiet", "--no-ext-diff"]) {
-        Err(GitError::Git(why)) if why.is_empty() => return Ok(None),
-        has_the_same => has_the_same?,
+    keep(repo, tree, staged.as_deref(), &files)
+}
+
+fn keep(repo: &Path, tree: &Worktree, staged: Option<&str>, files: &str) -> Result<()> {
+    let committed = git(&tree.path, ["rev-parse", "HEAD^{tree}"])?;
+    let commit = match staged.filter(|staged| *staged != committed) {
+        Some(staged) => {
+            let staged = commit_of(tree, staged, &["HEAD"], WHY)?;
+            commit_of(tree, files, &["HEAD", &staged], WHY)?
+        }
+        None if files != committed => commit_of(tree, files, &["HEAD"], WHY)?,
+        None => return Ok(()),
     };
-    let files = with_the_copy(&["write-tree"])?;
-    Ok(Some(String::from_utf8_lossy(&files).trim_end().to_owned()))
+    git(repo, ["update-ref", &uncommitted(&tree.branch), &commit]).map(drop)
+}
+
+struct IndexCopy<'a> {
+    tree: &'a Worktree,
+    index: PathBuf,
+}
+
+impl<'a> IndexCopy<'a> {
+    fn of(tree: &'a Worktree) -> Result<Self> {
+        let own = submodules::folder_of(&tree.path)?;
+        let (index, copy) = (own.join("index"), own.join("meh-index"));
+        let _ = std::fs::remove_file(own.join("meh-index.lock"));
+        std::fs::copy(&index, &copy)?;
+        let written = std::fs::metadata(&index)?.modified()?;
+        let opened = std::fs::File::options().write(true).open(&copy)?;
+        opened.set_modified(written)?;
+        Ok(Self { tree, index: copy })
+    }
+
+    fn git(&self, args: &[&str]) -> Result<Vec<u8>> {
+        let mut git = git::command();
+        git.env("GIT_INDEX_FILE", &self.index);
+        run(git, &self.tree.path, args)
+    }
+
+    fn files(&self) -> Result<String> {
+        let files = self.git(&["write-tree"])?;
+        Ok(String::from_utf8_lossy(&files).trim_end().to_owned())
+    }
 }
 
 pub fn commit_of(tree: &Worktree, files: &str, parents: &[&str], why: &str) -> Result<String> {
@@ -98,7 +155,10 @@ fn put_back(tree: &Worktree, started: &str, saved: &str, to: &str) -> Result<()>
 mod tests {
     use super::*;
     use crate::{
-        habitat::worktree::{look::Unsaved, *},
+        habitat::worktree::{
+            look::{MOST_NEW_BYTES, Unsaved},
+            *,
+        },
         repository::fixture::{Repo, commit, give_identity},
     };
     use std::{ffi::OsStr, fs};
@@ -270,7 +330,7 @@ mod tests {
             fs::create_dir(at("turned")).unwrap();
             write("turned/inside", "theirs");
             commit_everything("meanwhile");
-            assert!(repo.puts_away(&tree, OnUnsaved::Keep));
+            assert!(repo.puts_away(&tree, OnUnsaved::Save));
 
             restore(&repo.repo(), &tree).unwrap();
             let expected = match is_from_an_older_mehd {
@@ -344,10 +404,11 @@ mod tests {
         fs::create_dir_all(tree.path.join("out")).unwrap();
         fs::write(tree.path.join("out/file"), "new").unwrap();
         assert!(!repo.puts_away(&tree, OnUnsaved::Save));
-        assert_eq!(
-            fs::read_to_string(tree.path.join("out/file")).unwrap(),
-            "new"
-        );
+        let written = || fs::read_to_string(tree.path.join("out/file")).unwrap();
+        assert_eq!(written(), "new");
+        assert!(repo.puts_away(&tree, OnUnsaved::SaveSome));
+        restore(&repo.repo(), &tree).unwrap();
+        assert_eq!(written(), "new");
 
         let tree = repo.thread("Staged outside");
         let status = || git(&tree.path, ["status", "--porcelain"]).unwrap();
@@ -361,6 +422,62 @@ mod tests {
         assert!(repo.puts_away(&tree, OnUnsaved::Save));
         restore(&repo.repo(), &tree).unwrap();
         assert_eq!(status(), before);
+    }
+
+    #[test]
+    fn an_archived_worktree_always_goes_and_brings_back_what_a_snapshot_can_hold() {
+        let repo = Repo::new();
+        let tree = repo.thread("Everything");
+        let at = |name: &str| tree.path.join(name);
+        let read = |name: &str| fs::read_to_string(at(name)).ok();
+        for name in ["edited", "fought over"] {
+            fs::write(at(name), "old").unwrap();
+        }
+        commit_all(&tree, "before").unwrap();
+        git(&tree.path, ["switch", "--quiet", "-c", "theirs"]).unwrap();
+        fs::write(at("fought over"), "theirs").unwrap();
+        commit_all(&tree, "theirs").unwrap();
+        git(&tree.path, ["switch", "--quiet", &tree.branch]).unwrap();
+        fs::write(at("fought over"), "ours").unwrap();
+        commit_all(&tree, "ours").unwrap();
+        assert!(git(&tree.path, ["merge", "--quiet", "theirs"]).is_err());
+        fs::write(at("edited"), "new").unwrap();
+        fs::write(at("untracked"), "new").unwrap();
+        fs::create_dir(at("nested")).unwrap();
+        git(&at("nested"), ["init", "--quiet"]).unwrap();
+        fs::write(at("nested/file"), "new").unwrap();
+
+        assert!(!repo.puts_away(&tree, OnUnsaved::Save));
+        assert!(repo.puts_away(&tree, OnUnsaved::SaveSome));
+        assert!(!tree.path.exists());
+        restore(&repo.repo(), &tree).unwrap();
+        assert_eq!(read("edited").unwrap(), "new");
+        assert_eq!(read("untracked").unwrap(), "new");
+        assert!(read("fought over").unwrap().contains("<<<<<<<"));
+        assert_eq!(read("nested/file"), None, "it's a repository of its own");
+    }
+
+    #[test]
+    fn too_much_that_is_new_isnt_saved_but_in_a_chat_it_is() {
+        let repo = Repo::new();
+        let goes = |tree: &Worktree, on_unsaved, is_chat| {
+            let leaving = put_away(&repo.repo(), tree, on_unsaved, is_chat).unwrap();
+            leaving.map(|leaving| leaving.delete().unwrap()).is_some()
+        };
+        for is_chat in [false, true] {
+            let tree = repo.thread("Built");
+            let built = fs::File::create(tree.path.join("built")).unwrap();
+            built.set_len(MOST_NEW_BYTES + 1).unwrap();
+            fs::write(tree.path.join("README.md"), "changed").unwrap();
+            if !is_chat {
+                assert!(!goes(&tree, OnUnsaved::Save, is_chat), "it's still open");
+            }
+            assert!(goes(&tree, OnUnsaved::SaveSome, is_chat));
+            restore(&repo.repo(), &tree).unwrap();
+            let changed = fs::read_to_string(tree.path.join("README.md")).unwrap();
+            assert_eq!(changed, "changed");
+            assert_eq!(tree.path.join("built").exists(), is_chat);
+        }
     }
 
     #[test]

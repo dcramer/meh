@@ -1978,7 +1978,7 @@ async fn cleanup_script_survives_mehd_detach_and_removes_worktree() {
                 thread,
                 Some(clean_script),
                 None,
-                mehd::worker::OnUnsaved::Keep,
+                mehd::worker::OnUnsaved::Save,
             )
             .await;
     });
@@ -2003,7 +2003,7 @@ async fn cleanup_script_survives_mehd_detach_and_removes_worktree() {
                 thread,
                 Some(clean_script2),
                 None,
-                mehd::worker::OnUnsaved::Keep,
+                mehd::worker::OnUnsaved::Save,
             )
             .await
     });
@@ -2883,7 +2883,7 @@ async fn what_a_thread_left_running_outlives_the_old_runner_and_ends_with_the_th
 
     let by_hand = meh_proto::event::Archived::ByHand;
     inst2.worker.archive(thread, by_hand).await.unwrap();
-    let kept = mehd::worker::OnUnsaved::Keep;
+    let kept = mehd::worker::OnUnsaved::Save;
     let cleaned = inst2.worker.clean(thread, None, None, kept).await.unwrap();
     assert_eq!(cleaned, mehd::worker::Cleanup::Removed);
     assert!(!runs(left));

@@ -12,7 +12,7 @@ mod starting;
 mod tests;
 
 pub use answering::answer_question;
-pub use archiving::{archive_and_drop, archive_thread, restore_thread};
+pub use archiving::{archive_thread, restore_thread};
 pub use changing::{
     cancel_wait, choose_model, dont_resume, keep_note, mark_unread, pin_thread, rename_thread,
 };
@@ -61,7 +61,6 @@ pub fn routes() -> Routes {
         .on(choose_model)
         .on(mark_unread)
         .on(archive_thread)
-        .on(archive_and_drop)
         .on(restore_thread)
         .on(delete_thread)
         .live::<SearchThreads, _, _, _>(search_threads)

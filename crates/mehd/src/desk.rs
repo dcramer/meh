@@ -79,8 +79,8 @@ use meh_link::{
     api::{
         CloneFolders, Commits, ConnectorUse, ConnectorsThere, ErrorCode, FoundRepository,
         KnownProject, Lent, Order, ProjectsThere, PutAway, Report, SeenFolder, StartThread,
-        TerminalAction, TerminalChunk, ThreadCommand, ThreadsThere, UnsavedFolder, UpdateThere,
-        What, WorkerCommand, WorkerInfo,
+        TerminalAction, TerminalChunk, ThreadCommand, ThreadsThere, UpdateThere, What,
+        WorkerCommand, WorkerInfo,
         extensions::ExtensionsThere,
         for_thread::{self, ForThread},
         order,
@@ -1191,17 +1191,6 @@ impl Desk {
                 })
                 .await
             }
-            ForThread::UnsavedFolders(unsaved) => {
-                answer(unsaved, async |_| {
-                    let its = self.with_family(thread).into_iter();
-                    let is_open = |id: &ThreadId| {
-                        let summary = self.0.worker.summary(*id);
-                        summary.is_ok_and(|summary| summary.archived.is_none())
-                    };
-                    fine(self.unsaved_among(its.filter(is_open)).await)
-                })
-                .await
-            }
         }
     }
 
@@ -1286,13 +1275,7 @@ impl Desk {
             ThreadCommand::Pin { pinned } => worker.pin(thread, pinned).await,
             ThreadCommand::Read { upto } => worker.read(thread, upto).await,
             ThreadCommand::Unread => worker.unread(thread).await,
-            ThreadCommand::Archive { drop_folders } => {
-                self.archive(thread, Archived::ByHand).await?;
-                return Ok(Some(self.put_away(thread, &drop_folders).await));
-            }
-            ThreadCommand::DropFolder => worker.drop_folder(thread).await.map(|()| {
-                self.has_nothing_unsaved(thread);
-            }),
+            ThreadCommand::Archive => self.archive(thread, Archived::ByHand).await,
             ThreadCommand::Restore => worker.restore(thread).await,
             ThreadCommand::Keep => self.keep(thread),
             ThreadCommand::LetRun { mark } => {
@@ -1342,52 +1325,6 @@ impl Desk {
         Ok(())
     }
 
-    async fn put_away(&self, thread: ThreadId, drop_folders: &[UnsavedFolder]) -> PutAway {
-        if drop_folders.is_empty() {
-            return PutAway::default();
-        }
-        let mut threads = self.with_family(thread);
-        threads.retain(|id| drop_folders.iter().any(|agreed| agreed.thread == *id));
-        let mut unsaved = vec![];
-        for folder in self.unsaved_among(threads.iter().copied()).await {
-            let can_go = drop_folders
-                .iter()
-                .any(|agreed| folder.loses_no_more_than(agreed));
-            if !can_go {
-                unsaved.push(folder);
-            } else if let Err(error) = self.0.worker.drop_folder(folder.thread).await {
-                tracing::warn!("exception.message" = %error, "gen_ai.conversation.id" = %folder.thread, "couldn't let go of an archived thread's folder");
-                unsaved.push(folder);
-            }
-        }
-        self.set_folders(|folders| {
-            let its = folders.iter_mut().filter(|(id, _)| threads.contains(id));
-            its.for_each(|(_, there)| there.unsaved = None);
-            for folder in &unsaved {
-                let there = folders.entry(folder.thread).or_default();
-                there.unsaved = Some(folder.clone());
-            }
-        });
-        PutAway {
-            unsaved,
-            ..PutAway::default()
-        }
-    }
-
-    async fn unsaved_among(
-        &self,
-        threads: impl IntoIterator<Item = ThreadId>,
-    ) -> Vec<UnsavedFolder> {
-        let found = self.each_of(threads, |desk, thread| async move {
-            let folder = desk.0.worker.unsaved_folder(thread).await;
-            folder.unwrap_or_else(|error| {
-                tracing::warn!("exception.message" = %error, "gen_ai.conversation.id" = %thread, "couldn't tell if a thread's work is saved");
-                None
-            })
-        });
-        found.await.into_iter().flatten().collect()
-    }
-
     async fn each_of<T: Send + 'static, F: Future<Output = T> + Send + 'static>(
         &self,
         threads: impl IntoIterator<Item = ThreadId>,
@@ -1406,11 +1343,6 @@ impl Desk {
         let mut done = working.join_all().await;
         done.sort_unstable_by_key(|(at, _)| *at);
         done.into_iter().map(|(_, done)| done).collect()
-    }
-
-    fn with_family(&self, thread: ThreadId) -> Vec<ThreadId> {
-        let family = self.family(thread).unwrap_or_default();
-        [thread].into_iter().chain(family).collect()
     }
 
     pub fn family(&self, thread: ThreadId) -> Result<Vec<ThreadId>, WorkerError> {

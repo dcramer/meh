@@ -76,8 +76,6 @@ async fn a_thread_comes_back_with_all_it_had() {
     assert!(!its.habitat.is_untouched().await.unwrap());
     assert_eq!(its.habitat.changes().await.unwrap().len(), 2);
 
-    assert!(!its.is_put_away(OnUnsaved::Keep).await);
-    assert!(its.habitat.is_there());
     assert!(its.is_put_away(OnUnsaved::Save).await);
     assert!(!its.habitat.is_there());
     assert!(!its.habitat.has_nothing_saved().await.unwrap());

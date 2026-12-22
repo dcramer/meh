@@ -38,6 +38,10 @@ impl<K: Eq + Hash> Tried<K> {
         times.is_some_and(|it| now.saturating_duration_since(it.last) < TRIES_AGAIN_AFTER)
     }
 
+    pub fn has_tried_long_enough(&self, what: &K, now: Instant) -> bool {
+        self.0.contains_key(what) && !self.may_still_work(what, now)
+    }
+
     pub fn may_still_work(&self, what: &K, now: Instant) -> bool {
         let times = self.0.get(what);
         times.is_some_and(|it| now.saturating_duration_since(it.first) < GIVES_UP_AFTER)
@@ -59,6 +63,9 @@ mod tests {
         tried.in_vain(1, later);
         assert!(tried.is_too_soon(&1, later) && tried.may_still_work(&1, later));
         assert!(!tried.may_still_work(&1, start + GIVES_UP_AFTER));
+        assert!(!tried.has_tried_long_enough(&1, later));
+        assert!(tried.has_tried_long_enough(&1, start + GIVES_UP_AFTER));
+        assert!(!tried.has_tried_long_enough(&2, start + GIVES_UP_AFTER));
         tried.went_well(&1);
         assert!(!tried.is_too_soon(&1, later));
     }

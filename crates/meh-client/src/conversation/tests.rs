@@ -174,19 +174,6 @@ async fn the_page_hears_when_the_composer_joins_it_and_again_when_it_loads() {
 }
 
 #[tokio::test]
-async fn the_page_hears_when_its_covered_and_again_when_it_loads() {
-    let is = |covered: bool| json!({"tell": "covered", "covered": covered});
-    let mut bench = bench(Threads::new());
-    bench.ready();
-    assert_eq!(bench.told("covered"), [is(false)]);
-    bench.page.set_covered(true);
-    bench.page.set_covered(true);
-    assert_eq!(bench.told("covered"), [is(true)]);
-    bench.ready();
-    assert_eq!(bench.told("covered"), [is(true)]);
-}
-
-#[tokio::test]
 async fn a_page_speaks_only_with_the_token_and_for_the_open_thread() {
     let mut threads = Threads::new();
     let [here, elsewhere] = ["a", "b"].map(|title| threads.thread(title, |_| {}));

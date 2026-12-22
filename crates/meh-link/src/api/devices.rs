@@ -189,7 +189,6 @@ mod tests {
             "failed_agents": { "claude": { "why": "no network", "is_outdated": false } },
             "problems_about_agents": 0,
             "stale": [thread],
-            "unsaved": [{ "thread": thread, "uncommitted": true, "unpushed": 2 }],
             "disk_bytes": 9,
             "update": {
                 "version": "0.42.0", "problem": null,

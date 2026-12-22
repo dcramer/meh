@@ -18,8 +18,8 @@ use crate::{
 use meh_link::{
     answer::{Failure, read},
     api::{
-        PutAway, ThreadCommand, UnsavedFolder, family,
-        threads::{ArchiveAndDrop, ArchiveThread, RestoreThread},
+        PutAway, ThreadCommand, family,
+        threads::{ArchiveThread, RestoreThread},
         work::Kind,
     },
 };
@@ -35,23 +35,7 @@ pub async fn archive_thread(
     caller: Caller,
     asked: ArchiveThread,
 ) -> Result<PutAway> {
-    archives(gateway, caller, asked.thread, vec![]).await
-}
-
-pub async fn archive_and_drop(
-    gateway: Gateway,
-    caller: Caller,
-    asked: ArchiveAndDrop,
-) -> Result<PutAway> {
-    archives(gateway, caller, asked.thread, asked.folders).await
-}
-
-async fn archives(
-    gateway: Gateway,
-    caller: Caller,
-    thread: ThreadId,
-    folders: Vec<UnsavedFolder>,
-) -> Result<PutAway> {
+    let thread = asked.thread;
     if gateway.with(|core| takes_back_a_start(core, &caller, thread))? {
         return Ok(PutAway::default());
     }
@@ -65,14 +49,11 @@ async fn archives(
         wants(core, While::ItsTheGateway, along)?;
         Result::Ok((device, wanted))
     })?;
-    let (what, within) = archived.order(thread, folders.clone());
+    let (what, within) = archived.order(thread);
     let told = tells(&gateway, &caller, device, what, within).await;
     if told.as_ref().is_err_and(GatewayError::is_off) {
         gateway.with(|core| wants(core, While::ItsTheGateway, vec![(thread, archived)]))?;
-        return Ok(PutAway {
-            unsaved: folders,
-            ..PutAway::default()
-        });
+        return Ok(PutAway::default());
     }
     let put_away = read::<ThreadCommand>(told?)?.unwrap_or_default();
     gateway.with(|core| has_done(core, thread, wanted))?;
@@ -139,7 +120,7 @@ async fn does_whats_wanted(gateway: Gateway, on: DeviceId) -> Did {
     let owed = gateway.with(|core| threads::wanted_on(&core.view(), on));
     let order = |thread, wanted: &Wanted| {
         let now = gateway.with(|core| threads::is_wanted(&core.view(), thread));
-        Ok((now == Some(*wanted)).then(|| wanted.order(thread, vec![])))
+        Ok((now == Some(*wanted)).then(|| wanted.order(thread)))
     };
     let did = |thread, wanted: &Wanted| gateway.with(|core| has_done(core, thread, Some(*wanted)));
     threads::tells_each(&gateway, on, owed, order, did).await
@@ -232,7 +213,7 @@ async fn restores(
         }
         instead_of_what_waits(core, thread, open)
     })?;
-    let (what, within) = open.order(thread, vec![]);
+    let (what, within) = open.order(thread);
     let told = tells(gateway, caller, device, what, within).await;
     gateway.with(|core| match told {
         Err(error) if error.is_off() && !is_below_an_archived_one(core, thread) => {

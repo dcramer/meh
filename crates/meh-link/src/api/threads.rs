@@ -26,21 +26,6 @@ const MOST_LEFT: usize = 100;
 const WITH_FILES: usize = 64 * 1024 * 1024;
 const LONG: usize = 1024 * 1024;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UnsavedFolder {
-    pub thread: ThreadId,
-    #[serde(default)]
-    pub uncommitted: bool,
-    #[serde(default)]
-    pub unpushed: u32,
-}
-
-impl UnsavedFolder {
-    pub fn loses_no_more_than(&self, agreed: &Self) -> bool {
-        self.thread == agreed.thread && (agreed.uncommitted || !self.uncommitted)
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Line {
@@ -96,8 +81,6 @@ pub struct ThreadsThere {
 pub struct InOne {
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub stale: BTreeSet<ThreadId>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub unsaved: Vec<UnsavedFolder>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub branches: BTreeMap<ThreadId, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -111,10 +94,6 @@ impl InOne {
         let mut all = BTreeMap::<_, There>::new();
         for thread in self.stale {
             all.entry(thread).or_default().is_stale = true;
-        }
-        for its in self.unsaved {
-            let there = all.entry(its.thread).or_default();
-            there.unsaved = Some(its);
         }
         for (thread, branch) in self.branches {
             all.entry(thread).or_default().branch = Some(branch);
@@ -142,7 +121,6 @@ pub struct There {
     #[serde(deserialize_with = "in_an_app::if_known")]
     pub held: Option<Held>,
     pub is_stale: bool,
-    pub unsaved: Option<UnsavedFolder>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub left: Vec<Left>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -696,19 +674,7 @@ pub struct ArchiveThread {
 
 asks_a_thread!(
     ArchiveThread: POST "/v2/threads/{thread}/archive" (thread), Operate => PutAway,
-    ThreadCommand: |_| ThreadCommand::Archive { drop_folders: vec![] }
-);
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ArchiveAndDrop {
-    pub thread: ThreadId,
-    pub folders: Vec<UnsavedFolder>,
-}
-
-asks_a_thread!(
-    ArchiveAndDrop: POST "/v2/threads/{thread}/archive-and-drop" (thread), Admin => PutAway,
-    ThreadCommand: |it| ThreadCommand::Archive { drop_folders: it.folders },
-    at most LONG
+    ThreadCommand: |_| ThreadCommand::Archive
 );
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -729,26 +695,6 @@ pub struct DeleteThread {
 asks_a_thread!(
     DeleteThread: DELETE "/v2/threads/{thread}" (thread), Admin => (),
     ThreadCommand: |_| ThreadCommand::Delete
-);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ListUnsaved {
-    pub thread: ThreadId,
-}
-
-asks_a_thread!(
-    ListUnsaved: GET "/v2/threads/{thread}/unsaved" (thread), Admin => Vec<UnsavedFolder>,
-    for_thread::UnsavedFolders: |_| for_thread::UnsavedFolders {}
-);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DropFolder {
-    pub thread: ThreadId,
-}
-
-asks_a_thread!(
-    DropFolder: DELETE "/v2/threads/{thread}/folder" (thread), Admin => (),
-    ThreadCommand: |_| ThreadCommand::DropFolder
 );
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

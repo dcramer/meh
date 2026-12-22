@@ -185,17 +185,8 @@ async fn a_phone_reads_starts_and_answers_threads() {
     phone.ask(ListNotifications::default()).await.unwrap();
     phone.ask(SeeNotifications {}).await.unwrap();
 
-    let folders = vec![UnsavedFolder {
-        thread,
-        uncommitted: true,
-        unpushed: 0,
-    }];
     is_refused(phone.ask(ListPanels { thread }).await);
-    is_refused(phone.ask(ListUnsaved { thread }).await);
-    is_refused(phone.ask(DropFolder { thread }).await);
     is_refused(phone.ask(DeleteThread { thread }).await);
-    let drops = ArchiveAndDrop { thread, folders };
-    is_refused(phone.ask(drops).await);
 
     let title = "mine".to_owned();
     phone

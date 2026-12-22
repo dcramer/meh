@@ -26,8 +26,7 @@ use axum::http::HeaderMap;
 use meh_link::{
     answer::{Failure, FailureKind},
     api::{
-        ForThread, Listed, Report, Scope, StartThread, ThreadCommand, UnsavedFolder, What,
-        WorkerInfo, order,
+        ForThread, Listed, Report, Scope, StartThread, ThreadCommand, What, WorkerInfo, order,
         parcels::Parcel,
         threads::{
             AsksAThread as _, BeginEdit, DeleteThread, EditMessage, FollowThread, Held, LeaveEdit,
@@ -736,11 +735,6 @@ async fn a_thread_comes_with_what_its_device_has_of_it() {
     let home = Home::new();
     home.lists();
     let thread = home.start.id;
-    let unsaved = UnsavedFolder {
-        thread,
-        uncommitted: true,
-        unpushed: 2,
-    };
     let mut info = home.gateway.index().workers[&home.near.id].clone();
     info.threads.line = Some(Line {
         most: 2,
@@ -750,7 +744,6 @@ async fn a_thread_comes_with_what_its_device_has_of_it() {
         .reports(&home.gateway, Report::Info { info: info.clone() });
     let there = There {
         is_stale: true,
-        unsaved: Some(unsaved.clone()),
         branch: Some("meh/fix-it".into()),
         ..There::default()
     };

@@ -1,6 +1,6 @@
 use super::Tried;
 use crate::{
-    desk::{Desk, folders},
+    desk::Desk,
     habitat::{self, LivesIn},
     load, log_error, now_ms,
     worker::{Cleanup, OnUnsaved, WorkerError},
@@ -15,13 +15,12 @@ use meh_proto::{
     thread::Summary,
 };
 use meh_thread::{Goes, Worktree, when_it_goes};
-use std::{collections::BTreeSet, time::Instant};
+use std::time::Instant;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Attempt {
     thread: ThreadId,
     is_archived: bool,
-    has_unsaved: bool,
 }
 
 struct Folder {
@@ -44,6 +43,17 @@ impl Folder {
 
 fn sort_by_use(folders: &mut [Folder]) {
     folders.sort_by_key(|it| (!it.is_archived(), it.summary.last_active_ms, it.thread));
+}
+
+fn on_unsaved(archived: &Summary, stays_ms: Option<u64>, now_ms: u64) -> OnUnsaved {
+    let since_ms = archived.archived_at_ms;
+    let is_over = since_ms
+        .zip(stays_ms)
+        .is_some_and(|(since_ms, stays_ms)| now_ms.saturating_sub(since_ms) >= stays_ms);
+    match is_over {
+        true => OnUnsaved::Lose,
+        false => OnUnsaved::SaveSome,
+    }
 }
 
 fn over(limit: TemporaryLimit) -> Why {
@@ -75,7 +85,6 @@ impl Desk {
             let attempt = Attempt {
                 thread,
                 is_archived,
-                has_unsaved: folder.its.has_unsaved,
             };
             let is_used = !is_put_away && self.is_used(thread);
             if is_used || tried.is_too_soon(&attempt, Instant::now()) {
@@ -94,7 +103,8 @@ impl Desk {
                 continue;
             };
             let bytes = folder.bytes;
-            match self.remove_worktree(folder, why).await {
+            let gives_up = tried.has_tried_long_enough(&attempt, Instant::now());
+            match self.remove_worktree(folder, gives_up).await {
                 Ok(Cleanup::Removed) => {
                     tried.went_well(&attempt);
                     all_bytes = all_bytes.saturating_sub(bytes);
@@ -150,18 +160,9 @@ impl Desk {
             .into_iter()
             .filter(|(_, _, _, local)| local.lives_in != LivesIn::Folder)
             .collect();
-        let archived = there.iter().filter(|(_, _, its, _)| its.archived.is_some());
-        let archived = archived.map(|(thread, ..)| *thread);
-        let unsaved = self.unsaved_among(archived).await;
-        let have_unsaved: BTreeSet<_> = unsaved.iter().map(|it| it.thread).collect();
-        let unsaved = unsaved.into_iter().map(|its| (its.thread, Some(its)));
-        self.set_folders(|all| {
-            folders::are_only(all, unsaved.collect(), |there| &mut there.unsaved);
-        });
         let folders = there.into_iter().map(|(thread, project, summary, local)| {
             let its = Worktree {
                 is_for_a_chat: local.is_chat,
-                has_unsaved: have_unsaved.contains(&thread),
                 worked_in_ms: None,
             };
             Folder {
@@ -196,7 +197,11 @@ impl Desk {
         Ok(folder.goes(stays_ms).is_due(now_ms))
     }
 
-    async fn remove_worktree(&self, folder: Folder, why: Why) -> Result<Cleanup, WorkerError> {
+    async fn remove_worktree(
+        &self,
+        folder: Folder,
+        gives_up: bool,
+    ) -> Result<Cleanup, WorkerError> {
         let (worker, thread) = (self.worker(), folder.thread);
         let state = self.state();
         let project = state.projects.get(&folder.project);
@@ -208,11 +213,21 @@ impl Desk {
             .known_pr(thread)
             .filter(|pr| pr.state == PrState::Merged);
         let merged_at = merged.map(|pr| pr.head).filter(|head| !head.is_empty());
-        let on_unsaved = match why {
-            Why::Archived if !folder.its.has_unsaved => OnUnsaved::Keep,
-            _ => OnUnsaved::Save,
-        };
-        worker.clean(thread, script, merged_at, on_unsaved).await
+        let on_unsaved = on_unsaved(
+            &folder.summary,
+            worker.advanced().archived_stays_ms(),
+            now_ms(),
+        );
+        let cleaned = worker
+            .clean(thread, script, merged_at.clone(), on_unsaved)
+            .await;
+        match cleaned {
+            Err(error) if gives_up => {
+                meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "deletes a worktree that couldn't be saved for a day");
+                worker.clean(thread, None, merged_at, OnUnsaved::Lose).await
+            }
+            cleaned => cleaned,
+        }
     }
 
     async fn is_short(&self, limit: TemporaryLimit, all_bytes: u64) -> Result<bool, WorkerError> {
@@ -229,7 +244,6 @@ impl Desk {
     fn has_cleaned_up(&self, thread: ThreadId, why: Why) -> Result<(), WorkerError> {
         self.note_a_clean_up(thread, why, now_ms())?;
         self.has_removed_the_folder_of(thread);
-        self.has_nothing_unsaved(thread);
         Ok(())
     }
 }
@@ -262,5 +276,15 @@ mod tests {
         ];
         sort_by_use(&mut all);
         assert_eq!(all.map(|it| it.summary.last_active_ms), [20, 30, 5, 10]);
+    }
+
+    #[test]
+    fn work_is_saved_until_the_time_for_archived_work_is_over() {
+        let mut archived = thread(None);
+        archived.archived = Some(Archived::WithParent);
+        archived.archived_at_ms = Some(100);
+        assert_eq!(on_unsaved(&archived, Some(30), 129), OnUnsaved::SaveSome);
+        assert_eq!(on_unsaved(&archived, Some(30), 130), OnUnsaved::Lose);
+        assert_eq!(on_unsaved(&archived, None, u64::MAX), OnUnsaved::SaveSome);
     }
 }

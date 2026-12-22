@@ -141,7 +141,7 @@ fn index_with_everything() -> Index {
                 "summary": summary,
                 "there": {
                     "held": {"by": "limit", "most": 1, "ahead": 2}, "is_stale": true,
-                    "unsaved": {"thread": thread}, "left": [{"id": "1", "name": "Vite"}],
+                    "left": [{"id": "1", "name": "Vite"}],
                     "branch": "meh/It", "pushed": {"commit": "A1", "turn": 1},
                 },
                 "status": {"is": "needs_you", "does": "asks"},
@@ -236,7 +236,7 @@ fn index_with_everything() -> Index {
         }
     );
     let there = &threads[&thread.parse::<ThreadId>().unwrap()].there;
-    are_full!(there, There { is_stale, unsaved, left, branch, pushed; but held });
+    are_full!(there, There { is_stale, left, branch, pushed; but held });
     read
 }
 

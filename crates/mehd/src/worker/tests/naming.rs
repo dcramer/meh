@@ -2,7 +2,6 @@ use super::*;
 use crate::{
     habitat::{Worktree, checked_out},
     repository::fixture::words_in,
-    store::Change,
 };
 
 impl Bench {
@@ -95,15 +94,7 @@ async fn a_branch_named_just_before_meh_stopped_isnt_lost() {
     bench.is_settled().await;
 
     before.names_its_branch = true;
-    let forgets = Change {
-        local: Some(before),
-        ..Change::default()
-    };
-    let store = &bench.worker.shared.store;
-    store
-        .with(|store| store.commit(thread, now_ms(), &forgets))
-        .unwrap();
-    bench.restart();
+    bench.restart_with_its(thread, before);
     bench.is_settled().await;
     assert_eq!(words_in(&bench.tree(thread).branch), "fix-the-race");
 }

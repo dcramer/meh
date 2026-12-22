@@ -433,7 +433,7 @@ impl Outbox {
 
     pub fn put_away(&mut self, told: &ToThread, index: &Index, now_ms: u64) -> bool {
         let owed = match told {
-            ToThread::ArchiveThread(_) | ToThread::ArchiveAndDrop(_) => Owed::Archive,
+            ToThread::ArchiveThread(_) => Owed::Archive,
             ToThread::DeleteThread(_) => Owed::Delete,
             _ => return false,
         };

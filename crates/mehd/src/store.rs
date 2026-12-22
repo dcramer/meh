@@ -228,8 +228,6 @@ pub struct Local {
     #[serde(default)]
     pub is_wanted_back: bool,
     #[serde(default)]
-    pub dropped_when_archived_at: Option<u64>,
-    #[serde(default)]
     pub titled: bool,
     #[serde(default)]
     pub names_its_branch: bool,
@@ -260,11 +258,6 @@ impl Local {
         (self.session, self.is_new_session) = (None, false);
         self.just_heard = None;
         self.counted = Tally::default();
-    }
-
-    pub fn is_dropped(&self, summary: &Summary) -> bool {
-        let archived_at = summary.archived_at_ms;
-        archived_at.is_some() && self.dropped_when_archived_at == archived_at
     }
 }
 

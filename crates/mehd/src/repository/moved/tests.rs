@@ -65,7 +65,7 @@ fn submodules_move_along_more_than_once() {
         assert!(!look(&to, &thread.tree).unwrap().unsaved.uncommitted);
         from = to;
     }
-    let leaving = put_away(&from, &thread.tree, OnUnsaved::Keep, false).unwrap();
+    let leaving = put_away(&from, &thread.tree, OnUnsaved::Save, false).unwrap();
     leaving.unwrap().delete().unwrap();
     assert!(!thread.tree.folder().exists());
 }

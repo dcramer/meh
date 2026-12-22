@@ -29,37 +29,33 @@ You choose the files and the script in the [project](/docs/projects/#what-you-ca
 
 ## Deleting it without losing work
 
-Five minutes after its thread is archived, its worktree goes. But only if no work in git would be lost:
+An hour after its thread is archived, its worktree goes. Always, however it was archived. Until then nothing has changed, so
+**Restore** gives it all back.
 
 <Route
   wanes
   stops={[
-    { name: "Archived", text: "5 minutes later", say: "All committed on a branch", isLong: true },
+    { name: "Archived", text: "An hour to change your mind", isLong: true },
     { name: "Clean-up", text: "Your script" },
-    { name: "Still safe?", text: "It looks again" },
-    { name: "Gone", text: "Its branch too, if merged as it is" },
+    { name: "Worktree gone", text: "Uncommitted changes are saved", say: "For 30 days", isLong: true },
+    { name: "Forgotten", text: "What was saved. Commits stay" },
   ]}
   turns={[
-    {
-      from: 0, to: 1, name: "Not committed", text: "It stays for a week",
-      then: { name: "In a snapshot", text: "For 30 days, or as long as you chose" },
-      or: { is: "you", name: "A snapshot would miss some", text: "It stays until you choose Delete worktree" },
-    },
+    { from: 2, to: 0, name: "Restore", text: "The worktree comes back" },
   ]}
 />
 
-- **A snapshot has changes that aren't committed.** It can't have commits that no branch has, an unfinished rebase, a merge with
-  conflicts, or work in a submodule.
-- **If the script fails,** or something was written meanwhile that isn't safe, the worktree stays. meh tries a failed script again
-  once a day.
-- **What git ignores goes with it,** such as `node_modules`, `.env` or a local database. Commit what you want to keep. A pinned
-  thread keeps its worktree until you archive it.
-- **For 30 days after it was archived,** a restored thread gets its worktree back from a snapshot. It's made ready again as above, and submodules come
-  back empty. You can choose another time, or a size limit, under **Settings > Advanced**.
-- **A finished thread's worktree goes too,** once nobody has used it for a while. The [janitor](/docs/janitor/) sees to that.
-
-When you archive a thread with unsaved work, the app asks first. **Delete its worktree too** is ticked. That loses
-changes that aren't committed, and what only the worktree or its submodules have. Untick it if you aren't sure.
+- **Uncommitted changes are saved first,** and **Restore** brings them back. Commits on no branch get one, named after the thread's.
+  What can't be saved is an unfinished rebase or merge, and work in a submodule or another repository inside the worktree. If new
+  files are over 100 MB together, none of them are saved: that's mostly build output.
+- **What git ignores goes with it,** such as `node_modules`, `.env` or a local database. Commit what you want to keep. Its local
+  branch goes too, if it's all in main.
+- **If the script fails,** or git can't save something, meh tries again for a day. Then the worktree goes anyway.
+- **A restored worktree** is made ready again as above, and submodules come back empty. You can choose how long saved changes stay, or
+  a size limit, under **Settings > Advanced**.
+- **When the disk is almost full,** it goes after 5 minutes instead of an hour.
+- **A finished thread's worktree goes too,** once nobody has used it for a while, but only if all its uncommitted changes can be saved. The
+  [janitor](/docs/janitor/) sees to that. A pinned thread keeps its worktree until you archive it.
 
 A worktree keeps changes apart. It [doesn't keep an agent in](/docs/security/). That takes the other kind of
 [habitat](/docs/habitats/), a [sandbox](/docs/sandbox/).
@@ -67,5 +63,4 @@ A worktree keeps changes apart. It [doesn't keep an agent in](/docs/security/). 
 ## A chat's folder
 
 A thread [without a project](/docs/new-thread/#without-a-project) has a folder in `~/.meh/chats/`, which starts empty. It goes
-five minutes after you archive the chat if it's empty, and after a week if it has files. **Restore** brings the files back for as
-long as archived work is kept.
+an hour after you archive the chat. **Restore** brings its files back for as long as archived work is kept, however big they are.

@@ -88,8 +88,6 @@ fn thread_commands() -> Vec<Value> {
         json!({"do": "read", "upto": 3}),
         json!({"do": "unread"}),
         json!({"do": "archive"}),
-        json!({"do": "archive", "drop_folders": [{"thread": T, "uncommitted": true, "unpushed": 1}]}),
-        json!({"do": "drop_folder"}),
         json!({"do": "restore"}),
         json!({"do": "keep"}),
         json!({"do": "let_run", "mark": "0f"}),
@@ -111,7 +109,6 @@ fn thread_commands() -> Vec<Value> {
             {"do": "text", "text": "a"},
             {"do": "copy", "cut": true},
         ]}),
-        json!({"do": "unsaved_folders"}),
         json!({"do": "say_tried", "tried": {"read": [{"look": {"look": "changes"}, "stamp": "0f"}], "problem": "a"}}),
     ]
 }
@@ -233,6 +230,17 @@ fn orders() -> Vec<Value> {
     let commands = worker_commands().into_iter();
     all.extend(commands.map(|it| json!({"what": "worker", "command": it})));
     all
+}
+
+#[test]
+fn an_older_gateway_can_still_archive() {
+    let folder = json!({"thread": T, "uncommitted": true, "unpushed": 2});
+    let sent = json!({"do": "archive", "drop_folders": [folder]});
+    let read: ForThread = serde_json::from_value(sent).unwrap();
+    assert_eq!(
+        serde_json::to_value(read).unwrap(),
+        json!({"do": "archive"})
+    );
 }
 
 #[test]

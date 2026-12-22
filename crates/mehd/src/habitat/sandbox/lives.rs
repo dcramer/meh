@@ -233,10 +233,12 @@ impl Sandbox {
     }
 
     async fn save(&self, on_unsaved: OnUnsaved) -> Outcome<bool> {
+        let nothing_else = self.lodging.room.has_nothing_else();
         let saved: Outcome<Saved> = self.inside(Inside::Save { on_unsaved }).await;
         let saved = match saved {
             Err(error) if on_unsaved == OnUnsaved::Lose => {
                 tracing::warn!("exception.message" = %error, "a sandbox goes without its last word");
+                remove(&nothing_else).map_err(agent)?;
                 return Ok(true);
             }
             saved => saved?,
@@ -244,12 +246,14 @@ impl Sandbox {
         if !saved.is_saved {
             return Ok(false);
         }
-        let home = self.brings_home().await;
-        if on_unsaved != OnUnsaved::Lose {
-            home?;
-        }
-        let nothing_else = self.lodging.room.has_nothing_else();
-        match saved.leaves_nothing_else {
+        let is_home = match self.brings_home().await {
+            Err(error) if on_unsaved != OnUnsaved::Save => {
+                tracing::warn!("exception.message" = %error, "only a sandbox's own repository has its last commits");
+                false
+            }
+            home => home.map(|_| true)?,
+        };
+        match is_home && saved.leaves_nothing_else {
             true => fs::write(nothing_else, "").map_err(agent)?,
             false => remove(&nothing_else).map_err(agent)?,
         }

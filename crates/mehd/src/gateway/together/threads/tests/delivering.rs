@@ -990,9 +990,7 @@ async fn an_agents_message_doesnt_reopen_a_thread_archived_since() {
     soon(archives).await.unwrap();
     queue.comes_back_at(5);
     let came = queue.comes().await;
-    let archive = ThreadCommand::Archive {
-        drop_folders: vec![],
-    };
+    let archive = ThreadCommand::Archive;
     assert_eq!(came.command, archive);
     queue.answers(came.order).await;
     let archived = "This thread was archived.".to_owned();

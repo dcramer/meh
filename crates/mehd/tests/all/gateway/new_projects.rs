@@ -432,7 +432,6 @@ async fn a_folder_of_repositories_becomes_a_plain_folder_project() {
     assert_eq!(read.found, Found::Answer(json!({"text": "api"})));
     let changes = r.desk.look_in_folder(thread, Look::Changes).await.unwrap();
     assert_eq!(changes.found, Found::Answer(json!([])));
-    assert_eq!(r.desk.worker().unsaved_folder(thread).await.unwrap(), None);
 
     r.desk
         .worker()

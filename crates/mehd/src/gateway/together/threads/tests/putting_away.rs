@@ -2,13 +2,13 @@ use super::{super::follow_their_pull_requests, *};
 use crate::gateway::{
     Core,
     together::{
-        threads::{archive_and_drop, archive_thread, restore_thread, searches},
+        threads::{archive_thread, restore_thread, searches},
         tidying::tidies,
     },
 };
 use meh_link::api::{
     News, PutAway,
-    threads::{ArchiveAndDrop, ArchiveThread, RestoreThread, SearchThreads},
+    threads::{ArchiveThread, RestoreThread, SearchThreads},
     work::{Key, Kind},
 };
 use meh_link::search::Results;
@@ -44,8 +44,8 @@ fn is_restored(thread: ThreadId) -> impl Fn(&What) -> bool {
     is_told_about(thread, ThreadCommand::Restore)
 }
 
-fn archives(drop_folders: Vec<UnsavedFolder>) -> impl Fn(&What) -> bool {
-    is_told(ThreadCommand::Archive { drop_folders })
+fn archives() -> impl Fn(&What) -> bool {
+    is_told(ThreadCommand::Archive)
 }
 
 impl Home {
@@ -217,7 +217,7 @@ async fn archiving_while_its_device_is_off_shows_at_once_and_it_hears_so() {
     let its = [(top, home.its()), (child(), home.below())];
     home.comes_back_with(&its);
     assert_eq!(home.both(), both, "it came back open");
-    let order = home.near.is_asked(archives(vec![])).await;
+    let order = home.near.is_asked(archives()).await;
     home.near.answers(&home.gateway, order, &Value::Null);
     home.near.is_asked(is_archived_along(child())).await;
 
@@ -230,39 +230,13 @@ async fn archiving_while_its_device_is_off_shows_at_once_and_it_hears_so() {
 }
 
 #[tokio::test]
-async fn folders_you_agreed_to_delete_stay_when_its_device_didnt_hear_so() {
-    let mut home = Home::new();
-    home.lists();
-    let thread = home.start.id;
-    let folders = vec![UnsavedFolder {
-        thread,
-        uncommitted: true,
-        unpushed: 1,
-    }];
-    let asked = ArchiveAndDrop {
-        thread,
-        folders: folders.clone(),
-    };
-    let archiving = archive_and_drop(home.gateway.clone(), home.someone(), asked);
-    let archiving = tokio::spawn(archiving);
-    home.near.is_asked(archives(folders.clone())).await;
-    home.is_off();
-    let put_away = soon(archiving).await.unwrap().unwrap();
-    assert_eq!(put_away.unsaved, folders);
-    assert_eq!(home.archived(thread), Some(Archived::ByHand));
-    home.works();
-    home.comes_back_with(&[(thread, home.its())]);
-    home.near.is_asked(archives(vec![])).await;
-}
-
-#[tokio::test]
 async fn restoring_wins_from_an_archive_its_device_may_have_heard() {
     let mut home = Home::new();
     home.lists();
     home.works();
     let thread = home.start.id;
     let archiving = tokio::spawn(home.archives());
-    home.near.is_asked(archives(vec![])).await;
+    home.near.is_asked(archives()).await;
     home.is_off();
     soon(archiving).await.unwrap().unwrap();
     home.archives().await.unwrap();
@@ -290,13 +264,13 @@ async fn an_archive_its_device_couldnt_do_is_tried_again_until_someone_restores_
     home.archives().await.unwrap();
     home.comes_back_with(&[(thread, home.its())]);
     for _ in 0..2 {
-        let order = home.near.is_asked(archives(vec![])).await;
+        let order = home.near.is_asked(archives()).await;
         home.refuses(order);
         home.lists();
         assert_eq!(home.archived(thread), Some(Archived::ByHand));
         home.tries_again(Kind::Archiving).await;
     }
-    let order = home.near.is_asked(archives(vec![])).await;
+    let order = home.near.is_asked(archives()).await;
     home.refuses(order);
     let restoring = tokio::spawn(home.restores(thread));
     let order = home.near.is_asked(is_told(ThreadCommand::Restore)).await;
@@ -515,7 +489,7 @@ async fn what_someone_wants_last_wins_from_what_its_device_was_told_before() {
     home.is_off();
     home.archives().await.unwrap();
     home.comes_back_with(&[(thread, home.its())]);
-    let archiving = home.near.is_asked(archives(vec![])).await;
+    let archiving = home.near.is_asked(archives()).await;
     let restoring = tokio::spawn(home.restores(thread));
     let restore = home.near.is_asked(is_told(ThreadCommand::Restore)).await;
     home.near.answers(&home.gateway, archiving, &Value::Null);
@@ -537,7 +511,7 @@ async fn a_subthread_below_one_elsewhere_isnt_taken_for_archived_with_its_device
     home.says(&home.near, grandchild, its);
     home.gateway.unlink(home.far.id, home.far.link);
     let archiving = tokio::spawn(home.archives());
-    let order = home.near.is_asked(archives(vec![])).await;
+    let order = home.near.is_asked(archives()).await;
     let mut archived = home.its();
     archived.archived = Some(Archived::ByHand);
     archived.archived_at_ms = Some(crate::now_ms());

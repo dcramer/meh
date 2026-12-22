@@ -139,9 +139,6 @@ pub enum Tells<'a> {
         bottom: f32,
         joined: bool,
     },
-    Covered {
-        covered: bool,
-    },
     Choose {
         number: Option<usize>,
     },

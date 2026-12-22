@@ -30,13 +30,14 @@ use meh_client::{
     copies::{Copies, Limits},
     fence::Fence,
     files::{self, Linked, Opened},
-    folders, frames,
+    frames,
     link::{Following, Link, Network, Told, forget_this_app},
     look::{Look, Theme},
     mock::{Mock, Pacing, Scenario},
     notifications::{self, History},
     now_ms,
     outbox::{self, Outbox, Unsent, is_starting},
+    questions,
     said::{self, BlockRef, Opens, ScreenRef},
     saving::Went,
     search::{Looking, Typed},
@@ -1837,7 +1838,7 @@ impl Actor {
             }
             Ask::BeforeArchiving { thread } => {
                 let index = &self.board.index;
-                let asks = folders::before_archiving(index, thread, &[]);
+                let asks = questions::before_archiving(index, thread);
                 let asks =
                     asks.map(|it| json!({"title": it.title, "text": it.text, "button": it.button}));
                 let open = self.page.thread();

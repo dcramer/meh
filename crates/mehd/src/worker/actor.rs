@@ -663,7 +663,6 @@ impl Actor {
             Command::Archive(why) => self.archive(why).await?,
             Command::Restore(done) => self.restore(done),
             Command::Clean { cleanup, how, done } => self.clean(cleanup, how, done).await,
-            Command::DropFolder => self.drop_folder(),
             Command::Forget { now_ms } => self.forget_folder(now_ms).await?,
             Command::LetGo(done) => {
                 let _ = done.send(self.let_go_of_some().await?);

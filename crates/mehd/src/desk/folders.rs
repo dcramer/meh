@@ -75,12 +75,4 @@ impl Desk {
     pub fn has_no_folder_now(&self, thread: ThreadId) {
         self.0.held.lock().unwrap().folders.remove(&thread);
     }
-
-    pub fn has_nothing_unsaved(&self, thread: ThreadId) {
-        self.set_folders(|folders| {
-            if let Some(its) = folders.get_mut(&thread) {
-                its.unsaved = None;
-            }
-        });
-    }
 }

@@ -1,6 +1,6 @@
 use super::{
-    OnUnsaved, Worktree, checked_out, kept, look, look::is_there, own_branch, record::Record,
-    snapshot, submodules, uncommitted,
+    OnUnsaved, Worktree, checked_out, kept, look, look::is_there, off_branch, own_branch,
+    record::Record, snapshot, submodules, uncommitted,
 };
 use crate::{
     git::{GitError, Result, commit_at, git},
@@ -61,8 +61,16 @@ pub fn is_saved(
         return Ok(true);
     }
     let look = look(repo, tree)?;
-    Ok(look.may_go(on_unsaved, is_chat)
-        && (look.loses_nothing(is_chat) || snapshot::save(repo, tree)?))
+    let is_all_saved = look.loses_nothing(is_chat)
+        || look.can_all_be_saved(is_chat) && snapshot::save(repo, tree)?;
+    if is_all_saved || on_unsaved == OnUnsaved::Save {
+        return Ok(is_all_saved);
+    }
+    if is_there(tree)? {
+        off_branch::give_branches(tree)?;
+        snapshot::save_some(repo, tree, is_chat)?;
+    }
+    Ok(true)
 }
 
 fn keep_where_it_ended(repo: &Path, tree: &Worktree) -> Result<()> {
@@ -233,21 +241,19 @@ mod tests {
     fn work_written_while_a_removal_waits_is_kept() {
         let repo = Repo::new();
         let main = repo.repo();
-        for on_unsaved in [OnUnsaved::Keep, OnUnsaved::Save] {
-            let tree = repo.thread("Work");
-            let nested = tree.path.join("nested");
-            let goes = std::thread::scope(|scope| {
-                let going = one_at_a_time(&main, || {
-                    let going = scope.spawn(|| repo.puts_away(&tree, on_unsaved));
-                    meh_testing::blocks_until(|| in_line(&main), |in_line| *in_line == 2);
-                    fs::create_dir(&nested).unwrap();
-                    git(&nested, ["init", "--quiet"]).unwrap();
-                    going
-                });
-                going.join().unwrap()
+        let tree = repo.thread("Work");
+        let nested = tree.path.join("nested");
+        let goes = std::thread::scope(|scope| {
+            let going = one_at_a_time(&main, || {
+                let going = scope.spawn(|| repo.puts_away(&tree, OnUnsaved::Save));
+                meh_testing::blocks_until(|| in_line(&main), |in_line| *in_line == 2);
+                fs::create_dir(&nested).unwrap();
+                git(&nested, ["init", "--quiet"]).unwrap();
+                going
             });
-            assert!(!goes && nested.exists(), "{on_unsaved:?}");
-        }
+            going.join().unwrap()
+        });
+        assert!(!goes && nested.exists());
     }
 
     #[test]
@@ -256,7 +262,7 @@ mod tests {
         let (tree, old) = (repo.thread("Work"), repo.thread("Old"));
         fs::write(tree.path.join("new"), "x").unwrap();
         discard(&repo.repo(), &tree).unwrap();
-        assert!(repo.puts_away(&old, OnUnsaved::Keep));
+        assert!(repo.puts_away(&old, OnUnsaved::Save));
         assert!(
             !git(&repo.repo(), ["for-each-ref", "refs/meh"])
                 .unwrap()
@@ -278,7 +284,7 @@ mod tests {
     fn nothing_is_left_to_forget_once_the_repository_is_gone() {
         let repo = Repo::new();
         let tree = repo.thread("Work");
-        assert!(repo.puts_away(&tree, OnUnsaved::Keep));
+        assert!(repo.puts_away(&tree, OnUnsaved::Save));
         fs::remove_dir_all(repo.repo()).unwrap();
         forget(&repo.repo(), &tree).unwrap();
 
@@ -295,10 +301,10 @@ mod tests {
         let branch = format!("refs/heads/{}", tree.branch);
         let has_branch = || git(&repo.repo(), ["rev-parse", "--verify", &branch]);
         let go = || {
-            assert!(repo.puts_away(&tree, OnUnsaved::Keep));
+            assert!(repo.puts_away(&tree, OnUnsaved::Save));
             drop_branch_merged_at(&repo.repo(), &tree, &merged).unwrap();
         };
-        assert!(repo.puts_away(&tree, OnUnsaved::Keep));
+        assert!(repo.puts_away(&tree, OnUnsaved::Save));
         drop_branch_merged_at(&repo.repo(), &tree, "some older commit").unwrap();
         assert!(has_branch().is_ok());
         restore(&repo.repo(), &tree).unwrap();
@@ -315,25 +321,12 @@ mod tests {
     }
 
     #[test]
-    fn removing_refuses_to_lose_files_and_keeps_the_branch() {
-        let repo = Repo::new();
-        let tree = repo.thread("Work");
-        fs::write(tree.path.join("new"), "x").unwrap();
-        assert!(!repo.puts_away(&tree, OnUnsaved::Keep));
-        assert!(tree.path.join("new").exists());
-        commit(&tree.path, "new");
-        assert!(repo.puts_away(&tree, OnUnsaved::Keep));
-        assert!(!tree.path.exists());
-        assert!(git(&repo.repo(), ["rev-parse", "--verify", &tree.branch]).is_ok());
-    }
-
-    #[test]
     fn a_removed_folder_comes_back_even_without_its_branch() {
         let repo = Repo::new();
         let tree = repo.thread("Back");
         commit(&tree.path, "work.txt");
         for delete_branch in [false, true] {
-            assert!(repo.puts_away(&tree, OnUnsaved::Keep));
+            assert!(repo.puts_away(&tree, OnUnsaved::Save));
             assert!(!tree.path.exists());
             if delete_branch {
                 git(&repo.repo(), ["branch", "--quiet", "-D", &tree.branch]).unwrap();
@@ -354,7 +347,7 @@ mod tests {
         let trees = tree.path.parent().unwrap();
         let there = || fs::read_dir(trees).unwrap().count();
 
-        let leaving = put_away(&repo.repo(), &tree, OnUnsaved::Keep, false).unwrap();
+        let leaving = put_away(&repo.repo(), &tree, OnUnsaved::Save, false).unwrap();
         assert!(!tree.path.exists() && there() == 1);
         restore(&repo.repo(), &tree).unwrap();
         assert!(tree.path.join("README.md").exists(), "it isn't in the way");
@@ -372,7 +365,7 @@ mod tests {
             commit(&tree.path, "work");
         }
         fs::rename(&moved.path, repo.dir.join("elsewhere")).unwrap();
-        assert!(repo.puts_away(&moved, OnUnsaved::Keep));
+        assert!(repo.puts_away(&moved, OnUnsaved::Save));
 
         fs::remove_dir_all(records.join(own_name(&forgotten.branch))).unwrap();
         assert!(look(&repo.repo(), &forgotten).unwrap().unsaved.uncommitted);
@@ -398,12 +391,12 @@ mod tests {
         let head = |tree: &Worktree| git(&tree.path, ["rev-parse", "HEAD"]).unwrap();
         commit(&merged.path, "merged");
         let merged_at = head(&merged);
-        assert!(repo.puts_away(&merged, OnUnsaved::Keep));
+        assert!(repo.puts_away(&merged, OnUnsaved::Save));
         restore(&main, &merged).unwrap();
         commit(&merged.path, "later");
         let later = head(&merged);
         fs::remove_dir_all(&merged.path).unwrap();
-        assert!(repo.puts_away(&merged, OnUnsaved::Keep));
+        assert!(repo.puts_away(&merged, OnUnsaved::Save));
         drop_branch_merged_at(&main, &merged, &merged_at).unwrap();
         restore(&main, &merged).unwrap();
         assert_eq!(head(&merged), later);
@@ -463,7 +456,7 @@ mod tests {
         keep_where_it_ended(&repo.repo(), &tree).unwrap();
         let left = format!("{LEAVING}{}-{}", own_name(&tree.branch), now_ms() + 1);
         fs::rename(&tree.path, tree.path.with_file_name(left)).unwrap();
-        assert!(repo.puts_away(&tree, OnUnsaved::Keep));
+        assert!(repo.puts_away(&tree, OnUnsaved::Save));
         restore(&repo.repo(), &tree).unwrap();
         assert!(tree.path.join("staged").exists());
     }
@@ -481,13 +474,13 @@ mod tests {
     }
 
     #[test]
-    fn a_locked_worktree_stays_until_you_say_so() {
+    fn a_locked_worktree_stays_until_its_archived() {
         let repo = Repo::new();
         let tree = repo.thread("Locked");
         let path = tree.path.to_str().unwrap();
         git(&repo.repo(), ["worktree", "lock", path]).unwrap();
         assert!(!repo.puts_away(&tree, OnUnsaved::Save));
-        assert!(repo.puts_away(&tree, OnUnsaved::Lose));
+        assert!(repo.puts_away(&tree, OnUnsaved::SaveSome));
         restore(&repo.repo(), &tree).unwrap();
     }
 

@@ -11,7 +11,7 @@ use crate::{
     setup::Setup,
     shell::{At, Shell},
     skill_dialog::SkillDialog,
-    ui::{self, Ring as _, Weight, sentence},
+    ui::{self, Weight, sentence},
 };
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -28,7 +28,6 @@ use meh_proto::{
     thread::State,
 };
 use std::{
-    cell::Cell,
     cmp::Reverse,
     rc::Rc,
     time::{Duration, Instant},
@@ -313,7 +312,6 @@ pub struct Dialog {
     pub field: Option<Entity<InputState>>,
     other: Other,
     removes: bool,
-    also: Option<Also>,
     read_first: Option<Instant>,
     pub button: String,
     pub then: Submit,
@@ -332,16 +330,9 @@ impl Dialog {
     }
 }
 
-pub struct Also {
-    pub label: String,
-    pub text: String,
-    pub on: Rc<Cell<bool>>,
-}
-
 #[derive(Clone)]
 enum Other {
     Cancel,
-    Keep,
     Page {
         name: &'static str,
         url: &'static str,
@@ -710,7 +701,6 @@ impl Shell {
             field: None,
             other: Other::Cancel,
             removes: false,
-            also: None,
             read_first: None,
             button: button.into(),
             then: Rc::new(move |shell, _, window, cx| {
@@ -755,27 +745,6 @@ impl Shell {
     pub fn marks_as_experimental(&mut self, is_experimental: bool) {
         if let Some(Over::Dialog(dialog)) = &mut self.over {
             dialog.is_experimental = is_experimental;
-        }
-    }
-
-    pub fn also_offer(&mut self, also: Also) {
-        if let Some(Over::Dialog(dialog)) = &mut self.over {
-            dialog.also = Some(also);
-        }
-    }
-
-    pub fn offer_removal(
-        &mut self,
-        title: impl Into<String>,
-        text: impl Into<String>,
-        button: &str,
-        run: Then,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.confirm_removal(title, text, vec![], button, run, window, cx);
-        if let Some(Over::Dialog(dialog)) = &mut self.over {
-            dialog.other = Other::Keep;
         }
     }
 
@@ -834,7 +803,6 @@ impl Shell {
             field: Some(field),
             other: Other::Cancel,
             removes: false,
-            also: None,
             read_first: None,
             button: button.into(),
             then: Rc::new(move |shell, typed, window, cx| run(shell, typed, window, cx).into()),
@@ -955,8 +923,7 @@ impl Shell {
                     .as_ref()
                     .is_some_and(|field| field.focus_handle(cx).is_focused(window));
                 let on_a_button = !typing && !self.list_focus.is_focused(window);
-                let also_removes = dialog.also.as_ref().is_some_and(|also| also.on.get());
-                if on_a_button || dialog.removes || also_removes {
+                if on_a_button || dialog.removes {
                     cx.propagate();
                 } else {
                     self.agree(window, cx);
@@ -1628,35 +1595,6 @@ impl Shell {
                 let input = ui::input(field).disabled(dialog.waits);
                 popup.child(names::field(dialog.title.clone(), input).py(px(4.)))
             })
-            .children(dialog.also.as_ref().map(|also| {
-                let on = also.on.clone();
-                div()
-                    .id("also")
-                    .role(Role::CheckBox)
-                    .named(also.label.clone())
-                    .tab_index(0)
-                    .flex()
-                    .gap(px(10.))
-                    .mx(px(-8.))
-                    .p(px(7.))
-                    .rounded(px(8.))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(look.raise_2))
-                    .ring(look.focus)
-                    .child(ui::tick_box("also-tick", on.get(), cx).mt(px(2.)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .line_height(relative(1.5))
-                            .child(also.label.clone())
-                            .child(ui::quiet(also.text.clone(), cx)),
-                    )
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        on.set(!on.get());
-                        cx.notify();
-                    }))
-            }))
             .children(dialog.trouble.as_ref().map(|why| ui::trouble_line(why, cx)))
             .child(
                 div()
@@ -1668,11 +1606,6 @@ impl Shell {
                         Other::Cancel => {
                             let leave = if dialog.waits { "Close" } else { "Cancel" };
                             Some(ui::button("cancel", leave, Weight::Plain, cx).on_click(
-                                cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)),
-                            ))
-                        }
-                        Other::Keep => {
-                            Some(ui::button("keep", "Keep", Weight::Plain, cx).on_click(
                                 cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)),
                             ))
                         }

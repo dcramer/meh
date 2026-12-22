@@ -65,7 +65,6 @@ fn everything_comes_back_while_the_room_keeps_its_repository() {
     let room = with_work_of_every_kind(&project, "Away");
     let (before, head) = (status(&room), room.head());
     assert_eq!(before.lines().count(), 5, "{before}");
-    assert!(!save(&room.tree, OnUnsaved::Keep).unwrap());
     for _ in 0..2 {
         assert!(is_put_away(&project, &room, OnUnsaved::Save));
         assert!(!room.tree.path.exists());
@@ -104,6 +103,7 @@ fn coming_back_goes_on_from_wherever_it_stopped() {
             _ => {
                 check_out_again(&room.git, &room.tree).unwrap();
                 assert!(!save(&room.tree, OnUnsaved::Save).unwrap());
+                assert!(save(&room.tree, OnUnsaved::SaveSome).unwrap());
             }
         }
         for _ in 0..2 {

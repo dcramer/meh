@@ -7,7 +7,7 @@ use crate::gateway::{
     base::kept::{KeptKind, keep},
     shared::threads::Turned,
 };
-use meh_link::api::{Listed, ThreadCommand, UnsavedFolder, What, order};
+use meh_link::api::{Listed, ThreadCommand, What, order};
 use meh_proto::{
     event::{Archived, EventKind},
     id::{DeviceId, ThreadId},
@@ -47,12 +47,12 @@ impl Wanted {
         listed.happens(events, self.at_ms);
     }
 
-    pub fn order(&self, thread: ThreadId, drop_folders: Vec<UnsavedFolder>) -> (What, Duration) {
+    pub fn order(&self, thread: ThreadId) -> (What, Duration) {
         let (command, within) = match self.archived {
             Some(Archived::WithParent) => {
                 return (order::ArchiveWithParent { thread }.into(), ARCHIVES_WITHIN);
             }
-            Some(_) => (ThreadCommand::Archive { drop_folders }, ARCHIVES_WITHIN),
+            Some(_) => (ThreadCommand::Archive, ARCHIVES_WITHIN),
             None => (ThreadCommand::Restore, RESTORES_WITHIN),
         };
         (order::Thread::new(thread, command).into(), within)

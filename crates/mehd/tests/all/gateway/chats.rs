@@ -164,8 +164,7 @@ async fn an_archived_chats_files_are_saved_restored_and_then_forgotten() {
     let worker = c.worker();
     let archive = async || worker.archive(chat, Archived::ByHand).await.unwrap();
     archive().await;
-    assert_eq!(c.clean(chat, OnUnsaved::Keep).await, Cleanup::Kept);
-    assert_eq!(c.clean(chat, OnUnsaved::Save).await, Cleanup::Removed);
+    assert_eq!(c.clean(chat, OnUnsaved::SaveSome).await, Cleanup::Removed);
     assert!(!folder.exists());
     was_made_yesterday(&repository);
     c.remote.desk.clean_chats().await.unwrap();

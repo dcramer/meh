@@ -1,13 +1,12 @@
 use meh_proto::thread::{Doing, OnItsDevice, Status, Summary};
 
-pub const STAYS_ARCHIVED_MS: u64 = 5 * 60 * 1000;
-const STAYS_UNSAVED_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+pub const STAYS_ARCHIVED_MS: u64 = 60 * 60 * 1000;
+const STAYS_WHEN_SHORT_MS: u64 = 5 * 60 * 1000;
 const MAY_STILL_BE_USED_MS: u64 = 60 * 60 * 1000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Worktree {
     pub is_for_a_chat: bool,
-    pub has_unsaved: bool,
     pub worked_in_ms: Option<u64>,
 }
 
@@ -38,13 +37,9 @@ impl Goes {
 pub fn when_it_goes(summary: &Summary, its: Worktree, finished_stays_ms: Option<u64>) -> Goes {
     let may_make_room = |at_ms: u64| (!its.is_for_a_chat).then_some(at_ms);
     if let Some(archived_at_ms) = summary.archived.and(summary.archived_at_ms) {
-        let stays_ms = match its.has_unsaved {
-            true => STAYS_UNSAVED_MS,
-            false => STAYS_ARCHIVED_MS,
-        };
         return Goes {
-            at_ms: Some(archived_at_ms.saturating_add(stays_ms)),
-            for_room_at_ms: may_make_room(archived_at_ms.saturating_add(STAYS_ARCHIVED_MS)),
+            at_ms: Some(archived_at_ms.saturating_add(STAYS_ARCHIVED_MS)),
+            for_room_at_ms: may_make_room(archived_at_ms.saturating_add(STAYS_WHEN_SHORT_MS)),
         };
     }
     if its.is_for_a_chat || summary.pinned || !is_finished(summary) {
@@ -111,19 +106,19 @@ mod tests {
 
     const CLEAN: Worktree = Worktree {
         is_for_a_chat: false,
-        has_unsaved: false,
         worked_in_ms: None,
-    };
-    const UNSAVED: Worktree = Worktree {
-        has_unsaved: true,
-        ..CLEAN
     };
 
     #[test]
-    fn an_archived_one_goes_in_minutes_and_with_unsaved_work_in_a_week() {
-        let soon = Some(DAY + 5 * MINUTE);
-        assert_eq!(goes(&archived_at(DAY), CLEAN), (soon, soon));
-        assert_eq!(goes(&archived_at(DAY), UNSAVED), (Some(8 * DAY), soon));
+    fn every_archived_one_goes_in_an_hour_and_in_minutes_when_room_is_short() {
+        let its_time = (Some(DAY + HOUR), Some(DAY + 5 * MINUTE));
+        for why in [Archived::ByHand, Archived::WithParent, Archived::Merged] {
+            let mut archived = archived_at(DAY);
+            archived.archived = Some(why);
+            assert_eq!(goes(&archived, CLEAN), its_time);
+            archived.pinned = true;
+            assert_eq!(goes(&archived, CLEAN), its_time, "a pin changes nothing");
+        }
     }
 
     #[test]
@@ -131,7 +126,6 @@ mod tests {
         let finished = finished_at(DAY);
         let for_room = Some(DAY + HOUR);
         assert_eq!(goes(&finished, CLEAN), (Some(2 * DAY), for_room));
-        assert_eq!(goes(&finished, UNSAVED), (Some(2 * DAY), for_room));
         let worked_in = Worktree {
             worked_in_ms: Some(3 * DAY),
             ..CLEAN
@@ -146,27 +140,20 @@ mod tests {
     }
 
     #[test]
-    fn a_pinned_one_stays_until_its_archived_and_then_goes_like_any_other() {
+    fn a_pinned_one_stays_until_its_archived() {
         let mut pinned = finished_at(DAY);
         pinned.pinned = true;
         assert_eq!(goes(&pinned, CLEAN), (None, None));
-        let mut pinned = archived_at(DAY);
-        pinned.pinned = true;
-        for its in [CLEAN, UNSAVED] {
-            assert_eq!(goes(&pinned, its), goes(&archived_at(DAY), its));
-        }
     }
 
     #[test]
     fn a_chats_folder_goes_only_once_its_archived_and_never_for_room() {
-        let chat = |its| Worktree {
+        let chat = Worktree {
             is_for_a_chat: true,
-            ..its
+            ..CLEAN
         };
-        assert_eq!(goes(&finished_at(DAY), chat(CLEAN)), (None, None));
-        let archived = archived_at(DAY);
-        assert_eq!(goes(&archived, chat(CLEAN)), (Some(DAY + 5 * MINUTE), None));
-        assert_eq!(goes(&archived, chat(UNSAVED)), (Some(8 * DAY), None));
+        assert_eq!(goes(&finished_at(DAY), chat), (None, None));
+        assert_eq!(goes(&archived_at(DAY), chat), (Some(DAY + HOUR), None));
     }
 
     #[test]
@@ -195,8 +182,8 @@ mod tests {
 
     #[test]
     fn it_is_due_from_that_moment_on() {
-        let goes = when_it_goes(&archived_at(0), UNSAVED, None);
-        assert!(!goes.is_due(7 * DAY - 1) && goes.is_due(7 * DAY));
+        let goes = when_it_goes(&archived_at(0), CLEAN, None);
+        assert!(!goes.is_due(HOUR - 1) && goes.is_due(HOUR));
         assert!(!goes.may_make_room(5 * MINUTE - 1) && goes.may_make_room(5 * MINUTE));
         assert!(!Goes::NEVER.is_due(u64::MAX) && !Goes::NEVER.may_make_room(u64::MAX));
     }

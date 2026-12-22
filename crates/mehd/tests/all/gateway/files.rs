@@ -281,8 +281,6 @@ async fn received_files_go_with_the_worktree() {
 
     fs::write(folder_of(&there, child).join("unsaved"), "").unwrap();
     worker.archive(child, Archived::ByHand).await.unwrap();
-    let kept = worker.clean(child, None, None, OnUnsaved::Keep).await;
-    assert_eq!(kept.unwrap(), Cleanup::Kept);
     clean().await;
     assert!(its.exists(), "its worktree is still there");
     let removed = worker.clean(child, None, None, OnUnsaved::Save).await;

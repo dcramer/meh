@@ -28,7 +28,7 @@ use crate::{
     },
 };
 use meh_link::{
-    api::{Finished, TurnPage, UnsavedFolder, threads::SearchThreads, usage::TurnUsed},
+    api::{Finished, TurnPage, threads::SearchThreads, usage::TurnUsed},
     load::usual_turns,
     search::Hit,
     shared::{Setup, advanced::Advanced},
@@ -36,8 +36,8 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     event::{
-        Archived, CutOff, Event, EventKind, Live, ModelChoice, Offer, PrState, Sender,
-        SuggestionEnd, Usage, Wait,
+        Archived, CutOff, Event, EventKind, Live, ModelChoice, Offer, Sender, SuggestionEnd, Usage,
+        Wait,
     },
     extension::Notes,
     gist,
@@ -310,7 +310,6 @@ enum Command {
         how: Cleaned,
         done: oneshot::Sender<Result<Cleanup>>,
     },
-    DropFolder,
     Forget {
         now_ms: u64,
     },
@@ -1562,30 +1561,6 @@ impl Worker {
             self.record(thread, EventKind::note(text)).await?;
         }
         Ok(cleanup)
-    }
-
-    pub async fn drop_folder(&self, thread: ThreadId) -> Result<()> {
-        self.ask(thread, Command::DropFolder).await
-    }
-
-    pub async fn unsaved_folder(&self, thread: ThreadId) -> Result<Option<UnsavedFolder>> {
-        let (summary, local) = (self.summary(thread)?, self.local(thread)?);
-        if local.removed || local.lives_in == LivesIn::Folder || local.is_dropped(&summary) {
-            return Ok(None);
-        }
-        let merged = summary.pr.is_some_and(|pr| pr.state == PrState::Merged);
-        let look = self.shared.habitat(thread, &local).look().await?;
-        let unpushed = match local.is_chat || merged {
-            true => 0,
-            false => look.unsaved.unpushed,
-        };
-        Ok(
-            (!look.loses_nothing(local.is_chat)).then_some(UnsavedFolder {
-                thread,
-                uncommitted: local.is_chat || look.unsaved.uncommitted,
-                unpushed,
-            }),
-        )
     }
 
     pub fn threads_that_make_room(&self) -> Result<BTreeSet<ThreadId>> {

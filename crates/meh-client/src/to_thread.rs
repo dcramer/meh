@@ -1,9 +1,9 @@
 use crate::link::{Asked, Link};
 use meh_link::api::threads::{
-    ActOnSuggestion, AnswerQuestion, ArchiveAndDrop, ArchiveThread, BeginEdit, CancelWait,
-    ChooseModel, DeleteThread, DontResume, DropFolder, EditMessage, KeepNote, KeepThread,
-    LeaveEdit, LetTrialRun, MarkUnread, MoveMessage, PinThread, ReadThread, RemoveMessage,
-    RenameThread, RestoreThread, SendPaused, StopTask, StopThread, StopTrial,
+    ActOnSuggestion, AnswerQuestion, ArchiveThread, BeginEdit, CancelWait, ChooseModel,
+    DeleteThread, DontResume, EditMessage, KeepNote, KeepThread, LeaveEdit, LetTrialRun,
+    MarkUnread, MoveMessage, PinThread, ReadThread, RemoveMessage, RenameThread, RestoreThread,
+    SendPaused, StopTask, StopThread, StopTrial,
 };
 use meh_proto::{id::ThreadId, thread::Summary};
 use serde::{Deserialize, Serialize};
@@ -66,10 +66,8 @@ to_thread!(
     ReadThread,
     MarkUnread,
     ArchiveThread,
-    ArchiveAndDrop,
     RestoreThread,
     DeleteThread,
-    DropFolder,
     KeepNote,
     LetTrialRun,
     StopTrial,
@@ -85,10 +83,8 @@ impl ToThread {
             | Self::ReadThread(_)
             | Self::MarkUnread(_)
             | Self::ArchiveThread(_)
-            | Self::ArchiveAndDrop(_)
             | Self::RestoreThread(_)
             | Self::DeleteThread(_)
-            | Self::DropFolder(_)
             | Self::KeepNote(_)
             | Self::CancelWait(_)
             | Self::DontResume(_)

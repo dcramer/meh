@@ -92,14 +92,13 @@ Closing the app stops nothing, and neither does an update. A crash or a power cu
 />
 
 That's how long a thread stays after something last happened in it. Then it's archived: gone from the sidebar, but search still finds
-it. Its worktree goes 5 minutes later, [if nothing would be lost](/docs/worktrees/#deleting-it-without-losing-work).
+it. [Its worktree goes an hour later](/docs/worktrees/#deleting-it-without-losing-work).
 
 It's never archived while it works, waits for something or needs you, or if
 it's pinned or open. A subthread is archived with the thread at
 the top. When its pull request was merged or closed, the [bell](/docs/desktop/#the-bell) says so.
 
-Archive one yourself and it stops, with its subthreads. The app asks first if something is running, or if
-[work isn't committed](/docs/worktrees/#deleting-it-without-losing-work). To bring one back, find it with **Mod+K** and send
+Archive one yourself and it stops, with its subthreads. The app asks first if something is running. To bring one back, find it with **Mod+K** and send
 it a message, or choose **Restore**.
 
 ## What stays in the log
@@ -108,6 +107,6 @@ What was said, and each command. What commands printed, and pictures, go 30 days
 chose another time or a size limit under **Settings > Advanced**.
 A password that a command printed is in there until then, on the worker's disk and not encrypted.
 
-**Delete** removes the thread and its subthreads, with their logs, worktrees and snapshots. A device that's off does it once it's back.
+**Delete** removes the thread and its subthreads, with their logs, worktrees and saved changes. A device that's off does it once it's back.
 Branches stay, and a copy of the log from before an update can stay for a week
 or more. If a password was printed, change it.

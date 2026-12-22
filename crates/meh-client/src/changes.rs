@@ -74,11 +74,8 @@ impl Change {
     }
 
     pub fn puts_away(&self) -> bool {
-        use ToThread::{ArchiveAndDrop, ArchiveThread, DeleteThread};
-        matches!(
-            self,
-            Self::Thread(ArchiveThread(_) | ArchiveAndDrop(_) | DeleteThread(_))
-        )
+        use ToThread::{ArchiveThread, DeleteThread};
+        matches!(self, Self::Thread(ArchiveThread(_) | DeleteThread(_)))
     }
 
     pub fn decides_about_messages(&self) -> bool {
@@ -277,9 +274,8 @@ impl Real {
                 is_there
             }
             ToThread::KeepThread(_) => self.changes(index, thread, |there| there.is_stale = false),
-            ToThread::DropFolder(_) => self.changes(index, thread, |there| there.unsaved = None),
             ToThread::ReadThread(asked) => self.read(index, thread, asked.upto, at_ms),
-            ToThread::ArchiveThread(_) | ToThread::ArchiveAndDrop(_) => {
+            ToThread::ArchiveThread(_) => {
                 let mut changed = self.happens(index, thread, at_ms, |listed| {
                     listed.once_archived(Archived::ByHand)
                 });
@@ -444,9 +440,7 @@ fn means(told: &ToThread, summary: &Summary) -> Option<EventKind> {
         ToThread::CancelWait(asked) => asked.command().changes(summary),
         ToThread::DontResume(asked) => asked.command().changes(summary),
         ToThread::ArchiveThread(_)
-        | ToThread::ArchiveAndDrop(_)
         | ToThread::ReadThread(_)
-        | ToThread::DropFolder(_)
         | ToThread::RestoreThread(_)
         | ToThread::KeepThread(_)
         | ToThread::DeleteThread(_)
@@ -485,8 +479,7 @@ impl Change {
             |listed| format!("“{}”", listed.summary.title),
         );
         let did = match told {
-            ToThread::ArchiveThread(_) | ToThread::ArchiveAndDrop(_) => format!("archive {it}"),
-            ToThread::DropFolder(_) => format!("delete the worktree of {it}"),
+            ToThread::ArchiveThread(_) => format!("archive {it}"),
             ToThread::RestoreThread(_) => format!("restore {it}"),
             ToThread::DeleteThread(_) => format!("delete {it}"),
             ToThread::RenameThread(_) => format!("rename {it}"),
@@ -524,7 +517,6 @@ impl Change {
 mod tests {
     use super::*;
     use crate::sidebar::tests::Bench;
-    use meh_link::api::UnsavedFolder;
     use meh_link::api::notifications::{Happened, Notification};
     use meh_link::api::{
         News, WorkerInfo,
@@ -533,8 +525,8 @@ mod tests {
         projects::RemoveProject,
         settings::{self, Named},
         threads::{
-            ArchiveThread, ChooseModel, DeleteThread, DontResume, DropFolder, KeepThread,
-            MarkUnread, ReadThread, RenameThread, RestoreThread, StopThread,
+            ArchiveThread, ChooseModel, DeleteThread, DontResume, KeepThread, MarkUnread,
+            ReadThread, RenameThread, RestoreThread, StopThread,
         },
     };
     use meh_link::{concern::Concern, keys::DeviceKey, pairing::DeviceKind, shared::Device};
@@ -900,24 +892,6 @@ mod tests {
         assert!(!app.shown.threads[&thread].there.is_stale);
         app.shown.forget(number);
         assert!(app.shown.threads[&thread].there.is_stale);
-    }
-
-    #[test]
-    fn a_folder_you_let_go_of_isnt_shown_as_kept() {
-        let mut bench = Bench::new();
-        let thread = bench.thread("a", |_| {});
-        let kept = Some(UnsavedFolder {
-            thread,
-            uncommitted: true,
-            unpushed: 0,
-        });
-        let listed = bench.index.threads.get_mut(&thread).unwrap();
-        listed.there.unsaved = kept.clone();
-        let mut app = App::new(bench);
-        let number = app.tell(DropFolder { thread }).unwrap();
-        assert_eq!(app.shown.threads[&thread].there.unsaved, None);
-        app.shown.forget(number);
-        assert_eq!(app.shown.threads[&thread].there.unsaved, kept);
     }
 
     #[test]

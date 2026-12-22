@@ -236,7 +236,7 @@ async fn a_finished_threads_worktree_goes_after_a_day_unless_someone_works_in_it
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_pinned_threads_worktree_stays_until_its_archived() {
+async fn a_pinned_threads_worktree_stays_until_its_archived_and_then_always_goes() {
     let remote = remote().await;
     let (mut news, mut index) = remote.ready().await;
     let (worker, desk) = (remote.desk.worker(), &remote.desk);
@@ -249,14 +249,25 @@ async fn a_pinned_threads_worktree_stays_until_its_archived() {
     settled(worker).await;
     let pinned = true;
     remote.app.ask(PinThread { thread, pinned }).await.unwrap();
-    let is_removed = async || {
-        let later = now_ms() + 30 * 24 * 60 * 60 * 1000;
+    let folder = worker.habitat(thread).unwrap().runs_in();
+    let (edited, nested) = (folder.join("notes.txt"), folder.join("nested"));
+    std::fs::write(&edited, "not committed").unwrap();
+    mehd::git::git(&folder, ["init", "--quiet", "nested"]).unwrap();
+    std::fs::write(nested.join("file"), "can't be saved").unwrap();
+    let is_removed_in = async |minutes: u64| {
+        let later = now_ms() + minutes * 60 * 1000;
         desk.clean_worktrees(&mut Tried::default(), later)
             .await
             .unwrap();
         worker.local(thread).unwrap().removed
     };
-    assert!(!is_removed().await);
+    assert!(!is_removed_in(30 * 24 * 60).await);
     remote.app.ask(ArchiveThread { thread }).await.unwrap();
-    assert!(is_removed().await);
+    assert!(!is_removed_in(58).await, "you can still change your mind");
+    assert!(is_removed_in(61).await, "whatever is in it");
+    assert!(!folder.exists());
+    remote.app.ask(RestoreThread { thread }).await.unwrap();
+    let written = || std::fs::read_to_string(&edited).ok();
+    let is_back = async || written();
+    meh_testing::until(is_back, |it| it.as_deref() == Some("not committed")).await;
 }

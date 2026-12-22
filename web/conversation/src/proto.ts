@@ -314,7 +314,6 @@ export type Tell =
   | { "tell": "names", names: Names }
   | { "tell": "computer", name: string | null, isOffline: boolean }
   | { "tell": "inset", bottom: number, joined: boolean }
-  | { "tell": "covered", covered: boolean }
   | { "tell": "choose", number: number | null }
   | { "tell": "answering", answer: Answering | null }
   | { "tell": "reply", text: string }

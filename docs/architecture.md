@@ -190,10 +190,13 @@ What meh deletes on a device without being asked, so nobody has to look after th
 someone's script or deletes a lot. If it's a thread's and takes space, give it a `Part` too, so it's measured, shown and counts
 towards the limit. An extension [lists what it made](../web/site/src/content/docs/docs/extensions/building.mdx) and needs no code here.
 
+- **An archived thread's worktree always goes,** an hour later, however it was archived and whatever is in it. Never add a reason to
+  keep it, or a question, a setting or a button about it. A snapshot is what protects work, and it has what git can hold.
 - **Look at what's there now.** A chore keeps no list of what to do, so a restart costs a round and nothing else. If one thing
   can fail every minute, `Tried` makes it wait an hour.
-- **Whoever can't tell, keeps it.** An error, or not having heard from the gateway yet, is never a reason to delete.
-- **Only what can be made again goes early.** The rest goes in a snapshot first, or waits until the time for archived work is over.
+- **Whoever can't tell, keeps it.** An error, or not having heard from the gateway yet, is never a reason to delete. Only an
+  archived worktree goes anyway, once that has gone on for a day.
+- **Only what can be made again goes early.** The rest goes in a snapshot first, or, if its thread is open, stays.
 - **Whole things, least recently used first.** Half a thread's output is no use to anyone.
 - **No setting for one kind of thing.** One time and one limit cover all temporary work.
 

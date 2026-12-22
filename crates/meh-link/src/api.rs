@@ -53,9 +53,7 @@ pub use screen::{
     Button, Choice, Frame, Held, Input, MouseButton, MouseIs, OnScreen, Open, Picture,
 };
 pub use states::States;
-pub use threads::{
-    HeldAnswer, HeldMessage, Left, Line, NotSent, Pushed, There, ThreadsThere, UnsavedFolder,
-};
+pub use threads::{HeldAnswer, HeldMessage, Left, Line, NotSent, Pushed, There, ThreadsThere};
 pub use updates::{AskedUpdate, NewVersion, UpdateThere};
 
 use crate::{
@@ -401,7 +399,6 @@ impl Listed {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PutAway {
-    pub unsaved: Vec<UnsavedFolder>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waits_for_you: Option<WaitsForYou>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -1139,7 +1136,7 @@ mod tests {
         let newer = read(r#"{"unsaved":[],"waits_for_you":"a_reason_from_later"}"#);
         assert_eq!(newer.unwrap().waits_for_you, Some(WaitsForYou::Unknown));
         let archived = serde_json::to_string(&PutAway::default()).unwrap();
-        assert_eq!(archived, r#"{"unsaved":[]}"#, "as it was");
+        assert_eq!(archived, "{}");
     }
 
     #[test]

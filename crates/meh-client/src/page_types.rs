@@ -618,7 +618,6 @@ fn tells() -> String {
                 id: "text".into(),
             }],
         },
-        Tells::Covered { covered: true },
         Tells::Choose { number: Some(1) },
         Tells::Answering {
             answer: Some(&Answering {

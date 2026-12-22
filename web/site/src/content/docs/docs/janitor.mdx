@@ -29,10 +29,10 @@ simulators. On every [worker](/docs/worker/), a janitor puts away what's no long
 
 - **A thread that isn't done:** one that runs, waits for something or needs you.
 - **A thread you're using:** one that's pinned, or open on your screen. Once you archive it, it's like any other.
-- **Work that would be lost.** What isn't committed goes in a snapshot first. Where a snapshot would miss some,
-  [the worktree stays](/docs/worktrees/#deleting-it-without-losing-work).
+- **An open thread's uncommitted changes.** They're saved before its worktree goes. If some can't be, the worktree stays until you
+  archive the thread. [Then it always goes](/docs/worktrees/#deleting-it-without-losing-work).
 
-What git ignores isn't in a snapshot, such as `.env` or a local database. Pin a thread that needs those.
+What git ignores isn't saved, such as `.env` or a local database. Pin a thread that needs those.
 
 ## When a disk fills up
 

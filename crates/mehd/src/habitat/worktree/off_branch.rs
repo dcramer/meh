@@ -1,13 +1,52 @@
-use crate::{git::Result, repository::DEVICES};
+use super::{Worktree, own_branch};
+use crate::{
+    git::{Result, commit_at, git},
+    repository::DEVICES,
+};
+
+const MOST_NEW_BRANCHES: usize = 20;
 
 pub fn has_commits(base: &str, ask: impl Fn(&[&str]) -> Result<String>) -> Result<bool> {
+    let log = where_head_was(&ask)?;
+    let commits: Vec<_> = ["HEAD"]
+        .into_iter()
+        .chain(left_by_a_checkout(&log))
+        .collect();
+    are_on_no_branch(&commits, base, ask)
+}
+
+pub fn give_branches(tree: &Worktree) -> Result<()> {
+    let ask = |args: &[&str]| git(&tree.path, args);
+    let log = where_head_was(ask)?;
+    let head = ask(&["rev-parse", "--verify", "HEAD"])?;
+    let commits = [head.as_str()].into_iter().chain(left_by_a_checkout(&log));
+    let is_free = |name: &String| commit_at(&tree.path, &own_branch(name)).is_none();
+    let names = (1..).map(|at| format!("{}-detached-{at}", tree.branch));
+    let mut names = names.filter(is_free).take(MOST_NEW_BRANCHES);
+    for commit in commits {
+        if are_on_no_branch(&[commit], &tree.base, ask)?
+            && let Some(name) = names.next()
+        {
+            ask(&["branch", "--no-track", &name, commit])?;
+        }
+    }
+    Ok(())
+}
+
+fn where_head_was(ask: impl Fn(&[&str]) -> Result<String>) -> Result<String> {
     let log = ["log", "--walk-reflogs", "--no-show-signature"];
-    let log = ask(&[log.as_slice(), &["--format=%H %gs", "HEAD", "--"]].concat())?;
+    ask(&[log.as_slice(), &["--format=%H %gs", "HEAD", "--"]].concat())
+}
+
+fn are_on_no_branch(
+    commits: &[&str],
+    base: &str,
+    ask: impl Fn(&[&str]) -> Result<String>,
+) -> Result<bool> {
     let but = format!("--exclude={DEVICES}/*");
     let elsewhere = ["--not", base, "--branches", &but, "--remotes", "--"];
-    let here = ["rev-list", "--max-count=1", "--ignore-missing", "HEAD"].into_iter();
-    let here = here.chain(left_by_a_checkout(&log)).chain(elsewhere);
-    Ok(!ask(&here.collect::<Vec<_>>())?.is_empty())
+    let some = ["rev-list", "--max-count=1", "--ignore-missing"];
+    Ok(!ask(&[&some, commits, &elsewhere].concat())?.is_empty())
 }
 
 fn left_by_a_checkout(log: &str) -> Vec<&str> {

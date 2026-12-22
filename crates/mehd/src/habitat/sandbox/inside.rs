@@ -41,7 +41,7 @@ pub fn bring_in(tree: &Path, packed: &Packed, name: &str) -> Result<()> {
 pub fn save(tree: &Worktree, on_unsaved: OnUnsaved) -> Result<bool> {
     let own = git(&tree.path, ["rev-parse", "--absolute-git-dir"])?;
     if Path::new(&own).join(IS_COMING_BACK).exists() {
-        return Ok(on_unsaved == OnUnsaved::Lose);
+        return Ok(on_unsaved != OnUnsaved::Save);
     }
     git(&tree.path, ["update-ref", "-d", &uncommitted(&tree.branch)])?;
     is_saved(&tree.path, tree, on_unsaved, false)

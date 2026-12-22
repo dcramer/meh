@@ -108,7 +108,7 @@ fn goes(project: &Project, change: impl FnOnce(&Thread)) {
     let thread = project.with_submodules("Goes");
     change(&thread);
     assert!(!thread.says_it_has_work());
-    assert!(thread.goes_if(OnUnsaved::Keep));
+    assert!(thread.goes_if(OnUnsaved::Save));
     assert!(thread.is_gone());
 }
 
@@ -117,11 +117,12 @@ fn stays(project: &Project, change: impl FnOnce(&Thread)) {
     change(&thread);
     let left = thread.look().unsaved;
     assert!(left.uncommitted, "the thread says so");
-    assert!(!thread.can_be_saved(), "not after a week");
-    assert!(!thread.goes_if(OnUnsaved::Keep), "nor when asked to anyway");
+    assert!(!thread.can_be_saved());
+    assert!(!thread.goes_if(OnUnsaved::Save), "while its thread is open");
     assert!(thread.tree.path.exists());
-    assert!(thread.goes_if(OnUnsaved::Lose));
-    assert!(thread.is_gone(), "until you say so");
+    assert!(thread.goes_if(OnUnsaved::SaveSome));
+    assert!(thread.is_gone(), "once it's archived");
+    restore(&project.repo.repo(), &thread.tree).unwrap();
 }
 
 #[test]
@@ -157,7 +158,7 @@ fn a_submodule_pinned_to_a_tag_on_no_branch_isnt_work() {
     run(&repo, "commit --quiet --all -m pin");
     let thread = project.with_submodules("Pinned");
     assert!(!thread.says_it_has_work());
-    assert!(thread.goes_if(OnUnsaved::Keep));
+    assert!(thread.goes_if(OnUnsaved::Save));
     assert!(thread.is_gone());
 }
 
@@ -169,9 +170,9 @@ fn a_submodule_that_was_never_filled_isnt_in_the_way_and_a_file_put_there_is_kep
     thread.write("libs/sub/work");
     assert!(thread.says_it_has_work());
     assert!(!thread.can_be_saved());
-    assert!(!thread.goes_if(OnUnsaved::Keep));
+    assert!(!thread.goes_if(OnUnsaved::Save));
     fs::remove_file(thread.at("libs/sub/work")).unwrap();
-    assert!(thread.goes_if(OnUnsaved::Keep));
+    assert!(thread.goes_if(OnUnsaved::Save));
 }
 
 #[test]
@@ -259,7 +260,7 @@ fn a_submodules_files_are_kept_without_its_repository() {
     let thread = project.with_submodules("Damaged");
     fs::remove_file(thread.at("libs/sub/.git")).unwrap();
     assert!(thread.says_it_has_work());
-    assert!(!thread.goes_if(OnUnsaved::Keep));
+    assert!(!thread.goes_if(OnUnsaved::Save));
 }
 
 #[test]
@@ -481,7 +482,7 @@ fn a_submodule_moved_to_another_commit_cant_go_in_the_snapshot() {
     assert!(!thread.can_be_saved());
     run(&thread.tree.path, "commit --quiet --all -m bump");
     assert!(!thread.says_it_has_work());
-    assert!(thread.goes_if(OnUnsaved::Keep));
+    assert!(thread.goes_if(OnUnsaved::Save));
 }
 
 #[test]
@@ -498,7 +499,7 @@ fn a_worktree_stays_if_git_cant_read_a_submodule() {
         let thread = project.with_submodules(&format!("Broken {n}"));
         break_it(&thread.at("libs/sub/.git"));
         assert!(thread.says_it_has_work(), "nobody can tell");
-        assert!(!thread.goes_if(OnUnsaved::Keep));
+        assert!(!thread.goes_if(OnUnsaved::Save));
         assert!(thread.tree.path.exists());
     }
 }

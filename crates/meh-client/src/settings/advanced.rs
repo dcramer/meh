@@ -1,5 +1,5 @@
 use crate::{
-    folders::Question,
+    questions::Question,
     size_field::{Size, SizeField},
     words,
 };

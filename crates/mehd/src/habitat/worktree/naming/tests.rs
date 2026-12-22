@@ -71,7 +71,7 @@ fn a_branch_gets_the_threads_title_and_its_folder_and_files_stay() {
     assert_eq!(named(&repo, &mut b, "Fix race"), None, "it has that name");
 
     commit(&a.path, "work.txt");
-    assert!(repo.puts_away(&a, OnUnsaved::Keep));
+    assert!(repo.puts_away(&a, OnUnsaved::Save));
     restore(&repo.repo(), &a).unwrap();
     assert_eq!(head(&a), a.branch);
     assert!(folder.join("work.txt").exists());
@@ -116,7 +116,7 @@ fn a_branch_from_before_names_had_an_id_keeps_its_name() {
 fn a_worktree_that_came_back_keeps_the_name_its_snapshots_have() {
     let repo = Repo::new();
     let mut tree = repo.thread(SAID);
-    assert!(repo.puts_away(&tree, OnUnsaved::Keep));
+    assert!(repo.puts_away(&tree, OnUnsaved::Save));
     restore(&repo.repo(), &tree).unwrap();
     assert_eq!(named(&repo, &mut tree, "Better"), None);
 
@@ -157,13 +157,13 @@ fn a_thread_that_was_put_away_keeps_its_name_when_its_branch_is_gone() {
     let old = repo.thread("Fix race");
     commit(&old.path, "old.txt");
     let merged = git(&old.path, ["rev-parse", "HEAD"]).unwrap();
-    assert!(repo.puts_away(&old, OnUnsaved::Keep));
+    assert!(repo.puts_away(&old, OnUnsaved::Save));
     drop_branch_merged_at(&repo.repo(), &old, &merged).unwrap();
 
     let mut new = repo.thread(SAID);
     named(&repo, &mut new, "Fix race");
     assert_ne!(new.branch, old.branch);
-    assert!(repo.puts_away(&new, OnUnsaved::Keep));
+    assert!(repo.puts_away(&new, OnUnsaved::Save));
     restore(&repo.repo(), &old).unwrap();
     assert!(old.path.join("old.txt").exists());
 }

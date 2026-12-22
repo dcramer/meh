@@ -6,7 +6,6 @@ use crate::{
     Back, CloseWindow, Complete, Confirm, Dismiss, Down, Forward, GoIn, GoOut, Jump, NewThread,
     NextThread, NextWaiting, OpenSettings, Pick, PreviousThread, ShowKeys, Talk as TalkAction,
     ToggleSidebar, ToggleTerminal, Up,
-    archiving::Archiving,
     composer::Composer,
     door::LettingIn,
     edge::Held,
@@ -185,7 +184,6 @@ pub struct Shell {
     pub peek: Option<Entity<Peek>>,
     pub tips: Entity<Tips>,
     pub over: Option<Over>,
-    pub archiving: Archiving,
     pub opened: usize,
     pub news: News,
     pub places: Places,
@@ -424,7 +422,6 @@ impl Shell {
             peek: None,
             tips: cx.new(|_| Tips::new()),
             over: None,
-            archiving: Archiving::default(),
             opened: 0,
             news: News::default(),
             places: Places::default(),
@@ -913,7 +910,6 @@ impl Shell {
         }
         match self.at {
             _ if self.focus_extension_dialog(window, cx) => {}
-            _ if self.covered().is_some() => self.focus.focus(window, cx),
             At::Thread(_) | At::New(_) if self.setup.is_none() && !self.shows_trouble => {
                 self.composer.focus(window, cx)
             }
@@ -1680,8 +1676,7 @@ impl Shell {
                                 .min_h_0()
                                 .child(only_if_it_fits(self.render_tip())),
                         )
-                    })
-                    .children(self.render_cover(cx)),
+                    }),
             )
             .into_any_element()
     }
@@ -1731,7 +1726,7 @@ impl Render for Shell {
         let place = {
             let (region, holes) = (self.region.clone(), self.holes.clone());
             let (page, under) = (self.page.clone(), self.under.clone());
-            let (can_join, is_covered) = (self.can_join, self.covered().is_some());
+            let can_join = self.can_join;
             let side = self.side.webs(cx);
             move |_: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
                 window.defer(cx, move |window, cx| {
@@ -1739,7 +1734,6 @@ impl Render for Shell {
                     let (scale, zoom) = (window.scale_factor(), zoom::zoom(cx));
                     page.update(cx, |page, _| {
                         page.set_inset(under.get().into(), can_join);
-                        page.set_covered(is_covered);
                     });
                     let web = page.read(cx).web();
                     web.place(region.get(), &holes, scale, zoom);

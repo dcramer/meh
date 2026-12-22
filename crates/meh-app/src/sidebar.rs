@@ -14,14 +14,11 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use meh_client::{
-    connectors, extensions, folders,
+    connectors, extensions, questions,
     sidebar::{self, Group, Page, Row, Section},
     words,
 };
-use meh_link::api::{
-    UnsavedFolder,
-    threads::{DeleteThread, DropFolder, PinThread, RenameThread, RestoreThread},
-};
+use meh_link::api::threads::{ArchiveThread, DeleteThread, PinThread, RenameThread, RestoreThread};
 use meh_proto::{extension::name_of, id::ThreadId, thread::State};
 
 const BETWEEN: Pixels = px(1.);
@@ -470,10 +467,7 @@ impl Shell {
             .project
             .clone()
             .map(|project| ui::tip_in_list(project, &self.holes));
-        let is_archiving = self.archiving.is_wanted(thread);
-        let mark = if is_archiving {
-            ui::spinner(&look)
-        } else if is_pin && row.state == State::Quiet {
+        let mark = if is_pin && row.state == State::Quiet {
             ui::icon("pin")
                 .size(px(12.))
                 .text_color(look.faint)
@@ -482,14 +476,9 @@ impl Shell {
             let id = format!("mark-{key}");
             ui::live_mark(row.state, row.is_working, id, &self.news, &look, cx)
         };
-        let has_mark = is_archiving || is_pin || row.state != State::Quiet;
+        let has_mark = is_pin || row.state != State::Quiet;
         let mark = has_mark.then(|| in_marks(mark));
-        let is_slow = self.archiving.is_slow(thread);
-        let detail = match is_slow {
-            true => "Checking".to_owned(),
-            false => row.detail.clone(),
-        };
-        let pr = row.pr.as_ref().filter(|_| !is_slow);
+        let (pr, detail) = (row.pr.as_ref(), row.detail.clone());
         let detail = (!detail.is_empty()).then(|| {
             div()
                 .flex_none()
@@ -782,20 +771,6 @@ impl Shell {
             format!(", once {worker} is back online")
         };
         lines.push(Line::default());
-        let kept = folders::kept(&hub.index, thread);
-        if !kept.is_empty() {
-            let name = if is_chat {
-                "Delete files…"
-            } else if kept.len() == 1 {
-                "Delete worktree…"
-            } else {
-                "Delete worktrees…"
-            };
-            let ask = Line::new(name, move |shell: &mut Self, window, cx| {
-                shell.ask_about_folders(&kept, window, cx);
-            });
-            lines.push(ask.by_key('w'));
-        }
         lines.push(Line {
             danger: true,
             key: Some('d'),
@@ -823,28 +798,20 @@ impl Shell {
         }
         every.extend(lines);
         self.show_menu(at, every, window, cx);
-        if !archived {
-            self.look_before_archiving(thread, window, cx);
-        }
     }
 
-    pub fn ask_about_folders(
+    pub fn archive_or_ask(
         &mut self,
-        unsaved: &[UnsavedFolder],
+        thread: ThreadId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let index = &self.hub.read(cx).index;
-        let Some(asks) = folders::ask_about(index, unsaved) else {
-            return;
+        let archives = ArchiveThread { thread };
+        let Some(asks) = questions::before_archiving(&self.hub.read(cx).index, thread) else {
+            return self.put_away(archives, window, cx);
         };
-        let threads: Vec<_> = unsaved.iter().map(|it| it.thread).collect();
-        let delete = then(move |shell, _, cx| {
-            for &thread in &threads {
-                shell.tell(DropFolder { thread }, cx);
-            }
-        });
-        self.offer_removal(asks.title, asks.text, asks.button, delete, window, cx);
+        let archive = then(move |shell, window, cx| shell.put_away(archives, window, cx));
+        self.confirm(asks.title, asks.text, asks.button, archive, window, cx);
     }
 }
 

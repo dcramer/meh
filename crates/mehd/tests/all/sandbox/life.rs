@@ -210,8 +210,6 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
     habitat.changes().await.unwrap();
     fs::write(its.at().join("half"), "done\n").unwrap();
     assert!(habitat.look().await.unwrap().unsaved.uncommitted);
-    assert!(!its.is_put_away(OnUnsaved::Keep).await);
-    assert!(its.at().join("half").exists());
     assert!(its.is_put_away(OnUnsaved::Save).await);
     assert!(!its.at().exists());
     assert!(!habitat.has_nothing_saved().await.unwrap());

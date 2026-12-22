@@ -6,8 +6,8 @@ use meh_link::{
     answer::FailureKind,
     api::{
         AgentVersion, ErrorCode, FoundAccount, Hidden, Index, Input, Moved, News, Open,
-        StartThread, SuggestionAct, ThreadCommand, ThreadNews, UnsavedFolder, Why, WorkerCommand,
-        WorkerInfo, connectors,
+        StartThread, SuggestionAct, ThreadCommand, ThreadNews, Why, WorkerCommand, WorkerInfo,
+        connectors,
         connectors::{TryConnector, WayIn},
         devices::{FollowNews, GetIndex, UseCloneFolder},
         members::{MakeCode, NewCode, ReplaceDevice, TypeCode},
@@ -1539,52 +1539,6 @@ async fn a_pinned_thread_stays_while_its_finished_subthreads_go() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn archiving_deletes_the_folders_you_agreed_to_and_loses_nothing_else() {
-    let remote = remote().await;
-    let (mut news, mut index) = remote.ready().await;
-    let thread = remote.start("Fix the race").await;
-    let below = remote.start_below(Some(thread), "Write tests").await;
-    let finished = |index: &Index| {
-        [thread, below].iter().all(|id| {
-            let listed = index.threads.get(id);
-            listed.is_some_and(|it| it.summary.seq > 1 && !it.status.is_busy())
-        })
-    };
-    until(&mut news, &mut index, finished).await;
-    let look = async || remote.app.ask(ListUnsaved { thread }).await.unwrap();
-    assert_eq!(look().await, []);
-
-    let worker = remote.desk.worker();
-    for id in [thread, below] {
-        let folder = worker.habitat(id).unwrap().runs_in();
-        std::fs::write(folder.join("work.txt"), "unsaved").unwrap();
-    }
-    let changed = |thread| UnsavedFolder {
-        thread,
-        uncommitted: true,
-        unpushed: 0,
-    };
-    assert_eq!(look().await, [changed(thread), changed(below)]);
-    assert_eq!(worker.summary(thread).unwrap().archived, None);
-
-    let before_it_changed = UnsavedFolder {
-        uncommitted: false,
-        unpushed: 1,
-        ..changed(below)
-    };
-    let folders = vec![changed(thread), before_it_changed];
-    let archive = ArchiveAndDrop { thread, folders };
-    let put_away = remote.app.ask(archive).await.unwrap();
-    assert_eq!(put_away.unsaved, [changed(below)]);
-    assert_eq!(look().await, [], "it's archived, so it was looked at");
-    let kept = |index: &Index| {
-        let of = |thread| index.threads[&thread].there.unsaved.clone();
-        (of(thread), of(below)) == (None, Some(changed(below)))
-    };
-    until(&mut news, &mut index, kept).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn archiving_passes_over_the_subthreads_that_already_are() {
     let remote = remote().await;
     let (mut news, mut index) = remote.ready().await;
@@ -1601,22 +1555,10 @@ async fn archiving_passes_over_the_subthreads_that_already_are() {
     };
     until(&mut news, &mut index, finished).await;
     let worker = remote.desk.worker();
-    for id in all {
-        let folder = worker.habitat(id).unwrap().runs_in();
-        std::fs::write(folder.join("work.txt"), "unsaved").unwrap();
-    }
     worker.archive(done, Archived::ByHand).await.unwrap();
     let before = worker.summary(done).unwrap();
 
-    let unsaved = remote.app.ask(ListUnsaved { thread: top }).await.unwrap();
-    let mut looked_at: Vec<_> = unsaved.iter().map(|it| it.thread).collect();
-    looked_at.sort_unstable();
-    let mut wanted = [top, below_done, open];
-    wanted.sort_unstable();
-    assert_eq!(looked_at, wanted);
-
-    let put_away = remote.app.ask(ArchiveThread { thread: top }).await.unwrap();
-    assert_eq!(put_away.unsaved, []);
+    remote.app.ask(ArchiveThread { thread: top }).await.unwrap();
     let archived = |id| worker.summary(id).unwrap().archived;
     let along = Some(Archived::WithParent);
     assert_eq!(
