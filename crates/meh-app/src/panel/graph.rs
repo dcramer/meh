@@ -17,7 +17,6 @@ use gpui_kit::*;
 use meh_client::graph::{
     Arranged, Leads, Line, Node, Placed, Seen, Trails, arrange, moments, nodes, wants,
 };
-use meh_client::known::Showing;
 use meh_link::api::threads::ReadTrail;
 use meh_proto::{id::ThreadId, ui::GraphBox};
 use moves::{Glide, View};
@@ -42,14 +41,7 @@ const CANVASES: usize = 8;
 #[derive(Default)]
 pub struct Graphs {
     trails: Trails,
-    shown: BTreeMap<ThreadId, Showing<ReadTrail>>,
     canvases: BTreeMap<String, Canvas>,
-}
-
-impl Graphs {
-    pub fn are_left(&mut self) {
-        self.shown.clear();
-    }
 }
 
 struct Panning;
@@ -187,7 +179,7 @@ impl Shell {
         let picked = self.canvas(key).picked().and_then(|node| node.thread);
         for thread in self.with_seen(key, cx, |seen| wants(seen, boxes, picked)) {
             let board = &self.hub.read(cx).board;
-            let shown = self.graphs.shown.entry(thread);
+            let shown = self.side.trails.entry(thread);
             let shown = shown.or_insert_with(|| board.shows(ReadTrail { thread }));
             let trail = shown.now().here().cloned();
             self.graphs

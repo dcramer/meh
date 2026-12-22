@@ -122,8 +122,12 @@ impl Shell {
         self.fields.asks_load = Some(cx.spawn(async move |shell, cx| {
             loop {
                 cx.background_executor().timer(AGAIN).await;
-                let asked = shell.update(cx, |shell, _| shell.asks_for_load_again());
-                if asked.is_err() {
+                let is_here = shell.update(cx, |shell, cx| {
+                    shell.load_is_old();
+                    cx.notify();
+                    shell.at == At::Device(id)
+                });
+                if !is_here.unwrap_or_default() {
                     return;
                 }
             }

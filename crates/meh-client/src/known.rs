@@ -1012,9 +1012,18 @@ impl<K: Knowable> Showing<K> {
     }
 
     pub fn asks_again(&self) {
+        self.is_old();
         let mut all = self.held.all.all();
         if let Some(entry) = all.entries.get_mut(&self.held.name) {
-            (entry.is_stale, entry.is_drawn) = (true, true);
+            entry.is_drawn = true;
+        }
+        all.wakes();
+    }
+
+    pub fn is_old(&self) {
+        let mut all = self.held.all.all();
+        if let Some(entry) = all.entries.get_mut(&self.held.name) {
+            entry.is_stale = true;
             (entry.wanted, entry.failed, entry.came_ms) = (None, None, None);
         }
         all.wakes();
@@ -1071,5 +1080,9 @@ impl<K: Knowable + PartialEq> Showings<K> {
 
     pub fn asks_again(&self) {
         self.all().for_each(Showing::asks_again);
+    }
+
+    pub fn are_old(&self) {
+        self.all().for_each(Showing::is_old);
     }
 }

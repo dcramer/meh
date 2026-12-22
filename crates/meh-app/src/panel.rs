@@ -74,7 +74,7 @@ use meh_link::{
     api::{
         OnScreen,
         settings::Change,
-        threads::{KeepNote, ListPanels, ThingPage, UsePanel, WatchFolder},
+        threads::{KeepNote, ListPanels, ReadTrail, ThingPage, UsePanel, WatchFolder},
         usage::GetThreadUsage,
     },
     habitat::HabitatKind,
@@ -131,6 +131,7 @@ pub struct Side {
     things: Arc<ThingPage>,
     newest: Showings<ThingsIn>,
     used: Showings<GetThreadUsage>,
+    trails: BTreeMap<ThreadId, Showing<ReadTrail>>,
     all: AllThings,
     view: Option<View>,
     left: BTreeMap<String, (Value, View)>,
@@ -254,6 +255,7 @@ impl Side {
         self.line = Line::default();
         self.up = Value::Null;
         self.watched.clear();
+        self.trails.clear();
         if let (Some(tool), Some(view)) = (tool, self.view.take())
             && !matches!(view, View::Terminal { .. })
         {

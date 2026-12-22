@@ -109,8 +109,8 @@ impl Shell {
         self.fields.shown.loads.now(&GetLoad { device })
     }
 
-    pub(super) fn asks_for_load_again(&self) {
-        self.fields.shown.loads.asks_again();
+    pub(super) fn load_is_old(&self) {
+        self.fields.shown.loads.are_old();
     }
 
     pub(super) fn guide_of(&self, project: ProjectId) -> Shows<ProjectGuide> {

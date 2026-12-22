@@ -507,7 +507,12 @@ async fn a_window_nobody_sees_asks_once_and_then_waits_until_its_drawn() {
     assert_eq!(here(shown.now()).0, "one");
     bench.will_say(found("two"));
     assert_eq!(bench.goes_on().await.len(), 1);
-    assert_eq!(here(shown.now()).0, "two");
+    shown.is_old();
+    assert!(bench.goes_on().await.is_empty(), "its age draws nothing");
+    let _ = shown.now();
+    bench.will_say(found("three"));
+    assert_eq!(bench.goes_on().await.len(), 1);
+    assert_eq!(here(shown.now()).0, "three");
 }
 
 #[tokio::test]

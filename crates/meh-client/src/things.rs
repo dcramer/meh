@@ -1,6 +1,7 @@
 use crate::{
     known::{Gets, Knowable, Version},
     link::BoxFuture,
+    outbox::is_starting,
 };
 use meh_link::{
     api::{
@@ -50,7 +51,9 @@ impl Knowable for ThingsIn {
 
     fn version(&self, index: &Index) -> Version {
         let its = index.threads.get(&self.thread);
-        Version::newest_of(its.map(|it| (it.summary.last_shown, it.status.is_away)))
+        Version::newest_of(
+            its.map(|it| (it.summary.last_shown, it.status.is_away, is_starting(it))),
+        )
     }
 
     fn goes_with(&self) -> Option<ThreadId> {
@@ -79,7 +82,7 @@ impl Knowable for ThingsIn {
                 };
                 let more = gets.ask(more).await?;
                 all.items.extend(more.items);
-                all.next = more.next;
+                (all.total, all.next) = (more.total, more.next);
             }
             Ok(all)
         })
