@@ -1,4 +1,4 @@
-use super::{extensions::draw_page, its_view::Rendered};
+use super::{extensions::draw_page, its_view::Rendered, pick::Pick};
 use crate::{
     hub::Status,
     look::look,
@@ -16,7 +16,8 @@ use std::{collections::BTreeMap, sync::Arc};
 
 const AROUND: f32 = 20.;
 const SMALL: f32 = 8.;
-const WIDEST_TEXT: Pixels = px(748.);
+pub const WIDEST_TEXT: Pixels = px(748.);
+const WIDEST_PICK: Pixels = px(200.);
 
 #[derive(PartialEq)]
 struct DrawnFor {
@@ -225,7 +226,7 @@ impl Shell {
             (Some(view), None) => {
                 let key = format!("{project}:{id:?}");
                 let widest = (!fills_the_page(&view)).then_some(WIDEST_TEXT);
-                let view = self.render_view(&view, key, window, cx);
+                let view = self.render_view(&view.below_the_top(), key, window, cx);
                 let body = div().child(view);
                 let body = match widest {
                     Some(widest) => body.max_w(widest),
@@ -257,6 +258,25 @@ impl Shell {
             .child(back)
     }
 
+    pub fn render_picks_on_top(&self, at: At, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        let view = match at {
+            At::Extension(project, id) => {
+                let page = self.in_projects.get(&(project, id));
+                let page = page.filter(|page| page.trouble.is_none());
+                page.and_then(|page| page.view.as_ref())
+            }
+            At::PageOfAccount(_) => self.fields.its_view.view(),
+            _ => None,
+        };
+        let picks = view.map(View::on_top).unwrap_or_default().iter();
+        let picks: Vec<_> = picks.filter_map(Pick::of).enumerate().collect();
+        let picks = picks.into_iter().map(|(number, pick)| {
+            let select = self.render_select(pick, format!("{at:?}.top.{number}"), cx);
+            select.occlude().max_w(WIDEST_PICK)
+        });
+        picks.collect()
+    }
+
     pub fn render_page_of_account(
         &mut self,
         id: ExtensionId,
@@ -267,6 +287,7 @@ impl Shell {
             return div().into_any_element();
         };
         let back = up.map(|up| self.back_to(up, cx));
+        let view = view.map(|view| view.below_the_top());
         let view = view.map(|view| self.render_view(&view, id.to_string(), window, cx));
         let waits = self.fields.its_view.is_slow_to_open().then(|| {
             let spinner = ui::spinner(&look(cx));

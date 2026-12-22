@@ -161,6 +161,8 @@ pub struct Row {
     pub thread: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub trend: Vec<Point>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub says: String,
     pub buttons: Vec<Button>,
 }
 
@@ -252,6 +254,47 @@ impl View {
             }
             _ => None,
         }
+    }
+
+    fn is_on_top(&self) -> bool {
+        matches!(
+            self,
+            Self::Pick {
+                does: None,
+                none: None,
+                create: None,
+                ..
+            }
+        )
+    }
+
+    pub fn on_top(&self) -> &[Self] {
+        let Self::Column { children } = self else {
+            return &[];
+        };
+        let ends = children.iter().position(|child| !child.is_on_top());
+        &children[..ends.unwrap_or(children.len())]
+    }
+
+    #[must_use]
+    pub fn below_the_top(&self) -> Self {
+        let on_top = self.on_top();
+        let Self::Column { children } = self else {
+            return self.clone();
+        };
+        let details = on_top.iter().filter_map(|pick| match pick {
+            Self::Pick { detail, .. } => detail.clone().map(|text| Self::Quiet { text }),
+            _ => None,
+        });
+        let rest = children[on_top.len()..].iter().cloned();
+        Self::Column {
+            children: details.chain(rest).collect(),
+        }
+    }
+
+    pub fn is_chosen_on_top(&self, at: &Value) -> bool {
+        let is_it = |pick: &Self| matches!(pick, Self::Pick { chosen: Some(its), .. } if its == at);
+        self.on_top().iter().any(is_it)
     }
 
     pub fn makes_a_new_one(&self) -> bool {
@@ -440,6 +483,32 @@ mod tests {
             View::Column { children }.mistake().is_none()
         };
         assert!(row(true, false) && row(false, true) && !row(true, true));
+    }
+
+    #[test]
+    fn picks_that_come_first_are_on_top_and_what_they_say_stays_below() {
+        let pick = |more: Value| {
+            let mut its = json!({"view": "pick", "label": "Time", "choices": [], "chosen": 30});
+            let more = more.as_object().unwrap().clone();
+            its.as_object_mut().unwrap().extend(more);
+            serde_json::from_value::<View>(its).unwrap()
+        };
+        let quiet = |text: &str| View::Quiet { text: text.into() };
+        let (plain, told) = (pick(json!({})), pick(json!({"detail": "An estimate."})));
+        let children = vec![plain.clone(), told.clone(), quiet("Fine."), plain.clone()];
+        let view = View::Column { children };
+        assert_eq!(view.on_top(), [plain.clone(), told]);
+        let below = vec![quiet("An estimate."), quiet("Fine."), plain];
+        assert_eq!(view.below_the_top(), View::Column { children: below });
+        assert!(view.is_chosen_on_top(&json!(30)) && !view.is_chosen_on_top(&json!(7)));
+
+        for acts in [json!({"does": "send"}), json!({"none": "Off"})] {
+            let children = vec![pick(acts)];
+            let view = View::Column { children };
+            assert!(view.on_top().is_empty(), "it chooses something to keep");
+            assert_eq!(view.below_the_top(), view);
+        }
+        assert_eq!(quiet("Fine.").below_the_top(), quiet("Fine."));
     }
 
     #[test]

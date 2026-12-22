@@ -135,18 +135,22 @@ type Answered = { timeSeries: Series[] };
 type Table = { data: Record<string, string | number | null>[] };
 type Row = Table["data"][number];
 type Group = { of: (string | null)[]; days: Record<string, (number | null)[]> };
-type Reads = { get: Account["get"]; sent: Sent; userId: string; start: number; end: number };
+type Reads = { get: Account["get"]; sent: Sent; userId: string; project?: string; start: number; end: number };
 type Counted = "response" | "run";
 type Threads = { heading: string; asks: string; by: string; isMost: boolean; least: number; counts: Counted };
-type Opened = { title: string; detail: string; trend: Point[]; since: number; threads: Threads };
 type Range = "month" | "sample";
-type Looked = { compared: Compared; opens: Opened }[];
+type Shown = { range: Range; project?: string };
+type Change = { title: string; detail: string; trend: Point[]; since: number; threads: Threads };
+type Opened = Change & { from: Shown };
+type Looked = { compared: Compared; opens: Change }[];
 type Asked = { groups: Group[]; isWhole: boolean };
 
 const WORKED = "!has:error.type";
+const FAILED = "error.type:tool_failed";
 const CHAT = "gen_ai.operation.name:chat has:gen_ai.response.model";
 const RESPONSE = `${CHAT} meh.usage.of:response ${WORKED}`;
 const COMMAND = "gen_ai.operation.name:execute_tool has:meh.command has:meh.project tags[meh.commands.count,number]:1";
+const AT_WORK = `(gen_ai.operation.name:execute_tool OR (${CHAT} (meh.usage.of:response OR !has:meh.usage.of)))`;
 const HAS_START = "has:tags[gen_ai.response.time_to_first_chunk,number]";
 const OPERATION = "gen_ai.operation.name";
 const MODEL = "gen_ai.response.model";
@@ -183,6 +187,9 @@ const MOST_CHANGES = 3;
 const MOST_BARS = 8;
 const MOST_MODELS = 8;
 const MOST_THREADS = 8;
+const MOST_FAILING = 3;
+const LEAST_FAILED = 2;
+const MOST_COSTLY = 4;
 const SAMPLE_DAYS = 90;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
@@ -215,13 +222,13 @@ const whyNot = (error: Refused, { organization, slug }: Sent): Refused => {
 };
 
 const asking =
-  ({ get, sent, userId, start, end }: Reads) =>
+  ({ get, sent, userId, project, start, end }: Reads) =>
   <T>(what: "events" | "events-timeseries", query: string, more: Param[]): Promise<T> => {
     const mine = `(${is("user.id", userId)} OR ${is("tags[user.id,string]", userId)})`;
     const all: Param[] = [
       ["dataset", "spans"],
       ["project", sent.project],
-      ["query", `${mine} ${query}`],
+      ["query", `${mine} ${project ? `${is(PROJECT, project)} ` : ""}${query}`],
       ["start", new Date(start).toISOString().slice(0, 19)],
       ["end", new Date(end).toISOString().slice(0, 19)],
       ...more,
@@ -270,7 +277,7 @@ const since = (compared: Compared) => {
   return compared.since === undefined ? ", little by little" : `, since about ${dayOf(dayAt(compared.since))}`;
 };
 
-const looked = (days: Day[], rules: Rules, says: (value: number) => string, tell: (from: string, to: string, isMore: boolean) => Pick<Opened, "title" | "detail" | "threads">): Looked[number] => {
+const looked = (days: Day[], rules: Rules, says: (value: number) => string, tell: (from: string, to: string, isMore: boolean) => Pick<Change, "title" | "detail" | "threads">): Looked[number] => {
   const compared = compare(days, rules);
   const { from, to } = typeof compared === "string" ? { from: 0, to: 0 } : compared;
   const told = tell(says(from), says(to), to > from);
@@ -297,13 +304,13 @@ const responses = ({ groups }: { groups: Group[] }, field: string, isStart: bool
     });
   });
 
-const runs = ({ groups }: { groups: Group[] }): Looked =>
+const runs = ({ groups }: { groups: Group[] }, isInOne: boolean): Looked =>
   groups.map((group) => {
     const [project, name] = group.of as [string, string];
     return looked(daysOf((day) => group.days[TIME]?.[day] ?? null, group), RUNS, time, (from, to, isMore) => {
       const asks = `${COMMAND} ${WORKED} ${is(PROJECT, project)} ${is(NAME, name)}`;
       const threads: Threads = { heading: isMore ? "Slowest in" : "Fastest in", asks, by: TIME, isMost: isMore, least: 2, counts: "run" };
-      return { title: `${name} ${isMore ? "takes longer" : "got faster"}`, detail: `${from} to ${to} in ${project}`, threads };
+      return { title: `${name} ${isMore ? "takes longer" : "got faster"}`, detail: `${from} to ${to}${isInOne ? "" : ` in ${project}`}`, threads };
     });
   });
 
@@ -311,7 +318,7 @@ const sizeOf = ({ compared }: Looked[number]) => (typeof compared === "string" ?
 
 const NOT_ALL = ui.quiet("Couldn't compare everything.");
 
-const whatChanged = async (its: Reads): Promise<View[]> => {
+const whatChanged = async (its: Reads, from: Shown): Promise<View[]> => {
   const [response, start, ran] = await Promise.all([
     byDays(its, RESPONSE, BY_MODEL, [COUNT, TIME, READ, WROTE], `-${COUNT}`),
     byDays(its, `${RESPONSE} ${HAS_START}`, BY_MODEL, [COUNT, TO_START, READ, WROTE], `-${COUNT}`),
@@ -320,12 +327,12 @@ const whatChanged = async (its: Reads): Promise<View[]> => {
   const every = [
     ...(response.isWhole ? responses(response, TIME, false) : []),
     ...(start.isWhole ? responses(start, TO_START, true) : []),
-    ...(ran.isWhole ? runs(ran) : []),
+    ...(ran.isWhole ? runs(ran, its.project !== undefined) : []),
   ];
   const isWhole = response.isWhole && start.isWhole && ran.isWhole;
   const changes = every.filter((it) => sizeOf(it) > 0).sort((a, b) => sizeOf(b) - sizeOf(a));
   if (changes.length) {
-    const rows = changes.slice(0, MOST_CHANGES).map(({ opens }) => ({ title: opens.title, detail: opens.detail, trend: opens.trend, open: opens }));
+    const rows = changes.slice(0, MOST_CHANGES).map(({ opens }) => ({ title: opens.title, detail: opens.detail, trend: opens.trend, open: { ...opens, from } }));
     return isWhole ? [ui.rows(rows)] : [ui.rows(rows), NOT_ALL];
   }
   if (!isWhole) return [NOT_ALL];
@@ -341,8 +348,7 @@ const kindOf = (row: Row) => {
 };
 
 const whereTimeGoes = async (its: Reads) => {
-  const query = `(gen_ai.operation.name:execute_tool OR (${CHAT} (meh.usage.of:response OR !has:meh.usage.of)))`;
-  const rows = await table(its, query, [OPERATION, TOOL, NAME, TOTAL_TIME], `-${TOTAL_TIME}`);
+  const rows = await table(its, AT_WORK, [OPERATION, TOOL, NAME, TOTAL_TIME], `-${TOTAL_TIME}`);
   const each = new Map<string, number>();
   for (const row of rows) each.set(kindOf(row), (each.get(kindOf(row)) ?? 0) + numberIn(row, TOTAL_TIME));
   const all = [...each].filter(([label, value]) => label !== OTHER && value > 0).sort(([, a], [, b]) => b - a);
@@ -368,52 +374,111 @@ const hasASample = async (its: Reads) => {
   return numberIn(row ?? {}, COUNT) > 0;
 };
 
-const overTime = async (its: Reads, range: Range) => {
+const projectsAtWork = (its: Reads) => table({ ...its, project: undefined }, `${CHAT} has:${PROJECT}`, [PROJECT, TURNS, COST], `-${TURNS}`);
+
+const eachProject = async (its: Reads, projects: Row[], range: Range) => {
+  const times = await table(its, `${AT_WORK} has:${PROJECT}`, [PROJECT, TOTAL_TIME], `-${TOTAL_TIME}`);
+  return projects.map((row) => {
+    const [project, turns, cost] = [String(row[PROJECT]), numberIn(row, TURNS), numberIn(row, COST)];
+    const spent = numberIn(times.find((it) => it[PROJECT] === project) ?? {}, TOTAL_TIME);
+    const detail = `${grouped(turns)} turn${turns === 1 ? "" : "s"}, ${time(spent)}`;
+    return { title: project, detail, says: cost > 0 ? dollars(cost) : undefined, open: { range, project } };
+  });
+};
+
+const failMost = async (its: Reads) => {
+  const count = (how: string) => table(its, `${COMMAND} ${how}`, [PROJECT, NAME, COUNT], `-${COUNT}`);
+  const [failed, all] = await Promise.all([count(FAILED), count(`(${WORKED} OR ${FAILED})`)]);
+  const ranked = failed.flatMap((row) => {
+    const same = all.find((it) => it[PROJECT] === row[PROJECT] && it[NAME] === row[NAME]);
+    const [bad, runs] = [numberIn(row, COUNT), numberIn(same ?? {}, COUNT)];
+    return bad >= LEAST_FAILED && runs >= RUNS.least ? [{ row, bad, runs }] : [];
+  });
+  const most = ranked.sort((a, b) => b.bad / b.runs - a.bad / a.runs).slice(0, MOST_FAILING);
+  return most.map(({ row, bad, runs }) => ({ title: String(row[NAME]), detail: its.project ? undefined : String(row[PROJECT]), says: `${grouped(bad)} of ${grouped(runs)} runs` }));
+};
+
+const titlesOf = async (its: Reads, ids: string[]) => {
+  const rows = ids.length ? await table({ ...its, project: undefined }, `has:${TITLE} ${THREAD}:[${ids.join(", ")}]`, [THREAD, TITLE, COUNT], `-${COUNT}`) : [];
+  return (id: string) => String(rows.find((it) => it[THREAD] === id)?.[TITLE] ?? "A thread");
+};
+
+const costMost = async (its: Reads) => {
+  const all = await table(its, `${CHAT} has:${THREAD}`, [THREAD, PROJECT, COST], `-${COST}`);
+  const most = all.filter((row) => numberIn(row, COST) > 0).slice(0, MOST_COSTLY);
+  const titleOf = await titlesOf(its, most.map((row) => String(row[THREAD])));
+  return most.map((row) => {
+    const thread = String(row[THREAD]);
+    return { title: titleOf(thread), thread, detail: its.project ? undefined : String(row[PROJECT] ?? ""), says: dollars(numberIn(row, COST)) };
+  });
+};
+
+const section = (title: string, rows: Parameters<typeof ui.rows>[0]) => (rows.length > 0 ? [ui.heading(title), ui.rows(rows)] : []);
+
+const overTime = async (its: Reads, shown: Shown) => {
+  const { range, project } = shown;
   const isSample = range === "sample";
   const from = isSample ? { ...its, start: today() - SAMPLE_DAYS * DAY } : its;
-  const [sample, changed, shares, models] = await Promise.all([hasASample(its), isSample ? [] : whatChanged(its), whereTimeGoes(from), modelsAtWork(from)]);
-  if (!sample && !shares.length && !models.length) return ui.nothing("Nothing yet", "It counts threads sent since you signed in.");
+  const [sample, projects, changed, shares, models] = await Promise.all([
+    hasASample({ ...its, project: undefined }),
+    projectsAtWork(from),
+    isSample ? [] : whatChanged(its, shown),
+    whereTimeGoes(from),
+    modelsAtWork(from),
+  ]);
+  if (!project && !sample && !shares.length && !models.length) return ui.nothing("Nothing yet", "It counts threads sent since you signed in.");
+  const names = [...new Set([...projects.map((row) => String(row[PROJECT])), ...(project ? [project] : [])])].sort();
+  const hasSeveral = names.length > 1;
+  const [each, failing, costly] = await Promise.all([hasSeveral && !project ? eachProject(from, projects, range) : [], failMost(from), costMost(from)]);
+  const inOne = (project?: string): Shown => (project ? { range, project } : { range });
+  const during = (range: Range): Shown => ({ ...shown, range });
   const ranges = [
-    { label: "Last 30 days", value: "month" },
-    { label: "Last 3 months", value: "sample" },
+    { label: "Last 30 days", value: during("month") },
+    { label: "Last 3 months", value: during("sample") },
   ];
   return ui.column(
-    sample ? ui.pick("Time", ranges, { chosen: range, detail: isSample ? "From a sample that Sentry keeps, so these are estimates." : undefined }) : ui.quiet("Last 30 days"),
+    hasSeveral && ui.pick("Project", [{ label: "All projects", value: inOne() }, ...names.map((name) => ({ label: name, value: inOne(name) }))], { chosen: inOne(project) }),
+    sample ? ui.pick("Time", ranges, { chosen: during(range), detail: isSample ? "From a sample that Sentry keeps, so these are estimates." : undefined }) : ui.quiet("Last 30 days"),
     !isSample && ui.heading("What changed"),
     ...changed,
+    ...section("Projects", each),
     ui.heading("Where the time goes"),
     shares.length > 0 ? ui.shares(shares) : ui.quiet("Nothing."),
     shares.length > 0 && ui.quiet("What ran at once counts for each. Several commands in one call count for the first."),
+    ...section("Commands that fail most", failing),
+    ...section("Threads that cost most", costly),
     ui.heading("Models on your work"),
     models.length > 0 ? ui.table(["Model", "Turns", "Typical response", "Cost"], models) : ui.quiet("None."),
   );
 };
 
-const opened = async (its: Reads, { title, detail, trend, since, threads }: Opened) => {
+const opened = async (its: Reads, { title, detail, trend, since, threads, from }: Opened) => {
   const { heading, asks, by, isMost, least, counts } = threads;
   const rows = await table({ ...its, start: since }, `${asks} has:${THREAD}`, [THREAD, COUNT, by], `-${COUNT}`);
   const enough = rows.filter((row) => numberIn(row, COUNT) >= least);
   const those = (enough.length ? enough : rows).sort((a, b) => (numberIn(b, by) - numberIn(a, by)) * (isMost ? 1 : -1)).slice(0, MOST_THREADS);
   const ids = those.map((row) => String(row[THREAD]));
-  const named = ids.length ? await table(its, `has:${TITLE} ${THREAD}:[${ids.join(", ")}]`, [THREAD, TITLE, COUNT], `-${COUNT}`) : [];
+  const titleOf = await titlesOf(its, ids);
   const says = (row: Row) => {
     const [count, value] = [numberIn(row, COUNT), numberIn(row, by) * (by === TO_START ? SECOND : 1)];
     return `${time(value)}, ${grouped(count)} ${counts}${count === 1 ? "" : "s"}`;
   };
   const list = those.map((row) => {
-    const name = named.find((it) => it[THREAD] === row[THREAD])?.[TITLE];
-    return { title: String(name ?? "A thread"), thread: String(row[THREAD]), detail: says(row) };
+    const thread = String(row[THREAD]);
+    return { title: titleOf(thread), thread, detail: says(row) };
   });
-  return ui.under(null, ui.column(ui.rows([{ title, detail, trend }]), ui.heading(heading), list.length > 0 ? ui.rows(list) : ui.quiet("None.")));
+  return ui.under(from, ui.column(ui.rows([{ title, detail, trend }]), ui.heading(heading), list.length > 0 ? ui.rows(list) : ui.quiet("None.")));
 };
 
-export default extension<Range | Opened, string | New, Account>({
+export default extension<Shown | Opened, string | New, Account>({
   async page({ account, sends_to, get }, at) {
     if (!account.signed_in) return ui.nothing("Not signed in", "Sign in to Sentry under Settings > Extensions.");
     if (!sends_to) return ui.nothing("Your threads don't go to Sentry", "Pick a project for them under Settings > Extensions.");
     if (!account.user_id) return ui.nothing("Sign in again", "Sentry hasn't said who you are. Sign out and in under Settings > Extensions.");
-    const its = { get, sent: sends_to.value as Sent, userId: account.user_id, start: dayAt(0), end: Date.now() };
-    return at && typeof at === "object" ? opened(its, at) : overTime(its, at ?? "month");
+    const isOpened = at !== undefined && "threads" in at;
+    const shown = isOpened ? at.from : (at ?? { range: "month" });
+    const its = { get, sent: sends_to.value as Sent, userId: account.user_id, project: shown.project, start: dayAt(0), end: Date.now() };
+    return isOpened ? opened(its, at) : overTime(its, shown);
   },
   async settings({ account, sends_to, get }, at) {
     if (!account.signed_in) {

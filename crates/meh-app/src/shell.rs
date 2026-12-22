@@ -17,7 +17,7 @@ use crate::{
     names::{self, PageAt},
     over::{Answer, Kind, Over, Wait, then},
     page::{self, PageEvent},
-    panel::{Graphs, InProjects, Loaded, Region, Side, is_ours},
+    panel::{Graphs, InProjects, Loaded, Region, Side, WIDEST_TEXT, is_ours},
     peek::Peek,
     places::Places,
     saving::Saving,
@@ -1239,6 +1239,10 @@ impl Shell {
             _ => None,
         };
         let page = self.name_of_page(cx).filter(|_| !self.shows_trouble);
+        let picks = match page {
+            Some(_) => self.render_picks_on_top(self.at, cx),
+            None => vec![],
+        };
         if thread.is_none() && page.is_none() && !hidden && !titlebar::is_ours(window) {
             return None;
         }
@@ -1299,19 +1303,33 @@ impl Shell {
                         )
                 }))
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(15.))
-                                .line_height(px(20.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .children(title),
-                        )
-                        .children(thread.and_then(|thread| self.render_place(thread, cx)))
-                        .children(whose_page.and_then(|at| self.render_whose_page(at, cx))),
+                    div().flex_1().min_w_0().child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .when(!picks.is_empty(), |line| line.max_w(WIDEST_TEXT))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(15.))
+                                            .line_height(px(20.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .children(title),
+                                    )
+                                    .children(
+                                        thread.and_then(|thread| self.render_place(thread, cx)),
+                                    )
+                                    .children(
+                                        whose_page.and_then(|at| self.render_whose_page(at, cx)),
+                                    ),
+                            )
+                            .children(picks),
+                    ),
                 )
                 .children(self.trouble(cx).filter(|_| hidden).map(|words| {
                     ui::button("trouble", words, Weight::Quiet, cx)

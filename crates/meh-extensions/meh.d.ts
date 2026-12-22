@@ -48,6 +48,7 @@ declare module "meh" {
     body?: string;
     indent?: number;
     trend?: Point[];
+    says?: string;
     buttons?: Button[];
   } & ({ open?: At; thread?: undefined } | { thread: string; open?: undefined });
   export type Point = { value: number | null; says: string };

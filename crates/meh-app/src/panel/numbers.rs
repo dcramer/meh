@@ -159,7 +159,7 @@ pub fn shares(shares: &[Share], cx: &App) -> AnyElement {
     card(cx).children(bars).into_any_element()
 }
 
-fn number(says: impl Into<SharedString>) -> Div {
+pub fn number(says: impl Into<SharedString>) -> Div {
     div()
         .text_right()
         .font_features(ui::even_digits())

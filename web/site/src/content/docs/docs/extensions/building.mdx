@@ -213,6 +213,9 @@ One bar below the other, the largest `value` as wide as there's room. `says` is 
 A menu with a search. Each choice has a `label` and a `value`. `does` is the action that gets the choice. Without it, the view is drawn again with the `value` as `at`. `none` is the first choice, for nothing.
 
 `create` is a choice with a plus, above all others. It only draws the view again with its `value` as `at`: ask there for what a new one needs. `detail` is a quiet line below the label.
+
+Those that a page starts with are beside its title, without their label, if they have no `does`, `none` or `create`. A row whose `open` is one of
+their values picks it.
 </Part>
 
 <Part is="buttons">
@@ -264,6 +267,7 @@ The same view, where **Back** goes to `at`. Without it, **Back** goes to the sta
 | `indent` | How many steps it's moved in |
 | `open` | Makes it something to click. The view is drawn again with this as `at` |
 | `thread` | The ID of a thread, and a click opens it. meh shows its own title and mark. If it isn't there, the row has your `title` and no click. Never together with `open` |
+| `says` | A short value at the end of the row, such as `$12` |
 | `trend` | A small line at the end of the row, from zero: `{ value, says }` for each point. `says` is there when you point at it, and `null` as `value` leaves a gap |
 
 ### The thread

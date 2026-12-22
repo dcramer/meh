@@ -173,6 +173,10 @@ impl ItsView {
         self.is_slow
     }
 
+    pub fn view(&self) -> Option<&View> {
+        self.good.as_ref().map(|good| &good.view)
+    }
+
     pub fn is_slow_to_open(&self) -> bool {
         self.is_slow && self.picked.is_none()
     }
@@ -259,11 +263,12 @@ impl ItsView {
                 let shown_before = self.good.take().and_then(|good| good.at);
                 let before = self.before_a_new_one.take().unwrap_or(shown_before);
                 self.before_a_new_one = view.makes_a_new_one().then_some(before);
+                let is_picked = at.as_ref().is_some_and(|at| view.is_chosen_on_top(at));
                 self.good = Some(Good {
                     view,
                     up,
                     at,
-                    is_a_step: self.takes_a_step,
+                    is_a_step: self.takes_a_step && !is_picked,
                     drawn_for,
                 });
             }
@@ -1075,6 +1080,24 @@ mod tests {
         assert_eq!(looks(&mut its, Some(Value::Null), Value::Null), None);
         let under = looks(&mut its, None, json!(90));
         assert_eq!(under, Some(json!(90)));
+
+        let chosen = Some(json!("a project"));
+        let on_top = View::Pick {
+            label: "Project".to_owned(),
+            choices: vec![],
+            chosen: chosen.clone(),
+            does: None,
+            none: None,
+            create: None,
+            detail: None,
+        };
+        its.opens(chosen.as_ref());
+        its.looking = chosen;
+        its.drew(Ok(drawn(View::Column {
+            children: vec![on_top],
+        })));
+        assert_eq!(its.up(), None, "the same as picking it on top");
+        looks(&mut its, None, json!(90));
 
         its.opens(Some(&json!("broken")));
         its.looking = Some(json!("broken"));

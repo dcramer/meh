@@ -35,6 +35,7 @@ pub struct Row {
     ends: Vec<AnyElement>,
     below: Vec<AnyElement>,
     opens: Option<(ElementId, Open)>,
+    others_open: bool,
     is_a_thing: bool,
     is_refused: bool,
     is_dimmed: bool,
@@ -124,6 +125,11 @@ impl Row {
     ) -> Self {
         self.opens = Some((id.into(), Box::new(open)));
         self.is_a_thing = true;
+        self
+    }
+
+    pub fn others_open(mut self, others_open: bool) -> Self {
+        self.others_open = others_open;
         self
     }
 
@@ -289,7 +295,9 @@ impl Row {
                 (false, false) => row.min_h(px(52.)),
             })
             .child(parts)
-            .when(has_chevron, |row| row.child(chevron(cx)));
+            .when(has_chevron || self.others_open, |row| {
+                row.child(chevron(cx).when(!has_chevron, Styled::invisible))
+            });
         match self.opens {
             None => row.id(self.name),
             Some((id, open)) => row

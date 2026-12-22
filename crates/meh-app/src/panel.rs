@@ -25,7 +25,7 @@ use self::{
 pub use self::{
     extensions::{Listed, Loaded, Stands, in_words, is_ours},
     graph::Graphs,
-    in_project::InProjects,
+    in_project::{InProjects, WIDEST_TEXT},
     its_view::ItsView,
     permissions::{Permissions, Wants},
     pick::Pick,
@@ -1623,10 +1623,12 @@ impl Shell {
                 let found = rows.iter().enumerate();
                 let found = found.filter(|(_, row)| has_words(row, &words));
                 let keyed = found.map(|(at, row)| (row, format!("{key}.{at}")));
-                let has_trends = rows.iter().any(|row| !row.trend.is_empty());
-                let found: Vec<_> = match has_trends {
+                let is_told = |row: &Row| !row.trend.is_empty() || !row.says.is_empty();
+                let found: Vec<_> = match rows.iter().any(is_told) {
                     true => {
-                        let rows = keyed.map(|(row, key)| self.render_trend_row(row, &key, cx));
+                        let opens = rows.iter().any(|row| self.leads_to(row, cx).to.is_some());
+                        let rows =
+                            keyed.map(|(row, key)| self.render_told_row(row, &key, opens, cx));
                         let rows: Vec<_> = rows.collect();
                         (!rows.is_empty())
                             .then(|| group(rows))
@@ -1881,9 +1883,23 @@ impl Shell {
         Box::new(follow)
     }
 
-    fn render_trend_row(&self, row: &Row, key: &str, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_told_row(
+        &self,
+        row: &Row,
+        key: &str,
+        others_open: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let Leads { title, mark, to } = self.leads_to(row, cx);
+        let is_here = matches!(to, Some(To::Thread(_)));
+        let (state, icon) = match row.thread {
+            Some(_) => (mark.filter(|_| is_here), None),
+            None => (None, mark),
+        };
         let buttons = self.buttons_of_row(row, key, cx);
+        let trend =
+            (!row.trend.is_empty()).then(|| numbers::trend(&row.trend, key, &self.holes, cx));
+        let says = (!row.says.is_empty()).then(|| numbers::number(row.says.clone()).flex_none());
         let its = rows::Row::new(title)
             .detail(row.detail.clone())
             .below(
@@ -1892,9 +1908,13 @@ impl Shell {
                     .map(|body| ui::quiet(body, cx).into_any_element()),
             )
             .below(buttons.map(IntoElement::into_any_element))
-            .show(numbers::trend(&row.trend, key, &self.holes, cx));
-        let its = match mark {
-            Some(mark) => its.lead(mark),
+            .show_some(state)
+            .show_some(trend)
+            .show_some(says)
+            .a_thing()
+            .others_open(others_open);
+        let its = match icon {
+            Some(icon) => its.lead(icon),
             None => its,
         };
         match to {

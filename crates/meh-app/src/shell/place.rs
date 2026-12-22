@@ -157,7 +157,10 @@ impl Shell {
             .text_color(look.quiet);
         let project = match at {
             At::Extension(project, _) => project,
-            At::PageOfAccount(_) => return Some(line.child("All projects")),
+            At::PageOfAccount(id) => {
+                let pages = self.pages(cx);
+                return Some(line.children(pages.of_account(id).map(|page| page.by.clone())));
+            }
             _ => return None,
         };
         let small = |name| ui::icon(name).size(px(12.)).text_color(look.faint);

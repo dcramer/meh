@@ -83,15 +83,20 @@ impl Pick {
 
 impl Shell {
     pub fn render_pick(&self, its: Pick, key: String, cx: &mut Context<Self>) -> Stateful<Div> {
+        let row = Row::new(its.label.clone()).detail(its.detail.clone().unwrap_or_default());
+        row.control(self.render_select(its, key, cx)).render(cx)
+    }
+
+    pub fn render_select(&self, its: Pick, key: String, cx: &mut Context<Self>) -> Stateful<Div> {
         let picked = self.picked_in_view(&key);
         let is_slow = picked.is_some() && self.is_slow_in_view();
         let chosen = picked.unwrap_or(its.chosen.as_ref()).cloned();
         let words = its.says(chosen.as_ref());
         let id = SharedString::from(format!("pick-{key}"));
-        let (label, detail) = (its.label.clone(), its.detail.clone());
+        let label = its.label.clone();
         let clicked = self.view_now();
         let waiting = is_slow.then(|| ui::spinner(&look(cx)));
-        let select = ui::select(id.clone(), waiting, words.clone(), &self.spots, cx)
+        ui::select(id.clone(), waiting, words.clone(), &self.spots, cx)
             .aria_label(format!("{label}: {words}"))
             .when(self.waits_in_view(), |select| select.opacity(0.6))
             .on_click(cx.listener(move |shell, _, window, cx| {
@@ -116,9 +121,7 @@ impl Shell {
                 });
                 let at = shell.spots.menu(id.clone());
                 shell.show_menu_of("", at, lines.collect(), window, cx);
-            }));
-        let row = Row::new(label).detail(detail.unwrap_or_default());
-        row.control(select).render(cx)
+            }))
     }
 
     fn picks(

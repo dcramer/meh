@@ -116,7 +116,12 @@ async function draws(slug, { at, account = { signed_in: true, user_id: "1" }, is
 }
 
 const texts = ({ all }) => all.flatMap(({ text, title }) => text ?? title ?? []);
-const rowsOf = ({ all }) => all.find(({ view }) => view === "rows")?.rows;
+const under = ({ all }, title) => {
+  const next = all[all.findIndex(({ text }) => text === title) + 1];
+  return all.some(({ text }) => text === title) ? next?.rows : undefined;
+};
+const rowsOf = (page) => under(page, "What changed");
+const picks = ({ all }, label) => all.find((it) => it.label === label);
 
 test("the page says what got slower, where time goes and which models worked, in few requests", async () => {
   const page = await draws("calculator");
@@ -127,7 +132,7 @@ test("the page says what got slower, where time goes and which models worked, in
     assert.equal(trend.length, DAYS);
     assert.ok(open);
   }
-  assert.deepEqual(texts(page).filter((text) => !text.includes(".")), ["What changed", "Where the time goes", "Models on your work"]);
+  assert.deepEqual(texts(page).filter((text) => !text.includes(".")), ["What changed", "Projects", "Where the time goes", "Commands that fail most", "Threads that cost most", "Models on your work"]);
   const { shares } = page.all.find(({ view }) => view === "shares");
   assert.ok(shares.length <= 8 && shares.at(-1).label === "Everything else");
   const { rows } = page.all.find(({ view }) => view === "table");
@@ -136,7 +141,7 @@ test("the page says what got slower, where time goes and which models worked, in
   assert.equal(cost("gpt-6.3-astra"), "–", "nobody said what it cost");
   const opus = Number(cost("claude-opus-5-5").replace(/[$,]/g, ""));
   assert.ok(opus > 100 && opus < 200, `$${opus}: what a turn cost is on the turn too, and counts once`);
-  assert.ok(page.asked.length <= 10, `${page.asked.length} requests`);
+  assert.ok(page.asked.length <= 14, `${page.asked.length} requests, of 20 at most`);
   assert.ok(page.asked.every((params) => params.get("query").startsWith('(user.id:"1" OR tags[user.id,string]:"1")')));
 });
 
@@ -145,7 +150,7 @@ test("a change opens the threads where it shows most, from the day it began", as
   for (const { title, open } of changes) {
     const opened = await draws("calculator", { at: open });
     const [its, threads] = opened.all.filter(({ view }) => view === "rows").map(({ rows }) => rows);
-    assert.deepEqual([its[0].title, its[0].open, opened.view.up], [title, undefined, null]);
+    assert.deepEqual([its[0].title, its[0].open, opened.view.up], [title, undefined, { range: "month" }]);
     assert.ok(threads.length > 1 && threads.every(({ thread, open, title }) => thread && !open && title !== "A thread"));
     const most = threads.map(({ detail }) => parseFloat(detail) * (detail.includes(" min") ? 60 : 1));
     assert.ok(most[0] >= most.at(-1), most.join());
@@ -154,12 +159,56 @@ test("a change opens the threads where it shows most, from the day it began", as
 });
 
 test("three months are a sample, and never say what changed", async () => {
-  const page = await draws("calculator", { at: "sample" });
-  const [range] = page.all;
-  assert.equal(range.chosen, "sample");
+  const page = await draws("calculator", { at: { range: "sample" } });
+  const range = picks(page, "Time");
+  assert.deepEqual(range.chosen, { range: "sample" });
   assert.match(range.detail, /sample/);
   assert.ok(!texts(page).includes("What changed") && !page.asked.some((params) => params.has("yAxis")));
-  assert.equal((await draws("ios-app")).all[0].view, "quiet", "nothing older, so no choice");
+  assert.equal(picks(await draws("ios-app"), "Time"), undefined, "nothing older, so no choice");
+});
+
+test("a project is picked on top or in the list, and is all the page is about", async () => {
+  const page = await draws("calculator");
+  const project = picks(page, "Project");
+  assert.deepEqual(project.choices.map(({ label }) => label), ["All projects", "calc", "website"]);
+  assert.deepEqual(page.all.slice(0, 2).map(({ view }) => view), ["pick", "pick"], "so meh puts them beside the title");
+  const listed = under(page, "Projects");
+  assert.deepEqual(listed.map(({ title }) => title).toSorted(), ["calc", "website"]);
+  const values = project.choices.map(({ value }) => value);
+  for (const { detail, says, open } of listed) {
+    assert.ok(/^[\d,]+ turns, \d+ \w+$/.test(detail) && says.startsWith("$"), `${detail} ${says}`);
+    assert.ok(values.some((value) => JSON.stringify(value) === JSON.stringify(open)), "the same as picking it");
+  }
+
+  const its = await draws("calculator", { at: listed.find(({ title }) => title === "website").open });
+  assert.deepEqual(picks(its, "Project").chosen, { range: "month", project: "website" });
+  assert.deepEqual(picks(its, "Project").choices.length, 3, "the others can still be picked");
+  assert.deepEqual(picks(its, "Time").choices.map(({ value }) => value.project), ["website", "website"]);
+  assert.equal(under(its, "Projects"), undefined);
+  const about = its.asked.filter((params) => !params.getAll("field").includes("meh.project") && params.get("query").includes("has:gen_ai.response.model"));
+  assert.ok(about.filter((params) => !params.get("query").includes('meh.project:"website"')).length <= 1, "only whether there's a sample is asked of all");
+  const labels = its.all.find(({ view }) => view === "shares").shares.map(({ label }) => label);
+  assert.ok(labels.includes("npm test") && !labels.includes("cargo clippy"), labels.join());
+  const change = rowsOf(await draws("calculator", { at: { range: "month", project: "calc" } })).find(({ title }) => title.startsWith("cargo clippy"));
+  assert.ok(!change.detail.includes(" in calc"));
+  const opened = await draws("calculator", { at: change.open });
+  assert.deepEqual(opened.view.up, { range: "month", project: "calc" });
+  assert.ok(!under(opened, "Slowest in").some(({ title }) => title === "A thread"), "also one that worked in two projects");
+});
+
+test("it says which commands fail most, and a stopped one didn't fail", async () => {
+  const failing = under(await draws("calculator"), "Commands that fail most");
+  assert.deepEqual(failing.map(({ title, detail }) => [title, detail]), [["npm test", "website"], ["cargo test", "calc"]]);
+  const [bad, runs] = failing[1].says.match(/[\d,]+/g).map((it) => Number(it.replace(",", "")));
+  assert.ok(bad / runs > 0.08 && bad / runs < 0.2, failing[1].says);
+  assert.equal(under(await draws("calculator", { at: { range: "month", project: "calc" } }), "Commands that fail most")[0].detail, undefined);
+});
+
+test("the threads that cost most come first, and each opens", async () => {
+  const costly = under(await draws("calculator"), "Threads that cost most");
+  const cost = costly.map(({ says }) => Number(says.replace(/[$,]/g, "")));
+  assert.ok(cost.length === 4 && cost.every((it, at) => it > 0 && it <= (cost[at - 1] ?? Infinity)), cost.join());
+  assert.ok(costly.every(({ thread, open, title }) => thread && !open && title !== "A thread"));
 });
 
 test("a model that takes longer to start is a line of its own", async () => {
