@@ -229,7 +229,7 @@ const pretendAdb = (...args) => {
     return;
   }
   if (cmd === "exec-out" && more[0] === "screenrecord") {
-    process.stdout.write(Buffer.concat([H264_SPS, H264_PPS, H264_IDR, H264_SLICE, Buffer.from([0, 0, 0, 1])]));
+    process.stdout.write(Buffer.concat([H264_SPS, H264_PPS, H264_IDR, H264_SLICE]));
     setInterval(() => {}, 1000);
     return;
   }
@@ -545,6 +545,7 @@ const tests = () => {
     await until(() => vids().length >= 2);
     assert.equal(vids()[0].whole, true);
     assert.equal(vids()[1].whole, false);
+    assert.equal(vids()[1].video, H264_SLICE.toString("base64"), "the last thing that changed is there, though nothing comes after it");
     const beforeWhole = vids().length;
     tell({ do: "whole" });
     await until(() => vids().length > beforeWhole);

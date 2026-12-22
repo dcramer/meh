@@ -22,6 +22,7 @@ const READS_WITHIN_MS = 4_000;
 const DRAWS_WITHIN_MS = 15_000;
 const COPIES_WITHIN_MS = 250;
 const FINGER_RESTS_AFTER_MS = 120;
+const FRAME_IS_OVER_AFTER_MS = 20;
 const MEMORY_FOR_EACH = 4 * 1024 ** 3;
 const DISK_TO_LEAVE = 10 * 1000 ** 3;
 const MOST_LINES = 150;
@@ -964,19 +965,23 @@ const watchesPictures = (its) => {
 const START_CODE = Buffer.from([0, 0, 0, 1]);
 const splitNals = () => {
   let waiting = Buffer.alloc(0);
-  return (more) => {
-    waiting = Buffer.concat([waiting, more]);
-    const out = [];
-    let first = waiting.indexOf(START_CODE);
-    if (first < 0) return out;
-    if (first > 0) waiting = waiting.subarray(first);
-    for (;;) {
-      const next = waiting.indexOf(START_CODE, 4);
-      if (next < 0) break;
-      out.push(waiting.subarray(0, next));
-      waiting = waiting.subarray(next);
-    }
-    return out;
+  return {
+    goesOnFrom: (more) => waiting.length > 0 || more.indexOf(START_CODE) === 0,
+    more: (more) => {
+      waiting = Buffer.concat([waiting, more]);
+      const out = [];
+      for (;;) {
+        const next = waiting.indexOf(START_CODE, START_CODE.length);
+        if (next < 0) return out;
+        out.push(waiting.subarray(0, next));
+        waiting = waiting.subarray(next);
+      }
+    },
+    rest: () => {
+      const last = waiting;
+      waiting = Buffer.alloc(0);
+      return last;
+    },
   };
 };
 
@@ -991,23 +996,29 @@ const watchesVideo = (its) => {
   });
   its.streams.video = proc;
   before?.kill();
-  const nextNals = splitNals();
+  const nals = splitNals();
   let sps;
   let pps;
-  proc.stdout.on("data", (more) => {
-    if (phone !== its || its.streams.video !== proc) return;
-    for (const nal of nextNals(more)) {
-      const kind = nal[4] & 31;
-      if (kind === 7) sps = nal;
-      else if (kind === 8) pps = nal;
-      else if (kind === 5) {
-        const frame = sps && pps ? Buffer.concat([sps, pps, nal]) : nal;
-        proc.hasBegun = true;
-        show({ screen: its.id, video: frame.toString("base64"), whole: true, width: its.width, height: its.height });
-      } else if (kind === 1 && proc.hasBegun) {
-        show({ screen: its.id, video: nal.toString("base64"), whole: false, width: its.width, height: its.height });
-      }
+  let over;
+  const isCurrent = () => phone === its && its.streams.video === proc;
+  const shows = (nal) => {
+    const kind = nal[4] & 31;
+    if (kind === 7) sps = nal;
+    else if (kind === 8) pps = nal;
+    else if (kind === 5) {
+      const frame = sps && pps ? Buffer.concat([sps, pps, nal]) : nal;
+      proc.hasBegun = true;
+      show({ screen: its.id, video: frame.toString("base64"), whole: true, width: its.width, height: its.height });
+    } else if (kind === 1 && proc.hasBegun) {
+      show({ screen: its.id, video: nal.toString("base64"), whole: false, width: its.width, height: its.height });
     }
+  };
+  proc.stdout.on("data", (more) => {
+    clearTimeout(over);
+    if (!isCurrent()) return;
+    if (!nals.goesOnFrom(more)) return watchesVideo(its);
+    nals.more(more).forEach(shows);
+    over = setTimeout(() => isCurrent() && shows(nals.rest()), FRAME_IS_OVER_AFTER_MS);
   });
   const again = async () => {
     if (its.streams.video !== proc) return;
