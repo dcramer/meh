@@ -93,6 +93,7 @@ mod tests {
         Reach::through(&Gateway {
             addresses: all(addresses),
             on_a_vpn: all(on_a_vpn),
+            only_lead_out: vec![],
             certificate: Bytes(vec![]),
         })
     }
@@ -138,6 +139,7 @@ mod tests {
         device.gateway = Some(Gateway {
             addresses: vpn.clone(),
             on_a_vpn: vpn,
+            only_lead_out: vec![],
             certificate: Bytes(vec![]),
         });
         index.state.devices.insert(gateway, device);

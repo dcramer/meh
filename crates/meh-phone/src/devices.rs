@@ -393,6 +393,7 @@ mod tests {
         laptop.gateway = Some(meh_link::shared::Gateway {
             addresses: vec![],
             on_a_vpn: vec![],
+            only_lead_out: vec![],
             certificate: meh_link::pairing::Bytes(vec![0; 32]),
         });
         let all = list(&bench.index, bench.phone, NOW);

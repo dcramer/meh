@@ -619,6 +619,7 @@ impl Shell {
                     _ if its.on_a_vpn.contains(address) => "On a VPN, from anywhere",
                     Reach::OnlyItsPc => "Only from this PC",
                     Reach::OnlyItself => "Only from itself",
+                    _ if its.only_lead_out.contains(address) => "On a VPN",
                     Reach::ItsNetwork | Reach::Anywhere => "On its local network",
                 };
                 let row = Row::new(address.trim_end_matches(":7433").to_owned()).detail(detail);

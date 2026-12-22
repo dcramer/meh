@@ -392,6 +392,8 @@ pub struct Gateway {
     pub addresses: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub on_a_vpn: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub only_lead_out: Vec<String>,
     pub certificate: Bytes,
 }
 

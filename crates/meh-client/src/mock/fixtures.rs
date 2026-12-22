@@ -180,6 +180,7 @@ pub fn build(scenario: Scenario, _pacing: Pacing) -> Seed {
     macbook.gateway = Some(Gateway {
         addresses: vec!["mock://macbook".into()],
         on_a_vpn: vec![],
+        only_lead_out: vec![],
         certificate: Bytes(vec![0; 32]),
     });
     index.state.devices.insert(gateway_id, macbook);

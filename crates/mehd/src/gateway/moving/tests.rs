@@ -150,3 +150,28 @@ async fn when_it_goes_wrong_the_old_gateway_carries_on() {
     let offline = hand_over(gateway.clone(), app, gpu.id).await;
     assert_eq!(offline.unwrap_err().to_string(), "gpu-2 is offline");
 }
+
+#[tokio::test]
+async fn a_vpn_that_only_leads_out_isnt_called_a_way_in_or_a_local_network() {
+    let bench = Bench::new();
+    let gateway = &bench.gateway;
+    let entrance = |through, at: &str| Entrance {
+        through,
+        at: at.parse().unwrap(),
+    };
+    let all = [
+        entrance(Through::Network, "192.168.1.24:7433"),
+        entrance(Through::Vpn, "100.101.2.3:7433"),
+        entrance(Through::OnlyOut, "10.64.12.7:7433"),
+        entrance(Through::Itself, "127.0.0.1:7433"),
+    ];
+    gateway.is_at(&all).unwrap();
+    let index = gateway.index();
+    let own = index.state.devices[&gateway.id()].gateway.clone().unwrap();
+    assert_eq!(
+        own.addresses,
+        ["100.101.2.3:7433", "192.168.1.24:7433", "10.64.12.7:7433"]
+    );
+    assert_eq!(own.on_a_vpn, ["100.101.2.3:7433"]);
+    assert_eq!(own.only_lead_out, ["10.64.12.7:7433"]);
+}

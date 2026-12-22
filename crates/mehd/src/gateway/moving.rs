@@ -161,10 +161,14 @@ impl Gateway {
             .get(&self.0.own)
             .cloned();
         let certificate = Bytes(self.certificate().fingerprint().to_vec());
-        let on_a_vpn = entrances.iter().filter(|it| it.through == Through::Vpn);
+        let through = |through| {
+            let those = entrances.iter().filter(|it| it.through == through);
+            from_afar_first(those.copied())
+        };
         let its = meh_link::shared::Gateway {
             addresses: for_others(&from_afar_first(entrances.iter().copied())),
-            on_a_vpn: from_afar_first(on_a_vpn.copied()),
+            on_a_vpn: through(Through::Vpn),
+            only_lead_out: through(Through::OnlyOut),
             certificate,
         };
         if own.and_then(|own| own.gateway).as_ref() == Some(&its) {
