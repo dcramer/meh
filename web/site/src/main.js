@@ -1,4 +1,3 @@
-import { offer } from "./download.js";
 import { draw } from "./face.js";
 
 const NARROW = 820;
@@ -35,4 +34,3 @@ show();
 setInterval(show, 60_000);
 document.addEventListener("visibilitychange", show);
 document.addEventListener("pointermove", (event) => face.follow(event));
-offer(document.querySelector(".get"));

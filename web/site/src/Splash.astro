@@ -1,0 +1,47 @@
+---
+import "./style.css";
+import { icons, sharing } from "./head.js";
+import besley from "@fontsource/besley/files/besley-latin-800-normal.woff2?url";
+
+const { title, description } = Astro.props;
+const address = new URL(Astro.url.pathname, Astro.site).href;
+const isHome = Astro.url.pathname === "/";
+---
+
+<!doctype html>
+<html lang="en" data-time="night" data-greeting="evening">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<meta name="description" content={description}>
+<meta property="og:title" content={title}>
+<meta property="og:description" content={description}>
+<meta property="og:url" content={address}>
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="meh">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#161719">
+<link rel="canonical" href={address}>
+{[...icons, ...sharing].map(({ tag: Tag, attrs }) => <Tag {...attrs} />)}
+<script is:inline>
+  function tellTime() {
+    const hour = new Date().getHours();
+    const greeting = hour >= 5 && hour <= 11 ? "morning" : hour >= 12 && hour <= 16 ? "afternoon" : "evening";
+    const time = greeting === "evening" ? "night" : "day";
+    Object.assign(document.documentElement.dataset, { greeting, time });
+    document.querySelector("meta[name=theme-color]").content = time === "day" ? "#f0b341" : "#161719";
+    return time;
+  }
+  tellTime();
+</script>
+<link rel="preload" href={besley} as="font" type="font/woff2" crossorigin>
+</head>
+<body>
+<canvas aria-hidden="true"></canvas>
+<header>{isHome ? "meh" : <a class="home" href="/">meh</a>} <a href="/docs/">Docs</a></header>
+<slot />
+<footer><a href="/privacy/">Privacy</a> <a href="/terms/">Terms</a> <a href="/support/">Support</a></footer>
+<script>import "./main.js";</script>
+</body>
+</html>
