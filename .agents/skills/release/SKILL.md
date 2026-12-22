@@ -97,8 +97,9 @@ verify use the same newer commit of `main`, and you say so in the report.
 ## A nightly
 
 1. **Never start, stop or repeat one.** GitHub makes it every night. It ends right away if `main` hasn't moved since the last one.
-2. **If one failed,** read its log and fix `main`: the next one brings it. If a job before `publish` failed, people keep the last
-   nightly. If only TestFlight failed, computers have the nightly and phones don't.
+2. **If one failed,** it goes on by itself, 3 times in all. Only then there's the issue "Nightlies don't get through": read the log
+   it links to, and fix `main`. The next one brings it, and closes the issue. If a job before `publish` failed, people keep the
+   last nightly. If only TestFlight failed, computers have the nightly and phones don't.
 3. **Check what people get:** `curl -fsSL https://meh.tools/releases/nightly/notice` names the build. `gh run view <run>` says what
    the inspection found, and whether the testers have the iPhone app.
 4. **Taking back a nightly that's out** takes the release key, so the person approves it:

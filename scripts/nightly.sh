@@ -66,7 +66,7 @@ case "$1" in
     is_of_this_commit "$2"
     is_nightly || fail "$version isn't a nightly"
     last=$(offered)
-    [ "$build" -gt "$last" ] || fail "build $last is on offer already, and nobody goes back to $build"
+    [ "$build" -ge "$last" ] || fail "build $last is on offer already, and nobody goes back to $build"
     name=${version%%+*}
     tag=v$name
     releases=$(gh release list --limit 1000 --json tagName,isDraft --jq '.[] | "\(.tagName) \(.isDraft)"') || fail "GitHub didn't say what's published"
@@ -84,10 +84,12 @@ case "$1" in
       gh release edit "$tag" --draft=false --prerelease --latest=false
     fi
 
-    before=''
-    [ "$last" = 0 ] || before=$(node -p 'JSON.parse(fs.readFileSync(0, "utf8")).sha' < "$work/there.json")
-    gh api --method PUT "repos/{owner}/{repo}/contents/notice" --silent -f branch="$feed" -f message="Offer $version" \
-      -f content="$(openssl base64 -A -in "$2/notice")" ${before:+-f sha="$before"}
+    if [ "$build" -gt "$last" ]; then
+      before=''
+      [ "$last" = 0 ] || before=$(node -p 'JSON.parse(fs.readFileSync(0, "utf8")).sha' < "$work/there.json")
+      gh api --method PUT "repos/{owner}/{repo}/contents/notice" --silent -f branch="$feed" -f message="Offer $version" \
+        -f content="$(openssl base64 -A -in "$2/notice")" ${before:+-f sha="$before"}
+    fi
     echo "$version is on offer"
 
     { printf '%s\n' "$releases" | sed -n 's/ false$//p'; echo "$tag"; } | sort -u |

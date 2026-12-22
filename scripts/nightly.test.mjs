@@ -134,7 +134,9 @@ test('a nightly is signed with its own key, published, and only then offered', a
 
 test('nothing new, no answer, or a release makes no nightly', async () => {
   assert.match(works(['look']), /^is_new=false\n/);
-  refuses(['publish', signed], /build 2 is on offer already/);
+  const offered = await readFile(join(folder, 'notice'), 'utf8');
+  works(['publish', signed]);
+  assert.equal(await readFile(join(folder, 'notice'), 'utf8'), offered, 'a run that goes on has to reach TestFlight');
   refuses(['look'], /GitHub didn't say which nightly is on offer: gh: Bad gateway/, { DOWN: 'yes' });
   await commit();
   refuses(['publish', signed], /but this is 0\.1\.2-dev\.3/);
@@ -153,6 +155,9 @@ test('the last 14 are kept, in the order they were built, and releases always', 
   works(['publish', signed]);
   const kept = Array.from({ length: 13 }, (_, at) => `v0.1.1-dev.${at + 5}`);
   assert.deepEqual(await shown(), ['v0.1.0', 'v0.1.1', 'v0.1.2-dev.24', ...kept].sort());
+  git('reset', '-q', '--hard', 'HEAD~1');
+  await writeFile(join(signed, 'build'), `${version()} ${git('rev-parse', 'HEAD')}\n`);
+  refuses(['publish', signed], /build 24 is on offer already, and nobody goes back to 23/);
 });
 
 test('GitHub builds only what is on main, and a tag only if it is the version there', () => {
