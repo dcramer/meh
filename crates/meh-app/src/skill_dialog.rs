@@ -20,6 +20,7 @@ const BELOW: Pixels = px(48.);
 const TALL: Pixels = px(900.);
 const FILES: Pixels = px(210.);
 const BESIDE_THE_BAR: Pixels = px(14.);
+const IN_A_THREAD: &str = "Edit in a thread";
 
 pub struct SkillDialog {
     opened: usize,
@@ -219,20 +220,25 @@ impl Shell {
             .flatten();
         let close = ui::icon_button("close-skill", "x", "Close", &self.holes, cx)
             .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)));
+        let path = dialog.of.path().map(str::to_owned);
+        let path = path.map(|path| ui::mono(path).truncate().text_color(look.quiet));
+        let edit = dialog.of.edits().map(|(project, words)| {
+            ui::button("edit-in-a-thread", IN_A_THREAD, Weight::Plain, cx).on_click(cx.listener(
+                move |shell, _, window, cx| shell.begin_thread(project, &words, window, cx),
+            ))
+        });
+        let name = div()
+            .truncate()
+            .text_size(px(15.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(dialog.of.name().to_owned());
         let head = div()
             .flex()
             .flex_none()
             .items_center()
             .gap(px(12.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(dialog.of.name().to_owned()),
-            )
+            .child(div().flex_1().min_w_0().child(name).children(path))
+            .children(edit)
             .children(switch)
             .child(close);
         let inside = match &dialog.whole {

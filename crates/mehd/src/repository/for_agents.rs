@@ -1,4 +1,4 @@
-use super::copy;
+use super::{SKILL, copy};
 use crate::{
     git::{self as program, Result, git_bytes, run},
     harness::on_device,
@@ -12,7 +12,7 @@ use std::{
 };
 
 const SHARED: &str = ".agents";
-const SKILL: &[u8] = b"SKILL.md";
+const SHARED_INSTRUCTIONS: &str = "AGENTS.md";
 const LINK: &[u8] = b"120000";
 const SUBMODULE: &[u8] = b"160000";
 const RUNS_NOTHING_OF_THE_REPOSITORYS: [&str; 6] = [
@@ -67,10 +67,20 @@ pub(super) fn agents_folders() -> impl Iterator<Item = &'static str> {
         .chain(Harness::ALL.into_iter().filter_map(folder))
 }
 
-fn is_for_agents(path: &[u8]) -> bool {
-    let is_theirs =
-        |part: &[u8]| part == SKILL || agents_folders().any(|folder| part == folder.as_bytes());
-    path.split(|byte| *byte == b'/').any(is_theirs)
+pub(super) fn is_instructions(path: &[u8]) -> bool {
+    let name = path.rsplit(|byte| *byte == b'/').next();
+    let its = |of| on_device(of).instructions_in_a_project();
+    let mut all = [SHARED_INSTRUCTIONS]
+        .into_iter()
+        .chain(Harness::ALL.into_iter().filter_map(its));
+    all.any(|its| name == Some(its.as_bytes()))
+}
+
+pub(super) fn is_for_agents(path: &[u8]) -> bool {
+    let is_theirs = |part: &[u8]| {
+        part == SKILL.as_bytes() || agents_folders().any(|folder| part == folder.as_bytes())
+    };
+    is_instructions(path) || path.split(|byte| *byte == b'/').any(is_theirs)
 }
 
 fn leads_to(link: &[u8], target: &[u8]) -> Option<Vec<u8>> {

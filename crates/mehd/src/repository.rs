@@ -4,6 +4,8 @@ mod first_commit;
 #[cfg(test)]
 pub mod fixture;
 mod for_agents;
+pub mod guide;
+mod included;
 mod moved;
 mod pushes;
 mod uncommitted;
@@ -24,11 +26,13 @@ pub use commits::{pack, receive};
 pub use fetching::fetch;
 pub use first_commit::{FoundInFolder, has_no_commits, init, loose_files, make_the_first_commit};
 pub use for_agents::{ForAgents, for_agents};
+pub use included::{included, included_for_agents, includes_any};
 pub use moved::{can_move, is_free, move_to, was_moved};
 pub use pushes::{PUSHED, last_push};
 pub use uncommitted::uncommitted_skills;
 
 const LINK: &str = "120000";
+const SKILL: &str = "SKILL.md";
 pub const DEVICES: &str = "devices";
 
 pub enum Toward {
@@ -119,9 +123,12 @@ pub fn heads(dir: &Path) -> Option<Heads> {
 }
 
 pub fn at_the_start(repo: &Path, file: &str) -> Option<String> {
-    let start = would_start_at(repo)?;
-    let show = |file: &str| git(repo, ["show", &format!("{start}:./{file}")]).ok();
-    let is_a_link = git(repo, ["ls-tree", &start, "--", file]).is_ok_and(|it| it.starts_with(LINK));
+    at(repo, &would_start_at(repo)?, file)
+}
+
+fn at(repo: &Path, commit: &str, file: &str) -> Option<String> {
+    let show = |file: &str| git(repo, ["show", &format!("{commit}:./{file}")]).ok();
+    let is_a_link = git(repo, ["ls-tree", commit, "--", file]).is_ok_and(|it| it.starts_with(LINK));
     match is_a_link {
         true => show(&show(file)?),
         false => show(file),
@@ -253,7 +260,7 @@ pub fn copy(repo: &Path, to: &Path, files: &[String]) -> std::io::Result<()> {
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, error));
         }
         let (from, to) = (repo.join(relative), to.join(relative));
-        if !from.is_file() || to.exists() {
+        if !from.is_file() || to.symlink_metadata().is_ok() {
             continue;
         }
         if let Some(parent) = to.parent() {

@@ -15,6 +15,7 @@ pub const CORNER: Pixels = px(10.);
 pub const TWO_LINES: Pixels = px(48.);
 pub const BETWEEN_ROWS: f32 = 2.;
 const IN_BRIEF: Pixels = px(62.);
+const LOW: Pixels = px(40.);
 const SIDES: Pixels = px(16.);
 const ABOVE: Pixels = px(10.);
 const RING: Pixels = px(1.);
@@ -43,6 +44,7 @@ pub struct Row {
     is_code: bool,
     stays_on_one_line: bool,
     is_brief: bool,
+    is_low: bool,
     two_lines: Option<TwoLines>,
     arrives: Option<ElementId>,
     focus: Option<FocusHandle>,
@@ -187,6 +189,13 @@ impl Row {
         self
     }
 
+    pub fn in_a_line(self, parts: Div) -> Self {
+        Self {
+            is_low: true,
+            ..self.two_lines(parts, vec![], true)
+        }
+    }
+
     pub fn arrives(mut self, id: impl Into<ElementId>) -> Self {
         self.arrives = Some(id.into());
         self
@@ -307,6 +316,7 @@ impl Row {
                 row.px(SIDES - RING).py(ABOVE - RING)
             })
             .map(|row| match (has_two_lines, self.is_a_thing) {
+                (true, _) if self.is_low => row.h(LOW).py(px(0.)).gap_x(px(8.)),
                 (true, _) => row.h(TWO_LINES).py(px(0.)).gap_x(px(8.)),
                 (false, true) if self.is_brief => row.h(IN_BRIEF).py(px(0.)),
                 (false, true) => row.min_h(px(60.)),
@@ -603,18 +613,28 @@ pub fn failed(words: impl Into<SharedString>, cx: &App) -> Row {
 }
 
 impl Shell {
-    pub fn group_row(&self, it: Grouped, cx: &mut Context<Self>) -> Stateful<Div> {
-        let state = &self.hub.read(cx).index.state;
-        let now = it.group(state);
-        let alone = waits_for_a_project(it, now.as_ref(), state).unwrap_or_default();
-        let words = now.unwrap_or_else(|| "None".into());
-        let label = format!("Group: {words}");
-        let pick = ui::select("group", None, words, &self.spots, cx)
+    pub fn group_select(
+        &self,
+        it: Grouped,
+        none: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let now = it.group(&self.hub.read(cx).index.state);
+        let label = format!("Group: {}", now.as_deref().unwrap_or("None"));
+        let words = now.unwrap_or_else(|| none.to_owned());
+        ui::select("group", None, words, &self.spots, cx)
             .aria_label(label)
             .on_click(cx.listener(move |shell, _, window, cx| {
                 let at = shell.spots.menu("group");
                 shell.show_group_menu(it, at, window, cx)
-            }));
+            }))
+    }
+
+    pub fn group_row(&self, it: Grouped, cx: &mut Context<Self>) -> Stateful<Div> {
+        let state = &self.hub.read(cx).index.state;
+        let now = it.group(state);
+        let alone = waits_for_a_project(it, now.as_ref(), state).unwrap_or_default();
+        let pick = self.group_select(it, "None", cx);
         Row::new("Group").detail(alone).control(pick).render(cx)
     }
 

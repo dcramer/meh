@@ -191,10 +191,6 @@ fn each_change_says_how_it_should_be_and_what_it_did() {
             "changed the setup script of site",
         ),
         (
-            part(SetupPart::Copy(vec![".env".into()])),
-            "changed what's copied into worktrees of site",
-        ),
-        (
             part(SetupPart::Cleanup(None)),
             "changed the cleanup script of site",
         ),
@@ -383,7 +379,7 @@ fn whats_about_something_thats_gone_says_so() {
     let of = Grouped::Skills("acme/skills".into());
     let why = all.refuses(&Change::Group { of, group: None });
     assert_eq!(why, CantSet::Gone("repository of skills"));
-    let part = SetupPart::Copy(vec![]);
+    let part = SetupPart::Script(None);
     let why = all.refuses(&Change::SetUpWorktrees { project, part });
     assert_eq!(why, CantSet::Gone("project"));
     let why = all.refuses(&SuspendDevice { device });
@@ -405,7 +401,7 @@ fn where_chats_are_kept_only_a_choice_changes() {
     assert_eq!(all.refuses(&Change::Name { of, name }), fixed);
     let of = Grouped::Project(project);
     assert_eq!(all.refuses(&Change::Group { of, group: None }), fixed);
-    let part = SetupPart::Copy(vec![]);
+    let part = SetupPart::Script(None);
     let why = all.refuses(&Change::SetUpWorktrees { project, part });
     assert_eq!(why, fixed);
     assert_eq!(all.refuses(&RemoveProject { project }), fixed);
@@ -651,17 +647,11 @@ fn two_people_who_change_different_things_both_keep_theirs() {
     let (script, cleanup) = (Some("npm ci".to_owned()), Some("rm -r out".to_owned()));
     for part in [
         SetupPart::Script(script.clone()),
-        SetupPart::Copy(vec![".env".into()]),
         SetupPart::Cleanup(cleanup.clone()),
     ] {
         all.does(&Change::SetUpWorktrees { project, part });
     }
-    let copy = vec![".env".to_owned()];
-    let setup = Setup {
-        script,
-        copy,
-        cleanup,
-    };
+    let setup = Setup { script, cleanup };
     assert_eq!(all.state.projects[&project].setup, setup);
 
     let repository = || "acme/skills".to_owned();

@@ -111,7 +111,7 @@ impl Habitat for Folder {
         Box::pin(async { Ok(None) })
     }
 
-    fn copy_in(&self, _files: Vec<String>) -> Reply<'_, ()> {
+    fn copy_in(&self) -> Reply<'_, ()> {
         Box::pin(async { Ok(()) })
     }
 

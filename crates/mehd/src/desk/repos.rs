@@ -10,7 +10,10 @@ use crate::{
     log_error, repository,
     worker::{Worker, WorkerError},
 };
-use meh_link::{api::projects::ProjectFolder, shared::same_remote};
+use meh_link::{
+    api::projects::{FailedSetup, ProjectFolder},
+    shared::same_remote,
+};
 use meh_proto::id::{ProjectId, ThreadId};
 use std::{
     collections::BTreeMap,
@@ -90,6 +93,23 @@ impl Desk {
             (*id, folder)
         });
         its.collect()
+    }
+
+    pub(super) fn failed_setups(&self, held: &Held) -> BTreeMap<ProjectId, FailedSetup> {
+        if !held.has_heard_the_state {
+            return held.info.projects.setups_failed.clone();
+        }
+        let still_has = |project, script: &str| {
+            let its = held.state.projects.get(&project);
+            its.is_some_and(|its| its.setup.script.as_deref() == Some(script))
+        };
+        let failed = self.0.worker.failed_setups(still_has);
+        log_error("couldn't read which setups failed", failed).unwrap_or_default()
+    }
+
+    pub(super) fn knows_failed_setups(&self) {
+        let setups_failed = self.failed_setups(&self.0.held.lock().unwrap());
+        self.set_info(|info| info.projects.setups_failed = setups_failed);
     }
 
     async fn make_ready(&self, folder: &Path) -> Result<(), String> {

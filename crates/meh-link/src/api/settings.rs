@@ -177,7 +177,6 @@ pub enum Change {
 #[serde(rename_all = "snake_case")]
 pub enum SetupPart {
     Script(Option<String>),
-    Copy(Vec<String>),
     Cleanup(Option<String>),
 }
 
@@ -329,7 +328,6 @@ impl Setting for Change {
                 let setup = &mut there(&mut state.projects, project, "project")?.setup;
                 match part.clone() {
                     SetupPart::Script(script) => setup.script = script,
-                    SetupPart::Copy(copy) => setup.copy = copy,
                     SetupPart::Cleanup(cleanup) => setup.cleanup = cleanup,
                 }
             }
@@ -490,9 +488,6 @@ impl Setting for Change {
                 let project = state.project_name(*project);
                 match part {
                     SetupPart::Script(_) => format!("changed the setup script of {project}"),
-                    SetupPart::Copy(_) => {
-                        format!("changed what's copied into worktrees of {project}")
-                    }
                     SetupPart::Cleanup(_) => format!("changed the cleanup script of {project}"),
                 }
             }

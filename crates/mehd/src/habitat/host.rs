@@ -6,7 +6,7 @@ use super::{
 use crate::{
     git,
     passage::Passage,
-    repository::{self, ForAgents, Toward, for_agents},
+    repository::{self, ForAgents, Toward, for_agents, included},
     search_path,
     store::Local,
     way::Way,
@@ -146,8 +146,9 @@ impl Habitat for Host {
         self.in_repo(move |repo, host| worktree::name_branch(repo, &host.tree, &title))
     }
 
-    fn copy_in(&self, files: Vec<String>) -> Reply<'_, ()> {
-        self.in_repo(move |repo, host| {
+    fn copy_in(&self) -> Reply<'_, ()> {
+        self.in_repo(|repo, host| {
+            let files = included(repo, &host.tree.base)?;
             let copied = repository::copy(repo, &host.tree.path, &files);
             copied.map_err(|error| {
                 WorkerError::Agent(format!("couldn't copy the project's files: {error}"))

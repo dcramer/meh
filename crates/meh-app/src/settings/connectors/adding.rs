@@ -1,56 +1,18 @@
 use super::found::is_match;
 use crate::{
-    rows::{Head, group, section_of},
+    rows::{Head, group},
     shell::{At, Shell},
-    ui::{self, Weight},
+    ui,
 };
 use gpui_kit::*;
-use meh_client::connectors::{self, Shown};
+use meh_client::connectors::Shown;
 use meh_link::shared::Project;
 use meh_proto::id::ProjectId;
 
 pub const SEARCH: &str = "adding connectors";
-const TITLE: &str = "Add connector";
+pub const TITLE: &str = "Add connector";
 
 impl Shell {
-    pub fn render_connectors_of(
-        &mut self,
-        project: ProjectId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let mut its = connectors::rows_of(&self.hub.read(cx).index, project);
-        let has_none = its.is_empty();
-        let search = self.search_for(
-            "a project's connectors",
-            "Search its connectors",
-            its.len(),
-            window,
-            cx,
-        );
-        its.retain(|(it, who)| search.finds(&it.name, &[Some(&*it.address), Some(&**who)]));
-        let add =
-            ui::button("add-connector", TITLE, Weight::Plain, cx).on_click(cx.listener(
-                move |shell, _, window, cx| shell.go(At::AddConnector(project), window, cx),
-            ));
-        let rows = its.into_iter();
-        let rows = rows.map(|(it, who)| self.connector_line_of_a_project(it, who, window, cx));
-        let rows: Vec<_> = rows.collect();
-        let list = match rows.is_empty() {
-            true if has_none => ui::quiet("Its agents have no connectors.", cx)
-                .text_size(ui::CONTROL)
-                .into_any_element(),
-            true => ui::nothing_found(cx),
-            false => group(rows),
-        };
-        let content = div().flex().flex_col().gap(px(12.));
-        section_of(
-            "Connectors",
-            add,
-            content.children(search.field).child(list),
-        )
-    }
-
     pub fn render_add_connector_for(
         &mut self,
         id: ProjectId,

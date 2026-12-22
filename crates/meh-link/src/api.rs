@@ -12,6 +12,7 @@ pub mod files;
 pub mod for_thread;
 pub mod for_worker;
 pub mod github;
+pub mod guide;
 pub mod icons;
 pub mod mcp;
 pub mod members;

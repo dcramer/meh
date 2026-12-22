@@ -18,13 +18,14 @@ import Steps from "../../../drawings/Steps.astro";
   steps={[
     ["Fetch", "The newest main branch, if the remote answers"],
     ["Branch", "And a folder for it"],
-    ["Copy", "Files git doesn't have, such as <code>.env</code>"],
+    ["Copy", "Files git ignores, such as <code>.env</code>, if <code>.worktreeinclude</code> lists them"],
     ["Script", "Such as <code>npm ci</code>"],
     ["Agent", "Starts working"],
   ]}
 />
 
-You choose the files and the script in the [project](/docs/projects/#what-you-can-set). If the script fails, or isn't done after
+`.worktreeinclude` is a file in your repository, written like `.gitignore`. You choose the script in the
+[project](/docs/projects/#what-you-can-set). If the script fails, or isn't done after
 30 minutes, the agent is told and can fix it.
 
 ## Deleting it without losing work

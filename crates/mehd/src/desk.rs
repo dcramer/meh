@@ -791,9 +791,10 @@ impl Desk {
             Update::Quota { profile, readings } => {
                 vec![Report::Quota { profile, readings }]
             }
-            Update::SignIn { .. } | Update::NeedsTitle { .. } | Update::BranchNamed { .. } => {
-                vec![]
-            }
+            Update::SignIn { .. }
+            | Update::NeedsTitle { .. }
+            | Update::BranchNamed { .. }
+            | Update::SetupsChanged => vec![],
             Update::Gone { thread } => vec![Report::ThreadGone { thread }],
         }
     }
@@ -1438,6 +1439,15 @@ impl Desk {
             }
             WorkerCommand::Models(models) => answer(models, |its| self.models(its.profile)).await,
             WorkerCommand::Skills(skills) => answer(skills, |its| self.list_skills(its)).await,
+            WorkerCommand::ReadGuide(read) => {
+                answer(read, |its| self.read_guide(its.project)).await
+            }
+            WorkerCommand::ReadGuidePart(read) => {
+                answer(read, |its| self.read_guide_part(its)).await
+            }
+            WorkerCommand::ReadGuideFile(read) => {
+                answer(read, |its| self.read_guide_file(its)).await
+            }
             WorkerCommand::SetKey(set) => {
                 answer(set, async |its| {
                     self.try_key(its.harness, its.key.0.trim()).await

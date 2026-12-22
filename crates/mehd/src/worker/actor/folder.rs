@@ -28,7 +28,32 @@ const CLEAN_AGAIN_MS: u64 = 24 * 60 * 60 * 1000;
 const GIVES_UP_AFTER_MS: u64 = 20 * 60 * 60 * 1000;
 
 type Beside<T> = Pin<Box<dyn Future<Output = T> + Send>>;
-pub(super) type SettingUp = Beside<(Option<ScriptId>, std::result::Result<(), String>)>;
+pub(super) type SettingUp = Beside<SetUp>;
+
+pub(super) struct SetUp {
+    script_id: Option<ScriptId>,
+    has_run: bool,
+    result: std::result::Result<(), String>,
+}
+
+impl SetUp {
+    fn ran(script_id: Option<ScriptId>, result: std::result::Result<(), String>) -> Self {
+        Self {
+            script_id,
+            has_run: true,
+            result,
+        }
+    }
+
+    fn without_a_script(result: std::result::Result<(), String>) -> Self {
+        Self {
+            script_id: None,
+            has_run: false,
+            result,
+        }
+    }
+}
+
 pub(super) type CleaningRun = Beside<(Option<ScriptId>, std::result::Result<(), String>)>;
 pub(super) type Unpacking = Beside<Result<Restored>>;
 
@@ -449,7 +474,7 @@ impl Actor {
             let done = (&mut running.done).await;
             running.disarm();
             search_path::may_have_changed(thread);
-            (Some(script_id), done)
+            SetUp::ran(Some(script_id), done)
         }));
     }
 
@@ -477,8 +502,8 @@ impl Actor {
         let runtime = self.shared.runtime.clone();
         self.setup = Some(Box::pin(async move {
             let folder = habitat.runs_in();
-            if let Err(error) = habitat.copy_in(setup.copy).await {
-                return (None, Err(error.to_string()));
+            if let Err(error) = habitat.copy_in().await {
+                return SetUp::without_a_script(Err(error.to_string()));
             }
             match setup.script {
                 Some(script) => {
@@ -496,15 +521,15 @@ impl Actor {
                         .await
                     {
                         Ok(running) => running,
-                        Err(error) => return (None, Err(error)),
+                        Err(error) => return SetUp::without_a_script(Err(error)),
                     };
                     let id = running.id.clone();
                     let done = (&mut running.done).await;
                     running.disarm();
                     search_path::may_have_changed(thread);
-                    (id, done)
+                    SetUp::ran(id, done)
                 }
-                None => (None, Ok(())),
+                None => SetUp::without_a_script(Ok(())),
             }
         }));
         true
@@ -512,7 +537,11 @@ impl Actor {
 
     pub(super) fn set_up(
         &mut self,
-        (script_id, result): (Option<ScriptId>, std::result::Result<(), String>),
+        SetUp {
+            script_id,
+            has_run,
+            result,
+        }: SetUp,
     ) {
         self.setup = None;
         if let Some(script_id) = script_id {
@@ -528,7 +557,10 @@ impl Actor {
             StepStatus::Failed
         };
         let error = result.err();
-        let ran = script.map(|script| setup_step(&script, status, error.clone()));
+        let has_failed = error.is_some();
+        let ran = script
+            .as_ref()
+            .map(|script| setup_step(script, status, error.clone()));
         let said = error.map(|error| ItemChange::Put {
             item: NewItem {
                 id: Id::OfItsLine("setup"),
@@ -543,6 +575,10 @@ impl Actor {
             local: Some(local),
             ..Change::default()
         });
+        if let Some(script) = script.filter(|_| has_run) {
+            let failed_at = has_failed.then_some(self.summary.seq);
+            self.shared.setup_ended(self.thread, &script, failed_at);
+        }
     }
 }
 

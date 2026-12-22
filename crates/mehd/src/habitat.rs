@@ -52,7 +52,7 @@ pub trait Habitat: Send + Sync {
     fn hears_of(&self, branch: String) -> Reply<'_, ()>;
     fn for_agents(&self) -> Reply<'_, ForAgents>;
     fn name_branch(&self, title: String) -> Reply<'_, Option<String>>;
-    fn copy_in(&self, files: Vec<String>) -> Reply<'_, ()>;
+    fn copy_in(&self) -> Reply<'_, ()>;
 
     fn rests(&self) -> Reply<'_, bool>;
     fn put_away(&self, on_unsaved: OnUnsaved) -> Reply<'_, Option<Leaving>>;

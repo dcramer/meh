@@ -24,7 +24,7 @@ use meh_client::{
     limits,
     outbox::is_starting,
     pleasantries::{Moment, say},
-    sign_ins, words,
+    prompts, sign_ins, words,
 };
 use meh_link::{
     api::{StartThread, profiles::Room, sign_ins::SignInTo, threads::StopThread},
@@ -55,6 +55,7 @@ pub struct Composer {
     placeholder: String,
     attached: Vec<Attached>,
     start: Start,
+    untouched: Option<String>,
     put_away: BTreeMap<String, Vec<Attached>>,
     skills: skills::Skills,
 }
@@ -109,6 +110,7 @@ impl Composer {
             placeholder: String::new(),
             attached: vec![],
             start: Start::default(),
+            untouched: None,
             put_away: BTreeMap::new(),
             skills: skills::Skills::default(),
         }
@@ -610,6 +612,32 @@ impl Shell {
         self.hub.update(cx, |hub, cx| {
             hub.change_draft(key, |typed| compose::above(words, typed), cx);
         });
+    }
+
+    pub fn begin_thread(
+        &mut self,
+        project: ProjectId,
+        words: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.over.is_some() {
+            self.dismiss(window, cx);
+        }
+        self.go(At::New(Some(project)), window, cx);
+        if self.at != At::New(Some(project)) {
+            return;
+        }
+        let typed = self.composer.field.read(cx).value();
+        let text = prompts::put_in(&typed, self.composer.untouched.as_deref(), words);
+        self.composer.untouched = (text == words).then(|| words.to_owned());
+        self.composer.field.update(cx, |field, cx| {
+            let end = text.len();
+            field.set_value(lists::content(text), window, cx);
+            field.set_selected_range(end..end, cx);
+        });
+        self.composer_changed(cx);
+        self.composer.focus(window, cx);
     }
 
     fn change_above(&self, text: String, window: &mut Window, cx: &mut Context<Self>) {

@@ -13,6 +13,7 @@ use super::{
 };
 use crate::adapter::{Asks, Catalog, Inspected, Known, Launch, NotStarted, Prepared, Reply};
 use crate::aside::tests::{goes_on_while_locked, locked};
+use crate::repository::fixture::{commit, give_identity};
 use crate::runner::{
     Capabilities, CloseOutcome, CloseWhen, DurableOutput, EphemeralOutput, InterruptOutcome,
     NotSent, NumberedOutput, ProgramMatch, ProgramSpec, RunningScript, Runtime,
@@ -3712,12 +3713,13 @@ async fn a_question_is_answered_once() {
 #[tokio::test]
 async fn a_new_folder_is_set_up_before_the_agent_starts() {
     let mut bench = Bench::new();
-    std::fs::write(bench.dir.join("repo/.env"), "KEY=1").unwrap();
-    bench.setup = Setup {
-        script: Some("cat .env > seen; echo port=$PORT >> seen".into()),
-        copy: vec![".env".into(), "missing".into()],
-        cleanup: None,
-    };
+    let repo = bench.dir.join("repo");
+    std::fs::write(repo.join(".gitignore"), ".env").unwrap();
+    std::fs::write(repo.join(".worktreeinclude"), ".env").unwrap();
+    give_identity(&repo);
+    commit(&repo, "listed");
+    std::fs::write(repo.join(".env"), "KEY=1").unwrap();
+    bench.setup.script = Some("cat .env > seen; echo port=$PORT >> seen".into());
     let thread = bench.thread("one").await;
     let done =
         |kind: &EventKind| matches!(kind, EventKind::Step(step) if step.status == StepStatus::Done);
@@ -3732,6 +3734,14 @@ async fn a_new_folder_is_set_up_before_the_agent_starts() {
     let seen = std::fs::read_to_string(local.worktree.folder().join("seen")).unwrap();
     assert_eq!(seen, format!("KEY=1port={}\n", local.port.unwrap()));
     assert_eq!(local.setup, None, "only once");
+
+    std::fs::set_permissions(repo.join(".env"), Permissions::from_mode(0o000)).unwrap();
+    bench.thread("two").await;
+    let failed = |kind: &EventKind| matches!(kind, EventKind::Step(step) if step.status == StepStatus::Failed);
+    bench.until(failed).await;
+    bench.started().await;
+    let failed = bench.worker.failed_setups(|_, _| true).unwrap();
+    assert!(failed.is_empty(), "the script never ran");
 }
 
 #[tokio::test]
@@ -4100,6 +4110,54 @@ async fn the_agent_hears_why_setup_failed() {
     let heard = bench.fake.heard();
     assert!(heard[0].starts_with("send one+<meh-note>"), "{heard:?}");
     assert!(heard[0].contains("no such package"), "{heard:?}");
+}
+
+#[tokio::test]
+async fn a_project_has_only_its_last_failed_setup_until_one_works() {
+    let mut bench = Bench::new();
+    let fixed = bench.dir.join("fixed");
+    let script = format!("[ -e {} ]", fixed.display());
+    bench.setup.script = Some(script.clone());
+    let worker = bench.worker.clone();
+    let failed_in = || {
+        let failed = worker.failed_setups(|_, its| its == script).unwrap();
+        failed.into_values().collect::<Vec<_>>()
+    };
+    let project = ProjectId::made_at(1);
+    let start = async |bench: &mut Bench, text: &str| {
+        let new = NewThread {
+            project,
+            ..bench.new_thread(text)
+        };
+        let thread = bench.worker.create(new).await.unwrap();
+        let kept = async {
+            while !matches!(bench.updates.recv().await.unwrap(), Update::SetupsChanged) {}
+        };
+        meh_testing::soon(kept).await;
+        thread
+    };
+    for text in ["one", "two"] {
+        let thread = start(&mut bench, text).await;
+        let [failed] = &failed_in()[..] else {
+            panic!("only the last one is kept");
+        };
+        assert_eq!(failed.thread, thread);
+        let said = worker.after(thread, failed.seq - 1, 1).unwrap();
+        let is_its = |kind: &EventKind| matches!(kind, EventKind::Step(step) if step.status == StepStatus::Failed);
+        assert!(is_its(&said[0].kind), "{said:?}");
+    }
+    std::fs::write(&fixed, "").unwrap();
+    start(&mut bench, "three").await;
+    assert!(failed_in().is_empty());
+
+    std::fs::remove_file(&fixed).unwrap();
+    start(&mut bench, "four").await;
+    assert_eq!(failed_in().len(), 1);
+    assert_eq!(worker.failed_setups(|_, _| false).unwrap().len(), 0);
+    assert!(
+        failed_in().is_empty(),
+        "its script changed, so it's forgotten"
+    );
 }
 
 #[tokio::test]

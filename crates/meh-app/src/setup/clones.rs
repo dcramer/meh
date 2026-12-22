@@ -1,4 +1,5 @@
 use crate::{
+    logos,
     names::Named as _,
     rows::{Row, section},
     setup::{
@@ -237,14 +238,17 @@ impl Shell {
             let folder = info.projects.folders.get(&project)?.clone();
             let name = hub.device_name(*worker);
             let is_on = hub.index.device(*worker).is_online();
-            Some((name, *worker, is_on, folder))
+            let icon = logos::device(hub, *worker);
+            Some((name, *worker, is_on, folder, icon))
         });
         let mut its: Vec<_> = its.collect();
         its.sort_by_key(|(name, ..)| name.to_lowercase());
         let rows = its.into_iter().enumerate();
         let is_folder = hub.index.state.is_folder(project);
-        let rows = rows.map(|(at, (name, worker, is_on, folder))| {
-            let row = Row::new(name.clone()).code(folder.shown.clone());
+        let rows = rows.map(|(at, (name, worker, is_on, folder, icon))| {
+            let row = Row::new(name.clone())
+                .icon(icon, cx)
+                .code(folder.shown.clone());
             if !is_on || is_folder {
                 return row.render(cx);
             }
@@ -269,7 +273,8 @@ impl Shell {
             row.control(controls).render(cx)
         });
         let rows: Vec<_> = rows.collect();
-        (!rows.is_empty()).then(|| section("Folders", rows))
+        let title = if is_folder { FOLDER } else { "Checkouts" };
+        (!rows.is_empty()).then(|| section(title, rows))
     }
 
     fn choose_folder(

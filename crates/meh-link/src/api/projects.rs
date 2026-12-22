@@ -6,7 +6,7 @@ use crate::shared::{
     State,
     setting::{CantSet, Setting},
 };
-use meh_proto::id::{DeviceId, ProjectId};
+use meh_proto::id::{DeviceId, ProjectId, ThreadId};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,6 +19,16 @@ pub struct ProjectsThere {
     pub clones_to: Option<String>,
     #[serde(rename = "project_folders", skip_serializing_if = "BTreeMap::is_empty")]
     pub folders: BTreeMap<ProjectId, ProjectFolder>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub setups_failed: BTreeMap<ProjectId, FailedSetup>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FailedSetup {
+    pub thread: ThreadId,
+    pub seq: u64,
+    pub at_ms: u64,
+    pub script: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,4 +1,4 @@
-use super::{for_agents::agents_folders, would_start_at};
+use super::{SKILL, for_agents::agents_folders, would_start_at};
 use crate::git::{Result, commit_at, git_bytes};
 use std::{
     collections::BTreeMap,
@@ -9,7 +9,6 @@ use std::{
 };
 
 const SKILLS: &str = "skills";
-const SKILL: &str = "SKILL.md";
 
 pub fn uncommitted_skills(repo: &Path, copied: &[String]) -> Result<BTreeMap<String, PathBuf>> {
     let folders: Vec<_> = agents_folders()

@@ -100,6 +100,9 @@ POST   /v2/projects/new                 operate  StartProject
 GET    /v2/projects/offers              admin    GetProjectOffers
 DELETE /v2/projects/{project}           admin    RemoveProject
 PUT    /v2/projects/{project}/folders/{device} admin    UseProjectFolder
+GET    /v2/projects/{project}/guide     operate  GetProjectGuide
+GET    /v2/projects/{project}/guide/file operate  GetGuideFile
+GET    /v2/projects/{project}/guide/part operate  GetGuidePart
 GET    /v2/projects/{project}/skills    read     GetProjectSkills
 GET    /v2/pulls/{owner}/{repository}/{number} admin    GetPullRequest
 GET    /v2/search                       read     SearchThreads

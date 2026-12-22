@@ -57,6 +57,10 @@ impl OnDeviceTrait for OnDevice {
         crate::home::home_folder().join(FOLDER)
     }
 
+    fn instructions_in_a_project(&self) -> Option<&'static str> {
+        Some("GEMINI.md")
+    }
+
     fn folder_of_mehs_own(&self, accounts: &Path) -> Option<PathBuf> {
         Some(accounts.join("antigravity").join(FOLDER))
     }

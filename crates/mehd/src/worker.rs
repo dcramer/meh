@@ -2,6 +2,7 @@ mod actor;
 pub mod offers;
 mod output;
 pub mod plans;
+pub mod setups;
 mod slots;
 mod trails;
 
@@ -183,6 +184,7 @@ pub enum Update {
     Gone {
         thread: ThreadId,
     },
+    SetupsChanged,
 }
 
 pub struct NewThread {
@@ -1117,9 +1119,12 @@ impl Worker {
         }
         let titled = new.title.as_deref().and_then(gist::given).is_some();
         let title = gist::title(new.title.as_deref(), &new.content);
-        let (tree, lives_in) = if new.is_folder {
+        let is_chat = new.is_chat;
+        let (tree, lives_in, gets_files) = if new.is_folder {
             let repo = new.repo.clone();
-            meh_telemetry::blocking(move || habitat::open_folder(&repo)).await??
+            let open = move || habitat::open_folder(&repo);
+            let (tree, lives_in) = meh_telemetry::blocking(open).await??;
+            (tree, lives_in, false)
         } else {
             let its = NewTree {
                 repo: new.repo.clone(),
@@ -1128,7 +1133,12 @@ impl Worker {
                 from: new.from,
             };
             let sandbox = new.sandbox;
-            meh_telemetry::blocking(move || habitat::make(&its, sandbox)).await??
+            let make = move || {
+                let (tree, lives_in) = habitat::make(&its, sandbox)?;
+                let gets_files = !is_chat && repository::includes_any(&its.repo, &tree.base);
+                Ok::<_, WorkerError>((tree, lives_in, gets_files))
+            };
+            meh_telemetry::blocking(make).await??
         };
 
         let (profile, choice, parent) = (new.profile, new.choice, new.parent);
@@ -1139,7 +1149,7 @@ impl Worker {
             parent,
             is_sandboxed: matches!(lives_in, LivesIn::Sandbox(_)),
         };
-        let setup = Some(new.setup).filter(|setup| *setup != Setup::default());
+        let setup = Some(new.setup).filter(|setup| gets_files || *setup != Setup::default());
         let local = Local {
             repo: new.repo,
             is_chat: new.is_chat,

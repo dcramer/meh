@@ -86,6 +86,9 @@ pub trait OnDevice: Sync {
     fn folder_in_a_project(&self) -> Option<&'static str> {
         None
     }
+    fn instructions_in_a_project(&self) -> Option<&'static str> {
+        None
+    }
     fn clean_settings(&self) -> io::Result<()> {
         Ok(())
     }

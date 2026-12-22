@@ -1,5 +1,10 @@
 use super::{NEWEST_WITHIN, make_a_plugin};
-use crate::{desk::Desk, packs::sum_of, repository::uncommitted_skills, words::say};
+use crate::{
+    desk::Desk,
+    packs::sum_of,
+    repository::{included_for_agents, uncommitted_skills},
+    words::say,
+};
 use meh_proto::id::ProjectId;
 use std::{
     collections::BTreeMap,
@@ -27,8 +32,9 @@ impl Desk {
         let Some(repo) = self.known_checkout(project)?.filter(|_| !skips) else {
             return Ok(None);
         };
-        let copied = self.copied(project);
-        let look = meh_telemetry::blocking(move || uncommitted_skills(&repo, &copied));
+        let look = meh_telemetry::blocking(move || {
+            uncommitted_skills(&repo, &included_for_agents(&repo)?)
+        });
         let found = tokio::time::timeout(NEWEST_WITHIN, look).await;
         let found = found.map_err(|_| "looking for them took too long")?;
         let skills = found.map_err(say)?.map_err(say)?;

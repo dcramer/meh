@@ -51,7 +51,7 @@ pub struct Row {
     pub skills: Skills,
 }
 
-const EXPIRED: &str = "Expired";
+pub(crate) const EXPIRED: &str = "Expired";
 
 impl Row {
     pub fn waits_for_you(&self) -> bool {
@@ -75,22 +75,6 @@ pub fn rows(index: &Index) -> Vec<Row> {
     let connectors = index.state.connectors.iter();
     let mut rows: Vec<_> = connectors.map(|(id, it)| row(index, *id, it)).collect();
     rows.sort_by_key(|row| (!row.waits_for_you(), row.name.to_lowercase()));
-    rows
-}
-
-pub fn rows_of(index: &Index, project: ProjectId) -> Vec<(Row, String)> {
-    let its = index.state.projects.get(&project);
-    let its = its.into_iter().flat_map(|its| &its.connectors);
-    let its = its.filter_map(|id| {
-        let connector = index.state.connectors.get(id)?;
-        let is_for = match connector.is_for {
-            For::Project(_) => "Only here".to_owned(),
-            ref other => used_by(index, other),
-        };
-        Some((row(index, *id, connector), is_for))
-    });
-    let mut rows: Vec<_> = its.collect();
-    rows.sort_by_key(|(row, _)| row.name.to_lowercase());
     rows
 }
 
@@ -729,8 +713,8 @@ mod tests {
     }
 
     #[test]
-    fn a_project_says_who_else_has_what_its_agents_get() {
-        let (mut index, everyones) = with(remote(false));
+    fn a_connector_says_whom_its_for_unless_its_for_all() {
+        let (mut index, _) = with(remote(false));
         let project = ProjectId::made_at(1);
         let web = Project {
             name: "web".into(),
@@ -753,14 +737,6 @@ mod tests {
         let works = add(4, "board", For::Group("Work".into()));
         add(5, "Notes", For::Group("Home".into()));
         index.state.share_connectors();
-        let all = rows_of(&index, project);
-        let all: Vec<_> = all.iter().map(|(row, by)| (row.id, by.as_str())).collect();
-        let expected = [
-            (works.into(), "Work"),
-            (everyones.into(), "Every project"),
-            (own.into(), "Only here"),
-        ];
-        assert_eq!(all, expected);
         let tag = |id: ConnectorId| {
             rows(&index)
                 .into_iter()

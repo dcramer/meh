@@ -1,3 +1,4 @@
+mod guide;
 pub mod kept;
 mod served;
 mod uncommitted;
@@ -11,7 +12,7 @@ use crate::{
     home::Home,
     log_error,
     packs::{Pack, about::shortened, is_a_sum, sum_of},
-    repository::{self, ForAgents, Toward, for_agents},
+    repository::{self, ForAgents, Toward, for_agents, included_for_agents},
     way::Way,
     words::say,
 };
@@ -253,11 +254,15 @@ impl Desk {
         self.state().is_folder(project)
     }
 
-    fn is_only_here(&self, project: ProjectId) -> impl Fn(&Skill) -> bool {
+    fn is_only_here(
+        &self,
+        project: ProjectId,
+        copied: Vec<String>,
+    ) -> impl Fn(&Skill) -> bool + use<> {
         let known = self.0.skills.known.lock().unwrap();
         let picked = known.wanted.get(&project).into_iter().flatten();
         let picked: BTreeSet<_> = picked.map(|its| pack_name(&its.repository)).collect();
-        let copied = self.copied(project).into_iter().filter_map(|file| {
+        let copied = copied.into_iter().filter_map(|file| {
             let skill = Path::new(&file)
                 .parent()
                 .filter(|_| file.ends_with("/SKILL.md"))?;
@@ -271,10 +276,18 @@ impl Desk {
         }
     }
 
-    fn copied(&self, project: ProjectId) -> Vec<String> {
-        let state = self.state();
-        let its = state.projects.get(&project);
-        its.map_or(vec![], |project| project.setup.copy.clone())
+    async fn copied(&self, project: ProjectId) -> Vec<String> {
+        let skips = self.is_for_chats(project) || self.is_folder(project);
+        let Ok(Some(repo)) = self.known_checkout(project).map(|it| it.filter(|_| !skips)) else {
+            return vec![];
+        };
+        let look = meh_telemetry::blocking(move || included_for_agents(&repo));
+        let found = tokio::time::timeout(NEWEST_WITHIN, look).await;
+        found
+            .ok()
+            .and_then(Result::ok)
+            .and_then(Result::ok)
+            .unwrap_or_default()
     }
 
     async fn as_a_new_thread_has_it(&self, project: ProjectId) -> Result<PathBuf, String> {
@@ -295,9 +308,11 @@ impl Desk {
             meh_telemetry::blocking(move || repository::fetch(&at, passage.as_ref())).await
         };
         let _ = tokio::time::timeout(NEWEST_WITHIN, fetch).await;
-        let copied = self.copied(project);
         self.lay_out_for_agents(move || match repository::would_start_at(&repo) {
-            Some(start) => for_agents(repo, &start, &copied),
+            Some(start) => {
+                let copied = included_for_agents(&repo)?;
+                for_agents(repo, &start, &copied)
+            }
             None => Ok(ForAgents::default()),
         })
         .await
@@ -349,7 +364,7 @@ impl Desk {
     }
 
     pub(super) async fn list_skills(&self, of: for_worker::Skills) -> Result<Vec<Skill>, String> {
-        let is_only_here = self.is_only_here(of.project);
+        let is_only_here = self.is_only_here(of.project, self.copied(of.project).await);
         let list = async {
             let its_agents = match of.thread {
                 Some(thread) => self.0.worker.skills(thread).await,

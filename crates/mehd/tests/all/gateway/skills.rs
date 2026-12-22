@@ -11,6 +11,7 @@ use flate2::{Compression, write::GzEncoder};
 use meh_link::api::settings::Pick;
 use meh_link::api::{
     KnownSkills, SkillsThere, Whose,
+    guide::{GetGuideFile, GetGuidePart, GetProjectGuide, ProjectGuide},
     skills::{
         CheckSkills, GetProjectSkills, GetSkill, GetSkillFile, GetThreadSkills, On, UpdateSkills,
     },
@@ -429,11 +430,41 @@ fn has_a_skill(folder: &Path, name: &str) {
     std::fs::write(skill.join("SKILL.md"), name).unwrap();
 }
 
+async fn reads_the_guide(remote: &Remote) {
+    let project = remote.project;
+    let guide = remote.app.ask(GetProjectGuide { project }).await.unwrap();
+    let ProjectGuide {
+        sum,
+        instructions,
+        skills,
+    } = guide;
+    assert_eq!(instructions[0].path, "AGENTS.md");
+    assert_eq!(instructions[0].headings, ["Commands"]);
+    assert_eq!(skills[0].name, "look");
+    let part = GetGuidePart {
+        project,
+        sum: sum.clone(),
+        path: skills[0].path.clone(),
+    };
+    let its = remote.app.ask(part).await.unwrap();
+    assert_eq!((&its.sum, &*its.sheet), (&sum, "look"));
+    let file = |sum: &str| GetGuideFile {
+        project,
+        sum: sum.to_owned(),
+        path: skills[0].path.clone(),
+        file: its.files[0].path.clone(),
+    };
+    assert_eq!(remote.app.ask(file(&sum)).await.unwrap().text, "look");
+    let older = remote.app.ask(file(&"0".repeat(16))).await.unwrap_err();
+    assert!(older.to_string().contains("changed just now"), "{older}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_without_a_clone_has_the_skills_another_found_in_its_own() {
     let net = Net::new().await;
     let repository = net.repository();
     has_a_skill(&repository, "look");
+    std::fs::write(repository.join("AGENTS.md"), "# Api\n## Commands\n").unwrap();
     git(&repository, "add .");
     git(&repository, "commit -q -m Look");
     let remote = remote_of(net, Some(repository.display().to_string())).await;
@@ -463,7 +494,11 @@ async fn a_device_without_a_clone_has_the_skills_another_found_in_its_own() {
         names.collect::<Vec<_>>()
     };
     assert!(ask().await.is_empty(), "nobody has cloned it");
+    let project = remote.project;
+    let guide = remote.app.ask(GetProjectGuide { project }).await;
+    assert!(guide.unwrap_err().to_string().contains("no device has"));
     remote.ready().await;
+    reads_the_guide(&remote).await;
     has_a_skill(&repository, "only-there");
     assert_eq!(ask().await, ["look"]);
     remote.link.abort();

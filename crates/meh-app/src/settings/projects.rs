@@ -1,20 +1,21 @@
+mod page;
+
+pub use page::{ITS_CONNECTORS, ITS_SKILLS};
+
 use crate::{
-    groups::Grouped,
-    look::{button_ground, look},
     over::{Line, then},
-    rows::{Head, Row, group, section},
-    settings::habitat::HabitatOf,
+    rows::{Head, Row, group},
     shell::{At, Shell},
-    ui::{self, Weight, mono},
+    ui::{self, Weight},
 };
 use gpui_kit::*;
 use meh_client::{sidebar::Page, words};
 use meh_link::{
     api::{
         projects::RemoveProject,
-        settings::{Change, Named, SetupPart},
+        settings::{Change, Named},
     },
-    shared::{Project, Setup},
+    shared::Project,
 };
 use meh_proto::id::ProjectId;
 
@@ -89,46 +90,6 @@ impl Shell {
         }
     }
 
-    pub fn render_project(
-        &mut self,
-        id: ProjectId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let Some(project) = self.hub.read(cx).index.state.projects.get(&id).cloned() else {
-            return vec![];
-        };
-        let from = self.where_from(id, &project, cx);
-        let from = if project.remote.is_some() {
-            mono(from).text_color(look(cx).quiet).into_any_element()
-        } else {
-            ui::quiet(from, cx)
-                .text_size(ui::CONTROL)
-                .into_any_element()
-        };
-        let more = ui::more("project", &self.spots, &self.holes, cx)
-            .bg(button_ground(&look(cx)))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                let at = shell.spots.menu("project");
-                shell.show_project_menu(id, at, window, cx)
-            }));
-        let head = Head::new(project.name)
-            .below(self.at, &cx.weak_entity(), cx)
-            .about(from)
-            .action(more);
-        let mut settings = vec![self.group_row(Grouped::Project(id), cx)];
-        if !project.is_folder {
-            settings.push(self.habitat_row(HabitatOf::Project(id), cx));
-        }
-        let mut page = vec![head.render(), group(settings)];
-        if !project.is_folder {
-            page.push(self.render_worktrees(id, &project.setup, window, cx));
-        }
-        page.push(self.render_connectors_of(id, window, cx));
-        page.extend(self.render_folders_of(id, cx));
-        page
-    }
-
     fn show_project_menu(
         &mut self,
         id: ProjectId,
@@ -177,65 +138,6 @@ impl Shell {
             ..remove
         };
         self.show_menu(at, vec![rename, remove], window, cx);
-    }
-
-    fn render_worktrees(
-        &mut self,
-        id: ProjectId,
-        setup: &Setup,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let set = move |part: fn(String) -> SetupPart| {
-            move |shell: &mut Self, value: String, cx: &mut Context<Self>| {
-                let (project, part) = (id, part(value));
-                shell.change(Change::SetUpWorktrees { project, part }, cx);
-            }
-        };
-        let copy = self.saved_field(
-            "copy",
-            &setup.copy.join(", "),
-            ".env, target/",
-            set(|text| {
-                let parts = text.split(',').map(|part| part.trim().to_owned());
-                SetupPart::Copy(parts.filter(|part| !part.is_empty()).collect())
-            }),
-            window,
-            cx,
-        );
-        let script = self.saved_field(
-            "script",
-            setup.script.as_deref().unwrap_or(""),
-            "scripts/setup.sh",
-            set(|text| SetupPart::Script((!text.is_empty()).then_some(text))),
-            window,
-            cx,
-        );
-        let cleanup = self.saved_field(
-            "cleanup",
-            setup.cleanup.as_deref().unwrap_or(""),
-            "docker compose down",
-            set(|text| SetupPart::Cleanup((!text.is_empty()).then_some(text))),
-            window,
-            cx,
-        );
-        let copied = "Files that aren't in git, separated by commas";
-        let rows = [
-            ("Copy from your checkout", copied, "copy", copy),
-            ("Setup script", "Before the agent starts", "script", script),
-            (
-                "Cleanup script",
-                "Before the worktree is deleted",
-                "cleanup",
-                cleanup,
-            ),
-        ]
-        .map(|(name, detail, key, input)| {
-            let row = Row::new(name).detail(detail);
-            self.field_row(row, Some(key), input, true, window, cx)
-                .render(cx)
-        });
-        section("Worktrees", rows)
     }
 }
 

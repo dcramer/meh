@@ -1,5 +1,6 @@
 mod adding;
 mod brought;
+mod guide;
 mod names;
 mod offers;
 mod requests;

@@ -1,4 +1,8 @@
-use super::{adding::add_project, starting::start_project};
+use super::{
+    adding::add_project,
+    guide::{get_guide, get_guide_file, get_guide_part},
+    starting::start_project,
+};
 use crate::gateway::shared::{
     api::{DeviceRelay, Routes},
     settings::set,
@@ -17,6 +21,9 @@ pub fn routes() -> Routes {
         .on(add_project)
         .relay::<GetUnstarted, _>()
         .on(start_project)
+        .on(get_guide)
+        .on(get_guide_part)
+        .on(get_guide_file)
         .relay::<UseProjectFolder, _>()
         .on(set::<RemoveProject>)
 }

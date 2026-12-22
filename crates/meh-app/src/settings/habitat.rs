@@ -57,11 +57,14 @@ impl Shell {
                 "Where new threads run. Chats stay in a worktree."
             }
             (HabitatOf::Everything, _) => "Where new threads run.",
-            (HabitatOf::Project(_) | HabitatOf::Device(_), _) => "",
+            (HabitatOf::Project(_), _) => "Where new threads run",
+            (HabitatOf::Device(_), _) => "",
         };
-        let words = picked.map_or(AS_THE_REST, HabitatKind::name);
+        let everywhere = self.hub.read(cx).index.state.habitat;
+        let as_the_rest = || format!("{AS_THE_REST}: {}", everywhere.name());
+        let words = picked.map_or_else(as_the_rest, |kind| kind.name().to_owned());
         let is_experimental = picked.is_some_and(HabitatKind::is_experimental);
-        let pick = ui::select("habitat", None, words, &self.spots, cx)
+        let pick = ui::select("habitat", None, words.clone(), &self.spots, cx)
             .aria_label(format!("Habitat: {words}"))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.show_list(Kind::Habitats(of), window, cx);

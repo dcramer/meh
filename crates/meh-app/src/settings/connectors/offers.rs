@@ -5,7 +5,7 @@ use crate::{
     over::{Line, then},
     rows::{TWO_LINES, grid, panel, section_of},
     shell::{At, Shell},
-    ui,
+    ui::{self, Weight},
 };
 use gpui_kit::*;
 use meh_client::connectors::{self, Offer};
@@ -146,17 +146,67 @@ impl Shell {
             .aria_description(described)
             .child(self.spots.record(id.clone().into()))
             .on_click(cx.listener(move |shell, _, window, cx| {
-                if offer.is.places.is_empty() {
-                    return shell.add_offered(&offer, window, cx);
-                }
-                let at = shell.spots.menu(id.clone());
-                let (asks, sites) = (format!("Your {} site", offer.is.name), places_of(&offer));
-                shell.show_menu_without_a_default(at, &asks, sites, window, cx);
+                shell.adds_offer(&offer, id.clone(), window, cx);
             }));
         let drawn = entry(add.into_any_element()).draw(room, window, cx);
         let who = drawn.who.id(SharedString::from(format!("about-{key}")));
         let who = who.h_full().tooltip(tip);
         cell(cx).child(inside().child(who).children(drawn.ends))
+    }
+
+    fn adds_offer(
+        &mut self,
+        offer: &Offer,
+        id: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if offer.is.places.is_empty() {
+            return self.add_offered(offer, window, cx);
+        }
+        let at = self.spots.menu(id);
+        let (asks, sites) = (format!("Your {} site", offer.is.name), places_of(offer));
+        self.show_menu_without_a_default(at, &asks, sites, window, cx);
+    }
+
+    pub(in crate::settings) fn offer_line_of_a_project(
+        &self,
+        offer: Offer,
+        file: String,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let icon = self.hub.read(cx).icon(offer.is.site.as_ref());
+        let id = SharedString::from(format!("add-{}", offer.is.id));
+        let name = SharedString::from(offer.is.name.clone());
+        let leads_to = offer.is.leads_to.clone();
+        let does = match offer.asks_first() {
+            true => "Add…",
+            false => "Add",
+        };
+        let add = ui::button_named(id.clone(), format!("Add {name}"), does, Weight::Plain, cx)
+            .relative()
+            .child(self.spots.record(id.clone().into()))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.adds_offer(&offer, id.clone(), window, cx);
+            }));
+        let entry = Entry {
+            icon: emblem(icon, emblem::IN_A_ROW, cx),
+            name,
+            from: None,
+            leads_to,
+            only_for: None,
+            mark: None,
+            words: Some(format!("In {file}").into()),
+            has_failed: false,
+            act: Some(Act {
+                words: None,
+                draw: Box::new(|_| add.into_any_element()),
+            }),
+            remove: None,
+            opens: false,
+        };
+        self.connector_row(entry, window, cx).render(cx)
     }
 
     pub(super) fn add_offered(

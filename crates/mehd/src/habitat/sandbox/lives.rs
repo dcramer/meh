@@ -14,7 +14,7 @@ use crate::{
     },
     passage::Passage,
     private::remove,
-    repository::{self, ForAgents, Toward, for_agents},
+    repository::{self, ForAgents, Toward, for_agents, included},
     runner::{NoAnswer, Runtime},
     way::Way,
     worker::WorkerError,
@@ -393,17 +393,20 @@ impl Habitat for Sandbox {
         Box::pin(async move { self.name(&title).await })
     }
 
-    fn copy_in(&self, files: Vec<String>) -> Reply<'_, ()> {
+    fn copy_in(&self) -> Reply<'_, ()> {
         Box::pin(async move {
             let from = self.lodging.room.given_files();
-            let copied = files.clone();
-            self.in_repo(move |repo, its| {
+            let files = self.in_repo(|repo, its| {
+                let files = included(repo, &its.tree.base).map_err(WorkerError::from)?;
                 let given = its.lodging.room.given_files();
                 fs::create_dir_all(&given)
-                    .and_then(|()| repository::copy(repo, &given, &copied))
-                    .map_err(|error| agent(format!("couldn't copy the project's files: {error}")))
-            })
-            .await?;
+                    .and_then(|()| repository::copy(repo, &given, &files))
+                    .map_err(|error| {
+                        agent(format!("couldn't copy the project's files: {error}"))
+                    })?;
+                Ok::<_, WorkerError>(files)
+            });
+            let files = files.await?;
             self.inside(Inside::CopyIn { from, files }).await
         })
     }

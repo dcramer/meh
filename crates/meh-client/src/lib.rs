@@ -41,6 +41,8 @@ pub mod outbox;
 pub mod paying;
 pub mod pleasantries;
 pub mod printed;
+pub mod project_page;
+pub mod prompts;
 pub mod provider_keys;
 pub mod pull_request;
 pub mod questions;

@@ -1,6 +1,6 @@
 mod adding;
 mod devices;
-mod fit;
+pub mod fit;
 mod found;
 mod lines;
 mod offers;
@@ -18,7 +18,7 @@ use crate::{
     shell::Shell,
     ui::{self, Weight, field, mono},
 };
-pub use adding::SEARCH as ADDING;
+pub use adding::{SEARCH as ADDING, TITLE as ADD_CONNECTOR};
 pub use found::SEARCH as FOUND;
 use gpui_kit::*;
 use lines::Pointed;
@@ -143,7 +143,7 @@ const OPENING: &str = "Opening your browser";
 const WAITING: &str = "Waiting for your browser";
 
 impl Shell {
-    fn shown_connectors(&self, cx: &App) -> Shown {
+    pub(super) fn shown_connectors(&self, cx: &App) -> Shown {
         let index = &self.hub.read(cx).index;
         let its = &self.fields.connectors;
         let mut just_added = its.just_added.clone();

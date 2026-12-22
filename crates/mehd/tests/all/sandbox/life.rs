@@ -64,6 +64,7 @@ fn a_life() -> Life {
     git(&repo, &["init", "--quiet", "-b", "main"]);
     fs::write(repo.join("readme"), "hello\n").unwrap();
     fs::write(repo.join(".gitignore"), ".env\n").unwrap();
+    fs::write(repo.join(".worktreeinclude"), ".env\n").unwrap();
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "--quiet", "-m", "First"]);
     git(&repo, &["remote", "add", "origin", ON_GITHUB]);
@@ -143,7 +144,7 @@ async fn a_sandboxed_thread_works_rests_and_comes_back() {
     let its = Life { sandbox, ..its };
     let habitat: &dyn Habitat = &its.sandbox;
 
-    habitat.copy_in(vec![".env".to_owned()]).await.unwrap();
+    habitat.copy_in().await.unwrap();
     assert_eq!(
         fs::read_to_string(its.at().join(".env")).unwrap(),
         "PORT=1\n"

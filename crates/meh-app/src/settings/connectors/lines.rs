@@ -158,23 +158,23 @@ impl Shell {
         }
     }
 
-    pub(super) fn connector_line_of_a_project(
+    pub(in crate::settings) fn connector_line_of_a_project(
         &self,
         it: Connector,
-        who: String,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = it.id;
-        let described = described(it.leads_to.as_str(), Some(who.clone().into()), None);
+        let (mark, words) = self.standing(&it, cx).unzip();
+        let described = described(it.leads_to.as_str(), words.clone(), None);
         let entry = Entry {
             icon: self.icon_of(&it, cx),
             name: it.name.into(),
             from: None,
             leads_to: it.leads_to,
             only_for: None,
-            mark: None,
-            words: Some(who.into()),
+            mark,
+            words,
             has_failed: false,
             act: None,
             remove: None,
@@ -273,7 +273,7 @@ impl Shell {
         }
     }
 
-    pub(super) fn sign_in_button(
+    pub(in crate::settings) fn sign_in_button(
         &self,
         id: Whose,
         words: &'static str,

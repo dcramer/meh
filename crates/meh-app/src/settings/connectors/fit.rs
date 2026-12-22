@@ -235,7 +235,12 @@ fn host_width(words: &str, window: &Window) -> f32 {
     ui::width_of(words, HOST, FontWeight::NORMAL, window)
 }
 
-fn name_and_host(name: SharedString, from: Option<(String, f32)>, host: String, cx: &App) -> Div {
+pub fn name_and_host(
+    name: SharedString,
+    from: Option<(String, f32)>,
+    host: String,
+    cx: &App,
+) -> Div {
     let line = || div().min_w_0().line_height(px(18.)).truncate();
     let name = line()
         .text_size(ui::CONTROL)
@@ -246,17 +251,19 @@ fn name_and_host(name: SharedString, from: Option<(String, f32)>, host: String, 
         from.w(px(width)).truncate()
     });
     let named = div().flex().items_baseline().gap(px(BEFORE_FROM));
-    let host = line()
-        .text_size(HOST)
-        .text_color(look(cx).quiet)
-        .child(host);
+    let host = (!host.is_empty()).then(|| {
+        line()
+            .text_size(HOST)
+            .text_color(look(cx).quiet)
+            .child(host)
+    });
     div()
         .flex_1()
         .min_w_0()
         .flex()
         .flex_col()
         .child(named.child(name).children(from))
-        .child(host)
+        .children(host)
 }
 
 #[cfg(test)]

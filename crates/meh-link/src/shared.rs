@@ -229,7 +229,6 @@ pub enum Where {
 #[serde(default)]
 pub struct Setup {
     pub script: Option<String>,
-    pub copy: Vec<String>,
     pub cleanup: Option<String>,
 }
 

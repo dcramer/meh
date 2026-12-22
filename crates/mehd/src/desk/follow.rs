@@ -57,7 +57,11 @@ impl Desk {
                 },
                 Ok(Update::BranchNamed { thread }) => self.knows_the_branch_of(thread),
                 Ok(Update::Gone { thread }) => self.has_no_folder_now(thread),
-                Err(RecvError::Lagged(_)) => self.knows_every_branch(),
+                Ok(Update::SetupsChanged) => self.knows_failed_setups(),
+                Err(RecvError::Lagged(_)) => {
+                    self.knows_every_branch();
+                    self.knows_failed_setups();
+                }
                 Ok(_) => {}
                 Err(RecvError::Closed) => return,
             }

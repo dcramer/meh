@@ -491,6 +491,7 @@ impl Desk {
                 has: projects,
                 remotes,
                 folders: self.project_folders(held),
+                setups_failed: self.failed_setups(held),
                 ..held.info.clone().projects
             },
             agents: AgentsThere {

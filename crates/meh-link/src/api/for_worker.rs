@@ -1,6 +1,10 @@
 use super::{
     CloneFolders, Diagnosis, FoundAccount, FoundRepository, FoundServer, Hidden, Moved,
-    TerminalAction, TerminalChunk, Unstarted, extensions::ExtensionThere, profiles::Began,
+    TerminalAction, TerminalChunk, Unstarted,
+    connector_skills::{SkillFile, SkillToReview},
+    extensions::ExtensionThere,
+    guide::ProjectGuide,
+    profiles::Began,
 };
 use crate::{answer::requests, build::Build, habitat::HabitatKind, pairing::Bytes, release::name};
 use meh_proto::{
@@ -40,6 +44,14 @@ requests! {
             #[serde(default)]
             thread: Option<ThreadId>,
         } => Vec<Skill>;
+        ReadGuide { project: ProjectId } => ProjectGuide;
+        ReadGuidePart { project: ProjectId, sum: String, path: String } => SkillToReview;
+        ReadGuideFile {
+            project: ProjectId,
+            sum: String,
+            path: String,
+            file: String,
+        } => SkillFile;
         SetKey { harness: Harness, key: Hidden } => FoundAccount;
         BeginAgentSignIn {
             id: u64,
@@ -139,6 +151,9 @@ impl WorkerCommand {
             | Self::FindServers(_)
             | Self::Models(_)
             | Self::Skills(_)
+            | Self::ReadGuide(_)
+            | Self::ReadGuidePart(_)
+            | Self::ReadGuideFile(_)
             | Self::DebugReport(_)
             | Self::Diagnose(_)
             | Self::LookForUpdate(_)

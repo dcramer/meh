@@ -70,6 +70,7 @@ pub struct Fields {
     refused_sizes: BTreeMap<&'static str, (String, String)>,
     searches: search::Searches,
     pub models: profiles::Unfolded,
+    pub unfolded: BTreeSet<&'static str>,
     pub scroll: ScrollHandle,
 }
 
@@ -173,6 +174,16 @@ impl Shell {
                 self.hub
                     .update(cx, |hub, _| hub.board.looks_for_offers(is_for));
             }
+            At::Project(project) => {
+                self.fields.unfolded.clear();
+                self.fields.searches.remove(projects::ITS_SKILLS);
+                self.fields.searches.remove(projects::ITS_CONNECTORS);
+                self.fields.connectors.adds_only_for(project);
+                self.hub.update(cx, |hub, cx| {
+                    hub.look_for_icons(cx);
+                    hub.board.looks_at_project(project);
+                });
+            }
             At::Skills(_) => drop(self.fields.searches.remove(skills::SEARCH)),
             At::Connector(_) => drop(self.fields.searches.remove(connectors::SKILLS)),
             At::ConnectorTools(_) => self.start_searching_tools(window, cx),
@@ -204,6 +215,7 @@ impl Shell {
                 At::Settings(Page::Profiles) | At::Profile(_) => board.wants_usage(),
                 At::KeyModels(key) => board.wants_key(key),
                 At::Device(id) => board.wants_load(id),
+                At::Project(project) => board.wants_project(project),
                 _ => {}
             }
             keys.into_iter().for_each(|key| board.wants_key(key));

@@ -2,6 +2,7 @@ use super::repository;
 use crate::{
     connectors::{self, ToReview},
     link::Link,
+    prompts::{edit_file, edit_skill},
 };
 use meh_link::{
     api::{
@@ -10,11 +11,13 @@ use meh_link::{
             Difference, FileToReview, GetConnectorSkillFile, SkillFile, SkillToReview,
             TurnConnectorSkill,
         },
+        guide::{GetGuideFile, GetGuidePart},
         settings::Change,
         skills::{GetSkill, GetSkillFile},
     },
     client::ClientError,
 };
+use meh_proto::id::ProjectId;
 use std::{collections::BTreeMap, pin::Pin};
 
 pub const SHEET: &str = "SKILL.md";
@@ -29,6 +32,12 @@ pub enum Which {
         id: super::Id,
         repository: String,
         skill: String,
+    },
+    Project {
+        project: ProjectId,
+        sum: String,
+        path: String,
+        name: String,
     },
 }
 
@@ -50,7 +59,33 @@ impl Which {
         match self {
             Self::Connector(it) => &it.name,
             Self::Repository { skill, .. } => skill,
+            Self::Project { name, .. } => name,
         }
+    }
+
+    pub fn path(&self) -> Option<&str> {
+        match self {
+            Self::Project { path, name, .. } => Some(path).filter(|path| *path != name),
+            Self::Connector(_) | Self::Repository { .. } => None,
+        }
+        .map(String::as_str)
+    }
+
+    pub fn edits(&self) -> Option<(ProjectId, String)> {
+        let Self::Project {
+            project,
+            path,
+            name,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let words = match path == name {
+            true => edit_file(path),
+            false => edit_skill(name),
+        };
+        Some((*project, words))
     }
 
     pub fn stands(&self, index: &Index) -> Option<Stands> {
@@ -74,6 +109,7 @@ impl Which {
                     switched: Some(Turn::Repository(of.turn(skill, !is_on))),
                 })
             }
+            Self::Project { .. } => None,
         }
     }
 
@@ -85,6 +121,13 @@ impl Which {
             } => Box::pin(link.ask(GetSkill {
                 repository: repository.clone(),
                 skill: skill.clone(),
+            })),
+            Self::Project {
+                project, sum, path, ..
+            } => Box::pin(link.ask(GetGuidePart {
+                project: *project,
+                sum: sum.clone(),
+                path: path.clone(),
             })),
         }
     }
@@ -105,6 +148,16 @@ impl Which {
                 skill: skill.clone(),
                 sum,
                 path,
+            })),
+            Self::Project {
+                project,
+                path: within,
+                ..
+            } => Box::pin(link.ask(GetGuideFile {
+                project: *project,
+                sum,
+                path: within.clone(),
+                file: path,
             })),
         }
     }
