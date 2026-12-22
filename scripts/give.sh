@@ -8,7 +8,7 @@ fail() { echo "$*" >&2; exit 1; }
 only_asks=''
 if [ "${1:-}" = --runs ]; then only_asks=yes; shift; fi
 from=${1:-}
-program=$from/mehd-$(scripts/kind-here.sh)
+program=$from/mehd-$(scripts/kind.sh)
 [ -z "$only_asks" ] || [ -n "$from" ] || program=$HOME/.local/bin/mehd
 [ -f "$program" ] || fail 'say which folder has the mehds, with the one for this computer'
 

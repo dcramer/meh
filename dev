@@ -186,7 +186,7 @@ if [ "$command" = install ] || [ "$command" = package ] || [ -n "$with_mehd$newe
   MEH_VERSION=${MEH_VERSION:-$(scripts/version.sh)}
   MEH_BUILD=${MEH_BUILD:-$(scripts/version.sh --build)}
   export MEH_VERSION MEH_BUILD
-  here=$(scripts/kind-here.sh)
+  here=$(scripts/kind.sh)
   mkdir -p target/packages
   made=$(mktemp -d "$(cd target/packages && pwd -P)/.made-XXXXXX")
   sign_dir=''

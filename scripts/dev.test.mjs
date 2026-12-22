@@ -147,7 +147,7 @@ const didWith = async (asked, { gateway = 'linux-x64', ...more } = {}) => {
   try {
     for (const at of ['programs', 'scripts']) await mkdir(join(folder, at));
     await copyFile(DEV, join(folder, 'dev'));
-    for (const name of ['built-in', 'kind-here']) await copyFile(resolve(import.meta.dirname, `${name}.sh`), join(folder, `scripts/${name}.sh`));
+    for (const name of ['built-in', 'kind']) await copyFile(resolve(import.meta.dirname, `${name}.sh`), join(folder, `scripts/${name}.sh`));
     for (const of of ['release', 'nightly']) await writeFile(join(folder, `scripts/${of}-keys.txt`), 'one\n');
     const says = (name) => `echo "${name} $*" >> "$DID"`;
     for (const [path, does] of Object.entries({

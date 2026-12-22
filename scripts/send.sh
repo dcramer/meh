@@ -50,16 +50,9 @@ trap 'exit 1' INT TERM HUP
 
 there -o ControlMaster=yes -o ServerAliveInterval=15 -fN -- "$host" || fail "couldn't connect to $host"
 about=$(there -- "$host" 'uname -sm; id -u')
-kind=$(echo "$about" | sed -n 1p)
 [ "$(echo "$about" | sed -n 2p)" != 0 ] || fail "connect as yourself, not root: ./dev send you@$host"
 
-case "$kind" in
-  'Linux x86_64') kind=linux-x64 ;;
-  'Linux aarch64') kind=linux-arm64 ;;
-  'Darwin x86_64') kind=darwin-x64 ;;
-  'Darwin arm64') kind=darwin-arm64 ;;
-  *) fail "there's no mehd for $kind" ;;
-esac
+kind=$(scripts/kind.sh "$(echo "$about" | sed -n 1p)")
 
 scripts/mehd.sh --release "$folder" "$kind"
 

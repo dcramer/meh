@@ -55,7 +55,7 @@ put_here() {
   mkdir -p "$bin"
   old=''
   [ ! -f "$bin/mehd" ] || { old=$bin/mehd.old && cp -p "$bin/mehd" "$old"; }
-  cp "$1/mehd-$(scripts/kind-here.sh)" "$bin/mehd.new"
+  cp "$1/mehd-$(scripts/kind.sh)" "$bin/mehd.new"
   chmod 755 "$bin/mehd.new"
   mv -f "$bin/mehd.new" "$bin/mehd"
   ln -sf mehd "$bin/meh"
