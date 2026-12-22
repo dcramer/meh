@@ -514,6 +514,21 @@ async fn an_agent_is_told_how_to_get_a_skill_only_if_it_began_without_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_check_finds_the_skills_a_service_has_since_it_was_greeted() {
+    let bench = Bench::new().await;
+    let connector = bench.tracker.into();
+    let finds = async || {
+        let checked = bench.remote.app.ask(TryConnector { connector }).await;
+        let skills = checked.unwrap().skills.into_iter();
+        skills.map(|its| its.uri).collect::<Vec<_>>()
+    };
+    bench.looks_again(bench.tracker).await;
+    assert!(finds().await.is_empty());
+    bench.service.puts(URI, SHEET);
+    assert_eq!(finds().await, [URI]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn what_a_connector_brings_is_offered_and_goes_as_soon_as_the_gateway_says_so() {
     let mut bench = Bench::new().await;
     let tracker = bench.tracker;

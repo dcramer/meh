@@ -409,6 +409,10 @@ impl<'a> Reached<'a> {
         Ok(client)
     }
 
+    async fn greets_anew(&self) {
+        *self.service.client.lock().await = None;
+    }
+
     fn is_let_in(&self) {
         let whose = self.serving.whose().filter(|_| self.serving.signs_in());
         if let (Some(whose), (_, Some(token))) = (whose, &self.secrets) {
@@ -628,6 +632,7 @@ pub(super) async fn look_again(gateway: &Gateway, whose: Whose) -> Result<()> {
     let looks = async {
         for _ in 0..MOST_LOOKS {
             let reached = Reached::with(gateway, &finds).await?;
+            reached.greets_anew().await;
             match reached.look(|_| true, None).await {
                 Err(why) if reached.serving.is_about_its_sign_in(&why) => {}
                 Ok(_) => {
