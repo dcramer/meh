@@ -1,6 +1,6 @@
 use crate::packs::{
     MOST_BYTES, Pack, Packed,
-    about::{About, about},
+    about::{About, for_agents},
     is_a_name,
 };
 use flate2::read::GzDecoder;
@@ -138,7 +138,7 @@ fn list(archive: &Path) -> Result<Listing, Unusable> {
                     let mut sheet = vec![];
                     entry.by_ref().take(LARGEST_SHEET).read_to_end(&mut sheet)?;
                     let folder = folder_of(&path).to_owned();
-                    let about = about(&String::from_utf8_lossy(&sheet));
+                    let about = for_agents(&String::from_utf8_lossy(&sheet));
                     listing.sheets.insert(folder, about);
                     if listing.sheets.len() > MOST_SHEETS {
                         return Err(Unusable::TooManySkills);

@@ -202,6 +202,8 @@ fn orders() -> Vec<Value> {
         json!({"what": "pr", "pr": pr()}),
         json!({"what": "found_pr", "thread": T, "pr": pr()}),
         json!({"what": "skills", "packs": {"acme/skills": "0f"}}),
+        json!({"what": "skills", "packs": {"acme/skills": "0f"},
+            "skills": {"acme/skills": {"ship": "Ships it"}}}),
         json!({"what": "start", "start": start(), "from": commits()}),
         json!({"what": "start", "start": start()}),
         json!({"what": "read", "thread": T, "after": 1, "limit": 2}),

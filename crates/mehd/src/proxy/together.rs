@@ -240,7 +240,7 @@ impl Proxy {
             let kept = log_error("couldn't read a thread's connectors", kept).unwrap_or_default();
             let mut began_with = kept.clone();
             let project = desk.worker().project(thread);
-            let has_skills = project.is_ok_and(|project| !desk.given(project).is_empty());
+            let has_skills = project.is_ok_and(|project| !desk.skills_offered(project).is_empty());
             let new = Together::of(all, &mut began_with, has_skills);
             if began_with != kept {
                 let added = desk.worker().add_connector_names(thread, &began_with);

@@ -69,28 +69,6 @@ impl Pack {
         }
         Ok(serde_json::from_slice(&plain)?)
     }
-
-    pub fn put_in(&self, folder: &Path, is_wanted: impl Fn(&str) -> bool) -> io::Result<()> {
-        for (skill, files) in self.skills.iter().filter(|(skill, _)| is_wanted(skill)) {
-            if !is_a_name(skill) || !files.keys().all(|path| stays_inside(path)) {
-                return Err(io::Error::other(format!("{skill} would leave its folder")));
-            }
-            for (path, file) in files {
-                let path = folder.join(skill).join(path);
-                std::fs::create_dir_all(path.parent().unwrap_or(folder))?;
-                std::fs::write(&path, &file.content.0)?;
-                if file.is_program {
-                    make_a_program(&path)?;
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-fn make_a_program(path: &Path) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
 }
 
 #[cfg(test)]
@@ -115,31 +93,5 @@ mod tests {
         assert!(is_a_sum(&sum));
         assert_eq!(Pack::read(&written, &sum).unwrap(), pack);
         assert!(Pack::read(&written, &sum_of(b"another")).is_err());
-    }
-
-    #[test]
-    fn no_file_is_put_outside_its_skill() {
-        let dir = meh_testing::Folder::new();
-        let folder = dir.join("skills");
-        for (skill, path) in [
-            ("ship", "../../out"),
-            ("ship", "/tmp/out"),
-            ("ship", ""),
-            ("..", "out"),
-            (".hidden", "out"),
-            ("a/b", "out"),
-        ] {
-            let put = pack_of(skill, path).put_in(&folder, |_| true);
-            assert!(put.is_err(), "{skill} {path}");
-        }
-        assert!(!dir.join("out").exists());
-        let pack = pack_of("ship", "scripts/go.sh");
-        pack.put_in(&folder, |skill| skill != "ship").unwrap();
-        assert!(!folder.exists());
-        pack.put_in(&folder, |_| true).unwrap();
-        let program = folder.join("ship/scripts/go.sh");
-        use std::os::unix::fs::PermissionsExt;
-        let mode = program.metadata().unwrap().permissions().mode();
-        assert_eq!(mode & 0o111, 0o111);
     }
 }

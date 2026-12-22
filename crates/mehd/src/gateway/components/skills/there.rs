@@ -216,7 +216,12 @@ fn now(view: &mut View, asked: &Asked) -> SkillsThere {
     let list = says_it_itself.and_then(|of| state.lists.of(of, given));
     let its = list.and_then(|list| list.its.clone());
     let is_all = its.is_some() && asked.is_sure;
-    let mut skills = its.unwrap_or_else(|| {
+    let from_the_agent = its.map(|its| {
+        let is_given = |skill: &Skill| given.iter().any(|its| its.name == skill.name);
+        let others = its.into_iter().filter(|skill| !is_given(skill));
+        given.iter().cloned().chain(others).collect()
+    });
+    let mut skills: Vec<_> = from_the_agent.unwrap_or_else(|| {
         let index = view.index();
         let has_no_clone = |of: &Of| {
             let info = index.workers.get(&of.worker);

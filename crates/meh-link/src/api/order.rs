@@ -96,7 +96,11 @@ requests! {
             are: BTreeMap<ThreadId, Option<super::Listed>>,
         } => ();
         FoundPr { thread: ThreadId, pr: Box<Known<PrDetail>> } => ();
-        Skills { packs: BTreeMap<String, String> } => ();
+        Skills {
+            packs: BTreeMap<String, String>,
+            #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+            skills: BTreeMap<String, BTreeMap<String, String>>,
+        } => ();
         Start {
             start: Box<StartThread>,
             #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1,4 +1,5 @@
 const LONGEST: usize = 240;
+pub const LONGEST_FOR_AGENTS: usize = 1000;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct About {
@@ -10,6 +11,14 @@ pub fn about(sheet: &str) -> About {
     let whole = whole(sheet);
     About {
         description: shortened(&whole.description),
+        ..whole
+    }
+}
+
+pub fn for_agents(sheet: &str) -> About {
+    let whole = whole(sheet);
+    About {
+        description: for_agents_at_most(&whole.description),
         ..whole
     }
 }
@@ -63,10 +72,18 @@ fn said(words: &[&str]) -> String {
 }
 
 pub fn shortened(text: &str) -> String {
-    if text.chars().count() <= LONGEST {
+    at_most(LONGEST, text)
+}
+
+pub fn for_agents_at_most(text: &str) -> String {
+    at_most(LONGEST_FOR_AGENTS, text)
+}
+
+fn at_most(longest: usize, text: &str) -> String {
+    if text.chars().count() <= longest {
         return text.to_owned();
     }
-    let kept: String = text.chars().take(LONGEST - 1).collect();
+    let kept: String = text.chars().take(longest - 1).collect();
     let kept = kept
         .rsplit_once(' ')
         .map_or(kept.as_str(), |(kept, _)| kept);

@@ -67,7 +67,7 @@ pub(super) async fn look(gateway: Gateway, repository: String) -> Did {
         return Err(Unusable::AsLongAsItsThis(refused.why).into());
     }
     let same = is.filter(|its| its.commit == head.commit);
-    let same = same.filter(|its| folder.join(&its.sum).exists());
+    let same = same.filter(|its| its.has_whole_abouts && folder.join(&its.sum).exists());
     let (newest, coming) = match same {
         Some(same) => {
             let (name, is_yours) = (head.name, head.is_yours);
@@ -176,6 +176,7 @@ pub(super) async fn fetch(
         commit: head.commit.clone(),
         sum,
         is_yours: head.is_yours,
+        has_whole_abouts: true,
         skills,
         waiting: BTreeSet::new(),
         since_ms: 0,

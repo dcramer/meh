@@ -17,9 +17,11 @@ use meh_link::api::{
     },
     work::{Key, Kind},
 };
+use meh_link::servers::CONNECTORS;
 use meh_proto::skills::Picked;
 use mehd::worker::{Cleanup, OnUnsaved};
 use std::{
+    os::unix::fs::PermissionsExt,
     path::Path,
     pin::Pin,
     task::{Context, Poll, ready},
@@ -217,10 +219,35 @@ async fn look_again(remote: &Remote, once_it_rests: &str) {
     remote.app.ask(all).await.unwrap();
 }
 
+async fn asks(desk: &Desk, thread: ThreadId, method: &str, params: serde_json::Value) -> String {
+    let asked = desk.proxy().agent(desk, thread, CONNECTORS, method, params);
+    asked.await.unwrap().to_string()
+}
+
+async fn reads(
+    desk: &Desk,
+    thread: ThreadId,
+    skill: &str,
+    files: &[&str],
+) -> Result<String, String> {
+    let skill = format!("acme-skills:{skill}");
+    let asked = json!({"name": "skill_read", "arguments": {"skill": skill, "files": files}});
+    let answer = asks(desk, thread, "tools/call", asked).await;
+    let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    let said = answer["content"][0]["text"].as_str().unwrap().to_owned();
+    match answer["isError"] == true {
+        true => Err(said),
+        false => Ok(said),
+    }
+}
+
 async fn has(desk: &Desk, thread: ThreadId, skill: &str) -> Option<String> {
-    let folders = desk.skills(thread).await;
-    let read = |folder: &Path| std::fs::read_to_string(folder.join(skill).join("SKILL.md")).ok();
-    folders.iter().find_map(|its| read(&its.join("skills")))
+    reads(desk, thread, skill, &[]).await.ok()
+}
+
+fn folder_in(said: &str) -> PathBuf {
+    let (_, rest) = said.split_once("Its folder is ").unwrap();
+    rest.split_once(". ").unwrap().0.into()
 }
 
 async fn has_in_time(
@@ -281,6 +308,32 @@ async fn a_thread_anywhere_has_the_skills_you_picked_and_others_changes_wait() {
     assert_eq!(has(&remote.desk, thread, "test").await, None);
     assert_eq!(repository.archives(), 1);
 
+    let stand_in = remote.desk.skills(thread).await[0].join("skills/ship/SKILL.md");
+    let stand_in = std::fs::read_to_string(stand_in).unwrap();
+    assert!(stand_in.contains("From the repository acme/skills. Ships it"));
+    assert!(stand_in.contains(r#"{"skill":"acme-skills:ship"}"#));
+    assert_eq!(remote.desk.mcp_servers(thread), [CONNECTORS]);
+    let since = remote.start("since").await;
+    let tools = asks(&remote.desk, since, "tools/list", json!({})).await;
+    assert!(tools.contains("skill_read"), "also without a connector");
+    let said = reads(&remote.desk, thread, "ship", &[]).await.unwrap();
+    assert!(
+        said.starts_with("From the repository acme/skills."),
+        "{said}"
+    );
+    let first = folder_in(&said);
+    let how = first.join("more/how.md");
+    assert_eq!(std::fs::read_to_string(&how).unwrap(), "How.");
+    std::fs::set_permissions(&how, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::write(&how, "Changed by an agent").unwrap();
+    let said = reads(&remote.desk, thread, "ship", &["more/"])
+        .await
+        .unwrap();
+    assert!(said.ends_with("How."), "{said}");
+    assert!(!said.contains("Ships it"), "it has that already: {said}");
+    let none = reads(&remote.desk, thread, "ship", &["../test"]).await;
+    assert!(none.unwrap_err().contains("It has no ../test"));
+
     repository.push('2', SHIP_CHANGED);
     look_again(&remote, "acme/skills").await;
     let has_changed = |index: &Index| known(index).is_some_and(|its| its.changed == ["ship"]);
@@ -304,10 +357,13 @@ async fn a_thread_anywhere_has_the_skills_you_picked_and_others_changes_wait() {
     app.ask(update('2')).await.unwrap();
     let old = app.ask(file("SKILL.md")).await;
     assert!(refusal(old).contains("changed just now"));
-    has_in_time(&remote.desk, thread, "ship", |ship| {
-        ship.is_some_and(|ship| ship.ends_with('2'))
-    })
-    .await;
+    let is_new = |said: &Result<String, String>| said.as_ref().is_ok_and(|it| it.ends_with('2'));
+    let more = async || reads(&remote.desk, thread, "ship", &["."]).await;
+    let said = meh_testing::until(more, is_new).await.unwrap();
+    assert!(said.contains("name: ship"), "the whole skill again: {said}");
+    assert_eq!(std::fs::read_to_string(how).unwrap(), "How.");
+    let second = folder_in(&has(&remote.desk, thread, "ship").await.unwrap());
+    assert_ne!(first, second, "each version stays whole");
 
     repository.0.lock().unwrap().is_gone = true;
     look_again(&remote, "acme/skills").await;

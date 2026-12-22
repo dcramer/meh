@@ -1767,8 +1767,13 @@ impl Desk {
                 Source::Extension { .. } => its.name,
                 Source::Connector(_) | Source::Service { .. } => CONNECTORS.to_owned(),
             });
+        let project = self.0.worker.project(thread);
+        let has_skills = project.is_ok_and(|project| !self.skills_offered(project).is_empty());
+        let reads_skills = has_skills.then(|| CONNECTORS.to_owned());
         let mut seen = BTreeSet::new();
-        all.filter(|name| seen.insert(name.clone())).collect()
+        all.chain(reads_skills)
+            .filter(|name| seen.insert(name.clone()))
+            .collect()
     }
 
     pub fn mcp_server(&self, thread: ThreadId, at: &At) -> Result<proxy::Setup, String> {
@@ -1999,7 +2004,7 @@ impl Session {
                 .await
             }
             What::Skills(skills) => answer_now(skills, |its| {
-                desk.use_packs(its.packs);
+                desk.use_skills(its.packs, its.skills);
                 fine(())
             }),
             What::Notice(notice) => answer_now(notice, |its| {

@@ -1,5 +1,4 @@
 use super::{SHEET, TOOL, asked::Wanted};
-use crate::connectors::given::Given;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
@@ -9,8 +8,8 @@ use std::{
 const LONGEST_TEXT: usize = 100_000;
 const MOST_NAMED: usize = 40;
 
-pub struct Read<'a> {
-    pub given: &'a Given,
+pub struct Read {
+    pub from: String,
     pub all: Vec<String>,
     pub there: BTreeSet<String>,
     pub loads: bool,
@@ -54,7 +53,7 @@ fn shown(place: &Path) -> io::Result<String> {
     })
 }
 
-impl Read<'_> {
+impl Read {
     fn text(&self) -> io::Result<Option<String>> {
         let mut others = self.wanted.paths.iter().filter(|path| *path != SHEET);
         let only = others.next().filter(|_| others.next().is_none());
@@ -76,9 +75,8 @@ impl Read<'_> {
         not_yet.sort_unstable();
 
         let mut parts = vec![format!(
-            "From the connector {}, over MCP. Its folder is {}. It's read-only, so copy a file \
-             before you change it.",
-            self.given.serving.name,
+            "From {}. Its folder is {}. It's read-only, so copy a file before you change it.",
+            self.from,
             self.place.display()
         )];
         if !self.wanted.unknown.is_empty() {

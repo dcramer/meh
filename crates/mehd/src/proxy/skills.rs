@@ -1,5 +1,6 @@
 mod answer;
 mod asked;
+mod repository;
 
 use self::{
     answer::{Read, Told},
@@ -10,12 +11,15 @@ use crate::{
     connectors::given::Given,
     desk::{
         Desk,
-        skills::kept::{Held, Kept},
+        skills::{
+            kept::{Held, Kept},
+            offered::Offered,
+        },
     },
     log_error,
     mcp::{
         Answer, Cause, Refusal, is_about_the_gateway,
-        skills::{DIFFERS, GET, Resource, SHEET, SKILLS, Served},
+        skills::{DIFFERS, GET, Resource, SHEET, SKILLS, Served, is_a_program},
     },
     rpc,
 };
@@ -38,9 +42,9 @@ const AT_ONCE: usize = 4;
 pub fn tool() -> Value {
     json!({
         "name": TOOL,
-        "description": "Get a skill that a connector keeps, before you follow it. Call it when a \
-                        skill says so, or when the person names one you don't have. Its files \
-                        are saved in a folder, so you can run what's in it.",
+        "description": "Get a skill before you follow it. Call it when a skill says so, or when \
+                        the person names one you don't have. Its files are saved in a folder, so \
+                        you can run what's in it.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -99,7 +103,7 @@ fn why_not(state: &State, name: &str) -> String {
         ),
         false => format!(
             "no skill called {name} is on. The person can turn skills on in Settings, under \
-             Connectors"
+             Skills and Connectors"
         ),
     }
 }
@@ -119,6 +123,7 @@ fn isnt_there(why: &Refusal) -> bool {
 struct Reading<'a> {
     desk: &'a Desk,
     thread: ThreadId,
+    from: String,
     given: Given,
     held: Held,
     kept: Arc<Kept>,
@@ -226,13 +231,14 @@ impl Reading<'_> {
                 Err(changed) => return Err(changed),
             };
             if let Some(file) = files.iter().find(|file| file.path == path) {
-                self.held.put(&its, file, &content)?;
+                self.held
+                    .put(&its, file, &content, is_a_program(&content))?;
                 there.there.insert(path);
             }
         }
         let place = self.held.place(&its);
         let read = Read {
-            given: &self.given,
+            from: self.from.clone(),
             all: files.iter().map(|file| file.path.clone()).collect(),
             there: there.there,
             loads,
@@ -324,13 +330,21 @@ impl Proxy {
     ) -> Result<Told, String> {
         let project = desk.worker().project(thread);
         let project = project.map_err(|error| error.to_string())?;
-        let given = desk.given_as(project, &asked.skill);
-        let given = given.ok_or_else(|| why_not(&desk.state(), &asked.skill))?;
+        let offered = desk.skill_offered_as(project, &asked.skill);
+        let offered = offered.ok_or_else(|| why_not(&desk.state(), &asked.skill))?;
+        let (held, from) = (desk.skill_held_by(thread, &offered), offered.from());
+        let given = match offered {
+            Offered::Connector(given) => *given,
+            Offered::Repository(its) => {
+                return Box::pin(repository::reads(desk, thread, its, asked.clone())).await;
+            }
+        };
         let kept = desk.keeps_skills_of(&given.serving);
         let reading = Reading {
             desk,
             thread,
-            held: desk.skill_held_by(thread, &given),
+            from,
+            held,
             kept: Arc::new(kept.map_err(|error| error.to_string())?),
             given,
         };

@@ -6,7 +6,7 @@ use crate::gateway::{
 };
 use axum::{Router, extract::State as Shared, http::Uri};
 use meh_link::api::{
-    Scope,
+    Scope, What,
     members::RemoveDevice,
     profiles::RemoveProfile,
     settings::{Change, Pick},
@@ -246,7 +246,7 @@ async fn a_device_hears_of_its_packs_when_they_change_and_when_it_comes_back() {
     gateway.set(project(ProjectId::made_at(1), "meh")).unwrap();
     adds(&bench);
     let mut worker = Worker::joins(gateway, 2);
-    let is_told = |what: &meh_link::api::What| matches!(what, meh_link::api::What::Skills(_));
+    let is_told = |what: &What| matches!(what, What::Skills(_));
     worker.is_asked(is_told).await;
     finds(&bench, &version("1", false, &[("a", "1")]));
     worker.is_asked(is_told).await;
@@ -254,6 +254,58 @@ async fn a_device_hears_of_its_packs_when_they_change_and_when_it_comes_back() {
     assert!(worker.wasnt_asked(is_told));
     worker.comes_back(gateway);
     worker.is_asked(is_told).await;
+}
+
+#[tokio::test]
+async fn a_device_hears_all_that_a_skill_says_its_for_and_people_the_start_of_it() {
+    let bench = Bench::new();
+    let gateway = &bench.gateway;
+    gateway.set(project(ProjectId::made_at(1), "meh")).unwrap();
+    adds(&bench);
+    let picks = [Pick::Nothing, Pick::Also("a".into())];
+    for pick in picks {
+        let repository = ITS.to_owned();
+        gateway.set(Change::Skills { repository, pick }).unwrap();
+    }
+    let about = "Ships it. ".repeat(50);
+    let mut its = version("1", false, &[("a", "1"), ("b", "1")]);
+    its.skills.get_mut("a").unwrap().about.clone_from(&about);
+    finds(&bench, &its);
+    let mut worker = Worker::joins(gateway, 2);
+    let told = loop {
+        if let What::Skills(told) = worker.next_order().await.what {
+            break told;
+        }
+    };
+    let only_a = BTreeMap::from([("a".to_owned(), about)]);
+    assert_eq!(told.skills, BTreeMap::from([(ITS.to_owned(), only_a)]));
+    let shown = &gateway.index().skills[ITS].skills[0];
+    assert!(shown.about.ends_with('…'), "{}", shown.about);
+}
+
+#[tokio::test]
+async fn what_was_kept_with_short_descriptions_is_downloaded_once_more() {
+    let (repository, at) = Repository::starts().await;
+    repository.push('1', "skills/ship/SKILL.md");
+    let bench = Bench::with_github(&at);
+    adds(&bench);
+    let look = async || {
+        looking::look(bench.gateway.clone(), ITS.into())
+            .await
+            .unwrap()
+    };
+    look().await;
+    look().await;
+    assert_eq!(repository.archives(), 1);
+    let from_before = Version {
+        has_whole_abouts: false,
+        ..known(&bench).in_use[ITS].clone()
+    };
+    finds(&bench, &from_before);
+    look().await;
+    look().await;
+    assert_eq!(repository.archives(), 2);
+    assert!(known(&bench).in_use[ITS].has_whole_abouts);
 }
 
 #[tokio::test]

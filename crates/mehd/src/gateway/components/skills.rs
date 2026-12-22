@@ -9,13 +9,16 @@ mod store;
 mod tests;
 mod there;
 
-use crate::gateway::{
-    Result, Step, View,
-    base::{
-        Tx,
-        work::{Every, Job},
+use crate::{
+    gateway::{
+        Result, Step, View,
+        base::{
+            Tx,
+            work::{Every, Job},
+        },
+        shared::access::is_for,
     },
-    shared::access::is_for,
+    packs::about::shortened,
 };
 use meh_link::api::{
     KnownSkill, KnownSkills, News, order,
@@ -45,6 +48,7 @@ struct Version {
     commit: String,
     sum: String,
     is_yours: bool,
+    has_whole_abouts: bool,
     skills: BTreeMap<String, Skill>,
     waiting: BTreeSet<String>,
     since_ms: u64,
@@ -78,13 +82,14 @@ struct Known {
 }
 
 type Packs = BTreeMap<String, String>;
+type Abouts = BTreeMap<String, BTreeMap<String, String>>;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     known: Known,
     folder: PathBuf,
     tidied: Option<BTreeSet<String>>,
-    told: BTreeMap<DeviceId, Packs>,
+    told: BTreeMap<DeviceId, (Packs, Abouts)>,
     lists: there::Lists,
     brought: brought::Brought,
 }
@@ -140,7 +145,7 @@ fn since(had: Option<&Version>, version: Version, picked: &Picked, now_ms: u64) 
 fn shown(version: &Version, newest: &str) -> KnownSkills {
     let skills = version.skills.iter().map(|(name, skill)| KnownSkill {
         name: name.clone(),
-        about: skill.about.clone(),
+        about: shortened(&skill.about),
     });
     KnownSkills {
         name: version.name.clone(),
@@ -292,11 +297,25 @@ pub fn connected(view: &mut View, worker: DeviceId) {
 
 fn tell(view: &mut View, worker: DeviceId) {
     let packs = packs_for(view, worker);
+    let its = (packs.clone(), abouts_of(view, packs.keys()));
     let told = &mut view.mine_mut::<State>().told;
-    if told.get(&worker) != Some(&packs) {
-        told.insert(worker, packs.clone());
-        view.send(worker, order::Skills { packs });
+    if told.get(&worker) != Some(&its) {
+        told.insert(worker, its.clone());
+        let (packs, skills) = its;
+        view.send(worker, order::Skills { packs, skills });
     }
+}
+
+fn abouts_of<'a>(view: &View, repositories: impl Iterator<Item = &'a String>) -> Abouts {
+    let (listed, known) = (&view.index().state.skills, &view.mine::<State>().known);
+    let abouts = repositories.filter_map(|repository| {
+        let picked = &listed.get(repository)?.picked;
+        let skills = known.in_use.get(repository)?.skills.iter();
+        let on = skills.filter(|(name, _)| picked.has(name));
+        let on = on.map(|(name, skill)| (name.clone(), skill.about.clone()));
+        Some((repository.clone(), on.collect()))
+    });
+    abouts.collect()
 }
 
 fn packs_for(view: &View, worker: DeviceId) -> Packs {

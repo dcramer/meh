@@ -1,7 +1,7 @@
 use super::{LARGEST_ANSWER, Refusal, TOO_LARGE};
 use crate::packs::{NOT_TEXT, is_a_name, is_a_sum, stays_inside, sum_of};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use percent_encoding::percent_decode_str;
+use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -91,6 +91,28 @@ impl Served {
         }
         its.check_files()?;
         Ok(its)
+    }
+
+    pub fn of_files<'a>(name: &str, files: impl Iterator<Item = (&'a str, &'a [u8])>) -> Self {
+        let at = |path: &str| {
+            let parts = path.split('/');
+            let parts = parts.map(|part| utf8_percent_encode(part, NON_ALPHANUMERIC).to_string());
+            format!("skill://{name}/{}", parts.collect::<Vec<_>>().join("/"))
+        };
+        let resources = files.map(|(path, content)| Resource {
+            uri: match path {
+                SHEET => format!("skill://{name}/{SHEET}"),
+                _ => at(path),
+            },
+            digest: format!("sha256:{}", sum_of(content)),
+            size: content.len() as u64,
+        });
+        let said = json!({"name": name, "description": name});
+        Self {
+            uri: format!("skill://{name}/{SHEET}"),
+            frontmatter: said.as_object().cloned().unwrap_or_default(),
+            resources: Resources::Fixed(resources.collect()),
+        }
     }
 
     fn check_files(&self) -> Result<(), String> {

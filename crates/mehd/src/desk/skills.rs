@@ -1,9 +1,10 @@
 mod guide;
 pub mod kept;
+pub mod offered;
 mod served;
 mod uncommitted;
 
-use self::uncommitted::UNCOMMITTED;
+use self::{offered::OfRepository, uncommitted::UNCOMMITTED};
 use super::{Desk, last_used};
 use crate::{
     adapter::Looks,
@@ -11,15 +12,14 @@ use crate::{
     habitat::LivesIn,
     home::Home,
     log_error,
-    packs::{Pack, about::shortened, is_a_sum, sum_of},
+    packs::{about::shortened, is_a_name, is_a_sum, sum_of},
     repository::{self, ForAgents, Toward, for_agents, included_for_agents},
-    way::Way,
     words::say,
 };
 use meh_link::{api::for_worker, shared::State};
 use meh_proto::{
     id::{ProjectId, ThreadId},
-    skills::{Picked, Skill, pack_name},
+    skills::Skill,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -31,7 +31,6 @@ use std::{
     time::Duration,
 };
 
-const FETCH: Duration = Duration::from_secs(30);
 const NEWEST_WITHIN: Duration = Duration::from_secs(5);
 const LIST: Duration = Duration::from_secs(30);
 const KEEP_UNUSED: Duration = Duration::from_secs(14 * 24 * 60 * 60);
@@ -47,51 +46,44 @@ pub struct Skills {
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Known {
-    packs: BTreeMap<String, String>,
-    wanted: BTreeMap<ProjectId, Vec<Wanted>>,
+    in_use: BTreeMap<String, InUse>,
+    for_projects: BTreeMap<ProjectId, Vec<String>>,
+}
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct InUse {
+    sum: String,
+    abouts: BTreeMap<String, String>,
 }
 
 impl Known {
     fn follow(&mut self, state: &State) {
-        let wanted = |project| {
+        let its = |project| {
             let its = state.skills_for(project);
-            let its = its.filter_map(|(repository, picked)| {
-                let sum = self.packs.get(repository).filter(|sum| is_a_sum(sum))?;
-                Some(Wanted {
-                    repository: repository.to_owned(),
-                    sum: sum.clone(),
-                    picked: picked.clone(),
-                })
-            });
-            its.collect::<Vec<_>>()
+            its.map(|(repository, _)| repository.to_owned()).collect()
         };
-        let projects = state.projects.keys();
-        let all = projects.map(|project| (*project, wanted(*project)));
-        self.wanted = all.filter(|(_, wanted)| !wanted.is_empty()).collect();
-    }
-}
-
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-struct Wanted {
-    repository: String,
-    sum: String,
-    picked: Picked,
-}
-
-impl Wanted {
-    fn folder(&self) -> io::Result<String> {
-        let what = serde_json::to_vec(&(&self.sum, &self.picked))?;
-        let key = &sum_of(&what)[..16];
-        Ok(format!("{}-{key}", pack_name(&self.repository)))
+        let all = state
+            .projects
+            .keys()
+            .map(|project| (*project, its(*project)));
+        self.for_projects = all
+            .filter(|(_, its): &(_, Vec<_>)| !its.is_empty())
+            .collect();
     }
 
-    fn lay_out(&self, pack: &Pack, folder: &Path) -> io::Result<()> {
-        let skills = folder.join("skills");
-        pack.put_in(&skills, |skill| self.picked.has(skill))?;
-        std::fs::create_dir_all(&skills)?;
-        link_all(&skills, &folder.join(".agents/skills"))?;
-        let about = format!("Skills from {}", self.repository);
-        make_a_plugin(folder, &pack_name(&self.repository), &about, &self.sum)
+    fn of(&self, project: ProjectId) -> Vec<OfRepository> {
+        let repositories = self.for_projects.get(&project).into_iter().flatten();
+        let in_use = repositories.filter_map(|its| Some((its, self.in_use.get(its)?)));
+        let skills = in_use.flat_map(|(repository, its)| {
+            its.abouts.iter().map(|(name, about)| OfRepository {
+                repository: repository.clone(),
+                sum: its.sum.clone(),
+                name: name.clone(),
+                about: about.clone(),
+            })
+        });
+        skills.collect()
     }
 }
 
@@ -101,19 +93,6 @@ fn make_a_plugin(folder: &Path, name: &str, about: &str, sum: &str) -> io::Resul
         let manifest = folder.join(manifest);
         std::fs::create_dir_all(manifest.parent().unwrap_or(folder))?;
         std::fs::write(manifest, plugin.to_string())?;
-    }
-    Ok(())
-}
-
-fn link_all(from: &Path, to: &Path) -> io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let to = to.join(entry.file_name());
-        match entry.file_type()?.is_dir() {
-            true => link_all(&entry.path(), &to)?,
-            false => std::fs::hard_link(entry.path(), to)?,
-        }
     }
     Ok(())
 }
@@ -149,18 +128,6 @@ impl Skills {
         Ok(folder)
     }
 
-    async fn ready(&self, wanted: &Wanted, way: Option<&Way>) -> Result<PathBuf, String> {
-        let name = wanted.folder().map_err(say)?;
-        let lay_out = async |folder: &Path| {
-            let way = way.ok_or("this device isn't connected to the gateway")?;
-            let fetched = tokio::time::timeout(FETCH, way.skills(&wanted.sum)).await;
-            let fetched = fetched.map_err(|_| "the gateway took too long to send them")??;
-            let pack = Pack::read(&fetched, &wanted.sum).map_err(say)?;
-            wanted.lay_out(&pack, folder).map_err(say)
-        };
-        self.laid_out(&name, lay_out).await
-    }
-
     pub async fn forget_unused(&self) -> io::Result<()> {
         let _one = self.laying.lock().await;
         let folders = match std::fs::read_dir(&self.folder) {
@@ -177,6 +144,20 @@ impl Skills {
     }
 }
 
+fn is_only_here(copied: Vec<String>) -> impl Fn(&Skill) -> bool {
+    let copied = copied.into_iter().filter_map(|file| {
+        let skill = Path::new(&file)
+            .parent()
+            .filter(|_| file.ends_with("/SKILL.md"))?;
+        Some(skill.file_name()?.to_str()?.to_owned())
+    });
+    let copied: BTreeSet<_> = copied.collect();
+    move |skill| match skill.name.split_once(':') {
+        Some((UNCOMMITTED, _)) => true,
+        _ => skill.is_only_here || copied.contains(&skill.name),
+    }
+}
+
 impl Desk {
     fn know_skills(&self, change: impl FnOnce(&mut Known)) {
         let mut known = self.0.skills.known.lock().unwrap();
@@ -188,12 +169,19 @@ impl Desk {
         }
     }
 
-    pub(super) fn use_packs(&self, packs: BTreeMap<String, String>) {
-        let state = self.state();
-        self.know_skills(|known| {
-            known.packs = packs;
-            known.follow(&state);
+    pub(super) fn use_skills(
+        &self,
+        packs: BTreeMap<String, String>,
+        mut abouts: BTreeMap<String, BTreeMap<String, String>>,
+    ) {
+        let packs = packs.into_iter().filter(|(_, sum)| is_a_sum(sum));
+        let in_use = packs.map(|(repository, sum)| {
+            let mut abouts = abouts.remove(&repository).unwrap_or_default();
+            abouts.retain(|name, _| is_a_name(name));
+            (repository, InUse { sum, abouts })
         });
+        let in_use = in_use.collect();
+        self.know_skills(|known| known.in_use = in_use);
     }
 
     pub(super) fn follow_skills(&self, state: &State) {
@@ -216,22 +204,12 @@ impl Desk {
     }
 
     async fn packs(&self, project: ProjectId) -> Vec<PathBuf> {
-        let known = self.0.skills.known.lock().unwrap().clone();
-        let way = self.0.way.lock().unwrap().clone();
         let mut ready = vec![];
-        for wanted in known.wanted.get(&project).into_iter().flatten() {
-            match self.0.skills.ready(wanted, way.as_ref()).await {
-                Ok(folder) => ready.push(folder),
-                Err(error) => tracing::warn!(
-                    "exception.message" = %error, "a thread starts without some of its skills"
-                ),
-            }
-        }
-        for folder in self.connector_skills(project).await {
+        for folder in self.skill_stand_ins(project).await {
             match folder {
                 Ok(folder) => ready.push(folder),
                 Err(error) => tracing::warn!(
-                    "exception.message" = %error, "a thread starts without a connector's skills"
+                    "exception.message" = %error, "a thread starts without some of its skills"
                 ),
             }
         }
@@ -252,28 +230,6 @@ impl Desk {
 
     pub(super) fn is_folder(&self, project: ProjectId) -> bool {
         self.state().is_folder(project)
-    }
-
-    fn is_only_here(
-        &self,
-        project: ProjectId,
-        copied: Vec<String>,
-    ) -> impl Fn(&Skill) -> bool + use<> {
-        let known = self.0.skills.known.lock().unwrap();
-        let picked = known.wanted.get(&project).into_iter().flatten();
-        let picked: BTreeSet<_> = picked.map(|its| pack_name(&its.repository)).collect();
-        let copied = copied.into_iter().filter_map(|file| {
-            let skill = Path::new(&file)
-                .parent()
-                .filter(|_| file.ends_with("/SKILL.md"))?;
-            Some(skill.file_name()?.to_str()?.to_owned())
-        });
-        let copied: BTreeSet<_> = copied.collect();
-        move |skill| match skill.name.split_once(':') {
-            Some((from, _)) if picked.contains(from) => false,
-            Some((UNCOMMITTED, _)) => true,
-            _ => skill.is_only_here || copied.contains(&skill.name),
-        }
     }
 
     async fn copied(&self, project: ProjectId) -> Vec<String> {
@@ -364,7 +320,7 @@ impl Desk {
     }
 
     pub(super) async fn list_skills(&self, of: for_worker::Skills) -> Result<Vec<Skill>, String> {
-        let is_only_here = self.is_only_here(of.project, self.copied(of.project).await);
+        let is_only_here = is_only_here(self.copied(of.project).await);
         let list = async {
             let its_agents = match of.thread {
                 Some(thread) => self.0.worker.skills(thread).await,
@@ -380,7 +336,7 @@ impl Desk {
         let mut names = BTreeSet::new();
         let first = listed
             .into_iter()
-            .filter(|its| !served::is_a_connectors(its))
+            .filter(|its| !offered::is_a_stand_in(its))
             .filter(|its| names.insert(its.name.clone()));
         let short = first.map(|its| Skill {
             about: shortened(&its.about),
@@ -394,43 +350,16 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::packs::Packed;
-    use meh_link::pairing::Bytes;
-
-    fn pack() -> Pack {
-        let file = |text: &str| Packed {
-            is_program: false,
-            content: Bytes(text.as_bytes().to_vec()),
-        };
-        let skill = |text: &str| [("SKILL.md".to_owned(), file(text))].into();
-        let skills = [("ship", "Ship."), ("test", "Test.")];
-        Pack {
-            skills: skills
-                .map(|(name, text)| (name.to_owned(), skill(text)))
-                .into(),
-        }
-    }
 
     #[tokio::test]
-    async fn only_whats_picked_is_laid_out_and_only_until_its_long_unused() {
+    async fn a_folder_is_laid_out_once_and_goes_when_its_long_unused() {
         let home = meh_testing::Folder::new().holds(Home);
         let skills = Skills::new(&home, Known::default());
-        let wanted = Wanted {
-            repository: "acme/agent.skills".to_owned(),
-            sum: pack().written().unwrap().0,
-            picked: Picked::Only(["ship".to_owned()].into()),
-        };
-        let folder = skills.folder.join(wanted.folder().unwrap());
-        assert!(skills.ready(&wanted, None).await.is_err());
-        wanted.lay_out(&pack(), &folder).unwrap();
-        assert_eq!(skills.ready(&wanted, None).await.unwrap(), folder);
-        for root in ["skills", ".agents/skills"] {
-            assert!(folder.join(root).join("ship/SKILL.md").exists());
-            assert!(!folder.join(root).join("test").exists());
-        }
-        let manifest = std::fs::read(folder.join(".claude-plugin/plugin.json")).unwrap();
-        let manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
-        assert_eq!(manifest["name"], "acme-agent-skills");
+        let lays = async |_: &Path| Err("nothing lays it out".to_owned());
+        assert!(skills.laid_out("its", lays).await.is_err());
+        let makes = async |folder: &Path| std::fs::create_dir_all(folder).map_err(say);
+        let folder = skills.laid_out("its", makes).await.unwrap();
+        assert_eq!(skills.laid_out("its", lays).await.unwrap(), folder);
         skills.forget_unused().await.unwrap();
         assert!(folder.exists());
         last_used::was_long_ago(&folder);

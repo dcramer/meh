@@ -2,6 +2,7 @@ use crate::mcp::skills::{File, SHEET};
 use serde_json::Value;
 use std::{collections::BTreeSet, path::Path};
 
+#[derive(Clone)]
 pub struct Asked {
     pub skill: String,
     files: Vec<String>,

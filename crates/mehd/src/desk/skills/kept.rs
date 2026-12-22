@@ -1,6 +1,7 @@
 use crate::{
     habitat::delete,
-    mcp::skills::{File, Resource, Served, is_a_program},
+    mcp::skills::{File, Resource, Served},
+    packs::Pack,
 };
 use std::{
     collections::BTreeSet,
@@ -64,6 +65,19 @@ impl Kept {
 
     pub fn keep(&self, is: &Resource, content: &[u8]) -> io::Result<()> {
         write_whole(&self.of(is), content, READ_NOT_RUN)
+    }
+
+    pub fn pack(&self, sum: &str) -> Option<Pack> {
+        let place = self.0.join(sum);
+        let pack = Pack::read(&fs::read(&place).ok()?, sum).ok()?;
+        Self::is_used(&place);
+        Some(pack)
+    }
+
+    pub fn keep_pack(&self, sum: &str, sent: &[u8]) -> io::Result<Pack> {
+        let pack = Pack::read(sent, sum)?;
+        write_whole(&self.0.join(sum), sent, READ_NOT_RUN)?;
+        Ok(pack)
     }
 
     fn entry_of(&self, sum: &str) -> PathBuf {
@@ -153,7 +167,7 @@ impl Held {
         self.folder.join(format!("{}-{:.SUM$}", self.name, sum))
     }
 
-    pub fn put(&self, its: &Served, file: &File, content: &[u8]) -> io::Result<()> {
+    pub fn put(&self, its: &Served, file: &File, content: &[u8], runs: bool) -> io::Result<()> {
         let _alone = no_other_changes();
         let root = self.place(its);
         let place = root.join(&file.path);
@@ -164,7 +178,7 @@ impl Held {
             fs::create_dir_all(folder)?;
             fs::set_permissions(folder, fs::Permissions::from_mode(MAY_BE_ADDED_TO))?;
         }
-        let mode = match is_a_program(content) {
+        let mode = match runs {
             true => ONLY_READ,
             false => READ_NOT_RUN,
         };
@@ -246,8 +260,9 @@ mod tests {
         assert_eq!(held.checked(&its).unwrap(), OnDisk::default());
 
         let files = its.files().unwrap();
-        held.put(&its, &files[1], b"More.").unwrap();
-        held.put(&its, &files[0], REFUNDS.as_bytes()).unwrap();
+        held.put(&its, &files[1], b"More.", false).unwrap();
+        held.put(&its, &files[0], REFUNDS.as_bytes(), false)
+            .unwrap();
         let place = held.place(&its);
         let more = place.join("more/a b.md");
         assert_eq!(fs::read_to_string(&more).unwrap(), "More.");
@@ -272,7 +287,7 @@ mod tests {
             assert!(place.join(gone).symlink_metadata().is_err(), "{gone}");
         }
         assert!(Path::new("/etc").exists());
-        held.put(&its, &files[1], b"More.").unwrap();
+        held.put(&its, &files[1], b"More.", false).unwrap();
         assert_eq!(fs::read_to_string(&more).unwrap(), "More.");
     }
 
