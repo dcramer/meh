@@ -314,11 +314,22 @@ async fn post_one(
         Ok(response) => response,
         Err(error) => return Attempt::Retry(error.to_string()),
     };
-    match response.status().as_u16() {
+    let status = response.status().as_u16();
+    let body_text = response.text().await.unwrap_or_default();
+    match status {
         200 => Attempt::Sent,
-        401 | 403 | 410 => Attempt::Unregistered,
-        429 | 500..=599 => Attempt::Retry(format!("push relay returned {}", response.status())),
-        _ => Attempt::Drop,
+        401 | 403 | 410 => {
+            tracing::warn!(status, body = %body_text, "push relay rejected registration");
+            Attempt::Unregistered
+        }
+        429 | 500..=599 => {
+            tracing::warn!(status, body = %body_text, "push relay temporary error");
+            Attempt::Retry(format!("push relay returned {status}"))
+        }
+        _ => {
+            tracing::warn!(status, body = %body_text, "push relay refused payload");
+            Attempt::Drop
+        }
     }
 }
 
