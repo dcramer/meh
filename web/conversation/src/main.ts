@@ -110,7 +110,7 @@ const panel: Panel = {
   openWhole,
 };
 const viewer = new Viewer(send, panel, tellClosable);
-const menu = new MessageMenu(send, tellClosable);
+const menu = new MessageMenu(send, tellClosable, () => host.platform !== "mobile");
 const opened = new Set<string>();
 const wholeSteps = new WholeSteps((seq) => send({ call: "needStep", seq }));
 const wholeTurns = new Asks<true>((seq) => send({ call: "needTurn", seq }));

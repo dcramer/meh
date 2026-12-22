@@ -1395,6 +1395,14 @@ test("a right-click on what you selected gets the system's own menu", async () =
   assert.equal(await tab.run("return document.querySelector('.menu').hidden"), true);
 });
 
+test("a right-click beside the messages opens no menu, also not the browser's", async () => {
+  const { tab } = await host.open("finished");
+  await tab.run("addEventListener('contextmenu', (event) => { window.isStopped = event.defaultPrevented; })");
+  await tab.rightClick(".scroll");
+  assert.equal(await tab.run("return window.isStopped"), true);
+  assert.equal(await tab.run("return document.querySelector('.menu').hidden"), true);
+});
+
 test("the phone's menu copies the message you hold, or the answer when it's something else", async () => {
   const { tab } = await host.open("finished", { platform: "mobile", width: 390 });
   assert.equal(await tab.run("return [...document.querySelectorAll('.stamp')].some((stamp) => stamp.checkVisibility())"), false);

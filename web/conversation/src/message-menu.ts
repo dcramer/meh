@@ -11,11 +11,13 @@ export class MessageMenu {
   readonly el = el("div", { class: "menu", hidden: true });
   #send: Send;
   #changed: () => void;
+  #hasMouse: () => boolean;
   #hadSelection = false;
   #closing: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(send: Send, changed: () => void) {
+  constructor(send: Send, changed: () => void, hasMouse: () => boolean) {
     this.#send = send;
+    this.#hasMouse = hasMouse;
     this.#changed = changed;
     this.el.setAttribute("role", "menu");
     document.addEventListener("pointerdown", ({ target }) => {
@@ -42,9 +44,10 @@ export class MessageMenu {
   #asked(event: MouseEvent) {
     const at = event.target as Element;
     if (this.el.contains(at)) return event.preventDefault();
+    if (this.#hadSelection || at.closest(HAS_ITS_OWN_MENU)) return;
     const message = messageAt(at);
-    if (!message?.said || this.#hadSelection || at.closest(HAS_ITS_OWN_MENU)) return;
-    event.preventDefault();
+    if (message?.said || this.#hasMouse()) event.preventDefault();
+    if (!message?.said) return this.close();
     getSelection()?.removeAllRanges();
     this.#show(message, event.clientX, event.clientY);
   }
