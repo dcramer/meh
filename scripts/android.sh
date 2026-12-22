@@ -6,7 +6,7 @@ export ANDROID_HOME=${ANDROID_HOME:-$HOME/Android/Sdk}
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
 apk=$PWD/android/app/build/outputs/apk/debug/app-debug.apk
 shots=$PWD/target/android-shots
-app=tools.meh.phone
+app=tools.meh.phone.dev
 
 fail() { echo "$*" >&2; exit 1; }
 
@@ -90,7 +90,7 @@ capture() {
   device logcat -c
   if [ "$look" = dark ]; then night=yes; else night=no; fi
   device shell cmd uimode night "$night" >/dev/null
-  device shell am start -S -W -n "$app/.MainActivity" --es MehShot "$screen" --es MehLook "$look" \
+  device shell am start -S -W -n "$app/tools.meh.phone.MainActivity" --es MehShot "$screen" --es MehLook "$look" \
     --es MehMock "$(quoted "$scenario")" --ez MehMockInstant true "$@"
   if ! device logcat -e ready -m 1 -s MehShot; then
     device logcat -d -s MehShot AndroidRuntime chromium libc >&2

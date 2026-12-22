@@ -244,7 +244,7 @@ fn each_stop() -> Vec<(&'static str, House)> {
         match later {
             migrate::Step::Sql(sql) => tx.execute_batch(sql).unwrap(),
             migrate::Step::Saves(_) => {}
-            migrate::Step::Code(step) | migrate::Step::Rewrite(step) => step(&tx).unwrap(),
+            migrate::Step::Code(_, step) | migrate::Step::Rewrite(_, step) => step(&tx).unwrap(),
         }
     }
     tx.pragma_update(None, "user_version", STEPS.len() as i64)

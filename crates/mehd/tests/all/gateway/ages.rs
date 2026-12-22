@@ -1,14 +1,13 @@
-use super::*;
+use super::{
+    builds::{Fake, Handed, How, LINUX, NEW, give, new},
+    *,
+};
 use meh_link::{
-    api::{NewVersion, Report, UpdateThere, WorkerInfo},
+    api::{NewVersion, UpdateThere, updates::Updating},
     concern::Concern,
     release::Version,
 };
-use meh_proto::thread::Summary;
-use std::{
-    collections::BTreeMap,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const MINUTE: u64 = 60 * 1000;
 const HOUR: u64 = 60 * MINUTE;
@@ -20,62 +19,37 @@ pub(super) fn now_ms() -> u64 {
 }
 
 struct Old {
-    net: Net,
-    app: Client,
-    id: DeviceId,
-    link: u64,
-    info: WorkerInfo,
+    group: Handed,
+    device: Fake,
 }
 
 impl Old {
     async fn new() -> Self {
-        let net = Net::new().await;
-        let app = net.join("laptop", DeviceKind::App).await;
-        let worker = net.join("gpu-01", DeviceKind::Computer).await;
-        let id = worker.paired().device;
-        let (link, _) = net.gateway.link(id);
-        let info = WorkerInfo {
-            update: UpdateThere {
-                release: "0.0.1".into(),
-                ..UpdateThere::default()
-            },
-            ..WorkerInfo::default()
-        };
-        let old = Self {
-            net,
-            app,
-            id,
-            link,
-            info,
-        };
-        old.says_hello(BTreeMap::new());
+        let group = Handed::new().await;
+        give(&group.app, &[&new(LINUX, NEW, 1000)]).await;
+        group.own.gets(&[NEW]).await;
+        group.own.restarts_as_new();
+        let old = Self::without_a_newer_one(group).await;
+        let failed = |is: &Updating| is.why_it_failed().is_some();
+        old.device.shows(failed).await;
         old
     }
 
-    fn reports(&self, report: Report) {
-        let gateway = &self.net.gateway;
-        assert!(gateway.report(self.id, self.link, vec![report]).unwrap());
+    async fn without_a_newer_one(group: Handed) -> Self {
+        let device = Fake::joins(&group.net, "gpu-01", LINUX, "0.1.0").await;
+        device.is_on(How::Refuses);
+        Self { group, device }
     }
 
-    fn says_hello(&self, threads: BTreeMap<ThreadId, (ProjectId, Summary)>) {
-        self.reports(Report::Hello {
-            info: self.info.clone(),
-            threads,
-            projects: BTreeMap::new(),
-            profiles: Default::default(),
-            there: Default::default(),
-            parts: 0,
-        });
-    }
-
-    fn says(&self) {
-        let info = self.info.clone();
-        self.reports(Report::Info { info });
+    fn says(&self, change: impl FnOnce(&mut UpdateThere)) {
+        change(&mut self.device.info.lock().unwrap().update);
+        self.device.is_on(How::Refuses);
     }
 
     fn is_outdated(&self, now: u64) -> bool {
-        self.net.gateway.tick(now);
-        let device = &self.net.gateway.index().state.devices[&self.id];
+        let gateway = &self.group.net.gateway;
+        gateway.tick(now);
+        let device = &gateway.index().state.devices[&self.device.id];
         assert_eq!(device.takes_threads(), !device.is_outdated());
         assert!(device.may_have_keys(), "what's running can finish");
         device.is_outdated()
@@ -84,7 +58,7 @@ impl Old {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_two_weeks_behind_takes_no_threads_until_its_updated() {
-    let mut old = Old::new().await;
+    let old = Old::new().await;
     let start = now_ms() + MINUTE;
     assert!(!old.is_outdated(start + 13 * DAY));
     let due = start + 14 * DAY;
@@ -92,13 +66,12 @@ async fn a_device_two_weeks_behind_takes_no_threads_until_its_updated() {
     assert!(!old.is_outdated(due + HOUR - 1));
     assert!(old.is_outdated(due + HOUR));
 
-    let itself = Asks::Settle(old.id, Concern::Outdated);
-    let refused = itself.by(&old.app).await;
+    let itself = Asks::Settle(old.device.id, Concern::Outdated);
+    let refused = itself.by(&old.group.app).await;
     assert!(refusal(refused).contains("once the device is updated"));
 
-    old.info.update.release = Version::own().to_string();
-    old.says();
-    let device = &old.net.gateway.index().state.devices[&old.id];
+    old.says(|update| update.release = Version::own().to_string());
+    let device = &old.group.net.gateway.index().state.devices[&old.device.id];
     assert!(!device.is_outdated(), "at once, not at the next look");
 }
 
@@ -106,30 +79,26 @@ async fn a_device_two_weeks_behind_takes_no_threads_until_its_updated() {
 async fn a_device_that_was_off_gets_an_hour_from_when_its_back() {
     let old = Old::new().await;
     let due = now_ms() + 30 * DAY;
-    old.net.gateway.unlink(old.id, old.link);
+    old.device.is_off();
     assert!(!old.is_outdated(due), "it's off, so there's no hurry");
-    let (link, _) = old.net.gateway.link(old.id);
-    let old = Old { link, ..old };
-    old.says_hello(BTreeMap::new());
+    old.device.is_on(How::Refuses);
     assert!(!old.is_outdated(due + DAY));
     assert!(old.is_outdated(due + DAY + HOUR));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_update_thats_coming_is_waited_for_and_one_that_failed_isnt() {
-    let mut old = Old::new().await;
+    let old = Old::new().await;
     let due = now_ms() + 15 * DAY;
     let new = NewVersion {
         version: Version::own().to_string(),
         ..NewVersion::default()
     };
-    old.info.update.next = Some(new.clone());
-    old.says();
+    old.says(|update| update.next = Some(new.clone()));
     assert!(!old.is_outdated(due));
     assert!(!old.is_outdated(due + 5 * HOUR), "it's installing");
     let problem = Some("the disk is full".to_owned());
-    old.info.update.next = Some(NewVersion { problem, ..new });
-    old.says();
+    old.says(|update| update.next = Some(NewVersion { problem, ..new }));
     assert!(old.is_outdated(due + 6 * HOUR));
 }
 
@@ -137,7 +106,7 @@ async fn an_update_thats_coming_is_waited_for_and_one_that_failed_isnt() {
 async fn nobody_waits_for_an_update_you_have_to_start() {
     let old = Old::new().await;
     let off = Asks::Set(Change::AutomaticUpdates { on: false });
-    change(&old.app, [off]).await;
+    change(&old.group.app, [off]).await;
     assert!(!old.is_outdated(now_ms() + 13 * DAY));
     assert!(old.is_outdated(now_ms() + 15 * DAY));
 }
@@ -152,7 +121,9 @@ async fn a_thread_on_an_outdated_device_takes_no_messages() {
         (thread, index.threads[&thread].clone())
     };
     let old = Old::new().await;
-    old.says_hello([(thread, (listed.project, listed.summary))].into());
+    let its = (listed.project, listed.summary);
+    old.device.threads.lock().unwrap().insert(thread, its);
+    old.device.is_on(How::Refuses);
     let due = now_ms() + 15 * DAY;
     old.is_outdated(due);
     assert!(old.is_outdated(due + HOUR));
@@ -162,10 +133,18 @@ async fn a_thread_on_an_outdated_device_takes_no_messages() {
         content: vec![Block::text("more")],
         seen: None,
     };
-    let sent = old.app.ask(more).await;
+    let sent = old.group.app.ask(more).await;
     let Err(ClientError::Refused { code, message }) = sent else {
         panic!("{sent:?}");
     };
     assert_eq!(code, ErrorCode::DeviceTooOld);
     assert_eq!(message, "gpu-01 has to update first");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_the_gateway_has_nothing_for_isnt_outdated() {
+    let old = Old::without_a_newer_one(Handed::new().await).await;
+    let due = now_ms() + 15 * DAY;
+    old.is_outdated(due);
+    assert!(!old.is_outdated(due + HOUR));
 }

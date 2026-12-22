@@ -11,6 +11,7 @@ use crate::{
 };
 use gpui_kit::{component::input::InputState, *};
 use meh_desktop::{
+    brings::Brings,
     setup::{self, Joining},
     ssh::{self, Doing, Goal, Kind, News, Question, Reached, SshError},
 };
@@ -188,8 +189,11 @@ impl Shell {
 
     fn reach_for(&mut self, host: String, goal: Goal, window: &mut Window, cx: &mut Context<Self>) {
         let hub = self.hub.read(cx);
-        let carried = hub.updates.carried.clone();
-        let mut following = ssh::set_up(&hub.runtime(), host.clone(), goal, carried);
+        let brings = match goal {
+            Goal::Join { .. } => hub.brings_to_join(),
+            Goal::Gateway { .. } => Brings::for_a_gateway(hub.updates.carried.clone()),
+        };
+        let mut following = ssh::set_up(&hub.runtime(), host.clone(), goal, brings);
         let task = cx.spawn_in(window, async move |shell, cx| {
             while let Some(news) = following.news.recv().await {
                 let told =

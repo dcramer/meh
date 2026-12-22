@@ -65,7 +65,8 @@ scripts/mehd.sh --release "$folder" "$kind"
 
 echo "copying it to $host"
 there -C -- "$host" 'mkdir -p "$HOME/.local/bin" && cat > "$HOME/.local/bin/mehd.new"' < "$folder/mehd-$kind"
-there -- "$host" 'cd "$HOME/.local/bin" && chmod 755 mehd.new && ./mehd.new --version && mv -f mehd.new mehd && ln -sf mehd meh'
+there -- "$host" 'cd "$HOME/.local/bin" && chmod 755 mehd.new && ./mehd.new steps' | scripts/steps.sh
+there -- "$host" 'cd "$HOME/.local/bin" && ./mehd.new --version && mv -f mehd.new mehd && ln -sf mehd meh'
 
 if [ $# = 0 ] || [ -n "$link" ]; then
   todo="link=$(quote "$link")
@@ -74,8 +75,6 @@ else
   todo='exec "$HOME/.local/bin/meh"'
   for word in "$@"; do todo="$todo $(quote "$word")"; done
 fi
-todo='mkdir -p "${MEH_HOME:-$HOME/.meh}" && : > "${MEH_HOME:-$HOME/.meh}/takes-own-builds" || exit
-'"$todo"
 terminal=-T
 [ ! -t 0 ] || terminal=-t
 there "$terminal" -- "$host" 'exec "$SHELL" -lic '"$(quote "exec sh -c $(quote "$todo")")"

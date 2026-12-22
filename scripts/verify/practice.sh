@@ -14,10 +14,10 @@ mkdir -p "$kept/scripts"
 for key in key spare; do
   [ -f "$kept/$key.pem" ] || (umask 077 && openssl ecparam -name prime256v1 -genkey -noout -out "$kept/$key.pem")
 done
-unset MEH_DEV_BUILD
+MEH_BUILT_FOR=production MEH_COMMIT=$(git rev-parse HEAD)
 MEH_RELEASE_KEYS="$(scripts/release.sh --public "$kept/key.pem") $(scripts/release.sh --public "$kept/spare.pem")"
 MEH_SENTRY_DSN=none MEH_GITHUB_APP=none MEH_SENTRY_APP=none
-export MEH_RELEASE_KEYS MEH_SENTRY_DSN MEH_GITHUB_APP MEH_SENTRY_APP
+export MEH_BUILT_FOR MEH_COMMIT MEH_RELEASE_KEYS MEH_SENTRY_DSN MEH_GITHUB_APP MEH_SENTRY_APP
 echo "$MEH_RELEASE_KEYS" > "$kept/keys"
 if is_mac; then
   [ "$(uname -m)" = arm64 ] || fail "this needs a Mac with Apple silicon"
@@ -27,10 +27,10 @@ if is_mac; then
 else
   git clone --quiet "file://$PWD" "$work/meh"
 fi
-cp scripts/release.sh scripts/install.sh scripts/notice.txt "$kept/scripts/"
+cp scripts/release.sh scripts/set.sh scripts/install.sh scripts/notice.txt "$kept/scripts/"
 for version in ${*:-0.0.8 0.0.9}; do
-  MEH_VERSION=$version
-  export MEH_VERSION
+  MEH_VERSION=$version MEH_BUILD=${version##*.}
+  export MEH_VERSION MEH_BUILD
   made=$work/$version
   if is_mac; then built=darwin-arm64; else built=linux-x64; fi
   scripts/mehd.sh --release "$made" "$built"

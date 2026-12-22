@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
-    <application android:name=".Meh" android:allowBackup="false" android:label="meh" android:icon="@mipmap/launcher" android:theme="@style/Meh">
+    <application android:name=".Meh" android:allowBackup="false" android:label="${name}" android:icon="@mipmap/launcher" android:theme="@style/Meh">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -25,7 +25,7 @@
             </intent-filter>
         </activity>
         <activity android:name=".AnswerActivity" android:exported="false" android:excludeFromRecents="true"/>
-        <provider android:name="androidx.core.content.FileProvider" android:authorities="tools.meh.phone.copies"
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.copies"
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/copies"/>
         </provider>

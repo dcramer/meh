@@ -55,6 +55,7 @@ pub mod search_path;
 mod secrets;
 pub mod service;
 mod spare;
+mod steps;
 pub mod store;
 mod streamed;
 mod swapping;

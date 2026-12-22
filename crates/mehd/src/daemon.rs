@@ -2,6 +2,7 @@ use crate::{
     adapter::agents::Agents,
     announcing::Announcing,
     aside::Aside,
+    cli::with_itself,
     config::{Config, Hosted, Role},
     desk::{Desk, landlord::Desks, models::Retries},
     doctor,
@@ -209,6 +210,17 @@ impl Daemon {
                 }
             }
         });
+        if let Some(gateway) = &gateway {
+            let (nightly, gateway) = (updates.nightly(), gateway.clone());
+            keep("following nightlies", move || {
+                let (mut nightly, gateway) = (nightly.clone(), gateway.clone());
+                async move {
+                    while nightly.changed().await.is_ok() {
+                        updates::follow_nightlies(&gateway);
+                    }
+                }
+            });
+        }
         moving_out::call_off(&home, &key);
         match (&config.role, &gateway) {
             (
@@ -218,7 +230,9 @@ impl Daemon {
                 Some(gateway),
             ) => {
                 listen_on(gateway, &listen::addresses(listen, *port), &listening).await?;
-                updates.reached_gateway();
+                let itself = with_itself(&home, own, config.name.clone(), &key, *port)?;
+                let itself = Client::new(itself, key.clone())?;
+                tokio::spawn(updates.clone().can_be_replaced(itself));
                 let telling = desk.clone();
                 let say_who_can_reach_it = move |listen: &[IpAddr], own: &[SocketAddr]| {
                     let is_shut_in = pc::is_shut_in(listen, own);
@@ -702,10 +716,6 @@ fn owner(
                     let token = desk.chatgpt_token(name);
                     let why = "your gateway hasn't lent this device a ChatGPT sign-in";
                     token.map(Value::String).ok_or_else(|| why.to_owned())
-                }
-                "take_own_builds" => {
-                    desk.takes_own_builds().map_err(|error| error.to_string())?;
-                    Ok(Value::Null)
                 }
                 _ => Err(format!("mehd has no method called {method}")),
             }

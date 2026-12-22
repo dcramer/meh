@@ -14,19 +14,7 @@ from_this_clone_or_github() {
 from_this_clone_or_github MEH_SENTRY_DSN meh.sentryDsn
 from_this_clone_or_github MEH_GITHUB_APP meh.githubApp
 from_this_clone_or_github MEH_SENTRY_APP meh.sentryApp
-if [ -z "${MEH_RELEASE_KEYS:-}" ]; then
-  if MEH_RELEASE_KEYS=$(GH_PROMPT_DISABLED=1 gh variable get MEH_RELEASE_KEYS < /dev/null 2> /dev/null) && [ -n "$MEH_RELEASE_KEYS" ]; then
-    git config meh.releaseKeys "$MEH_RELEASE_KEYS" 2> /dev/null || :
-  else
-    MEH_RELEASE_KEYS=$(git config meh.releaseKeys) || MEH_RELEASE_KEYS=''
-  fi
-  MEH_DEV_BUILD=yes
-  export MEH_DEV_BUILD
-  if [ -n "$MEH_RELEASE_KEYS" ]; then
-    export MEH_RELEASE_KEYS
-  else
-    unset MEH_RELEASE_KEYS
-    not_built_in="$not_built_in MEH_RELEASE_KEYS"
-  fi
-fi
+MEH_RELEASE_KEYS=${MEH_RELEASE_KEYS:-$(tr '\n' ' ' < scripts/release-keys.txt)}
+MEH_BUILT_FOR=${MEH_BUILT_FOR:-dev}
+export MEH_RELEASE_KEYS MEH_BUILT_FOR
 [ -z "$not_built_in" ] || echo "building without$not_built_in, which gh couldn't read from GitHub. Is it signed in? gh auth status says" >&2

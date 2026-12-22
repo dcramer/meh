@@ -14,14 +14,14 @@ export const devicesIn = (index) => Object.entries(index.workers).map(([id, work
   online: worker.online,
   release: worker.release,
   sum: worker.build?.sum,
-  takesAny: worker.build?.takes_any,
+  takesOwn: worker.build?.takes_any === true || index.state.channel === 'dev',
   isProving: worker.is_proving,
   profiles: worker.profiles,
 }));
 
 export const runs = (index, name, { version, mehd }) => {
   const its = devicesIn(index).find((device) => device.name === name);
-  return its?.online && its.release === version && its.sum === mehd && !its.isProving && its.takesAny === false && its;
+  return its?.online && its.release === version && its.sum === mehd && !its.isProving && !its.takesOwn && its;
 };
 
 export const showsApp = ({ apps }, { version }) => Object.values(apps).some((its) => its.online && its.release === version);

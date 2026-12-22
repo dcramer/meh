@@ -17,6 +17,7 @@ pub enum FailureKind {
     MovedOn,
     NoMessage,
     Taken,
+    NotYet,
     #[default]
     #[serde(other)]
     Other,

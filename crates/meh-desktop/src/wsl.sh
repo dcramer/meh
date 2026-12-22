@@ -13,7 +13,7 @@ ordered() { echo "$1" | sed 's/+.*//; s/-/~/'; }
 wants() {
   brings=$(ordered "$1")
   if [ -x "$own" ]; then
-    [ "$2" = renew ] || ! running || return 0
+    ! is_set_up || return 0
     has=$(ordered "$("$own" --version 2> /dev/null | sed 's/.* //')")
     [ "$has" != "$brings" ] || return 0
     [ "$(printf '%s\n%s\n' "$has" "$brings" | sort -V | tail -n 1)" = "$brings" ] || return 0
@@ -46,7 +46,7 @@ run() {
     return
   fi
   case $what in
-    wants | renew) wants "$more" "$what"; return ;;
+    wants) wants "$more"; return ;;
     place) place "$more"; return ;;
   esac
   shell=${SHELL:-$(getent passwd "$(id -u)" | cut -d : -f 7)}

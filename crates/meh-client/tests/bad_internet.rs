@@ -548,7 +548,7 @@ async fn an_older_gateway_is_named_when_a_setting_changes_and_can_still_be_updat
 
         let offer = OfferBuilds {
             builds: vec![],
-            asked_for: None,
+            set: None,
         };
         link.ask(offer).await.unwrap();
         let asked = link

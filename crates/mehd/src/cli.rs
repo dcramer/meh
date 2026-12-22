@@ -13,6 +13,7 @@ mod standing;
 mod updates;
 
 pub use commands::{Cli, Command, Run, Service};
+pub use reach::with_itself;
 pub use setup::join;
 
 use crate::{
@@ -135,10 +136,12 @@ fn is_started_by_launchd_under_its_old_name() -> bool {
 }
 
 fn dispatch(command: Option<Command>, out: Out) -> Result<()> {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
-    runtime.block_on(perform(command, out))
+    runtime()?.block_on(perform(command, out))
+}
+
+fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    let mut runtime = tokio::runtime::Builder::new_multi_thread();
+    runtime.enable_all().build()
 }
 
 async fn perform(command: Option<Command>, out: Out) -> Result<()> {
@@ -157,7 +160,7 @@ async fn perform(command: Option<Command>, out: Out) -> Result<()> {
             from,
         }) => {
             if let Some(from) = from {
-                return sending::send(device.as_deref(), &from, out).await;
+                return sending::send(&from, out).await;
             }
             let wanted = match (device, all) {
                 (Some(device), _) => updates::Whose::Named(device),

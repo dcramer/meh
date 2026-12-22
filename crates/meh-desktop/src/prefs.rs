@@ -6,9 +6,13 @@ use meh_client::{compose::NEW, look::Theme, said::Place, speech::Listener, tabs:
 use meh_link::{
     client::Paired,
     keys::{DeviceKey, replace_private},
+    release::Channel,
     shared::{Diagnostics, Where},
 };
-use meh_proto::id::{DeviceId, ProjectId, ThreadId};
+use meh_proto::{
+    id::{DeviceId, ProjectId, ThreadId},
+    readable,
+};
 use meh_telemetry::Uuid;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -60,6 +64,8 @@ pub struct Prefs {
     pub diagnostics: Diagnostics,
     pub install: Option<Uuid>,
     pub no_updates: bool,
+    #[serde(deserialize_with = "readable::if_known")]
+    pub channel: Option<Channel>,
     pub speech: Option<Listener>,
 }
 

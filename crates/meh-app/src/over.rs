@@ -1,5 +1,4 @@
 use crate::{
-    hub::Hub,
     jump::{self, Search},
     keys,
     look::look,
@@ -258,6 +257,7 @@ pub enum Kind {
     Choices,
     Listeners,
     Habitats(Option<ProjectId>),
+    Channels,
     Themes,
     Skills,
 }
@@ -343,7 +343,6 @@ pub enum Over {
     List(List),
     Dialog(Dialog),
     Skill(SkillDialog),
-    Leaving { opened: usize },
     Notifications(notifications::Popover),
 }
 
@@ -456,7 +455,7 @@ impl Shell {
                 self.choose(first);
             }
             Some(Over::Dialog(dialog)) => dialog.trouble = None,
-            Some(Over::Skill(_) | Over::Leaving { .. } | Over::Notifications(_)) | None => {}
+            Some(Over::Skill(_) | Over::Notifications(_)) | None => {}
         }
         cx.notify();
     }
@@ -814,10 +813,7 @@ impl Shell {
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_skills(cx);
-        if let Some(over) = self.over.take() {
-            if matches!(over, Over::Leaving { .. }) {
-                self.hub.update(cx, Hub::stay);
-            }
+        if self.over.take().is_some() {
             self.focus_main(window, cx);
             cx.notify();
         } else if self.is_side_wide() {
@@ -862,6 +858,7 @@ impl Shell {
             Kind::Choices => self.choice_lines(cx),
             Kind::Listeners => self.listener_lines(cx),
             Kind::Habitats(of) => self.habitat_lines(*of, cx),
+            Kind::Channels => self.channel_lines(cx),
             Kind::Themes => self.theme_lines(cx),
             Kind::Skills => self.skill_lines(cx),
         }
@@ -934,7 +931,7 @@ impl Shell {
             {
                 self.turn_open_skill_on(window, cx);
             }
-            Some(Over::Skill(_) | Over::Leaving { .. }) => cx.propagate(),
+            Some(Over::Skill(_)) => cx.propagate(),
             Some(Over::Notifications(_)) => self.take_notification(window, cx),
             None => {}
         }
@@ -1021,7 +1018,6 @@ impl Shell {
             }
             Over::Dialog(dialog) => self.render_dialog(dialog, window, cx),
             Over::Skill(dialog) => self.render_skill_dialog(dialog, window, cx),
-            Over::Leaving { opened } => self.render_leaving(*opened, cx)?,
             Over::Notifications(popover) => self.render_unread(popover, window, cx),
         };
         Some(deferred(element).with_priority(10).into_any_element())
@@ -1084,7 +1080,7 @@ impl Shell {
             Kind::Projects | Kind::Computers => (px(340.), px(420.)),
             Kind::Choices => (px(300.), px(420.)),
             Kind::Listeners => (px(380.), px(420.)),
-            Kind::Habitats(_) => (px(310.), px(420.)),
+            Kind::Habitats(_) | Kind::Channels => (px(310.), px(420.)),
             Kind::Themes => (themes::WIDTH, px(420.)),
             Kind::Skills => {
                 let room = self.spots.over_first(&["composer"]).y - AROUND_ROWS;
@@ -1099,7 +1095,7 @@ impl Shell {
         };
         let tall = matches!(
             list.kind,
-            Kind::Profiles | Kind::Listeners | Kind::Habitats(_)
+            Kind::Profiles | Kind::Listeners | Kind::Habitats(_) | Kind::Channels
         );
         let shape = match tall {
             true => Shape::Tall,
@@ -1204,12 +1200,13 @@ impl Shell {
                 .child(box_)
                 .into_any_element(),
             Kind::Jump | Kind::Keys => centred(px(80.), box_).into_any_element(),
-            Kind::Listeners | Kind::Habitats(_) | Kind::Themes => anchored()
+            Kind::Listeners | Kind::Habitats(_) | Kind::Channels | Kind::Themes => anchored()
                 .anchor(Anchor::TopRight)
                 .position(
                     self.spots.menu(match list.kind {
                         Kind::Themes => "theme",
                         Kind::Habitats(_) => "habitat",
+                        Kind::Channels => "channel",
                         _ => "speech",
                     }) + point(ui::MENU, px(0.)),
                 )
@@ -1714,6 +1711,7 @@ impl Kind {
             | Self::Choices
             | Self::Listeners
             | Self::Habitats(_)
+            | Self::Channels
             | Self::Skills => {
                 return None;
             }

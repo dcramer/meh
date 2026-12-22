@@ -23,8 +23,8 @@ they see, and [releasing.md](releasing.md) how to make one.
   key.
 - **Every macOS program is signed by the same Apple team,** also the mehd that updates get, since macOS remembers what
   people allowed by that. mehd is signed before the apps pack it, or its checksum would be wrong.
-- **Every build says which one it is.** `version.sh` makes the version and `meh-version` compares two. `wsl.sh` compares
-  too, so change both.
+- **Every build says which one it is.** `version.sh` makes the version and the build number, and `meh-version` compares two. `wsl.sh`
+  compares too, so change both.
 - **File names have no version.** The site's links depend on it.
 - **Nothing holds the Windows app's folder open.** What it starts in WSL outlives it, so it moves to the user's folder.
 - **`undefined symbol` when linking for a Mac** means a function is missing in
@@ -32,12 +32,15 @@ they see, and [releasing.md](releasing.md) how to make one.
 
 ## How mehd updates
 
-The gateway is the only one that downloads: first for itself, then for the others once that works. The app offers it the
-mehd it carries, and that's all it does. The gateway keeps the newest of each kind, and
-[`handing.rs`](../crates/mehd/src/gateway/components/updates/handing.rs) has every rule for who gets one and when.
-[`build.rs`](../crates/meh-link/src/build.rs) says what a device can take, and all sides use it: a release takes only what's
-signed, and a dev build takes any. `./dev install`, `./dev send` and `meh update --from` make a release take any too, on the
-device they're for.
+The gateway is the only one that downloads: first for itself, then for the others once that works. It keeps a whole set for
+every kind of device, described by one `release.txt`: the one it runs, and the one that's coming.
+[`handing.rs`](../crates/mehd/src/gateway/components/updates/handing.rs) has every rule for who gets one and when, and
+[`build.rs`](../crates/meh-link/src/build.rs) says what a device can take. Only the build number says which is newer, and
+nothing goes to a lower one.
+
+**The gateway's channel says whose builds are taken:** releases, nightlies too, or only your own. An own build gets out only
+when somebody says so, with `./dev install`, `./dev run --mehd` or `meh update --from`, and that puts the gateway on Dev. An
+app never brings its build by opening. The mehd it carries is for setting up a new gateway.
 
 **A new one is on trial** until `Updates::prove` is sure of it. It copies the databases first. Going back puts them back
 together and loses what was saved since. So until then it renews no sign-in and takes over from no other gateway, because

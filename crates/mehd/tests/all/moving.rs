@@ -19,7 +19,7 @@ use meh_link::{
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
     pairing::{Bytes, DeviceKind, Introduction},
-    release::Version,
+    release::{BuildNumber, Version},
     shared::McpServer,
     tls::GatewayCertificate,
 };
@@ -804,7 +804,7 @@ async fn nothing_moves_without_being_asked_for_at_both_ends() {
     assert!(refused.is_err());
     is_called_off(&net.atlas).await;
     let older = Expected {
-        release: "0.0.1".into(),
+        number: Some(BuildNumber::new(1)),
         ..expected.clone()
     };
     let refused = goes_out(&net.app, &older).await;
@@ -959,6 +959,7 @@ async fn a_move_out_that_is_given_up_on(puts: Puts) {
     let again = Expected {
         to: other.app.paired().moved(),
         release: Version::own().to_string(),
+        number: None,
         ticket: Hidden("used".into()),
     };
     let refused = goes_out(&net.app, &again).await.unwrap_err().to_string();

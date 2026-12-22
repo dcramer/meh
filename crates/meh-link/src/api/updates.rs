@@ -8,7 +8,12 @@ use super::{NewestAgent, endpoint::endpoint};
 use crate::{
     build::{Build, PART, Running},
     pairing::Bytes,
-    release::Version,
+    release::{BuildNumber, Channel, Version},
+    set::{LARGEST_LIST, Set},
+    shared::{
+        State,
+        setting::{CantSet, Setting},
+    },
 };
 use meh_proto::{id::DeviceId, profile::Harness};
 use serde::{Deserialize, Serialize};
@@ -18,11 +23,33 @@ use std::collections::BTreeMap;
 #[serde(default)]
 pub struct UpdateThere {
     pub release: String,
+    pub number: Option<BuildNumber>,
     pub build: Option<Running>,
     #[serde(rename = "update")]
     pub next: Option<NewVersion>,
     pub is_restarting: bool,
     pub is_proving: bool,
+}
+
+impl UpdateThere {
+    pub fn number(&self) -> Option<BuildNumber> {
+        self.number.or_else(|| BuildNumber::of(&self.release))
+    }
+
+    pub fn has_settled_on(&self, set: &Set) -> bool {
+        let running = self.build.as_ref();
+        let is_its = running.is_some_and(|it| set.sum_of(&it.file) == Some(it.sum.as_str()));
+        is_its && !self.is_proving
+    }
+
+    pub fn only_takes_releases(&self) -> bool {
+        let follows = |build: &Running| build.follows_channels;
+        let is_release = self
+            .release
+            .parse::<Version>()
+            .is_ok_and(Version::is_release);
+        is_release && !self.build.as_ref().is_some_and(follows)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -60,25 +87,30 @@ impl NewVersion {
     }
 
     pub fn brings(&self, build: &Build) -> bool {
-        let is_newer = self.version.parse::<Version>().ok() > build.version();
-        !self.went_back() && (is_newer || self.is(build))
+        !self.went_back() && self.is(build)
     }
 
     fn is(&self, build: &Build) -> bool {
         match self.sum.is_empty() {
-            true => self.version.parse::<Version>().ok() == build.version(),
+            true => without_commit(&self.version) == without_commit(&build.version),
             false => self.sum == build.sum,
         }
     }
 }
 
-const MOST_BUILDS: usize = 512 * 1024;
+fn without_commit(version: &str) -> &str {
+    version
+        .split_once('+')
+        .map_or(version, |(version, _)| version)
+}
+
+const MOST_BUILDS: usize = 256 * 1024 + 2 * LARGEST_LIST;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OfferBuilds {
     pub builds: Vec<Build>,
     #[serde(default)]
-    pub asked_for: Option<DeviceId>,
+    pub set: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,7 +118,7 @@ pub struct Offered {
     pub wants: Vec<String>,
 }
 
-endpoint!(OfferBuilds: POST "/v2/builds" (), Admin => Offered {
+endpoint!(OfferBuilds: POST "/v2/builds" (), Install => Offered {
     const MOST: usize = MOST_BUILDS;
 });
 
@@ -104,9 +136,44 @@ pub struct BuildTaken {
     pub at: u64,
 }
 
-endpoint!(GiveBuildPart: POST "/v2/builds/{sum}" (sum), Admin => BuildTaken {
+endpoint!(GiveBuildPart: POST "/v2/builds/{sum}" (sum), Install => BuildTaken {
     const MOST: usize = 2 * PART;
 });
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetBuildsToJoin {}
+
+endpoint!(GetBuildsToJoin: GET "/v2/builds" (), Install => Option<Vec<Build>>);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetBuildPart {
+    pub sum: String,
+    pub at: u64,
+}
+
+endpoint!(GetBuildPart: GET "/v2/builds/{sum}" (sum), Install => Option<Bytes>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UseChannel {
+    pub channel: Channel,
+}
+
+endpoint!(UseChannel: POST "/v2/updates/channel" (), App => ());
+
+impl Setting for UseChannel {
+    fn apply(&self, state: &mut State, _: u64) -> Result<(), CantSet> {
+        if self.channel == Channel::Dev {
+            let why = "installing a build of your own is what picks Dev. Run: ./dev install";
+            return Err(CantSet::because(why));
+        }
+        state.channel = Some(self.channel);
+        Ok(())
+    }
+
+    fn describe(&self, _: &State) -> String {
+        format!("switched updates to {}", self.channel.name())
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateDevices {

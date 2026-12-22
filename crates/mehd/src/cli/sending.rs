@@ -2,33 +2,40 @@ use super::{
     devices,
     out::Out,
     reach::{self, Reach},
-    updates::own,
 };
 use crate::{
-    config, door,
     problem::{Problem, Result},
-    update,
+    update::{CANT_REPLACE, trial},
 };
 use meh_link::{
     api::{
-        Index, News,
-        updates::{Failing, GiveBuildPart, OfferBuilds, Updating},
+        Index, WorkerInfo,
+        updates::{Failing, GiveBuildPart, OfferBuilds, UpdateDevices, Updating},
     },
-    build::{Build, MOST_REPEATS, PART, pack},
-    client::{ClientError, Stream},
+    build::{Build, MOST_REPEATS, PART, pack, sum_of},
+    client::ClientError,
     pairing::Bytes,
-    release::name as version_name,
+    release::{Channel, name as version_name},
+    set::{Set, SetText},
 };
 use meh_proto::id::DeviceId;
-use serde_json::{Value, json};
-use std::{io::SeekFrom, path::Path, time::Duration};
+use serde_json::json;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::SeekFrom,
+    path::Path,
+    time::{Duration, Instant},
+};
 use tokio::{
     fs::File,
     io::{AsyncReadExt, AsyncSeekExt},
 };
 
-const HEARD_WITHIN: Duration = Duration::from_secs(20);
-const LONG_ENOUGH: Duration = Duration::from_secs(10 * 60);
+const LONG_ENOUGH: Duration = Duration::from_secs(15 * 60);
+const LINKS_WITHIN: Duration = Duration::from_secs(60);
+const READY_WITHIN: Duration = trial::REACHES_WITHIN.saturating_add(Duration::from_secs(60));
+const BETWEEN: Duration = Duration::from_secs(1);
+const LIST: &str = "release.txt";
 
 async fn part(file: &mut File, at: u64, size: u64) -> Result<Bytes> {
     file.seek(SeekFrom::Start(at)).await?;
@@ -38,16 +45,8 @@ async fn part(file: &mut File, at: u64, size: u64) -> Result<Bytes> {
     Ok(Bytes(pack(&bytes)?))
 }
 
-async fn give(reach: &Reach, id: DeviceId, build: &Build, from: &Path) -> Result<()> {
-    let offer = OfferBuilds {
-        builds: vec![build.clone()],
-        asked_for: Some(id),
-    };
-    let offered = reach.ask(offer).await?;
-    if offered.wants.is_empty() {
-        return Ok(());
-    }
-    let mut file = File::open(from).await?;
+async fn give(reach: &Reach, build: &Build, from: &Path) -> Result<()> {
+    let mut file = File::open(from.join(&build.file)).await?;
     let (mut at, mut repeats) = (0, 0);
     while at < build.size {
         let part = GiveBuildPart {
@@ -66,131 +65,348 @@ async fn give(reach: &Reach, id: DeviceId, build: &Build, from: &Path) -> Result
     Ok(())
 }
 
-fn gateway_takes_any(reach: &Reach) -> bool {
-    let info = reach.index.workers.get(&reach.gateway());
-    let running = info.and_then(|info| info.update.build.as_ref());
-    running.is_some_and(|running| running.takes_any)
+struct Brought {
+    text: String,
+    set: Set,
+    builds: Vec<Build>,
 }
 
-async fn takes_own_builds(reach: &Reach, own: DeviceId) -> Result<()> {
-    let mut news = reach.news().await?;
-    let socket = config::home().0.join("run/mehd.sock");
-    let asked =
-        meh_telemetry::blocking(move || door::ask(&socket, None, "take_own_builds", Value::Null));
-    asked.await.map_err(std::io::Error::other)??;
-    let mut index = Index::default();
-    let is_known = async {
-        loop {
-            match news.next().await {
-                Ok(news) => index.apply(news),
-                Err(ClientError::Unreadable(_)) => continue,
-                Err(error) => return Err(Problem::from(error.to_string())),
-            }
-            let info = index.workers.get(&own);
-            let running = info.and_then(|info| info.update.build.as_ref());
-            if running.is_some_and(|running| running.takes_any) {
-                return Ok(());
-            }
+fn brought(from: &Path) -> Result<Brought> {
+    let list = from.join(LIST);
+    let cant = |why: String| Problem::from(format!("{} can't be used: {why}", from.display()));
+    let text = std::fs::read_to_string(&list).map_err(|_| {
+        let what = "it needs a folder with a release.txt and the mehds it lists";
+        Problem::usage(what).hint("./dev install mehd")
+    })?;
+    let set = Set::read(&text).map_err(|why| cant(why.to_string()))?;
+    let own = SetText::own(text.clone());
+    let missing = set.mehds().find(|file| !from.join(file).is_file());
+    if let Some(file) = missing {
+        return Err(cant(format!("{file} is in its list, but not there")));
+    }
+    let builds: Vec<_> = set
+        .mehds()
+        .filter_map(|file| own.build(&set, file, Channel::Dev))
+        .collect();
+    if builds.is_empty() {
+        return Err(cant("its list has no mehd".to_owned()));
+    }
+    for build in &builds {
+        if sum_of(&from.join(&build.file))? != build.sum {
+            return Err(cant(format!("{} isn't the one in its list", build.file)));
         }
-    };
-    let known = tokio::time::timeout(HEARD_WITHIN, is_known).await;
-    known.unwrap_or_else(|_| Err("your gateway didn't hear about it in time. Try again".into()))
+    }
+    Ok(Brought { text, set, builds })
 }
 
-async fn follow(mut news: Stream<News>, id: DeviceId, sum: &str) -> Result<Option<DeviceId>> {
-    let mut index = Index::default();
-    let mut before = None;
-    loop {
-        match news.next().await {
-            Ok(news) => index.apply(news),
-            Err(ClientError::Unreadable(_)) => continue,
-            Err(error) => return Err(error.to_string().into()),
+fn kind(info: &WorkerInfo) -> &str {
+    let running = info.update.build.as_ref();
+    running.map_or("", |running| running.file.as_str())
+}
+
+fn only_releases(name: &str, info: &WorkerInfo) -> String {
+    let its = version_name(&info.update.release);
+    format!("{name} runs {its}, which only takes releases. Update it there once")
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Whom {
+    OnlyTheGateway,
+    Everyone,
+}
+
+struct Following<'a> {
+    set: &'a Set,
+    gateway: DeviceId,
+    whom: Whom,
+    failed_before: BTreeMap<DeviceId, Option<u64>>,
+    done: BTreeSet<DeviceId>,
+}
+
+fn failed_ms(info: &WorkerInfo) -> Option<u64> {
+    info.update.next.as_ref().and_then(|new| new.failed_ms)
+}
+
+impl Following<'_> {
+    fn why_it_failed(&self, index: &Index, id: DeviceId) -> Option<String> {
+        let info = index.workers.get(&id)?;
+        let new = info.update.next.as_ref();
+        let its = self.set.sum_of(kind(info));
+        let is_it = new.is_some_and(|new| Some(new.sum.as_str()) == its && new.went_wrong());
+        let before = self.failed_before.get(&id).copied().flatten();
+        if is_it && failed_ms(info) != before {
+            return Updating::by_itself(new?, false).failure();
         }
-        let Some(update) = index.workers.get(&id).map(|info| &info.update) else {
-            continue;
+        let state = index.update_of(id)?.is;
+        match &state {
+            Updating::Failed {
+                how: Failing::NotSent,
+                ..
+            } => state.failure(),
+            _ => None,
+        }
+    }
+
+    fn look(&mut self, index: &Index, say: &mut impl FnMut(String)) -> Result<bool> {
+        let shown = version_name(&self.set.release);
+        let name_of = |id: DeviceId| index.state.device_name(id).to_owned();
+        let Some(gateway) = index.workers.get(&self.gateway) else {
+            return Ok(false);
         };
-        if let Some(new) = update.next.as_ref().filter(|new| new.sum == sum) {
-            return match Updating::by_itself(new, false).failure() {
-                Some(failure) => Err(failure.into()),
-                None => Ok(None),
+        if !gateway.update.has_settled_on(self.set) {
+            return match self.why_it_failed(index, self.gateway) {
+                Some(why) => Err(why.into()),
+                None => Ok(false),
             };
         }
-        let runs_it = update.build.as_ref().is_some_and(|its| its.sum == sum);
-        let now = index.update_of(id).map(|update| update.is);
-        if matches!(now, Some(Updating::Restarting { .. })) || runs_it {
-            return Ok(None);
+        if self.done.insert(self.gateway) {
+            say(format!(
+                "{}, your gateway, runs {shown}.",
+                name_of(self.gateway)
+            ));
         }
-        if *before.get_or_insert_with(|| now.clone()) == now {
-            continue;
+        if self.whom == Whom::OnlyTheGateway {
+            return Ok(true);
         }
-        before = Some(None);
-        match now {
-            Some(Updating::Failed {
-                how: Failing::NotSent,
-                why,
-                ..
-            }) => return Err(why.into()),
-            Some(Updating::Waits { after, .. }) if after.is_some() => return Ok(after),
-            _ => {}
+        for (id, info) in &index.workers {
+            if self.done.contains(id) {
+                continue;
+            }
+            let name = name_of(*id);
+            let running = info.update.build.as_ref();
+            let said = if !index.device(*id).is_there() {
+                format!("{name} is off, and gets it once it's back.")
+            } else if running.is_none() {
+                continue;
+            } else if self.set.sum_of(kind(info)).is_none() {
+                format!("{name} keeps what it has, since there's none for it here.")
+            } else if info.update.has_settled_on(self.set) {
+                format!("{name} runs {shown}.")
+            } else if info.update.only_takes_releases() {
+                format!("{}.", only_releases(&name, info))
+            } else if running.is_some_and(|its| its.cant_be_replaced) {
+                format!("{name} keeps what it has: {CANT_REPLACE}.")
+            } else if let Some(why) = self.why_it_failed(index, *id) {
+                format!("{name} doesn't have it. {why}")
+            } else {
+                continue;
+            };
+            self.done.insert(*id);
+            say(said);
         }
+        Ok(index.workers.keys().all(|id| self.done.contains(id)))
     }
 }
 
-pub async fn send(device: Option<&str>, from: &Path, out: Out) -> Result<()> {
-    let build = update::build_at(from).await.map_err(|error| {
-        let file = from.display();
-        Problem::from(format!("{file} can't be used: {error}"))
-    })?;
-    let reach = reach::connect().await?;
-    let id = match device {
-        Some(name) => reach.device(name)?,
-        None => own(&reach)?,
+async fn follow(reach: &Reach, set: &Set, whom: Whom, mut say: impl FnMut(String)) -> Result<()> {
+    let workers = reach.index.workers.iter();
+    let mut following = Following {
+        set,
+        gateway: reach.gateway(),
+        whom,
+        failed_before: workers.map(|(id, info)| (*id, failed_ms(info))).collect(),
+        done: BTreeSet::new(),
     };
-    let name = reach.device_name(id);
-    let its = reach.index.device(id);
-    if !its.is_online() {
-        return Err(devices::isnt_there(&name, &its));
-    }
-    let info = reach.index.workers.get(&id).cloned().unwrap_or_default();
-    let shown = version_name(&build.version);
-    let running = info.update.build.as_ref();
-    let is_running = running.is_some_and(|running| running.sum == build.sum);
-    let installs = "installs it right away";
-    if is_running {
-        out.say(format!("{name} runs {shown} already."));
-    } else {
-        if reach.own() == Some(id) {
-            let takes_any = running.is_some_and(|running| running.takes_any);
-            if !takes_any && id != reach.gateway() && !gateway_takes_any(&reach) {
-                let why = "your gateway only takes signed releases, so it wouldn't pass this on";
-                return Err(Problem::from(why).hint("the same command on your gateway first"));
-            }
-            let takes = takes_own_builds(&reach, id).await;
-            if !takes_any {
-                takes?;
+    loop {
+        if let Ok(mut news) = reach.news().await {
+            let mut index = Index::default();
+            loop {
+                match news.next().await {
+                    Ok(news) => index.apply(news),
+                    Err(ClientError::Unreadable(_)) => continue,
+                    Err(_) => break,
+                }
+                if following.look(&index, &mut say)? {
+                    return Ok(());
+                }
             }
         }
-        let news = reach.news().await?;
-        give(&reach, id, &build, from).await?;
-        let following = follow(news, id, &build.sum);
-        out.say(match tokio::time::timeout(LONG_ENOUGH, following).await {
-            Ok(Ok(Some(after))) => {
-                let after = reach.device_name(after);
-                format!("Your gateway has {shown}. {name} gets it after {after}, and {installs}.")
-            }
-            Ok(Ok(None)) => format!("{name} has {shown}, and {installs}."),
-            Ok(Err(problem)) => return Err(problem),
-            Err(_) => format!("Your gateway has {shown}. {name} gets it, and {installs}."),
-        });
+        tokio::time::sleep(BETWEEN).await;
     }
-    let version = &build.version;
-    out.data(&json!({"device": id, "name": name, "version": version, "sent": !is_running}));
+}
+
+async fn gateway_thats_there() -> Result<Reach> {
+    let until = Instant::now() + LINKS_WITHIN;
+    loop {
+        let reach = reach::connect().await?;
+        let its = reach.index.device(reach.gateway());
+        if its.is_online() {
+            return Ok(reach);
+        }
+        if Instant::now() > until {
+            return Err(devices::isnt_there(
+                &reach.device_name(reach.gateway()),
+                &its,
+            ));
+        }
+        tokio::time::sleep(BETWEEN).await;
+    }
+}
+
+struct Sending<'a> {
+    reach: &'a Reach,
+    from: &'a Path,
+    brought: &'a Brought,
+}
+
+impl Sending<'_> {
+    async fn send(&self, builds: Vec<Build>, out: Out) -> Result<()> {
+        let offer = OfferBuilds {
+            builds,
+            set: Some(self.brought.text.clone()),
+        };
+        let mut has_said = false;
+        let waits = |why: &str| {
+            if !std::mem::replace(&mut has_said, true) {
+                out.say(format!("Waiting, since {why}"));
+            }
+        };
+        let offered = self.reach.ask_once_ready(&offer, READY_WITHIN, waits).await;
+        let wants = offered?.wants;
+        for build in offer.builds.iter().filter(|it| wants.contains(&it.sum)) {
+            give(self.reach, build, self.from).await?;
+        }
+        Ok(())
+    }
+
+    async fn first_to_an_older_gateway(&self, info: &WorkerInfo, out: Out) -> Result<()> {
+        let builds = self.brought.builds.iter();
+        let its: Vec<_> = builds.filter(|it| it.file == kind(info)).cloned().collect();
+        if its.is_empty() {
+            return Err(format!("it has nothing for your gateway, {}", kind(info)).into());
+        }
+        self.send(its, out).await?;
+        let devices = vec![self.reach.gateway()];
+        let _ = self.reach.ask(UpdateDevices { devices }).await;
+        let set = &self.brought.set;
+        let following = follow(self.reach, set, Whom::OnlyTheGateway, |_| {});
+        let ended = tokio::time::timeout(READY_WITHIN, following).await;
+        ended.map_err(|_| "your gateway didn't start the new meh in time. Try again")?
+    }
+}
+
+pub async fn send(from: &Path, out: Out) -> Result<()> {
+    let brought = brought(from)?;
+    let reach = gateway_thats_there().await?;
+    let gateway = reach.gateway();
+    let sending = Sending {
+        reach: &reach,
+        from,
+        brought: &brought,
+    };
+    if let Some(info) = reach.index.workers.get(&gateway) {
+        let name = reach.device_name(gateway);
+        if info.update.only_takes_releases() {
+            return Err(only_releases(&name, info).into());
+        }
+        let running = info.update.build.as_ref();
+        if running.is_some_and(|it| !it.follows_channels) {
+            sending.first_to_an_older_gateway(info, out).await?;
+        }
+    }
+    sending.send(brought.builds.clone(), out).await?;
+    let set = &brought.set;
+    let following = follow(&reach, set, Whom::Everyone, |line| out.say(line));
+    let shown = version_name(&set.release);
+    match tokio::time::timeout(LONG_ENOUGH, following).await {
+        Ok(ended) => ended?,
+        Err(_) => out.say(format!(
+            "The others get {shown} too, but it takes longer than usual. See: meh update --all --check"
+        )),
+    }
+    out.data(&json!({"version": set.release, "build": set.number}));
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use meh_link::{api::updates::UpdateThere, build::Running};
+
+    const ITS: &str = "mehd-linux-x64";
+
+    fn set() -> Set {
+        let sum = "a".repeat(64);
+        let list = format!("mehd 2.0.0-dev.8\nbuild 8\nfor dev\nkey ours\n{sum}  {ITS}  9\n");
+        Set::read(&list).unwrap()
+    }
+
+    fn runs(release: &str, sum: &str) -> WorkerInfo {
+        WorkerInfo {
+            online: true,
+            update: UpdateThere {
+                release: release.into(),
+                build: Some(Running {
+                    file: ITS.into(),
+                    sum: sum.repeat(64),
+                    follows_channels: true,
+                    ..Running::default()
+                }),
+                ..UpdateThere::default()
+            },
+            ..WorkerInfo::default()
+        }
+    }
+
+    fn looks(whom: Whom, workers: Vec<WorkerInfo>) -> (bool, Vec<String>) {
+        let set = set();
+        let ids = (1..).map(DeviceId::made_at);
+        let workers: BTreeMap<_, _> = ids.zip(workers).collect();
+        let gateway = *workers.keys().next().unwrap();
+        let index = Index {
+            workers,
+            ..Index::default()
+        };
+        let mut following = Following {
+            set: &set,
+            gateway,
+            whom,
+            failed_before: BTreeMap::new(),
+            done: BTreeSet::new(),
+        };
+        let mut said = vec![];
+        let is_done = following.look(&index, &mut |line| said.push(line)).unwrap();
+        (is_done, said)
+    }
+
+    #[test]
+    fn it_waits_for_the_gateway_then_tells_why_a_device_stays_behind() {
+        let (old, new) = (|| runs("2.0.0-dev.7", "b"), || runs("2.0.0-dev.8", "a"));
+        let nothing_yet = (false, vec![]);
+        assert_eq!(looks(Whom::Everyone, vec![old(), new()]), nothing_yet);
+        let mut proving = new();
+        proving.update.is_proving = true;
+        assert_eq!(looks(Whom::Everyone, vec![proving, new()]), nothing_yet);
+        assert!(looks(Whom::OnlyTheGateway, vec![new(), old()]).0);
+
+        let mut off = old();
+        off.online = false;
+        let mut by_hand = old();
+        by_hand.update.build.as_mut().unwrap().cant_be_replaced = true;
+        let mut release = runs("2.0.0", "b");
+        release.update.build.as_mut().unwrap().follows_channels = false;
+        let mut off_release = release.clone();
+        off_release.online = false;
+        let all = vec![new(), off, by_hand, release, off_release];
+        let (is_done, said) = looks(Whom::Everyone, all);
+        assert!(is_done, "{said:?}");
+        let parts = [
+            "your gateway, runs",
+            "is off",
+            CANT_REPLACE,
+            "only takes releases",
+            "is off",
+        ];
+        assert_eq!(said.len(), parts.len(), "{said:?}");
+        for (said, part) in said.iter().zip(parts) {
+            assert!(said.contains(part), "{said}");
+        }
+        let mut restarts = old();
+        (restarts.online, restarts.update.is_restarting) = (false, true);
+        for goes_on in [old(), restarts] {
+            assert!(!looks(Whom::Everyone, vec![new(), goes_on]).0);
+        }
+    }
 
     #[test]
     fn a_part_is_read_from_the_file_where_its_needed() {

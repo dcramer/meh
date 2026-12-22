@@ -1,5 +1,6 @@
 use crate::{
-    carried, said,
+    carried::{self, Carried},
+    said,
     setup::{Joining, LocalError, complaint},
     standing::{self, Standing},
 };
@@ -107,10 +108,14 @@ fn read_default(listed: &[u8]) -> Option<String> {
     line.split_whitespace().next().map(str::to_owned)
 }
 
-pub fn join(system: &str, to: &Joining, is_back: bool) -> Result<Awake, LocalError> {
-    match is_back {
-        true => bring_if(system, "renew")?,
-        false => bring(system)?,
+pub fn join(
+    system: &str,
+    to: &Joining,
+    is_back: bool,
+    brings: Option<&Carried>,
+) -> Result<Awake, LocalError> {
+    if let Some(brings) = brings.filter(|_| !is_back) {
+        bring(system, brings)?;
     }
     let output = ask(system, "join", &to.in_one_word())?;
     let joined = read_joined(&output.stdout).filter(|_| output.status.success());
@@ -132,8 +137,7 @@ pub fn worth_keeping(
     all
 }
 
-pub fn renew(system: &str) -> Result<(), LocalError> {
-    bring_if(system, "renew")?;
+pub fn start(system: &str) -> Result<(), LocalError> {
     let output = ask(system, "again", "-")?;
     match output.status.success() {
         true => Ok(()),
@@ -141,21 +145,27 @@ pub fn renew(system: &str) -> Result<(), LocalError> {
     }
 }
 
-fn bring(system: &str) -> Result<(), LocalError> {
-    bring_if(system, "wants")
+pub fn mehd() -> &'static str {
+    meh_proto::system::System::of(false, cfg!(target_arch = "aarch64")).mehd()
 }
 
-fn bring_if(system: &str, asks: &str) -> Result<(), LocalError> {
+fn bring_own(system: &str) -> Result<(), LocalError> {
+    let own = carried::all()
+        .into_iter()
+        .find(|it| it.build.file == mehd());
+    own.map_or(Ok(()), |own| bring(system, &own))
+}
+
+fn bring(system: &str, brings: &Carried) -> Result<(), LocalError> {
     if std::env::var_os("MEHD").is_some() {
         return Ok(());
     }
-    let wants = ask(system, asks, &carried::version())?;
-    let wants = String::from_utf8_lossy(&wants.stdout);
-    let Some(brought) = carried::find(wants.trim()) else {
+    let wants = ask(system, "wants", &brings.build.version)?;
+    if String::from_utf8_lossy(&wants.stdout).trim() != brings.build.file {
         return Ok(());
-    };
-    let size = brought.metadata().map_err(failed)?.len();
-    let mut brought = std::fs::File::open(brought).map_err(failed)?;
+    }
+    let size = brings.path.metadata().map_err(failed)?.len();
+    let mut brought = std::fs::File::open(&brings.path).map_err(failed)?;
     let put = "cd && mkdir -p .local/bin && cat > .local/bin/mehd.new";
     let mut child = wsl(&["--distribution", system, "--exec", "/bin/sh", "-c", put])
         .stdin(Stdio::piped())
@@ -199,7 +209,7 @@ fn read_systems(listed: &[u8]) -> Vec<String> {
 }
 
 pub fn set_up(system: &str, code: &Code, leaves: bool) -> Result<(String, Code), LocalError> {
-    bring(system)?;
+    bring_own(system)?;
     let action = if leaves { "switch" } else { "up" };
     read_set_up(&ask(system, action, code.reveal())?, code)
 }
@@ -212,7 +222,7 @@ fn read_set_up(output: &Output, code: &Code) -> Result<(String, Code), LocalErro
 }
 
 pub fn keep(system: &str) -> Result<(), LocalError> {
-    bring(system)?;
+    bring_own(system)?;
     keep_awake(system)
 }
 
@@ -422,9 +432,15 @@ echo "Joined atlas""#;
         let copied = copy.arg("/bin/sleep").arg(&program).status().unwrap();
         assert!(copied.success());
         let mut another = Command::new(&program).arg("60").spawn().unwrap();
+        let awake = format!(
+            "meh-awake-{}",
+            std::os::unix::fs::MetadataExt::uid(&home.metadata().unwrap())
+        );
+        let awake = std::fs::File::create(home.join(awake)).unwrap();
+        awake.lock().unwrap();
         let is_running = || {
-            let said = run_in(&home, "wants", "-", "0.9.0").stdout;
-            said.is_empty()
+            let said = run_in(&home, "keep", "-", "-").stdout;
+            !said.is_empty()
         };
         assert!(!is_running());
 
@@ -434,8 +450,6 @@ echo "Joined atlas""#;
         assert!(!is_running());
         std::fs::write(&pid, another.id().to_string()).unwrap();
         assert!(is_running());
-        let anyway = run_in(&home, "renew", "-", "0.9.0").stdout;
-        assert!(anyway.starts_with(b"mehd-linux-"));
 
         another.kill().unwrap();
         another.wait().unwrap();

@@ -5,7 +5,10 @@ use crate::{
     spare::{has_room, why_not_written},
 };
 pub use meh_link::release::STAYS_UP;
-use meh_link::{api::NewVersion, release::Version};
+use meh_link::{
+    api::NewVersion,
+    release::{Channel, Version},
+};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -53,10 +56,12 @@ pub struct Failed {
     pub sum: String,
     #[serde(default)]
     never_ran: bool,
+    #[serde(default)]
+    tries_again: bool,
 }
 
 impl Failed {
-    pub fn to_install(version: Version, sum: &str, why: String) -> Self {
+    pub fn to_install(version: Version, is_for: Channel, sum: &str, why: String) -> Self {
         Self {
             version: version.to_string(),
             why,
@@ -64,6 +69,7 @@ impl Failed {
             at_ms: now_ms(),
             sum: sum.to_owned(),
             never_ran: true,
+            tries_again: is_for == Channel::Production,
         }
     }
 
@@ -76,7 +82,7 @@ impl Failed {
     }
 
     pub fn told(self) -> NewVersion {
-        let again_ms = self.never_ran.then(|| self.again_ms());
+        let again_ms = self.tries_again.then(|| self.again_ms());
         NewVersion {
             problem: Some(match self.never_ran {
                 true => format!("Update failed: {}", self.why),
@@ -118,13 +124,16 @@ impl LastFailure {
             .filter(|failed| failed.never_ran && failed.sum == sum)
     }
 
-    pub fn one_that_went_back(&self, offered: Option<Version>) -> Option<&Failed> {
+    pub fn one_to_tell(&self, offered: Option<Version>) -> Option<&Failed> {
         let is_over = |version: Version| {
             let is_withdrawn = version.is_release() && offered.is_some_and(|it| it < version);
             version < Version::own() || is_withdrawn
         };
-        self.recent()
-            .filter(|failed| !failed.never_ran && !failed.version.parse().is_ok_and(is_over))
+        let is_told = |failed: &&Failed| {
+            let version = failed.version.parse::<Version>();
+            !failed.tries_again && !version.is_ok_and(is_over)
+        };
+        self.recent().filter(is_told)
     }
 }
 
@@ -288,6 +297,7 @@ impl Trial {
             at_ms: now_ms(),
             sum: self.sum.clone(),
             never_ran: false,
+            tries_again: false,
         };
         let mut last = LastFailure::of(home);
         let is_noted = last.note(failed.clone());
@@ -736,7 +746,7 @@ pub mod tests {
         assert_eq!(fs::read_to_string(&own).unwrap(), "the old one");
         assert_eq!(says(&store), "old");
         let last = LastFailure::of(&home);
-        let failed = last.one_that_went_back(None).unwrap();
+        let failed = last.one_to_tell(None).unwrap();
         assert_eq!(failed.did.as_deref(), Some("can't reach the gateway"));
         assert_eq!(
             failed.why, "it can't reach the gateway",
@@ -765,7 +775,7 @@ pub mod tests {
         trial.give_up(&home, &own, "crashed").unwrap();
         assert_eq!(fs::read_to_string(&store).unwrap(), "from today");
         let last = LastFailure::of(&home);
-        let failed = last.one_that_went_back(None).unwrap();
+        let failed = last.one_to_tell(None).unwrap();
         assert_eq!(failed.did.as_deref(), Some("crashed"));
         assert_eq!(failed.sum, "its sum");
     }
@@ -820,14 +830,19 @@ pub mod tests {
             }
             fs::create_dir_all(folder(&home)).unwrap();
             let mut last = LastFailure::of(&home);
-            let full = Failed::to_install(newer, "its sum", "the disk is full".into());
+            let full = Failed::to_install(
+                newer,
+                Channel::Production,
+                "its sum",
+                "the disk is full".into(),
+            );
             last.note(full.clone());
             assert_eq!(last.keeps_back("its sum"), Some(&full));
             assert_eq!(last.keeps_back("another sum"), None);
             let after_a_restart = LastFailure::of(&home);
             let kept = after_a_restart.keeps_back("its sum");
             assert_eq!(kept.is_some(), can_save);
-            assert_eq!(after_a_restart.one_that_went_back(None), None);
+            assert_eq!(after_a_restart.one_to_tell(None), None);
 
             last.note(Failed {
                 at_ms: now_ms() - REST.as_millis() as u64,

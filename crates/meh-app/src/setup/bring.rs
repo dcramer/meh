@@ -124,7 +124,6 @@ impl Shell {
     }
 
     fn catches_up(&self, cx: &mut Context<Self>) -> CatchUp {
-        let carried = self.hub.read(cx).updates.carried.clone();
         let (updating, mut told) = tokio::sync::mpsc::unbounded_channel();
         let id = self.setup.as_ref().map(|setup| setup.id);
         cx.spawn(async move |shell, cx| {
@@ -144,7 +143,6 @@ impl Shell {
         .detach();
         CatchUp {
             here: self.those_here(cx),
-            carried,
             updating,
         }
     }

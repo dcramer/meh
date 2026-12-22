@@ -80,7 +80,7 @@ pub enum Command {
         all: bool,
         #[arg(help = "Just check, don't install", long)]
         check: bool,
-        #[arg(help = "Install this mehd there. Only works on a device whose mehd you built", long, value_name = "FILE", conflicts_with_all = ["all", "check"])]
+        #[arg(help = "Install a build you made on all your devices, from the folder ./dev put it in", long, value_name = "FOLDER", conflicts_with_all = ["device", "all", "check"])]
         from: Option<std::path::PathBuf>,
     },
     #[command(about = "Start mehd in the background, or restart it")]

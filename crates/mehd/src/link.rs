@@ -73,6 +73,17 @@ pub async fn stay_here(gateway: Gateway, desk: Desk) {
     }
 }
 
+fn is_what_any_build_would_hear(error: &ClientError) -> bool {
+    matches!(
+        error,
+        ClientError::Moved(_)
+            | ClientError::Refused {
+                code: ErrorCode::NotPaired | ErrorCode::Suspended,
+                ..
+            }
+    )
+}
+
 pub async fn stay_linked(
     client: Client,
     desk: Desk,
@@ -92,12 +103,7 @@ pub async fn stay_linked(
             (&mut linked, &mut patience),
         )
         .await;
-        if linked
-            || matches!(
-                ended,
-                Err(ClientError::Refused { .. } | ClientError::Moved(_))
-            )
-        {
+        if ended.as_ref().is_err_and(is_what_any_build_would_hear) {
             updates.reached_gateway();
         }
         let error = match ended {
@@ -153,7 +159,6 @@ async fn link(
     *linked = true;
     patience.connected();
     desk.was_refused(None);
-    updates.reached_gateway();
     tracing::info!("linked to the gateway");
     meh_telemetry::happened("reach the gateway").tell();
     let (session, mut reports) = desk.open(threads_at_once);
@@ -165,6 +170,7 @@ async fn link(
             {
                 break;
             }
+            updates.reached_gateway();
         }
         Ok(())
     };
@@ -197,6 +203,26 @@ async fn link(
 mod tests {
     use super::*;
     use meh_link::load::Load;
+
+    #[test]
+    fn a_gateway_that_cant_read_a_new_build_doesnt_prove_it() {
+        let refused = |code| ClientError::Refused {
+            code,
+            message: String::new(),
+        };
+        for code in [ErrorCode::NotPaired, ErrorCode::Suspended] {
+            assert!(is_what_any_build_would_hear(&refused(code)), "{code:?}");
+        }
+        for code in [
+            ErrorCode::Unreadable,
+            ErrorCode::UnknownRequest,
+            ErrorCode::TooOld,
+            ErrorCode::Busy,
+        ] {
+            assert!(!is_what_any_build_would_hear(&refused(code)), "{code:?}");
+        }
+        assert!(!is_what_any_build_would_hear(&ClientError::Lost));
+    }
 
     #[tokio::test]
     async fn a_part_of_the_threads_is_the_last_of_its_request() {

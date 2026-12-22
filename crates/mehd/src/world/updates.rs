@@ -3,6 +3,7 @@ use crate::{home::Home, update::Updates};
 use meh_link::{
     api::NewVersion,
     build::{Build, sum_of},
+    release::{BuildNumber, Channel},
 };
 use meh_proto::system::System;
 use meh_testing::until;
@@ -29,42 +30,35 @@ async fn turns_start_again_when_a_new_version_cant_be_put_in_place() {
         version: "99.0.0".into(),
         sum: sum_of(&program).unwrap(),
         size: NEWER.len() as u64,
-        proof: None,
+        number: Some(BuildNumber::new(u32::MAX)),
+        channel: Some(Channel::Dev),
+        ..Build::default()
     };
-    updates.take_build(&home, build).unwrap();
-    assert_eq!(updates.take_part(0, NEWER.as_bytes()).await, Ok(true));
+    let is_sent = async || {
+        updates.take_build(&home, build.clone()).unwrap();
+        assert_eq!(updates.take_part(0, NEWER.as_bytes()).await, Ok(true));
+    };
+    is_sent().await;
     let proven = tokio::time::timeout(Duration::ZERO, updates.prove(None, &home));
     assert!(proven.await.is_err());
 
     let ready = tokio::spawn({
-        let (updates, home, desk, own) = (updates.clone(), home, desk.clone(), own.clone());
+        let (updates, home, desk, own) = (updates.clone(), home.clone(), desk.clone(), own.clone());
         async move { updates.ready(&home, &desk, &own).await }
     });
     let told = until(
         async || desk.info().update.next,
-        |new| new.as_ref().is_some_and(|new| new.again_ms.is_some()),
+        |new| new.as_ref().is_some_and(NewVersion::went_wrong),
     );
     let told = told.await.unwrap();
-    assert!(!told.went_back(), "{told:?}");
+    assert_eq!((&told.rolled_back, told.again_ms), (&None, None));
     assert_eq!(std::fs::read_to_string(&own).unwrap(), "the old one");
     let thread = world.thread(HERE, "Still works", None).await;
     world.ends(HERE, thread, "Still works").await;
-    assert!(!ready.is_finished(), "it rests");
+    assert!(!ready.is_finished(), "it waits until it's installed again");
 
-    updates.now().unwrap();
-    let again = until(
-        async || desk.info().update.next,
-        |new| {
-            let is_later = |new: &NewVersion| new.failed_ms > told.failed_ms;
-            new.as_ref().is_some_and(is_later)
-        },
-    );
-    assert!(again.await.unwrap().again_ms > told.again_ms);
     std::fs::remove_dir(in_its_way).unwrap();
-    world.tell(HERE, thread, "And now?").await;
-    world.ends(HERE, thread, "Still works").await;
-    assert!(!ready.is_finished(), "it was asked for one try");
-
+    is_sent().await;
     updates.now().unwrap();
     assert_eq!(ready.await.unwrap(), "99.0.0".parse().unwrap());
     assert_eq!(std::fs::read_to_string(&own).unwrap(), NEWER);

@@ -21,7 +21,7 @@ use crate::{
     home::Home,
     lifted::{File, is_big, lift, put_back},
     log_error,
-    migrate::{Failure, MigrateError, Step, migrate},
+    migrate::{Failure, MigrateError, Step, code, migrate, rewrite},
     spare::Spare,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -35,8 +35,8 @@ use meh_proto::{
     thread::{ApplyError, Summary},
 };
 use meh_thread::{Edits, HadSeen, Hold, ItsPullRequest, Question, TooLate, Withdraws};
-pub use output::moving::MadeSmall;
 use output::{Output, Printed, letting_go::LettingGo, moving};
+pub use output::{STEPS as OUTPUT_STEPS, moving::MadeSmall};
 pub use reads::{Reader, Reads};
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -107,7 +107,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 const WAITS: Duration = Duration::from_secs(5);
 
-const STEPS: [Step; 34] = [
+pub const STEPS: [Step; 34] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -132,15 +132,15 @@ const STEPS: [Step; 34] = [
          CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)
              STRICT, WITHOUT ROWID;",
     ),
-    Step::Code(keep_whats_big_apart),
+    code!(keep_whats_big_apart),
     Step::Sql(search::begin::TABLES),
-    Step::Code(search::begin::note_whats_there),
+    code!(search::begin::note_whats_there),
     Step::Sql(turns::TABLE),
-    Step::Code(turns::outline_whats_there),
-    Step::Code(counted::count_whats_there),
+    code!(turns::outline_whats_there),
+    code!(counted::count_whats_there),
     Step::Sql(inbox::begin::STEP),
-    Step::Code(repaired::count_each_turn_once),
-    Step::Code(ledger::begin),
+    code!(repaired::count_each_turn_once),
+    code!(ledger::begin),
     Step::Sql(ledger::PARENTS),
     Step::Sql(inbox::everything::STEP),
     Step::Sql("DELETE FROM settings WHERE key = 'load-of-day'"),
@@ -158,15 +158,15 @@ const STEPS: [Step; 34] = [
              PRIMARY KEY (thread, id)
          ) STRICT, WITHOUT ROWID;",
     ),
-    Step::Rewrite(smaller::make),
+    rewrite!(smaller::make),
     Step::Sql(tidying::STEP),
-    Step::Code(turns::mark_those_with_nothing_for_you),
-    Step::Code(ledger::learn_when_each_rested),
+    code!(turns::mark_those_with_nothing_for_you),
+    code!(ledger::learn_when_each_rested),
     Step::Sql(KEEPS_AN_OLDER_MEHD_FROM_RUNNING_A_SANDBOXED_THREAD_OUTSIDE),
-    Step::Code(turns::rebuild_outlines),
+    code!(turns::rebuild_outlines),
     Step::Sql(pull_requests::EARLIER),
-    Step::Code(turns::keep_all_that_was_said),
-    Step::Code(keep_what_apps_were_given_apart),
+    code!(turns::keep_all_that_was_said),
+    code!(keep_what_apps_were_given_apart),
     Step::Saves(&["Archived: unknown"]),
     Step::Saves(&["LivesIn: folder"]),
     Step::Sql("DROP TABLE connector_calls; DROP TABLE connector_days;"),
@@ -1244,21 +1244,6 @@ pub mod tests {
 
     fn seqs(events: &[Event]) -> Vec<u64> {
         events.iter().map(|e| e.seq).collect()
-    }
-
-    #[test]
-    fn steps_that_shipped_stay_as_they_were() {
-        assert_eq!(
-            crate::migrate::tests::shapes(&STEPS),
-            [
-                "3d826390", "3d826390", "d9e10c28", "d9e10c28", "3a166ab7", "3a166ab7", "3a166ab7",
-                "1d2cacb0", "1d2cacb0", "51b5b416", "a74232b4", "a74232b4", "a74232b4", "efb79cac",
-                "147ab009", "e8fe2721", "99f1978a", "9cf0fed0", "00b8868d", "63f7b585", "50619220",
-                "50619220", "50619220", "c229d752", "c229d752", "c229d752", "c229d752", "c229d752",
-                "c229d752", "c229d752", "c3b838bf", "c3b838bf", "38e3b1fb", "38e3b1fb"
-            ],
-            "add a step instead of changing one, and its shape here"
-        );
     }
 
     #[test]

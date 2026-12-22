@@ -32,8 +32,7 @@ Running turns don't notice. Agents, local connectors, screens and terminals are 
   turns={[{ from: 2, name: "It doesn't work", text: "The old one takes over again, and Settings > Devices says why" }]}
 />
 
-**The app brings one too.** Each app comes with a mehd, and gives it to your gateway if anything of yours has an older one. The
-gateway updates itself first, then the others. A device that's off gets it when it's back.
+The gateway updates itself first, then the others. A device that's off gets it when it's back.
 
 After a rollback, turns that started before the update carry on, and one that started since [picks up by itself](/docs/threads/#when-a-turn-is-cut-off).
 
@@ -78,8 +77,7 @@ versions, and there's nothing to set per device.
 In **Settings > Devices**, a device with an update has an arrow. Click it, or use
 [`meh update`](/docs/command/#when-something-is-wrong).
 
-- **A gateway that can't reach meh.tools** gets the mehd that came with your app. Workers always get theirs from the gateway.
-- **A closed network** can have a mirror. Put its address in `MEH_RELEASES`, for the app and for
+- **A closed network** can have a mirror. Only the gateway and your apps need to reach it. Put its address in `MEH_RELEASES`, for the app and for
   [mehd's service](/docs/mehd/#variables-for-its-service) on the gateway. Agents still come from their makers.
-- **A build of your own** takes the next release by itself, and any newer build from an app you built. A device
-  that was installed as a release only takes releases, until you run `meh update --from mehd` there with a build of yours.
+- **A build of your own** goes to all your devices when you run `./dev install` in your clone. They stay on your builds until
+  you switch back in **Settings > Devices**.

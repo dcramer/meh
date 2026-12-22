@@ -12,6 +12,7 @@ use crate::{
     icons::sum_of,
     keys::PublicKey,
     pairing::{Bytes, DeviceKind, Fingerprint, Introduction},
+    release::Channel,
 };
 pub use agreed_skill::{AgreedSkill, AgreedSkills};
 use meh_proto::{
@@ -436,6 +437,12 @@ pub struct State {
     pub export: Option<Export>,
     #[serde(default)]
     pub no_updates: bool,
+    #[serde(
+        default,
+        deserialize_with = "in_an_app::if_known",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub channel: Option<Channel>,
     #[serde(default)]
     pub advanced: advanced::Advanced,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]

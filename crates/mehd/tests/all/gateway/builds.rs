@@ -4,7 +4,6 @@ use aws_lc_rs::{
     signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use meh_link::release::Feed;
 use meh_link::{
     answer::Answer,
     api::{
@@ -13,27 +12,34 @@ use meh_link::{
         for_worker, order,
         settings::Change,
         updates::{
-            Act, Again, CheckAgent, CheckAgents, Failing, GiveBuildPart, LookForRelease, Of,
-            OfferBuilds, Stage, Underway, UpdateAgent, UpdateAgents, UpdateDevices, UpdateState,
-            Updating,
+            Act, Again, CheckAgent, CheckAgents, Failing, GetBuildPart, GetBuildsToJoin,
+            GiveBuildPart, LookForRelease, Of, OfferBuilds, Stage, Underway, UpdateAgent,
+            UpdateAgents, UpdateDevices, UpdateState, Updating, UseChannel,
         },
     },
-    build::{Build, PART, Proof, Running as Runs, hex, pack, unpack},
+    build::{Build, PART, Running as Runs, hex, pack, unpack},
+    concern::Concern,
+    release::{BuildNumber, Channel, Feed},
+    set::Keys,
 };
+use meh_proto::thread::Summary;
 use mehd::update::Updates;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-const LINUX: &str = "mehd-linux-x64";
+pub(super) const LINUX: &str = "mehd-linux-x64";
 const MAC: &str = "mehd-darwin-arm64";
+const OLD: &str = "2.0.0-dev.7";
+pub(super) const NEW: &str = "2.0.0-dev.8";
+const NEWER: &str = "2.0.0-dev.9";
 
-struct New {
+pub(super) struct New {
     build: Build,
     bytes: Vec<u8>,
 }
 
-fn new(kind: &str, version: &str, size: usize) -> New {
+pub(super) fn new(kind: &str, version: &str, size: usize) -> New {
     let seed = format!("{kind} {version} ");
     made_of(kind, version, seed.bytes().cycle().take(size).collect())
 }
@@ -44,15 +50,50 @@ fn made_of(kind: &str, version: &str, bytes: Vec<u8>) -> New {
         version: version.into(),
         sum: hex(Sha256::new_with_prefix(&bytes)),
         size: bytes.len() as u64,
-        proof: None,
+        ..Build::default()
     };
     New { build, bytes }
 }
 
-async fn offer(app: &Client, all: &[&New], asked_for: Option<DeviceId>) -> Vec<String> {
-    let builds = all.iter().map(|it| it.build.clone()).collect();
-    let offer = OfferBuilds { builds, asked_for };
-    app.ask(offer).await.unwrap().wants
+fn number(version: &str) -> u32 {
+    match version.split_once("-dev.") {
+        Some((_, number)) => number.split('+').next().unwrap().parse().unwrap(),
+        None => version.split('.').nth(1).unwrap().parse().unwrap(),
+    }
+}
+
+fn list(version: &str, is_for: Channel, all: &[&New]) -> String {
+    let files = all.iter().map(|new| {
+        let Build {
+            sum, file, size, ..
+        } = &new.build;
+        format!("{sum}  {file}  {size}\n")
+    });
+    let number = number(version);
+    let files = files.collect::<String>();
+    format!("mehd {version}\nbuild {number}\nfor {is_for}\nkey ours\n{files}")
+}
+
+async fn try_offer(app: &Client, all: &[&New]) -> Result<Vec<String>, ClientError> {
+    let offer = OfferBuilds {
+        builds: all.iter().map(|it| it.build.clone()).collect(),
+        set: Some(list(&all[0].build.version, Channel::Dev, all)),
+    };
+    Ok(app.ask(offer).await?.wants)
+}
+
+async fn offer(app: &Client, all: &[&New]) -> Vec<String> {
+    try_offer(app, all).await.unwrap()
+}
+
+async fn is_busy(app: &Client, all: &[&New]) -> bool {
+    let error = try_offer(app, all).await.unwrap_err();
+    let busy = ErrorCode::Busy;
+    matches!(error, ClientError::Refused { code, .. } if code == busy)
+}
+
+async fn refused(app: &Client, all: &[&New]) -> String {
+    try_offer(app, all).await.unwrap_err().to_string()
 }
 
 async fn part(app: &Client, new: &New, at: u64) -> Result<u64, ClientError> {
@@ -68,8 +109,8 @@ async fn part(app: &Client, new: &New, at: u64) -> Result<u64, ClientError> {
     Ok(app.ask(part).await?.at)
 }
 
-async fn give(app: &Client, all: &[&New]) -> Vec<String> {
-    let wants = offer(app, all, None).await;
+pub(super) async fn give(app: &Client, all: &[&New]) -> Vec<String> {
+    let wants = offer(app, all).await;
     for sum in &wants {
         let new = all.iter().find(|it| it.build.sum == *sum).unwrap();
         send(app, new).await;
@@ -90,7 +131,7 @@ async fn ask(app: &Client, devices: &[DeviceId]) -> BTreeMap<DeviceId, AskedUpda
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum How {
+pub(super) enum How {
     Works,
     RollsBack,
     Refuses,
@@ -106,10 +147,13 @@ fn is_ready(version: &str) -> Updating {
     }
 }
 
-struct Fake {
+type Threads = BTreeMap<ThreadId, (ProjectId, Summary)>;
+
+pub(super) struct Fake {
     gateway: Gateway,
-    id: DeviceId,
-    info: Arc<Mutex<WorkerInfo>>,
+    pub(super) id: DeviceId,
+    pub(super) info: Arc<Mutex<WorkerInfo>>,
+    pub(super) threads: Mutex<Threads>,
     got: Got,
     link: Mutex<Option<(u64, JoinHandle<()>)>>,
 }
@@ -119,12 +163,14 @@ impl Fake {
         let running = Runs {
             file: kind.into(),
             sum: "0".repeat(64),
-            takes_any: true,
             unpacks: true,
+            follows_channels: true,
+            cant_be_replaced: false,
         };
         let info = WorkerInfo {
             update: UpdateThere {
                 release: version.into(),
+                number: Some(BuildNumber::new(number(version))),
                 build: Some(running),
                 ..UpdateThere::default()
             },
@@ -134,23 +180,24 @@ impl Fake {
             gateway: gateway.clone(),
             id,
             info: Arc::new(Mutex::new(info)),
+            threads: Mutex::default(),
             got: Arc::default(),
             link: Mutex::default(),
         }
     }
 
-    async fn joins(net: &Net, name: &str, kind: &str, version: &str) -> Self {
+    pub(super) async fn joins(net: &Net, name: &str, kind: &str, version: &str) -> Self {
         let client = net.join(name, DeviceKind::Computer).await;
         Self::new(&net.gateway, client.paired().device, kind, version)
     }
 
-    fn is_on(&self, how: How) {
+    pub(super) fn is_on(&self, how: How) {
         let (gateway, id) = (self.gateway.clone(), self.id);
         let (info, got) = (self.info.clone(), self.got.clone());
         let (link, mut orders) = gateway.link(id);
         let hello = Report::Hello {
             info: info.lock().unwrap().clone(),
-            threads: BTreeMap::new(),
+            threads: self.threads.lock().unwrap().clone(),
             projects: BTreeMap::new(),
             profiles: Default::default(),
             there: Default::default(),
@@ -210,6 +257,7 @@ impl Fake {
                             version: build.version.clone(),
                             sum: build.sum.clone(),
                             rolled_back: (how == How::RollsBack).then(|| "didn't start".into()),
+                            failed_ms: (how == How::RollsBack).then(ages::now_ms),
                             ..NewVersion::default()
                         });
                         info.clone()
@@ -225,18 +273,19 @@ impl Fake {
         }
     }
 
-    fn is_off(&self) {
+    pub(super) fn is_off(&self) {
         if let Some((link, task)) = self.link.lock().unwrap().take() {
             task.abort();
             self.gateway.unlink(self.id, link);
         }
     }
 
-    fn restarts_as_new(&self) {
+    pub(super) fn restarts_as_new(&self) {
         self.is_off();
         {
             let mut info = self.info.lock().unwrap();
             let new = info.update.next.take().unwrap();
+            info.update.number = Some(BuildNumber::new(number(&new.version)));
             info.update.release = new.version;
             info.update.build.as_mut().unwrap().sum = new.sum;
         }
@@ -244,12 +293,15 @@ impl Fake {
     }
 
     #[track_caller]
-    fn gets(&self, versions: &[&str]) -> impl Future<Output = Vec<String>> {
+    pub(super) fn gets(&self, versions: &[&str]) -> impl Future<Output = Vec<String>> {
         meh_testing::until(async || self.versions(), move |got| got == versions)
     }
 
     #[track_caller]
-    fn shows(&self, is_wanted: impl Fn(&Updating) -> bool) -> impl Future<Output = UpdateState> {
+    pub(super) fn shows(
+        &self,
+        is_wanted: impl Fn(&Updating) -> bool,
+    ) -> impl Future<Output = UpdateState> {
         let shown = async || self.update().unwrap_or_default();
         meh_testing::until(shown, move |shown| is_wanted(&shown.is))
     }
@@ -274,15 +326,15 @@ impl Drop for Fake {
     }
 }
 
-struct Handed {
-    net: Net,
-    app: Client,
-    own: Fake,
+pub(super) struct Handed {
+    pub(super) net: Net,
+    pub(super) app: Client,
+    pub(super) own: Fake,
     handing: JoinHandle<()>,
 }
 
 impl Handed {
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         Self::with(|_| Updates::default()).await
     }
 
@@ -291,7 +343,7 @@ impl Handed {
         let updates = updates(&Home(net.dir.join("atlas")));
         updates::has_updates(&net.gateway, updates);
         let app = net.join("laptop", DeviceKind::App).await;
-        let own = Fake::new(&net.gateway, net.gateway.id(), LINUX, "1.0.0");
+        let own = Fake::new(&net.gateway, net.gateway.id(), LINUX, OLD);
         own.is_on(How::Works);
         updates::is_proven(&net.gateway);
         let handing = tokio::spawn(updates::hand_out(net.gateway.clone()));
@@ -301,6 +353,13 @@ impl Handed {
             own,
             handing,
         }
+    }
+
+    async fn another_app(&self) -> Client {
+        let app = self.net.join("tablet", DeviceKind::App).await;
+        let is_yours = Asks::Settle(app.paired().device, Concern::Joined);
+        change(&self.net.itself(), [is_yours]).await;
+        app
     }
 
     #[track_caller]
@@ -324,222 +383,260 @@ impl Drop for Handed {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_device_shows_its_update_while_the_app_still_sends_anothers() {
+async fn a_build_that_arrives_shows_on_the_gateway() {
     let group = Handed::new().await;
-    let mac = Fake::joins(&group.net, "studio", MAC, "1.0.0").await;
+    let mac = Fake::joins(&group.net, "studio", MAC, OLD).await;
     mac.is_on(How::Works);
-    let (linux, darwin) = (new(LINUX, "1.1.0", 10), new(MAC, "1.1.0", 2 * PART));
+    let (linux, darwin) = (new(LINUX, NEW, PART), new(MAC, NEW, PART));
     let arriving = |percent| Updating::Arriving {
-        version: "1.1.0".into(),
+        version: NEW.into(),
         percent,
     };
-    offer(&group.app, &[&linux, &darwin], None).await;
-    assert_eq!((group.own.is(), mac.is()), (arriving(0), arriving(0)));
+    offer(&group.app, &[&linux, &darwin]).await;
+    assert_eq!((group.own.is(), mac.update()), (arriving(0), None));
     part(&group.app, &darwin, 0).await.unwrap();
-    assert_eq!((group.own.is(), mac.is()), (arriving(0), arriving(50)));
-    let going = |device| Underway {
-        of: Of::Device { device },
+    assert_eq!(group.own.is(), arriving(50));
+    let index = group.app.ask(GetIndex {}).await.unwrap();
+    let going = Underway {
+        of: Of::Device {
+            device: group.own.id,
+        },
         is: Stage::Going,
     };
-    let mut index = group.app.ask(GetIndex {}).await.unwrap();
-    let mut both = vec![going(group.own.id), going(mac.id)];
-    for rows in [&mut index.underway, &mut both] {
-        rows.sort_by(|one, other| one.of.cmp(&other.of));
-    }
-    assert_eq!(index.underway, both);
+    assert_eq!(index.underway, [going]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_app_gives_a_build_once_and_can_close() {
+async fn an_installed_build_reaches_every_device_its_made_for_with_updates_off_too() {
     let group = Handed::new().await;
-    let same = Fake::joins(&group.net, "atlas-2", LINUX, "1.0.0").await;
-    let mac = Fake::joins(&group.net, "studio", MAC, "0.9.0").await;
-    same.is_on(How::Works);
-    mac.is_on(How::Works);
-    let (linux, darwin) = (new(LINUX, "1.1.0", PART + 9), new(MAC, "1.1.0", 2 * PART));
-    let unneeded = new("mehd-linux-arm64", "1.1.0", 10);
-    let wants = give(&group.app, &[&linux, &unneeded, &darwin]).await;
-    assert_eq!(
-        wants,
-        [&darwin, &linux].map(|it| it.build.sum.clone()),
-        "its own comes last"
-    );
-    let Handed { app, .. } = &group;
-    assert!(give(app, &[&linux, &unneeded, &darwin]).await.is_empty());
-
-    group.own.gets(&["1.1.0"]).await;
+    group.updates_are_off().await;
+    let same = Fake::joins(&group.net, "atlas-2", LINUX, OLD).await;
+    let mac = Fake::joins(&group.net, "studio", MAC, OLD).await;
+    let other = Fake::joins(&group.net, "pi", "mehd-linux-arm64", OLD).await;
+    for fake in [&same, &mac, &other] {
+        fake.is_on(How::Works);
+    }
+    let (linux, darwin) = (new(LINUX, NEW, PART + 9), new(MAC, NEW, 2 * PART));
+    let wants = give(&group.app, &[&linux, &darwin]).await;
+    assert_eq!(wants.len(), 2);
+    group.own.gets(&[NEW]).await;
     group.is_done().await;
     assert!(same.versions().is_empty() && mac.versions().is_empty());
     let waits = Updating::Waits {
-        version: "1.1.0".into(),
+        version: NEW.into(),
         after: Some(group.own.id),
         again_ms: None,
     };
     assert_eq!(mac.is(), waits);
 
     group.own.restarts_as_new();
-    same.gets(&["1.1.0"]).await;
-    mac.gets(&["1.1.0"]).await;
+    same.gets(&[NEW]).await;
+    mac.gets(&[NEW]).await;
     assert_eq!(mac.got.lock().unwrap()[0].1, darwin.bytes);
     for fake in [&same, &mac] {
         fake.restarts_as_new();
     }
     group.is_done().await;
     assert_eq!(group.net.gateway.index().updates, Some(BTreeMap::new()));
-    for fake in [&group.own, &same, &mac] {
-        assert_eq!(fake.versions(), ["1.1.0"]);
-    }
+    assert!(other.versions().is_empty(), "there was none for it");
+    let channel = group.net.gateway.index().state.channel;
+    assert_eq!(channel, Some(Channel::Dev));
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn two_apps_can_bring_the_same_or_another_one() {
+async fn the_last_install_of_a_number_wins_and_a_lower_number_is_refused() {
     let group = Handed::new().await;
-    group.updates_are_off().await;
-    let other = group.net.join("phone-2", DeviceKind::App).await;
-    let size = 3 * PART;
-    let first = new(LINUX, "1.1.0", size);
-    let sum = std::slice::from_ref(&first.build.sum);
-    assert_eq!(offer(&group.app, &[&first], None).await, sum);
+    let again = ["2.0.0-dev.8+aaaaaaa.changed", "2.0.0-dev.8+aaaaaaa", NEW];
+    let mut got = vec![];
+    for version in again {
+        let new = new(LINUX, version, 1000);
+        give(&group.app, &[&new]).await;
+        got.push(version);
+        group.own.gets(&got).await;
+        group.own.restarts_as_new();
+        assert!(give(&group.app, &[&new]).await.is_empty(), "it's there");
+    }
+    let why = refused(&group.app, &[&new(LINUX, OLD, 1000)]).await;
+    assert!(why.contains("build 7") && why.contains("Rebase"), "{why}");
+    let files = std::fs::read_dir(group.net.dir.join("atlas/builds")).unwrap();
+    assert_eq!(files.count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_installs_at_once_never_mix() {
+    let group = Handed::new().await;
+    let other = group.another_app().await;
+    let first = new(LINUX, NEW, 3 * PART);
+    offer(&group.app, &[&first]).await;
     let at = part(&group.app, &first, 0).await.unwrap();
-    assert_eq!(offer(&other, &[&first], None).await, sum);
+    let why = refused(&other, &[&new(LINUX, NEWER, 1000)]).await;
+    assert!(why.contains("another build right now"), "{why}");
+
+    let sum = std::slice::from_ref(&first.build.sum);
+    assert_eq!(offer(&other, &[&first]).await, sum, "the same one goes on");
     assert_eq!(part(&other, &first, 0).await.unwrap(), at, "that's there");
     let at = part(&other, &first, at).await.unwrap();
-    assert_eq!(at, 2 * PART as u64);
-
-    let same_number = New {
-        build: Build {
-            sum: "c".repeat(64),
-            ..first.build.clone()
-        },
-        bytes: vec![],
-    };
-    assert!(offer(&other, &[&same_number], None).await.is_empty());
-    let older = new(LINUX, "1.0.5", size);
-    assert!(offer(&other, &[&older], None).await.is_empty());
-
-    let newer = new(LINUX, "1.2.0", size);
-    assert_eq!(give(&other, &[&newer]).await.len(), 1);
-    let error = part(&group.app, &first, at).await.unwrap_err();
-    assert!(error.to_string().contains("doesn't need"), "{error}");
-    assert!(offer(&group.app, &[&first], None).await.is_empty());
-    assert_eq!(group.own.is(), is_ready("1.2.0"));
-
-    let files = std::fs::read_dir(group.net.dir.join("atlas/builds")).unwrap();
-    assert_eq!(files.count(), 1, "it keeps one of each kind");
+    part(&group.app, &first, at).await.unwrap();
+    group.own.gets(&[NEW]).await;
+    let why = refused(&other, &[&new(LINUX, NEWER, 1000)]).await;
+    assert!(why.contains("still trying another build"), "{why}");
+    assert!(
+        is_busy(&other, &[&new(LINUX, NEWER, 1000)]).await,
+        "so the command waits"
+    );
+    group.own.restarts_as_new();
+    give(&other, &[&new(LINUX, NEWER, 1000)]).await;
+    group.own.gets(&[NEW, NEWER]).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_damaged_build_isnt_kept() {
+async fn only_an_app_or_the_gateway_itself_installs_a_build_and_only_a_whole_one() {
     let group = Handed::new().await;
-    let good = new(LINUX, "1.1.0", 100);
-    let bad = New {
-        build: good.build.clone(),
-        bytes: vec![b'x'; 100],
+    let new = new(LINUX, NEW, 1000);
+    let script = group.net.join("ci", DeviceKind::Script).await;
+    assert!(try_offer(&script, &[&new]).await.is_err());
+    let builds = vec![new.build.clone()];
+    let before_sets = OfferBuilds { builds, set: None };
+    let refused = group.app.ask(before_sets).await.unwrap_err();
+    assert!(refused.to_string().contains("older than your gateway"));
+    let mac_only = self::new(MAC, NEW, 1000);
+    let why = self::refused(&group.app, &[&mac_only]).await;
+    assert!(why.contains("nothing for your gateway"), "{why}");
+
+    let mac = self::new(MAC, NEW, 1000);
+    let half = OfferBuilds {
+        builds: vec![new.build.clone()],
+        set: Some(list(NEW, Channel::Dev, &[&new, &mac])),
     };
-    offer(&group.app, &[&bad], None).await;
+    let refused = group.app.ask(half).await.unwrap_err();
+    assert!(refused.to_string().contains("in its list"), "{refused}");
+
+    let bad = New {
+        build: new.build.clone(),
+        bytes: vec![b'x'; 1000],
+    };
+    offer(&group.app, &[&bad]).await;
     let error = part(&group.app, &bad, 0).await.unwrap_err();
     assert!(error.to_string().contains("damaged"), "{error}");
-    let files = std::fs::read_dir(group.net.dir.join("atlas/builds")).unwrap();
-    assert_eq!(files.count(), 0);
-    send(&group.app, &good).await;
-    group.own.gets(&["1.1.0"]).await;
+    send(&group.app, &new).await;
+    group.own.gets(&[NEW]).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_device_that_was_off_gets_it_when_its_back() {
+async fn a_device_that_was_off_gets_the_last_install_when_its_back() {
     let group = Handed::new().await;
-    let away = Fake::joins(&group.net, "away", LINUX, "1.0.0").await;
+    let away = Fake::joins(&group.net, "away", LINUX, OLD).await;
     away.is_on(How::Works);
     away.is_off();
-    give(&group.app, &[&new(LINUX, "1.1.0", 1000)]).await;
-    group.own.gets(&["1.1.0"]).await;
-    group.own.restarts_as_new();
+    for (version, got) in [(NEW, &[NEW][..]), (NEWER, &[NEW, NEWER])] {
+        give(&group.app, &[&new(LINUX, version, 1000)]).await;
+        group.own.gets(got).await;
+        group.own.restarts_as_new();
+    }
     group.is_done().await;
     assert!(away.versions().is_empty());
     away.is_on(How::Works);
-    away.gets(&["1.1.0"]).await;
+    away.gets(&[NEWER]).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn one_that_rolled_back_isnt_sent_there_again() {
+async fn one_that_rolled_back_isnt_sent_there_again_until_its_installed_again() {
     let group = Handed::new().await;
-    let worker = Fake::joins(&group.net, "gpu-01", LINUX, "1.0.0").await;
+    let worker = Fake::joins(&group.net, "gpu-01", LINUX, OLD).await;
     worker.is_on(How::RollsBack);
-    give(&group.app, &[&new(LINUX, "1.1.0-dev.2", 1000)]).await;
-    group.own.gets(&["1.1.0-dev.2"]).await;
+    let new = new(LINUX, NEW, 1000);
+    give(&group.app, &[&new]).await;
+    group.own.gets(&[NEW]).await;
     group.own.restarts_as_new();
-    worker.gets(&["1.1.0-dev.2"]).await;
+    worker.gets(&[NEW]).await;
     worker.info.lock().unwrap().update.next = None;
     worker.is_off();
     worker.is_on(How::Works);
     group.is_done().await;
-    assert_eq!(worker.versions(), ["1.1.0-dev.2"]);
-    let answer = &ask(&group.app, &[worker.id]).await[&worker.id];
-    let problem = answer.problem.as_deref();
-    assert_eq!(problem, Some("There's nothing newer to install"));
-    group.is_done().await;
-    assert_eq!(worker.versions(), ["1.1.0-dev.2"]);
+    assert_eq!(worker.versions(), [NEW]);
+    assert!(give(&group.app, &[&new]).await.is_empty());
+    worker.gets(&[NEW, NEW]).await;
 
     let next = Handed::new().await;
-    let below = Fake::joins(&next.net, "gpu-01", LINUX, "1.0.0").await;
+    let below = Fake::joins(&next.net, "gpu-01", LINUX, OLD).await;
     below.is_on(How::Works);
     next.own.is_on(How::RollsBack);
-    give(&next.app, &[&new(LINUX, "1.1.0-dev.2", 1000)]).await;
-    next.own.gets(&["1.1.0-dev.2"]).await;
+    give(&next.app, &[&new]).await;
+    next.own.gets(&[NEW]).await;
     next.is_done().await;
-    assert_eq!(next.own.versions(), ["1.1.0-dev.2"]);
     assert!(below.versions().is_empty(), "its gateway couldn't run it");
+    next.own.is_on(How::Works);
+    give(&next.app, &[&new]).await;
+    next.own.gets(&[NEW, NEW]).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn with_updates_off_it_waits_until_someone_asks() {
+async fn leaving_dev_stops_an_own_build_and_only_an_install_picks_it() {
     let group = Handed::new().await;
-    group.updates_are_off().await;
-    let worker = Fake::joins(&group.net, "gpu-01", LINUX, "1.0.0").await;
-    worker.is_on(How::Works);
-    let one = new(LINUX, "1.1.0", 1000);
-    give(&group.app, &[&one]).await;
-    group.is_done().await;
-    assert!(group.own.versions().is_empty() && worker.versions().is_empty());
-    assert_eq!(group.own.is(), is_ready("1.1.0"));
-
-    let answers = ask(&group.app, &[worker.id]).await;
-    assert_eq!(answers[&worker.id].after, Some(group.own.id));
-    assert_eq!(answers[&worker.id].version, "1.1.0");
-    group.own.gets(&["1.1.0"]).await;
+    let away = Fake::joins(&group.net, "away", LINUX, OLD).await;
+    give(&group.app, &[&new(LINUX, NEW, 1000)]).await;
+    group.own.gets(&[NEW]).await;
     group.own.restarts_as_new();
-    worker.gets(&["1.1.0"]).await;
-
-    let two = new(LINUX, "1.2.0", 1000);
-    let wants = offer(&group.app, &[&two], Some(group.own.id)).await;
-    assert_eq!(wants, std::slice::from_ref(&two.build.sum));
-    send(&group.app, &two).await;
-    group.own.gets(&["1.1.0", "1.2.0"]).await;
+    let uses = |channel| group.app.ask(UseChannel { channel });
+    uses(Channel::Production).await.unwrap();
+    away.is_on(How::Works);
     group.is_done().await;
-    assert_eq!(worker.versions(), ["1.1.0"]);
+    assert!(away.versions().is_empty(), "it waits for a release");
+    assert!(uses(Channel::Dev).await.is_err());
+    give(&group.app, &[&new(LINUX, NEWER, 1000)]).await;
+    group.own.gets(&[NEW, NEWER]).await;
+    let channel = group.net.gateway.index().state.channel;
+    assert_eq!(channel, Some(Channel::Dev));
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn one_that_someone_asks_for_goes_out_also_while_the_gateways_disk_is_full() {
+async fn a_device_that_joins_gets_the_build_its_gateway_runs() {
     let group = Handed::new().await;
-    group.updates_are_off().await;
-    let one = new(LINUX, "1.1.0", 1000);
-    give(&group.app, &[&one]).await;
-    group.is_done().await;
-    let database = rusqlite::Connection::open(group.net.dir.join("atlas/gateway.db")).unwrap();
-    let refuse = "CREATE TRIGGER refuse BEFORE INSERT ON kept
-                  BEGIN SELECT RAISE(ABORT, 'disk full'); END";
-    database.execute_batch(refuse).unwrap();
-    let answers = ask(&group.app, &[group.own.id]).await;
-    assert_eq!(answers[&group.own.id].problem, None);
-    group.own.gets(&["1.1.0"]).await;
-    group.is_done().await;
+    let app = &group.app;
+    assert_eq!(app.ask(GetBuildsToJoin {}).await.unwrap(), None);
+    let (linux, darwin) = (new(LINUX, NEW, 1000), new(MAC, NEW, PART + 9));
+    give(app, &[&linux, &darwin]).await;
+    group.own.gets(&[NEW]).await;
+    let is_none = app.ask(GetBuildsToJoin {}).await.unwrap().is_none();
+    assert!(is_none, "the gateway doesn't run it yet");
+    group.own.restarts_as_new();
+    let builds = app.ask(GetBuildsToJoin {}).await.unwrap().unwrap();
+    let its = builds.iter().find(|it| it.file == MAC).unwrap();
+    assert_eq!(its.sum, darwin.build.sum);
+    let mut bytes = vec![];
+    while bytes.len() < darwin.bytes.len() {
+        let (sum, at) = (its.sum.clone(), bytes.len() as u64);
+        let part = app.ask(GetBuildPart { sum, at }).await.unwrap();
+        bytes.extend(part.unwrap().0);
+    }
+    assert!(bytes == darwin.bytes);
+    let sum = "0".repeat(64);
+    let unknown = app.ask(GetBuildPart { sum, at: 0 }).await.unwrap();
+    assert_eq!(unknown, None);
+}
 
-    group.own.info.lock().unwrap().update.next = None;
+#[tokio::test(flavor = "multi_thread")]
+async fn leaving_dev_while_the_gateway_tries_a_build_keeps_what_it_runs() {
+    let group = Handed::new().await;
+    let app = &group.app;
+    let there = async || app.ask(GetBuildsToJoin {}).await.unwrap().is_some();
+    give(app, &[&new(LINUX, NEW, 1000)]).await;
+    group.own.gets(&[NEW]).await;
+    group.own.info.lock().unwrap().update.is_proving = true;
+    group.own.restarts_as_new();
+    let channel = Channel::Production;
+    app.ask(UseChannel { channel }).await.unwrap();
+    group.own.is_off();
+    group.own.info.lock().unwrap().update.is_proving = false;
     group.own.is_on(How::Works);
-    let wants = offer(&group.app, &[&one], Some(group.own.id)).await;
-    assert!(wants.is_empty(), "it's there");
-    group.own.gets(&["1.1.0", "1.1.0"]).await;
+    assert!(there().await, "a new device can still get it");
+
+    group.own.is_off();
+    let sum = "1".repeat(64);
+    let its = |info: &mut WorkerInfo| info.update.build.as_mut().unwrap().sum = sum;
+    its(&mut group.own.info.lock().unwrap());
+    group.own.is_on(How::Works);
+    assert!(!there().await, "it was replaced by hand");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -577,7 +674,7 @@ async fn an_app_looks_for_updates() {
 async fn a_failed_one_says_why_and_goes_again_when_asked() {
     let group = Handed::new().await;
     group.own.is_on(How::Refuses);
-    give(&group.app, &[&new(LINUX, "1.1.0", 1000)]).await;
+    give(&group.app, &[&new(LINUX, NEW, 1000)]).await;
     let shown = group.own.shows(|it| it.why_it_failed().is_some()).await;
     assert_eq!(shown.is.why_it_failed().unwrap(), "the disk is full");
     assert!(matches!(
@@ -592,7 +689,7 @@ async fn a_failed_one_says_why_and_goes_again_when_asked() {
     group.is_done().await;
     assert!(group.own.versions().is_empty(), "it rests first");
     ask(&group.app, &[group.own.id]).await;
-    group.own.gets(&["1.1.0"]).await;
+    group.own.gets(&[NEW]).await;
 }
 
 struct Restarts {
@@ -622,7 +719,7 @@ impl Restarts {
 }
 
 async fn offers(app: &Client, new: &New) -> usize {
-    offer(app, &[new], None).await.len()
+    offer(app, &[new]).await.len()
 }
 
 async fn takes(app: &Client, new: &New, at: u64) -> u64 {
@@ -632,9 +729,9 @@ async fn takes(app: &Client, new: &New, at: u64) -> u64 {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_gateway_that_restarts_while_one_arrives_takes_it_from_the_start() {
     let restarts = Restarts::new();
-    let new = new(LINUX, "1.1.0", 2 * PART);
+    let new = new(LINUX, NEW, 2 * PART);
     let (gateway, app) = restarts.open().await;
-    let own = Fake::new(&gateway, restarts.own, LINUX, "1.0.0");
+    let own = Fake::new(&gateway, restarts.own, LINUX, OLD);
     own.is_on(How::Works);
     assert_eq!(offers(&app, &new).await, 1);
     assert_eq!(takes(&app, &new, 0).await, PART as u64);
@@ -647,7 +744,7 @@ async fn a_gateway_that_restarts_while_one_arrives_takes_it_from_the_start() {
             .count()
     };
     assert_eq!(files(), 0, "half of one is of no use");
-    let own = Fake::new(&gateway, restarts.own, LINUX, "1.0.0");
+    let own = Fake::new(&gateway, restarts.own, LINUX, OLD);
     own.is_on(How::Works);
     assert_eq!(offers(&app, &new).await, 1);
     assert_eq!(takes(&app, &new, 0).await, PART as u64);
@@ -658,9 +755,9 @@ async fn a_gateway_that_restarts_while_one_arrives_takes_it_from_the_start() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_gateway_that_restarts_while_it_hands_one_out_goes_on_by_itself() {
     let restarts = Restarts::new();
-    let new = new(LINUX, "1.1.0", 2 * PART);
+    let new = new(LINUX, NEW, 2 * PART);
     let (gateway, app) = restarts.open().await;
-    let own = Fake::new(&gateway, restarts.own, LINUX, "1.0.0");
+    let own = Fake::new(&gateway, restarts.own, LINUX, OLD);
     own.is_on(How::GoesQuietAfterOnePart);
     offers(&app, &new).await;
     let at = takes(&app, &new, 0).await;
@@ -672,7 +769,7 @@ async fn a_gateway_that_restarts_while_it_hands_one_out_goes_on_by_itself() {
     drop((own, gateway, app));
 
     let (gateway, app) = restarts.open().await;
-    let own = Fake::new(&gateway, restarts.own, LINUX, "1.0.0");
+    let own = Fake::new(&gateway, restarts.own, LINUX, OLD);
     own.is_on(How::Works);
     let handing = tokio::spawn(updates::hand_out(gateway.clone()));
     let rests = |is: &Updating| {
@@ -687,16 +784,16 @@ async fn a_gateway_that_restarts_while_it_hands_one_out_goes_on_by_itself() {
     own.shows(rests).await;
     let asked = ask(&app, &[own.id]).await;
     assert_eq!(asked[&own.id].problem, None);
-    own.gets(&["1.1.0"]).await;
+    own.gets(&[NEW]).await;
     handing.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_build_thats_damaged_on_disk_is_brought_again() {
     let restarts = Restarts::new();
-    let new = new(LINUX, "1.1.0", 1000);
+    let new = new(LINUX, NEW, 1000);
     let (gateway, app) = restarts.open().await;
-    let own = Fake::new(&gateway, restarts.own, LINUX, "1.0.0");
+    let own = Fake::new(&gateway, restarts.own, LINUX, OLD);
     own.is_on(How::Works);
     offers(&app, &new).await;
     takes(&app, &new, 0).await;
@@ -707,14 +804,14 @@ async fn a_build_thats_damaged_on_disk_is_brought_again() {
     meh_testing::until(async || offers(&app, &new).await, |wanted| *wanted == 1).await;
     assert!(own.versions().is_empty());
     takes(&app, &new, 0).await;
-    own.gets(&["1.1.0"]).await;
+    own.gets(&[NEW]).await;
     handing.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_older_worker_gets_parts_it_can_read() {
     let group = Handed::new().await;
-    let worker = Fake::joins(&group.net, "gpu-01", LINUX, "0.9.0").await;
+    let worker = Fake::joins(&group.net, "gpu-01", LINUX, OLD).await;
     worker
         .info
         .lock()
@@ -725,13 +822,13 @@ async fn an_older_worker_gets_parts_it_can_read() {
         .unwrap()
         .unpacks = false;
     worker.is_on(How::Works);
-    let silent = Fake::joins(&group.net, "gpu-02", LINUX, "0.8.0").await;
+    let silent = Fake::joins(&group.net, "gpu-02", LINUX, OLD).await;
     silent.info.lock().unwrap().update.build = None;
     silent.is_on(How::Works);
-    give(&group.app, &[&new(LINUX, "1.0.0", PART + 1)]).await;
-    group.own.gets(&["1.0.0"]).await;
+    give(&group.app, &[&new(LINUX, NEW, PART + 1)]).await;
+    group.own.gets(&[NEW]).await;
     group.own.restarts_as_new();
-    worker.gets(&["1.0.0"]).await;
+    worker.gets(&[NEW]).await;
     group.is_done().await;
     assert!(silent.versions().is_empty(), "it can't take one");
 }
@@ -745,8 +842,8 @@ impl Signer {
         Self(EcdsaKeyPair::from_pkcs8(kind, pair.as_ref()).unwrap())
     }
 
-    fn keys(&self) -> &'static str {
-        STANDARD.encode(self.0.public_key().as_ref()).leak()
+    fn keys(&self) -> Keys {
+        Keys::of_releases(STANDARD.encode(self.0.public_key().as_ref()).leak())
     }
 
     fn sign(&self, text: &str) -> Vec<u8> {
@@ -755,119 +852,10 @@ impl Signer {
     }
 
     fn notice(&self, at: u64, version: &str) -> String {
-        let said = format!("meh notice {at}\nversion {version}\n");
+        let build = number(version);
+        let said = format!("meh notice {at}\nversion {version}\nbuild {build}\n");
         format!("{said}signed {}\n", STANDARD.encode(self.sign(&said)))
     }
-
-    fn signs(&self, new: &New, notice: String) -> New {
-        let Build {
-            file,
-            version,
-            sum,
-            size,
-            ..
-        } = &new.build;
-        let release = format!("mehd {version}\n{sum}  {file}  {size}\n");
-        let proof = Proof {
-            signature: Bytes(self.sign(&release)),
-            release,
-            notice,
-        };
-        let proof = Some(proof);
-        New {
-            build: Build {
-                proof,
-                ..new.build.clone()
-            },
-            bytes: new.bytes.clone(),
-        }
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_gateway_with_release_keys_keeps_only_what_is_signed_and_on_offer() {
-    let (us, others) = (Signer::new(), Signer::new());
-    let net = Net::new().await;
-    let app = net.join("laptop", DeviceKind::App).await;
-    let updates = Updates::checked_with(us.keys(), &Home(net.dir.join("atlas")));
-    updates::has_updates(&net.gateway, updates.clone());
-    let own = Fake::new(&net.gateway, net.gateway.id(), LINUX, "1.0.0");
-    own.info
-        .lock()
-        .unwrap()
-        .update
-        .build
-        .as_mut()
-        .unwrap()
-        .takes_any = false;
-    own.is_on(How::Works);
-    let new = new(LINUX, "1.1.0", 2 * PART);
-    let forged = others.signs(&new, us.notice(1, "1.1.0"));
-    for bad in [&new, &forged] {
-        assert!(offer(&app, &[bad], None).await.is_empty());
-        let asked = OfferBuilds {
-            builds: vec![bad.build.clone()],
-            asked_for: Some(own.id),
-        };
-        let refused = app.ask(asked).await;
-        assert!(refused.unwrap_err().to_string().contains("signed"));
-    }
-
-    let good = us.signs(&new, us.notice(2, "1.1.0"));
-    assert_eq!(offer(&app, &[&good], None).await.len(), 1);
-    let at = part(&app, &good, 0).await.unwrap();
-    updates.take_notice(&us.notice(3, "1.0.0")).unwrap();
-    let withdrawn = part(&app, &good, at).await.unwrap_err();
-    assert!(withdrawn.to_string().contains("on offer"), "{withdrawn}");
-
-    let again = us.signs(&new, us.notice(4, "1.1.0"));
-    assert_eq!(give(&app, &[&again]).await.len(), 1);
-    updates.take_notice(&us.notice(5, "1.0.0")).unwrap();
-    updates::is_proven(&net.gateway);
-    let handing = tokio::spawn(updates::hand_out(net.gateway.clone()));
-    soon(updates::handed_out(&net.gateway)).await;
-    assert!(own.versions().is_empty(), "it was withdrawn");
-    assert_eq!(own.update(), None);
-
-    let notice = us.notice(6, "1.1.0");
-    updates.take_notice(&notice).unwrap();
-    updates::pass_on(&net.gateway, notice);
-    own.gets(&["1.1.0"]).await;
-    handing.abort();
-}
-
-async fn release_group() -> (Handed, Fake) {
-    let us = Signer::new();
-    let group = Handed::with(|home| Updates::checked_with(us.keys(), home)).await;
-    group.updates_are_off().await;
-    let worker = Fake::joins(&group.net, "gpu-01", LINUX, "1.0.0").await;
-    for fake in [&group.own, &worker] {
-        let mut info = fake.info.lock().unwrap();
-        info.update.build.as_mut().unwrap().takes_any = false;
-    }
-    group.own.is_on(How::Works);
-    worker.is_on(How::Works);
-    let new = us.signs(&new(LINUX, "1.1.0", 1000), us.notice(1, "1.1.0"));
-    assert_eq!(give(&group.app, &[&new]).await.len(), 1);
-    (group, worker)
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_worker_that_lost_its_update_before_installing_gets_it_again() {
-    let (group, worker) = release_group().await;
-    ask(&group.app, &[group.own.id]).await;
-    group.own.gets(&["1.1.0"]).await;
-    group.own.restarts_as_new();
-    worker.shows(|it| *it == is_ready("1.1.0")).await;
-    ask(&group.app, &[worker.id]).await;
-    worker.gets(&["1.1.0"]).await;
-
-    worker.is_off();
-    worker.info.lock().unwrap().update.next = None;
-    worker.is_on(How::Works);
-    group.is_done().await;
-    ask(&group.app, &[worker.id]).await;
-    worker.gets(&["1.1.0", "1.1.0"]).await;
 }
 
 #[derive(Clone, Default)]
@@ -902,13 +890,7 @@ impl Releases {
     }
 
     fn has(&self, us: &Signer, version: &str, all: &[&New]) {
-        let listed = all.iter().map(|new| {
-            let Build {
-                sum, file, size, ..
-            } = &new.build;
-            format!("{sum}  {file}  {size}\n")
-        });
-        let release = format!("mehd {version}\n{}", listed.collect::<String>());
+        let release = list(version, Channel::Production, all);
         let mut files = self.files.lock().unwrap();
         files.insert(format!("/{version}/release.txt.sig"), us.sign(&release));
         files.insert(format!("/{version}/release.txt"), release.into());
@@ -944,11 +926,37 @@ impl Released {
         });
         let group = group.await;
         group.net.works();
+        let channel = Channel::Production;
+        group.app.ask(UseChannel { channel }).await.unwrap();
+        group.own.info.lock().unwrap().update = Self::runs("1.0.0");
+        group.own.is_on(How::Works);
         Self {
             group,
             us,
             releases,
             updates: given.unwrap(),
+        }
+    }
+
+    fn runs(version: &str) -> UpdateThere {
+        UpdateThere {
+            release: version.into(),
+            number: Some(BuildNumber::new(number(version))),
+            build: Some(Runs {
+                file: LINUX.into(),
+                sum: "0".repeat(64),
+                unpacks: true,
+                follows_channels: true,
+                cant_be_replaced: false,
+            }),
+            ..UpdateThere::default()
+        }
+    }
+
+    fn uploads(&self, version: &str, all: &[&New]) {
+        self.releases.has(&self.us, version, all);
+        for new in all {
+            self.releases.uploads(new);
         }
     }
 
@@ -965,22 +973,14 @@ async fn a_gateway_fetches_a_release_and_hands_it_on_without_any_app() {
     let Released {
         group, releases, ..
     } = &released;
-    group.own.info.lock().unwrap().update.release = "1.0.0-dev.9".into();
-    group.own.is_on(How::Works);
     let mac = Fake::joins(&group.net, "studio", MAC, "1.0.0").await;
-    mac.info
-        .lock()
-        .unwrap()
-        .update
-        .build
-        .as_mut()
-        .unwrap()
-        .takes_any = false;
+    let first = mac.info.lock().unwrap().update.build.as_mut().map(|it| {
+        it.follows_channels = false;
+    });
+    assert!(first.is_some());
     mac.is_on(How::Works);
     let (linux, darwin) = (new(LINUX, "1.1.0", 2 * PART), new(MAC, "1.1.0", PART + 9));
-    releases.has(&released.us, "1.1.0", &[&linux, &darwin]);
-    releases.uploads(&linux);
-    releases.uploads(&darwin);
+    released.uploads("1.1.0", &[&linux, &darwin]);
 
     released.offers(1, "1.1.0");
     group.own.gets(&["1.1.0"]).await;
@@ -1007,6 +1007,7 @@ async fn a_release_that_cant_be_fetched_says_why_and_comes_when_someone_asks() {
     let linux = new(LINUX, "1.1.0", 1000);
     releases.has(&released.us, "1.1.0", &[&linux]);
     released.offers(1, "1.1.0");
+    ask(&group.app, &[group.own.id]).await;
     let shown = group.own.shows(|it| it.why_it_failed().is_some()).await;
     let why = shown.is.why_it_failed().unwrap();
     assert!(why.contains("404"), "{why}");
@@ -1018,105 +1019,121 @@ async fn a_release_that_cant_be_fetched_says_why_and_comes_when_someone_asks() {
     group.own.gets(&["1.1.0"]).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn with_updates_off_a_release_waits_until_someone_asks_also_with_a_full_disk() {
+    let released = Released::new().await;
+    let group = &released.group;
+    group.updates_are_off().await;
+    let worker = Fake::joins(&group.net, "gpu-01", LINUX, "1.0.0").await;
+    worker.is_on(How::Works);
+    released.uploads("1.1.0", &[&new(LINUX, "1.1.0", 1000)]);
+    released.offers(1, "1.1.0");
+    group.own.shows(|it| *it == is_ready("1.1.0")).await;
+    group.is_done().await;
+    assert!(group.own.versions().is_empty());
+
+    let database = rusqlite::Connection::open(group.net.dir.join("atlas/gateway.db")).unwrap();
+    let refuse = "CREATE TRIGGER refuse BEFORE INSERT ON kept
+                  BEGIN SELECT RAISE(ABORT, 'disk full'); END";
+    database.execute_batch(refuse).unwrap();
+    let answers = ask(&group.app, &[worker.id]).await;
+    assert_eq!(answers[&worker.id].after, Some(group.own.id));
+    assert_eq!(answers[&worker.id].version, "1.1.0");
+    group.own.gets(&["1.1.0"]).await;
+    database.execute_batch("DROP TRIGGER refuse").unwrap();
+    group.own.restarts_as_new();
+    worker.gets(&["1.1.0"]).await;
+
+    worker.is_off();
+    worker.info.lock().unwrap().update.next = None;
+    worker.is_on(How::Works);
+    group.is_done().await;
+    ask(&group.app, &[worker.id]).await;
+    worker.gets(&["1.1.0", "1.1.0"]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_release_thats_withdrawn_goes_no_further() {
+    let released = Released::new().await;
+    let group = &released.group;
+    group.own.is_on(How::Refuses);
+    released.uploads("1.1.0", &[&new(LINUX, "1.1.0", 1000)]);
+    released.offers(1, "1.1.0");
+    group.own.shows(|it| it.why_it_failed().is_some()).await;
+    released.offers(2, "1.0.0");
+    group.own.is_on(How::Works);
+    ask(&group.app, &[group.own.id]).await;
+    group.is_done().await;
+    assert!(group.own.versions().is_empty());
+    released.offers(3, "1.1.0");
+    ask(&group.app, &[group.own.id]).await;
+    group.own.gets(&["1.1.0"]).await;
+}
+
 fn program(kind: &str, says: &str, version: &str) -> New {
     let script = format!("#!/bin/sh\necho mehd {says}\n");
     made_of(kind, version, script.into_bytes())
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn one_that_isnt_what_it_says_shows_why_until_another_works() {
+async fn one_that_isnt_what_it_says_is_refused_and_another_still_works() {
     let updates = Updates::default();
     let kind = updates.look_at_itself().unwrap().file;
     let group = Handed::with(|_| updates).await;
-    group
-        .own
-        .info
-        .lock()
-        .unwrap()
-        .update
-        .build
-        .as_mut()
-        .unwrap()
-        .file = kind.clone();
-    group.own.is_on(How::Works);
-
-    let lies = program(&kind, "1.0.5", "99.0.0");
-    assert_eq!(offer(&group.app, &[&lies], None).await.len(), 1);
-    let error = part(&group.app, &lies, 0).await.unwrap_err();
-    assert!(error.to_string().contains("1.0.5"), "{error}");
-    let why = "the new version can't be used: it's 1.0.5, not 99.0.0";
-    let shown = group.own.shows(|it| it.why_it_failed().is_some()).await.is;
-    assert_eq!(
-        (shown.version(), shown.why_it_failed().as_deref()),
-        (Some("99.0.0"), Some(why))
-    );
-    let answers = ask(&group.app, &[group.own.id]).await;
-    assert_eq!(answers[&group.own.id].problem.as_deref(), Some(why));
-    assert!(offer(&group.app, &[&lies], None).await.is_empty());
-    assert!(group.own.update().is_some(), "it's still not used");
-    let asked = offer(&group.app, &[&lies], Some(group.own.id)).await;
-    assert_eq!(asked.len(), 1, "someone can still try again");
-
+    let running = |file: String| {
+        let mut info = group.own.info.lock().unwrap();
+        info.update.build.as_mut().unwrap().file = file;
+    };
+    running(kind.clone());
     group.own.is_on(How::RollsBack);
-    let real = program(&kind, "1.1.0", "1.1.0");
-    assert_eq!(offer(&group.app, &[&real], None).await.len(), 1);
+    let lies = program(&kind, OLD, NEW);
+    assert_eq!(offer(&group.app, &[&lies]).await.len(), 1);
+    let error = part(&group.app, &lies, 0).await.unwrap_err();
+    assert!(
+        error.to_string().contains("it's build 7, not build 8"),
+        "{error}"
+    );
+    group.is_done().await;
+    assert!(group.own.versions().is_empty());
+
+    let real = program(&kind, NEW, NEW);
+    assert_eq!(offer(&group.app, &[&real]).await.len(), 1);
     send(&group.app, &real).await;
-    group.own.gets(&["1.1.0"]).await;
+    group.own.gets(&[NEW]).await;
     group.is_done().await;
     let went_back = group.own.is();
-    assert_eq!(went_back.version(), Some("1.1.0"));
-    assert_eq!(
-        went_back.why_it_failed().unwrap(),
-        "1.1.0 didn't start, so meh rolled it back."
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_wrong_size_doesnt_block_the_real_one() {
-    let group = Handed::new().await;
-    let real = new(LINUX, "1.1.0", 2 * PART);
-    let wrong = New {
-        build: Build {
-            size: real.build.size + 1,
-            ..real.build.clone()
-        },
-        bytes: real.bytes.clone(),
-    };
-    offer(&group.app, &[&wrong], None).await;
-    part(&group.app, &wrong, 0).await.unwrap();
-    offer(&group.app, &[&real], None).await;
-    send(&group.app, &real).await;
-    group.own.gets(&["1.1.0"]).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn two_that_ask_for_the_same_build_both_get_it() {
-    let group = Handed::new().await;
-    group.updates_are_off().await;
-    let one = Fake::joins(&group.net, "one", MAC, "0.9.0").await;
-    let two = Fake::joins(&group.net, "two", MAC, "0.9.0").await;
-    one.is_on(How::Works);
-    two.is_on(How::Works);
-    let new = new(MAC, "1.0.0", 2 * PART);
-    offer(&group.app, &[&new], Some(one.id)).await;
-    let at = part(&group.app, &new, 0).await.unwrap();
-    offer(&group.app, &[&new], Some(two.id)).await;
-    part(&group.app, &new, at).await.unwrap();
-    one.gets(&["1.0.0"]).await;
-    two.gets(&["1.0.0"]).await;
+    assert_eq!(went_back.version(), Some(NEW));
+    let why = "build 8 didn't start, so meh rolled it back.";
+    assert_eq!(went_back.why_it_failed().unwrap(), why);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn two_apps_can_send_the_last_part_together() {
     let group = Handed::new().await;
-    group.updates_are_off().await;
-    let other = group.net.join("phone-2", DeviceKind::App).await;
-    for minor in 1..20 {
-        let new = new(LINUX, &format!("1.{minor}.0"), 1000);
-        assert_eq!(offer(&group.app, &[&new], None).await.len(), 1);
+    let other = group.another_app().await;
+    for at in 8..20 {
+        let version = format!("2.0.0-dev.{at}");
+        let new = new(LINUX, &version, 1000);
+        assert_eq!(offer(&group.app, &[&new]).await.len(), 1);
         let both = tokio::join!(part(&group.app, &new, 0), part(&other, &new, 0));
         assert_eq!((both.0.unwrap(), both.1.unwrap()), (1000, 1000));
+        let got = async || group.own.versions().last().cloned();
+        meh_testing::until(got, |got| got.as_ref() == Some(&version)).await;
+        group.own.restarts_as_new();
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gateway_works_once_it_takes_the_next_update() {
+    let group = Handed::new().await;
+    let script = group.net.join("ci", DeviceKind::Script).await;
+    let updates = Updates::default();
+    let refused = updates.clone().can_be_replaced(script);
+    let soon = std::time::Duration::from_millis(200);
+    assert!(tokio::time::timeout(soon, refused).await.is_err());
+    assert!(!updates.has_reached_gateway());
+    updates.clone().can_be_replaced(group.net.itself()).await;
+    assert!(updates.has_reached_gateway());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1124,14 +1141,14 @@ async fn a_row_it_cant_read_doesnt_stop_the_gateway() {
     let restarts = Restarts::new();
     drop(restarts.open().await);
     let store = rusqlite::Connection::open(restarts.dir.join("gateway.db")).unwrap();
-    let rows = [("build", LINUX), ("handed", &restarts.own.to_string())];
+    let rows = [("build", "running"), ("handed", &restarts.own.to_string())];
     for (kind, id) in rows {
         let row = "INSERT INTO kept (kind, id, held) VALUES (?1, ?2, '[7]')";
         store.execute(row, [kind, id]).unwrap();
     }
     drop(store);
     let (gateway, app) = restarts.open().await;
-    let own = Fake::new(&gateway, restarts.own, LINUX, "1.0.0");
+    let own = Fake::new(&gateway, restarts.own, LINUX, OLD);
     own.is_on(How::Works);
-    assert_eq!(offers(&app, &new(LINUX, "1.1.0", 1000)).await, 1);
+    assert_eq!(offers(&app, &new(LINUX, NEW, 1000)).await, 1);
 }

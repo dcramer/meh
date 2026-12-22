@@ -5,8 +5,10 @@ POST   /v2/agents/check                 admin    CheckAgents
 POST   /v2/agents/update                admin    UpdateAgents
 POST   /v2/agents/{agent}/check         profiles CheckAgent
 POST   /v2/agents/{agent}/update        profiles UpdateAgent
-POST   /v2/builds                       admin    OfferBuilds 1 MB
-POST   /v2/builds/{sum}                 admin    GiveBuildPart 1 MB
+GET    /v2/builds                       install  GetBuildsToJoin
+POST   /v2/builds                       install  OfferBuilds 1 MB
+GET    /v2/builds/{sum}                 install  GetBuildPart
+POST   /v2/builds/{sum}                 install  GiveBuildPart 1 MB
 POST   /v2/challenges                   anyone   MakeChallenge
 POST   /v2/chatgpt/sign-in              profiles StartChatGptSignIn
 POST   /v2/chatgpt/sign-in/finish       profiles FinishChatGptSignIn
@@ -152,6 +154,7 @@ GET    /v2/threads/{thread}/usage       read     GetThreadUsage
 DELETE /v2/threads/{thread}/waits/{wait} operate  CancelWait
 POST   /v2/tokens                       anyone   SignIn
 POST   /v2/updates                      admin    UpdateDevices
+POST   /v2/updates/channel              app      UseChannel
 POST   /v2/updates/look                 admin    LookForRelease
 POST   /v2/updates/own                  member   UpdateItself
 GET    /v2/usage                        read     GetUsage

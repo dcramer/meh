@@ -17,7 +17,7 @@ use meh_link::{
     },
     client::{self, Client, ClientError, Paired},
     keys::DeviceKey,
-    release::Version,
+    release::BuildNumber,
 };
 use meh_proto::id::DeviceId;
 use std::{
@@ -60,15 +60,14 @@ pub async fn move_out(
     let Expected {
         to: mut new,
         release,
+        number,
         ticket,
     } = expected;
     if new.gateway == gateway.id() {
         return Err(refuse(format!("{own} is the gateway already")));
     }
-    if release
-        .parse::<Version>()
-        .is_ok_and(|release| release < Version::own())
-    {
+    let number = number.or_else(|| BuildNumber::of(&release));
+    if number.is_some_and(|number| number < BuildNumber::own()) {
         return Err(refuse(format!(
             "{} runs an older meh than {own}. Update it first",
             new.name

@@ -1,4 +1,4 @@
-use crate::{log_error, spare::has_room, update::trial};
+use crate::{log_error, spare::has_room, steps::short_sum, update::trial};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::{io::ErrorKind, path::Path};
 
@@ -6,16 +6,37 @@ pub type Failure = Box<dyn std::error::Error + Send + Sync>;
 
 pub enum Step {
     Sql(&'static str),
-    Code(fn(&Transaction) -> Result<(), Failure>),
-    Rewrite(fn(&Transaction) -> Result<(), Failure>),
+    Code(&'static str, fn(&Transaction) -> Result<(), Failure>),
+    Rewrite(&'static str, fn(&Transaction) -> Result<(), Failure>),
     Saves(&'static [&'static str]),
 }
 
+macro_rules! code {
+    ($does:path) => {
+        $crate::migrate::Step::Code(stringify!($does), $does)
+    };
+}
+macro_rules! rewrite {
+    ($does:path) => {
+        $crate::migrate::Step::Rewrite(stringify!($does), $does)
+    };
+}
+pub(crate) use {code, rewrite};
+
 impl Step {
+    pub fn does(&self) -> String {
+        match self {
+            Self::Sql(sql) => format!("sql {}", short_sum(sql)),
+            Self::Code(does, _) => format!("code {does}"),
+            Self::Rewrite(does, _) => format!("rewrite {does}"),
+            Self::Saves(kinds) => format!("saves {}", kinds.join(",")),
+        }
+    }
+
     fn take(&self, tx: &Transaction) -> Result<(), Failure> {
         match self {
             Self::Sql(sql) => tx.execute_batch(sql)?,
-            Self::Code(code) | Self::Rewrite(code) => code(tx)?,
+            Self::Code(_, does) | Self::Rewrite(_, does) => does(tx)?,
             Self::Saves(kinds) => tracing::debug!("may save {kinds:?} from now on"),
         }
         if tx.is_autocommit() {
@@ -58,7 +79,7 @@ pub fn migrate(db: &mut Connection, path: Option<&Path>, steps: &[Step]) -> Resu
     let old = path.filter(|_| done > 0);
     let is_rewritten = steps[done..]
         .iter()
-        .any(|step| matches!(step, Step::Rewrite(_)));
+        .any(|step| matches!(step, Step::Rewrite(..)));
     if let Some(path) = old {
         if is_rewritten {
             find_room(db, path, &name)?;
@@ -152,24 +173,10 @@ fn take(tx: &Transaction, name: &str, steps: &[Step]) -> Result<usize> {
 }
 
 #[cfg(test)]
-pub mod tests {
+mod tests {
     use super::*;
     use crate::update::trial::tests::kept;
-    use sha2::{Digest, Sha256};
     use std::path::PathBuf;
-
-    pub fn shapes(steps: &[Step]) -> Vec<String> {
-        let mut db = Connection::open_in_memory().unwrap();
-        let shape = |count| {
-            migrate(&mut db, None, &steps[..count]).unwrap();
-            let all = "SELECT coalesce(group_concat(sql, ';' ORDER BY type, name), '')
-                       FROM sqlite_schema";
-            let sql: String = db.query_row(all, [], |row| row.get(0)).unwrap();
-            let hash = Sha256::digest(sql.split_whitespace().collect::<Vec<_>>().join(" "));
-            hash.iter().take(4).map(|it| format!("{it:02x}")).collect()
-        };
-        (1..=steps.len()).map(shape).collect()
-    }
 
     const LISTS: Step = Step::Sql(
         "CREATE TABLE lists (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
@@ -188,7 +195,7 @@ pub mod tests {
              ALTER TABLE better RENAME TO lists;",
     );
     const LOSE_A_LIST: Step = Step::Sql("DELETE FROM lists");
-    const FAIL: Step = Step::Code(|_| Err("out of luck".into()));
+    const FAIL: Step = Step::Code("fail", |_| Err("out of luck".into()));
     const COMMIT: Step = Step::Sql("COMMIT");
 
     struct Folder(meh_testing::Folder);
@@ -270,7 +277,9 @@ pub mod tests {
         );
         can_grow(&folder.db(), "lists.db", 1).unwrap();
         folder.migrate(&[LISTS]).unwrap();
-        let rewrite = Step::Rewrite(|tx| Ok(tx.execute_batch("CREATE TABLE notes (said TEXT)")?));
+        let rewrite = Step::Rewrite("notes", |tx| {
+            Ok(tx.execute_batch("CREATE TABLE notes (said TEXT)")?)
+        });
         let db = folder.migrate(&[LISTS, rewrite]).unwrap();
         assert_eq!((version(&db), count(&db, "notes")), (2, 0));
         let log = std::fs::metadata(folder.0.join("lists.db-wal")).unwrap();

@@ -5933,6 +5933,9 @@ dependencies = [
 [[package]]
 name = "meh-version"
 version = "0.1.1"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "meh-video"

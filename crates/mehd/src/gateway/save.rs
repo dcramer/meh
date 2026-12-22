@@ -259,6 +259,10 @@ impl<'a> Step<'a> {
         self.board.is_listed(thread)
     }
 
+    pub fn own(&self) -> DeviceId {
+        self.access.own()
+    }
+
     pub fn now_ms(&self) -> u64 {
         self.now_ms
     }

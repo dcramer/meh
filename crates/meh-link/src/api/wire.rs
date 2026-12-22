@@ -133,7 +133,7 @@ fn worker_commands() -> Vec<Value> {
         json!({"do": "debug_report"}),
         json!({"do": "look_for_update"}),
         json!({"do": "update"}),
-        json!({"do": "take_build", "build": {"file": "f", "version": "1.2.3", "sum": "s", "size": 1, "proof": null}}),
+        json!({"do": "take_build", "build": {"file": "f", "version": "1.2.3", "number": 1500, "sum": "s", "size": 1, "proof": null, "channel": "dev", "goes": true}}),
         json!({"do": "take_part", "at": 1, "bytes": "aGk=", "packed": true}),
         json!({"do": "could_host"}),
         json!({"do": "can_reach", "addresses": ["a:1"]}),

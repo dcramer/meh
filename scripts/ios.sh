@@ -147,7 +147,9 @@ rust_for() {
 
 make_project() {
   scripts/pages.sh >&2
-  xcodegen generate --quiet --spec ios/project.yml
+  MEH_NAME=$(scripts/version.sh --name)
+  MEH_BUILD=$(scripts/version.sh --build)
+  MEH_NAME=$MEH_NAME MEH_BUILD=$MEH_BUILD xcodegen generate --quiet --spec ios/project.yml
 }
 
 build() {
@@ -420,12 +422,11 @@ Or go without, with MEH_SENTRY_DSN=none"
       > "$release/rust.log" 2>&1 || { cat "$release/rust.log" >&2; fail "meh-phone doesn't build for the iPhone"; }
     library=${CARGO_TARGET_DIR:-$repo/target}/aarch64-apple-ios/release
     make_project
-    build=$(git rev-list --count HEAD)
     take_slot builds 3 xcodebuild archive -quiet -project ios/Meh.xcodeproj -scheme Meh -configuration Release \
       -destination 'generic/platform=iOS' -archivePath "$release/Meh.xcarchive" -derivedDataPath "$release/derived" \
       -packageAuthorizationProvider netrc -allowProvisioningUpdates "$@" ARCHS=arm64 \
       CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" DEVELOPMENT_TEAM="$team" \
-      MEH_BUNDLE=tools.meh.phone CURRENT_PROJECT_VERSION="$build" MEH_PHONE_LIBRARY="$library" \
+      MEH_BUNDLE=tools.meh.phone MEH_PHONE_LIBRARY="$library" \
       > "$release/archive.log" 2>&1 || { grep -E 'error:' "$release/archive.log" >&2; fail "it doesn't archive. All of it is in $release/archive.log"; }
     cat > "$release/upload.plist" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -443,10 +444,10 @@ PLIST
     xcodebuild -exportArchive -archivePath "$release/Meh.xcarchive" -exportOptionsPlist "$release/upload.plist" \
       -exportPath "$release/export" -allowProvisioningUpdates "$@" > "$release/upload.log" 2>&1 \
       || { grep -iE 'error' "$release/upload.log" >&2; fail "the upload failed. All of it is in $release/upload.log"; }
-    echo "uploaded build $build. TestFlight has it once Apple has processed it, in about 15 minutes"
+    echo "uploaded build $MEH_BUILD. TestFlight has it once Apple has processed it, in about 15 minutes"
     if [ "$MEH_SENTRY_DSN" != none ]; then
       SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh "$release/Meh.xcarchive/dSYMs" \
-        || fail "Sentry didn't get the debug files, so crashes in build $build won't have lines of code. Sign in with
+        || fail "Sentry didn't get the debug files, so crashes in build $MEH_BUILD won't have lines of code. Sign in with
 npx sentry@4.8.0 auth login, then run:
 SENTRY_ORG=meh-21 SENTRY_PROJECT=meh scripts/upload-symbols.sh $release/Meh.xcarchive/dSYMs"
     fi

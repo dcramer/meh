@@ -21,7 +21,6 @@ mod jump;
 mod keys;
 mod large;
 mod launching;
-mod leaving;
 mod logos;
 mod look;
 mod motion;
@@ -254,7 +253,7 @@ fn start(
     let prefs = hub.read(cx).prefs.clone();
     zoom::start(zoom, prefs.zoom, cx);
     cx.set_reduce_motion(prefs.system_less_motion);
-    cx.on_action(|_: &Quit, cx| leaving::quit(cx));
+    cx.on_action(|_: &Quit, cx| cx.quit());
     cx.set_menus(menus());
     cx.on_system_notification_response(|response, cx| {
         let tag = notifications::Tag::read(&response.tag);

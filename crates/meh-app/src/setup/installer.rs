@@ -3,27 +3,24 @@ use crate::{
     ui::{busy, sentence, trouble_line},
 };
 use gpui_kit::*;
-use meh_desktop::{carried, installer::Installer};
+use meh_desktop::{brings::Brings, installer::Installer};
 
 impl Shell {
-    pub fn open_installer(&mut self, cx: &mut Context<Self>) {
+    pub fn open_installer(&mut self, joins: bool, cx: &mut Context<Self>) {
         let hub = self.hub.read(cx);
-        let (network, found) = (hub.runtime(), hub.updates.carried.clone());
+        let network = hub.runtime();
+        let brings = match joins {
+            true => hub.brings_to_join(),
+            false => Brings::for_a_gateway(hub.updates.carried.clone()),
+        };
         let Some(setup) = &mut self.setup else { return };
         if matches!(setup.installer, Some(Ok(_))) {
             return;
         }
         setup.installer = None;
         let id = setup.id;
-        let carried = cx.background_spawn(async move {
-            match found.is_empty() {
-                true => carried::all(),
-                false => found,
-            }
-        });
         cx.spawn(async move |shell, cx| {
-            let carried = carried.await;
-            let opened = network.spawn(async move { Installer::open(carried).await });
+            let opened = network.spawn(async move { Installer::open(brings).await });
             let opened = match opened.await {
                 Ok(opened) => opened.map_err(|error| error.to_string()),
                 Err(error) => Err(error.to_string()),

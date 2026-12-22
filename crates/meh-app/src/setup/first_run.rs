@@ -525,7 +525,7 @@ impl Shell {
                 let by_hand = matches!(setup.step, Step::Another { by_hand: true, .. });
                 setup.start_typing(like, window, cx);
                 if by_hand {
-                    shell.open_installer(cx);
+                    shell.open_installer(false, cx);
                 }
                 cx.notify();
             }));

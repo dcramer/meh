@@ -122,7 +122,7 @@ impl From<Failure> for Problem {
     fn from(Failure { kind, words }: Failure) -> Self {
         let exit = match kind {
             FailureKind::Unreachable => Exit::Unreachable,
-            FailureKind::TimedOut => Exit::TimedOut,
+            FailureKind::TimedOut | FailureKind::NotYet => Exit::TimedOut,
             FailureKind::NoThread
             | FailureKind::Gone
             | FailureKind::TooOld

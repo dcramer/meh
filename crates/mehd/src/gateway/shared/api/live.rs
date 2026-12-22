@@ -14,8 +14,8 @@ use meh_link::{
         Endpoint,
         endpoint::{IsAFile, Live},
     },
-    client::{SYSTEM, USER_AGENT},
-    release::Version,
+    client::{BUILD, SYSTEM, USER_AGENT},
+    release::{BuildNumber, Version},
 };
 use serde::Serialize;
 use std::{
@@ -36,6 +36,7 @@ pub type Goes = Pin<Box<dyn Future<Output = ()> + Send>>;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Software {
     pub release: String,
+    pub number: Option<BuildNumber>,
     pub system: String,
 }
 
@@ -46,6 +47,7 @@ impl Software {
         let release = agent.and_then(|agent| agent.strip_prefix(USER_AGENT)?.parse().ok());
         Self {
             release: release.map_or_else(String::new, |it: Version| it.to_string()),
+            number: text(BUILD).and_then(|number| number.parse().ok()),
             system: text(SYSTEM).unwrap_or_default().to_owned(),
         }
     }

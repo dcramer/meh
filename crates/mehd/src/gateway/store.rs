@@ -24,7 +24,7 @@ use super::{
 use crate::{
     aside::aside,
     home::Home,
-    migrate::{self, Step, migrate},
+    migrate::{self, Step, code, migrate},
     moving, now_ms, private,
     update::trial,
 };
@@ -39,7 +39,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-const STEPS: [Step; 43] = [
+pub const STEPS: [Step; 43] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -62,12 +62,7 @@ const STEPS: [Step; 43] = [
              STRICT, WITHOUT ROWID;",
     ),
     Step::Sql("CREATE TABLE apps (id TEXT PRIMARY KEY, info TEXT NOT NULL) STRICT, WITHOUT ROWID;"),
-    Step::Code(|tx| {
-        tx.execute_batch("CREATE TABLE install (id TEXT NOT NULL) STRICT;")?;
-        let id = Uuid::new_v4().to_string();
-        tx.execute("INSERT INTO install VALUES (?1)", [id])?;
-        Ok(())
-    }),
+    code!(name_this_install),
     Step::Sql(
         "CREATE TABLE kept (
              kind TEXT NOT NULL,
@@ -96,8 +91,8 @@ const STEPS: [Step; 43] = [
     Step::Sql(devices::measured::TABLES),
     Step::Sql(agents::MODELS),
     Step::Sql(connectors::TOOLS),
-    Step::Code(from_changes::step),
-    Step::Code(from_file::step),
+    code!(from_changes::step),
+    code!(from_file::step),
     Step::Sql(skills::WITHOUT_MARKS),
     Step::Sql(
         "CREATE TABLE deletions_of_each (
@@ -110,11 +105,11 @@ const STEPS: [Step; 43] = [
          ALTER TABLE deletions_of_each RENAME TO deletions;",
     ),
     Step::Sql(secrets::ENDING),
-    Step::Code(extensions::packages_of_their_own),
+    code!(extensions::packages_of_their_own),
     Step::Sql("DELETE FROM notifications WHERE json_extract(row, '$.is.what.why') = 'empty';"),
-    Step::Code(agents::a_key_of_its_own_for_each_profile),
+    code!(agents::a_key_of_its_own_for_each_profile),
     Step::Sql(connectors::SERVICES),
-    Step::Code(connectors::own_servers_are_connectors_for_one_project),
+    code!(connectors::own_servers_are_connectors_for_one_project),
     Step::Sql("DELETE FROM kept WHERE kind IN ('said_its_repository', 'an_app_asks');"),
     Step::Sql(exports::TABLES),
     Step::Sql(devices::measured::CLEAN_UPS),
@@ -132,18 +127,26 @@ const STEPS: [Step; 43] = [
     Step::Sql(threads::TRAILS),
     Step::Sql(devices::measured::CPU_AND_OWN),
     Step::Sql(usage::RESTS),
-    Step::Code(sign_ins::githubs_own_is_its_extensions),
+    code!(sign_ins::githubs_own_is_its_extensions),
     Step::Sql(threads::HELD_MESSAGES),
     Step::Sql(skills::NOTHING_PERSONAL),
     Step::Sql(skills::NOTHING_FROM_CONNECTORS),
     Step::Sql(connectors::FROM_SETTINGS),
     Step::Sql(threads::WHY_NOT_SENT),
-    Step::Code(threads::keeps_held_files_apart),
+    code!(threads::keeps_held_files_apart),
     Step::Sql(threads::HELD_FOR_STARTS_TOO),
-    Step::Code(threads::has_its_own_folder),
+    code!(threads::has_its_own_folder),
     Step::Sql(connectors::WITHOUT_CALLS),
     Step::Sql(settings::LARGER_PARCELS),
 ];
+
+fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {
+    tx.execute_batch("CREATE TABLE install (id TEXT NOT NULL) STRICT;")?;
+    let id = Uuid::new_v4().to_string();
+    tx.execute("INSERT INTO install VALUES (?1)", [id])?;
+    Ok(())
+}
+
 const SECRETS: [(&str, &str); 2] = [("secrets", "true"), ("ending", "true")];
 const KEYS: [(&str, &str); 3] = [SECRETS[0], SECRETS[1], members::RECEIPT_KEYS];
 
@@ -358,23 +361,6 @@ mod tests {
         let log = store.read(|db| log::read(db, 10, None)).unwrap();
         let lines = log.items.into_iter().map(|it| (it.at_ms, it.what));
         lines.collect()
-    }
-
-    #[test]
-    fn steps_that_shipped_stay_as_they_were() {
-        assert_eq!(
-            crate::migrate::tests::shapes(&STEPS),
-            [
-                "819f5eb3", "99a6b15f", "7401c3d7", "203b7d5d", "8afb712b", "6ec1e2f3", "6ec1e2f3",
-                "5d7af68a", "dd5f20e6", "004d88f1", "2f509fd0", "44a1bc95", "6a96d9ef", "981e08df",
-                "981e08df", "36ae1914", "e94281ae", "bcfebf7e", "bcfebf7e", "bcfebf7e", "2be21c49",
-                "2be21c49", "2be21c49", "b6a7d7d5", "4be12ec0", "d910017c", "ff3d9c40", "ff3d9c40",
-                "0b649f18", "a12db7f8", "5e2c5fdf", "7c60f701", "7c60f701", "14cfdf0b", "14cfdf0b",
-                "14cfdf0b", "05d7c02e", "05d7c02e", "a418361b", "b7443f64", "b7443f64", "b73e74d2",
-                "b73e74d2",
-            ],
-            "add a step instead of changing one, and its shape here"
-        );
     }
 
     #[test]

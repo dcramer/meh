@@ -17,12 +17,15 @@ use crate::{
         may_be_a_profiles, sign_in,
     },
 };
-use meh_link::shared::{Device, Diagnostics, ExportTo, Project, State, Whose, advanced::Advanced};
+use meh_link::{
+    release::Channel,
+    shared::{Device, Diagnostics, ExportTo, Project, State, Whose, advanced::Advanced},
+};
 use meh_proto::{
     extension::{ExtensionId, Kept},
     hlc::Stamp,
     id::{ConnectorId, DeviceId, ProfileId, ProjectId},
-    profile,
+    profile, readable,
 };
 use meh_telemetry::Uuid;
 use rusqlite::{Connection, params};
@@ -155,6 +158,12 @@ struct Extension {
 struct Updates {
     #[serde(default)]
     off: bool,
+    #[serde(
+        default,
+        deserialize_with = "readable::if_known",
+        skip_serializing_if = "Option::is_none"
+    )]
+    channel: Option<Channel>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -280,7 +289,8 @@ impl Settings {
                 Some(())
             }
             UPDATES => {
-                state.no_updates = parse::<Updates>(json).ok()?.off;
+                let Updates { off, channel } = parse(json).ok()?;
+                (state.no_updates, state.channel) = (off, channel);
                 Some(())
             }
             ADVANCED => {
@@ -495,8 +505,11 @@ fn rows(state: &State) -> BTreeMap<(&'static str, String), String> {
             .map(move |(id, it)| ((kind, id.to_string()), json(it)))
     }
     let only = |kind, json| ((kind, THE_ONLY_ONE.to_owned()), json);
-    let off = state.no_updates;
-    let updates = off.then(|| only(UPDATES, json(&Updates { off })));
+    let its = Updates {
+        off: state.no_updates,
+        channel: state.channel,
+    };
+    let updates = (its != Updates::default()).then(|| only(UPDATES, json(&its)));
     let is_set = state.diagnostics != Diagnostics::default();
     let diagnostics = is_set.then(|| only(DIAGNOSTICS, json(&state.diagnostics)));
     let export = state.export.as_ref().map(|it| only(EXPORT, json(it)));

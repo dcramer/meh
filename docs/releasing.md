@@ -76,8 +76,9 @@ If a GPUI update changed the Windows app's shaders, `scripts/windows.sh` stops a
 
 ## Builds between releases
 
-`scripts/version.sh` gives every build a version, so of any two one is newer: `0.1.1-dev.131+698edcc` is the 131st
-commit, on the way to 0.1.1. What follows `+` says which code it is, not which is newer.
+`scripts/version.sh` gives every build a number, so of any two one is newer: `0.1.1-dev.131+698edcc` is made from the 131st
+commit of `main`, on the way to 0.1.1. A branch has the number of the commit it left `main` at. What follows `+` says which
+code it is, not which is newer. A release has a number too, and phones show it behind the version.
 
 ## Changing something without a release
 
@@ -98,15 +99,15 @@ counts, and can't turn reports on.
 
 | What | Where |
 | --- | --- |
-| **Two release keys.** The first signs, and has a passphrase that no agent knows. The spare is kept offline | Variable `MEH_RELEASE_KEYS` with both public halves |
+| **Two release keys.** The first signs, and has a passphrase that no agent knows. The spare is kept offline | Both public halves in [`release-keys.txt`](../scripts/release-keys.txt) |
 | **Apple certificate,** a "Developer ID Application" `.p12` | Secrets `MAC_CERTIFICATE` (base64), `MAC_CERTIFICATE_PASSWORD` |
 | **App Store Connect API key,** a team key (Admin role) `.p8` | Secrets `APPLE_KEY` (the `.p8` file, or base64), `APPLE_KEY_ID`, `APPLE_ISSUER` |
 | **Sentry project** that stores no IP addresses | Variable `MEH_SENTRY_DSN`, secret `SENTRY_AUTH_TOKEN` for debug files |
 | **GitHub OAuth app,** with the callback `http://127.0.0.1/auth/callback` and device flow off. Its secret is in every download, so it isn't one | Variable `MEH_GITHUB_APP`: client ID, space, client secret |
 | **Sentry app,** a public one with the callback `http://127.0.0.1/auth/callback`. It has no secret | Variable `MEH_SENTRY_APP`: client ID |
 
-They're built in and in no file here, so a fork never uses ours. A release stops if one is missing. The last three can be
-`none`. Never lose both release keys: no installed meh could update again.
+All but the release keys are in no file here, so a fork never uses ours. A release stops if one is missing. The last three
+can be `none`. Never lose both release keys: no installed meh could update again.
 
 To make both keys:
 
@@ -114,8 +115,8 @@ To make both keys:
 for name in primary-key spare-key; do
   openssl ecparam -name prime256v1 -genkey -noout | openssl ec -aes256 -out ~/$name.pem
 done
-keys="$(scripts/release.sh --public ~/primary-key.pem) $(scripts/release.sh --public ~/spare-key.pem)"
-scripts/release.sh --check "$keys" && gh variable set MEH_RELEASE_KEYS --body "$keys"
+for name in primary-key spare-key; do scripts/release.sh --public ~/$name.pem; done > scripts/release-keys.txt
+scripts/release.sh --check "$(cat scripts/release-keys.txt)"
 ```
 
 **If the first is lost or stolen,** the spare takes its place, a new one becomes the spare, and a new version goes out

@@ -23,9 +23,9 @@ step=${1:-}
 to=${2:-}
 case "$step-$#" in mac-2 | apps-2 | draft-3 | verify-[23] | ready-2 | offer-2 | notice-2) ;; *) usage ;; esac
 
-MEH_RELEASE_KEYS=${MEH_RELEASE_KEYS:-$(gh variable get MEH_RELEASE_KEYS)}
-export MEH_RELEASE_KEYS
-unset MEH_DEV_BUILD
+MEH_BUILT_FOR=production
+MEH_RELEASE_KEYS=${MEH_RELEASE_KEYS:-$(tr '\n' ' ' < scripts/release-keys.txt)}
+export MEH_BUILT_FOR MEH_RELEASE_KEYS
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -70,7 +70,7 @@ fi
 
 if [ "$step" = offer ]; then
   made() { sed -n '1s/^meh notice //p' "$1"; }
-  says() { sed '1d; $d' "$1"; }
+  says() { sed '1d; /^build /d; $d' "$1"; }
   [ "$(says "$to/notice")" = "$(sed "s/^version latest$/version $version/" scripts/notice.txt)" ] ||
     fail "scripts/notice.txt says something else by now, so sign a new one: ./dev release notice <key>"
   now=web/site/public/releases/notice
@@ -87,6 +87,11 @@ fi
 
 if [ "$step" = notice ]; then
   latest=$(gh release view --json tagName --jq .tagName)
+  offered=$(sed -n "s/^version latest$/version ${latest#v}/; s/^version //p" scripts/notice.txt)
+  gh release download "v$offered" --pattern release.txt --dir "$work" || fail "couldn't get what's published of $offered"
+  MEH_BUILD=$(sed -n 's/^build //p' "$work/release.txt")
+  [ "$offered" != 0.1.0 ] || MEH_BUILD=1441
+  export MEH_BUILD
   unlock "$2"
   scripts/release.sh --notice "$work/key.pem" "$work/notice" scripts/notice.txt "${latest#v}"
   rm "$work/key.pem"
@@ -97,7 +102,8 @@ fi
 version=$(scripts/version.sh)
 case "$version" in *.changed) fail "commit first. A release is built from a commit" ;; esac
 MEH_VERSION=$version
-export MEH_VERSION
+MEH_BUILD=$(scripts/version.sh --build)
+export MEH_VERSION MEH_BUILD
 build="$version $(git rev-parse HEAD)"
 is_release() { case "$version" in *-dev.*) return 1 ;; esac; }
 notes=release-notes/$version.md

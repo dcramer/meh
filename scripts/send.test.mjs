@@ -45,6 +45,7 @@ const MEHD = `#!/bin/sh
 case "$1" in
   --version) echo "mehd new" ;;
   status) echo "it's running" ;;
+  steps) echo "$STEP" ;;
   *)
     for word in "$@"; do echo "asked: $word"; done
     [ -z "$FAILS" ] || [ -e "$HOME/tried" ] || { touch "$HOME/tried"; echo "error: $FAILS" >&2; exit "\${CODE:-1}"; } ;;
@@ -72,6 +73,7 @@ beforeEach(async () => {
     id: 'echo "${ID:-1000}"',
     rustup: `printf '%s\\n' ${TARGETS.join(" ")}`,
     gh: "exit 1",
+    git: '[ "$1" = show ] && echo "threads 1 a step of main"',
     dsymutil: "exit 0",
     strip: "exit 0",
     otool: 'printf "%s:\\n\\t/usr/lib/libSystem.B.dylib\\n" "$2"',
@@ -97,6 +99,8 @@ const send = (asked, more = {}) =>
       CARGO_TARGET_DIR: join(folder, "target"),
       XDG_CACHE_HOME: join(folder, "cache"),
       MEH_VERSION: "0.1.0-dev.1",
+      MEH_BUILD: "1",
+      STEP: "threads 1 a step of main",
       ...more,
     };
     const child = execFile("sh", [SEND, ...asked], { env }, (error, stdout, stderr) => done({ ok: !error, said: stdout + stderr }));
@@ -118,8 +122,17 @@ test("a worker gets the new one and stays a worker", async () => {
   assert.match(said, /^asked: start\nit's running$/m);
   assert.doesNotMatch(said, /setup/);
   assert.deepEqual(await readdir(join(there, ".local/bin")), ["meh", "mehd"]);
-  assert.deepEqual(await readdir(join(there, ".meh")), ["meh.json", "takes-own-builds"]);
+  assert.deepEqual(await readdir(join(there, ".meh")), ["meh.json"]);
   assert.equal(await readFile(join(there, ".local/bin/meh"), "utf8"), MEHD);
+});
+
+test("one with a database step that main doesn't have isn't put in place", async () => {
+  await mkdir(join(there, ".local/bin"), { recursive: true });
+  await writeFile(join(there, ".local/bin/mehd"), "the old one");
+  const { ok, said } = await send(["atlas"], { STEP: "threads 2 a step of a branch" });
+  assert.ok(!ok);
+  assert.match(said, /changes the database in a way that main doesn't yet.*:\nthreads 2 a step of a branch\n/);
+  assert.equal(await readFile(join(there, ".local/bin/mehd"), "utf8"), "the old one");
 });
 
 test("a device gets the kind it needs, whatever this computer is", async () => {

@@ -6,7 +6,9 @@ cd "$(dirname "$0")"
 usage() {
   cat << 'USAGE'
 ./dev setup             install what working on meh takes, or --check what's missing
-./dev run [app]         build the app and open it
+./dev run [app]         build the app and open it. Your devices keep the mehd they have
+./dev run --mehd        the same, but your gateway gets this mehd, to try a change to it with your own threads.
+                        So do devices of its kind. They keep it until you install another
 ./dev build [app]       only build it
 ./dev test              check format, lints and types, and run the tests that need no accounts
 ./dev test --staged     the same, leaving out tests of what's staged can't affect. It tests this folder, so
@@ -22,9 +24,10 @@ usage() {
 ./dev look              use a throwaway copy on a hidden display, with pretend agents
 ./dev trace             what builds of this folder did lately. With words or an ID it shows those from start
                         to finish, with their logs. ./dev trace --help says more
-./dev install [app]     build the app and mehd the way people get them, and install both here, in place of the
-                        ones you have. A mehd that's running swaps right away while running turns carry on
-./dev install mehd      only mehd, such as on a computer without a screen
+./dev install [app]     build the app and mehd the way people get them. The app is installed here, and mehd on all
+                        your devices, through your gateway. Running turns carry on. You're on Dev from then on,
+                        until you pick another channel in the app
+./dev install mehd      the same without the app
 ./dev ios               build, open or take a shot of the iPhone app, on a Mac. ./dev ios says how
 ./dev android           build or take a shot of the Android app. ./dev android says how
 ./dev package [app]     make what people download, in target/packages. On a Mac, --sign signs and notarizes it
@@ -36,8 +39,6 @@ usage() {
 The app is windows, linux or mac. Without one it's this computer's: on Linux in WSL,
 that's windows, and it opens on your Windows desktop.
 
-The app also gets a mehd of this build for every kind of device.
-Add device puts it there, and the app gives it to your gateway, which updates the others by itself.
 --release builds it the way people get it. Anything after -- goes to the app:
 ./dev run windows -- --gallery
 USAGE
@@ -116,6 +117,7 @@ esac
 
 app=''
 only_mehd=''
+with_mehd=''
 release=''
 sign=''
 staged=''
@@ -125,6 +127,10 @@ while [ $# -gt 0 ]; do
     mehd)
       [ "$command" = install ] || fail "only ./dev install takes mehd"
       only_mehd=yes
+      ;;
+    --mehd)
+      [ "$command" = run ] || fail "only ./dev run takes --mehd"
+      with_mehd=yes
       ;;
     --release) release=$1 ;;
     --sign) sign=yes ;;
@@ -167,24 +173,24 @@ fi
 
 . scripts/built-in.sh
 
-number=''
-[ "$command" = build ] || number=${MEH_VERSION:-$(scripts/version.sh)}
-
 if [ -n "$sign" ]; then
   [ "$command" = package ] || [ "$command" = install ] || fail "only ./dev package and ./dev install take --sign"
   [ "$system" = mac ] && [ "$app" = mac ] || fail "--sign is for macOS builds on a Mac"
 fi
 
-if [ "$command" = install ] || [ "$command" = package ]; then
-  export MEH_VERSION="$number"
-  case "$app-$(uname -m)" in
-    windows-* | linux-x86_64) name=mehd-linux-x64 ;;
-    linux-*) name=mehd-linux-arm64 ;;
-    mac-x86_64) name=mehd-darwin-x64 ;;
-    mac-*) name=mehd-darwin-arm64 ;;
-  esac
+if [ "$command" = install ] || [ "$command" = package ] || [ -n "$with_mehd" ]; then
+  MEH_VERSION=${MEH_VERSION:-$(scripts/version.sh)}
+  MEH_BUILD=${MEH_BUILD:-$(scripts/version.sh --build)}
+  export MEH_VERSION MEH_BUILD
+  here=$(scripts/kind-here.sh)
+  mkdir -p target/packages
+  made=$(mktemp -d "$(cd target/packages && pwd -P)/.made-XXXXXX")
   sign_dir=''
-  trap 'rm -rf "$sign_dir" target/packages/mehd-*' EXIT
+  trap 'rm -rf "$sign_dir" "$made"' EXIT
+  trap 'exit 1' INT TERM HUP
+fi
+
+if [ "$command" = install ] || [ "$command" = package ]; then
   if [ "$system" = mac ] && { [ -n "$sign" ] || [ -n "${MAC_SIGN:-}" ]; }; then
     sign_dir=$(mktemp -d)
     . scripts/mac-identity.sh
@@ -194,28 +200,38 @@ if [ "$command" = install ] || [ "$command" = package ]; then
       apple_key_load "$sign_dir" || fail "notarizing requires an App Store Connect .p8 key. docs/releasing.md says how to set it up"
     fi
   fi
-  only=''
-  [ -z "$only_mehd" ] || only=${name#mehd-}
-  scripts/mehd.sh --release target/packages $only
+  scripts/mehd.sh --release "$made"
+  if [ "$command" = install ]; then
+    "$made/mehd-$here" steps | scripts/steps.sh
+    scripts/set.sh "$made" "$made"/mehd-*
+  fi
   if [ -z "$only_mehd" ]; then
-    chip=${name##*-} windows=''
+    chip=${here##*-} windows=''
     case "$app" in
       windows) package=meh-windows-$chip.exe windows=--windows ;;
       linux) package=meh-linux-$chip.tar.gz ;;
       mac) package=meh-mac-$chip.dmg ;;
     esac
-    scripts/package.sh $windows "target/packages/$name" target/packages
-    [ "$command" = package ] || scripts/install-built.sh "target/packages/$package"
+    packages=$made
+    [ "$command" = install ] || packages=target/packages
+    scripts/package.sh $windows "$made/mehd-$here" "$packages"
+    [ "$command" = package ] || scripts/install-built.sh "$packages/$package"
   fi
   [ "$command" = install ] || exit 0
-  scripts/install-built.sh "target/packages/$name"
+  scripts/install-built.sh "$made"
   exit
 fi
 
-if [ "$command" = run ]; then
-  MEH_VERSION=$number scripts/mehd.sh $release target/carried
-  MEH_CARRIES=$(cd target/carried && pwd -P)
-  export MEH_CARRIES MEH_CARRIES_VERSION="$number"
+if [ -n "$with_mehd" ]; then
+  scripts/mehd.sh $release "$made" "$here"
+  "$made/mehd-$here" steps | scripts/steps.sh
+  kind=$(scripts/give.sh --kind "$made")
+  [ "$kind" = "$here" ] || scripts/mehd.sh $release "$made" "$kind"
+  scripts/set.sh "$made" "$made/mehd-$kind"
+  scripts/give.sh "$made"
+  rm -rf "$made"
+  trap - EXIT INT TERM HUP
+  unset MEH_VERSION MEH_BUILD
 fi
 
 [ "$command" != run ] || [ -n "$release" ] || node scripts/traces.mjs --receive
@@ -228,7 +244,10 @@ fi
 
 built=${CARGO_TARGET_DIR:-target}/$([ -n "$release" ] && echo release || echo debug)
 program=$built/meh-app
-cargo build --locked $release -p mehd -p meh-app
+mehd_too=''
+[ "$command" = run ] || mehd_too='-p mehd'
+# shellcheck disable=SC2086
+cargo build --locked $release -p meh-app $mehd_too
 if [ -n "$release" ]; then
   rm -rf "$built/speech"
   scripts/speech.sh "$(rustc -vV | sed -n 's/^host: //p')" "$built/speech"

@@ -36,11 +36,12 @@ notice() {
   says=$(sed "s/^version latest$/version ${4:-}/" "$3")
   printf '%s\n' "$says" | grep -qxE 'version [0-9]+\.[0-9]+\.[0-9]+' ||
     { echo "$3 has to say which version is on offer" >&2; exit 1; }
+  [ -n "${MEH_BUILD:-}" ] || { echo "MEH_BUILD has to say which build that version is" >&2; exit 1; }
   number='[0-9]+\.[0-9]+\.[0-9]+'
   wrong=$(printf '%s\n' "$says" | grep -vxE -e "version $number" \
-    -e "agent (claude_code|codex|antigravity) $number" -e "command [a-z0-9-]+ $number" -e "reports (none|$dsn)" || true)
+    -e "agent (claude_code|codex|antigravity) $number" -e "command [a-z0-9-]+ $number" -e "reports (none|$dsn)" -e 'nightly none' || true)
   [ -z "$wrong" ] || { echo "meh wouldn't understand: $wrong" >&2; exit 1; }
-  printf 'meh notice %s\n%s\n' "$(date +%s)" "$says" > "$2"
+  printf 'meh notice %s\n%s\nbuild %s\n' "$(date +%s)" "$says" "$MEH_BUILD" > "$2"
   openssl dgst -sha256 -sign "$1" -out "$2.sig" "$2"
   signature=$(openssl base64 -A -in "$2.sig")
   rm "$2.sig"
@@ -60,21 +61,17 @@ shift 2
 version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' "$here/../Cargo.toml")
 [ -n "$version" ] || { echo "couldn't find the version in Cargo.toml" >&2; exit 1; }
 
+MEH_VERSION=$version
+MEH_BUILD=${MEH_BUILD:-$("$here/version.sh" --build)}
+MEH_BUILT_FOR=production
+MEH_RELEASE_KEYS=${MEH_RELEASE_KEYS:-$(public "$key")}
+export MEH_VERSION MEH_BUILD MEH_BUILT_FOR MEH_RELEASE_KEYS
+
 folder="$to/$version"
 mkdir -p "$folder"
 list="$folder/release.txt"
-echo "mehd $version" > "$list"
-for program in "$@"; do
-  name=$(basename "$program")
-  case "$name" in
-    mehd-linux-x64 | mehd-linux-arm64 | mehd-darwin-x64 | mehd-darwin-arm64) ;;
-    meh-windows-*.exe | meh-mac-*.dmg | meh-linux-*.tar.gz) ;;
-    *) echo "$name isn't a name a release has" >&2; exit 1 ;;
-  esac
-  cp "$program" "$folder/$name"
-  sum=$(cd "$folder" && { sha256sum "$name" 2> /dev/null || shasum -a 256 "$name"; })
-  echo "$sum  $(($(wc -c < "$folder/$name")))" >> "$list"
-done
+"$here/set.sh" "$folder" "$@"
+cp "$@" "$folder/"
 openssl dgst -sha256 -sign "$key" -out "$list.sig" "$list"
 sed "s|@KEY@|$(public "$key")|" "$here/install.sh" > "$to/install"
 notice "$key" "$to/notice" "$here/notice.txt" "$version"

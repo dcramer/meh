@@ -9,7 +9,7 @@ pub use requests::routes;
 use super::{
     Core, Gateway, GatewayError, Keep, Result,
     base::work::Still,
-    components::agents,
+    components::{agents, updates},
     save::While,
     shared::{access::Moving, devices::another_name, settings::StagedSettings, sign_ins},
     store,
@@ -18,7 +18,7 @@ use crate::{home::Home, log_error, moving::carrying::Carried, update::trial};
 use meh_link::{
     api::{Moved, News, moving::Expected, order, work::Kind},
     pairing::{Bytes, DeviceKind, Introduction},
-    release::Version,
+    release::{BuildNumber, Version},
 };
 use meh_proto::id::DeviceId;
 use std::{path::Path, sync::MutexGuard, time::Duration};
@@ -35,14 +35,9 @@ impl Gateway {
         if !core.links.contains_key(&to) {
             return Err(GatewayError::Offline(name));
         }
-        let release = core
-            .index
-            .workers
-            .get(&to)
-            .map(|info| info.update.release.parse::<Version>());
-        if matches!(release, Some(Ok(release)) if release < Version::own()) {
+        if !updates::could_go_on(&core.view(), to) {
             return refuse(format!(
-                "{name} runs an older meh than {own}. Update it first"
+                "{name} doesn't run the same meh as {own}. Update it first"
             ));
         }
         let mut threads = core.index.threads.values();
@@ -103,6 +98,7 @@ impl Gateway {
         Ok(Expected {
             to,
             release: Version::own().to_string(),
+            number: Some(BuildNumber::own()),
             ticket,
         })
     }

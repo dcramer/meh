@@ -34,13 +34,12 @@ jobs:
           fi
       - name: What gets built in is right
         env:
-          KEYS: ${{ vars.MEH_RELEASE_KEYS }}
           DSN: ${{ vars.MEH_SENTRY_DSN }}
           GITHUB_APP: ${{ vars.MEH_GITHUB_APP }}
           SENTRY_APP: ${{ vars.MEH_SENTRY_APP }}
         run: |
-          if ! why=$(scripts/release.sh --check "$KEYS" 2>&1); then
-            echo "::error::MEH_RELEASE_KEYS isn't right: $why"
+          if ! why=$(scripts/release.sh --check "$(cat scripts/release-keys.txt)" 2>&1); then
+            echo "::error::scripts/release-keys.txt isn't right: $why"
             exit 1
           fi
           if ! why=$(scripts/release.sh --built-in "$DSN" "$GITHUB_APP" "$SENTRY_APP" 2>&1); then
@@ -125,7 +124,7 @@ jobs:
         run: scripts/mac-certificate.sh
       - name: Build it
         env:
-          MEH_RELEASE_KEYS: ${{ vars.MEH_RELEASE_KEYS }}
+          MEH_BUILT_FOR: production
           MEH_SENTRY_DSN: ${{ vars.MEH_SENTRY_DSN }}
           MEH_GITHUB_APP: ${{ vars.MEH_GITHUB_APP }}
           MEH_SENTRY_APP: ${{ vars.MEH_SENTRY_APP }}
@@ -134,7 +133,8 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           MEH_VERSION=$(scripts/version.sh)
-          export MEH_VERSION
+          MEH_RELEASE_KEYS=$(cat scripts/release-keys.txt)
+          export MEH_VERSION MEH_RELEASE_KEYS
           rustup target add "$TARGET"
           cargo build --locked --release -p mehd --target "$TARGET"
           mkdir out
@@ -207,10 +207,12 @@ jobs:
           MEHD: ${{ matrix.mehd }}
           FOR: ${{ matrix.for }}
           MAC_SIGN: 1
-          MEH_RELEASE_KEYS: ${{ vars.MEH_RELEASE_KEYS }}
+          MEH_BUILT_FOR: production
           MEH_SENTRY_DSN: ${{ vars.MEH_SENTRY_DSN }}
         run: |
           chmod +x mehds/*
+          MEH_RELEASE_KEYS=$(cat scripts/release-keys.txt)
+          export MEH_RELEASE_KEYS
           scripts/package.sh ${FOR:+"$FOR"} "mehds/$MEHD" out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

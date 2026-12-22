@@ -1210,7 +1210,7 @@ mod tests {
             version: version.into(),
             sum: sum.into(),
             size: 7,
-            proof: None,
+            ..Build::default()
         };
         let new = |sum: &str| NewVersion {
             version: "0.4.4".into(),
@@ -1218,7 +1218,7 @@ mod tests {
             ..NewVersion::default()
         };
         assert!(new("").brings(&build("0.4.4+abc", "a")));
-        assert!(new("").brings(&build("0.4.3", "a")));
+        assert!(!new("").brings(&build("0.4.3", "a")));
         assert!(!new("").brings(&build("0.4.5", "a")));
         assert!(new("a").brings(&build("0.4.4", "a")));
         assert!(!new("a").brings(&build("0.4.4", "another of that number")));

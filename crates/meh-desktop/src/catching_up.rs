@@ -1,13 +1,11 @@
 use crate::{
-    carried::Carried,
-    giving, newer,
     setup::{self, LocalError},
     wsl,
 };
 use meh_client::link::Link;
 use meh_link::{
     api::{
-        ErrorCode, Index, WorkerInfo,
+        Index, WorkerInfo,
         updates::{Failing, LookForRelease, UpdateDevices, Updating},
     },
     client::ClientError,
@@ -53,17 +51,16 @@ pub enum Here {
 }
 
 impl Here {
-    fn start_the_newest(&self) -> Result<(), LocalError> {
+    fn start(&self) -> Result<(), LocalError> {
         match self {
             Self::ThisComputer => setup::start_here(),
-            Self::Wsl(system) => wsl::renew(system),
+            Self::Wsl(system) => wsl::start(system),
         }
     }
 }
 
 pub struct CatchUp {
     pub here: BTreeMap<DeviceId, Here>,
-    pub carried: Vec<Carried>,
     pub updating: UnboundedSender<Option<String>>,
 }
 
@@ -90,7 +87,7 @@ impl CatchUp {
                 return Err(stuck.into());
             };
             let _ = self.updating.send(Some(name.clone()));
-            let caught_up = catch_up(link, &self.carried, self.here.get(gateway)).await;
+            let caught_up = catch_up(link, self.here.get(gateway)).await;
             let _ = self.updating.send(None);
             caught_up.map_err(|error| {
                 ClientError::GaveUp(format!(
@@ -101,11 +98,7 @@ impl CatchUp {
     }
 }
 
-async fn catch_up(
-    link: &Link,
-    carried: &[Carried],
-    here: Option<&Here>,
-) -> Result<(), ClientError> {
+async fn catch_up(link: &Link, here: Option<&Here>) -> Result<(), ClientError> {
     let own = link.paired().gateway;
     let index = once_it_knows_its_build(link, own).await?;
     if let Some(why) = why_not_now(&index, own) {
@@ -113,33 +106,16 @@ async fn catch_up(
     }
     let before = index.workers.get(&own).cloned().unwrap_or_default();
     let failed = failed_at(&state_of(&index, own));
-    let newer = newer::that_fits(&index, own, carried).cloned();
-    let mut why =
-        "this app has no newer one that fits it. Update it there, then try again".to_owned();
-    let given = match newer {
-        Some(newer) => match giving::give(link, vec![newer], Some(own), |_| {}).await {
-            Ok(()) => true,
-            Err(ClientError::Refused {
-                code: ErrorCode::Refused | ErrorCode::DeviceTooOld,
-                message,
-            }) => {
-                why = message;
-                false
-            }
-            Err(error) => return Err(error),
-        },
-        None => false,
+    let is_updating = match (start_what_is_out(link, own).await, here) {
+        (Err(error), None) => return Err(error),
+        (started, _) => started.unwrap_or(false),
     };
-    let is_updating = given
-        || match (start_what_is_out(link, own).await, here) {
-            (Err(error), None) => return Err(error),
-            (started, _) => started.unwrap_or(false),
-        };
     if is_updating {
         return in_time(changed(link, own, &before, failed)).await;
     }
     let Some(here) = here else {
-        return Err(ClientError::GaveUp(why));
+        let why = "nothing newer is out for it. Update it there, then try again";
+        return Err(ClientError::GaveUp(why.into()));
     };
     start_here(here.clone()).await?;
     in_time(answers(link, own)).await
@@ -155,7 +131,7 @@ async fn in_time(back: impl Future<Output = Result<(), ClientError>>) -> Result<
 }
 
 async fn start_here(here: Here) -> Result<(), ClientError> {
-    let started = meh_telemetry::blocking(move || here.start_the_newest()).await;
+    let started = meh_telemetry::blocking(move || here.start()).await;
     let started = started.map_err(|error| ClientError::GaveUp(error.to_string()))?;
     started.map_err(|error| ClientError::GaveUp(error.to_string()))
 }
@@ -360,7 +336,6 @@ mod tests {
         let (updating, mut told) = unbounded_channel();
         let catches_up = CatchUp {
             here: BTreeMap::new(),
-            carried: vec![],
             updating,
         };
         let tries = Cell::new(0);

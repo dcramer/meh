@@ -16,6 +16,7 @@ fn an_app_with_two_connections_is_online_until_both_are_gone() {
     let opens = || {
         let software = Software {
             release: "0.41.0".into(),
+            number: None,
             system: "linux".into(),
         };
         OpenApp::new(gateway, app, software).unwrap()

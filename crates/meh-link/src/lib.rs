@@ -23,6 +23,7 @@ pub mod reporting;
 pub mod search;
 pub mod seen;
 pub mod servers;
+pub mod set;
 pub mod shared;
 pub mod size;
 pub mod tls;

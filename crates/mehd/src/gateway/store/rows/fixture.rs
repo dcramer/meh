@@ -115,8 +115,17 @@ pub fn put_builds(home: &Path, those: &[Those]) {
     let builds = home.join("builds");
     fs::create_dir_all(&builds).unwrap();
     for its in those {
-        fs::write(builds.join(its.named("mehd")), BUILD).unwrap();
+        let (_, _, file) = a_set(its);
+        fs::write(builds.join(file), BUILD).unwrap();
     }
+}
+
+fn a_set(its: &Those) -> (&'static str, Value, String) {
+    let which = ["running", "coming"][its.number as usize - 1];
+    let (file, sum) = ("mehd-linux-x64", format!("{:064}", its.number));
+    let text = format!("mehd 0.1.1\nbuild 1600\n{sum}  {file}  {}\n", BUILD.len());
+    let kept = json!({"of": {"text": text}, "since_ms": 1, "files": [file]});
+    (which, kept, format!("{file}-{}", &sum[..16]))
 }
 
 fn connector(its: &Those) -> Connector {
@@ -345,8 +354,7 @@ fn kept(db: &Connection, its: &Those) {
         ..
     } = *its;
     let (now, before) = (now_ms(), DeviceId::made_at(its.number + 5));
-    let name = its.named("mehd");
-    let build = json!({"file": name, "version": "9.0.0", "sum": "s", "size": BUILD.len()});
+    let (which, set, _) = a_set(its);
     let site = ["linear.app", "notion.com"][its.number as usize - 1];
     let pr = json!({
         "number": 1, "url": "u", "title": "t", "branch": "b", "state": "open", "checks": [],
@@ -365,11 +373,7 @@ fn kept(db: &Connection, its: &Those) {
     let answer = json!([{"question": question, "answer": "Left", "by": device, "at_ms": now}]);
     for (kind, id, held) in [
         (KeptKind::BroughtBy, project.to_string(), json!(device)),
-        (
-            KeptKind::Build,
-            name.clone(),
-            json!({"build": build, "name": name}),
-        ),
+        (KeptKind::Build, which.to_owned(), set),
         (
             KeptKind::ConnectorKey,
             format!("connector/{connector}/KEY"),

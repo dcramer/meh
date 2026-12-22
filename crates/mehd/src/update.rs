@@ -1,7 +1,7 @@
 mod starting;
 pub mod trial;
 
-pub use starting::{Broken, build_at};
+pub use starting::Broken;
 
 use crate::{
     arriving::{self, Arriving, SentFile},
@@ -11,10 +11,13 @@ use crate::{
     spare::why_not_written,
 };
 use meh_link::{
-    api::NewVersion,
+    api::{NewVersion, updates::OfferBuilds},
     build::{Build, Running, Unfit, sum_of},
+    client::Client,
     notice::{Notice, Notices},
-    release::{Coming, Feed, FetchError, KEYS, LOOK, ReleaseError, TAKES_ANY, Version},
+    pairing::Bytes,
+    release::{BuildNumber, Channel, Coming, Feed, FetchError, Keys, LOOK, ReleaseError, Version},
+    set::{Set, SetText},
 };
 use meh_proto::system::System;
 use starting::starts;
@@ -25,9 +28,10 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::sync::watch;
+use tokio::{sync::watch, time::Instant};
 use trial::{Failed, LastFailure, Trial};
 
+const ASK_AGAIN: Duration = Duration::from_secs(5);
 const GOES_BACK: &str = "MEH_GOES_BACK";
 
 pub const CANT_REPLACE: &str = "this meh can't replace its own file, so update it there";
@@ -55,24 +59,55 @@ impl From<Broken> for UpdateError {
     }
 }
 
-fn takes_own(home: &Path) -> PathBuf {
+pub fn takes_own(home: &Path) -> PathBuf {
     home.join("takes-own-builds")
 }
 
-fn keep_taking_own(home: &Home) -> io::Result<()> {
-    std::fs::write(takes_own(&home.0), "")
+const HEARD_WITHIN: Duration = Duration::from_secs(24 * 60 * 60);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offer {
+    pub version: Version,
+    pub build: BuildNumber,
+    is_for: Channel,
+    notice: String,
+}
+
+impl Offer {
+    #[cfg(test)]
+    pub fn pretend(version: Version, build: BuildNumber) -> Self {
+        Self {
+            version,
+            build,
+            is_for: Channel::Production,
+            notice: String::new(),
+        }
+    }
+
+    fn of(notice: &Notice, is_for: Channel) -> Self {
+        Self {
+            version: notice.version,
+            build: notice.build,
+            is_for,
+            notice: notice.text.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 struct Wanted {
     version: Version,
-    is_signed: bool,
+    is_for: Channel,
     sent: Arc<SentFile>,
 }
 
 impl Wanted {
-    fn is_withdrawn(&self, offered: Option<Version>) -> bool {
-        self.is_signed && offered.is_some_and(|offered| offered < self.version)
+    fn is_withdrawn(&self, notice: Option<&Notice>) -> bool {
+        notice.is_some_and(|notice| match self.is_for {
+            Channel::Production => notice.version < self.version,
+            Channel::Nightly => notice.no_nightlies,
+            Channel::Dev => false,
+        })
     }
 }
 
@@ -83,11 +118,14 @@ pub struct Updates {
     reached: watch::Sender<bool>,
     proven: watch::Sender<bool>,
     decides: watch::Sender<bool>,
+    channel: watch::Sender<Channel>,
     notice: watch::Sender<Option<Notice>>,
+    heard: watch::Sender<Option<Instant>>,
     notices: Option<Notices>,
+    nightly: watch::Sender<Option<Notice>>,
+    nightlies: Option<Notices>,
     feed: Feed,
-    keys: Option<&'static str>,
-    takes_any: watch::Sender<bool>,
+    keys: Option<Keys>,
     running: watch::Sender<Option<Running>>,
     arriving: Arc<Mutex<Option<Arriving>>>,
 }
@@ -100,11 +138,14 @@ impl Default for Updates {
             reached: watch::Sender::new(false),
             proven: watch::Sender::new(false),
             decides: watch::Sender::new(false),
+            channel: watch::Sender::new(Channel::built_for()),
             notice: watch::Sender::new(None),
+            heard: watch::Sender::new(None),
             notices: None,
+            nightly: watch::Sender::new(None),
+            nightlies: None,
             feed: Feed::default(),
-            keys: KEYS,
-            takes_any: watch::Sender::new(TAKES_ANY),
+            keys: Keys::BUILT_IN,
             running: watch::Sender::new(None),
             arriving: Arc::default(),
         }
@@ -113,61 +154,100 @@ impl Default for Updates {
 
 impl Updates {
     pub fn new(home: &Home) -> Self {
-        if TAKES_ANY && let Err(error) = keep_taking_own(home) {
-            tracing::warn!("exception.message" = %error, "couldn't note that this device takes own builds");
-        }
-        let updates = Self {
-            notices: Notices::new(&home.0),
-            takes_any: watch::Sender::new(TAKES_ANY || takes_own(&home.0).exists()),
-            ..Self::default()
+        let updates = match Keys::BUILT_IN {
+            Some(keys) => Self::checked_with(keys, home),
+            None => Self::default(),
         };
         if let Some(kept) = updates.notices.as_ref().and_then(Notices::kept) {
             updates.heed(kept);
         }
+        let nightly = updates.nightlies.as_ref().and_then(Notices::kept);
+        updates.nightly.send_replace(nightly);
         arriving::clear(&home.0.join("updates"));
         updates
     }
 
-    pub fn checked_with(keys: &'static str, home: &Home) -> Self {
+    pub fn checked_with(keys: Keys, home: &Home) -> Self {
         Self {
             keys: Some(keys),
-            takes_any: watch::Sender::new(takes_own(&home.0).exists()),
-            notices: Some(Notices::checked_with(keys, &home.0)),
+            notices: Some(Notices::of_releases(keys, &home.0)),
+            nightlies: Notices::of_nightlies(keys, &home.0),
             ..Self::default()
         }
     }
 
     pub fn reading(self, feed: Feed) -> Self {
-        Self { feed, ..self }
+        let reads = |notices: Option<Notices>| notices.map(|it| it.reading(feed.clone()));
+        Self {
+            notices: reads(self.notices),
+            nightlies: reads(self.nightlies),
+            feed,
+            ..self
+        }
     }
 
-    pub fn takes_own_builds(&self, home: &Home) -> io::Result<()> {
-        keep_taking_own(home)?;
-        self.takes_any.send_replace(true);
-        self.running.send_if_modified(|running| {
-            running.as_mut().is_some_and(|running| {
-                running.takes_any = true;
-                true
-            })
+    pub fn follows(&self, channel: Channel) {
+        self.channel.send_if_modified(|now| {
+            let is_another = *now != channel;
+            *now = channel;
+            is_another
         });
-        Ok(())
+    }
+
+    pub fn keys(&self) -> Option<Keys> {
+        self.keys
+    }
+
+    pub fn has_nightlies(&self) -> bool {
+        let is_stopped = self
+            .notice
+            .borrow()
+            .as_ref()
+            .is_some_and(|it| it.no_nightlies);
+        self.nightly.borrow().is_some() && !is_stopped
     }
 
     pub fn running(&self) -> Option<Running> {
         self.running.borrow().clone()
     }
 
-    pub fn offered(&self) -> Option<Version> {
+    pub fn offered(&self, channel: Channel) -> Option<Offer> {
         self.keys?;
-        self.notice.borrow().as_ref().map(|notice| notice.version)
+        let release = self.notice.borrow().clone();
+        let offers = |notice: &Notice| Offer::of(notice, Channel::Production);
+        match channel {
+            Channel::Dev => None,
+            Channel::Production => release.as_ref().map(offers),
+            Channel::Nightly => {
+                let release = release?;
+                let heard = *self.heard.borrow();
+                let is_recent = heard.is_some_and(|heard| heard.elapsed() < HEARD_WITHIN);
+                let nightly = self.nightly.borrow().clone();
+                let nightly = nightly.filter(|_| is_recent && !release.no_nightlies);
+                let nightly = nightly.filter(|nightly| nightly.build > release.build);
+                let nightly = nightly.map(|it| Offer::of(&it, Channel::Nightly));
+                Some(nightly.unwrap_or_else(|| offers(&release)))
+            }
+        }
     }
 
-    pub async fn builds(&self) -> Result<Vec<Build>, ReleaseError> {
-        let notice = self.notice.borrow().clone();
-        match (notice, self.keys) {
-            (Some(notice), Some(keys)) => self.feed.builds(&notice, keys).await,
-            _ => Ok(vec![]),
+    pub async fn list_on(&self, channel: Channel) -> Result<Option<(SetText, Set)>, ReleaseError> {
+        let (Some(offer), Some(keys)) = (self.offered(channel), self.keys) else {
+            return Ok(None);
+        };
+        let (text, signature) = self.feed.signed(offer.version).await?;
+        let set = Set::signed(&text, &signature, keys)?;
+        let is_it =
+            set.version == offer.version && set.number == offer.build && set.is_for == offer.is_for;
+        if !is_it {
+            return Err(ReleaseError::Unreadable);
         }
+        let text = SetText {
+            text: String::from_utf8(text).map_err(|_| ReleaseError::Unreadable)?,
+            signature: Some(Bytes(signature)),
+            notice: offer.notice,
+        };
+        Ok(Some((text, set)))
     }
 
     pub async fn open(&self, build: &Build) -> Result<Coming, FetchError> {
@@ -180,14 +260,12 @@ impl Updates {
 
     pub fn look_at_itself(&self) -> Option<Running> {
         let own = std::env::current_exe().ok()?.canonicalize().ok()?;
-        if !can_replace(&own) {
-            return None;
-        }
         let running = Running {
             file: System::OF_THE_MEHD_HERE.mehd().to_owned(),
             sum: sum_of(&own).ok()?,
-            takes_any: *self.takes_any.borrow(),
             unpacks: true,
+            follows_channels: true,
+            cant_be_replaced: !can_replace(&own),
         };
         self.running.send_replace(Some(running.clone()));
         Some(running)
@@ -195,38 +273,39 @@ impl Updates {
 
     pub fn take_build(&self, home: &Home, build: Build) -> Result<(), String> {
         let running = self.running.borrow().clone();
+        let running = running.filter(|it| !it.cant_be_replaced);
         let running = running.ok_or(CANT_REPLACE)?;
         let say = |error: Unfit| error.to_string();
-        build.fits(&running, Version::own()).map_err(say)?;
-        self.learn_from(&build).map_err(say)?;
+        build.fits(&running, BuildNumber::own()).map_err(say)?;
         self.allows(&build).map_err(say)?;
         let arriving = Arriving::start(&home.0.join("updates"), build);
         *self.arriving.lock().unwrap() = Some(arriving.map_err(|error| why_not_written(&error))?);
         Ok(())
     }
 
-    pub fn learn_from(&self, build: &Build) -> Result<(), Unfit> {
-        let (Some(_), Some(notices)) = (self.keys, &self.notices) else {
+    fn allows(&self, build: &Build) -> Result<(), Unfit> {
+        let channel = build.channel.unwrap_or(Channel::Production);
+        if channel == Channel::Dev {
             return Ok(());
-        };
-        match &build.proof {
-            Some(proof) => self.heed(notices.take(&proof.notice)?),
-            None if *self.takes_any.borrow() => {}
-            None => return Err(Unfit::Unsigned),
         }
-        Ok(())
-    }
-
-    pub fn allows(&self, build: &Build) -> Result<(), Unfit> {
-        let Some(keys) = self.keys else {
-            return Ok(());
-        };
-        if build.proof.is_none() && *self.takes_any.borrow() {
-            return Ok(());
+        let keys = self.keys.ok_or(Unfit::Unsigned)?;
+        let set = build.is_signed_for(channel, keys)?;
+        let proof = build.proof.as_ref().ok_or(Unfit::Unsigned)?;
+        if set.is_for == Channel::Production
+            && let Some(notices) = &self.notices
+        {
+            self.heed(notices.take(&proof.notice)?);
         }
         let notice = self.notice.borrow();
-        let offered = notice.as_ref().ok_or(Unfit::Unsigned)?.version;
-        build.is_released(offered, keys)
+        let is_offered = match (set.is_for, notice.as_ref()) {
+            (Channel::Production, Some(notice)) => notice.version == set.version,
+            (Channel::Production, None) => false,
+            (_, notice) => !notice.is_some_and(|notice| notice.no_nightlies),
+        };
+        match is_offered {
+            true => Ok(()),
+            false => Err(Unfit::NotOffered(build.version.clone())),
+        }
     }
 
     pub async fn starts_here(&self, build: &Build, file: &Path) -> Result<(), UpdateError> {
@@ -260,13 +339,19 @@ impl Updates {
         started.map_err(|broken| UpdateError::from(broken).to_string())?;
         let wanted = Wanted {
             version,
-            is_signed: build.proof.is_some(),
+            is_for: match &build.proof {
+                Some(proof) => Set::read(&proof.release).map_or(Channel::Nightly, |it| it.is_for),
+                None => Channel::Dev,
+            },
             sent: Arc::new(file),
         };
-        if wanted.is_withdrawn(self.offered()) {
+        if wanted.is_withdrawn(self.notice.borrow().as_ref()) {
             return Err(format!("{} was withdrawn", version.name()));
         }
         tracing::info!("{version} was sent here");
+        if build.goes {
+            self.now.send_replace(true);
+        }
         self.wanted.send_replace(Some(wanted));
         Ok(true)
     }
@@ -286,15 +371,19 @@ impl Updates {
             return;
         }
         self.wanted.send_if_modified(|wanted| {
-            let offered = self.offered();
+            let notice = self.notice.borrow();
             wanted
-                .take_if(|wanted| wanted.is_withdrawn(offered))
+                .take_if(|wanted| wanted.is_withdrawn(notice.as_ref()))
                 .is_some()
         });
     }
 
     pub fn notice(&self) -> watch::Receiver<Option<Notice>> {
         self.notice.subscribe()
+    }
+
+    pub fn nightly(&self) -> watch::Receiver<Option<Notice>> {
+        self.nightly.subscribe()
     }
 
     pub fn take_notice(&self, text: &str) -> Result<(), ReleaseError> {
@@ -307,6 +396,13 @@ impl Updates {
     async fn look_for_notice(&self) -> Result<(), ReleaseError> {
         if let Some(notices) = &self.notices {
             self.heed(notices.look().await?);
+            self.heard.send_replace(Some(Instant::now()));
+        }
+        let nightlies = self.nightlies.as_ref();
+        let is_on = *self.channel.borrow() == Channel::Nightly || !self.has_nightlies();
+        if let Some(nightlies) = nightlies.filter(|_| is_on) {
+            let nightly = nightlies.look().await?;
+            self.nightly.send_replace(Some(nightly));
         }
         Ok(())
     }
@@ -334,6 +430,25 @@ impl Updates {
         self.reached.send_replace(true);
     }
 
+    pub async fn can_be_replaced(self, gateway: Client) {
+        let nothing = OfferBuilds {
+            builds: vec![],
+            set: None,
+        };
+        let asks = async {
+            while let Err(error) = gateway.ask(nothing.clone()).await {
+                tracing::warn!("exception.message" = %error, "the gateway doesn't take updates");
+                tokio::time::sleep(ASK_AGAIN).await;
+            }
+            self.reached_gateway();
+        };
+        let _ = tokio::time::timeout(trial::REACHES_WITHIN, asks).await;
+    }
+
+    pub fn has_reached_gateway(&self) -> bool {
+        *self.reached.borrow()
+    }
+
     pub async fn proven(&self) {
         let mut proven = self.proven.subscribe();
         let _ = proven.wait_for(|proven| *proven).await;
@@ -344,7 +459,9 @@ impl Updates {
             let looked = self.look_for_notice().await;
             looked.map_err(|error| format!("Couldn't look for updates: {error}"))?;
         }
-        Ok(self.offered().filter(|offered| *offered > Version::own()))
+        let offered = self.offered(*self.channel.borrow());
+        let is_newer = |offer: &Offer| offer.build > BuildNumber::own();
+        Ok(offered.filter(is_newer).map(|offer| offer.version))
     }
 
     pub async fn look(self) {
@@ -352,11 +469,14 @@ impl Updates {
             return;
         }
         self.decides.send_replace(true);
+        let mut channel = self.channel.subscribe();
         loop {
+            channel.borrow_and_update();
             if let Err(error) = self.look_for_notice().await {
                 tracing::warn!("exception.message" = %error, "couldn't look for updates");
             }
-            tokio::time::sleep(LOOK.mul_f32(rand::random_range(0.8..1.2))).await;
+            let rest = LOOK.mul_f32(rand::random_range(0.8..1.2));
+            let _ = tokio::time::timeout(rest, channel.changed()).await;
         }
     }
 
@@ -367,9 +487,15 @@ impl Updates {
         let mut last = LastFailure::of(home);
         loop {
             notice.borrow_and_update();
-            let Some(Wanted { version, sent, .. }) = wanted.borrow_and_update().clone() else {
+            let Some(Wanted {
+                version,
+                is_for,
+                sent,
+            }) = wanted.borrow_and_update().clone()
+            else {
                 self.now.send_replace(false);
-                let failed = last.one_that_went_back(self.offered());
+                let offered = notice.borrow().as_ref().map(|notice| notice.version);
+                let failed = last.one_to_tell(offered);
                 let failed = failed.cloned().map(Failed::told);
                 desk.set_info(|info| info.update.next = failed);
                 let ended = tokio::select! {
@@ -412,9 +538,15 @@ impl Updates {
             self.now.send_replace(false);
             last.note(Failed::to_install(
                 version,
+                is_for,
                 sent.sum(),
                 why_not_written(&error),
             ));
+            if is_for != Channel::Production {
+                self.wanted.send_if_modified(|wanted| {
+                    wanted.take_if(|it| Arc::ptr_eq(&it.sent, &sent)).is_some()
+                });
+            }
         }
     }
 
@@ -438,6 +570,7 @@ impl Updates {
             tokio::time::sleep(trial::STAYS_UP).await;
             trial.pass(home);
         }
+        let _ = std::fs::remove_file(takes_own(&home.0));
         self.proven.send_replace(true);
         std::future::pending().await
     }
@@ -522,7 +655,7 @@ mod tests {
 
     fn released() -> Updates {
         Updates {
-            keys: Some(""),
+            keys: Some(Keys::of_releases("")),
             ..Updates::default()
         }
     }
@@ -530,11 +663,14 @@ mod tests {
     #[tokio::test]
     async fn only_a_newer_version_thats_on_offer_is_new() {
         let updates = released();
+        updates.follows(Channel::Production);
         assert_eq!(updates.look_now().await, Ok(None));
         for (at, version, is_new) in [(1, "99.0.0", true), (2, "0.0.1", false)] {
             updates.heed(Notice {
                 at,
                 version: version.parse().unwrap(),
+                build: BuildNumber::new(if is_new { 99_000 } else { 1 }),
+                no_nightlies: false,
                 newest_agents: Default::default(),
                 newest_commands: Default::default(),
                 reports: Default::default(),
@@ -558,42 +694,18 @@ mod tests {
         assert_eq!(updates.now(), Ok(()));
     }
 
-    #[tokio::test]
-    async fn a_release_takes_its_own_builds_once_someone_said_so_there() {
-        let home = new_home();
-        let updates = Updates::checked_with("", &home);
-        updates.running.send_replace(Some(running(false)));
-        let program = home.0.join("new");
-        std::fs::write(&program, "#!/bin/sh\necho mehd 99.0.0-dev.7\n").unwrap();
-        let build = sent(&program, "99.0.0-dev.7");
-        assert!(updates.take_build(&home, build.clone()).is_err());
-        updates.takes_own_builds(&home).unwrap();
-        assert!(updates.running().unwrap().takes_any);
-        assert_eq!(updates.take_build(&home, build), Ok(()));
-        let after_a_restart = Updates::checked_with("", &home);
-        assert!(*after_a_restart.takes_any.borrow());
-    }
-
-    #[test]
-    fn a_release_that_replaces_an_own_build_still_takes_the_next_one() {
-        let home = new_home();
-        let release = || Updates::checked_with("", &home);
-        assert!(!*release().takes_any.borrow());
-        Updates::new(&home);
-        assert!(*release().takes_any.borrow());
-    }
-
-    fn running(takes_any: bool) -> Running {
+    fn running() -> Running {
         Running {
             file: System::OF_THE_MEHD_HERE.mehd().to_owned(),
             sum: "own".into(),
-            takes_any,
             unpacks: true,
+            follows_channels: true,
+            cant_be_replaced: false,
         }
     }
 
     async fn gets(updates: &Updates, home: &Home, version: &str) {
-        updates.running.send_replace(Some(running(true)));
+        updates.running.send_replace(Some(running()));
         let program = home.0.join("new");
         std::fs::write(&program, format!("#!/bin/sh\necho mehd {version}\n")).unwrap();
         let bytes = std::fs::read(&program).unwrap();
@@ -605,9 +717,12 @@ mod tests {
         Build {
             file: System::OF_THE_MEHD_HERE.mehd().to_owned(),
             version: version.into(),
+            number: Some(BuildNumber::new(99_000)),
             sum: sum_of(program).unwrap(),
             size: program.metadata().unwrap().len(),
             proof: None,
+            channel: Some(Channel::Dev),
+            goes: true,
         }
     }
 
@@ -625,7 +740,7 @@ mod tests {
         assert!(updates.take_build(&home, build.clone()).is_err());
         assert!(updates.take_part(0, &bytes).await.is_err());
 
-        updates.running.send_replace(Some(running(true)));
+        updates.running.send_replace(Some(running()));
         updates.take_build(&home, build.clone()).unwrap();
         assert_eq!(updates.take_part(0, &bytes[..9]).await, Ok(false));
         assert_eq!(updates.version(), None);
@@ -651,7 +766,7 @@ mod tests {
     #[tokio::test]
     async fn one_build_never_ends_up_in_anothers_file() {
         let (home, updates) = (new_home(), Updates::default());
-        updates.running.send_replace(Some(running(true)));
+        updates.running.send_replace(Some(running()));
         let began = home.0.join("began");
         let waits = format!(
             ": > '{began}'; while [ -e '{began}' ]; do sleep 0.01; done",
@@ -689,13 +804,19 @@ mod tests {
     }
 
     #[test]
-    fn a_release_takes_nothing_without_proof() {
+    fn only_a_gateway_on_dev_gives_something_without_proof() {
         let (home, updates) = (new_home(), released());
-        updates.running.send_replace(Some(running(false)));
+        updates.running.send_replace(Some(running()));
         let program = home.0.join("new");
         std::fs::write(&program, "new").unwrap();
-        let said = updates.take_build(&home, sent(&program, "99.0.0"));
-        assert!(said.unwrap_err().contains("signed"));
+        for channel in [None, Some(Channel::Production), Some(Channel::Nightly)] {
+            let build = Build {
+                channel,
+                ..sent(&program, "99.0.0")
+            };
+            let said = updates.take_build(&home, build);
+            assert!(said.unwrap_err().contains("signed"));
+        }
     }
 
     struct Signer(EcdsaKeyPair);
@@ -713,7 +834,7 @@ mod tests {
         }
 
         fn notice(&self, at: u64, version: &str) -> String {
-            let said = format!("meh notice {at}\nversion {version}\n");
+            let said = format!("meh notice {at}\nversion {version}\nbuild 99000\n");
             format!("{said}signed {}\n", STANDARD.encode(self.sign(&said)))
         }
     }
@@ -721,15 +842,15 @@ mod tests {
     #[tokio::test]
     async fn a_release_takes_the_one_thats_on_offer_from_anyone() {
         let (home, ours, other) = (new_home(), Signer::new(), Signer::new());
-        let keys: &str = STANDARD.encode(ours.0.public_key().as_ref()).leak();
+        let keys = Keys::of_releases(STANDARD.encode(ours.0.public_key().as_ref()).leak());
         let updates = Updates::checked_with(keys, &home);
-        updates.running.send_replace(Some(running(false)));
+        updates.running.send_replace(Some(running()));
         let program = home.0.join("new");
         std::fs::write(&program, "#!/bin/sh\necho mehd 99.0.0\n").unwrap();
         let bytes = std::fs::read(&program).unwrap();
         let build = sent(&program, "99.0.0");
         let release = format!(
-            "mehd 99.0.0\n{}  {}  {}\n",
+            "mehd 99.0.0\nbuild 99000\n{}  {}  {}\n",
             build.sum, build.file, build.size
         );
         let proven = |signer: &Signer, notice: String| Build {
@@ -738,6 +859,7 @@ mod tests {
                 signature: Bytes(signer.sign(&release)),
                 notice,
             }),
+            channel: Some(Channel::Production),
             ..build.clone()
         };
 
@@ -750,28 +872,17 @@ mod tests {
         assert_eq!(updates.take_part(0, &bytes).await, Ok(true));
         assert_eq!(updates.version(), Some(version("99.0.0")));
 
-        let mine = Build {
-            proof: None,
-            ..build.clone()
-        };
-        updates.takes_any.send_replace(true);
-        updates.running.send_replace(Some(running(true)));
         updates.take_notice(&ours.notice(1, "98.0.0")).unwrap();
-        updates.take_build(&home, mine).unwrap();
-        assert_eq!(
-            updates.take_part(0, &bytes).await,
-            Ok(true),
-            "it's no release"
-        );
-        updates.takes_any.send_replace(false);
-        updates.running.send_replace(Some(running(false)));
+        updates.take_build(&home, build.clone()).unwrap();
+        let taken = updates.take_part(0, &bytes).await;
+        assert_eq!(taken, Ok(true), "it's no release");
         updates.wanted.send_replace(None);
 
         let withdrawn = proven(&ours, ours.notice(2, "98.0.0"));
         assert!(updates.take_build(&home, withdrawn).is_err());
         assert_eq!(updates.version(), None);
         let replayed = updates.take_build(&home, good).unwrap_err();
-        assert!(replayed.contains("98.0.0 is on offer"), "{replayed}");
+        assert!(replayed.contains("isn't on offer"), "{replayed}");
 
         let worker = Updates::checked_with(keys, &home);
         worker

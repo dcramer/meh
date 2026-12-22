@@ -1,4 +1,5 @@
 use crate::{
+    carried::Carried,
     said,
     standing::{self, Standing},
 };
@@ -151,18 +152,18 @@ fn find_beside(app: &Path, name: &str) -> Option<PathBuf> {
     places.find(|at| !name.is_empty() && at.is_file())
 }
 
-fn find_mehd() -> Result<PathBuf, LocalError> {
+fn find_mehd(brings: Option<&Path>) -> Result<PathBuf, LocalError> {
     let named = std::env::var_os("MEHD").map(PathBuf::from);
-    let built = named.or_else(|| brought("mehd"));
-    if let Some(built) = built.filter(|path| path.is_file()) {
-        return Ok(built);
+    if let Some(named) = named.filter(|path| path.is_file()) {
+        return Ok(named);
     }
     let home = std::env::home_dir().ok_or(LocalError::Missing)?;
     let installed = home.join(".local/bin/mehd");
-    if let Some(brought) = brought(System::OF_THE_MEHD_HERE.mehd())
-        && version_of(&installed) < version_of(&brought)
+    if let Some(brings) = brings
+        && !(installed.is_file() && is_set_up(config_here().as_deref()))
+        && version_of(&installed) < version_of(brings)
     {
-        install(&brought, &installed).map_err(|error| LocalError::Install {
+        install(brings, &installed).map_err(|error| LocalError::Install {
             at: installed.display().to_string(),
             error,
         })?;
@@ -172,6 +173,16 @@ fn find_mehd() -> Result<PathBuf, LocalError> {
     } else {
         Err(LocalError::Missing)
     }
+}
+
+fn own() -> Option<PathBuf> {
+    brought(System::OF_THE_MEHD_HERE.mehd())
+}
+
+fn is_set_up(config: Option<&[u8]>) -> bool {
+    let config = config.and_then(|it| serde_json::from_slice::<serde_json::Value>(it).ok());
+    let role = config.as_ref().and_then(|it| it["role"]["role"].as_str());
+    matches!(role, Some("gateway" | "worker"))
 }
 
 fn version_of(mehd: &Path) -> Option<Version> {
@@ -237,8 +248,8 @@ impl Joining {
     }
 }
 
-pub fn join_here(to: &Joining) -> Result<DeviceId, LocalError> {
-    let mehd = find_mehd()?;
+pub fn join_here(to: &Joining, brings: Option<&Carried>) -> Result<DeviceId, LocalError> {
+    let mehd = find_mehd(brings.map(|it| it.path.as_path()))?;
     join_with(&mehd, to, was_removed_from(config_here(), to.gateway))?;
     let device = config_here().and_then(|config| read_worker_here(&config));
     device.ok_or_else(|| LocalError::Said("it joined, but its settings can't be read".into()))
@@ -272,7 +283,7 @@ pub fn standing_here() -> Option<Standing> {
 }
 
 pub fn start_here() -> Result<(), LocalError> {
-    let mehd = find_mehd()?;
+    let mehd = find_mehd(own().as_deref())?;
     let output = run(&mehd, &["start", "--json"])?;
     if output.status.success() {
         Ok(())
@@ -282,7 +293,7 @@ pub fn start_here() -> Result<(), LocalError> {
 }
 
 pub fn set_up_here(code: &Code, leaves: bool) -> Result<String, LocalError> {
-    let mehd = find_mehd()?;
+    let mehd = find_mehd(own().as_deref())?;
     run_gateway(&mehd, code, leaves)
 }
 

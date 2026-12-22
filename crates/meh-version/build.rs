@@ -3,23 +3,35 @@ use std::{env, path::Path, process::Command};
 const SCRIPT: &str = "../../scripts/version.sh";
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=MEH_VERSION");
+    for given in ["MEH_VERSION", "MEH_BUILD", "MEH_BUILT_FOR"] {
+        println!("cargo:rerun-if-env-changed={given}");
+    }
     for file in ["build.rs", SCRIPT] {
         println!("cargo:rerun-if-changed={file}");
     }
-    let given = env::var("MEH_VERSION").ok();
-    let version = given.unwrap_or_else(from_git);
+    let given = |name| env::var(name).ok();
+    let version = given("MEH_VERSION").unwrap_or_else(|| from_git(&[]));
+    let of_its_name = version.split_once("-dev.").map(|(_, build)| {
+        let build = build.split_once('+').map_or(build, |(build, _)| build);
+        build.to_owned()
+    });
+    let build = given("MEH_BUILD").or(of_its_name);
+    let build = build.unwrap_or_else(|| from_git(&["--build"]));
+    assert!(build.parse::<u32>().is_ok(), "{build} isn't a build number");
+    let built_for = given("MEH_BUILT_FOR").unwrap_or_else(|| "dev".to_owned());
     println!("cargo:rustc-env=MEH_VERSION={version}");
+    println!("cargo:rustc-env=MEH_BUILD={build}");
+    println!("cargo:rustc-env=MEH_BUILT_FOR={built_for}");
 }
 
-fn from_git() -> String {
+fn from_git(about: &[&str]) -> String {
     for file in ["HEAD", "logs/HEAD"] {
         let at = said_by(Command::new("git").args(["rev-parse", "--git-path", file]));
         if Path::new(&at).exists() {
             println!("cargo:rerun-if-changed={at}");
         }
     }
-    said_by(&mut Command::new(SCRIPT))
+    said_by(Command::new(SCRIPT).args(about))
 }
 
 fn said_by(command: &mut Command) -> String {

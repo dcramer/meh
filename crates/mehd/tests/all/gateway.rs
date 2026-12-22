@@ -1001,6 +1001,17 @@ impl Remote {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_device_says_its_build_number_also_when_its_version_has_none() {
+    let remote = remote().await;
+    let says = || {
+        let index = remote.net.gateway.index();
+        index.workers.get(&remote.worker)?.update.number
+    };
+    let own = Some(meh_link::release::BuildNumber::own());
+    meh_testing::until(async || says(), |said| *said == own).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_app_is_known_by_its_version_and_when_it_was_last_open() {
     let net = Net::new().await;
     let desktop = net.join("desktop", DeviceKind::App).await;

@@ -22,6 +22,7 @@ pub enum Scope {
     Admin,
     Work,
     App,
+    Install,
     Member,
     Ticket,
     Anyone,

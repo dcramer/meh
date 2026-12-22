@@ -1,0 +1,640 @@
+use super::{
+    State, changed, fleet,
+    handing::{TurnedDown, has_ended},
+    put_handed, show,
+};
+use crate::{
+    arriving::{self, Arriving, SentFile},
+    aside::aside,
+    gateway::{
+        Gateway, GatewayError, Keep, Result, Step, View, While,
+        base::{
+            Tx,
+            kept::{KeptKind, keep, kept},
+        },
+        shared::access::Caller,
+    },
+};
+use meh_link::{
+    answer::{Failure, FailureKind},
+    api::{
+        WorkerInfo,
+        updates::{BuildTaken, GiveBuildPart, OfferBuilds, Offered, Percent},
+    },
+    build::{Build, MOST, PART, unpack},
+    release::{Channel, name},
+    set::{Set, SetText},
+};
+use meh_proto::system::System;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio::sync::Mutex;
+
+const STALLED: Duration = Duration::from_secs(60);
+const RUNNING: &str = "running";
+const COMING: &str = "coming";
+
+type Place = Arc<Mutex<Option<Arriving>>>;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct KeptSet {
+    of: SetText,
+    since_ms: u64,
+    files: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Held {
+    pub set: Set,
+    kept: KeptSet,
+}
+
+impl Held {
+    pub fn new(of: SetText, set: Set, since_ms: u64) -> Self {
+        let files = BTreeSet::new();
+        Self {
+            set,
+            kept: KeptSet {
+                of,
+                since_ms,
+                files,
+            },
+        }
+    }
+
+    fn read(kept: KeptSet) -> Option<Self> {
+        let set = Set::read(&kept.of.text).ok()?;
+        Some(Self { set, kept })
+    }
+
+    pub fn since_ms(&self) -> u64 {
+        self.kept.since_ms
+    }
+
+    pub fn is_own(&self) -> bool {
+        self.kept.of.signature.is_none()
+    }
+
+    pub fn is_release(&self) -> bool {
+        !self.is_own() && self.set.is_for == Channel::Production
+    }
+
+    pub fn build(&self, file: &str, channel: Channel) -> Option<Build> {
+        self.kept.of.build(&self.set, file, channel)
+    }
+
+    pub fn has(&self, file: &str) -> bool {
+        self.kept.files.contains(file)
+    }
+
+    #[cfg(test)]
+    pub fn with(mut self, files: &[&str]) -> Self {
+        self.kept.files = files.iter().map(|&file| file.to_owned()).collect();
+        self
+    }
+
+    pub fn is_run_by(&self, info: &WorkerInfo) -> bool {
+        let running = info.update.build.as_ref();
+        running.is_some_and(|it| self.set.sum_of(&it.file) == Some(it.sum.as_str()))
+    }
+
+    fn name_of(&self, file: &str) -> Option<String> {
+        Some(on_disk(file, self.set.sum_of(file)?))
+    }
+
+    fn names(&self) -> BTreeSet<String> {
+        let files = self.kept.files.iter();
+        files.filter_map(|file| self.name_of(file)).collect()
+    }
+}
+
+fn on_disk(file: &str, sum: &str) -> String {
+    format!("{file}-{}", sum.get(..16).unwrap_or(sum))
+}
+
+struct Bringing {
+    held: Held,
+    wanted: Vec<Build>,
+    at: u64,
+    heard: Instant,
+}
+
+impl Bringing {
+    fn goes_on(&self) -> bool {
+        self.heard.elapsed() < STALLED
+    }
+
+    fn arrived(&self) -> u64 {
+        let there = self.wanted.iter().filter(|it| self.held.has(&it.file));
+        there.map(|it| it.size).sum()
+    }
+
+    fn percent(&self) -> Percent {
+        let all = self.wanted.iter().map(|it| it.size).sum();
+        percent(self.arrived() + self.at, all)
+    }
+}
+
+struct Fetching {
+    build: Build,
+    percent: Percent,
+}
+
+pub struct Sets {
+    pub(super) folder: PathBuf,
+    pub(super) running: Option<Held>,
+    pub(super) coming: Option<Held>,
+    bringing: Option<Bringing>,
+    fetching: Option<Fetching>,
+    place: Place,
+    pub(super) turned_down: Option<TurnedDown>,
+    pub(super) sending: Option<(meh_proto::id::DeviceId, Percent)>,
+    pub(super) asks: Vec<tokio::sync::oneshot::Sender<()>>,
+}
+
+pub fn percent(at: u64, size: u64) -> Percent {
+    const STEP: u64 = 5;
+    let percent = at.saturating_mul(100) / size.max(1);
+    (percent.min(100) / STEP * STEP) as Percent
+}
+
+impl Sets {
+    pub fn load(tx: &Tx, folder: PathBuf) -> Result<Self> {
+        arriving::clear(&folder);
+        let mut all: BTreeMap<String, KeptSet> = kept(tx, KeptKind::Build)?;
+        let mut held = |which: &str| {
+            let mut held = Held::read(all.remove(which)?)?;
+            let is_whole = |file: &String| {
+                let listed = held.set.files.get(file);
+                listed.is_some_and(|its| {
+                    let there = folder.join(on_disk(file, &its.sum)).metadata();
+                    there.is_ok_and(|there| there.len() == its.size)
+                })
+            };
+            let files = held.kept.files.iter().filter(|file| is_whole(file));
+            let files = files.cloned().collect();
+            held.kept.files = files;
+            Some(held)
+        };
+        let (running, coming) = (held(RUNNING), held(COMING));
+        let sets = Self {
+            folder,
+            running,
+            coming,
+            bringing: None,
+            fetching: None,
+            place: Arc::default(),
+            turned_down: None,
+            sending: None,
+            asks: vec![],
+        };
+        sets.forget_the_rest();
+        Ok(sets)
+    }
+
+    fn forget_the_rest(&self) {
+        let kept = self.running.iter().chain(&self.coming);
+        let bringing = self.bringing.as_ref().map(|it| &it.held);
+        let names: BTreeSet<_> = kept.chain(bringing).flat_map(Held::names).collect();
+        for file in std::fs::read_dir(&self.folder).into_iter().flatten() {
+            let Ok(file) = file else { continue };
+            let name = file.file_name().to_string_lossy().into_owned();
+            let is_a_mehd = System::ALL.iter().any(|its| name.starts_with(its.mehd()));
+            if is_a_mehd && !names.contains(&name) {
+                let _ = std::fs::remove_file(file.path());
+            }
+        }
+    }
+
+    pub fn arriving(&self) -> Option<(&str, &str, Percent)> {
+        let bringing = self.bringing.as_ref().filter(|it| it.goes_on());
+        let brought = bringing.map(|it| (it.held.set.release.as_str(), "", it.percent()));
+        let fetched = self.fetching.as_ref();
+        brought.or_else(|| fetched.map(|it| (&*it.build.version, &*it.build.file, it.percent)))
+    }
+
+    pub fn file_of(&self, build: &Build) -> Option<PathBuf> {
+        let mut held = self.running.iter().chain(&self.coming);
+        let has = |it: &&Held| it.has(&build.file) && it.set.has(build);
+        held.find(has)?;
+        Some(self.folder.join(on_disk(&build.file, &build.sum)))
+    }
+
+    fn is_on_disk(&self, build: &Build) -> bool {
+        let bringing = self.bringing.as_ref().map(|it| &it.held);
+        let has = |it: &Held| it.has(&build.file) && it.set.has(build);
+        self.file_of(build).is_some() || bringing.is_some_and(has)
+    }
+
+    fn size_of(&self, sum: &str) -> Option<u64> {
+        let bringing = self.bringing.as_ref().map(|it| &it.held);
+        let mut held = self.running.iter().chain(&self.coming).chain(bringing);
+        held.find_map(|held| {
+            let mut files = held.set.files.iter();
+            let (_, listed) = files.find(|(file, its)| its.sum == sum && held.has(file))?;
+            Some(listed.size)
+        })
+    }
+
+    pub fn is_fetching(&self, build: &Build) -> bool {
+        let fetching = self.fetching.as_ref();
+        fetching.is_some_and(|it| it.build.sum == build.sum)
+    }
+
+    pub fn fetches(&mut self, build: Option<(&Build, Percent)>) {
+        self.fetching = build.map(|(build, percent)| Fetching {
+            build: build.clone(),
+            percent,
+        });
+    }
+
+    fn lists(&self, build: &Build) -> bool {
+        let mut held = self.running.iter().chain(&self.coming);
+        held.any(|held| held.set.has(build))
+    }
+}
+
+pub fn say(error: impl ToString) -> GatewayError {
+    Failure::from(error.to_string()).into()
+}
+
+fn put(step: &mut Step, which: &'static str, held: Option<Held>) -> Result<()> {
+    keep(
+        step.tx(),
+        KeptKind::Build,
+        &which,
+        held.as_ref().map(|held| &held.kept),
+    )?;
+    step.change(move |state: &mut State| {
+        match which {
+            RUNNING => state.sets.running = held,
+            _ => {
+                state.sets.coming = held;
+                state.sets.turned_down = None;
+            }
+        }
+        aside(|| state.sets.forget_the_rest());
+    });
+    Ok(())
+}
+
+pub fn comes(step: &mut Step, held: Option<Held>) -> Result<()> {
+    put(step, COMING, held)
+}
+
+pub fn settle(step: &mut Step, info: &WorkerInfo) -> Result<()> {
+    let state = step.mine::<State>();
+    let Some(coming) = &state.sets.coming else {
+        return Ok(());
+    };
+    if state.is_proven && coming.is_run_by(info) && !info.update.is_proving {
+        let coming = coming.clone();
+        put(step, RUNNING, Some(coming))?;
+        return put(step, COMING, None);
+    }
+    let running = info.update.build.as_ref();
+    let went_back = |file: &str| has_ended(info.update.next.as_ref(), coming, file);
+    match coming.is_own() && running.is_some_and(|it| went_back(&it.file)) {
+        true => put(step, COMING, None),
+        false => Ok(()),
+    }
+}
+
+fn is_whole(build: &Build) -> bool {
+    let is_sum = build.sum.len() == 64 && build.sum.bytes().all(|it| it.is_ascii_hexdigit());
+    is_sum && build.size > 0 && build.size <= MOST
+}
+
+fn why_not(view: &View, set: &Set) -> std::result::Result<(), Failure> {
+    let not_yet = |why: &str| Failure::new(FailureKind::NotYet, why);
+    let state = view.mine::<State>();
+    if let Some(keys) = state.itself.keys()
+        && !set.trusts_one_of(keys)
+    {
+        let why = "it's built without the release keys of this gateway, so it could never go back to a release";
+        return Err(why.into());
+    }
+    let is_bringing = state.sets.bringing.as_ref();
+    if is_bringing.is_some_and(|it| it.goes_on() && it.held.set != *set) {
+        return Err(
+            "your gateway is getting another build right now. Try again in a minute".into(),
+        );
+    }
+    let own = view.index().workers.get(&view.own());
+    let own = own.filter(|own| own.update.build.is_some());
+    let own = own.ok_or_else(|| {
+        not_yet("your gateway doesn't say what it runs yet. Try again in a minute")
+    })?;
+    let installs = own
+        .update
+        .next
+        .as_ref()
+        .is_some_and(|new| !new.went_wrong());
+    if !state.is_proven || own.update.is_restarting || own.update.is_proving || installs {
+        return Err(not_yet(
+            "your gateway is still trying another build. Try again in a few minutes",
+        ));
+    }
+    let running = own.update.build.as_ref();
+    let running = running.ok_or(crate::update::CANT_REPLACE)?;
+    let sum = set.sum_of(&running.file);
+    let sum = sum.ok_or_else(|| format!("it has nothing for your gateway, {}", running.file))?;
+    if running.cant_be_replaced && sum != running.sum {
+        return Err(crate::update::CANT_REPLACE.into());
+    }
+    let held = state.sets.running.as_ref().map(|held| held.set.number);
+    let runs = own.update.number().max(held);
+    if runs.is_some_and(|runs| set.number < runs) {
+        let runs = runs.map(|runs| runs.to_string()).unwrap_or_default();
+        let number = set.number;
+        return Err(format!(
+            "it's build {number}, and your gateway runs {runs}, which has newer commits of main. Rebase on main, then try again"
+        )
+        .into());
+    }
+    Ok(())
+}
+
+pub async fn offer(gateway: Gateway, caller: Caller, offer: OfferBuilds) -> Result<Offered> {
+    let OfferBuilds { builds, set: text } = offer;
+    if builds.is_empty() && text.is_none() {
+        return Ok(Offered { wants: vec![] });
+    }
+    let older = "that meh is older than your gateway, so it can't give it a build. Update it first";
+    let text = text.ok_or_else(|| say(older))?;
+    let set = Set::read(&text).map_err(say)?;
+    let offered = |build: &Build| set.has(build) && is_whole(build);
+    let is_brought = |file: &str| builds.iter().any(|build| build.file == file);
+    if !builds.iter().all(offered) || !set.mehds().all(is_brought) {
+        return Err(say("its files aren't the ones in its list. Build it again"));
+    }
+    let wants = gateway.with(|core| {
+        core.view().beyond_doubt(caller.device())?;
+        why_not(&core.view(), &set)?;
+        let mut view = core.view();
+        let sets = &mut view.mine_mut::<State>().sets;
+        let again = sets.bringing.take_if(|it| it.held.set == set);
+        let held = Held::new(SetText::own(text), set, 0);
+        let mut held = again.map_or(held, |again| again.held);
+        let is_there = |build: &&Build| sets.is_on_disk(build);
+        let there: Vec<_> = builds.iter().filter(is_there).collect();
+        let there: Vec<_> = there.into_iter().map(|it| it.file.clone()).collect();
+        held.kept.files.extend(there);
+        let left = builds.iter().filter(|build| !held.has(&build.file));
+        let wants = left.map(|build| build.sum.clone()).collect::<Vec<_>>();
+        sets.bringing = Some(Bringing {
+            held,
+            wanted: builds,
+            at: 0,
+            heard: Instant::now(),
+        });
+        show(&mut view);
+        Ok::<_, GatewayError>(wants)
+    })?;
+    if wants.is_empty() {
+        has_all(&gateway, &caller)?;
+    }
+    Ok(Offered { wants })
+}
+
+fn has_all(gateway: &Gateway, caller: &Caller) -> Result<()> {
+    gateway.with(|core| {
+        let mut view = core.view();
+        let sets = &mut view.mine_mut::<State>().sets;
+        let is_whole = |it: &Bringing| it.wanted.iter().all(|build| it.held.has(&build.file));
+        let Some(brought) = sets.bringing.take_if(|it| is_whole(it)) else {
+            return Ok(());
+        };
+        why_not(&core.view(), &brought.held.set)?;
+        let version = name(&brought.held.set.release);
+        core.act(caller, Keep::ForSure, |step| {
+            let mut held = brought.held;
+            held.kept.since_ms = step.now_ms();
+            step.edit(|state| {
+                state.channel = Some(Channel::Dev);
+                Ok(())
+            })?;
+            step.log_anyway(format!("gave all devices {version}, a build of your own"));
+            let release = held.set.release.clone();
+            comes(step, Some(held))?;
+            let devices: Vec<_> = step.settings().devices.keys().copied().collect();
+            for device in devices {
+                put_handed(step, device, |handed| handed.asked(&release))?;
+            }
+            Ok(())
+        })?;
+        core.save(While::ItsTheGateway, Keep::ForSure, settle_itself)?;
+        changed(&mut core.view());
+        Ok(())
+    })
+}
+
+pub fn settle_itself(step: &mut Step) -> Result<()> {
+    let own = step.index().workers.get(&step.own());
+    own.map_or(Ok(()), |info| settle(step, info))
+}
+
+enum Look {
+    Has(BuildTaken),
+    Takes {
+        build: Box<Build>,
+        folder: PathBuf,
+        place: Place,
+    },
+}
+
+fn look_for(gateway: &Gateway, sum: &str) -> Result<Look> {
+    gateway.with(|core| {
+        let mut view = core.view();
+        view.still_works()?;
+        let sets = &mut view.mine_mut::<State>().sets;
+        if let Some(at) = sets.size_of(sum) {
+            return Ok(Look::Has(BuildTaken { at }));
+        }
+        let bringing = sets.bringing.as_ref();
+        let build = bringing.and_then(|it| it.wanted.iter().find(|build| build.sum == sum));
+        let build = build.ok_or_else(|| say("the gateway doesn't need that one any more"))?;
+        Ok(Look::Takes {
+            build: Box::new(build.clone()),
+            folder: sets.folder.clone(),
+            place: sets.place.clone(),
+        })
+    })
+}
+
+pub async fn take_part(
+    gateway: Gateway,
+    caller: Caller,
+    part: GiveBuildPart,
+) -> Result<BuildTaken> {
+    let place = match look_for(&gateway, &part.sum)? {
+        Look::Has(all) => return Ok(all),
+        Look::Takes { place, .. } => place,
+    };
+    let mut arriving = place.lock().await;
+    let (build, folder) = match look_for(&gateway, &part.sum)? {
+        Look::Has(all) => return Ok(all),
+        Look::Takes { build, folder, .. } => (*build, folder),
+    };
+    let unpacked;
+    let bytes = match part.packed {
+        true => {
+            unpacked = unpack(&part.bytes.0)?;
+            &unpacked
+        }
+        false => &part.bytes.0,
+    };
+    if bytes.len() > PART {
+        return Err(say("that's more than fits in a part"));
+    }
+    let (at, whole) = aside(|| {
+        let its = arriving.take().filter(|it| it.is_for(&build));
+        let mut its = match its {
+            Some(its) => its,
+            None => Arriving::start(&folder, build.clone())?,
+        };
+        let is_whole = its.is_next(part.at, bytes) && its.take(part.at, bytes).map_err(say)?;
+        let at = its.at();
+        if !is_whole {
+            *arriving = Some(its);
+            return Ok((at, None));
+        }
+        Ok::<_, GatewayError>((at, Some(its.finish().map_err(say)?)))
+    })?;
+    gateway.with(|core| {
+        let mut view = core.view();
+        if let Some(it) = &mut view.mine_mut::<State>().sets.bringing {
+            (it.at, it.heard) = (at, Instant::now());
+        }
+        show(&mut view);
+    });
+    if let Some((build, file)) = whole {
+        starts_here(&gateway, &build, &file).await?;
+        gateway.with(|core| {
+            let mut view = core.view();
+            let sets = &mut view.mine_mut::<State>().sets;
+            let to = sets.folder.join(on_disk(&build.file, &build.sum));
+            let bringing = sets.bringing.as_mut();
+            let it = bringing.filter(|it| it.held.set.has(&build));
+            let it = it.ok_or_else(|| say("the gateway doesn't need that one any more"))?;
+            aside(|| std::fs::rename(file.path(), to))?;
+            it.held.kept.files.insert(build.file.clone());
+            (it.at, it.heard) = (0, Instant::now());
+            Ok::<_, GatewayError>(())
+        })?;
+        has_all(&gateway, &caller)?;
+    }
+    Ok(BuildTaken { at })
+}
+
+async fn starts_here(gateway: &Gateway, build: &Build, file: &SentFile) -> Result<()> {
+    let itself = gateway.with(|core| core.view().mine::<State>().itself.clone());
+    let Err(error) = itself.starts_here(build, file.path()).await else {
+        return Ok(());
+    };
+    gateway.with(|core| {
+        let mut view = core.view();
+        let sets = &mut view.mine_mut::<State>().sets;
+        sets.bringing.take_if(|it| it.held.set.has(build));
+        if sets.lists(build) && !error.may_pass() {
+            sets.turned_down = Some(TurnedDown {
+                sum: build.sum.clone(),
+                version: build.version.clone(),
+                why: error.to_string(),
+            });
+        }
+        changed(&mut view);
+    });
+    Err(say(error))
+}
+
+pub async fn was_fetched(gateway: &Gateway, build: &Build, file: &SentFile) -> Result<()> {
+    starts_here(gateway, build, file).await?;
+    let version = build.version.clone();
+    gateway.with(|core| {
+        let view = core.view();
+        view.still_works()?;
+        let folder = view.mine::<State>().sets.folder.clone();
+        let to = folder.join(on_disk(&build.file, &build.sum));
+        aside(|| std::fs::rename(file.path(), to))?;
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            each_with(step, build, |held| {
+                held.kept.files.insert(build.file.clone());
+            })
+        })?;
+        changed(&mut core.view());
+        Ok::<_, GatewayError>(())
+    })?;
+    tracing::info!(version, kind = build.file, "a new mehd is here");
+    Ok(())
+}
+
+fn each_with(step: &mut Step, build: &Build, change: impl Fn(&mut Held)) -> Result<()> {
+    let sets = &step.mine::<State>().sets;
+    let all = [(RUNNING, &sets.running), (COMING, &sets.coming)];
+    for (which, held) in all {
+        if let Some(held) = held.as_ref().filter(|held| held.set.has(build)) {
+            let mut held = held.clone();
+            change(&mut held);
+            put(step, which, Some(held))?;
+        }
+    }
+    Ok(())
+}
+
+pub fn takes_list(gateway: &Gateway, of: SetText, set: Set) -> Result<()> {
+    gateway.with(|core| {
+        let view = core.view();
+        if !fleet(&view).lacking().list {
+            return Ok(());
+        }
+        let own = view.index().workers.get(&view.own()).cloned();
+        core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            comes(step, Some(Held::new(of, set, step.now_ms())))
+        })?;
+        if let Some(own) = own {
+            core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+                settle(step, &own)
+            })?;
+        }
+        changed(&mut core.view());
+        Ok(())
+    })
+}
+
+pub fn forget_file(gateway: &Gateway, build: &Build) {
+    let forgotten = gateway.with(|core| {
+        let forgotten = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+            each_with(step, build, |held| {
+                held.kept.files.remove(&build.file);
+            })
+        });
+        changed(&mut core.view());
+        forgotten
+    });
+    tracing::warn!(
+        kind = build.file,
+        "a build was damaged, so it has to come again"
+    );
+    if let Err(error) = forgotten {
+        meh_telemetry::report!(error, "couldn't forget a build");
+    }
+}
+
+pub fn drops_what_comes(step: &mut Step) -> Result<()> {
+    let own = step.index().workers.get(&step.own());
+    let coming = step.mine::<State>().sets.coming.as_ref();
+    if own.is_some_and(|own| coming.is_some_and(|held| held.is_run_by(own))) {
+        return Ok(());
+    }
+    step.change(|state: &mut State| {
+        state.sets.bringing = None;
+        state.sets.fetching = None;
+    });
+    comes(step, None)
+}

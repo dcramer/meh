@@ -87,6 +87,7 @@ pub(super) fn for_good(error: &GatewayError) -> Option<NotSent> {
         FailureKind::MovedOn => NotSent::MovedOn,
         FailureKind::Unreachable
         | FailureKind::TimedOut
+        | FailureKind::NotYet
         | FailureKind::TooOld
         | FailureKind::NoThread
         | FailureKind::Gone => return None,

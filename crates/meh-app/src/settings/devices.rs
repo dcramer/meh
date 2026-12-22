@@ -1,4 +1,5 @@
 mod agent_limit;
+mod channel;
 mod day;
 mod disk;
 mod list;
@@ -43,7 +44,8 @@ use meh_link::{
     client::{ClientError, is_on_a_tailnet},
     concern::{Concern, Suspended},
     pairing::DeviceKind,
-    place, release,
+    place,
+    release::{self, BuildNumber, Channel},
     shared::Device,
 };
 use meh_proto::id::DeviceId;
@@ -317,9 +319,9 @@ impl Shell {
         let on = !hub.index.state.no_updates;
         let agents = agents::overall(&hub.index);
         let is_own_build = hub.updates.standing == Standing::BuiltFromSource;
+        let on_own_builds = hub.index.state.channel == Some(Channel::Dev);
         let is_looking = matches!(self.fields.check, Some(Check::Looking));
         let said = match &self.fields.check {
-            None if is_own_build => "Your devices get mehd from this app.".to_owned(),
             None => format!(
                 "meh checks every {} hours anyway.",
                 release::LOOK.as_secs() / HOUR
@@ -351,6 +353,9 @@ impl Shell {
             Row::new("Check for updates").detail(said).control(look),
             Row::new("Update automatically")
                 .detail(match on {
+                    true if on_own_builds => {
+                        "Your agents. meh itself updates when you install a build."
+                    }
                     true if is_own_build => {
                         "meh's extensions, your agents, and each device. You built this app, so updating it is on you."
                     }
@@ -361,7 +366,9 @@ impl Shell {
         ];
         section(
             "Updates",
-            own.into_iter()
+            self.channel_row(cx)
+                .into_iter()
+                .chain(own)
                 .chain(agents)
                 .chain(rows)
                 .map(|row| row.render(cx)),
@@ -961,12 +968,13 @@ impl Shell {
                 })
             });
         }
-        let release = match (own, hub.index.apps.get(&id)) {
-            (true, _) => release::VERSION,
-            (false, Some(info)) => &info.release,
-            (false, None) => "",
+        let (release, build) = match (own, hub.index.apps.get(&id)) {
+            (true, _) => (release::VERSION, Some(BuildNumber::own())),
+            (false, Some(info)) => (info.release.as_str(), info.number),
+            (false, None) => ("", None),
         };
-        lines.extend((!release.is_empty()).then(|| Line::note(release::title(release))));
+        let title = || Line::note(release::title_and_build(release, build));
+        lines.extend((!release.is_empty()).then(title));
         self.show_menu(at, lines, window, cx);
     }
 

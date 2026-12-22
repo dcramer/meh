@@ -1,9 +1,9 @@
 use super::{
-    State,
-    builds::{forget_build, percent},
-    fleet,
+    State, fleet,
     handing::{Ended, Handed, Next},
-    put_handed, remember, show,
+    put_handed, remember,
+    sets::{forget_file, percent},
+    show,
 };
 use crate::{
     gateway::{Gateway, GatewayError, Keep, Result, While},
@@ -39,14 +39,14 @@ pub async fn hand_out(gateway: Gateway) {
     let changed = gateway.with(|core| {
         let mut view = core.view();
         let state = view.mine_mut::<State>();
-        state.builds.sending = None;
+        state.sets.sending = None;
         state.changed.clone()
     });
     let mut asks = Vec::new();
     loop {
         asks.append(&mut gateway.with(|core| {
             let mut view = core.view();
-            std::mem::take(&mut view.mine_mut::<State>().builds.asks)
+            std::mem::take(&mut view.mine_mut::<State>().sets.asks)
         }));
         let wait = match next(&gateway) {
             Ok(handing) => {
@@ -68,7 +68,7 @@ pub async fn handed_out(gateway: &Gateway) {
     gateway.with(|core| {
         let mut view = core.view();
         let state = view.mine_mut::<State>();
-        state.builds.asks.push(ask);
+        state.sets.asks.push(ask);
         state.changed.notify_one();
     });
     let _ = has_none_left.await;
@@ -78,7 +78,7 @@ fn next(gateway: &Gateway) -> std::result::Result<Handing, Duration> {
     gateway.with(|core| {
         let mut view = core.view();
         let next = match fleet(&view).next() {
-            Next::Hand(id, build) if view.is_the_gateway() => Ok((id, build.clone())),
+            Next::Hand(id, build) if view.is_the_gateway() => Ok((id, *build)),
             Next::Hand(..) | Next::Later(None) => Err(LOOKS_EVERY),
             Next::Later(Some(at)) => {
                 let left = Duration::from_millis(at.saturating_sub(now_ms()) + 1);
@@ -86,9 +86,8 @@ fn next(gateway: &Gateway) -> std::result::Result<Handing, Duration> {
             }
         };
         let next = next.and_then(|(to, build)| {
-            let builds = &view.mine::<State>().builds;
-            let kept = builds.has(&build.sum).ok_or(LOOKS_EVERY)?;
-            let file = builds.folder.join(&kept.name);
+            let sets = &view.mine::<State>().sets;
+            let file = sets.file_of(&build).ok_or(LOOKS_EVERY)?;
             Ok(Handing { to, build, file })
         });
         let Ok(Handing { to, build, .. }) = &next else {
@@ -99,7 +98,7 @@ fn next(gateway: &Gateway) -> std::result::Result<Handing, Duration> {
         let (own, starts) = (view.own(), |handed: &mut Handed| {
             handed.starts(build, now_ms())
         });
-        view.mine_mut::<State>().builds.sending = Some((*to, 0));
+        view.mine_mut::<State>().sets.sending = Some((*to, 0));
         let saved = core.save_by(Some(own), While::ItsTheGateway, Keep::ForSure, |step| {
             let to_whom = step.settings().device_name(*to).to_owned();
             step.log_anyway(format!("sent meh {} to {to_whom}", name(&build.version)));
@@ -124,7 +123,7 @@ fn has_handed(gateway: &Gateway, handing: &Handing, ended: Ended) {
     }
     gateway.with(|core| {
         let mut view = core.view();
-        view.mine_mut::<State>().builds.sending = None;
+        view.mine_mut::<State>().sets.sending = None;
         if view.index().workers.contains_key(id) {
             let ends = |handed: &mut Handed| handed.ended(build, ended.clone(), now_ms());
             let saved = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
@@ -193,7 +192,7 @@ async fn send_parts(gateway: &Gateway, handing: &Handing) -> Ended {
         file,
     } = handing;
     if !is_whole(file, &build.sum).await {
-        forget_build(gateway, build);
+        forget_file(gateway, build);
         return Ended::Stopped;
     }
     let is_packed = gateway.with(|core| {
@@ -239,7 +238,7 @@ async fn send_parts(gateway: &Gateway, handing: &Handing) -> Ended {
         gateway.with(|core| {
             let mut view = core.view();
             let sent = Some((*id, percent(at, build.size)));
-            view.mine_mut::<State>().builds.sending = sent;
+            view.mine_mut::<State>().sets.sending = sent;
             show(&mut view);
         });
     }

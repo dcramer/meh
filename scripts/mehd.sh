@@ -36,7 +36,8 @@ for kind in $kinds; do
 done
 
 MEH_VERSION=${MEH_VERSION:-$(scripts/version.sh)}
-export MEH_VERSION
+MEH_BUILD=${MEH_BUILD:-$(scripts/version.sh --build)}
+export MEH_VERSION MEH_BUILD
 . scripts/built-in.sh
 echo "building mehd $MEH_VERSION for $(echo "$kinds" | sed 's/ /, /g')"
 

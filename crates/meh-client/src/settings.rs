@@ -9,6 +9,7 @@ use meh_link::{
         profiles::{GroupProfile, RemoveProfile, RenameProfile},
         projects::RemoveProject,
         settings::{Change, ChangeSettings},
+        updates::UseChannel,
     },
     shared::{State, setting::CantSet},
 };
@@ -52,6 +53,7 @@ macro_rules! wanted {
 }
 
 wanted!(
+    UseChannel,
     SuspendDevice,
     ResumeDevice,
     SettleQuestion,

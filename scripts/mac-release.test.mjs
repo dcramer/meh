@@ -571,15 +571,17 @@ test('ios.sh testflight signs for the team that has the app, with the .p8 from t
     await writeProgram(join(bin, 'uname'), 'echo Darwin');
     await writeProgram(
       join(bin, 'git'),
-      `case "$1" in
+      `case "$*" in *--is-shallow-repository) echo false; exit ;; esac
+      case "$1" in
         rev-parse) echo "${folder}/.git" ;;
+        merge-base) echo 0f ;;
         rev-list) echo 42 ;;
         worktree) exit 0 ;;
         config) exit 1 ;;
         *) exit 0 ;;
       esac`,
     );
-    await writeProgram(join(bin, 'xcodegen'), 'exit 0');
+    await writeProgram(join(bin, 'xcodegen'), `echo "xcodegen for $MEH_NAME ($MEH_BUILD)" >> "${logFile}"`);
     await writeProgram(join(bin, 'rustup'), 'echo aarch64-apple-ios');
     await writeProgram(join(bin, 'cargo'), 'exit 0');
     await writeProgram(join(bin, 'lockf'), 'shift 4; exec "$@"');
@@ -613,6 +615,8 @@ exit 0`,
     const res = run('sh', [script('ios.sh'), 'testflight'], env);
     assert.equal(res.status, 0, res.stderr + res.stdout);
     const calls = await readFile(logFile, 'utf8');
+    assert.match(calls, /^xcodegen for \d+\.\d+\.\d+ \(42\)$/m);
+    assert.match(res.stdout, /uploaded build 42\./);
     assert.match(calls, /xcodebuild archive .* -packageAuthorizationProvider netrc /);
     assert.match(calls, /xcodebuild archive .* -authenticationKeyPath .*AuthKey_IOSKEY1234\.p8 -authenticationKeyID IOSKEY1234 -authenticationKeyIssuerID 11111111-2222-3333-4444-555555555555/);
     assert.match(calls, /xcodebuild archive .* DEVELOPMENT_TEAM=GYRQ5A56S5 /);

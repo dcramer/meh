@@ -28,7 +28,7 @@ afterEach(() => rm(folder, { recursive: true }));
 
 const install = (...asked) =>
   new Promise((done) => {
-    const env = { PATH: `${programs}:${process.env.PATH}`, HOME: home, TMPDIR: folder };
+    const env = { PATH: `${programs}:${process.env.PATH}`, HOME: home, TMPDIR: folder, MEH_RELEASE_KEYS: "one two" };
     execFile("sh", [INSTALL, ...asked], { env }, (error, stdout, stderr) => done({ ok: !error, said: stdout + stderr }));
   });
 
@@ -119,51 +119,68 @@ test("a Windows app that stays open is said to be in the way", async () => {
   assert.doesNotMatch(said, /Start menu/);
 });
 
-const MEHD = "mehd-linux-x64";
-const START = '[ "$1" = start ] && echo "started $(readlink "$0")" && exit';
+const KIND = `mehd-${process.platform}-${CHIP}`;
+const ASKED = 'echo "asked: $*"';
+const START = '[ "$1" = start ] && echo "started $(readlink "$0")" >&2 && exit';
 
 const installMehd = async (does) => {
-  await writeProgram(join(folder, MEHD), `echo "asked: $1 $2"\n${does}`);
-  return install(join(folder, MEHD));
+  const set = join(folder, "set");
+  await mkdir(set, { recursive: true });
+  await writeFile(join(set, "release.txt"), "");
+  await writeProgram(join(set, KIND), `${ASKED}\n${does}`);
+  const done = await install(set);
+  return { ...done, said: done.said.replaceAll(set, "SET") };
 };
 
-const runs = async (name) => {
+const has = async (role, { runs } = {}) => {
   await mkdir(join(home, ".meh/run"), { recursive: true });
+  await mkdir(join(home, ".local/bin"), { recursive: true });
+  await writeFile(join(home, ".meh/meh.json"), JSON.stringify({ role: { role } }, null, 2));
   await writeFile(join(home, ".meh/run/mehd.pid"), "123");
-  await writeProgram(join(programs, "ps"), `[ "$2" = 123 ] && echo ${name}`);
+  await writeProgram(join(programs, "ps"), `[ "$2" = 123 ] && echo ${runs ?? "something-else"}`);
+  await writeFile(join(home, ".local/bin/mehd"), "the old one");
 };
+const inPlace = () => readFile(join(home, ".local/bin/mehd"), "utf8");
 
-test("mehd is put in place and started", async () => {
-  await runs("something-else");
-  const { ok, said } = await installMehd(START);
-  assert.ok(ok, said);
-  assert.match(said, /^started mehd$/m);
-  assert.ok((await readdir(join(home, ".meh"))).includes("takes-own-builds"));
-  assert.deepEqual(await readdir(join(home, ".local/bin")), ["meh", "mehd"]);
+test("mehd goes to all devices through the gateway, and nothing is replaced by hand", async () => {
+  for (const [role, runs] of [["gateway", "/Users/dana/.local/bin/mehd"], ["gateway", "mehd"], ["worker", undefined]]) {
+    await has(role, { runs });
+    const { ok, said } = await installMehd("exit 0");
+    assert.ok(ok, said);
+    assert.match(said, /^asked: update --from SET$/m);
+    assert.doesNotMatch(said, /asked: start/);
+    assert.equal(await inPlace(), "the old one");
+  }
+  const refused = await installMehd("echo 'error: it needs newer commits' >&2; exit 1");
+  assert.ok(!refused.ok);
+  assert.match(refused.said, /needs newer commits\nso not every device has the new mehd/);
+  assert.equal(await inPlace(), "the old one");
 });
 
-test("a new device hears how to set mehd up, and other trouble is said", async () => {
+test("a computer without meh gets it and hears how to set it up", async () => {
+  const started = await installMehd(`[ "$1" != update ] || exit 8\n${START}`);
+  assert.ok(started.ok, started.said);
+  assert.deepEqual((await readdir(join(home, ".local/bin"))).sort(), ["meh", "mehd"]);
   const fresh = await installMehd("echo 'nothing here yet' >&2; exit 8");
   assert.ok(fresh.ok, fresh.said);
   assert.match(fresh.said, /meh setup gateway/);
-  const taken = await installMehd("echo 'port 7433 is taken' >&2; exit 1");
+  const taken = await installMehd("[ $1 != update ] || exit 8\necho 'port 7433 is taken' >&2; exit 1");
   assert.ok(!taken.ok);
   assert.match(taken.said, /port 7433 is taken/);
 });
 
-test("a mehd that runs is handed the new one, not replaced", async () => {
-  await mkdir(join(home, ".local/bin"), { recursive: true });
-  await writeFile(join(home, ".local/bin/mehd"), "the old one");
-  for (const name of ["mehd", "/Users/dana/.local/bin/mehd"]) {
-    await runs(name);
-    const { ok, said } = await installMehd("exit 0");
-    assert.ok(ok, said);
-    assert.match(said, /^asked: update --from$/m);
-  }
-  const refused = await installMehd("echo 'error: this device only takes signed releases' >&2; exit 1");
-  assert.ok(!refused.ok);
-  assert.match(refused.said, /only takes signed releases\n.*meh stop/);
-  assert.equal(await readFile(join(home, ".local/bin/mehd"), "utf8"), "the old one");
+test("a gateway that's stopped gets it by hand, then every device, and keeps the old one if it doesn't start", async () => {
+  await has("gateway");
+  const broken = await installMehd("echo 'it crashed' >&2; exit 7");
+  assert.ok(!broken.ok);
+  assert.match(broken.said, /it crashed\nThe mehd you had is back/);
+  assert.doesNotMatch(broken.said, /update --from/);
+  assert.equal(await inPlace(), "the old one");
+  const { ok, said } = await installMehd("exit 0");
+  assert.ok(ok, said);
+  assert.match(said, /^asked: update --from SET$/m);
+  assert.match(await inPlace(), /asked/);
+  assert.deepEqual((await readdir(join(home, ".local/bin"))).sort(), ["meh", "mehd"]);
 });
 
 test("anything else isn't installed", async () => {
@@ -171,5 +188,5 @@ test("anything else isn't installed", async () => {
   await writeFile(other, "");
   const { ok, said } = await install(other);
   assert.ok(!ok);
-  assert.match(said, /isn't mehd or a package of the app/);
+  assert.match(said, /isn't a package of the app or a folder with mehd/);
 });

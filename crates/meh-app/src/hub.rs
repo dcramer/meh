@@ -1,6 +1,6 @@
 use crate::{
-    door::WHAT_IT_GETS, icons::Icons, leaving::Leaving, look, notifications::Tag,
-    packages::Packages, setup::Pick, shell::At, speech::Speech, updates::AppUpdates,
+    door::WHAT_IT_GETS, icons::Icons, look, notifications::Tag, packages::Packages, setup::Pick,
+    shell::At, speech::Speech, updates::AppUpdates,
 };
 use gpui_kit::*;
 use meh_client::{
@@ -80,7 +80,7 @@ pub struct MockLaunch {
 }
 
 pub struct Hub {
-    folder: Folder,
+    pub folder: Folder,
     mock: Option<Mock>,
     pub prefs: Prefs,
     pub key: DeviceKey,
@@ -95,7 +95,6 @@ pub struct Hub {
     pub status: Status,
     pub updates: AppUpdates,
     pub speech: Entity<Speech>,
-    pub leaving: Option<Leaving>,
     pub starting: bool,
     pub start_failed: Option<String>,
     pub hosted_here: bool,
@@ -185,7 +184,6 @@ impl Hub {
             status: Status::Connecting,
             updates,
             speech,
-            leaving: None,
             starting: false,
             start_failed: None,
             gone_since: None,
@@ -221,7 +219,6 @@ impl Hub {
                 hub.connect(paired, cx);
             }
             hub.keep_app_updated(cx);
-            hub.keep_giving(cx);
             let wanted = hub.prefs.speech;
             hub.speech.update(cx, |speech, cx| speech.start(wanted, cx));
             hub.find_carried(cx);
@@ -267,7 +264,6 @@ impl Hub {
             status: Status::Connecting,
             updates,
             speech,
-            leaving: None,
             starting: false,
             start_failed: None,
             gone_since: None,
@@ -612,7 +608,6 @@ impl Hub {
                 self.updates.follow(&self.board.index);
                 self.learn_addresses(cx);
                 self.clear_answered(cx);
-                self.give_builds(cx);
                 self.keep_copies(is_back);
                 if has_icons {
                     self.bring_icons(cx);

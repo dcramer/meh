@@ -105,7 +105,8 @@ test("a device that gets a release only takes releases from then on", async () =
 });
 
 test("a release lists the sum and size of each file", async () => {
-  const [, ...listed] = (await readFile(join(await signed(), "release.txt"), "utf8")).trim().split("\n");
+  const [, build, commit, isFor, itsKey, ...listed] = (await readFile(join(await signed(), "release.txt"), "utf8")).trim().split("\n");
+  assert.match([build, commit, isFor, itsKey].join("\n"), /^build \d+\ncommit [0-9a-f]{40}\nfor production\nkey \S+$/);
   const { size } = await stat(join(await signed(), MEHD));
   assert.match(listed[0], new RegExp(`^[0-9a-f]{64}  ${MEHD}  ${size}$`));
 });
@@ -227,7 +228,7 @@ const giveNotice = async (says, version = "", by = key) => {
   const { status, stderr } = spawnSync(
     join(SCRIPTS, "release.sh"),
     ["--notice", by, join(release, "notice"), from, ...(version ? [version] : [])],
-    { encoding: "utf8" },
+    { encoding: "utf8", env: { ...process.env, MEH_BUILD: "7" } },
   );
   return { ok: status === 0, said: stderr };
 };
@@ -261,6 +262,7 @@ test("a notice that meh wouldn't understand isn't signed", async () => {
     "agent codex 0.200.3",
     "agent antigravity 1.5.40",
     "reports https://abc@o1.ingest.sentry.io/2",
+    "nightly none",
   ];
   assert.deepEqual(await giveNotice(`${everything.join("\n")}\n`), { ok: true, said: "" });
   assert.ok((await giveNotice("version 0.2.0\nreports none\n")).ok);

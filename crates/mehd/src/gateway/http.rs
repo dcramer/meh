@@ -108,6 +108,7 @@ impl GatewayError {
                 FailureKind::MovedOn => ErrorCode::MovedOn,
                 FailureKind::NoMessage => ErrorCode::NoMessage,
                 FailureKind::Taken => ErrorCode::Taken,
+                FailureKind::NotYet => ErrorCode::Busy,
                 FailureKind::Other => ErrorCode::Refused,
             },
             Self::ChatGpt(_) | Self::SignIn(_) => ErrorCode::Refused,

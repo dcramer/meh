@@ -33,8 +33,8 @@ export async function site({ check, release: { version }, notice, sums }) {
     await isThe('/install', sums.install, 'install command');
     await isThe(`/releases/${version}/release.txt`, sums['release.txt'], 'list of files');
     const list = await (await get(`/releases/${version}/release.txt`)).text();
-    for (const line of list.trim().split('\n').slice(1)) {
-      const [sum, name] = line.split(/\s+/);
+    for (const line of list.trim().split('\n').filter((line) => line.includes('  '))) {
+      const [sum, name] = line.split('  ');
       files.set(name, sum);
     }
   });

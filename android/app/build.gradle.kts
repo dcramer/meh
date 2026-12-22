@@ -5,6 +5,10 @@ plugins {
 }
 
 val repo = rootDir.parentFile
+fun fromVersionScript(about: String) = providers.exec {
+    commandLine(repo.resolve("scripts/version.sh"), about)
+}.standardOutput.asText.get().trim()
+
 val mobileFiles = layout.buildDirectory.dir("generated/mobile")
 val phoneResources by tasks.registering(Sync::class) {
     into(mobileFiles)
@@ -55,9 +59,16 @@ android {
         applicationId = "tools.meh.phone"
         minSdk = 28
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = fromVersionScript("--build").toInt()
+        versionName = fromVersionScript("--name")
+        manifestPlaceholders["name"] = "meh"
         ndk { abiFilters += providers.gradleProperty("abi").getOrElse("x86_64") }
+    }
+    buildTypes {
+        debug {
+            applicationIdSuffix = ".dev"
+            manifestPlaceholders["name"] = "meh dev"
+        }
     }
     buildFeatures {
         compose = true

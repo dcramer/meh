@@ -1,15 +1,16 @@
 mod ages;
-mod builds;
 mod fetching;
 mod handing;
+mod joining;
 mod newest_agents;
 mod requests;
 mod sending;
+mod sets;
 mod underway;
 
 use crate::{
     gateway::{
-        Gateway, Result, Step, View,
+        Gateway, Keep, Result, Step, View, While,
         base::{
             Tx,
             kept::{KeptKind, keep, kept},
@@ -17,18 +18,19 @@ use crate::{
     },
     install::Sources,
     now_ms,
-    update::Updates as Itself,
+    update::{Updates as Itself, takes_own},
 };
 use ages::Ages;
-use builds::Builds;
 use fetching::Fetches;
 use handing::{Fleet, Handed};
 use meh_link::{
     api::{Index, News, WorkerInfo, order, updates::Updates},
-    release::Version,
+    release::{Channel, Version},
+    shared,
 };
 use meh_proto::{id::DeviceId, profile::Harness};
 use newest_agents::NewestAgents;
+use sets::Sets;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -45,7 +47,8 @@ pub use sending::{hand_out, handed_out};
 
 pub struct State {
     itself: Itself,
-    builds: Builds,
+    starts_on: Channel,
+    sets: Sets,
     handed: BTreeMap<DeviceId, Handed>,
     ages: Ages,
     agents: NewestAgents,
@@ -63,7 +66,11 @@ pub fn folder(home: &Path) -> PathBuf {
 pub fn load(tx: &Tx, home: &Path, agents: Sources) -> Result<State> {
     Ok(State {
         itself: Itself::default(),
-        builds: Builds::load(tx, folder(home))?,
+        starts_on: match takes_own(home).exists() {
+            true => Channel::Dev,
+            false => Channel::built_for(),
+        },
+        sets: Sets::load(tx, folder(home))?,
         handed: kept(tx, KeptKind::Handed)?,
         ages: Ages::load(tx, &Version::own(), now_ms())?,
         agents: NewestAgents::from(agents),
@@ -85,16 +92,22 @@ impl State {
         Fleet {
             index,
             gateway,
+            channel: channel_of(&index.state),
             is_proven: self.is_proven,
-            offered: self.itself.offered(),
-            kept: self.builds.on_offer(&self.itself),
+            offered: self.itself.offered(channel_of(&index.state)),
+            running: self.sets.running.as_ref(),
+            coming: self.sets.coming.as_ref(),
             handed: &self.handed,
-            sending: self.builds.sending,
-            arriving: self.builds.arriving(),
-            turned_down: self.builds.turned_down(&self.itself),
+            sending: self.sets.sending,
+            arriving: self.sets.arriving(),
+            turned_down: self.sets.turned_down.as_ref(),
             now: now_ms(),
         }
     }
+}
+
+pub fn channel_of(state: &shared::State) -> Channel {
+    state.channel.unwrap_or_else(Channel::built_for)
 }
 
 fn fleet<'a>(view: &'a View) -> Fleet<'a> {
@@ -117,6 +130,8 @@ pub fn show(view: &mut View) {
 }
 
 pub fn changed(view: &mut View) {
+    let channel = channel_of(&view.index().state);
+    view.mine::<State>().itself.follows(channel);
     fetching::follow(view);
     show(view);
     view.mine::<State>().changed.notify_one();
@@ -150,6 +165,9 @@ fn remember(view: &mut View, device: DeviceId, change: impl FnOnce(&mut Handed))
 pub fn heard(step: &mut Step, worker: DeviceId, info: &WorkerInfo) -> Result<()> {
     let now = step.now_ms();
     put_handed(step, worker, |handed| handed.heard(info, now))?;
+    if worker == step.own() {
+        sets::settle(step, info)?;
+    }
     is_current(step, worker, info)
 }
 
@@ -160,6 +178,10 @@ pub fn forget_device(step: &mut Step, gone: DeviceId) -> Result<()> {
         state.ages.forget(gone);
     });
     Ok(())
+}
+
+pub fn could_go_on(view: &View, elsewhere: DeviceId) -> bool {
+    fleet(view).could_go_on(elsewhere)
 }
 
 pub fn connected(view: &mut View, worker: DeviceId) {
@@ -173,11 +195,21 @@ pub fn has_updates(gateway: &Gateway, itself: Itself) {
     gateway.with(|core| core.view().mine_mut::<State>().itself = itself);
 }
 
+pub fn picks_a_channel(step: &mut Step) -> Result<()> {
+    let its = step.mine::<State>().starts_on;
+    step.edit(|state| {
+        state.channel.get_or_insert(its);
+        Ok(())
+    })
+}
+
 pub fn is_proven(gateway: &Gateway) {
     gateway.with(|core| {
-        let mut view = core.view();
-        view.mine_mut::<State>().is_proven = true;
-        changed(&mut view);
+        core.view().mine_mut::<State>().is_proven = true;
+        if let Err(error) = core.save(While::ItsTheGateway, Keep::ForSure, sets::settle_itself) {
+            meh_telemetry::report!(error, "couldn't save which build the gateway runs");
+        }
+        changed(&mut core.view());
     });
 }
 
@@ -191,6 +223,10 @@ pub fn pass_on(gateway: &Gateway, notice: String) {
             view.send(worker, order::Notice { notice });
         }
     });
+}
+
+pub fn follow_nightlies(gateway: &Gateway) {
+    gateway.with(|core| changed(&mut core.view()));
 }
 
 pub fn hold_agents_back(gateway: &Gateway, most: BTreeMap<Harness, Version>) {

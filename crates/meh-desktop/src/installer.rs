@@ -1,4 +1,4 @@
-use crate::carried::Carried;
+use crate::brings::Brings;
 use axum::{
     Router,
     extract::{Path, Query, State},
@@ -33,27 +33,25 @@ pub enum InstallerError {
     Listen(#[from] io::Error),
 }
 
-#[derive(Debug)]
 pub struct Installer {
     from: Vec<SocketAddr>,
     offer: Arc<Offer>,
     _serving: JoinSet<()>,
 }
 
-#[derive(Debug)]
 struct Offer {
     pin: String,
-    carried: Vec<Carried>,
+    brings: Brings,
     gateway: Mutex<Vec<String>>,
 }
 
 impl Installer {
-    pub async fn open(carried: Vec<Carried>) -> Result<Self, InstallerError> {
-        Self::open_at(PORT, carried).await
+    pub async fn open(brings: Brings) -> Result<Self, InstallerError> {
+        Self::open_at(PORT, brings).await
     }
 
-    async fn open_at(port: u16, carried: Vec<Carried>) -> Result<Self, InstallerError> {
-        if carried.is_empty() {
+    async fn open_at(port: u16, brings: Brings) -> Result<Self, InstallerError> {
+        if brings.is_empty() {
             return Err(InstallerError::Empty);
         }
         let certificate = GatewayCertificate::generate()?;
@@ -67,7 +65,7 @@ impl Installer {
         };
         let offer = Arc::new(Offer {
             pin,
-            carried,
+            brings,
             gateway: Mutex::default(),
         });
         let (mut from, mut serving) = (vec![], JoinSet::new());
@@ -183,8 +181,13 @@ async fn program(
     Path(file): Path<String>,
     Query(Has { has }): Query<Has>,
 ) -> Response {
-    let Some(carried) = offer.carried.iter().find(|it| it.build.file == file) else {
-        return StatusCode::NOT_FOUND.into_response();
+    let carried = match offer.brings.get(&file).await {
+        Ok(Some(carried)) => carried,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => {
+            tracing::warn!("exception.message" = %error, file, "couldn't get a joining device its mehd");
+            return StatusCode::BAD_GATEWAY.into_response();
+        }
     };
     let has = has.parse::<Version>().ok();
     if has.is_some() && has >= carried.build.version() {
@@ -199,6 +202,7 @@ async fn program(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::carried::Carried;
     use meh_link::build::{Build, sum_of};
     use meh_proto::system::System;
     use std::{path::PathBuf, process::Output};
@@ -229,7 +233,7 @@ mod tests {
                     version: version.into(),
                     sum: sum_of(&path).unwrap(),
                     size: 7,
-                    proof: None,
+                    ..Build::default()
                 },
                 path,
             }
@@ -275,8 +279,8 @@ mod tests {
     #[tokio::test]
     async fn guessing_a_code_says_nothing_about_it() {
         let place = Place::new();
-        let carried = vec![place.carries("0.1.0-dev.2")];
-        let installer = Installer::open_at(0, carried).await.unwrap();
+        let brings = Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2")]);
+        let installer = Installer::open_at(0, brings).await.unwrap();
         let shown = join(&installer).replace("| sh", "");
         let ask = async |code: &str| {
             let got = place.run(shown.replace("K7Q4M2", code)).await;
@@ -291,8 +295,8 @@ mod tests {
     #[tokio::test]
     async fn a_device_gets_mehd_from_the_app_and_joins() {
         let place = Place::new();
-        let carried = vec![place.carries("0.1.0-dev.2+abc")];
-        let installer = Installer::open_at(0, carried).await.unwrap();
+        let brings = Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2+abc")]);
+        let installer = Installer::open_at(0, brings).await.unwrap();
         let output = place.run(join(&installer)).await;
         assert!(output.status.success(), "{}", said(&output));
         assert_eq!(
@@ -310,8 +314,8 @@ mod tests {
     #[tokio::test]
     async fn a_new_gateway_gets_the_code_the_app_made() {
         let place = Place::new();
-        let carried = vec![place.carries("0.1.0-dev.2")];
-        let installer = Installer::open_at(0, carried).await.unwrap();
+        let brings = Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2")]);
+        let installer = Installer::open_at(0, brings).await.unwrap();
         let command = installer.gateway_command(&"K7Q4M2".parse().unwrap());
         assert!(crate::setup::is_a_command(&command));
         place.run(command).await;
@@ -325,8 +329,8 @@ mod tests {
     async fn only_a_newer_mehd_replaces_one_and_never_one_that_is_set_up() {
         let place = Place::new();
         let own = "there/.local/bin/mehd";
-        let carried = vec![place.carries("0.1.0-dev.2+abc")];
-        let installer = Installer::open_at(0, carried).await.unwrap();
+        let brings = Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2+abc")]);
+        let installer = Installer::open_at(0, brings).await.unwrap();
         for (has, runs) in [
             ("0.1.0-dev.1+def", "0.1.0-dev.2+abc"),
             ("0.1.0-dev.2+def", "0.1.0-dev.2+def"),
@@ -351,7 +355,9 @@ mod tests {
         let place = Place::new();
         let mut other = place.carries("0.1.0-dev.2");
         other.build.file = "mehd-plan9-x64".into();
-        let installer = Installer::open_at(0, vec![other]).await.unwrap();
+        let installer = Installer::open_at(0, Brings::for_a_gateway(vec![other]))
+            .await
+            .unwrap();
         let output = place.run(join(&installer)).await;
         assert!(!output.status.success());
         assert!(said(&output).contains("the app doesn't have a mehd for"));
@@ -361,8 +367,9 @@ mod tests {
     #[tokio::test]
     async fn nothing_runs_from_anyone_but_this_app() {
         let place = Place::new();
-        let one = Installer::open_at(0, vec![place.carries("0.1.0-dev.2")]);
-        let another = Installer::open_at(0, vec![place.carries("0.1.0-dev.2")]);
+        let one = Installer::open_at(0, Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2")]));
+        let another =
+            Installer::open_at(0, Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2")]));
         let (one, another) = (one.await.unwrap(), another.await.unwrap());
         let output = place
             .run(join(&one).replace(&one.offer.pin, &another.offer.pin))
@@ -374,14 +381,15 @@ mod tests {
     #[tokio::test]
     async fn it_answers_only_while_its_open() {
         let place = Place::new();
-        let installer = Installer::open_at(0, vec![place.carries("0.1.0-dev.2")]);
+        let installer =
+            Installer::open_at(0, Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2")]));
         let installer = installer.await.unwrap();
         let command = join(&installer);
         drop(installer);
         place.run(command).await;
         assert_eq!(place.read("asked"), "");
         assert!(matches!(
-            Installer::open_at(0, vec![]).await,
+            Installer::open_at(0, Brings::for_a_gateway(vec![])).await,
             Err(InstallerError::Empty)
         ));
     }

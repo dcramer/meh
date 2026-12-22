@@ -23,8 +23,8 @@ fn may(kind: DeviceKind, scope: Scope) -> bool {
         (DeviceKind::Computer, scope) => scope == Scope::Work,
         (_, Scope::Read | Scope::Operate | Scope::Profiles) => true,
         (DeviceKind::App | DeviceKind::Script, Scope::Admin) => true,
-        (DeviceKind::App, Scope::App) => true,
-        (_, Scope::Admin | Scope::App | Scope::Work | Scope::Ticket) => false,
+        (DeviceKind::App, Scope::App | Scope::Install) => true,
+        (_, Scope::Admin | Scope::App | Scope::Install | Scope::Work | Scope::Ticket) => false,
     }
 }
 

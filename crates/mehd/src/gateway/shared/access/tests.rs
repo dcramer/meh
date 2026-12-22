@@ -68,7 +68,9 @@ fn what_each_kind_of_device_may() {
     for (device, scopes) in [
         (
             app,
-            &["read", "operate", "profiles", "admin", "app", "member"][..],
+            &[
+                "read", "operate", "profiles", "admin", "app", "install", "member",
+            ][..],
         ),
         (script, &["read", "operate", "profiles", "admin", "member"]),
         (phone, &["read", "operate", "profiles", "member"]),
@@ -76,7 +78,9 @@ fn what_each_kind_of_device_may() {
         (unknown, &[]),
         (
             access.own(),
-            &["read", "operate", "profiles", "admin", "work", "member"],
+            &[
+                "read", "operate", "profiles", "admin", "work", "install", "member",
+            ],
         ),
     ] {
         assert_eq!(has(&access, &settings.0, device), scopes);

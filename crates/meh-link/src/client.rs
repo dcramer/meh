@@ -13,7 +13,7 @@ use crate::{
     keys::{DeviceKey, PublicKey, Purpose},
     pairing::{Bytes, CODE_LIFETIME_MS, Code, Fingerprint, Introduction, Joining, PairError},
     receipt::Receipts,
-    release::Version,
+    release::{BuildNumber, Version},
     shared::State,
     tls,
 };
@@ -152,6 +152,7 @@ impl ClientError {
 
 pub const USER_AGENT: &str = "meh/";
 pub const SYSTEM: &str = "meh-system";
+pub const BUILD: &str = "meh-build";
 const CONNECT: Duration = Duration::from_secs(10);
 const SILENCE: Duration = Duration::from_secs(40);
 const QUIET_STREAM: Duration = Duration::from_secs(45);
@@ -218,13 +219,17 @@ fn built(client: reqwest::ClientBuilder) -> Result<reqwest::Client> {
 
 fn builder(tls: rustls::ClientConfig) -> reqwest::ClientBuilder {
     let system = HeaderValue::from_static(std::env::consts::OS);
+    let build = HeaderValue::from(BuildNumber::own().get());
     reqwest::Client::builder()
         .tls_backend_preconfigured(tls)
         .user_agent(format!("{USER_AGENT}{}", Version::own()))
         .default_headers(
-            [(HeaderName::from_static(SYSTEM), system)]
-                .into_iter()
-                .collect(),
+            [
+                (HeaderName::from_static(SYSTEM), system),
+                (HeaderName::from_static(BUILD), build),
+            ]
+            .into_iter()
+            .collect(),
         )
         .https_only(true)
         .no_proxy()

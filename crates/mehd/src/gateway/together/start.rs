@@ -52,6 +52,7 @@ pub fn load(tx: &Tx, usage: usage::Book, home: &Path, from: From) -> Result<Comp
 
 pub fn settle(core: &mut Core) {
     let settled = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
+        updates::picks_a_channel(step)?;
         extensions::put_in(step)?;
         sign_ins::forget(step)?;
         exports::forget(step)
@@ -59,7 +60,7 @@ pub fn settle(core: &mut Core) {
     if let Err(error) = settled {
         meh_telemetry::report!(
             error,
-            "couldn't put in what ships, and forget the sign-ins of what's gone"
+            "couldn't pick a channel, put in what ships, and forget the sign-ins of what's gone"
         );
     }
 }

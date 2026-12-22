@@ -12,7 +12,7 @@ use super::{
     threads::{Held, ThreadsThere},
     updates::UpdateThere,
 };
-use crate::{habitat::HabitatsThere, load::LoadReport};
+use crate::{habitat::HabitatsThere, load::LoadReport, release::BuildNumber};
 use meh_proto::{
     id::{DeviceId, ThreadId},
     profile::Harness,
@@ -160,6 +160,7 @@ pub struct AppInfo {
     pub online: bool,
     pub seen_ms: u64,
     pub release: String,
+    pub number: Option<BuildNumber>,
     pub system: String,
 }
 
@@ -178,6 +179,7 @@ mod tests {
             "online": true,
             "gone_ms": 7,
             "release": "0.41.0",
+            "number": 1500,
             "system": "Ubuntu 26.04",
             "tags": ["linux"],
             "projects": [project],

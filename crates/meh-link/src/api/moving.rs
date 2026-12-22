@@ -1,4 +1,5 @@
 use super::{Hidden, Moved, endpoint::endpoint};
+use crate::release::BuildNumber;
 use meh_proto::id::DeviceId;
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +33,8 @@ pub struct ExpectGateway {
 pub struct Expected {
     pub to: Moved,
     pub release: String,
+    #[serde(default)]
+    pub number: Option<BuildNumber>,
     pub ticket: Hidden,
 }
 

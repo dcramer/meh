@@ -1,6 +1,6 @@
 use crate::{
     emblem::emblem,
-    leaving::Leaving,
+    hub::Hub,
     logos,
     look::look,
     names::Named as _,
@@ -221,9 +221,7 @@ impl Shell {
                 |shell, _, window, cx| {
                     shell.over = None;
                     shell.focus_main(window, cx);
-                    shell.hub.update(cx, |hub, cx| {
-                        hub.leave(Leaving::RestartToUpdate, cx);
-                    });
+                    shell.hub.update(cx, Hub::restart_to_update);
                     cx.notify();
                 },
             ));

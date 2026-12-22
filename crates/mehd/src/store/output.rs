@@ -28,7 +28,7 @@ const DAMAGED: &str = "output.damaged";
 const KEEPS_DAMAGED_FOR_S: i64 = 7 * 24 * 60 * 60;
 const WAITS: Duration = Duration::from_millis(500);
 
-const STEPS: [Step; 1] = [Step::Sql(
+pub const STEPS: [Step; 1] = [Step::Sql(
     "CREATE TABLE printed (
          thread TEXT NOT NULL,
          seq INTEGER NOT NULL,

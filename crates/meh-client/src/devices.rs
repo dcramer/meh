@@ -654,14 +654,15 @@ pub(crate) mod tests {
             sign(&self.says(id), &self.waits(id), is_asked, name)
         }
 
-        pub fn takes(&mut self, id: DeviceId, release: &str, takes_any: bool) {
+        pub fn takes(&mut self, id: DeviceId, release: &str, follows_channels: bool) {
             let info = self.at(id);
             info.update.release = release.into();
             info.update.build = Some(Running {
                 file: "mehd-linux-x64".into(),
                 sum: format!("sum of {release}"),
-                takes_any,
+                follows_channels,
                 unpacks: true,
+                ..Running::default()
             });
         }
     }

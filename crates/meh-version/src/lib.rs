@@ -1,3 +1,9 @@
+mod build_number;
+mod channel;
+
+pub use build_number::BuildNumber;
+pub use channel::Channel;
+
 use std::{fmt, str::FromStr};
 
 pub const VERSION: &str = env!("MEH_VERSION");
@@ -63,6 +69,14 @@ pub fn name(version: &str) -> String {
 pub fn title(version: &str) -> String {
     let read = version.parse::<Version>();
     read.map_or_else(|()| version.to_owned(), Version::title)
+}
+
+pub fn title_and_build(version: &str, build: Option<BuildNumber>) -> String {
+    let is_release = version.parse().is_ok_and(Version::is_release);
+    match build.filter(|_| is_release) {
+        Some(build) => format!("{} ({build})", title(version)),
+        None => title(version),
+    }
 }
 
 pub fn name_and_commit(version: &str) -> String {
@@ -156,6 +170,10 @@ mod tests {
         assert_eq!(version("0.4.2").title(), "Version 0.4.2");
         assert_eq!(title("0.1.0-dev.114+e3a62bd"), "Build 114");
         assert_eq!(title("something else"), "something else");
+        let of_a_store = |version| title_and_build(version, Some(BuildNumber::new(1520)));
+        assert_eq!(of_a_store("0.4.2"), "Version 0.4.2 (1520)");
+        assert_eq!(of_a_store("0.4.2-dev.1520+e3a62bd"), "Build 1520");
+        assert_eq!(title_and_build("0.4.2", None), "Version 0.4.2");
     }
 
     #[test]

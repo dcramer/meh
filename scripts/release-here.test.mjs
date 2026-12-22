@@ -9,7 +9,7 @@ import { text } from 'node:stream/consumers';
 import { after, before, test } from 'node:test';
 import { PARTS, sumsIn, write } from './verify/record.mjs';
 
-const SCRIPTS = ['release-here', 'release', 'in-ubuntu', 'built-in', 'version', 'install', 'mac-identity', 'bootstrap'];
+const SCRIPTS = ['release-here', 'release', 'set', 'in-ubuntu', 'built-in', 'version', 'install', 'mac-identity', 'bootstrap'];
 const DOWNLOADS = ['mehd-linux-x64', 'mehd-linux-arm64', 'mehd-darwin-x64', 'mehd-darwin-arm64', 'meh-mac-arm64.dmg', 'meh-mac-x64.dmg', 'meh-windows-x64.exe', 'meh-linux-x64.tar.gz', 'meh-linux-arm64.tar.gz'];
 let folder, repo, built, key, keys;
 
@@ -124,6 +124,7 @@ test('only a pushed tag with everything people download becomes a draft', async 
   for (const name of [...DOWNLOADS, 'release.txt', 'release.txt.sig', 'install']) assert.ok(files.includes(`/${name}`), name);
   assert.doesNotMatch(files, /\/(build|notice)( |$)/);
   assert.match(await readFile(join(built, 'notice'), 'utf8'), /^version 0\.1\.0$/m, 'trying an update before publishing needs it');
+  assert.match(await readFile(join(built, 'notice'), 'utf8'), /^build \d+$/m);
   assert.match(files, /--notes-file release-notes\/0\.1\.0\.md /);
   assert.match(calls, /the key is gone/);
   await program('gh', 'exit 0');
@@ -216,11 +217,11 @@ test('the notice offers only what is published, and asks for the passphrase of i
   const locked = join(folder, 'locked.pem');
   execFileSync('openssl', ['ec', '-in', key, '-aes256', '-passout', 'pass:only you know', '-out', locked], { stdio: 'ignore' });
   const signed = join(repo, 'web/site/public/releases/notice');
-  await program('gh', `case "$*" in *tagName*) echo v0.2.0 ;; *'view v0.2.0 '*) echo false ;; *) echo true ;; esac`);
+  await program('gh', `case "$*" in *'download v0.2.0 '*) printf 'mehd 0.2.0\\nbuild 7\\n' > "$7/release.txt" ;; *download*) exit 1 ;; *tagName*) echo v0.2.0 ;; *'view v0.2.0 '*) echo false ;; *) echo true ;; esac`);
   await refuses(['notice', makeKey('stranger.pem')[0]], /belongs to none of these/);
   await refuses(['notice', locked], /couldn't read the key/);
   await writeFile(join(repo, 'scripts/notice.txt'), 'version 0.3.0\n');
-  await refuses(['notice', key], /0\.3\.0 isn't published/);
+  await refuses(['notice', key], /couldn't get what's published of 0\.3\.0/);
   await assert.rejects(readFile(signed), { code: 'ENOENT' });
   await writeFile(join(repo, 'scripts/notice.txt'), 'version latest\nagent codex 0.200.3\n');
   await writeFile(join(repo, 'Cargo.toml'), '[workspace.package]\nversion = "0.2.0"\n');
@@ -229,6 +230,6 @@ test('the notice offers only what is published, and asks for the passphrase of i
   const { status, stdout, stderr } = await releaseTyping('only you know\n', 'notice', locked);
   assert.equal(status, 0, stderr);
   assert.match(stdout, /offers 0\.2\.0/);
-  const [, says, signature] = (await readFile(signed, 'utf8')).match(/^(meh notice \d+\nversion 0\.2\.0\nagent codex 0\.200\.3\n)signed (.+)\n$/);
+  const [, says, signature] = (await readFile(signed, 'utf8')).match(/^(meh notice \d+\nversion 0\.2\.0\nagent codex 0\.200\.3\nbuild 7\n)signed (.+)\n$/);
   assert.ok(verify('sha256', Buffer.from(says), createPublicKey(await readFile(key)), Buffer.from(signature, 'base64')));
 });

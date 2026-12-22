@@ -18,7 +18,7 @@ use meh_link::{
         devices::DeviceState,
         updates::{Failing, Updating},
     },
-    release::{VERSION, name},
+    release::{Channel, VERSION, name},
 };
 use meh_proto::id::DeviceId;
 use serde::Serialize;
@@ -66,6 +66,10 @@ pub async fn status(out: Out) -> Result<()> {
     let reach = ask_the_gateway(ended.is_ok(), out).await;
     let is_automatic = reach.as_ref().map(|reach| !reach.index.state.no_updates);
     say_what_it_needs(&info, is_automatic, out);
+    let channel = reach.as_ref().and_then(|reach| reach.index.state.channel);
+    if let Some(channel) = channel.filter(|it| *it != Channel::Production) {
+        out.say(format!("Your devices are on {}.", channel.name()));
+    }
     let others = reach.filter(Reach::knows_every_device);
     let others = others.map(|reach| wrong_elsewhere(&reach, config.device, now_ms()));
     if let Some(others) = others.as_ref().filter(|others| !others.is_empty()) {
@@ -75,6 +79,7 @@ pub async fn status(out: Out) -> Result<()> {
     data["set_up"] = json!(true);
     data["update"] = json!(info.update.next);
     data["automatic_updates"] = json!(is_automatic);
+    data["channel"] = json!(channel);
     data["problems"] = info.all_problems().collect();
     data["others"] = json!(others);
     if let Some(data) = data.as_object_mut() {

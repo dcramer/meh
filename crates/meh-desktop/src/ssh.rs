@@ -1,4 +1,4 @@
-use crate::{carried::Carried, said, setup::Joining, without_window};
+use crate::{brings::Brings, carried::Carried, said, setup::Joining, without_window};
 use meh_client::link::Following;
 use meh_link::{
     client,
@@ -159,19 +159,14 @@ pub fn is_host(host: &str) -> bool {
     !host.is_empty() && !host.starts_with('-') && !host.contains(char::is_whitespace)
 }
 
-pub fn set_up(
-    runtime: &Handle,
-    host: String,
-    goal: Goal,
-    carried: Vec<Carried>,
-) -> Following<News> {
+pub fn set_up(runtime: &Handle, host: String, goal: Goal, brings: Brings) -> Following<News> {
     let ssh = Ssh {
         program: "ssh".into(),
         asks_with: std::env::current_exe().unwrap_or_default(),
         host,
     };
     Following::start(runtime, move |tell| async move {
-        let done = ssh.set_up(&goal, &carried, &tell).await;
+        let done = ssh.set_up(&goal, &brings, &tell).await;
         let _ = tell.send(News::Done(done));
     })
 }
@@ -186,7 +181,7 @@ impl Ssh {
     async fn set_up(
         &self,
         goal: &Goal,
-        carried: &[Carried],
+        brings: &Brings,
         tell: &UnboundedSender<News>,
     ) -> Result<Reached, SshError> {
         let _ = tell.send(News::Doing(Doing::Connecting));
@@ -196,7 +191,7 @@ impl Ssh {
         let secret = format!("{:032x}", rand::random::<u128>());
         let asks = format!("{port} {secret}");
         tokio::select! {
-            done = self.talk(goal, carried, &asks, tell) => done,
+            done = self.talk(goal, brings, &asks, tell) => done,
             never = pass_on_questions(listener, &secret, tell) => match never {},
         }
     }
@@ -225,7 +220,7 @@ impl Ssh {
     async fn talk(
         &self,
         goal: &Goal,
-        carried: &[Carried],
+        brings: &Brings,
         asks: &str,
         tell: &UnboundedSender<News>,
     ) -> Result<Reached, SshError> {
@@ -245,7 +240,15 @@ impl Ssh {
                     break there;
                 }
             };
-            let order = match order(&there, goal, carried) {
+            let brings = match there.wants() {
+                Some(file) => brings.get(file).await,
+                None => Ok(None),
+            };
+            let brings = match brings {
+                Ok(brings) => brings,
+                Err(error) => return Some(Err(SshError::Said(error.to_string()))),
+            };
+            let order = match order(&there, goal, brings.as_ref()) {
                 Ok(order) => order,
                 Err(error) => return Some(Err(error)),
             };
@@ -333,6 +336,12 @@ impl There {
         format!("{system} on {chip}")
     }
 
+    fn wants(&self) -> Option<&'static str> {
+        let is_set_up = ["worker", "gateway"].contains(&&*self.role);
+        let may_be_replaced = !is_set_up || self.has.is_none();
+        self.file().filter(|_| may_be_replaced && !self.is_root)
+    }
+
     fn file(&self) -> Option<&'static str> {
         let is_mac = match self.system.as_str() {
             "Linux" => false,
@@ -356,14 +365,18 @@ struct Order<'a> {
     more: String,
 }
 
-fn order<'a>(there: &There, goal: &Goal, carried: &'a [Carried]) -> Result<Order<'a>, SshError> {
+fn order<'a>(
+    there: &There,
+    goal: &Goal,
+    brings: Option<&'a Carried>,
+) -> Result<Order<'a>, SshError> {
     if there.is_root {
         return Err(SshError::Root);
     }
-    let file = there.file().ok_or_else(|| {
+    if there.file().is_none() {
         let what = format!("{} on {}", there.system, there.chip);
-        SshError::Unsupported(what)
-    })?;
+        return Err(SshError::Unsupported(what));
+    }
     let is_worker = there.role == "worker";
     if let Goal::Join { were_online, .. } = goal
         && let Some(device) = there
@@ -374,11 +387,7 @@ fn order<'a>(there: &There, goal: &Goal, carried: &'a [Carried]) -> Result<Order
     }
     let is_ours = matches!(goal, Goal::Join { to, .. } if there.gateway == Some(to.gateway));
     let is_back = is_worker && is_ours;
-    let may_replace = there.role != "gateway" && (!is_worker || is_back);
-    let brings = carried.iter().find(|carried| {
-        let is_newer = there.has.is_none() || there.has < carried.build.version();
-        (may_replace || there.has.is_none()) && carried.build.file == file && is_newer
-    });
+    let brings = brings.filter(|it| there.has.is_none() || there.has < it.build.version());
     let (what, code, more) = match goal {
         _ if there.role == "gateway" => ("code", String::new(), String::new()),
         Goal::Join { to, leaves, .. } => {
@@ -714,7 +723,7 @@ esac
                     version: version.into(),
                     sum: sum_of(&path).unwrap(),
                     size: 7,
-                    proof: None,
+                    ..Build::default()
                 },
                 path,
             }
@@ -739,14 +748,14 @@ esac
             std::fs::read_to_string(self.0.join("there").join(at)).unwrap_or_default()
         }
 
-        async fn set_up(&self, goal: Goal, carried: &[Carried]) -> Result<Reached, SshError> {
+        async fn set_up(&self, goal: Goal, brings: &Brings) -> Result<Reached, SshError> {
             let ssh = Ssh {
                 program: self.0.join("ssh").into(),
                 asks_with: PathBuf::new(),
                 host: "you@atlas".into(),
             };
             let (tell, _news) = unbounded_channel();
-            ssh.set_up(&goal, carried, &tell).await
+            ssh.set_up(&goal, brings, &tell).await
         }
     }
 
@@ -777,15 +786,15 @@ esac
     #[tokio::test]
     async fn a_new_device_gets_mehd_and_joins_at_the_address_it_can_reach() {
         let place = Place::new();
-        let carried = [place.carries("0.1.0-dev.2")];
-        let joined = place.set_up(join(&["unreachable:1", "atlas:7433"]), &carried);
+        let brings = Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2")]);
+        let joined = place.set_up(join(&["unreachable:1", "atlas:7433"]), &brings);
         assert!(matches!(joined.await, Ok(Reached::Joined(None))));
         assert!(is_program(&place.0.join("there/.local/bin/meh")));
         assert_eq!(
             place.read("asked"),
             "setup join unreachable:1 --code K7Q4M2 --json\nsetup join atlas:7433 --code K7Q4M2 --json\n"
         );
-        let nowhere = place.set_up(join(&["unreachable:1"]), &carried).await;
+        let nowhere = place.set_up(join(&["unreachable:1"]), &brings).await;
         let why = "Install Tailscale here.".to_owned();
         assert_eq!(nowhere.unwrap_err(), SshError::CantReach(why));
     }
@@ -793,8 +802,8 @@ esac
     #[tokio::test]
     async fn a_gateway_that_didnt_start_is_started_again() {
         let place = Place::new();
-        let carried = [place.carries("0.1.0-dev.2")];
-        let reached = place.set_up(gateway(), &carried).await.unwrap();
+        let brings = Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2")]);
+        let reached = place.set_up(gateway(), &brings).await.unwrap();
         let Reached::Gateway { addresses, code } = reached else {
             panic!("it's a worker");
         };
@@ -811,9 +820,9 @@ esac
         let place = Place::new();
         place.mehd("there/.local/bin/mehd", "0.1.0-dev.1");
         place.has_role("gateway");
-        let carried = [place.carries("0.1.0-dev.2")];
+        let brings = Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2")]);
         for goal in [join(&["atlas:7433"]), gateway()] {
-            let reached = place.set_up(goal, &carried).await.unwrap();
+            let reached = place.set_up(goal, &brings).await.unwrap();
             let Reached::Gateway { code, .. } = reached else {
                 panic!("it left its own settings behind");
             };
@@ -826,7 +835,7 @@ esac
         assert!(place.read(".local/bin/mehd").contains("dev.1"));
 
         place.has_role("worker");
-        let refused = place.set_up(join(&["older:1"]), &carried).await;
+        let refused = place.set_up(join(&["older:1"]), &brings).await;
         let said = "that device already belongs to atlas. Try there: meh setup reset";
         assert_eq!(refused.unwrap_err(), SshError::Said(said.into()));
         assert!(place.read(".local/bin/mehd").contains("dev.1"));
@@ -837,15 +846,17 @@ esac
         let place = Place::new();
         place.mehd("there/.local/bin/mehd", "0.1.0-dev.1");
         place.is_worker(2, 1);
-        let ours = place.set_up(join(&["atlas:7433"]), &[]).await;
+        let ours = place
+            .set_up(join(&["atlas:7433"]), &Brings::for_a_gateway(vec![]))
+            .await;
         let device = id(2);
         assert_eq!(ours.unwrap_err(), SshError::AlreadyYours(device));
         assert_eq!(place.read("asked"), "", "it's left alone");
         std::fs::remove_file(place.0.join("there/.local/bin/mehd")).unwrap();
 
         place.is_worker(3, 1);
-        let carried = [place.carries("0.1.0-dev.2")];
-        let joined = place.set_up(join(&["atlas:7433"]), &carried).await.unwrap();
+        let brings = Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2")]);
+        let joined = place.set_up(join(&["atlas:7433"]), &brings).await.unwrap();
         let Reached::Joined(Some(device)) = joined else {
             panic!("it doesn't say which device it is");
         };
@@ -856,18 +867,19 @@ esac
         );
         assert!(place.read(".local/bin/mehd").contains("dev.2"));
 
-        let newer = [place.carries("0.1.0-dev.3")];
+        let newer = Brings::for_a_gateway(vec![place.carries("0.1.0-dev.3")]);
         let again = place.set_up(join(&["atlas:7433"]), &newer).await;
         assert!(matches!(again, Ok(Reached::Joined(Some(_)))));
-        assert!(place.read(".local/bin/mehd").contains("dev.3"));
+        let kept = place.read(".local/bin/mehd").contains("dev.2");
+        assert!(kept, "its gateway updates it");
     }
 
     #[tokio::test]
     async fn a_gateway_whose_mehd_was_deleted_gets_it_back() {
         let place = Place::new();
         place.has_role("gateway");
-        let carried = [place.carries("0.1.0-dev.2")];
-        let reached = place.set_up(gateway(), &carried).await;
+        let brings = Brings::for_a_gateway(vec![place.carries("0.1.0-dev.2")]);
+        let reached = place.set_up(gateway(), &brings).await;
         assert!(matches!(reached, Ok(Reached::Gateway { .. })));
         assert!(place.read(".local/bin/mehd").contains("dev.2"));
     }
@@ -878,14 +890,17 @@ esac
         place.mehd("there/.local/bin/mehd", "0.1.0-dev.1");
         place.is_worker(3, 9);
         for (its_gateway, answers) in [("lost:1", false), ("busy:1", true)] {
-            let refused = place.set_up(join(&[its_gateway]), &[]).await.unwrap_err();
+            let refused = place
+                .set_up(join(&[its_gateway]), &Brings::for_a_gateway(vec![]))
+                .await
+                .unwrap_err();
             let gateway = "office".to_owned();
             assert_eq!(refused, SshError::Elsewhere { gateway, answers });
             let mut goal = join(&[its_gateway]);
             if let Goal::Join { leaves, .. } = &mut goal {
                 *leaves = true;
             }
-            let joined = place.set_up(goal, &[]).await;
+            let joined = place.set_up(goal, &Brings::for_a_gateway(vec![])).await;
             assert!(matches!(joined, Ok(Reached::Joined(Some(_)))));
         }
     }
@@ -929,7 +944,10 @@ esac
         place.mehd("there/.local/bin/mehd", "0.1.0-dev.1");
         place.has_role("gateway");
         place.program("there/stopped", "");
-        let reached = place.set_up(join(&["atlas:7433"]), &[]).await.unwrap();
+        let reached = place
+            .set_up(join(&["atlas:7433"]), &Brings::for_a_gateway(vec![]))
+            .await
+            .unwrap();
         let Reached::Gateway { code, .. } = reached else {
             panic!("it's a gateway");
         };
@@ -940,7 +958,9 @@ esac
         );
 
         place.program("there/busy", "");
-        let busy = place.set_up(join(&["atlas:7433"]), &[]).await;
+        let busy = place
+            .set_up(join(&["atlas:7433"]), &Brings::for_a_gateway(vec![]))
+            .await;
         let said = "port 7433 is taken. Try there: meh logs";
         assert_eq!(busy.unwrap_err(), SshError::Said(said.into()));
     }
@@ -950,7 +970,12 @@ esac
         let place = Place::new();
         place.mehd("there/.local/bin/mehd", "0.1.0-dev.1");
         place.program("there/stopped", "");
-        let joined = place.set_up(join(&["stuck:1", "atlas:7433"]), &[]).await;
+        let joined = place
+            .set_up(
+                join(&["stuck:1", "atlas:7433"]),
+                &Brings::for_a_gateway(vec![]),
+            )
+            .await;
         let said = "it still doesnt start on that device";
         assert_eq!(joined.unwrap_err(), SshError::Said(said.into()));
         assert_eq!(
@@ -966,7 +991,8 @@ esac
         place.mehd("there/.local/bin/mehd", "0.1.0-dev.1");
         let profile = "sleep 90 &\necho hello\nPATH=/own/tools:$PATH\n";
         std::fs::write(place.0.join("there/.profile"), profile).unwrap();
-        let joining = place.set_up(join(&["atlas:7433"]), &[]);
+        let brings = Brings::for_a_gateway(vec![]);
+        let joining = place.set_up(join(&["atlas:7433"]), &brings);
         let joined = meh_testing::soon(joining).await;
         assert!(matches!(joined, Ok(Reached::Joined(_))));
         assert!(place.read("path").starts_with("/own/tools:"));
@@ -990,7 +1016,9 @@ esac
             ),
         ] {
             std::fs::write(place.0.join("refuses"), said).unwrap();
-            let refused = place.set_up(join(&["atlas:7433"]), &[]).await;
+            let refused = place
+                .set_up(join(&["atlas:7433"]), &Brings::for_a_gateway(vec![]))
+                .await;
             assert_eq!(refused.unwrap_err(), SshError::Refused(why.into()));
         }
         let denied = "you@atlas: Permission denied (publickey,password).\r\n";
@@ -1010,18 +1038,21 @@ esac
 
     #[test]
     fn only_a_device_without_a_newer_one_is_sent_a_mehd() {
-        let carried = [Carried {
+        let carried = Carried {
             path: "mehd-linux-x64".into(),
             build: Build {
                 file: "mehd-linux-x64".into(),
                 version: "0.1.0-dev.2".into(),
                 sum: "sum".into(),
                 size: 7,
-                proof: None,
+                ..Build::default()
             },
-        }];
-        let brings =
-            |there: &There| order(there, &gateway(), &carried).map(|it| it.brings.is_some());
+        };
+        let brings = |there: &There| {
+            let brings = there.wants().filter(|file| *file == carried.build.file);
+            let order = order(there, &gateway(), brings.map(|_| &carried));
+            order.map(|it| it.brings.is_some())
+        };
         assert_eq!(brings(&there("Linux", "1000", "-")), Ok(true));
         assert_eq!(brings(&there("Linux", "1000", "0.1.0-dev.1")), Ok(true));
         assert_eq!(brings(&there("Linux", "1000", "0.1.0-dev.2")), Ok(false));

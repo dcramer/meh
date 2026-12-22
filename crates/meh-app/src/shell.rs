@@ -12,7 +12,6 @@ use crate::{
     escape::Escape,
     hub::{Hub, HubEvent, Status, hub},
     launching::Launching,
-    leaving,
     look::{SLAB, look},
     motion::{News, pace},
     names::{self, PageAt},
@@ -368,7 +367,6 @@ impl Shell {
                 shell.keep(cx, |kept| bounds::keep(kept, window));
             }));
         }
-        window.on_window_should_close(cx, |_, cx| leaving::may_close(cx));
         let its_window = window.window_handle().window_id();
         watching.push(cx.on_release(move |shell, cx| {
             shell.hub.update(cx, |hub, cx| {
@@ -643,7 +641,6 @@ impl Shell {
         self.keep_up_with_skills(window, cx);
         self.follow_whats_shown(cx);
         self.settle(window, cx);
-        self.show_leaving(window, cx);
         self.sign_in_if_told(window, cx);
         self.complete_start(window, cx);
         self.follow_models(cx);
@@ -929,7 +926,7 @@ impl Shell {
             }
             Some(Over::List(list)) => list.field.clone(),
             Some(Over::Dialog(dialog)) => dialog.field.clone(),
-            Some(Over::Skill(_) | Over::Leaving { .. } | Over::Notifications(_)) => None,
+            Some(Over::Skill(_) | Over::Notifications(_)) => None,
         };
         match field {
             Some(field) => field.update(cx, |field, cx| field.focus(window, cx)),
@@ -1819,11 +1816,7 @@ impl Render for Shell {
                 shell.toggle_terminal(window, cx)
             }))
             .on_action(cx.listener(|shell, _: &ShowKeys, window, cx| shell.show_keys(window, cx)))
-            .on_action(cx.listener(|_, _: &CloseWindow, window, cx| {
-                if leaving::may_close(cx) {
-                    window.remove_window();
-                }
-            }))
+            .on_action(cx.listener(|_, _: &CloseWindow, window, _| window.remove_window()))
             .on_action(
                 cx.listener(|shell, _: &Dismiss, window, cx| shell.escape("window", window, cx)),
             )

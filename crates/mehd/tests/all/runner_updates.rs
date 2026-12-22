@@ -876,9 +876,7 @@ async fn a_turn_and_its_background_task_survive_a_mehd_update_without_pausing() 
         "runner must be detached so exec cannot leave zombie runners"
     );
 
-    let sent = |said: &Said| said.code == 0 && said.json()["sent"] == true;
-    place.until("meh update --from built --json", sent).await;
-    let runs_it = |said: &Said| said.out.ends_with(" already.\n");
+    let runs_it = |said: &Said| said.code == 0 && said.out.contains(", your gateway, runs build ");
     place.until("meh update --from built", runs_it).await;
     assert!(std::fs::read(place.folder.join("bin/mehd")).unwrap() == newer);
 

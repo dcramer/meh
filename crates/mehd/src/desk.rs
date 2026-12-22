@@ -296,6 +296,7 @@ impl Desk {
             },
             update: UpdateThere {
                 release: meh_link::release::VERSION.to_owned(),
+                number: Some(meh_link::release::BuildNumber::own()),
                 ..UpdateThere::default()
             },
             threads: ThreadsThere {
@@ -415,13 +416,6 @@ impl Desk {
 
     pub fn worker(&self) -> &Worker {
         &self.0.worker
-    }
-
-    pub fn takes_own_builds(&self) -> std::io::Result<()> {
-        self.updates().takes_own_builds(self.home())?;
-        let running = self.updates().running();
-        self.set_info(|info| info.update.build = running);
-        Ok(())
     }
 
     pub fn updates(&self) -> &Updates {

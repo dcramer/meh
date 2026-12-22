@@ -1,12 +1,14 @@
-use super::commanded;
+use super::{commanded, reach, runtime};
 #[cfg(target_os = "macos")]
 use crate::habitat::sandbox::wall::seatbelt;
 use crate::{
     door, json_lines,
     problem::{Problem, Result},
     search_path::shell,
+    steps,
     tools::definitions::INSTRUCTIONS,
 };
+use meh_proto::system::System;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -56,6 +58,8 @@ pub enum Plumbing {
     SayPath {
         word: String,
     },
+    Steps,
+    KindOfGateway,
 }
 
 pub fn read(args: &[OsString]) -> Option<Plumbing> {
@@ -77,6 +81,8 @@ pub fn read(args: &[OsString]) -> Option<Plumbing> {
             command: args[3..].to_vec(),
         },
         ("path", 2) => Plumbing::AskForPath,
+        ("steps", 2) => Plumbing::Steps,
+        ("gateway-kind", 2) => Plumbing::KindOfGateway,
         ("path", 3) => Plumbing::SayPath { word: text(2)? },
         _ => return None,
     })
@@ -92,7 +98,24 @@ pub fn run(command: Plumbing) -> Result<()> {
         Plumbing::Guard { file, command } => Ok(seatbelt::guard::holds(&file, &command)?),
         Plumbing::AskForPath => Ok(shell::answer()?),
         Plumbing::SayPath { word } => Ok(shell::say(&word)?),
+        Plumbing::Steps => {
+            print!("{}", steps::list().map_err(|error| error.to_string())?);
+            Ok(())
+        }
+        Plumbing::KindOfGateway => {
+            println!("{}", runtime()?.block_on(kind_of_gateway())?);
+            Ok(())
+        }
     }
+}
+
+async fn kind_of_gateway() -> Result<String> {
+    let reach = reach::connect().await?;
+    let info = reach.index.workers.get(&reach.gateway());
+    let running = info.and_then(|info| info.update.build.as_ref());
+    let kind = running.and_then(|its| System::that_runs(&its.file));
+    let kind = kind.ok_or("your gateway doesn't say what it runs yet. Try again in a minute")?;
+    Ok(kind.name().to_owned())
 }
 
 pub(super) fn outside() -> Problem {

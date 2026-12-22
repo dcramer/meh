@@ -1,25 +1,20 @@
-use crate::{
-    build::{Build, Proof},
-    notice::Notice,
-    pairing::Bytes,
-};
+use crate::set::{LARGEST_LIST, Set};
 use aws_lc_rs::{
     digest,
     signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use meh_proto::system::System;
 use std::{
-    collections::BTreeMap,
     io::{self, Write as _},
     path::{Path, PathBuf},
     time::Duration,
 };
 
-pub use meh_version::{VERSION, Version, name, name_and_commit, title};
+pub use crate::set::Keys;
+pub use meh_version::{
+    BuildNumber, Channel, VERSION, Version, name, name_and_commit, title, title_and_build,
+};
 
-pub const KEYS: Option<&str> = option_env!("MEH_RELEASE_KEYS");
-pub const TAKES_ANY: bool = KEYS.is_none() || option_env!("MEH_DEV_BUILD").is_some();
 const RELEASES: &str = "https://meh.tools/releases";
 pub const LOOK: Duration = Duration::from_secs(6 * 60 * 60);
 pub const MAY_BE_BEHIND: Duration = Duration::from_secs(14 * 24 * 60 * 60);
@@ -62,48 +57,6 @@ pub fn is_signed(text: &[u8], signature: &[u8], key: &str) -> bool {
     })
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct Release {
-    pub version: Version,
-    files: BTreeMap<String, Listed>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Listed {
-    pub sum: String,
-    pub size: u64,
-}
-
-impl Release {
-    pub(crate) fn read(text: &[u8], signature: &[u8], keys: &str) -> Result<Self, ReleaseError> {
-        let mut keys = keys.split_whitespace();
-        if !keys.any(|key| is_signed(text, signature, key)) {
-            return Err(ReleaseError::Signature);
-        }
-        let text = std::str::from_utf8(text).map_err(|_| ReleaseError::Unreadable)?;
-        let mut lines = text.lines();
-        let version = lines
-            .next()
-            .and_then(|line| line.strip_prefix("mehd ")?.parse().ok());
-        let version = version.ok_or(ReleaseError::Unreadable)?;
-        let files = lines.filter_map(|line| {
-            let mut parts = line.split("  ");
-            let (sum, file) = (parts.next()?.to_owned(), parts.next()?.to_owned());
-            let size = parts.next()?.parse().ok()?;
-            Some((file, Listed { sum, size }))
-        });
-        Ok(Self {
-            version,
-            files: files.collect(),
-        })
-    }
-
-    pub(crate) fn listed(&self, file: &str) -> Result<&Listed, ReleaseError> {
-        let listed = self.files.get(file);
-        listed.ok_or_else(|| ReleaseError::System(file.to_owned()))
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct Feed(String);
 
@@ -135,32 +88,12 @@ impl Feed {
         Ok(Coming(response, from))
     }
 
-    pub async fn builds(&self, notice: &Notice, keys: &str) -> Result<Vec<Build>, ReleaseError> {
-        let (text, signature) = self.signed(notice.version).await?;
-        let release = Release::read(&text, &signature, keys)?;
-        if release.version != notice.version {
-            return Err(ReleaseError::Unreadable);
-        }
-        let proof = Proof {
-            release: String::from_utf8(text).map_err(|_| ReleaseError::Unreadable)?,
-            signature: Bytes(signature),
-            notice: notice.text.clone(),
+    pub async fn notice(&self, of: Channel) -> Result<String, ReleaseError> {
+        let at = match of {
+            Channel::Nightly => "nightly/notice",
+            Channel::Production | Channel::Dev => "notice",
         };
-        let listed = System::ALL.iter().filter_map(|system| {
-            let Listed { sum, size } = release.files.get(system.mehd())?;
-            Some(Build {
-                file: system.mehd().to_owned(),
-                version: release.version.to_string(),
-                sum: sum.clone(),
-                size: *size,
-                proof: Some(proof.clone()),
-            })
-        });
-        Ok(listed.collect())
-    }
-
-    pub async fn notice(&self) -> Result<String, ReleaseError> {
-        let notice = fetch(&format!("{}/notice", self.0)).await?;
+        let notice = fetch(&format!("{}/{at}", self.0)).await?;
         String::from_utf8(notice).map_err(|_| ReleaseError::Unreadable)
     }
 
@@ -168,11 +101,11 @@ impl Feed {
         &self,
         version: Version,
         name: &str,
-        keys: &str,
+        keys: Keys,
         to: &Path,
     ) -> Result<(), ReleaseError> {
         let (text, signature) = self.signed(version).await?;
-        let release = Release::read(&text, &signature, keys)?;
+        let release = Set::signed(&text, &signature, keys)?;
         if release.version != version {
             return Err(ReleaseError::Unreadable);
         }
@@ -209,12 +142,11 @@ async fn get(url: &str) -> reqwest::Result<reqwest::Response> {
 }
 
 pub async fn fetch(url: &str) -> Result<Vec<u8>, FetchError> {
-    const MOST: usize = 64 * 1024;
     let mut response = get(url).await.map_err(failed(url))?;
     let mut bytes = vec![];
     while let Some(chunk) = response.chunk().await.map_err(failed(url))? {
         bytes.extend_from_slice(&chunk);
-        if bytes.len() > MOST {
+        if bytes.len() > LARGEST_LIST {
             return Err(FetchError::TooBig(url.to_owned()));
         }
     }
@@ -312,11 +244,16 @@ pub(crate) mod tests {
         (signer.public(), signer.sign(text))
     }
 
+    fn of(keys: &str) -> Keys {
+        Keys::of_releases(keys.to_owned().leak())
+    }
+
     #[test]
     fn only_a_signed_release_is_read() {
-        let text = b"mehd 0.4.2\nabc123  mehd-linux-x64  7\ndef456  mehd-darwin-arm64  8\n";
+        let text =
+            b"mehd 0.4.2\nbuild 7\nabc123  mehd-linux-x64  7\ndef456  mehd-darwin-arm64  8\n";
         let (key, signature) = sign(text);
-        let release = Release::read(text, &signature, &key).unwrap();
+        let release = Set::signed(text, &signature, of(&key)).unwrap();
         assert_eq!(release.version.to_string(), "0.4.2");
         let listed = release.listed("mehd-linux-x64").unwrap();
         assert_eq!((listed.sum.as_str(), listed.size), ("abc123", 7));
@@ -329,26 +266,26 @@ pub(crate) mod tests {
             (text, &signature, ""),
             (text, b"", &key),
         ] {
-            let read = Release::read(text, signature, key);
+            let read = Set::signed(text, signature, of(key));
             assert!(matches!(read, Err(ReleaseError::Signature)));
         }
     }
 
     #[test]
     fn either_key_can_sign_a_release() {
-        let text = b"mehd 0.4.2\nabc123  mehd-linux-x64\n";
+        let text = b"mehd 0.4.2\nbuild 7\nabc123  mehd-linux-x64  7\n";
         let (first, by_first) = sign(text);
         let (spare, by_spare) = sign(text);
         let (_, by_another) = sign(text);
         let keys = format!("{first} {spare}\n");
-        assert!(Release::read(text, &by_first, &keys).is_ok());
-        assert!(Release::read(text, &by_spare, &keys).is_ok());
+        assert!(Set::signed(text, &by_first, of(&keys)).is_ok());
+        assert!(Set::signed(text, &by_spare, of(&keys)).is_ok());
         for (signature, keys) in [
             (&by_another, &*keys),
             (&by_first, &spare),
             (&by_first, " \n"),
         ] {
-            let read = Release::read(text, signature, keys);
+            let read = Set::signed(text, signature, of(keys));
             assert!(matches!(read, Err(ReleaseError::Signature)));
         }
     }

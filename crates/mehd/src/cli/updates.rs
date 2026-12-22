@@ -16,7 +16,7 @@ use meh_link::{
             Again, Failing, LookForRelease, UpdateDevices, UpdateItself, UpdateState, Updating,
         },
     },
-    release::{KEYS, Version, name as version_name},
+    release::{Channel, Keys, Version, name as version_name},
 };
 use meh_proto::id::DeviceId;
 use serde_json::json;
@@ -243,24 +243,17 @@ fn list(reach: &Reach, known: &[Known], out: Out) -> Result<()> {
     out.table(&rows);
     out.data(&data);
     let is_none = known.iter().all(|it| it.update.is_none());
-    let takes_yours = !known.iter().any(|it| only_takes_releases(&it.info));
-    if is_none && KEYS.is_none() && takes_yours {
-        out.say(
-            "You built this one, so it doesn't look for updates. An app you built with a newer mehd can update it.",
-        );
-    } else if is_none && KEYS.is_some() {
+    if is_none && reach.index.state.channel == Some(Channel::Dev) {
+        out.say("You're on Dev, so your devices only get what you install.");
+    } else if is_none && Keys::BUILT_IN.is_some() {
         out.say("Your gateway checks every few hours, and it just did.");
     }
     Ok(())
 }
 
-fn only_takes_releases(info: &WorkerInfo) -> bool {
-    info.update.build.as_ref().is_some_and(|it| !it.takes_any)
-}
-
 fn why_nothing_is_newer(info: &WorkerInfo, gateway: Option<&WorkerInfo>) -> String {
     let nothing = "nothing newer that it knows of";
-    if !only_takes_releases(info) {
+    if !info.update.only_takes_releases() {
         return nothing.to_owned();
     }
     let runs = |info: &WorkerInfo| info.update.release.parse::<Version>().ok();
@@ -326,20 +319,20 @@ mod tests {
 
     #[test]
     fn a_device_that_only_takes_releases_says_so_beside_a_gateway_with_your_own_build() {
-        let runs = |release: &str, takes_any| {
+        let runs = |release: &str, follows_channels| {
             let mut info = WorkerInfo::default();
             info.update.release = release.into();
             info.update.build = Some(Running {
                 file: "mehd-darwin-arm64".into(),
-                takes_any,
+                follows_channels,
                 ..Running::default()
             });
             info
         };
         let nothing = "nothing newer that it knows of";
         let own_build = runs("0.1.1-dev.7", true);
-        let said = |release, takes_any, gateway: Option<WorkerInfo>| {
-            why_nothing_is_newer(&runs(release, takes_any), gateway.as_ref())
+        let said = |release, follows_channels, gateway: Option<WorkerInfo>| {
+            why_nothing_is_newer(&runs(release, follows_channels), gateway.as_ref())
         };
         assert_eq!(
             said("0.1.0", false, Some(own_build.clone())),

@@ -1,0 +1,36 @@
+#!/bin/sh
+
+set -eu
+cd "$(dirname "$0")/.."
+
+fail() { echo "$*" >&2; exit 1; }
+
+only_kind=''
+if [ "${1:-}" = --kind ]; then only_kind=yes; shift; fi
+from=${1:-}
+program=$from/mehd-$(scripts/kind-here.sh)
+[ -f "$program" ] || fail 'say which folder has the mehds, with the one for this computer'
+
+speaks=$(mktemp -d)
+trap 'rm -rf "$speaks"' EXIT
+trap 'exit 1' INT TERM HUP
+install -m 755 "$program" "$speaks/mehd"
+ln -s mehd "$speaks/meh"
+
+system32=$(wslpath 'C:\Windows\System32' 2> /dev/null || true)
+if [ -z "${MEH_APP_HOME:-}" ] && [ -d "$system32" ]; then
+  its=$(cd "$system32" && WindowsPowerShell/v1.0/powershell.exe -NoProfile -NonInteractive \
+    -Command '[Environment]::GetFolderPath("UserProfile")' < /dev/null | tr -d '\r')
+  its=$(wslpath "$its")/.meh/app
+  role=$(sed -n 's/^    "role": *"\([a-z]*\)".*/\1/p' "${MEH_HOME:-$HOME/.meh}/meh.json" 2> /dev/null || true)
+  if [ "$role" != gateway ] && grep -q '^  "paired": {' "$its/app.json" 2> /dev/null; then
+    MEH_APP_HOME=$its
+    export MEH_APP_HOME
+  fi
+fi
+
+if [ -n "$only_kind" ]; then
+  "$speaks/mehd" gateway-kind
+else
+  "$speaks/meh" update --from "$from"
+fi

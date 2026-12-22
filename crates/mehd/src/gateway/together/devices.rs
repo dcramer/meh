@@ -147,7 +147,11 @@ fn look_who_is_outdated(core: &mut Core, now_ms: u64) {
 }
 
 pub fn app_opened(core: &mut Core, app: DeviceId, software: Software) -> bool {
-    let Software { release, system } = software;
+    let Software {
+        release,
+        number,
+        system,
+    } = software;
     let mut view = core.view();
     let device = view.index().state.devices.get(&app);
     if device.is_none_or(|device| device.kind == DeviceKind::Computer) {
@@ -160,6 +164,7 @@ pub fn app_opened(core: &mut Core, app: DeviceId, software: Software) -> bool {
         online: true,
         seen_ms: now_ms(),
         release,
+        number,
         system,
     };
     app_is(core, app, info);

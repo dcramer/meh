@@ -161,9 +161,14 @@ signed('The list of files is signed and right', () => {
   isSo(isSigned(text, read('release.txt.sig')), "it isn't signed with a key that meh knows");
   const [first, ...lines] = text.toString().trim().split('\n');
   isSo(first === `mehd ${version}`, `it says it's ${first}`);
-  const listed = new Map(lines.map((line) => line.split('  ')).map(([sum, name, size]) => [name, { sum, size: Number(size) }]));
+  const says = (what) => lines.filter((line) => line.startsWith(`${what} `)).map((line) => line.slice(what.length + 1));
+  isSo(/^\d+$/.test(says('build').join()), "it doesn't say which build it is");
+  isSo(says('for').join() === 'production', `it's for ${says('for').join(' and ')}`);
+  isSo(says('key').some((key) => known.includes(key)), 'it names no key that meh knows');
+  const files = lines.filter((line) => line.includes('  '));
+  const listed = new Map(files.map((line) => line.split('  ')).map(([sum, name, size]) => [name, { sum, size: Number(size) }]));
   const wanted = [...MEHDS, ...APPS].filter(has);
-  isSo(listed.size === lines.length && listed.size === wanted.length, `it lists ${listed.size} files, and there are ${wanted.length}`);
+  isSo(listed.size === files.length && listed.size === wanted.length, `it lists ${listed.size} files, and there are ${wanted.length}`);
   for (const name of wanted) {
     const its = listed.get(name);
     isSo(its?.sum === sumOf(read(name)) && its.size === statSync(at(name)).size, `${name} isn't the one it lists`);
@@ -184,4 +189,6 @@ signed('The notice is signed, and offers this version', () => {
   isSo(isSigned(`${lines.join('\n')}\n`, Buffer.from(signature, 'base64')), "it isn't signed with a key that meh knows");
   const offers = lines.filter((line) => line.startsWith('version '));
   isSo(offers.length === 1 && offers[0] === `version ${version}`, `it offers ${offers.join(' and ')}`);
+  const [build] = read('release.txt').toString().match(/^build \d+$/m) ?? [];
+  isSo(build && lines.includes(build), `it doesn't say it's ${build}`);
 });

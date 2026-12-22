@@ -1,8 +1,4 @@
-use meh_link::{
-    build::{Build, sum_of},
-    release::Version,
-};
-use meh_proto::system::System;
+use meh_link::release::Version;
 use rustix::io::Errno;
 use std::{
     io,
@@ -87,17 +83,16 @@ async fn asks_its_version(program: &Path) -> Result<Output, Broken> {
     }
 }
 
-fn read(output: &Output) -> Result<(Version, String), Broken> {
+fn read(output: &Output) -> Result<Version, Broken> {
     if !output.status.success() {
         return Err(Broken::ended(output));
     }
     let said = String::from_utf8_lossy(&output.stdout);
     let said = said.trim().strip_prefix("mehd ").ok_or(Broken::NotMehd)?;
-    let version = said.parse().map_err(|()| Broken::NotMehd)?;
-    Ok((version, said.to_owned()))
+    said.parse().map_err(|()| Broken::NotMehd)
 }
 
-async fn says_it_is(program: &Path) -> Result<(Version, String), Broken> {
+async fn says_it_is(program: &Path) -> Result<Version, Broken> {
     let output = asks_its_version(program).await?;
     let read = read(&output);
     if let Err(broken) = &read {
@@ -109,23 +104,11 @@ async fn says_it_is(program: &Path) -> Result<(Version, String), Broken> {
     read
 }
 
-pub async fn build_at(program: &Path) -> Result<Build, Broken> {
-    let program = &program.canonicalize()?;
-    let (_, version) = says_it_is(program).await?;
-    Ok(Build {
-        file: System::OF_THE_MEHD_HERE.mehd().to_owned(),
-        version,
-        sum: sum_of(program)?,
-        size: program.metadata()?.len(),
-        proof: None,
-    })
-}
-
 pub async fn starts(program: &Path, wanted: Version) -> Result<(), Broken> {
     tokio::fs::set_permissions(program, PermissionsExt::from_mode(0o755)).await?;
     match says_it_is(program).await? {
-        (is, _) if is == wanted => Ok(()),
-        (is, _) => Err(Broken::OtherVersion { is, wanted }),
+        is if is == wanted => Ok(()),
+        is => Err(Broken::OtherVersion { is, wanted }),
     }
 }
 

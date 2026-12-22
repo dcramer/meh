@@ -18,7 +18,7 @@ pub use components::{
 };
 pub use moving::Arrival;
 pub use shared::streams::hand_on as hand_on_stream;
-pub use store::{StoreError, empty_secrets, has_secrets};
+pub use store::{STEPS, StoreError, empty_secrets, has_secrets};
 pub use together::for_agents::enclosed;
 
 use crate::{aside::Aside, install::Sources, internet::Internet, now_ms, worker::Worker};

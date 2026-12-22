@@ -1,6 +1,5 @@
 use crate::{
     hub::{Hub, HubEvent, Status},
-    leaving::Leaving,
     shell::Shell,
     ui::{self, Weight, sentence},
 };
@@ -10,14 +9,14 @@ use meh_client::{
     devices::{Asked, Trials},
 };
 use meh_desktop::{
+    brings::Brings,
     carried::{self, Carried},
-    giving::{self, Giving, REST},
-    updater::{Prepared, Then, UpdateError, Updater},
+    updater::{Newer, Prepared, Then, UpdateError, Updater, app_follows},
 };
 use meh_link::{
     api::Index,
-    client::ClientError,
-    release::{LOOK, Version},
+    release::{Channel, LOOK, Version},
+    shared::State,
 };
 use meh_proto::id::DeviceId;
 use std::{
@@ -25,7 +24,6 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::sync::mpsc::unbounded_channel;
 
 const DOWNLOAD: &str = "https://meh.tools";
 const STARTS_WITHIN: Duration = Duration::from_mins(5);
@@ -46,10 +44,9 @@ pub struct AppUpdates {
     updater: Option<Arc<Updater>>,
     pub standing: Standing,
     pub carried: Vec<Carried>,
-    pub giving: Giving,
     pub trials: Trials,
     asked: BTreeMap<DeviceId, (Asked, Task<()>)>,
-    prepared: Option<Prepared>,
+    prepared: Option<(Prepared, Newer)>,
     work: Option<Task<()>>,
 }
 
@@ -64,7 +61,6 @@ impl AppUpdates {
             updater: updater.map(Arc::new),
             standing,
             carried: vec![],
-            giving: Giving::default(),
             trials: Trials::default(),
             asked: BTreeMap::new(),
             prepared: None,
@@ -103,83 +99,24 @@ impl Hub {
         cx.notify();
     }
 
+    pub fn brings_to_join(&self) -> Brings {
+        let carried = self.updates.carried.clone();
+        match self.link.clone() {
+            Some(link) => {
+                let gateway = self.index.workers.get(&link.paired().gateway);
+                let runs = gateway.map(|info| info.update.release.clone());
+                Brings::to_join(link, runs, carried, &self.folder)
+            }
+            None => Brings::for_a_gateway(carried),
+        }
+    }
+
     pub fn find_carried(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |hub, cx| {
             let carried = cx.background_executor().spawn(async { carried::all() });
             let carried = carried.await;
             let _ = hub.update(cx, |hub, cx| {
                 hub.updates.carried = carried;
-                hub.prove_carried(cx);
-                hub.give_builds(cx);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub fn keep_giving(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |hub, cx| {
-            while hub.update(cx, |hub, cx| hub.give_builds(cx)).is_ok() {
-                cx.background_executor().timer(REST).await;
-            }
-        })
-        .detach();
-    }
-
-    pub fn give_builds(&mut self, cx: &mut Context<Self>) {
-        if self.is_mock() {
-            return;
-        }
-        let is_ready = self.status == Status::Online && self.leaving.is_none();
-        let Some(link) = self.link.clone().filter(|_| is_ready) else {
-            return;
-        };
-        let gateway = link.paired().gateway;
-        let AppUpdates {
-            giving, carried, ..
-        } = &mut self.updates;
-        let next = giving.next(&self.board.index, gateway, carried, meh_client::now_ms());
-        let Some(carried) = next else {
-            return;
-        };
-        let (tells, mut told) = unbounded_channel();
-        let given = giving::give(&link, carried, None, move |percent| {
-            let _ = tells.send(percent);
-        });
-        cx.spawn(async move |hub, cx| {
-            while let Some(percent) = told.recv().await {
-                let _ = hub.update(cx, |hub, cx| {
-                    if hub.updates.giving.has_taken(percent) {
-                        cx.notify();
-                    }
-                });
-            }
-            let given = given.await;
-            let _ = hub.update(cx, |hub, cx| hub.has_given(given.err(), cx));
-        })
-        .detach();
-    }
-
-    fn has_given(&mut self, error: Option<ClientError>, cx: &mut Context<Self>) {
-        self.updates.giving.ended(meh_client::now_ms());
-        if let Some(error) = error {
-            tracing::warn!("exception.message" = %error, "couldn't give the gateway its new mehd");
-        }
-        self.leave_if_done(cx);
-        self.give_builds(cx);
-        cx.notify();
-    }
-
-    fn prove_carried(&self, cx: &mut Context<Self>) {
-        let Some(updater) = self.updates.updater.clone() else {
-            return;
-        };
-        let network = self.runtime();
-        cx.spawn(async move |hub, cx| {
-            let proof = network.spawn(async move { updater.proof().await }).await;
-            let _ = hub.update(cx, |hub, cx| {
-                carried::prove(&mut hub.updates.carried, proof.ok().flatten().as_ref());
-                hub.give_builds(cx);
                 cx.notify();
             });
         })
@@ -210,8 +147,6 @@ impl Hub {
     }
 
     pub fn check_for_update(&mut self, cx: &mut Context<Self>) {
-        self.updates.giving.asks_again();
-        self.give_builds(cx);
         self.look_for_update(false, cx);
     }
 
@@ -224,6 +159,7 @@ impl Hub {
             Standing::Ready(version) => Some(version),
             _ => None,
         };
+        let channel = self.channel();
         if ready.is_none() {
             self.updates.standing = Standing::Looking;
             cx.notify();
@@ -231,40 +167,46 @@ impl Hub {
         let network = self.runtime();
         self.updates.work = Some(cx.spawn(async move |hub, cx| {
             let looking = updater.clone();
-            let found = network.spawn(async move { looking.newer().await }).await;
+            let found = network
+                .spawn(async move { looking.newer(channel).await })
+                .await;
             let found = found.unwrap_or(Err(UpdateError::Stopped));
-            let _ = hub.update(cx, |hub, cx| hub.prove_carried(cx));
             if let Some(ready) = ready {
-                if is_still_right(ready, &found) {
+                let still_follows = hub.read_with(cx, |hub, _| hub.still_follows_whats_prepared());
+                if is_still_right(ready, &found) && still_follows.unwrap_or(false) {
                     return;
                 }
                 let _ = hub.update(cx, |hub, _| hub.updates.prepared = None);
             }
             let automatic = hub.read_with(cx, |hub, _| !hub.prefs.no_updates);
             let gets_it = asked || automatic.unwrap_or(false);
-            let standing = match found {
+            let standing = match &found {
                 Err(error) => Standing::Failed(error.to_string()),
                 Ok(None) => Standing::Newest,
-                Ok(Some(version)) => match updater.by_hand() {
-                    Some(why) => Standing::ByHand(version, why),
-                    None if gets_it => Standing::Getting(version),
-                    None => Standing::Out(version),
+                Ok(Some(Newer { version, .. })) => match updater.by_hand() {
+                    Some(why) => Standing::ByHand(*version, why),
+                    None if gets_it => Standing::Getting(*version),
+                    None => Standing::Out(*version),
                 },
             };
-            let getting = match standing {
-                Standing::Getting(version) => Some(version),
+            let getting = match (&standing, found) {
+                (Standing::Getting(_), Ok(newer)) => newer,
                 _ => None,
             };
             let _ = hub.update(cx, |hub, cx| hub.update_stands(standing, cx));
-            let Some(version) = getting else {
+            let Some(newer) = getting else {
                 return;
             };
-            let prepared = network.spawn(async move { updater.prepare(version).await });
+            let version = newer.version;
+            let prepared = network.spawn(async move { updater.prepare(newer).await });
             let prepared = prepared.await.unwrap_or(Err(UpdateError::Stopped));
             let _ = hub.update(cx, |hub, cx| match prepared {
                 Ok(prepared) => {
-                    hub.updates.prepared = Some(prepared);
+                    hub.updates.prepared = Some((prepared, newer));
                     hub.update_stands(Standing::Ready(version), cx);
+                    if hub.channel() != channel {
+                        hub.look_for_update(false, cx);
+                    }
                 }
                 Err(error) => hub.update_stands(Standing::Failed(error.to_string()), cx),
             });
@@ -283,16 +225,48 @@ impl Hub {
         if self.is_mock() {
             return;
         }
-        let off = self.index.state.no_updates;
+        let State {
+            no_updates: off,
+            channel,
+            ..
+        } = self.index.state;
         let turned_on = self.prefs.no_updates && !off;
-        self.remember(cx, |prefs| prefs.no_updates = off);
-        if turned_on && matches!(self.updates.standing, Standing::Out(_)) {
+        let switched = channel.is_some() && self.prefs.channel != channel;
+        self.remember(cx, |prefs| {
+            prefs.no_updates = off;
+            prefs.channel = channel.or(prefs.channel);
+        });
+        let gets_it = turned_on && matches!(self.updates.standing, Standing::Out(_));
+        if gets_it || switched {
             self.look_for_update(false, cx);
         }
     }
 
+    fn channel(&self) -> Channel {
+        self.prefs.channel.unwrap_or(Channel::built_for())
+    }
+
+    fn still_follows_whats_prepared(&self) -> bool {
+        let prepared = self.updates.prepared.as_ref();
+        prepared.is_some_and(|(_, newer)| {
+            !newer.is_nightly || app_follows(self.channel()) == Channel::Nightly
+        })
+    }
+
+    fn may_start(&self, newer: Newer) -> bool {
+        let says = self.index.state.channel.map(app_follows);
+        !newer.is_nightly || (self.status == Status::Online && says == Some(Channel::Nightly))
+    }
+
+    fn take_prepared(&mut self) -> Option<Prepared> {
+        let (_, newer) = self.updates.prepared.as_ref()?;
+        self.may_start(*newer)
+            .then(|| self.updates.prepared.take())?
+            .map(|(prepared, _)| prepared)
+    }
+
     pub fn restart_to_update(&mut self, cx: &mut Context<Self>) {
-        let Some(prepared) = self.updates.prepared.take() else {
+        let Some(prepared) = self.take_prepared() else {
             return;
         };
         let program = self
@@ -331,7 +305,7 @@ impl Hub {
         if self.is_mock() {
             return;
         }
-        let Some(prepared) = self.updates.prepared.take() else {
+        let Some(prepared) = self.take_prepared() else {
             return;
         };
         let swapping = std::thread::spawn(move || prepared.swap_in(Then::Quit));
@@ -341,9 +315,9 @@ impl Hub {
     }
 }
 
-fn is_still_right(ready: Version, found: &Result<Option<Version>, UpdateError>) -> bool {
+fn is_still_right(ready: Version, found: &Result<Option<Newer>, UpdateError>) -> bool {
     let offered = found.as_ref().ok();
-    offered.is_none_or(|offered| *offered == Some(ready))
+    offered.is_none_or(|offered| offered.is_some_and(|it| it.version == ready))
 }
 
 impl Standing {
@@ -389,9 +363,7 @@ impl Shell {
             ui::button("app-update", name, weight, cx).on_click(cx.listener(
                 move |shell, _, _, cx| match standing {
                     Standing::ByHand(..) => cx.open_url(DOWNLOAD),
-                    Standing::Ready(_) => shell.hub.update(cx, |hub, cx| {
-                        hub.leave(Leaving::RestartToUpdate, cx);
-                    }),
+                    Standing::Ready(_) => shell.hub.update(cx, Hub::restart_to_update),
                     _ => shell.hub.update(cx, Hub::update_app),
                 },
             ))
@@ -417,14 +389,20 @@ impl Shell {
 
 #[cfg(test)]
 mod tests {
-    use super::{UpdateError, Version, is_still_right};
+    use super::{Newer, UpdateError, Version, is_still_right};
 
     #[test]
     fn a_version_thats_withdrawn_isnt_started() {
         let ready = Version::new(0, 4, 2);
-        assert!(is_still_right(ready, &Ok(Some(ready))));
+        let newer = |version| {
+            Ok(Some(Newer {
+                version,
+                is_nightly: false,
+            }))
+        };
+        assert!(is_still_right(ready, &newer(ready)));
         assert!(is_still_right(ready, &Err(UpdateError::Stopped)));
         assert!(!is_still_right(ready, &Ok(None)));
-        assert!(!is_still_right(ready, &Ok(Some(Version::new(0, 4, 3)))));
+        assert!(!is_still_right(ready, &newer(Version::new(0, 4, 3))));
     }
 }

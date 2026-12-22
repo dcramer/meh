@@ -17,7 +17,7 @@ use meh_client::{
 };
 use meh_desktop::{
     installer::Installer,
-    setup::{self, Joining, LocalError},
+    setup::{self, Joining},
     ssh,
     standing::Standing,
     wsl,
@@ -31,7 +31,7 @@ use meh_link::{
     pairing::{Code, DeviceKind},
     shared::{Device, Where},
 };
-use meh_proto::id::DeviceId;
+use meh_proto::{id::DeviceId, system::System};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -304,7 +304,7 @@ impl Shell {
             (new.view, new.typed) = (view, None);
         }
         if needs_a_code || shows_a_command {
-            self.open_installer(cx);
+            self.open_installer(true, cx);
         }
         if needs_a_code {
             self.fresh_code(window, cx);
@@ -502,17 +502,27 @@ impl Shell {
                     },
                     Err(error) => return shell.added(at, Err(error), window, cx),
                 };
+                let hub = shell.hub.read(cx);
+                let (network, brings) = (hub.runtime(), hub.brings_to_join());
+                let file = match what {
+                    Pick::Here => System::OF_THE_MEHD_HERE.mehd(),
+                    Pick::Wsl(_) => wsl::mehd(),
+                };
+                let brings = network.spawn(async move { brings.get(file).await });
                 let joining = cx.background_spawn(async move {
-                    match what {
-                        Pick::Here => setup::join_here(&to).map(|device| (device, None)),
-                        Pick::Wsl(system) => {
-                            let new = wsl::join(&system, &to, is_back)?;
-                            Ok::<_, LocalError>((new.device, Some(new)))
+                    let brings = brings.await.map_err(|error| error.to_string())?;
+                    let brings = brings.map_err(|error| error.to_string())?;
+                    let joined = match what {
+                        Pick::Here => {
+                            setup::join_here(&to, brings.as_ref()).map(|device| (device, None))
                         }
-                    }
+                        Pick::Wsl(system) => wsl::join(&system, &to, is_back, brings.as_ref())
+                            .map(|new| (new.device, Some(new))),
+                    };
+                    joined.map_err(|error| error.to_string())
                 });
                 cx.spawn_in(window, async move |shell, cx| {
-                    let joined = joining.await.map_err(|error| error.to_string());
+                    let joined = joining.await;
                     let _ = shell.update_in(cx, |shell, window, cx| {
                         if let Ok((_, Some(new))) = &joined {
                             let new = new.clone();

@@ -1,6 +1,7 @@
 use crate::{
     pairing::Bytes,
-    release::{Release, ReleaseError, Version, name},
+    release::{BuildNumber, Channel, Keys, ReleaseError, Version, name},
+    set::Set,
 };
 use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
 use serde::{Deserialize, Serialize};
@@ -19,18 +20,25 @@ pub const MOST: u64 = 1024 * 1024 * 1024;
 pub struct Running {
     pub file: String,
     pub sum: String,
-    pub takes_any: bool,
     pub unpacks: bool,
+    pub follows_channels: bool,
+    pub cant_be_replaced: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Build {
     pub file: String,
     pub version: String,
+    #[serde(default)]
+    pub number: Option<BuildNumber>,
     pub sum: String,
     pub size: u64,
     #[serde(default)]
     pub proof: Option<Proof>,
+    #[serde(default)]
+    pub channel: Option<Channel>,
+    #[serde(default)]
+    pub goes: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,10 +56,12 @@ pub enum Unfit {
     Same,
     #[error("it's older than what this device runs")]
     Older,
-    #[error("{} is on offer, not {}", .offered.name(), name(.build))]
-    NotOffered { offered: Version, build: String },
+    #[error("{} isn't on offer any more", name(.0))]
+    NotOffered(String),
     #[error("this device only takes signed releases")]
     Unsigned,
+    #[error("it's not from the channel your gateway is on")]
+    OtherChannel,
     #[error("it doesn't say which version it is")]
     Unreadable,
     #[error("it's too big to be meh")]
@@ -65,7 +75,11 @@ impl Build {
         self.version.parse().ok()
     }
 
-    pub fn fits(&self, running: &Running, own: Version) -> Result<Version, Unfit> {
+    pub fn number(&self) -> Option<BuildNumber> {
+        self.number.or_else(|| BuildNumber::of(&self.version))
+    }
+
+    pub fn fits(&self, running: &Running, own: BuildNumber) -> Result<(), Unfit> {
         if self.file != running.file {
             return Err(Unfit::OtherKind(self.file.clone(), running.file.clone()));
         }
@@ -75,37 +89,23 @@ impl Build {
         if self.size > MOST {
             return Err(Unfit::TooBig);
         }
-        let version = self.version().ok_or(Unfit::Unreadable)?;
-        if version < own {
-            return Err(Unfit::Older);
-        }
-        if running.takes_any {
-            return Ok(version);
-        }
-        if self.proof.is_none() {
-            return Err(Unfit::Unsigned);
-        }
-        match version == own {
-            true => Err(Unfit::Same),
-            false => Ok(version),
+        match self.number().ok_or(Unfit::Unreadable)? < own {
+            true => Err(Unfit::Older),
+            false => Ok(()),
         }
     }
 
-    pub fn is_released(&self, offered: Version, keys: &str) -> Result<(), Unfit> {
+    pub fn is_signed_for(&self, channel: Channel, keys: Keys) -> Result<Set, Unfit> {
         let proof = self.proof.as_ref().ok_or(Unfit::Unsigned)?;
-        let release = Release::read(proof.release.as_bytes(), &proof.signature.0, keys)?;
-        let listed = release.listed(&self.file)?;
-        let is_listed = listed.sum == self.sum && listed.size == self.size;
-        if Some(release.version) != self.version() || !is_listed {
+        let set = Set::signed(proof.release.as_bytes(), &proof.signature.0, keys)?;
+        if set.version != self.version().ok_or(Unfit::Unreadable)? || !set.has(self) {
             return Err(Unfit::Unsigned);
         }
-        if release.version != offered {
-            return Err(Unfit::NotOffered {
-                offered,
-                build: self.version.clone(),
-            });
+        match (channel, set.is_for) {
+            (Channel::Production, Channel::Production)
+            | (Channel::Nightly, Channel::Production | Channel::Nightly) => Ok(set),
+            _ => Err(Unfit::OtherChannel),
         }
-        Ok(())
     }
 }
 
@@ -157,18 +157,22 @@ mod tests {
         Build {
             file: "mehd-linux-x64".into(),
             version: version.into(),
+            number: None,
             sum: sum.into(),
             size: 7,
             proof,
+            channel: None,
+            goes: false,
         }
     }
 
-    fn running(takes_any: bool) -> Running {
+    fn running() -> Running {
         Running {
             file: "mehd-linux-x64".into(),
             sum: "own".into(),
-            takes_any,
             unpacks: true,
+            follows_channels: true,
+            cant_be_replaced: false,
         }
     }
 
@@ -193,60 +197,65 @@ mod tests {
     }
 
     #[test]
-    fn an_older_mehd_doesnt_say_it_unpacks() {
+    fn an_older_mehd_says_less_of_a_build() {
         let older: Running = serde_json::from_str(r#"{"file":"a","sum":"b"}"#).unwrap();
         assert!(!older.unpacks);
+        let sent = r#"{"file":"a","version":"0.1.0-dev.7","sum":"b","size":1}"#;
+        let sent: Build = serde_json::from_str(sent).unwrap();
+        assert_eq!(sent.number(), Some(BuildNumber::new(7)));
+        assert!(!sent.goes && sent.channel.is_none());
     }
 
     #[test]
-    fn a_dev_build_takes_any_other_that_isnt_older() {
-        let own: Version = "0.1.0-dev.141".parse().unwrap();
-        let fits = |version: &str, sum: &str| build(version, sum, None).fits(&running(true), own);
+    fn a_build_fits_unless_its_number_is_lower() {
+        let own = BuildNumber::new(141);
+        let fits = |version: &str, sum: &str| build(version, sum, None).fits(&running(), own);
         assert!(fits("0.1.0-dev.142+abc", "new").is_ok());
-        assert!(fits("0.1.0-dev.141+abc.changed", "new").is_ok());
-        assert!(fits("0.1.0", "new").is_ok(), "a release comes after it");
+        assert!(fits("0.0.9-dev.141+abc.changed", "new").is_ok());
         assert!(matches!(fits("0.1.0-dev.142", "own"), Err(Unfit::Same)));
-        assert!(matches!(fits("0.1.0-dev.140", "new"), Err(Unfit::Older)));
-        assert!(matches!(fits("newest", "new"), Err(Unfit::Unreadable)));
+        assert!(matches!(fits("9.1.0-dev.140", "new"), Err(Unfit::Older)));
+        assert!(matches!(fits("0.4.0", "new"), Err(Unfit::Unreadable)));
+        let release = Build {
+            number: Some(BuildNumber::new(141)),
+            ..build("0.4.0", "new", None)
+        };
+        assert!(release.fits(&running(), own).is_ok());
         let elsewhere = Running {
             file: "mehd-darwin-arm64".into(),
-            ..running(true)
+            ..running()
         };
-        let other = build("0.1.0", "new", None).fits(&elsewhere, own);
+        let other = release.fits(&elsewhere, own);
         assert!(matches!(other, Err(Unfit::OtherKind(..))));
     }
 
     #[test]
-    fn a_release_only_takes_a_newer_one_that_comes_with_proof() {
-        let own = Version::new(0, 4, 1);
-        let signer = Signer::new();
-        let some = || Some(proof(&signer, "mehd 0.4.2\n"));
-        let fits = |version: &str, proof| build(version, "new", proof).fits(&running(false), own);
-        assert!(fits("0.4.2", some()).is_ok());
-        assert!(matches!(fits("0.4.2", None), Err(Unfit::Unsigned)));
-        assert!(matches!(fits("0.4.1", some()), Err(Unfit::Same)));
-        assert!(matches!(fits("0.4.0", some()), Err(Unfit::Older)));
-    }
-
-    #[test]
-    fn proof_covers_one_file_of_one_version_thats_on_offer() {
-        let (signer, other) = (Signer::new(), Signer::new());
-        let (keys, offered) = (signer.public(), Version::new(0, 4, 2));
-        let list = "mehd 0.4.2\nabc  mehd-linux-x64  7\ndef  mehd-linux-arm64  7\n";
-        let good = proof(&signer, list);
-        let released = |version: &str, sum: &str, proof: &Proof, offered| {
-            build(version, sum, Some(proof.clone())).is_released(offered, &keys)
+    fn proof_covers_one_file_of_one_version_for_its_channel() {
+        let (release, nightly, other) = (Signer::new(), Signer::new(), Signer::new());
+        let keys = Keys {
+            release: release.public().leak(),
+            nightly: nightly.public().leak(),
         };
-        assert!(released("0.4.2", "abc", &good, offered).is_ok());
-        assert!(released("0.4.2", "def", &good, offered).is_err());
-        assert!(released("0.4.3", "abc", &good, offered).is_err());
-        assert!(released("0.4.2", "abc", &proof(&other, list), offered).is_err());
-        let withdrawn = released("0.4.2", "abc", &good, Version::new(0, 4, 1));
-        assert!(matches!(withdrawn, Err(Unfit::NotOffered { .. })));
-        assert!(
-            build("0.4.2", "abc", None)
-                .is_released(offered, &keys)
-                .is_err()
-        );
+        let list = |is_for| {
+            format!(
+                "mehd 0.4.2\nbuild 9\nfor {is_for}\nabc  mehd-linux-x64  7\ndef  mehd-linux-arm64  7\n"
+            )
+        };
+        let signed = |version: &str, sum: &str, by: &Signer, is_for, channel| {
+            let proof = proof(by, &list(is_for));
+            build(version, sum, Some(proof)).is_signed_for(channel, keys)
+        };
+        use Channel::{Dev, Nightly, Production};
+        assert!(signed("0.4.2", "abc", &release, "production", Production).is_ok());
+        assert!(signed("0.4.2", "abc", &release, "production", Nightly).is_ok());
+        assert!(signed("0.4.2", "abc", &nightly, "nightly", Nightly).is_ok());
+        for channel in [Production, Dev] {
+            let refused = signed("0.4.2", "abc", &nightly, "nightly", channel);
+            assert!(matches!(refused, Err(Unfit::OtherChannel)));
+        }
+        assert!(signed("0.4.2", "def", &release, "production", Production).is_err());
+        assert!(signed("0.4.3", "abc", &release, "production", Production).is_err());
+        assert!(signed("0.4.2", "abc", &other, "production", Production).is_err());
+        let unsigned = build("0.4.2", "abc", None).is_signed_for(Production, keys);
+        assert!(matches!(unsigned, Err(Unfit::Unsigned)));
     }
 }

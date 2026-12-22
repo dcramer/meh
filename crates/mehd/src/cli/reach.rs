@@ -1,6 +1,7 @@
 use crate::{
     config::{self, Config, Role},
     door,
+    home::Home,
     problem::{Exit, Problem, Result},
 };
 use meh_link::{
@@ -18,7 +19,7 @@ use meh_proto::id::DeviceId;
 use serde::Deserialize;
 use std::{
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const REACH: Duration = Duration::from_secs(20);
@@ -84,6 +85,24 @@ pub fn way() -> Result<Option<Way>> {
     }))
 }
 
+pub fn with_itself(
+    home: &Home,
+    device: DeviceId,
+    name: String,
+    key: &DeviceKey,
+    port: u16,
+) -> std::io::Result<Paired> {
+    let certificate = GatewayCertificate::load_or_create(&home.0)?;
+    Ok(Paired {
+        device,
+        gateway: device,
+        gateway_key: key.public(),
+        gateway_name: name,
+        addresses: vec![format!("127.0.0.1:{port}")],
+        certificate: Bytes(certificate.fingerprint().to_vec()),
+    })
+}
+
 fn computer() -> Result<Option<Way>> {
     let home = config::home();
     let [settings, key, certificate] =
@@ -96,18 +115,10 @@ fn computer() -> Result<Option<Way>> {
     let key = DeviceKey::load_or_create(&key)?;
     let (paired, gateway_is_here) = match config.role {
         Role::Worker { paired, .. } => (*paired, false),
-        Role::Gateway { port, .. } if certificate.exists() => {
-            let certificate = GatewayCertificate::load_or_create(&home.0)?;
-            let paired = Paired {
-                device: config.device,
-                gateway: config.device,
-                gateway_key: key.public(),
-                gateway_name: config.name,
-                addresses: vec![format!("127.0.0.1:{port}")],
-                certificate: Bytes(certificate.fingerprint().to_vec()),
-            };
-            (paired, true)
-        }
+        Role::Gateway { port, .. } if certificate.exists() => (
+            with_itself(&home, config.device, config.name, &key, port)?,
+            true,
+        ),
         Role::Gateway { .. } => return Err(door::not_running()),
         Role::Undecided | Role::Joining { .. } => return Ok(None),
     };
@@ -231,6 +242,35 @@ impl Reach {
 
     pub async fn ask<E: Endpoint>(&self, asked: E) -> Result<E::Answer> {
         self.told(self.client.ask(asked).await)
+    }
+
+    pub async fn ask_once_ready<E: Endpoint + Clone>(
+        &self,
+        asked: &E,
+        within: Duration,
+        mut waits: impl FnMut(&str),
+    ) -> Result<E::Answer> {
+        const AGAIN: Duration = Duration::from_secs(1);
+        let until = Instant::now() + within;
+        loop {
+            let error = match self.client.ask(asked.clone()).await {
+                Ok(answer) => return Ok(answer),
+                Err(error) => error,
+            };
+            let not_yet = matches!(
+                error,
+                ClientError::Refused {
+                    code: ErrorCode::Busy,
+                    ..
+                } | ClientError::Lost
+                    | ClientError::Unreachable { .. }
+            );
+            if !not_yet || Instant::now() > until {
+                return self.told(Err(error));
+            }
+            waits(&error.to_string());
+            tokio::time::sleep(AGAIN).await;
+        }
     }
 
     pub async fn news(&self) -> Result<Stream<News>> {

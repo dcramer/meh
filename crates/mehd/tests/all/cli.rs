@@ -186,7 +186,9 @@ async fn on_a_worker_only_its_gateway_or_a_client_looks_after_your_devices() {
     let said = run("meh");
     assert_eq!(said.code, 0, "{}", said.problem);
     assert!(said.out.contains("connected to atlas"), "{}", said.out);
-    assert!(run("meh --json").json()["others"].is_null());
+    let status = run("meh --json").json();
+    assert!(status["others"].is_null());
+    assert_eq!(status["channel"], "dev");
     let update = run("meh update --check");
     assert_eq!(update.code, 0, "{}", update.problem);
 
@@ -538,9 +540,13 @@ async fn a_mehd_you_built_takes_the_next_one_once_it_can_be_put_in_place() {
     let is_up = |said: &Said| said.out.contains("Listening");
     place.until("meh status", is_up).await;
 
-    let none = place.run("meh update --from bin/node");
-    assert_eq!(none.code, 1);
-    assert!(none.problem.contains("can't be used"), "{}", none.problem);
+    let none = place.run("meh update --from bin");
+    assert_eq!(none.code, 2);
+    assert!(
+        none.problem.contains("needs a folder with a release.txt"),
+        "{}",
+        none.problem
+    );
 
     let updates = place.folder.join("home/.meh/updates");
     let in_its_way = updates.join("previous");
@@ -550,7 +556,7 @@ async fn a_mehd_you_built_takes_the_next_one_once_it_can_be_put_in_place() {
     let why = "Update failed: the old one couldn't be replaced: ";
     let failed = |said: &Said| said.out.contains(why);
     let said = place.until("meh update --check", failed).await;
-    assert!(said.out.contains("again within a day"), "{}", said.out);
+    assert!(!said.out.contains("again within a day"), "{}", said.out);
     let still = std::fs::read_to_string(place.folder.join("home/.meh/run/mehd.pid"));
     assert_eq!(still.unwrap().trim(), pid.to_string(), "it never stopped");
     assert!(std::fs::read(&mehd).unwrap() == own);
@@ -558,8 +564,7 @@ async fn a_mehd_you_built_takes_the_next_one_once_it_can_be_put_in_place() {
     assert!(!updates.join("trial.json").exists());
 
     std::fs::remove_dir(in_its_way).unwrap();
-    place.done("meh update");
-    let runs_it = |said: &Said| said.out.ends_with(" already.\n");
+    let runs_it = |said: &Said| said.code == 0 && said.out.contains(", your gateway, runs build ");
     place.until("meh update --from built", runs_it).await;
     assert!(std::fs::read(&mehd).unwrap() == newer);
     let nobody_waited_for = crate::runner_updates::zombie_children_of(pid);

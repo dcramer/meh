@@ -144,7 +144,7 @@ mod tests {
             version: "0.1.0-dev.2".into(),
             sum: sum.into(),
             size,
-            proof: None,
+            ..Build::default()
         }
     }
 

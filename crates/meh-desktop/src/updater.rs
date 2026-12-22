@@ -1,9 +1,7 @@
 use crate::{prefs::Folder, without_window};
 use meh_link::{
-    build::Proof,
-    notice::Notices,
-    pairing::Bytes,
-    release::{Feed, KEYS, ReleaseError, TAKES_ANY, Version},
+    notice::{Notice, Notices},
+    release::{BuildNumber, Channel, Feed, Keys, ReleaseError, Version},
 };
 use std::{
     io,
@@ -105,26 +103,27 @@ pub struct Updater {
     program: PathBuf,
     place: Place,
     downloads: PathBuf,
-    proof: PathBuf,
     notices: Notices,
+    nightlies: Option<Notices>,
     feed: Feed,
-    keys: &'static str,
+    keys: Keys,
 }
 
 impl Updater {
     pub fn new(folder: &Folder) -> Option<Self> {
-        if TAKES_ANY {
+        if Channel::built_for() == Channel::Dev {
             return None;
         }
+        let keys = Keys::BUILT_IN?;
         let program = std::env::current_exe().ok()?.canonicalize().ok()?;
         let updater = Self {
             place: Place::of(&program),
             program,
             downloads: folder.0.join("updates"),
-            proof: folder.0.join("release.json"),
-            notices: Notices::new(&folder.0)?,
+            notices: Notices::of_releases(keys, &folder.0),
+            nightlies: Notices::of_nightlies(keys, &folder.0),
             feed: Feed::default(),
-            keys: KEYS?,
+            keys,
         };
         let _ = std::fs::remove_dir_all(&updater.downloads);
         if let Some(notice) = updater.notices.kept() {
@@ -144,33 +143,28 @@ impl Updater {
         }
     }
 
-    pub async fn newer(&self) -> Result<Option<Version>> {
-        let notice = self.notices.look().await?;
-        notice.apply_to_reports();
-        let offered = notice.version;
-        Ok(Some(offered).filter(|offered| *offered > Version::own()))
-    }
-
-    pub async fn proof(&self) -> Option<Proof> {
-        let own = Version::own();
-        let notice = self.notices.kept().filter(|it| it.version == own)?.text;
-        let kept = std::fs::read(&self.proof).ok();
-        let kept = kept.and_then(|kept| serde_json::from_slice::<(String, Proof)>(&kept).ok());
-        if let Some((_, proof)) = kept.filter(|(version, _)| *version == own.to_string()) {
-            return Some(Proof { notice, ..proof });
-        }
-        let (release, signature) = self.feed.signed(own).await.ok()?;
-        let proof = Proof {
-            release: String::from_utf8(release).ok()?,
-            signature: Bytes(signature),
-            notice,
+    pub async fn newer(&self, channel: Channel) -> Result<Option<Newer>> {
+        let release = self.notices.look().await?;
+        release.apply_to_reports();
+        let follows = app_follows(channel);
+        let nightlies = self.nightlies.as_ref();
+        let nightlies = nightlies.filter(|_| follows == Channel::Nightly && !release.no_nightlies);
+        let nightly = match nightlies {
+            Some(nightlies) => Some(nightlies.look().await?),
+            None => None,
         };
-        let kept = serde_json::to_vec(&(own.to_string(), &proof)).ok()?;
-        let _ = std::fs::write(&self.proof, kept);
-        Some(proof)
+        let leaves_nightlies =
+            follows == Channel::Production && Channel::built_for() == Channel::Nightly;
+        let own = BuildNumber::own();
+        Ok(newest(&release, nightly.as_ref(), own, leaves_nightlies))
     }
 
-    pub async fn prepare(&self, version: Version) -> Result<Prepared> {
+    pub async fn prepare(&self, newer: Newer) -> Result<Prepared> {
+        let version = newer.version;
+        let keys = match newer.is_nightly {
+            true => self.keys,
+            false => self.keys.release_only(),
+        };
         let Some(package) = self.place.package() else {
             return Err(UpdateError::ByHand(self.by_hand().unwrap_or(NOT_WRITABLE)));
         };
@@ -181,14 +175,40 @@ impl Updater {
         };
         std::fs::create_dir_all(&folder).map_err(write)?;
         let download = folder.join(&package);
-        self.feed
-            .get(version, &package, self.keys, &download)
-            .await?;
+        self.feed.get(version, &package, keys, &download).await?;
         let place = self.place.clone();
         meh_telemetry::blocking(move || place.unpack(&download, version))
             .await
             .unwrap_or(Err(UpdateError::Stopped))
     }
+}
+
+pub fn app_follows(channel: Channel) -> Channel {
+    match channel {
+        Channel::Dev => Channel::built_for(),
+        channel => channel,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Newer {
+    pub version: Version,
+    pub is_nightly: bool,
+}
+
+fn newest(
+    release: &Notice,
+    nightly: Option<&Notice>,
+    own: BuildNumber,
+    leaves_nightlies: bool,
+) -> Option<Newer> {
+    let nightly = nightly.filter(|nightly| nightly.build > release.build);
+    let newest = nightly.unwrap_or(release);
+    let is_newer = newest.build > own || (leaves_nightlies && newest.build == own);
+    is_newer.then_some(Newer {
+        version: newest.version,
+        is_nightly: nightly.is_some(),
+    })
 }
 
 #[derive(Debug)]
@@ -394,6 +414,50 @@ mod tests {
 
     fn version(text: &str) -> Version {
         text.parse().unwrap()
+    }
+
+    fn notice(says: &str, build: u32) -> Notice {
+        Notice {
+            at: 0,
+            version: version(says),
+            build: BuildNumber::new(build),
+            no_nightlies: false,
+            newest_agents: Default::default(),
+            newest_commands: Default::default(),
+            reports: Default::default(),
+            text: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_highest_build_number_of_its_channel_is_the_newest() {
+        let release = notice("0.2.0", 20);
+        let (old, new) = (notice("0.2.0-dev.19", 19), notice("0.3.0-dev.30", 30));
+        let found = |nightly, own, leaves| {
+            let newer = newest(&release, nightly, BuildNumber::new(own), leaves)?;
+            Some((newer.version.to_string(), newer.is_nightly))
+        };
+        let release_is_newer = Some(("0.2.0".to_owned(), false));
+        assert_eq!(found(None, 10, false), release_is_newer);
+        assert_eq!(found(Some(&old), 10, false), release_is_newer);
+        let nightly_is_newer = Some(("0.3.0-dev.30".to_owned(), true));
+        assert_eq!(found(Some(&new), 25, false), nightly_is_newer);
+        assert_eq!(found(Some(&new), 30, false), None);
+        assert_eq!(found(None, 20, false), None);
+        assert_eq!(
+            found(None, 20, true),
+            release_is_newer,
+            "it's the signed release"
+        );
+        assert_eq!(found(None, 21, true), None, "never to a lower number");
+    }
+
+    #[test]
+    fn a_gateway_on_dev_leaves_an_app_on_its_own_channel() {
+        assert_eq!(app_follows(Channel::Dev), Channel::built_for());
+        for channel in [Channel::Production, Channel::Nightly] {
+            assert_eq!(app_follows(channel), channel);
+        }
     }
 
     #[test]

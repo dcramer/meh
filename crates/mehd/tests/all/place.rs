@@ -6,9 +6,11 @@ use meh_link::{
         settings::{Change, SetupPart},
         threads::{AnswerQuestion, ArchiveThread, ListEvents},
     },
+    build::sum_of,
     client::{Client, Paired},
     keys::DeviceKey,
     problem::{Problem, Reason},
+    release::{BuildNumber, VERSION},
     shared::Where,
 };
 use meh_proto::{
@@ -17,6 +19,7 @@ use meh_proto::{
     extension::Notes,
     id::{ProfileId, ProjectId, QuestionId, ThreadId},
     profile::{Account, Harness},
+    system::System,
     thread::Summary,
 };
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
@@ -468,11 +471,28 @@ impl Place {
     }
 
     pub fn has_a_newer_mehd_built(&self) -> Vec<u8> {
-        let built = self.folder.join("built");
+        let folder = self.folder.join("built");
+        std::fs::create_dir(&folder).unwrap();
+        let name = System::OF_THE_MEHD_HERE.mehd();
+        let built = folder.join(name);
         std::fs::copy(self.has_its_own_mehd(), &built).unwrap();
         let mut file = std::fs::File::options().append(true).open(&built).unwrap();
         file.write_all(b"newer").unwrap();
-        std::fs::read(&built).unwrap()
+        let newer = std::fs::read(&built).unwrap();
+        let keys = option_env!("MEH_RELEASE_KEYS").unwrap_or_default();
+        let keys: String = keys
+            .split_whitespace()
+            .map(|key| format!("key {key}\n"))
+            .collect();
+        let list = format!(
+            "mehd {}\nbuild {}\nfor dev\n{keys}{}  {name}  {}\n",
+            VERSION,
+            BuildNumber::own(),
+            sum_of(&built).unwrap(),
+            newer.len()
+        );
+        std::fs::write(folder.join("release.txt"), list).unwrap();
+        newer
     }
 
     pub fn stop_runners(&self) {
