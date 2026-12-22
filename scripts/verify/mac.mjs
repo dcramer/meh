@@ -1,7 +1,7 @@
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { pretendAgent } from './agent.mjs';
 import { quoted } from './guests.mjs';
 import {
   Home, INSTALL, REFUSED, installsByCommand, isSo, rebooted, refusesAWrongSignature, runs, setsUpByItself, showsAThread, theAppUpdates, theGatewayUpdates,
@@ -22,7 +22,6 @@ const ASKS_FOR_THE_SYSTEM = ['UserNotificationCenter', 'CoreServicesUIAgent', 'S
 const BAD = `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>bad</string><key>CFBundleIdentifier</key><string>tools.meh.bad</string><key>CFBundleName</key><string>Bad</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`;
 const COPY_WITH_FINDER = `osascript -e 'with timeout of 60 seconds' -e 'tell application "Finder" to duplicate (POSIX file "/Volumes/meh/meh.app" as alias) to (POSIX file "/Applications" as alias)' -e 'end timeout'`;
 
-const tar = (...args) => execFileSync('tar', ['-cf', '-', ...args], { maxBuffer: 1 << 29 });
 const mehdOf = (release, chip) => ({ ...release, mehd: sumOf(join(release.folder, `mehd-darwin-${chip}`)) });
 
 class Mac extends Home {
@@ -36,8 +35,9 @@ class Mac extends Home {
     await guests.boot(guest);
     guests.run(guest, `mkdir -p ~/releases/${offered} && echo nothing yet > ~/releases/${offered}/install`);
     await guests.serve(guest, offered);
-    guests.run(guest, 'cat > ~/pretend-agent.sh', { input: readFileSync(join(here, 'pretend-agent.sh')) });
-    guests.run(guest, '/bin/sh ~/pretend-agent.sh', { input: tar('-C', root, 'scripts/look', 'crates/meh-extensions/examples') });
+    const { sets, brings } = pretendAgent();
+    guests.run(guest, 'cat > ~/pretend-agent.sh', { input: sets });
+    guests.run(guest, '/bin/sh ~/pretend-agent.sh', { input: brings });
     guests.run(guest, HAS_AGENTS);
     await guests.send(guest, this.client, ['meh-verify'], `${HOME}/.local/bin`);
   }

@@ -1,14 +1,11 @@
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
+import { pretendAgent, tar } from './agent.mjs';
 import { Guests } from './guests.mjs';
 import { Home, INSTALL, REFUSED, WALLPAPER, installsByCommand, isSo, rebooted, refusesAWrongSignature, runs, setsUpByItself, showsAThread, theAppUpdates, theGatewayUpdates } from './home.mjs';
 
 const here = import.meta.dirname;
-const root = resolve(here, '../..');
 const ON_SCREEN = 'export $(systemctl --user show-environment | grep -E "^(DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS)=") GDK_BACKEND=x11';
-
-const tar = (...args) => execFileSync('tar', ['-cf', '-', ...args], { maxBuffer: 1 << 29 });
 
 class Linux extends Home {
   constructor({ releases, offered, client, ...given }) {
@@ -25,9 +22,10 @@ class Linux extends Home {
 127.0.1.1 ${guest}" | sudo tee -a /etc/hosts > /dev/null
       for key in picture-uri picture-uri-dark; do gsettings set org.gnome.desktop.background $key ''; done
       gsettings set org.gnome.desktop.background primary-color '#${WALLPAPER}'; gsettings set org.gnome.desktop.background color-shading-type solid`, { input: certificate });
-    this.guests.run(guest, 'cat > ~/pretend-agent.sh', { input: readFileSync(join(here, 'pretend-agent.sh')) });
+    const { sets, brings } = pretendAgent();
+    this.guests.run(guest, 'cat > ~/pretend-agent.sh', { input: sets });
     this.guests.run(guest, 'cat > ~/screen.py', { input: readFileSync(join(here, 'screen.py')) });
-    this.guests.run(guest, 'sh ~/pretend-agent.sh', { input: tar('-C', root, 'scripts/look', 'crates/meh-extensions/examples') });
+    this.guests.run(guest, 'sh ~/pretend-agent.sh', { input: brings });
     this.guests.run(guest, 'mkdir -p ~/.local/bin && tar -xf - -C ~/.local/bin', { input: tar('-C', this.client, 'meh-verify') });
   }
 
