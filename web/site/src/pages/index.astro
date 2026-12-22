@@ -2,10 +2,11 @@
 import Splash from "../Splash.astro";
 ---
 
-<Splash title="meh" description="A meta-harness that runs on your devices and works with any client. We named it accordingly.">
+<Splash title="meh" description="A meta-harness, named accordingly. Agents run on your own server, and you pick them up from any device.">
 <main>
   <h1>Good <br><span class="morning">morning.</span><span class="afternoon">afternoon.</span><span class="evening">evening.</span></h1>
-  <p>A meta-harness that runs on your devices and works with any client. <span class="together">We named it accordingly.</span></p>
+  <p>A meta-harness, <span class="together">named accordingly.</span> Agents run on your own server, and you pick them up from any device.</p>
+  <div class="actions">
   <div class="get">
     <div class="download">
       <a href="/download"><b>Download</b><small>For macOS, Windows and Linux</small></a>
@@ -20,6 +21,8 @@ import Splash from "../Splash.astro";
       <a href="/download/linux-arm64"><svg aria-hidden="true"><use href="#linux"/></svg>Linux on arm64</a>
     </div>
     <small class="phone" hidden>This is for your computer.</small>
+  </div>
+  <a class="learn" href="/docs/">Learn more</a>
   </div>
   <a class="more" href="/iphone/">Get the iPhone beta</a>
 </main>

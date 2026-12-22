@@ -72,11 +72,24 @@ p a, .more { color: inherit; text-underline-offset: 4px; }
 .more { padding: 8px 0; font-size: 17px; }
 .together { white-space: nowrap; }
 
+.actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; max-width: 41vw; }
+.learn {
+  display: flex;
+  align-items: center;
+  min-height: 64px;
+  padding: 8px 24px;
+  border-radius: 12px;
+  background-color: color-mix(in srgb, var(--text) 13%, var(--ink));
+  color: var(--text);
+  font-size: 20px;
+  font-weight: 600;
+  text-decoration: none;
+}
 .get { position: relative; width: fit-content; max-width: 100%; }
 button { border: 0; font: inherit; cursor: pointer; }
 .download { display: flex; gap: 1px; width: fit-content; max-width: 100%; border-radius: 12px; overflow: hidden; }
 .download :is(a, button) { background-color: var(--button); color: var(--on-button); }
-.download :is(a, button):hover { background-image: linear-gradient(rgb(128 128 128 / 0.19) 0 0); }
+.learn:hover, .download :is(a, button):hover { background-image: linear-gradient(rgb(128 128 128 / 0.19) 0 0); }
 .download a {
   display: flex;
   flex-direction: column;
@@ -124,6 +137,7 @@ button { border: 0; font: inherit; cursor: pointer; }
   main { justify-content: flex-start; padding: min(88vw, 550px) 0 4px; }
   h1 { font-size: min(78px, (100vw - 2 * var(--side)) / 5.4); }
   p { max-width: 24em; }
+  .actions { max-width: 100%; }
   .systems { position: static; margin-top: 8px; }
   .systems a { min-height: 44px; }
 }

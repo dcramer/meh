@@ -204,7 +204,7 @@ corporate. It's stiff, or it explains the plumbing:
 | We'd say | Not |
 | --- | --- |
 | Good evening. | Ship faster while you sleep! |
-| A meta-harness that runs on your devices and works with any client. We named it accordingly. | The next-generation agent platform |
+| A meta-harness, named accordingly. Agents run on your own server, and you pick them up from any device. | The next-generation agent platform |
 | Nothing needs you. Meh. | You're all caught up! 🎉 |
 | Updating | Updating. This app is sending it. |
 | 0.4.4 crashed, so meh rolled it back. | 0.4.4 crashed, so it went back. |
