@@ -22,7 +22,7 @@ case "$triple" in
     strip=strip program=meh-speech
     ;;
   *-apple-darwin)
-    export MACOSX_DEPLOYMENT_TARGET=12.0
+    . scripts/oldest-macos.sh
     strip=strip program=meh-speech
     ;;
   *) strip=strip program=meh-speech ;;

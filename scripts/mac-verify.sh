@@ -32,6 +32,8 @@ check_libraries() {
   bad=$(otool -L "$target" | awk 'NR > 1 { print $1 }' |
     grep -vE '^(/System/Library/|/usr/lib/|@rpath/|@executable_path/|@loader_path/)' || true)
   [ -z "$bad" ] || fail "$target links non-system libraries: $bad"
+  lost=$(otool -L "$target" | awk 'NR > 1 && $1 ~ /^@rpath\// { print $1 }')
+  [ -z "$lost" ] || otool -l "$target" | grep -q 'cmd LC_RPATH$' || fail "$target can't start: nothing in it says where @rpath is, for $lost"
 }
 
 check_binary() {

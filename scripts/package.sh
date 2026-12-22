@@ -30,12 +30,15 @@ version=${MEH_VERSION:-$(scripts/version.sh)}
 export MEH_VERSION="$version"
 numbers=${version%%-*}
 case "$version" in *-dev.*) build=${version#*-dev.} build=${build%%+*} ;; *) build=0 ;; esac
-if [ "$name" = mehd-darwin-x64 ] && ! arch -x86_64 /usr/bin/true 2> /dev/null; then
-  echo "can't try $name here, because this Mac has no Rosetta"
-else
-  said=$("$mehd" --version) || fail "$mehd doesn't run"
-  [ "${said##* }" = "$version" ] || fail "$mehd says it's $said, but this is $version"
-fi
+runs() {
+  if [ "$name" = mehd-darwin-x64 ] && ! arch -x86_64 /usr/bin/true 2> /dev/null; then
+    echo "can't try $1 here, because this Mac has no Rosetta"
+    return
+  fi
+  said=$("$1" --version) || fail "$1 doesn't run"
+  [ "${said##* }" = "$version" ] || fail "$1 says it's $said, but this is $version"
+}
+runs "$mehd"
 carry() {
   for one in $all; do
     [ "$one" = "${2:-}" ] || install -m 755 "$from/$one" "$1/"
@@ -87,6 +90,7 @@ if [ -n "$windows" ]; then
   exit
 fi
 
+case "$name" in mehd-darwin-*) . scripts/oldest-macos.sh ;; esac
 cargo build --locked --release -p meh-app --target "$triple"
 app="$work/meh-app"
 scripts/symbols.sh "$target/$triple/release/meh-app" "$app"
@@ -126,6 +130,7 @@ case "$name" in
     else
       scripts/mac-verify.sh --ad-hoc --app "$work/disk/meh.app" "$mehd"
     fi
+    runs "$bundle/MacOS/meh-app"
     ln -s /Applications "$work/disk/Applications"
     disk="$to/meh-mac-$chip.dmg"
     hdiutil create -quiet -ov -volname meh -srcfolder "$work/disk" -format UDZO "$disk"

@@ -59,8 +59,8 @@ if [ "$system" != Darwin ]; then
     cp "$stub" "$framework/$name.tbd.$$"
     mv "$framework/$name.tbd.$$" "$framework/$name.tbd"
   done
-  MACOSX_DEPLOYMENT_TARGET=12.0
-  export SDKROOT MACOSX_DEPLOYMENT_TARGET
+  export SDKROOT
+  . scripts/oldest-macos.sh
 fi
 # shellcheck disable=SC2086
 [ -z "$with_xcode" ] || cargo build --locked $release -p mehd $with_xcode

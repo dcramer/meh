@@ -289,6 +289,9 @@ test('mac-verify.sh checks Developer ID, team consistency, runtime, timestamp, e
       `printf '%s:\\n\\t/usr/lib/libSystem.B.dylib\\n' "$2"
 if [ -n "\${MOCK_BAD_LIB:-}" ]; then
   printf '\\t%s\\n' "$MOCK_BAD_LIB"
+fi
+if [ "$1" = -l ] && [ -n "\${MOCK_RPATH:-}" ]; then
+  printf '          cmd LC_RPATH\\n'
 fi`,
     );
     await writeProgram(join(bin, 'xcrun'), 'exit "${MOCK_STAPLER_FAIL:-0}"');
@@ -324,6 +327,13 @@ fi`,
     const badLib = run('sh', [script('mac-verify.sh'), '--app', app], { ...env, MOCK_BAD_LIB: '/opt/homebrew/lib/libfoo.dylib' });
     assert.notEqual(badLib.status, 0);
     assert.match(badLib.stderr, /non-system libraries/);
+
+    const nowhere = { ...env, MOCK_BAD_LIB: '@rpath/libswiftCoreMedia.dylib' };
+    const lostLib = run('sh', [script('mac-verify.sh'), '--app', app], nowhere);
+    assert.notEqual(lostLib.status, 0);
+    assert.match(lostLib.stderr, /nothing in it says where @rpath is, for @rpath\/libswiftCoreMedia\.dylib/);
+    const foundLib = run('sh', [script('mac-verify.sh'), '--app', app], { ...nowhere, MOCK_RPATH: '1' });
+    assert.equal(foundLib.status, 0, foundLib.stderr);
 
     const noEnt = run('sh', [script('mac-verify.sh'), '--app', app], {
       ...env,
@@ -417,7 +427,7 @@ test('package.sh notarizes with .p8 key and dumps Apple log on rejection', async
     await writeProgram(join(mehds, 'mehd-linux-arm64'), 'echo "mehd 0.1.0"');
 
     await mkdir(join(folder, 'target/aarch64-apple-darwin/release'), { recursive: true });
-    await writeFile(join(folder, 'target/aarch64-apple-darwin/release/meh-app'), 'fake-app', { mode: 0o755 });
+    await writeFile(join(folder, 'target/aarch64-apple-darwin/release/meh-app'), '#!/bin/sh\necho "meh 0.1.0"\n', { mode: 0o755 });
 
     await writeProgram(join(bin, 'uname'), 'echo Darwin');
     await writeProgram(
@@ -523,6 +533,12 @@ esac`,
     assert.notEqual(rejected.status, 0);
     assert.match(rejected.stderr, /APPLE_REJECTION_DETAIL/);
     assert.match(rejected.stderr, /Invalid/);
+
+    const built = join(folder, 'target/aarch64-apple-darwin/release/meh-app');
+    await writeFile(built, '#!/bin/sh\necho "dyld: Library not loaded" >&2\nexit 134\n');
+    const cantStart = run('sh', [script('package.sh'), join(mehds, 'mehd-darwin-arm64'), out], env);
+    assert.notEqual(cantStart.status, 0);
+    assert.match(cantStart.stderr, /meh\.app\/Contents\/MacOS\/meh-app doesn't run/);
   } finally {
     await rm(folder, { recursive: true });
   }
