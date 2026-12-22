@@ -131,13 +131,14 @@ async fn looks(gateway: Gateway, _: String) -> Did {
         };
         (github, Look::begins(&mut view, now), all)
     });
-    let found = asking::built(&github, all.keys()).await?;
+    let found = asking::built(&github, all.keys()).await;
     gateway.with(|core| {
         let mut view = core.view();
         if !look.counts(&view) {
             return;
         }
-        for built in found.into_iter().filter(|built| built.is_over(true)) {
+        let built = found.values().flatten();
+        for built in built.filter(|built| built.is_over(true)) {
             for worker in all.get(&built.of).into_iter().flatten() {
                 let is = Box::new(built.clone());
                 let at_ms = look.asked_ms;
@@ -145,5 +146,6 @@ async fn looks(gateway: Gateway, _: String) -> Did {
             }
         }
     });
-    Ok(Next::Never)
+    let trouble = found.into_values().find_map(Result::err);
+    trouble.map_or(Ok(Next::Never), |trouble| Err(trouble.into()))
 }

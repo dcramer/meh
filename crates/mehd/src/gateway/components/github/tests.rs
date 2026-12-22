@@ -80,6 +80,7 @@ pub(super) struct Seen {
     is_open_already: bool,
     pub(super) most_at_once: Option<usize>,
     pub(super) points_left: Option<u64>,
+    pub(super) loses_later_pages: bool,
     pub(super) rest: BTreeMap<String, Value>,
     pub(super) commits: BTreeMap<String, Value>,
 }
@@ -333,16 +334,23 @@ async fn says(Shared(github): Shared<Pretend>, Json(asked): Json<Value>) -> Resp
         return Json(json!({"data": null, "errors": errors})).into_response();
     }
     let most = github.seen.lock().unwrap().most_at_once;
-    if most.is_some_and(|most| numbers.len() > most) {
+    let repositories = query.matches(": repository(").count();
+    if most.is_some_and(|most| repositories > most) {
         let error = json!({
             "type": "RESOURCE_LIMITS_EXCEEDED", "path": ["p1", "pullRequest", "reviewThreads"],
             "message": "Resource limits for this query exceeded.",
         });
-        let some = json!({"p0": {"pullRequest": {"number": numbers[0]}}});
+        let some = json!({"p0": {"pullRequest": {"number": numbers.first()}}});
         return Json(json!({"data": some, "errors": [error]})).into_response();
     }
     if let Some(said) = about_opening(query, is_open_already) {
         return Json(said).into_response();
+    }
+    let loses_later_pages = github.seen.lock().unwrap().loses_later_pages;
+    if loses_later_pages && query.contains("after: ") {
+        let letter = if query.contains(" c0: ") { "c0" } else { "p0" };
+        let error = json!({"message": "Something went wrong", "path": [letter]});
+        return Json(json!({"data": {letter: null}, "errors": [error]})).into_response();
     }
     if query.contains(" b0: ") {
         let said = about_branches(query, &github.seen.lock().unwrap());
@@ -357,7 +365,8 @@ async fn says(Shared(github): Shared<Pretend>, Json(asked): Json<Value>) -> Resp
                 .iter()
                 .find(|(commit, _)| asked.contains(*commit));
             let its = its.map_or(Value::Null, |(commit, contexts)| {
-                let rollup = json!({"contexts": {"nodes": contexts}});
+                let info = json!({"hasNextPage": loses_later_pages, "endCursor": "1"});
+                let rollup = json!({"contexts": {"nodes": contexts, "pageInfo": info}});
                 json!({"oid": commit, "statusCheckRollup": rollup})
             });
             let its = match asked.contains("pullRequest(number") {
@@ -384,7 +393,10 @@ async fn says(Shared(github): Shared<Pretend>, Json(asked): Json<Value>) -> Resp
         its.map_or("acme/api", |its| its.into)
     };
     let each = numbers.iter().enumerate().map(|(at, number)| {
+        let info = json!({"hasNextPage": loses_later_pages, "endCursor": "1"});
+        let rollup = json!({"contexts": {"nodes": [], "pageInfo": info}});
         let pr = json!({
+            "commits": {"nodes": [{"commit": {"statusCheckRollup": rollup}}]},
             "id": format!("PR_{number}"), "number": number, "title": title, "state": state,
             "url": format!("https://github.com/{}/pull/{number}", into(&number.to_string())), "isDraft": false,
             "headRefName": "meh/fix-it", "headRefOid": "a".repeat(40),

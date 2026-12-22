@@ -2,6 +2,7 @@ use super::{
     super::tests::{HOUR, Pretend, has_a_project, is_signed_in, with},
     *,
 };
+use crate::gateway::shared::trouble::Trouble;
 use crate::{
     gateway::bench::{Bench, Worker},
     now_ms,
@@ -10,6 +11,7 @@ use meh_link::api::{Report, What};
 use meh_proto::{
     event::{Awaited, Checks, Wait},
     id::{ProjectId, ThreadId, WaitId},
+    pr::PrId,
     watched::{Built, Watched},
 };
 use serde_json::{Value, json};
@@ -131,6 +133,34 @@ async fn once_github_allows_no_more_it_rests_until_it_does() {
         })
     };
     meh_testing::until(is_due, |is_due| !is_due).await;
+}
+
+#[tokio::test]
+async fn builds_that_are_too_much_for_github_are_asked_about_in_parts() {
+    let mut its = Watching::begins().await;
+    its.github.set(|seen| seen.most_at_once = Some(1));
+    its.waits_for(&[commit('a'), commit('b'), commit('c')]);
+    let mut heard = [its.hears().await, its.hears().await, its.hears().await];
+    heard.sort_by_key(|built| built.of.clone());
+    assert_eq!(heard.map(|built| built.of), ['a', 'b', 'c'].map(commit));
+}
+
+#[tokio::test]
+async fn checks_that_cant_all_be_read_arent_taken_for_all_of_them() {
+    let its = Watching::begins().await;
+    its.github.set(|seen| {
+        let passed = json!([check("lint", Some("SUCCESS"))]);
+        seen.commits.insert("a".repeat(40), passed);
+        seen.loses_later_pages = true;
+    });
+    let gateway = &its.bench.gateway;
+    let github = gateway.with(|core| core.view().github().clone());
+    let all = [commit('a')];
+    let built = asking::built(&github, all.iter()).await;
+    assert!(matches!(built[&all[0]], Err(Trouble::Unreachable(_))));
+    let pr = [PrId::new("acme/api", 1).unwrap()];
+    let read = asking::read(&github, &pr).await.unwrap();
+    assert!(read[&pr[0]].is_err(), "{:?}", read[&pr[0]]);
 }
 
 #[tokio::test]

@@ -14,17 +14,50 @@ use meh_proto::{
 use reqwest::Method;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, fmt::Write};
+use std::{
+    collections::BTreeMap,
+    fmt::{self, Write},
+};
 
 const PEEKED_AT_ONCE: usize = 20;
 const READ_AT_ONCE: usize = 20;
 const FOUND_AT_ONCE: usize = 20;
+const BUILT_AT_ONCE: usize = 20;
 const PAGES: usize = 20;
 const TOO_MUCH_AT_ONCE: &str = "RESOURCE_LIMITS_EXCEEDED";
 const IS_THERE_ALREADY: &str = "already exists";
 const CANT_BE_SEEN: [&str; 2] = ["NOT_FOUND", "FORBIDDEN"];
 
-pub type Each<T> = BTreeMap<PrId, Result<T>>;
+pub type Each<T, K = PrId> = BTreeMap<K, Result<T>>;
+
+struct Said {
+    is: Value,
+    errors: Vec<Value>,
+}
+
+struct Page {
+    is: Value,
+    contexts: Value,
+}
+
+struct WithChecks {
+    is: Value,
+    checks: Vec<Value>,
+}
+
+fn cant_be_seen(error: &Value) -> bool {
+    let kind = error["type"].as_str();
+    kind.is_some_and(|kind| CANT_BE_SEEN.contains(&kind))
+}
+
+fn within(owner: &str, name: &str, fields: &str) -> String {
+    let (owner, name) = (json!(owner), json!(name));
+    format!("repository(owner: {owner}, name: {name}) {{ {fields} }}")
+}
+
+fn halves(repository: &str) -> (&str, &str) {
+    repository.split_once('/').unwrap_or_default()
+}
 
 async fn tell(github: &GitHub, mutation: &str, input: Value) -> Result<Value> {
     let kind = format!("{}{}Input", mutation[..1].to_uppercase(), &mutation[1..]);
@@ -100,13 +133,17 @@ pub struct Branch {
     pub name: String,
 }
 
-fn newest_from(repository: &Value, errors: &[Value], path: &str) -> Result<Option<PrId>> {
-    let parent = &repository["parent"];
+impl fmt::Display for Branch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} in {}", self.name, self.repository)
+    }
+}
+
+fn newest_from(Said { is, errors }: &Said) -> Result<Option<PrId>> {
+    let parent = &is["parent"];
     let is_whole = |its: &Value| its["pullRequests"].is_object();
-    let Some(own) = repository["id"].as_str().filter(|_| is_whole(repository)) else {
-        let why = errors.iter().find(|error| error["path"][0] == path);
-        let is_known = why.is_some_and(|why| CANT_BE_SEEN.contains(&&*text(&why["type"])));
-        return match is_known {
+    let Some(own) = is["id"].as_str().filter(|_| is_whole(is)) else {
+        return match errors.first().is_some_and(cant_be_seen) {
             true => Ok(None),
             false => Err(Trouble::Unreachable("GitHub")),
         };
@@ -114,41 +151,29 @@ fn newest_from(repository: &Value, errors: &[Value], path: &str) -> Result<Optio
     if parent.is_object() && !is_whole(parent) {
         return Err(Trouble::Unreachable("GitHub"));
     }
-    let all = nodes(&repository["pullRequests"]).chain(nodes(&parent["pullRequests"]));
+    let all = nodes(&is["pullRequests"]).chain(nodes(&parent["pullRequests"]));
     let its = all.filter(|pr| pr["headRepository"]["id"] == own);
     let newest = its.max_by_key(|pr| text(&pr["createdAt"]));
     Ok(newest.and_then(|pr| PrId::of_url(pr["url"].as_str()?)))
 }
 
-pub async fn find(
-    github: &GitHub,
-    branches: &[Branch],
-) -> Result<BTreeMap<Branch, Result<Option<PrId>>>> {
-    let mut found = BTreeMap::new();
+fn asks_for_newest(branch: &Branch) -> String {
+    let (owner, name) = halves(&branch.repository);
+    let open = format!(
+        "pullRequests(first: 100, states: OPEN, headRefName: {},
+            orderBy: {{ field: CREATED_AT, direction: DESC }}
+        ) {{ nodes {{ url createdAt headRepository {{ id }} }} }}",
+        json!(branch.name)
+    );
+    within(owner, name, &format!("id {open} parent {{ {open} }}"))
+}
+
+pub async fn find(github: &GitHub, branches: &[Branch]) -> Result<Each<Option<PrId>, Branch>> {
+    let mut found = Each::new();
     for some in branches.chunks(FOUND_AT_ONCE) {
-        let mut query = "query {".to_owned();
-        for (at, branch) in some.iter().enumerate() {
-            let (owner, name) = branch.repository.split_once('/').unwrap_or_default();
-            let (owner, name) = (json!(owner), json!(name));
-            let open = format!(
-                "pullRequests(first: 100, states: OPEN, headRefName: {},
-                    orderBy: {{ field: CREATED_AT, direction: DESC }}
-                ) {{ nodes {{ url createdAt headRepository {{ id }} }} }}",
-                json!(branch.name)
-            );
-            let _ = write!(
-                query,
-                " b{at}: repository(owner: {owner}, name: {name}) {{ id {open}
-                    parent {{ {open} }} }}"
-            );
-        }
-        query.push('}');
-        let (said, errors) = github.ask(&query, json!({})).await?;
-        found.extend(some.iter().enumerate().map(|(at, branch)| {
-            let path = format!("b{at}");
-            let newest = newest_from(&said[&path], &errors, &path);
-            (branch.clone(), newest)
-        }));
+        let each: Vec<_> = some.iter().map(|its| (its, asks_for_newest(its))).collect();
+        let said = of_each(github, 'b', &each).await?.into_iter();
+        found.extend(said.map(|(branch, said)| (branch, said.and_then(|its| newest_from(&its)))));
     }
     Ok(found)
 }
@@ -187,97 +212,144 @@ pub async fn change(github: &GitHub, pr: &PrDetail, change: &PrChange) -> Result
     tell(github, mutation, input).await.map(drop)
 }
 
-async fn of_each(github: &GitHub, each: &[(&PrId, &str)]) -> Result<Each<Value>> {
+async fn of_each<K: Ord + Clone + fmt::Display>(
+    github: &GitHub,
+    letter: char,
+    each: &[(&K, String)],
+) -> Result<Each<Said, K>> {
     let (mut found, mut left) = (Each::new(), vec![each]);
     while let Some(some) = left.pop() {
-        match of_some(github, some).await? {
-            Some(all) => found.extend(all),
-            None if some.len() > 1 => {
+        match (of_some(github, letter, some).await?, some) {
+            (Some(all), _) => found.extend(all),
+            (None, [(one, _)]) => {
+                let why = refused(format!("GitHub can't say all of {one} at once"));
+                found.insert((*one).clone(), Err(why));
+            }
+            (None, _) => {
                 let (one, other) = some.split_at(some.len() / 2);
                 left.extend([other, one]);
-            }
-            None => {
-                let each = some.iter().map(|(id, _)| (*id).clone());
-                let why = |id| refused(format!("GitHub can't say all of {id} at once"));
-                found.extend(each.map(|id| (id.clone(), Err(why(id)))));
             }
         }
     }
     Ok(found)
 }
 
-async fn of_some(github: &GitHub, each: &[(&PrId, &str)]) -> Result<Option<Each<Value>>> {
+async fn of_some<K: Ord + Clone>(
+    github: &GitHub,
+    letter: char,
+    each: &[(&K, String)],
+) -> Result<Option<Each<Said, K>>> {
     let mut query = "query {".to_owned();
-    for (at, (id, fields)) in each.iter().enumerate() {
-        let (owner, name) = (json!(id.owner()), json!(id.repository()));
-        let number = id.number();
-        let _ = write!(
-            query,
-            " p{at}: repository(owner: {owner}, name: {name}) {{ viewerDefaultMergeMethod
-                pullRequest(number: {number}) {{ number {fields} }} }}"
-        );
+    for (at, (_, asked)) in each.iter().enumerate() {
+        let _ = write!(query, " {letter}{at}: {asked}");
     }
     query.push('}');
     let (mut said, errors) = github.ask(&query, json!({})).await?;
     if errors.iter().any(|error| error["type"] == TOO_MUCH_AT_ONCE) {
         return Ok(None);
     }
-    let found = each.iter().enumerate().map(|(at, (id, _))| {
-        let name = format!("p{at}");
-        let why = errors
+    let found = each.iter().enumerate().map(|(at, (of, _))| {
+        let name = format!("{letter}{at}");
+        let its = errors
             .iter()
-            .find(|error| error["path"][0] == name.as_str());
-        let mut repository = said[&name].take();
-        let merges = repository["viewerDefaultMergeMethod"].take();
-        let mut pr = repository["pullRequest"].take();
-        let found = if pr.is_object() {
-            pr["merges"] = merges;
-            Ok(pr)
-        } else {
-            Err(refused(why.map_or_else(
-                || format!("GitHub can't find {id}"),
-                |why| text(&why["message"]),
-            )))
+            .filter(|error| error["path"][0] == name.as_str());
+        let said = Said {
+            is: said[&name].take(),
+            errors: its.cloned().collect(),
         };
-        ((*id).clone(), found)
+        ((*of).clone(), Ok(said))
     });
     Ok(Some(found.collect()))
 }
 
-async fn read_some(github: &GitHub, ids: &[PrId]) -> Result<Each<PrDetail>> {
-    let fields = format!("{FIELDS} {}", checks(None));
-    let all: Vec<_> = ids.iter().map(|id| (id, fields.as_str())).collect();
-    let found = of_each(github, &all).await?;
-    let mut every: BTreeMap<&PrId, Vec<Value>> = BTreeMap::new();
-    let mut page = found.clone();
+async fn with_checks<K: Ord + Clone + fmt::Display>(
+    github: &GitHub,
+    letter: char,
+    all: &[&K],
+    asks: impl Fn(&K, Option<&str>) -> String,
+    reads: impl Fn(&K, Said) -> Result<Page>,
+) -> Result<Each<WithChecks, K>> {
+    let mut found = Each::<WithChecks, K>::new();
+    let mut left: Vec<(&K, Option<String>)> = all.iter().map(|of| (*of, None)).collect();
     for _ in 0..PAGES {
-        let mut more = vec![];
-        for id in ids {
-            let Some(Ok(pr)) = page.get(id) else {
-                continue;
-            };
-            let contexts = contexts(pr);
-            let so_far = every.entry(id).or_default();
-            so_far.extend(nodes(contexts).cloned());
-            let info = &contexts["pageInfo"];
-            if let (true, Some(end)) = (info["hasNextPage"] == true, info["endCursor"].as_str()) {
-                more.push((id, checks(Some(end))));
-            }
-        }
-        if more.is_empty() {
+        if left.is_empty() {
             break;
         }
-        let more: Vec<_> = more.iter().map(|(id, fields)| (*id, &**fields)).collect();
-        page = of_each(github, &more).await?;
+        let each = left
+            .iter()
+            .map(|(of, after)| (*of, asks(of, after.as_deref())));
+        let each: Vec<_> = each.collect();
+        let mut said = of_each(github, letter, &each).await?;
+        let mut more = vec![];
+        for (of, after) in left {
+            let Some(said) = said.remove(of) else {
+                continue;
+            };
+            let is_there = |page: &Page| after.is_none() || page.contexts.is_object();
+            let page = said.and_then(|said| reads(of, said));
+            let page = page.and_then(|page| match is_there(&page) {
+                true => Ok(page),
+                false => Err(Trouble::Unreachable("GitHub")),
+            });
+            let Page { is, contexts } = match page {
+                Ok(page) => page,
+                Err(trouble) => {
+                    found.insert(of.clone(), Err(trouble));
+                    continue;
+                }
+            };
+            let empty = WithChecks { is, checks: vec![] };
+            let so_far = found.entry(of.clone()).or_insert(Ok(empty));
+            if let Ok(so_far) = so_far {
+                so_far.checks.extend(nodes(&contexts).cloned());
+            }
+            let info = &contexts["pageInfo"];
+            if let (true, Some(end)) = (info["hasNextPage"] == true, info["endCursor"].as_str()) {
+                more.push((of, Some(end.to_owned())));
+            }
+        }
+        left = more;
     }
-    let read = found.iter().map(|(id, pr)| {
-        let checks = every.remove(id).unwrap_or_default();
+    Ok(found)
+}
+
+fn asks_for_a_pr(id: &PrId, fields: &str) -> String {
+    let number = id.number();
+    let pr =
+        format!("viewerDefaultMergeMethod pullRequest(number: {number}) {{ number {fields} }}");
+    within(id.owner(), id.repository(), &pr)
+}
+
+fn pr_in(id: &PrId, Said { mut is, errors }: Said) -> Result<Value> {
+    let merges = is["viewerDefaultMergeMethod"].take();
+    let mut pr = is["pullRequest"].take();
+    if !pr.is_object() {
+        return Err(refused(errors.first().map_or_else(
+            || format!("GitHub can't find {id}"),
+            |why| text(&why["message"]),
+        )));
+    }
+    pr["merges"] = merges;
+    Ok(pr)
+}
+
+async fn read_some(github: &GitHub, ids: &[PrId]) -> Result<Each<PrDetail>> {
+    let asks = |id: &PrId, after: Option<&str>| {
+        let checks = of_last_commit(&checks(after));
+        let fields = if after.is_none() { FIELDS } else { "" };
+        asks_for_a_pr(id, &format!("{fields} {checks}"))
+    };
+    let reads = |id: &PrId, said| {
+        let is = pr_in(id, said)?;
+        let contexts = contexts(&is).clone();
+        Ok(Page { is, contexts })
+    };
+    let ids: Vec<_> = ids.iter().collect();
+    let found = with_checks(github, 'p', &ids, asks, reads).await?;
+    let read = found.into_iter().map(|(id, found)| {
         let odd = || refused(format!("GitHub said something odd about {id}"));
-        let pr = pr.as_ref().map_err(Clone::clone);
-        (
-            id.clone(),
-            pr.and_then(|pr| parse(pr, &checks).ok_or_else(odd)),
-        )
+        let pr = found.and_then(|its| parse(&its.is, &its.checks).ok_or_else(odd));
+        (id, pr)
     });
     Ok(read.collect())
 }
@@ -285,10 +357,14 @@ async fn read_some(github: &GitHub, ids: &[PrId]) -> Result<Each<PrDetail>> {
 pub async fn peek(github: &GitHub, ids: &[PrId]) -> Result<Each<String>> {
     let mut found = BTreeMap::new();
     for some in ids.chunks(PEEKED_AT_ONCE) {
-        let each: Vec<_> = some.iter().map(|id| (id, PEEKED)).collect();
-        let some = of_each(github, &each).await?;
+        let each = some.iter().map(|id| (id, asks_for_a_pr(id, PEEKED)));
+        let each: Vec<_> = each.collect();
+        let some = of_each(github, 'p', &each).await?;
         let mark = |pr: Value| hex(Sha256::new_with_prefix(pr.to_string()));
-        found.extend(some.into_iter().map(|(id, pr)| (id, pr.map(mark))));
+        found.extend(some.into_iter().map(|(id, said)| {
+            let pr = said.and_then(|said| pr_in(&id, said));
+            (id, pr.map(mark))
+        }));
     }
     Ok(found)
 }
@@ -333,36 +409,77 @@ const CHECKS: &str = "nodes {
 
 fn checks(after: Option<&str>) -> String {
     let after = after.map_or_else(String::new, |after| format!(", after: {}", json!(after)));
-    format!(
-        "commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{
-            contexts(first: 100{after}) {{ {CHECKS} }} }} }} }} }}"
-    )
+    format!("statusCheckRollup {{ contexts(first: 100{after}) {{ {CHECKS} }} }}")
 }
 
-pub async fn built(github: &GitHub, all: impl Iterator<Item = &Watched>) -> Result<Vec<Built>> {
+fn of_last_commit(fields: &str) -> String {
+    format!("commits(last: 1) {{ nodes {{ commit {{ {fields} }} }} }}")
+}
+
+pub async fn built(github: &GitHub, all: impl Iterator<Item = &Watched>) -> Each<Built, Watched> {
     let (runs, commits): (Vec<_>, Vec<_>) = all.partition(|of| matches!(of, Watched::Run { .. }));
-    let mut found = vec![];
+    let mut found = Each::new();
     for of in runs {
-        found.push(how_a_run_is(github, of).await?);
+        let run = how_a_run_is(github, of).await;
+        let is_failed = run.is_err();
+        found.insert(of.clone(), run);
+        if is_failed {
+            break;
+        }
     }
-    for some in commits.chunks(FOUND_AT_ONCE) {
-        found.extend(checks_of_commits(github, some).await?);
+    for some in commits.chunks(BUILT_AT_ONCE) {
+        match checks_of_commits(github, some).await {
+            Ok(built) => found.extend(built),
+            Err(trouble) => {
+                let failed = some.iter().map(|of| ((*of).clone(), Err(trouble.clone())));
+                found.extend(failed);
+                break;
+            }
+        }
     }
-    Ok(found)
+    found
 }
 
-fn commit_of(of: &Watched, its: &str) -> String {
-    match of {
-        Watched::PullRequest { number, .. } => format!(
-            "pullRequest(number: {number}) {{ commits(last: 1) {{ nodes {{ commit {{ {its} }} }} }} }}"
-        ),
-        Watched::Commit { commit, .. } => {
+fn asks_for_a_commit(of: &Watched, after: Option<&str>) -> String {
+    let its = format!("oid {}", checks(after));
+    let commit = match of {
+        Watched::PullRequest { number, .. } => {
             format!(
-                "object(oid: {}) {{ ... on Commit {{ {its} }} }}",
-                json!(commit)
+                "pullRequest(number: {number}) {{ {} }}",
+                of_last_commit(&its)
             )
         }
+        Watched::Commit { commit, .. } => {
+            let commit = json!(commit);
+            format!("object(oid: {commit}) {{ ... on Commit {{ {its} }} }}")
+        }
         Watched::Run { .. } => String::new(),
+    };
+    let (owner, name) = halves(of.repository());
+    within(owner, name, &commit)
+}
+
+fn commit_in(of: &Watched, Said { mut is, errors }: Said) -> Result<Page> {
+    let mut commit = match of {
+        Watched::PullRequest { .. } => is["pullRequest"]["commits"]["nodes"]
+            .get_mut(0)
+            .map(|its| its["commit"].take()),
+        Watched::Commit { .. } | Watched::Run { .. } => Some(is["object"].take()),
+    }
+    .unwrap_or_default();
+    if commit["oid"].is_string() {
+        let contexts = commit["statusCheckRollup"]["contexts"].take();
+        return Ok(Page {
+            is: commit,
+            contexts,
+        });
+    }
+    match errors.iter().all(cant_be_seen) {
+        true => Ok(Page {
+            is: Value::Null,
+            contexts: Value::Null,
+        }),
+        false => Err(Trouble::Unreachable("GitHub")),
     }
 }
 
@@ -388,67 +505,14 @@ fn is_cancelled(run: &Value) -> bool {
     how.eq_ignore_ascii_case("cancelled")
 }
 
-async fn checks_of_commits(github: &GitHub, commits: &[&Watched]) -> Result<Vec<Built>> {
-    let mut read: Vec<Vec<Value>> = vec![vec![]; commits.len()];
-    let mut gone = vec![];
-    let mut left: Vec<_> = (0..commits.len()).map(|at| (at, None::<String>)).collect();
-    for _ in 0..PAGES {
-        let mut query = "query {".to_owned();
-        for (at, after) in &left {
-            let of = commits[*at];
-            let (owner, name) = of.repository().split_once('/').unwrap_or_default();
-            let (owner, name) = (json!(owner), json!(name));
-            let after = after.as_ref();
-            let after =
-                after.map_or_else(String::new, |after| format!(", after: {}", json!(after)));
-            let commit = commit_of(
-                of,
-                &format!("oid statusCheckRollup {{ contexts(first: 100{after}) {{ {CHECKS} }} }}"),
-            );
-            let _ = write!(
-                query,
-                " c{at}: repository(owner: {owner}, name: {name}) {{ {commit} }}"
-            );
-        }
-        query.push('}');
-        let (said, errors) = github.ask(&query, json!({})).await?;
-        let mut more = vec![];
-        for (at, _) in left {
-            let path = format!("c{at}");
-            let its = match commits[at] {
-                Watched::PullRequest { .. } => {
-                    &said[&path]["pullRequest"]["commits"]["nodes"][0]["commit"]
-                }
-                _ => &said[&path]["object"],
-            };
-            if !its["oid"].is_string() {
-                let failed = errors.iter().any(|error| {
-                    let is_known = CANT_BE_SEEN.contains(&&*text(&error["type"]));
-                    error["path"][0] == path.as_str() && !is_known
-                });
-                if failed {
-                    return Err(Trouble::Unreachable("GitHub"));
-                }
-                gone.push(at);
-                continue;
-            }
-            let contexts = &its["statusCheckRollup"]["contexts"];
-            read[at].extend(nodes(contexts).cloned());
-            let info = &contexts["pageInfo"];
-            let after = info["endCursor"].as_str().map(str::to_owned);
-            if info["hasNextPage"] == true && after.is_some() {
-                more.push((at, after));
-            }
-        }
-        left = more;
-        if left.is_empty() {
-            break;
-        }
-    }
-    let built = commits.iter().zip(read).enumerate();
-    let built = built.map(|(at, (of, read))| match gone.contains(&at) {
-        true => not_found(of),
-        false => checked(of, &read),
+async fn checks_of_commits(github: &GitHub, commits: &[&Watched]) -> Result<Each<Built, Watched>> {
+    let found = with_checks(github, 'c', commits, asks_for_a_commit, commit_in).await?;
+    let built = found.into_iter().map(|(of, found)| {
+        let built = found.map(|its| match its.is.is_null() {
+            true => not_found(&of),
+            false => checked(&of, &its.checks),
+        });
+        (of, built)
     });
     Ok(built.collect())
 }
