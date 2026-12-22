@@ -105,6 +105,9 @@ impl futures_core::Stream for UntilOut {
     }
 }
 
+#[derive(Clone)]
+pub struct AsItComes;
+
 pub struct Sent {
     pub headers: HeaderMap,
     pub body: Body,
@@ -208,7 +211,11 @@ impl Routes {
     {
         let answers = move |gateway, caller, asked, session, _| {
             let begins = begins(gateway, caller, asked);
-            async move { Ok(until_out(Sent::live(begins.await?), session)) }
+            async move {
+                let mut passes = until_out(Sent::live(begins.await?), session);
+                passes.extensions_mut().insert(AsItComes);
+                Ok(passes)
+            }
         };
         self.streams::<E, _, _>(answers)
     }

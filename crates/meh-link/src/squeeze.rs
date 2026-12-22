@@ -1,0 +1,103 @@
+use flate2::{
+    Compression,
+    write::{ZlibDecoder, ZlibEncoder},
+};
+use std::io::{self, Write as _};
+
+pub const ENCODING: &str = "deflate";
+
+pub struct Squeezes(ZlibEncoder<Vec<u8>>);
+
+impl Default for Squeezes {
+    fn default() -> Self {
+        Self(ZlibEncoder::new(vec![], Compression::fast()))
+    }
+}
+
+impl Squeezes {
+    pub fn more(&mut self, bytes: &[u8]) -> io::Result<Vec<u8>> {
+        self.0.write_all(bytes)?;
+        self.0.flush()?;
+        Ok(std::mem::take(self.0.get_mut()))
+    }
+
+    pub fn ends(&mut self) -> io::Result<Vec<u8>> {
+        self.0.try_finish()?;
+        Ok(std::mem::take(self.0.get_mut()))
+    }
+}
+
+pub struct Unsqueezes(ZlibDecoder<Vec<u8>>);
+
+impl Default for Unsqueezes {
+    fn default() -> Self {
+        Self(ZlibDecoder::new(vec![]))
+    }
+}
+
+impl Unsqueezes {
+    pub fn more(&mut self, bytes: &[u8]) -> io::Result<Vec<u8>> {
+        self.0.write_all(bytes)?;
+        self.0.flush()?;
+        Ok(std::mem::take(self.0.get_mut()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn a_list(threads: usize) -> String {
+        let listed = |at| format!(r#"{{"thread":"{at}","status":"finished","worker":"atlas"}}"#);
+        (0..threads).map(listed).collect()
+    }
+
+    #[test]
+    fn each_message_can_be_read_as_soon_as_its_there() {
+        let (mut squeezes, mut unsqueezes) = (Squeezes::default(), Unsqueezes::default());
+        for said in [
+            a_list(20_000),
+            ": here\n\n".into(),
+            String::new(),
+            a_list(3),
+        ] {
+            let sent = squeezes.more(said.as_bytes()).unwrap();
+            assert!(sent.len() < said.len() / 4 + 32, "{}", sent.len());
+            assert!(unsqueezes.more(&sent).unwrap() == said.as_bytes());
+        }
+        let end = squeezes.ends().unwrap();
+        assert!(unsqueezes.more(&end).unwrap().is_empty());
+    }
+
+    #[test]
+    fn messages_of_every_size_come_through_whole() {
+        let (mut squeezes, mut unsqueezes) = (Squeezes::default(), Unsqueezes::default());
+        let mut number = 7_u32;
+        for size in (0..80_000).step_by(997).chain([5, 200_000, 64]) {
+            let half_random = |at| {
+                number = number.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let random = b'0' + (number >> 24) as u8 % 64;
+                if at % 3 == 0 { random } else { b'a' }
+            };
+            let said: Vec<u8> = (0..size).map(half_random).collect();
+            let sent = squeezes.more(&said).unwrap();
+            let came = sent.chunks(9_000).map(|its| unsqueezes.more(its).unwrap());
+            let came = came.collect::<Vec<_>>().concat();
+            assert!(came == said, "{} of {size}", came.len());
+        }
+    }
+
+    #[test]
+    fn it_comes_in_whatever_pieces_the_network_makes() {
+        let said = a_list(2_000);
+        let sent = Squeezes::default().more(said.as_bytes()).unwrap();
+        let mut unsqueezes = Unsqueezes::default();
+        let pieces = sent.chunks(7).map(|piece| unsqueezes.more(piece).unwrap());
+        assert!(pieces.collect::<Vec<_>>().concat() == said.as_bytes());
+    }
+
+    #[test]
+    fn what_isnt_squeezed_is_an_error() {
+        assert!(Unsqueezes::default().more(b"data: {}\n\n").is_err());
+    }
+}

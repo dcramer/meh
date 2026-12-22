@@ -59,9 +59,11 @@ use tower_service::Service as _;
 use tracing::{Instrument, field::Empty};
 
 mod extract;
+mod squeezing;
 mod unreadable;
 
 use extract::{Json, Path, Query};
+use squeezing::squeezes;
 
 const QUIET: Duration = Duration::from_secs(15);
 const PONG: Duration = Duration::from_secs(20);
@@ -192,7 +194,7 @@ impl FromRequestParts<Gateway> for UntilRemoved {
 
 pub fn router(gateway: Gateway) -> Router {
     let workers = Router::new()
-        .route("/link/orders", get(orders))
+        .route("/link/orders", get(orders).layer(from_fn(squeezes)))
         .route("/link/reports", post(reports))
         .route("/link/streams/{to}", post(streamed))
         .route(ENCLOSED, get(enclosed))
@@ -206,7 +208,7 @@ pub fn router(gateway: Gateway) -> Router {
         .layer(DefaultBodyLimit::max(LARGEST_BODY))
         .route_layer(from_fn_with_state(gateway.clone(), only_workers));
     workers
-        .merge(routes().into_router())
+        .merge(routes().into_router().route_layer(from_fn(squeezes)))
         .fallback(nothing_here)
         .method_not_allowed_fallback(nothing_here)
         .layer(from_fn_with_state(gateway.clone(), if_theres_room))

@@ -16,12 +16,13 @@ use crate::{
     receipt::Receipts,
     release::{BuildNumber, Version},
     shared::State,
+    squeeze::{ENCODING, Unsqueezes},
     tls,
 };
 use meh_proto::{id::DeviceId, readable::as_an_app};
 use reqwest::{
     Method, Response, StatusCode,
-    header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
+    header::{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -259,16 +260,29 @@ struct Answer {
     span: Span,
 }
 
+fn unsqueezes(response: &Response) -> Option<Unsqueezes> {
+    let said = response.headers().get(CONTENT_ENCODING)?;
+    (said == ENCODING).then(Unsqueezes::default)
+}
+
 impl Answer {
     async fn body(self) -> Result<Vec<u8>> {
         let Self { response, span } = self;
+        let unsqueezes = unsqueezes(&response);
         let body = response.bytes().await.map_err(|_| {
             meh_telemetry::failed(&span, "_OTHER");
             ClientError::Lost
         })?;
         span.record("http.response.body.size", body.len());
-        Ok(body.to_vec())
+        match unsqueezes {
+            Some(mut its) => its.more(&body).map_err(unreadable),
+            None => Ok(body.to_vec()),
+        }
     }
+}
+
+fn unreadable(error: impl std::fmt::Display) -> ClientError {
+    ClientError::Unreadable(error.to_string())
 }
 
 async fn read<T: DeserializeOwned>(answer: Answer) -> Result<T> {
@@ -277,7 +291,7 @@ async fn read<T: DeserializeOwned>(answer: Answer) -> Result<T> {
         [] => b"null",
         body => body,
     };
-    as_an_app(|| serde_json::from_slice(body)).map_err(|e| ClientError::Unreadable(e.to_string()))
+    as_an_app(|| serde_json::from_slice(body)).map_err(unreadable)
 }
 
 async fn check(answer: Answer) -> Result<Answer> {
@@ -318,6 +332,7 @@ struct Asks<'a> {
     path: &'a str,
     route: String,
     does: Option<&'a str>,
+    may_be_squeezed: bool,
 }
 
 impl<'a> Asks<'a> {
@@ -328,6 +343,14 @@ impl<'a> Asks<'a> {
             path,
             route,
             does: None,
+            may_be_squeezed: true,
+        }
+    }
+
+    fn to_hand_on(method: Method, path: &'a str) -> Self {
+        Self {
+            may_be_squeezed: false,
+            ..Self::new(method, path)
         }
     }
 
@@ -337,6 +360,7 @@ impl<'a> Asks<'a> {
             path,
             route: E::PATH.to_owned(),
             does: Some(E::NAME),
+            may_be_squeezed: true,
         }
     }
 }
@@ -733,13 +757,13 @@ impl Client {
         let url = format!("https://{address}{path}");
         let request = http.request(method.clone(), url);
         let request = request.headers(headers).bearer_auth(token).body(body);
-        let answer = send(request, &Asks::new(method, path), address).await?;
+        let answer = send(request, &Asks::to_hand_on(method, path), address).await?;
         Ok(answer.response)
     }
 
     pub async fn download(&self, path: &str) -> Result<Response> {
         let way = self.0.ways.get().await?;
-        let asks = Asks::new(Method::GET, path);
+        let asks = Asks::to_hand_on(Method::GET, path);
         let begins = async {
             let sent = self.request_through(&self.0.patient, &way, &asks, None);
             check(sent.await?).await
@@ -763,7 +787,7 @@ impl Client {
     }
 
     pub async fn message(&self, path: &str, body: Vec<u8>) -> Result<Response> {
-        let asks = Asks::new(Method::POST, path);
+        let asks = Asks::to_hand_on(Method::POST, path);
         let (answer, _) = self.request(&asks, Some(body)).await?;
         Ok(check(answer).await?.response)
     }
@@ -782,8 +806,10 @@ impl Client {
     }
 
     async fn streams<T>(&self, (answer, way): (Answer, Arc<Way>)) -> Result<Stream<T>> {
+        let response = check(answer).await?.response;
         Ok(Stream {
-            response: check(answer).await?.response,
+            unsqueezes: unsqueezes(&response),
+            response,
             live: self.live(),
             client: self.clone(),
             way,
@@ -862,6 +888,9 @@ impl Client {
             let mut request = http
                 .request(method.clone(), format!("https://{address}{path}"))
                 .bearer_auth(token);
+            if asks.may_be_squeezed {
+                request = request.header(ACCEPT_ENCODING, ENCODING);
+            }
             if let Some(body) = body {
                 request = request
                     .header("content-type", "application/json")
@@ -941,6 +970,7 @@ impl Coming {
 
 pub struct Stream<T> {
     response: Response,
+    unsqueezes: Option<Unsqueezes>,
     live: watch::Receiver<u64>,
     client: Client,
     way: Arc<Way>,
@@ -962,7 +992,7 @@ impl<T: DeserializeOwned> Stream<T> {
 
     pub fn read(&self, message: &[u8]) -> Result<T> {
         let read = as_an_app(|| serde_json::from_slice(message));
-        read.map_err(|e| ClientError::Unreadable(e.to_string()))
+        read.map_err(unreadable)
     }
 
     pub async fn next_message(&mut self) -> Result<Vec<u8>> {
@@ -978,7 +1008,13 @@ impl<T: DeserializeOwned> Stream<T> {
             match chunk {
                 Ok(Ok(Some(chunk))) => {
                     self.received += chunk.len() as u64;
-                    self.buffer.extend_from_slice(&chunk);
+                    match &mut self.unsqueezes {
+                        Some(its) => {
+                            let more = its.more(&chunk).map_err(|_| ClientError::Lost)?;
+                            self.buffer.extend(more);
+                        }
+                        None => self.buffer.extend_from_slice(&chunk),
+                    }
                 }
                 Ok(Ok(None)) | Err(_) => return Err(ClientError::Lost),
                 Ok(Err(_)) => {

@@ -26,5 +26,6 @@ pub mod servers;
 pub mod set;
 pub mod shared;
 pub mod size;
+pub mod squeeze;
 pub mod tls;
 pub mod words;
