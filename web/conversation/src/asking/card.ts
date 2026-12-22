@@ -1,7 +1,7 @@
-import { nameOf } from "../cards.ts";
+import { type Panel, nameOf, openingIcon } from "../cards.ts";
 import { el, icon } from "../dom.ts";
 import { standOut } from "../headline.ts";
-import type { ItemOf, Placed } from "../items.ts";
+import type { ItemOf } from "../items.ts";
 import { MarkdownView, type Send, drawSaid } from "../markdown-view.ts";
 import type { Answering, Id } from "../proto.ts";
 import { looksSecret } from "../secret.ts";
@@ -19,7 +19,7 @@ export class QuestionCard {
   #sent = el("p", { class: "hint", hidden: true });
   readonly warning = el("div", { class: "warning", hidden: true });
 
-  constructor(asked: ItemOf<"question">, agent: string, send: Send, open: (page: Placed) => void, changed: () => void) {
+  constructor(asked: ItemOf<"question">, agent: string, send: Send, panel: Panel, changed: () => void) {
     this.id = asked.id;
     this.#send = send;
     this.#changed = changed;
@@ -47,7 +47,7 @@ export class QuestionCard {
         "div",
         { class: "asking" },
         el("div", { class: "asks" }, el("span", { class: "needs-you" }), question.el),
-        page && el("button", { class: "asks-about", label: `Open ${nameOf(page.block)}`, onclick: () => open(page) }, el("span", {}, nameOf(page.block)), icon("expand")),
+        page && el("button", { class: "asks-about", label: `Open ${nameOf(page.block)}`, onclick: () => panel.openWhole(page.block, page.ref) }, el("span", {}, nameOf(page.block)), icon(openingIcon(panel))),
         this.#options.length > 0 && el("div", { class: "options" }, ...this.#options.map(({ button }) => button)),
       ),
       this.#sent,

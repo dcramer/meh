@@ -13,12 +13,15 @@ const WHOLE = { lines: 50_000, rows: 5_000 };
 const DRAWN_AT_ONCE = 20_000;
 let most = PREVIEW;
 
-export interface CardContext {
+export interface Panel {
+  readonly hasPanel: boolean;
+  openWhole(block: Block, ref: BlockRef): void;
+}
+
+export interface CardContext extends Panel {
   send: Send;
   frames: AppFrames;
-  readonly hasPanel: boolean;
   keep(node: Element, change: () => void): void;
-  openWhole(block: Block, ref: BlockRef): void;
 }
 
 type Draws = Pick<CardContext, "send" | "frames">;
@@ -117,11 +120,14 @@ function openButton(block: Block, ref: BlockRef, context: CardContext): HTMLButt
   return iconButton(icon, `Open ${nameOf(block)}`, act);
 }
 
-function openingOf(block: Block, ref: BlockRef, { send, openWhole }: CardContext): Opens {
+export const openingIcon = ({ hasPanel }: Panel): IconName => (hasPanel ? "panel" : "expand");
+
+function openingOf(block: Block, ref: BlockRef, context: CardContext): Opens {
+  const { send, openWhole } = context;
   const to = leadsTo(block);
   if (to && "url" in to) return { icon: "outside", act: () => send({ call: "openLink", url: to.url }) };
   if (to) return { icon: "opens", act: () => send({ call: "openPanel", name: "file", detail: to.path }) };
-  return { icon: block.type === "resource_link" ? "opens" : "expand", act: () => openWhole(block, ref) };
+  return { icon: block.type === "resource_link" ? "opens" : openingIcon(context), act: () => openWhole(block, ref) };
 }
 
 function drawPreview(block: Block, ref: BlockRef, context: Draws, shows: Shows): Node | null {

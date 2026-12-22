@@ -431,8 +431,9 @@ figcaption code { font-size: 12px; }
 .whole > .frame { height: 100%; display: flex; flex-direction: column; }
 .whole > .frame > .stage { flex: 1; min-height: 0; }
 .whole > .preview { padding: 4px 16px 20px; }
-.whole > .picture { min-height: 100%; display: grid; place-items: center; }
-.whole > .picture img { display: block; max-width: 100%; height: auto; }
+.whole-picture { height: 100%; display: flex; flex-direction: column; overflow: hidden; background: var(--ink); user-select: none; -webkit-user-select: none; --beside: 16px; }
+.whole-picture > .viewer-bar { justify-content: flex-end; }
+.whole-picture .viewer-cell { padding-bottom: 16px; }
 .whole .preview > .code { background: none; padding: 0; overflow: visible; }
 
 .ask-app { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; background: var(--raise); font-size: var(--control); }

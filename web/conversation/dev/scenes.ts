@@ -116,7 +116,7 @@ const app = (html: string, domains: string[] = []): Block => ({
 const chart = (title: string, value: unknown): Block => ({
   type: "resource", uri: `meh://shown/${title}`, mime: "application/vnd.meh.chart+json", data: { text: JSON.stringify(value) },
 });
-const shot = (i: number): Block => {
+export const shot = (i: number): Block => {
   const [width, height] = SCREENS[i]!;
   return { type: "image", mime: "image/svg+xml", data: { blob: { id: `blob-screen-${i}`, bytes: 90_000 } }, name: `settings-${i + 1}.png`, size: { width, height } };
 };

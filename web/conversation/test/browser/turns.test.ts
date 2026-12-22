@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Scene, summaryAfter } from "../../dev/scenes.ts";
+import { type Scene, shot, summaryAfter } from "../../dev/scenes.ts";
 import { many } from "../../dev/script.ts";
 import type { Event, EventKind, Tell } from "../../src/proto.ts";
 import { type Tab } from "./chrome.ts";
@@ -1031,6 +1031,47 @@ test("a picture alone has no arrows and nothing below", async () => {
   await tab.run("document.querySelector('.one .tile').click()");
   await tab.run(atRest);
   assert.deepEqual(await tab.run("return ['.viewer-strip', '.viewer-stage > .icon-button'].map((one) => document.querySelector(one).checkVisibility())"), [false, false]);
+});
+
+const toPanel = '.viewer [aria-label="Move to the side panel"]';
+
+test("a picture you look at moves to the side panel, and the conversation is back", async () => {
+  const tab = await looksAt(2);
+  await tab.key("ArrowRight");
+  await tab.mouse(".viewer [aria-label=Copy]");
+  await tab.mouse(toPanel);
+  assert.equal((await seen(tab)).open, false);
+  const all = await calls(tab);
+  const [looked] = all.flatMap((call) => (call.call === "copyBlock" ? [call.block] : []));
+  const opened = all.flatMap((call) => (call.call === "openPanel" ? [[call.name, call.detail]] : []));
+  assert.deepEqual(opened, [["attachment", `${looked!.seq}/${looked!.index}`]]);
+});
+
+test("a phone has no side panel to move a picture to", async () => {
+  const tab = await looksAt(1, { platform: "mobile", width: 390, height: 760 });
+  assert.equal(await tab.run(`return document.querySelector(${JSON.stringify(toPanel)}).checkVisibility()`), false);
+});
+
+test("a picture in the side panel zooms, moves, and can be copied and saved", async () => {
+  const { tab, scene } = await host.open("gallery", { isOneBlock: true, width: 440 });
+  await tab.run(`meh.hear({ tell: "only", thread: ${JSON.stringify(scene.thread)}, at: { seq: 7, index: 1 }, block: ${JSON.stringify(shot(1))} })`);
+  await tab.until(`return document.querySelector(${JSON.stringify(picture)})?.naturalWidth`);
+  await tab.run(atRest);
+  const whole = await place(tab);
+  assert.ok(whole.x >= 0 && whole.x + whole.width <= 440);
+  await tab.mouse('.whole-picture [title="Zoom in"]');
+  await tab.run(atRest);
+  const closer = await place(tab);
+  assert.ok(closer.width > whole.width * 1.4);
+  await tab.mouse(picture, { x: 30, y: 0 });
+  await tab.run(atRest);
+  assert.ok(Math.abs((await place(tab)).x - closer.x - 30) < 1);
+  await tab.mouse(picture);
+  await tab.run(atRest);
+  assert.deepEqual(await place(tab), whole);
+  await tab.run("for (const label of ['Copy', 'Save']) document.querySelector(`.whole-picture [aria-label=${label}]`).click()");
+  const asked = (await calls(tab)).flatMap((call) => (call.call === "copyBlock" || call.call === "saveBlock" ? [[call.call, call.block]] : []));
+  assert.deepEqual(asked, [["copyBlock", { seq: 7, index: 1 }], ["saveBlock", { seq: 7, index: 1 }]]);
 });
 
 test("the wheel and a click zoom where you point, and dragging moves the picture without letting it go", async () => {

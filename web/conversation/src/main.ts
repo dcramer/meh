@@ -4,12 +4,12 @@ import { Asking } from "./asking.ts";
 import { Asks, WholeSteps } from "./asks.ts";
 import type { Page, Posted } from "./bridge.ts";
 import { clock, stopClock } from "./clock.ts";
-import { drawWhole } from "./cards.ts";
+import { type Panel, drawWhole } from "./cards.ts";
 import { el, icon, setIcon } from "./dom.ts";
 import { GoingBox } from "./going.ts";
 import { HeldLine } from "./held.ts";
 import { Log } from "./log.ts";
-import { awaited, isPage } from "./items.ts";
+import { awaited, isPage, isPicture } from "./items.ts";
 import type { ViewContext } from "./item-view.ts";
 import { MessageMenu } from "./message-menu.ts";
 import { messageNear } from "./message-view.ts";
@@ -24,7 +24,7 @@ import { SendingView, goesInTray, inTray } from "./sending.ts";
 import { Tray } from "./tray.ts";
 import { type Spot, Turns } from "./turns.ts";
 import { Conversation } from "./view.ts";
-import { Viewer } from "./viewer.ts";
+import { Viewer, drawWholePicture } from "./viewer.ts";
 import { WholePage } from "./whole-page.ts";
 import { Waits } from "./waits.ts";
 import { type Mood, agentName } from "./words.ts";
@@ -103,7 +103,13 @@ const wholePage = new WholePage(send, frames, () => {
   showWays();
   tellClosable();
 });
-const viewer = new Viewer(send, tellClosable);
+const panel: Panel = {
+  get hasPanel() {
+    return host.hasPanel;
+  },
+  openWhole,
+};
+const viewer = new Viewer(send, panel, tellClosable);
 const menu = new MessageMenu(send, tellClosable);
 const opened = new Set<string>();
 const wholeSteps = new WholeSteps((seq) => send({ call: "needStep", seq }));
@@ -114,7 +120,7 @@ const answer = (call: Call) => {
   if (call.call === "answer") answered = call.question;
   send(call);
 };
-const asking = new Asking(answer, ({ block, ref }) => openWhole(block, ref), () => bringQuestion(), () => {
+const asking = new Asking(answer, panel, () => bringQuestion(), () => {
   tellClosable();
   if (asking.card?.isWarning) bringQuestion(asking.card.warning);
 });
@@ -533,7 +539,7 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     thread = id;
     setThread(id);
     frames.clear();
-    document.body.replaceChildren(drawWhole(block, at, { send, frames }));
+    document.body.replaceChildren(isPicture(block) ? drawWholePicture({ block, ref: at }, send) : drawWhole(block, at, { send, frames }));
     tellDrawn(began);
   },
   step({ seq, step }) {

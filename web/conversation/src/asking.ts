@@ -1,6 +1,7 @@
 import { QuestionCard } from "./asking/card.ts";
+import type { Panel } from "./cards.ts";
 import { el, icon } from "./dom.ts";
-import type { ItemOf, Placed } from "./items.ts";
+import type { ItemOf } from "./items.ts";
 import { type Send, drawSaid } from "./markdown-view.ts";
 import type { Answering } from "./proto.ts";
 import type { Way } from "./scroll.ts";
@@ -9,16 +10,16 @@ import { asks } from "./words.ts";
 export class Asking {
   readonly line: HTMLButtonElement;
   #send: Send;
-  #open: (page: Placed) => void;
+  #panel: Panel;
   #changed: () => void;
   #card: QuestionCard | null = null;
   #said = el("span", { class: "asked" });
   #number: number | null = null;
   #going: Answering | null = null;
 
-  constructor(send: Send, open: (page: Placed) => void, goTo: () => void, changed: () => void) {
+  constructor(send: Send, panel: Panel, goTo: () => void, changed: () => void) {
     this.#send = send;
-    this.#open = open;
+    this.#panel = panel;
     this.#changed = changed;
     this.line = el("button", { class: "asking-line", hidden: true, onclick: goTo }, el("span", { class: "needs-you" }), this.#said, icon("down"));
   }
@@ -29,7 +30,7 @@ export class Asking {
 
   cardOf(asked: ItemOf<"question">, agent: string): QuestionCard {
     if (this.#card?.id === asked.id) return this.#card;
-    const card = new QuestionCard(asked, agent, this.#send, this.#open, this.#changed);
+    const card = new QuestionCard(asked, agent, this.#send, this.#panel, this.#changed);
     this.#card = card;
     this.#said.replaceChildren(...drawSaid(asks(asked.question), () => {}));
     card.choose(this.#number);
