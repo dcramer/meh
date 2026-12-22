@@ -70,7 +70,9 @@ final class Delegate: NSObject, UIApplicationDelegate {
     func application(
         _ application: UIApplication,
         didFailToRegisterForRemoteNotificationsWithError error: Error
-    ) {}
+    ) {
+        PushRegistration.shared.registrationFailed(error)
+    }
 
     func application(
         _ application: UIApplication,

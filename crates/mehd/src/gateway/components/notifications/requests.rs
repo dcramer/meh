@@ -55,9 +55,12 @@ pub async fn say_what_rings(gateway: Gateway, caller: Caller, rings: SayWhatRing
 
 pub async fn register_push(gateway: Gateway, caller: Caller, asked: RegisterPush) -> Result<()> {
     let device = caller.device();
+    let sandbox = asked.push.as_ref().map(|reg| reg.sandbox);
     gateway.with(|core| {
         core.save(While::ItsTheGateway, Keep::Soon, |step| {
             set_push(step, device, asked.push)
         })
-    })
+    })?;
+    tracing::info!(%device, ?sandbox, "updated phone push registration");
+    Ok(())
 }
