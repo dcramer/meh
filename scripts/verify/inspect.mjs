@@ -52,6 +52,11 @@ const saysItsVersion = (bytes) => {
   isSo(said.length >= 3, `it doesn't say it's ${version}`);
 };
 
+const findsItsLibraries = (file, { loads, runPaths }) => {
+  const lost = loads.filter((library) => !/^(\/usr\/lib\/|\/System\/Library\/)/.test(library) && !(library.startsWith('@rpath/') && runPaths.length));
+  isSo(!lost.length, `${file} couldn't start: nothing says where ${lost.join(' and ')} is`);
+};
+
 const isSignedRelease = signing === 'signed';
 const others = ['build', 'notice', 'install', 'release.txt', 'release.txt.sig'];
 
@@ -71,6 +76,7 @@ for (const name of MEHDS) {
     isSo(its, `it isn't a program for ${system}`);
     isSo(its.chip === chip, `it's for ${its.chip}`);
     if (system === 'linux') return isSo(its.isStatic, 'it needs libraries of the system');
+    findsItsLibraries(name, its);
     isSo(its.oldest && !isNewer(its.oldest, OLDEST_MACOS), `it needs macOS ${its.oldest?.join('.')}, and meh promises ${OLDEST_MACOS.join('.')}`);
     return `macOS ${its.oldest.join('.')} or newer`;
   });
@@ -125,6 +131,9 @@ for (const name of APPS) {
     return `${programs().length} programs and libraries for ${chip}`;
   });
   if (system === 'mac') {
+    check(`${name} has programs that find their libraries`, () => {
+      for (const [file, program] of programs()) findsItsLibraries(file, program);
+    });
     check(`${name} asks for no newer macOS than meh promises`, () => {
       const wrong = programs().filter(([, { oldest }]) => !oldest || isNewer(oldest, OLDEST_MACOS));
       isSo(!wrong.length, wrong.map(([file, { oldest }]) => `${file} needs macOS ${oldest?.join('.')}`).join('; '));

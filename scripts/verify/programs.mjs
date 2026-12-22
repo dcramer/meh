@@ -2,22 +2,31 @@ import { isNewer } from './release.mjs';
 
 const CHIPS = { 0x01000007: 'x64', 0x0100000c: 'arm64' };
 const [BUILD_VERSION, VERSION_MIN_MACOS] = [0x32, 0x24];
+const LOADS = [0x0c, 0x80000018, 0x8000001f, 0x80000023];
+const RUN_PATH = 0x8000001c;
 
 export const machO = (bytes) => {
   if (bytes.length < 32) return undefined;
   if ([0xcafebabe, 0xcafebabf].includes(bytes.readUInt32BE(0))) return { chip: 'several' };
   if (bytes.readUInt32LE(0) !== 0xfeedfacf) return undefined;
   const chip = CHIPS[bytes.readUInt32LE(4)];
-  let at = 32;
+  const [loads, runPaths] = [[], []];
+  let [at, oldest] = [32, undefined];
+  const named = () => {
+    const start = at + bytes.readUInt32LE(at + 8);
+    return bytes.toString('utf8', start, bytes.indexOf(0, start));
+  };
   for (let left = bytes.readUInt32LE(16); left > 0; left -= 1) {
     const command = bytes.readUInt32LE(at);
     if (command === BUILD_VERSION || command === VERSION_MIN_MACOS) {
-      const oldest = bytes.readUInt32LE(at + (command === BUILD_VERSION ? 12 : 8));
-      return { chip, oldest: [oldest >>> 16, (oldest >>> 8) & 0xff] };
+      const its = bytes.readUInt32LE(at + (command === BUILD_VERSION ? 12 : 8));
+      oldest = [its >>> 16, (its >>> 8) & 0xff];
     }
+    if (LOADS.includes(command)) loads.push(named());
+    if (command === RUN_PATH) runPaths.push(named());
     at += bytes.readUInt32LE(at + 4);
   }
-  return { chip };
+  return { chip, oldest, loads, runPaths };
 };
 
 const newestOf = (text, wanted) => {
