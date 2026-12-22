@@ -9,7 +9,7 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
-    "test": "node --test src/*.test.js"
+    "test": "node --test src/*.test.js src/push/*.test.js"
   },
   "devDependencies": {
     "@astrojs/starlight": "^0.43.3",
