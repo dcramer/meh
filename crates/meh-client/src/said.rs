@@ -1,6 +1,6 @@
 use crate::to_thread::ToThread;
 use meh_link::api::{
-    HeldMessage, SuggestionAct,
+    HeldMessage, Hidden, SuggestionAct,
     threads::{
         ActOnSuggestion, BeginEdit, CancelWait, DontResume, EditMessage, LeaveEdit, MoveMessage,
         RemoveMessage, SendPaused, StopTask, StopThread,
@@ -9,7 +9,7 @@ use meh_link::api::{
 use meh_proto::{
     content::{Block, reworded},
     event::{Event, EventKind},
-    id::{EditId, MessageId, QuestionId, SuggestionId, ThreadId, WaitId},
+    id::{EditId, MessageId, QuestionId, SecretRequestId, SuggestionId, ThreadId, WaitId},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -62,6 +62,11 @@ pub enum Said {
         #[serde(default)]
         #[cfg_attr(test, ts(optional = nullable))]
         typed: Option<String>,
+    },
+    GiveSecret {
+        request: SecretRequestId,
+        #[cfg_attr(test, ts(type = "string | null"))]
+        value: Option<Hidden>,
     },
     OpenPanel {
         name: Opens,
@@ -221,6 +226,7 @@ impl Said {
     fn decides(&self) -> bool {
         match self {
             Self::Answer { .. }
+            | Self::GiveSecret { .. }
             | Self::DontResume
             | Self::Resume
             | Self::EditMessage { .. }

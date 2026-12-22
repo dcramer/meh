@@ -3,10 +3,10 @@ use meh_link::api::Why;
 use meh_proto::{
     content::Block,
     event::{
-        Checks, EventKind, FileChange, PrState, PrStatus, PullRequest, Step, StepKind, StepStatus,
-        TurnEnd, Usage,
+        Checks, EventKind, FileChange, PrState, PrStatus, PullRequest, SecretRequest, Step,
+        StepKind, StepStatus, TurnEnd, Usage,
     },
-    id::{MessageId, QuestionId, ThreadId},
+    id::{MessageId, QuestionId, SecretRequestId, ThreadId},
     pr::{PrCard, PrId, Size as PrSize},
 };
 use std::time::Duration;
@@ -100,6 +100,25 @@ pub fn respond_to_prompt(mock: Mock, thread: ThreadId, prompt: String) {
                 EventKind::turn_finished(TurnEnd::Finished, sample_usage(1)),
             );
             mock.push_alert(thread, Why::Finished, "Finished quick check");
+            return;
+        }
+
+        if lower.contains("secret") {
+            let request = SecretRequest {
+                id: SecretRequestId::made_at(mock.now()),
+                name: "STRIPE_TEST_KEY".into(),
+                why: "The checkout tests run against Stripe's sandbox. A test key from its \
+                      dashboard is enough."
+                    .into(),
+                minutes: SecretRequest::USUAL_MINUTES,
+            };
+            let needs = format!("Needs {}", request.name);
+            mock.append_event(thread, EventKind::SecretAsked(request));
+            mock.append_event(
+                thread,
+                EventKind::turn_finished(TurnEnd::Finished, sample_usage(1)),
+            );
+            mock.push_alert(thread, Why::NeedsYou, needs);
             return;
         }
 
@@ -197,7 +216,7 @@ pub fn respond_to_prompt(mock: Mock, thread: ThreadId, prompt: String) {
     });
 }
 
-pub fn respond_to_answer(mock: Mock, thread: ThreadId, answer: String) {
+pub fn respond_to_answer(mock: Mock, thread: ThreadId, got_it: String) {
     let pacing = mock.pacing();
     tokio::spawn(async move {
         pause(pacing, STEP_PAUSE).await;
@@ -228,7 +247,7 @@ pub fn respond_to_answer(mock: Mock, thread: ThreadId, answer: String) {
             EventKind::AgentMessage {
                 id,
                 content: vec![Block::text(format!(
-                    "Got it (“{answer}”). Applied the update and verified the test suite passes."
+                    "{got_it} Applied the update and verified the test suite passes."
                 ))],
             },
         );

@@ -1,3 +1,4 @@
+use meh_link::{api::Hidden, keys::replace_private};
 use meh_proto::{
     content::{Block, Data},
     id::{ParcelId, ThreadId},
@@ -8,9 +9,13 @@ use std::{
     io,
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::{Duration, UNIX_EPOCH},
 };
 use url::Url;
 
+const SECRETS: &str = "secrets";
+static SECRETS_CHANGE: Mutex<()> = Mutex::new(());
 pub const ONLY_YOU: u32 = 0o700;
 
 #[derive(Clone, Debug)]
@@ -78,6 +83,31 @@ fn make(folder: &Path) -> io::Result<()> {
         .create(folder)
 }
 
+fn no_other_secret_changes() -> MutexGuard<'static, ()> {
+    let turn = SECRETS_CHANGE.lock();
+    turn.unwrap_or_else(PoisonError::into_inner)
+}
+
+fn delete_old_ones(secrets: &Path, now_ms: u64) -> io::Result<()> {
+    let all = match std::fs::read_dir(secrets) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        all => all?,
+    };
+    let now = UNIX_EPOCH + Duration::from_millis(now_ms);
+    let mut stay = 0;
+    for one in all {
+        let one = one?;
+        match one.metadata()?.modified()? <= now {
+            true => std::fs::remove_file(one.path())?,
+            false => stay += 1,
+        }
+    }
+    match stay {
+        0 => std::fs::remove_dir(secrets),
+        _ => Ok(()),
+    }
+}
+
 impl Files {
     pub fn new(folder: PathBuf) -> Self {
         Self(folder)
@@ -102,6 +132,67 @@ impl Files {
 
     pub fn of_parcel(&self, thread: ThreadId, parcel: ParcelId) -> PathBuf {
         self.of(thread).join(parcel.to_string())
+    }
+
+    fn secrets(&self, thread: ThreadId) -> PathBuf {
+        self.of(thread).join(SECRETS)
+    }
+
+    pub fn secret(&self, thread: ThreadId, name: &str) -> PathBuf {
+        self.secrets(thread).join(name)
+    }
+
+    pub fn save_secret(
+        &self,
+        thread: ThreadId,
+        name: &str,
+        value: &Hidden,
+        until_ms: u64,
+    ) -> io::Result<PathBuf> {
+        let _alone = no_other_secret_changes();
+        make(&self.secrets(thread))?;
+        let path = self.secret(thread, name);
+        replace_private(&path, value.0.as_bytes())?;
+        let is_there_until = UNIX_EPOCH + Duration::from_millis(until_ms);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)?
+            .set_modified(is_there_until)?;
+        Ok(path)
+    }
+
+    pub fn has_secret(&self, thread: ThreadId, name: &str, value: &Hidden) -> bool {
+        std::fs::read(self.secret(thread, name)).is_ok_and(|kept| kept == value.0.as_bytes())
+    }
+
+    pub fn forget_old_secrets(&self, now_ms: u64) -> io::Result<()> {
+        let _alone = no_other_secret_changes();
+        let each = self.threads()?.into_iter();
+        let each = each.map(|thread| delete_old_ones(&self.secrets(thread), now_ms));
+        let all: Vec<_> = each.collect();
+        all.into_iter().collect()
+    }
+
+    pub fn forget_secret(&self, thread: ThreadId, name: &str) -> io::Result<()> {
+        let _alone = no_other_secret_changes();
+        std::fs::remove_file(self.secret(thread, name))
+    }
+
+    pub fn forget_secrets(&self, thread: ThreadId) -> io::Result<()> {
+        let _alone = no_other_secret_changes();
+        match remove_dir_all(self.secrets(thread)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn holds_a_secret_at(&self, path: &Path) -> bool {
+        let (Ok(all), Ok(path)) = (self.0.canonicalize(), path.canonicalize()) else {
+            return false;
+        };
+        let within = path.strip_prefix(all).ok();
+        let kind = within.and_then(|path| path.components().nth(1));
+        kind.is_some_and(|kind| kind.as_os_str() == SECRETS)
     }
 
     pub fn keep(&self, thread: ThreadId, name: &str, from: &Path) -> io::Result<PathBuf> {

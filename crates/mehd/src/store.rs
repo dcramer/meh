@@ -29,7 +29,7 @@ use inbox::{ItemChange, Told};
 use meh_link::shared::{Setup, advanced::Advanced};
 use meh_proto::{
     content::{Block, Data, INLINE_LIMIT, Size},
-    event::{self, Event, EventKind, StepStatus, Suggestion, TurnEnd, Usage},
+    event::{self, Event, EventKind, SecretRequest, StepStatus, Suggestion, TurnEnd, Usage},
     id::{BlobId, DeviceId, ProjectId, QuestionId, ThreadId},
     tally::Tally,
     thread::{ApplyError, Summary},
@@ -107,7 +107,7 @@ type Result<T> = std::result::Result<T, StoreError>;
 
 const WAITS: Duration = Duration::from_secs(5);
 
-pub const STEPS: [Step; 34] = [
+pub const STEPS: [Step; 35] = [
     Step::Sql(
         "CREATE TABLE threads (
              id TEXT PRIMARY KEY,
@@ -173,6 +173,7 @@ pub const STEPS: [Step; 34] = [
     Step::Sql("DELETE FROM settings WHERE key = 'models'"),
     Step::Sql(tidying::FAMILIES),
     Step::Saves(&["Archived: unused"]),
+    Step::Saves(&["Body: secret"]),
 ];
 
 const KEEPS_AN_OLDER_MEHD_FROM_RUNNING_A_SANDBOXED_THREAD_OUTSIDE: &str = "
@@ -252,6 +253,10 @@ pub struct Local {
     pub unshown: Option<Question>,
     #[serde(default)]
     pub withdraws: Option<Withdraws>,
+    #[serde(default)]
+    pub needs_secret: Option<SecretRequest>,
+    #[serde(default)]
+    pub unshown_secret: Option<SecretRequest>,
     #[serde(default)]
     pub run: Option<SavedRun>,
 }
@@ -516,11 +521,12 @@ impl Store {
         thread: ThreadId,
         seen: &HadSeen,
         writer: DeviceId,
-        open: Option<QuestionId>,
+        still_asks: impl Fn(&EventKind) -> bool,
     ) -> Result<Option<TooLate>> {
         let mut query = self.db.prepare_cached(
             "SELECT body FROM events WHERE thread = ?1 AND seq > ?2
-             AND body ->> '$.kind' IN ('user_message', 'archived', 'restored', 'asked')
+             AND body ->> '$.kind' IN ('user_message', 'archived', 'restored', 'asked',
+                                       'secret_asked')
              ORDER BY seq",
         )?;
         let upto = i64::try_from(seen.upto).unwrap_or(i64::MAX);
@@ -529,7 +535,12 @@ impl Store {
         let since: Vec<Event> = rows
             .map(|body| Ok(serde_json::from_str(&body?)?))
             .collect::<Result<_>>()?;
-        Ok(meh_thread::too_late(&since, writer, &seen.messages, open))
+        Ok(meh_thread::too_late(
+            &since,
+            writer,
+            &seen.messages,
+            still_asks,
+        ))
     }
 
     pub fn opened_after(&self, thread: ThreadId, after: u64, limit: usize) -> Result<Vec<Event>> {
@@ -609,7 +620,8 @@ impl Store {
     pub fn how_it_ended(&self, thread: ThreadId, id: &str) -> Result<Option<EventKind>> {
         let mut query = self.db.prepare_cached(
             "SELECT body FROM events WHERE thread = ?1
-             AND body ->> '$.kind' IN ('answered', 'suggestion_over')
+             AND body ->> '$.kind' IN ('answered', 'suggestion_over', 'secret_given',
+                                       'secret_declined')
              AND body ->> '$.id' = ?2 ORDER BY seq DESC LIMIT 1",
         )?;
         let row = |row: &rusqlite::Row<'_>| row.get::<_, String>(0);

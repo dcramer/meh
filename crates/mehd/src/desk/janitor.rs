@@ -28,6 +28,7 @@ const FORGETS_EVERY: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Chore {
+    ForgetSecrets,
     ArchiveFinished,
     KeepDiskSpare,
     RestSandboxes,
@@ -46,7 +47,8 @@ enum Chore {
 }
 
 impl Chore {
-    const QUICK: [Self; 5] = [
+    const QUICK: [Self; 6] = [
+        Self::ForgetSecrets,
         Self::ArchiveFinished,
         Self::KeepDiskSpare,
         Self::RestSandboxes,
@@ -81,6 +83,7 @@ impl Chore {
 
     fn if_it_fails(self) -> &'static str {
         match self {
+            Self::ForgetSecrets => "couldn't delete keys whose time is over",
             Self::ArchiveFinished => "couldn't archive finished threads",
             Self::KeepDiskSpare => "couldn't keep space for when the disk is full",
             Self::RestSandboxes => "couldn't close idle sandboxes",
@@ -137,6 +140,7 @@ impl Janitor {
     async fn does(&mut self, chore: Chore) -> Result<(), WorkerError> {
         let desk = &self.desk;
         match chore {
+            Chore::ForgetSecrets => desk.forget_old_secrets(now_ms()).await,
             Chore::ArchiveFinished => {
                 let times = Archiving {
                     unused_after_ms: desk.worker().advanced().unused_stays_ms(),

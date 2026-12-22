@@ -33,6 +33,7 @@ function history(seed: number): Event[] {
   const waiting: string[] = [];
   const waits: string[] = [];
   const asked: string[] = [];
+  const secrets: string[] = [];
   const suggested: string[] = [];
   let behind: BackgroundTask[] = [];
   let made = 0;
@@ -91,6 +92,16 @@ function history(seed: number): Event[] {
     () => {
       const question = take(asked);
       return question === undefined ? undefined : { kind: "answered", id: question, answer: "A", device: "phone" };
+    },
+    () => {
+      secrets.push(id("secret"));
+      return { kind: "secret_asked", id: secrets.at(-1) ?? "", name: one(["A_KEY", "B_KEY"]) ?? "", why: "To try it.", minutes: 60 };
+    },
+    () => {
+      const secret = take(secrets);
+      if (secret === undefined) return;
+      const its = { id: secret, name: "A_KEY", device: "phone" };
+      return one<EventKind>([{ kind: "secret_given", ...its, path: "/secrets/A_KEY", until_ms: EVENTS * MINUTE }, { kind: "secret_declined", ...its }, { kind: "secret_withdrawn", id: secret, name: "A_KEY" }]);
     },
     () => {
       suggested.push(id("suggestion"));

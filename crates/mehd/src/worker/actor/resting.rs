@@ -7,7 +7,7 @@ impl Actor {
     fn may_rest(&self) -> bool {
         let summary = &self.summary;
         let is_at_work = summary.as_stored().running
-            || summary.question.is_some()
+            || summary.asks_something()
             || !summary.background.is_empty()
             || !summary.wake_ups.is_empty();
         let has_more_coming = !self.handed.is_empty()
@@ -19,7 +19,7 @@ impl Actor {
 
     pub(super) fn is_put_away(&self) -> bool {
         let summary = &self.summary;
-        let goes_on_later = summary.question.is_some()
+        let goes_on_later = summary.asks_something()
             || summary.sign_in.is_some()
             || summary.pause().is_some_and(|pause| pause.goes_on)
             || look_again_at(&summary.waits).is_some();

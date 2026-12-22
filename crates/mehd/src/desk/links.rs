@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use url::Url;
 
 const OUTSIDE: &str = "that's outside this thread's folder";
+pub(super) const SECRET: &str = "that's a key you gave it, which meh doesn't show";
 const GONE: &str = "that file is gone";
 const GUARDED: &str = "macOS keeps that folder private, so meh can't open it";
 
@@ -104,6 +105,10 @@ impl Desk {
         })
     }
 
+    pub(super) fn holds_a_secret_at(&self, path: &Path) -> bool {
+        self.home().files().holds_a_secret_at(path)
+    }
+
     fn was_given(&self, thread: ThreadId, path: &str) -> Result<bool, Failure> {
         let path = in_wsl(path).unwrap_or_else(|| path.to_owned());
         let Ok(uri) = Url::from_file_path(path) else {
@@ -120,10 +125,13 @@ impl Desk {
     ) -> Result<Result<Taken, NotTaken>, Failure> {
         let path = &linked.place.path;
         let on_it = in_wsl(path).unwrap_or_else(|| path.clone());
+        let habitat = self.worker().habitat(thread).map_err(say)?;
+        if self.holds_a_secret_at(&habitat.runs_in().join(&on_it)) {
+            return Err(SECRET.into());
+        }
         if linked.is == Is::Given {
             return is_a_file(on_it.into()).map(Ok);
         }
-        let habitat = self.worker().habitat(thread).map_err(say)?;
         let is_sandboxed = self.worker().is_sandboxed(thread).map_err(say)?;
         if linked.is == Is::Named && !is_sandboxed {
             let user = self.0.user.clone();
@@ -131,6 +139,9 @@ impl Desk {
                 Some(rest) => user.join(rest),
                 None => habitat.runs_in().join(on_it),
             };
+            if self.holds_a_secret_at(&path) {
+                return Err(SECRET.into());
+            }
             let opened = move || is_a_file(openable(&user, &path)?);
             return meh_telemetry::blocking(opened).await.map_err(say)?.map(Ok);
         }

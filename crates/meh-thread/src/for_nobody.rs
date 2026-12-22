@@ -17,6 +17,9 @@ pub fn had_nothing_for_you(turn: &[Event]) -> bool {
             | EventKind::Delivered { .. }
             | EventKind::Asked { .. }
             | EventKind::Answered { queued: false, .. }
+            | EventKind::SecretAsked(_)
+            | EventKind::SecretGiven { .. }
+            | EventKind::SecretDeclined { .. }
             | EventKind::Replied { .. } => return false,
             EventKind::AgentMessage { content, .. } => answer = Some(content),
             EventKind::TurnStarted => has_begun = true,

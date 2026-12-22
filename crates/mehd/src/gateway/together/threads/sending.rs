@@ -187,12 +187,13 @@ async fn is_settled_already(
     if since.iter().any(is_it) {
         return Ok(true);
     }
-    let open = gateway.with(|core| {
+    let summary = gateway.with(|core| {
         let view = core.view();
         let its = view.index().threads.get(&thread);
-        its.and_then(|its| its.summary.question)
+        its.map(|its| its.summary.clone())
     });
-    match meh_thread::too_late(&since, writer.device(), &BTreeSet::new(), open) {
+    let still_asks = |kind: &EventKind| summary.as_ref().is_some_and(|its| its.still_asks(kind));
+    match meh_thread::too_late(&since, writer.device(), &BTreeSet::new(), still_asks) {
         Some(why) => Err(Failure::from(WorkerError::TooLate(why)).into()),
         None => Ok(false),
     }

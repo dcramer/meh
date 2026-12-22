@@ -31,6 +31,7 @@ What you type decides what the pretend agents do. Rows with * need Claude.
 | `browser` * | A page open in the browser extension, with a form. `browser two` opens another, `browser shut` closes the first, and `browser brief` closes its own after 15 seconds. Needs `--browser`, and `@playwright/mcp` in npm's cache. In `./dev look`, add the extension first. |
 | `phone` * | A simulated phone on, from the iOS Simulator extension. Needs `--simulator`. |
 | `offer` * | A question if the task gets its own thread. |
+| `secret` * | Claude asks for a key, and says how long the one you gave is. `secret 1` keeps it for a minute. |
 | `suggest` * | A plan, and a card with two suggested threads. |
 | `panel` * | The example extension that shows coverage, tried beside the thread, and what trying it said. `panel leftovers` tries another. `panel tools` brings a program with a tool for the agent, which asks first. |
 | `tools` * | Which MCP servers the agent was started with. `tools call` also calls the one of `panel tools`. |

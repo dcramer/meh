@@ -5,6 +5,7 @@ use crate::{
 };
 use meh_link::{
     api::{
+        Hidden, Listed,
         agents::Presence,
         devices::GetLoad,
         notifications::ListNotifications,
@@ -12,7 +13,7 @@ use meh_link::{
     },
     shared::Where,
 };
-use meh_proto::extension::Notes;
+use meh_proto::{event::SecretRequest, extension::Notes};
 use meh_testing::{hears, soon};
 
 #[tokio::test]
@@ -273,4 +274,39 @@ async fn a_thread_with_nothing_open_says_so() {
     let mut following = link.follow_screens(mock.threads()[0]);
     let open = soon(following.news.recv()).await;
     assert_eq!(open, Some(vec![]));
+}
+
+#[tokio::test]
+async fn a_message_about_a_secret_makes_the_agent_ask_for_one_and_go_on() {
+    let mock = Mock::new(Scenario::Typical, Pacing::Instant);
+    let link = mock.link(Handle::current());
+    let now = async || link.index().await.unwrap();
+    let index = now().await;
+    let mut threads = index.threads.iter();
+    let rests = threads.find(|(_, its)| its.status.needs.is_none() && !its.status.works());
+    let thread = *rests.expect("a thread that rests").0;
+    for (n, value) in [(1, Some("sk_test")), (2, None)] {
+        let message = SendMessage {
+            thread,
+            id: MessageId::made_at(n),
+            content: vec![Block::text("Give me a secret")],
+            seen: None,
+        };
+        link.ask(message).await.unwrap();
+        let listed = async || now().await.threads[&thread].clone();
+        let asks = meh_testing::until(listed, |its| its.summary.secret.is_some()).await;
+        let secret = asks.summary.secret.unwrap();
+        assert_eq!(
+            (&*secret.name, secret.minutes),
+            ("STRIPE_TEST_KEY", SecretRequest::USUAL_MINUTES)
+        );
+        let given = GiveSecret {
+            thread,
+            request: secret.id,
+            value: value.map(|value| Hidden(value.to_owned())),
+        };
+        link.ask(given).await.unwrap();
+        let goes_on = |its: &Listed| its.summary.secret.is_none() && !its.status.is_in_a_turn();
+        meh_testing::until(listed, goes_on).await;
+    }
 }

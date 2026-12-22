@@ -263,7 +263,9 @@ fn before_pause(db: &Connection, thread: ThreadId, events: &[Event]) -> Result<O
         EventKind::TurnStarted => Some(true),
         EventKind::Delivered { .. }
         | EventKind::UserMessage { queued: false, .. }
-        | EventKind::Answered { queued: false, .. } => Some(false),
+        | EventKind::Answered { queued: false, .. }
+        | EventKind::SecretGiven { .. }
+        | EventKind::SecretDeclined { .. } => Some(false),
         _ => None,
     });
     if resumed != Some(true) {

@@ -105,6 +105,7 @@ mod repos;
 mod requests;
 mod restarting;
 mod search;
+mod secrets;
 mod sentry;
 mod serving;
 mod settling;

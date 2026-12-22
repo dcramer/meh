@@ -132,6 +132,7 @@ pub(super) fn delivered(items: &[Item]) -> Option<EventKind> {
             Body::Note { answers: old, .. } => answers.extend(old.iter().copied()),
             Body::Message { queued: false, .. }
             | Body::Answer { queued: false, .. }
+            | Body::Secret { .. }
             | Body::Over { .. }
             | Body::WaitOver { .. }
             | Body::WaitCancelled { .. }
@@ -496,6 +497,7 @@ impl Actor {
             Body::WaitCancelled { .. }
             | Body::Message { .. }
             | Body::Answer { .. }
+            | Body::Secret { .. }
             | Body::PullRequest(_)
             | Body::GoOn { .. }
             | Body::Lost { .. }

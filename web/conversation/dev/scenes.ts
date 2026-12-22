@@ -227,6 +227,22 @@ function crowded(now: number): Scene {
   return made;
 }
 
+const needsKey: Line[] = [
+  [19, { kind: "user_message", id: "m1", device: DESK, content: text("Add tests for the checkout.") }],
+  [19, { kind: "turn_started" }],
+  [18, { kind: "step", id: "s1", action: "edit", subject: "tests/checkout.test.ts", status: "done", files: [{ path: "tests/checkout.test.ts", added: 84, removed: 0 }] }],
+  [15, { kind: "agent_message", id: "a1", content: text("The tests are written. They need a key before I can run them.") }],
+  [15, { kind: "secret_asked", id: "k1", name: "STRIPE_TEST_KEY", why: "The checkout tests run against Stripe's sandbox. A test key from its dashboard is enough.", minutes: 60 }],
+  [15, { kind: "turn_finished", outcome: "finished", usage }],
+];
+
+const given = (until_ms: number): Line[] => [
+  [3, { kind: "secret_given", id: "k1", name: "STRIPE_TEST_KEY", device: PHONE, path: "/home/mia/.meh/files/01KDXW7M3Q8ZT5VJ2N9RB6HCEA/secrets/STRIPE_TEST_KEY", until_ms }],
+  [3, { kind: "turn_started" }],
+  [2, { kind: "agent_message", id: "a2", content: text("Running the checkout tests now.") }],
+  [1, { kind: "step", id: "s2", action: "run", subject: "npm test -- checkout", status: "running" }],
+];
+
 export function scenes(now: number): Record<string, Scene> {
   const pr = { number: 482, url: "https://github.com/acme/api-server/pull/482", state: "draft", checks: "passing", changes_requested: false, status: "draft" } as const;
   const half = Math.ceil(now / (30 * MINUTE)) * 30 * MINUTE;
@@ -305,6 +321,17 @@ export function scenes(now: number): Record<string, Scene> {
       [3, { kind: "turn_started" }],
       [2, { kind: "agent_message", id: "a3", content: text("Generating it now, with a check in CI that it's up to date.") }],
       [1, { kind: "step", id: "s3", action: "run", subject: "cargo sqlx prepare --workspace", status: "running" }],
+    ], now),
+
+    needsKey: scene("Test the checkout", needsKey, now),
+    keyGiven: scene("Test the checkout", [...needsKey, ...given(now - 3 * MINUTE + 60 * MINUTE)], now),
+    keyExpired: scene("Test the checkout", [...needsKey, ...given(now - MINUTE)], now),
+    keyArchived: scene("Test the checkout", [...needsKey, ...given(now + 50 * MINUTE).slice(0, 3), [1, { kind: "turn_finished", outcome: "finished", usage }], [0.5, { kind: "archived", why: "by_hand" }]], now),
+    keyDeclined: scene("Test the checkout", [...needsKey,
+      [3, { kind: "secret_declined", id: "k1", name: "STRIPE_TEST_KEY", device: PHONE }],
+      [3, { kind: "turn_started" }],
+      [2, { kind: "agent_message", id: "a2", content: text("Then I'll leave those tests skipped, and say so in the pull request.") }],
+      [2, { kind: "turn_finished", outcome: "finished", usage }],
     ], now),
 
     withdrawn: scene("Bump sqlx to 0.9", [

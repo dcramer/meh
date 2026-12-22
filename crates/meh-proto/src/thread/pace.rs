@@ -82,6 +82,8 @@ impl Pace {
             (EventKind::Answered { .. }, Some(turn)) if turn.rests_for_you() => turn.go_on(at_ms),
             (
                 EventKind::Answered { .. }
+                | EventKind::SecretGiven { .. }
+                | EventKind::SecretDeclined { .. }
                 | EventKind::UserMessage {
                     device: Some(_), ..
                 },

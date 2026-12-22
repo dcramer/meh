@@ -55,7 +55,9 @@ fn newest(thread: ThreadId, listed: &Listed) -> Option<Newest> {
             Needs::SignIn => None,
             Needs::Answer => {
                 let question = summary.question.map(|id| format!("asked-{id}"));
-                is(question?, since, needs_you(summary.said.clone()))
+                let secret = summary.secret.as_ref();
+                let secret = secret.map(|secret| format!("secret-{}", secret.id));
+                is(question.or(secret)?, since, needs_you(summary.said.clone()))
             }
             Needs::Message => {
                 let told = summary.unread_because.clone();

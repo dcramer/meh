@@ -2,9 +2,12 @@ use super::{Actor, Result, handing::Going};
 use crate::{adapter::Launch, store::Local};
 use meh_proto::{
     content::Block,
-    event::{EventKind, PlanStatus, SETUP_STEP, Step, StepKind, StepStatus, TurnEnd},
+    event::{
+        EventKind, PlanStatus, SETUP_STEP, SecretRequest, Step, StepKind, StepStatus, TurnEnd,
+    },
     id::{MessageId, QuestionId},
 };
+use std::path::Path;
 
 pub(in crate::worker) const MOST_SAID: usize = 40_000;
 pub(in crate::worker) const MOST_DONE: usize = 8_000;
@@ -251,6 +254,27 @@ impl Actor {
             }
             EventKind::QuestionWithdrawn { question, .. } => {
                 record.done(seq, "Your question was withdrawn unanswered", &question);
+            }
+            EventKind::SecretAsked(SecretRequest { name, why, .. }) => {
+                let asked = [Block::text(format!("{name}. {why}"))];
+                record.said(seq, "You asked the person for a secret", &asked);
+            }
+            EventKind::SecretGiven { name, path, .. } => {
+                let place = match Path::new(&path).is_file() {
+                    true => format!("{name}, in {path}. Don't print it."),
+                    false => format!("{name}, which is deleted by now. Ask again if you need it"),
+                };
+                record.said(seq, "The person gave you", &[Block::text(place)]);
+            }
+            EventKind::SecretDeclined { name, .. } => {
+                record.said(
+                    seq,
+                    "The person didn't want to give you",
+                    &[Block::text(name)],
+                );
+            }
+            EventKind::SecretWithdrawn { name, .. } => {
+                record.done(seq, "What you asked the person for was withdrawn", &name);
             }
             EventKind::Step(step) if step.id != SETUP_STEP => {
                 if let Some(doing) = doing(&step) {

@@ -24,14 +24,16 @@ use base64::{Engine as _, prelude::BASE64_STANDARD as STANDARD};
 use meh_link::{
     api::{
         ErrorCode, Index, Listed, StartThread, ThreadNews, TurnPage,
-        threads::{AnswerQuestion, CallInlineApp, EventList, ListEvents, ListTurns, ReadTurn},
+        threads::{
+            AnswerQuestion, CallInlineApp, EventList, GiveSecret, ListEvents, ListTurns, ReadTurn,
+        },
     },
     client::ClientError,
 };
 use meh_proto::{
     content::{Block, Data, frame::policy},
     event::{Event, EventKind, Live, Step},
-    id::{BlobId, DeviceId, EditId, MessageId, QuestionId, ThreadId},
+    id::{BlobId, DeviceId, EditId, MessageId, QuestionId, SecretRequestId, ThreadId},
     outline::Turn,
     pr::{PrCard, PrId},
     thread::Does,
@@ -142,6 +144,7 @@ enum What {
     Step(u64, Option<Step>),
     Turn(u64, Option<Turn>),
     AppAnswered(u64, Result<Value, ClientError>),
+    SecretTold(SecretRequestId, Result<(), ClientError>),
     Settled(Option<(About, Option<MessageId>)>, Ended),
 }
 
@@ -936,6 +939,10 @@ impl<V: View> Conversation<V> {
                 self.tell(&Tells::Turn { seq, events });
             }
             What::Settled(about, ended) => self.settled(about, ended),
+            What::SecretTold(request, told) => {
+                let error = told.err().map(|error| board.why(&error));
+                self.tell(&Tells::SecretTold { request, error });
+            }
             What::AppAnswered(id, answer) => {
                 let reply = &match answer {
                     Ok(result) => AppReply::Result(result),
@@ -1224,6 +1231,15 @@ impl<V: View> Conversation<V> {
                     params,
                 });
                 self.bring(asked, move |answer| What::AppAnswered(id, answer));
+                return None;
+            }
+            Said::GiveSecret { request, value } => {
+                let asked = link.ask(GiveSecret {
+                    thread,
+                    request,
+                    value,
+                });
+                self.bring(asked, move |told| What::SecretTold(request, told));
                 return None;
             }
             Said::Drawn { script } => {

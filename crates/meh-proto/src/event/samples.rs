@@ -108,7 +108,7 @@ pub fn every_live() -> Vec<Live> {
 pub fn every_kind() -> Vec<EventKind> {
     let (device, profile, thread) = (id::<DeviceId>(1), id::<ProfileId>(1), id::<ThreadId>(1));
     let (message, question) = (id::<MessageId>(1), id::<QuestionId>(1));
-    let suggestion = id::<SuggestionId>(1);
+    let (suggestion, secret) = (id::<SuggestionId>(1), id::<SecretRequestId>(1));
     let wait = id::<WaitId>(1);
     let choice = ModelChoice {
         model: "opus".into(),
@@ -282,6 +282,28 @@ pub fn every_kind() -> Vec<EventKind> {
             id: question,
             question: text(),
         },
+        EventKind::SecretAsked(SecretRequest {
+            id: secret,
+            name: text(),
+            why: text(),
+            minutes: 1,
+        }),
+        EventKind::SecretGiven {
+            id: secret,
+            name: text(),
+            device,
+            path: text(),
+            until_ms: 1,
+        },
+        EventKind::SecretDeclined {
+            id: secret,
+            name: text(),
+            device,
+        },
+        EventKind::SecretWithdrawn {
+            id: secret,
+            name: text(),
+        },
         EventKind::Suggested(Suggestion {
             id: suggestion,
             title: text(),
@@ -438,8 +460,12 @@ pub fn every_kind() -> Vec<EventKind> {
             EventKind::Responded(_) => 45,
             EventKind::CheckedOut(_) => 46,
             EventKind::QuestionWithdrawn { .. } => 47,
+            EventKind::SecretAsked(_) => 48,
+            EventKind::SecretGiven { .. } => 49,
+            EventKind::SecretDeclined { .. } => 50,
+            EventKind::SecretWithdrawn { .. } => 51,
         });
     }
-    assert_eq!(seen.len(), 48, "a kind is missing from the list");
+    assert_eq!(seen.len(), 52, "a kind is missing from the list");
     kinds
 }

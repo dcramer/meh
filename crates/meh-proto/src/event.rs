@@ -1,7 +1,9 @@
 use crate::{
     brief::Brief,
     content::Block,
-    id::{DeviceId, MessageId, ProfileId, QuestionId, SuggestionId, ThreadId, WaitId},
+    id::{
+        DeviceId, MessageId, ProfileId, QuestionId, SecretRequestId, SuggestionId, ThreadId, WaitId,
+    },
     outline::Skipped,
     tally::Tally,
 };
@@ -638,6 +640,23 @@ pub enum EventKind {
         id: QuestionId,
         question: String,
     },
+    SecretAsked(SecretRequest),
+    SecretGiven {
+        id: SecretRequestId,
+        name: String,
+        device: DeviceId,
+        path: String,
+        until_ms: u64,
+    },
+    SecretDeclined {
+        id: SecretRequestId,
+        name: String,
+        device: DeviceId,
+    },
+    SecretWithdrawn {
+        id: SecretRequestId,
+        name: String,
+    },
     Suggested(Suggestion),
     SuggestionOver {
         id: SuggestionId,
@@ -738,6 +757,27 @@ pub enum EventKind {
     Skipped(Skipped),
     #[serde(other)]
     Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
+pub struct SecretRequest {
+    pub id: SecretRequestId,
+    pub name: String,
+    pub why: String,
+    pub minutes: u32,
+}
+
+impl SecretRequest {
+    pub const USUAL_MINUTES: u32 = 60;
+    pub const MOST_MINUTES: u32 = 24 * 60;
+    pub const LONGEST_NAME: usize = 64;
+    pub const LONGEST_WHY: usize = 500;
+
+    pub fn is_a_name(name: &str) -> bool {
+        let fits = (1..=Self::LONGEST_NAME).contains(&name.len());
+        fits && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

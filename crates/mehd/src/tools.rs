@@ -38,7 +38,7 @@ use meh_link::{
 };
 use meh_proto::{
     content::Block,
-    event::{EventKind, FileChange, ModelChoice, Sender},
+    event::{EventKind, FileChange, ModelChoice, SecretRequest, Sender},
     extension::{Notes, tags_which},
     gist,
     id::{DeviceId, MessageId, ThreadId},
@@ -108,6 +108,13 @@ struct Ask {
     #[serde(default)]
     choices: Vec<String>,
     pick: Option<usize>,
+}
+
+#[derive(Deserialize)]
+struct SecretWanted {
+    name: String,
+    why: String,
+    minutes: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -372,6 +379,24 @@ impl Tools {
                     .to_owned();
                 worker
                     .ask_user_tool(thread, question, choices, pick, saved_call(call_id, &reply))
+                    .await
+                    .map_err(say)?;
+                Ok(reply)
+            }
+            "user_secret" => {
+                let SecretWanted { name, why, minutes } = read(arguments)?;
+                let minutes = minutes.unwrap_or(SecretRequest::USUAL_MINUTES);
+                if why.chars().count() > SecretRequest::LONGEST_WHY {
+                    let most = SecretRequest::LONGEST_WHY;
+                    return Err(Problem::usage(format!(
+                        "say why in at most {most} characters"
+                    )));
+                }
+                let reply = "Asked. They see it once your turn ends, and you hear in a message \
+                             where it is, or that they won't give it. Finish what doesn't need it."
+                    .to_owned();
+                worker
+                    .ask_secret(thread, name, why, minutes, saved_call(call_id, &reply))
                     .await
                     .map_err(say)?;
                 Ok(reply)

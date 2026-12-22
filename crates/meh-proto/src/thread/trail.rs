@@ -4,7 +4,7 @@ use crate::{
         StepStatus, TurnEnd,
     },
     gist,
-    id::{MessageId, QuestionId},
+    id::{MessageId, QuestionId, SecretRequestId},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -42,12 +42,19 @@ pub struct Trail {
 pub struct Now {
     is_running: bool,
     question: Option<QuestionId>,
+    secret: Option<SecretRequestId>,
     unheard: BTreeMap<MessageId, String>,
     behind: Vec<BackgroundTask>,
     says: Option<String>,
     is_new: bool,
     was_asked: bool,
     turn: Option<Turn>,
+}
+
+impl Now {
+    fn asks_nothing(&mut self) {
+        (self.question, self.secret) = (None, None);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -232,7 +239,7 @@ impl Trail {
             } => {
                 let text = gist::asked(content);
                 if device.is_some() && !queued {
-                    self.now.question = None;
+                    self.now.asks_nothing();
                 }
                 if *queued {
                     self.now.unheard.insert(*id, text);
@@ -291,17 +298,29 @@ impl Trail {
             EventKind::SubthreadStarted { .. } => {
                 self.part(event.seq, at_ms);
             }
-            EventKind::Asked { id, .. } => self.now.question = Some(*id),
+            EventKind::Asked { id, .. } => {
+                (self.now.question, self.now.secret) = (Some(*id), None);
+            }
             EventKind::Answered { id, .. } | EventKind::QuestionWithdrawn { id, .. }
                 if self.now.question == Some(*id) =>
             {
                 self.now.question = None;
             }
+            EventKind::SecretAsked(request) => {
+                (self.now.question, self.now.secret) = (None, Some(request.id));
+            }
+            EventKind::SecretGiven { id, .. }
+            | EventKind::SecretDeclined { id, .. }
+            | EventKind::SecretWithdrawn { id, .. }
+                if self.now.secret == Some(*id) =>
+            {
+                self.now.secret = None;
+            }
             EventKind::TurnFinished { end, goes_on, .. } => {
                 self.now.is_running = *goes_on;
                 (self.now.was_asked, self.now.turn) = (false, None);
                 if *end != TurnEnd::Finished {
-                    self.now.question = None;
+                    self.now.asks_nothing();
                 }
                 self.stops(at_ms);
                 if let Some(ask) = self.asks.last_mut() {
@@ -314,7 +333,8 @@ impl Trail {
             }
             EventKind::Resumed => self.now.is_running = true,
             EventKind::Archived { .. } => {
-                (self.now.is_running, self.now.question) = (false, None);
+                self.now.is_running = false;
+                self.now.asks_nothing();
                 self.now.behind.clear();
                 self.stops(at_ms);
             }
@@ -500,9 +520,9 @@ impl Trail {
 
     fn spends(&mut self, at_ms: u64) {
         let is_working = self.now.is_running || !self.now.behind.is_empty();
-        let now = match self.now.question {
-            Some(_) => Some(Spent::Asking),
-            None => is_working.then_some(Spent::Working),
+        let now = match self.now.question.is_some() || self.now.secret.is_some() {
+            true => Some(Spent::Asking),
+            false => is_working.then_some(Spent::Working),
         };
         let last = self.spans.last_mut();
         if let Some(open) = last.filter(|span| span.to_ms.is_none()) {

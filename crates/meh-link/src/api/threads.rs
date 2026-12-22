@@ -1,6 +1,6 @@
 use super::{
-    Endpoint, Fetch, Fetched, ForThread, Input, Listed, Open, PutAway, StartThread, SuggestionAct,
-    ThreadCommand, ThreadNews, Threads, TurnPage,
+    Endpoint, Fetch, Fetched, ForThread, Hidden, Input, Listed, Open, PutAway, StartThread,
+    SuggestionAct, ThreadCommand, ThreadNews, Threads, TurnPage,
     endpoint::{File, Live, Means, endpoint},
     for_thread,
 };
@@ -11,7 +11,8 @@ use meh_proto::{
     extension::Tried,
     folder::{Look, Seen, Watched},
     id::{
-        BlobId, DeviceId, EditId, MessageId, ProjectId, QuestionId, SuggestionId, ThreadId, WaitId,
+        BlobId, DeviceId, EditId, MessageId, ProjectId, QuestionId, SecretRequestId, SuggestionId,
+        ThreadId, WaitId,
     },
     outline::Turn,
     readable::in_an_app,
@@ -25,6 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const MOST_LEFT: usize = 100;
 const WITH_FILES: usize = 64 * 1024 * 1024;
 const LONG: usize = 1024 * 1024;
+const A_SECRET: usize = 64 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -560,6 +562,22 @@ asks_a_thread!(
         ThreadCommand::Answer { question, answer }
     },
     at most LONG
+);
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GiveSecret {
+    pub thread: ThreadId,
+    pub request: SecretRequestId,
+    pub value: Option<Hidden>,
+}
+
+asks_a_thread!(
+    GiveSecret: POST "/v2/threads/{thread}/secrets/{request}" (thread, request), Operate => (),
+    ThreadCommand: |it| {
+        let (request, value) = (it.request, it.value);
+        ThreadCommand::GiveSecret { request, value }
+    },
+    at most A_SECRET
 );
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

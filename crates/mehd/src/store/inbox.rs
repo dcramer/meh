@@ -9,13 +9,20 @@ use meh_link::api::Finished;
 use meh_proto::{
     content::Block,
     event::{CutOff, Event, EventKind, Offer, Sender, Wait},
-    id::{MessageId, QuestionId, ThreadId},
+    id::{MessageId, QuestionId, SecretRequestId, ThreadId},
     thread::{Summary, WaitsForYou},
 };
 use meh_thread::{Coming, Hold, PrNews, Seen, What, coming};
 use rusqlite::{Connection, Row, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Kept {
+    pub path: String,
+    pub until_ms: u64,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -52,6 +59,11 @@ pub enum Body {
         answer: String,
         #[serde(default)]
         queued: bool,
+    },
+    Secret {
+        id: SecretRequestId,
+        name: String,
+        kept: Option<Kept>,
     },
     PullRequest(PrNews),
     GoOn {
@@ -186,6 +198,10 @@ pub fn may_be_in_a_session(handover: &str) -> bool {
 
 pub fn answer(question: QuestionId) -> String {
     format!("answer:{question}")
+}
+
+pub fn secret(request: SecretRequestId) -> String {
+    format!("secret:{request}")
 }
 
 pub fn note_whats_coming(
@@ -852,7 +868,7 @@ impl Item {
             Body::Message { from_a_person, .. } => What::Message {
                 from_a_person: *from_a_person,
             },
-            Body::Answer { .. } => What::Answer,
+            Body::Answer { .. } | Body::Secret { .. } => What::Answer,
             Body::Note { answers, .. } if !answers.is_empty() => What::Answer,
             Body::Over { finished, .. } => What::Subthread {
                 is_shown: self.event.is_some(),

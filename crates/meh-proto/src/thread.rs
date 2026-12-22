@@ -14,11 +14,11 @@ pub use trail::{Ask, Did, Helper, Now as TrailNow, Part, Span, Spent, Trail};
 use crate::{
     event::{
         Archived, Awaited, BackgroundTask, CutOff, Event, EventKind, ModelChoice, PullRequest,
-        StepStatus, TurnEnd, Usage, Wait, WakeUp,
+        SecretRequest, StepStatus, TurnEnd, Usage, Wait, WakeUp,
     },
     extension::Notes,
     gist,
-    id::{ProfileId, QuestionId, ThreadId},
+    id::{ProfileId, QuestionId, SecretRequestId, ThreadId},
     readable::in_an_app,
 };
 use serde::{Deserialize, Serialize};
@@ -84,6 +84,8 @@ pub struct Summary {
     pub choices: Vec<String>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub asked: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<SecretRequest>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     blocked: bool,
     pub waiting_since_ms: Option<u64>,
@@ -197,6 +199,7 @@ impl Summary {
             question: None,
             asked: String::new(),
             choices: vec![],
+            secret: None,
             blocked: false,
             waiting_since_ms: None,
             paused_until_ms: None,
@@ -252,12 +255,12 @@ impl Summary {
                 self.go_on();
                 self.restored = false;
                 self.signed_in();
-                if self.question.is_none() {
+                if !self.asks_something() {
                     self.hush();
                 }
             }
             EventKind::AgentMessage { content, .. } | EventKind::Replied { content, .. }
-                if self.question.is_none() =>
+                if !self.asks_something() =>
             {
                 self.said = gist::said(content).or(self.said.take());
             }
@@ -273,6 +276,7 @@ impl Summary {
                 blocks,
                 ..
             } => {
+                self.secret = None;
                 self.question = Some(*id);
                 self.choices.clone_from(choices);
                 self.asked = gist::whole_question(question);
@@ -285,6 +289,21 @@ impl Summary {
                 self.read();
             }
             EventKind::QuestionWithdrawn { id, .. } if self.question == Some(*id) => {
+                self.stop_waiting();
+            }
+            EventKind::SecretAsked(request) => {
+                self.stop_waiting();
+                self.said = Some(format!("Needs {}", request.name));
+                self.secret = Some(request.clone());
+                self.waiting_since_ms = Some(event.at_ms);
+            }
+            EventKind::SecretGiven { id, .. } | EventKind::SecretDeclined { id, .. }
+                if self.needs_the_secret(*id) =>
+            {
+                self.stop_waiting();
+                self.read();
+            }
+            EventKind::SecretWithdrawn { id, .. } if self.needs_the_secret(*id) => {
                 self.stop_waiting();
             }
             EventKind::ModelChanged { choice } => self.choice = choice.clone(),
@@ -327,10 +346,10 @@ impl Summary {
                 self.step = None;
                 if let TurnEnd::Failed { error } = end {
                     self.said = gist::line(error);
-                } else if self.question.is_none() && !nothing_for_you {
+                } else if !self.asks_something() && !nothing_for_you {
                     self.said = None;
                 }
-                let says_something = *end != TurnEnd::Interrupted && self.question.is_none();
+                let says_something = *end != TurnEnd::Interrupted && !self.asks_something();
                 if says_something && !nothing_for_you && self.parent.is_none() {
                     self.is_unread_from(event.seq, None);
                 }
@@ -466,12 +485,28 @@ impl Summary {
         self.archived_at_ms = None;
     }
 
+    pub fn asks_something(&self) -> bool {
+        self.question.is_some() || self.secret.is_some()
+    }
+
+    pub fn still_asks(&self, kind: &EventKind) -> bool {
+        match kind {
+            EventKind::Asked { id, .. } => self.question == Some(*id),
+            EventKind::SecretAsked(request) => self.needs_the_secret(request.id),
+            _ => false,
+        }
+    }
+
+    pub fn needs_the_secret(&self, id: SecretRequestId) -> bool {
+        self.secret.as_ref().is_some_and(|secret| secret.id == id)
+    }
+
     fn stop_waiting(&mut self) {
         self.blocked = false;
         self.choices.clear();
         self.asked.clear();
-        if self.question.take().is_some() {
-            self.said = None;
+        if self.asks_something() {
+            (self.question, self.secret, self.said) = (None, None, None);
         }
         if self.sign_in.is_none() && !self.is_held_for_you() {
             self.waiting_since_ms = None;
@@ -510,7 +545,7 @@ impl Summary {
     }
 
     fn signed_in(&mut self) {
-        if self.sign_in.take().is_some() && self.question.is_none() {
+        if self.sign_in.take().is_some() && !self.asks_something() {
             self.waiting_since_ms = None;
         }
     }

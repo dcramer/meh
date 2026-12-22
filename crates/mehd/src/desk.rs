@@ -1258,6 +1258,10 @@ impl Desk {
                     .await?;
                 Ok(())
             }
+            ThreadCommand::GiveSecret { request, value } => {
+                let person = device.unwrap_or(self.own());
+                worker.give_secret(thread, request, value, person).await
+            }
             ThreadCommand::Suggestion { suggestion, act } => {
                 self.act_on_suggestion(thread, suggestion, act, device)
                     .await?;

@@ -6,7 +6,7 @@ use meh_link::api::{
     threads::SearchThreads,
     updates::{UpdateDevices, UpdateItself},
 };
-use meh_proto::id::ParcelId;
+use meh_proto::id::{ParcelId, SecretRequestId};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_worker_only_runs_threads_and_sees_its_own() {
@@ -126,13 +126,19 @@ async fn an_agent_only_reaches_the_projects_its_device_is_for() {
         let why = refused.words;
         assert!(why.contains("only speak for its own"), "{why}");
     }
-    let delete = ask::Thread {
-        thread: two,
-        command: ThreadCommand::Delete,
-        parcel: None,
+    let gives = ThreadCommand::GiveSecret {
+        request: SecretRequestId::made_at(1),
+        value: None,
     };
-    let why = desk.ask(delete).await.unwrap_err().words;
-    assert!(why.contains("only message or interrupt"), "{why}");
+    for command in [ThreadCommand::Delete, gives] {
+        let told = ask::Thread {
+            thread: two,
+            command,
+            parcel: None,
+        };
+        let why = desk.ask(told).await.unwrap_err().words;
+        assert!(why.contains("only message or interrupt"), "{why}");
+    }
     let why = search(None).await.unwrap_err().words;
     assert!(why.contains("isn't for that project"), "{why}");
 

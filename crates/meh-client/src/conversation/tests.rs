@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    board::{Happened, tests::board},
+    board::{Happened, Stores, tests::board},
     look::Theme,
     models::tests::model,
     sidebar::tests::Bench as Threads,
@@ -10,6 +10,7 @@ use meh_link::{api::agents::ModelsOf, keys::DeviceKey};
 use meh_proto::{event::BackgroundTask, id::ProfileId, thread::Summary};
 use meh_testing::Pretend as _;
 use serde_json::json;
+use std::path::{Path, PathBuf};
 
 #[derive(Default)]
 struct Page(Mutex<Vec<String>>);
@@ -657,4 +658,53 @@ async fn this_device_goes_by_that_and_others_by_their_name() {
     let devices = &bench.told("start")[0]["names"]["devices"];
     let expected = json!({own.to_string(): "this device", other.to_string(): "linux-02"});
     assert_eq!(devices, &expected);
+}
+
+fn files_in(folder: &Path) -> Vec<PathBuf> {
+    let all = folder.read_dir().unwrap().map(|one| one.unwrap().path());
+    let files = all.flat_map(|path| match path.is_dir() {
+        true => files_in(&path),
+        false => vec![path],
+    });
+    files.collect()
+}
+
+#[tokio::test]
+async fn a_key_you_type_is_only_in_its_request_and_the_page_hears_how_it_went() {
+    let value = "sk_test_client_e83c4";
+    let request = SecretRequestId::made_at(5);
+    let mut threads = Threads::new();
+    let thread = threads.thread("a", |_| {});
+    let mut bench = bench(threads);
+    let folder = meh_testing::Folder::new();
+    let index = std::mem::take(&mut bench.board.index);
+    let link = bench.board.link.clone();
+    let (mut board, _happened) = Board::new(Stores::open(&folder).unwrap());
+    (board.index, board.link) = (index, link);
+    bench.board = board;
+    bench.ready();
+    bench.shows(thread, vec![skips(1, 1)]);
+    let give = json!({"call": "giveSecret", "request": request, "value": value});
+    let read = |said: &Value| serde_json::from_value::<Said>(said.clone());
+    assert!(said::decides(&give));
+    assert!(!format!("{:?}", read(&give).unwrap()).contains(value));
+    let odd = json!({"call": "giveSecret", "request": 5, "value": value});
+    let why = read(&odd).unwrap_err().to_string();
+    assert!(!why.contains(value), "{why}");
+    assert_eq!(bench.says(give), None);
+    let beside = vec![Block::text("Use the test account")];
+    bench.page.write(&mut bench.board, thread, beside).unwrap();
+    bench.comes(What::SecretTold(request, Err(ClientError::Lost)));
+    bench.comes(What::SecretTold(request, Ok(())));
+    let told = [json!("can't reach atlas"), Value::Null];
+    let told = told.map(|error| json!({"tell": "secretTold", "request": request, "error": error}));
+    let all = bench.told_all();
+    assert!(!json!(all).to_string().contains(value));
+    assert_eq!(all[all.len() - 2..], told);
+    let kept = files_in(&folder);
+    assert!(!kept.is_empty());
+    for file in kept {
+        let kept = std::fs::read(&file).unwrap();
+        assert!(!String::from_utf8_lossy(&kept).contains(value), "{file:?}");
+    }
 }

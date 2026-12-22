@@ -31,6 +31,10 @@ pub(super) fn is_for_an_agent_to_say(kind: &EventKind) -> bool {
         | EventKind::Shown { .. }
         | EventKind::ScreenUsed { .. }
         | EventKind::QuestionWithdrawn { .. }
+        | EventKind::SecretAsked(_)
+        | EventKind::SecretGiven { .. }
+        | EventKind::SecretDeclined { .. }
+        | EventKind::SecretWithdrawn { .. }
         | EventKind::Suggested(_)
         | EventKind::SuggestionOver { .. }
         | EventKind::ThreadSplitOff { .. }

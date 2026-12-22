@@ -103,6 +103,12 @@ fn what_it_needs(
         let question = question.unwrap_or_default();
         return Ok(Some(format!("It asks: {question}").trim().to_owned()));
     }
+    if let Some(secret) = &summary.secret {
+        return Ok(Some(format!(
+            "It needs {}, which only the person can give it.",
+            secret.name
+        )));
+    }
     if let Some(sign_in) = &summary.sign_in {
         return Ok(Some(format!("It's signed out. {sign_in}")));
     }

@@ -1,4 +1,4 @@
-use super::{Fetched, Input, Open, PutAway, SuggestionAct};
+use super::{Fetched, Hidden, Input, Open, PutAway, SuggestionAct};
 use crate::answer::{Request, requests};
 use meh_proto::{
     content::Block,
@@ -6,7 +6,7 @@ use meh_proto::{
     extension::Tried,
     folder::{Look, Seen, Watched},
     gist,
-    id::{EditId, MessageId, QuestionId, SuggestionId, WaitId},
+    id::{EditId, MessageId, QuestionId, SecretRequestId, SuggestionId, WaitId},
     thread::Summary,
     ui::{Shown, Tab},
 };
@@ -64,6 +64,10 @@ pub enum ThreadCommand {
     Answer {
         question: QuestionId,
         answer: String,
+    },
+    GiveSecret {
+        request: SecretRequestId,
+        value: Option<Hidden>,
     },
     Suggestion {
         suggestion: SuggestionId,
@@ -177,6 +181,8 @@ impl ThreadCommand {
             Self::StopTask { .. } => "stopped something in the background of",
             Self::Interrupt => "interrupted",
             Self::Answer { .. } => "answered",
+            Self::GiveSecret { value: Some(_), .. } => "gave a secret to",
+            Self::GiveSecret { value: None, .. } => "didn't give a secret to",
             Self::Suggestion { .. } => "acted on a suggestion in",
             Self::Choose { .. } => "changed the model of",
             Self::Rename { .. } => "renamed",

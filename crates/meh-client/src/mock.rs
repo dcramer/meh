@@ -43,11 +43,11 @@ use meh_link::{
         terminals::TerminalNews,
         threads::{
             ActOnSuggestion, AnswerQuestion, ArchiveThread, BeginEdit, CancelWait, ChooseModel,
-            DeleteThread, DontResume, EditMessage, EventList, GetBlob, GetThread, KeepNote,
-            KeepThread, LeaveEdit, LetTrialRun, ListEvents, ListPanels, ListScreens, ListTurns,
-            LookInFolder, MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn, RemoveMessage,
-            RenameThread, RestoreThread, SearchThreads, SearchTitles, SendMessage, SendPaused,
-            StartedThread, StopTask, StopThread, StopTrial, ThreadsFound,
+            DeleteThread, DontResume, EditMessage, EventList, GetBlob, GetThread, GiveSecret,
+            KeepNote, KeepThread, LeaveEdit, LetTrialRun, ListEvents, ListPanels, ListScreens,
+            ListTurns, LookInFolder, MarkUnread, MoveMessage, PinThread, ReadThread, ReadTurn,
+            RemoveMessage, RenameThread, RestoreThread, SearchThreads, SearchTitles, SendMessage,
+            SendPaused, StartedThread, StopTask, StopThread, StopTrial, ThreadsFound,
         },
         todos::{PutOff, What},
         usage::{GetThreadUsage, GetUsage, ThreadUsed, UsageKept},
@@ -701,7 +701,41 @@ impl Mock {
                     },
                 );
                 self.isnt_unread(thread);
-                agent::respond_to_answer(self.clone(), thread, answer);
+                let got_it = format!("Got it (“{answer}”).");
+                agent::respond_to_answer(self.clone(), thread, got_it);
+                reply(&())
+            }
+            GiveSecret::NAME => {
+                let GiveSecret { request, value, .. } = parse(body)?;
+                let open = {
+                    let world = self.lock();
+                    let listed = world.index.threads.get(&thread);
+                    listed.and_then(|its| its.summary.secret.clone())
+                };
+                let device = self.0.paired.device;
+                let (id, minutes) = (request, open.as_ref().map_or(0, |its| its.minutes));
+                let name = open.map(|its| its.name).unwrap_or_default();
+                let until_ms = self.now() + u64::from(minutes) * 60_000;
+                let got_it = match value {
+                    Some(_) => format!("I have {name}."),
+                    None => format!("I'll do without {name}."),
+                };
+                self.append_event(
+                    thread,
+                    match value {
+                        Some(_) => EventKind::SecretGiven {
+                            id,
+                            path: format!("/home/dana/.meh/files/{thread}/secrets/{name}"),
+                            until_ms,
+                            name,
+                            device,
+                        },
+                        None => EventKind::SecretDeclined { id, name, device },
+                    },
+                );
+                self.isnt_unread(thread);
+                self.append_event(thread, EventKind::TurnStarted);
+                agent::respond_to_answer(self.clone(), thread, got_it);
                 reply(&())
             }
             StopThread::NAME => {

@@ -16,6 +16,7 @@ mod runner_updates;
 mod running;
 mod sandbox;
 mod search_path;
+mod secrets;
 #[cfg(target_os = "linux")]
 mod service;
 mod signing_in;

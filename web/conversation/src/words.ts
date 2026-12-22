@@ -296,6 +296,29 @@ export const unanswered = (question: string, agent: string): Part[] => [`${agent
 
 export const withdrawn = (question: string, agent: string): Part[] => [`${agent} asked, “`, { said: asks(question) }, "” before it read your message."];
 
+export function secret({ name, state }: ItemOf<"secret">, agent: string): Part[] {
+  const who = agent === "The agent" ? "the agent" : agent;
+  switch (state) {
+    case "given":
+      return [`You gave ${who} `, { code: name }];
+    case "declined":
+      return [`You didn't give ${who} `, { code: name }];
+    case "withdrawn":
+      return [`${agent} asked for `, { code: name }, " before it read your message"];
+    default:
+      return [`${agent} asked for `, { code: name }, ", and you didn't give it"];
+  }
+}
+
+export function whereaboutsOf({ state, device, toldAt, until, gone }: ItemOf<"secret">, where: string, from: string | undefined, isKept: boolean, time: (at: number) => string): string {
+  if (device === null) return "";
+  const told = `${time(toldAt)}${from ? `, from ${from}` : ""}.`;
+  if (state !== "given") return `Answered at ${told}`;
+  const over = { archived: "Deleted when this thread was archived.", replaced: "Replaced by the one you gave later." };
+  const kept = isKept ? `${where[0]!.toUpperCase()}${where.slice(1)} until ${time(until!)}, or until this thread is archived.` : gone ? over[gone] : `Expired at ${time(until!)}.`;
+  return `${kept} Given at ${told}`;
+}
+
 type Paused = Omit<ItemOf<"pause">, "is" | "key" | "rev" | "workedMs">;
 
 export function paused(pause: Paused, profile: string, now: number): string {

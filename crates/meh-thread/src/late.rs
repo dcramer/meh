@@ -1,6 +1,6 @@
 use meh_proto::{
     event::{Event, EventKind},
-    id::{DeviceId, MessageId, QuestionId},
+    id::{DeviceId, MessageId},
 };
 use std::collections::BTreeSet;
 
@@ -21,7 +21,7 @@ pub fn too_late<'a>(
     since: impl IntoIterator<Item = &'a Event>,
     writer: DeviceId,
     saw: &BTreeSet<MessageId>,
-    open: Option<QuestionId>,
+    still_asks: impl Fn(&EventKind) -> bool,
 ) -> Option<TooLate> {
     let (mut archived, mut moved_on, mut asked) = (false, false, false);
     for event in since {
@@ -31,8 +31,7 @@ pub fn too_late<'a>(
             EventKind::UserMessage { id, device, .. } if !saw.contains(id) => {
                 moved_on |= device.is_some_and(|device| device != writer);
             }
-            EventKind::Asked { id, .. } => asked |= Some(*id) == open,
-            _ => {}
+            kind => asked |= still_asks(kind),
         }
     }
     let each = [
@@ -47,7 +46,7 @@ pub fn too_late<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meh_proto::{content::Block, event::Archived, id::MessageId};
+    use meh_proto::{content::Block, event::Archived, id::QuestionId};
 
     fn event(kind: EventKind) -> Event {
         let (seq, at_ms) = (5, 1);
@@ -84,7 +83,11 @@ mod tests {
     fn only_what_its_writer_couldnt_know_makes_it_too_late() {
         let (here, elsewhere) = (DeviceId::made_at(1), DeviceId::made_at(2));
         let question = QuestionId::made_at(3);
-        let late = |since: &[Event]| too_late(since, here, &BTreeSet::new(), Some(question));
+        let late = |since: &[Event]| {
+            let still_asks =
+                |kind: &EventKind| matches!(kind, EventKind::Asked { id, .. } if *id == question);
+            too_late(since, here, &BTreeSet::new(), still_asks)
+        };
         assert_eq!(late(&[]), None);
         assert_eq!(late(&[said(None)]), None, "a thread wrote that");
         assert_eq!(late(&[said(Some(here))]), None);
@@ -98,9 +101,10 @@ mod tests {
         let EventKind::UserMessage { id, .. } = since[0].kind else {
             unreachable!()
         };
-        assert_eq!(too_late(&since, here, &it, None), Some(TooLate::MovedOn));
+        let nothing = |_: &EventKind| false;
+        assert_eq!(too_late(&since, here, &it, nothing), Some(TooLate::MovedOn));
         assert_eq!(
-            too_late(&since, here, &[id].into(), None),
+            too_late(&since, here, &[id].into(), nothing),
             None,
             "it saw that"
         );

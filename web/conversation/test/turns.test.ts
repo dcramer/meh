@@ -642,6 +642,50 @@ test("a question asked just before finishing stays open", () => {
   assert.equal(only(items(started, asked, finished, answer, started), "question").state, "answered");
 });
 
+const secretAsked: EventKind = { kind: "secret_asked", id: "k", name: "API_KEY", why: "To test.", minutes: 60 };
+const secretGiven: EventKind = { kind: "secret_given", id: "k", name: "API_KEY", device: "phone", path: "/files/secrets/API_KEY", until_ms: 90 * MINUTE };
+const secretDeclined: EventKind = { kind: "secret_declined", id: "k", name: "API_KEY", device: "phone" };
+
+test("a key you're asked for stays one line where it was asked", () => {
+  const open = turnsOf(you("a"), started, said("m"), secretAsked, finished);
+  assert.deepEqual([open.question, open.secret?.item.id], [null, "k"]);
+  for (const [told, state, path] of [[secretGiven, "given", "/files/secrets/API_KEY"], [secretDeclined, "declined", null]] as const) {
+    const turns = turnsOf(you("a"), started, said("m"), secretAsked, finished, told, started, said("n"));
+    assert.equal(turns.secret, null);
+    assert.deepEqual(turns.all.map((turn) => is(shown(turn))), [["message", "said", "secret"], ["said"]]);
+    const line = only(turns.all[0]!.items, "secret");
+    assert.deepEqual([line.state, line.path, line.device], [state, path, "phone"]);
+  }
+});
+
+test("a key nobody can give any more isn't left open", () => {
+  const last = (...events: EventKind[]) => {
+    const turns = turnsOf(you("a"), started, secretAsked, ...events);
+    assert.equal(turns.secret, null);
+    return only(turns.all.flatMap((turn) => turn.items), "secret").state;
+  };
+  assert.equal(last(interrupted), "dropped");
+  assert.equal(last(finished, you("m"), started), "dropped");
+  assert.equal(last(finished, { kind: "archived", why: "by_hand" }), "dropped");
+  assert.equal(last(finished, { kind: "secret_withdrawn", id: "k", name: "API_KEY" }), "withdrawn");
+});
+
+test("archiving forgets a key, and restoring doesn't bring it back", () => {
+  const archived: EventKind = { kind: "archived", why: "by_hand" };
+  const gone = (...events: EventKind[]) => only(items(you("a"), started, secretAsked, finished, ...events), "secret").gone;
+  assert.equal(gone(secretGiven), null);
+  assert.equal(gone(secretGiven, archived), "archived");
+  assert.equal(gone(secretGiven, archived, { kind: "restored" }), "archived");
+  assert.equal(gone({ ...secretGiven, until_ms: 0 }, archived), null, "it had expired before");
+});
+
+test("a newer key replaces only the one with its name", () => {
+  const gives = (id: string, name: string): EventKind[] => [started, { ...secretAsked, id, name }, finished, { ...secretGiven, id, name }];
+  const all = items(you("a"), ...gives("k", "API_KEY"), ...gives("l", "OTHER"), ...gives("m", "API_KEY"));
+  const secrets = all.flatMap((item) => (item.is === "secret" ? [[item.id, item.gone]] : []));
+  assert.deepEqual(secrets, [["k", "replaced"], ["l", null], ["m", null]]);
+});
+
 test("the time you take to answer isn't time it worked", () => {
   assert.equal(turnsOf(started, asked, answer, said("m"), finished).last!.workedMs, 3 * MINUTE);
 });

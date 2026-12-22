@@ -48,6 +48,11 @@ export function brief(ms: number): string {
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${pad(minutes % 60)}m`;
 }
 
+export function lasts(minutes: number): string {
+  if (minutes % 60 === 0) return count(minutes / 60, "hour");
+  return minutes < 120 ? count(minutes, "minute") : brief(minutes * MINUTE);
+}
+
 export function count(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }

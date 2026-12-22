@@ -25,19 +25,19 @@ use crate::{
     },
     store::{
         Change, Local, SavedRun, Store, StoreError,
-        inbox::{self as items, Body, GoesOn, Id, ItemChange, Known, NewItem},
+        inbox::{self as items, Body, GoesOn, Id, ItemChange, Kept, Known, NewItem},
     },
     traced::Traced,
 };
 use asking::{Asking, its_answer};
 use folder::{Cleaning, SettingUp, Unpacking, finished};
 use handing::wasnt_taken;
-use meh_link::api::ThreadCommand;
+use meh_link::api::{Hidden, ThreadCommand};
 use meh_proto::{
     content::{Block, reworded, words},
-    event::{Archived, CutOff, EventKind, Offer, Sender, StepStatus, TurnEnd},
+    event::{Archived, CutOff, EventKind, Offer, SecretRequest, Sender, StepStatus, TurnEnd},
     gist,
-    id::{DeviceId, EditId, MessageId, QuestionId, ThreadId},
+    id::{DeviceId, EditId, MessageId, QuestionId, SecretRequestId, ThreadId},
     quota::keep_newest,
     thread::{Summary, WaitsForYou},
 };
@@ -59,7 +59,14 @@ use tokio::{
 use writing::{Unsaved, failed, stopped};
 
 const CLOSES_WITHIN: Duration = Duration::from_secs(10);
+const MINUTE_MS: u64 = 60 * 1000;
 pub(crate) const WRITE_AGAIN: Duration = Duration::from_secs(5);
+
+fn as_its_file_has_it(value: Hidden) -> Hidden {
+    let value = value.0.trim();
+    let ends = if value.contains('\n') { "\n" } else { "" };
+    Hidden(format!("{value}{ends}"))
+}
 
 impl Shared {
     fn trace(&self, thread: ThreadId, traceparent: Option<String>) {
@@ -77,7 +84,7 @@ impl Shared {
         })?;
         let summary = summary.ok_or(StoreError::NoThread)?;
         Ok(Actor {
-            outlived: summary.question.is_some() && !summary.as_stored().running,
+            outlived: summary.asks_something() && !summary.as_stored().running,
             shared: self.clone(),
             thread,
             summary,
@@ -407,7 +414,7 @@ impl Actor {
                         let _ = reply.send(Ok(()));
                         return;
                     }
-                    if matches!(command, Command::Ask { .. } | Command::Record { .. } | Command::Ready) {
+                    if matches!(command, Command::Ask { .. } | Command::AskSecret { .. } | Command::Record { .. } | Command::Ready) {
                         self.catch_up().await;
                     }
                     self.look_soon(matches!(command, Command::ToolDone));
@@ -559,6 +566,11 @@ impl Actor {
                 self.hear_the_answer(question, answer, device, splits_off)
                     .await?
             }
+            Command::GiveSecret {
+                request,
+                value,
+                device,
+            } => self.take_secret(request, value, device).await?,
             Command::Choose(choice) if choice != self.summary.choice => {
                 self.log(EventKind::ModelChanged { choice })?;
             }
@@ -606,9 +618,7 @@ impl Actor {
                 tool_call,
             } => {
                 self.write_unsaved()?;
-                if self.is_asking() {
-                    return Err(WorkerError::AlreadyAsking);
-                }
+                self.may_ask()?;
                 let mut local = self.next_local();
                 let question = Question {
                     id: QuestionId::made_at(now_ms()),
@@ -620,6 +630,36 @@ impl Actor {
                 let asked = self.asks(&mut local, question);
                 self.commit(Change {
                     events: asked.into_iter().collect(),
+                    local: Some(local),
+                    tool_calls: tool_call.into_iter().collect(),
+                    ..Change::default()
+                })?;
+            }
+            Command::AskSecret {
+                name,
+                why,
+                minutes,
+                tool_call,
+            } => {
+                self.write_unsaved()?;
+                self.may_ask()?;
+                let id = SecretRequestId::made_at(now_ms());
+                let request = SecretRequest {
+                    id,
+                    name,
+                    why,
+                    minutes,
+                };
+                let mut local = self.next_local();
+                let events = match self.is_running() {
+                    true => {
+                        local.needs_secret = Some(request);
+                        vec![]
+                    }
+                    false => vec![EventKind::SecretAsked(request)],
+                };
+                self.commit(Change {
+                    events,
                     local: Some(local),
                     tool_calls: tool_call.into_iter().collect(),
                     ..Change::default()
@@ -699,8 +739,9 @@ impl Actor {
         let Some((writer, seen)) = writer.zip(seen) else {
             return Ok(());
         };
-        let (store, open) = (&self.shared.store, self.summary.question);
-        let why = store.with(|store| store.too_late(self.thread, &seen, writer, open))?;
+        let still_asks = |kind: &EventKind| self.summary.still_asks(kind);
+        let store = &self.shared.store;
+        let why = store.with(|store| store.too_late(self.thread, &seen, writer, still_asks))?;
         why.map_or(Ok(()), |why| Err(WorkerError::TooLate(why)))
     }
 
@@ -934,6 +975,109 @@ impl Actor {
         Ok(())
     }
 
+    fn was_told_so(&self, request: SecretRequestId, value: Option<&Hidden>) -> Result<bool> {
+        let (store, id) = (&self.shared.store, request.to_string());
+        let ended = store.with(|store| store.how_it_ended(self.thread, &id))?;
+        Ok(match (ended, value) {
+            (Some(EventKind::SecretDeclined { .. }), None) => true,
+            (Some(EventKind::SecretGiven { name, .. }), Some(value)) => {
+                let files = self.shared.files.get();
+                files.is_some_and(|files| files.has_secret(self.thread, &name, value))
+            }
+            _ => false,
+        })
+    }
+
+    async fn take_secret(
+        &mut self,
+        request: SecretRequestId,
+        value: Option<Hidden>,
+        device: DeviceId,
+    ) -> Result<()> {
+        let value = value.map(as_its_file_has_it);
+        let open = self.summary.secret.clone().filter(|its| its.id == request);
+        let Some(SecretRequest {
+            id, name, minutes, ..
+        }) = open
+        else {
+            return match self.was_told_so(request, value.as_ref())? {
+                true => Ok(()),
+                false => Err(WorkerError::NoSecretRequest),
+            };
+        };
+        if value.as_ref().is_some_and(|value| value.0.is_empty()) {
+            return Err(WorkerError::Empty);
+        }
+        let until_ms = now_ms() + u64::from(minutes) * MINUTE_MS;
+        let kept = match value {
+            Some(value) => {
+                let path = self.save_secret(&name, value, until_ms).await?;
+                Some(Kept { path, until_ms })
+            }
+            None => None,
+        };
+        let mut local = self.next_local();
+        local.hold.hears(true);
+        local.wakes = 0;
+        self.is_queued(What::Answer, false, &mut local);
+        let told = match kept.clone() {
+            Some(Kept { path, until_ms }) => EventKind::SecretGiven {
+                id,
+                name: name.clone(),
+                device,
+                path,
+                until_ms,
+            },
+            None => EventKind::SecretDeclined {
+                id,
+                name: name.clone(),
+                device,
+            },
+        };
+        let is_kept = kept.is_some();
+        let body = Body::Secret {
+            id,
+            name: name.clone(),
+            kept,
+        };
+        let saved = self.commit(Change {
+            events: vec![told],
+            items: vec![ItemChange::Put {
+                item: NewItem {
+                    id: Id::Is(items::secret(id)),
+                    body,
+                    starts: true,
+                },
+                shown_by: Some(0),
+            }],
+            local: Some(local),
+            ..Change::default()
+        });
+        if saved.is_err()
+            && is_kept
+            && let Some(files) = self.shared.files.get()
+        {
+            files.forget_secret(self.thread, &name)?;
+        }
+        saved
+    }
+
+    async fn save_secret(&mut self, name: &str, value: Hidden, until_ms: u64) -> Result<String> {
+        let files = self.shared.files.get().cloned();
+        let files = files.ok_or_else(|| std::io::Error::other("there's no place for files"))?;
+        let (thread, name) = (self.thread, name.to_owned());
+        let save = move || files.save_secret(thread, &name, &value, until_ms);
+        let path = meh_telemetry::blocking(save).await??;
+        Ok(path.display().to_string())
+    }
+
+    pub(super) fn forget_secrets(&self) {
+        let (files, thread) = (self.shared.files.get(), self.thread);
+        if let Some(Err(error)) = files.map(|files| files.forget_secrets(thread)) {
+            meh_telemetry::report!(error, "gen_ai.conversation.id" = %thread, "couldn't delete a thread's secrets");
+        }
+    }
+
     fn is_queued(&self, what: What, resumes: bool, local: &mut Local) -> bool {
         let mut thread = self.known(&self.waiting(), local, false);
         if resumes {
@@ -961,6 +1105,7 @@ impl Actor {
         ends.events
             .extend(self.summary.as_stored().running.then(stopped));
         self.happened(ends);
+        self.forget_secrets();
         self.habitat().discard().await?;
         if matches!(self.local.lives_in, LivesIn::Host | LivesIn::Folder)
             && let Some(session) = self.local.session.clone()
@@ -1202,12 +1347,14 @@ impl Actor {
                 local.counted.add(usage);
                 let went_well = *end == TurnEnd::Finished;
                 let question = local.asks.take().filter(|_| went_well);
-                let nothing_for_you = went_well && question.is_none() && self.had_nothing_for_you();
-                let question = self.shows_or_holds_back(&mut local, question);
+                let secret = local.needs_secret.take().filter(|_| went_well);
+                let asks = question.is_some() || secret.is_some();
+                let nothing_for_you = went_well && !asks && self.had_nothing_for_you();
+                let asked = self.shows_or_holds_back(&mut local, question, secret);
                 change
                     .events
                     .extend(self.finished_plan().filter(|_| went_well));
-                change.events.extend(question.map(Question::asked));
+                change.events.extend(asked);
                 change.events.push(EventKind::TurnFinished {
                     end: end.clone(),
                     usage: usage.clone(),
@@ -1270,8 +1417,9 @@ impl Actor {
     }
 
     fn finished_plan(&self) -> Option<EventKind> {
-        let goes_on = self.summary.question.is_some()
+        let goes_on = self.summary.asks_something()
             || self.next_local().asks.is_some()
+            || self.next_local().needs_secret.is_some()
             || !self.summary.waits.is_empty()
             || !self.summary.wake_ups.is_empty()
             || self.summary.waits_for_its_background();

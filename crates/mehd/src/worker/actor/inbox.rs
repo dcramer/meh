@@ -201,6 +201,7 @@ impl Item {
             | Body::WaitCancelled { .. }
             | Body::Message { .. }
             | Body::Answer { .. }
+            | Body::Secret { .. }
             | Body::GoOn { .. }
             | Body::Lost { .. }
             | Body::Setup { .. }

@@ -12,6 +12,7 @@ Every agent gets the same tools, over MCP. [The `meh` command](/docs/command/) i
 | --- | --- |
 | `user_reply` | Tell you something before its turn is over. Without it, its last message is the answer |
 | `user_ask` | Ask you something, once its turn ends. Your answer comes as its next message |
+| `user_secret` | Ask you for a password or key, which it gets in a file. Giving it puts it in neither the conversation nor meh's databases, and the file is deleted after the time the card shows, or once the thread is archived. The agent can read it, so if a command prints it, that stays |
 | `wait` | Be told when threads finish or need you, checks are done, a review comes or time is up |
 | `plan_update` | Keep the plan you see, and say if what you asked for is [a new task](#a-new-task) |
 | `user_notify` | Leave a note in the conversation |

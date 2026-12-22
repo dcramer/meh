@@ -140,6 +140,11 @@ impl Desk {
 
     async fn take_out(&self, thread: ThreadId, given: &str, most: u64) -> Result<Taken, Problem> {
         let habitat = self.worker().habitat(thread).map_err(say)?;
+        if self.holds_a_secret_at(&habitat.runs_in().join(given)) {
+            return Err(Problem::refused(
+                "a key the person gave you stays in its file",
+            ));
+        }
         let wants = Wants::a_file(most);
         let taken = habitat.take_out(given.to_owned(), wants).await;
         let taken = taken.map_err(say)?;

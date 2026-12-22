@@ -258,7 +258,10 @@ impl Shell {
                 format!("Reply. It'll go out at {}", words::clock(until))
             }
             (Some(_), _) if has_choices => "Or answer in your own words".to_owned(),
-            (Some(listed), Some(agent)) if listed.status.needs == Some(Needs::Answer) => {
+            (Some(listed), Some(agent))
+                if listed.status.needs == Some(Needs::Answer)
+                    && listed.summary.secret.is_none() =>
+            {
                 format!("Answer {agent}")
             }
             (_, Some(agent)) => format!("Reply to {agent}"),

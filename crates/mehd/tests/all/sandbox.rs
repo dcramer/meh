@@ -6,6 +6,7 @@ mod serving;
 use crate::runner_updates::runs;
 use axum::{Router, http::HeaderMap};
 use meh_link::{
+    api::Hidden,
     listen::encrypt,
     release::Version,
     tls::{self, GatewayCertificate},
@@ -743,4 +744,24 @@ async fn skills_are_given_as_copies_and_a_link_in_one_leads_nowhere_new() {
     assert_eq!(read, "Ship it");
     assert!(its.runs(&format!("cat {given}/stolen")).await.is_err());
     assert!(its.runs(&format!("echo x > {given}/more")).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_you_gave_can_be_read_before_and_after_a_sandbox_rests() {
+    if !may_make_one().await {
+        return;
+    }
+    let its = Sandboxed::new();
+    let files = Home(its.folder.join("meh")).files();
+    assert!(its.runs("true").await.is_ok());
+    let value = Hidden("sk_test_sandbox_4c21".to_owned());
+    let saved = files.save_secret(its.thread, "STRIPE_KEY", &value, u64::from(u32::MAX) * 1000);
+    let path = saved.unwrap();
+    let read = format!("cat {}", path.display());
+    assert_eq!(its.says(&read).await, value.0);
+    meh_testing::until(async || its.runners.rests().await, |rests| *rests).await;
+    its.room.rests();
+    assert_eq!(its.says(&read).await, value.0);
+    let changes = format!("echo x > {}", path.display());
+    assert!(its.runs(&changes).await.is_err());
 }

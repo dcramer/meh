@@ -82,7 +82,7 @@ impl Summary {
         let needs = match self.sign_in {
             _ if self.archived.is_some() => None,
             Some(_) => Some(Need::SignIn),
-            None => self.question.map(|_| Need::Answer),
+            None => self.asks_something().then_some(Need::Answer),
         };
         Now {
             needs,

@@ -357,7 +357,7 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "user_ask",
         about: "Ask the person to decide something only they can. They see it once your turn \
-                ends, and the answer comes as a message. Never ask for passwords or keys.",
+                ends, and the answer comes as a message. For a password or key, use user_secret.",
         arguments: &[
             text(
                 "question",
@@ -374,6 +374,29 @@ pub const TOOLS: &[Tool] = &[
             ),
         ],
         before: &[renamed("ask_user")],
+    },
+    Tool {
+        name: "user_secret",
+        about: "Ask the person for one password or key. They see it once your turn ends, and a \
+                message says which file it's in. Never print it: what a command prints is kept.",
+        arguments: &[
+            text(
+                "name",
+                "What it's called, such as STRIPE_API_KEY: letters, digits and _",
+            )
+            .required(),
+            text(
+                "why",
+                "What you need it for, and where they find it. One or two sentences",
+            )
+            .required(),
+            argument(
+                "minutes",
+                Kind::Number,
+                "How long you need it. Defaults to 60, and 1440 at most. Then meh deletes it",
+            ),
+        ],
+        before: &[],
     },
     Tool {
         name: "user_reply",
@@ -534,7 +557,7 @@ mod tests {
 
     #[test]
     fn every_tool_has_a_short_description() {
-        assert_eq!(TOOLS.len(), 23);
+        assert_eq!(TOOLS.len(), 24);
         for tool in TOOLS {
             assert!(tool.about.len() < 220, "{}", tool.name);
         }

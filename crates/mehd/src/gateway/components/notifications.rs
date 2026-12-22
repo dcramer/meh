@@ -219,8 +219,8 @@ fn has_changed(
         Next::Put(row) => {
             let known = store::one(step.tx(), &row.is.id)?;
             let was_read = known.is_some_and(|known| known.is.read_ms.is_some());
-            let asks_again = summary.question.is_some()
-                && before.is_some_and(|before| before.summary.question.is_none());
+            let asks_again = summary.asks_something()
+                && before.is_some_and(|before| !before.summary.asks_something());
             if was_read && summary.unread.is_some() && !asks_again {
                 return Ok(());
             }

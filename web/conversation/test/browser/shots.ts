@@ -13,6 +13,9 @@ await mkdir(folder, { recursive: true });
 const unfold = `document.querySelectorAll(".fold .act:enabled").forEach((b) => b.click());`;
 const openAll = `${unfold} ${atRest} document.querySelectorAll(".log .step-line:enabled").forEach((b) => b.click()); ${atRest} document.querySelectorAll(".steps .step-line[aria-expanded=false]").forEach((b) => b.click());`;
 const OFF = `meh.hear({ tell: "computer", name: "atlas", isOffline: true });`;
+const ON_ATLAS = `meh.hear({ tell: "computer", name: "atlas", isOffline: false });`;
+const TYPED = `${ON_ATLAS} const typed = document.querySelector(".secret input"); typed.value = "not-a-real-key-0000"; typed.dispatchEvent(new Event("input"));`;
+const OPENED = `${ON_ATLAS} document.querySelector(".line .act[aria-expanded]").click()`;
 const half = "The limiter works, with **one catch**: behind the proxy every request has the same IP, so I read `X-Forwarded-For` instead.\n\n```ts\nconst ip = request.hea";
 
 const checks = ["licenses  1.3 s", "format  1.4 s", "conversation  1.4 s", "clippy  10.0 s"].map((line) => `  ok  ${line}`);
@@ -81,6 +84,19 @@ const SHOTS: { name: string; scene: string; height: number; do?: string; inset?:
   { name: "opened", scene: "finished", height: 1000, do: unfold },
   { name: "steps", scene: "failure", height: 1100, do: `${unfold} document.querySelectorAll(".step-line").forEach((b) => b.click()); document.querySelectorAll(".steps .step-line").forEach((b) => b.click())` },
   { name: "question", scene: "question", height: 760, inset: 96, joined: true },
+  { name: "key", scene: "needsKey", height: 460 },
+  { name: "key-phone", scene: "needsKey", height: 560, platform: "mobile" },
+  { name: "key-typed", scene: "needsKey", height: 460, do: TYPED },
+  { name: "key-typed-phone", scene: "needsKey", height: 560, platform: "mobile", do: TYPED },
+  { name: "key-going", scene: "needsKey", height: 460, do: `${TYPED} document.querySelector(".secret .main").click()` },
+  { name: "key-offline", scene: "needsKey", height: 460, do: `meh.hear({ tell: "computer", name: "atlas", isOffline: true })` },
+  { name: "key-failed-phone", scene: "needsKey", height: 560, platform: "mobile", do: `${TYPED} document.querySelector(".secret .main").click(); meh.hear({ tell: "secretTold", request: "k1", error: "can't reach atlas" })` },
+  { name: "key-given", scene: "keyGiven", height: 460 },
+  { name: "key-given-open", scene: "keyGiven", height: 560, do: OPENED },
+  { name: "key-given-open-phone", scene: "keyGiven", height: 660, platform: "mobile", do: OPENED },
+  { name: "key-expired", scene: "keyExpired", height: 560, do: OPENED },
+  { name: "key-archived", scene: "keyArchived", height: 560, do: OPENED },
+  { name: "key-declined", scene: "keyDeclined", height: 560, do: OPENED },
   { name: "question-withdrawn", scene: "withdrawn", height: 460 },
   { name: "question-apart", scene: "question", height: 760, inset: 130 },
   { name: "question-reading", scene: "asksInLong", height: 760, inset: 96, joined: true, do: `document.querySelector(".scroll").scrollTop -= 700` },

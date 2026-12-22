@@ -1,6 +1,6 @@
 use meh_proto::{
     event::{EventKind, Offer},
-    id::QuestionId,
+    id::{QuestionId, SecretRequestId},
 };
 use serde::{Deserialize, Serialize};
 
@@ -14,11 +14,13 @@ pub struct Question {
     pub offer: Option<Offer>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 pub struct Withdraws {
     pub handover: String,
     pub questions: Vec<QuestionId>,
+    #[serde(default)]
+    pub secrets: Vec<SecretRequestId>,
 }
 
 impl Question {

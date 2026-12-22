@@ -54,6 +54,7 @@ mod output;
 mod places;
 mod putting_away;
 mod resting;
+mod secrets;
 mod starting;
 mod stopping;
 mod stories;

@@ -64,6 +64,7 @@ private class Conversation(context: Context, val gateway: Gateway, val touched: 
 
     init {
         contentDescription = "Conversation"
+        importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         layoutParams = android.view.ViewGroup.LayoutParams(
             android.view.ViewGroup.LayoutParams.MATCH_PARENT,
             android.view.ViewGroup.LayoutParams.MATCH_PARENT

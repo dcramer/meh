@@ -12,7 +12,7 @@ use crate::{
 use meh_proto::{
     content::Block,
     event::{Event, Live, Step},
-    id::{MessageId, QuestionId, ThreadId},
+    id::{MessageId, QuestionId, SecretRequestId, ThreadId},
     pr::PrCard,
 };
 use serde::Serialize;
@@ -160,6 +160,10 @@ pub enum Tells<'a> {
     Latest,
     CopyMessage,
     Dismiss,
+    SecretTold {
+        request: SecretRequestId,
+        error: Option<String>,
+    },
     AppReply {
         id: u64,
         reply: &'a AppReply,

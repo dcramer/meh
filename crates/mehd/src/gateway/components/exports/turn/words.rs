@@ -129,6 +129,10 @@ pub(super) fn meh_tool(kind: &EventKind) -> Option<(&'static str, Value, Option<
             let asked = json!({"question": question, "choices": choices});
             ("user_ask", asked, None)
         }
+        EventKind::SecretAsked(its) => {
+            let asked = json!({"name": its.name, "why": its.why});
+            ("user_secret", asked, None)
+        }
         EventKind::Waiting(wait) => ("wait", json!({"for": wait.what, "text": wait.text}), None),
         EventKind::Suggested(its) => {
             let its = json!({"title": its.title, "why": its.why, "prompt": its.prompt});

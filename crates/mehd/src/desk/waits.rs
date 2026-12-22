@@ -225,6 +225,7 @@ async fn changed(updates: &mut Receiver<Update>) -> bool {
             Ok(Update::Event { event, .. }) => match event.kind {
                 EventKind::TurnFinished { .. }
                 | EventKind::Asked { .. }
+                | EventKind::SecretAsked(_)
                 | EventKind::Archived { .. }
                 | EventKind::PrChanged { .. }
                 | EventKind::WaitOver { .. }

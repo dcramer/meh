@@ -24,6 +24,9 @@ impl Summary {
         for text in texts.into_iter().flatten() {
             shorten(text, LONGEST_TEXT);
         }
+        if let Some(secret) = &mut self.secret {
+            shorten(&mut secret.why, LONGEST_TEXT);
+        }
         self.choices.truncate(MOST);
         for choice in &mut self.choices {
             shorten(choice, LONGEST_TEXT);

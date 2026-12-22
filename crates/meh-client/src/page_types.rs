@@ -639,6 +639,10 @@ fn tells() -> String {
         Tells::Latest,
         Tells::CopyMessage,
         Tells::Dismiss,
+        Tells::SecretTold {
+            request: id(1),
+            error: Some("text".into()),
+        },
         Tells::AppReply {
             id: 1,
             reply: &AppReply::Result(Value::Null),

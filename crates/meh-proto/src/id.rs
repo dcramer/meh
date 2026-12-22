@@ -94,6 +94,7 @@ ids! {
     MessageId,
     EditId,
     QuestionId,
+    SecretRequestId,
     SuggestionId,
     WaitId,
     BlobId,

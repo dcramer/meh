@@ -138,6 +138,7 @@ POST   /v2/threads/{thread}/restore     operate  RestoreThread
 GET    /v2/threads/{thread}/screens     read     ListScreens
 GET    /v2/threads/{thread}/screens/{by}/{id} read     FollowScreen
 POST   /v2/threads/{thread}/screens/{by}/{id}/input operate  UseScreen 1 MB
+POST   /v2/threads/{thread}/secrets/{request} operate  GiveSecret
 GET    /v2/threads/{thread}/skills      read     GetThreadSkills
 POST   /v2/threads/{thread}/stop        operate  StopThread
 POST   /v2/threads/{thread}/suggestions/{suggestion} operate  ActOnSuggestion

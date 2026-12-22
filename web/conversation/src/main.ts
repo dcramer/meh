@@ -118,11 +118,12 @@ const mood: Mood = { trouble: "", isAway: false };
 let answered: Id | null = null;
 const answer = (call: Call) => {
   if (call.call === "answer") answered = call.question;
+  if (call.call === "giveSecret") answered = call.request;
   send(call);
 };
 const asking = new Asking(answer, panel, () => bringQuestion(), () => {
   tellClosable();
-  if (asking.card?.isWarning) bringQuestion(asking.card.warning);
+  if (asking.question?.isWarning) bringQuestion(asking.question.warning);
 });
 const context: ViewContext = {
   send,
@@ -255,7 +256,7 @@ function drawNow() {
   if (mood.trouble || mood.isAway) turns.begin();
   const before = asking.card?.id;
   scroll.resize(() => {
-    asking.update(turns.question?.item ?? null, agentName(names, summary!.profile));
+    asking.update((turns.question ?? turns.secret)?.item ?? null, agentName(names, summary!.profile));
     conversation.update(hasLanded);
     drawSending();
     drawHeld();
@@ -316,14 +317,14 @@ function dismiss(): boolean {
   if (menu.isOpen) menu.close();
   else if (viewer.open) viewer.close();
   else if (wholePage.isOpen) wholePage.close();
-  else if (asking.card?.isWarning) asking.card.dontSend();
+  else if (asking.question?.isWarning) asking.question.dontSend();
   else if (tray.isBusy) tray.cancel();
   else return false;
   return true;
 }
 
 function tellClosable() {
-  const on = menu.isOpen || viewer.open || wholePage.isOpen || !!asking.card?.isWarning || tray.isBusy;
+  const on = menu.isOpen || viewer.open || wholePage.isOpen || !!asking.question?.isWarning || tray.isBusy;
   if (on === toldClosable) return;
   toldClosable = on;
   send({ call: "closable", on });
@@ -334,7 +335,7 @@ function keepTime() {
   clearTimeout(ticking);
   const { last } = turns;
   const since = mood.isAway ? null : ((last?.state === "running" ? last.workingSince : null) ?? summary?.background[0]?.since_ms ?? null);
-  if (document.hidden || (since === null && !turns.going.length && !saidHeld)) return;
+  if (document.hidden || (since === null && !turns.going.length && !saidHeld && !turns.keepsSecrets(Date.now()))) return;
   ticking = setTimeout(() => {
     tick();
     keepTime();
@@ -627,6 +628,8 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
   computer({ name, isOffline }) {
     setComputer(name, isOffline);
     if (!isOffline) triesAgain();
+    asking.secret?.draw();
+    conversation.tick(clock());
   },
   answering({ answer }) {
     asking.sending(answer);
@@ -654,6 +657,9 @@ const hears: { [K in Tell["tell"]]: (told: Extract<Tell, { tell: K }>) => void }
     goToWanted();
   },
   dismiss,
+  secretTold({ request, error }) {
+    asking.secretTold(request, error);
+  },
   appReply({ id, reply }) {
     waiting.get(id)?.(reply);
     waiting.delete(id);

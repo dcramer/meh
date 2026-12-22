@@ -3,6 +3,9 @@ import { el } from "./dom.ts";
 let computer: string | null = null;
 let isOffline = false;
 
+export const onComputer = () => `on ${computer ?? "this device"}`;
+export const isAway = () => isOffline;
+
 export function whose(url: string, label: string): HTMLElement | null {
   const { host, hostname } = new URL(url);
   if (!/^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])$/.test(hostname)) return null;

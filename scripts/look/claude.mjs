@@ -150,6 +150,17 @@ async function turn(run, words, handover) {
       await say('Done. `add` adds now, and the tests pass.');
       return end();
     }
+    const [, secret] = /gave you \w+\. It's in (\/.+?\/secrets\/\w+)/.exec(words) ?? [];
+    if (secret) {
+      const { length } = readFileSync(secret, 'utf8');
+      await step('Bash', { command: `wc -m < ${secret}` }, `${length}`, 700);
+      await say(`The key works. It has ${length} characters.`);
+      return end();
+    }
+    if (/doesn't want to give you/.test(words)) {
+      await say("Then I'll leave those tests skipped.");
+      return end();
+    }
     if (/chose to do/.test(words)) {
       await tool('plan_update', { items: [{ content: 'Fix the footer', status: 'in_progress' }], scope: 'new_task' });
       await step('Read', { file_path: 'calc.py' }, 'def add(a, b):\n    return a - b\n', 300);
@@ -258,6 +269,12 @@ async function turn(run, words, handover) {
       const [, on] = /elsewhere\s+([\w.-]+)/i.exec(words) ?? [, 'anywhere'];
       const { content } = await tool('thread_start', { title: `Look at it on ${on}`, prompt: 'A quick look there', on });
       await say(content.map(({ text }) => text).join('\n'));
+      return end();
+    }
+    if (what === 'secret') {
+      const [, minutes] = /secret (\d+)/i.exec(words) ?? [];
+      await say('The tests are written. They need a key before I can run them.');
+      await tool('user_secret', { name: 'STRIPE_TEST_KEY', why: "The checkout tests run against Stripe's sandbox. A test key from its dashboard is enough.", ...(minutes && { minutes: Number(minutes) }) });
       return end();
     }
     if (what === 'offer') {

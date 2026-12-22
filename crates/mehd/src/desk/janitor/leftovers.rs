@@ -21,6 +21,12 @@ impl Desk {
         Ok(meh_telemetry::blocking(clean).await??)
     }
 
+    pub async fn forget_old_secrets(&self, now_ms: u64) -> Result<(), WorkerError> {
+        let files = self.home().files();
+        let forget = move || files.forget_old_secrets(now_ms);
+        Ok(meh_telemetry::blocking(forget).await??)
+    }
+
     pub async fn clean_files(&self) -> Result<(), WorkerError> {
         let files = self.home().files();
         let there = files.clone();

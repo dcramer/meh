@@ -28,7 +28,7 @@ impl Summary {
     pub fn store_waits_for_you(&mut self, why: Option<WaitsForYou>, at_ms: u64) {
         self.knows_since_when_its_held();
         self.waits_for_you = why;
-        if self.question.is_some() || self.sign_in.is_some() {
+        if self.asks_something() || self.sign_in.is_some() {
             return;
         }
         self.waiting_since_ms = why

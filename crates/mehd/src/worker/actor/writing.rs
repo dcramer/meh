@@ -58,10 +58,12 @@ impl Actor {
         }
         if change.events.iter().any(ends_a_turn) {
             local.asks = None;
+            local.needs_secret = None;
         }
         let archives = |kind: &EventKind| matches!(kind, EventKind::Archived { .. });
         if change.events.iter().any(archives) {
             local.unshown = None;
+            local.unshown_secret = None;
         }
         if local.hold.is_stopping() {
             self.goes_on_stopping(&change, &mut local);
@@ -253,7 +255,10 @@ impl Actor {
                     self.waiting = None;
                 }
             }
-            EventKind::Asked { .. } => self.outlived = !self.summary.as_stored().running,
+            EventKind::Asked { .. } | EventKind::SecretAsked(_) => {
+                self.outlived = !self.summary.as_stored().running;
+            }
+            EventKind::Archived { .. } => self.forget_secrets(),
             EventKind::TurnFinished { end, .. } => {
                 let went_well = *end == TurnEnd::Finished;
                 self.native = None;
@@ -261,7 +266,7 @@ impl Actor {
                     self.slot = None;
                 }
                 self.look_soon(false);
-                self.outlived = self.summary.question.is_some();
+                self.outlived = self.summary.asks_something();
                 if std::mem::take(&mut self.tries_again) && went_well {
                     self.sign_in_works(true);
                 }
@@ -269,7 +274,7 @@ impl Actor {
             EventKind::Paused { cut_off, .. } => {
                 self.slot = None;
                 if cut_off.is_some() {
-                    self.outlived = self.summary.question.is_some();
+                    self.outlived = self.summary.asks_something();
                 }
             }
             EventKind::SignInNeeded { .. } => {

@@ -42,6 +42,7 @@ button, .link { transition: background-color var(--quick), color var(--quick), o
 
 @keyframes arrive { from { opacity: 0; translate: 0 var(--rise); } }
 @keyframes ripple { from { opacity: 0.8; } to { inset: -7px; opacity: 0; } }
+@keyframes turn { to { rotate: 360deg; } }
 @keyframes flash { 50% { opacity: var(--dimmest); } }
 
 @media (prefers-reduced-motion: reduce) {
@@ -475,6 +476,32 @@ kbd { font: 600 12px/20px var(--mono); color: var(--thread); background: var(--k
 .warning { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 8px; font-size: var(--control); }
 .warning p { flex: 1 0 100%; }
 
+.secret { padding-bottom: 10px; }
+.secret .headline { font-size: 15px; line-height: 22px; font-weight: 600; color: var(--text); }
+.secret .headline code { font: 600 14px/22px var(--mono); padding: 0; background: none; }
+.secret .why { margin-top: 2px; font-size: var(--control); line-height: 20px; text-wrap: pretty; }
+.secret .field { display: flex; align-items: center; height: 32px; margin: 2px 8px 0 38px; border-radius: var(--corner-control); background: var(--raise-2); }
+.secret .field:focus-within { outline: var(--outline); outline-offset: -2px; }
+.secret input { flex: 1; min-width: 0; height: 100%; padding: 0 0 0 10px; border: 0; outline: none; background: none; color: var(--text); font: 14px/20px var(--mono); }
+.secret input::placeholder { color: var(--quiet); opacity: 1; font-family: var(--sans); }
+.secret input:disabled { color: var(--quiet); opacity: 1; -webkit-text-fill-color: currentColor; }
+.secret input::-ms-reveal { display: none; }
+.secret .field .icon-button { height: 100%; }
+.secret .field .icon-button:hover:enabled { background: none; }
+.secret .unused { visibility: hidden; }
+.secret .foot { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px 0 38px; }
+.secret .note { flex: 1; min-width: 0; max-height: 32px; overflow: hidden; font-size: 12px; line-height: 16px; color: var(--quiet); }
+.secret .main { display: grid; place-items: center; min-width: 74px; }
+.secret .main > * { grid-area: 1 / 1; }
+.secret .main:disabled { opacity: 0.35; color: var(--ink); }
+.secret .main.is-sent { opacity: 1; background: var(--raise-2); }
+.secret .main.is-sent > :first-child, .secret .main:not(.is-sent) > .ring { visibility: hidden; }
+.ring { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--quiet); border-top-color: transparent; animation: turn 1s linear infinite; }
+.kept { margin-bottom: 4px; }
+.kept .why { color: var(--yours); }
+.kept .code { white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 40px; }
+.kept .codebox > .copy { position: absolute; margin: 0; background: none; box-shadow: none; opacity: 1; }
+.kept .when { font-size: 12px; line-height: 18px; }
 .button { height: 28px; padding: 0 11px; border-radius: var(--corner-control); font-size: var(--control); background: var(--raise-2); color: var(--text); white-space: nowrap; }
 .button:hover { background: var(--raise-3); }
 .button:disabled { color: var(--faint); cursor: default; }
@@ -539,6 +566,14 @@ kbd { font: 600 12px/20px var(--mono); color: var(--thread); background: var(--k
   .under .link { padding-block: 3px; margin-block: -3px; }
   figcaption:has(> .actions) { padding-block: 13px; }
   :is(.asks-about, .option) { padding-block: 12px; }
+  .secret .field { height: 44px; margin-left: 8px; }
+  .secret .field .icon-button { width: 44px; }
+  .secret input { padding-left: 14px; font-size: 16px; }
+  .secret .foot { min-height: 44px; padding-left: 14px; }
+  .secret .foot .button { height: 44px; padding-inline: 14px; }
+  .secret .main { min-width: 82px; }
+  .kept .codebox > .copy { top: 0; right: 0; width: 44px; height: 44px; }
+  .kept .code { padding-right: 44px; }
   .asking-line { padding-block: 11px; }
   :is(.going, .subthreads) > li { padding-block: 7px; }
   .task .bar { padding-block: 5px; padding-right: 5px; }
@@ -548,6 +583,10 @@ kbd { font: 600 12px/20px var(--mono); color: var(--thread); background: var(--k
   .actions > .icon-button:last-child { place-items: center end; padding-right: var(--bleed); margin-right: calc(-1 * var(--bleed)); }
   .movable:not(.open) > .grip { width: calc(var(--mark) + 12px); margin-inline: -4px calc(var(--indent) - var(--mark) - 8px); }
   .tray textarea { font-size: 16px; }
+}
+@media (max-width: 340px) {
+  .secret .foot { flex-wrap: wrap; justify-content: flex-end; padding-block: 4px; }
+  .secret .note { flex: 1 0 100%; height: 32px; }
 }
 @media (max-width: 640px) {
   .unsent > .tray-words { flex-direction: column; align-items: stretch; gap: 0; }

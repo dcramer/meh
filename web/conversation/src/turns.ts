@@ -73,6 +73,8 @@ export class Turns {
   #lastOf = new Map<string, Begun[]>();
   #behind = new Set<string>();
   #questions = new Map<Id, Of<"question">>();
+  #secrets = new Map<Id, Of<"secret">>();
+  #given: Of<"secret">[] = [];
   #began = new Map<Id, { title: string; at: number }>();
   #results = new Map<Id, (Of<"subthreads"> & { result: Result })[]>();
   #suggestions = new Map<Id, Of<"suggestions">>();
@@ -104,6 +106,10 @@ export class Turns {
 
   get question(): Of<"question"> | null {
     return [...this.#questions.values()].at(-1) ?? null;
+  }
+
+  get secret(): Of<"secret"> | null {
+    return [...this.#secrets.values()].at(-1) ?? null;
   }
 
   isStillSending(message: Sending): boolean {
@@ -332,6 +338,36 @@ export class Turns {
         this.#touch(asked.turn, asked.item);
         break;
       }
+      case "secret_asked": {
+        const { id, name, why, minutes } = event;
+        this.#dropQuestions();
+        const asked = this.#say({ key: id, is: "secret", id, name, why, minutes, state: "open", device: null, toldAt: at, path: null, until: null, gone: null }, at);
+        this.#secrets.set(id, asked);
+        this.#stopClock(asked.turn, at);
+        break;
+      }
+      case "secret_given": {
+        const given = this.#toldOf(event, at, "given");
+        if (!given) break;
+        Object.assign(given.item, { path: event.path, until: event.until_ms });
+        this.#forgetSecrets(at, "replaced", given.item.name);
+        this.#given.push(given);
+        break;
+      }
+      case "secret_declined":
+        this.#toldOf(event, at, "declined");
+        break;
+      case "secret_withdrawn": {
+        const asked = this.#secrets.get(event.id);
+        if (!asked) {
+          this.#say({ key: event.id, is: "secret", id: event.id, name: event.name, why: "", minutes: 0, state: "withdrawn", device: null, toldAt: at, path: null, until: null, gone: null }, at, this.#askedIn());
+          break;
+        }
+        this.#secrets.delete(event.id);
+        asked.item.state = "withdrawn";
+        this.#touch(asked.turn, asked.item);
+        break;
+      }
       case "suggested": {
         const turn = this.#working();
         const { id, title, why, prompt } = event;
@@ -418,6 +454,7 @@ export class Turns {
       }
       case "archived":
         this.#dropQuestions();
+        this.#forgetSecrets(at, "archived");
         this.#takeBack();
         this.showBehind([]);
         this.#endPause();
@@ -906,12 +943,37 @@ export class Turns {
     this.#touch(this.#stopped.turn, this.#stopped.item);
   }
 
+  #toldOf({ id, device }: { id: Id; device: Id }, at: number, state: "given" | "declined"): Of<"secret"> | null {
+    const asked = this.#secrets.get(id);
+    if (!asked) return null;
+    this.#secrets.delete(id);
+    Object.assign(asked.item, { state, device, toldAt: at });
+    this.#touch(asked.turn, asked.item);
+    if (asked.turn.state === "running") this.#startClock(asked.turn, at);
+    return asked;
+  }
+
+  keepsSecrets(now: number): boolean {
+    return this.#given.some(({ item }) => item.until! > now);
+  }
+
+  #forgetSecrets(at: number, gone: "archived" | "replaced", name?: string) {
+    const isIt = ({ item }: Of<"secret">) => name === undefined || item.name === name;
+    for (const { turn, item } of this.#given.filter(isIt)) {
+      if (item.until! <= at) continue;
+      item.gone = gone;
+      this.#touch(turn, item);
+    }
+    this.#given = this.#given.filter((given) => !isIt(given));
+  }
+
   #dropQuestions() {
-    for (const { turn, item } of this.#questions.values()) {
+    for (const { turn, item } of [...this.#questions.values(), ...this.#secrets.values()]) {
       item.state = "dropped";
       this.#touch(turn, item);
     }
     this.#questions.clear();
+    this.#secrets.clear();
   }
 }
 

@@ -121,6 +121,31 @@ final class ThreadTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [pasted], timeout: 10), .completed, "the whole message is copied")
     }
 
+    func testAKeyIsGivenWithTheKeyboardUp() {
+        let phone = Phone(paired: true)
+        phone.start("secret")
+        let field = phone.shown(phone.app.webViews.secureTextFields["STRIPE_TEST_KEY"].firstMatch, "the masked field")
+        field.tap()
+        let keyboard = phone.shown(phone.app.keyboards.firstMatch, "the keyboard, once you tap the field")
+        field.typeText("made-up-value")
+        let give = phone.shown(phone.app.webViews.buttons["Give it"].firstMatch, "Give it, above the keyboard")
+        XCTAssertTrue(give.isEnabled, "Give it waits for a value")
+        XCTAssertTrue(field.isHittable, "the field is out of sight while you type")
+        XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY, "the keyboard covers the field")
+        XCTAssertLessThanOrEqual(give.frame.maxY, keyboard.frame.minY, "the keyboard covers Give it")
+        phone.shoot("key-typed")
+        give.tap()
+        let given = NSPredicate(format: "label CONTAINS 'You gave Claude STRIPE_TEST_KEY'")
+        let line = phone.shown(phone.app.webViews.buttons.matching(given).firstMatch, "that you gave it")
+        let offer = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Not Now"]
+        XCTAssertFalse(offer.waitForExistence(timeout: 3) || phone.app.buttons["Not Now"].exists, "iOS offers to save the key as a password")
+        phone.shoot("key-given")
+        line.tap()
+        phone.see(phone.page(saying: "or until this thread is archived"), "until when it's kept")
+        phone.shown(phone.app.webViews.buttons["Copy"].firstMatch, "the button that copies its path")
+        phone.shoot("key-given-opened")
+    }
+
     func testALinkedFileOpensOrIsSaved() {
         let phone = Phone(paired: true, mock: "typical")
         let file = { (name: String) in

@@ -28,7 +28,7 @@ use crate::{
     },
 };
 use meh_link::{
-    api::{Finished, TurnPage, threads::SearchThreads, usage::TurnUsed},
+    api::{Finished, Hidden, TurnPage, threads::SearchThreads, usage::TurnUsed},
     load::usual_turns,
     search::Hit,
     shared::{Setup, advanced::Advanced},
@@ -36,14 +36,14 @@ use meh_link::{
 use meh_proto::{
     content::Block,
     event::{
-        Archived, CutOff, Event, EventKind, Live, ModelChoice, Offer, Sender, SuggestionEnd, Usage,
-        Wait,
+        Archived, CutOff, Event, EventKind, Live, ModelChoice, Offer, SecretRequest, Sender,
+        SuggestionEnd, Usage, Wait,
     },
     extension::Notes,
     gist,
     id::{
-        BlobId, DeviceId, EditId, MessageId, ProfileId, ProjectId, QuestionId, SuggestionId,
-        ThreadId, WaitId,
+        BlobId, DeviceId, EditId, MessageId, ProfileId, ProjectId, QuestionId, SecretRequestId,
+        SuggestionId, ThreadId, WaitId,
     },
     outline::Turn,
     pr::PrDetail,
@@ -75,6 +75,15 @@ pub enum WorkerError {
     NotRunning,
     #[error("that question was already answered or withdrawn")]
     NoQuestion,
+    #[error("that request was already answered or withdrawn")]
+    NoSecretRequest,
+    #[error(
+        "a secret's name is letters, digits and _, at most {} of them",
+        SecretRequest::LONGEST_NAME
+    )]
+    NoName,
+    #[error("a secret stays for 1 to {} minutes", SecretRequest::MOST_MINUTES)]
+    NoTime,
     #[error("that suggestion was already started, dismissed or withdrawn")]
     NoSuggestion,
     #[error("a message can't be empty")]
@@ -254,6 +263,11 @@ enum Command {
         device: DeviceId,
         splits_off: Option<EventKind>,
     },
+    GiveSecret {
+        request: SecretRequestId,
+        value: Option<Hidden>,
+        device: DeviceId,
+    },
     Choose(ModelChoice),
     Rename(String),
     Suggest(String),
@@ -276,6 +290,12 @@ enum Command {
         choices: Vec<String>,
         pick: Option<usize>,
         offer: Option<Offer>,
+        tool_call: Option<SavedToolCall>,
+    },
+    AskSecret {
+        name: String,
+        why: String,
+        minutes: u32,
         tool_call: Option<SavedToolCall>,
     },
     EndSuggestion {
@@ -1270,6 +1290,24 @@ impl Worker {
         .await
     }
 
+    pub async fn give_secret(
+        &self,
+        thread: ThreadId,
+        request: SecretRequestId,
+        value: Option<Hidden>,
+        device: DeviceId,
+    ) -> Result<()> {
+        self.ask(
+            thread,
+            Command::GiveSecret {
+                request,
+                value,
+                device,
+            },
+        )
+        .await
+    }
+
     pub async fn choose(&self, thread: ThreadId, choice: ModelChoice) -> Result<()> {
         self.ask(thread, Command::Choose(choice)).await
     }
@@ -1419,6 +1457,29 @@ impl Worker {
     ) -> Result<()> {
         self.ask_user_tool(thread, question, choices, pick, None)
             .await
+    }
+
+    pub async fn ask_secret(
+        &self,
+        thread: ThreadId,
+        name: String,
+        why: String,
+        minutes: u32,
+        tool_call: Option<SavedToolCall>,
+    ) -> Result<()> {
+        if !SecretRequest::is_a_name(&name) {
+            return Err(WorkerError::NoName);
+        }
+        if !(1..=SecretRequest::MOST_MINUTES).contains(&minutes) {
+            return Err(WorkerError::NoTime);
+        }
+        let ask = Command::AskSecret {
+            name,
+            why,
+            minutes,
+            tool_call,
+        };
+        self.ask(thread, ask).await
     }
 
     pub async fn ask_user_tool(

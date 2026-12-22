@@ -30,6 +30,7 @@ export type Brief = { exit_code?: number, tests?: Tests, is_gone?: boolean, is_c
 
 export type Call =
   | { "call": "answer", question: Id, text: string, typed?: string }
+  | { "call": "giveSecret", request: Id, value: string | null }
   | { "call": "openPanel", name: Opens, detail: string }
   | { "call": "openScreen", screen: ScreenRef }
   | { "call": "openLink", url: string }
@@ -106,6 +107,10 @@ export type EventKind =
   | { "kind": "asked", id: Id, question: string, choices: Array<string>, pick: number | null, blocks?: boolean, offer?: Offer }
   | { "kind": "answered", id: Id, answer: string, device: Id, queued?: boolean }
   | { "kind": "question_withdrawn", id: Id, question: string }
+  | { "kind": "secret_asked" } & SecretRequest
+  | { "kind": "secret_given", id: Id, name: string, device: Id, path: string, until_ms: number }
+  | { "kind": "secret_declined", id: Id, name: string, device: Id }
+  | { "kind": "secret_withdrawn", id: Id, name: string }
   | { "kind": "suggested" } & Suggestion
   | { "kind": "suggestion_over", id: Id } & ({ "end": "started", thread: Id } | { "end": "here" } | { "end": "dismissed" } | { "end": "withdrawn" } | { "end": "unknown" })
   | { "kind": "thread_split_off", thread: Id, title: string }
@@ -226,6 +231,8 @@ export type Response = {
 
 export type ScreenRef = { by: string, id: string };
 
+export type SecretRequest = { id: Id, name: string, why: string, minutes: number };
+
 export type Sender = { thread: Id, title: string };
 
 export type Sending = {
@@ -322,6 +329,7 @@ export type Tell =
   | { "tell": "latest" }
   | { "tell": "copyMessage" }
   | { "tell": "dismiss" }
+  | { "tell": "secretTold", request: Id, error: string | null }
   | { "tell": "appReply", id: number, reply: AppReply };
 
 export type Tests = { passed: number, failed: number };

@@ -20,6 +20,7 @@ export type Item = { key: string; at: number; rev: number; workedMs: number } & 
   | { is: "card"; placed: Placed; by: Step | string }
   | { is: "screen"; by: string; id: string; title: string; about: string; picture: Picture | null; isOpen: boolean }
   | { is: "question"; id: Id; question: string; choices: string[]; pick: number | null; page: Placed | null; state: "open" | "answered" | "dropped" | "withdrawn" }
+  | { is: "secret"; id: Id; name: string; why: string; minutes: number; state: "open" | "given" | "declined" | "dropped" | "withdrawn"; device: Id | null; toldAt: number; path: string | null; until: number | null; gone: "archived" | "replaced" | null }
   | { is: "subthreads"; results: Result[] }
   | { is: "suggestions"; all: Suggested[] }
   | { is: "pause"; window: string; until: number; auto: boolean; tries?: boolean; cutOff?: CutOff; signIn?: string; resumed: number | null; over: boolean }
@@ -99,6 +100,12 @@ export const answersOf = (item: Item | undefined) => (item?.is === "message" ? (
 
 const fromYou = (item: Item | undefined): item is ItemOf<"message"> & { from: "you" } => item?.is === "message" && item.from === "you";
 
+export type Ask = ItemOf<"question"> | ItemOf<"secret">;
+
+export const isAsk = (item: Item | undefined): item is Ask => item?.is === "question" || item?.is === "secret";
+
+const isTold = ({ state }: Ask) => state === "answered" || state === "given" || state === "declined";
+
 export function isMade(item: Item): boolean {
   if (item.is === "gallery") return !item.isWork;
   if (item.is === "screen") return item.isOpen;
@@ -110,6 +117,7 @@ function isTalk(item: Item): boolean {
     case "message":
     case "reply":
     case "question":
+    case "secret":
     case "yourTurn":
       return true;
     case "note":
@@ -182,13 +190,13 @@ export function stretches(turn: Turn): Stretch[] {
   const body = turn.items.slice(turn.leadCount).filter((item) => !isEmpty(item));
   for (const [at, item] of body.entries()) {
     items.push(item);
-    if (item.is !== "question" && (!fromYou(item) || fromYou(body[at + 1]))) continue;
+    if (!isAsk(item) && (!fromYou(item) || fromYou(body[at + 1]))) continue;
     split(turn, items, { settled: true, steered }, found);
     steered = isSteer(items);
     items = [];
   }
   const last = body.at(-1);
-  const goesOn = fromYou(last) || (last?.is === "question" && last.state === "answered");
+  const goesOn = fromYou(last) || (isAsk(last) && isTold(last));
   if (items.length || !found.length || goesOn) split(turn, items, { settled: turn.state === "done", steered }, found);
   bringDownPlan(turn, found);
   return found;
@@ -232,7 +240,7 @@ function split(turn: Turn, all: Item[], { settled, steered }: { settled: boolean
 const isSaid = (item: Item) => item.is === "said" && !item.live;
 
 function endsAStretch(turn: Turn, item: Item): boolean {
-  if (item.is === "question" || fromYou(item)) return true;
+  if (isAsk(item) || fromYou(item)) return true;
   return !turn.quiet && (isSaid(item) || isTalk(item) || item === turn.end);
 }
 
@@ -257,7 +265,7 @@ function bringDownPlan({ plan }: Turn, all: Stretch[]) {
 }
 
 function inOrder(turn: Turn, items: Item[]): Item[] {
-  const isLast = (item: Item) => item.is === "question" || fromYou(item) || item === turn.end;
+  const isLast = (item: Item) => isAsk(item) || fromYou(item) || item === turn.end;
   const said = beforeTheAnswer(turn.quiet ? items.filter((item) => item !== turn.answer) : items);
   return [...said.filter((item) => !isMade(item) && !isLast(item)), ...said.filter(isMade), ...said.filter(isLast)];
 }

@@ -70,6 +70,75 @@ test("an answer that looks like a key is held until you say so", async () => {
   assert.equal(await answers(), 1);
 });
 
+const KEY = "not-a-real-key-0000";
+const computer = (isOffline: boolean) => `meh.hear({ tell: "computer", name: "atlas", isOffline: ${isOffline} });`;
+const types = (value: string) => `const typed = document.querySelector(".secret input"); typed.value = ${JSON.stringify(value)}; typed.dispatchEvent(new Event("input"));`;
+const givenBy = async (tab: Tab) => (await calls(tab)).flatMap((call) => (call.call === "giveSecret" ? [call] : []));
+const secretTold = (error: string | null) => `meh.hear({ tell: "secretTold", request: "k1", error: ${JSON.stringify(error)} });`;
+
+test("a key goes to the app once, and nothing on the card moves meanwhile", async () => {
+  const { tab, scene } = await host.open("needsKey");
+  const looks = () => tab.run<string>(`${atRest} return JSON.stringify([".secret", ".secret .field", ".secret .foot .button", ".secret .main"].map((one) => { const { x, y, width, height } = document.querySelector(one).getBoundingClientRect(); return [x, y, width, height]; }))`);
+  const says = () => tab.run<string>("return document.querySelector('.secret .note').textContent");
+  await tab.run(computer(false));
+  assert.equal(await says(), "Kept on atlas for 1 hour, for this thread only.");
+  assert.equal(await tab.run("return document.querySelector('.secret .main').disabled"), true);
+  const before = await looks();
+  await tab.run(types(` ${KEY}\t`));
+  assert.equal(await looks(), before);
+  assert.doesNotMatch(await tab.run<string>("return document.body.innerText"), new RegExp(KEY));
+  await tab.run(`${computer(true)}`);
+  assert.deepEqual([await says(), await looks()], ["atlas is offline.", before]);
+  await tab.run("document.querySelector('.secret .main').click()");
+  assert.deepEqual(await givenBy(tab), []);
+  await tab.run(`${computer(false)} document.querySelector(".secret .main").click(); document.querySelector(".secret .main").click()`);
+  assert.deepEqual(await givenBy(tab), [{ token: TOKEN, thread: scene.thread, call: "giveSecret", request: "k1", value: KEY }]);
+  assert.equal(await looks(), before);
+  await tab.run(secretTold("can't reach atlas"));
+  assert.deepEqual([await says(), await looks()], ["That didn't work: can't reach atlas.", before]);
+  assert.equal(await tab.run("return document.querySelector('.secret input').value.trim()"), KEY);
+  await tab.run("document.querySelector('.secret .button:not(.main)').click()");
+  assert.equal((await givenBy(tab)).at(-1)!.value, null);
+});
+
+test("a key with several lines keeps them", async () => {
+  const { tab } = await host.open("needsKey");
+  const lines = "-----BEGIN KEY-----\nabc\ndef\n-----END KEY-----";
+  await tab.run(`const pasted = new DataTransfer(); pasted.setData("text/plain", ${JSON.stringify(`${lines}\n`)}); document.querySelector(".secret input").dispatchEvent(new ClipboardEvent("paste", { clipboardData: pasted, bubbles: true, cancelable: true })); document.querySelector(".secret .main").click()`);
+  assert.equal((await givenBy(tab))[0]!.value, lines);
+});
+
+test("changing a key with several lines starts it over, so none are lost unseen", async () => {
+  const { tab } = await host.open("needsKey");
+  const typed = 'document.querySelector(".secret input")';
+  const paste = `const pasted = new DataTransfer(); pasted.setData("text/plain", "one\\ntwo"); ${typed}.dispatchEvent(new ClipboardEvent("paste", { clipboardData: pasted, bubbles: true, cancelable: true }));`;
+  const after = async (key: { key: string; text?: string; windowsVirtualKeyCode: number }) => {
+    await tab.run(`${paste} ${typed}.focus()`);
+    await tab.send("Input.dispatchKeyEvent", { type: "keyDown", ...key });
+    await tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+    return tab.run(`return ${typed}.value`);
+  };
+  assert.equal(await after({ key: "x", text: "x", windowsVirtualKeyCode: 88 }), "x");
+  assert.equal(await after({ key: "Backspace", windowsVirtualKeyCode: 8 }), "");
+  assert.equal(await tab.run('return document.querySelector(".secret .main").disabled'), true);
+});
+
+test("a key you gave is a line that opens to where it is, until it's gone", async () => {
+  const opened = async (name: string) => {
+    const { tab } = await host.open(name);
+    await tab.run(`${computer(false)} document.querySelector(".line .act[aria-expanded]").click()`);
+    return tab.run<string>("return document.querySelector('.line:has(.kept)').innerText");
+  };
+  assert.match(await opened("keyGiven"), /You gave Claude\s+STRIPE_TEST_KEY[^]*sandbox[^]*\/secrets\/STRIPE_TEST_KEY[^]*On atlas until .* Given at .*, from your phone\./);
+  const expired = await opened("keyExpired");
+  assert.match(expired, /Expired at/);
+  assert.doesNotMatch(expired, /\/secrets\//);
+  const archived = await opened("keyArchived");
+  assert.match(archived, /Deleted when this thread was archived\./);
+  assert.doesNotMatch(archived, /\/secrets\//);
+  assert.match(await opened("keyDeclined"), /You didn't give Claude/);
+});
+
 test("the app hears when a thread is on screen, and how long its script took", async () => {
   const { tab } = await host.open("finished");
   const { script } = await tab.until<any>("return posted.find((m) => m.call === 'drawn')");

@@ -1,7 +1,11 @@
-use super::question::Unanswered;
+use super::{
+    MINUTE_MS,
+    question::{Open, Unanswered},
+};
 use crate::{
     harness::on_device,
-    store::inbox::{Body, GoesOn, Item},
+    now_ms,
+    store::inbox::{Body, GoesOn, Item, Kept},
     worker::offers,
 };
 use meh_link::api::Finished;
@@ -37,6 +41,28 @@ impl Item {
                 Some(offer) => offers::answered(offer, answer),
                 None => format!("The person answered your question \"{asked}\": {answer}"),
             },
+            Body::Secret {
+                name,
+                kept: Some(Kept { path, until_ms }),
+                ..
+            } => match until_ms.saturating_sub(now_ms()).div_ceil(MINUTE_MS) {
+                0 => format!(
+                    "The person gave you {name}, but its time was over before you heard of it, so \
+                     meh deleted it. Ask again if you need it."
+                ),
+                minutes => format!(
+                    "The person gave you {name}. It's in {path}. meh deletes it after {minutes} \
+                     minutes, or once this thread is archived. Ask again if you need it later. Let \
+                     your commands read it from there. Don't print it or copy it anywhere: what a \
+                     command prints is kept in this conversation."
+                ),
+            },
+            Body::Secret {
+                name, kept: None, ..
+            } => format!(
+                "The person doesn't want to give you {name} now. Go on without it, or say what \
+                 you can't do."
+            ),
             Body::PullRequest(news) => news.words(),
             Body::GoOn { why, steps } => how_to_go_on(*why, steps),
             Body::Lost {
@@ -70,6 +96,7 @@ impl Body {
             | Self::WaitCancelled { .. }
             | Self::Message { .. }
             | Self::Answer { .. }
+            | Self::Secret { .. }
             | Self::GoOn { .. }
             | Self::Lost { .. }
             | Self::Setup { .. }
@@ -87,6 +114,7 @@ impl Body {
             | Self::WaitOver { .. }
             | Self::WaitCancelled { .. }
             | Self::Answer { .. }
+            | Self::Secret { .. }
             | Self::PullRequest(_)
             | Self::GoOn { .. }
             | Self::Lost { .. }
@@ -99,20 +127,26 @@ impl Body {
     }
 }
 
-pub(super) fn withdrawn(question: &Unanswered) -> String {
-    let why = match question.was_shown {
+pub(super) fn withdrawn(its: &Unanswered) -> String {
+    let why = match its.was_shown {
         true => "This message came without an answer to it",
         false => "The person wrote this message before they could see it",
     };
-    match &question.offer {
-        Some(offer) => format!(
+    match &its.open {
+        Open::Secret(secret) => format!(
+            "What you asked for, {}, is withdrawn. {why}. If you still need it, call user_secret \
+             again.",
+            secret.name
+        ),
+        Open::Question {
+            offer: Some(offer), ..
+        } => format!(
             "Your offer to start \"{}\" in its own thread is withdrawn. {why}. If it's still a \
              task of its own, call thread_offer again.",
             offer.title
         ),
-        None => format!(
-            "Your question \"{}\" is withdrawn. {why}. If you still need an answer, ask again.",
-            question.text
+        Open::Question { text, .. } => format!(
+            "Your question \"{text}\" is withdrawn. {why}. If you still need an answer, ask again."
         ),
     }
 }

@@ -3,7 +3,7 @@ import { AwayView } from "./away-view.ts";
 import { clock } from "./clock.ts";
 import { GalleryView } from "./gallery.ts";
 import { CardView, type ItemView, LineView, PlanView, type ViewContext, drawMark, drawParts } from "./item-view.ts";
-import { type Item, type ItemOf, type Stretch, type Turn, answersOf, isMade, isPending, isRunning, isUnseen, lead, runningNow, stretches, textsOf, wokenBy } from "./items.ts";
+import { type Ask, type Item, type ItemOf, type Stretch, type Turn, answersOf, isAsk, isMade, isPending, isRunning, isUnseen, lead, runningNow, stretches, textsOf, wokenBy } from "./items.ts";
 import { drawSaid } from "./markdown-view.ts";
 import { MessageView } from "./message-view.ts";
 import { arrive } from "./motion.ts";
@@ -11,6 +11,7 @@ import { drawPr, prIcon } from "./pr-view.ts";
 import { StepsView } from "./step-view.ts";
 import { ResultsView } from "./results-view.ts";
 import { ScreenView } from "./screen-view.ts";
+import { SecretView } from "./secret-view.ts";
 import { SuggestionsView } from "./suggestions-view.ts";
 import { Stamp } from "./stamp.ts";
 import { spent } from "./time.ts";
@@ -152,7 +153,7 @@ export class TurnView {
       }
       for (const item of stretch.items) {
         if (isAnswered(item)) continue;
-        if (item.is === "question" && item.state === "open") {
+        if (isAsk(item) && (item.state === "open" || (isOver && item.is === "secret" && item === turn.items.at(-1)))) {
           asks = this.#item(item, news);
           continue;
         }
@@ -266,7 +267,7 @@ export class TurnView {
 
   #item(item: Item, news: boolean): HTMLElement {
     const drawn = this.#items.get(item.key);
-    if (drawn && !(drawn.view instanceof QuestionView && item.is === "question" && item.state !== "open")) {
+    if (drawn && !(drawn.view instanceof AskView && isAsk(item) && item.state !== "open")) {
       if (drawn.rev !== item.rev) drawn.view.update(item, this.turn);
       drawn.rev = item.rev;
       return drawn.view.el;
@@ -276,7 +277,7 @@ export class TurnView {
     if (isBoxed(item)) view.el.classList.add("boxed");
     this.#items.set(item.key, { view, rev: item.rev });
     if (view.placed) this.#fresh.push(view);
-    if (news && (item.is === "question" || item.is === "reply" || answersOf(item))) arrive(view.el);
+    if (news && (isAsk(item) || item.is === "reply" || answersOf(item))) arrive(view.el);
     return view.el;
   }
 
@@ -304,17 +305,19 @@ export class TurnView {
       case "suggestions":
         return new SuggestionsView(item, context);
       case "question":
-        return item.state === "open" ? new QuestionView(item, context) : new LineView(item, context);
+        return item.state === "open" ? new AskView(item, context) : new LineView(item, context);
+      case "secret":
+        return item.state === "open" ? new AskView(item, context) : new SecretView(item, context);
       default:
         return new LineView(item, context);
     }
   }
 }
 
-class QuestionView implements ItemView {
+class AskView implements ItemView {
   readonly el: HTMLElement;
 
-  constructor(item: ItemOf<"question">, { asking, agent }: ViewContext) {
+  constructor(item: Ask, { asking, agent }: ViewContext) {
     this.el = el("div", { class: "entry", key: item.key }, asking.cardOf(item, agent).el);
   }
 
@@ -335,7 +338,7 @@ function close(item: Item, opened: Set<string>) {
   for (const { id } of item.steps) opened.delete(`step ${id}`);
 }
 
-const isBoxed = ({ is }: Item) => ["plan", "gallery", "card", "screen", "subthreads", "suggestions", "question"].includes(is);
+const isBoxed = (item: Item) => ["plan", "gallery", "card", "screen", "subthreads", "suggestions", "question"].includes(item.is) || (item.is === "secret" && item.state === "open");
 const isAnswered = (item: Item) => item.is === "question" && item.state === "answered";
 
 class AnswerStamp {
